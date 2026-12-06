@@ -8,9 +8,19 @@ Checking for updates compares the installed version with the entry of the same i
 
 The library row and the settings panel show the package name, author, license, and attribution text.
 
+## Where a package runs
+
+The Overlay tab's layout editor is where a streamer places the widget. The OBS browser source stays `http://127.0.0.1:4777/overlay`. That one source plays chat, alerts, speech, Sound Timers, and a package's sound. A `?layout=` URL, such as `?layout=main`, pins one saved layout. It does not follow an OBS program-scene change, and it stays quiet while the unpinned source is open.
+
+Chat, alerts, and speech are built in, along with Event list, Goal, Label, Image, Video, Timer, and Now playing. Those are not packages. **Preview test** can send a follow, subscription, cheer, raid, tip, or the other preview kinds. **Also show on the stream** stays off, so the test stays in the editor.
+
+Import and export use the confirm screen. Nothing installs because a registry listed it. The app ships no registry and no default URL.
+
+Live OBS testing is still pending. This note matches the app. It has not been checked against a live OBS window.
+
 ## Porting note
 
-This is not a converter. This app does not import a StreamElements fields object or an overlay JSON. A widget author rewrites four things:
+This is not a converter. This app does not import a StreamElements fields object or an overlay JSON. The names in the left column are not accepted as aliases. A widget author rewrites the pieces in this table. The package then runs in the sandbox described above. It still cannot reach the network, and there is still no account token.
 
 | Theirs | Ours |
 |---|---|

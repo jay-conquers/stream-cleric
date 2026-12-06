@@ -40,6 +40,7 @@ On Linux, `chmod +x StreamCleric-0.18.0.AppImage` and run it. If FUSE 2 is missi
 - **Message chime** for new viewer messages, under Settings → Alerts. It stays off until you turn it on, plays while the window is in the background, and skips your own messages, the bot, duplicates, and chat history. **Output device** routes that chime only. Pick **System default** or another output, then **Refresh devices** and **Test sound**. An unplugged device falls back to the system default. Use an output OBS does not capture. The chime stays in the app. Speech, redeem and action alerts, and Sound Timers play through the one `/overlay` browser source, each with its own volume slider.
 - **Bot** with commands, keyword triggers, timers, filters, quotes, and a moderator portal. Built-ins include `!followage`, `!accountage`, `!so`, `!quote`, and `!cmds`. Optional thank-you lines for follows, subs, gifts, cheers, raids, and redeems stay off until you turn them on. Each command, timer, and the filter set can target Twitch, YouTube, Kick, or a combination. A command with no platform target runs on Twitch. A timer can run live, offline, or both. The bot posts as the signed-in channel or as a separate Twitch or YouTube account. Kick posts as the account you signed in with. It runs inside the app or as its own process.
 - **Redeems and overlays.** Map a Twitch channel-point reward to a video, a sound, or nothing. A sound can hold several files and plays one at random on each redeem, including Test. Import is one preview under Settings → App. It can read Twitch channel point rewards with the Twitch login, and Nightbot or StreamElements commands and timers from a paste or a one-time token. A Firebot `channel-rewards.json` can be pasted to copy local sound and video paths. Nothing is written until you confirm, and a file you already set is left alone. Speech can use Piper inside the app, or an external TTS service over HTTP. The combined `/overlay` browser source plays speech and shows the text card along with chat and alerts. The text card can use an image you upload, your own font, and a position you set. With none of that, it stays the plain white line. `/overlay/tts` is optional. Overlay speech, alert sounds, and Sound Timers each have a volume slider in the app. OBS keeps that one source's fader. Stream Cleric only edits rewards it created. Delete removes a reward Stream Cleric created from Twitch and from the app. Any other row is removed from the app only, and a reward that still exists on Twitch stays off the list after refresh until you choose Show again. OBS browser sources serve alerts and chat, including a vertical preset.
+- **Overlay layout.** The Overlay tab can turn the layout editor on for that same `/overlay` source. It does not add a second browser source. Setup, scene switching, widgets, preview tests, and packages are under OBS overlays.
 - **Text-to-speech** speaks in the app. Use an external TTS service over HTTP only when you want that instead.
 - **Stream info** edits the title on every platform that is on. Twitch and Kick also edit the category. YouTube has no game field, so the game title stays in YouTube Studio. A **YouTube Studio** button beside the title opens the current livestream, the channel's livestreaming page, or Studio home. One checkbox can apply a title to every enabled platform. A failure on one platform does not stop the others.
 - **Actions.** Off until you turn them on under Settings → Alerts. A follow, subscription, cheer, raid, channel-point redeem, YouTube paid chat, chat command, or tip can post through the bot, play on the alert overlay, or call an address you choose. Ko-fi and Fourthwall tips use the relay you already run. Their tokens stay on the relay.
@@ -126,7 +127,7 @@ Once connected you can read chat, send as the signed-in account, and delete, tim
 
 ### OBS overlays
 
-Add a browser source. The pages are loopback only. Use 1920×1080, leave custom CSS empty, and turn on transparency. The port is 4777 unless you change it in Settings.
+Add a browser source. The pages are loopback only. Leave custom CSS empty, and turn on transparency. The port is 4777 unless you change it in Settings.
 
 | Source | URL |
 |---|---|
@@ -136,10 +137,47 @@ Add a browser source. The pages are loopback only. Use 1920×1080, leave custom 
 | Alerts | `http://127.0.0.1:4777/overlay/alerts` |
 | Chat | `http://127.0.0.1:4777/overlay/chat` |
 | Vertical chat | `http://127.0.0.1:4777/overlay/chat?preset=vertical` |
+| One saved layout, pinned | `http://127.0.0.1:4777/overlay?layout=main` |
 
-`/overlay` is the one OBS browser source for chat, alerts, and speech. Alert sound, speech, and Sound Timers play in that page. Set each of those with its slider in the app. OBS keeps that source's fader. Do not add a second browser source to mix them. `?preset=vertical` on `/overlay` uses the vertical chat box. `/overlay/alerts` and `/overlay/chat` stay as they are for sources you already added. A page counts as connected when it can show alerts, and the count drops when that page closes.
+`/overlay` is the one OBS browser source for chat, alerts, and speech. Alert sound, speech, Sound Timers, and a package's sound play in that page. Set each of those with its slider in the app. OBS keeps that source's fader. Do not add a second browser source to mix them. `/overlay/alerts` and `/overlay/chat` stay as they are for sources you already added. A page counts as connected when it can show alerts, and the count drops when that page closes.
 
-The speech slider is on the TTS tab. It sets built-in speech on `/overlay`. Gain is added on top, then the page clamps it. An empty TTS output device plays only through the overlay. A chosen device also plays the line at full level and does not follow the slider. Alert volume, on Channel points and on Actions, scales redeem sounds, redeem video audio, and action sounds. 100% keeps each item's own level. The chat chime is not on the overlay.
+Until you turn the layout editor on, use 1920×1080. `?preset=vertical` on `/overlay` uses the vertical chat box. `?layer=chat` and `?layer=alerts` are the older single-layer pages.
+
+#### Layout editor
+
+On the Overlay tab, **Use the layout editor** asks before it writes anything. Pick the chat preset that matches a source which already uses `?preset=`, then confirm. Cancel writes nothing. Confirm writes `overlay-layout.json` next to `settings.json`, with chat, alerts, and speech on one layout named Main. Refresh the OBS browser source once. After that, the source stays on `http://127.0.0.1:4777/overlay` with no preset query. Delete `overlay-layout.json` to go back to the old page. The app does not turn the editor on by itself.
+
+Set the browser source to the layout's width and height. A new layout is 1920×1080. A portrait layout is still one URL. Use that layout's width and height in OBS, for example 1080×1920, with transparency on and custom CSS empty.
+
+The editor can move, resize, and rotate a widget, snap to a grid, show guides, change layer order, lock, hide, and duplicate. Alerts stay the full canvas and have no resize handles. Number fields set x, y, width, height, and rotation. Arrow keys nudge the selection. **Update the stream while dragging** stays off until you turn it on, so OBS gets the new position when you release the pointer. The canvas is named Overlay canvas. The layer list names each widget, and adds locked or hidden when that is true. Hide, Lock, and Delete are labeled buttons.
+
+**Duplicate layout** saves another layout, up to 32. Moving a widget that is shared across layouts changes only the layout you have open. **Use this position on every layout** is the separate action that writes that position to the others.
+
+#### OBS scenes
+
+The unpinned `/overlay` source shows the layout you have open, until OBS changes the program scene. Connect OBS from the Overlay tab. The host starts at `127.0.0.1` and the port at `4455`. **Save OBS connection** stores the password in `obs-websocket.json`. It is not written into the layout file. A host that is not this computer is refused until you check **Allow a host that is not this computer**.
+
+Map a program scene to a layout. **Cut** switches at once. **Fade** is 50 to 500 milliseconds. Studio mode follows the program scene. Changing only the preview scene does not change the layout. If the OBS connection drops, the overlay stays on the last layout.
+
+`?layout=` pins a source to one layout. The first layout's id is `main`, so `?layout=main` stays on Main. A duplicated layout's id is the `id` field in `overlay-layout.json`. A pinned source does not follow scene changes. It stays quiet while the unpinned `/overlay` source is open. That unpinned source owns alert, speech, Sound Timer, and package sound. If no unpinned source is connected, the oldest pinned source takes the sound, and gives it back when the unpinned source connects, without replaying the current item. The editor preview never owns that sound.
+
+Live OBS testing is still pending. These steps match the app. They have not been checked against a live OBS window.
+
+#### Widgets
+
+The library adds Event list, Goal, Label, Image, Video, Timer, and Now playing. A layout holds up to 32 widgets. Event list starts with follows, subscriptions, cheers, raids, and tips, and the settings choose which kinds to show. Goal has a reset button. Now playing shows the Sound Timer that is playing. That audio still plays when the widget is missing. Image, video, and sound files are chosen on this computer. Two decorative videos can play at once. A third stays on its first frame until one of the others is hidden or removed.
+
+**Preview test** sends a chat line, follow, subscription, cheer, raid, tip, redeem, or speech line. **Also show on the stream** stays off, so only the editor preview sees it. The test is not saved as a real event. **Play sounds in the preview** stays off.
+
+#### Packages
+
+**Import package**, **Import folder**, or **Check URL** opens a confirm screen. Check URL needs an https address and its sha256. The screen shows the name, author, license, attribution, files, and hash. Nothing is installed until you choose **Accept**. An empty license stays blocked until you acknowledge it. **Export layout** and **Export widget** write a zip. An installed package runs in a sandbox on the overlay. It cannot reach the network, other widgets, or files on this computer. A layout holds up to 8 of those widgets.
+
+The app does not ship a registry, a catalog, or a default registry URL. `registries.json` in the config folder is optional. A missing file means there is nothing to check. **Check for updates** compares versions and does not download. **Review update** downloads that zip, checks the sha256, and opens the same confirm screen. A hash that does not match leaves the installed widgets unchanged. There is no package signature and no account.
+
+StreamElements overlay files are not imported. The field and event names a widget author rewrites are in [docs/widgets.md](docs/widgets.md). That note is not a converter.
+
+The speech slider is on the TTS tab. It sets built-in speech on `/overlay`. Gain is added on top, then the page clamps it. An empty TTS output device plays only through the overlay. A chosen device also plays the line at full level and does not follow the slider. Alert volume, on Channel points and on Actions, scales redeem sounds, redeem video audio, and action sounds. 100% keeps each item's own level. The chat chime is not on the overlay. With the layout editor on, the speech card is a widget on the canvas. Moving it updates the card position the TTS tab already saves. Card art, font, and colors stay on the TTS tab. See [docs/tts.md](docs/tts.md).
 
 Sound Timers are a separate tab. Each timer plays one of its files at random, only while Twitch, YouTube, or Kick is confirmed live. The wait after a sound, and the random wait after that, are set in minutes (0.5 is 30 seconds). Live sounds play through `/overlay` (and through `/overlay/alerts` if that source is the one you already added), at the volume set on the Sound Timers tab. That volume does not change redeem alerts, speech, or the chat chime. Test plays in Stream Cleric at the same volume and does not also play on the overlay. The timers are saved in `sound-timers.json`. An older install with no such file loads with none.
 
