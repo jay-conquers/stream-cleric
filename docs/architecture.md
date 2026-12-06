@@ -14,7 +14,7 @@ packages/bot    the headless bot: config, command engine, HTTP API, portal
 
 `packages/bot` does not import `src/main`, `src/renderer`, or Electron. `src/shared` does not import those at runtime either. The window does not import Electron or the main process. `tests/architecture.test.ts` keeps those three rules. A type-only import of the bot snapshot into `src/shared/api.ts` is the IPC contract and stays a type.
 
-The desktop updater lives in `src/main/app-updater.ts`. It is the only file that imports `electron-updater`. `src/shared/app-update.ts` compares versions and decides when a check is allowed. That file does not import Node. The headless bot and the relay do not import either module, and their Docker images do not install `electron-updater`. The updater does not read a feed URL from `settings.json`.
+The desktop updater lives in `src/main/app-updater.ts`. It is the only file that imports `electron-updater`. `src/shared/app-update.ts` compares versions and decides when a check is allowed. That file does not import Node. The headless bot and the relay do not import either module, and their Docker images do not install `electron-updater`. The updater does not read a feed URL from `settings.json`. A stable tag is published by `.github/workflows/release.yml`. Pull requests and pushes to main do not publish. The app still does not call `checkForUpdates`.
 
 ## Chat platforms
 
