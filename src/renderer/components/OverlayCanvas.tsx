@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, 
 import type { ResolvedLayout, ResolvedWidget, WidgetTransform } from "../../shared/overlay-layout";
 import { MAX_WIDGETS } from "../../shared/overlay-layout";
 import { LIBRARY_WIDGET_TYPES, isLibraryWidget, libraryWidgetName } from "../../shared/overlay-widgets";
+import { PREVIEW_TEST_KINDS, previewTestLabel } from "../../shared/overlay-preview";
 import { OverlayWidgetSettings } from "./OverlayWidgetSettings";
 import {
   NUDGE_HINT,
@@ -65,6 +66,7 @@ export function OverlayCanvas({
   onGoalReset,
   onTimer,
   onPickMedia,
+  onPreviewTest,
 }: {
   layout: ResolvedLayout;
   previewUrl: string;
@@ -86,8 +88,10 @@ export function OverlayCanvas({
   onGoalReset?: (widgetId: string) => Promise<void>;
   onTimer?: (widgetId: string, command: "start" | "pause" | "reset") => Promise<void>;
   onPickMedia?: (kind: "image" | "video") => Promise<string | null>;
+  onPreviewTest?: (kind: string, onStream: boolean) => Promise<void>;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
+  const [previewOnStream, setPreviewOnStream] = useState(false);
   const [draft, setDraft] = useState<WidgetTransform | null>(null);
   const [guides, setGuides] = useState<GuideLine[]>([]);
   const [zoom, setZoom] = useState<number | "fit">("fit");
@@ -419,6 +423,31 @@ export function OverlayCanvas({
             aria-valuetext={`${percent}%`}
             onChange={(event) => setZoom(clampZoom(Number(event.target.value) / 100))}
           />
+        </label>
+        <label className="layout-live">
+          Preview test
+          <select
+            data-testid="preview-test"
+            value=""
+            onChange={(event) => {
+              const kind = event.target.value;
+              if (kind && onPreviewTest) void onPreviewTest(kind, previewOnStream);
+            }}
+          >
+            <option value="">Choose</option>
+            {PREVIEW_TEST_KINDS.map((kind) => (
+              <option key={kind} value={kind}>{previewTestLabel(kind)}</option>
+            ))}
+          </select>
+        </label>
+        <label className="layout-live">
+          <input
+            type="checkbox"
+            data-testid="preview-on-stream"
+            checked={previewOnStream}
+            onChange={(event) => setPreviewOnStream(event.target.checked)}
+          />
+          Also show on the stream
         </label>
         <label className="layout-live">
           <input

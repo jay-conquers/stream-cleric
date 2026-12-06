@@ -239,6 +239,10 @@ export class Runtime extends RuntimeBot {
     this.chat().commandOverlayTimer(widgetId, command);
   }
 
+  previewOverlayTest(kind: string, onStream: boolean): void {
+    this.chat().previewOverlayTest(kind, onStream);
+  }
+
   importOverlayMedia(source: string, kind: "image" | "video"): Promise<string> {
     return this.chat().importOverlayMedia(source, kind);
   }

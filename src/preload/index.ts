@@ -87,6 +87,7 @@ const api: StreamClericApi = {
   saveOverlayWidgetSettings: (widgetId, settings) => ipcRenderer.invoke("app:overlay-layout-settings", widgetId, settings),
   resetOverlayGoal: (widgetId) => ipcRenderer.invoke("app:overlay-layout-goal-reset", widgetId),
   commandOverlayTimer: (widgetId, command) => ipcRenderer.invoke("app:overlay-layout-timer", widgetId, command),
+  previewOverlayTest: (kind, onStream) => ipcRenderer.invoke("app:overlay-layout-preview-test", kind, onStream),
   pickOverlayMedia: (kind) => ipcRenderer.invoke("app:overlay-layout-media", kind),
   showOverlayLayout: (layoutId) => ipcRenderer.invoke("app:overlay-layout-show", layoutId),
   copyOverlayLayout: () => ipcRenderer.invoke("app:overlay-layout-copy"),

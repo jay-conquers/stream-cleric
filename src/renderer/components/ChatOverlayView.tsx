@@ -404,6 +404,17 @@ export function ChatOverlayView({
     }
   }
 
+  async function previewTest(kind: string, onStream: boolean): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      await bridge.previewOverlayTest(kind, onStream);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send that preview.");
+    }
+  }
+
   function choose(id: string): void {
     const preset = file.presets.find((item) => item.id === id) ?? file.presets.find((item) => item.id === draft.id);
     if (!preset) return;
@@ -689,6 +700,7 @@ export function ChatOverlayView({
             onGoalReset={resetGoal}
             onTimer={commandTimer}
             onPickMedia={pickMedia}
+            onPreviewTest={previewTest}
           />
         ) : (
         <div className="overlay-preview-wrap">

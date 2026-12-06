@@ -20,6 +20,13 @@ import { buildCombinedOverlay, buildLayoutShell, buildTtsOverlayPage, overlayLay
 import { audioOwnerIds, publicObsConnection, type ObsConnectionPublic, type ObsSceneInfo } from "../../shared/obs-connection";
 import { layoutMessage, resolveLayout, type LayoutWidget, type OverlayLayoutFile, type OverlayLayoutScreen, type SceneBinding, type WidgetTransform } from "../../shared/overlay-layout";
 import { rememberEvents } from "../../shared/overlay-widgets";
+import {
+  isPreviewTestKind,
+  previewAudience,
+  previewChatLine,
+  previewSpeech,
+  previewStreamFrame,
+} from "../../shared/overlay-preview";
 import { streamEventFrame } from "../../shared/event-frame";
 import type { StreamEvent } from "../../shared/stream-event";
 import { importLayoutMedia, serveLayoutMedia } from "../overlay-media";
@@ -47,7 +54,7 @@ export class ChatOverlayEngine {
   private readonly filePath: string;
   private data: ChatOverlayFile;
   private readonly page: { html: string; hash: string };
-  private readonly clients = new Map<string, string>();
+  private readonly clients = new Map<string, { preset: string; editor: boolean }>();
   private timer: NodeJS.Timeout | null = null;
   private unsubscribe: (() => void) | null = null;
   private removeOpen: (() => void) | null = null;
@@ -196,7 +203,7 @@ export class ChatOverlayEngine {
         return;
       }
       if (pathname !== "/ws/overlay-chat") return;
-      this.clients.set(info.id, info.preset);
+      this.clients.set(info.id, { preset: info.preset, editor: info.editor });
       server.sendTo(info.id, overlayHelloMessage(this.ctx.version, this.page.hash));
       this.pushOne(info.id, info.preset);
       this.ensureTick();
@@ -423,6 +430,36 @@ export class ChatOverlayEngine {
     this.goalChain = this.goalChain.then(() => this.layouts.noteGoal(scrubbed.event)).catch(() => undefined);
   }
 
+  /**
+   * One editor preview. The editor client hears it. The live source hears it
+   * only when onStream is set. The layout file, the goal totals, and the
+   * event buffer are left alone, and a disconnected page is not caught up later.
+   */
+  previewOverlayTest(kind: string, onStream: boolean): void {
+    if (!isPreviewTestKind(kind)) throw new Error("That preview is not available.");
+    if (!this.layouts.active()) throw new Error("The layout editor is off.");
+    const audience = previewAudience(onStream);
+    if (kind === "chat") {
+      this.sendPreviewChat(previewChatLine(Date.now()), onStream);
+      return;
+    }
+    if (kind === "speech") {
+      this.ctx.server.sendLayout(previewSpeech(), audience);
+      return;
+    }
+    const frame = previewStreamFrame(kind, Date.now());
+    if (!frame) throw new Error("That preview is not available.");
+    this.ctx.server.sendLayout(frame, audience);
+  }
+
+  private sendPreviewChat(line: ReturnType<typeof previewChatLine>, onStream: boolean): void {
+    const frame = { type: "preview-line", line };
+    for (const [id, client] of this.clients) {
+      if (!onStream && !client.editor) continue;
+      this.ctx.server.sendTo(id, frame);
+    }
+  }
+
   private timerRows(): { id: string; elapsedMs: number; running: boolean; at: number }[] {
     return [...this.widgetTimers.entries()].map(([id, row]) => ({
       id,
@@ -507,7 +544,7 @@ export class ChatOverlayEngine {
       : loaded.file.activeId;
     const message = layoutMessage(loaded.file, layoutId);
     if (!message) return legacy;
-    return buildLayoutShell({ alertsHtml, message });
+    return buildLayoutShell({ alertsHtml, message, editor: url.searchParams.get("editor") === "1" });
   }
 
   saveTts(patch: { baseUrl?: string; shortcuts?: boolean } & Partial<BuiltinTtsSettings>): Promise<ChatOverlayFile> {
@@ -749,7 +786,7 @@ export class ChatOverlayEngine {
   }
 
   private ensureTick(): void {
-    const needsFade = [...this.clients.values()].some((preset) => resolvePreset(this.data, preset).lifetimeSeconds > 0);
+    const needsFade = [...this.clients.values()].some((client) => resolvePreset(this.data, client.preset).lifetimeSeconds > 0);
     if (this.clients.size === 0 || !needsFade) {
       if (this.timer) clearInterval(this.timer);
       this.timer = null;
@@ -761,7 +798,7 @@ export class ChatOverlayEngine {
   }
 
   private pushAll(): void {
-    for (const [id, preset] of this.clients) this.pushOne(id, preset);
+    for (const [id, client] of this.clients) this.pushOne(id, client.preset);
     this.ensureTick();
   }
 
