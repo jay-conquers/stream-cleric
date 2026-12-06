@@ -1,9 +1,9 @@
 import type { KickClientFile, KickTokens } from "./account.ts";
-import { KickApi, scopesFromToken, type KickIdentity } from "./api.ts";
+import { KICK_ACTION_EVENT_SUBSCRIPTIONS, KickApi, scopesFromToken, type KickIdentity } from "./api.ts";
 import { kickTitleBlock } from "./channel.ts";
 import type { CategoryHit } from "../types.ts";
 import { waitForKickCallback } from "./callback.ts";
-import { KICK_CHAT_MAX, kickTimeoutMinutes, mapKickChatEvent, mapKickLiveEvent, mapKickModerationEvent, type KickChatLine, type KickLiveLine, type KickModerationLine } from "./events.ts";
+import { KICK_CHAT_MAX, kickTimeoutMinutes, mapKickChatEvent, mapKickFollowEvent, mapKickGiftEvent, mapKickLiveEvent, mapKickModerationEvent, mapKickSubscriptionEvent, type KickChatLine, type KickLiveLine, type KickModerationLine, type KickNoticeLine } from "./events.ts";
 import { createKickAuthRequest, exchangeKickCode, refreshKickAccessToken, type KickAuthRequest } from "./oauth.ts";
 import { openRelaySocket } from "./relay-client.ts";
 import type { RelayEvent } from "./protocol.ts";
@@ -20,6 +20,10 @@ export interface KickConnectionDeps {
   onChat?: (line: KickChatLine) => void;
   onModeration?: (line: KickModerationLine) => void;
   onLive?: (line: KickLiveLine) => void;
+  /** Follows, subscriptions, and gifted subs. Ignored while this returns false. */
+  onNotice?: (line: KickNoticeLine) => void;
+  /** True only while actions are on. The base chat, live, and ban subscriptions do not use this. */
+  actionEvents?: () => boolean;
   onStatus?: (state: "idle" | "connecting" | "connected" | "reconnecting" | "error", detail: string) => void;
   onChange?: () => void;
   /** Called with the authorize URL. The caller opens the browser. The URL is not logged. */
@@ -42,6 +46,7 @@ export class KickConnection {
   private state: "idle" | "connecting" | "connected" | "reconnecting" | "error" = "idle";
   private identity: { userId: string; login: string; slug: string; title: string; category: string; categoryId: string; live: boolean; viewers: number | null } | null = null;
   private subscribed = false;
+  private actionEventsOn = false;
 
   constructor(private readonly deps: KickConnectionDeps) {}
 
@@ -249,7 +254,10 @@ export class KickConnection {
         this.deps.onLive?.({ live: who.live, title: who.title, broadcasterId: who.userId, channelSlug: who.slug });
       }
       if (!this.subscribed) {
-        const problem = await api.ensureSubscriptions();
+        this.actionEventsOn = this.wantsActionEvents();
+        const problem = await api.ensureSubscriptions(this.actionEventsOn ? KICK_ACTION_EVENT_SUBSCRIPTIONS : []);
+        // Only a caller that opts into action events may remove them. The bot shares this connection and must leave the desk's webhooks alone.
+        if (!this.actionEventsOn && this.deps.actionEvents) await api.releaseActionSubscriptions().catch(() => undefined);
         this.subscribed = true;
         if (problem) this.deps.log?.("error", "kick subscription was refused");
       }
@@ -292,11 +300,56 @@ export class KickConnection {
       if (line) this.deps.onModeration?.(line);
       return;
     }
+    if (event.eventType === "channel.followed") {
+      this.forwardNotice(mapKickFollowEvent(event.body, event.id));
+      return;
+    }
+    if (event.eventType === "channel.subscription.new" || event.eventType === "channel.subscription.renewal") {
+      const kind = event.eventType === "channel.subscription.renewal" ? "resub" : "sub";
+      this.forwardNotice(mapKickSubscriptionEvent(event.body, event.id, kind));
+      return;
+    }
+    if (event.eventType === "channel.subscription.gifts") {
+      this.forwardNotice(mapKickGiftEvent(event.body, event.id));
+      return;
+    }
     if (event.eventType === "livestream.status.updated") {
       const line = mapKickLiveEvent(event.body);
       if (!line) return;
       if (this.identity) this.identity = { ...this.identity, live: line.live, title: line.title || this.identity.title };
       this.deps.onLive?.(line);
+    }
+  }
+
+  /** Subscribe or drop follow and subscription webhooks after the actions switch changes. */
+  syncActionEvents(): void {
+    const next = this.wantsActionEvents();
+    if (next === this.actionEventsOn && this.subscribed) return;
+    this.actionEventsOn = next;
+    if (this.stopped || !this.subscribed) return;
+    void this.pushActionSubscriptions();
+  }
+
+  private wantsActionEvents(): boolean {
+    return this.deps.actionEvents?.() === true;
+  }
+
+  private forwardNotice(line: KickNoticeLine | null): void {
+    if (!line || !this.wantsActionEvents()) return;
+    this.deps.onNotice?.(line);
+  }
+
+  private async pushActionSubscriptions(): Promise<void> {
+    try {
+      const api = await this.api();
+      if (!this.actionEventsOn) {
+        await api.releaseActionSubscriptions();
+        return;
+      }
+      const problem = await api.ensureSubscriptions(KICK_ACTION_EVENT_SUBSCRIPTIONS);
+      if (problem) this.deps.log?.("error", "kick subscription was refused");
+    } catch {
+      this.deps.log?.("error", "kick subscription failed");
     }
   }
 

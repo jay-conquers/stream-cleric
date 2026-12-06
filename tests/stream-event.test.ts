@@ -131,6 +131,8 @@ describe("youtube and redeem events", () => {
 describe("desk lines", () => {
   it("maps a notice, a command, and skips a redeem copy and ordinary chat", () => {
     expect(eventFromDeskLine({ platform: "twitch", noticeKind: "follow", sourceId: "f1", actor: { login: "ada" } })?.kind).toBe("follow");
+    expect(eventFromDeskLine({ platform: "twitch", noticeKind: "stream-online", sourceId: "s1" })?.kind).toBe("stream.online");
+    expect(eventFromDeskLine({ platform: "youtube", noticeKind: "stream-offline", sourceId: "s2" })?.kind).toBe("stream.offline");
     expect(eventFromDeskLine({ platform: "twitch", noticeKind: "subgift", sourceId: "g1" })?.kind).toBe("gift");
     expect(eventFromDeskLine({ platform: "youtube", noticeKind: "gifted-membership", sourceId: "m1" })?.kind).toBe("gift-membership");
     expect(eventFromDeskLine({ platform: "twitch", text: "!ask please", sourceId: "c1" })?.kind).toBe("chat.command");

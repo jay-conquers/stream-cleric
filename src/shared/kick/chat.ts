@@ -1,5 +1,6 @@
+import { colorForName } from "../emote-url";
 import type { ChatBadge, ChatMessage, ModAction, Segment } from "../types";
-import type { KickChatLine, KickModerationLine } from "./events.ts";
+import type { KickChatLine, KickModerationLine, KickNoticeLine } from "./events.ts";
 
 const BADGE_KIND: Record<string, ChatBadge["kind"]> = {
   moderator: "mod",
@@ -29,6 +30,44 @@ export function kickChatMessage(line: KickChatLine): ChatMessage {
     plainText: line.text,
     timestamp: line.publishedAt,
     kind: "chat",
+  };
+}
+
+export function kickNoticeMessage(line: KickNoticeLine): ChatMessage {
+  const name = line.displayName || "someone";
+  const notice =
+    line.noticeKind === "follow"
+      ? "New follower"
+      : line.noticeKind === "resub"
+        ? "Resubscribed"
+        : line.noticeKind === "subgift"
+          ? "Gifted sub"
+          : "New subscription";
+  const plain =
+    line.noticeKind === "follow"
+      ? `${name} followed`
+      : line.noticeKind === "resub"
+        ? `${name} resubscribed`
+        : line.noticeKind === "subgift"
+          ? `${name} gifted ${line.count}`
+          : `${name} subscribed`;
+  return {
+    id: line.id,
+    platform: "kick",
+    channel: line.channelSlug || line.channelId,
+    username: line.anonymous ? "" : line.login || name.toLowerCase(),
+    displayName: name,
+    authorId: line.userId || undefined,
+    color: colorForName(name),
+    badges: [],
+    segments: [],
+    plainText: plain,
+    timestamp: line.at,
+    kind: "system",
+    noticeKind: line.noticeKind,
+    notice,
+    ...(line.amount ? { amount: line.amount } : {}),
+    deskOnly: line.noticeKind === "follow",
   };
 }
 

@@ -34,11 +34,14 @@ import { NoticeSocket } from "./twitch/notices";
 import { TwitchAuth } from "./twitch/oauth";
 import { normalizeYoutubeReaderMessage } from "../shared/platform/normalize";
 import { YoutubeLive } from "../shared/youtube/page-reader";
-import { kickChatMessage, kickModAction } from "../shared/kick/chat";
+import { kickChatMessage, kickModAction, kickNoticeMessage } from "../shared/kick/chat";
 import { KickConnection } from "../shared/kick/connection";
 import type { KickModerationLine } from "../shared/kick/events";
 import { clearKickTokens, loadKickClient, loadKickRelay, loadKickTokens, saveKickTokens } from "./kick/files";
 import { youtubeDesk, type YoutubeDesk } from "./youtube/desk";
+import { actionsAreEnabled } from "./actions/file";
+import { sharedQuotaMeter } from "../shared/platform/youtube-quota";
+import { YoutubeLiveWatch } from "../shared/platform/youtube-live";
 
 export class RuntimeCore {
   readonly settings: SettingsStore;
@@ -55,6 +58,7 @@ export class RuntimeCore {
   protected readonly badges: BadgeCatalog;
   protected readonly irc: TwitchIrc;
   protected readonly notices: NoticeSocket;
+  protected readonly youtubeLiveWatch: YoutubeLiveWatch;
   protected readonly youtube: YoutubeLive;
   protected readonly youtubeSend: YoutubeDesk;
   protected readonly kick: KickConnection;
@@ -119,6 +123,8 @@ export class RuntimeCore {
       onChat: (line) => this.acceptChat(kickChatMessage(line)),
       onModeration: (line) => this.pushKickMod(line),
       onLive: () => this.noteSoundTimers(),
+      onNotice: (line) => this.acceptChat(kickNoticeMessage(line)),
+      actionEvents: () => this.actionsAreOn(),
       onStatus: (state, detail) => this.publishKick(state, detail),
       onLoginUrl: (url) => {
         if (deps.openExternal) void deps.openExternal(url);
@@ -257,6 +263,17 @@ export class RuntimeCore {
       onCheerActive: (active) => {
         this.cheerEvents = active;
       },
+      actionsEnabled: () => this.actionsAreOn(),
+      log: this.log,
+    });
+    this.youtubeLiveWatch = new YoutubeLiveWatch({
+      active: () => this.youtubeOn() && this.actionsAreOn(),
+      list: () => this.youtubeSend.listOwnLiveBroadcasts(),
+      onMessages: (messages) => {
+        for (const message of messages) this.acceptChat(message);
+      },
+      remaining: () => this.youtubeRemaining(),
+      channelName: () => this.youtubeSend.state().account || "Channel",
       log: this.log,
     });
     this.bus.setHandlers({
@@ -305,8 +322,14 @@ export class RuntimeCore {
     this.platforms.register({
       id: "youtube",
       label: "YouTube",
-      start: () => this.youtube.start(),
-      stop: () => this.youtube.stop(),
+      start: () => {
+        this.youtube.start();
+        this.youtubeLiveWatch.start();
+      },
+      stop: () => {
+        this.youtube.stop();
+        this.youtubeLiveWatch.stop();
+      },
       deliver: async (text) => {
         try {
           await this.youtubeSend.send(text, this.status.youtube.videoId);
@@ -531,6 +554,18 @@ export class RuntimeCore {
 
   protected youtubeOn(): boolean {
     return isPlatformEnabled(this.settings.load().platforms, "youtube");
+  }
+
+  protected actionsAreOn(): boolean {
+    return actionsAreEnabled(path.dirname(this.settings.file), this.host.files);
+  }
+
+  protected youtubeRemaining(): number {
+    try {
+      return sharedQuotaMeter().remaining();
+    } catch {
+      return 0;
+    }
   }
 
   protected kickOn(): boolean {

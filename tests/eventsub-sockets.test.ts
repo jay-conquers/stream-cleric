@@ -34,6 +34,7 @@ describe("desk notice socket", () => {
   function notices(
     scopes: readonly string[] = [...MODERATE_READ_SCOPES, "user:read:chat", "moderator:read:followers"],
     subscribe: Mock<Subscribe> = vi.fn<Subscribe>(async () => undefined),
+    actionsEnabled?: () => boolean,
   ) {
     const chats: ChatMessage[] = [];
     const actions: ModAction[] = [];
@@ -50,6 +51,7 @@ describe("desk notice socket", () => {
       onChat: (message) => chats.push(message),
       onModAction: (action) => actions.push(action),
       onScopeProblem: (text) => problems.push(text),
+      actionsEnabled,
       log,
     });
     return { socket, subscribe, chats, actions, problems, log, setChannel: (next: string) => (channel = next) };
@@ -67,6 +69,41 @@ describe("desk notice socket", () => {
       ["channel.follow", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
     ]);
     socket.stop();
+  });
+
+  it("adds stream start and end only while actions are on", async () => {
+    const scopes = [...MODERATE_READ_SCOPES, "user:read:chat", "moderator:read:followers"];
+    const off = notices(scopes, vi.fn<Subscribe>(async () => undefined), () => false);
+    off.socket.start();
+    FakeSocket.latest().receive(welcomeFrame("sess-off"));
+    await flush();
+    expect(off.subscribe.mock.calls.map((call) => call[0])).toEqual([
+      "channel.moderate",
+      "channel.chat.notification",
+      "channel.follow",
+    ]);
+    off.socket.stop();
+
+    const on = notices(scopes, vi.fn<Subscribe>(async () => undefined), () => true);
+    on.socket.start();
+    FakeSocket.latest().receive(welcomeFrame("sess-on"));
+    for (let i = 0; i < 4; i += 1) await flush();
+    expect(on.subscribe.mock.calls).toEqual([
+      ["channel.moderate", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-on"],
+      ["channel.chat.notification", "1", { broadcaster_user_id: "42", user_id: "42" }, "sess-on"],
+      ["channel.follow", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-on"],
+      ["stream.online", "1", { broadcaster_user_id: "42" }, "sess-on"],
+      ["stream.offline", "1", { broadcaster_user_id: "42" }, "sess-on"],
+    ]);
+    const live = FakeSocket.latest();
+    live.receive(notificationFrame("stream.online", { id: "9001", broadcaster_user_id: "42", broadcaster_user_login: "examplechannel", broadcaster_user_name: "ExampleChannel", type: "live", started_at: "2026-06-01T18:00:00Z" }));
+    live.receive(notificationFrame("stream.online", { id: "9002", broadcaster_user_id: "42", broadcaster_user_login: "examplechannel", broadcaster_user_name: "ExampleChannel", type: "premiere", started_at: "2026-06-01T18:00:00Z" }));
+    live.receive(notificationFrame("stream.online", { broadcaster_user_id: "42", type: "live" }));
+    live.receive(notificationFrame("stream.offline", { id: "9001", broadcaster_user_id: "42", broadcaster_user_login: "examplechannel", broadcaster_user_name: "ExampleChannel" }));
+    await flush();
+    expect(on.chats.map((message) => message.noticeKind)).toEqual(["stream-online", "stream-offline"]);
+    expect(on.problems.some((text) => /log in again/i.test(text) && /stream/i.test(text))).toBe(false);
+    on.socket.stop();
   });
 
   it("names missing scopes and skips the subscriptions that need them", async () => {

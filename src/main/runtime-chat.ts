@@ -457,6 +457,10 @@ export class RuntimeChat extends RuntimeCore {
   /** One thank-you per notice. A cheer thanks from EventSub once that subscription is up. */
   private thankNotice(message: ChatMessage): void {
     if (!message.noticeKind) return;
+    if (message.platform === "kick") {
+      this.speakNotice(message);
+      return;
+    }
     const key = message.noticeKind === "cheer" ? cheerDedupeKey(message) : null;
     const alreadyThanked = key ? this.cheerAlreadyThanked(key, message.timestamp) : false;
     if (!shouldThankNotice({
@@ -920,7 +924,15 @@ export class RuntimeChat extends RuntimeCore {
     writeActionsEnabled(path.dirname(this.settings.file), enabled, this.host.files);
     if (enabled) this.actionRunner().clearBreaker();
     this.syncTips();
+    this.syncLiveEventSources();
     return this.actionsState();
+  }
+
+  /** Stream start, stream end, and Kick follow or subscription webhooks follow the actions switch. */
+  private syncLiveEventSources(): void {
+    this.notices.resync();
+    this.kick.syncActionEvents();
+    this.youtubeLiveWatch.poke();
   }
 
   actionsSave(rules: unknown) {

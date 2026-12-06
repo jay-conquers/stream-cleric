@@ -97,4 +97,4 @@ describe("actions screen", () => {
   });
 });
 
-const ACTION_NOTE = "Kick follows, subscriptions, and gifts do not arrive yet";
+const ACTION_NOTE = "Kick follows, new subscriptions, renewals, and gifted subs arrive while actions are on";

@@ -783,7 +783,7 @@ function BuiltinFields({
       >
         Read selected thank-you lines
       </CheckRow>
-      {(["follow", "sub", "resub", "subgift", "raid", "cheer", "redemption", "superchat"] as const).map((kind) => (
+      {(["follow", "sub", "resub", "subgift", "raid", "cheer", "redemption", "superchat", "stream-online", "stream-offline"] as const).map((kind) => (
         <div key={kind}>
           <CheckRow
             checked={saved.eventKinds.includes(kind)}
@@ -793,7 +793,7 @@ function BuiltinFields({
               void run(() => api()!.saveTtsSettings({ events: eventKinds.length > 0, eventKinds }));
             }}
           >
-            {kind}
+            {kind === "stream-online" ? "Stream started" : kind === "stream-offline" ? "Stream ended" : kind}
           </CheckRow>
           <PlatformToggles
             flags={saved.triggerPlatforms[kind]}

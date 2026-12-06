@@ -228,6 +228,8 @@ const DESK_KIND: Record<string, StreamEventKind> = {
   membership: "membership",
   "gifted-membership": "gift-membership",
   milestone: "milestone",
+  "stream-online": "stream.online",
+  "stream-offline": "stream.offline",
 };
 
 /** A chat-column line. Redeems are omitted here; the redeem socket fills those. */

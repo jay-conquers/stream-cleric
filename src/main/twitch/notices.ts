@@ -2,7 +2,7 @@ import { TWITCH_EVENTSUB_URL } from "../../shared/eventsub-url";
 import { parseEventSubEnvelope } from "../../shared/eventsub";
 import { applyWordEmotes, type WordEmote } from "../../shared/word-emotes";
 import { filterWordEmotes, type EmoteFlags, type FeedToggles } from "../../shared/feed-toggles";
-import { chatFromCheer, chatFromFollow, chatFromNotification, modActionFromModerate } from "../../shared/parsers/eventsub-events";
+import { chatFromCheer, chatFromFollow, chatFromNotification, chatFromStreamStatus, modActionFromModerate } from "../../shared/parsers/eventsub-events";
 import { BITS_READ_SCOPE, MODERATE_READ_SCOPES } from "../../shared/scopes";
 import { redactError } from "../../shared/redact";
 import type { ChatMessage, ModAction } from "../../shared/types";
@@ -29,6 +29,8 @@ export class NoticeSocket {
       onScopeProblem: (text: string) => void;
       /** True only after channel.cheer version 1 is subscribed. IRC cheers are the source until then. */
       onCheerActive?: (active: boolean) => void;
+      /** stream.online and stream.offline are subscribed only while actions are on. */
+      actionsEnabled?: () => boolean;
       log: { info: (message: string, extra?: Record<string, unknown>) => void; error: (message: string, extra?: Record<string, unknown>) => void };
     },
   ) {
@@ -51,6 +53,15 @@ export class NoticeSocket {
   stop(): void {
     this.socket.stop();
     this.deps.onCheerActive?.(false);
+  }
+
+  /**
+   * Open a new session so the welcome handler subscribes again.
+   * Used when actions turn on or off, which adds or drops stream start and end.
+   */
+  resync(): void {
+    if (this.socket.isStopped()) return;
+    this.socket.open(TWITCH_EVENTSUB_URL);
   }
 
   /** Reconnect when the chat channel changes so conditions follow that channel. */
@@ -99,6 +110,11 @@ export class NoticeSocket {
     }
     if (type === "channel.cheer") {
       const message = chatFromCheer(body, channel);
+      if (message) this.deps.onChat(message);
+      return;
+    }
+    if (type === "stream.online" || type === "stream.offline") {
+      const message = chatFromStreamStatus(body, type, channel);
       if (message) this.deps.onChat(message);
       return;
     }
@@ -174,6 +190,22 @@ export class NoticeSocket {
         )
       : false;
     this.deps.onCheerActive?.(cheer);
+    if (this.deps.actionsEnabled?.() === true) {
+      await this.trySubscribe(
+        "stream.online",
+        "1",
+        { broadcaster_user_id: broadcasterId },
+        sessionId,
+        "Twitch did not subscribe to stream start. Other notices keep working.",
+      );
+      await this.trySubscribe(
+        "stream.offline",
+        "1",
+        { broadcaster_user_id: broadcasterId },
+        sessionId,
+        "Twitch did not subscribe to stream end. Other notices keep working.",
+      );
+    }
   }
 
   private async trySubscribe(

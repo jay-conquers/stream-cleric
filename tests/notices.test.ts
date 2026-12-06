@@ -197,6 +197,11 @@ describe("notice toggles", () => {
     expect(defaults.emotes).toEqual({ bttv: true, ffz: true, seventv: true });
     expect(defaults.modLog).toBe(true);
     expect(noticeEnabled(defaults, "watch-streak")).toBe(true);
+    expect(noticeEnabled(defaults, "stream-online")).toBe(false);
+    expect(noticeEnabled(defaults, "stream-offline")).toBe(false);
+    const keptOff = mergeFeed(defaults, { notices: { follow: true } });
+    expect(keptOff.notices["stream-online"]).toBe(false);
+    expect(keptOff.notices["stream-offline"]).toBe(false);
     const next = mergeFeed(defaults, { notices: { cheer: false, notARealOne: false }, emotes: { bttv: false }, modLog: false });
     expect(next.notices.cheer).toBe(false);
     expect(next.notices.sub).toBe(true);
