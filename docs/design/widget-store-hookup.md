@@ -52,7 +52,7 @@ The app already takes a single-instance lock in `src/main/index.ts`. A second la
 
 `brand.protocol` is `stream-cleric`. `registerAppProtocol()` handles `stream-cleric://` and maps the path onto `dist/renderer` inside a path jail. Navigation is allowed to `stream-cleric://app/` and to the dev renderer URL. That scheme is how the window loads the desk. It is the wrong scheme for a link on a public website.
 
-`scripts/install-local.sh` writes `~/.local/share/applications/stream-cleric.desktop`. The `Exec` line already ends in `%U`. The file has no `MimeType` and does not register a URL scheme. `electron-builder.yml` has no `protocols` entry. `publish` is null. `signExecutable` is false. `verifyUpdateCodeSignature` is false. The macOS target has `identity: null`, `notarize: false`, and `gatekeeperAssess: false`. The README says the Windows and macOS builds are unsigned and tells the streamer how to get past SmartScreen and Gatekeeper. There is no auto-updater in the app.
+`scripts/install-local.sh` writes `~/.local/share/applications/stream-cleric.desktop`. The `Exec` line already ends in `%U`. The file has no `MimeType` and does not register a URL scheme. `electron-builder.yml` has no `protocols` entry. `publish` is null. `signExecutable` is false. `verifyUpdateCodeSignature` is false. The macOS target has `identity: null`, `notarize: false`, and `gatekeeperAssess: false`. The README says the Windows and macOS builds are unsigned and tells the streamer how to get past SmartScreen and Gatekeeper. The app does not check for updates or install them. Phase 1 of the separate updater design adds a main-process module and does not publish a feed.
 
 ## How other stores do it
 
@@ -77,7 +77,7 @@ electron-builder's Protocol interface page, read the same day, says the `Protoco
 
 electron-builder issue 4035, opened 9 July 2019 and closed in 2020, records that `app.setAsDefaultProtocolClient` does not register a scheme for a Linux AppImage. The comments say Linux needs `MimeType=x-scheme-handler/<scheme>` in an installed `.desktop` file, and that the `Exec` line has to include `%U` or the running app never sees the URL. One comment also says desktop integration of an AppImage had been left to AppImageLauncher, so a file that is only double-clicked and not integrated never becomes the handler. Stream Cleric's `install-local.sh` already passes `%U` and already installs a desktop file. It does not declare a scheme.
 
-**The built-in app updater is a different product from a widget catalog.** Electron's `autoUpdater` docs, read 6 December 2026, say Linux is not supported and that macOS updates go through Squirrel.Mac, which requires the application to be signed. Windows uses Squirrel.Windows or MSIX depending on how the app was packaged. Stream Cleric's Windows artifact is NSIS, not Squirrel and not MSIX, and the builder file sets `publish` to null. `electron-updater` is not a dependency of the app. When an app updater exists, it is a later design. It is not one of the phases below.
+**The built-in app updater is a different product from a widget catalog.** Electron's `autoUpdater` docs, read 6 December 2026, say Linux is not supported and that macOS updates go through Squirrel.Mac, which requires the application to be signed. Windows uses Squirrel.Windows or MSIX depending on how the app was packaged. Stream Cleric's Windows artifact is NSIS, not Squirrel and not MSIX, and the builder file sets `publish` to null. `electron-updater` is a desktop dependency as of phase 1 of `docs/design/auto-updater.md`. It is not a widget catalog client. That updater is a separate design. It is not one of the phases below.
 
 ## Browsing and installing something new
 
@@ -265,7 +265,7 @@ A preview image, if the index grows one, is an https image with a size cap, no S
 
 Offline, a failed index or revocation fetch is a message on the Overlay tab. Installed widgets keep running. The sandbox was never going to reach the network. No registry file, layout, or widget file is rewritten because a fetch failed. A cached last index can be shown with the time it was fetched. Install from that cache still re-downloads the zip and still checks sha256, so a stale cache cannot install bytes the app has not hashed.
 
-The app updater, which does not exist in this tree, stays a separate design when it is written:
+The app updater is the separate design in `docs/design/auto-updater.md`. Phase 1 is a main-process module. It still follows the split below:
 
 - It updates the AppImage, the NSIS install, or the DMG. It does not install widgets or layouts, and it does not write `registries.json`.
 - It uses a feed that is not the widget index. Electron's built-in `autoUpdater` does not support Linux, and on macOS it requires the app to be signed. The current builder file publishes nothing and signs nothing. An NSIS build is not the Squirrel.Windows or MSIX package that `autoUpdater` documents.

@@ -14,6 +14,8 @@ packages/bot    the headless bot: config, command engine, HTTP API, portal
 
 `packages/bot` does not import `src/main`, `src/renderer`, or Electron. `src/shared` does not import those at runtime either. The window does not import Electron or the main process. `tests/architecture.test.ts` keeps those three rules. A type-only import of the bot snapshot into `src/shared/api.ts` is the IPC contract and stays a type.
 
+The desktop updater lives in `src/main/app-updater.ts`. It is the only file that imports `electron-updater`. `src/shared/app-update.ts` compares versions and decides when a check is allowed. That file does not import Node. The headless bot and the relay do not import either module, and their Docker images do not install `electron-updater`. The updater does not read a feed URL from `settings.json`.
+
 ## Chat platforms
 
 A platform is a `ChatPlatform` (`src/shared/platform/types.ts`): connect, send, delete, timeout, ban, unban, look up a user, and report whether the channel is live. Incoming chat is a `NormalizedChatMessage`. Twitch, YouTube, and Kick each have an adapter in `packages/bot/src/platform/`. `PlatformRegistry` lives in `src/shared/platform/registry.ts`. The desk's `DeskPlatform` shape is `src/shared/platform/desk.ts`. The desk registers Twitch, YouTube, and Kick in `src/main/runtime-core.ts`. Starting the app and sending a chat line walk that list. Twitch IRC, EventSub, and the YouTube page reader stay behind those adapters. The page reader lives in `src/shared/youtube/page-reader.ts`. Kick chat is not a socket on Kick's side. A relay (`packages/relay`) checks Kick's webhook signature and forwards the event. The desktop and the bot both connect out to that relay. See [kick-relay.md](kick-relay.md).
