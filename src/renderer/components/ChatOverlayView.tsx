@@ -22,6 +22,7 @@ import { OverlayScenePanel } from "./OverlayScenePanel";
 import { OverlayCanvas } from "./OverlayCanvas";
 import { OverlayPackageConfirm } from "./OverlayPackageConfirm";
 import type { PackageConfirmView } from "../../shared/widget-package";
+import type { RegistryUpdate } from "../../shared/widget-registry";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import type { ChatMessage } from "../../shared/types";
 import { CheckRow } from "./CheckRow";
@@ -122,6 +123,8 @@ export function ChatOverlayView({
   const [obs, setObs] = useState<ObsConnectionPublic | null>(null);
   const [liveDrag, setLiveDrag] = useState(LIVE_DRAG_DEFAULT);
   const [packageConfirm, setPackageConfirm] = useState<PackageConfirmView | null>(null);
+  const [registryUpdates, setRegistryUpdates] = useState<RegistryUpdate[]>([]);
+  const [registryNotice, setRegistryNotice] = useState("");
   const [widgetLogs, setWidgetLogs] = useState<{ id: string; level: string; message: string }[]>([]);
   const draftRef = useRef(draft);
   const timer = useRef<number | null>(null);
@@ -426,6 +429,19 @@ export function ChatOverlayView({
     }
   }
 
+  async function checkRegistries(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      const result = await bridge.checkOverlayRegistries();
+      setRegistryUpdates(result.updates);
+      setRegistryNotice(result.notice);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not check for updates.");
+    }
+  }
+
   async function inspectPackage(load: () => Promise<PackageConfirmView | null>): Promise<void> {
     try {
       const view = await load();
@@ -441,6 +457,7 @@ export function ChatOverlayView({
     if (!bridge || !packageConfirm) return;
     try {
       showScreen(await bridge.acceptOverlayPackage(packageConfirm.token, acknowledged));
+      setRegistryUpdates((current) => current.filter((item) => item.id !== packageConfirm.id));
       setPackageConfirm(null);
       setError(null);
     } catch (err) {
@@ -785,6 +802,13 @@ export function ChatOverlayView({
             onImportUrl={(url, digest) => {
               const bridge = api();
               return bridge ? inspectPackage(async () => bridge.inspectOverlayPackageUrl(url, digest)) : Promise.resolve();
+            }}
+            registryUpdates={registryUpdates}
+            registryNotice={registryNotice}
+            onCheckRegistries={checkRegistries}
+            onReviewUpdate={(packageId) => {
+              const bridge = api();
+              return bridge ? inspectPackage(async () => bridge.reviewOverlayRegistryPackage(packageId)) : Promise.resolve();
             }}
             onExportLayout={async () => {
               const bridge = api();

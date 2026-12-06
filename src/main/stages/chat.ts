@@ -33,7 +33,9 @@ import { importLayoutMedia, serveLayoutMedia } from "../overlay-media";
 import { ObsClient, type ObsWire } from "../obs/client";
 import { loadObsConnection, saveObsConnection, type ObsConnectionPatch } from "../obs/file";
 import { OverlayLayouts, readOverlayLayout } from "../overlay-layout";
-import { PackageDesk, readInstalledPackageIds } from "../widget-packages";
+import { listInstalledPackages, PackageDesk, readInstalledPackageIds, type PackageFetcher } from "../widget-packages";
+import { FileWidgetRegistry, checkRegistries, defaultRegistryFetcher, loadRegistryFile, registryPath } from "../widget-registry";
+import type { RegistryEntry, RegistryUpdate } from "../../shared/widget-registry";
 import { WidgetHost } from "../widget-host";
 import { buildChatOverlayPage } from "../chat/page";
 import type { AppContext, StageModule } from "./types";
@@ -82,6 +84,7 @@ export class ChatOverlayEngine {
   private saving: Promise<void> = Promise.resolve();
   private readonly packages: PackageDesk;
   private readonly widgets: WidgetHost;
+  private registryOffers = new Map<string, RegistryEntry>();
 
   constructor(
     private readonly ctx: AppContext,
@@ -451,6 +454,30 @@ export class ChatOverlayEngine {
   inspectOverlayPackageUrl(url: string, expected: string) {
     this.requireLayout();
     return this.packages.inspectUrl(url, expected);
+  }
+
+  checkOverlayRegistries(fetcher: PackageFetcher = defaultRegistryFetcher()): Promise<{ updates: RegistryUpdate[]; notice: string }> {
+    this.requireLayout();
+    const dir = path.dirname(this.ctx.settings.file);
+    const loaded = loadRegistryFile(registryPath(dir));
+    if (loaded.sources.length === 0) {
+      this.registryOffers.clear();
+      return Promise.resolve({ updates: [], notice: loaded.notice || "No registries are configured." });
+    }
+    return checkRegistries(loaded.sources, listInstalledPackages(dir), fetcher).then((result) => {
+      this.registryOffers = new Map(result.offers.map((entry) => [entry.id, entry]));
+      const matched = result.updates.length === 0 && !loaded.notice && !result.notice ? "Installed packages match the registries." : "";
+      return { updates: result.updates, notice: [loaded.notice, result.notice, matched].filter(Boolean).join(" ") };
+    });
+  }
+
+  reviewOverlayRegistryPackage(packageId: string, fetcher: PackageFetcher = defaultRegistryFetcher()) {
+    this.requireLayout();
+    const entry = this.registryOffers.get(packageId);
+    if (!entry) throw new Error("Check for updates before installing one.");
+    return new FileWidgetRegistry({ id: entry.id }, fetcher).fetch(entry).then((bytes) => {
+      return this.packages.inspectBytes(Buffer.from(bytes), "widget", entry.sha256);
+    });
   }
 
   async acceptOverlayPackage(token: string, acknowledged: boolean): Promise<OverlayLayoutScreen> {

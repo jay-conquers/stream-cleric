@@ -474,6 +474,14 @@ function requireFormatVersion(value: unknown): void {
   if (value !== 1) throw new Error(`formatVersion ${shown(value)} is not supported.`);
 }
 
+export function validPackageId(id: string): boolean {
+  return !packageIdProblem(id);
+}
+
+export function validSemver(value: string): boolean {
+  return SEMVER.test(value);
+}
+
 function packageIdProblem(id: string): boolean {
   return !PACKAGE_ID.test(id) || !id.includes(".") || id.startsWith("builtin");
 }
