@@ -122,6 +122,7 @@ export function ChatOverlayView({
   const [obs, setObs] = useState<ObsConnectionPublic | null>(null);
   const [liveDrag, setLiveDrag] = useState(LIVE_DRAG_DEFAULT);
   const [packageConfirm, setPackageConfirm] = useState<PackageConfirmView | null>(null);
+  const [widgetLogs, setWidgetLogs] = useState<{ id: string; level: string; message: string }[]>([]);
   const draftRef = useRef(draft);
   const timer = useRef<number | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
@@ -146,6 +147,9 @@ export function ChatOverlayView({
       }).catch(() => undefined);
       void bridge.obsConnection().then((status) => {
         if (!stop) setObs(status);
+      }).catch(() => undefined);
+      void bridge.overlayWidgetLogs().then((rows) => {
+        if (!stop) setWidgetLogs(rows);
       }).catch(() => undefined);
     };
     pull();
@@ -753,6 +757,21 @@ export function ChatOverlayView({
             onTimer={commandTimer}
             onPickMedia={pickMedia}
             onPreviewTest={previewTest}
+            onPreviewAudio={(on) => {
+              const bridge = api();
+              if (!bridge) return;
+              void bridge.previewOverlayAudio(on).catch((err: unknown) => {
+                setError(err instanceof Error ? err.message : "Could not change preview audio.");
+              });
+            }}
+            onWidgetButton={(widgetId, fieldId) => {
+              const bridge = api();
+              if (!bridge) return;
+              void bridge.pressOverlayWidgetButton(widgetId, fieldId).catch((err: unknown) => {
+                setError(err instanceof Error ? err.message : "Could not press that button.");
+              });
+            }}
+            widgetLogs={widgetLogs}
             packages={layoutScreen.packages ?? []}
             onAddPackage={addPackage}
             onImportFile={() => {

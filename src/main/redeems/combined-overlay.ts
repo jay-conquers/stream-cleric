@@ -1,6 +1,7 @@
 import { ACTION_KIND_LABELS } from "../../shared/actions-form";
 import { overlayAsset } from "../../shared/overlay-address";
 import type { LayoutMessage, ResolvedLayout, ResolvedWidget } from "../../shared/overlay-layout";
+import { widgetBridgeJs } from "../widget-bridge";
 
 export type OverlayLayer = "both" | "chat" | "alerts" | "tts";
 
@@ -107,12 +108,14 @@ window.__layoutSpeechFrame = true;
   }
   var editorPreview = false;
   var pinnedLayout = false;
+  var audioOwner = false;
   try {
     var search = new URLSearchParams(location.search);
     editorPreview = search.get("editor") === "1";
     pinnedLayout = search.has("layout");
   } catch (err) {}
   function setAudioOwner(owner) {
+    audioOwner = !!owner;
     if (editorPreview) return;
     if (owner) restoreOutputs();
     else muteOutputs();
@@ -377,6 +380,12 @@ window.__layoutSpeechFrame = true;
     for (var i = 0; i < list.length; i++) {
       var widget = list[i];
       if (!widget || hostTypes[widget.type]) continue;
+      if (widget.packageId) {
+        try {
+          if (paintPackage(widget)) seen[widget.id] = 1;
+        } catch (err) {}
+        continue;
+      }
       seen[widget.id] = 1;
       var el = document.getElementById("widget-" + widget.id);
       if (!el) {
@@ -395,6 +404,7 @@ window.__layoutSpeechFrame = true;
       var child = kids[j];
       var id = child.id.slice(7);
       if (seen[id]) continue;
+      forgetWidget(id);
       mediaStop(child.querySelector("video"));
       root.removeChild(child);
     }
@@ -538,6 +548,7 @@ window.__layoutSpeechFrame = true;
     shownLayout = layout;
     paintBuiltins(layout);
   }
+  ${widgetBridgeJs}
   applyLayout(${initial});
   var editorQuery = "";
   var layoutQuery = "";
@@ -548,9 +559,28 @@ window.__layoutSpeechFrame = true;
     if (pin) layoutQuery = (editorQuery ? "&" : "?") + "layout=" + encodeURIComponent(pin);
   } catch (err) {}
   var socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + socketPath + editorQuery + layoutQuery);
+  socket.onopen = function () {
+    try { flushWidgetQueue(); } catch (err) {}
+  };
   socket.onmessage = function (event) {
     var payload;
     try { payload = JSON.parse(event.data); } catch (err) { return; }
+    if (payload && payload.type === "preview-audio") {
+      previewSounds = payload.on === true;
+      if (editorPreview) {
+        if (previewSounds) restoreOutputs();
+        else muteOutputs();
+      }
+      return;
+    }
+    if (payload && payload.type === "widget-play") {
+      try { playWidgetSound(payload); } catch (err) {}
+      return;
+    }
+    if (payload && payload.type === "widget-down") {
+      try { deliverWidget(payload); } catch (err) {}
+      return;
+    }
     if (payload && payload.type === "audio-owner") {
       setAudioOwner(payload.owner === true);
       return;

@@ -58,14 +58,14 @@ describe("package confirmation", () => {
         permissions: [],
         files: ["manifest.json", "widget.js"],
         sha256: "ab".repeat(32),
-        note: "This package is installed and does not run.",
+        note: "This package runs in a sandbox on the overlay. It cannot reach the network, other widgets, or files on this computer.",
         needsLicenseAck: true,
       },
       onAccept: async () => undefined,
       onCancel: () => undefined,
     }));
     expect(html).toContain("No license declared");
-    expect(html).toContain("This package is installed and does not run.");
+    expect(html).toContain("This package runs in a sandbox on the overlay.");
     expect(html).toContain("manifest.json");
     expect(html).toContain("ab".repeat(32));
     expect(html).toContain("disabled");
@@ -83,7 +83,7 @@ describe("widget package import", () => {
     const view = desk.inspectBytes(widgetZip({ license: "MIT" }, { js: source }), "widget");
     expect(view.sha256).toMatch(/^[a-f0-9]{64}$/);
     expect(view.files).toContain("widget.js");
-    expect(view.note).toMatch(/does not run/);
+    expect(view.note).toMatch(/sandbox/);
     expect(JSON.stringify(view)).not.toContain(dir);
     const installed = await desk.accept(view.token, false, []);
     expect(installed.packages).toEqual([{ id: "example.goal-bar", version: "1.2.0" }]);
@@ -194,7 +194,7 @@ describe("widget package import", () => {
 });
 
 describe("layout package round trip", () => {
-  it("imports a layout, keeps the position, and does not run the package", async () => {
+  it("imports a layout, keeps the position, and leaves package code in its sandbox", async () => {
     const started = await start();
     const bytes = widgetZip({}, { js: 'throw new Error("package code ran");\n' });
     expect(() => started.engine.inspectOverlayPackageBytes(bytes, "widget")).toThrow(/layout editor is off/);
@@ -202,7 +202,7 @@ describe("layout package round trip", () => {
     await started.engine.adoptOverlayLayout("default");
     const packed = layoutZip();
     const view = started.engine.inspectOverlayPackageBytes(packed.bytes, "layout");
-    expect(view.note).toMatch(/does not run/);
+    expect(view.note).toMatch(/sandbox/);
     expect(view.note).toMatch(/default/);
     expect(view.files.some((file) => file.endsWith("tts.json") || file.endsWith("chat-overlay.json"))).toBe(false);
     const screen = await started.engine.acceptOverlayPackage(view.token, true);
@@ -272,12 +272,15 @@ describe("package shell", () => {
     const script = layoutShellScript("/ws/layout", message);
     expect(script).toContain("This package does not run.");
     expect(script).toContain("Package not installed.");
+    expect(script).toContain('setAttribute("sandbox", "allow-scripts")');
+    expect(script).toContain("/overlay/widget/");
+    expect(script).not.toContain("allow-same-origin");
     expect(script).not.toContain("widget.js");
-    expect(script).not.toContain("/overlay/widget");
     expect(script).not.toContain(".play(");
+    expect(script).not.toContain("innerHTML");
+    expect(() => new Function(script)).not.toThrow();
     const html = buildLayoutShell({ alertsHtml: buildAlertsPage(VERSION).html, message });
     expect(html.match(/<iframe/g)).toHaveLength(1);
-    expect(html).not.toContain("/overlay/widget");
     for (const file of [
       "src/main/widget-packages.ts",
       "src/main/zip-package.ts",

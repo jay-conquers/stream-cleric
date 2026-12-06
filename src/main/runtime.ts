@@ -243,6 +243,18 @@ export class Runtime extends RuntimeBot {
     this.chat().previewOverlayTest(kind, onStream);
   }
 
+  previewOverlayAudio(on: boolean): void {
+    this.chat().previewOverlayAudio(on);
+  }
+
+  pressOverlayWidgetButton(widgetId: string, fieldId: string): void {
+    this.chat().pressOverlayWidgetButton(widgetId, fieldId);
+  }
+
+  overlayWidgetLogs(): { id: string; level: "info" | "warn" | "error"; message: string }[] {
+    return this.chat().overlayWidgetLogs();
+  }
+
   importOverlayMedia(source: string, kind: "image" | "video" | "sound"): Promise<string> {
     return this.chat().importOverlayMedia(source, kind);
   }

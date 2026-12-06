@@ -63,7 +63,7 @@ export function readLayoutMedia(dir: string, id: string): { bytes: Buffer; mime:
   }
   if (!stat.isFile() || stat.size <= 0 || stat.size > LAYOUT_VIDEO_BYTES) return null;
   const bytes = fs.readFileSync(real);
-  const mime = sniffImage(bytes) ?? sniffVideo(bytes);
+  const mime = sniffImage(bytes) ?? sniffVideo(bytes) ?? sniffAudio(bytes);
   return mime ? { bytes, mime } : null;
 }
 

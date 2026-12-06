@@ -235,6 +235,34 @@ describe("overlay loopback guard", () => {
         },
       });
       expect(upgrade.status).toBe(403);
+      const widgetId = "11111111-1111-4111-8111-111111111111";
+      const opaqueRecent = await rawRequest(port, {
+        path: "/api/chat/recent",
+        headers: { Host: `127.0.0.1:${port}`, Origin: "null" },
+      });
+      expect(opaqueRecent.status).toBe(403);
+      const opaqueAsset = await rawRequest(port, {
+        path: `/overlay/widget/${widgetId}/asset/assets%2Fbeep.wav`,
+        headers: { Host: `127.0.0.1:${port}`, Origin: "null" },
+      });
+      expect(opaqueAsset.status).toBe(403);
+      const opaqueDocument = await rawRequest(port, {
+        path: `/overlay/widget/${widgetId}`,
+        headers: { Host: `127.0.0.1:${port}`, Origin: "null" },
+      });
+      expect(opaqueDocument.status).not.toBe(403);
+      const opaqueSocket = await rawRequest(port, {
+        path: "/ws/layout",
+        headers: {
+          Host: `127.0.0.1:${port}`,
+          Origin: "null",
+          Connection: "Upgrade",
+          Upgrade: "websocket",
+          "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+          "Sec-WebSocket-Version": "13",
+        },
+      });
+      expect(opaqueSocket.status).toBe(403);
     } finally {
       await server.stop();
     }

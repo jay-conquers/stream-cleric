@@ -164,7 +164,7 @@ export interface OverlayLayoutScreen {
   layout: ResolvedLayout | null;
   layouts: { id: string; name: string }[];
   scenes: SceneMap | null;
-  /** Installed packages. Empty when the layout editor is off. Package code does not run. */
+  /** Installed packages. Empty when the layout editor is off. Package code runs only in its sandbox. */
   packages?: InstalledPackageSummary[];
 }
 

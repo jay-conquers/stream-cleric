@@ -200,7 +200,9 @@ describe("preview test delivery", () => {
     expect(html).toContain(">Speech<");
     expect(html).toContain(">Chat line<");
     expect(html).toContain("Also show on the stream");
+    expect(html).toContain("Play sounds in the preview");
     expect(html).not.toMatch(/data-testid="preview-on-stream"[^>]*checked/);
+    expect(html).not.toMatch(/data-testid="preview-sounds"[^>]*checked/);
     expect(html).not.toMatch(/data-testid="live-drag"[^>]*checked/);
   });
 });

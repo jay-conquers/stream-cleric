@@ -6,6 +6,7 @@ import { brand } from "../shared/brand";
 import type { ChatMessage } from "../shared/types";
 import type { Logger } from "./logger";
 import { isAllowedOverlayOrigin, isLoopbackHost } from "./loopback-guard";
+import { widgetNavigationAllowed } from "../shared/widget-sandbox";
 
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_CLIENTS = 40;
@@ -41,6 +42,7 @@ export class OverlayServer {
   private routes: OverlayRoute[] = [];
   private prefixes: OverlayRoute[] = [];
   private textListeners = new Set<(text: string) => void>();
+  private layoutTextListeners = new Set<(clientId: string, text: string) => void>();
   private openListeners = new Set<(pathname: string, info: SocketOpenInfo) => void>();
   private closeListeners = new Set<(pathname: string, info: SocketOpenInfo) => void>();
 
@@ -83,6 +85,12 @@ export class OverlayServer {
   onClientText(listener: (text: string) => void): () => void {
     this.textListeners.add(listener);
     return () => this.textListeners.delete(listener);
+  }
+
+  /** Text from one `/ws/layout` page. The events socket stays silent. */
+  onLayoutText(listener: (clientId: string, text: string) => void): () => void {
+    this.layoutTextListeners.add(listener);
+    return () => this.layoutTextListeners.delete(listener);
   }
 
   async start(preferredPort: number): Promise<number> {
@@ -196,7 +204,21 @@ export class OverlayServer {
   private allowRequest(req: IncomingMessage, res: ServerResponse): boolean {
     const host = typeof req.headers.host === "string" ? req.headers.host : undefined;
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-    if (!isLoopbackHost(host) || !isAllowedOverlayOrigin(origin, this.port)) {
+    if (!isLoopbackHost(host)) {
+      sendText(res, 403, "Forbidden");
+      return false;
+    }
+    // A sandboxed widget frame has an opaque origin. Only its document GET is
+    // let through. Asset paths, the chat API, and every other route stay closed.
+    const method = (req.method ?? "GET").toUpperCase();
+    let pathname = "/";
+    try {
+      pathname = new URL(req.url ?? "/", `http://${this.host}`).pathname;
+    } catch {
+      pathname = "/";
+    }
+    if (widgetNavigationAllowed(method, pathname, origin)) return true;
+    if (!isAllowedOverlayOrigin(origin, this.port)) {
       sendText(res, 403, "Forbidden");
       return false;
     }
@@ -244,7 +266,11 @@ export class OverlayServer {
         `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
     );
     const client = new WsClient(socket, (text) => {
-      if (url.pathname === "/ws/events" || url.pathname === "/ws/layout") return;
+      if (url.pathname === "/ws/events") return;
+      if (url.pathname === "/ws/layout") {
+        for (const listener of this.layoutTextListeners) listener(client.id, text);
+        return;
+      }
       for (const listener of this.textListeners) listener(text);
     });
     client.id = crypto.randomUUID();
