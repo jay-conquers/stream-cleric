@@ -1,6 +1,6 @@
 # Overlay widgets and layout editor
 
-**Status: decisions accepted, not built.** The owner accepted the decisions in [Decisions](#decisions) on 6 December 2026, including scene switching on the one overlay URL. This document is still a design. It does not change the app, and nothing in the phased plan should be built until this revision is accepted too.
+**Status: accepted.** The owner accepted every decision in [Decisions](#decisions) on 6 December 2026, including scene switching on the one overlay URL, where a shared widget moves, and which source plays audio. There are no open questions. This document does not change the app.
 
 Read on 6 December 2026 against Stream Cleric 0.18.0. The StreamElements pages and the obs-websocket pages cited in [Sources](#sources) were read the same day. Where two of those pages disagree, both are named and the disagreement is left in place.
 
@@ -910,7 +910,7 @@ Phase 8 is split so a reviewer can look at a rejected zip without also reviewing
 
 ## Decisions
 
-Accepted 6 December 2026. These replace the open questions from the first draft.
+Accepted 6 December 2026. These replace every open question from the drafts.
 
 | # | Decision |
 |---|---|
@@ -929,11 +929,8 @@ Accepted 6 December 2026. These replace the open questions from the first draft.
 | 13 | **Update the stream while dragging** defaults off. |
 | 14 | The now-playing widget is in the 1.0 library. Sound Timer audio still plays with no widget. |
 | 15 | Phase 3 renames the tab label to "Overlay". The id stays `overlay`. |
-
-## Open questions
-
-1. **Moving a shared widget.** A move applies only to the layout that is open, and **Use this position on every layout** is a separate action. Duplicate layout copies positions, so a new layout is not unplaced. The alternative is that every move updates every layout that includes the widget. Recommendation: keep the move on the current layout. Scenes such as a full-screen break and a live scene usually want the chat box in different places, and a global move would surprise the one that is not on screen.
-2. **Pinned-only audio.** The unpinned `/overlay` source owns audio. If none is connected, the oldest pinned `?layout=` source becomes the owner so a pinned-only setup is not silent. The alternative is that pinned sources never play audio, and the docs require the main URL for sound. Recommendation: the oldest-pinned fallback. A streamer who only pins sources still hears alerts, and connecting the main source takes audio back without replaying the current item.
+| 16 | Moving a shared widget changes only the layout that is open. **Use this position on every layout** is a separate action: it clears the other layouts' overrides and writes the shared transform. A move does not reposition that widget on every layout. |
+| 17 | The unpinned `/overlay` source owns alert, speech, Sound Timer, and play-sound audio. If no unpinned source is connected, the oldest pinned `?layout=` source takes audio. When the unpinned source connects, it takes audio back and pinned sources return to volume 0, without replaying the current item. `editor=1` never owns audio. |
 
 ## Sources
 
