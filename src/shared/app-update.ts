@@ -99,9 +99,13 @@ export function updateBlockedReason(flags: StreamLiveFlags): string | null {
   return null;
 }
 
-/** Shown when the platform flags are clear and OBS was not connected. */
+/**
+ * Shown whenever OBS is not connected.
+ * A platform that is live still blocks the buttons, so that case does not say a click can restart.
+ */
 export function obsUncheckedNote(flags: StreamLiveFlags): string | null {
-  if (updateBlockedReason(flags) || flags.obs) return null;
+  if (flags.obs) return null;
+  if (flags.twitchLive || flags.youtubeLive || flags.kickLive) return "OBS was not checked.";
   return "OBS was not checked. A stream that is live only inside OBS can still be restarted from a click.";
 }
 

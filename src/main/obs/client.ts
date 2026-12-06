@@ -226,11 +226,11 @@ export class ObsClient {
       return;
     }
     if (eventType === "StreamStateChanged") {
-      this.noteStream(outputLive(body));
+      if (outputAnswered(body)) this.noteStream(outputLive(body));
       return;
     }
     if (eventType === "RecordStateChanged") {
-      this.noteRecord(outputLive(body));
+      if (outputAnswered(body)) this.noteRecord(outputLive(body));
       return;
     }
     if (eventType === "SceneNameChanged") {
@@ -299,17 +299,19 @@ const ACTIVE_OUTPUT = new Set([
   "OBS_WEBSOCKET_OUTPUT_STARTING",
   "OBS_WEBSOCKET_OUTPUT_STARTED",
   "OBS_WEBSOCKET_OUTPUT_RECONNECTING",
+  "OBS_WEBSOCKET_OUTPUT_RECONNECTED",
   "OBS_WEBSOCKET_OUTPUT_PAUSED",
   "OBS_WEBSOCKET_OUTPUT_RESUMED",
 ]);
 
-/** A stream or recording that is on, starting, reconnecting, or paused. */
+/** A reply that actually names the output. An empty body does not mean idle. */
 function outputAnswered(body: Record<string, unknown>): boolean {
-  return "outputActive" in body || "outputState" in body || "outputPaused" in body;
+  return "outputActive" in body || "outputState" in body || "outputPaused" in body || "outputReconnecting" in body;
 }
 
+/** Active, paused, reconnecting, or just reconnected. Stopping and stopped are idle unless a flag says otherwise. */
 function outputLive(body: Record<string, unknown>): boolean {
-  if (body.outputPaused === true) return true;
+  if (body.outputPaused === true || body.outputReconnecting === true) return true;
   const state = typeof body.outputState === "string" ? body.outputState : "";
   if (ACTIVE_OUTPUT.has(state)) return true;
   return body.outputActive === true;

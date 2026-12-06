@@ -126,8 +126,12 @@ describe("versions and stream gates", () => {
       expect(updateActionProblem({ action: "restart", userRequested: true, mode, live: flags })).toBeTruthy();
     }
     expect(updateActionProblem({ action: "restart", userRequested: true, mode, live: quietStream() })).toBeNull();
-    expect(obsUncheckedNote(quietStream())).toMatch(/OBS was not checked/);
+    expect(obsUncheckedNote(quietStream())).toMatch(/can still be restarted/);
+    expect(obsUncheckedNote(live({ twitchLive: true }))).toBe("OBS was not checked.");
+    expect(obsUncheckedNote(live({ youtubeLive: true }))).toBe("OBS was not checked.");
+    expect(obsUncheckedNote(live({ kickLive: true }))).toBe("OBS was not checked.");
     expect(obsUncheckedNote(live({ obs: { streaming: false, recording: false } }))).toBeNull();
+    expect(obsUncheckedNote(live({ twitchLive: true, obs: { streaming: true, recording: false } }))).toBeNull();
     expect(finishQuit()).toEqual({ installed: false, reason: "Quit does not install an update." });
   });
 
