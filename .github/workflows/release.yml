@@ -1,0 +1,179 @@
+# Stable tags only. Pull requests and main stay in appimage.yml with
+# --publish never. A prerelease tag skips these jobs. This workflow does
+# not push Docker images and does not make the app check for updates.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node scripts/prepare-release.mjs --check-tag >> "$GITHUB_OUTPUT"
+
+  appimage:
+    needs: gate
+    if: ${{ needs.gate.outputs.version != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Refuse a tag that is not package.json
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+        run: node scripts/prepare-release.mjs --expect-version
+      - name: Install
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Package the AppImage without uploading
+        run: npx electron-builder --linux AppImage --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric
+      - name: Require latest-linux.yml and refuse latest-mac.yml
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+        run: node scripts/prepare-release.mjs --require-channel linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            release/StreamCleric-*.AppImage
+            release/latest-linux.yml
+          if-no-files-found: error
+
+  windows:
+    needs: gate
+    if: ${{ needs.gate.outputs.version != '' }}
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Refuse a tag that is not package.json
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+        run: node scripts/prepare-release.mjs --expect-version
+      - name: Install
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Package the NSIS installer without uploading
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --win nsis --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric
+      - name: Require latest.yml and refuse latest-mac.yml
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+        run: node scripts/prepare-release.mjs --require-channel win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            release/StreamCleric-*-win-*.exe
+            release/latest.yml
+          if-no-files-found: error
+
+  macos:
+    needs: gate
+    if: ${{ needs.gate.outputs.version != '' }}
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Refuse a tag that is not package.json
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+        run: node scripts/prepare-release.mjs --expect-version
+      - name: Install
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Package the DMG without uploading
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --mac dmg --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric
+      - name: Require the DMG and refuse latest-mac.yml
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+        run: node scripts/prepare-release.mjs --require-channel mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: release/StreamCleric-*-mac-*.dmg
+          if-no-files-found: error
+
+  publish:
+    needs: [gate, appimage, windows, macos]
+    if: ${{ needs.gate.outputs.version != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: collected
+      - name: Check hashes and write SHA256SUMS.txt
+        env:
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+        run: node scripts/prepare-release.mjs --dir collected --expect-version
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          node scripts/prepare-release.mjs --dir collected --expect-version
+          tag="v${RELEASE_VERSION}"
+          gh release create "$tag" \
+            --verify-tag \
+            --repo jay-conquers/stream-cleric \
+            --target "$GITHUB_SHA" \
+            --title "$tag" \
+            --notes "Stream Cleric ${RELEASE_VERSION}" \
+            "collected/StreamCleric-${RELEASE_VERSION}.AppImage" \
+            "collected/StreamCleric-${RELEASE_VERSION}-win-x64.exe" \
+            "collected/StreamCleric-${RELEASE_VERSION}-mac-arm64.dmg" \
+            "collected/SHA256SUMS.txt" \
+            "collected/latest.yml" \
+            "collected/latest-linux.yml"

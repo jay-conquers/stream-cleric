@@ -63,5 +63,12 @@ mac:
   gatekeeperAssess: false
   forceCodeSigning: false
   artifactName: StreamCleric-${version}-mac-${arch}.${ext}
+# The unsigned DMG is not an update. This stays false so the target does not
+# write latest-mac.yml. A signed zip is a later phase.
+dmg:
+  writeUpdateInfo: false
 beforePack: scripts/generate-icons.cjs
+# Null so a laptop or a pull request cannot publish. The tag workflow passes
+# the GitHub provider on its electron-builder command and still passes
+# --publish never. scripts/prepare-release.mjs checks the files first.
 publish: null
