@@ -151,7 +151,7 @@ export class ActionRunner {
     if (decision.type === "trip") {
       this.breaker = true;
       this.remember("", event.kind, "", "paused");
-      this.disable(raw, file);
+      this.chain = this.chain.then(() => this.disable(raw, file));
       this.deps.log.info("actions paused", { reason: "rate" });
       return;
     }
@@ -185,12 +185,12 @@ export class ActionRunner {
     }
   }
 
-  private disable(raw: unknown, file: string): void {
+  private async disable(raw: unknown, file: string): Promise<void> {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
     const row = raw as { version?: unknown };
     if (typeof row.version === "number" && (!Number.isInteger(row.version) || row.version > ACTIONS_VERSION)) return;
     try {
-      writePrivateJson(file, { ...row, enabled: false });
+      await writePrivateJson(file, { ...row, enabled: false });
     } catch (err) {
       this.deps.log.error("action pause failed", { message: redactError(err) });
     }

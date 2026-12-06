@@ -1,0 +1,269 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  blockReplaceUntil,
+  enqueueDurableWrite,
+  flushDurableWrites,
+  setDurablePerformer,
+  writeAtomically,
+  writeExclusively,
+  type DiskOps,
+  type FileOpener,
+} from "../src/shared/durable-write";
+import { writePrivateJson } from "../src/shared/private-file";
+import { bindQuitFlush, type QuitApp } from "../src/main/quit-saves";
+import { expectPrivateMode } from "./expect-mode";
+
+afterEach(() => {
+  setDurablePerformer(null);
+});
+
+function tempDir(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "cleric-durable-"));
+}
+
+function recordingOps(options?: { failSync?: boolean; shortWrite?: boolean; exists?: boolean }): { ops: DiskOps; calls: string[] } {
+  const calls: string[] = [];
+  let created = false;
+  const handle: FileOpener = {
+    write: async (data, offset = 0) => {
+      calls.push("write");
+      if (options?.shortWrite) return { bytesWritten: Math.min(1, data.length - offset) };
+      return { bytesWritten: data.length - offset };
+    },
+    sync: async () => {
+      calls.push("sync");
+      if (options?.failSync) throw new Error("disk stalled");
+    },
+    close: async () => {
+      calls.push("close");
+    },
+  };
+  const ops: DiskOps = {
+    mkdir: async () => {
+      calls.push("mkdir");
+    },
+    open: async (_file, flags) => {
+      calls.push(`open:${flags}`);
+      if (flags === "wx" && (options?.exists || created)) {
+        const error = new Error("exists") as NodeJS.ErrnoException;
+        error.code = "EEXIST";
+        throw error;
+      }
+      created = true;
+      return handle;
+    },
+    chmod: async () => {
+      calls.push("chmod");
+    },
+    rename: async () => {
+      calls.push("rename");
+    },
+  };
+  return { ops, calls };
+}
+
+describe("durable saves", () => {
+  it("writes the newest queued save after the one already in flight, and drops the one in between", async () => {
+    const seen: string[] = [];
+    const settled: string[] = [];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let started = 0;
+    setDurablePerformer(async (request) => {
+      started += 1;
+      if (started === 1) await gate;
+      seen.push(request.data.toString("utf8"));
+    });
+    const file = path.join(tempDir(), "settings.json");
+    const first = enqueueDurableWrite(file, Buffer.from("A")).then(() => settled.push("A"));
+    for (let i = 0; i < 5 && started === 0; i += 1) await Promise.resolve();
+    expect(started).toBe(1);
+    const second = enqueueDurableWrite(file, Buffer.from("B")).then(() => settled.push("B"));
+    const third = enqueueDurableWrite(file, Buffer.from("C")).then(() => settled.push("C"));
+    release();
+    await Promise.all([first, second, third]);
+    expect(seen).toEqual(["A", "C"]);
+    expect(settled).toEqual(["A", "B", "C"]);
+  });
+
+  it("fsyncs a temp file before renaming it, and leaves the previous file when fsync fails", async () => {
+    const stalled = recordingOps({ failSync: true });
+    await expect(writeAtomically("/settings.json", Buffer.from("{}\n"), stalled.ops)).rejects.toThrow(/disk stalled/);
+    expect(stalled.calls).toEqual(["mkdir", "open:w", "write", "sync", "close"]);
+
+    const ok = recordingOps();
+    await writeAtomically("/settings.json", Buffer.from("{}\n"), ok.ops);
+    expect(ok.calls).toEqual(["mkdir", "open:w", "write", "sync", "close", "chmod", "rename", "chmod"]);
+
+    const parts = recordingOps({ shortWrite: true });
+    await writeAtomically("/settings.json", Buffer.from("abc"), parts.ops);
+    expect(parts.calls.filter((call) => call === "write")).toHaveLength(3);
+
+    const dir = tempDir();
+    const file = path.join(dir, "settings.json");
+    fs.writeFileSync(file, "previous\n");
+    const disk = recordingOps({ failSync: true });
+    await expect(writeAtomically(file, Buffer.from("next\n"), disk.ops)).rejects.toThrow(/disk stalled/);
+    expect(disk.calls).not.toContain("rename");
+    expect(fs.readFileSync(file, "utf8")).toBe("previous\n");
+  });
+
+  it("keeps private json as pretty text with a trailing newline and mode 0600", async () => {
+    const dir = tempDir();
+    const file = path.join(dir, "settings.json");
+    await writePrivateJson(file, { twitchChannel: "examplechannel" });
+    expect(fs.readFileSync(file, "utf8")).toBe(`${JSON.stringify({ twitchChannel: "examplechannel" }, null, 2)}\n`);
+    expectPrivateMode(file, 0o600);
+    expectPrivateMode(dir, 0o700);
+    expect(fs.readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("does not coalesce an exclusive create, and a second create fails with EEXIST", async () => {
+    const dir = tempDir();
+    const file = path.join(dir, "settings.json.bak");
+    await writeExclusively(file, Buffer.from("one"));
+    await expect(writeExclusively(file, Buffer.from("two"))).rejects.toMatchObject({ code: "EEXIST" });
+    expect(fs.readFileSync(file, "utf8")).toBe("one");
+
+    const seen: string[] = [];
+    setDurablePerformer(async (request) => {
+      seen.push(request.data.toString("utf8"));
+    });
+    const target = path.join(dir, "copy.bak");
+    await Promise.all([
+      enqueueDurableWrite(target, Buffer.from("A"), { exclusive: true, coalesce: false }),
+      enqueueDurableWrite(target, Buffer.from("B"), { exclusive: true, coalesce: false }),
+    ]);
+    expect(seen).toEqual(["A", "B"]);
+  });
+
+  it("waits to replace a file until its backup has landed, and skips the replace when the backup fails", async () => {
+    const order: string[] = [];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    setDurablePerformer(async (request) => {
+      if (request.exclusive) await gate;
+      order.push(request.exclusive ? "backup" : "replace");
+    });
+    const dir = tempDir();
+    const file = path.join(dir, "settings.json");
+    const backup = enqueueDurableWrite(`${file}.bak`, Buffer.from("old"), { exclusive: true });
+    blockReplaceUntil(file, backup);
+    let replaced = false;
+    const pending = enqueueDurableWrite(file, Buffer.from("new")).then(() => {
+      replaced = true;
+    });
+    await Promise.resolve();
+    expect(replaced).toBe(false);
+    expect(order).toEqual([]);
+    release();
+    await Promise.all([backup, pending]);
+    expect(order).toEqual(["backup", "replace"]);
+
+    setDurablePerformer(async (request) => {
+      if (request.exclusive) throw new Error("could not make a copy");
+      order.push("replaced-anyway");
+    });
+    const next = path.join(dir, "tokens.json");
+    const failed = enqueueDurableWrite(`${next}.bak`, Buffer.from("broken"), { exclusive: true });
+    blockReplaceUntil(next, failed);
+    const replace = enqueueDurableWrite(next, Buffer.from("fresh"));
+    await expect(failed).rejects.toThrow(/could not make a copy/);
+    await expect(replace).rejects.toThrow(/could not make a copy/);
+    expect(order).not.toContain("replaced-anyway");
+  });
+
+  it("flush waits for a save, reports its error, and still finishes the other file", async () => {
+    const dir = tempDir();
+    const good = path.join(dir, "good.json");
+    const bad = path.join(dir, "bad.json");
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    setDurablePerformer(async (request) => {
+      await gate;
+      if (request.file.endsWith("bad.json")) throw new Error("disk stalled");
+      await writeAtomically(request.file, request.data);
+    });
+    const goodSave = enqueueDurableWrite(good, Buffer.from("ok\n"));
+    const badSave = enqueueDurableWrite(bad, Buffer.from("no\n"));
+    const badResult = badSave.then(
+      () => null,
+      (err: unknown) => err,
+    );
+    let flushed = false;
+    const flushing = flushDurableWrites().then(
+      () => {
+        flushed = true;
+      },
+      (err: unknown) => err,
+    );
+    await Promise.resolve();
+    expect(flushed).toBe(false);
+    expect(fs.existsSync(good)).toBe(false);
+    release();
+    const failure = await flushing;
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toMatch(/disk stalled/);
+    await expect(badResult).resolves.toBeInstanceOf(Error);
+    await goodSave;
+    expect(fs.readFileSync(good, "utf8")).toBe("ok\n");
+  });
+
+  it("holds quit until pending saves finish, and a second quit during that wait does not start another flush", async () => {
+    const dir = tempDir();
+    const file = path.join(dir, "settings.json");
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    setDurablePerformer(async (request) => {
+      await gate;
+      await writeAtomically(request.file, request.data);
+    });
+    const pending = enqueueDurableWrite(file, Buffer.from("saved\n"));
+    const listeners: Array<(event: { preventDefault(): void }) => void> = [];
+    let prevented = 0;
+    let quitCount = 0;
+    let drains = 0;
+    const app: QuitApp = {
+      on(_event, listener) {
+        listeners.push(listener);
+      },
+      quit() {
+        quitCount += 1;
+        const event = {
+          preventDefault() {
+            prevented += 1;
+          },
+        };
+        for (const listener of listeners) listener(event);
+      },
+    };
+    bindQuitFlush(app, async () => {
+      drains += 1;
+      await flushDurableWrites();
+    });
+    app.quit();
+    app.quit();
+    expect(quitCount).toBe(2);
+    expect(prevented).toBe(2);
+    expect(drains).toBe(1);
+    expect(fs.existsSync(file)).toBe(false);
+    release();
+    await pending;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(quitCount).toBe(3);
+    expect(prevented).toBe(2);
+    expect(drains).toBe(1);
+    expect(fs.readFileSync(file, "utf8")).toBe("saved\n");
+  });
+});

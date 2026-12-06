@@ -77,7 +77,7 @@ export class BotChat extends BotEditing {
     const botUserId = platform.postingIdentity()?.userId ?? "";
     const now = Date.now();
     const decision = decideChat(this.file, this.memory, line, now, facts, botUserId, message.platform, { chatters: this.rememberChatter(line, now, botUserId) });
-    if (decision.quotes) this.file = this.store.saveConfig({ ...this.file, quotes: decision.quotes });
+    if (decision.quotes) await this.rememberConfig({ ...this.file, quotes: decision.quotes });
     if (decision.lookup) {
       const looked = await platform.builtinLookup(decision.lookup.kind, decision.lookup.login, line.displayName);
       if (looked) decision.say.push(looked.slice(0, 450));
@@ -85,7 +85,7 @@ export class BotChat extends BotEditing {
     if (decision.countCommandId) {
       const command = this.file.commands.find((item) => item.id === decision.countCommandId);
       if (command) command.count += 1;
-      this.file = this.store.saveConfig(this.file);
+      await this.rememberConfig(this.file);
     }
     if (decision.chatLine) {
       const live = liveFlag(platform.liveStatus());

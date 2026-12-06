@@ -6,6 +6,8 @@ import { brand, readBrandEnv } from "../shared/brand";
 import { migrateLegacyHome } from "../shared/migrate-home";
 import { configDir, currentPathHost, electronUserDataDir, fileUrl, usePathHost, type PathHost } from "../shared/paths";
 import { assertAllowedExternal } from "./browser";
+import { flushDurableWrites } from "../shared/durable-write";
+import { bindQuitFlush } from "./quit-saves";
 import { Runtime } from "./runtime";
 import { redactError } from "../shared/redact";
 import { readChatSoundFile } from "./chat-sound-file";
@@ -115,8 +117,17 @@ async function boot(): Promise<void> {
   createWindow(runtime);
   registerIpc(runtime);
   wireChatShortcuts(runtime);
-  app.on("before-quit", () => {
-    void runtime.stop();
+  bindQuitFlush(app, async () => {
+    try {
+      await runtime.stop();
+    } catch (err) {
+      runtime.log.error("shutdown failed", { message: redactError(err) });
+    }
+    try {
+      await flushDurableWrites();
+    } catch (err) {
+      runtime.log.error("could not finish saving", { message: redactError(err) });
+    }
   });
   app.on("window-all-closed", () => app.quit());
 }
@@ -217,7 +228,9 @@ function createWindow(runtime: Runtime): void {
   let timer: NodeJS.Timeout | undefined;
   const remember = () => {
     if (!win || win.isDestroyed()) return;
-    runtime.settings.update({ windowBounds: win.getBounds() });
+    void runtime.settings.update({ windowBounds: win.getBounds() }).catch((err: unknown) => {
+      runtime.log.error("could not save the window position", { message: redactError(err) });
+    });
   };
   const schedule = () => {
     if (timer) clearTimeout(timer);

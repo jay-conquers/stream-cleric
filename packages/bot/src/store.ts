@@ -52,6 +52,8 @@ export class BotStore {
   readonly kickTokenFile: string;
   readonly kickRelayFile: string;
   readonly enabledPlatformsFile: string;
+  /** Newest Google client, including a save that has not reached disk yet. */
+  private googleHeld: GoogleClientFile | null = null;
 
   constructor(
     dir: string,
@@ -84,18 +86,23 @@ export class BotStore {
     return enabled.length > 0 ? enabled : ["twitch"];
   }
 
-  saveEnabledPlatforms(ids: readonly string[]): void {
-    this.writeStored(this.enabledPlatformsFile, { enabled: [...ids] });
+  saveEnabledPlatforms(ids: readonly string[]): Promise<void> {
+    return this.writeStored(this.enabledPlatformsFile, { enabled: [...ids] });
   }
 
   loadConfig(): BotFile {
     return normalizeBotFile(this.readStored(this.configFile, "a fresh bot setup"));
   }
 
-  saveConfig(file: BotFile): BotFile {
+  /** Normalized file plus the save. The file object is ready before the disk write finishes. */
+  queueConfig(file: BotFile): { next: BotFile; pending: Promise<void> } {
     const next = normalizeBotFile(file);
-    this.writeStored(this.configFile, next);
-    return next;
+    return { next, pending: this.writeStored(this.configFile, next) };
+  }
+
+  saveConfig(file: BotFile): Promise<BotFile> {
+    const queued = this.queueConfig(file);
+    return queued.pending.then(() => queued.next);
   }
 
   loadTokens(): BotTokens | null {
@@ -116,8 +123,8 @@ export class BotStore {
     };
   }
 
-  saveTokens(tokens: BotTokens): void {
-    this.writeStored(this.tokenFile, tokens);
+  saveTokens(tokens: BotTokens): Promise<void> {
+    return this.writeStored(this.tokenFile, tokens);
   }
 
   clearTokens(): void {
@@ -128,8 +135,8 @@ export class BotStore {
     return readYoutubeTokens(this.readStored(this.youtubeTokenFile, "a signed-out bot"));
   }
 
-  saveYoutubeTokens(tokens: YoutubeBotTokens): void {
-    this.writeStored(this.youtubeTokenFile, tokens);
+  saveYoutubeTokens(tokens: YoutubeBotTokens): Promise<void> {
+    return this.writeStored(this.youtubeTokenFile, tokens);
   }
 
   clearYoutubeTokens(): void {
@@ -140,16 +147,16 @@ export class BotStore {
     return this.loadTokenRecord(this.readStored(this.deskTwitchTokenFile, "a signed-out session"));
   }
 
-  saveDeskTwitchTokens(tokens: BotTokens): void {
-    this.writeStored(this.deskTwitchTokenFile, tokens);
+  saveDeskTwitchTokens(tokens: BotTokens): Promise<void> {
+    return this.writeStored(this.deskTwitchTokenFile, tokens);
   }
 
   loadDeskYoutubeTokens(): YoutubeBotTokens | null {
     return readYoutubeTokens(this.readStored(this.deskYoutubeTokenFile, "a signed-out session"));
   }
 
-  saveDeskYoutubeTokens(tokens: YoutubeBotTokens): void {
-    this.writeStored(this.deskYoutubeTokenFile, tokens);
+  saveDeskYoutubeTokens(tokens: YoutubeBotTokens): Promise<void> {
+    return this.writeStored(this.deskYoutubeTokenFile, tokens);
   }
 
   clearDeskYoutubeTokens(): void {
@@ -157,6 +164,7 @@ export class BotStore {
   }
 
   loadGoogleClient(): GoogleClientFile {
+    if (this.googleHeld) return { ...this.googleHeld };
     const row = asRecord(this.readStored(this.googleClientFile, "no saved Google client"));
     return {
       clientId: typeof row?.clientId === "string" ? row.clientId.trim() : "",
@@ -164,12 +172,20 @@ export class BotStore {
     };
   }
 
-  saveGoogleClient(client: GoogleClientFile): void {
+  saveGoogleClient(client: GoogleClientFile): Promise<void> {
     const previous = this.loadGoogleClient();
-    this.writeStored(this.googleClientFile, {
+    const next = {
       clientId: client.clientId.trim(),
       clientSecret: client.clientSecret || previous.clientSecret,
-    });
+    };
+    this.googleHeld = next;
+    return this.writeStored(this.googleClientFile, next).then(
+      () => undefined,
+      (err: unknown) => {
+        if (this.googleHeld === next) this.googleHeld = null;
+        throw err;
+      },
+    );
   }
 
   loadKickClient(): KickClientFile {
@@ -184,8 +200,8 @@ export class BotStore {
     return parseKickTokens(this.readStored(this.kickTokenFile, "a signed-out Kick session"));
   }
 
-  saveKickTokens(tokens: KickTokens): void {
-    this.writeStored(this.kickTokenFile, tokens);
+  saveKickTokens(tokens: KickTokens): Promise<void> {
+    return this.writeStored(this.kickTokenFile, tokens);
   }
 
   clearKickTokens(): void {
@@ -217,12 +233,12 @@ export class BotStore {
     const secrets = { apiKey, sessionSecret, seJwt };
     const changed = !row || row.apiKey !== apiKey || row.sessionSecret !== sessionSecret;
     const blocked = read.kind === "blocked" || (read.kind === "corrupt" && read.backupPath === null);
-    if (changed && !blocked) this.writeStored(this.secretFile, secrets);
+    if (changed && !blocked) void this.writeStored(this.secretFile, secrets);
     return secrets;
   }
 
-  saveSecrets(secrets: BotSecrets): void {
-    this.writeStored(this.secretFile, secrets);
+  saveSecrets(secrets: BotSecrets): Promise<void> {
+    return this.writeStored(this.secretFile, secrets);
   }
 
   private readStored(file: string, using: string): unknown {
@@ -230,10 +246,11 @@ export class BotStore {
     return read.kind === "ok" ? read.value : null;
   }
 
-  private writeStored(file: string, value: unknown): void {
+  private writeStored(file: string, value: unknown): Promise<void> {
     this.files.assertCanReplace(file);
-    writePrivateJson(file, value);
-    this.files.markReplaced(file);
+    return writePrivateJson(file, value).then(() => {
+      this.files.markReplaced(file);
+    });
   }
 
   private dropStored(file: string): void {

@@ -921,11 +921,12 @@ export class RuntimeChat extends RuntimeCore {
   }
 
   actionsSetEnabled(enabled: boolean) {
-    writeActionsEnabled(path.dirname(this.settings.file), enabled, this.host.files);
-    if (enabled) this.actionRunner().clearBreaker();
-    this.syncTips();
-    this.syncLiveEventSources();
-    return this.actionsState();
+    return writeActionsEnabled(path.dirname(this.settings.file), enabled, this.host.files).then(() => {
+      if (enabled) this.actionRunner().clearBreaker();
+      this.syncTips();
+      this.syncLiveEventSources();
+      return this.actionsState();
+    });
   }
 
   /** Stream start, stream end, and Kick follow or subscription webhooks follow the actions switch. */
@@ -937,8 +938,7 @@ export class RuntimeChat extends RuntimeCore {
 
   actionsSave(rules: unknown) {
     if (!Array.isArray(rules)) throw new Error("Could not save actions.");
-    writeActionsRules(path.dirname(this.settings.file), rules, this.host.files);
-    return this.actionsState();
+    return writeActionsRules(path.dirname(this.settings.file), rules, this.host.files).then(() => this.actionsState());
   }
 
   actionsPanic() {

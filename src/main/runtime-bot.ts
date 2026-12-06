@@ -17,7 +17,7 @@ import { RuntimeChat } from "./runtime-chat";
 export class RuntimeBot extends RuntimeChat {
   async updateSettings(patch: SettingsPatch): Promise<Settings> {
     const prev = this.settings.load();
-    const next = this.settings.update(patch, { commit: true });
+    const next = await this.settings.update(patch, { commit: true });
     if (next.twitchClientId !== prev.twitchClientId) {
       this.auth.logout();
       this.forgetStream();
@@ -30,14 +30,14 @@ export class RuntimeBot extends RuntimeChat {
       if (this.chatterTimer) void this.refreshChatters();
       if (loadBotLink(path.dirname(this.settings.file), this.host.files).mode === "embedded") {
         const login = this.auth.state().loggedIn ? this.auth.state().login ?? "" : "";
-        this.host.bot?.service.setIdentity({ channelLogin: next.twitchChannel || login });
+        await this.host.bot?.service.setIdentity({ channelLogin: next.twitchChannel || login });
       }
     }
     if (next.youtubeChannelId !== prev.youtubeChannelId) {
       this.session.clear("youtube");
       this.youtube.setChannel(next.youtubeChannelId);
       if (loadBotLink(path.dirname(this.settings.file), this.host.files).mode === "embedded") {
-        this.host.bot?.service.setIdentity({ youtubeChannelId: next.youtubeChannelId });
+        await this.host.bot?.service.setIdentity({ youtubeChannelId: next.youtubeChannelId });
       }
     }
     if (next.overlayPort !== prev.overlayPort) {
@@ -72,7 +72,7 @@ export class RuntimeBot extends RuntimeChat {
         sendTargets.youtube !== next.sendTargets.youtube ||
         sendTargets.kick !== next.sendTargets.kick
       ) {
-        this.settings.update({ sendTargets });
+        await this.settings.update({ sendTargets });
       }
       this.syncEnabledPlatforms(prev.platforms);
       await this.syncBotPlatforms();
@@ -123,9 +123,10 @@ export class RuntimeBot extends RuntimeChat {
   }
 
 
-  setAlwaysOnTop(value: boolean): void {
-    this.settings.update({ alwaysOnTop: value });
-    this.hooks.alwaysOnTop?.(value);
+  setAlwaysOnTop(value: boolean): Promise<void> {
+    return this.settings.update({ alwaysOnTop: value }).then(() => {
+      this.hooks.alwaysOnTop?.(value);
+    });
   }
 
 
@@ -137,7 +138,7 @@ export class RuntimeBot extends RuntimeChat {
   async saveBotLink(patch: unknown): Promise<BotLinkView> {
     const row = patch && typeof patch === "object" ? (patch as { mode?: unknown; serverUrl?: unknown; adminToken?: unknown }) : {};
     const mode = row.mode === "server" ? "server" : "embedded";
-    const saved = saveBotLink(
+    const saved = await saveBotLink(
       path.dirname(this.settings.file),
       {
         mode,
@@ -321,35 +322,35 @@ export class RuntimeBot extends RuntimeChat {
         return snap();
       },
       saveCommand: async (input: unknown) => {
-        bot.service.saveCommand(input);
+        await bot.service.saveCommand(input);
         return snap();
       },
       deleteCommand: async (id: string) => {
-        bot.service.deleteCommand(id);
+        await bot.service.deleteCommand(id);
         return snap();
       },
       saveTimer: async (input: unknown) => {
-        bot.service.saveTimer(input);
+        await bot.service.saveTimer(input);
         return snap();
       },
       deleteTimer: async (id: string) => {
-        bot.service.deleteTimer(id);
+        await bot.service.deleteTimer(id);
         return snap();
       },
       saveFilters: async (input: unknown) => {
-        bot.service.saveFilters(input);
+        await bot.service.saveFilters(input);
         return snap();
       },
       saveExtras: async (input: unknown) => {
-        bot.service.saveExtras(input);
+        await bot.service.saveExtras(input);
         return snap();
       },
       saveHook: async (input: unknown) => {
-        bot.service.saveHook(input);
+        await bot.service.saveHook(input);
         return snap();
       },
       deleteHook: async (id: string) => {
-        bot.service.deleteHook(id);
+        await bot.service.deleteHook(id);
         return snap();
       },
       testHook: async (id: string) => bot.service.testHook(id),
@@ -358,7 +359,7 @@ export class RuntimeBot extends RuntimeChat {
         return snap();
       },
       importJson: async (payload: unknown) => {
-        bot.service.importJson(payload);
+        await bot.service.importJson(payload);
         return snap();
       },
       addImported: async (payload: unknown) => bot.service.addImported(payload),
@@ -377,11 +378,11 @@ export class RuntimeBot extends RuntimeChat {
       },
       saveAccounts: async (patch: unknown) => {
         const row = patch && typeof patch === "object" ? (patch as { twitch?: unknown; youtube?: unknown }) : {};
-        bot.service.setAccounts(row);
+        await bot.service.setAccounts(row);
         return snap();
       },
       saveGoogleClient: async (patch: unknown) => {
-        bot.service.saveGoogleClient(patch);
+        await bot.service.saveGoogleClient(patch);
         return snap();
       },
     };
@@ -458,9 +459,9 @@ export class RuntimeBot extends RuntimeChat {
     return this.kickDeskState();
   }
 
-  kickSaveClient(patch: unknown): KickDeskState {
+  async kickSaveClient(patch: unknown): Promise<KickDeskState> {
     const row = asRecord(patch);
-    saveKickClient(
+    await saveKickClient(
       path.dirname(this.settings.file),
       {
         clientId: typeof row?.clientId === "string" ? row.clientId : "",
@@ -471,10 +472,10 @@ export class RuntimeBot extends RuntimeChat {
     return this.kickDeskState();
   }
 
-  kickSaveRelay(patch: unknown): KickDeskState {
+  async kickSaveRelay(patch: unknown): Promise<KickDeskState> {
     const row = asRecord(patch);
     const dir = path.dirname(this.settings.file);
-    if (typeof row?.secret === "string" && row.secret.trim()) saveKickRelay(dir, row.secret, this.host.files);
+    if (typeof row?.secret === "string" && row.secret.trim()) await saveKickRelay(dir, row.secret, this.host.files);
     if (this.kickOn()) {
       void this.kick.open();
       void this.host.bot?.service.reconnectPlatform("kick");

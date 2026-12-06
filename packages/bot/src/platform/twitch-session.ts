@@ -18,7 +18,7 @@ export interface TwitchSessionDeps {
   channelLogin: () => string;
   statusOverride: () => string | null;
   setStatus: (status: string | null) => void;
-  saveBotTokens: (tokens: BotTokens) => void;
+  saveBotTokens: (tokens: BotTokens) => void | Promise<void>;
   clearBotTokens: () => void;
   validate: (accessToken: string) => Promise<{ login: string; userId: string; scopes: string[] }>;
   shoutout: () => ShoutoutSettings;
@@ -179,7 +179,7 @@ export class TwitchSession {
         if (result === "pending") continue;
         if (result === "denied") throw new Error("The bot login was denied.");
         const identity = await this.deps.validate(result.accessToken);
-        this.deps.saveBotTokens({
+        await this.deps.saveBotTokens({
           clientId,
           accessToken: result.accessToken,
           refreshToken: result.refreshToken,

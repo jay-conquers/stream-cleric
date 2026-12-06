@@ -176,10 +176,10 @@ describe("firebot import", () => {
 });
 
 describe("redeem file", () => {
-  it("stores mappings as a private json file and reloads them", () => {
+  it("stores mappings as a private json file and reloads them", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "cleric-redeems-"));
     const file = path.join(dir, "redeems.json");
-    saveRedeemFile(file, {
+    await saveRedeemFile(file, {
       soundFolder: path.join(os.homedir(), "Streaming", "StreamCleric-Assets", "Sounds"),
       mappings: [
         {
@@ -198,11 +198,11 @@ describe("redeem file", () => {
     expect(loaded.soundFolder).toContain("StreamCleric-Assets");
   });
 
-  it("keeps a saved sound folder and only uses the platform default when none is stored", () => {
+  it("keeps a saved sound folder and only uses the platform default when none is stored", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "cleric-sounds-"));
     const file = path.join(dir, "redeems.json");
     const saved = path.join("D:", "Clips", "custom");
-    saveRedeemFile(file, {
+    await saveRedeemFile(file, {
       soundFolder: saved,
       mappings: [{ rewardId: "a", title: "Keep", action: "sound", filePath: "", volume: 10, maxDurationMs: null, enabled: true }],
     });

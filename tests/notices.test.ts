@@ -192,7 +192,7 @@ describe("eventsub notices and moderation", () => {
 });
 
 describe("notice toggles", () => {
-  it("defaults on, persists an off switch, and ignores unknown keys", () => {
+  it("defaults on, persists an off switch, and ignores unknown keys", async () => {
     const defaults = defaultFeed();
     expect(defaults.emotes).toEqual({ bttv: true, ffz: true, seventv: true });
     expect(defaults.modLog).toBe(true);
@@ -211,7 +211,7 @@ describe("notice toggles", () => {
     expect("notARealOne" in next.notices).toBe(false);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-feed-"));
     const store = new SettingsStore(dir);
-    store.update({ feed: next });
+    await store.update({ feed: next });
     expect(store.load().feed.notices.cheer).toBe(false);
     expect(store.load().feed.emotes.bttv).toBe(false);
     expect(noticeDedupeKey({ ...chat(), noticeKind: "sub", notice: "Ace subscribed" })).toBe("sub|ace|ace subscribed");

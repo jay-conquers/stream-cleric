@@ -50,6 +50,7 @@ export class ChatOverlayEngine {
   private readonly speech: BuiltinSpeech;
   private readonly library: TtsLibrary;
   private readonly clips = new Map<string, Buffer>();
+  private saving: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly ctx: AppContext,
@@ -80,6 +81,7 @@ export class ChatOverlayEngine {
   }
 
   async start(): Promise<void> {
+    await this.saving;
     const server = this.ctx.server;
     const sendPage = (res: ServerResponse, html: string): void => {
       res.writeHead(200, {
@@ -207,7 +209,7 @@ export class ChatOverlayEngine {
     this.pushAll();
   }
 
-  savePreset(input: unknown): ChatOverlayFile {
+  savePreset(input: unknown): Promise<ChatOverlayFile> {
     const existing = this.data.presets.find((preset) => {
       const row = input && typeof input === "object" ? (input as { id?: unknown }).id : undefined;
       return typeof row === "string" && preset.id === row;
@@ -220,7 +222,7 @@ export class ChatOverlayEngine {
     return this.replace({ ...this.data, presets });
   }
 
-  createPreset(name: string, basedOnId: string): ChatOverlayFile {
+  createPreset(name: string, basedOnId: string): Promise<ChatOverlayFile> {
     if (!name.trim()) throw new Error("Name the new preset first.");
     const base = resolvePreset(this.data, basedOnId);
     const id = uniquePresetId(slugPreset(name), this.data.presets.map((preset) => preset.id));
@@ -229,9 +231,9 @@ export class ChatOverlayEngine {
     return this.replace({ ...this.data, presets: [...this.data.presets, style] });
   }
 
-  deletePreset(id: string): ChatOverlayFile {
+  deletePreset(id: string): Promise<ChatOverlayFile> {
     if (id === "default") throw new Error("The main preset stays so the overlay URL keeps working.");
-    if (!this.data.presets.some((preset) => preset.id === id)) return this.file();
+    if (!this.data.presets.some((preset) => preset.id === id)) return Promise.resolve(this.file());
     const presets = this.data.presets.filter((preset) => preset.id !== id);
     if (presets.length === 0) throw new Error("Keep at least one chat preset.");
     return this.replace({ ...this.data, presets });
@@ -241,15 +243,16 @@ export class ChatOverlayEngine {
     return this.speech.read();
   }
 
-  saveTts(patch: { baseUrl?: string; shortcuts?: boolean } & Partial<BuiltinTtsSettings>): ChatOverlayFile {
+  saveTts(patch: { baseUrl?: string; shortcuts?: boolean } & Partial<BuiltinTtsSettings>): Promise<ChatOverlayFile> {
     const next = { ...this.data };
     if (typeof patch.baseUrl === "string") next.ttsBaseUrl = parseTtsBaseUrl(patch.baseUrl);
     if (typeof patch.shortcuts === "boolean") next.ttsShortcuts = patch.shortcuts;
-    const saved = this.replace(next);
-    this.speech.save(patch);
-    this.applyShortcuts();
-    this.pushTtsStyle();
-    return saved;
+    return this.replace(next).then(async (saved) => {
+      await this.speech.save(patch);
+      this.applyShortcuts();
+      this.pushTtsStyle();
+      return saved;
+    });
   }
 
   cardImage(): { mime: string; bytes: Buffer } | null {
@@ -302,7 +305,7 @@ export class ChatOverlayEngine {
     if (op === "install-piper") {
       const result = await this.library.installPiper();
       if (!result.ok && result.error === "already") return this.panel();
-      if (result.ok) this.speech.save({ piperBin: result.bin });
+      if (result.ok) await this.speech.save({ piperBin: result.bin });
       return this.finishLibrary(result);
     }
     if (op === "catalog") return this.finishLibrary(await this.library.loadCatalog());
@@ -310,7 +313,7 @@ export class ChatOverlayEngine {
     if (op === "delete-voice") {
       const current = this.speech.read().modelPath;
       const result = this.library.deleteVoice(id);
-      if (result.ok && current.includes(`${path.sep}voices${path.sep}${id}${path.sep}`)) this.speech.save({ modelPath: "", speakerName: "" });
+      if (result.ok && current.includes(`${path.sep}voices${path.sep}${id}${path.sep}`)) await this.speech.save({ modelPath: "", speakerName: "" });
       return this.finishLibrary(result);
     }
     if (op === "preview") {
@@ -323,7 +326,7 @@ export class ChatOverlayEngine {
     if (op === "reset-scales") {
       const settings = this.speech.read();
       const inference = settings.modelPath ? readVoiceInference(readJsonFile(`${settings.modelPath}.json`)) : null;
-      this.speech.save(nextScales(settings, inference, true));
+      await this.speech.save(nextScales(settings, inference, true));
       return this.panel();
     }
     return this.finishLibrary({ ok: false, error: "That speech setup is not available." });
@@ -397,7 +400,7 @@ export class ChatOverlayEngine {
     if (!ready.ok) return ready;
     const settings = this.speech.read();
     const inference = readVoiceInference(readJsonFile(`${ready.modelPath}.json`));
-    this.speech.save({ modelPath: ready.modelPath, ...nextScales(settings, inference, reset) });
+    await this.speech.save({ modelPath: ready.modelPath, ...nextScales(settings, inference, reset) });
     return ready;
   }
 
@@ -440,20 +443,39 @@ export class ChatOverlayEngine {
     const read = this.ctx.host.files.readUserJson(this.filePath, { using: "the usual chat overlay" });
     if (read.kind === "missing") {
       const next = normalizeChatOverlayFile(undefined);
-      writePrivateJson(this.filePath, next);
+      this.saving = writePrivateJson(this.filePath, next).then(
+        () => undefined,
+        (err: unknown) => {
+          this.ctx.log.error("could not save the chat overlay", { message: err instanceof Error ? err.message : "save failed" });
+        },
+      );
       return next;
     }
     if (read.kind !== "ok") return normalizeChatOverlayFile(undefined);
     return normalizeChatOverlayFile(read.value);
   }
 
-  private replace(next: ChatOverlayFile): ChatOverlayFile {
+  private replace(next: ChatOverlayFile): Promise<ChatOverlayFile> {
     this.ctx.host.files.assertCanReplace(this.filePath);
-    this.data = normalizeChatOverlayFile(next);
-    writePrivateJson(this.filePath, this.data);
-    this.ctx.host.files.markReplaced(this.filePath);
-    this.pushAll();
-    return this.file();
+    const previous = this.data;
+    const data = normalizeChatOverlayFile(next);
+    this.data = data;
+    const pending = writePrivateJson(this.filePath, this.data).then(
+      () => {
+        this.ctx.host.files.markReplaced(this.filePath);
+        this.pushAll();
+        return this.file();
+      },
+      (err: unknown) => {
+        if (this.data === data) this.data = previous;
+        return Promise.reject(err);
+      },
+    );
+    this.saving = pending.then(
+      () => undefined,
+      () => undefined,
+    );
+    return pending;
   }
 
   private ensureTick(): void {

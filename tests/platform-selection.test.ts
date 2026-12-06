@@ -228,7 +228,7 @@ describe("settings store", () => {
     expect(fs.existsSync(path.join(tokensOnly, "settings.json"))).toBe(false);
   });
 
-  it("keeps at least one platform and does not delete a saved login when one is turned off", () => {
+  it("keeps at least one platform and does not delete a saved login when one is turned off", async () => {
     const dir = tempDir();
     writeJson(dir, "settings.json", { twitchChannel: "examplechannel", youtubeChannelId: YOUTUBE_CHANNEL });
     writeJson(dir, "tokens.json", { accessToken: "desk-access", refreshToken: "desk-refresh", login: "examplechannel" });
@@ -237,14 +237,14 @@ describe("settings store", () => {
     expect(store.load().platforms.enabled).toEqual(["twitch", "youtube"]);
     expect(() => store.update({ platforms: { confirmed: true, enabled: [] } })).toThrow(/at least one platform/i);
     expect(() => store.update({ platforms: { confirmed: true, enabled: ["kick"] } })).toThrow(/at least one platform/i);
-    const saved = store.update({ platforms: { confirmed: true, enabled: ["twitch"] } });
+    const saved = await store.update({ platforms: { confirmed: true, enabled: ["twitch"] } });
     expect(saved.platforms).toEqual({ confirmed: true, enabled: ["twitch"], kickAcknowledged: false });
     expect(saved.youtubeChannelId).toBe(YOUTUBE_CHANNEL);
     expect(saved.twitchChannel).toBe("examplechannel");
     expect(JSON.parse(fs.readFileSync(path.join(dir, "tokens.json"), "utf8")).login).toBe("examplechannel");
     expect(JSON.parse(fs.readFileSync(path.join(dir, "youtube-tokens.json"), "utf8")).channelId).toBe(YOUTUBE_CHANNEL);
     expect(new SettingsStore(dir).load().platforms).toEqual({ confirmed: true, enabled: ["twitch"], kickAcknowledged: false });
-    const restored = store.update({ platforms: { confirmed: true, enabled: ["twitch", "youtube"] } });
+    const restored = await store.update({ platforms: { confirmed: true, enabled: ["twitch", "youtube"] } });
     expect(restored.platforms.enabled).toEqual(["twitch", "youtube"]);
     expect(restored.youtubeChannelId).toBe(YOUTUBE_CHANNEL);
   });

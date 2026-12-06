@@ -15,13 +15,13 @@ import {
 } from "../src/shared/send-targets";
 
 describe("send targets", () => {
-  it("defaults to Twitch only and keeps a YouTube check across reloads and unrelated saves", () => {
+  it("defaults to Twitch only and keeps a YouTube check across reloads and unrelated saves", async () => {
     expect(defaultSendTargets()).toEqual({ twitch: true, youtube: false, kick: false });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-send-"));
     const store = new SettingsStore(dir);
     expect(store.load().sendTargets).toEqual({ twitch: true, youtube: false, kick: false });
-    store.update({ sendTargets: { twitch: true, youtube: true, kick: false } });
-    store.update({ twitchChannel: "examplechannel" });
+    await store.update({ sendTargets: { twitch: true, youtube: true, kick: false } });
+    await store.update({ twitchChannel: "examplechannel" });
     const loaded = new SettingsStore(dir).load();
     expect(loaded.sendTargets).toEqual({ twitch: true, youtube: true, kick: false });
     expect(loaded.twitchChannel).toBe("examplechannel");

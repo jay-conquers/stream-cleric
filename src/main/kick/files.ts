@@ -25,17 +25,18 @@ export function loadKickClient(dir: string, guard: ConfigGuard = defaultConfigGu
   };
 }
 
-export function saveKickClient(dir: string, client: KickClientFile, guard: ConfigGuard = defaultConfigGuard): void {
+export function saveKickClient(dir: string, client: KickClientFile, guard: ConfigGuard = defaultConfigGuard): Promise<void> {
   const previous = loadKickClient(dir, guard);
   const clientId = client.clientId.trim();
   if (clientId && !/^[A-Za-z0-9_-]{8,80}$/.test(clientId)) throw new Error("That client ID does not look like a Kick client ID.");
   const file = paths(dir).client;
   guard.assertCanReplace(file);
-  writePrivateJson(file, {
+  return writePrivateJson(file, {
     clientId: clientId || previous.clientId,
     clientSecret: client.clientSecret || previous.clientSecret,
+  }).then(() => {
+    guard.markReplaced(file);
   });
-  guard.markReplaced(file);
 }
 
 export function loadKickTokens(dir: string, guard: ConfigGuard = defaultConfigGuard): KickTokens | null {
@@ -44,11 +45,12 @@ export function loadKickTokens(dir: string, guard: ConfigGuard = defaultConfigGu
   return parseKickTokens(stored(file, "a signed-out Kick session", guard));
 }
 
-export function saveKickTokens(dir: string, tokens: KickTokens, guard: ConfigGuard = defaultConfigGuard): void {
+export function saveKickTokens(dir: string, tokens: KickTokens, guard: ConfigGuard = defaultConfigGuard): Promise<void> {
   const file = paths(dir).tokens;
   guard.assertCanReplace(file);
-  writePrivateJson(file, tokens);
-  guard.markReplaced(file);
+  return writePrivateJson(file, tokens).then(() => {
+    guard.markReplaced(file);
+  });
 }
 
 export function clearKickTokens(dir: string, guard: ConfigGuard = defaultConfigGuard): void {
@@ -68,14 +70,15 @@ export function loadKickRelay(dir: string, guard: ConfigGuard = defaultConfigGua
   return { secret: readBrandEnv("KICK_RELAY_SECRET") ?? fromFile.secret };
 }
 
-export function saveKickRelay(dir: string, secret: string, guard: ConfigGuard = defaultConfigGuard): void {
+export function saveKickRelay(dir: string, secret: string, guard: ConfigGuard = defaultConfigGuard): Promise<void> {
   const previous = loadKickRelay(dir, guard);
   const next = secret.trim();
   if (next && next.length < 16) throw new Error("The relay secret should be at least 16 characters.");
   const file = paths(dir).relay;
   guard.assertCanReplace(file);
-  writePrivateJson(file, { secret: next || previous.secret });
-  guard.markReplaced(file);
+  return writePrivateJson(file, { secret: next || previous.secret }).then(() => {
+    guard.markReplaced(file);
+  });
 }
 
 function stored(file: string, using: string, guard: ConfigGuard): unknown {

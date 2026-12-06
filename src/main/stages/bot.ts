@@ -31,7 +31,7 @@ export async function startEmbeddedBot(ctx: AppContext): Promise<void> {
     youtubeReader: "external",
     files: ctx.host.files,
   });
-  ctx.host.bot.service.setIdentity({
+  await ctx.host.bot.service.setIdentity({
     channelLogin: settings.twitchChannel,
     broadcasterId: ctx.auth.state().userId ?? "",
     youtubeChannelId: settings.youtubeChannelId,

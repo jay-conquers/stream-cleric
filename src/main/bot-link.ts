@@ -35,7 +35,7 @@ export function saveBotLink(
   dir: string,
   patch: { mode: "embedded" | "server"; serverUrl: string; adminToken?: string },
   files: ConfigGuard = defaultConfigGuard,
-): BotLink {
+): Promise<BotLink> {
   const current = loadBotLink(dir, files);
   const serverUrl = patch.mode === "server" ? validateBotServerUrl(patch.serverUrl) : patch.serverUrl.trim();
   const adminToken = patch.adminToken && patch.adminToken.trim().length > 0 ? patch.adminToken.trim() : current.adminToken;
@@ -43,9 +43,10 @@ export function saveBotLink(
   const next: BotLink = { mode: patch.mode, serverUrl, adminToken };
   const file = botLinkFile(dir);
   files.assertCanReplace(file);
-  writePrivateJson(file, next);
-  files.markReplaced(file);
-  return next;
+  return writePrivateJson(file, next).then(() => {
+    files.markReplaced(file);
+    return next;
+  });
 }
 
 export function botLinkView(link: BotLink): BotLinkView {

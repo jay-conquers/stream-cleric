@@ -77,12 +77,12 @@ describe("chat alert", () => {
     expect(decide(viewer, { cooldownMs: 2_000 }, { lastPlayedAt: now - 2_000 }).play).toBe(true);
   });
 
-  it("persists an enabled chime and drops a remote sound path", () => {
+  it("persists an enabled chime and drops a remote sound path", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-alert-"));
     const store = new SettingsStore(dir);
     expect(store.load().chatAlert.enabled).toBe(false);
-    store.update({ chatAlert: { ...defaultChatAlert(), enabled: true, volume: 0.4, notices: true, soundPath: "/tmp/chime.wav" } });
-    store.update({ twitchChannel: "examplechannel" });
+    await store.update({ chatAlert: { ...defaultChatAlert(), enabled: true, volume: 0.4, notices: true, soundPath: "/tmp/chime.wav" } });
+    await store.update({ twitchChannel: "examplechannel" });
     const loaded = new SettingsStore(dir).load();
     expect(loaded.chatAlert.enabled).toBe(true);
     expect(loaded.chatAlert.volume).toBe(0.4);
@@ -95,11 +95,11 @@ describe("chat alert", () => {
     expect(isSafeSoundPath("C:\\sounds\\beep.wav")).toBe(true);
   });
 
-  it("persists the output device and falls back when that device is gone", () => {
+  it("persists the output device and falls back when that device is gone", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-sink-"));
     const store = new SettingsStore(dir);
-    store.update({ chatAlert: { ...defaultChatAlert(), enabled: true, outputDeviceId: "headphones" } });
-    store.update({ twitchChannel: "examplechannel" });
+    await store.update({ chatAlert: { ...defaultChatAlert(), enabled: true, outputDeviceId: "headphones" } });
+    await store.update({ twitchChannel: "examplechannel" });
     const loaded = new SettingsStore(dir).load();
     expect(loaded.chatAlert.outputDeviceId).toBe("headphones");
     expect(loaded.chatAlert.enabled).toBe(true);

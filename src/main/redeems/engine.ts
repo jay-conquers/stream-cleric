@@ -67,7 +67,11 @@ export class RedeemEngine {
         if (!user) throw new Error("Log in with Twitch first.");
         await ctx.helix.subscribeRedemptions(user.userId, sessionId);
       },
-      onRedemption: (redemption) => this.onRedemption(redemption),
+      onRedemption: (redemption) => {
+        void this.onRedemption(redemption).catch((err: unknown) => {
+          this.ctx.log.error("redeem failed", { message: redactError(err) });
+        });
+      },
       onStatus: (detail) => {
         this.status = detail;
         this.publish();
@@ -205,10 +209,11 @@ export class RedeemEngine {
     };
   }
 
-  setAlertVolume(value: unknown): RedeemSnapshot {
-    this.alertAudio.save(value);
-    this.publish();
-    return this.snapshot();
+  setAlertVolume(value: unknown): Promise<RedeemSnapshot> {
+    return this.alertAudio.save(value).then(() => {
+      this.publish();
+      return this.snapshot();
+    });
   }
 
   async refresh(): Promise<RedeemSnapshot> {
@@ -229,7 +234,7 @@ export class RedeemEngine {
     );
     if (index >= 0) this.data.mappings[index] = mapping;
     else this.data.mappings.push(mapping);
-    saveRedeemFile(this.file, this.data, this.ctx.host.files);
+    await saveRedeemFile(this.file, this.data, this.ctx.host.files);
     this.publish();
     return this.snapshot();
   }
@@ -248,7 +253,7 @@ export class RedeemEngine {
       enabled: true,
       placement: undefined,
     });
-    saveRedeemFile(this.file, this.data, this.ctx.host.files);
+    await saveRedeemFile(this.file, this.data, this.ctx.host.files);
     await this.loadRewards();
     this.publish();
     return this.snapshot();
@@ -260,7 +265,7 @@ export class RedeemEngine {
     await this.ctx.helix.updateCustomReward(user.userId, rewardId, patch);
     const mapping = this.data.mappings.find((item) => item.rewardId === rewardId);
     if (mapping && patch.title) mapping.title = patch.title.trim();
-    if (mapping) saveRedeemFile(this.file, this.data, this.ctx.host.files);
+    if (mapping) await saveRedeemFile(this.file, this.data, this.ctx.host.files);
     await this.loadRewards();
     this.publish();
     return this.snapshot();
@@ -290,25 +295,25 @@ export class RedeemEngine {
     } else {
       throw new Error("That redeem is not in the app.");
     }
-    saveRedeemFile(this.file, this.data, this.ctx.host.files);
+    await saveRedeemFile(this.file, this.data, this.ctx.host.files);
     this.forgetQueued(id);
     this.publish();
     return this.snapshot();
   }
 
   /** Put a hidden Twitch reward back on the list. Twitch itself is unchanged. */
-  restoreHiddenReward(rewardId: string): Promise<RedeemSnapshot> {
+  async restoreHiddenReward(rewardId: string): Promise<RedeemSnapshot> {
     const id = rewardId.trim();
     this.data.hidden = this.hiddenList().filter((item) => item.id !== id);
-    saveRedeemFile(this.file, this.data, this.ctx.host.files);
+    await saveRedeemFile(this.file, this.data, this.ctx.host.files);
     this.publish();
-    return Promise.resolve(this.snapshot());
+    return this.snapshot();
   }
 
   /**
    * Write a confirmed import. Existing file paths stay. Nothing is written when the plan does not change.
    */
-  applyImported(effects: ImportedMapping[], twitch: TwitchRewardRef[]): { added: number; filled: number; left: number } {
+  async applyImported(effects: ImportedMapping[], twitch: TwitchRewardRef[]): Promise<{ added: number; filled: number; left: number }> {
     const known = this.rewards.filter((reward) => !this.isHidden(reward.id)).map((reward) => ({ id: reward.id, title: reward.title }));
     const visibleTwitch = twitch.filter((reward) => !this.isHidden(reward.id));
     const visibleEffects = effects.filter((effect) => !effect.twitchId || !this.isHidden(effect.twitchId));
@@ -317,7 +322,7 @@ export class RedeemEngine {
     const previous = this.data.mappings;
     this.data.mappings = planned.mappings;
     try {
-      saveRedeemFile(this.file, this.data, this.ctx.host.files);
+      await saveRedeemFile(this.file, this.data, this.ctx.host.files);
     } catch (err) {
       this.data.mappings = previous;
       throw err;
@@ -433,10 +438,10 @@ export class RedeemEngine {
         changed = true;
       }
     }
-    if (changed) saveRedeemFile(this.file, this.data, this.ctx.host.files);
+    if (changed) await saveRedeemFile(this.file, this.data, this.ctx.host.files);
   }
 
-  private onRedemption(redemption: EventSubRedemption): void {
+  private async onRedemption(redemption: EventSubRedemption): Promise<void> {
     const channel = this.ctx.settings.load().twitchChannel || this.ctx.auth.state().login || "";
     this.ctx.offerRedeem?.({
       redemptionId: redemption.redemptionId,
@@ -454,7 +459,7 @@ export class RedeemEngine {
     const owned = this.manageable.has(redemption.rewardId);
     if (mapping && !mapping.rewardId) {
       mapping.rewardId = redemption.rewardId;
-      saveRedeemFile(this.file, this.data, this.ctx.host.files);
+      await saveRedeemFile(this.file, this.data, this.ctx.host.files);
     }
     if (!mapping || !mapping.enabled || mapping.action === "none") {
       if (owned) void this.fulfill(redemption.rewardId, redemption.redemptionId);

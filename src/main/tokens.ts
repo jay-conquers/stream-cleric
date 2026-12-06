@@ -26,11 +26,12 @@ export class TokenStore {
     this.current = this.read();
   }
 
-  save(tokens: StoredTokens): void {
+  save(tokens: StoredTokens): Promise<void> {
     this.files.assertCanReplace(this.file);
     this.current = tokens;
-    writePrivateJson(this.file, tokens);
-    this.files.markReplaced(this.file);
+    return writePrivateJson(this.file, tokens).then(() => {
+      this.files.markReplaced(this.file);
+    });
   }
 
   clear(): void {

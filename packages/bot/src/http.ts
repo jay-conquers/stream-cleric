@@ -152,6 +152,7 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       }
       const session = await finishPortalLogin(service, options.clientId(), flow.verifier, code, redirect, fetchImpl);
       const cookie = sessions.issue(session, now(), service.sessionSecret());
+      await sessions.whenSaved();
       res.writeHead(302, {
         Location: "/portal",
         "Cache-Control": "no-store",
@@ -163,6 +164,7 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
     if (method === "POST" && url.pathname === "/portal/logout") {
       const redirect = service.snapshot(port).redirectUri;
       sessions.delete(openSession(readCookie(req, brand.portalCookie), service.sessionSecret()) ?? "");
+      await sessions.whenSaved();
       res.writeHead(302, {
         Location: "/portal",
         "Cache-Control": "no-store",
@@ -214,27 +216,27 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       return;
     }
     if (method === "POST" && apiPath(url, "commands")) {
-      service.saveCommand(body);
+      await service.saveCommand(body);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "commands/delete")) {
-      service.deleteCommand(text(body.id));
+      await service.deleteCommand(text(body.id));
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "timers")) {
-      service.saveTimer(body);
+      await service.saveTimer(body);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "timers/delete")) {
-      service.deleteTimer(text(body.id));
+      await service.deleteTimer(text(body.id));
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "filters")) {
-      service.saveFilters(body);
+      await service.saveFilters(body);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
@@ -245,12 +247,12 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/json") {
-      service.importJson(body);
+      await service.importJson(body);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/add") {
-      sendJson(res, 200, service.addImported(body));
+      sendJson(res, 200, await service.addImported(body));
       return;
     }
     if (method === "GET" && apiPath(url, "export")) {
@@ -259,17 +261,17 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/config") {
-      service.importConfig(body);
+      await service.importConfig(body);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/tokens") {
-      service.importTokens(body);
+      await service.importTokens(body);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && url.pathname === "/api/import/youtube-tokens") {
-      service.importYoutubeTokens(body);
+      await service.importYoutubeTokens(body);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
@@ -289,19 +291,19 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       return;
     }
     if (method === "POST" && apiPath(url, "extras")) {
-      service.saveExtras(body);
+      await service.saveExtras(body);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "hooks")) {
       if (ownerOnly()) return;
-      service.saveHook(body);
+      await service.saveHook(body);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "hooks/delete")) {
       if (ownerOnly()) return;
-      service.deleteHook(typeof body.id === "string" ? body.id : "");
+      await service.deleteHook(typeof body.id === "string" ? body.id : "");
       sendJson(res, 200, service.snapshot(port));
       return;
     }
@@ -311,12 +313,12 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       return;
     }
     if (method === "POST" && url.pathname === "/api/accounts") {
-      service.setAccounts(body);
+      await service.setAccounts(body);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && url.pathname === "/api/google-client") {
-      service.saveGoogleClient(body);
+      await service.saveGoogleClient(body);
       sendJson(res, 200, service.snapshot(port));
       return;
     }

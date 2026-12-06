@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import path from "node:path";
+import { enqueueDurableWrite } from "./durable-write.ts";
 import { chmodPrivate } from "./private-mode.ts";
 
 /** Create a directory at mode 0700. On Windows, chmod is skipped. */
@@ -11,25 +11,21 @@ export function ensurePrivateDir(dir: string): void {
 /**
  * Write bytes to a temp file in the same directory, fsync, then rename.
  * The file and its directory are private on POSIX. Windows keeps the profile ACL.
+ * The fsync runs off the JavaScript thread. Saves of one file stay ordered, and a
+ * save that is still queued is replaced by a newer save of that same file.
  */
-export function writePrivateBytes(file: string, data: string | NodeJS.ArrayBufferView): void {
-  ensurePrivateDir(path.dirname(file));
-  const tmp = `${file}.${process.pid}.tmp`;
-  const fd = fs.openSync(tmp, "w", 0o600);
-  try {
-    if (typeof data === "string") fs.writeSync(fd, data);
-    else fs.writeSync(fd, data);
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  chmodPrivate(tmp, 0o600);
-  fs.renameSync(tmp, file);
-  chmodPrivate(file, 0o600);
+export function writePrivateBytes(file: string, data: string | NodeJS.ArrayBufferView): Promise<void> {
+  return enqueueDurableWrite(file, toBuffer(data), { coalesce: true });
 }
 
-export function writePrivateJson(file: string, value: unknown): void {
-  writePrivateBytes(file, `${JSON.stringify(value, null, 2)}\n`);
+export function writePrivateJson(file: string, value: unknown): Promise<void> {
+  return writePrivateBytes(file, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function toBuffer(data: string | NodeJS.ArrayBufferView): Buffer {
+  if (typeof data === "string") return Buffer.from(data, "utf8");
+  if (Buffer.isBuffer(data)) return Buffer.from(data);
+  return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
 }
 
 export function readJson(file: string): unknown {

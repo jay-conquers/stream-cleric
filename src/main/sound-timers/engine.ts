@@ -126,7 +126,7 @@ export class SoundTimerEngine {
     this.deps.emit({ type: "sound-timers", soundTimers: this.snapshot() });
   }
 
-  saveTimer(input: SoundTimerInput): SoundTimersSnapshot {
+  saveTimer(input: SoundTimerInput): Promise<SoundTimersSnapshot> {
     this.assertWritable();
     const id = typeof input.id === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(input.id.trim())
       ? input.id.trim()
@@ -139,28 +139,31 @@ export class SoundTimerEngine {
     if (index >= 0) next[index] = parsed.timer;
     else next.push(parsed.timer);
     if (next.length > MAX_SOUND_TIMERS) throw new Error("That is too many sound timers.");
-    this.persist({ ...this.config, timers: next });
-    this.reschedule(parsed.timer, previous);
-    this.publish();
-    return this.snapshot();
+    return this.persist({ ...this.config, timers: next }).then(() => {
+      this.reschedule(parsed.timer, previous);
+      this.publish();
+      return this.snapshot();
+    });
   }
 
-  deleteTimer(id: string): SoundTimersSnapshot {
+  deleteTimer(id: string): Promise<SoundTimersSnapshot> {
     this.assertWritable();
     if (!this.config.timers.some((timer) => timer.id === id)) throw new Error("That timer is gone.");
-    this.persist({ ...this.config, timers: this.config.timers.filter((timer) => timer.id !== id) });
-    this.clock.drop(id);
-    this.arm();
-    this.publish();
-    return this.snapshot();
+    return this.persist({ ...this.config, timers: this.config.timers.filter((timer) => timer.id !== id) }).then(() => {
+      this.clock.drop(id);
+      this.arm();
+      this.publish();
+      return this.snapshot();
+    });
   }
 
-  saveAudio(patch: { volume?: unknown }): SoundTimersSnapshot {
+  saveAudio(patch: { volume?: unknown }): Promise<SoundTimersSnapshot> {
     this.assertWritable();
     const volume = patch.volume === undefined ? this.config.volume : clampSoundVolume(patch.volume, this.config.volume);
-    this.persist({ ...this.config, volume });
-    this.publish();
-    return this.snapshot();
+    return this.persist({ ...this.config, volume }).then(() => {
+      this.publish();
+      return this.snapshot();
+    });
   }
 
   /** Plays one file in the app at the timer volume. Does not send it to the overlay. */
@@ -176,11 +179,20 @@ export class SoundTimerEngine {
     if (this.refused) throw new Error(this.message || "Sound timers could not be saved.");
   }
 
-  private persist(config: SoundTimersConfig): void {
-    const saved = writeSoundTimers(this.deps.dir, config, this.deps.guard ?? defaultConfigGuard);
-    this.config = saved.config;
-    this.refused = saved.refused;
-    this.message = saved.message;
+  private persist(config: SoundTimersConfig): Promise<void> {
+    const previous = this.config;
+    this.config = config;
+    return writeSoundTimers(this.deps.dir, config, this.deps.guard ?? defaultConfigGuard).then(
+      (saved) => {
+        this.config = saved.config;
+        this.refused = saved.refused;
+        this.message = saved.message;
+      },
+      (err: unknown) => {
+        if (this.config === config) this.config = previous;
+        return Promise.reject(err);
+      },
+    );
   }
 
   private reschedule(timer: SoundTimer, previous: SoundTimer | undefined): void {

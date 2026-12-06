@@ -26,15 +26,15 @@ describe("secret handling", () => {
     expect(redact("joined #examplechannel")).toBe("joined #examplechannel");
   });
 
-  it("writes settings and tokens as mode 0600 in a 0700 directory", () => {
+  it("writes settings and tokens as mode 0600 in a 0700 directory", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-secret-"));
     const settings = new SettingsStore(dir);
-    settings.update({ twitchClientId: "abc1234567890xyz" });
+    await settings.update({ twitchClientId: "abc1234567890xyz" });
     expectPrivateMode(dir, 0o700);
     expectPrivateMode(settings.file, 0o600);
 
     const tokens = new TokenStore(dir);
-    tokens.save({
+    await tokens.save({
       clientId: "abc1234567890xyz",
       accessToken: "access-TESTTOKEN",
       refreshToken: "refresh-TESTTOKEN",
@@ -55,10 +55,10 @@ describe("secret handling", () => {
     expectPrivateMode(path.join(dir, "logs", "stream-cleric.log"), 0o600);
   });
 
-  it("tightens a token file that was left group-readable", () => {
+  it("tightens a token file that was left group-readable", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-mode-"));
     const file = path.join(dir, "tokens.json");
-    writePrivateJson(file, { accessToken: "x" });
+    await writePrivateJson(file, { accessToken: "x" });
     if (process.platform === "win32") {
       expect(() => new TokenStore(dir)).not.toThrow();
       expect(fs.existsSync(file)).toBe(true);
