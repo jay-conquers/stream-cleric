@@ -1282,12 +1282,20 @@ label.check-row {
 .layout-widget.selected { border-color: var(--focus); }
 .layout-handle {
   position: absolute;
-  width: 10px;
-  height: 10px;
-  margin: -5px;
+  width: 24px;
+  height: 24px;
+  margin: -12px;
   padding: 0;
   border: 0;
   background: var(--focus);
+}
+@media (prefers-reduced-motion: reduce) {
+  .layout-widget,
+  .layout-row,
+  .layout-handle {
+    transition: none;
+    animation: none;
+  }
 }
 .layout-handle-nw { left: 0; top: 0; cursor: nwse-resize; }
 .layout-handle-n { left: 50%; top: 0; cursor: ns-resize; }

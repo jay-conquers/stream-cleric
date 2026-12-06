@@ -191,6 +191,7 @@ describe("preview test delivery", () => {
       onUseEverywhere: async () => undefined,
     }));
     expect(html).toContain('data-testid="preview-test"');
+    expect(html).toContain('aria-label="Preview test. Only this editor will see the chosen kind."');
     expect(html).toContain(">Follow<");
     expect(html).toContain(">Subscription<");
     expect(html).toContain(">Cheer<");

@@ -484,6 +484,9 @@ export function OverlayCanvas({
           Preview test
           <select
             data-testid="preview-test"
+            aria-label={previewOnStream
+              ? "Preview test. The stream will also see the chosen kind."
+              : "Preview test. Only this editor will see the chosen kind."}
             value=""
             onChange={(event) => {
               const kind = event.target.value;

@@ -10,6 +10,24 @@ Add one OBS browser source: `http://127.0.0.1:4777/overlay`. That page plays cha
 
 `/overlay/chat` and `/overlay/alerts` still work if a source already uses them. `/overlay/tts` is an optional extra page. It is not required.
 
+### Layout editor
+
+The Overlay tab can turn on a layout editor for that same URL. **Use the layout editor** writes `overlay-layout.json` only after you confirm. Cancel writes nothing. The speech card becomes a widget on the canvas, next to chat and alerts. Refresh the OBS source once. It stays on `http://127.0.0.1:4777/overlay` with no preset query. Delete `overlay-layout.json` to go back to the old page.
+
+Moving the speech widget writes the card's x percent, y percent, and width. Those are the same fields the TTS tab saves. Card art, the font file, colors, the badge, the progress bar, and **Overlay speech volume** stay on the TTS tab. Changing them still updates an open `/overlay` source.
+
+Set the browser source to the layout's width and height. A new layout is 1920×1080. Transparency stays on, and custom CSS stays empty.
+
+`?layout=main` pins a second source to the Main layout. That source does not follow OBS scene changes. It stays quiet while the unpinned `/overlay` source is open, because the unpinned source owns speech, alerts, and Sound Timers. The editor preview never owns that sound. A duplicated layout's id is in `overlay-layout.json`. Put that id after `?layout=`.
+
+From the Overlay tab you can connect OBS and map a program scene to a layout. The switch can cut or fade. Studio mode follows the program scene, not the preview. If OBS disconnects, the overlay stays on the last layout. The password is stored in `obs-websocket.json`, not in the layout file.
+
+**Preview test** can send a speech line. **Also show on the stream** stays off, so only the editor preview sees it. **Play sounds in the preview** stays off.
+
+A widget package is not how speech works. Speech stays the built-in card. Packages, and the note for someone porting a StreamElements widget, are in [docs/widgets.md](docs/widgets.md). That note is not a converter. The app does not import a StreamElements overlay.
+
+Live OBS testing is still pending. This page matches the app. It has not been checked against a live OBS window.
+
 ### Speech volume
 
 The TTS tab slider **Overlay speech volume** is the built-in speech level on `/overlay`. Gain is added on top of that slider, then the page clamps the level. Leave the output device empty and speech plays only through the overlay. If an output device is selected, that device also plays the line at full level. The overlay slider does not change the device.
