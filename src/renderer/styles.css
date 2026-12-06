@@ -1223,6 +1223,20 @@ label.check-row {
   margin: 0 0 4px;
 }
 .layout-editor { display: grid; gap: 10px; min-width: 0; }
+.layout-confirm {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-raise);
+}
+.layout-confirm dl { display: grid; grid-template-columns: 8rem 1fr; gap: 4px 8px; margin: 0; }
+.layout-confirm dl > div { display: contents; }
+.layout-confirm dt { color: var(--muted); }
+.layout-confirm dd { margin: 0; overflow-wrap: anywhere; }
+.layout-confirm ul { margin: 0; padding-left: 1.2rem; max-height: 160px; overflow: auto; }
+.layout-confirm code { overflow-wrap: anywhere; }
 .layout-library, .layout-settings, .layout-kinds { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .layout-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
 .layout-settings label, .layout-kinds { display: grid; gap: 4px; }

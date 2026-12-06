@@ -8,6 +8,7 @@
 import { DEFAULT_FONT, presetQuery, type ChatBoxRect } from "./chat-overlay";
 import { jsonObject, scalarText } from "./record";
 import { STREAM_EVENT_KINDS, type StreamEventKind } from "./stream-event";
+import type { InstalledPackageSummary } from "./widget-package";
 
 export const OVERLAY_LAYOUT_VERSION = 1 as const;
 export const MAX_LAYOUTS = 32;
@@ -163,6 +164,8 @@ export interface OverlayLayoutScreen {
   layout: ResolvedLayout | null;
   layouts: { id: string; name: string }[];
   scenes: SceneMap | null;
+  /** Installed packages. Empty when the layout editor is off. Package code does not run. */
+  packages?: InstalledPackageSummary[];
 }
 
 export interface SceneQuery {
@@ -300,8 +303,8 @@ export function layoutIdForScene(file: OverlayLayoutFile, scene: SceneQuery): st
   return file.scenes.defaultLayoutId;
 }
 
-export function layoutMessage(file: OverlayLayoutFile, layoutId: string): LayoutMessage | null {
-  const layout = resolveLayout(file, layoutId);
+export function layoutMessage(file: OverlayLayoutFile, layoutId: string, options?: NormalizeOverlayOptions): LayoutMessage | null {
+  const layout = resolveLayout(file, layoutId, options);
   if (!layout) return null;
   if (file.scenes.transition === "fade") {
     return { type: "layout", transition: "fade", fadeMs: file.scenes.fadeMs, layout };
@@ -310,10 +313,15 @@ export function layoutMessage(file: OverlayLayoutFile, layoutId: string): Layout
 }
 
 /** No message when the scene already shows that layout. A later switch must not replay in-flight audio. */
-export function sceneLayoutMessage(file: OverlayLayoutFile, scene: SceneQuery, showingId: string): LayoutMessage | null {
+export function sceneLayoutMessage(
+  file: OverlayLayoutFile,
+  scene: SceneQuery,
+  showingId: string,
+  options?: NormalizeOverlayOptions,
+): LayoutMessage | null {
   const layoutId = layoutIdForScene(file, scene);
   if (!layoutId || layoutId === showingId) return null;
-  return layoutMessage(file, layoutId);
+  return layoutMessage(file, layoutId, options);
 }
 
 /** A move writes an override on this layout only. Alerts have no per-layout position. */
@@ -391,8 +399,8 @@ export function useSharedPositionOnEveryLayout(file: OverlayLayoutFile, layoutId
 }
 
 /** The layout message, or an error when it cannot be sent. */
-export function layoutFrame(file: OverlayLayoutFile): LayoutMessage {
-  const message = layoutMessage(file, file.activeId);
+export function layoutFrame(file: OverlayLayoutFile, options?: NormalizeOverlayOptions): LayoutMessage {
+  const message = layoutMessage(file, file.activeId, options);
   if (!message) throw new Error("The layout file has no active layout.");
   const bytes = new TextEncoder().encode(JSON.stringify(message)).length;
   if (bytes > LAYOUT_FRAME_LIMIT) throw new Error("The layout is larger than 256 KiB.");

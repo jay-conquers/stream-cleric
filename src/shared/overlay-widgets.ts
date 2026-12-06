@@ -30,6 +30,7 @@ export const EVENT_LIST_LIMIT = 25;
 export const DECORATIVE_VIDEO_CAP = 2;
 export const LAYOUT_IMAGE_BYTES = 4 * 1024 * 1024;
 export const LAYOUT_VIDEO_BYTES = 12 * 1024 * 1024;
+export const LAYOUT_AUDIO_BYTES = 5 * 1024 * 1024;
 export const DEFAULT_EVENT_KINDS = ["follow", "sub", "cheer", "raid", "tip"] as const;
 
 const LIBRARY_NAMES: Record<LibraryWidgetType, string> = {
@@ -238,8 +239,8 @@ export function nowPlayingName(timerId: string, cue: { timerId: string; name: st
   return cue.name;
 }
 
-export function mediaLimitMessage(kind: "image" | "video", bytes: number): string {
-  const limit = kind === "image" ? LAYOUT_IMAGE_BYTES : LAYOUT_VIDEO_BYTES;
+export function mediaLimitMessage(kind: "image" | "video" | "audio", bytes: number): string {
+  const limit = kind === "image" ? LAYOUT_IMAGE_BYTES : kind === "video" ? LAYOUT_VIDEO_BYTES : LAYOUT_AUDIO_BYTES;
   return `That ${kind} is ${bytes} bytes (${formatMib(bytes)}). The limit is ${limit} bytes (${formatMib(limit)}).`;
 }
 

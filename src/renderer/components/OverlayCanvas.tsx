@@ -4,6 +4,8 @@ import { MAX_WIDGETS } from "../../shared/overlay-layout";
 import { LIBRARY_WIDGET_TYPES, isLibraryWidget, libraryWidgetName } from "../../shared/overlay-widgets";
 import { PREVIEW_TEST_KINDS, previewTestLabel } from "../../shared/overlay-preview";
 import { OverlayWidgetSettings } from "./OverlayWidgetSettings";
+import { OverlayPackageSettings } from "./OverlayPackageSettings";
+import { compareSemver, type InstalledPackageSummary } from "../../shared/widget-package";
 import {
   NUDGE_HINT,
   ROTATE_HINT,
@@ -45,6 +47,15 @@ const HANDLES: { id: ResizeHandle; label: string }[] = [
   { id: "w", label: "Resize from the left" },
 ];
 
+export function newestPackages(packages: readonly InstalledPackageSummary[]): InstalledPackageSummary[] {
+  const best = new Map<string, InstalledPackageSummary>();
+  for (const item of packages) {
+    const current = best.get(item.id);
+    if (!current || compareSemver(item.version, current.version) > 0) best.set(item.id, item);
+  }
+  return [...best.values()];
+}
+
 export function OverlayCanvas({
   layout,
   previewUrl,
@@ -67,6 +78,13 @@ export function OverlayCanvas({
   onTimer,
   onPickMedia,
   onPreviewTest,
+  packages = [],
+  onAddPackage,
+  onImportFile,
+  onImportFolder,
+  onImportUrl,
+  onExportLayout,
+  onExportWidget,
 }: {
   layout: ResolvedLayout;
   previewUrl: string;
@@ -87,8 +105,15 @@ export function OverlayCanvas({
   onSettings?: (widgetId: string, settings: Record<string, unknown>) => Promise<Record<string, unknown> | void>;
   onGoalReset?: (widgetId: string) => Promise<void>;
   onTimer?: (widgetId: string, command: "start" | "pause" | "reset") => Promise<void>;
-  onPickMedia?: (kind: "image" | "video") => Promise<string | null>;
+  onPickMedia?: (kind: "image" | "video" | "sound") => Promise<string | null>;
   onPreviewTest?: (kind: string, onStream: boolean) => Promise<void>;
+  packages?: readonly InstalledPackageSummary[];
+  onAddPackage?: (packageId: string, version: string) => Promise<ResolvedWidget | null>;
+  onImportFile?: () => Promise<void>;
+  onImportFolder?: () => Promise<void>;
+  onExportLayout?: () => Promise<void>;
+  onExportWidget?: (widgetId: string) => Promise<void>;
+  onImportUrl?: (url: string, sha256: string) => Promise<void>;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const [previewOnStream, setPreviewOnStream] = useState(false);
@@ -98,6 +123,8 @@ export function OverlayCanvas({
   const [view, setView] = useState({ width: 0, height: 0 });
   const [history, setHistory] = useState<EditorHistory>(emptyHistory());
   const [fields, setFields] = useState<Record<NumberField, string>>({ x: "", y: "", width: "", height: "", rotation: "" });
+  const [packageUrl, setPackageUrl] = useState("");
+  const [packageHash, setPackageHash] = useState("");
   const historyRef = useRef(history);
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
@@ -227,6 +254,14 @@ export function OverlayCanvas({
     return onRestore(widget);
   }
 
+  async function addPackageWidget(item: InstalledPackageSummary): Promise<void> {
+    if (!onAddPackage || layout.widgets.length >= MAX_WIDGETS) return;
+    const created = await onAddPackage(item.id, item.version);
+    if (!created) return;
+    setSelectedId(created.id);
+    remember(recordEdit(historyRef.current, { kind: "add", widget: created }));
+  }
+
   async function addLibraryWidget(type: string): Promise<void> {
     if (!onAdd || layout.widgets.length >= MAX_WIDGETS) return;
     const created = await onAdd(type);
@@ -236,7 +271,7 @@ export function OverlayCanvas({
   }
 
   async function removeLibraryWidget(widget: ResolvedWidget): Promise<void> {
-    if (!onRemove || !isLibraryWidget(widget.type)) return;
+    if (!onRemove || (!isLibraryWidget(widget.type) && !widget.packageId)) return;
     await onRemove(widget.id);
     if (selectedId === widget.id) setSelectedId(null);
     remember(recordEdit(historyRef.current, { kind: "delete", widget }));
@@ -259,7 +294,7 @@ export function OverlayCanvas({
   function onKeyDown(event: ReactKeyboardEvent): void {
     const target = event.target;
     if (target instanceof Element && target.closest("input, textarea, select, button")) return;
-    if ((event.key === "Delete" || event.key === "Backspace") && selected && isLibraryWidget(selected.type)) {
+    if ((event.key === "Delete" || event.key === "Backspace") && selected && (isLibraryWidget(selected.type) || selected.packageId)) {
       event.preventDefault();
       void removeLibraryWidget(selected);
       return;
@@ -505,6 +540,32 @@ export function OverlayCanvas({
             {libraryWidgetName(type, [])}
           </button>
         ))}
+        {newestPackages(packages).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="ghost"
+            data-testid={`add-package-${item.id}`}
+            title={`${item.name}${item.author ? ` by ${item.author}` : ""}. ${item.license || "No license declared"}. ${item.attribution} This package does not run.`}
+            disabled={layout.widgets.length >= MAX_WIDGETS || !onAddPackage}
+            onClick={() => void addPackageWidget(item)}
+          >
+            {item.name}
+          </button>
+        ))}
+        <button type="button" className="ghost" data-testid="import-package" disabled={!onImportFile} onClick={() => void onImportFile?.()}>Import package</button>
+        <button type="button" className="ghost" data-testid="import-folder" disabled={!onImportFolder} onClick={() => void onImportFolder?.()}>Import folder</button>
+        <label>
+          Package URL
+          <input data-testid="package-url" value={packageUrl} onChange={(event) => setPackageUrl(event.target.value)} />
+        </label>
+        <label>
+          sha256
+          <input data-testid="package-hash" value={packageHash} onChange={(event) => setPackageHash(event.target.value)} />
+        </label>
+        <button type="button" className="ghost" data-testid="import-url" disabled={!onImportUrl} onClick={() => void onImportUrl?.(packageUrl, packageHash)}>Check URL</button>
+        <button type="button" className="ghost" data-testid="export-layout" disabled={!onExportLayout} onClick={() => void onExportLayout?.()}>Export layout</button>
+        <button type="button" className="ghost" data-testid="export-widget" disabled={!onExportWidget || !selected?.packageId} onClick={() => selected && void onExportWidget?.(selected.id)}>Export widget</button>
       </div>
       <div className="layout-stage" ref={stageRef}>
         <div className="layout-scaled" style={{ width: layout.width * shownScale, height: layout.height * shownScale }}>
@@ -617,6 +678,14 @@ export function OverlayCanvas({
           onPickMedia={(kind) => onPickMedia ? onPickMedia(kind) : Promise.resolve(null)}
         />
       ) : null}
+      {selected?.packageId ? (
+        <OverlayPackageSettings
+          widget={selected}
+          packages={packages}
+          onSettings={(patch) => commitSettings(selected, patch)}
+          onPickMedia={(kind) => onPickMedia ? onPickMedia(kind) : Promise.resolve(null)}
+        />
+      ) : null}
       <div className="layout-layers" role="listbox" aria-label="Layers">
         {layerOrder(layout.widgets).map((widget) => (
           <div
@@ -644,7 +713,7 @@ export function OverlayCanvas({
             >
               {widget.hidden ? "Show" : "Hide"}
             </button>
-            {isLibraryWidget(widget.type) ? (
+            {isLibraryWidget(widget.type) || widget.packageId ? (
               <button
                 type="button"
                 className="ghost"
