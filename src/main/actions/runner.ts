@@ -32,7 +32,10 @@ export interface RedeemOffer {
  * Matches stream events against actions.json.
  * Chat steps post through the bot. Sound steps play on the alert overlay.
  * Accepted events are published on /ws/events while actions are enabled.
- * A missing file, a refused file, and `enabled: false` do nothing and write nothing.
+ * A layout that is on also publishes that scrubbed frame, then returns
+ * without running steps when actions are off.
+ * A missing file, a refused file, and `enabled: false` run no steps and write nothing.
+ * With no layout on, they publish nothing either.
  */
 export class ActionRunner {
   private memory: ActionMemory = emptyActionMemory();
@@ -61,6 +64,8 @@ export class ActionRunner {
       placement?: import("../../shared/redeems").VideoPlacement;
     }) => Promise<void>;
     publish?: (frame: EventSocketFrame) => void;
+    /** True when a version-1 overlay layout is on. Absent means no layout. */
+    layoutActive?: () => boolean;
     speak?: (line: { platform: string; user: string; text: string }) => void;
     postingIds: () => string[];
     now?: () => number;
@@ -140,8 +145,10 @@ export class ActionRunner {
     const file = path.join(this.deps.dir, "actions.json");
     const raw = readJson(file);
     const read = normalizeActions(raw);
-    if (read.status !== "ready" || !read.config.enabled) return;
+    const actionsOn = read.status === "ready" && read.config.enabled;
+    if (!actionsOn && !this.layoutIsActive()) return;
     this.emitFrame(streamEventFrame(event));
+    if (!actionsOn) return;
     this.memory = { ...this.memory, postingIds: this.safePostingIds() };
     const decision = considerEvent(read.config, event, this.memory, this.queue, this.now());
     if (decision.type === "off") return;
@@ -165,6 +172,16 @@ export class ActionRunner {
   private remember(ruleId: string, kind: string, step: string, result: string): void {
     this.notes.push({ at: Date.now(), ruleId, kind, step, result });
     if (this.notes.length > 200) this.notes.splice(0, this.notes.length - 200);
+  }
+
+  private layoutIsActive(): boolean {
+    if (!this.deps.layoutActive) return false;
+    try {
+      return this.deps.layoutActive() === true;
+    } catch (err) {
+      this.deps.log.error("layout check failed", { message: redactError(err) });
+      return false;
+    }
   }
 
   private emitFrame(frame: EventSocketFrame | null): void {

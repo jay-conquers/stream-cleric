@@ -107,12 +107,17 @@ export function ChatOverlayView({
   const [newName, setNewName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [layoutOn, setLayoutOn] = useState(false);
+  const [layoutAsk, setLayoutAsk] = useState(false);
+  const [layoutPreset, setLayoutPreset] = useState(initial.id);
   const draftRef = useRef(draft);
   const timer = useRef<number | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
   draftRef.current = draft;
 
   useEffect(() => {
+    const bridge = api();
+    if (bridge) void bridge.overlayLayoutState().then((state) => setLayoutOn(state.active)).catch(() => undefined);
     return () => {
       if (timer.current) window.clearTimeout(timer.current);
     };
@@ -121,6 +126,7 @@ export function ChatOverlayView({
   const links = overlayLinks(overlayUrl);
   const presetQuery = draft.id === "default" ? "" : `?preset=${encodeURIComponent(draft.id)}`;
   const presetUrl = `${links.combined}${presetQuery}`;
+  const shownUrl = layoutOn ? links.combined : presetUrl;
   const chatOnlyUrl = `${links.chat}${presetQuery}`;
   const rect = chatBoxRect(draft.box);
   const allowed = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
@@ -209,6 +215,19 @@ export function ChatOverlayView({
     }
   }
 
+  async function confirmAdopt(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      await bridge.adoptOverlayLayout(layoutPreset);
+      setLayoutOn(true);
+      setLayoutAsk(false);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not turn on the layout editor.");
+    }
+  }
+
   return (
     <section className="overlay-page">
       <header className="redeem-bar">
@@ -217,12 +236,12 @@ export function ChatOverlayView({
           <p>OBS browser source, transparent. Changes reach open sources over the socket.</p>
         </div>
         <div className="overlay-url">
-          <code>{presetUrl}</code>
+          <code>{shownUrl}</code>
           <button
             type="button"
             className="ghost"
             onClick={() => {
-              void navigator.clipboard.writeText(presetUrl).then(() => {
+              void navigator.clipboard.writeText(shownUrl).then(() => {
                 setCopied(true);
                 window.setTimeout(() => setCopied(false), 1500);
               });
@@ -234,6 +253,36 @@ export function ChatOverlayView({
         <p className="count">
           Chat only: <code>{chatOnlyUrl}</code>
         </p>
+        {layoutOn ? (
+          <p>The layout editor is on. Refresh the OBS browser source once. It stays on {links.combined} with no preset query. Chat, alerts, and speech stay on that one source.</p>
+        ) : layoutAsk ? (
+          <div className="file-row">
+            <p>
+              This writes chat, alerts, and speech into a layout. The OBS URL stays {links.combined}. If this source uses a preset query, pick that preset here, then remove the query in OBS. Refresh the source once after this. Cancel writes nothing.
+            </p>
+            <label>
+              Preset
+              <select value={layoutPreset} onChange={(event) => setLayoutPreset(event.target.value)}>
+                {file.presets.map((preset) => (
+                  <option key={preset.id} value={preset.id}>{preset.name}</option>
+                ))}
+              </select>
+            </label>
+            <button type="button" onClick={() => void confirmAdopt()}>Use the layout editor</button>
+            <button type="button" className="ghost" onClick={() => setLayoutAsk(false)}>Cancel</button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => {
+              setLayoutPreset(draft.id);
+              setLayoutAsk(true);
+            }}
+          >
+            Use the layout editor
+          </button>
+        )}
       </header>
 
       <div className="overlay-layout">

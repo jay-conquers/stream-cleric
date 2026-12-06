@@ -45,6 +45,7 @@ function pageTemplate(prefix: string): string {
     const OVERLAY_HASH = "__HASH__";
     const OVERLAY_VERSION = "__VERSION__";
     const PRESET = new URLSearchParams(location.search).get("preset") || "default";
+    const FIT_WIDGET = new URLSearchParams(location.search).get("fit") === "widget";
     let reloading = false;
 
     function hexToRgba(hex, opacity) {
@@ -62,10 +63,21 @@ function pageTemplate(prefix: string): string {
       log.style.fontFamily = family || "sans-serif";
       log.style.fontSize = style.fontSize + "px";
       log.style.color = style.textColor;
-      log.style.left = rect.left + "px";
-      log.style.top = rect.top + "px";
-      log.style.width = rect.width + "px";
-      log.style.height = rect.height + "px";
+      if (FIT_WIDGET) {
+        document.documentElement.style.width = "100%";
+        document.documentElement.style.height = "100%";
+        document.body.style.width = "100%";
+        document.body.style.height = "100%";
+        log.style.left = "0";
+        log.style.top = "0";
+        log.style.width = "100%";
+        log.style.height = "100%";
+      } else {
+        log.style.left = rect.left + "px";
+        log.style.top = rect.top + "px";
+        log.style.width = rect.width + "px";
+        log.style.height = rect.height + "px";
+      }
       log.style.margin = "0";
       log.style.textAlign = "left";
       log.style.alignItems = "stretch";

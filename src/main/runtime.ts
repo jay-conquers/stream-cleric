@@ -173,6 +173,14 @@ export class Runtime extends RuntimeBot {
     return this.chat().deletePreset(id);
   }
 
+  overlayLayoutState(): { active: boolean } {
+    return this.chat().overlayLayoutState();
+  }
+
+  adoptOverlayLayout(presetId: string): Promise<{ active: boolean }> {
+    return this.chat().adoptOverlayLayout(presetId).then(() => ({ active: true }));
+  }
+
 
   ttsPanel(): Promise<TtsPanel> {
     return this.chat().panel();

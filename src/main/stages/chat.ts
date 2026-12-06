@@ -16,7 +16,9 @@ import {
 import type { TtsPanel } from "../../shared/tts";
 import { writePrivateJson } from "../../shared/private-file";
 import { overlayHelloMessage } from "../redeems/overlay-page";
-import { buildCombinedOverlay, buildTtsOverlayPage, overlayLayer } from "../redeems/combined-overlay";
+import { buildCombinedOverlay, buildLayoutShell, buildTtsOverlayPage, overlayLayer } from "../redeems/combined-overlay";
+import { layoutMessage, type OverlayLayoutFile, type WidgetTransform } from "../../shared/overlay-layout";
+import { OverlayLayouts, readOverlayLayout } from "../overlay-layout";
 import { buildChatOverlayPage } from "../chat/page";
 import type { AppContext, StageModule } from "./types";
 import { TtsClient } from "../tts/client";
@@ -50,6 +52,7 @@ export class ChatOverlayEngine {
   private readonly speech: BuiltinSpeech;
   private readonly library: TtsLibrary;
   private readonly clips = new Map<string, Buffer>();
+  private readonly layouts: OverlayLayouts;
   private saving: Promise<void> = Promise.resolve();
 
   constructor(
@@ -74,6 +77,17 @@ export class ChatOverlayEngine {
       playLocal: (deviceId, wav) => this.ctx.emit({ type: "tts-play-local", deviceId, wavBase64: wav.toString("base64") }),
       audioPath: (id) => overlayAsset("", `/overlay/tts-audio/${id}`),
     }, () => Date.now(), ctx.log);
+    this.layouts = new OverlayLayouts({
+      dir: path.dirname(ctx.settings.file),
+      guard: ctx.host.files,
+      broadcast: (frame) => this.ctx.server.broadcast(frame, "/ws/layout"),
+      sendTo: (id, frame) => this.ctx.server.sendTo(id, frame),
+      chatFile: () => this.data,
+      writeChat: (file) => this.replace(file),
+      speech: () => this.speech.read(),
+      writeSpeech: (patch) => this.speech.save(patch).then(() => undefined),
+      pushSpeechStyle: () => this.pushTtsStyle(),
+    });
   }
 
   get overlayHash(): string {
@@ -95,15 +109,7 @@ export class ChatOverlayEngine {
       sendPage(res, this.page.html);
     });
     server.registerRoute("GET", "/overlay", (_req, res, url) => {
-      sendPage(
-        res,
-        buildCombinedOverlay({
-          alertsHtml: this.ctx.host.redeems?.alertsPage() ?? "",
-          chatHtml: this.page.html,
-          layer: overlayLayer(url.searchParams.get("layer")),
-          preset: url.searchParams.get("preset") ?? "",
-        }),
-      );
+      sendPage(res, this.overlayPage(url));
     });
     server.registerRoute("GET", "/overlay/tts", (_req, res) => {
       sendPage(res, buildTtsOverlayPage(""));
@@ -153,6 +159,10 @@ export class ChatOverlayEngine {
       }
     });
     this.removeOpen = server.onSocketOpen((pathname, info) => {
+      if (pathname === "/ws/layout") {
+        this.layouts.send(info.id);
+        return;
+      }
       if (pathname === "/ws/tts") {
         this.pushTtsStyle();
         return;
@@ -219,7 +229,10 @@ export class ChatOverlayEngine {
     const presets = this.data.presets.some((preset) => preset.id === style.id)
       ? this.data.presets.map((preset) => (preset.id === style.id ? style : preset))
       : [...this.data.presets, style];
-    return this.replace({ ...this.data, presets });
+    return this.replace({ ...this.data, presets }).then(async (saved) => {
+      await this.layouts.followChat(style.id);
+      return saved;
+    });
   }
 
   createPreset(name: string, basedOnId: string): Promise<ChatOverlayFile> {
@@ -243,12 +256,49 @@ export class ChatOverlayEngine {
     return this.speech.read();
   }
 
+  overlayLayoutState(): { active: boolean } {
+    return { active: this.layouts.active() };
+  }
+
+  adoptOverlayLayout(presetId: string): Promise<OverlayLayoutFile> {
+    return this.layouts.adopt(presetId);
+  }
+
+  moveChatWidget(transform: WidgetTransform): Promise<void> {
+    return this.layouts.moveChat(transform);
+  }
+
+  moveSpeechWidget(transform: WidgetTransform): Promise<void> {
+    return this.layouts.moveSpeech(transform);
+  }
+
+  private overlayPage(url: URL): string {
+    const layer = overlayLayer(url.searchParams.get("layer"));
+    const preset = url.searchParams.get("preset") ?? "";
+    const alertsHtml = this.ctx.host.redeems?.alertsPage() ?? "";
+    const legacy = buildCombinedOverlay({
+      alertsHtml,
+      chatHtml: this.page.html,
+      layer,
+      preset,
+    });
+    if (layer !== "both" || !alertsHtml) return legacy;
+    const loaded = readOverlayLayout(path.dirname(this.ctx.settings.file), this.ctx.host.files);
+    if (loaded.status !== "ready") return legacy;
+    const message = layoutMessage(loaded.file, loaded.file.activeId);
+    if (!message) return legacy;
+    return buildLayoutShell({ alertsHtml, message });
+  }
+
   saveTts(patch: { baseUrl?: string; shortcuts?: boolean } & Partial<BuiltinTtsSettings>): Promise<ChatOverlayFile> {
     const next = { ...this.data };
     if (typeof patch.baseUrl === "string") next.ttsBaseUrl = parseTtsBaseUrl(patch.baseUrl);
     if (typeof patch.shortcuts === "boolean") next.ttsShortcuts = patch.shortcuts;
     return this.replace(next).then(async (saved) => {
       await this.speech.save(patch);
+      if (patch.cardX !== undefined || patch.cardY !== undefined || patch.cardWidth !== undefined) {
+        await this.layouts.followSpeech();
+      }
       this.applyShortcuts();
       this.pushTtsStyle();
       return saved;

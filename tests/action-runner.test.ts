@@ -3,6 +3,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ActionSayResult } from "../packages/bot/src/action-say";
 import { ActionRunner } from "../src/main/actions/runner";
+import { overlayLayoutActive, saveOverlayLayout } from "../src/main/overlay-layout";
+import { ConfigGuard } from "../src/shared/config-guard";
+import { buildAdoptedLayout } from "../src/shared/overlay-layout";
 import type { ChatMessage } from "../src/shared/types";
 import { tempDir } from "./helpers/bot";
 
@@ -282,5 +285,112 @@ describe("action runner", () => {
     expect(body).not.toContain("hooks.example");
     expect(body).not.toContain("/tmp/cleric-action.wav");
     expect(body).toContain("Hello Ada");
+  });
+
+  it("publishes one scrubbed stream event and runs no steps when a layout is on and actions are off", async () => {
+    const dir = tempDir("cleric-layout-events-");
+    const guard = new ConfigGuard();
+    await saveOverlayLayout(dir, buildAdoptedLayout({
+      presetId: "default",
+      chatRect: { left: 1632, top: 0, width: 288, height: 1080 },
+      cardX: 50,
+      cardY: 8,
+      cardWidth: 70,
+      ids: {
+        chat: "11111111-1111-4111-8111-111111111111",
+        alerts: "22222222-2222-4222-8222-222222222222",
+        speech: "33333333-3333-4333-8333-333333333333",
+      },
+    }), guard);
+    const frames: { type?: string }[] = [];
+    let posted = 0;
+    let hooked = 0;
+    const runner = new ActionRunner({
+      dir,
+      now: () => 1_000_000,
+      postingIds: () => [],
+      layoutActive: () => overlayLayoutActive(dir, guard),
+      log: { info: () => undefined, error: () => undefined },
+      post: async (text) => {
+        posted += 1;
+        return { results: [{ platform: "twitch", posted: true, reason: "", detail: "", sentText: text }] };
+      },
+      hook: async () => {
+        hooked += 1;
+        return { code: "200" };
+      },
+      publish: (frame) => frames.push(frame),
+    });
+    runner.offerChat(line({ id: "f0", noticeKind: "follow", plainText: "see https://secret.example/a ada@example.com" }));
+    await runner.settled();
+    expect(posted).toBe(0);
+    expect(hooked).toBe(0);
+    expect(frames).toHaveLength(1);
+    expect(frames[0]?.type).toBe("stream-event");
+    const body = JSON.stringify(frames[0]);
+    expect(body).not.toContain("secret.example");
+    expect(body).not.toContain("ada@example.com");
+
+    fs.rmSync(path.join(dir, "overlay-layout.json"));
+    runner.offerChat(line({ id: "f1", noticeKind: "follow", plainText: "still here" }));
+    await runner.settled();
+    expect(frames).toHaveLength(1);
+    expect(posted).toBe(0);
+
+    fs.writeFileSync(path.join(dir, "overlay-layout.json"), JSON.stringify({ version: 2, layouts: [] }));
+    runner.offerChat(line({ id: "f2", noticeKind: "follow", plainText: "newer file" }));
+    await runner.settled();
+    expect(frames).toHaveLength(1);
+    expect(posted).toBe(0);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8")).version).toBe(2);
+  });
+
+  it("still runs action steps when actions are on and a layout is active", async () => {
+    const dir = tempDir("cleric-layout-steps-");
+    fs.writeFileSync(path.join(dir, "actions.json"), JSON.stringify(followFile()));
+    const frames: { type?: string }[] = [];
+    const posted: string[] = [];
+    const runner = new ActionRunner({
+      dir,
+      now: () => 1_000_000,
+      postingIds: () => ["bot"],
+      layoutActive: () => true,
+      log: { info: () => undefined, error: () => undefined },
+      post: async (text) => {
+        posted.push(text);
+        return { results: [{ platform: "twitch", posted: true, reason: "", detail: "", sentText: text }] };
+      },
+      publish: (frame) => frames.push(frame),
+    });
+    runner.offerChat(line({ id: "f3", noticeKind: "follow", plainText: "hello" }));
+    await runner.settled();
+    expect(frames.map((frame) => frame.type)).toEqual(["stream-event"]);
+    expect(posted).toEqual(["Hi Ada"]);
+  });
+
+  it("publishes nothing when the layout check fails and actions are off", async () => {
+    const dir = tempDir("cleric-layout-check-");
+    const frames: { type?: string }[] = [];
+    let posted = 0;
+    const errors: string[] = [];
+    const runner = new ActionRunner({
+      dir,
+      now: () => 1_000_000,
+      postingIds: () => [],
+      layoutActive: () => {
+        throw new Error("disk");
+      },
+      log: { info: () => undefined, error: (message) => errors.push(message) },
+      post: async (text) => {
+        posted += 1;
+        return { results: [{ platform: "twitch", posted: true, reason: "", detail: "", sentText: text }] };
+      },
+      publish: (frame) => frames.push(frame),
+    });
+    runner.offerChat(line({ id: "f4", noticeKind: "follow", plainText: "hello" }));
+    await runner.settled();
+    expect(frames).toEqual([]);
+    expect(posted).toBe(0);
+    expect(errors).toContain("layout check failed");
   });
 });

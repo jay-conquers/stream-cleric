@@ -27,6 +27,7 @@ import { editorRule, planEditorTest } from "../shared/actions-form";
 import { alertClipKind } from "../shared/alert-media";
 import { placementBox, type VideoPlacement } from "../shared/redeems";
 import { addGift, amountAllows, audienceAllows, giftLine, parseTtsChatCommand, renderEventLine, shouldSpeakEvent, triggerAllowed, type GiftBatch } from "../shared/tts-builtin";
+import { readOverlayLayout } from "./overlay-layout";
 import { ActionRunner } from "./actions/runner";
 import { TipClient } from "./actions/tip-client";
 import { readBrandEnv, readBrandEnvFlag } from "../shared/brand";
@@ -357,6 +358,7 @@ export class RuntimeChat extends RuntimeCore {
         show: (clip) => this.showAlertClip(clip),
         hook: (call) => sendActionWebhook(call, fetch, { allowPrivateHttp: readBrandEnvFlag("HOOK_PRIVATE_HTTP") }).then((result) => ({ code: result.code })),
         publish: (frame) => this.server.broadcast(frame, "/ws/events"),
+        layoutActive: () => readOverlayLayout(path.dirname(this.settings.file), this.host.files).status === "ready",
         speak: (line) => {
           void this.host.chat?.inject({ platform: line.platform, user: line.user, text: line.text });
         },

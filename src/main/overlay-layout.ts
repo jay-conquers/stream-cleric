@@ -1,12 +1,24 @@
 import path from "node:path";
+import { chatBoxRect, customChatBox, resolvePreset, type ChatOverlayFile } from "../shared/chat-overlay";
 import { defaultConfigGuard, type ConfigGuard } from "../shared/config-guard";
-import { normalizeOverlayLayout, type OverlayLayoutFile } from "../shared/overlay-layout";
+import {
+  buildAdoptedLayout,
+  cardPercentsFromSpeech,
+  layoutFrame,
+  normalizeOverlayLayout,
+  positionSharedWidget,
+  resolveLayout,
+  speechTransformFromCard,
+  type OverlayLayoutFile,
+  type WidgetTransform,
+} from "../shared/overlay-layout";
 import { writePrivateJson } from "../shared/private-file";
+import type { BuiltinTtsSettings } from "../shared/tts-builtin";
 
 /**
  * Read and save `overlay-layout.json` beside the other config files.
- * Nothing in the running desk calls this yet. A missing file stays missing,
- * and `GET /overlay` keeps serving the page it serves today.
+ * A missing file stays missing. `GET /overlay` uses the layout shell only
+ * when this read returns ready.
  */
 
 const USING = "the current overlay";
@@ -54,4 +66,203 @@ export async function saveOverlayLayout(
   await writePrivateJson(file, next.file);
   guard.markReplaced(file);
   return next.file;
+}
+
+/** True only for a version-1 layout the desk can show. A missing or newer file is not active. */
+export function overlayLayoutActive(dir: string, guard: ConfigGuard = defaultConfigGuard): boolean {
+  return readOverlayLayout(dir, guard).status === "ready";
+}
+
+export interface OverlayLayoutDeps {
+  dir: string;
+  guard: ConfigGuard;
+  broadcast: (frame: unknown) => void;
+  sendTo: (id: string, frame: unknown) => void;
+  chatFile: () => ChatOverlayFile;
+  writeChat: (file: ChatOverlayFile) => Promise<ChatOverlayFile>;
+  speech: () => BuiltinTtsSettings;
+  writeSpeech: (patch: Partial<BuiltinTtsSettings>) => Promise<void>;
+  pushSpeechStyle: () => void;
+}
+
+/**
+ * Adopt, dual-write, and `/ws/layout`.
+ * A widget move writes the layout and the legacy file. If the second write
+ * fails, the first file is written back and nothing is broadcast.
+ */
+export class OverlayLayouts {
+  constructor(private readonly deps: OverlayLayoutDeps) {}
+
+  active(): boolean {
+    return overlayLayoutActive(this.deps.dir, this.deps.guard);
+  }
+
+  send(id: string): void {
+    const loaded = readOverlayLayout(this.deps.dir, this.deps.guard);
+    if (loaded.status !== "ready") return;
+    try {
+      this.deps.sendTo(id, layoutFrame(loaded.file));
+    } catch {
+      // An oversized frame is not sent. The page keeps the layout it has.
+    }
+  }
+
+  async adopt(presetId: string): Promise<OverlayLayoutFile> {
+    const current = readOverlayLayout(this.deps.dir, this.deps.guard);
+    if (current.status === "ready") throw new Error("The layout editor is already on.");
+    if (current.status === "refused") throw new Error(current.notice);
+    const chat = this.deps.chatFile();
+    const preset = resolvePreset(chat, presetId);
+    const rect = chatBoxRect(preset.box);
+    const speech = this.deps.speech();
+    const built = buildAdoptedLayout({
+      presetId: preset.id,
+      chatRect: rect,
+      cardX: speech.cardX,
+      cardY: speech.cardY,
+      cardWidth: speech.cardWidth,
+    });
+    const frame = layoutFrame(built);
+    const saved = await saveOverlayLayout(this.deps.dir, built, this.deps.guard);
+    this.deps.broadcast(frame);
+    return saved;
+  }
+
+  /** Move the chat widget on the open layout and write that preset's box in pixels. */
+  async moveChat(transform: WidgetTransform): Promise<void> {
+    const loaded = this.ready();
+    const widget = this.widget(loaded, "builtin.chat");
+    const next = withWidgetTransform(loaded, loaded.activeId, widget.id, transform);
+    layoutFrame(next);
+    const chat = this.deps.chatFile();
+    const presetId = typeof widget.settings.presetId === "string" ? widget.settings.presetId : "default";
+    const preset = chat.presets.find((item) => item.id === presetId) ?? resolvePreset(chat, presetId);
+    const nextChat: ChatOverlayFile = {
+      ...chat,
+      presets: chat.presets.map((item) => (item.id === preset.id ? { ...item, box: customChatBox({
+        left: transform.x,
+        top: transform.y,
+        width: transform.width,
+        height: transform.height,
+      }) } : item)),
+    };
+    await saveOverlayLayout(this.deps.dir, next, this.deps.guard);
+    try {
+      await this.deps.writeChat(nextChat);
+    } catch (err) {
+      await saveOverlayLayout(this.deps.dir, loaded, this.deps.guard).catch(() => undefined);
+      if (this.deps.chatFile() !== chat) await this.deps.writeChat(chat).catch(() => undefined);
+      throw err;
+    }
+    this.deps.broadcast(layoutFrame(next));
+  }
+
+  /** Move the speech widget and write cardX, cardY, and cardWidth. */
+  async moveSpeech(transform: WidgetTransform): Promise<void> {
+    const loaded = this.ready();
+    const widget = this.widget(loaded, "builtin.speech");
+    const layout = resolveLayout(loaded, loaded.activeId);
+    const canvasWidth = layout?.width ?? 1920;
+    const canvasHeight = layout?.height ?? 1080;
+    const percents = cardPercentsFromSpeech(transform, canvasWidth, canvasHeight);
+    const next = withWidgetTransform(loaded, loaded.activeId, widget.id, transform);
+    layoutFrame(next);
+    const before = this.deps.speech();
+    await this.deps.writeSpeech(percents);
+    try {
+      await saveOverlayLayout(this.deps.dir, next, this.deps.guard);
+    } catch (err) {
+      await this.deps.writeSpeech({
+        cardX: before.cardX,
+        cardY: before.cardY,
+        cardWidth: before.cardWidth,
+      }).catch(() => undefined);
+      throw err;
+    }
+    this.deps.broadcast(layoutFrame(next));
+    this.deps.pushSpeechStyle();
+  }
+
+  /** The chat form saved a preset. Move the matching widget and leave the box as saved. */
+  async followChat(presetId: string): Promise<void> {
+    const loaded = readOverlayLayout(this.deps.dir, this.deps.guard);
+    if (loaded.status !== "ready") return;
+    const preset = this.deps.chatFile().presets.find((item) => item.id === presetId);
+    if (!preset) return;
+    const resolved = resolveLayout(loaded.file, loaded.file.activeId);
+    const widget = resolved?.widgets.find((item) => item.type === "builtin.chat" && item.settings.presetId === presetId);
+    if (!widget) return;
+    const rect = chatBoxRect(preset.box);
+    const transform: WidgetTransform = {
+      x: rect.left,
+      y: rect.top,
+      width: rect.width,
+      height: rect.height,
+      rotation: widget.transform.rotation,
+    };
+    if (sameBox(widget.transform, transform)) return;
+    const next = withWidgetTransform(loaded.file, loaded.file.activeId, widget.id, transform);
+    const frame = layoutFrame(next);
+    await saveOverlayLayout(this.deps.dir, next, this.deps.guard);
+    this.deps.broadcast(frame);
+  }
+
+  /** The speech form saved card percents. Move the speech widget to match. */
+  async followSpeech(): Promise<void> {
+    const loaded = readOverlayLayout(this.deps.dir, this.deps.guard);
+    if (loaded.status !== "ready") return;
+    const resolved = resolveLayout(loaded.file, loaded.file.activeId);
+    const widget = resolved?.widgets.find((item) => item.type === "builtin.speech");
+    if (!widget || !resolved) return;
+    const speech = this.deps.speech();
+    const transform = speechTransformFromCard({
+      cardX: speech.cardX,
+      cardY: speech.cardY,
+      cardWidth: speech.cardWidth,
+      canvasWidth: resolved.width,
+      canvasHeight: resolved.height,
+      height: widget.transform.height,
+    });
+    if (sameBox(widget.transform, transform)) return;
+    const next = withWidgetTransform(loaded.file, loaded.file.activeId, widget.id, transform);
+    const frame = layoutFrame(next);
+    await saveOverlayLayout(this.deps.dir, next, this.deps.guard);
+    this.deps.broadcast(frame);
+  }
+
+  private ready(): OverlayLayoutFile {
+    const loaded = readOverlayLayout(this.deps.dir, this.deps.guard);
+    if (loaded.status === "ready") return loaded.file;
+    if (loaded.status === "refused") throw new Error(loaded.notice);
+    throw new Error("The layout editor is off.");
+  }
+
+  private widget(file: OverlayLayoutFile, type: "builtin.chat" | "builtin.speech") {
+    const resolved = resolveLayout(file, file.activeId);
+    const widget = resolved?.widgets.find((item) => item.type === type);
+    if (!widget) throw new Error(type === "builtin.chat" ? "This layout has no chat widget." : "This layout has no speech widget.");
+    return widget;
+  }
+}
+
+function withWidgetTransform(
+  file: OverlayLayoutFile,
+  layoutId: string,
+  widgetId: string,
+  transform: WidgetTransform,
+): OverlayLayoutFile {
+  if (file.sharedWidgets.some((widget) => widget.id === widgetId)) {
+    return positionSharedWidget(file, layoutId, widgetId, transform);
+  }
+  const next = structuredClone(file);
+  const layout = next.layouts.find((item) => item.id === layoutId);
+  const widget = layout?.widgets.find((item) => item.id === widgetId);
+  if (!layout || !widget || widget.type === "builtin.alerts") return file;
+  widget.transform = transform;
+  const normalized = normalizeOverlayLayout(next);
+  return normalized.ok ? normalized.file : file;
+}
+
+function sameBox(left: WidgetTransform, right: WidgetTransform): boolean {
+  return left.x === right.x && left.y === right.y && left.width === right.width && left.height === right.height && left.rotation === right.rotation;
 }
