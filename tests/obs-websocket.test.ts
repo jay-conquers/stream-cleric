@@ -38,6 +38,7 @@ import {
 } from "../src/shared/overlay-layout";
 import { OverlayScenePanel } from "../src/renderer/components/OverlayScenePanel";
 import { normalizeBuiltinTts } from "../src/shared/tts-builtin";
+import { expectPrivateMode } from "./expect-mode";
 import { tempDir } from "./helpers/tmp";
 
 const VERSION = "0.18.0";
@@ -263,7 +264,7 @@ describe("obs password file", () => {
     expect(saved.password).toBe("secret-obs");
     expect(saved.connect).toBe(false);
     const file = path.join(dir, "obs-websocket.json");
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    expectPrivateMode(file, 0o600);
     expect(fs.readFileSync(file, "utf8")).toContain("secret-obs");
     const again = await saveObsConnection(dir, { password: "" }, guard);
     expect(again.password).toBe("secret-obs");
@@ -479,7 +480,7 @@ describe("pinned layout sources", () => {
     expect(Object.hasOwn(view, "password")).toBe(false);
     expect(JSON.stringify(view)).not.toContain("secret-obs");
     expect(fs.readFileSync(path.join(started.dir, "obs-websocket.json"), "utf8")).toContain("secret-obs");
-    expect(fs.statSync(path.join(started.dir, "obs-websocket.json")).mode & 0o777).toBe(0o600);
+    expectPrivateMode(path.join(started.dir, "obs-websocket.json"), 0o600);
     await started.engine.saveObsConnection({ password: "" });
     expect(fs.readFileSync(path.join(started.dir, "obs-websocket.json"), "utf8")).toContain("secret-obs");
     await expect(started.engine.saveObsConnection({ host: "10.1.2.3" })).rejects.toThrow(/Allow a host/);
