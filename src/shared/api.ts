@@ -103,6 +103,8 @@ export interface StreamClericApi {
   saveChatPreset(preset: ChatOverlayStyle): Promise<ChatOverlayFile>;
   createChatPreset(name: string, basedOnId: string): Promise<ChatOverlayFile>;
   deleteChatPreset(id: string): Promise<ChatOverlayFile>;
+  overlayLayoutState(): Promise<{ active: boolean }>;
+  adoptOverlayLayout(presetId: string): Promise<{ active: boolean }>;
   ttsState(): Promise<TtsPanel>;
   ttsCommand(command: string, id?: string): Promise<TtsPanel>;
   ttsInject(payload: { platform?: string; user?: string; text?: string }): Promise<TtsPanel>;

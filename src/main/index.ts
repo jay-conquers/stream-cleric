@@ -387,6 +387,13 @@ function registerIpc(runtime: Runtime): void {
       return runtime.deleteChatPreset(id);
     }),
   );
+  on("app:overlay-layout-state", () => runtime.overlayLayoutState());
+  ipcMain.handle("app:overlay-layout-adopt", (_event, presetId: unknown) =>
+    guard(() => {
+      if (typeof presetId !== "string" || !presetId.trim()) throw new Error("Pick a chat preset first.");
+      return runtime.adoptOverlayLayout(presetId);
+    }),
+  );
   on("app:tts-state", () => runtime.ttsPanel());
   ipcMain.handle("app:tts-command", (_event, command: unknown, id: unknown) =>
     guard(() => {

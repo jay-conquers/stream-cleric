@@ -5,7 +5,7 @@
  * into a partial layout.
  */
 
-import { DEFAULT_FONT, presetQuery } from "./chat-overlay";
+import { DEFAULT_FONT, presetQuery, type ChatBoxRect } from "./chat-overlay";
 import { jsonObject, scalarText } from "./record";
 import { STREAM_EVENT_KINDS, type StreamEventKind } from "./stream-event";
 
@@ -21,6 +21,10 @@ export const MIN_FADE_MS = 50;
 export const MAX_FADE_MS = 500;
 export const DEFAULT_FADE_MS = 200;
 export const SETTINGS_LIMIT = 32 * 1024;
+/** A `/ws/layout` frame larger than this is refused and not sent. */
+export const LAYOUT_FRAME_LIMIT = 256 * 1024;
+/** Speech height used when the card has not been measured on a page. */
+export const DEFAULT_SPEECH_WIDGET_HEIGHT = 160;
 
 export const BUILTIN_WIDGET_TYPES = [
   "builtin.chat",
@@ -331,6 +335,154 @@ export function useSharedPositionOnEveryLayout(file: OverlayLayoutFile, layoutId
   for (const layout of next.layouts) layout.overrides = layout.overrides.filter((item) => item.id !== widgetId);
   const normalized = normalizeOverlayLayout(next);
   return normalized.ok ? normalized.file : file;
+}
+
+/** The layout message, or an error when it cannot be sent. */
+export function layoutFrame(file: OverlayLayoutFile): LayoutMessage {
+  const message = layoutMessage(file, file.activeId);
+  if (!message) throw new Error("The layout file has no active layout.");
+  const bytes = new TextEncoder().encode(JSON.stringify(message)).length;
+  if (bytes > LAYOUT_FRAME_LIMIT) throw new Error("The layout is larger than 256 KiB.");
+  return message;
+}
+
+/**
+ * Speech widget box from the card percents. `cardX` is the center of the card,
+ * because the legacy card is placed with `left: x%` and `translateX(-x%)`.
+ */
+export function speechTransformFromCard(input: {
+  cardX: number;
+  cardY: number;
+  cardWidth: number;
+  canvasWidth?: number;
+  canvasHeight?: number;
+  height?: number;
+}): WidgetTransform {
+  const canvasWidth = input.canvasWidth ?? DEFAULT_CANVAS_WIDTH;
+  const canvasHeight = input.canvasHeight ?? DEFAULT_CANVAS_HEIGHT;
+  const widthPercent = clamp(input.cardWidth, 10, 100);
+  const centerPercent = clamp(input.cardX, 0, 100);
+  const width = Math.round((widthPercent / 100) * canvasWidth);
+  const center = Math.round((centerPercent / 100) * canvasWidth);
+  return {
+    x: Math.round(center - width / 2),
+    y: Math.round((clamp(input.cardY, 0, 90) / 100) * canvasHeight),
+    width,
+    height: input.height ?? DEFAULT_SPEECH_WIDGET_HEIGHT,
+    rotation: 0,
+  };
+}
+
+/** Card percents from a speech widget. The center of the box is `cardX`. */
+export function cardPercentsFromSpeech(
+  transform: WidgetTransform,
+  canvasWidth = DEFAULT_CANVAS_WIDTH,
+  canvasHeight = DEFAULT_CANVAS_HEIGHT,
+): { cardX: number; cardY: number; cardWidth: number } {
+  const width = Math.max(1, transform.width);
+  const center = transform.x + width / 2;
+  return {
+    cardX: clampInt(Math.round((center / canvasWidth) * 100), 0, 100),
+    cardY: clampInt(Math.round((transform.y / canvasHeight) * 100), 0, 90),
+    cardWidth: clampInt(Math.round((width / canvasWidth) * 100), 10, 100),
+  };
+}
+
+/**
+ * The file written by "Use the layout editor": one Main layout and three shared
+ * widgets. Alerts are locked to the canvas by the normalizer. Speech is included
+ * even when the card is hidden.
+ */
+export function buildAdoptedLayout(input: {
+  presetId: string;
+  chatRect: ChatBoxRect;
+  cardX: number;
+  cardY: number;
+  cardWidth: number;
+  speechHeight?: number;
+  width?: number;
+  height?: number;
+  ids?: { chat: string; alerts: string; speech: string };
+}): OverlayLayoutFile {
+  const ids = input.ids ?? {
+    chat: crypto.randomUUID(),
+    alerts: crypto.randomUUID(),
+    speech: crypto.randomUUID(),
+  };
+  const width = input.width ?? DEFAULT_CANVAS_WIDTH;
+  const height = input.height ?? DEFAULT_CANVAS_HEIGHT;
+  const raw = {
+    version: OVERLAY_LAYOUT_VERSION,
+    activeId: "main",
+    layouts: [
+      {
+        id: "main",
+        name: "Main",
+        width,
+        height,
+        grid: 8,
+        snap: true,
+        guides: true,
+        widgets: [],
+        sharedIds: [ids.chat, ids.alerts, ids.speech],
+        overrides: [],
+      },
+    ],
+    sharedWidgets: [
+      adoptedWidget("builtin.chat", ids.chat, "Chat", 1, {
+        x: input.chatRect.left,
+        y: input.chatRect.top,
+        width: input.chatRect.width,
+        height: input.chatRect.height,
+        rotation: 0,
+      }, { presetId: input.presetId }),
+      adoptedWidget("builtin.alerts", ids.alerts, "Alerts", 2, {
+        x: 0,
+        y: 0,
+        width,
+        height,
+        rotation: 0,
+      }, {}),
+      adoptedWidget("builtin.speech", ids.speech, "Speech", 3, speechTransformFromCard({
+        cardX: input.cardX,
+        cardY: input.cardY,
+        cardWidth: input.cardWidth,
+        canvasWidth: width,
+        canvasHeight: height,
+        height: input.speechHeight,
+      }), {}),
+    ],
+    scenes: { defaultLayoutId: "main", transition: "cut", fadeMs: DEFAULT_FADE_MS, map: [] },
+  };
+  const normalized = normalizeOverlayLayout(raw);
+  if (!normalized.ok) throw new Error(normalized.message);
+  return normalized.file;
+}
+
+function adoptedWidget(
+  type: string,
+  id: string,
+  name: string,
+  z: number,
+  transform: WidgetTransform,
+  settings: Record<string, unknown>,
+): LayoutWidget {
+  return {
+    id,
+    type,
+    name,
+    z,
+    locked: false,
+    hidden: false,
+    opacity: 1,
+    transform,
+    settings,
+    packageId: null,
+  };
+}
+
+function clampInt(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.round(value)));
 }
 
 function versionProblem(row: Record<string, unknown>): string | null {

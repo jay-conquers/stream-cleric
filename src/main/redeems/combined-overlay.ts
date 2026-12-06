@@ -1,4 +1,5 @@
 import { overlayAsset } from "../../shared/overlay-address";
+import type { LayoutMessage, ResolvedLayout, ResolvedWidget } from "../../shared/overlay-layout";
 
 export type OverlayLayer = "both" | "chat" | "alerts" | "tts";
 
@@ -37,6 +38,139 @@ export function overlayLayer(value: string | null): OverlayLayer {
   const layer = (value ?? "").toLowerCase();
   if (layer === "chat" || layer === "alerts" || layer === "tts") return layer;
   return "both";
+}
+
+/**
+ * The alerts document plus one chat frame and the speech frame.
+ * Alert, speech, and Sound Timer audio stay in this document. The chat iframe
+ * is only `/overlay/chat`, so nothing here opens a second alerts socket.
+ * The layout script moves frames. It does not reload the page or start playback.
+ */
+export function buildLayoutShell(input: { alertsHtml: string; message: LayoutMessage; prefix?: string }): string {
+  const prefix = input.prefix ?? "";
+  const layout = input.message.layout;
+  const alerts = layout.widgets.find((widget) => widget.type === "builtin.alerts");
+  const hidden = !alerts || alerts.hidden;
+  const style = layoutShellStyle(layout.width, layout.height);
+  let html = input.alertsHtml;
+  html = html.includes("</head>") ? html.replace("</head>", `${style}</head>`) : `${style}${html}`;
+  const body = hidden ? `<body class="alerts-hidden">` : `<body>`;
+  html = html.includes("<body>") ? html.replace("<body>", body) : `${body}${html}`;
+  const frames = layoutFrames(prefix, layout);
+  html = html.includes(body) ? html.replace(body, `${body}${frames}`) : `${frames}${html}`;
+  const tail = `${ttsLayerMarkup(prefix)}<script>${layoutShellScript(overlayAsset(prefix, "/ws/layout"), input.message)}</script>`;
+  return html.includes("</body>") ? html.replace("</body>", `${tail}</body>`) : `${html}${tail}`;
+}
+
+/** Client script for `/ws/layout`. It must not start audio or reload the page. */
+export function layoutShellScript(socketPath: string, message: LayoutMessage): string {
+  const initial = JSON.stringify(message).replace(/</g, "\\u003c");
+  return `
+window.__layoutSpeechFrame = true;
+(function () {
+  var socketPath = ${JSON.stringify(socketPath)};
+  function widgetOf(layout, type) {
+    var list = layout && layout.widgets ? layout.widgets : [];
+    for (var i = 0; i < list.length; i++) if (list[i].type === type) return list[i];
+    return null;
+  }
+  function place(el, widget) {
+    if (!el) return;
+    if (!widget || !widget.transform) {
+      el.style.display = "none";
+      return;
+    }
+    var t = widget.transform;
+    el.style.display = widget.hidden ? "none" : "block";
+    el.style.position = "absolute";
+    el.style.left = "0";
+    el.style.top = "0";
+    el.style.width = t.width + "px";
+    el.style.height = t.height + "px";
+    el.style.transform = "translate3d(" + t.x + "px," + t.y + "px,0) rotate(" + (t.rotation || 0) + "deg)";
+    el.style.transformOrigin = "center center";
+    el.style.opacity = String(widget.opacity);
+    el.style.zIndex = String(widget.z);
+  }
+  function fillSpeech(card) {
+    if (!card) return;
+    card.style.position = "absolute";
+    card.style.left = "0";
+    card.style.top = "0";
+    card.style.width = "100%";
+    card.style.maxWidth = "100%";
+    card.style.height = "100%";
+    card.style.margin = "0";
+    card.style.transform = "none";
+  }
+  function applyLayout(payload) {
+    if (!payload || payload.type !== "layout" || !payload.layout) return;
+    var layout = payload.layout;
+    document.documentElement.style.width = layout.width + "px";
+    document.documentElement.style.height = layout.height + "px";
+    document.body.style.width = layout.width + "px";
+    document.body.style.height = layout.height + "px";
+    var chat = widgetOf(layout, "builtin.chat");
+    var alerts = widgetOf(layout, "builtin.alerts");
+    var speech = widgetOf(layout, "builtin.speech");
+    var chatFrame = document.getElementById("chat-frame");
+    place(chatFrame, chat);
+    if (chatFrame) {
+      var next = chat && !chat.hidden ? (chatFrame.getAttribute("data-src") || "") : "";
+      if ((chatFrame.getAttribute("src") || "") !== next) {
+        if (next) chatFrame.setAttribute("src", next);
+        else chatFrame.removeAttribute("src");
+      }
+    }
+    document.body.classList.toggle("alerts-hidden", !alerts || !!alerts.hidden);
+    document.body.style.setProperty("--alerts-z", alerts ? String(alerts.z) : "0");
+    var speechFrame = document.getElementById("speech-frame");
+    place(speechFrame, speech);
+    window.__layoutSpeechHidden = !speech || !!speech.hidden;
+    var card = document.getElementById("tts-card");
+    if (speechFrame && card && card.parentNode !== speechFrame) speechFrame.appendChild(card);
+    if (window.__layoutSpeechHidden) {
+      if (card) card.style.display = "none";
+    } else {
+      fillSpeech(card);
+    }
+  }
+  applyLayout(${initial});
+  var socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + socketPath);
+  socket.onmessage = function (event) {
+    var payload;
+    try { payload = JSON.parse(event.data); } catch (err) { return; }
+    applyLayout(payload);
+  };
+})();
+`;
+}
+
+function layoutShellStyle(width: number, height: number): string {
+  const w = Math.round(width);
+  const h = Math.round(height);
+  return `<style id="layout-shell">
+    html, body { width: ${w}px; height: ${h}px; pointer-events: none; }
+    body > video:not(#tts-clip), body > img, body > .action-caption { z-index: var(--alerts-z, 2); }
+    body.alerts-hidden > video:not(#tts-clip), body.alerts-hidden > img, body.alerts-hidden > .action-caption { visibility: hidden; }
+    #chat-frame, #speech-frame { pointer-events: none; overflow: hidden; background: transparent; border: 0; }
+    #tts-clip { z-index: 4; }
+  </style>`;
+}
+
+function layoutFrames(prefix: string, layout: ResolvedLayout): string {
+  const chat = layout.widgets.find((widget) => widget.type === "builtin.chat");
+  const speech = layout.widgets.find((widget) => widget.type === "builtin.speech");
+  const preset = chat && typeof chat.settings.presetId === "string" ? chat.settings.presetId : "default";
+  const src = `${overlayAsset(prefix, "/overlay/chat")}?fit=widget&preset=${encodeURIComponent(preset)}`;
+  const chatSrc = chat && !chat.hidden ? ` src="${src}"` : "";
+  return `<iframe id="chat-frame" title="Chat" data-src="${src}"${chatSrc} allow="autoplay" style="${frameStyle(chat)}"></iframe><div id="speech-frame" style="${frameStyle(speech)}"></div>`;
+}
+
+function frameStyle(widget: ResolvedWidget | undefined): string {
+  if (!widget) return "display:none;position:absolute;left:0;top:0;width:0;height:0;pointer-events:none";
+  const t = widget.transform;
+  return `display:${widget.hidden ? "none" : "block"};position:absolute;left:0;top:0;width:${t.width}px;height:${t.height}px;transform:translate3d(${t.x}px,${t.y}px,0) rotate(${t.rotation}deg);transform-origin:center center;opacity:${widget.opacity};z-index:${widget.z};border:0;background:transparent;pointer-events:none;overflow:hidden`;
 }
 
 /** Optional page. OBS does not need it when /overlay is already added. */
@@ -125,6 +259,21 @@ function ttsLayerMarkup(prefix: string): string {
 
   function ttsShift(card) {
     return "translateX(" + (-ttsNum(card && card.x, 50, 0, 100)) + "%)";
+  }
+
+  function layoutOwnsSpeech() {
+    return window.__layoutSpeechFrame === true;
+  }
+
+  function pinSpeechCard() {
+    ttsCard.style.position = "absolute";
+    ttsCard.style.left = "0";
+    ttsCard.style.top = "0";
+    ttsCard.style.width = "100%";
+    ttsCard.style.maxWidth = "100%";
+    ttsCard.style.height = "100%";
+    ttsCard.style.margin = "0";
+    ttsCard.style.transform = "none";
   }
 
   function ttsBadgeLabel(platform) {
@@ -220,7 +369,8 @@ function ttsLayerMarkup(prefix: string): string {
       ttsCard.textContent = "";
       ttsArt.removeAttribute("src");
       ttsCard.setAttribute("style", ttsLegacyStyle);
-      if (card && card.show === false) ttsCard.style.display = "none";
+      if (layoutOwnsSpeech()) pinSpeechCard();
+      if (window.__layoutSpeechHidden || (card && card.show === false)) ttsCard.style.display = "none";
       else if (shown || ttsPlaying) ttsCard.style.display = "block";
       paintTtsLine(ttsLine.user, ttsLine.text, ttsLine.platform);
       return;
@@ -253,9 +403,10 @@ function ttsLayerMarkup(prefix: string): string {
       ttsCard.style.borderRadius = "0";
     }
     if (!ttsPlaying || ttsCard.style.opacity !== "0") ttsCard.style.transform = ttsShift(card);
+    if (layoutOwnsSpeech()) pinSpeechCard();
     mountTtsBody(card);
     paintTtsLine(ttsLine.user, ttsLine.text, ttsLine.platform);
-    if (card.show === false) ttsCard.style.display = "none";
+    if (window.__layoutSpeechHidden || card.show === false) ttsCard.style.display = "none";
     else if (shown || ttsPlaying) ttsCard.style.display = "block";
   }
 
@@ -280,11 +431,16 @@ function ttsLayerMarkup(prefix: string): string {
   }
 
   function showTtsCard(card) {
-    if (!card || card.show === false) {
+    if (window.__layoutSpeechHidden || !card || card.show === false) {
       ttsCard.style.display = "none";
       return;
     }
     ttsCard.style.display = "block";
+    if (layoutOwnsSpeech()) {
+      ttsCard.style.opacity = "1";
+      ttsCard.style.transform = "none";
+      return;
+    }
     var shift = ttsShift(card);
     if (card.motion && !card.legacy) {
       ttsCard.style.transition = "none";
@@ -306,7 +462,7 @@ function ttsLayerMarkup(prefix: string): string {
 
   function hideTtsCard(token, done) {
     var card = ttsCardStyle;
-    var motion = !!(card && card.motion && card.show !== false && !card.legacy);
+    var motion = !layoutOwnsSpeech() && !!(card && card.motion && card.show !== false && !card.legacy);
     var finish = function () {
       if (token !== ttsToken) return;
       ttsCard.style.display = "none";

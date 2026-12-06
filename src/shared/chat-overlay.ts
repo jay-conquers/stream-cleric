@@ -258,6 +258,20 @@ export function chatBoxRect(box: ChatBox): ChatBoxRect {
   return columnRect(item.preset === "right-column" ? "right" : "left", item);
 }
 
+/** The pixel box a layout write stores back into a chat preset. */
+export function customChatBox(rect: ChatBoxRect): ChatBox {
+  return {
+    preset: "custom",
+    sizePercent: 15,
+    marginPercent: 0,
+    x: rect.left,
+    y: rect.top,
+    width: rect.width,
+    height: rect.height,
+    unit: "px",
+  };
+}
+
 export function parseTtsBaseUrl(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, "");
   let url: URL;
