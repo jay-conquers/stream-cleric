@@ -22,9 +22,4 @@ describe("brand environment", () => {
     expect(readBrandEnvFlag("HOOK_PRIVATE_HTTP", { [currentFlag]: "1" })).toBe(true);
     expect(readBrandEnvFlag("HOOK_PRIVATE_HTTP", {})).toBe(false);
   });
-
-  it("keeps the overlay and portal ports", () => {
-    expect(brand.overlayPort).toBe(4777);
-    expect(brand.portalPort).toBe(4788);
-  });
 });

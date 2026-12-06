@@ -1,6 +1,6 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir as makeTemp } from "./helpers/tmp";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -30,9 +30,7 @@ const STATUS: ConnectionStatus = {
   overlay: overlayEndpoint(true, "127.0.0.1", 4777),
 };
 
-function tempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "cleric-settings-screen-"));
-}
+const tempDir = () => makeTemp("cleric-settings-screen-");
 
 async function loadSettings(patch: Record<string, unknown> = {}): Promise<Settings> {
   const store = new SettingsStore(tempDir());

@@ -1,6 +1,6 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir as makeTemp, writeJson } from "./helpers/tmp";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -32,13 +32,7 @@ import { BotService, BotStore, createBot } from "./helpers/bot";
 
 const YOUTUBE_CHANNEL = "UCexamplechannel00000001";
 
-function tempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "cleric-platforms-"));
-}
-
-function writeJson(dir: string, name: string, value: unknown): void {
-  fs.writeFileSync(path.join(dir, name), `${JSON.stringify(value)}\n`);
-}
+const tempDir = () => makeTemp("cleric-platforms-");
 
 function message(platform: "twitch" | "youtube", id: string): ChatMessage {
   return {
