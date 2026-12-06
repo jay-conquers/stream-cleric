@@ -1,6 +1,6 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir as makeTemp } from "./helpers/tmp";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { brand } from "../src/shared/brand";
@@ -34,9 +34,7 @@ function expected(name: string): unknown {
   return fixture(name.replace(/\.json$/, ".expected.json"));
 }
 
-function tempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "cleric-config-"));
-}
+const tempDir = () => makeTemp("cleric-config-");
 
 describe("bot.json", () => {
   it.each(inputs("bot-"))("loads %s unchanged from the golden file", (name) => {

@@ -1,6 +1,6 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir as makeTemp, writeJson } from "./helpers/tmp";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -30,13 +30,7 @@ const BOTH: PlatformSelection = { confirmed: true, enabled: ["twitch", "youtube"
 const YOUTUBE_ONLY: PlatformSelection = { confirmed: true, enabled: ["youtube"] };
 const TWITCH_ONLY: PlatformSelection = { confirmed: true, enabled: ["twitch"] };
 
-function tempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "cleric-tabs-"));
-}
-
-function writeJson(dir: string, name: string, value: unknown): void {
-  fs.writeFileSync(path.join(dir, name), `${JSON.stringify(value, null, 2)}\n`);
-}
+const tempDir = () => makeTemp("cleric-tabs-");
 
 function sourceFiles(dir: string): string[] {
   return fs.readdirSync(dir).flatMap((name) => {

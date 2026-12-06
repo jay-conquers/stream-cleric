@@ -1,6 +1,8 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir, writeJson } from "./tmp";
+
+export { tempDir, writeJson };
 import { vi } from "vitest";
 import { startHttp } from "../../packages/bot/src/http";
 import { BotService } from "../../packages/bot/src/service";
@@ -41,14 +43,6 @@ export interface FakeApis {
   users: Record<string, TwitchUser>;
   follows: Record<string, string>;
   hookReply: string;
-}
-
-export function tempDir(prefix = "cleric-char-"): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-}
-
-export function writeJson(dir: string, name: string, value: unknown): void {
-  fs.writeFileSync(path.join(dir, name), `${JSON.stringify(value, null, 2)}\n`);
 }
 
 export function readJson(dir: string, name: string): any {

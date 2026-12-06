@@ -1,6 +1,6 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir as makeTemp } from "./helpers/tmp";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   blockReplaceUntil,
@@ -20,9 +20,7 @@ afterEach(() => {
   setDurablePerformer(null);
 });
 
-function tempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "cleric-durable-"));
-}
+const tempDir = () => makeTemp("cleric-durable-");
 
 function recordingOps(options?: { failSync?: boolean; shortWrite?: boolean; exists?: boolean }): { ops: DiskOps; calls: string[] } {
   const calls: string[] = [];

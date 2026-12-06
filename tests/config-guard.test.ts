@@ -1,6 +1,6 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { tempDir as makeTemp } from "./helpers/tmp";
 import { afterEach, describe, expect, it } from "vitest";
 import { readActionsDisk, writeActionsEnabled } from "../src/main/actions/file";
 import { TipSeen, tipSeenFile } from "../src/main/actions/tip-seen";
@@ -23,9 +23,7 @@ afterEach(() => {
   clearConfigGuards();
 });
 
-function tempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "cleric-config-"));
-}
+const tempDir = () => makeTemp("cleric-config-");
 
 function backups(dir: string, base: string): string[] {
   return fs.readdirSync(dir).filter((name) => name.startsWith(`${base}.bak-`)).sort();
