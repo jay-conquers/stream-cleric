@@ -149,6 +149,15 @@ export interface LayoutMessage {
   transition: "cut" | "fade";
   fadeMs?: number;
   layout: ResolvedLayout;
+  /** Set while a live drag is moving this widget. Absent on a saved commit. */
+  dragging?: string;
+}
+
+/** What the desk canvas reads. The layout file stays on disk. */
+export interface OverlayLayoutScreen {
+  active: boolean;
+  notice?: string;
+  layout: ResolvedLayout | null;
 }
 
 export interface SceneQuery {

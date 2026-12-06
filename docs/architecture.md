@@ -41,7 +41,7 @@ The desk and the bot share one config directory (`~/.config/stream-cleric` on Li
 
 ## Desk tabs
 
-The top bar lists Chat first, then Redeems, Sound Timers, Stream info, Chat overlay, TTS, and Bot. Chat opens the live chat and is highlighted while that view is open. Clicking the open tab returns to Chat. Chat cannot be hidden. Settings is the gear and stays in the bar so a hidden panel can be turned back on. **Save settings** sits under the section list on the Settings screen. The choice of hidden panels is `tabs.hidden` in `settings.json` (`src/shared/desk-tabs.ts`). A file with no `tabs` key shows every panel. A saved list that names Chat shows Chat. Stream info is where the YouTube card opens YouTube Studio. The message chime's output device is Settings → Alerts.
+The top bar lists Chat first, then Redeems, Sound Timers, Stream info, Overlay, TTS, and Bot. Chat opens the live chat and is highlighted while that view is open. Clicking the open tab returns to Chat. Chat cannot be hidden. Settings is the gear and stays in the bar so a hidden panel can be turned back on. **Save settings** sits under the section list on the Settings screen. The choice of hidden panels is `tabs.hidden` in `settings.json` (`src/shared/desk-tabs.ts`). A file with no `tabs` key shows every panel. A saved list that names Chat shows Chat. Stream info is where the YouTube card opens YouTube Studio. The message chime's output device is Settings → Alerts.
 
 Hiding a panel removes its button. If that panel is open, the desk returns to Chat. The bot, platform connections, and overlays keep running. The headless bot does not read `tabs`.
 

@@ -6,6 +6,7 @@ import { redactError } from "../shared/redact";
 import { jsonObject } from "../shared/record";
 import { clampVolume, normalizePlacement, type ImportedMapping, type RedeemMapping, type RedeemSnapshot, type TwitchRewardRef } from "../shared/redeems";
 import type { ChatOverlayFile } from "../shared/chat-overlay";
+import type { OverlayLayoutScreen, WidgetTransform } from "../shared/overlay-layout";
 import type { TtsPanel } from "../shared/tts";
 import type { BuiltinTtsSettings } from "../shared/tts-builtin";
 import type { ShortcutHooks } from "./stages/chat";
@@ -179,6 +180,22 @@ export class Runtime extends RuntimeBot {
 
   adoptOverlayLayout(presetId: string): Promise<{ active: boolean }> {
     return this.chat().adoptOverlayLayout(presetId).then(() => ({ active: true }));
+  }
+
+  overlayLayoutScreen(): OverlayLayoutScreen {
+    return this.chat().overlayLayoutScreen();
+  }
+
+  commitOverlayWidget(widgetId: string, transform: WidgetTransform): Promise<OverlayLayoutScreen> {
+    return this.chat().commitOverlayWidget(widgetId, transform);
+  }
+
+  previewOverlayWidget(widgetId: string, transform: WidgetTransform, live: boolean): void {
+    this.chat().previewOverlayWidget(widgetId, transform, live);
+  }
+
+  settleOverlayDrag(): void {
+    this.chat().settleOverlayDrag();
   }
 
 

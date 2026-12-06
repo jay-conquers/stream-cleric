@@ -14,6 +14,9 @@ import {
   type ChatOverlayStyle,
 } from "../../shared/chat-overlay";
 import { overlayLinks } from "../../shared/overlay-address";
+import { LIVE_DRAG_DEFAULT } from "../../shared/overlay-editor";
+import type { OverlayLayoutScreen, WidgetTransform } from "../../shared/overlay-layout";
+import { OverlayCanvas } from "./OverlayCanvas";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import type { ChatMessage } from "../../shared/types";
 import { CheckRow } from "./CheckRow";
@@ -110,6 +113,8 @@ export function ChatOverlayView({
   const [layoutOn, setLayoutOn] = useState(false);
   const [layoutAsk, setLayoutAsk] = useState(false);
   const [layoutPreset, setLayoutPreset] = useState(initial.id);
+  const [layoutScreen, setLayoutScreen] = useState<OverlayLayoutScreen | null>(null);
+  const [liveDrag, setLiveDrag] = useState(LIVE_DRAG_DEFAULT);
   const draftRef = useRef(draft);
   const timer = useRef<number | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
@@ -122,6 +127,13 @@ export function ChatOverlayView({
       if (timer.current) window.clearTimeout(timer.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!layoutOn) return;
+    const bridge = api();
+    if (!bridge) return;
+    void bridge.overlayLayoutScreen().then(setLayoutScreen).catch(() => undefined);
+  }, [layoutOn]);
 
   const links = overlayLinks(overlayUrl);
   const presetQuery = draft.id === "default" ? "" : `?preset=${encodeURIComponent(draft.id)}`;
@@ -163,9 +175,30 @@ export function ChatOverlayView({
         presets: saved.presets.map((item) => (item.id === live.id ? live : item)),
       });
       setError(null);
+      if (layoutOn) setLayoutScreen(await bridge.overlayLayoutScreen());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the overlay.");
     }
+  }
+
+  async function commitWidget(widgetId: string, transform: WidgetTransform): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      const next = await bridge.commitOverlayWidget(widgetId, transform);
+      setLayoutScreen(next);
+      setLayoutOn(next.active);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not move that widget.");
+      throw err;
+    }
+  }
+
+  function previewWidget(widgetId: string, transform: WidgetTransform): void {
+    const bridge = api();
+    if (!bridge) return;
+    void bridge.previewOverlayWidget(widgetId, transform, liveDrag).catch(() => undefined);
   }
 
   function choose(id: string): void {
@@ -232,7 +265,7 @@ export function ChatOverlayView({
     <section className="overlay-page">
       <header className="redeem-bar">
         <div>
-          <h2>Chat overlay</h2>
+          <h2>Overlay</h2>
           <p>OBS browser source, transparent. Changes reach open sources over the socket.</p>
         </div>
         <div className="overlay-url">
@@ -257,9 +290,7 @@ export function ChatOverlayView({
           <p>The layout editor is on. Refresh the OBS browser source once. It stays on {links.combined} with no preset query. Chat, alerts, and speech stay on that one source.</p>
         ) : layoutAsk ? (
           <div className="file-row">
-            <p>
-              This writes chat, alerts, and speech into a layout. The OBS URL stays {links.combined}. If this source uses a preset query, pick that preset here, then remove the query in OBS. Refresh the source once after this. Cancel writes nothing.
-            </p>
+            <AdoptConfirm url={links.combined} />
             <label>
               Preset
               <select value={layoutPreset} onChange={(event) => setLayoutPreset(event.target.value)}>
@@ -385,7 +416,11 @@ export function ChatOverlayView({
               <option value="top">Top (newest at top)</option>
             </select>
           </label>
-          <ChatBoxControls box={draft.box} onChange={(box) => edit({ box })} />
+          {layoutOn ? (
+            <p className="form-note">The canvas sets this preset's box. Font, colors, and filters still save here.</p>
+          ) : (
+            <ChatBoxControls box={draft.box} onChange={(box) => edit({ box })} />
+          )}
           <CheckRow checked={draft.showPlatformIcons} onChange={(showPlatformIcons) => edit({ showPlatformIcons })}>
             Platform icons
           </CheckRow>
@@ -413,6 +448,20 @@ export function ChatOverlayView({
           {error && <p className="form-error">{error}</p>}
         </form>
 
+        {layoutOn && layoutScreen?.layout ? (
+          <OverlayCanvas
+            layout={layoutScreen.layout}
+            previewUrl={`${links.combined}?editor=1`}
+            liveDrag={liveDrag}
+            onLiveDrag={setLiveDrag}
+            onCommit={commitWidget}
+            onPreview={previewWidget}
+            onSettle={() => {
+              const bridge = api();
+              if (bridge) void bridge.settleOverlayDrag();
+            }}
+          />
+        ) : (
         <div className="overlay-preview-wrap">
           <p className="form-note">{messages.length > 0 ? "Live chat, with this preset's filters." : "Sample lines until chat arrives. Nightbot and !play are in the sample so you can see them drop out."}</p>
           <div className="overlay-preview" aria-label="Chat overlay preview">
@@ -488,8 +537,17 @@ export function ChatOverlayView({
             </div>
           </div>
         </div>
+        )}
       </div>
     </section>
+  );
+}
+
+export function AdoptConfirm({ url }: { url: string }) {
+  return (
+    <p>
+      This writes chat, alerts, and speech into a layout. The OBS URL stays {url}. If this source uses a preset query, pick that preset here, then remove the query in OBS. Refresh the source once after this. Cancel writes nothing.
+    </p>
   );
 }
 

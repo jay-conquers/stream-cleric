@@ -69,12 +69,27 @@ export function layoutShellScript(socketPath: string, message: LayoutMessage): s
 window.__layoutSpeechFrame = true;
 (function () {
   var socketPath = ${JSON.stringify(socketPath)};
+  var editorPreview = false;
+  try { editorPreview = new URLSearchParams(location.search).get("editor") === "1"; } catch (err) {}
+  if (editorPreview) {
+    var volume = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "volume");
+    if (volume && volume.set) {
+      Object.defineProperty(HTMLMediaElement.prototype, "volume", {
+        configurable: true,
+        enumerable: volume.enumerable,
+        get: volume.get,
+        set: function () { volume.set.call(this, 0); }
+      });
+    }
+    var media = document.querySelectorAll("audio,video");
+    for (var i = 0; i < media.length; i++) media[i].volume = 0;
+  }
   function widgetOf(layout, type) {
     var list = layout && layout.widgets ? layout.widgets : [];
     for (var i = 0; i < list.length; i++) if (list[i].type === type) return list[i];
     return null;
   }
-  function place(el, widget) {
+  function place(el, widget, dragging) {
     if (!el) return;
     if (!widget || !widget.transform) {
       el.style.display = "none";
@@ -91,6 +106,7 @@ window.__layoutSpeechFrame = true;
     el.style.transformOrigin = "center center";
     el.style.opacity = String(widget.opacity);
     el.style.zIndex = String(widget.z);
+    el.style.setProperty("will-change", dragging && dragging === widget.id ? "transform" : "auto");
   }
   function fillSpeech(card) {
     if (!card) return;
@@ -114,7 +130,7 @@ window.__layoutSpeechFrame = true;
     var alerts = widgetOf(layout, "builtin.alerts");
     var speech = widgetOf(layout, "builtin.speech");
     var chatFrame = document.getElementById("chat-frame");
-    place(chatFrame, chat);
+    place(chatFrame, chat, payload.dragging);
     if (chatFrame) {
       var next = chat && !chat.hidden ? (chatFrame.getAttribute("data-src") || "") : "";
       if ((chatFrame.getAttribute("src") || "") !== next) {
@@ -125,7 +141,7 @@ window.__layoutSpeechFrame = true;
     document.body.classList.toggle("alerts-hidden", !alerts || !!alerts.hidden);
     document.body.style.setProperty("--alerts-z", alerts ? String(alerts.z) : "0");
     var speechFrame = document.getElementById("speech-frame");
-    place(speechFrame, speech);
+    place(speechFrame, speech, payload.dragging);
     window.__layoutSpeechHidden = !speech || !!speech.hidden;
     var card = document.getElementById("tts-card");
     if (speechFrame && card && card.parentNode !== speechFrame) speechFrame.appendChild(card);
@@ -136,7 +152,11 @@ window.__layoutSpeechFrame = true;
     }
   }
   applyLayout(${initial});
-  var socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + socketPath);
+  var editorQuery = "";
+  try {
+    if (new URLSearchParams(location.search).get("editor") === "1") editorQuery = "?editor=1";
+  } catch (err) {}
+  var socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + socketPath + editorQuery);
   socket.onmessage = function (event) {
     var payload;
     try { payload = JSON.parse(event.data); } catch (err) { return; }

@@ -21,6 +21,8 @@ export interface OverlayRoute {
 export interface SocketOpenInfo {
   id: string;
   preset: string;
+  /** True when the page was opened with `?editor=1`. The desk preview is not the live source. */
+  editor: boolean;
 }
 
 /**
@@ -118,6 +120,17 @@ export class OverlayServer {
     const payload = JSON.stringify(event);
     for (const client of this.clients) {
       if (onlyPath && client.path !== onlyPath) continue;
+      client.send(payload);
+    }
+  }
+
+  /** `/ws/layout` only. `editors` is the desk preview. `stream` is every other layout client. */
+  sendLayout(event: unknown, audience: "all" | "editors" | "stream"): void {
+    const payload = JSON.stringify(event);
+    for (const client of this.clients) {
+      if (client.path !== "/ws/layout") continue;
+      if (audience === "editors" && !client.editor) continue;
+      if (audience === "stream" && client.editor) continue;
       client.send(payload);
     }
   }
@@ -232,8 +245,9 @@ export class OverlayServer {
     client.id = crypto.randomUUID();
     client.path = url.pathname;
     client.preset = url.searchParams.get("preset") ?? "";
+    client.editor = url.searchParams.get("editor") === "1";
     this.clients.add(client);
-    const info: SocketOpenInfo = { id: client.id, preset: client.preset };
+    const info: SocketOpenInfo = { id: client.id, preset: client.preset, editor: client.editor };
     socket.on("close", () => {
       if (!this.clients.delete(client)) return;
       for (const listener of this.closeListeners) listener(client.path, info);
@@ -257,6 +271,7 @@ class WsClient {
   id = "";
   path = "";
   preset = "";
+  editor = false;
   private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
   private fragments: Buffer[] = [];
   private closed = false;
