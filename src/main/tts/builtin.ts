@@ -36,14 +36,24 @@ export class BuiltinSpeech {
     return this.settings;
   }
 
-  save(patch: Partial<BuiltinTtsSettings>): BuiltinTtsSettings {
+  save(patch: Partial<BuiltinTtsSettings>): Promise<BuiltinTtsSettings> {
     const next = { ...this.settings };
     for (const [key, value] of Object.entries(patch) as [keyof BuiltinTtsSettings, BuiltinTtsSettings[keyof BuiltinTtsSettings]][]) {
       if (value === undefined) continue;
       next[key] = value as never;
     }
-    this.settings = saveTtsSettings(ttsSettingsPath(this.dir), next);
-    return this.settings;
+    const previous = this.settings;
+    this.settings = next;
+    return saveTtsSettings(ttsSettingsPath(this.dir), next).then(
+      (saved) => {
+        this.settings = saved;
+        return saved;
+      },
+      (err: unknown) => {
+        if (this.settings === next) this.settings = previous;
+        return Promise.reject(err);
+      },
+    );
   }
 
   speakers(): string[] {

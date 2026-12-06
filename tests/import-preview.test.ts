@@ -84,14 +84,14 @@ describe("import preview", () => {
     expect(raw.commands).toEqual([]);
   });
 
-  it("does not replace a command that is already saved", () => {
+  it("does not replace a command that is already saved", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-import-add-"));
     const service = new BotService(new BotStore(dir), {
       clientId: () => "client",
       log: () => undefined,
     });
-    service.importJson({ commands: [{ name: "so", response: "keep me" }], timers: [] });
-    const first = service.addImported({
+    await service.importJson({ commands: [{ name: "so", response: "keep me" }], timers: [] });
+    const first = await service.addImported({
       commands: [
         { name: "so", response: "replace me" },
         { name: "new", response: "fresh" },
@@ -103,7 +103,7 @@ describe("import preview", () => {
     const saved = service.snapshot(0);
     expect(saved.commands.find((command) => command.name === "so")?.response).toBe("keep me");
     expect(saved.commands.map((command) => command.name).sort()).toEqual(["new", "so"]);
-    const second = service.addImported({ commands: [{ name: "new", response: "again" }], timers: [] });
+    const second = await service.addImported({ commands: [{ name: "new", response: "again" }], timers: [] });
     expect(second.commandsAdded).toBe(0);
     expect(service.snapshot(0).commands.find((command) => command.name === "new")?.response).toBe("fresh");
   });

@@ -69,7 +69,7 @@ export class YoutubeChatPlatform implements BotPlatform {
       setNote?: (note: string) => void;
       google?: () => { clientId: string; clientSecret: string };
       redirect?: () => string;
-      saveTokens?: (tokens: YoutubeBotTokens) => void;
+      saveTokens?: (tokens: YoutubeBotTokens) => void | Promise<void>;
       clearTokens?: () => void;
       onChanged?: () => void;
     },

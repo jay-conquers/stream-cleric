@@ -36,17 +36,25 @@ export class OverlayAudio {
     return this.config.alerts;
   }
 
-  save(value: unknown): number {
+  save(value: unknown): Promise<number> {
     const file = overlayAudioFile(this.dir);
     const current = this.guard.readUserJson(file, { using: "full alert volume" });
     if (current.kind === "blocked" || current.kind === "corrupt") throw new Error(current.notice);
     if (current.kind === "ok" && newer(current.value)) throw new Error(NEWER);
     const alerts = clampAlertVolume(value, this.config.alerts);
+    const previous = this.config;
     this.config = { version: 1, alerts };
-    writePrivateJson(file, this.config);
-    this.guard.markReplaced(file);
-    this.broadcast();
-    return alerts;
+    return writePrivateJson(file, this.config).then(
+      () => {
+        this.guard.markReplaced(file);
+        this.broadcast();
+        return alerts;
+      },
+      (err: unknown) => {
+        if (this.config.alerts === alerts) this.config = previous;
+        return Promise.reject(err);
+      },
+    );
   }
 
   broadcast(): void {

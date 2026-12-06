@@ -72,9 +72,9 @@ export interface BotSnapshot {
 
 export interface ChannelTokenBridge {
   loadTwitch(): BotTokens | null;
-  saveTwitch(tokens: BotTokens): void;
+  saveTwitch(tokens: BotTokens): void | Promise<void>;
   loadYoutube(): YoutubeBotTokens | null;
-  saveYoutube(tokens: YoutubeBotTokens): void;
+  saveYoutube(tokens: YoutubeBotTokens): void | Promise<void>;
 }
 
 export class BotService extends BotChat {
@@ -140,7 +140,7 @@ export class BotService extends BotChat {
   }
 
 
-  setIdentity(patch: { channelLogin?: string; broadcasterId?: string; publicUrl?: string; youtubeChannelId?: string }): void {
+  setIdentity(patch: { channelLogin?: string; broadcasterId?: string; publicUrl?: string; youtubeChannelId?: string }): Promise<void> {
     const previousChannel = this.file.youtubeChannelId;
     if (typeof patch.channelLogin === "string") this.file.channelLogin = patch.channelLogin.trim().replace(/^#/, "").toLowerCase();
     if (typeof patch.broadcasterId === "string" && /^\d*$/.test(patch.broadcasterId)) this.file.broadcasterId = patch.broadcasterId;
@@ -149,21 +149,23 @@ export class BotService extends BotChat {
       const value = patch.youtubeChannelId.trim();
       this.file.youtubeChannelId = /^UC[\w-]{22}$/.test(value) || value === "" ? value : this.file.youtubeChannelId;
     }
-    this.file = this.store.saveConfig(this.file);
+    const pending = this.rememberConfig(this.file);
     if (this.platformAllowed("twitch") && this.registry.get("twitch")?.postingIdentity()) void this.connect();
     if (previousChannel !== this.file.youtubeChannelId && this.platformAllowed("youtube")) void this.registry.get("youtube")?.reconnect();
+    return pending;
   }
 
 
-  setAccounts(patch: { twitch?: unknown; youtube?: unknown; youtubeApiPoll?: unknown }): void {
+  setAccounts(patch: { twitch?: unknown; youtube?: unknown; youtubeApiPoll?: unknown }): Promise<void> {
     const twitch = patch.twitch === "channel" ? "channel" : patch.twitch === "bot" ? "bot" : this.file.accounts.twitch;
     const youtube = patch.youtube === "channel" ? "channel" : patch.youtube === "bot" ? "bot" : this.file.accounts.youtube;
     const youtubeApiPoll = typeof patch.youtubeApiPoll === "boolean" ? patch.youtubeApiPoll : this.file.youtubeApiPoll;
-    this.file = this.store.saveConfig({ ...this.file, accounts: { twitch, youtube }, youtubeApiPoll });
+    const pending = this.rememberConfig({ ...this.file, accounts: { twitch, youtube }, youtubeApiPoll });
     for (const platform of this.registry.list()) platform.setOptIn?.(youtubeApiPoll);
     this.statusOverride = null;
     if (patch.twitch !== undefined && this.platformAllowed("twitch")) void this.connect();
     if (patch.youtube !== undefined && this.platformAllowed("youtube")) void this.registry.get("youtube")?.reconnect();
+    return pending;
   }
 
 
@@ -264,7 +266,7 @@ export class BotService extends BotChat {
       timers[index] = timer;
     }
     if (!changed) return;
-    this.file = this.store.saveConfig({ ...this.file, timers });
+    await this.rememberConfig({ ...this.file, timers });
   }
 
 

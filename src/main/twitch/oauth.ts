@@ -140,7 +140,7 @@ export class TwitchAuth {
       if (identity.client_id !== clientId) {
         throw new Error("Twitch returned a token for a different application.");
       }
-      this.deps.tokens.save({
+      await this.deps.tokens.save({
         clientId,
         accessToken: token.access_token,
         refreshToken: token.refresh_token,
@@ -195,7 +195,7 @@ export class TwitchAuth {
       throw new Error("Twitch did not return a refreshed session.");
     }
     const identity = await this.validate(json.access_token);
-    this.deps.tokens.save({
+    await this.deps.tokens.save({
       clientId,
       accessToken: json.access_token,
       refreshToken: json.refresh_token,

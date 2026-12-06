@@ -15,6 +15,7 @@ import {
   readUserJson,
   type ConfigIo,
 } from "../src/shared/config-guard";
+import { flushDurableWrites } from "../src/shared/durable-write";
 
 const stamp = new Date("2026-11-29T13:35:01.123Z");
 
@@ -47,14 +48,16 @@ describe("saved file guard", () => {
         throw error;
       },
       readdir: () => [],
-      writeFile: (target) => writes.push(target),
+      writeFile: (target) => {
+        writes.push(target);
+      },
     };
     expect(readUserJson(file, { io, now: stamp, using: "default settings" }).kind).toBe("missing");
     expect(writes).toEqual([]);
     expect(configNoticeList()).toEqual([]);
   });
 
-  it("keeps an empty, truncated, invalid, or wrong-shaped file and copies the original bytes", () => {
+  it("keeps an empty, truncated, invalid, or wrong-shaped file and copies the original bytes", async () => {
     const cases = [
       ["empty", ""],
       ["truncated", "{\"twitchChannel\":"],
@@ -71,6 +74,7 @@ describe("saved file guard", () => {
       expect(read.kind, reason).toBe("corrupt");
       if (read.kind !== "corrupt") continue;
       expect(read.backupPath).toBeTruthy();
+      await flushDurableWrites();
       expect(fs.readFileSync(file, "utf8")).toBe(body);
       expect(fs.readFileSync(read.backupPath ?? "", "utf8")).toBe(body);
       expect(path.dirname(read.backupPath ?? "")).toBe(dir);
@@ -92,7 +96,9 @@ describe("saved file guard", () => {
         throw error;
       },
       readdir: () => [],
-      writeFile: (target) => writes.push(target),
+      writeFile: (target) => {
+        writes.push(target);
+      },
     };
     const file = path.join(tempDir(), "tokens.json");
     const read = readUserJson(file, { io, using: "a signed-out session" });
@@ -101,26 +107,26 @@ describe("saved file guard", () => {
     expect(writes).toEqual([]);
   });
 
-  it("does not let Save settings replace a broken settings file until that save is explicit", () => {
+  it("does not let Save settings replace a broken settings file until that save is explicit", async () => {
     const dir = tempDir();
     const file = path.join(dir, "settings.json");
     fs.writeFileSync(file, "{\"overlayPort\":");
     const store = new SettingsStore(dir);
     expect(store.load().overlayPort).toBe(4777);
     expect(fs.readFileSync(file, "utf8")).toBe("{\"overlayPort\":");
-    store.update({ alwaysOnTop: true });
+    await store.update({ alwaysOnTop: true });
     expect(fs.readFileSync(file, "utf8")).toBe("{\"overlayPort\":");
-    const saved = store.update({ alwaysOnTop: true }, { commit: true });
+    const saved = await store.update({ alwaysOnTop: true }, { commit: true });
     expect(saved.alwaysOnTop).toBe(true);
     expect(JSON.parse(fs.readFileSync(file, "utf8")).alwaysOnTop).toBe(true);
     expect(fs.readFileSync(path.join(dir, backups(dir, "settings.json")[0] ?? ""), "utf8")).toBe("{\"overlayPort\":");
   });
 
-  it("still saves a normal settings file immediately", () => {
+  it("still saves a normal settings file immediately", async () => {
     const dir = tempDir();
     const store = new SettingsStore(dir);
     expect(fs.existsSync(path.join(dir, "settings.json"))).toBe(false);
-    store.update({ overlayPort: 4800 });
+    await store.update({ overlayPort: 4800 });
     expect(JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")).overlayPort).toBe(4800);
     expect(backups(dir, "settings.json")).toEqual([]);
   });
@@ -145,7 +151,7 @@ describe("saved file guard", () => {
     expect(memory.problem).toMatch(/newer Stream Cleric/);
   });
 
-  it("copies a broken token file before a new login replaces it, and does not delete it on a failed read", () => {
+  it("copies a broken token file before a new login replaces it, and does not delete it on a failed read", async () => {
     const dir = tempDir();
     const file = path.join(dir, "tokens.json");
     fs.writeFileSync(file, "{\"accessToken\":");
@@ -154,7 +160,7 @@ describe("saved file guard", () => {
     expect(fs.readFileSync(file, "utf8")).toBe("{\"accessToken\":");
     store.clear();
     expect(fs.readFileSync(file, "utf8")).toBe("{\"accessToken\":");
-    store.save({
+    await store.save({
       clientId: "client1234567890",
       accessToken: "access",
       refreshToken: "refresh",
@@ -167,14 +173,14 @@ describe("saved file guard", () => {
     expect(fs.readFileSync(path.join(dir, backups(dir, "tokens.json")[0] ?? ""), "utf8")).toBe("{\"accessToken\":");
   });
 
-  it("copies a broken bot setup before the next save, and copies a broken redeem file the same way", () => {
+  it("copies a broken bot setup before the next save, and copies a broken redeem file the same way", async () => {
     const dir = tempDir();
     const botFile = path.join(dir, "bot.json");
     fs.writeFileSync(botFile, "{ not json");
     const bot = new BotStore(dir);
     expect(bot.loadConfig().commands).toEqual([]);
     expect(fs.readFileSync(botFile, "utf8")).toBe("{ not json");
-    bot.saveConfig(bot.loadConfig());
+    await bot.saveConfig(bot.loadConfig());
     expect(JSON.parse(fs.readFileSync(botFile, "utf8")).commands).toEqual([]);
     expect(fs.readFileSync(path.join(dir, backups(dir, "bot.json")[0] ?? ""), "utf8")).toBe("{ not json");
 
@@ -183,18 +189,19 @@ describe("saved file guard", () => {
     const loaded = loadRedeemFile(redeems, "/sounds");
     expect(loaded.mappings).toEqual([]);
     expect(fs.readFileSync(redeems, "utf8")).toBe("[1,2");
-    saveRedeemFile(redeems, loaded);
+    await saveRedeemFile(redeems, loaded);
     expect(JSON.parse(fs.readFileSync(redeems, "utf8")).soundFolder).toBe("/sounds");
     expect(fs.readFileSync(path.join(dir, backups(dir, "redeems.json")[0] ?? ""), "utf8")).toBe("[1,2");
   });
 
-  it("copies broken tip memory before a new tip is recorded", () => {
+  it("copies broken tip memory before a new tip is recorded", async () => {
     const dir = tempDir();
     const file = tipSeenFile(dir);
     fs.writeFileSync(file, "");
     const memory = new TipSeen(file, () => 1_000);
     expect(memory.problem).toMatch(/copy of the original file/);
     expect(memory.claim("tip-1")).toBe(true);
+    await flushDurableWrites();
     expect(fs.readFileSync(path.join(dir, backups(dir, "action-seen.json")[0] ?? ""), "utf8")).toBe("");
     expect(JSON.parse(fs.readFileSync(file, "utf8")).seen[0].id).toBe("tip-1");
   });

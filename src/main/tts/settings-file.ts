@@ -15,8 +15,7 @@ export function loadTtsSettings(file: string): BuiltinTtsSettings {
   }
 }
 
-export function saveTtsSettings(file: string, settings: BuiltinTtsSettings): BuiltinTtsSettings {
+export function saveTtsSettings(file: string, settings: BuiltinTtsSettings): Promise<BuiltinTtsSettings> {
   const next = normalizeBuiltinTts(settings);
-  writePrivateJson(file, next);
-  return next;
+  return writePrivateJson(file, next).then(() => next);
 }

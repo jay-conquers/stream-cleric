@@ -10,6 +10,7 @@ import { SettingsStore } from "../src/main/settings";
 import { TokenStore } from "../src/main/tokens";
 import { normalizeChatOverlayFile } from "../src/shared/chat-overlay";
 import { loadRedeemFile, saveRedeemFile } from "../src/main/redeems/store";
+import { flushDurableWrites } from "../src/shared/durable-write";
 
 /**
  * Golden files for every config file an existing install can have on disk.
@@ -42,13 +43,13 @@ describe("bot.json", () => {
     expect(normalizeBotFile(fixture(name))).toEqual(expected(name));
   });
 
-  it.each(inputs("bot-"))("loads %s through the store and saves it back the same way", (name) => {
+  it.each(inputs("bot-"))("loads %s through the store and saves it back the same way", async (name) => {
     const dir = tempDir();
     fs.copyFileSync(path.join(FIXTURES, name), path.join(dir, "bot.json"));
     const store = new BotStore(dir);
     const loaded = store.loadConfig();
     expect(loaded).toEqual(expected(name));
-    store.saveConfig(loaded);
+    await store.saveConfig(loaded);
     expect(JSON.parse(fs.readFileSync(path.join(dir, "bot.json"), "utf8"))).toEqual(expected(name));
     expect(normalizeBotFile(loaded)).toEqual(loaded);
   });
@@ -76,11 +77,11 @@ describe("chat-overlay.json and redeems.json", () => {
     expect(normalizeChatOverlayFile(fixture(name))).toEqual(expected(name));
   });
 
-  it.each(inputs("redeems-"))("loads %s unchanged from the golden file and saves it back", (name) => {
+  it.each(inputs("redeems-"))("loads %s unchanged from the golden file and saves it back", async (name) => {
     const loaded = loadRedeemFile(path.join(FIXTURES, name), "/fallback/sounds");
     expect(loaded).toEqual(expected(name));
     const file = path.join(tempDir(), "redeems.json");
-    saveRedeemFile(file, loaded);
+    await saveRedeemFile(file, loaded);
     expect(loadRedeemFile(file, "/other")).toEqual(expected(name));
   });
 });
@@ -119,9 +120,10 @@ describe("token files", () => {
     expect(store.loadGoogleClient()).toEqual({ clientId: "id", clientSecret: "" });
   });
 
-  it("keeps stored bot secrets, generates missing ones, and prefers the environment", () => {
+  it("keeps stored bot secrets, generates missing ones, and prefers the environment", async () => {
     const dir = tempDir();
     const first = new BotStore(dir).loadSecrets();
+    await flushDurableWrites();
     expect(first.apiKey.length).toBeGreaterThanOrEqual(16);
     expect(first.sessionSecret.length).toBeGreaterThanOrEqual(16);
     expect(new BotStore(dir).loadSecrets()).toEqual(first);

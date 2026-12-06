@@ -41,6 +41,8 @@ export class SettingsStore {
   readonly file: string;
   /** In-memory settings while the file on disk is unreadable. */
   private recovered: Settings | null = null;
+  /** Newest settings while a save of this file is still queued or in flight. */
+  private latest: Settings | null = null;
   private notice = "";
 
   constructor(
@@ -52,6 +54,7 @@ export class SettingsStore {
   }
 
   load(): Settings {
+    if (this.latest) return this.latest;
     if (this.recovered) return this.recovered;
     const dir = path.dirname(this.file);
     const read = this.files.readUserJson(this.file, { using: "default settings" });
@@ -77,7 +80,10 @@ export class SettingsStore {
         ...merged,
         platforms: { confirmed: selection.confirmed, enabled: [...selection.enabled], kickAcknowledged: selection.kickAcknowledged },
       };
-      if (!keyPresent) writePrivateJson(this.file, next);
+      if (!keyPresent) {
+        // The file already loaded. A slow or failed migration write must not turn that into a backup.
+        void this.keepLatest(next, writePrivateJson(this.file, next)).catch(() => undefined);
+      }
       return next;
     } catch {
       this.notice = this.files.preserveUnusable(this.file, "default settings");
@@ -90,22 +96,38 @@ export class SettingsStore {
    * Save settings writes the file. Other updates, such as remembering the window size,
    * stay in memory when the file on disk could not be read.
    */
-  update(patch: Partial<Settings>, options?: { commit?: boolean }): Settings {
+  update(patch: Partial<Settings>, options?: { commit?: boolean }): Promise<Settings> {
     const next = mergeSettings(this.load(), patch);
     const hold = this.files.fileHold(this.file);
     if (hold === "blocked") {
       if (options?.commit) throw new Error(this.loadNotice());
       this.recovered = next;
-      return next;
+      return Promise.resolve(next);
     }
     if (hold === "recover" && !options?.commit) {
       this.recovered = next;
-      return next;
+      return Promise.resolve(next);
     }
-    writePrivateJson(this.file, next);
-    this.files.markReplaced(this.file);
-    this.recovered = null;
-    return next;
+    return this.keepLatest(next, writePrivateJson(this.file, next)).then(() => {
+      this.files.markReplaced(this.file);
+      this.recovered = null;
+      return next;
+    });
+  }
+
+  /** Remember `next` until its save settles, then drop it if nothing newer replaced it. */
+  private keepLatest(next: Settings, pending: Promise<void>): Promise<void> {
+    this.latest = next;
+    return pending.then(
+      () => {
+        this.files.markReplaced(this.file);
+        if (this.latest === next) this.latest = null;
+      },
+      (err: unknown) => {
+        if (this.latest === next) this.latest = null;
+        return Promise.reject(err);
+      },
+    );
   }
 
   private loadNotice(): string {

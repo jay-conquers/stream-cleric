@@ -120,7 +120,7 @@ describe("timer schedules", () => {
 });
 
 describe("timer editing", () => {
-  it("updates interval and messages on an existing timer and restarts that countdown", () => {
+  it("updates interval and messages on an existing timer and restarts that countdown", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-timer-"));
     const service = new BotService(new BotStore(dir), { clientId: () => "", log: () => {} });
     service.saveTimer({ name: "plug", message: "one", intervalSec: 600, minChatLines: 5, enabled: true });
@@ -154,7 +154,7 @@ describe("timer editing", () => {
       offlineLastFiredAt: 5_000_000,
       platforms: "all",
     });
-    service.saveTimer({ ...updated[0], message: "one", messages: ["one", "two"] }, 9_000_000);
+    await service.saveTimer({ ...updated[0], message: "one", messages: ["one", "two"] }, 9_000_000);
     expect(service.snapshot(0).timers[0]?.lastFiredAt).toBe(5_000_000);
     const reloaded = new BotStore(dir).loadConfig().timers[0];
     expect(reloaded?.intervalSec).toBe(120);

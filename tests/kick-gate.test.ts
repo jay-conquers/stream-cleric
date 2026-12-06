@@ -49,7 +49,7 @@ describe("Kick relay notice", () => {
     expect(open).not.toContain("disabled");
   });
 
-  it("does not turn Kick on until the notice is accepted, and then remembers that", () => {
+  it("does not turn Kick on until the notice is accepted, and then remembers that", async () => {
     const fresh = defaultPlatformSelection();
     const asked = requestPlatformToggle(fresh, "kick", true);
     expect(asked.confirmKick).toBe(true);
@@ -59,13 +59,13 @@ describe("Kick relay notice", () => {
     expect(requestPlatformToggle(setPlatformEnabled(enabled, "kick", false), "kick", true).confirmKick).toBe(false);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-kick-ack-"));
     const store = new SettingsStore(dir);
-    store.update({ platforms: confirmPlatformSelection(enabled) });
+    await store.update({ platforms: confirmPlatformSelection(enabled) });
     expect(new SettingsStore(dir).load().platforms).toMatchObject({
       confirmed: true,
       enabled: ["twitch", "kick"],
       kickAcknowledged: true,
     });
-    const off = store.update({ platforms: setPlatformEnabled(store.load().platforms, "kick", false) });
+    const off = await store.update({ platforms: setPlatformEnabled(store.load().platforms, "kick", false) });
     expect(off.platforms.enabled).not.toContain("kick");
     expect(off.platforms.kickAcknowledged).toBe(true);
     expect(new SettingsStore(dir).load().platforms.kickAcknowledged).toBe(true);

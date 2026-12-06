@@ -86,7 +86,7 @@ export class EmoteImageCache {
       const bytes = Buffer.from(await response.arrayBuffer());
       const type = sniffImage(bytes);
       if (!type || bytes.length > MAX_BYTES) return;
-      this.write(hash, bytes, type);
+      await this.write(hash, bytes, type);
     } catch (err) {
       const message = err instanceof Error ? err.message : "emote cache failed";
       this.deps.log.error("emote image cache failed", { message });
@@ -103,11 +103,11 @@ export class EmoteImageCache {
     });
   }
 
-  private write(hash: string, body: Buffer, type: string): void {
-    writePrivateBytes(path.join(this.dir, hash), body);
+  private async write(hash: string, body: Buffer, type: string): Promise<void> {
+    await writePrivateBytes(path.join(this.dir, hash), body);
     this.index.set(hash, { type, at: Date.now() });
     this.trim();
-    this.flush();
+    await this.flush();
   }
 
   private trim(): void {
@@ -141,10 +141,10 @@ export class EmoteImageCache {
     }
   }
 
-  private flush(): void {
+  private flush(): Promise<void> {
     const payload: Record<string, CachedImage> = {};
     for (const [hash, meta] of this.index) payload[hash] = meta;
-    writePrivateBytes(this.indexFile, JSON.stringify(payload));
+    return writePrivateBytes(this.indexFile, JSON.stringify(payload));
   }
 }
 

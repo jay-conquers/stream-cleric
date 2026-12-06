@@ -273,17 +273,17 @@ describe("chat overlay socket", () => {
     expect(frames.some((frame) => frame.type === "tts-volume" && frame.volume === 1)).toBe(true);
     ws.close();
 
-    engine.saveTts({ mode: "builtin", cardImagePath: png, cardX: 40, cardY: 12 });
+    await engine.saveTts({ mode: "builtin", cardImagePath: png, cardX: 40, cardY: 12 });
     const image = await fetch(`http://127.0.0.1:${port}/overlay/tts-card`);
     expect(image.status).toBe(200);
     expect(image.headers.get("content-type")).toBe("image/png");
     expect(image.headers.get("cache-control")).toBe("no-store");
     expect(Buffer.from(await image.arrayBuffer()).byteLength).toBeGreaterThan(8);
-    engine.saveTts({ cardImagePath: path.join(dir, "notes.txt") });
+    await engine.saveTts({ cardImagePath: path.join(dir, "notes.txt") });
     expect((await fetch(`http://127.0.0.1:${port}/overlay/tts-card`)).status).toBe(404);
     expect(engine.readTts().piperBin).toBe("");
-    engine.saveTts({ piperBin: "/opt/piper/piper", modelPath: "/voices/a.onnx", speakerName: "Calm", cardFontPath: "/fonts/card.ttf" });
-    engine.saveTts({
+    await engine.saveTts({ piperBin: "/opt/piper/piper", modelPath: "/voices/a.onnx", speakerName: "Calm", cardFontPath: "/fonts/card.ttf" });
+    await engine.saveTts({
       mode: "builtin",
       piperBin: undefined,
       modelPath: undefined,
@@ -295,7 +295,7 @@ describe("chat overlay socket", () => {
     expect(engine.readTts().modelPath).toBe("/voices/a.onnx");
     expect(engine.readTts().speakerName).toBe("Calm");
     expect(engine.readTts().cardFontPath).toBe("/fonts/card.ttf");
-    engine.saveTts({ cardFontPath: "" });
+    await engine.saveTts({ cardFontPath: "" });
     expect(engine.readTts().cardFontPath).toBe("");
     expect(engine.readTts().piperBin).toBe("/opt/piper/piper");
     expect(engine.readTts().cardX).toBe(40);

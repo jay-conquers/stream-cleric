@@ -137,7 +137,7 @@ describe("desk tab storage", () => {
     expect(fs.readFileSync(path.join(upgraded, "settings.json"), "utf8")).toBe(before);
   });
 
-  it("persists a hidden list across a reload and leaves platforms, logins, and other settings in place", () => {
+  it("persists a hidden list across a reload and leaves platforms, logins, and other settings in place", async () => {
     const dir = tempDir();
     writeJson(dir, "settings.json", {
       twitchChannel: "examplechannel",
@@ -147,7 +147,7 @@ describe("desk tab storage", () => {
     writeJson(dir, "tokens.json", { accessToken: "desk-access", login: "examplechannel" });
     writeJson(dir, "youtube-tokens.json", { accessToken: "ya29.token", channelId: "UCexamplechannel00000001" });
     const store = new SettingsStore(dir);
-    const saved = store.update({ tabs: { hidden: ["chat", "bot", "tts", "nope", "bot"] } });
+    const saved = await store.update({ tabs: { hidden: ["chat", "bot", "tts", "nope", "bot"] } });
     expect(saved.tabs).toEqual({ hidden: ["tts", "bot"] });
     expect(saved.platforms).toEqual({ confirmed: true, enabled: ["twitch", "youtube"], kickAcknowledged: false });
     expect(saved.twitchChannel).toBe("examplechannel");
@@ -158,7 +158,7 @@ describe("desk tab storage", () => {
     expect(JSON.parse(fs.readFileSync(path.join(dir, "tokens.json"), "utf8")).login).toBe("examplechannel");
     expect(JSON.parse(fs.readFileSync(path.join(dir, "youtube-tokens.json"), "utf8")).accessToken).toBe("ya29.token");
 
-    const platforms = store.update({ platforms: { confirmed: true, enabled: ["youtube"] } });
+    const platforms = await store.update({ platforms: { confirmed: true, enabled: ["youtube"] } });
     expect(platforms.tabs).toEqual({ hidden: ["tts", "bot"] });
     expect(platforms.platforms).toEqual({ confirmed: true, enabled: ["youtube"], kickAcknowledged: false });
     expect(new SettingsStore(dir).load().tabs).toEqual({ hidden: ["tts", "bot"] });
@@ -249,10 +249,10 @@ describe("desk tab window", () => {
     expect(menu).toContain('data-testid="hide-tab"');
   });
 
-  it("lists every tab in Settings, with Chat checked and locked", () => {
+  it("lists every tab in Settings, with Chat checked and locked", async () => {
     const dir = tempDir();
     const store = new SettingsStore(dir);
-    const settings = store.update({
+    const settings = await store.update({
       platforms: { confirmed: true, enabled: ["twitch", "youtube"] },
       tabs: { hidden: ["bot"] },
     });

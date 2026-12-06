@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { brand } from "./brand.ts";
-import { chmodPrivate } from "./private-mode.ts";
+import { blockReplaceUntil, enqueueDurableWrite } from "./durable-write.ts";
 
 /**
  * A missing config file and a file that is present but unreadable are different.
@@ -20,22 +20,15 @@ export type UserJson =
 export interface ConfigIo {
   readFile(file: string): Buffer;
   readdir(dir: string): string[];
-  writeFile(file: string, data: Buffer): void;
+  writeFile(file: string, data: Buffer): void | Promise<void>;
 }
+
+const reservedBackups = new Set<string>();
 
 const nodeIo: ConfigIo = {
   readFile: (file) => fs.readFileSync(file),
   readdir: (dir) => fs.readdirSync(dir),
-  writeFile: (file, data) => {
-    const fd = fs.openSync(file, "wx", 0o600);
-    try {
-      fs.writeSync(fd, data);
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-    chmodPrivate(file, 0o600);
-  },
+  writeFile: (file, data) => enqueueDurableWrite(file, data, { exclusive: true, coalesce: false }),
 };
 
 export function backupStamp(now: Date): string {
@@ -99,7 +92,9 @@ preserveUnusable(file: string, using: string, now = new Date(), io: ConfigIo = n
     this.setHold(path.resolve(file), "blocked", notice);
     return notice;
   }
-  const backupPath = copyAside(file, bytes, now, io);
+  const backupPath = copyAside(file, bytes, now, io, (pending) => {
+    this.holdBackup(file, pending);
+  });
   const notice = backupPath
     ? `${brand.displayName} could not use ${label(file)}. A copy of the original file is at ${backupPath}. ${brand.displayName} is using ${using} for now. The next save writes a new ${path.basename(file)} and leaves that copy in place.`
     : `${brand.displayName} could not use ${label(file)}, and it could not make a copy. The file was left unchanged. ${brand.displayName} is using ${using} for now, and it will not save over that file.`;
@@ -141,12 +136,24 @@ clear(): void {
 
 private preserve(file: string, bytes: Buffer, reason: "empty" | "invalid" | "shape", using: string, now: Date, io: ConfigIo): UserJson {
   const id = path.resolve(file);
-  const backupPath = copyAside(file, bytes, now, io);
+  const backupPath = copyAside(file, bytes, now, io, (pending) => {
+    this.holdBackup(file, pending);
+  });
   const notice = backupPath
     ? `${brand.displayName} could not read ${label(file)}. A copy of the original file is at ${backupPath}. ${brand.displayName} is using ${using} for now. The next save writes a new ${path.basename(file)} and leaves that copy in place.`
     : `${brand.displayName} could not read ${label(file)}, and it could not make a copy. The file was left unchanged. ${brand.displayName} is using ${using} for now, and it will not save over that file.`;
   this.setHold(id, backupPath ? "recover" : "blocked", notice);
   return { kind: "corrupt", reason, backupPath, notice };
+}
+
+/** The copy has to finish before a later save replaces the original. A failed copy blocks that save. */
+private holdBackup(file: string, pending: Promise<void>): void {
+  const id = path.resolve(file);
+  blockReplaceUntil(file, pending);
+  void pending.catch(() => {
+    const notice = `${brand.displayName} could not read ${label(file)}, and it could not make a copy. The file was left unchanged. ${brand.displayName} is using saved values for now, and it will not save over that file.`;
+    this.setHold(id, "blocked", notice);
+  });
 }
 
 private setHold(id: string, hold: ConfigHold, notice = ""): void {
@@ -156,7 +163,7 @@ private setHold(id: string, hold: ConfigHold, notice = ""): void {
 }
 }
 
-function copyAside(file: string, bytes: Buffer, now: Date, io: ConfigIo): string | null {
+function copyAside(file: string, bytes: Buffer, now: Date, io: ConfigIo, onAsync: (pending: Promise<void>) => void): string | null {
   const dir = path.dirname(file);
   const base = path.basename(file);
   const prefix = `${base}.bak-`;
@@ -177,8 +184,17 @@ function copyAside(file: string, bytes: Buffer, now: Date, io: ConfigIo): string
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const name = attempt === 0 ? `${prefix}${stamp}` : `${prefix}${stamp}-${attempt}`;
     const dest = path.join(dir, name);
+    if (reservedBackups.has(path.resolve(dest))) continue;
     try {
-      io.writeFile(dest, bytes);
+      const written = io.writeFile(dest, bytes);
+      if (isPromise(written)) {
+        reservedBackups.add(path.resolve(dest));
+        void written.finally(() => {
+          reservedBackups.delete(path.resolve(dest));
+        });
+        onAsync(written);
+        return dest;
+      }
       return dest;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
@@ -187,6 +203,10 @@ function copyAside(file: string, bytes: Buffer, now: Date, io: ConfigIo): string
     }
   }
   return null;
+}
+
+function isPromise(value: unknown): value is Promise<void> {
+  return !!value && typeof (value as Promise<void>).then === "function";
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

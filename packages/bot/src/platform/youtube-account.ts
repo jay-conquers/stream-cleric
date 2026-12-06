@@ -23,7 +23,7 @@ export class YoutubeAccountLogin {
       fetchImpl: () => typeof fetch;
       meter: () => YoutubeQuotaMeter;
       setNote: (note: string) => void;
-      save: (tokens: YoutubeBotTokens) => void;
+      save: (tokens: YoutubeBotTokens) => void | Promise<void>;
       clear: () => void;
       log: (level: "info" | "error", message: string, extra?: Record<string, string>) => void;
       onChanged: () => void;
@@ -105,7 +105,7 @@ export class YoutubeAccountLogin {
         meter: this.deps.meter(),
       });
       const identity = await api.myChannel();
-      this.deps.save({
+      await this.deps.save({
         clientId: client.clientId,
         accessToken: exchanged.accessToken,
         refreshToken: exchanged.refreshToken,

@@ -11,6 +11,7 @@ import type { BuiltinTtsSettings } from "../shared/tts-builtin";
 import type { ShortcutHooks } from "./stages/chat";
 import { startStages, stopStages } from "./stages";
 import { overlayEndpoint } from "../shared/overlay-address";
+import { flushDurableWrites } from "../shared/durable-write";
 import { idleSoundTimersSnapshot, type SoundTimerInput, type SoundTimersSnapshot } from "../shared/sound-timers";
 import { RuntimeBot } from "./runtime-bot";
 
@@ -58,6 +59,7 @@ export class Runtime extends RuntimeBot {
     this.badges.stop();
     await stopStages(this.stageContext());
     await this.server.stop();
+    await flushDurableWrites();
   }
 
 
@@ -130,7 +132,7 @@ export class Runtime extends RuntimeBot {
     }
     if (effects.length > 0 || twitch.length > 0) {
       try {
-        const rewards = this.engine().applyImported(effects, twitch);
+        const rewards = await this.engine().applyImported(effects, twitch);
         result.rewardsAdded = rewards.added;
         result.rewardsFilled = rewards.filled;
         result.rewardsLeft = rewards.left;
@@ -157,17 +159,17 @@ export class Runtime extends RuntimeBot {
   }
 
 
-  saveChatPreset(preset: unknown): ChatOverlayFile {
+  saveChatPreset(preset: unknown): Promise<ChatOverlayFile> {
     return this.chat().savePreset(preset);
   }
 
 
-  createChatPreset(name: string, basedOnId: string): ChatOverlayFile {
+  createChatPreset(name: string, basedOnId: string): Promise<ChatOverlayFile> {
     return this.chat().createPreset(name, basedOnId);
   }
 
 
-  deleteChatPreset(id: string): ChatOverlayFile {
+  deleteChatPreset(id: string): Promise<ChatOverlayFile> {
     return this.chat().deletePreset(id);
   }
 
@@ -191,10 +193,10 @@ export class Runtime extends RuntimeBot {
   }
 
 
-  saveTtsSettings(patch: unknown): Promise<TtsPanel> {
+  async saveTtsSettings(patch: unknown): Promise<TtsPanel> {
     const row = patch && typeof patch === "object" ? (patch as Record<string, unknown>) : {};
     const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
-    this.chat().saveTts({
+    await this.chat().saveTts({
       baseUrl: typeof row.baseUrl === "string" ? row.baseUrl : undefined,
       shortcuts: typeof row.shortcuts === "boolean" ? row.shortcuts : undefined,
       mode: row.mode === "builtin" || row.mode === "external" ? row.mode : undefined,
@@ -278,23 +280,23 @@ export class Runtime extends RuntimeBot {
     return this.host.soundTimers?.snapshot() ?? idleSoundTimersSnapshot();
   }
 
-  saveSoundTimer(input: SoundTimerInput): SoundTimersSnapshot {
+  saveSoundTimer(input: SoundTimerInput): Promise<SoundTimersSnapshot> {
     const engine = this.host.soundTimers;
     if (!engine) throw new Error("Sound timers are still starting.");
     return engine.saveTimer(input);
   }
 
-  deleteSoundTimer(id: string): SoundTimersSnapshot {
+  deleteSoundTimer(id: string): Promise<SoundTimersSnapshot> {
     const engine = this.host.soundTimers;
     if (!engine) throw new Error("Sound timers are still starting.");
     return engine.deleteTimer(id);
   }
 
-  saveAlertVolume(volume: unknown): RedeemSnapshot {
+  saveAlertVolume(volume: unknown): Promise<RedeemSnapshot> {
     return this.engine().setAlertVolume(volume);
   }
 
-  saveSoundTimerAudio(patch: { volume?: unknown }): SoundTimersSnapshot {
+  saveSoundTimerAudio(patch: { volume?: unknown }): Promise<SoundTimersSnapshot> {
     const engine = this.host.soundTimers;
     if (!engine) throw new Error("Sound timers are still starting.");
     return engine.saveAudio(patch);
