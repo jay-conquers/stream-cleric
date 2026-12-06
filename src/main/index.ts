@@ -439,6 +439,24 @@ function registerIpc(runtime: Runtime): void {
       return runtime.duplicateOverlayWidget(widgetId);
     }),
   );
+  ipcMain.handle("app:overlay-layout-show", (_event, layoutId: unknown) =>
+    guard(() => {
+      if (typeof layoutId !== "string" || !layoutId.trim()) throw new Error("That layout is not in this file.");
+      return runtime.showOverlayLayout(layoutId);
+    }),
+  );
+  on("app:overlay-layout-copy", () => runtime.copyOverlayLayout());
+  ipcMain.handle("app:overlay-layout-scenes", (_event, patch: unknown) =>
+    guard(() => runtime.saveOverlayScenes(asScenes(patch))),
+  );
+  ipcMain.handle("app:overlay-layout-everywhere", (_event, widgetId: unknown) =>
+    guard(() => {
+      if (typeof widgetId !== "string" || !widgetId.trim()) throw new Error("That widget is not on this layout.");
+      return runtime.useOverlayPositionEverywhere(widgetId);
+    }),
+  );
+  on("app:obs-connection", () => runtime.obsConnection());
+  on("app:obs-connection-save", (patch) => runtime.saveObsConnection(asObsPatch(patch)));
   on("app:tts-state", () => runtime.ttsPanel());
   ipcMain.handle("app:tts-command", (_event, command: unknown, id: unknown) =>
     guard(() => {
@@ -572,6 +590,35 @@ function registerIpc(runtime: Runtime): void {
       return result.filePaths[0] ?? null;
     }),
   );
+}
+
+function asScenes(value: unknown): { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: { sceneUuid: string; sceneName: string; layoutId: string }[] } {
+  const row = asRecord(value) ?? {};
+  const transition = row.transition === "fade" ? "fade" : row.transition === "cut" ? "cut" : undefined;
+  const fadeMs = typeof row.fadeMs === "number" && Number.isFinite(row.fadeMs) ? row.fadeMs : undefined;
+  const defaultLayoutId = typeof row.defaultLayoutId === "string" ? row.defaultLayoutId : undefined;
+  if (!Array.isArray(row.map)) return { defaultLayoutId, transition, fadeMs };
+  const map = row.map.map((item) => {
+    const entry = asRecord(item);
+    if (!entry || typeof entry.sceneUuid !== "string" || typeof entry.layoutId !== "string") throw new Error("That scene is not on the list.");
+    return {
+      sceneUuid: entry.sceneUuid,
+      sceneName: typeof entry.sceneName === "string" ? entry.sceneName : "",
+      layoutId: entry.layoutId,
+    };
+  });
+  return { defaultLayoutId, transition, fadeMs, map };
+}
+
+function asObsPatch(value: unknown): { host?: string; port?: number; password?: string; connect?: boolean; allowRemote?: boolean } {
+  const row = asRecord(value) ?? {};
+  return {
+    host: typeof row.host === "string" ? row.host : undefined,
+    port: typeof row.port === "number" && Number.isFinite(row.port) ? row.port : undefined,
+    password: typeof row.password === "string" ? row.password : undefined,
+    connect: typeof row.connect === "boolean" ? row.connect : undefined,
+    allowRemote: typeof row.allowRemote === "boolean" ? row.allowRemote : undefined,
+  };
 }
 
 function asStack(value: unknown): { id: string; z: number }[] {

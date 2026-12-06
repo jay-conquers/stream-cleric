@@ -15,8 +15,10 @@ import {
 } from "../../shared/chat-overlay";
 import { overlayLinks } from "../../shared/overlay-address";
 import { LIVE_DRAG_DEFAULT } from "../../shared/overlay-editor";
-import type { OverlayLayoutScreen, WidgetTransform } from "../../shared/overlay-layout";
+import type { ObsConnectionPublic } from "../../shared/obs-connection";
+import type { OverlayLayoutScreen, SceneMap, WidgetTransform } from "../../shared/overlay-layout";
 import type { StackRow } from "../../shared/overlay-editor";
+import { OverlayScenePanel } from "./OverlayScenePanel";
 import { OverlayCanvas } from "./OverlayCanvas";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import type { ChatMessage } from "../../shared/types";
@@ -115,6 +117,7 @@ export function ChatOverlayView({
   const [layoutAsk, setLayoutAsk] = useState(false);
   const [layoutPreset, setLayoutPreset] = useState(initial.id);
   const [layoutScreen, setLayoutScreen] = useState<OverlayLayoutScreen | null>(null);
+  const [obs, setObs] = useState<ObsConnectionPublic | null>(null);
   const [liveDrag, setLiveDrag] = useState(LIVE_DRAG_DEFAULT);
   const draftRef = useRef(draft);
   const timer = useRef<number | null>(null);
@@ -133,7 +136,21 @@ export function ChatOverlayView({
     if (!layoutOn) return;
     const bridge = api();
     if (!bridge) return;
-    void bridge.overlayLayoutScreen().then(setLayoutScreen).catch(() => undefined);
+    let stop = false;
+    const pull = () => {
+      void bridge.overlayLayoutScreen().then((screen) => {
+        if (!stop) setLayoutScreen(screen);
+      }).catch(() => undefined);
+      void bridge.obsConnection().then((status) => {
+        if (!stop) setObs(status);
+      }).catch(() => undefined);
+    };
+    pull();
+    const timer = window.setInterval(pull, 2000);
+    return () => {
+      stop = true;
+      window.clearInterval(timer);
+    };
   }, [layoutOn]);
 
   const links = overlayLinks(overlayUrl);
@@ -240,6 +257,58 @@ export function ChatOverlayView({
     }
   }
 
+  async function useEverywhere(widgetId: string): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      showScreen(await bridge.useOverlayPositionEverywhere(widgetId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not use that position on every layout.");
+      throw err;
+    }
+  }
+
+  async function showLayout(layoutId: string): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      showScreen(await bridge.showOverlayLayout(layoutId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not show that layout.");
+    }
+  }
+
+  async function copyLayout(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      showScreen(await bridge.copyOverlayLayout());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not duplicate that layout.");
+    }
+  }
+
+  async function saveScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneMap["map"] }): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      showScreen(await bridge.saveOverlayScenes(patch));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the scene map.");
+    }
+  }
+
+  async function saveObs(patch: { host?: string; port?: number; password?: string; connect?: boolean; allowRemote?: boolean }): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      setObs(await bridge.saveObsConnection(patch));
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the OBS connection.");
+    }
+  }
+
   async function duplicateWidget(widgetId: string): Promise<void> {
     const bridge = api();
     if (!bridge) return;
@@ -336,7 +405,7 @@ export function ChatOverlayView({
           Chat only: <code>{chatOnlyUrl}</code>
         </p>
         {layoutOn ? (
-          <p>The layout editor is on. Refresh the OBS browser source once. It stays on {links.combined} with no preset query. Chat, alerts, and speech stay on that one source.</p>
+          <p>The layout editor is on. Refresh the OBS browser source once. It stays on {links.combined} with no preset query. Add one source at that URL for sound. A ?layout= source stays on that layout and stays quiet while this source is open.</p>
         ) : layoutAsk ? (
           <div className="file-row">
             <AdoptConfirm url={links.combined} />
@@ -364,6 +433,20 @@ export function ChatOverlayView({
           </button>
         )}
       </header>
+
+      {layoutOn && layoutScreen?.scenes ? (
+        <OverlayScenePanel
+          url={links.combined}
+          layouts={layoutScreen.layouts}
+          activeId={layoutScreen.layout?.id ?? ""}
+          scenes={layoutScreen.scenes}
+          obs={obs}
+          onShowLayout={showLayout}
+          onCopyLayout={copyLayout}
+          onScenes={saveScenes}
+          onSaveObs={saveObs}
+        />
+      ) : null}
 
       <div className="overlay-layout">
         <form
@@ -513,6 +596,7 @@ export function ChatOverlayView({
             onStack={saveStack}
             onCanvas={saveCanvas}
             onDuplicate={duplicateWidget}
+            onUseEverywhere={useEverywhere}
           />
         ) : (
         <div className="overlay-preview-wrap">

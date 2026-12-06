@@ -1,0 +1,279 @@
+import { obsBackoffMs, obsHostAllowed, obsWebSocketUrl, type ObsConnectionFile, type ObsSceneInfo } from "../../shared/obs-connection";
+import { obsIdentify } from "./protocol";
+
+/**
+ * Outbound obs-websocket v5 client.
+ * It subscribes to General and Scenes, follows the program scene, and ignores the studio preview.
+ * It never sends SetCurrentProgramScene. Disconnect leaves the overlay on the last layout.
+ */
+
+export interface ObsProgramScene {
+  sceneName: string;
+  sceneUuid: string;
+}
+
+export interface ObsWire {
+  send(data: string): void;
+  close(): void;
+  addEventListener(type: "message" | "close" | "error", listener: (event: { data?: unknown }) => void): void;
+}
+
+export interface ObsClientDeps {
+  load: () => ObsConnectionFile;
+  open: (url: string) => ObsWire;
+  onProgram: (scene: ObsProgramScene) => void;
+  onScenes: (scenes: ObsSceneInfo[]) => void;
+  onStudio: (enabled: boolean) => void;
+  onConnection: (connected: boolean) => void;
+  onNotice: (notice: string) => void;
+  onRename: (sceneUuid: string, sceneName: string) => void;
+  schedule?: (fn: () => void, ms: number) => { cancel: () => void };
+}
+
+export class ObsClient {
+  connected = false;
+  studioMode = false;
+  scenes: ObsSceneInfo[] = [];
+  notice = "";
+  private running = false;
+  private identified = false;
+  private applied = false;
+  private attempt = 0;
+  private generation = 0;
+  private requestSerial = 0;
+  private pending = new Map<string, string>();
+  private socket: ObsWire | null = null;
+  private timer: { cancel: () => void } | null = null;
+  private password = "";
+
+  constructor(private readonly deps: ObsClientDeps) {}
+
+  start(): void {
+    this.running = true;
+    this.attempt = 0;
+    this.connect();
+  }
+
+  stop(): void {
+    this.running = false;
+    this.generation += 1;
+    this.timer?.cancel();
+    this.timer = null;
+    this.dropSocket();
+    const wasConnected = this.connected;
+    this.connected = false;
+    this.identified = false;
+    if (wasConnected) this.deps.onConnection(false);
+  }
+
+  /** Settings changed. Reconnect from the file, or stay disconnected when Connect is off. */
+  apply(): void {
+    this.stop();
+    this.start();
+  }
+
+  private connect(): void {
+    if (!this.running) return;
+    const file = this.deps.load();
+    if (!file.connect) {
+      this.notice = "";
+      this.deps.onNotice("");
+      this.deps.onConnection(false);
+      return;
+    }
+    if (!obsHostAllowed(file.host, file.allowRemote)) {
+      this.notice = "Check Allow a host that is not this computer before using that host.";
+      this.deps.onNotice(this.notice);
+      this.deps.onConnection(false);
+      return;
+    }
+    this.password = file.password;
+    this.notice = "";
+    this.deps.onNotice("");
+    const generation = ++this.generation;
+    let socket: ObsWire;
+    try {
+      socket = this.deps.open(obsWebSocketUrl(file.host, file.port));
+    } catch {
+      this.fail(generation);
+      return;
+    }
+    this.socket = socket;
+    this.identified = false;
+    this.applied = false;
+    socket.addEventListener("message", (event) => {
+      if (generation !== this.generation) return;
+      this.onMessage(typeof event.data === "string" ? event.data : "");
+    });
+    socket.addEventListener("close", () => this.fail(generation));
+    socket.addEventListener("error", () => {
+      // close follows. The password is not logged.
+    });
+  }
+
+  private fail(generation: number): void {
+    if (generation !== this.generation) return;
+    this.dropSocket();
+    this.identified = false;
+    this.applied = false;
+    if (this.connected) {
+      this.connected = false;
+      this.deps.onConnection(false);
+    }
+    if (!this.running) return;
+    const delay = obsBackoffMs(this.attempt);
+    this.attempt += 1;
+    this.timer?.cancel();
+    const schedule = this.deps.schedule ?? defaultSchedule;
+    this.timer = schedule(() => {
+      this.timer = null;
+      this.connect();
+    }, delay);
+  }
+
+  private dropSocket(): void {
+    const socket = this.socket;
+    this.socket = null;
+    this.pending.clear();
+    this.generation += 1;
+    try {
+      socket?.close();
+    } catch {
+      // Already closed.
+    }
+  }
+
+  private onMessage(raw: string): void {
+    let message: { op?: unknown; d?: unknown };
+    try {
+      message = JSON.parse(raw) as { op?: unknown; d?: unknown };
+    } catch {
+      return;
+    }
+    const data = message.d && typeof message.d === "object" ? message.d as Record<string, unknown> : {};
+    if (message.op === 0) this.onHello(data);
+    else if (message.op === 2) this.onIdentified();
+    else if (message.op === 6) this.onResponse(data);
+    else if (message.op === 4) this.onEvent(data);
+  }
+
+  private onHello(data: Record<string, unknown>): void {
+    if (this.identified) return;
+    const authentication = data.authentication;
+    const hello = authentication && typeof authentication === "object"
+      ? { authentication: authentication as { salt?: string; challenge?: string } }
+      : {};
+    this.send(obsIdentify(this.password, hello));
+    this.password = "";
+  }
+
+  private onIdentified(): void {
+    this.identified = true;
+    this.attempt = 0;
+    this.connected = true;
+    this.deps.onConnection(true);
+    this.request("GetStudioModeEnabled");
+    this.request("GetSceneList");
+    this.request("GetCurrentProgramScene");
+  }
+
+  private request(requestType: string): void {
+    this.requestSerial += 1;
+    const requestId = String(this.requestSerial);
+    this.pending.set(requestId, requestType);
+    this.send({ op: 5, d: { requestType, requestId } });
+  }
+
+  private onResponse(data: Record<string, unknown>): void {
+    const requestId = typeof data.requestId === "string" ? data.requestId : "";
+    const requestType = this.pending.get(requestId) ?? (typeof data.requestType === "string" ? data.requestType : "");
+    this.pending.delete(requestId);
+    const status = data.requestStatus && typeof data.requestStatus === "object" ? data.requestStatus as { result?: unknown } : {};
+    if (status.result === false) return;
+    const body = data.responseData && typeof data.responseData === "object" ? data.responseData as Record<string, unknown> : {};
+    if (requestType === "GetStudioModeEnabled") this.noteStudio(body.studioModeEnabled === true);
+    else if (requestType === "GetSceneList") {
+      this.noteScenes(readScenes(body.scenes));
+      this.noteProgram(programScene(body), false);
+    } else if (requestType === "GetCurrentProgramScene") this.noteProgram(programScene(body), false);
+  }
+
+  private onEvent(data: Record<string, unknown>): void {
+    const eventType = typeof data.eventType === "string" ? data.eventType : "";
+    const body = data.eventData && typeof data.eventData === "object" ? data.eventData as Record<string, unknown> : {};
+    if (eventType === "CurrentPreviewSceneChanged") return;
+    if (eventType === "CurrentProgramSceneChanged") {
+      this.noteProgram(programScene(body), true);
+      return;
+    }
+    if (eventType === "StudioModeStateChanged") {
+      this.noteStudio(body.studioModeEnabled === true);
+      return;
+    }
+    if (eventType === "SceneListChanged") {
+      this.noteScenes(readScenes(body.scenes));
+      return;
+    }
+    if (eventType === "SceneNameChanged") {
+      const sceneUuid = typeof body.sceneUuid === "string" ? body.sceneUuid : "";
+      const sceneName = typeof body.sceneName === "string" ? body.sceneName : "";
+      if (!sceneUuid || !sceneName) return;
+      this.scenes = this.scenes.map((scene) => scene.sceneUuid === sceneUuid ? { ...scene, sceneName } : scene);
+      this.deps.onScenes(this.scenes);
+      this.deps.onRename(sceneUuid, sceneName);
+    }
+  }
+
+  private noteStudio(enabled: boolean): void {
+    this.studioMode = enabled;
+    this.deps.onStudio(enabled);
+  }
+
+  private noteScenes(scenes: ObsSceneInfo[]): void {
+    this.scenes = scenes;
+    this.deps.onScenes(scenes);
+  }
+
+  private noteProgram(scene: ObsProgramScene | null, fromEvent: boolean): void {
+    if (!scene) return;
+    if (!fromEvent && this.applied) return;
+    this.applied = true;
+    this.deps.onProgram(scene);
+  }
+
+  private send(message: unknown): void {
+    try {
+      this.socket?.send(JSON.stringify(message));
+    } catch {
+      // The close handler reconnects. The payload is not logged.
+    }
+  }
+}
+
+function programScene(body: Record<string, unknown>): ObsProgramScene | null {
+  const sceneName = typeof body.currentProgramSceneName === "string"
+    ? body.currentProgramSceneName
+    : typeof body.sceneName === "string" ? body.sceneName : "";
+  const sceneUuid = typeof body.currentProgramSceneUuid === "string"
+    ? body.currentProgramSceneUuid
+    : typeof body.sceneUuid === "string" ? body.sceneUuid : "";
+  if (!sceneName && !sceneUuid) return null;
+  return { sceneName, sceneUuid };
+}
+
+function readScenes(value: unknown): ObsSceneInfo[] {
+  if (!Array.isArray(value)) return [];
+  const scenes: ObsSceneInfo[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as { sceneName?: unknown; sceneUuid?: unknown };
+    if (typeof row.sceneName !== "string" || typeof row.sceneUuid !== "string") continue;
+    scenes.push({ sceneName: row.sceneName, sceneUuid: row.sceneUuid });
+  }
+  return scenes;
+}
+
+function defaultSchedule(fn: () => void, ms: number): { cancel: () => void } {
+  const timer = setTimeout(fn, ms);
+  return { cancel: () => clearTimeout(timer) };
+}

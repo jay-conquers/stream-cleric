@@ -69,21 +69,54 @@ export function layoutShellScript(socketPath: string, message: LayoutMessage): s
 window.__layoutSpeechFrame = true;
 (function () {
   var socketPath = ${JSON.stringify(socketPath)};
-  var editorPreview = false;
-  try { editorPreview = new URLSearchParams(location.search).get("editor") === "1"; } catch (err) {}
-  if (editorPreview) {
-    var volume = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "volume");
-    if (volume && volume.set) {
+  var volume = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "volume");
+  var requestedVolumes = typeof WeakMap === "function" ? new WeakMap() : null;
+  var volumePatched = false;
+  function muteOutputs() {
+    var media = document.querySelectorAll("audio,video");
+    if (!volumePatched && requestedVolumes) {
+      for (var i = 0; i < media.length; i++) requestedVolumes.set(media[i], media[i].volume);
+    }
+    if (volume && volume.set && !volumePatched) {
+      volumePatched = true;
       Object.defineProperty(HTMLMediaElement.prototype, "volume", {
         configurable: true,
         enumerable: volume.enumerable,
         get: volume.get,
-        set: function () { volume.set.call(this, 0); }
+        set: function (value) {
+          if (requestedVolumes) requestedVolumes.set(this, value);
+          volume.set.call(this, 0);
+        }
       });
     }
-    var media = document.querySelectorAll("audio,video");
-    for (var i = 0; i < media.length; i++) media[i].volume = 0;
+    for (var j = 0; j < media.length; j++) {
+      if (volume && volume.set) volume.set.call(media[j], 0);
+      else media[j].volume = 0;
+    }
   }
+  function restoreOutputs() {
+    if (!volumePatched || !volume || !volume.set) return;
+    Object.defineProperty(HTMLMediaElement.prototype, "volume", volume);
+    volumePatched = false;
+    if (!requestedVolumes) return;
+    var media = document.querySelectorAll("audio,video");
+    for (var i = 0; i < media.length; i++) {
+      if (requestedVolumes.has(media[i])) volume.set.call(media[i], requestedVolumes.get(media[i]));
+    }
+  }
+  var editorPreview = false;
+  var pinnedLayout = false;
+  try {
+    var search = new URLSearchParams(location.search);
+    editorPreview = search.get("editor") === "1";
+    pinnedLayout = search.has("layout");
+  } catch (err) {}
+  function setAudioOwner(owner) {
+    if (editorPreview) return;
+    if (owner) restoreOutputs();
+    else muteOutputs();
+  }
+  if (editorPreview || pinnedLayout) muteOutputs();
   function widgetOf(layout, type) {
     var list = layout && layout.widgets ? layout.widgets : [];
     for (var i = 0; i < list.length; i++) if (list[i].type === type) return list[i];
@@ -119,9 +152,38 @@ window.__layoutSpeechFrame = true;
     card.style.margin = "0";
     card.style.transform = "none";
   }
+  var shownLayout = null;
+  function shownWidget(widget) {
+    return !!(widget && widget.transform && !widget.hidden);
+  }
+  function liveSpeech() {
+    var card = document.getElementById("tts-card");
+    return !!(card && card.style.display && card.style.display !== "none");
+  }
   function applyLayout(payload) {
     if (!payload || payload.type !== "layout" || !payload.layout) return;
     var layout = payload.layout;
+    var previous = shownLayout;
+    var ms = 0;
+    if (payload.transition === "fade" && previous && previous.id !== layout.id) {
+      ms = Number(payload.fadeMs) || 0;
+      if (ms < 50 || ms > 500) ms = 0;
+    }
+    function placeOrFade(el, widget, before, skip) {
+      var was = shownWidget(before);
+      var now = shownWidget(widget);
+      if (el && ms && was && !now && !skip) {
+        el.style.animation = "layout-fade " + ms + "ms linear reverse";
+        setTimeout(function () {
+          place(el, widget, payload.dragging);
+          el.style.animation = "";
+        }, ms);
+        return;
+      }
+      place(el, widget, payload.dragging);
+      if (el && ms && !was && now && !skip) el.style.animation = "layout-fade " + ms + "ms linear";
+      else if (el) el.style.animation = "";
+    }
     document.documentElement.style.width = layout.width + "px";
     document.documentElement.style.height = layout.height + "px";
     document.body.style.width = layout.width + "px";
@@ -130,7 +192,7 @@ window.__layoutSpeechFrame = true;
     var alerts = widgetOf(layout, "builtin.alerts");
     var speech = widgetOf(layout, "builtin.speech");
     var chatFrame = document.getElementById("chat-frame");
-    place(chatFrame, chat, payload.dragging);
+    placeOrFade(chatFrame, chat, widgetOf(previous, "builtin.chat"), false);
     if (chatFrame) {
       var next = chat && !chat.hidden ? (chatFrame.getAttribute("data-src") || "") : "";
       if ((chatFrame.getAttribute("src") || "") !== next) {
@@ -141,7 +203,7 @@ window.__layoutSpeechFrame = true;
     document.body.classList.toggle("alerts-hidden", !alerts || !!alerts.hidden);
     document.body.style.setProperty("--alerts-z", alerts ? String(alerts.z) : "0");
     var speechFrame = document.getElementById("speech-frame");
-    place(speechFrame, speech, payload.dragging);
+    placeOrFade(speechFrame, speech, widgetOf(previous, "builtin.speech"), liveSpeech());
     window.__layoutSpeechHidden = !speech || !!speech.hidden;
     var card = document.getElementById("tts-card");
     if (speechFrame && card && card.parentNode !== speechFrame) speechFrame.appendChild(card);
@@ -150,16 +212,25 @@ window.__layoutSpeechFrame = true;
     } else {
       fillSpeech(card);
     }
+    shownLayout = layout;
   }
   applyLayout(${initial});
   var editorQuery = "";
+  var layoutQuery = "";
   try {
-    if (new URLSearchParams(location.search).get("editor") === "1") editorQuery = "?editor=1";
+    var params = new URLSearchParams(location.search);
+    if (params.get("editor") === "1") editorQuery = "?editor=1";
+    var pin = params.get("layout");
+    if (pin) layoutQuery = (editorQuery ? "&" : "?") + "layout=" + encodeURIComponent(pin);
   } catch (err) {}
-  var socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + socketPath + editorQuery);
+  var socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + socketPath + editorQuery + layoutQuery);
   socket.onmessage = function (event) {
     var payload;
     try { payload = JSON.parse(event.data); } catch (err) { return; }
+    if (payload && payload.type === "audio-owner") {
+      setAudioOwner(payload.owner === true);
+      return;
+    }
     applyLayout(payload);
   };
 })();
@@ -175,6 +246,7 @@ function layoutShellStyle(width: number, height: number): string {
     body.alerts-hidden > video:not(#tts-clip), body.alerts-hidden > img, body.alerts-hidden > .action-caption { visibility: hidden; }
     #chat-frame, #speech-frame { pointer-events: none; overflow: hidden; background: transparent; border: 0; }
     #tts-clip { z-index: 4; }
+    @keyframes layout-fade { from { opacity: 0 } to { opacity: 1 } }
   </style>`;
 }
 

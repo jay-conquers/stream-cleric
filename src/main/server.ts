@@ -23,6 +23,9 @@ export interface SocketOpenInfo {
   preset: string;
   /** True when the page was opened with `?editor=1`. The desk preview is not the live source. */
   editor: boolean;
+  /** Set from `?layout=`. Empty means this client follows the program scene. */
+  layoutId: string;
+  openedAt: number;
 }
 
 /**
@@ -124,13 +127,15 @@ export class OverlayServer {
     }
   }
 
-  /** `/ws/layout` only. `editors` is the desk preview. `stream` is every other layout client. */
+  /** `/ws/layout` only. `editors` is the desk preview. `stream` is every other layout client. A pinned client only hears its own layout. */
   sendLayout(event: unknown, audience: "all" | "editors" | "stream"): void {
     const payload = JSON.stringify(event);
+    const frameId = frameLayoutId(event);
     for (const client of this.clients) {
       if (client.path !== "/ws/layout") continue;
       if (audience === "editors" && !client.editor) continue;
       if (audience === "stream" && client.editor) continue;
+      if (client.layoutId && frameId && client.layoutId !== frameId) continue;
       client.send(payload);
     }
   }
@@ -246,8 +251,16 @@ export class OverlayServer {
     client.path = url.pathname;
     client.preset = url.searchParams.get("preset") ?? "";
     client.editor = url.searchParams.get("editor") === "1";
+    client.layoutId = (url.searchParams.get("layout") ?? "").trim();
+    client.openedAt = Date.now();
     this.clients.add(client);
-    const info: SocketOpenInfo = { id: client.id, preset: client.preset, editor: client.editor };
+    const info: SocketOpenInfo = {
+      id: client.id,
+      preset: client.preset,
+      editor: client.editor,
+      layoutId: client.layoutId,
+      openedAt: client.openedAt,
+    };
     socket.on("close", () => {
       if (!this.clients.delete(client)) return;
       for (const listener of this.closeListeners) listener(client.path, info);
@@ -267,11 +280,19 @@ export class OverlayServer {
   }
 }
 
+function frameLayoutId(event: unknown): string {
+  if (!event || typeof event !== "object") return "";
+  const layout = (event as { layout?: { id?: unknown } }).layout;
+  return layout && typeof layout.id === "string" ? layout.id : "";
+}
+
 class WsClient {
   id = "";
   path = "";
   preset = "";
   editor = false;
+  layoutId = "";
+  openedAt = 0;
   private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
   private fragments: Buffer[] = [];
   private closed = false;

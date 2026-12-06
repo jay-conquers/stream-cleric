@@ -17,7 +17,10 @@ import type { TtsPanel } from "../../shared/tts";
 import { writePrivateJson } from "../../shared/private-file";
 import { overlayHelloMessage } from "../redeems/overlay-page";
 import { buildCombinedOverlay, buildLayoutShell, buildTtsOverlayPage, overlayLayer } from "../redeems/combined-overlay";
-import { layoutMessage, type OverlayLayoutFile, type OverlayLayoutScreen, type WidgetTransform } from "../../shared/overlay-layout";
+import { audioOwnerIds, publicObsConnection, type ObsConnectionPublic, type ObsSceneInfo } from "../../shared/obs-connection";
+import { layoutMessage, resolveLayout, type OverlayLayoutFile, type OverlayLayoutScreen, type SceneBinding, type WidgetTransform } from "../../shared/overlay-layout";
+import { ObsClient, type ObsWire } from "../obs/client";
+import { loadObsConnection, saveObsConnection, type ObsConnectionPatch } from "../obs/file";
 import { OverlayLayouts, readOverlayLayout } from "../overlay-layout";
 import { buildChatOverlayPage } from "../chat/page";
 import type { AppContext, StageModule } from "./types";
@@ -53,6 +56,12 @@ export class ChatOverlayEngine {
   private readonly library: TtsLibrary;
   private readonly clips = new Map<string, Buffer>();
   private readonly layouts: OverlayLayouts;
+  private readonly layoutSockets = new Map<string, { editor: boolean; pinned: boolean; openedAt: number; owner: boolean }>();
+  private obs: ObsClient | null = null;
+  private obsScenes: ObsSceneInfo[] = [];
+  private obsStudio = false;
+  private obsConnected = false;
+  private obsNotice = "";
   private saving: Promise<void> = Promise.resolve();
 
   constructor(
@@ -161,7 +170,14 @@ export class ChatOverlayEngine {
     });
     this.removeOpen = server.onSocketOpen((pathname, info) => {
       if (pathname === "/ws/layout") {
-        this.layouts.send(info.id);
+        this.layoutSockets.set(info.id, {
+          editor: info.editor,
+          pinned: info.layoutId.length > 0,
+          openedAt: info.openedAt,
+          owner: false,
+        });
+        this.layouts.send(info.id, info.layoutId);
+        this.syncAudioOwners();
         return;
       }
       if (pathname === "/ws/tts") {
@@ -175,6 +191,11 @@ export class ChatOverlayEngine {
       this.ensureTick();
     });
     this.removeClose = server.onSocketClose((pathname, info) => {
+      if (pathname === "/ws/layout") {
+        this.layoutSockets.delete(info.id);
+        this.syncAudioOwners();
+        return;
+      }
       if (pathname !== "/ws/overlay-chat") return;
       this.clients.delete(info.id);
       this.ensureTick();
@@ -195,6 +216,30 @@ export class ChatOverlayEngine {
     });
     this.ctx.log.info("chat overlay ready", { hash: this.page.hash });
     this.applyShortcuts();
+    const dir = path.dirname(this.ctx.settings.file);
+    this.obs = new ObsClient({
+      load: () => loadObsConnection(dir, this.ctx.host.files),
+      open: (url) => new WebSocket(url) as ObsWire,
+      onProgram: (scene) => {
+        void this.layouts.applyProgramScene(scene);
+      },
+      onScenes: (scenes) => {
+        this.obsScenes = scenes;
+      },
+      onStudio: (enabled) => {
+        this.obsStudio = enabled;
+      },
+      onConnection: (connected) => {
+        this.obsConnected = connected;
+      },
+      onNotice: (notice) => {
+        this.obsNotice = notice;
+      },
+      onRename: (sceneUuid, sceneName) => {
+        void this.layouts.renameScene(sceneUuid, sceneName);
+      },
+    });
+    this.obs.start();
   }
 
   async stop(): Promise<void> {
@@ -209,6 +254,10 @@ export class ChatOverlayEngine {
     this.removeClose = null;
     this.removeText = null;
     this.clients.clear();
+    this.layoutSockets.clear();
+    this.obs?.stop();
+    this.obs = null;
+    this.obsConnected = false;
     this.ctx.host.shortcuts?.clear();
   }
 
@@ -305,6 +354,55 @@ export class ChatOverlayEngine {
     this.layouts.duplicate(widgetId);
   }
 
+  showOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    return this.layouts.showLayout(layoutId);
+  }
+
+  copyOverlayLayout(): Promise<OverlayLayoutScreen> {
+    return this.layouts.copyLayout();
+  }
+
+  saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen> {
+    return this.layouts.saveScenes(patch);
+  }
+
+  useOverlayPositionEverywhere(widgetId: string): Promise<OverlayLayoutScreen> {
+    return this.layouts.useEverywhere(widgetId);
+  }
+
+  obsConnection(): ObsConnectionPublic {
+    const file = loadObsConnection(path.dirname(this.ctx.settings.file), this.ctx.host.files);
+    return publicObsConnection(file, {
+      connected: this.obsConnected,
+      studioMode: this.obsStudio,
+      scenes: this.obsScenes,
+      notice: this.obsNotice,
+    });
+  }
+
+  saveObsConnection(patch: ObsConnectionPatch): Promise<ObsConnectionPublic> {
+    const dir = path.dirname(this.ctx.settings.file);
+    return saveObsConnection(dir, patch, this.ctx.host.files).then(() => {
+      this.obs?.apply();
+      return this.obsConnection();
+    });
+  }
+
+  private syncAudioOwners(): void {
+    const owners = new Set(audioOwnerIds([...this.layoutSockets.entries()].map(([id, client]) => ({
+      id,
+      editor: client.editor,
+      pinned: client.pinned,
+      openedAt: client.openedAt,
+    }))));
+    for (const [id, client] of this.layoutSockets) {
+      const owner = owners.has(id);
+      if (client.owner === owner) continue;
+      client.owner = owner;
+      this.ctx.server.sendTo(id, { type: "audio-owner", owner });
+    }
+  }
+
   private overlayPage(url: URL): string {
     const layer = overlayLayer(url.searchParams.get("layer"));
     const preset = url.searchParams.get("preset") ?? "";
@@ -318,7 +416,11 @@ export class ChatOverlayEngine {
     if (layer !== "both" || !alertsHtml) return legacy;
     const loaded = readOverlayLayout(path.dirname(this.ctx.settings.file), this.ctx.host.files);
     if (loaded.status !== "ready") return legacy;
-    const message = layoutMessage(loaded.file, loaded.file.activeId);
+    const requested = url.searchParams.get("layout")?.trim() ?? "";
+    const layoutId = requested
+      ? (resolveLayout(loaded.file, requested) ? requested : loaded.file.scenes.defaultLayoutId)
+      : loaded.file.activeId;
+    const message = layoutMessage(loaded.file, layoutId);
     if (!message) return legacy;
     return buildLayoutShell({ alertsHtml, message });
   }

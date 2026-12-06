@@ -6,7 +6,8 @@ import { redactError } from "../shared/redact";
 import { jsonObject } from "../shared/record";
 import { clampVolume, normalizePlacement, type ImportedMapping, type RedeemMapping, type RedeemSnapshot, type TwitchRewardRef } from "../shared/redeems";
 import type { ChatOverlayFile } from "../shared/chat-overlay";
-import type { OverlayLayoutScreen, WidgetTransform } from "../shared/overlay-layout";
+import type { ObsConnectionPublic } from "../shared/obs-connection";
+import type { OverlayLayoutScreen, SceneBinding, WidgetTransform } from "../shared/overlay-layout";
 import type { TtsPanel } from "../shared/tts";
 import type { BuiltinTtsSettings } from "../shared/tts-builtin";
 import type { ShortcutHooks } from "./stages/chat";
@@ -212,6 +213,30 @@ export class Runtime extends RuntimeBot {
 
   duplicateOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen> {
     return this.chat().duplicateOverlayWidget(widgetId);
+  }
+
+  showOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    return this.chat().showOverlayLayout(layoutId);
+  }
+
+  copyOverlayLayout(): Promise<OverlayLayoutScreen> {
+    return this.chat().copyOverlayLayout();
+  }
+
+  saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen> {
+    return this.chat().saveOverlayScenes(patch);
+  }
+
+  useOverlayPositionEverywhere(widgetId: string): Promise<OverlayLayoutScreen> {
+    return this.chat().useOverlayPositionEverywhere(widgetId);
+  }
+
+  obsConnection(): ObsConnectionPublic {
+    return this.chat().obsConnection();
+  }
+
+  saveObsConnection(patch: { host?: string; port?: number; password?: string; connect?: boolean; allowRemote?: boolean }): Promise<ObsConnectionPublic> {
+    return this.chat().saveObsConnection(patch);
   }
 
 

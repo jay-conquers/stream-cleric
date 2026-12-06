@@ -5,15 +5,21 @@ import { duplicatePlan } from "../shared/overlay-editor";
 import {
   buildAdoptedLayout,
   cardPercentsFromSpeech,
+  duplicateLayout,
   layoutFrame,
+  layoutIdForScene,
+  layoutMessage,
   normalizeOverlayLayout,
   positionSharedWidget,
   resolveLayout,
+  sceneLayoutMessage,
   speechTransformFromCard,
+  useSharedPositionOnEveryLayout,
   type LayoutWidget,
   type OverlayLayoutFile,
   type OverlayLayoutScreen,
   type ResolvedWidget,
+  type SceneBinding,
   type WidgetTransform,
 } from "../shared/overlay-layout";
 import { writePrivateJson } from "../shared/private-file";
@@ -105,11 +111,9 @@ export class OverlayLayouts {
 
   screen(): OverlayLayoutScreen {
     const loaded = readOverlayLayout(this.deps.dir, this.deps.guard);
-    if (loaded.status === "ready") {
-      return { active: true, layout: resolveLayout(loaded.file, loaded.file.activeId) };
-    }
-    if (loaded.status === "refused") return { active: false, notice: loaded.notice, layout: null };
-    return { active: false, layout: null };
+    if (loaded.status === "ready") return screenFrom(loaded.file);
+    if (loaded.status === "refused") return { active: false, notice: loaded.notice, layout: null, layouts: [], scenes: null };
+    return { active: false, layout: null, layouts: [], scenes: null };
   }
 
   /**
@@ -200,14 +204,100 @@ export class OverlayLayouts {
     }
   }
 
-  send(id: string): void {
+  send(id: string, pin = ""): void {
     const loaded = readOverlayLayout(this.deps.dir, this.deps.guard);
     if (loaded.status !== "ready") return;
+    const requested = pin.trim();
+    const layoutId = requested
+      ? (resolveLayout(loaded.file, requested) ? requested : loaded.file.scenes.defaultLayoutId)
+      : loaded.file.activeId;
     try {
-      this.deps.sendTo(id, layoutFrame(loaded.file));
+      const message = layoutMessage(loaded.file, layoutId);
+      if (message) this.deps.sendTo(id, message);
     } catch {
       // An oversized frame is not sent. The page keeps the layout it has.
     }
+  }
+
+  /**
+   * Program scene changed. Preview scene changes do not call this.
+   * The same layout sends nothing, so in-flight audio is not replayed.
+   * A disconnect does not call this, so the source stays on the last layout.
+   */
+  async applyProgramScene(scene: { sceneUuid?: string; sceneName?: string }): Promise<void> {
+    let loaded: OverlayLayoutFile;
+    try {
+      loaded = this.ready();
+    } catch {
+      return;
+    }
+    if (!sceneLayoutMessage(loaded, scene, loaded.activeId)) return;
+    const next = structuredClone(loaded);
+    next.activeId = layoutIdForScene(loaded, scene);
+    await this.persist(next);
+  }
+
+  async showLayout(layoutId: string): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    if (!resolveLayout(loaded, layoutId)) throw new Error("That layout is not in this file.");
+    if (loaded.activeId === layoutId) return this.screen();
+    const next = structuredClone(loaded);
+    next.activeId = layoutId;
+    return this.persist(next);
+  }
+
+  async copyLayout(): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const next = duplicateLayout(loaded, loaded.activeId);
+    await saveOverlayLayout(this.deps.dir, next, this.deps.guard);
+    return this.screen();
+  }
+
+  async saveScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const next = structuredClone(loaded);
+    if (typeof patch.defaultLayoutId === "string") next.scenes.defaultLayoutId = patch.defaultLayoutId;
+    if (patch.transition === "cut" || patch.transition === "fade") next.scenes.transition = patch.transition;
+    if (typeof patch.fadeMs === "number") next.scenes.fadeMs = patch.fadeMs;
+    if (Array.isArray(patch.map)) next.scenes.map = patch.map;
+    const normalized = normalizeOverlayLayout(next);
+    if (!normalized.ok) throw new Error(normalized.message);
+    await saveOverlayLayout(this.deps.dir, normalized.file, this.deps.guard);
+    return this.screen();
+  }
+
+  async renameScene(sceneUuid: string, sceneName: string): Promise<void> {
+    let loaded: OverlayLayoutFile;
+    try {
+      loaded = this.ready();
+    } catch {
+      return;
+    }
+    if (!loaded.scenes.map.some((row) => row.sceneUuid === sceneUuid)) return;
+    const next = structuredClone(loaded);
+    for (const row of next.scenes.map) {
+      if (row.sceneUuid === sceneUuid) row.sceneName = sceneName;
+    }
+    const normalized = normalizeOverlayLayout(next);
+    if (!normalized.ok) return;
+    await saveOverlayLayout(this.deps.dir, normalized.file, this.deps.guard);
+  }
+
+  /** Clear per-layout overrides and write this widget's box as the shared transform. */
+  async useEverywhere(widgetId: string): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const widget = this.widgetById(loaded, widgetId);
+    if (!widget.shared) throw new Error("That widget is not shared.");
+    if (widget.type === "builtin.alerts") throw new Error("Alerts stays full canvas.");
+    const next = useSharedPositionOnEveryLayout(loaded, loaded.activeId, widgetId);
+    layoutFrame(next);
+    if (widget.type === "builtin.chat") await this.writeSharedChat(loaded, next, widget.transform);
+    else if (widget.type === "builtin.speech") await this.writeSharedSpeech(loaded, next, widget.transform);
+    else {
+      await saveOverlayLayout(this.deps.dir, next, this.deps.guard);
+      this.deps.broadcast(layoutFrame(next));
+    }
+    return this.screen();
   }
 
   async adopt(presetId: string): Promise<OverlayLayoutFile> {
@@ -356,7 +446,46 @@ export class OverlayLayouts {
     const frame = layoutFrame(normalized.file);
     await saveOverlayLayout(this.deps.dir, normalized.file, this.deps.guard);
     this.deps.broadcast(frame);
-    return { active: true, layout: resolveLayout(normalized.file, normalized.file.activeId) };
+    return screenFrom(normalized.file);
+  }
+
+  private async writeSharedChat(previous: OverlayLayoutFile, next: OverlayLayoutFile, transform: WidgetTransform): Promise<void> {
+    const widget = this.widget(previous, "builtin.chat");
+    const chat = this.deps.chatFile();
+    const presetId = typeof widget.settings.presetId === "string" ? widget.settings.presetId : "default";
+    const preset = chat.presets.find((item) => item.id === presetId) ?? resolvePreset(chat, presetId);
+    const nextChat: ChatOverlayFile = {
+      ...chat,
+      presets: chat.presets.map((item) => (item.id === preset.id ? { ...item, box: customChatBox({
+        left: transform.x,
+        top: transform.y,
+        width: transform.width,
+        height: transform.height,
+      }) } : item)),
+    };
+    await saveOverlayLayout(this.deps.dir, next, this.deps.guard);
+    try {
+      await this.deps.writeChat(nextChat);
+    } catch (err) {
+      await saveOverlayLayout(this.deps.dir, previous, this.deps.guard).catch(() => undefined);
+      throw err;
+    }
+    this.deps.broadcast(layoutFrame(next));
+  }
+
+  private async writeSharedSpeech(previous: OverlayLayoutFile, next: OverlayLayoutFile, transform: WidgetTransform): Promise<void> {
+    const layout = resolveLayout(previous, previous.activeId);
+    const percents = cardPercentsFromSpeech(transform, layout?.width ?? 1920, layout?.height ?? 1080);
+    const before = this.deps.speech();
+    await this.deps.writeSpeech(percents);
+    try {
+      await saveOverlayLayout(this.deps.dir, next, this.deps.guard);
+    } catch (err) {
+      await this.deps.writeSpeech({ cardX: before.cardX, cardY: before.cardY, cardWidth: before.cardWidth }).catch(() => undefined);
+      throw err;
+    }
+    this.deps.broadcast(layoutFrame(next));
+    this.deps.pushSpeechStyle();
   }
 
   private widgetById(file: OverlayLayoutFile, widgetId: string): ResolvedWidget {
@@ -365,6 +494,15 @@ export class OverlayLayouts {
     if (!widget) throw new Error("That widget is not on this layout.");
     return widget;
   }
+}
+
+function screenFrom(file: OverlayLayoutFile): OverlayLayoutScreen {
+  return {
+    active: true,
+    layout: resolveLayout(file, file.activeId),
+    layouts: file.layouts.map((layout) => ({ id: layout.id, name: layout.name })),
+    scenes: file.scenes,
+  };
 }
 
 function mutableWidget(file: OverlayLayoutFile, widgetId: string): LayoutWidget | null {

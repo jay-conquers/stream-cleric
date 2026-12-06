@@ -158,6 +158,8 @@ export interface OverlayLayoutScreen {
   active: boolean;
   notice?: string;
   layout: ResolvedLayout | null;
+  layouts: { id: string; name: string }[];
+  scenes: SceneMap | null;
 }
 
 export interface SceneQuery {
@@ -330,6 +332,45 @@ export function positionSharedWidget(
   else target.overrides.push(entry);
   const normalized = normalizeOverlayLayout(next);
   return normalized.ok ? normalized.file : file;
+}
+
+/**
+ * A second layout includes the same shared widgets. Local widgets are copied
+ * under new ids. The active layout stays where it is, so the unpinned source
+ * does not jump.
+ */
+export function duplicateLayout(file: OverlayLayoutFile, sourceId: string, nextId?: string): OverlayLayoutFile {
+  if (file.layouts.length >= MAX_LAYOUTS) throw new Error(`This build keeps at most ${MAX_LAYOUTS} layouts.`);
+  const source = file.layouts.find((item) => item.id === sourceId);
+  if (!source) throw new Error("That layout is not in this file.");
+  const used = new Set(file.layouts.map((item) => item.id));
+  const id = freshLayoutId(used, nextId);
+  const next = structuredClone(file);
+  next.layouts.push({
+    ...structuredClone(source),
+    id,
+    name: `${source.name} copy`.slice(0, 80),
+    widgets: source.widgets.map((widget) => ({ ...structuredClone(widget), id: crypto.randomUUID() })),
+    overrides: structuredClone(source.overrides),
+    sharedIds: [...source.sharedIds],
+  });
+  const normalized = normalizeOverlayLayout(next);
+  if (!normalized.ok) throw new Error(normalized.message);
+  return normalized.file;
+}
+
+/** Widgets that appear or disappear. A widget in both layouts does not fade, even when it moves. */
+export function crossingWidgets(
+  previous: readonly { id: string; hidden: boolean; transform: WidgetTransform }[],
+  next: readonly { id: string; hidden: boolean; transform: WidgetTransform }[],
+): { entering: string[]; leaving: string[] } {
+  const before = new Map(previous.filter((widget) => !widget.hidden).map((widget) => [widget.id, widget]));
+  const after = new Map(next.filter((widget) => !widget.hidden).map((widget) => [widget.id, widget]));
+  const entering: string[] = [];
+  const leaving: string[] = [];
+  for (const id of after.keys()) if (!before.has(id)) entering.push(id);
+  for (const id of before.keys()) if (!after.has(id)) leaving.push(id);
+  return { entering, leaving };
 }
 
 /** Use this position on every layout: write the shared transform and clear overrides. */
@@ -791,6 +832,16 @@ function wrapRotation(value: number): number {
 
 function layoutSlug(value: unknown): string {
   return scalarText(value).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 32);
+}
+
+function freshLayoutId(used: Set<string>, preferred?: string): string {
+  const requested = layoutSlug(preferred);
+  if (requested && !used.has(requested)) return requested;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const id = `copy${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+    if (!used.has(id)) return id;
+  }
+  throw new Error("Could not name the new layout.");
 }
 
 function uuid(value: unknown): string {

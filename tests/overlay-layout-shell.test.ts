@@ -165,7 +165,7 @@ describe("layout shell", () => {
     await opened(layoutSocket);
     await opened(ttsSocket);
     await waitFor(() => layoutFrames.length >= 1 && ttsFrames.some((frame) => frame.type === "tts-card"));
-    expect(layoutFrames.every((frame) => frame.type === "layout")).toBe(true);
+    expect(layoutFrames.every((frame) => frame.type === "layout" || frame.type === "audio-owner")).toBe(true);
     expect(JSON.stringify(layoutFrames)).not.toContain("alert-play");
     expect(JSON.stringify(layoutFrames)).not.toContain("tts-show");
     expect(JSON.stringify(layoutFrames)).not.toContain("overlayHash");
@@ -227,7 +227,7 @@ describe("layout shell", () => {
     expect(tts).toMatchObject(cardPercentsFromSpeech({ x: 100, y: 108, width: 960, height: 200, rotation: 0 }));
     await waitFor(() => ttsFrames.filter((frame) => frame.type === "tts-card").length > cardsBeforeMove);
     expect(ttsFrames.some((frame) => frame.type === "tts-show")).toBe(false);
-    expect(layoutFrames.every((frame) => frame.type === "layout")).toBe(true);
+    expect(layoutFrames.every((frame) => frame.type === "layout" || frame.type === "audio-owner")).toBe(true);
 
     const beforeSecond = fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8");
     await expect(engine.adoptOverlayLayout("default")).rejects.toThrow(/already on/);
