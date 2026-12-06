@@ -17,6 +17,7 @@ import { normalizePlacement, type RedeemMapping } from "../shared/redeems";
 import type { PlatformStreamDraft, StreamEditRequest } from "../shared/stream-edit";
 import type { StreamUpdate } from "../shared/types";
 import { asRecord } from "../shared/record";
+import type { WidgetTransform } from "../shared/overlay-layout";
 import type { SoundTimerInput } from "../shared/sound-timers";
 import type { Appearance } from "../shared/appearance";
 import { applyDesktopShell } from "./desktop-shell";
@@ -394,6 +395,22 @@ function registerIpc(runtime: Runtime): void {
       return runtime.adoptOverlayLayout(presetId);
     }),
   );
+  on("app:overlay-layout-screen", () => runtime.overlayLayoutScreen());
+  ipcMain.handle("app:overlay-layout-commit", (_event, widgetId: unknown, transform: unknown) =>
+    guard(() => {
+      if (typeof widgetId !== "string" || !widgetId.trim()) throw new Error("That widget is not on this layout.");
+      return runtime.commitOverlayWidget(widgetId, asWidgetTransform(transform));
+    }),
+  );
+  ipcMain.handle("app:overlay-layout-preview", (_event, widgetId: unknown, transform: unknown, live: unknown) =>
+    guard(() => {
+      if (typeof widgetId !== "string" || !widgetId.trim()) throw new Error("That widget is not on this layout.");
+      runtime.previewOverlayWidget(widgetId, asWidgetTransform(transform), live === true);
+    }),
+  );
+  on("app:overlay-layout-settle", () => {
+    runtime.settleOverlayDrag();
+  });
   on("app:tts-state", () => runtime.ttsPanel());
   ipcMain.handle("app:tts-command", (_event, command: unknown, id: unknown) =>
     guard(() => {
@@ -527,6 +544,17 @@ function registerIpc(runtime: Runtime): void {
       return result.filePaths[0] ?? null;
     }),
   );
+}
+
+function asWidgetTransform(value: unknown): WidgetTransform {
+  const row = asRecord(value);
+  const num = (key: string): number => {
+    const item = row?.[key];
+    if (typeof item !== "number" || !Number.isFinite(item)) throw new Error("Missing a position.");
+    return item;
+  };
+  if (!row) throw new Error("Missing a position.");
+  return { x: num("x"), y: num("y"), width: num("width"), height: num("height"), rotation: num("rotation") };
 }
 
 async function guard<T>(fn: () => Promise<T> | T): Promise<T> {

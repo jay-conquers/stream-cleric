@@ -10,6 +10,8 @@ import {
   resolveLayout,
   speechTransformFromCard,
   type OverlayLayoutFile,
+  type OverlayLayoutScreen,
+  type ResolvedWidget,
   type WidgetTransform,
 } from "../shared/overlay-layout";
 import { writePrivateJson } from "../shared/private-file";
@@ -77,6 +79,8 @@ export interface OverlayLayoutDeps {
   dir: string;
   guard: ConfigGuard;
   broadcast: (frame: unknown) => void;
+  /** Desk preview only. A drag with live updates off does not reach the stream. */
+  preview: (frame: unknown) => void;
   sendTo: (id: string, frame: unknown) => void;
   chatFile: () => ChatOverlayFile;
   writeChat: (file: ChatOverlayFile) => Promise<ChatOverlayFile>;
@@ -95,6 +99,61 @@ export class OverlayLayouts {
 
   active(): boolean {
     return overlayLayoutActive(this.deps.dir, this.deps.guard);
+  }
+
+  screen(): OverlayLayoutScreen {
+    const loaded = readOverlayLayout(this.deps.dir, this.deps.guard);
+    if (loaded.status === "ready") {
+      return { active: true, layout: resolveLayout(loaded.file, loaded.file.activeId) };
+    }
+    if (loaded.status === "refused") return { active: false, notice: loaded.notice, layout: null };
+    return { active: false, layout: null };
+  }
+
+  /**
+   * Save one widget and dual-write chat or speech.
+   * Alerts stay full canvas. The write happens on pointer-up, not on every move.
+   */
+  async commitWidget(widgetId: string, transform: WidgetTransform): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const widget = this.widgetById(loaded, widgetId);
+    if (widget.locked || widget.type === "builtin.alerts") throw new Error("Alerts stays full canvas.");
+    if (widget.type === "builtin.chat") await this.moveChat(transform);
+    else if (widget.type === "builtin.speech") await this.moveSpeech(transform);
+    else throw new Error("This build moves chat and speech.");
+    return this.screen();
+  }
+
+  /**
+   * Paint a drag. Live drag sends it to every layout client.
+   * Otherwise only the editor preview hears it, and nothing is written.
+   */
+  previewWidget(widgetId: string, transform: WidgetTransform, live: boolean): void {
+    const loaded = this.ready();
+    const widget = this.widgetById(loaded, widgetId);
+    if (widget.locked || widget.type === "builtin.alerts") return;
+    if (widget.type !== "builtin.chat" && widget.type !== "builtin.speech") return;
+    const next = withWidgetTransform(loaded, loaded.activeId, widget.id, transform);
+    let frame;
+    try {
+      frame = layoutFrame(next);
+    } catch {
+      return;
+    }
+    const message = { ...frame, dragging: widget.id };
+    if (live) this.deps.broadcast(message);
+    else this.deps.preview(message);
+  }
+
+  /** Drop a drag that did not commit, so will-change clears on open pages. */
+  settle(): void {
+    const loaded = readOverlayLayout(this.deps.dir, this.deps.guard);
+    if (loaded.status !== "ready") return;
+    try {
+      this.deps.broadcast(layoutFrame(loaded.file));
+    } catch {
+      // An oversized frame is not sent. The page keeps the layout it has.
+    }
   }
 
   send(id: string): void {
@@ -241,6 +300,13 @@ export class OverlayLayouts {
     const resolved = resolveLayout(file, file.activeId);
     const widget = resolved?.widgets.find((item) => item.type === type);
     if (!widget) throw new Error(type === "builtin.chat" ? "This layout has no chat widget." : "This layout has no speech widget.");
+    return widget;
+  }
+
+  private widgetById(file: OverlayLayoutFile, widgetId: string): ResolvedWidget {
+    const resolved = resolveLayout(file, file.activeId);
+    const widget = resolved?.widgets.find((item) => item.id === widgetId);
+    if (!widget) throw new Error("That widget is not on this layout.");
     return widget;
   }
 }

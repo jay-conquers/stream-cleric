@@ -1,4 +1,5 @@
 import type { ChatOverlayFile, ChatOverlayStyle } from "./chat-overlay";
+import type { OverlayLayoutScreen, WidgetTransform } from "./overlay-layout";
 import type { RedeemMapping, RedeemSnapshot } from "./redeems";
 export type { BotSnapshot } from "../../packages/bot/src/index";
 import type { BotSnapshot } from "../../packages/bot/src/index";
@@ -105,6 +106,10 @@ export interface StreamClericApi {
   deleteChatPreset(id: string): Promise<ChatOverlayFile>;
   overlayLayoutState(): Promise<{ active: boolean }>;
   adoptOverlayLayout(presetId: string): Promise<{ active: boolean }>;
+  overlayLayoutScreen(): Promise<OverlayLayoutScreen>;
+  commitOverlayWidget(widgetId: string, transform: WidgetTransform): Promise<OverlayLayoutScreen>;
+  previewOverlayWidget(widgetId: string, transform: WidgetTransform, live: boolean): Promise<void>;
+  settleOverlayDrag(): Promise<void>;
   ttsState(): Promise<TtsPanel>;
   ttsCommand(command: string, id?: string): Promise<TtsPanel>;
   ttsInject(payload: { platform?: string; user?: string; text?: string }): Promise<TtsPanel>;

@@ -17,7 +17,7 @@ import type { TtsPanel } from "../../shared/tts";
 import { writePrivateJson } from "../../shared/private-file";
 import { overlayHelloMessage } from "../redeems/overlay-page";
 import { buildCombinedOverlay, buildLayoutShell, buildTtsOverlayPage, overlayLayer } from "../redeems/combined-overlay";
-import { layoutMessage, type OverlayLayoutFile, type WidgetTransform } from "../../shared/overlay-layout";
+import { layoutMessage, type OverlayLayoutFile, type OverlayLayoutScreen, type WidgetTransform } from "../../shared/overlay-layout";
 import { OverlayLayouts, readOverlayLayout } from "../overlay-layout";
 import { buildChatOverlayPage } from "../chat/page";
 import type { AppContext, StageModule } from "./types";
@@ -80,7 +80,8 @@ export class ChatOverlayEngine {
     this.layouts = new OverlayLayouts({
       dir: path.dirname(ctx.settings.file),
       guard: ctx.host.files,
-      broadcast: (frame) => this.ctx.server.broadcast(frame, "/ws/layout"),
+      broadcast: (frame) => this.ctx.server.sendLayout(frame, "all"),
+      preview: (frame) => this.ctx.server.sendLayout(frame, "editors"),
       sendTo: (id, frame) => this.ctx.server.sendTo(id, frame),
       chatFile: () => this.data,
       writeChat: (file) => this.replace(file),
@@ -270,6 +271,22 @@ export class ChatOverlayEngine {
 
   moveSpeechWidget(transform: WidgetTransform): Promise<void> {
     return this.layouts.moveSpeech(transform);
+  }
+
+  overlayLayoutScreen(): OverlayLayoutScreen {
+    return this.layouts.screen();
+  }
+
+  commitOverlayWidget(widgetId: string, transform: WidgetTransform): Promise<OverlayLayoutScreen> {
+    return this.layouts.commitWidget(widgetId, transform);
+  }
+
+  previewOverlayWidget(widgetId: string, transform: WidgetTransform, live: boolean): void {
+    this.layouts.previewWidget(widgetId, transform, live);
+  }
+
+  settleOverlayDrag(): void {
+    this.layouts.settle();
   }
 
   private overlayPage(url: URL): string {

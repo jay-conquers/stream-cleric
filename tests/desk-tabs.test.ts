@@ -48,7 +48,7 @@ describe("desk tab rules", () => {
     expect(DESK_TABS[0]).toMatchObject({ label: "Chat", view: "desk", locked: true });
     expect(DESK_TABS.find((tab) => tab.id === "redeems")).toMatchObject({ label: "Redeems", view: "redeems", platform: "twitch" });
     expect(DESK_TABS.find((tab) => tab.id === "sound-timers")).toMatchObject({ label: "Sound Timers", view: "sound-timers", locked: false });
-    expect(DESK_TABS.find((tab) => tab.id === "overlay")).toMatchObject({ label: "Chat overlay", view: "chat" });
+    expect(DESK_TABS.find((tab) => tab.id === "overlay")).toMatchObject({ label: "Overlay", view: "chat" });
     expect(defaultTabs()).toEqual({ hidden: [] });
     expect(TABS_SUMMARY).toMatch(/Chat always stays/);
     expect(TABS_SUMMARY).toMatch(/Settings stays too/);
@@ -195,7 +195,7 @@ describe("desk tab window", () => {
     expect(html).toContain(">Chat<");
     expect(html).toContain("Redeems");
     expect(html).toContain("Stream info");
-    expect(html).toContain("Chat overlay");
+    expect(html).toContain("Overlay");
     expect(html).toContain("TTS");
     expect(html).toContain("Bot");
     expect(html).toContain("Right-click to hide");

@@ -288,6 +288,7 @@ describe("layout shell", () => {
       dir,
       guard,
       broadcast: (frame) => broadcasts.push(frame),
+      preview: () => undefined,
       sendTo: () => undefined,
       chatFile: () => chat,
       writeChat: async () => {
@@ -311,6 +312,7 @@ describe("layout shell", () => {
       dir,
       guard,
       broadcast: (frame) => broadcasts.push(frame),
+      preview: () => undefined,
       sendTo: () => undefined,
       chatFile: () => chat,
       writeChat: async (file) => file,

@@ -1,0 +1,249 @@
+import fs from "node:fs";
+import path from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { OverlayLayouts } from "../src/main/overlay-layout";
+import { layoutShellScript } from "../src/main/redeems/combined-overlay";
+import { buildAlertsPage } from "../src/main/redeems/overlay-page";
+import { AdoptConfirm } from "../src/renderer/components/ChatOverlayView";
+import { OverlayCanvas } from "../src/renderer/components/OverlayCanvas";
+import { chatBoxRect, customChatBox, normalizeChatOverlayFile } from "../src/shared/chat-overlay";
+import { ConfigGuard } from "../src/shared/config-guard";
+import {
+  LIVE_DRAG_DEFAULT,
+  MIN_WIDGET_PX,
+  NUDGE_HINT,
+  UNDO_LIMIT,
+  axisLockDelta,
+  clampZoom,
+  commitNumber,
+  dragTransform,
+  emptyHistory,
+  fitScale,
+  layerOrder,
+  nudgeTransform,
+  overlayKeyAction,
+  pointerDelta,
+  previewVolume,
+  recordEdit,
+  redoEdit,
+  resizeTransform,
+  undoEdit,
+  widgetLabel,
+} from "../src/shared/overlay-editor";
+import {
+  buildAdoptedLayout,
+  cardPercentsFromSpeech,
+  layoutFrame,
+  resolveLayout,
+  type WidgetTransform,
+} from "../src/shared/overlay-layout";
+import { normalizeBuiltinTts } from "../src/shared/tts-builtin";
+import { tempDir } from "./helpers/tmp";
+
+const BOX: WidgetTransform = { x: 10, y: 20, width: 100, height: 80, rotation: 0 };
+const keys = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false };
+
+describe("overlay editor math", () => {
+  it("nudges by 1 px and by 10 px", () => {
+    expect(nudgeTransform(BOX, "right", false)).toMatchObject({ x: 11, y: 20 });
+    expect(nudgeTransform(BOX, "left", false)).toMatchObject({ x: 9 });
+    expect(nudgeTransform(BOX, "down", false)).toMatchObject({ y: 21 });
+    expect(nudgeTransform(BOX, "up", false)).toMatchObject({ y: 19 });
+    expect(nudgeTransform(BOX, "left", true)).toMatchObject({ x: 0, y: 20 });
+    expect(nudgeTransform(BOX, "up", true)).toMatchObject({ x: 10, y: 10 });
+    expect(overlayKeyAction({ ...keys, key: "ArrowLeft", shiftKey: true })).toEqual({
+      type: "nudge",
+      direction: "left",
+      shift: true,
+    });
+    expect(overlayKeyAction({ ...keys, key: "ArrowDown" })).toEqual({ type: "nudge", direction: "down", shift: false });
+  });
+
+  it("locks a shift drag to the axis with the larger movement", () => {
+    expect(axisLockDelta(12, 4)).toEqual({ dx: 12, dy: 0 });
+    expect(axisLockDelta(3, 9)).toEqual({ dx: 0, dy: 9 });
+    expect(axisLockDelta(8, 8)).toEqual({ dx: 8, dy: 0 });
+    expect(dragTransform(BOX, 12, 4, true, false)).toMatchObject({ x: 22, y: 20, width: 100, rotation: 0 });
+    expect(dragTransform(BOX, 3, 9, true, false)).toMatchObject({ x: 10, y: 29 });
+    expect(pointerDelta({ x: 0, y: 0 }, { x: 50, y: 20 }, 0.5)).toEqual({ dx: 100, dy: 40 });
+  });
+
+  it("leaves a locked widget out of the drag and resize result", () => {
+    expect(dragTransform(BOX, 30, 10, false, true)).toEqual(BOX);
+    const alerts = { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 };
+    expect(resizeTransform(alerts, "se", 40, 20, true)).toEqual(alerts);
+    expect(resizeTransform(BOX, "se", 15, 5, false)).toMatchObject({ x: 10, y: 20, width: 115, height: 85 });
+    expect(resizeTransform(BOX, "w", 90, 0, false).width).toBe(MIN_WIDGET_PX);
+    expect(commitNumber(BOX, "width", "4", false)?.width).toBe(MIN_WIDGET_PX);
+    expect(commitNumber(BOX, "x", "40", false)?.x).toBe(40);
+    expect(commitNumber(BOX, "x", "", false)).toBeNull();
+    expect(commitNumber(BOX, "x", "40", true)).toBeNull();
+  });
+
+  it("keeps the last 20 edits and clears redo on a new edit", () => {
+    let history = emptyHistory();
+    for (let step = 0; step < UNDO_LIMIT + 5; step += 1) {
+      history = recordEdit(history, {
+        widgetId: "chat",
+        before: { ...BOX, x: step },
+        after: { ...BOX, x: step + 1 },
+      });
+    }
+    expect(history.undo).toHaveLength(UNDO_LIMIT);
+    expect(history.undo[0]?.before.x).toBe(5);
+    const undone = undoEdit(history);
+    expect(undone.edit?.before.x).toBe(UNDO_LIMIT + 4);
+    expect(undone.history.redo).toHaveLength(1);
+    const again = recordEdit(undone.history, {
+      widgetId: "chat",
+      before: BOX,
+      after: { ...BOX, x: 80 },
+    });
+    expect(again.redo).toEqual([]);
+    const redone = redoEdit(undone.history);
+    expect(redone.edit?.after.x).toBe(UNDO_LIMIT + 5);
+    expect(overlayKeyAction({ ...keys, key: "z", metaKey: true })).toEqual({ type: "undo" });
+    expect(overlayKeyAction({ ...keys, key: "z", ctrlKey: true, shiftKey: true })).toEqual({ type: "redo" });
+    expect(overlayKeyAction({ ...keys, key: "y", ctrlKey: true })).toEqual({ type: "redo" });
+    expect(overlayKeyAction({ ...keys, key: "Escape" })).toEqual({ type: "clear" });
+    expect(overlayKeyAction({ ...keys, key: "0", ctrlKey: true })).toEqual({ type: "fit" });
+    expect(overlayKeyAction({ ...keys, key: "1", metaKey: true })).toEqual({ type: "actual" });
+    expect(overlayKeyAction({ ...keys, key: "Delete" })).toBeNull();
+  });
+
+  it("scales the preview into the view and keeps stored pixels", () => {
+    expect(fitScale(1920, 1080, 960, 540)).toBeCloseTo(0.5);
+    expect(fitScale(1920, 1080, 0, 0)).toBe(1);
+    expect(clampZoom(4)).toBe(2);
+    expect(clampZoom(0.01)).toBe(0.25);
+    expect(previewVolume("?editor=1", 0.8)).toBe(0);
+    expect(previewVolume("editor=1&preset=vertical", 0.8)).toBe(0);
+    expect(previewVolume("?preset=vertical", 0.4)).toBe(0.4);
+    expect(previewVolume("", 1)).toBe(1);
+  });
+});
+
+describe("overlay canvas", () => {
+  const adopted = buildAdoptedLayout({
+    presetId: "default",
+    chatRect: { left: 1632, top: 0, width: 288, height: 1080 },
+    cardX: 50,
+    cardY: 8,
+    cardWidth: 70,
+  });
+  const layout = resolveLayout(adopted, adopted.activeId);
+  if (!layout) throw new Error("missing layout");
+  const chat = layout.widgets.find((widget) => widget.type === "builtin.chat");
+  const alerts = layout.widgets.find((widget) => widget.type === "builtin.alerts");
+  if (!chat || !alerts) throw new Error("missing widgets");
+
+  it("draws resize handles for chat and none for alerts, with live drag off", () => {
+    expect(LIVE_DRAG_DEFAULT).toBe(false);
+    expect(widgetLabel(alerts)).toBe("Alerts, locked");
+    expect(layerOrder(layout.widgets)[0]?.z).toBeGreaterThanOrEqual(layerOrder(layout.widgets)[1]?.z ?? 0);
+    const props = {
+      layout,
+      previewUrl: "http://127.0.0.1:4777/overlay?editor=1",
+      liveDrag: LIVE_DRAG_DEFAULT,
+      onLiveDrag: () => undefined,
+      onCommit: async () => undefined,
+      onPreview: () => undefined,
+      onSettle: () => undefined,
+    };
+    const chatHtml = renderToStaticMarkup(createElement(OverlayCanvas, { ...props, initialSelectedId: chat.id }));
+    expect(chatHtml).toContain('tabindex="0"');
+    expect(chatHtml).toContain("z-index:1000");
+    expect(chatHtml).toContain('role="application"');
+    expect(chatHtml).toContain('aria-label="Overlay canvas"');
+    expect(chatHtml).toContain('src="http://127.0.0.1:4777/overlay?editor=1"');
+    expect(chatHtml).toContain('data-testid="resize-se"');
+    expect(chatHtml).toContain('data-testid="resize-nw"');
+    expect(chatHtml).toContain(NUDGE_HINT);
+    expect(chatHtml).toContain('aria-label="Alerts, locked"');
+    expect(chatHtml).not.toMatch(/data-testid="live-drag"[^>]*checked/);
+    const alertsHtml = renderToStaticMarkup(createElement(OverlayCanvas, { ...props, initialSelectedId: alerts.id }));
+    expect(alertsHtml).not.toContain("data-testid=\"resize-");
+    expect(alertsHtml).toContain('readOnly=""');
+    const confirm = renderToStaticMarkup(createElement(AdoptConfirm, { url: "http://127.0.0.1:4777/overlay" }));
+    expect(confirm).toContain("Cancel writes nothing.");
+    expect(confirm).toContain("http://127.0.0.1:4777/overlay");
+    expect(confirm).toContain("This writes chat, alerts, and speech into a layout.");
+  });
+
+  it("mutes an editor preview in the page script and still saves chat and speech on commit", async () => {
+    const alertsPage = buildAlertsPage("0.18.0").html;
+    expect(alertsPage).not.toContain("editor=1");
+    const script = layoutShellScript("/ws/layout", layoutFrame(adopted));
+    expect(script).toContain('editorQuery = "?editor=1"');
+    expect(script).toContain('get("editor") === "1"');
+    expect(script).toContain("volume.set.call(this, 0)");
+    expect(script).toContain("will-change");
+    expect(script).not.toContain(".play(");
+    expect(script).not.toContain("location.reload");
+
+    const dir = tempDir("cleric-layout-editor-");
+    const guard = new ConfigGuard();
+    let chat = normalizeChatOverlayFile(undefined);
+    let speech = normalizeBuiltinTts(null);
+    const broadcasts: unknown[] = [];
+    const previews: unknown[] = [];
+    const layouts = new OverlayLayouts({
+      dir,
+      guard,
+      broadcast: (frame) => broadcasts.push(frame),
+      preview: (frame) => previews.push(frame),
+      sendTo: () => undefined,
+      chatFile: () => chat,
+      writeChat: async (file) => {
+        chat = file;
+        return file;
+      },
+      speech: () => speech,
+      writeSpeech: async (patch) => {
+        speech = { ...speech, ...patch };
+      },
+      pushSpeechStyle: () => undefined,
+    });
+    await layouts.adopt("default");
+    const screen = layouts.screen();
+    const chatWidget = screen.layout?.widgets.find((widget) => widget.type === "builtin.chat");
+    const speechWidget = screen.layout?.widgets.find((widget) => widget.type === "builtin.speech");
+    const alertsWidget = screen.layout?.widgets.find((widget) => widget.type === "builtin.alerts");
+    if (!chatWidget || !speechWidget || !alertsWidget) throw new Error("missing widgets");
+    const before = fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8");
+    broadcasts.length = 0;
+
+    layouts.previewWidget(chatWidget.id, { ...chatWidget.transform, x: 20 }, false);
+    expect(previews).toHaveLength(1);
+    expect(broadcasts).toEqual([]);
+    expect(fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8")).toBe(before);
+    expect(JSON.stringify(previews[0])).toContain(`"dragging":"${chatWidget.id}"`);
+
+    layouts.previewWidget(chatWidget.id, { ...chatWidget.transform, x: 30 }, true);
+    expect(broadcasts).toHaveLength(1);
+    expect(JSON.stringify(broadcasts[0])).toContain(`"dragging":"${chatWidget.id}"`);
+    expect(fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8")).toBe(before);
+
+    const moved = { x: 40, y: 12, width: 400, height: 500, rotation: 0 };
+    await layouts.commitWidget(chatWidget.id, moved);
+    expect(chat.presets[0]?.box).toEqual(customChatBox({ left: 40, top: 12, width: 400, height: 500 }));
+    expect(chatBoxRect(chat.presets[0]?.box ?? customChatBox({ left: 0, top: 0, width: 16, height: 16 })).left).toBe(40);
+    const savedChat = layouts.screen().layout?.widgets.find((widget) => widget.id === chatWidget.id);
+    expect(savedChat?.transform).toMatchObject(moved);
+    expect(savedChat?.shared).toBe(true);
+
+    const spoken = { x: 100, y: 40, width: 800, height: 160, rotation: 0 };
+    await layouts.commitWidget(speechWidget.id, spoken);
+    expect(speech.cardX).toBe(cardPercentsFromSpeech(spoken).cardX);
+    expect(speech.cardY).toBe(cardPercentsFromSpeech(spoken).cardY);
+    expect(speech.cardWidth).toBe(cardPercentsFromSpeech(spoken).cardWidth);
+    expect(layouts.screen().layout?.widgets.find((widget) => widget.id === speechWidget.id)?.transform).toMatchObject(spoken);
+
+    const untouched = fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8");
+    await expect(layouts.commitWidget(alertsWidget.id, { x: 10, y: 10, width: 100, height: 100, rotation: 0 })).rejects.toThrow(/full canvas/);
+    expect(fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8")).toBe(untouched);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});

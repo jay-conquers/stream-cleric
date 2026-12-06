@@ -48,7 +48,7 @@ On Linux, `chmod +x StreamCleric-0.18.0.AppImage` and run it. If FUSE 2 is missi
 
 A new install asks which platforms you use. Twitch starts checked. YouTube and Kick stay off until you select them. Turning Kick on waits until you tick **I understand**.
 
-The top bar starts with Chat, then Redeems, Stream info, Chat overlay, TTS, and Bot. Chat opens the live chat, and it stays highlighted while that view is open. Clicking the tab you already have open returns to Chat. Actions appears after you turn it on under Settings → Alerts. Chat cannot be hidden. Settings is the gear and always stays. Hide a button under Settings → Tabs, or right-click it and choose Hide tab. Hiding a button does not stop the bot, the overlays, or the connections. Redeems is also hidden while Twitch is off.
+The top bar starts with Chat, then Redeems, Stream info, Overlay, TTS, and Bot. Chat opens the live chat, and it stays highlighted while that view is open. Clicking the tab you already have open returns to Chat. Actions appears after you turn it on under Settings → Alerts. Chat cannot be hidden. Settings is the gear and always stays. Hide a button under Settings → Tabs, or right-click it and choose Hide tab. Hiding a button does not stop the bot, the overlays, or the connections. Redeems is also hidden while Twitch is off.
 
 ## Quick setup
 

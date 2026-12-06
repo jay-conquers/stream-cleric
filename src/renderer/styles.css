@@ -1212,3 +1212,59 @@ label.check-row {
   padding: 0;
   margin: 0 0 4px;
 }
+.layout-editor { display: grid; gap: 10px; min-width: 0; }
+.layout-toolbar, .layout-fields, .layout-layers { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.layout-zoom, .layout-live { display: flex; gap: 8px; align-items: center; }
+.layout-zoom input[type="range"] { width: 120px; }
+.layout-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.layout-fields input { width: 100%; }
+.layout-stage {
+  width: 100%;
+  height: 420px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background-color: var(--checker-base);
+  background-image:
+    linear-gradient(45deg, var(--checker) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--checker) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--checker) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--checker) 75%);
+  background-size: 18px 18px;
+  background-position: 0 0, 0 9px, 9px -9px, -9px 0;
+}
+.layout-scaled { position: relative; }
+.layout-scaled iframe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border: 0;
+  pointer-events: none;
+  background: transparent;
+}
+.layout-canvas { position: absolute; inset: 0; }
+.layout-canvas:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
+.layout-widget {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+}
+.layout-widget.selected { border-color: var(--focus); }
+.layout-handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px;
+  padding: 0;
+  border: 0;
+  background: var(--focus);
+}
+.layout-handle-nw { left: 0; top: 0; cursor: nwse-resize; }
+.layout-handle-n { left: 50%; top: 0; cursor: ns-resize; }
+.layout-handle-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.layout-handle-e { left: 100%; top: 50%; cursor: ew-resize; }
+.layout-handle-se { left: 100%; top: 100%; cursor: nwse-resize; }
+.layout-handle-s { left: 50%; top: 100%; cursor: ns-resize; }
+.layout-handle-sw { left: 0; top: 100%; cursor: nesw-resize; }
+.layout-handle-w { left: 0; top: 50%; cursor: ew-resize; }
+.layout-layers { display: grid; justify-items: start; }
