@@ -1,6 +1,6 @@
 import type { ChatOverlayFile, ChatOverlayStyle } from "./chat-overlay";
 import type { ObsConnectionPublic } from "./obs-connection";
-import type { OverlayLayoutScreen, SceneBinding, WidgetTransform } from "./overlay-layout";
+import type { LayoutWidget, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "./overlay-layout";
 import type { RedeemMapping, RedeemSnapshot } from "./redeems";
 export type { BotSnapshot } from "../../packages/bot/src/index";
 import type { BotSnapshot } from "../../packages/bot/src/index";
@@ -115,6 +115,13 @@ export interface StreamClericApi {
   saveOverlayStack(order: { id: string; z: number }[]): Promise<OverlayLayoutScreen>;
   setOverlayCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<OverlayLayoutScreen>;
   duplicateOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen>;
+  addOverlayWidget(type: string): Promise<OverlayLayoutScreen>;
+  removeOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen>;
+  restoreOverlayWidget(widget: LayoutWidget): Promise<OverlayLayoutScreen>;
+  saveOverlayWidgetSettings(widgetId: string, settings: Record<string, unknown>): Promise<OverlayLayoutScreen>;
+  resetOverlayGoal(widgetId: string): Promise<OverlayLayoutScreen>;
+  commandOverlayTimer(widgetId: string, command: "start" | "pause" | "reset"): Promise<void>;
+  pickOverlayMedia(kind: "image" | "video"): Promise<{ mediaId: string } | null>;
   showOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen>;
   copyOverlayLayout(): Promise<OverlayLayoutScreen>;
   saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen>;

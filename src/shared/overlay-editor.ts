@@ -46,7 +46,10 @@ export interface StackRow {
 export type EditorEdit =
   | { kind: "transform"; widgetId: string; before: WidgetTransform; after: WidgetTransform }
   | { kind: "presence"; widgetId: string; before: WidgetPresence; after: WidgetPresence }
-  | { kind: "stack"; before: StackRow[]; after: StackRow[] };
+  | { kind: "stack"; before: StackRow[]; after: StackRow[] }
+  | { kind: "add"; widget: ResolvedWidget }
+  | { kind: "delete"; widget: ResolvedWidget }
+  | { kind: "settings"; widgetId: string; before: Record<string, unknown>; after: Record<string, unknown> };
 
 export interface GuideLine {
   axis: "x" | "y";
@@ -397,6 +400,8 @@ export function snapBox(input: {
 }
 
 function editChanged(edit: EditorEdit): boolean {
+  if (edit.kind === "add" || edit.kind === "delete") return true;
+  if (edit.kind === "settings") return JSON.stringify(edit.before) !== JSON.stringify(edit.after);
   if (edit.kind === "presence") return edit.before.locked !== edit.after.locked || edit.before.hidden !== edit.after.hidden;
   if (edit.kind === "stack") {
     if (edit.before.length !== edit.after.length) return true;

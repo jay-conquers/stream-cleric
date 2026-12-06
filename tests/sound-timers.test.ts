@@ -216,6 +216,13 @@ describe("sound timer playback", () => {
     const started = await start(dir);
     closers.push(started.close);
     const alerts = await listen(started.port, "/ws/alerts");
+    const layoutMessages: string[] = [];
+    const layoutSocket = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout`);
+    layoutSocket.addEventListener("message", (event) => layoutMessages.push(String(event.data)));
+    await new Promise<void>((resolve, reject) => {
+      layoutSocket.addEventListener("open", () => resolve());
+      layoutSocket.addEventListener("error", () => reject(new Error("layout socket failed")));
+    });
     const saved = await started.engine.saveTimer({
       name: "Farts",
       enabled: true,
@@ -230,6 +237,12 @@ describe("sound timer playback", () => {
     const frame = JSON.parse(body) as { type: string; volume: number; id: string };
     expect(frame.type).toBe("sound-timer-play");
     expect(frame.volume).toBe(0.4);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const cue = layoutMessages.map((line) => JSON.parse(line) as { type?: string; name?: string; timerId?: string }).find((item) => item.type === "now-playing");
+    expect(cue).toMatchObject({ type: "now-playing", name: "Farts" });
+    expect(layoutMessages.join("\n")).not.toContain(wav);
+    expect(layoutMessages.join("\n")).not.toContain("audioBase64");
+    layoutSocket.close();
     expect(started.events.some((event) => event.type === "sound-timer-play")).toBe(false);
     const media = await fetch(`http://127.0.0.1:${started.port}/overlay/timer-sound/${frame.id}`);
     expect(media.status).toBe(200);
@@ -239,6 +252,36 @@ describe("sound timer playback", () => {
     expect(saved.timers[0]?.playable).toBe(true);
     expect(saved.overlayUrl).toBe(`http://127.0.0.1:${started.port}/overlay/alerts`);
     started.engine.setLive(false);
+  });
+
+  it("does not announce a desk test play on the layout socket", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-sound-test-play-"));
+    const wav = path.join(dir, "one.wav");
+    fs.writeFileSync(wav, buildChimeWav());
+    const started = await start(dir);
+    closers.push(started.close);
+    const layoutMessages: string[] = [];
+    const layoutSocket = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout`);
+    layoutSocket.addEventListener("message", (event) => layoutMessages.push(String(event.data)));
+    await new Promise<void>((resolve, reject) => {
+      layoutSocket.addEventListener("open", () => resolve());
+      layoutSocket.addEventListener("error", () => reject(new Error("layout socket failed")));
+    });
+    const saved = await started.engine.saveTimer({
+      name: "Farts",
+      enabled: true,
+      filePaths: [wav],
+      delayMinutes: 1,
+      minMinutes: 1,
+      maxMinutes: 1,
+    });
+    const timerId = saved.timers[0]?.id;
+    if (!timerId) throw new Error("missing timer");
+    await started.engine.test(timerId);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(layoutMessages.some((line) => line.includes("now-playing"))).toBe(false);
+    expect(started.events.some((event) => event.type === "sound-timer-play")).toBe(true);
+    layoutSocket.close();
   });
 
   it("does not play a wait that was in progress when the channel goes offline", async () => {

@@ -7,7 +7,7 @@ import { jsonObject } from "../shared/record";
 import { clampVolume, normalizePlacement, type ImportedMapping, type RedeemMapping, type RedeemSnapshot, type TwitchRewardRef } from "../shared/redeems";
 import type { ChatOverlayFile } from "../shared/chat-overlay";
 import type { ObsConnectionPublic } from "../shared/obs-connection";
-import type { OverlayLayoutScreen, SceneBinding, WidgetTransform } from "../shared/overlay-layout";
+import type { LayoutWidget, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "../shared/overlay-layout";
 import type { TtsPanel } from "../shared/tts";
 import type { BuiltinTtsSettings } from "../shared/tts-builtin";
 import type { ShortcutHooks } from "./stages/chat";
@@ -213,6 +213,34 @@ export class Runtime extends RuntimeBot {
 
   duplicateOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen> {
     return this.chat().duplicateOverlayWidget(widgetId);
+  }
+
+  addOverlayWidget(type: string): Promise<OverlayLayoutScreen> {
+    return this.chat().addOverlayWidget(type);
+  }
+
+  removeOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen> {
+    return this.chat().removeOverlayWidget(widgetId);
+  }
+
+  restoreOverlayWidget(widget: LayoutWidget): Promise<OverlayLayoutScreen> {
+    return this.chat().restoreOverlayWidget(widget);
+  }
+
+  saveOverlayWidgetSettings(widgetId: string, settings: Record<string, unknown>): Promise<OverlayLayoutScreen> {
+    return this.chat().saveOverlayWidgetSettings(widgetId, settings);
+  }
+
+  resetOverlayGoal(widgetId: string): Promise<OverlayLayoutScreen> {
+    return this.chat().resetOverlayGoal(widgetId);
+  }
+
+  commandOverlayTimer(widgetId: string, command: "start" | "pause" | "reset"): void {
+    this.chat().commandOverlayTimer(widgetId, command);
+  }
+
+  importOverlayMedia(source: string, kind: "image" | "video"): Promise<string> {
+    return this.chat().importOverlayMedia(source, kind);
   }
 
   showOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {

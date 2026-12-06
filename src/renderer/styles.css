@@ -1223,6 +1223,12 @@ label.check-row {
   margin: 0 0 4px;
 }
 .layout-editor { display: grid; gap: 10px; min-width: 0; }
+.layout-library, .layout-settings, .layout-kinds { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.layout-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+.layout-settings label, .layout-kinds { display: grid; gap: 4px; }
+.layout-kinds { grid-column: 1 / -1; }
+.layout-kinds label { display: flex; gap: 6px; align-items: center; }
+.layout-settings .form-note, .layout-settings button { grid-column: 1 / -1; justify-self: start; }
 .layout-toolbar, .layout-fields, .layout-layers { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .layout-zoom, .layout-live { display: flex; gap: 8px; align-items: center; }
 .layout-zoom input[type="range"] { width: 120px; }

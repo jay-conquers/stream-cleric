@@ -16,7 +16,7 @@ import {
 import { overlayLinks } from "../../shared/overlay-address";
 import { LIVE_DRAG_DEFAULT } from "../../shared/overlay-editor";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
-import type { OverlayLayoutScreen, SceneMap, WidgetTransform } from "../../shared/overlay-layout";
+import type { OverlayLayoutScreen, ResolvedWidget, SceneMap, WidgetTransform } from "../../shared/overlay-layout";
 import type { StackRow } from "../../shared/overlay-editor";
 import { OverlayScenePanel } from "./OverlayScenePanel";
 import { OverlayCanvas } from "./OverlayCanvas";
@@ -319,6 +319,91 @@ export function ChatOverlayView({
     }
   }
 
+  async function addWidget(type: string): Promise<ResolvedWidget | null> {
+    const bridge = api();
+    if (!bridge) return null;
+    try {
+      const before = new Set(layoutScreen?.layout?.widgets.map((item) => item.id) ?? []);
+      const next = await bridge.addOverlayWidget(type);
+      showScreen(next);
+      return next.layout?.widgets.find((item) => !before.has(item.id)) ?? null;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add that widget.");
+      return null;
+    }
+  }
+
+  async function removeWidget(widgetId: string): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      showScreen(await bridge.removeOverlayWidget(widgetId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete that widget.");
+      throw err;
+    }
+  }
+
+  async function restoreWidget(widget: ResolvedWidget): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      showScreen(await bridge.restoreOverlayWidget(widget));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not restore that widget.");
+      throw err;
+    }
+  }
+
+  async function saveWidgetSettings(widgetId: string, settings: Record<string, unknown>): Promise<Record<string, unknown> | void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      const next = await bridge.saveOverlayWidgetSettings(widgetId, settings);
+      showScreen(next);
+      return next.layout?.widgets.find((item) => item.id === widgetId)?.settings;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save those settings.");
+      throw err;
+    }
+  }
+
+  async function resetGoal(widgetId: string): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      showScreen(await bridge.resetOverlayGoal(widgetId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not reset that goal.");
+      throw err;
+    }
+  }
+
+  async function commandTimer(widgetId: string, command: "start" | "pause" | "reset"): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      await bridge.commandOverlayTimer(widgetId, command);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update that timer.");
+      throw err;
+    }
+  }
+
+  async function pickMedia(kind: "image" | "video"): Promise<string | null> {
+    const bridge = api();
+    if (!bridge) return null;
+    try {
+      const picked = await bridge.pickOverlayMedia(kind);
+      setError(null);
+      return picked?.mediaId ?? null;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not use that file.");
+      return null;
+    }
+  }
+
   function choose(id: string): void {
     const preset = file.presets.find((item) => item.id === id) ?? file.presets.find((item) => item.id === draft.id);
     if (!preset) return;
@@ -597,6 +682,13 @@ export function ChatOverlayView({
             onCanvas={saveCanvas}
             onDuplicate={duplicateWidget}
             onUseEverywhere={useEverywhere}
+            onAdd={addWidget}
+            onRemove={removeWidget}
+            onRestore={restoreWidget}
+            onSettings={saveWidgetSettings}
+            onGoalReset={resetGoal}
+            onTimer={commandTimer}
+            onPickMedia={pickMedia}
           />
         ) : (
         <div className="overlay-preview-wrap">
