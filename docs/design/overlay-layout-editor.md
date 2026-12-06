@@ -1,8 +1,8 @@
 # Overlay widgets and layout editor
 
-**Status: proposed.** This is a design for review. It does not change the app. Nothing in the phased plan should be built until this document is accepted.
+**Status: decisions accepted, not built.** The owner accepted the decisions in [Decisions](#decisions) on 6 December 2026, including scene switching on the one overlay URL. This document is still a design. It does not change the app, and nothing in the phased plan should be built until this revision is accepted too.
 
-Read on 6 December 2026 against Stream Cleric 0.18.0. The StreamElements pages cited in [Sources](#sources) were read the same day. Where two of those pages disagree, both are named and the disagreement is left in place.
+Read on 6 December 2026 against Stream Cleric 0.18.0. The StreamElements pages and the obs-websocket pages cited in [Sources](#sources) were read the same day. Where two of those pages disagree, both are named and the disagreement is left in place.
 
 The app stays **AGPL-3.0-only**. Widget packages people import are separate works and carry their own license field. This design does not change `LICENSE`.
 
@@ -10,7 +10,7 @@ Defaults are generic. A new label says "Label". Fonts start from the system stac
 
 ## Goal
 
-One OBS browser source, `http://127.0.0.1:4777/overlay`, becomes a canvas of widgets. The streamer drags, resizes, and rotates them, changes stacking order, locks and hides them, and edits each widget's own settings. The running source updates without a refresh.
+One OBS browser source, `http://127.0.0.1:4777/overlay`, becomes a canvas of widgets. The streamer drags, resizes, and rotates them, changes stacking order, locks and hides them, and edits each widget's own settings. The running source updates without a refresh. Several saved layouts can follow OBS program scenes on that same source, or a source can be pinned to one layout with `?layout=`.
 
 Alerts, the speech card, chat, and Sound Timers audio keep working. A missing layout file leaves today's page in place, so an existing setup does not move until the streamer adopts the editor.
 
@@ -66,7 +66,11 @@ Chat frames are per client (`sendTo`). The stage resolves the preset, sends `cha
 
 `/ws/tts` messages: `tts-font`, `tts-card`, `tts-volume`, `tts-show`, `clip-show`. The page answers `tts-done`. Card images and fonts are `/overlay/tts-card` and `/overlay/tts-font`.
 
-`/ws/events` carries `stream-event` and `alert` frames (`src/shared/event-frame.ts`). Public text has URLs, emails, and filesystem paths removed. The actions runner publishes these only while actions are enabled. A missing `actions.json` publishes nothing. That decision is already accepted in `docs/design/step-7-actions-and-alerts.md`. This design does not reopen it. The event-list and goal widgets below consume that feed as it exists, and the open questions ask whether a later change should publish the same scrubbed frames while Actions is off.
+`/ws/events` carries `stream-event` and `alert` frames (`src/shared/event-frame.ts`). Public text has URLs, emails, and filesystem paths removed. Today the actions runner publishes a `stream-event` only while actions are enabled (`ActionRunner.offer` returns before `emitFrame` when `actions.json` is missing or `enabled` is false). A missing file still runs no action steps. [Decisions](#decisions) adds one overlay exception: while a layout file is active, the same scrubbed `stream-event` is published even when Actions is off. Action rules, chat posts, and webhooks stay gated on `enabled`.
+
+### No OBS connection today
+
+Nothing in this tree opens obs-websocket. A search for `obs-websocket`, port 4455, and scene events finds no client. The scene switcher below is the first OBS connection. A later feature that needs OBS calls that client. It does not open a second socket to the same OBS.
 
 ### What is already positioned
 
@@ -155,7 +159,7 @@ Documented listeners include `follower-latest`, `subscriber-latest`, `host-lates
 
 ### What to do differently
 
-- **One URL.** Their manager creates many overlay URLs, and OBS often holds several browser sources. This app keeps the single `/overlay` source. Named layouts are a list in one file. One of them is active. Switching layouts does not ask the streamer to add a source. `?layer=` and the older `/overlay/chat`, `/overlay/alerts`, and `/overlay/tts` URLs stay as they are for sources already added.
+- **One URL for the show.** Their manager creates many overlay URLs, and OBS often holds several browser sources. This app keeps one source at `/overlay` and switches layouts inside it when the OBS program scene changes. `?layout=<id>` is an optional pin for a source that must stay on one layout. `?layer=` and the older `/overlay/chat`, `/overlay/alerts`, and `/overlay/tts` URLs stay as they are for sources already added.
 - **No account and no token in the widget.** `onWidgetLoad` must not carry an API token, a cookie, a bot key, or a channel secret. Session totals are whatever this app already knows. There is no StreamElements session object to copy.
 - **Our event names.** Widgets receive `StreamEvent` kinds (`follow`, `sub`, `resub`, `gift`, `cheer`, `raid`, `redeem`, `superchat`, `supersticker`, `membership`, `gift-membership`, `milestone`, `kicks`, `stream.online`, `stream.offline`, `chat.command`, `tip`). A porting note can sit beside the field docs. The runtime does not accept `follower-latest` as an alias in 1.0. Their chat payload is a raw platform object. Ours is the existing `OverlayLine` projection, which has already dropped unsafe emote URLs.
 - **No mustache in JavaScript.** Field values arrive as data on the load message. Substituting `{{name}}` into JS is how a label becomes code. HTML and CSS are not run through that substitution either. The host escapes text when it builds a built-in widget. A custom widget reads `fieldData`.
@@ -165,7 +169,7 @@ Documented listeners include `follower-latest`, `subscriber-latest`, `host-lates
 - **Widgets do not hold the alert queue.** `widgetDuration` and `resumeQueue` exist so a custom widget can pause every other alert. Redeem playback stays in `AlertQueue`. A custom widget is an observer. It cannot skip, mute, or delay a redeem.
 - **Stricter sandbox.** Their sandbox blocks cookies and IndexedDB and still runs third-party scripts. Ours is an opaque-origin iframe, a CSP with `connect-src 'none'`, and no Node or Electron APIs. Details are in [Sandbox](#sandbox).
 - **Rotation is ours.** The published overlay-update example has `top` and `left` and no rotate. The owner asked for rotate, so the transform stores degrees. It is not claimed as a StreamElements feature.
-- **Groups wait.** Shift+G is documented there. A group is a nested transform and a nested hit target. 1.0 is a flat list. Grouping is a later data-model change, called out in the open questions.
+- **Groups wait until after 1.0.** Shift+G is documented there. A group is a nested transform and a nested hit target. 1.0 is a flat list. Grouping is a later data-model change, accepted as out of scope for 1.0.
 - **Push, then leave the page up.** Field and position changes are socket messages. The baked `overlayHash` changes when the shell's code changes, not when a widget moves.
 
 ## Design
@@ -176,7 +180,7 @@ Documented listeners include `follower-latest`, `subscriber-latest`, `host-lates
 
 While the file is absent, `GET /overlay` is today's combined page. `?preset=` still chooses the chat box. Volume sliders, Test on Sound Timers, and redeem Test keep their current targets. No widget, no layer list, and no package code runs.
 
-The Overlay tab (the existing `overlay` tab, label changed from "Chat overlay" to "Overlay") keeps the current preset form in that state, and adds one action: **Use the layout editor**. The action names the chat preset it will place (default "Main") and states that the OBS URL stays `http://127.0.0.1:4777/overlay`. Confirm writes the file. Cancel writes nothing.
+The existing `overlay` tab keeps the current preset form until the canvas ships. Phase 3 renames the visible label from "Chat overlay" to "Overlay". The tab id stays `overlay`, so a saved `tabs.hidden` entry is unchanged. The tab adds one action: **Use the layout editor**. The action is a preset picker, defaulting to "Main", and it states that the OBS URL stays `http://127.0.0.1:4777/overlay`. A streamer who uses `/overlay?preset=vertical` picks Vertical there. Confirm writes the file. Cancel writes nothing. `/overlay/chat?preset=` is unchanged either way.
 
 After the file exists, `GET /overlay` with no `layer` (the `both` path) serves the layout shell. These stay on the old builders, before and after adoption:
 
@@ -210,7 +214,7 @@ The adopt action builds one layout named "Main":
 | Alerts | x=0, y=0, width=canvas width, height=canvas height, rotation=0 | `{}` | 2 |
 | Speech | From `cardX`, `cardY`, `cardWidth`. Height is the card's current content height, measured in the preview if the page is open, otherwise a default of 160 px at the default font size. | `{}` (the card still reads `tts.json`) | 3 |
 
-The default Main chat box is the right column described above. The default speech card is centered on the x percent 50, 8% from the top, 70% wide. Alerts fill the canvas so `placementBox` pixels land where they land today. Resizing the alert widget later scales that stage with the widget's CSS transform. Placement records stay in `redeems.json` and `actions.json`. They are not copied into the layout and not rewritten as widget positions. A redeem that plays in the corner keeps playing in that corner of the alert stage.
+The default Main chat box is the right column described above. The default speech card is centered on the x percent 50, 8% from the top, 70% wide. The alerts widget is locked to the full canvas: x=0, y=0, the layout width and height, rotation 0. The editor does not move, resize, or rotate it, and the normalizer rewrites any other transform back to that rectangle. Placement records stay in `redeems.json` and `actions.json`. They are not copied into the layout. A redeem that plays in the corner keeps those pixels on the 1920×1080 stage, 1:1 with the browser source when the source matches the layout size. Hide is still allowed. Hiding the alerts widget hides the picture and leaves audio running until the item ends, which is the same rule as `cardShow: false` on the speech card.
 
 Sound Timers are not a rectangle. Playback stays on `timerAudio` in the shell whenever the timer fires, including when no Sound Timer widget is on the canvas. The library offers a **Now playing** widget the streamer can add. It shows the timer name. It does not show a filesystem path. Hiding it does not stop the sound.
 
@@ -268,7 +272,7 @@ Rules the normalizer enforces:
 
 - `version` must be `1`. A higher number refuses to load and the Overlay tab explains that this build does not understand the file. The previous file is left on disk. `/overlay` stays on the legacy page for that session rather than rendering a partial layout.
 - `width` and `height` are integers from 640 to 3840. The default is 1920×1080.
-- At most 8 layouts, at most 32 widgets in one layout, at most 8 of those with a `packageId`.
+- At most 32 layouts, at most 32 widgets in one layout, at most 8 of those with a `packageId`. Thirty-two is the scene-collection cap: a starting-soon, live, break, and ending setup fits in eight, and a collection that also has one layout per game or guest segment routinely passes eight. The socket still sends one layout. Shared widgets, below, keep the file from copying chat into every layout. Eight was too low once each OBS scene can have its own layout. A 33rd layout is refused with the count in the message.
 - `id` values are unique. A widget `id` is a UUID. A layout `id` is a slug, the same shape as a chat preset id.
 - `type` for a built-in is one of the ids in [Built-in widgets](#built-in-widgets-for-10). Anything else requires `packageId` of an installed package. An unknown `type` is kept in the file and rendered as an empty labeled placeholder. It is not executed.
 - `transform` numbers are finite. `x` and `y` may sit partly outside the canvas (a widget can hang off the edge) and are clamped to ±2× the canvas. `width` and `height` are at least 16 and at most 2× the canvas. `rotation` is degrees, clamped to −180…180.
@@ -276,6 +280,9 @@ Rules the normalizer enforces:
 - `z` is an integer. The shell sorts by `z`, then by array order.
 - `settings` is a JSON object, at most 32 KiB after serialization. Unknown keys for a built-in are dropped on save. A package's settings are checked against its field schema: unknown keys dropped, numbers clamped, strings truncated, colors required to be `#rrggbb`.
 - `packageId` is null or an installed id. It is never a URL.
+- `builtin.alerts` is rewritten to the full canvas, rotation 0, and `locked: true`. A second `builtin.chat`, `builtin.alerts`, or `builtin.speech` in one layout is dropped.
+- `scenes` is the map in [The map](#the-map). Unknown layout ids in the map fall back to `defaultLayoutId`. A `password` key anywhere in this file is dropped on save and is never broadcast.
+- `sharedWidgets` holds the shared instances. A layout's `sharedIds` may only name those ids.
 
 The file is pretty-printed JSON, written with `writePrivateJson`, so the existing coalesce and fsync behavior applies. `config-guard.ts` gains a label for `overlay-layout.json`.
 
@@ -290,6 +297,7 @@ The editor is a view in the existing Overlay tab. It is React in the renderer. I
 ```
 +----------------------------------------------------------------------------------+
 | Overlay   Layout [Main v]   Resolution [1920×1080 v]   [Fit] [100%]              |
+|           Scene [Follow OBS v]   When OBS is closed: stay   [Cut v]              |
 |           [Preview test v]  [ ] Update the stream while dragging     [Save]      |
 +------------------+-----------------------------------------------+---------------+
 | Layers           |                                               | Selection     |
@@ -312,7 +320,7 @@ The preview is an iframe of `http://127.0.0.1:<port>/overlay?editor=1`. `editor=
 
 The preview is a second copy of the page, so it must not become a second alert speaker. With `editor=1`, the shell still opens the same sockets and still shows chat, alert pictures, and the speech card. It sets every audio element's volume to 0. **Play sounds in the preview** is off. Turning it on sends `{ "type": "preview-audio", "on": true }` to that client only, and the shell then uses the normal slider levels. OBS is unaffected. A redeem therefore plays once on the stream source, and in the desk only when that checkbox is on.
 
-Dragging updates the desk immediately. The live source updates on pointer-up, on a number-field commit, and on any settings change. **Update the stream while dragging** is off. Turning it on sends the transform during the drag, still coalesced by the durable write if a save is in flight, and still one socket message at a time. A drag does not fsync on every move. The save runs on pointer-up either way.
+Dragging updates the desk immediately. The live source updates on pointer-up, on a number-field commit, and on any settings change. **Update the stream while dragging** defaults off. Turning it on sends the transform during the drag, still coalesced by the durable write if a save is in flight, and still one socket message at a time. A drag does not fsync on every move. The save runs on pointer-up either way. The alerts row has no drag handles.
 
 Keyboard, when the canvas or the layer list is focused:
 
@@ -344,20 +352,26 @@ The settings panel shows the common transform fields and then the type's fields.
 
 There is no second preview window in 1.0. Popping the simulator out, which their 1.6 notes describe, can wait.
 
-Resolution choices: 1920×1080, 1280×720, 1080×1920, 720×1280, and custom within the normalizer's range. Changing resolution opens a confirm: **Scale widgets** multiplies every transform by the ratio of the new size to the old, and **Keep pixel positions** leaves the numbers. Alert `placementBox` values stay in the alert stage's coordinate space and scale with the stage widget, so Scale widgets keeps a corner video in the corner.
+Resolution choices: 1920×1080, 1280×720, 1080×1920, 720×1280, and custom within the normalizer's range. Changing resolution opens a confirm: **Scale widgets** multiplies every transform except the alerts widget by the ratio of the new size to the old, and **Keep pixel positions** leaves the other numbers. The alerts widget is set to the new full canvas either way. Per-redeem `placementBox` values stay in canvas pixels. A source that is still 1920×1080 while the layout is 1280×720 will be scaled by OBS, and those placement pixels will no longer match the source 1:1. The confirm says to set the browser source to the layout size.
 
-Switching the active layout broadcasts one layout message. The shell swaps frames. Audio that is already playing finishes or stops with the widget that owned the visual, using the same stop paths the page has now (`alert-stop`, hiding the card). Sound Timer audio is not tied to a layout.
+Switching the active layout broadcasts one layout message. The shell swaps frames. It does not send `alert-play`, `tts-show`, or `sound-timer-play` again. Details are in [What survives a switch](#what-survives-a-switch).
+
+Resolution changes do not resize the alerts widget. It is rewritten to the new canvas size, still full-bleed, so placement pixels stay 1:1 with the new canvas. **Scale widgets** does not scale the alerts widget. It does scale every other widget. **Keep pixel positions** leaves those other numbers, and the alerts widget still snaps to the new full canvas.
 
 ### How the editor and the overlay talk
 
 ```
 Desk renderer  --IPC-->  main process  --writePrivateJson-->  overlay-layout.json
+                               |                         obs-websocket.json (password)
+                               +-- outbound obs-websocket v5 --> OBS (program scene)
+                               +-- broadcast /ws/layout -->  the unpinned /overlay source
+                               +-- sendTo pinned client -->  /overlay?layout=<id>
+                               +-- sendTo editor client -->  preview iframe
                                |
-                               +-- broadcast /ws/layout -->  OBS browser source
-                               +-- sendTo editor client  -->  preview iframe
-                               |
-OBS page  --existing sockets-->  /ws/alerts  /ws/tts  /ws/overlay-chat
+OBS browser source  --existing sockets-->  /ws/alerts  /ws/tts  /ws/overlay-chat
 ```
+
+The overlay page never opens a socket to OBS. The password never appears on `/ws/layout`.
 
 `/ws/layout` is added to the upgrade allowlist, beside the sockets already there. On open, and after every committed edit, the server sends:
 
@@ -374,6 +388,125 @@ The shell applies transforms and visibility from that message. It does not reloa
 The renderer learns the listening port the way the Overlay tab already does (`overlayLinks` / the status payload). It does not guess 4777 when the desk bound another port in the +10 range.
 
 Package source is served only to a sandboxed frame, from `GET /overlay/widget/<instanceId>`, `Content-Security-Policy` as in [Sandbox](#sandbox), `Cache-Control: no-store`. The editor's settings panel receives the field schema over IPC, from the manifest the main process already parsed. The renderer never evaluates package JavaScript.
+
+A layout message may include a transition:
+
+```json
+{ "type": "layout", "transition": "cut", "layout": { } }
+```
+
+`transition` is `cut` or `fade`. `fadeMs` is present only for `fade`, an integer from 50 to 500. The default the editor stores is `cut`.
+
+### Scenes on the one source
+
+Streamers use different overlays for different OBS scenes. Switching stays inside the single browser source at `/overlay`. The desk watches OBS. The page only hears `/ws/layout`.
+
+There is no OBS client to reuse. See [No OBS connection today](#no-obs-connection-today).
+
+#### Connection
+
+OBS Studio 28 and later include obs-websocket 5. The streamer turns the server on under Tools → WebSocket Server Settings and sets a password. This app speaks protocol v5 only ([protocol](https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md), read 6 December 2026). It does not speak the v4 plugin protocol.
+
+Settings, on the desk, not on the overlay page:
+
+| Field | Default | Stored in |
+|---|---|---|
+| Host | `127.0.0.1` | `obs-websocket.json` |
+| Port | `4455` | `obs-websocket.json` |
+| Password | empty | `obs-websocket.json` |
+| Connect | off | `obs-websocket.json` |
+
+`obs-websocket.json` sits next to `kick-relay.json` and uses `writePrivateJson`, so it is mode `0600` on POSIX and the save is coalesced. `config-guard.ts` labels it as the OBS WebSocket password. Host and port are in that file so the layout file stays free of connection details. The password is never written to `overlay-layout.json`, `settings.json`, a log line, a `/ws/layout` frame, or a widget message.
+
+The password field matches the Kick relay secret: the renderer can ask whether a password is set, and a save with an empty password keeps the previous one. The preload does not return the password to the window after it is saved.
+
+A host other than `127.0.0.1`, `localhost`, or `::1` is refused until the streamer checks **Allow a host that is not this computer**. That check is off. It exists so a typo does not send the password onto the LAN. The desk connects outward. It does not listen for OBS.
+
+The session is the v5 handshake. The server sends `Hello` (op 0). If `authentication` is present, the client answers `Identify` (op 1) with `rpcVersion: 1` and the authentication string from the protocol: base64 of the SHA-256 of `password + salt`, then base64 of the SHA-256 of that string concatenated with `challenge`. `eventSubscriptions` is the General bit (`1 << 0`) plus the Scenes bit (`1 << 2`) from the protocol's `EventSubscription` enum, and nothing else. High-volume meters are not subscribed. After Identify, the client calls `GetStudioModeEnabled`, `GetSceneList`, and `GetCurrentProgramScene`.
+
+Requests and events the client uses:
+
+| Message | Role |
+|---|---|
+| `CurrentProgramSceneChanged` | `sceneName`, `sceneUuid`. This is the switch. |
+| `CurrentPreviewSceneChanged` | Ignored. Studio mode preview is not the show. |
+| `StudioModeStateChanged` | `studioModeEnabled`. General subscription. Remember the flag. Still follow program. |
+| `SceneListChanged` | Refresh the scene dropdown. The protocol notes that OBS does not yet fire this when scenes are only reordered. |
+| `SceneNameChanged` | `sceneUuid`, `oldSceneName`, `sceneName`. Update the stored label for that uuid. |
+| `GetSceneList` | Scene names and uuids for the dropdown, plus the current program scene name. |
+| `GetCurrentProgramScene` | `currentProgramSceneName`, used on connect and on reconnect. |
+| `GetStudioModeEnabled` | Whether preview and program are split. |
+
+The client never sends a scene change. It does not call `SetCurrentProgramScene`.
+
+#### When OBS is not connected
+
+Connect defaults off, so a new install does not dial OBS. While disconnected, the unpinned source stays on the last layout it was showing. On a fresh start, before any successful Identify, that layout is `defaultLayoutId`. Disconnect does not jump back to the default. A live scene that was Just Chatting stays Just Chatting if OBS quits.
+
+Reconnect uses backoff of 1s, 2s, 4s, 8s, 16s, then 30s, and stays at 30s. A successful Identify resets the delay to 1s. The timer stops when Connect is turned off. On Identify the client reads the current program scene and applies the map once. If that layout is already showing, it does not send another layout message.
+
+The editor dropdown shows the last scene list when OBS is down, and the rows stay editable. A row can be added only from a fetched list, so a scene name is not typed by hand.
+
+#### The map
+
+The map lives in `overlay-layout.json`. It is not a secret.
+
+```json
+{
+  "scenes": {
+    "defaultLayoutId": "main",
+    "transition": "cut",
+    "fadeMs": 200,
+    "map": [
+      { "sceneUuid": "b6c1e2a0-0000-4000-8000-000000000001", "sceneName": "Live", "layoutId": "live" }
+    ]
+  }
+}
+```
+
+Match `sceneUuid` first. If OBS duplicated a scene and the uuid is new, fall back to an exact `sceneName` match. If neither matches, use `defaultLayoutId`. `sceneName` is the label from the last `GetSceneList` or `SceneNameChanged`. The editor's row is a dropdown of fetched scenes next to a dropdown of layouts, plus the default layout for unmapped scenes, plus the transition.
+
+`transition` is `cut` or `fade`. `fadeMs` defaults to 200 and is clamped to 50–500. Cut is the default. Fade is a short opacity ramp on widgets that are entering or leaving. A widget that is in both layouts at the same transform does not fade. The playing alert picture and the playing speech card are left out of the ramp so a fade does not dip them.
+
+#### What survives a switch
+
+The shell owns the audio elements for alerts, speech, Sound Timers, and `play-sound`. A layout swap does not destroy those elements and does not send `alert-play`, `tts-show`, or `sound-timer-play` again.
+
+| In flight | What the page does |
+|---|---|
+| Redeem or action alert | The picture stays up, in the full-canvas alerts box, until the item ends on its own. Audio keeps playing. If the incoming layout has hidden the alerts widget, the picture hides and the audio still finishes. |
+| Speech line | Audio continues. If the incoming layout has a speech widget, the card moves to that widget's transform without restarting the line. If it has none, the card hides and the audio still finishes. |
+| Sound Timer | Keeps playing. It is not tied to a layout. The now-playing label updates if the incoming layout has one. |
+| Chat | The iframe is moved or shown. A new `chat-frame` paints the current lines. It does not replay alert audio. |
+| Custom widget | A shared instance that stays on screen is not reloaded. One that leaves is hidden. One that enters gets `widget-load`. `recents` on that load are for display. The host does not send a second live `stream-event` for events that already happened. |
+
+#### Pinning a source
+
+`GET /overlay?layout=<id>` pins that browser source to one layout. Scene changes do not move it. An unknown id gets the default layout and the page does not follow later scene changes either. The query is how someone skips the OBS connection, or how a scene keeps its own source on purpose.
+
+Audio-producing widgets play from one source only.
+
+- The unpinned page, `/overlay` with no `layout` query, is the audio owner. It plays alert audio, speech, Sound Timers, and `play-sound`.
+- A pinned page shows the pictures, including an alert video frame and the speech card, with those audio elements at volume 0. Same mechanism as `editor=1`.
+- `editor=1` never becomes the audio owner.
+- If no unpinned client is connected, the oldest pinned client becomes the owner so a pinned-only setup is not silent. When an unpinned client connects, it takes audio and every pinned client goes back to volume 0. The handoff does not restart the current item.
+
+The editor states this next to the URL: add one source at `/overlay` for sound. A `?layout=` source is a picture of that layout and stays quiet while the main source is open. Two unpinned sources are still two owners. The page copy says to keep a single `/overlay` source. The server cannot see which OBS scene a browser source sits in, so it cannot mute a second unpinned source by scene.
+
+#### Shared widgets
+
+Chat style already lives in `chat-overlay.json`, speech in `tts.json`, and alert placement on each redeem. Those settings are already one set for the whole install. What a second layout would otherwise repeat is the rectangle and the membership.
+
+1.0 includes shared instances, narrowly:
+
+- `sharedWidgets` on the file holds instances that more than one layout can include. A layout lists `sharedIds` plus its own `widgets` for things that exist only there.
+- Chat, alerts, and speech created at adopt are shared. A new layout's **Copy from** action includes those ids. The streamer does not rebuild the chat box.
+- Each layout may store a transform override for a shared widget. No override means the shared transform. Moving a widget edits the layout that is open. **Use this position on every layout** clears the overrides and writes the shared transform. That is the way a chat box is placed once.
+- Alerts have no override. Every layout's alerts widget is the full canvas.
+- Labels, images, and other local widgets stay in `widgets` for that layout. A "BRB" label does not appear on the live layout unless it is shared on purpose.
+- One chat, one alerts, and one speech per layout still holds. A layout cannot list two chat ids.
+
+Duplicate layout copies `sharedIds`, copies overrides, and copies local widgets as new ids with the same settings. Shared chat is the same instance, so a font change is made once.
 
 ### Built-in widgets for 1.0
 
@@ -392,11 +525,11 @@ Built-ins are trusted host code. They are not loaded from a package and not plac
 | `builtin.timer` | Countdown or count-up | The widget `settings` | None, except the stream-uptime mode |
 | `builtin.now-playing` | Name of the Sound Timer that is playing | Optional `timerId` | `sound-timer-play` / `sound-timer-stop` |
 
-One chat, one alerts stage, and one speech card per layout. The library disables Add when that layout already has one. Event list, goal, label, image, video, timer, and now playing can be added more than once, up to the 32-widget cap.
+One chat, one alerts widget, and one speech widget per layout. That is a hard rule. The library disables Add when that layout already has one, and the normalizer drops a second copy of those three types. A second alerts widget would play the same audio twice. Event list, goal, label, image, video, timer, and now playing can be added more than once, up to the 32-widget cap. The now-playing widget is in 1.0. Sound Timer audio does not depend on it.
 
-**Event list.** Filter is a set of `StreamEventKind`. The shell keeps the last 25 scrubbed events in memory and sends them when the page connects. They are not written to disk. Row text uses the same scrubbed fields the actions log is allowed to show. `deskOnly` is already how follows are kept out of the chat overlay. Follows appear here only when the actions runner publishes them, which is while Actions is on. The list renders text. It does not set `innerHTML` from event text.
+**Event list.** Filter is a set of `StreamEventKind`. The shell keeps the last 25 scrubbed events in memory and sends them when the page connects. They are not written to disk. Row text uses the same scrubbed fields the actions log is allowed to show. `deskOnly` still keeps follows out of the chat overlay. The event list shows them because, while a layout is active, the desk publishes the scrubbed `stream-event` even when Actions is off. The list renders text. It does not set `innerHTML` from event text.
 
-**Goal.** `kind` is `follow`, `sub`, `cheer`, `tip`, or `custom`. `target` is a positive integer the streamer sets. `current` starts at 0. A matching event increments `current`. Cheer and tip add the numeric amount when the scrubbed amount parses as a non-negative number, otherwise they add 1. The streamer can set `current` by hand and can reset it. The value is part of `settings`, so it survives a restart. This is not a copy of their session dashboard. There is no top-donator board in 1.0.
+**Goal.** `kind` is `follow`, `sub`, `cheer`, `tip`, or `custom`. `target` is a positive integer the streamer sets. `current` starts at 0. A matching event increments `current`. Cheer and tip add the numeric amount when the scrubbed amount parses as a non-negative number, otherwise they add 1. The streamer can set `current` by hand. **Reset** sets `current` to 0. `resetOnStreamStart` defaults off. When it is on, a `stream.online` frame sets `current` to 0. `stream.offline` does not reset it. The value is part of `settings`, so it survives a restart. This is not a copy of their session dashboard. There is no top-donator board in 1.0.
 
 **Label.** `text` (default `"Label"`, max 200 characters), `color` (`#ffffff`), `size` (12–160, default 48), `align` (`left`, `center`, `right`), `fontFamily` (default the chat overlay's `DEFAULT_FONT`). The text is set as text content.
 
@@ -404,7 +537,7 @@ One chat, one alerts stage, and one speech card per layout. The library disables
 
 **Video.** `loop` defaults on. `muted` defaults on. `volume` is 0–1 and applies only when unmuted. The element lives in the widget for the picture and its audio element is the shell's, so the OBS fader still covers it. It does not use the alert-volume master. A hidden widget pauses.
 
-**Timer.** Modes: `countdown` (a duration the streamer sets, then start/pause/reset in the panel), `countup`, and `uptime`. Uptime listens for `stream.online` and `stream.offline`. Until one arrives it shows `0:00`. Countdown and count-up do not need that feed. The panel is the control. There is no chat command for the timer in 1.0.
+**Timer.** Modes: `countdown` (a duration the streamer sets, then start/pause/reset in the panel), `countup`, and `uptime`. Uptime listens for `stream.online` and `stream.offline`. Those frames are published whenever a layout is active, including when Actions is off. The timer counts from the last `stream.online` and shows `0:00` after `stream.offline`. Opening the app in the middle of a stream leaves it at `0:00` until the next `stream.online`. Countdown and count-up do not need that feed. The panel is the control. There is no chat command for the timer in 1.0.
 
 **Now playing.** Shows the timer's name while `sound-timer-play` is current for that id, or for any timer when `timerId` is empty. Empty string when nothing is playing. Playback does not consult this widget.
 
@@ -495,6 +628,23 @@ A layout export does not include `chat-overlay.json`, `tts.json`, `redeems.json`
 | `button` | No stored value | Click sends `widget-button` to that instance |
 
 `hidden` is not a type. Defaults live in the field, and the manifest already has the widget's name. There is no `googleFont` type.
+
+#### Porting note
+
+1.0 does not import a StreamElements fields object or an overlay JSON. A widget author rewrites four things:
+
+| Theirs | Ours |
+|---|---|
+| `colorpicker` | `color` |
+| `image-input`, `sound-input`, `video-input` | `image`, `sound`, `video`. One file each. No `multiple` array of remote URLs. |
+| `googleFont` | A `woff2` in the package, or the system font stack. |
+| `{{name}}` in JS | `fieldData.name` on `widget-load`. |
+| `follower-latest`, `subscriber-latest`, `cheer-latest`, `tip-latest`, `raid-latest` | `stream-event` kinds `follow`, `sub`, `cheer`, `tip`, `raid`. |
+| `onWidgetLoad` `channel.apiToken` | Absent. There is no account token. |
+| `SE_API.store` | `store-set` / `store-get` for this instance only. |
+| `SE_API.resumeQueue`, `widgetDuration` | Absent. A widget cannot hold the alert queue. |
+
+The note ships with the widget author docs in phase 9. It is not a converter.
 
 The settings panel renders these controls. The package's JS receives the current values as `fieldData` on `widget-load` and `widget-settings`. Keys are the field ids.
 
@@ -636,7 +786,7 @@ These hooks are what a future website would call. The website is not part of thi
 | Field uploads use the same per-file caps | |
 | Widgets in one layout | 32 |
 | Custom-code widgets in one layout | 8 |
-| Layouts in the file | 8 |
+| Layouts in the file | 32 |
 | Widget settings JSON | 32 KiB |
 | Store per instance | 32 keys, 64 KiB |
 | Layout socket message | 256 KiB |
@@ -700,7 +850,7 @@ The headless bot on 4788 is unchanged. A layout file next to a bot-only config d
 
 Tests are vitest, beside the overlay tests that already exist (`tests/combined-overlay.test.ts`, `tests/overlay-pages.test.ts`, `tests/overlay-handshake.test.ts`, `tests/chat-overlay.test.ts`). A missing layout file is the fixture for the current assertions. Those assertions stay byte-compatible for the legacy page.
 
-**Normalizer.** Missing file, empty object, version 2, duplicate ids, rotation wrap, huge settings, unknown built-in type kept as data, package id without an install marked placeholder, widget cap, layout cap.
+**Normalizer.** Missing file, empty object, version 2, duplicate ids, rotation wrap, huge settings, unknown built-in type kept as data, package id without an install marked placeholder, widget cap, the 33rd layout, a second chat in one layout, an alerts transform that is not the full canvas rewritten to the full canvas, a password key stripped if someone hand-writes it into `overlay-layout.json`.
 
 **Legacy route.** No file: `GET /overlay` matches the current combined document, including the chat iframe and the speech markup. `?layer=` and the three older paths match too. With a file: `GET /overlay` is the shell, and `?layer=chat` is still the old chat page.
 
@@ -726,7 +876,17 @@ Tests are vitest, beside the overlay tests that already exist (`tests/combined-o
 
 **Architecture.** `packages/bot` still does not import the layout module if that module pulls in Electron. The shared normalizer, the manifest types, and the registry interface stay in `src/shared` with no Node imports that the renderer would reach. The check in `tests/architecture.test.ts` is expected to pass unchanged. If a new shared file needs `fs`, it stays in `src/main`.
 
-**Manual OBS pass, once a phase has a shell.** One browser source at `/overlay`, transparency on, custom CSS empty, size equal to the layout. Move a widget, confirm the source moves without Refresh. Play a redeem, a speech line, and a Sound Timer, and confirm the three sliders still isolate. Hide the scene in OBS and show it, confirm the page recovers on reconnect. Repeat the source on Linux and on one of Windows or macOS. The editor's fit and the 1080×1920 resolution are part of that pass.
+**Events while Actions is off.** With a layout file present and `actions.json` missing or disabled, a follow still produces a scrubbed `stream-event` on `/ws/events` and produces no chat post and no webhook. With no layout file, that follow produces no `stream-event`, matching today.
+
+**Scene map.** A pure function: uuid hit, name fallback, default layout, already-showing layout returns no message. Fade clamps. Cut omits `fadeMs`. The password fixture is absent from the layout JSON and from the layout socket payload.
+
+**Switch.** A fake in-flight alert and a fake in-flight speech line are still the same media element after a layout message. The test asserts no second `alert-play` and no second `tts-show`. A Sound Timer clip is not stopped by the switch.
+
+**Pin.** Two clients, one with `?layout=` and one without. Only the unpinned client gets a non-zero alert volume. Closing the unpinned client moves ownership to the older pinned client without a new `alert-play`. `editor=1` stays at volume 0 throughout.
+
+**OBS client.** A fixture server speaks Hello and Identify. A wrong password does not get written into the layout file. Backoff delays are 1, 2, 4, 8, 16, 30. `CurrentPreviewSceneChanged` does not change `activeId`. `CurrentProgramSceneChanged` does. A non-loopback host is rejected until the allow flag is set. The client subscribes to General and Scenes only.
+
+**Manual OBS pass, once a phase has a shell.** One browser source at `/overlay`, transparency on, custom CSS empty, size equal to the layout. Move a widget, confirm the source moves without Refresh. Play a redeem, a speech line, and a Sound Timer, and confirm the three sliders still isolate. With the scene map on, change the program scene and confirm the layout changes without Refresh, including during a speech line, which keeps playing. In studio mode, change only the preview and confirm the layout stays. Pull the OBS socket and confirm the layout stays on the last scene. Repeat on Linux and on one of Windows or macOS. The editor's fit and the 1080×1920 resolution are part of that pass.
 
 ## Phased build
 
@@ -734,36 +894,46 @@ Each phase is one reviewable pull request, after this document is accepted. Size
 
 | Phase | What it ships | Size | Notes |
 |---|---|---|---|
-| 1 | `normalizeOverlayLayout`, the file reader, `config-guard` label, tests. No route change. A missing file stays missing. | Small. One shared module and tests, a few hundred lines. | Review the normalizer before any HTML changes. |
-| 2 | Shell on `GET /overlay` when the file exists. `/ws/layout`. Adopt action that only writes the three built-in widgets. Dual-write of the chat box and the speech percents. Legacy URLs untouched. | Medium. `combined-overlay.ts`, the chat and alerts pages gain a fit/clip mode, one IPC to adopt. | The risky phase. Diff should show the old builder still used when the file is absent. |
-| 3 | Editor canvas: preview iframe, select, drag, resize, number fields, layer list, save on pointer-up. Keyboard nudge and undo. | Medium-large. New renderer view, reused tab id. | No new widget types yet. The three migrated widgets are the only ones on the canvas. |
+| 1 | `normalizeOverlayLayout`, the file reader, `config-guard` labels for the layout file and `obs-websocket.json`, tests. No route change. A missing layout file stays missing. The normalizer knows shared widgets, the scene map, the 32-layout cap, and the locked alerts rectangle. | Small. One shared module and tests. | Review the normalizer before any HTML changes. |
+| 2 | Shell on `GET /overlay` when the file exists. `/ws/layout`. Adopt action that writes the three built-in widgets as shared instances. Dual-write of the chat box and the speech percents. Legacy URLs untouched. Publish scrubbed `stream-event` frames while a layout is active, even when Actions is off. Action steps stay off. | Medium. `combined-overlay.ts`, the chat and alerts pages gain a fit/clip mode, a small split in `ActionRunner.offer`. | The risky phase. Diff should show the old builder still used when the file is absent, and the old "no frame" path when no layout file exists. |
+| 3 | Editor canvas: preview iframe, select, drag, resize, number fields, layer list, save on pointer-up. Keyboard nudge and undo. The tab label becomes "Overlay". | Medium-large. New renderer view, same tab id. | No new widget types yet. The three migrated widgets are the only ones on the canvas. Alerts has no resize handles. |
 | 4 | Rotation, snap, guides, z-order buttons, lock, hide, duplicate. | Medium. Mostly editor math plus shell `transform` and `display`. | Snap is a pure function with tests before it is wired to the pointer. |
-| 5 | Library and the new built-ins: label, image, video, event list, goal, timer, now playing. Settings panels. Media id serving. | Medium-large. Split only if the diff mixes the media server with the event list. Prefer one PR if the widgets share one settings renderer. | Event list and goal read `/ws/events` as it exists. |
-| 6 | Preview test events, `editor=1` routing, the stream checkbox defaulting off. | Small. `sendTo` and a handful of fixture frames. | Asserts a second socket client stays quiet. |
-| 7a | Package checker, import confirm, export zips. No execution. | Medium. Zip handling and the manifest validator. | A package can be installed and still not run. |
-| 7b | Sandboxed frame, CSP, `postMessage` API, store file, `play-sound`. | Medium-large. The security-sensitive PR. | Depends on 7a. Review the CSP and the Origin story on their own. |
-| 8 | `WidgetRegistry`, empty `registries.json`, sha256 check, update-available line, attribution in the panel. | Small. | No catalog UI and no default URL. |
-| 9 | README and `docs/tts.md` describe the editor and repeat the one-source rule. Accessibility pass on the new view. Caps from the performance section enforced if a phase shipped without the cap. | Small. | Docs land with the behavior they describe, not before phase 2. |
+| 5 | OBS scene switch. obs-websocket v5 client, password file, scene map in the editor, cut and fade, `?layout=` pinning, audio owner, shared-widget overrides. | Medium-large. A new desk client plus shell transition. No new listen port. | Depends on phase 2's shell and phase 3's layout menu. Review the password path separately from the fade. |
+| 6 | Library and the new built-ins: label, image, video, event list, goal, timer, now playing. Settings panels. Media id serving. Goal reset button and `resetOnStreamStart`. Uptime from `stream.online` / `stream.offline`. | Medium-large. Split only if the diff mixes the media server with the event list. Prefer one PR if the widgets share one settings renderer. | The event feed from phase 2 is what these widgets read. |
+| 7 | Preview test events, `editor=1` routing, the stream checkbox defaulting off. | Small. `sendTo` and a handful of fixture frames. | Asserts a second socket client stays quiet, and that `editor=1` is never the audio owner. |
+| 8a | Package checker, import confirm, export zips. No execution. | Medium. Zip handling and the manifest validator. | A package can be installed and still not run. |
+| 8b | Sandboxed frame, CSP, `postMessage` API, store file, `play-sound`. | Medium-large. The security-sensitive PR. | Depends on 8a. Review the CSP and the Origin story on their own. |
+| 9 | `WidgetRegistry`, empty `registries.json`, sha256 check, update-available line, attribution in the panel. | Small. | No catalog UI and no default URL. No package signatures. |
+| 10 | README and `docs/tts.md` describe the editor, the one-source rule, the pin URL, and the porting note. Accessibility pass on the new view. | Small. | Docs land with the behavior they describe, not before phase 2. |
 
-Phase 7 is split so a reviewer can look at "does this zip get rejected" without also reviewing the iframe bridge. Phases 3 and 4 stay separate so rotation and snap are not buried under the first canvas.
+Phase 8 is split so a reviewer can look at a rejected zip without also reviewing the iframe bridge. Phases 3 and 4 stay separate so rotation and snap are not buried under the first canvas. Phase 5 is its own PR so the OBS password and the scene map are not buried under the widget library.
+
+## Decisions
+
+Accepted 6 December 2026. These replace the open questions from the first draft.
+
+| # | Decision |
+|---|---|
+| 1 | While a layout file is active, publish scrubbed `stream-event` frames even when Actions is off. Event list, goals, and uptime work. Action steps still run only when Actions is enabled. With no layout file, publish nothing, as today. |
+| 2 | The adopt screen's preset picker is enough for `/overlay?preset=vertical`. Legacy `/overlay/chat?preset=` URLs are unchanged. |
+| 3 | Up to 32 saved layouts, one active, switched from OBS program scenes. Eight was too small for a scene collection. The cap is justified in the normalizer rules. |
+| 4 | The alerts widget is locked to the full canvas. Placement pixels stay 1:1 with the layout. It does not scale when resized, because it cannot be resized. |
+| 5 | One chat, one alerts widget, and one speech widget per layout. The normalizer enforces it. |
+| 6 | No network permission in 1.0. Package code cannot `fetch`. |
+| 7 | No StreamElements importer. The porting note is the whole of that work. |
+| 8 | Groups are after 1.0. |
+| 9 | Goals reset from a button. `resetOnStreamStart` is optional and uses `stream.online`. |
+| 10 | Uptime uses `stream.online` and `stream.offline`, which decision 1 publishes whenever a layout is active. |
+| 11 | A sha256 check plus the confirm screen is enough until a store exists. No package signatures in 1.0. |
+| 12 | A package may declare any SPDX license, or none. Packages are not required to be AGPL. The app stays AGPL-3.0-only. |
+| 13 | **Update the stream while dragging** defaults off. |
+| 14 | The now-playing widget is in the 1.0 library. Sound Timer audio still plays with no widget. |
+| 15 | Phase 3 renames the tab label to "Overlay". The id stays `overlay`. |
 
 ## Open questions
 
-1. **Actions off, and the event list.** Follows reach a widget only while Actions is enabled, because that is when `stream-event` is published. Leaving that gate in place keeps the accepted step-7 decision. The alternative is to publish the same scrubbed frames whenever a layout is active, even if `actions.json` is off or missing. Which one do you want for 1.0?
-2. **Chat on the combined URL after adopt.** `?preset=` is ignored on `/overlay` once a layout exists. Is the adopt screen, with a preset picker, enough for people who use `/overlay?preset=vertical`? The legacy `/overlay/chat?preset=vertical` URL is unchanged either way.
-3. **One active layout vs a list.** This draft stores up to eight layouts and one `activeId`, so a scene change does not need a second browser source. If 1.0 should be a single layout with no switcher, say so and phase 3 drops the layout menu.
-4. **Alert stage.** This draft keeps per-redeem placement and makes the alert widget a full-canvas stage that scales when resized. The alternative is to freeze the alert widget at full canvas (locked size) so placement pixels always match the OBS source 1:1. The second is easier to explain and less flexible.
-5. **Second copy of chat, alerts, or speech.** This draft refuses a duplicate, because a second alerts widget would play the same audio twice. Their own guide tells people to delete the spare alert box for that reason. Is one of each a hard rule?
-6. **Network permission.** There is no `network` permission in 1.0. A widget cannot `fetch`. If you want a later permission, it should be off by default, host-allowlisted, and `https` only. It should not be implied by installing a package.
-7. **StreamElements field import.** This draft refuses their fields object and their overlay JSON. A later importer could map `colorpicker` to `color` and `left`/`top` to a transform. Do you want that mapping in 1.0, or a written porting note and nothing else?
-8. **Groups.** Documented in their shortcuts, omitted here. Include them in 1.0 or leave them until the flat list has shipped?
-9. **Goal persistence.** `current` is stored in the layout and grows when events arrive. Should a new stream day reset it, or only the reset button?
-10. **Uptime.** The uptime timer depends on `stream.online`, which is the same Actions feed as question 1. If that feed stays gated, uptime can wait or can be a manual start. Which do you want?
-11. **Registry signature.** 1.0 checks sha256 after download and always asks before install. Signing packages, or pinning a public key for a registry, is extra. Is the hash plus the confirm screen enough until a store actually exists?
-12. **Package licenses.** The app stays AGPL-3.0-only. Imported packages keep whatever SPDX id they declare, including none. Confirm that packages are not required to be AGPL.
-13. **Live drag default.** Off, so OBS gets one update per drop. If you would rather have the source follow the pointer, the checkbox default flips and the durable write still coalesces.
-14. **Now playing.** Sound stays on the shell either way. Is a visible now-playing widget part of 1.0, or is the audio bus enough?
-15. **Editor label.** The tab id stays `overlay` and the visible label becomes "Overlay". If you want the label to stay "Chat overlay" until the canvas exists, phase 3 is when the rename lands.
+1. **Moving a shared widget.** A move applies only to the layout that is open, and **Use this position on every layout** is a separate action. Duplicate layout copies positions, so a new layout is not unplaced. The alternative is that every move updates every layout that includes the widget. Recommendation: keep the move on the current layout. Scenes such as a full-screen break and a live scene usually want the chat box in different places, and a global move would surprise the one that is not on screen.
+2. **Pinned-only audio.** The unpinned `/overlay` source owns audio. If none is connected, the oldest pinned `?layout=` source becomes the owner so a pinned-only setup is not silent. The alternative is that pinned sources never play audio, and the docs require the main URL for sound. Recommendation: the oldest-pinned fallback. A streamer who only pins sources still hears alerts, and connecting the main source takes audio back without replaying the current item.
 
 ## Sources
 
@@ -783,6 +953,12 @@ StreamElements, read 6 December 2026:
 - [StreamElements/widgets](https://github.com/StreamElements/widgets). `widget.html`, `widget.js`, `widget.css`, `widget.json`.
 
 The overlay JSON consumed by [se-overlay-uploader](https://github.com/CyBeRoni/se-overlay-uploader) is that tool's description of an undocumented account API. This design does not implement it.
+
+OBS, read 6 December 2026:
+
+- [obs-websocket protocol](https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md). `Hello` / `Identify`, the authentication string, `CurrentProgramSceneChanged` (`sceneName`, `sceneUuid`), `CurrentPreviewSceneChanged`, `StudioModeStateChanged` (`studioModeEnabled`, General subscription), `GetSceneList`, `GetCurrentProgramScene`, `SceneListChanged`, `SceneNameChanged`. `SceneListChanged` does not yet fire for a reorder.
+- [Remote Control Guide](https://obsproject.com/kb/remote-control-guide), 18 April 2023. WebSocket is built into OBS Studio 28 and later. Tools → obs-websocket Settings. A password is recommended.
+- [OBS Studio and obs-websocket Join Forces](https://obsproject.com/blog/obs-studio-and-obs-websocket-join-forces), 3 August 2022. Protocol v5 ships with OBS Studio 28. The usual server port, and the port this app defaults to, is 4455.
 
 Stream Cleric, this tree:
 
