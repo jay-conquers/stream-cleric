@@ -33,6 +33,7 @@ import { importLayoutMedia, serveLayoutMedia } from "../overlay-media";
 import { ObsClient, type ObsWire } from "../obs/client";
 import { loadObsConnection, saveObsConnection, type ObsConnectionPatch } from "../obs/file";
 import { OverlayLayouts, readOverlayLayout } from "../overlay-layout";
+import { PackageDesk, readInstalledPackageIds } from "../widget-packages";
 import { buildChatOverlayPage } from "../chat/page";
 import type { AppContext, StageModule } from "./types";
 import { TtsClient } from "../tts/client";
@@ -77,6 +78,7 @@ export class ChatOverlayEngine {
   private obsConnected = false;
   private obsNotice = "";
   private saving: Promise<void> = Promise.resolve();
+  private readonly packages: PackageDesk;
 
   constructor(
     private readonly ctx: AppContext,
@@ -112,6 +114,7 @@ export class ChatOverlayEngine {
       writeSpeech: (patch) => this.speech.save(patch).then(() => undefined),
       pushSpeechStyle: () => this.pushTtsStyle(),
     });
+    this.packages = new PackageDesk(path.dirname(ctx.settings.file), ctx.version);
   }
 
   get overlayHash(): string {
@@ -393,8 +396,80 @@ export class ChatOverlayEngine {
     return this.layouts.resetGoal(widgetId);
   }
 
-  importOverlayMedia(source: string, kind: "image" | "video"): Promise<string> {
+  importOverlayMedia(source: string, kind: "image" | "video" | "sound"): Promise<string> {
     return importLayoutMedia(path.dirname(this.ctx.settings.file), source, kind);
+  }
+
+  inspectOverlayPackageBytes(bytes: Buffer, kind: "widget" | "layout" | "auto", expected?: string) {
+    this.requireLayout();
+    return this.packages.inspectBytes(bytes, kind, expected);
+  }
+
+  inspectOverlayPackageDirectory(root: string) {
+    this.requireLayout();
+    return this.packages.inspectDirectory(root);
+  }
+
+  inspectOverlayPackageUrl(url: string, expected: string) {
+    this.requireLayout();
+    return this.packages.inspectUrl(url, expected);
+  }
+
+  async acceptOverlayPackage(token: string, acknowledged: boolean): Promise<OverlayLayoutScreen> {
+    this.requireLayout();
+    const result = await this.packages.accept(token, acknowledged, this.data.presets.map((preset) => preset.id));
+    try {
+      if (result.layout) await this.layouts.importLayout(result.layout);
+      if (result.instance) {
+        const screen = this.layouts.screen();
+        const widgets = screen.layout?.widgets ?? [];
+        const room = widgets.length < 32 && widgets.filter((widget) => widget.packageId).length < 8;
+        if (room) await this.layouts.addPackageWidget(result.instance.packageId, result.instance.version, result.instance.settings);
+      }
+    } catch (err) {
+      await this.packages.undo(result);
+      throw err;
+    }
+    return this.layouts.screen();
+  }
+
+  cancelOverlayPackage(token: string): void {
+    this.packages.cancel(token);
+  }
+
+  async addOverlayPackage(packageId: string, version: string): Promise<OverlayLayoutScreen> {
+    this.requireLayout();
+    return this.layouts.addPackageWidget(packageId, version);
+  }
+
+  async exportOverlayWidgetPackage(widgetId: string): Promise<{ name: string; bytes: Buffer }> {
+    this.requireLayout();
+    const widget = this.layouts.screen().layout?.widgets.find((item) => item.id === widgetId);
+    if (!widget?.packageId) throw new Error("That widget is not a package.");
+    const version = typeof widget.settings.packageVersion === "string" ? widget.settings.packageVersion : "";
+    const bytes = await this.packages.exportWidget(widget.packageId, version, widget.settings);
+    return { name: `${widget.packageId}-${version}.sc-widget`, bytes };
+  }
+
+  async exportOverlayLayoutPackage(): Promise<{ name: string; bytes: Buffer }> {
+    this.requireLayout();
+    const layout = this.layouts.screen().layout;
+    if (!layout) throw new Error("The layout file has no active layout.");
+    const widgets = layout.widgets.map((widget) => ({
+      id: widget.id,
+      type: widget.type,
+      name: widget.name,
+      z: widget.z,
+      locked: widget.locked,
+      hidden: widget.hidden,
+      opacity: widget.opacity,
+      transform: widget.transform,
+      settings: widget.settings,
+      packageId: widget.packageId,
+    }));
+    const bytes = await this.packages.exportLayout(layout.name, layout.width, layout.height, widgets);
+    const slug = layout.name.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 32) || "layout";
+    return { name: `${slug}.sc-layout`, bytes };
   }
 
   commandOverlayTimer(widgetId: string, command: "start" | "pause" | "reset"): void {
@@ -510,6 +585,10 @@ export class ChatOverlayEngine {
     });
   }
 
+  private requireLayout(): void {
+    if (!this.layouts.active()) throw new Error("The layout editor is off.");
+  }
+
   private syncAudioOwners(): void {
     const owners = new Set(audioOwnerIds([...this.layoutSockets.entries()].map(([id, client]) => ({
       id,
@@ -536,13 +615,14 @@ export class ChatOverlayEngine {
       preset,
     });
     if (layer !== "both" || !alertsHtml) return legacy;
-    const loaded = readOverlayLayout(path.dirname(this.ctx.settings.file), this.ctx.host.files);
+    const dir = path.dirname(this.ctx.settings.file);
+    const loaded = readOverlayLayout(dir, this.ctx.host.files);
     if (loaded.status !== "ready") return legacy;
     const requested = url.searchParams.get("layout")?.trim() ?? "";
     const layoutId = requested
       ? (resolveLayout(loaded.file, requested) ? requested : loaded.file.scenes.defaultLayoutId)
       : loaded.file.activeId;
-    const message = layoutMessage(loaded.file, layoutId);
+    const message = layoutMessage(loaded.file, layoutId, { installedPackageIds: readInstalledPackageIds(dir) });
     if (!message) return legacy;
     return buildLayoutShell({ alertsHtml, message, editor: url.searchParams.get("editor") === "1" });
   }

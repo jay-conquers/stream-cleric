@@ -3,6 +3,8 @@ import { chatBoxRect, customChatBox, resolvePreset, type ChatOverlayFile } from 
 import { defaultConfigGuard, type ConfigGuard } from "../shared/config-guard";
 import { duplicatePlan } from "../shared/overlay-editor";
 import {
+  MAX_LAYOUTS,
+  MAX_PACKAGE_WIDGETS,
   MAX_WIDGETS,
   buildAdoptedLayout,
   cardPercentsFromSpeech,
@@ -17,6 +19,7 @@ import {
   speechTransformFromCard,
   useSharedPositionOnEveryLayout,
   type LayoutWidget,
+  type OverlayLayout,
   type OverlayLayoutFile,
   type OverlayLayoutScreen,
   type ResolvedWidget,
@@ -33,6 +36,8 @@ import {
   placeWidgetBox,
   type GoalEventInput,
 } from "../shared/overlay-widgets";
+import { applyFieldSettings, fieldDefaults } from "../shared/widget-package";
+import { listInstalledPackages, readInstalledPackageIds } from "./widget-packages";
 import { writePrivateJson } from "../shared/private-file";
 import type { BuiltinTtsSettings } from "../shared/tts-builtin";
 
@@ -122,9 +127,9 @@ export class OverlayLayouts {
 
   screen(): OverlayLayoutScreen {
     const loaded = readOverlayLayout(this.deps.dir, this.deps.guard);
-    if (loaded.status === "ready") return screenFrom(loaded.file);
-    if (loaded.status === "refused") return { active: false, notice: loaded.notice, layout: null, layouts: [], scenes: null };
-    return { active: false, layout: null, layouts: [], scenes: null };
+    if (loaded.status === "ready") return screenFrom(loaded.file, this.deps.dir);
+    if (loaded.status === "refused") return { active: false, notice: loaded.notice, layout: null, layouts: [], scenes: null, packages: [] };
+    return { active: false, layout: null, layouts: [], scenes: null, packages: [] };
   }
 
   /**
@@ -153,7 +158,7 @@ export class OverlayLayouts {
     const next = withWidgetTransform(loaded, loaded.activeId, widget.id, transform);
     let frame;
     try {
-      frame = layoutFrame(next);
+      frame = frameFor(this.deps.dir, next);
     } catch {
       return;
     }
@@ -204,6 +209,9 @@ export class OverlayLayouts {
     const resolved = resolveLayout(loaded, loaded.activeId);
     if (!resolved) throw new Error("The layout file has no active layout.");
     if (resolved.widgets.length >= MAX_WIDGETS) throw new Error("This layout already has 32 widgets.");
+    if (widget.packageId && resolved.widgets.filter((item) => item.packageId).length >= MAX_PACKAGE_WIDGETS) {
+      throw new Error("This layout already has 8 package widgets.");
+    }
     const next = structuredClone(loaded);
     const layout = next.layouts.find((item) => item.id === next.activeId);
     const source = mutableWidget(loaded, widgetId);
@@ -218,7 +226,7 @@ export class OverlayLayouts {
       opacity: widget.opacity,
       transform: plan.transform,
       settings: structuredClone(source?.settings ?? widget.settings),
-      packageId: null,
+      packageId: widget.packageId,
     });
     return this.persist(next);
   }
@@ -259,7 +267,7 @@ export class OverlayLayouts {
   async removeWidget(widgetId: string): Promise<OverlayLayoutScreen> {
     const loaded = this.ready();
     const widget = this.widgetById(loaded, widgetId);
-    if (!isLibraryWidget(widget.type)) throw new Error("Chat, alerts, and speech stay on the layout.");
+    if (!isLibraryWidget(widget.type) && !widget.packageId) throw new Error("Chat, alerts, and speech stay on the layout.");
     return this.persist(withoutWidget(loaded, widgetId));
   }
 
@@ -268,8 +276,11 @@ export class OverlayLayouts {
     const resolved = resolveLayout(loaded, loaded.activeId);
     if (!resolved) throw new Error("The layout file has no active layout.");
     if (resolved.widgets.some((item) => item.id === widget.id)) return this.screen();
-    if (!isLibraryWidget(widget.type)) throw new Error("Chat, alerts, and speech stay on the layout.");
+    if (!isLibraryWidget(widget.type) && !widget.packageId) throw new Error("Chat, alerts, and speech stay on the layout.");
     if (resolved.widgets.length >= MAX_WIDGETS) throw new Error("This layout already has 32 widgets.");
+    if (widget.packageId && resolved.widgets.filter((item) => item.packageId).length >= MAX_PACKAGE_WIDGETS) {
+      throw new Error("This layout already has 8 package widgets.");
+    }
     const next = structuredClone(loaded);
     const layout = next.layouts.find((item) => item.id === next.activeId);
     if (!layout) throw new Error("The layout file has no active layout.");
@@ -286,15 +297,78 @@ export class OverlayLayouts {
         opacity: widget.opacity,
         transform: widget.transform,
         settings: structuredClone(widget.settings),
-        packageId: null,
+        packageId: widget.packageId,
       });
     }
+    return this.persist(next);
+  }
+
+  async addPackageWidget(packageId: string, version: string, settings?: Record<string, unknown>): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const installedIds = readInstalledPackageIds(this.deps.dir);
+    const resolved = resolveLayout(loaded, loaded.activeId, { installedPackageIds: installedIds });
+    if (!resolved) throw new Error("The layout file has no active layout.");
+    if (resolved.widgets.length >= MAX_WIDGETS) throw new Error("This layout already has 32 widgets.");
+    if (resolved.widgets.filter((item) => item.packageId).length >= MAX_PACKAGE_WIDGETS) {
+      throw new Error("This layout already has 8 package widgets.");
+    }
+    const summary = listInstalledPackages(this.deps.dir).find((item) => item.id === packageId && item.version === version);
+    if (!summary) throw new Error("That package is not installed.");
+    const next = structuredClone(loaded);
+    const layout = next.layouts.find((item) => item.id === next.activeId);
+    if (!layout) throw new Error("The layout file has no active layout.");
+    const id = crypto.randomUUID();
+    const names = resolved.widgets.map((item) => item.name);
+    layout.widgets.push({
+      id,
+      type: summary.id,
+      name: uniquePackageName(summary.name, names),
+      z: resolved.widgets.reduce((max, item) => Math.max(max, item.z), 0) + 1,
+      locked: false,
+      hidden: false,
+      opacity: 1,
+      transform: placeWidgetBox(
+        { width: resolved.width, height: resolved.height },
+        { width: 320, height: 180 },
+        resolved.widgets.map((item) => item.transform),
+      ),
+      settings: settings
+        ? applyFieldSettings(summary.fields, settings, summary.version)
+        : fieldDefaults(summary.fields, summary.version),
+      packageId: summary.id,
+    });
+    const saved = await this.persist(next);
+    if (!saved.layout?.widgets.some((item) => item.id === id)) throw new Error("That widget did not fit on this layout.");
+    return saved;
+  }
+
+  async importLayout(layout: OverlayLayout): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    if (loaded.layouts.length >= MAX_LAYOUTS) throw new Error("This file already has 32 layouts.");
+    const next = structuredClone(loaded);
+    const id = uniqueLayoutSlug(next, layout.name);
+    next.layouts.push({ ...layout, id });
+    next.activeId = id;
     return this.persist(next);
   }
 
   async saveSettings(widgetId: string, settings: Record<string, unknown>): Promise<OverlayLayoutScreen> {
     const loaded = this.ready();
     const widget = this.widgetById(loaded, widgetId);
+    if (widget.packageId) {
+      const installed = listInstalledPackages(this.deps.dir).filter((item) => item.id === widget.packageId);
+      if (installed.length === 0) throw new Error("That package is not installed.");
+      const requested = typeof settings.packageVersion === "string" ? settings.packageVersion : "";
+      const current = typeof widget.settings.packageVersion === "string" ? widget.settings.packageVersion : "";
+      const version = requested || current;
+      const match = installed.find((item) => item.version === version);
+      if (!match) throw new Error(`That version is not installed: ${version || "missing"}.`);
+      const next = structuredClone(loaded);
+      const target = mutableWidget(next, widgetId);
+      if (!target) throw new Error("That widget is not on this layout.");
+      target.settings = applyFieldSettings(match.fields, { ...target.settings, ...settings }, match.version);
+      return this.persist(next);
+    }
     if (!isLibraryWidget(widget.type)) throw new Error("Chat, alerts, and speech keep their own settings.");
     const next = structuredClone(loaded);
     const target = mutableWidget(next, widgetId);
@@ -329,7 +403,7 @@ export class OverlayLayouts {
     const loaded = readOverlayLayout(this.deps.dir, this.deps.guard);
     if (loaded.status !== "ready") return;
     try {
-      this.deps.broadcast(layoutFrame(loaded.file));
+      this.deps.broadcast(frameFor(this.deps.dir, loaded.file));
     } catch {
       // An oversized frame is not sent. The page keeps the layout it has.
     }
@@ -343,7 +417,7 @@ export class OverlayLayouts {
       ? (resolveLayout(loaded.file, requested) ? requested : loaded.file.scenes.defaultLayoutId)
       : loaded.file.activeId;
     try {
-      const message = layoutMessage(loaded.file, layoutId);
+      const message = layoutMessage(loaded.file, layoutId, { installedPackageIds: readInstalledPackageIds(this.deps.dir) });
       if (message) this.deps.sendTo(id, message);
     } catch {
       // An oversized frame is not sent. The page keeps the layout it has.
@@ -421,12 +495,12 @@ export class OverlayLayouts {
     if (!widget.shared) throw new Error("That widget is not shared.");
     if (widget.type === "builtin.alerts") throw new Error("Alerts stays full canvas.");
     const next = useSharedPositionOnEveryLayout(loaded, loaded.activeId, widgetId);
-    layoutFrame(next);
+    frameFor(this.deps.dir, next);
     if (widget.type === "builtin.chat") await this.writeSharedChat(loaded, next, widget.transform);
     else if (widget.type === "builtin.speech") await this.writeSharedSpeech(loaded, next, widget.transform);
     else {
       await saveOverlayLayout(this.deps.dir, next, this.deps.guard);
-      this.deps.broadcast(layoutFrame(next));
+      this.deps.broadcast(frameFor(this.deps.dir, next));
     }
     return this.screen();
   }
@@ -446,7 +520,7 @@ export class OverlayLayouts {
       cardY: speech.cardY,
       cardWidth: speech.cardWidth,
     });
-    const frame = layoutFrame(built);
+    const frame = frameFor(this.deps.dir, built);
     const saved = await saveOverlayLayout(this.deps.dir, built, this.deps.guard);
     this.deps.broadcast(frame);
     return saved;
@@ -457,7 +531,7 @@ export class OverlayLayouts {
     const loaded = this.ready();
     const widget = this.widget(loaded, "builtin.chat");
     const next = withWidgetTransform(loaded, loaded.activeId, widget.id, transform);
-    layoutFrame(next);
+    frameFor(this.deps.dir, next);
     const chat = this.deps.chatFile();
     const presetId = typeof widget.settings.presetId === "string" ? widget.settings.presetId : "default";
     const preset = chat.presets.find((item) => item.id === presetId) ?? resolvePreset(chat, presetId);
@@ -478,7 +552,7 @@ export class OverlayLayouts {
       if (this.deps.chatFile() !== chat) await this.deps.writeChat(chat).catch(() => undefined);
       throw err;
     }
-    this.deps.broadcast(layoutFrame(next));
+    this.deps.broadcast(frameFor(this.deps.dir, next));
   }
 
   /** Move the speech widget and write cardX, cardY, and cardWidth. */
@@ -490,7 +564,7 @@ export class OverlayLayouts {
     const canvasHeight = layout?.height ?? 1080;
     const percents = cardPercentsFromSpeech(transform, canvasWidth, canvasHeight);
     const next = withWidgetTransform(loaded, loaded.activeId, widget.id, transform);
-    layoutFrame(next);
+    frameFor(this.deps.dir, next);
     const before = this.deps.speech();
     await this.deps.writeSpeech(percents);
     try {
@@ -503,7 +577,7 @@ export class OverlayLayouts {
       }).catch(() => undefined);
       throw err;
     }
-    this.deps.broadcast(layoutFrame(next));
+    this.deps.broadcast(frameFor(this.deps.dir, next));
     this.deps.pushSpeechStyle();
   }
 
@@ -526,7 +600,7 @@ export class OverlayLayouts {
     };
     if (sameBox(widget.transform, transform)) return;
     const next = withWidgetTransform(loaded.file, loaded.file.activeId, widget.id, transform);
-    const frame = layoutFrame(next);
+    const frame = frameFor(this.deps.dir, next);
     await saveOverlayLayout(this.deps.dir, next, this.deps.guard);
     this.deps.broadcast(frame);
   }
@@ -552,7 +626,7 @@ export class OverlayLayouts {
     };
     if (sameBox(widget.transform, transform)) return;
     const next = withWidgetTransform(loaded.file, loaded.file.activeId, widget.id, transform);
-    const frame = layoutFrame(next);
+    const frame = frameFor(this.deps.dir, next);
     await saveOverlayLayout(this.deps.dir, next, this.deps.guard);
     this.deps.broadcast(frame);
   }
@@ -574,10 +648,10 @@ export class OverlayLayouts {
   private async persist(file: OverlayLayoutFile): Promise<OverlayLayoutScreen> {
     const normalized = normalizeOverlayLayout(file);
     if (!normalized.ok) throw new Error(normalized.message);
-    const frame = layoutFrame(normalized.file);
+    const frame = frameFor(this.deps.dir, normalized.file);
     await saveOverlayLayout(this.deps.dir, normalized.file, this.deps.guard);
     this.deps.broadcast(frame);
-    return screenFrom(normalized.file);
+    return screenFrom(normalized.file, this.deps.dir);
   }
 
   private async writeSharedChat(previous: OverlayLayoutFile, next: OverlayLayoutFile, transform: WidgetTransform): Promise<void> {
@@ -601,7 +675,7 @@ export class OverlayLayouts {
       await saveOverlayLayout(this.deps.dir, previous, this.deps.guard).catch(() => undefined);
       throw err;
     }
-    this.deps.broadcast(layoutFrame(next));
+    this.deps.broadcast(frameFor(this.deps.dir, next));
   }
 
   private async writeSharedSpeech(previous: OverlayLayoutFile, next: OverlayLayoutFile, transform: WidgetTransform): Promise<void> {
@@ -615,7 +689,7 @@ export class OverlayLayouts {
       await this.deps.writeSpeech({ cardX: before.cardX, cardY: before.cardY, cardWidth: before.cardWidth }).catch(() => undefined);
       throw err;
     }
-    this.deps.broadcast(layoutFrame(next));
+    this.deps.broadcast(frameFor(this.deps.dir, next));
     this.deps.pushSpeechStyle();
   }
 
@@ -627,13 +701,40 @@ export class OverlayLayouts {
   }
 }
 
-function screenFrom(file: OverlayLayoutFile): OverlayLayoutScreen {
+function screenFrom(file: OverlayLayoutFile, dir: string): OverlayLayoutScreen {
+  const packages = listInstalledPackages(dir);
   return {
     active: true,
-    layout: resolveLayout(file, file.activeId),
+    layout: resolveLayout(file, file.activeId, { installedPackageIds: [...new Set(packages.map((item) => item.id))] }),
     layouts: file.layouts.map((layout) => ({ id: layout.id, name: layout.name })),
     scenes: file.scenes,
+    packages,
   };
+}
+
+function frameFor(dir: string, file: OverlayLayoutFile): ReturnType<typeof layoutFrame> {
+  return layoutFrame(file, { installedPackageIds: readInstalledPackageIds(dir) });
+}
+
+function uniquePackageName(base: string, used: readonly string[]): string {
+  const clipped = base.trim().slice(0, 80) || "Package";
+  if (!used.includes(clipped)) return clipped;
+  for (let n = 2; n < 100; n += 1) {
+    const name = `${clipped.slice(0, 76)} ${n}`;
+    if (!used.includes(name)) return name;
+  }
+  return clipped;
+}
+
+function uniqueLayoutSlug(file: OverlayLayoutFile, preferred: string): string {
+  const used = new Set(file.layouts.map((layout) => layout.id));
+  const base = preferred.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 32) || "layout";
+  if (!used.has(base)) return base;
+  for (let n = 2; n < 100; n += 1) {
+    const id = `${base.slice(0, 28)}-${n}`;
+    if (!used.has(id)) return id;
+  }
+  throw new Error("Could not name the new layout.");
 }
 
 function withoutWidget(file: OverlayLayoutFile, widgetId: string): OverlayLayoutFile {

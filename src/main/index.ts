@@ -484,19 +484,99 @@ function registerIpc(runtime: Runtime): void {
   );
   ipcMain.handle("app:overlay-layout-media", (_event, kind: unknown) =>
     guard(async () => {
-      if (kind !== "image" && kind !== "video") throw new Error("Choose an image or a video.");
+      if (kind !== "image" && kind !== "video" && kind !== "sound") throw new Error("Choose an image, a video, or a sound.");
       const result = await dialog.showOpenDialog({
-        title: kind === "image" ? "Choose an image" : "Choose a video",
+        title: kind === "image" ? "Choose an image" : kind === "video" ? "Choose a video" : "Choose a sound",
         properties: ["openFile"],
         filters: kind === "image"
           ? [{ name: "Image", extensions: ["png", "jpg", "jpeg", "gif", "webp"] }]
-          : [{ name: "Video", extensions: ["mp4", "webm"] }],
+          : kind === "video"
+            ? [{ name: "Video", extensions: ["mp4", "webm"] }]
+            : [{ name: "Sound", extensions: ["mp3", "ogg", "wav"] }],
       });
       if (result.canceled) return null;
       const file = result.filePaths[0];
       if (!file) return null;
       const mediaId = await runtime.importOverlayMedia(file, kind);
       return { mediaId };
+    }),
+  );
+  ipcMain.handle("app:overlay-package-file", () =>
+    guard(async () => {
+      const result = await dialog.showOpenDialog({
+        title: "Import a package",
+        properties: ["openFile"],
+        filters: [{ name: "Stream Cleric package", extensions: ["sc-widget", "sc-layout"] }],
+      });
+      if (result.canceled) return null;
+      const file = result.filePaths[0];
+      if (!file) return null;
+      const kind = file.toLowerCase().endsWith(".sc-layout") ? "layout" : "widget";
+      const bytes = await fs.promises.readFile(file);
+      return runtime.inspectOverlayPackageBytes(bytes, kind);
+    }),
+  );
+  ipcMain.handle("app:overlay-package-folder", () =>
+    guard(async () => {
+      const result = await dialog.showOpenDialog({
+        title: "Import a package folder",
+        properties: ["openDirectory"],
+      });
+      if (result.canceled) return null;
+      const folder = result.filePaths[0];
+      if (!folder) return null;
+      return runtime.inspectOverlayPackageDirectory(folder);
+    }),
+  );
+  ipcMain.handle("app:overlay-package-url", (_event, url: unknown, digest: unknown) =>
+    guard(() => {
+      if (typeof url !== "string" || typeof digest !== "string") throw new Error("Paste an https URL and its sha256.");
+      return runtime.inspectOverlayPackageUrl(url, digest);
+    }),
+  );
+  ipcMain.handle("app:overlay-package-accept", (_event, token: unknown, acknowledged: unknown) =>
+    guard(() => {
+      if (typeof token !== "string" || !token) throw new Error("That package is no longer waiting.");
+      return runtime.acceptOverlayPackage(token, acknowledged === true);
+    }),
+  );
+  ipcMain.handle("app:overlay-package-cancel", (_event, token: unknown) =>
+    guard(() => {
+      if (typeof token !== "string" || !token) return;
+      runtime.cancelOverlayPackage(token);
+    }),
+  );
+  ipcMain.handle("app:overlay-package-add", (_event, packageId: unknown, version: unknown) =>
+    guard(() => {
+      if (typeof packageId !== "string" || typeof version !== "string") throw new Error("That package is not installed.");
+      return runtime.addOverlayPackage(packageId, version);
+    }),
+  );
+  ipcMain.handle("app:overlay-package-export-widget", (_event, widgetId: unknown) =>
+    guard(async () => {
+      if (typeof widgetId !== "string" || !widgetId) throw new Error("That widget is not a package.");
+      const packed = await runtime.exportOverlayWidgetPackage(widgetId);
+      const result = await dialog.showSaveDialog({
+        title: "Export widget",
+        defaultPath: packed.name,
+        filters: [{ name: "Widget package", extensions: ["sc-widget"] }],
+      });
+      if (result.canceled || !result.filePath) return null;
+      await fs.promises.writeFile(result.filePath, packed.bytes);
+      return { saved: true };
+    }),
+  );
+  ipcMain.handle("app:overlay-package-export-layout", () =>
+    guard(async () => {
+      const packed = await runtime.exportOverlayLayoutPackage();
+      const result = await dialog.showSaveDialog({
+        title: "Export layout",
+        defaultPath: packed.name,
+        filters: [{ name: "Layout package", extensions: ["sc-layout"] }],
+      });
+      if (result.canceled || !result.filePath) return null;
+      await fs.promises.writeFile(result.filePath, packed.bytes);
+      return { saved: true };
     }),
   );
   ipcMain.handle("app:overlay-layout-show", (_event, layoutId: unknown) =>
@@ -707,7 +787,7 @@ function asLayoutWidget(value: unknown): LayoutWidget {
     opacity: typeof row.opacity === "number" ? row.opacity : 1,
     transform: asWidgetTransform(row.transform),
     settings: asRecord(row.settings) ?? {},
-    packageId: null,
+    packageId: typeof row.packageId === "string" ? row.packageId : null,
   };
 }
 

@@ -243,8 +243,40 @@ export class Runtime extends RuntimeBot {
     this.chat().previewOverlayTest(kind, onStream);
   }
 
-  importOverlayMedia(source: string, kind: "image" | "video"): Promise<string> {
+  importOverlayMedia(source: string, kind: "image" | "video" | "sound"): Promise<string> {
     return this.chat().importOverlayMedia(source, kind);
+  }
+
+  inspectOverlayPackageBytes(bytes: Buffer, kind: "widget" | "layout" | "auto", expected?: string) {
+    return this.chat().inspectOverlayPackageBytes(bytes, kind, expected);
+  }
+
+  inspectOverlayPackageDirectory(root: string) {
+    return this.chat().inspectOverlayPackageDirectory(root);
+  }
+
+  inspectOverlayPackageUrl(url: string, expected: string) {
+    return this.chat().inspectOverlayPackageUrl(url, expected);
+  }
+
+  acceptOverlayPackage(token: string, acknowledged: boolean) {
+    return this.chat().acceptOverlayPackage(token, acknowledged);
+  }
+
+  cancelOverlayPackage(token: string): void {
+    this.chat().cancelOverlayPackage(token);
+  }
+
+  addOverlayPackage(packageId: string, version: string) {
+    return this.chat().addOverlayPackage(packageId, version);
+  }
+
+  exportOverlayWidgetPackage(widgetId: string) {
+    return this.chat().exportOverlayWidgetPackage(widgetId);
+  }
+
+  exportOverlayLayoutPackage() {
+    return this.chat().exportOverlayLayoutPackage();
   }
 
   showOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {

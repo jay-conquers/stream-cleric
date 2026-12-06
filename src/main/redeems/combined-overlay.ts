@@ -363,7 +363,10 @@ window.__layoutSpeechFrame = true;
         video.setAttribute("data-playing", "1");
         mediaStart(video);
       }
+      return;
     }
+    fillText(el, (widget.name || "Package") + "\\n" + (widget.placeholder ? "Package not installed." : "This package does not run."), 28);
+    el.style.fontFamily = "sans-serif";
   }
   function paintBuiltins(layout) {
     var root = document.getElementById("layout-widgets");

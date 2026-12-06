@@ -20,6 +20,8 @@ import type { OverlayLayoutScreen, ResolvedWidget, SceneMap, WidgetTransform } f
 import type { StackRow } from "../../shared/overlay-editor";
 import { OverlayScenePanel } from "./OverlayScenePanel";
 import { OverlayCanvas } from "./OverlayCanvas";
+import { OverlayPackageConfirm } from "./OverlayPackageConfirm";
+import type { PackageConfirmView } from "../../shared/widget-package";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import type { ChatMessage } from "../../shared/types";
 import { CheckRow } from "./CheckRow";
@@ -119,6 +121,7 @@ export function ChatOverlayView({
   const [layoutScreen, setLayoutScreen] = useState<OverlayLayoutScreen | null>(null);
   const [obs, setObs] = useState<ObsConnectionPublic | null>(null);
   const [liveDrag, setLiveDrag] = useState(LIVE_DRAG_DEFAULT);
+  const [packageConfirm, setPackageConfirm] = useState<PackageConfirmView | null>(null);
   const draftRef = useRef(draft);
   const timer = useRef<number | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
@@ -391,7 +394,7 @@ export function ChatOverlayView({
     }
   }
 
-  async function pickMedia(kind: "image" | "video"): Promise<string | null> {
+  async function pickMedia(kind: "image" | "video" | "sound"): Promise<string | null> {
     const bridge = api();
     if (!bridge) return null;
     try {
@@ -401,6 +404,55 @@ export function ChatOverlayView({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not use that file.");
       return null;
+    }
+  }
+
+  async function addPackage(packageId: string, version: string): Promise<ResolvedWidget | null> {
+    const bridge = api();
+    if (!bridge) return null;
+    try {
+      const before = new Set(layoutScreen?.layout?.widgets.map((item) => item.id) ?? []);
+      const next = await bridge.addOverlayPackage(packageId, version);
+      showScreen(next);
+      setError(null);
+      return next.layout?.widgets.find((item) => item.packageId === packageId && !before.has(item.id)) ?? null;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add that package.");
+      return null;
+    }
+  }
+
+  async function inspectPackage(load: () => Promise<PackageConfirmView | null>): Promise<void> {
+    try {
+      const view = await load();
+      setPackageConfirm(view);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That package was refused.");
+    }
+  }
+
+  async function acceptPackage(acknowledged: boolean): Promise<void> {
+    const bridge = api();
+    if (!bridge || !packageConfirm) return;
+    try {
+      showScreen(await bridge.acceptOverlayPackage(packageConfirm.token, acknowledged));
+      setPackageConfirm(null);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That package was refused.");
+    }
+  }
+
+  async function cancelPackage(): Promise<void> {
+    const bridge = api();
+    const token = packageConfirm?.token;
+    setPackageConfirm(null);
+    if (!bridge || !token) return;
+    try {
+      await bridge.cancelOverlayPackage(token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not cancel that package.");
     }
   }
 
@@ -701,6 +753,40 @@ export function ChatOverlayView({
             onTimer={commandTimer}
             onPickMedia={pickMedia}
             onPreviewTest={previewTest}
+            packages={layoutScreen.packages ?? []}
+            onAddPackage={addPackage}
+            onImportFile={() => {
+              const bridge = api();
+              return bridge ? inspectPackage(() => bridge.inspectOverlayPackageFile()) : Promise.resolve();
+            }}
+            onImportFolder={() => {
+              const bridge = api();
+              return bridge ? inspectPackage(() => bridge.inspectOverlayPackageFolder()) : Promise.resolve();
+            }}
+            onImportUrl={(url, digest) => {
+              const bridge = api();
+              return bridge ? inspectPackage(async () => bridge.inspectOverlayPackageUrl(url, digest)) : Promise.resolve();
+            }}
+            onExportLayout={async () => {
+              const bridge = api();
+              if (!bridge) return;
+              try {
+                await bridge.exportOverlayLayoutPackage();
+                setError(null);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Could not export that layout.");
+              }
+            }}
+            onExportWidget={async (widgetId) => {
+              const bridge = api();
+              if (!bridge) return;
+              try {
+                await bridge.exportOverlayWidgetPackage(widgetId);
+                setError(null);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Could not export that widget.");
+              }
+            }}
           />
         ) : (
         <div className="overlay-preview-wrap">
@@ -779,6 +865,9 @@ export function ChatOverlayView({
           </div>
         </div>
         )}
+        {packageConfirm ? (
+          <OverlayPackageConfirm view={packageConfirm} onAccept={acceptPackage} onCancel={() => void cancelPackage()} />
+        ) : null}
       </div>
     </section>
   );
