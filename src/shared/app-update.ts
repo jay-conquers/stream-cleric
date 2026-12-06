@@ -10,6 +10,12 @@ import { compareSemver, validSemver } from "./widget-package";
 export const UPDATE_OWNER = "jay-conquers";
 export const UPDATE_REPO = "stream-cleric";
 export const UPDATE_CHANNEL = "latest";
+/** The release page for a manual DMG or a copy that cannot replace itself. */
+export const UPDATE_RELEASE_PAGE = "https://github.com/jay-conquers/stream-cleric/releases/latest";
+/** The same SmartScreen line the README already uses. */
+export const SMARTSCREEN_NOTE = 'Windows SmartScreen can say "Windows protected your PC". Choose More info, then Run anyway.';
+/** The same Gatekeeper line the README already uses, shortened to the click path. */
+export const GATEKEEPER_NOTE = "macOS Gatekeeper can say Apple cannot verify the developer. Control-click Stream Cleric in Finder, choose Open, then Open again.";
 /** The one previous AppImage kept beside the running file. */
 export const PREVIOUS_APPIMAGE_NAME = "StreamCleric.AppImage.previous";
 
@@ -110,6 +116,82 @@ export function updateActionProblem(input: {
   return updateBlockedReason(input.live);
 }
 
+/** Missing or any value other than false keeps the one startup check on. */
+export function updateAutoOn(value: unknown): boolean {
+  return value !== false;
+}
+
+export function streamLiveFlags(input: {
+  twitchLive: boolean;
+  youtubeState: string;
+  kickLive: boolean;
+  obs?: { streaming: boolean; recording: boolean } | null;
+}): StreamLiveFlags {
+  return {
+    twitchLive: input.twitchLive,
+    youtubeLive: input.youtubeState === "live",
+    kickLive: input.kickLive,
+    obs: input.obs ?? null,
+  };
+}
+
+export type UpdatePhase = "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "error";
+
+export interface UpdateScreen {
+  version: string;
+  mode: UpdateMode["kind"];
+  phase: UpdatePhase;
+  remoteVersion: string | null;
+  message: string;
+  autoCheck: boolean;
+  canCheck: boolean;
+  canDownload: boolean;
+  canRestart: boolean;
+  showAuto: boolean;
+  blocked: string | null;
+  obsNote: string | null;
+  releaseUrl: string | null;
+  smartScreen: string | null;
+  gatekeeper: string | null;
+}
+
+/** What Settings shows. Download and Restart stay off until a click is allowed. */
+export function presentUpdate(input: {
+  version: string;
+  mode: UpdateMode;
+  phase: UpdatePhase;
+  remoteVersion: string | null;
+  message: string;
+  autoCheck: boolean;
+  live: StreamLiveFlags;
+}): UpdateScreen {
+  const installable = input.mode.kind === "appimage" || input.mode.kind === "nsis";
+  const blocked = installable ? updateBlockedReason(input.live) : null;
+  const busy = input.phase === "checking" || input.phase === "downloading";
+  const message = !installable
+    ? modeReason(input.mode)
+    : input.message.includes("cancelled")
+      ? input.message
+      : blocked ?? input.message;
+  return {
+    version: input.version,
+    mode: input.mode.kind,
+    phase: input.phase,
+    remoteVersion: input.remoteVersion,
+    message,
+    autoCheck: input.autoCheck,
+    canCheck: installable && !blocked && !busy,
+    canDownload: installable && !blocked && input.phase === "available",
+    canRestart: installable && !blocked && input.phase === "ready",
+    showAuto: installable,
+    blocked,
+    obsNote: installable ? obsUncheckedNote(input.live) : null,
+    releaseUrl: installable ? null : UPDATE_RELEASE_PAGE,
+    smartScreen: input.mode.kind === "nsis" ? SMARTSCREEN_NOTE : null,
+    gatekeeper: input.mode.kind === "manual-dmg" ? GATEKEEPER_NOTE : null,
+  };
+}
+
 /** Quit never installs. There is no quit path that replaces the app. */
 export function finishQuit(): { installed: false; reason: string } {
   return { installed: false, reason: "Quit does not install an update." };
@@ -175,6 +257,10 @@ export function updateRedirectProblem(fromUrl: string, toUrl: string): string | 
     return "The update feed has to stay on https.";
   }
   return null;
+}
+
+function modeReason(mode: UpdateMode): string {
+  return "reason" in mode ? mode.reason : "";
 }
 
 function blockedUpdateHost(hostname: string): boolean {

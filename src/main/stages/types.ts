@@ -40,6 +40,8 @@ export interface AppContext {
   }) => void;
   /** Cached emote URL for the loopback overlay, or null to keep the https CDN URL. */
   emoteForOverlay?: (url: string) => string | null;
+  /** OBS stream and record status. Null when the socket is down. */
+  noteObsOutput?: (output: { streaming: boolean; recording: boolean } | null) => void;
 }
 
 export interface StageModule {

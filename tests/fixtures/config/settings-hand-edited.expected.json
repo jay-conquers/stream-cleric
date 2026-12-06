@@ -6,6 +6,7 @@
   "overlayPort": 4777,
   "alwaysOnTop": true,
   "appearance": "dark",
+  "updateCheck": true,
   "autoImportFirebot": true,
   "feed": {
     "emotes": {

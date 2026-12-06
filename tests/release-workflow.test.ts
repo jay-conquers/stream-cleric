@@ -295,11 +295,10 @@ getConfig(process.argv[2], null, extra).then((config) => {
     });
   });
 
-  it("does not call checkForUpdates anywhere in the app", () => {
+  it("calls checkForUpdates only from the desktop updater", () => {
     const files = ["src", "packages"].flatMap((dir) => walk(path.join(root, dir)));
-    for (const file of files) {
-      expect(fs.readFileSync(file, "utf8"), file).not.toContain(".checkForUpdates(");
-    }
+    const callers = files.filter((file) => fs.readFileSync(file, "utf8").includes(".checkForUpdates("));
+    expect(callers.map((file) => path.relative(root, file).split(path.sep).join("/"))).toEqual(["src/main/app-updater.ts"]);
   });
 });
 

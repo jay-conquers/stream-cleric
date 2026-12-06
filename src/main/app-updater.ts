@@ -1,13 +1,17 @@
 /**
  * Desktop update checks for the Linux AppImage and the Windows NSIS install.
- * The feed is the pinned GitHub provider. This module does not contact GitHub:
- * a caller passes fixture text, or a later phase asks electron-updater to check.
- * macOS does not construct electron-updater. Quit does not install.
+ * The feed is the pinned GitHub provider. Fixture tests pass YAML text.
+ * A packaged AppImage or NSIS install can ask electron-updater to check, and
+ * that call does not download. macOS does not construct electron-updater.
+ * Linux restart uses the copy in this file, not AppImageUpdater.doInstall.
+ * Quit does not install.
  */
 
+import { spawn } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { CancellationToken } from "electron-updater/node_modules/builder-util-runtime";
 import { load as loadYaml } from "js-yaml";
 import {
   PREVIOUS_APPIMAGE_NAME,
@@ -60,6 +64,20 @@ export interface DesktopUpdaterHandle {
   requestHeaders: unknown;
   checkForUpdates(): Promise<unknown>;
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void;
+}
+
+export interface UpdateDownload {
+  bytes: Buffer;
+  file: string;
+  sha512: string;
+  size: number;
+}
+
+export interface UpdateTransport {
+  check(): Promise<{ version: string; sha512: string; size: number } | null>;
+  download(cancel: (stop: () => void) => void): Promise<UpdateDownload>;
+  discard(file: string | null): void;
+  install(download: UpdateDownload, live: StreamLiveFlags): Promise<void>;
 }
 
 export type OpenDesktopUpdater = (kind: "appimage" | "nsis", app: UpdaterApp, feed: UpdateFeed) => Promise<DesktopUpdaterHandle> | DesktopUpdaterHandle;
@@ -236,6 +254,8 @@ export async function configureDesktopUpdater(input: {
   paths?: { userData: string; cache: string; updateConfig: string };
   open?: OpenDesktopUpdater;
   onQuitRegistered?: (handler: (exitCode: number) => void) => void;
+  relaunch?: () => void;
+  quit?: () => void;
 }): Promise<ConfiguredUpdate> {
   const feed = pinnedUpdateFeed();
   const feedProblem = updateFeedProblem(feed);
@@ -257,8 +277,12 @@ export async function configureDesktopUpdater(input: {
     userDataPath: paths.userData,
     baseCachePath: paths.cache,
     whenReady: async () => {},
-    relaunch() {},
-    quit() {},
+    relaunch() {
+      input.relaunch?.();
+    },
+    quit() {
+      input.quit?.();
+    },
     onQuit(handler) {
       input.onQuitRegistered?.(handler);
     },
@@ -278,6 +302,103 @@ export async function configureDesktopUpdater(input: {
     updater,
     onQuit: finishQuit,
   };
+}
+
+/**
+ * The packaged Linux and Windows check. Tests pass a fake updater.
+ * Linux install copies one previous AppImage, then starts the APPIMAGE path.
+ * It does not call AppImageUpdater.doInstall, which deletes the running file
+ * without keeping StreamCleric.AppImage.previous.
+ */
+export function updateTransport(input: {
+  kind: "appimage" | "nsis";
+  version: string;
+  updater: DesktopUpdaterHandle;
+  appImage: string | null;
+  quit: () => void;
+  spawnApp?: (file: string) => void;
+}): UpdateTransport {
+  let offer: { version: string; sha512: string; size: number } | null = null;
+  let lastFile: string | null = null;
+  return {
+    async check() {
+      const result = (await input.updater.checkForUpdates()) as {
+        isUpdateAvailable?: boolean;
+        updateInfo?: { version?: string; files?: Array<{ sha512?: string; size?: number }> };
+      } | null;
+      if (!result?.isUpdateAvailable) return null;
+      const version = result.updateInfo?.version;
+      const file = result.updateInfo?.files?.[0];
+      const size = file?.size;
+      if (!version || !file?.sha512 || size === undefined || !Number.isSafeInteger(size)) {
+        throw new Error("That update manifest has no SHA-512.");
+      }
+      if (!newerAppRelease(input.version, version)) return null;
+      offer = { version, sha512: file.sha512, size };
+      return offer;
+    },
+    async download(cancel) {
+      const token = new CancellationToken();
+      cancel(() => token.cancel());
+      const paths = await downloadWith(input.updater, token);
+      const file = paths.find((item) => item.length > 0);
+      if (!file || !offer) throw new Error("The download did not finish.");
+      lastFile = file;
+      return { bytes: fs.readFileSync(file), file, sha512: offer.sha512, size: offer.size };
+    },
+    discard(file) {
+      const target = file ?? lastFile;
+      if (!target) return;
+      fs.rmSync(target, { force: true });
+      if (target === lastFile) lastFile = null;
+    },
+    async install(download, live) {
+      const problem = verifyUpdateBytes(download.bytes, { url: "update", sha512: download.sha512, size: download.size });
+      if (problem) throw new Error(problem);
+      if (input.kind === "nsis") {
+        input.updater.quitAndInstall(false, true);
+        return;
+      }
+      const version = offer?.version;
+      if (!version || !input.appImage) throw new Error("APPIMAGE is unset, so this process cannot replace the AppImage.");
+      const name = `StreamCleric-${version}.AppImage`;
+      const applied = applyDownloadedUpdate({
+        currentVersion: input.version,
+        platform: "linux",
+        packaged: true,
+        appImagePath: input.appImage,
+        manifestYaml: manifestYaml(version, name, download),
+        download: download.bytes,
+        userRequested: true,
+        live,
+      });
+      if (!applied.ok) throw new Error(applied.reason);
+      if (download.file !== input.appImage) fs.rmSync(download.file, { force: true });
+      (input.spawnApp ?? spawnAppImage)(input.appImage);
+      input.quit();
+    },
+  };
+}
+
+function manifestYaml(version: string, name: string, download: UpdateDownload): string {
+  return [
+    `version: ${version}`,
+    "files:",
+    `  - url: ${name}`,
+    `    sha512: ${download.sha512}`,
+    `    size: ${download.size}`,
+  ].join("\n");
+}
+
+function downloadWith(updater: DesktopUpdaterHandle, token: CancellationToken): Promise<string[]> {
+  const download = (updater as { downloadUpdate?: (cancellationToken?: CancellationToken) => Promise<string[]> }).downloadUpdate;
+  if (!download) return Promise.reject(new Error("The download did not finish."));
+  return download.call(updater, token);
+}
+
+function spawnAppImage(file: string): void {
+  const child = spawn(file, [], { detached: true, stdio: "ignore" });
+  child.unref();
 }
 
 async function openElectronUpdater(kind: "appimage" | "nsis", app: UpdaterApp, feed: UpdateFeed): Promise<DesktopUpdaterHandle> {

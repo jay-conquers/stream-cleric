@@ -23,6 +23,7 @@ import { OverlayServer } from "./server";
 import { SettingsStore } from "./settings";
 import type { RedeemSnapshot } from "../shared/redeems";
 import { overlayEndpoint } from "../shared/overlay-address";
+import { streamLiveFlags, type StreamLiveFlags } from "../shared/app-update";
 import { deskLiveSignals, soundTimersShouldRun } from "../shared/sound-timers";
 import { DeskHost } from "./desk-host";
 import { defaultChatOverlayFile } from "../shared/chat-overlay";
@@ -80,7 +81,7 @@ export class RuntimeCore {
   protected chatterTimer: NodeJS.Timeout | null = null;
   protected broadcasterCache: { login: string; id: string } | null = null;
   protected sender: ((event: AppEvent) => void) | null = null;
-  protected hooks: { alwaysOnTop?: (value: boolean) => void; appearance?: (value: Appearance) => void } = {};
+  protected hooks: { alwaysOnTop?: (value: boolean) => void; appearance?: (value: Appearance) => void; live?: () => void } = {};
   protected status: ConnectionStatus;
 
   readonly host = new DeskHost();
@@ -375,8 +376,32 @@ export class RuntimeCore {
     this.sender = sender;
   }
 
-  setHooks(hooks: { alwaysOnTop?: (value: boolean) => void; appearance?: (value: Appearance) => void }): void {
+  setHooks(hooks: { alwaysOnTop?: (value: boolean) => void; appearance?: (value: Appearance) => void; live?: () => void }): void {
     this.hooks = hooks;
+  }
+
+  private obsOutput: { streaming: boolean; recording: boolean } | null = null;
+
+  /** Twitch, YouTube, Kick, and a connected OBS stream or recording. */
+  desktopLiveFlags(): StreamLiveFlags {
+    return streamLiveFlags({
+      twitchLive: this.stream?.live === true,
+      youtubeState: this.status.youtube.state,
+      kickLive: this.kick.snapshot().live === true,
+      obs: this.obsOutput,
+    });
+  }
+
+  /** The OBS socket reported stream and record status. Null means it is not connected. */
+  noteObsOutput(output: { streaming: boolean; recording: boolean } | null): void {
+    const previous = this.obsOutput;
+    this.obsOutput = output;
+    if (previous?.streaming === output?.streaming && previous?.recording === output?.recording) return;
+    this.hooks.live?.();
+  }
+
+  broadcast(event: WithoutSeq<AppEvent>): void {
+    this.emit(event);
   }
 
 
@@ -447,6 +472,7 @@ export class RuntimeCore {
         userInput: string;
       }) => this.offerRedeem(redemption),
       emoteForOverlay: (url: string) => this.emoteImages.overlayUrl(url, this.server.port),
+      noteObsOutput: (output: { streaming: boolean; recording: boolean } | null) => this.noteObsOutput(output),
     };
   }
 
@@ -530,6 +556,7 @@ export class RuntimeCore {
       kickLive: kick.live,
     }));
     this.host.soundTimers?.setLive(live);
+    this.hooks.live?.();
   }
 
   protected applyTwitchChannel(): void {}

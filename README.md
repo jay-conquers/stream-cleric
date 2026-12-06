@@ -22,6 +22,8 @@ Windows and macOS builds are unsigned. There is no certificate and no notarizati
 - Windows SmartScreen can say "Windows protected your PC". Choose **More info**, then **Run anyway**.
 - macOS Gatekeeper can say Apple cannot verify the developer. Control-click Stream Cleric in Finder, choose **Open**, then **Open** again. The same approval is under System Settings → Privacy & Security → **Open Anyway**.
 
+The Linux AppImage and the Windows installer can check GitHub Releases. Settings → Updates has **Check for updates**, **Download**, and **Restart and update**. The app checks once when the window opens. That check does not download. Download and Restart wait for a click, and both stay off while Twitch, YouTube, or Kick is live, or while a connected OBS output is streaming or recording. A stream or recording that starts during a download cancels it. Quitting the app does not install an update. A switch turns the automatic check off. macOS stays a manual DMG download from the release page. A Linux copy started with extract-and-run, or a dev run, does not replace a file. Unsigned Windows and macOS builds still show SmartScreen and Gatekeeper, as above.
+
 `SHA256SUMS.txt` is `sha256sum` form (digest, two spaces, file name). From the folder that contains the files:
 
 ```bash

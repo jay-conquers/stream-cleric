@@ -116,6 +116,16 @@ describe("secret handling", () => {
     expect(() => assertAllowedExternal("https://www.twitch.tv/examplechannel")).toThrow(/cannot be opened/);
   });
 
+  it("opens only this repo's latest release page", () => {
+    expect(assertAllowedExternal("https://github.com/jay-conquers/stream-cleric/releases/latest")).toBe(
+      "https://github.com/jay-conquers/stream-cleric/releases/latest",
+    );
+    expect(() => assertAllowedExternal("https://github.com/jay-conquers/stream-cleric/releases/download/v0.18.0/StreamCleric-0.18.0.AppImage")).toThrow(
+      /cannot be opened/,
+    );
+    expect(() => assertAllowedExternal("https://github.com/other/stream-cleric/releases/latest")).toThrow(/cannot be opened/);
+  });
+
   it("opens YouTube Studio for a known broadcast, channel, or the Studio home", () => {
     const channel = `UC${"a".repeat(22)}`;
     const broadcast = youtubeStudioUrl({ broadcastId: "abcdefghijk", channelId: channel });

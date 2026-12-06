@@ -22,6 +22,7 @@ import type { PlatformSelection } from "./platform/selection";
 import type { MentionRoster } from "./mentions";
 import type { ModerationCommand } from "./moderation";
 import type { StreamEditRequest, StreamEditResult } from "./stream-edit";
+import type { UpdateScreen } from "./app-update";
 import type {
   AppEvent,
   AppSnapshot,
@@ -70,6 +71,11 @@ export interface StreamClericApi {
   updateStreams(request: StreamEditRequest): Promise<StreamEditResult>;
   kickStream(): Promise<{ title: string; categoryId: string; categoryName: string; live: boolean } | null>;
   updateSettings(patch: SettingsPatch): Promise<Settings>;
+  updateScreen(): Promise<UpdateScreen>;
+  updateCheck(): Promise<UpdateScreen>;
+  updateDownload(): Promise<UpdateScreen>;
+  updateRestart(): Promise<UpdateScreen>;
+  setUpdateCheck(on: boolean): Promise<UpdateScreen>;
   startLogin(): Promise<AuthState>;
   cancelLogin(): Promise<void>;
   logout(): Promise<AuthState>;
