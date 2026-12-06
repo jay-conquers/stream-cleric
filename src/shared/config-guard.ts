@@ -255,6 +255,8 @@ function label(file: string): string {
       return "the overlay layout (overlay-layout.json)";
     case "widget-store.json":
       return "the widget store (widget-store.json)";
+    case "registries.json":
+      return "the widget registries (registries.json)";
     case "obs-websocket.json":
       return "the OBS WebSocket password (obs-websocket.json)";
     case "google-client.json":

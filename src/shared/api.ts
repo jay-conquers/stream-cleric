@@ -2,6 +2,7 @@ import type { ChatOverlayFile, ChatOverlayStyle } from "./chat-overlay";
 import type { ObsConnectionPublic } from "./obs-connection";
 import type { LayoutWidget, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "./overlay-layout";
 import type { PackageConfirmView } from "./widget-package";
+import type { RegistryUpdate } from "./widget-registry";
 import type { RedeemMapping, RedeemSnapshot } from "./redeems";
 export type { BotSnapshot } from "../../packages/bot/src/index";
 import type { BotSnapshot } from "../../packages/bot/src/index";
@@ -130,6 +131,8 @@ export interface StreamClericApi {
   inspectOverlayPackageFile(): Promise<PackageConfirmView | null>;
   inspectOverlayPackageFolder(): Promise<PackageConfirmView | null>;
   inspectOverlayPackageUrl(url: string, sha256: string): Promise<PackageConfirmView>;
+  checkOverlayRegistries(): Promise<{ updates: RegistryUpdate[]; notice: string }>;
+  reviewOverlayRegistryPackage(packageId: string): Promise<PackageConfirmView>;
   acceptOverlayPackage(token: string, acknowledged: boolean): Promise<OverlayLayoutScreen>;
   cancelOverlayPackage(token: string): Promise<void>;
   addOverlayPackage(packageId: string, version: string): Promise<OverlayLayoutScreen>;

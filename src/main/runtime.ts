@@ -271,6 +271,14 @@ export class Runtime extends RuntimeBot {
     return this.chat().inspectOverlayPackageUrl(url, expected);
   }
 
+  checkOverlayRegistries() {
+    return this.chat().checkOverlayRegistries();
+  }
+
+  reviewOverlayRegistryPackage(packageId: string) {
+    return this.chat().reviewOverlayRegistryPackage(packageId);
+  }
+
   acceptOverlayPackage(token: string, acknowledged: boolean) {
     return this.chat().acceptOverlayPackage(token, acknowledged);
   }

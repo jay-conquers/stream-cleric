@@ -6,6 +6,7 @@ import { PREVIEW_TEST_KINDS, previewTestLabel } from "../../shared/overlay-previ
 import { OverlayWidgetSettings } from "./OverlayWidgetSettings";
 import { OverlayPackageSettings } from "./OverlayPackageSettings";
 import { compareSemver, type InstalledPackageSummary } from "../../shared/widget-package";
+import type { RegistryUpdate } from "../../shared/widget-registry";
 import {
   NUDGE_HINT,
   ROTATE_HINT,
@@ -46,6 +47,11 @@ const HANDLES: { id: ResizeHandle; label: string }[] = [
   { id: "sw", label: "Resize from the bottom left" },
   { id: "w", label: "Resize from the left" },
 ];
+
+export function creditLine(item: { name?: string; author: string; license: string; attribution: string }): string {
+  const name = item.name ? `${item.name}. ` : "";
+  return `${name}${item.author || "No author"}. ${item.license || "No license declared"}. ${item.attribution || "No attribution"}`;
+}
 
 export function newestPackages(packages: readonly InstalledPackageSummary[]): InstalledPackageSummary[] {
   const best = new Map<string, InstalledPackageSummary>();
@@ -88,6 +94,10 @@ export function OverlayCanvas({
   onImportUrl,
   onExportLayout,
   onExportWidget,
+  registryUpdates = [],
+  registryNotice = "",
+  onCheckRegistries,
+  onReviewUpdate,
 }: {
   layout: ResolvedLayout;
   previewUrl: string;
@@ -120,6 +130,10 @@ export function OverlayCanvas({
   onExportLayout?: () => Promise<void>;
   onExportWidget?: (widgetId: string) => Promise<void>;
   onImportUrl?: (url: string, sha256: string) => Promise<void>;
+  registryUpdates?: readonly RegistryUpdate[];
+  registryNotice?: string;
+  onCheckRegistries?: () => Promise<void>;
+  onReviewUpdate?: (packageId: string) => Promise<void>;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const [previewOnStream, setPreviewOnStream] = useState(false);
@@ -560,19 +574,40 @@ export function OverlayCanvas({
             {libraryWidgetName(type, [])}
           </button>
         ))}
-        {newestPackages(packages).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="ghost"
-            data-testid={`add-package-${item.id}`}
-            title={`${item.name}${item.author ? ` by ${item.author}` : ""}. ${item.license || "No license declared"}. ${item.attribution} This package runs in a sandbox and cannot reach the network.`}
-            disabled={layout.widgets.length >= MAX_WIDGETS || !onAddPackage}
-            onClick={() => void addPackageWidget(item)}
-          >
-            {item.name}
-          </button>
-        ))}
+        {newestPackages(packages).map((item) => {
+          const update = registryUpdates.find((row) => row.id === item.id);
+          return (
+            <div key={item.id} data-testid={`package-library-${item.id}`}>
+              <button
+                type="button"
+                className="ghost"
+                data-testid={`add-package-${item.id}`}
+                title={`${creditLine(item)} This package runs in a sandbox and cannot reach the network.`}
+                disabled={layout.widgets.length >= MAX_WIDGETS || !onAddPackage}
+                onClick={() => void addPackageWidget(item)}
+              >
+                {item.name}
+              </button>
+              <p className="form-note" data-testid={`package-credit-${item.id}`}>{creditLine(item)}</p>
+              {update ? (
+                <>
+                  <p className="form-note" data-testid={`update-${item.id}`}>
+                    Update available: {update.version}. {creditLine(update)}
+                  </p>
+                  <button
+                    type="button"
+                    className="ghost"
+                    data-testid={`review-update-${item.id}`}
+                    disabled={!onReviewUpdate}
+                    onClick={() => void onReviewUpdate?.(item.id)}
+                  >
+                    Review update
+                  </button>
+                </>
+              ) : null}
+            </div>
+          );
+        })}
         <button type="button" className="ghost" data-testid="import-package" disabled={!onImportFile} onClick={() => void onImportFile?.()}>Import package</button>
         <button type="button" className="ghost" data-testid="import-folder" disabled={!onImportFolder} onClick={() => void onImportFolder?.()}>Import folder</button>
         <label>
@@ -584,6 +619,8 @@ export function OverlayCanvas({
           <input data-testid="package-hash" value={packageHash} onChange={(event) => setPackageHash(event.target.value)} />
         </label>
         <button type="button" className="ghost" data-testid="import-url" disabled={!onImportUrl} onClick={() => void onImportUrl?.(packageUrl, packageHash)}>Check URL</button>
+        <button type="button" className="ghost" data-testid="check-registries" disabled={!onCheckRegistries} onClick={() => void onCheckRegistries?.()}>Check for updates</button>
+        {registryNotice ? <p className="form-note" data-testid="registry-notice">{registryNotice}</p> : null}
         <button type="button" className="ghost" data-testid="export-layout" disabled={!onExportLayout} onClick={() => void onExportLayout?.()}>Export layout</button>
         <button type="button" className="ghost" data-testid="export-widget" disabled={!onExportWidget || !selected?.packageId} onClick={() => selected && void onExportWidget?.(selected.id)}>Export widget</button>
       </div>

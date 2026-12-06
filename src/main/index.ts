@@ -549,6 +549,13 @@ function registerIpc(runtime: Runtime): void {
       return runtime.inspectOverlayPackageUrl(url, digest);
     }),
   );
+  ipcMain.handle("app:overlay-registry-check", () => guard(() => runtime.checkOverlayRegistries()));
+  ipcMain.handle("app:overlay-registry-review", (_event, packageId: unknown) =>
+    guard(() => {
+      if (typeof packageId !== "string" || !packageId) throw new Error("Check for updates before installing one.");
+      return runtime.reviewOverlayRegistryPackage(packageId);
+    }),
+  );
   ipcMain.handle("app:overlay-package-accept", (_event, token: unknown, acknowledged: unknown) =>
     guard(() => {
       if (typeof token !== "string" || !token) throw new Error("That package is no longer waiting.");

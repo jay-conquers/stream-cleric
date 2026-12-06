@@ -26,11 +26,8 @@ export function OverlayPackageSettings({
   return (
     <div className="layout-settings" data-testid="package-settings">
       <p className="form-note" data-testid="package-inert">This package runs in a sandbox. It cannot reach the network.</p>
-      <p className="form-note">
-        {summary.name}
-        {summary.author ? ` by ${summary.author}` : ""}
-        {`. ${summary.license || "No license declared"}.`}
-        {summary.attribution ? ` ${summary.attribution}` : ""}
+      <p className="form-note" data-testid="package-credit">
+        {summary.name}. {summary.author || "No author"}. {summary.license || "No license declared"}. {summary.attribution || "No attribution"}
       </p>
       {installed.length > 1 ? (
         <label>
