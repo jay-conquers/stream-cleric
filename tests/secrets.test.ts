@@ -120,10 +120,17 @@ describe("secret handling", () => {
     expect(assertAllowedExternal("https://github.com/jay-conquers/stream-cleric/releases/latest")).toBe(
       "https://github.com/jay-conquers/stream-cleric/releases/latest",
     );
+    expect(assertAllowedExternal("https://github.com/jay-conquers/stream-cleric/releases/tag/v0.18.0")).toBe(
+      "https://github.com/jay-conquers/stream-cleric/releases/tag/v0.18.0",
+    );
     expect(() => assertAllowedExternal("https://github.com/jay-conquers/stream-cleric/releases/download/v0.18.0/StreamCleric-0.18.0.AppImage")).toThrow(
       /cannot be opened/,
     );
+    expect(() => assertAllowedExternal("https://github.com/jay-conquers/stream-cleric/releases/tag/v0.18.0-beta.1")).toThrow(
+      /cannot be opened/,
+    );
     expect(() => assertAllowedExternal("https://github.com/other/stream-cleric/releases/latest")).toThrow(/cannot be opened/);
+    expect(() => assertAllowedExternal("https://github.com/other/stream-cleric/releases/tag/v0.18.0")).toThrow(/cannot be opened/);
   });
 
   it("opens YouTube Studio for a known broadcast, channel, or the Studio home", () => {

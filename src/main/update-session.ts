@@ -23,6 +23,8 @@ export function createUpdateSession(input: {
   live: () => StreamLiveFlags;
   auto: () => boolean;
   setAuto: (on: boolean) => Promise<unknown> | unknown;
+  /** The version the last Windows update replaced. Null until that file exists. */
+  previousRelease?: () => string | null;
   onChange?: (screen: UpdateScreen) => void;
 }): {
   screen(): UpdateScreen;
@@ -61,6 +63,7 @@ export function createUpdateSession(input: {
       message,
       autoCheck: input.auto(),
       live: input.live(),
+      previousRelease: input.previousRelease?.() ?? null,
     });
   }
 

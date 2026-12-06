@@ -22,6 +22,20 @@ export function UpdateSettings({
         {screen.message}
       </p>
       {screen.obsNote ? <p data-testid="settings-update-obs">{screen.obsNote}</p> : null}
+      {screen.previousRelease ? (
+        <>
+          <p data-testid="settings-update-previous-note">{screen.previousRelease.note}</p>
+          <button
+            type="button"
+            className="ghost"
+            data-testid="settings-update-previous"
+            data-release-url={screen.previousRelease.url}
+            onClick={() => onOpenRelease?.(screen.previousRelease?.url ?? "")}
+          >
+            Open the previous release
+          </button>
+        </>
+      ) : null}
       {screen.smartScreen ? <p data-testid="settings-update-smartscreen">{screen.smartScreen}</p> : null}
       {screen.gatekeeper ? <p data-testid="settings-update-gatekeeper">{screen.gatekeeper}</p> : null}
       {screen.showAuto ? (

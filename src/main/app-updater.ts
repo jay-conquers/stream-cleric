@@ -15,6 +15,7 @@ import { CancellationToken } from "electron-updater/node_modules/builder-util-ru
 import { load as loadYaml } from "js-yaml";
 import {
   PREVIOUS_APPIMAGE_NAME,
+  previousReleasePage,
   finishQuit,
   newerAppRelease,
   pinnedUpdateFeed,
@@ -29,6 +30,7 @@ import {
 } from "../shared/app-update";
 import { validSemver } from "../shared/widget-package";
 import { jsonObject } from "../shared/record";
+import { readJson, writePrivateJson } from "../shared/private-file";
 
 export interface ParsedUpdateFile {
   url: string;
@@ -155,6 +157,25 @@ export async function readLocalUpdateManifest(input: {
   const versionProblem = releaseVersionProblem(input.currentVersion, parsed.manifest.version);
   if (versionProblem) return { ok: false, reason: versionProblem, requested: true };
   return { ok: true, manifest: parsed.manifest, requested: true };
+}
+
+const PREVIOUS_RELEASE_FILE = "previous-release.json";
+
+/**
+ * The version written before a Windows restart. A missing file, a URL, or a
+ * version that is not MAJOR.MINOR.PATCH is ignored. This file is not a feed.
+ */
+export function readPreviousReleaseVersion(dir: string): string | null {
+  const value = readJson(path.join(dir, PREVIOUS_RELEASE_FILE));
+  const record = jsonObject(value);
+  const version = record && typeof record.version === "string" ? record.version : "";
+  return previousReleasePage(version) ? version : null;
+}
+
+/** Remember the running version. The app does not download that release. */
+export function rememberPreviousRelease(dir: string, version: string): Promise<void> {
+  if (!previousReleasePage(version)) return Promise.resolve();
+  return writePrivateJson(path.join(dir, PREVIOUS_RELEASE_FILE), { version });
 }
 
 /**
@@ -317,6 +338,8 @@ export function updateTransport(input: {
   appImage: string | null;
   quit: () => void;
   spawnApp?: (file: string) => void;
+  /** Writes the running version before Windows quits into the installer. It does not download that release. */
+  rememberPrevious?: (version: string) => Promise<void> | void;
 }): UpdateTransport {
   let offer: { version: string; sha512: string; size: number } | null = null;
   let lastFile: string | null = null;
@@ -356,6 +379,7 @@ export function updateTransport(input: {
       const problem = verifyUpdateBytes(download.bytes, { url: "update", sha512: download.sha512, size: download.size });
       if (problem) throw new Error(problem);
       if (input.kind === "nsis") {
+        await input.rememberPrevious?.(input.version);
         input.updater.quitAndInstall(false, true);
         return;
       }

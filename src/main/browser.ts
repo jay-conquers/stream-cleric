@@ -16,6 +16,7 @@ const ALLOWED_EXTERNAL = [
   /^https:\/\/docs\.kick\.com\/(?:[^\s]*)?$/,
   /^https:\/\/github\.com\/jay-conquers\/stream-cleric\/blob\/main\/docs\/kick-relay\.md(?:[?#]|$)/,
   /^https:\/\/github\.com\/jay-conquers\/stream-cleric\/releases\/latest(?:[?#]|$)/,
+  /^https:\/\/github\.com\/jay-conquers\/stream-cleric\/releases\/tag\/v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:[?#]|$)/,
 ];
 
 export function assertAllowedExternal(url: string): string {

@@ -9,6 +9,8 @@ import {
   keepOnePreviousAppImage,
   nodeUpdateFiles,
   readLocalUpdateManifest,
+  readPreviousReleaseVersion,
+  rememberPreviousRelease,
   verifyUpdateBytes,
   type UpdateFiles,
 } from "../src/main/app-updater";
@@ -16,6 +18,8 @@ import {
   PREVIOUS_APPIMAGE_NAME,
   finishQuit,
   newerAppRelease,
+  previousReleasePage,
+  windowsPreviousRelease,
   obsUncheckedNote,
   pinnedUpdateFeed,
   quietStream,
@@ -132,6 +136,39 @@ describe("versions and stream gates", () => {
     expect(obsUncheckedNote(live({ kickLive: true }))).toBe("OBS was not checked.");
     expect(obsUncheckedNote(live({ obs: { streaming: false, recording: false } }))).toBeNull();
     expect(obsUncheckedNote(live({ twitchLive: true, obs: { streaming: true, recording: false } }))).toBeNull();
+    expect(previousReleasePage("0.18.0")).toBe("https://github.com/jay-conquers/stream-cleric/releases/tag/v0.18.0");
+    expect(previousReleasePage("0.18.0-beta.1")).toBeNull();
+    expect(previousReleasePage("https://evil.example/latest.yml")).toBeNull();
+    const pending = windowsPreviousRelease({
+      mode: "nsis",
+      running: CURRENT,
+      remembered: null,
+      phase: "ready",
+      remoteVersion: "0.19.0",
+    });
+    expect(pending).toMatchObject({ version: CURRENT, url: previousReleasePage(CURRENT) });
+    expect(pending?.note).toMatch(/does not download/);
+    expect(windowsPreviousRelease({
+      mode: "nsis",
+      running: "0.19.0",
+      remembered: CURRENT,
+      phase: "idle",
+      remoteVersion: null,
+    })?.version).toBe(CURRENT);
+    expect(windowsPreviousRelease({
+      mode: "nsis",
+      running: CURRENT,
+      remembered: CURRENT,
+      phase: "idle",
+      remoteVersion: null,
+    })).toBeNull();
+    expect(windowsPreviousRelease({
+      mode: "appimage",
+      running: "0.19.0",
+      remembered: CURRENT,
+      phase: "idle",
+      remoteVersion: null,
+    })).toBeNull();
     expect(finishQuit()).toEqual({ installed: false, reason: "Quit does not install an update." });
   });
 
@@ -341,6 +378,22 @@ describe("installing a verified file", () => {
     expect(fs.readFileSync(path.join(dir, PREVIOUS_APPIMAGE_NAME))).toEqual(second);
     expect(fs.readdirSync(dir).sort()).toEqual(["StreamCleric.AppImage", PREVIOUS_APPIMAGE_NAME, "notes.txt"].sort());
     if (process.platform !== "win32") expect(fs.statSync(appImage).mode & 0o111).not.toBe(0);
+  });
+
+  it("remembers one Windows release version and ignores a URL in that file", async () => {
+    const dir = scratch();
+    expect(readPreviousReleaseVersion(dir)).toBeNull();
+    await rememberPreviousRelease(dir, CURRENT);
+    expect(readPreviousReleaseVersion(dir)).toBe(CURRENT);
+    const file = JSON.parse(fs.readFileSync(path.join(dir, "previous-release.json"), "utf8")) as Record<string, unknown>;
+    expect(file).toEqual({ version: CURRENT });
+    expect(JSON.stringify(file)).not.toContain("http");
+    await rememberPreviousRelease(dir, "https://evil.example/latest.yml");
+    expect(readPreviousReleaseVersion(dir)).toBe(CURRENT);
+    fs.writeFileSync(path.join(dir, "previous-release.json"), JSON.stringify({ version: "https://evil.example/latest.yml", url: "https://evil.example" }));
+    expect(readPreviousReleaseVersion(dir)).toBeNull();
+    await rememberPreviousRelease(dir, "0.19.0-beta.1");
+    expect(readPreviousReleaseVersion(dir)).toBeNull();
   });
 
   it("refuses restart when the previous copy cannot be written", () => {

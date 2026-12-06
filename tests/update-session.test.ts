@@ -266,11 +266,15 @@ describe("update transport", () => {
     fs.writeFileSync(installer, next);
     const sha512 = createHash("sha512").update(next).digest("base64");
     let installed = 0;
+    const remembered: string[] = [];
     const transport = updateTransport({
       kind: "nsis",
       version: CURRENT,
       appImage: null,
       quit: () => undefined,
+      rememberPrevious: (version) => {
+        remembered.push(version);
+      },
       updater: updaterStub({
         check: async () => ({
           isUpdateAvailable: true,
@@ -286,8 +290,10 @@ describe("update transport", () => {
     const got = await transport.download(() => undefined);
     await expect(transport.install({ ...got, bytes: Buffer.alloc(got.bytes.length, 3) }, quietStream())).rejects.toThrow(/SHA-512/);
     expect(installed).toBe(0);
+    expect(remembered).toEqual([]);
     await transport.install(got, quietStream());
     expect(installed).toBe(1);
+    expect(remembered).toEqual([CURRENT]);
   });
 });
 
@@ -349,6 +355,7 @@ describe("update settings", () => {
     expect(linuxHtml).toContain("Restart and update");
     expect(linuxHtml).toContain(obsUncheckedNote(quietStream()) ?? "");
     expect(linuxHtml).not.toContain("Download the DMG");
+    expect(linuxHtml).not.toContain("Open the previous release");
     expect(linuxHtml).not.toContain('data-setting="updateCheck"');
 
     const live = presentUpdate({
@@ -438,6 +445,25 @@ describe("update settings", () => {
     expect(windowsHtml).toContain("Windows protected your PC");
     expect(windowsHtml).toContain("Run anyway");
     expect(button(windowsHtml, "settings-update-restart")).not.toContain("disabled");
+    expect(windowsHtml).toContain(`The previous release is ${CURRENT}. The app does not download it.`);
+    expect(windowsHtml).toContain(`data-release-url="https://github.com/jay-conquers/stream-cleric/releases/tag/v${CURRENT}"`);
+    expect(windowsHtml).toContain("Open the previous release");
+    expect(windowsHtml).not.toContain("/releases/download/");
+
+    const rolled = presentUpdate({
+      version: "0.19.0",
+      mode: { kind: "nsis" },
+      phase: "idle",
+      remoteVersion: null,
+      message: "Check for updates looks at the GitHub release. Nothing downloads until Download is clicked.",
+      autoCheck: true,
+      live: quietStream(),
+      previousRelease: CURRENT,
+    });
+    const rolledHtml = render(settings, rolled);
+    expect(rolledHtml).toContain(`The previous release is ${CURRENT}.`);
+    expect(rolledHtml).not.toContain("The previous release is 0.19.0");
+    expect(rolledHtml).not.toContain("/releases/download/");
   });
 });
 
