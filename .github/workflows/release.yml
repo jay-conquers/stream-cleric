@@ -26,6 +26,8 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: node scripts/prepare-release.mjs --check-tag >> "$GITHUB_OUTPUT"
+      - name: Refuse signing before the certificates exist
+        run: node scripts/signing-plan.mjs --check
 
   appimage:
     needs: gate
