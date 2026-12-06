@@ -29,11 +29,16 @@ describe("emote image cache", () => {
     cache.prefetch("https://evil.example/track.png");
     cache.prefetch("http://cdn.betterttv.net/emote/x/1x");
     cache.prefetch("https://cdn.betterttv.net/emote/bttv1/1x");
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    const deadline = Date.now() + 2000;
+    let local: string | null = null;
+    while (Date.now() < deadline) {
+      local = cache.overlayUrl("https://cdn.betterttv.net/emote/bttv1/1x", 4777);
+      if (local) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     expect(seen.map((call) => call.url)).toEqual(["https://cdn.betterttv.net/emote/bttv1/1x"]);
     expect(seen[0]?.authorization).toBeNull();
     expect(seen[0]?.cookie).toBeNull();
-    const local = cache.overlayUrl("https://cdn.betterttv.net/emote/bttv1/1x", 4777);
     expect(local).toMatch(/^http:\/\/127\.0\.0\.1:4777\/emote\/[a-f0-9]{64}$/);
     const hash = local?.split("/").pop() ?? "";
     expect(cache.read(hash)?.type).toBe("image/png");
