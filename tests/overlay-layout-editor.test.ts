@@ -4,23 +4,27 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { OverlayLayouts } from "../src/main/overlay-layout";
-import { layoutShellScript } from "../src/main/redeems/combined-overlay";
+import { buildLayoutShell, layoutShellScript } from "../src/main/redeems/combined-overlay";
 import { buildAlertsPage } from "../src/main/redeems/overlay-page";
 import { AdoptConfirm } from "../src/renderer/components/ChatOverlayView";
 import { OverlayCanvas } from "../src/renderer/components/OverlayCanvas";
 import { chatBoxRect, customChatBox, normalizeChatOverlayFile } from "../src/shared/chat-overlay";
 import { ConfigGuard } from "../src/shared/config-guard";
 import {
+  DUPLICATE_REFUSAL,
   LIVE_DRAG_DEFAULT,
   MIN_WIDGET_PX,
   NUDGE_HINT,
+  ROTATE_HINT,
   UNDO_LIMIT,
   axisLockDelta,
   clampZoom,
   commitNumber,
   dragTransform,
+  duplicatePlan,
   emptyHistory,
   fitScale,
+  keptPixels,
   layerOrder,
   nudgeTransform,
   overlayKeyAction,
@@ -28,7 +32,11 @@ import {
   previewVolume,
   recordEdit,
   redoEdit,
+  reorderZ,
   resizeTransform,
+  rotateTransform,
+  scaledTransform,
+  snapBox,
   undoEdit,
   widgetLabel,
 } from "../src/shared/overlay-editor";
@@ -86,24 +94,30 @@ describe("overlay editor math", () => {
     let history = emptyHistory();
     for (let step = 0; step < UNDO_LIMIT + 5; step += 1) {
       history = recordEdit(history, {
+        kind: "transform",
         widgetId: "chat",
         before: { ...BOX, x: step },
         after: { ...BOX, x: step + 1 },
       });
     }
     expect(history.undo).toHaveLength(UNDO_LIMIT);
-    expect(history.undo[0]?.before.x).toBe(5);
+    const oldest = history.undo[0];
+    expect(oldest?.kind).toBe("transform");
+    if (oldest?.kind === "transform") expect(oldest.before.x).toBe(5);
     const undone = undoEdit(history);
-    expect(undone.edit?.before.x).toBe(UNDO_LIMIT + 4);
+    expect(undone.edit?.kind).toBe("transform");
+    if (undone.edit?.kind === "transform") expect(undone.edit.before.x).toBe(UNDO_LIMIT + 4);
     expect(undone.history.redo).toHaveLength(1);
     const again = recordEdit(undone.history, {
+      kind: "transform",
       widgetId: "chat",
       before: BOX,
       after: { ...BOX, x: 80 },
     });
     expect(again.redo).toEqual([]);
     const redone = redoEdit(undone.history);
-    expect(redone.edit?.after.x).toBe(UNDO_LIMIT + 5);
+    expect(redone.edit?.kind).toBe("transform");
+    if (redone.edit?.kind === "transform") expect(redone.edit.after.x).toBe(UNDO_LIMIT + 5);
     expect(overlayKeyAction({ ...keys, key: "z", metaKey: true })).toEqual({ type: "undo" });
     expect(overlayKeyAction({ ...keys, key: "z", ctrlKey: true, shiftKey: true })).toEqual({ type: "redo" });
     expect(overlayKeyAction({ ...keys, key: "y", ctrlKey: true })).toEqual({ type: "redo" });
@@ -122,6 +136,78 @@ describe("overlay editor math", () => {
     expect(previewVolume("editor=1&preset=vertical", 0.8)).toBe(0);
     expect(previewVolume("?preset=vertical", 0.4)).toBe(0.4);
     expect(previewVolume("", 1)).toBe(1);
+  });
+});
+
+describe("snap, rotation, stack, and resolution math", () => {
+  const box = { x: 6, y: 40, width: 100, height: 80, rotation: 0 };
+  const canvas: {
+    canvasWidth: number;
+    canvasHeight: number;
+    grid: number;
+    snap: boolean;
+    axisLock: "x" | "y" | null;
+    mode: "move";
+  } = { canvasWidth: 1920, canvasHeight: 1080, grid: 1, snap: true, axisLock: null, mode: "move" };
+
+  it("snaps within 6 px and leaves a 7 px gap alone", () => {
+    const hit = snapBox({ ...canvas, box, others: [] });
+    expect(hit.transform.x).toBe(0);
+    expect(hit.guides).toContainEqual({ axis: "x", at: 0 });
+    const miss = snapBox({ ...canvas, box: { ...box, x: 7 }, others: [] });
+    expect(miss.transform.x).toBe(7);
+    expect(miss.guides.some((guide) => guide.axis === "x")).toBe(false);
+    const other = { transform: { x: 200, y: 0, width: 100, height: 40, rotation: 0 }, hidden: false };
+    const near = snapBox({ ...canvas, box: { ...box, x: 294 }, others: [other] });
+    expect(near.transform.x).toBe(300);
+    const far = snapBox({ ...canvas, box: { ...box, x: 293 }, others: [other] });
+    expect(far.transform.x).toBe(293);
+    const hidden = snapBox({ ...canvas, box: { ...box, x: 294 }, others: [{ ...other, hidden: true }] });
+    expect(hidden.transform.x).toBe(294);
+  });
+
+  it("snaps to the grid when no guide is within 6 px, and a locked widget stays a target", () => {
+    const gridded = snapBox({ ...canvas, grid: 8, box: { ...box, x: 10 }, others: [] });
+    expect(gridded.transform.x).toBe(8);
+    expect(gridded.guides).toEqual([]);
+    const locked = { transform: { x: 200, y: 0, width: 100, height: 40, rotation: 0 }, hidden: false };
+    expect(snapBox({ ...canvas, box: { ...box, x: 294 }, others: [locked] }).transform.x).toBe(300);
+    const off = snapBox({ ...canvas, snap: false, box: { ...box, x: 6 }, others: [] });
+    expect(off.transform).toMatchObject({ x: 6 });
+    expect(off.guides).toEqual([]);
+    const shift = snapBox({ ...canvas, axisLock: "x", box: { ...box, x: 6, y: 6 }, others: [] });
+    expect(shift.transform.x).toBe(0);
+    expect(shift.transform.y).toBe(6);
+    const sideways = snapBox({ ...canvas, grid: 8, box: { ...box, x: 6, y: 220 }, others: [], axes: { x: true, y: false } });
+    expect(sideways.transform).toMatchObject({ x: 0, y: 220 });
+    expect(sideways.guides).toContainEqual({ axis: "x", at: 0 });
+  });
+
+  it("rotates by 15 and by 1, reorders z, and scales everything except alerts", () => {
+    expect(rotateTransform(box, 15).rotation).toBe(15);
+    expect(rotateTransform({ ...box, rotation: 170 }, 15).rotation).toBe(-175);
+    expect(overlayKeyAction({ ...keys, key: "]" })).toEqual({ type: "rotate", degrees: 15 });
+    expect(overlayKeyAction({ ...keys, key: "[", shiftKey: true })).toEqual({ type: "rotate", degrees: -1 });
+    expect(overlayKeyAction({ ...keys, key: "d", metaKey: true })).toEqual({ type: "duplicate" });
+    expect(commitNumber(box, "rotation", "90", false)?.rotation).toBe(90);
+    const rows = [{ id: "chat", z: 1 }, { id: "alerts", z: 2 }, { id: "speech", z: 3 }];
+    expect(reorderZ(rows, "chat", "forward").find((row) => row.id === "chat")?.z).toBe(2);
+    expect(reorderZ(rows, "chat", "front").at(-1)).toMatchObject({ id: "chat", z: 3 });
+    expect(reorderZ(rows, "speech", "back")[0]).toMatchObject({ id: "speech", z: 1 });
+    const chat = { type: "builtin.chat", transform: { x: 1632, y: 0, width: 288, height: 1080, rotation: 10 } };
+    const alerts = { type: "builtin.alerts", transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 } };
+    expect(scaledTransform(chat, { width: 1920, height: 1080 }, { width: 1280, height: 720 })).toMatchObject({
+      x: 1088, y: 0, width: 192, height: 720, rotation: 10,
+    });
+    expect(scaledTransform(alerts, { width: 1920, height: 1080 }, { width: 1280, height: 720 })).toEqual({
+      x: 0, y: 0, width: 1280, height: 720, rotation: 0,
+    });
+    expect(keptPixels(chat, { width: 1280, height: 720 })).toEqual(chat.transform);
+    expect(keptPixels(alerts, { width: 1280, height: 720 })).toEqual({ x: 0, y: 0, width: 1280, height: 720, rotation: 0 });
+    expect(duplicatePlan({ type: "builtin.chat", name: "Chat", transform: box, z: 1 })).toEqual({ ok: false, message: DUPLICATE_REFUSAL });
+    expect(duplicatePlan({ type: "label", name: "Title", transform: box, z: 4 })).toMatchObject({
+      ok: true, name: "Title copy", z: 5, transform: { x: 30, y: 64 },
+    });
   });
 });
 
@@ -151,6 +237,10 @@ describe("overlay canvas", () => {
       onCommit: async () => undefined,
       onPreview: () => undefined,
       onSettle: () => undefined,
+      onPresence: async () => undefined,
+      onStack: async () => undefined,
+      onCanvas: async () => undefined,
+      onDuplicate: async () => undefined,
     };
     const chatHtml = renderToStaticMarkup(createElement(OverlayCanvas, { ...props, initialSelectedId: chat.id }));
     expect(chatHtml).toContain('tabindex="0"');
@@ -161,6 +251,12 @@ describe("overlay canvas", () => {
     expect(chatHtml).toContain('data-testid="resize-se"');
     expect(chatHtml).toContain('data-testid="resize-nw"');
     expect(chatHtml).toContain(NUDGE_HINT);
+    expect(chatHtml).toContain(ROTATE_HINT);
+    expect(chatHtml).toContain(">Rotation<");
+    expect(chatHtml).toContain('data-testid="snap" checked=""');
+    expect(chatHtml).toContain('data-testid="guides" checked=""');
+    expect(chatHtml).toContain(">Forward<");
+    expect(chatHtml).toContain('data-testid="lock-builtin.alerts" disabled=""');
     expect(chatHtml).toContain('aria-label="Alerts, locked"');
     expect(chatHtml).not.toMatch(/data-testid="live-drag"[^>]*checked/);
     const alertsHtml = renderToStaticMarkup(createElement(OverlayCanvas, { ...props, initialSelectedId: alerts.id }));
@@ -240,10 +336,42 @@ describe("overlay canvas", () => {
     expect(speech.cardY).toBe(cardPercentsFromSpeech(spoken).cardY);
     expect(speech.cardWidth).toBe(cardPercentsFromSpeech(spoken).cardWidth);
     expect(layouts.screen().layout?.widgets.find((widget) => widget.id === speechWidget.id)?.transform).toMatchObject(spoken);
+    await layouts.commitWidget(speechWidget.id, { ...spoken, rotation: 12 });
+    await layouts.followSpeech();
+    expect(layouts.screen().layout?.widgets.find((widget) => widget.id === speechWidget.id)?.transform.rotation).toBe(12);
 
     const untouched = fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8");
     await expect(layouts.commitWidget(alertsWidget.id, { x: 10, y: 10, width: 100, height: 100, rotation: 0 })).rejects.toThrow(/full canvas/);
     expect(fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8")).toBe(untouched);
+
+    const turned = { ...moved, rotation: 15 };
+    await layouts.commitWidget(chatWidget.id, turned);
+    expect(layouts.screen().layout?.widgets.find((widget) => widget.id === chatWidget.id)?.transform.rotation).toBe(15);
+    expect(chat.presets[0]?.box).toEqual(customChatBox({ left: 40, top: 12, width: 400, height: 500 }));
+
+    await layouts.patchPresence(chatWidget.id, { locked: true });
+    await expect(layouts.commitWidget(chatWidget.id, { ...turned, x: 80 })).rejects.toThrow(/Unlock/);
+    await layouts.patchPresence(chatWidget.id, { locked: false });
+    await layouts.patchPresence(alertsWidget.id, { locked: false, hidden: true });
+    const hiddenAlerts = layouts.screen().layout?.widgets.find((widget) => widget.id === alertsWidget.id);
+    expect(hiddenAlerts?.locked).toBe(true);
+    expect(hiddenAlerts?.hidden).toBe(true);
+    const shell = buildLayoutShell({ alertsHtml: "<p>alerts</p>", message: { type: "layout", transition: "cut", layout: layouts.screen().layout! } });
+    expect(shell).toContain('class="alerts-hidden"');
+
+    const order = reorderZ(
+      (layouts.screen().layout?.widgets ?? []).map((widget) => ({ id: widget.id, z: widget.z })),
+      chatWidget.id,
+      "front",
+    );
+    await layouts.saveStack(order);
+    const stacked = layouts.screen().layout?.widgets ?? [];
+    expect(Math.max(...stacked.map((widget) => widget.z))).toBe(stacked.find((widget) => widget.id === chatWidget.id)?.z);
+
+    await layouts.setCanvas({ snap: false, guides: false });
+    expect(layouts.screen().layout?.snap).toBe(false);
+    expect(layouts.screen().layout?.guides).toBe(false);
+    expect(() => layouts.duplicate(chatWidget.id)).toThrow(DUPLICATE_REFUSAL);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

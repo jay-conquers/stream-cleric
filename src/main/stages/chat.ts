@@ -289,6 +289,22 @@ export class ChatOverlayEngine {
     this.layouts.settle();
   }
 
+  patchOverlayWidget(widgetId: string, patch: { locked?: boolean; hidden?: boolean }): Promise<OverlayLayoutScreen> {
+    return this.layouts.patchPresence(widgetId, patch);
+  }
+
+  saveOverlayStack(order: { id: string; z: number }[]): Promise<OverlayLayoutScreen> {
+    return this.layouts.saveStack(order);
+  }
+
+  setOverlayCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<OverlayLayoutScreen> {
+    return this.layouts.setCanvas(patch);
+  }
+
+  duplicateOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen> {
+    this.layouts.duplicate(widgetId);
+  }
+
   private overlayPage(url: URL): string {
     const layer = overlayLayer(url.searchParams.get("layer"));
     const preset = url.searchParams.get("preset") ?? "";
