@@ -44,7 +44,7 @@ export class BotEditing extends BotState {
   }
 
 
-  importConfig(payload: unknown): void {
+  importConfig(payload: unknown): Promise<void> {
     const row = asRecord(payload) ?? {};
     const commands = Array.isArray(row.commands) ? row.commands.map(normalizeCommand).filter((item): item is BotCommand => item !== null) : this.file.commands;
     const timers = Array.isArray(row.timers) ? row.timers.map(normalizeTimer).filter((item): item is BotTimer => item !== null) : this.file.timers;
@@ -55,11 +55,11 @@ export class BotEditing extends BotState {
     const thanks = row.thanks ? normalizeThanks(row.thanks) : this.file.thanks;
     const shoutout = row.shoutout ? normalizeShoutout(row.shoutout) : this.file.shoutout;
     const hooks = Array.isArray(row.hooks) ? normalizeHooks(row.hooks) : this.file.hooks;
-    this.file = this.store.saveConfig({ ...this.file, commands, timers, filters, channelLogin, broadcasterId, quotes, thanks, shoutout, hooks });
+    return this.rememberConfig({ ...this.file, commands, timers, filters, channelLogin, broadcasterId, quotes, thanks, shoutout, hooks });
   }
 
 
-  importTokens(payload: unknown): void {
+  importTokens(payload: unknown): Promise<void> {
     const row = asRecord(payload) ?? {};
     if (typeof row.accessToken !== "string" || typeof row.refreshToken !== "string" || typeof row.userId !== "string" || typeof row.login !== "string") {
       throw new Error("That token file is missing the bot session.");
@@ -73,32 +73,35 @@ export class BotEditing extends BotState {
       userId: row.userId,
       login: row.login,
     };
-    this.store.saveTokens(this.tokens);
-    void this.connect();
+    const pending = this.store.saveTokens(this.tokens);
+    return pending.then(() => {
+      void this.connect();
+    });
   }
 
 
-  importYoutubeTokens(payload: unknown): void {
+  importYoutubeTokens(payload: unknown): Promise<void> {
     const tokens = readYoutubeTokens(payload);
     if (!tokens) throw new Error("That token file is missing the YouTube session.");
     this.youtubeTokens = tokens;
-    this.store.saveYoutubeTokens(tokens);
+    const pending = this.store.saveYoutubeTokens(tokens);
     this.deps.onAccountsChanged?.();
     void this.registry.get("youtube")?.reconnect();
+    return pending;
   }
 
 
-  saveGoogleClient(input: unknown): void {
+  saveGoogleClient(input: unknown): Promise<void> {
     const row = asRecord(input) ?? {};
     const current = this.store.loadGoogleClient();
     const clientId = typeof row.clientId === "string" ? row.clientId.trim() : current.clientId;
     const clientSecret = typeof row.clientSecret === "string" ? row.clientSecret : "";
     if (!clientId) throw new Error("Add a Google client ID.");
-    this.store.saveGoogleClient({ clientId, clientSecret });
+    return this.store.saveGoogleClient({ clientId, clientSecret });
   }
 
 
-  saveCommand(input: unknown): void {
+  saveCommand(input: unknown): Promise<void> {
     const command = normalizeCommand(input);
     if (!command) throw new Error("That command needs a name and a response.");
     const index = this.file.commands.findIndex((item) => item.id === command.id || item.name === command.name);
@@ -115,16 +118,16 @@ export class BotEditing extends BotState {
         platforms: row && "platforms" in row ? command.platforms : previous?.platforms ?? command.platforms,
       };
     } else commands.push(command);
-    this.file = this.store.saveConfig({ ...this.file, commands });
+    return this.rememberConfig({ ...this.file, commands });
   }
 
 
-  deleteCommand(id: string): void {
-    this.file = this.store.saveConfig({ ...this.file, commands: this.file.commands.filter((item) => item.id !== id) });
+  deleteCommand(id: string): Promise<void> {
+    return this.rememberConfig({ ...this.file, commands: this.file.commands.filter((item) => item.id !== id) });
   }
 
 
-  saveHook(input: unknown): void {
+  saveHook(input: unknown): Promise<void> {
     const hook = normalizeHook(input);
     if (!hook) throw new Error("A hook needs a name, a command such as !ask, and an https address. http is only allowed for localhost.");
     const row = asRecord(input);
@@ -140,12 +143,12 @@ export class BotEditing extends BotState {
         keywords: Array.isArray(row?.keywords) ? hook.keywords : previous?.keywords ?? hook.keywords,
       };
     } else hooks.push(hook);
-    this.file = this.store.saveConfig({ ...this.file, hooks: hooks.slice(0, 20) });
+    return this.rememberConfig({ ...this.file, hooks: hooks.slice(0, 20) });
   }
 
 
-  deleteHook(id: string): void {
-    this.file = this.store.saveConfig({ ...this.file, hooks: this.file.hooks.filter((item) => item.id !== id) });
+  deleteHook(id: string): Promise<void> {
+    return this.rememberConfig({ ...this.file, hooks: this.file.hooks.filter((item) => item.id !== id) });
   }
 
 
@@ -167,18 +170,18 @@ export class BotEditing extends BotState {
   }
 
 
-  saveExtras(input: unknown): void {
+  saveExtras(input: unknown): Promise<void> {
     const row = asRecord(input) ?? {};
     const thanks = "thanks" in row ? normalizeThanks(row.thanks) : this.file.thanks;
     const shoutout = "shoutout" in row ? normalizeShoutout(row.shoutout) : this.file.shoutout;
     let quotes = this.file.quotes;
     if (Array.isArray(row.quotes)) quotes = row.replaceQuotes === true ? normalizeQuotes(row.quotes) : importQuoteList(row.quotes, this.file.quotes);
-    this.file = this.store.saveConfig({ ...this.file, thanks, shoutout, quotes });
+    return this.rememberConfig({ ...this.file, thanks, shoutout, quotes });
   }
 
   /** A notice the desk already kept (toggle on, not a duplicate). The bot may thank them. */
 
-  saveTimer(input: unknown, now = Date.now()): void {
+  saveTimer(input: unknown, now = Date.now()): Promise<void> {
     const timer = normalizeTimer(input);
     if (!timer) throw new Error("That timer needs a name and at least one message.");
     const row = asRecord(input);
@@ -188,7 +191,7 @@ export class BotEditing extends BotState {
     if (index < 0 && !explicitId) index = timers.findIndex((item) => item.name.toLowerCase() === timer.name.toLowerCase());
     if (index >= 0) {
       const previous = timers[index];
-      if (!previous) return;
+      if (!previous) return Promise.resolve();
       const messagesChanged = previous.messages.join("\n") !== timer.messages.join("\n");
       const liveTimingChanged = previous.intervalSec !== timer.intervalSec || previous.minChatLines !== timer.minChatLines || previous.mode !== timer.mode;
       const offlineTimingChanged =
@@ -206,21 +209,21 @@ export class BotEditing extends BotState {
         platforms: row && "platforms" in row ? timer.platforms : previous.platforms,
       };
     } else timers.push(timer);
-    this.file = this.store.saveConfig({ ...this.file, timers });
+    return this.rememberConfig({ ...this.file, timers });
   }
 
 
-  deleteTimer(id: string): void {
-    this.file = this.store.saveConfig({ ...this.file, timers: this.file.timers.filter((item) => item.id !== id) });
+  deleteTimer(id: string): Promise<void> {
+    return this.rememberConfig({ ...this.file, timers: this.file.timers.filter((item) => item.id !== id) });
   }
 
 
-  saveFilters(input: unknown): void {
+  saveFilters(input: unknown): Promise<void> {
     const row = asRecord(input) ?? {};
     const links = asRecord(row.links);
     const caps = asRecord(row.caps);
     const symbols = asRecord(row.symbols);
-    this.file = this.store.saveConfig({
+    return this.rememberConfig({
       ...this.file,
       filters: normalizeFilters({
         ...this.file.filters,
@@ -253,18 +256,18 @@ export class BotEditing extends BotState {
     ]);
     if (!commandsRes.ok) throw new Error("StreamElements did not return commands.");
     const imported = importStreamElements(await commandsRes.json(), timersRes.ok ? await timersRes.json() : []);
-    this.mergeImport(imported.commands, imported.timers);
+    await this.mergeImport(imported.commands, imported.timers);
     this.deps.log("info", "imported streamelements bot data", { commands: String(imported.commands.length), timers: String(imported.timers.length) });
   }
 
 
-  importJson(payload: unknown): void {
+  importJson(payload: unknown): Promise<void> {
     const imported = importStreamElements(payload, payload);
     const row = asRecord(payload) ?? {};
     const commands = imported.commands.length ? imported.commands : (Array.isArray(row.commands) ? row.commands.map(normalizeCommand).filter((item): item is BotCommand => item !== null) : []);
     const timers = imported.timers.length ? imported.timers : (Array.isArray(row.timers) ? row.timers.map(normalizeTimer).filter((item): item is BotTimer => item !== null) : []);
     if (commands.length === 0 && timers.length === 0) throw new Error("That JSON did not contain commands or timers.");
-    this.mergeImport(commands, timers);
+    return this.mergeImport(commands, timers);
   }
 
 
@@ -272,7 +275,7 @@ export class BotEditing extends BotState {
    * Add commands and timers whose names are not already saved.
    * An existing command or timer is left as it is, including its response.
    */
-  addImported(payload: unknown): { commandsAdded: number; timersAdded: number; skipped: string[] } {
+  addImported(payload: unknown): Promise<{ commandsAdded: number; timersAdded: number; skipped: string[] }> {
     const row = asRecord(payload) ?? {};
     const commands = Array.isArray(row.commands)
       ? row.commands.map(normalizeCommand).filter((item): item is BotCommand => item !== null && item.response.trim().length > 0).slice(0, 200)
@@ -301,23 +304,22 @@ export class BotEditing extends BotState {
       haveTimers.add(timer.name.toLowerCase());
       addTimers.push(timer);
     }
-    if (addCommands.length > 0 || addTimers.length > 0) {
-      this.file = this.store.saveConfig({
-        ...this.file,
-        commands: [...this.file.commands, ...addCommands],
-        timers: [...this.file.timers, ...addTimers],
-      });
-    }
-    return { commandsAdded: addCommands.length, timersAdded: addTimers.length, skipped };
+    const result = { commandsAdded: addCommands.length, timersAdded: addTimers.length, skipped };
+    if (addCommands.length === 0 && addTimers.length === 0) return Promise.resolve(result);
+    return this.rememberConfig({
+      ...this.file,
+      commands: [...this.file.commands, ...addCommands],
+      timers: [...this.file.timers, ...addTimers],
+    }).then(() => result);
   }
 
 
-  protected mergeImport(commands: BotCommand[], timers: BotTimer[]): void {
+  protected mergeImport(commands: BotCommand[], timers: BotTimer[]): Promise<void> {
     const names = new Set(commands.map((command) => command.name));
     const kept = this.file.commands.filter((command) => !names.has(command.name));
     const timerNames = new Set(timers.map((timer) => timer.name));
     const keptTimers = this.file.timers.filter((timer) => !timerNames.has(timer.name));
-    this.file = this.store.saveConfig({ ...this.file, commands: [...kept, ...commands], timers: [...keptTimers, ...timers] });
+    return this.rememberConfig({ ...this.file, commands: [...kept, ...commands], timers: [...keptTimers, ...timers] });
   }
 
 }

@@ -35,16 +35,17 @@ export function readSoundTimers(dir: string, guard: ConfigGuard = defaultConfigG
   return { config: parsed.config, refused: false, message: "" };
 }
 
-export function writeSoundTimers(dir: string, config: SoundTimersConfig, guard: ConfigGuard = defaultConfigGuard): SoundTimersDisk {
+export function writeSoundTimers(dir: string, config: SoundTimersConfig, guard: ConfigGuard = defaultConfigGuard): Promise<SoundTimersDisk> {
   const file = soundTimersFile(dir);
   const current = guard.readUserJson(file, { using: "no sound timers" });
   if (current.kind === "blocked" || current.kind === "corrupt") {
     throw new Error(current.notice);
   }
   if (current.kind === "ok" && newer(current.value)) throw new Error(NEWER);
-  writePrivateJson(file, config);
-  guard.markReplaced(file);
-  return readSoundTimers(dir, guard);
+  return writePrivateJson(file, config).then(() => {
+    guard.markReplaced(file);
+    return readSoundTimers(dir, guard);
+  });
 }
 
 function newer(raw: unknown): boolean {

@@ -23,11 +23,11 @@ describe("appearance", () => {
     expect(resolveAppearance("system", false)).toBe("light");
   });
 
-  it("keeps a saved choice and ignores a value that is not one of the three", () => {
+  it("keeps a saved choice and ignores a value that is not one of the three", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-appearance-"));
     const store = new SettingsStore(dir);
     expect(store.load().appearance).toBe("dark");
-    expect(store.update({ appearance: "system" }).appearance).toBe("system");
+    expect((await store.update({ appearance: "system" })).appearance).toBe("system");
     const file = JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")) as { appearance: string };
     expect(file.appearance).toBe("system");
     expect(new SettingsStore(dir).load().appearance).toBe("system");

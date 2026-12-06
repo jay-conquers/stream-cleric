@@ -216,7 +216,7 @@ describe("sound timer playback", () => {
     const started = await start(dir);
     closers.push(started.close);
     const alerts = await listen(started.port, "/ws/alerts");
-    const saved = started.engine.saveTimer({
+    const saved = await started.engine.saveTimer({
       name: "Farts",
       enabled: true,
       filePaths: [missing, wav],
@@ -224,7 +224,7 @@ describe("sound timer playback", () => {
       minMinutes: 0.01,
       maxMinutes: 0.01,
     });
-    started.engine.saveAudio({ volume: 0.4 });
+    await started.engine.saveAudio({ volume: 0.4 });
     started.engine.setLive(true);
     const body = await alerts.nextPlay();
     const frame = JSON.parse(body) as { type: string; volume: number; id: string };
@@ -248,7 +248,7 @@ describe("sound timer playback", () => {
     const started = await start(dir);
     closers.push(started.close);
     const timers = await listen(started.port, "/ws/alerts");
-    started.engine.saveTimer({
+    await started.engine.saveTimer({
       name: "Late",
       enabled: true,
       filePaths: [wav],
@@ -284,7 +284,7 @@ describe("sound timer playback", () => {
     engine = started.engine;
     closers.push(started.close);
     const timers = await listen(started.port, "/ws/alerts");
-    started.engine.saveTimer({
+    await started.engine.saveTimer({
       name: "Hold",
       enabled: true,
       filePaths: [wav],
@@ -307,7 +307,7 @@ describe("sound timer playback", () => {
     const started = await start(dir);
     closers.push(started.close);
     const timers = await listen(started.port, "/ws/alerts");
-    const saved = started.engine.saveTimer({
+    const saved = await started.engine.saveTimer({
       name: "Empty",
       enabled: true,
       filePaths: [path.join(dir, "nope.wav")],
@@ -321,7 +321,7 @@ describe("sound timer playback", () => {
     expect(timers.plays).toEqual([]);
     expect(started.log.lines.some((line) => line.includes("reason") && line.includes("missing"))).toBe(true);
     started.engine.setLive(false);
-    const withFile = started.engine.saveTimer({
+    const withFile = await started.engine.saveTimer({
       id: saved.timers[0]?.id,
       name: "Empty",
       enabled: false,
@@ -347,8 +347,8 @@ describe("sound timer playback", () => {
     const started = await start(dir);
     closers.push(started.close);
     const alerts = await listen(started.port, "/ws/alerts");
-    started.engine.saveAudio({ volume: 0.35 });
-    const saved = started.engine.saveTimer({
+    await started.engine.saveAudio({ volume: 0.35 });
+    const saved = await started.engine.saveTimer({
       name: "Tagged",
       enabled: true,
       filePaths: [file],
@@ -386,8 +386,8 @@ describe("sound timer playback", () => {
     const started = await start(dir);
     closers.push(started.close);
     const alerts = await listen(started.port, "/ws/alerts");
-    const saved = started.engine.saveAudio({ volume: 0.25 });
-    const row = started.engine.saveTimer({
+    const saved = await started.engine.saveAudio({ volume: 0.25 });
+    const row = await started.engine.saveTimer({
       name: "Local",
       enabled: true,
       filePaths: [wav],

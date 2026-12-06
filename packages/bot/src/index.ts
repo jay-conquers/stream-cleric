@@ -2,6 +2,7 @@ import path from "node:path";
 import { BotService, type BotSnapshot, type ChannelTokenBridge } from "./service.ts";
 import { startHttp } from "./http.ts";
 import type { ConfigGuard } from "../../../src/shared/config-guard.ts";
+import { flushDurableWrites } from "../../../src/shared/durable-write.ts";
 import { BotStore } from "./store.ts";
 
 export type { BotSnapshot, BotLoginPrompt, PlatformSection } from "./service.ts";
@@ -46,7 +47,7 @@ export async function startBot(options: {
     youtubeReader: options.youtubeReader,
   });
   if (options.bridge) service.setChannelTokenBridge(options.bridge);
-  if (options.enabledPlatforms) service.rememberEnabledPlatforms(options.enabledPlatforms);
+  if (options.enabledPlatforms) await service.rememberEnabledPlatforms(options.enabledPlatforms);
   let httpServer: Awaited<ReturnType<typeof startHttp>> | null = null;
   let lastError: unknown;
   const attempts = options.strictPort ? 1 : 10;
@@ -71,6 +72,9 @@ export async function startBot(options: {
     service,
     port: httpServer.port,
     snapshot: () => service.snapshot(httpServer.port),
-    close: () => httpServer.close(),
+    close: async () => {
+      await httpServer.close();
+      await flushDurableWrites();
+    },
   };
 }

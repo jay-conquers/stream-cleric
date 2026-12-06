@@ -33,7 +33,7 @@ async function main(): Promise<void> {
       console.log(`${new Date().toISOString()} ${level} ${message}`);
     },
   });
-  bot.service.setIdentity({
+  await bot.service.setIdentity({
     channelLogin: readBrandEnv("BOT_CHANNEL") || undefined,
     broadcasterId: readBrandEnv("BOT_BROADCASTER_ID") || undefined,
     youtubeChannelId: readBrandEnv("BOT_YOUTUBE_CHANNEL") || undefined,
@@ -43,6 +43,21 @@ async function main(): Promise<void> {
   console.log(`${brand.slug} bot portal ${snap.portalUrl}`);
   console.log(`Twitch redirect ${snap.redirectUri}`);
   console.log(`YouTube redirect ${snap.youtubeRedirectUri}`);
+  let closing = false;
+  const shutdown = () => {
+    if (closing) return;
+    closing = true;
+    void bot.close().then(
+      () => process.exit(0),
+      (err: unknown) => {
+        console.error(err instanceof Error ? err.message : "Could not finish saving.");
+        process.exit(0);
+      },
+    );
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+  if (process.platform === "win32") process.on("SIGBREAK", shutdown);
 }
 
 void main();

@@ -3,14 +3,16 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { hashSessionId, PortalSessions } from "../packages/bot/src/portal-sessions";
+import { flushDurableWrites } from "../src/shared/durable-write";
 
 describe("portal session file", () => {
-  it("stores a hash and drops a broken file", () => {
+  it("stores a hash and drops a broken file", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-sessions-"));
     const file = path.join(dir, "portal-sessions.json");
     const secret = "session-secret-test";
     const saved = new PortalSessions(file, 1_000);
     const cookie = saved.issue({ userId: "42", login: "examplechannel", role: "owner" }, 1_000, secret);
+    await flushDurableWrites();
     const id = cookie.split(".")[0] ?? "";
     const text = fs.readFileSync(file, "utf8");
     expect(text).toContain(hashSessionId(id));

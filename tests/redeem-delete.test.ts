@@ -98,7 +98,7 @@ describe("delete a redeem", () => {
     expect(saved(dir).hidden).toEqual([{ id: OTHER.id, title: OTHER.title }]);
     const again = await engine.refresh();
     expect(again.rewards.map((row) => row.id)).not.toContain(OTHER.id);
-    const imported = engine.applyImported([], [{ id: OTHER.id, title: OTHER.title }]);
+    const imported = await engine.applyImported([], [{ id: OTHER.id, title: OTHER.title }]);
     expect(imported.added).toBe(0);
     expect(engine.snapshot().rewards.map((row) => row.id)).not.toContain(OTHER.id);
     const restored = await engine.restoreHiddenReward(OTHER.id);

@@ -34,7 +34,7 @@ function tempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "cleric-settings-screen-"));
 }
 
-function loadSettings(patch: Record<string, unknown> = {}): Settings {
+async function loadSettings(patch: Record<string, unknown> = {}): Promise<Settings> {
   const store = new SettingsStore(tempDir());
   return store.update({
     platforms: { confirmed: true, enabled: ["twitch", "youtube", "kick"], kickAcknowledged: true },
@@ -91,8 +91,9 @@ const FORM_KEYS = [
   "youtubeChannelId",
 ] as const;
 
+const settings = await loadSettings();
+
 describe("settings screen sections", () => {
-  const settings = loadSettings();
   const html = htmlFor(settings);
 
   it("lists every section in the nav and in the page, in the same order", () => {
@@ -336,9 +337,9 @@ describe("settings screen sections", () => {
     expect(platforms).not.toContain("This login is missing a permission. Log out and log in again to grant it.");
   });
 
-  it("hides Twitch and Kick controls when those platforms are off, and still locks Chat", () => {
+  it("hides Twitch and Kick controls when those platforms are off, and still locks Chat", async () => {
     const youtubeOnly = htmlFor(
-      loadSettings({
+      await loadSettings({
         platforms: { confirmed: true, enabled: ["youtube"], kickAcknowledged: false },
         twitchClientId: "",
         twitchChannel: "",
@@ -360,7 +361,7 @@ describe("settings screen sections", () => {
 });
 
 describe("settings form keys", () => {
-  it("saves the same settings.json keys the old form wrote", () => {
+  it("saves the same settings.json keys the old form wrote", async () => {
     const feed = defaultFeed();
     feed.emotes.bttv = false;
     feed.notices.sub = false;
@@ -388,7 +389,7 @@ describe("settings form keys", () => {
     expect(NOTICE_KINDS.every((kind) => patch.feed?.notices[kind] !== undefined)).toBe(true);
 
     const dir = tempDir();
-    const saved = new SettingsStore(dir).update(patch);
+    const saved = await new SettingsStore(dir).update(patch);
     const file = JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")) as Record<string, unknown>;
     expect(file.twitchClientId).toBe("client1234567890");
     expect(file.twitchChannel).toBe("examplechannel");
@@ -419,8 +420,8 @@ describe("settings form keys", () => {
     expect(source).not.toContain("jeeves");
   });
 
-  it("lights Save only when a stored field changes, and goes clean when that change is undone", () => {
-    const settings = loadSettings();
+  it("lights Save only when a stored field changes, and goes clean when that change is undone", async () => {
+    const settings = await loadSettings();
     const draft = settingsFormFromSettings(settings);
     expect(settingsFormDirty(settings, draft)).toBe(false);
     expect(settingsFormDirty(settings, { ...draft, twitchChannel: "  ExampleChannel  " })).toBe(false);
@@ -437,7 +438,7 @@ describe("settings form keys", () => {
     expect(settingsFormDirty(settings, draft)).toBe(false);
 
     const dir = tempDir();
-    const saved = new SettingsStore(dir).update(settingsFormPatch({ ...draft, chatAlert: { ...draft.chatAlert, outputDeviceId: "desk-speakers" } }));
+    const saved = await new SettingsStore(dir).update(settingsFormPatch({ ...draft, chatAlert: { ...draft.chatAlert, outputDeviceId: "desk-speakers" } }));
     expect(saved.chatAlert.outputDeviceId).toBe("desk-speakers");
     expect(settingsFormDirty(saved, settingsFormFromSettings(saved))).toBe(false);
     expect(settingsFormDirty(saved, { ...settingsFormFromSettings(saved), chatAlert: { ...saved.chatAlert, outputDeviceId: "" } })).toBe(true);

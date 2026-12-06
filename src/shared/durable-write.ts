@@ -1,0 +1,221 @@
+import fs from "node:fs";
+import path from "node:path";
+import { chmodPrivateAsync } from "./private-mode.ts";
+
+/**
+ * Settings and config saves must not run on the JavaScript thread.
+ * Electron's main process uses that thread for the window, so a synchronous
+ * fsync during a disk stall freezes the whole UI.
+ *
+ * `fs.promises` runs the blocking calls on libuv's thread pool. Saves for one
+ * file stay in order. A save that arrives while one is already queued replaces
+ * that queued payload, so a burst keeps the latest bytes and cannot overwrite
+ * them with an older copy. Exclusive creates (backup copies) are not coalesced.
+ */
+
+export interface DurableRequest {
+  file: string;
+  data: Buffer;
+  exclusive: boolean;
+}
+
+export type DurablePerformer = (request: DurableRequest) => Promise<void>;
+
+interface Waiter {
+  resolve: () => void;
+  reject: (err: unknown) => void;
+}
+
+interface Job {
+  file: string;
+  data: Buffer;
+  exclusive: boolean;
+  waiters: Waiter[];
+}
+
+interface Lane {
+  inflight: boolean;
+  queue: Job[];
+}
+
+export interface FileOpener {
+  write(data: Buffer, offset?: number): Promise<{ bytesWritten: number }>;
+  sync(): Promise<void>;
+  close(): Promise<void>;
+}
+
+/** Disk operations behind an atomic or exclusive save. Tests pass a fake. */
+export interface DiskOps {
+  mkdir(dir: string): Promise<void>;
+  open(file: string, flags: string, mode: number): Promise<FileOpener>;
+  chmod(file: string, mode: number): Promise<void>;
+  rename(from: string, to: string): Promise<void>;
+}
+
+const lanes = new Map<string, Lane>();
+const inflight = new Set<Promise<void>>();
+const barriers = new Map<string, Promise<void>>();
+
+const nodeOps: DiskOps = {
+  async mkdir(dir: string): Promise<void> {
+    await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+    await chmodPrivateAsync(dir, 0o700);
+  },
+  async open(file: string, flags: string, mode: number): Promise<FileOpener> {
+    const handle = await fs.promises.open(file, flags, mode);
+    return {
+      write: (data, offset) => handle.write(data, offset),
+      sync: () => handle.sync(),
+      close: () => handle.close(),
+    };
+  },
+  chmod: (file, mode) => chmodPrivateAsync(file, mode),
+  rename: (from, to) => fs.promises.rename(from, to),
+};
+
+let performer: DurablePerformer = (request) => performOnDisk(request, nodeOps);
+
+/** A backup copy has to land before the original file is replaced. */
+export function blockReplaceUntil(file: string, pending: Promise<void>): void {
+  const key = path.resolve(file);
+  const prev = barriers.get(key) ?? Promise.resolve();
+  const chained = prev.then(() => pending, () => pending);
+  barriers.set(key, chained);
+  // A rejected backup is observed here. A later replace still awaits `chained` and sees the failure.
+  void chained.finally(() => {
+    if (barriers.get(key) === chained) barriers.delete(key);
+  }).catch(() => undefined);
+}
+
+export function waitToReplace(file: string): Promise<void> {
+  return barriers.get(path.resolve(file)) ?? Promise.resolve();
+}
+
+/**
+ * Queue one save. Coalesced saves of the same file share a result: every caller
+ * settles when the newest queued bytes have been written, or all of them reject
+ * when that write fails.
+ */
+export function enqueueDurableWrite(file: string, data: Buffer, options?: { exclusive?: boolean; coalesce?: boolean }): Promise<void> {
+  const exclusive = options?.exclusive === true;
+  const coalesce = options?.coalesce !== false && !exclusive;
+  const key = path.resolve(file);
+  const bytes = Buffer.from(data);
+  const lane = lanes.get(key) ?? { inflight: false, queue: [] };
+  lanes.set(key, lane);
+  return new Promise((resolve, reject) => {
+    const waiter = { resolve, reject };
+    if (coalesce && lane.queue.length > 0) {
+      const tail = lane.queue[lane.queue.length - 1];
+      if (tail && !tail.exclusive) {
+        tail.data = bytes;
+        tail.waiters.push(waiter);
+        return;
+      }
+    }
+    lane.queue.push({ file: key, data: bytes, exclusive, waiters: [waiter] });
+    pump(lane);
+  });
+}
+
+export async function flushDurableWrites(): Promise<void> {
+  const errors: unknown[] = [];
+  for (;;) {
+    const batch = [...inflight];
+    if (batch.length === 0) {
+      const pending = [...lanes.values()].some((lane) => lane.queue.length > 0 || lane.inflight);
+      if (!pending) break;
+      for (const lane of lanes.values()) pump(lane);
+      if (inflight.size === 0) break;
+      continue;
+    }
+    const results = await Promise.allSettled(batch);
+    for (const result of results) {
+      if (result.status === "rejected") errors.push(result.reason);
+    }
+  }
+  if (errors.length > 0) throw errors[0] instanceof Error ? errors[0] : new Error("Could not finish saving.");
+}
+
+/** Test hook. Pass null to restore the real disk writer. */
+export function setDurablePerformer(next: DurablePerformer | null): void {
+  performer = next ?? ((request) => performOnDisk(request, nodeOps));
+}
+
+function pump(lane: Lane): void {
+  if (lane.inflight || lane.queue.length === 0) return;
+  const job = lane.queue.shift();
+  if (!job) return;
+  lane.inflight = true;
+  const done = execute(lane, job).then(
+    () => {
+      for (const waiter of job.waiters) waiter.resolve();
+    },
+    (err: unknown) => {
+      for (const waiter of job.waiters) waiter.reject(err);
+      throw err;
+    },
+  );
+  inflight.add(done);
+  // Waiters and flush observe a failure. These catches keep the internal promises from being reported as well.
+  void done.catch(() => undefined);
+  void done.finally(() => {
+    inflight.delete(done);
+    lane.inflight = false;
+    if (lane.queue.length === 0 && !lane.inflight) lanes.delete(job.file);
+    else pump(lane);
+  }).catch(() => undefined);
+}
+
+async function execute(lane: Lane, job: Job): Promise<void> {
+  if (!job.exclusive) await waitToReplace(job.file);
+  const newer = lane.queue[0];
+  if (!job.exclusive && newer && !newer.exclusive) {
+    newer.waiters.unshift(...job.waiters);
+    job.waiters = [];
+    return;
+  }
+  await performer({ file: job.file, data: job.data, exclusive: job.exclusive });
+}
+
+async function performOnDisk(request: DurableRequest, ops: DiskOps): Promise<void> {
+  if (request.exclusive) await writeExclusively(request.file, request.data, ops);
+  else await writeAtomically(request.file, request.data, ops);
+}
+
+/** Temp file, fsync, then rename. A crash before the rename leaves the previous file in place. */
+export async function writeAtomically(file: string, data: Buffer, ops: DiskOps = nodeOps): Promise<void> {
+  await ops.mkdir(path.dirname(file));
+  const tmp = `${file}.${process.pid}.tmp`;
+  const handle = await ops.open(tmp, "w", 0o600);
+  try {
+    await writeAll(handle, data);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await ops.chmod(tmp, 0o600);
+  await ops.rename(tmp, file);
+  await ops.chmod(file, 0o600);
+}
+
+/** Create a new file. `wx` fails when the name is already taken. */
+export async function writeExclusively(file: string, data: Buffer, ops: DiskOps = nodeOps): Promise<void> {
+  const handle = await ops.open(file, "wx", 0o600);
+  try {
+    await writeAll(handle, data);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await ops.chmod(file, 0o600);
+}
+
+async function writeAll(handle: FileOpener, data: Buffer): Promise<void> {
+  let offset = 0;
+  while (offset < data.length) {
+    const { bytesWritten } = await handle.write(data, offset);
+    if (bytesWritten <= 0) throw new Error("Could not save the file.");
+    offset += bytesWritten;
+  }
+}

@@ -917,16 +917,16 @@ export class RuntimeChat extends RuntimeCore {
   }
 
   actionsSetEnabled(enabled: boolean) {
-    writeActionsEnabled(path.dirname(this.settings.file), enabled, this.host.files);
-    if (enabled) this.actionRunner().clearBreaker();
-    this.syncTips();
-    return this.actionsState();
+    return writeActionsEnabled(path.dirname(this.settings.file), enabled, this.host.files).then(() => {
+      if (enabled) this.actionRunner().clearBreaker();
+      this.syncTips();
+      return this.actionsState();
+    });
   }
 
   actionsSave(rules: unknown) {
     if (!Array.isArray(rules)) throw new Error("Could not save actions.");
-    writeActionsRules(path.dirname(this.settings.file), rules, this.host.files);
-    return this.actionsState();
+    return writeActionsRules(path.dirname(this.settings.file), rules, this.host.files).then(() => this.actionsState());
   }
 
   actionsPanic() {

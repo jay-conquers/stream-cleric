@@ -12,7 +12,7 @@ export interface KickConnectionDeps {
   fetchImpl?: typeof fetch;
   client: () => KickClientFile;
   tokens: () => KickTokens | null;
-  saveTokens: (tokens: KickTokens) => void;
+  saveTokens: (tokens: KickTokens) => void | Promise<void>;
   clearTokens: () => void;
   relayUrl: () => string;
   relaySecret: () => string;
@@ -145,10 +145,10 @@ export class KickConnection {
         login: "",
         slug: "",
       };
-      this.deps.saveTokens(tokens);
+      await this.deps.saveTokens(tokens);
       const api = new KickApi({ token: async () => tokens.accessToken, fetchImpl: this.fetchImpl() });
       const who = await api.identity();
-      this.deps.saveTokens({ ...tokens, userId: who.userId, login: who.name || who.slug, slug: who.slug });
+      await this.deps.saveTokens({ ...tokens, userId: who.userId, login: who.name || who.slug, slug: who.slug });
       this.remember(who);
       this.prompt = null;
       this.deps.log?.("info", "kick login succeeded");
@@ -319,7 +319,7 @@ export class KickConnection {
       expiresAt: Date.now() + next.expiresIn * 1000,
       scopes: scopesFromToken(next).length > 0 ? scopesFromToken(next) : tokens.scopes,
     };
-    this.deps.saveTokens(saved);
+    await this.deps.saveTokens(saved);
     return saved.accessToken;
   }
 

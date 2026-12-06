@@ -44,7 +44,7 @@ export class TwitchChatPlatform implements BotPlatform {
       channelLogin?: () => string;
       statusOverride?: () => string | null;
       setStatus?: (status: string | null) => void;
-      saveBotTokens?: (tokens: BotTokens) => void;
+      saveBotTokens?: (tokens: BotTokens) => void | Promise<void>;
       clearBotTokens?: () => void;
       validate?: (accessToken: string) => Promise<{ login: string; userId: string; scopes: string[] }>;
       shoutout?: () => ShoutoutSettings;

@@ -27,15 +27,16 @@ export function loadRedeemFile(file: string, soundFolder: string, files: ConfigG
   };
 }
 
-export function saveRedeemFile(file: string, data: RedeemFile, files: ConfigGuard = defaultConfigGuard): void {
+export function saveRedeemFile(file: string, data: RedeemFile, files: ConfigGuard = defaultConfigGuard): Promise<void> {
   files.assertCanReplace(file);
   const hidden = normalizeHidden(data.hidden);
-  writePrivateJson(file, {
+  return writePrivateJson(file, {
     soundFolder: data.soundFolder,
     mappings: data.mappings.map(normalizeMapping),
     ...(hidden.length > 0 ? { hidden } : {}),
+  }).then(() => {
+    files.markReplaced(file);
   });
-  files.markReplaced(file);
 }
 
 export function normalizeHidden(value: unknown): HiddenReward[] {

@@ -472,44 +472,44 @@ describe("bot state and editing", () => {
     });
   });
 
-  it("cleans identity input and keeps a valid value when the new one is not", () => {
+  it("cleans identity input and keeps a valid value when the new one is not", async () => {
     const fixture = bot({ twitch: false });
-    fixture.service.setIdentity({ channelLogin: " #NewChannel ", broadcasterId: "abc", youtubeChannelId: "not-a-channel", publicUrl: " https://bot.example.com/ " });
+    await fixture.service.setIdentity({ channelLogin: " #NewChannel ", broadcasterId: "abc", youtubeChannelId: "not-a-channel", publicUrl: " https://bot.example.com/ " });
     expect(readJson(fixture.dir, "bot.json")).toMatchObject({ channelLogin: "newchannel", broadcasterId: BROADCASTER_ID, youtubeChannelId: YT_CHANNEL, publicUrl: "https://bot.example.com" });
-    fixture.service.setIdentity({ broadcasterId: "77", youtubeChannelId: "" });
+    await fixture.service.setIdentity({ broadcasterId: "77", youtubeChannelId: "" });
     expect(readJson(fixture.dir, "bot.json")).toMatchObject({ broadcasterId: "77", youtubeChannelId: "" });
     expect(fixture.service.snapshot(0)).toMatchObject({ portalUrl: "https://bot.example.com/portal", youtubeRedirectUri: "https://bot.example.com/youtube/callback" });
   });
 
-  it("merges command, hook, filter, and extras edits the way the editors expect", () => {
+  it("merges command, hook, filter, and extras edits the way the editors expect", async () => {
     const { service, dir } = bot({ twitch: false });
-    service.saveCommand({ name: "!So", response: "first", aliases: ["shout"], keywords: ["shout out"], platforms: "all" });
-    service.saveCommand({ name: "so", response: "second" });
+    await service.saveCommand({ name: "!So", response: "first", aliases: ["shout"], keywords: ["shout out"], platforms: "all" });
+    await service.saveCommand({ name: "so", response: "second" });
     let saved = readJson(dir, "bot.json").commands;
     expect(saved).toHaveLength(1);
     expect(saved[0]).toMatchObject({ id: "so", name: "so", response: "second", aliases: ["shout"], keywords: ["shout out"], platforms: "all", count: 0 });
-    service.saveCommand({ name: "so", response: "third", keywords: [], platforms: "youtube" });
+    await service.saveCommand({ name: "so", response: "third", keywords: [], platforms: "youtube" });
     saved = readJson(dir, "bot.json").commands;
     expect(saved[0]).toMatchObject({ response: "third", keywords: [], platforms: "youtube" });
     expect(() => service.saveCommand({ response: "nameless" })).toThrow("That command needs a name and a response.");
-    service.deleteCommand("so");
+    await service.deleteCommand("so");
     expect(readJson(dir, "bot.json").commands).toEqual([]);
 
-    service.saveHook({ name: "reader", trigger: "!ask", url: "https://hooks.example/in", secret: "keep-me", keywords: ["hey bot"] });
-    service.saveHook({ name: "Reader", trigger: "ask", url: "https://hooks.example/in", secret: "" });
+    await service.saveHook({ name: "reader", trigger: "!ask", url: "https://hooks.example/in", secret: "keep-me", keywords: ["hey bot"] });
+    await service.saveHook({ name: "Reader", trigger: "ask", url: "https://hooks.example/in", secret: "" });
     let hook = readJson(dir, "bot.json").hooks[0];
     expect(hook).toMatchObject({ id: "reader", name: "Reader", secret: "keep-me", keywords: ["hey bot"], enabled: false });
-    service.saveHook({ id: "reader", name: "Reader", trigger: "ask", url: "https://hooks.example/in", clearSecret: true, keywords: [] });
+    await service.saveHook({ id: "reader", name: "Reader", trigger: "ask", url: "https://hooks.example/in", clearSecret: true, keywords: [] });
     hook = readJson(dir, "bot.json").hooks[0];
     expect(hook).toMatchObject({ secret: "", keywords: [] });
     expect(() => service.saveHook({ name: "bad", trigger: "ask", url: "http://example.com/hook" })).toThrow(
       "A hook needs a name, a command such as !ask, and an https address. http is only allowed for localhost.",
     );
-    service.deleteHook("reader");
+    await service.deleteHook("reader");
     expect(readJson(dir, "bot.json").hooks).toEqual([]);
 
-    service.saveFilters({ links: { enabled: true } });
-    service.saveFilters({ caps: { maxPercent: 50 }, permitSec: 90, platforms: "all" });
+    await service.saveFilters({ links: { enabled: true } });
+    await service.saveFilters({ caps: { maxPercent: 50 }, permitSec: 90, platforms: "all" });
     expect(readJson(dir, "bot.json").filters).toMatchObject({
       links: { enabled: true, action: "delete", timeoutSec: 30 },
       caps: { enabled: false, minLength: 20, maxPercent: 50, action: "delete", timeoutSec: 30 },
@@ -517,22 +517,22 @@ describe("bot state and editing", () => {
       platforms: "all",
     });
 
-    service.saveExtras({ quotes: ["a", { text: "b", by: "ace" }] });
-    service.saveExtras({ quotes: ["a", "c"] });
+    await service.saveExtras({ quotes: ["a", { text: "b", by: "ace" }] });
+    await service.saveExtras({ quotes: ["a", "c"] });
     expect(readJson(dir, "bot.json").quotes.map((quote: { id: number; text: string }) => `${quote.id}:${quote.text}`)).toEqual(["1:a", "2:b", "3:c"]);
-    service.saveExtras({ quotes: ["only"], replaceQuotes: true });
+    await service.saveExtras({ quotes: ["only"], replaceQuotes: true });
     expect(readJson(dir, "bot.json").quotes).toEqual([{ id: 1, text: "only", by: "", at: 0 }]);
-    service.saveExtras({ thanks: { follow: { enabled: true, template: "ty {user}" } } });
-    service.saveExtras({ thanks: { raid: { enabled: true, template: "raid {user}" } }, shoutout: { template: "SO {target}", helix: false } });
+    await service.saveExtras({ thanks: { follow: { enabled: true, template: "ty {user}" } } });
+    await service.saveExtras({ thanks: { raid: { enabled: true, template: "raid {user}" } }, shoutout: { template: "SO {target}", helix: false } });
     const extras = readJson(dir, "bot.json");
     expect(extras.thanks.raid).toEqual({ enabled: true, template: "raid {user}" });
     expect(extras.thanks.follow).toEqual({ enabled: false, template: "Thanks for the follow, {user}!" });
     expect(extras.shoutout).toEqual({ template: "SO {target}", helix: false });
   });
 
-  it("imports and exports the bot config, including StreamElements JSON", () => {
+  it("imports and exports the bot config, including StreamElements JSON", async () => {
     const { service, dir } = bot({ twitch: false });
-    service.importConfig({
+    await service.importConfig({
       channelLogin: "imported",
       broadcasterId: "99",
       commands: [{ name: "hi", response: "hello" }],
@@ -551,37 +551,37 @@ describe("bot state and editing", () => {
     expect(exported.commands.map((item: { name: string }) => item.name)).toEqual(["hi"]);
     expect(exported.quotes.map((item: { text: string }) => item.text)).toEqual(["q1"]);
     expect(exported.hooks[0].secret).toBe("hook-SECRET");
-    service.importJson({ commands: [{ command: "hi", response: "from SE" }, { command: "new", response: "fresh" }], timers: [] });
+    await service.importJson({ commands: [{ command: "hi", response: "from SE" }, { command: "new", response: "fresh" }], timers: [] });
     expect(readJson(dir, "bot.json").commands.map((item: { name: string; response: string }) => `${item.name}=${item.response}`)).toEqual(["hi=from SE", "new=fresh"]);
     expect(() => service.importJson({ nothing: true })).toThrow("That JSON did not contain commands or timers.");
   });
 
-  it("imports a Twitch and a YouTube session from files and rejects incomplete ones", () => {
+  it("imports a Twitch and a YouTube session from files and rejects incomplete ones", async () => {
     vi.stubGlobal("WebSocket", FakeSocket);
     const { service, dir } = bot({ twitch: false });
     expect(() => service.importTokens({ accessToken: "x" })).toThrow("That token file is missing the bot session.");
-    service.importTokens({ accessToken: "a", refreshToken: "r", userId: "900", login: BOT_LOGIN });
+    await service.importTokens({ accessToken: "a", refreshToken: "r", userId: "900", login: BOT_LOGIN });
     expect(readJson(dir, "bot-tokens.json")).toMatchObject({ clientId: CLIENT_ID, accessToken: "a", refreshToken: "r", userId: "900", login: BOT_LOGIN, scopes: [] });
     expectPrivateMode(path.join(dir, "bot-tokens.json"), 0o600);
     expect(() => service.importYoutubeTokens({ accessToken: "x" })).toThrow("That token file is missing the YouTube session.");
-    service.importYoutubeTokens({ accessToken: "ya29.x", refreshToken: "r", channelId: YT_BOT_CHANNEL, title: "Bot" });
+    await service.importYoutubeTokens({ accessToken: "ya29.x", refreshToken: "r", channelId: YT_BOT_CHANNEL, title: "Bot" });
     expect(readJson(dir, "bot-youtube-tokens.json")).toMatchObject({ channelId: YT_BOT_CHANNEL, title: "Bot", clientId: "" });
     expect(service.snapshot(0).platforms[1]).toMatchObject({ separateAccount: "Bot", account: "Bot" });
   });
 
-  it("stores a Google client and keeps the secret when only the id changes", () => {
+  it("stores a Google client and keeps the secret when only the id changes", async () => {
     const { service, dir } = bot({ twitch: false });
     expect(() => service.saveGoogleClient({ clientId: " " })).toThrow("Add a Google client ID.");
-    service.saveGoogleClient({ clientId: " first.apps.googleusercontent.com ", clientSecret: "google-SECRET" });
-    service.saveGoogleClient({ clientId: "second.apps.googleusercontent.com" });
+    await service.saveGoogleClient({ clientId: " first.apps.googleusercontent.com ", clientSecret: "google-SECRET" });
+    await service.saveGoogleClient({ clientId: "second.apps.googleusercontent.com" });
     expect(readJson(dir, "google-client.json")).toEqual({ clientId: "second.apps.googleusercontent.com", clientSecret: "google-SECRET" });
     expect(service.snapshot(0)).toMatchObject({ googleClientId: "second.apps.googleusercontent.com", googleClientSecretSet: true });
     expect(JSON.stringify(service.snapshot(0))).not.toContain("google-SECRET");
   });
 
-  it("switches posting accounts and the Data API poll", () => {
+  it("switches posting accounts and the Data API poll", async () => {
     const { service, dir } = bot({ twitch: false });
-    service.setAccounts({ twitch: "channel", youtube: "nonsense", youtubeApiPoll: true });
+    await service.setAccounts({ twitch: "channel", youtube: "nonsense", youtubeApiPoll: true });
     expect(readJson(dir, "bot.json")).toMatchObject({ accounts: { twitch: "channel", youtube: "bot" }, youtubeApiPoll: true });
     expect(service.snapshot(0).youtubeApiPoll).toBe(true);
   });

@@ -6,6 +6,7 @@ import { fillActionPlaceholders, normalizeActions, considerEvent, emptyActionMem
 import type { RelayEvent } from "../src/shared/kick/protocol";
 import { openRelaySocket } from "../src/shared/kick/relay-client";
 import type { StreamEvent } from "../src/shared/stream-event";
+import { flushDurableWrites } from "../src/shared/durable-write";
 import { tempDir } from "./helpers/bot";
 
 const SECRET = "relay-secret-for-tests";
@@ -87,7 +88,7 @@ describe("desktop tip client", () => {
     bare.client.stop();
   });
 
-  it("hands one tip to the runner and drops a repeat, a Kick event, and an email", () => {
+  it("hands one tip to the runner and drops a repeat, a Kick event, and an email", async () => {
     const dir = tempDir("cleric-tip-client-");
     const desk = harness(dir);
     desk.client.sync();
@@ -109,6 +110,7 @@ describe("desktop tip client", () => {
     expect(desk.logs.join(" ")).not.toContain(SECRET);
     expect(fillActionPlaceholders("Thanks {user} {amount} {text}", desk.tips[0]!)).toBe("Thanks Ada 3.50 USD hello");
 
+    await flushDurableWrites();
     const saved = JSON.parse(fs.readFileSync(tipSeenFile(dir), "utf8"));
     expect(saved.seen.map((item: { id: string }) => item.id)).toEqual(["kofi:msg-1"]);
     desk.client.stop();

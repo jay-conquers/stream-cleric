@@ -28,6 +28,7 @@ export function hashSessionId(id: string): string {
  */
 export class PortalSessions {
   private readonly sessions = new Map<string, PortalSession>();
+  private saving: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly file: string | undefined,
@@ -49,6 +50,11 @@ export class PortalSessions {
     });
     this.remember();
     return sealSession(id, secret);
+  }
+
+  /** Resolves when the latest session file write has finished. A failed write is kept in memory. */
+  whenSaved(): Promise<void> {
+    return this.saving;
   }
 
   read(id: string, nowMs: number): PortalSession | null {
@@ -95,12 +101,12 @@ export class PortalSessions {
 
   private remember(): void {
     if (!this.file) return;
+    const file = this.file;
     const rows: StoredSession[] = [...this.sessions.entries()].map(([idHash, session]) => ({ idHash, ...session }));
-    try {
-      writePrivateJson(this.file, rows);
-    } catch {
+    const pending = writePrivateJson(file, rows).catch(() => {
       // This process still has the login. The next successful save replaces the file.
-    }
+    });
+    this.saving = this.saving.then(() => pending);
   }
 }
 

@@ -56,8 +56,9 @@ export class TipSeen {
     if (!this.writable) return;
     this.files.assertCanReplace(this.file);
     const seen = [...this.ids].map(([id, at]) => ({ id, at }));
-    writePrivateJson(this.file, { version: 1, seen });
-    this.files.markReplaced(this.file);
+    void writePrivateJson(this.file, { version: 1, seen }).then(() => {
+      this.files.markReplaced(this.file);
+    });
   }
 }
 

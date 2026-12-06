@@ -72,16 +72,17 @@ function editable(file: string, guard: ConfigGuard): Record<string, unknown> {
   return { version: 1, rules: [] };
 }
 
-export function writeActionsEnabled(dir: string, enabled: boolean, guard: ConfigGuard = defaultConfigGuard): ActionsDisk {
+export function writeActionsEnabled(dir: string, enabled: boolean, guard: ConfigGuard = defaultConfigGuard): Promise<ActionsDisk> {
   const file = actionsFile(dir);
   const row = editable(file, guard);
   const version = typeof row.version === "number" && Number.isInteger(row.version) && row.version >= 1 ? row.version : 1;
-  writePrivateJson(file, { ...row, version, enabled });
-  guard.markReplaced(file);
-  return readActionsDisk(dir, guard);
+  return writePrivateJson(file, { ...row, version, enabled }).then(() => {
+    guard.markReplaced(file);
+    return readActionsDisk(dir, guard);
+  });
 }
 
-export function writeActionsRules(dir: string, rules: readonly unknown[], guard: ConfigGuard = defaultConfigGuard): ActionsDisk {
+export function writeActionsRules(dir: string, rules: readonly unknown[], guard: ConfigGuard = defaultConfigGuard): Promise<ActionsDisk> {
   const editors = rules.map((rule) => editorRule(rule));
   const errors = validateRules(editors, { allowPrivateHttp: readBrandEnvFlag("HOOK_PRIVATE_HTTP") });
   if (errors.length > 0) throw new Error(errors[0]);
@@ -89,11 +90,12 @@ export function writeActionsRules(dir: string, rules: readonly unknown[], guard:
   const row = editable(file, guard);
   const rawRules = Array.isArray(row.rules) ? row.rules : [];
   const version = typeof row.version === "number" && Number.isInteger(row.version) && row.version >= 1 ? row.version : 1;
-  writePrivateJson(file, {
+  return writePrivateJson(file, {
     ...row,
     version,
     rules: editors.map((rule) => storedRule(rule, jsonObject(rawRules.find((item) => jsonObject(item)?.id === rule.id)))),
+  }).then(() => {
+    guard.markReplaced(file);
+    return readActionsDisk(dir, guard);
   });
-  guard.markReplaced(file);
-  return readActionsDisk(dir, guard);
 }

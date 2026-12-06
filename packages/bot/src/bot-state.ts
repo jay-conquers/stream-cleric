@@ -17,6 +17,8 @@ import type { ChannelTokenBridge } from "./service.ts";
 
 export class BotState {
   protected file: BotFile;
+  /** Last config that reached disk. A failed save rolls memory back to this when nothing newer replaced it. */
+  private durableFile!: BotFile;
   protected tokens: BotTokens | null;
   protected youtubeTokens: YoutubeBotTokens | null;
   protected secrets: { apiKey: string; sessionSecret: string; seJwt: string };
@@ -47,6 +49,7 @@ export class BotState {
     },
   ) {
     this.file = store.loadConfig();
+    this.durableFile = this.file;
     this.tokens = store.loadTokens();
     this.youtubeTokens = store.loadYoutubeTokens();
     this.secrets = store.loadSecrets();
@@ -63,8 +66,9 @@ export class BotState {
       log: (level, message, extra) => this.deps.log(level, message, extra),
       onBroadcasterId: (id) => {
         if (this.file.broadcasterId || !id) return;
-        this.file.broadcasterId = id;
-        this.file = this.store.saveConfig(this.file);
+        void this.rememberConfig({ ...this.file, broadcasterId: id }).catch((err: unknown) => {
+          this.deps.log("error", "could not save the channel id", { message: err instanceof Error ? err.message : "Could not save." });
+        });
       },
       session: () => this.activeTwitch(),
       botAccount: () => this.tokens,
@@ -76,7 +80,7 @@ export class BotState {
       },
       saveBotTokens: (tokens) => {
         this.tokens = tokens;
-        this.store.saveTokens(tokens);
+        return this.store.saveTokens(tokens);
       },
       clearBotTokens: () => {
         this.tokens = null;
@@ -111,7 +115,7 @@ export class BotState {
       redirect: () => this.youtubeRedirect(),
       saveTokens: (tokens) => {
         this.youtubeTokens = tokens;
-        this.store.saveYoutubeTokens(tokens);
+        return this.store.saveYoutubeTokens(tokens);
       },
       clearTokens: () => {
         this.youtubeTokens = null;
@@ -145,11 +149,11 @@ export class BotState {
   }
 
   /** Remember the desk's choice before the first connect, without opening sockets yet. */
-  rememberEnabledPlatforms(ids: readonly string[]): void {
+  rememberEnabledPlatforms(ids: readonly string[]): Promise<void> {
     const enabled = normalizeEnabledIds(ids);
     if (enabled.length === 0) throw new Error("Choose at least one platform.");
     this.enabledPlatforms = enabled;
-    this.store.saveEnabledPlatforms(enabled);
+    return this.store.saveEnabledPlatforms(enabled);
   }
 
   /**
@@ -163,7 +167,7 @@ export class BotState {
     const same =
       previous !== null && previous.length === enabled.length && previous.every((id, index) => id === enabled[index]);
     this.enabledPlatforms = enabled;
-    this.store.saveEnabledPlatforms(enabled);
+    await this.store.saveEnabledPlatforms(enabled);
     if (same || this.stopped) return;
     for (const platform of this.registry.list()) {
       if (this.platformAllowed(platform.id)) await platform.open();
@@ -190,7 +194,7 @@ export class BotState {
     const json = (await response.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
     if (!json.access_token || !json.refresh_token) throw new Error("Twitch did not refresh the bot session.");
     const next = { ...tokens, accessToken: json.access_token, refreshToken: json.refresh_token, expiresAt: Date.now() + (json.expires_in ?? 3600) * 1000 };
-    this.saveActiveTwitch(next);
+    await this.saveActiveTwitch(next);
     return next.accessToken;
   }
 
@@ -206,7 +210,7 @@ export class BotState {
       refreshToken: next.refreshToken,
       expiresAt: Date.now() + next.expiresIn * 1000,
     };
-    this.saveYoutubeSession(saved);
+    await this.saveYoutubeSession(saved);
     return saved.accessToken;
   }
 
@@ -220,20 +224,38 @@ export class BotState {
   }
 
 
+  /**
+   * Remember a config in memory immediately and write it after any save already
+   * queued for the same file. A failed write restores the last durable config
+   * when this one is still current.
+   */
+  protected rememberConfig(file: BotFile): Promise<void> {
+    const queued = this.store.queueConfig(file);
+    this.file = queued.next;
+    return queued.pending.then(
+      () => {
+        this.durableFile = queued.next;
+      },
+      (err: unknown) => {
+        if (this.file === queued.next) this.file = this.durableFile;
+        throw err;
+      },
+    );
+  }
+
   protected activeTwitch(): BotTokens | null {
     if (this.file.accounts.twitch === "channel") return this.bridge?.loadTwitch() ?? this.store.loadDeskTwitchTokens();
     return this.tokens;
   }
 
 
-  protected saveActiveTwitch(tokens: BotTokens): void {
+  protected saveActiveTwitch(tokens: BotTokens): Promise<void> {
     if (this.file.accounts.twitch === "channel") {
-      if (this.bridge) this.bridge.saveTwitch(tokens);
-      else this.store.saveDeskTwitchTokens(tokens);
-      return;
+      if (this.bridge) return Promise.resolve(this.bridge.saveTwitch(tokens));
+      return this.store.saveDeskTwitchTokens(tokens);
     }
     this.tokens = tokens;
-    this.store.saveTokens(tokens);
+    return this.store.saveTokens(tokens);
   }
 
 
@@ -243,14 +265,13 @@ export class BotState {
   }
 
 
-  protected saveYoutubeSession(tokens: YoutubeBotTokens): void {
+  protected saveYoutubeSession(tokens: YoutubeBotTokens): Promise<void> {
     if (this.file.accounts.youtube === "channel") {
-      if (this.bridge) this.bridge.saveYoutube(tokens);
-      else this.store.saveDeskYoutubeTokens(tokens);
-      return;
+      if (this.bridge) return Promise.resolve(this.bridge.saveYoutube(tokens));
+      return this.store.saveDeskYoutubeTokens(tokens);
     }
     this.youtubeTokens = tokens;
-    this.store.saveYoutubeTokens(tokens);
+    return this.store.saveYoutubeTokens(tokens);
   }
 
 

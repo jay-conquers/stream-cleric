@@ -14,3 +14,9 @@ export function chmodPrivate(target: string, mode: number, platform: NodeJS.Plat
   if (platform === "win32") return;
   fs.chmodSync(target, mode);
 }
+
+/** Same rule as `chmodPrivate`, without blocking the JavaScript thread. */
+export async function chmodPrivateAsync(target: string, mode: number, platform: NodeJS.Platform = process.platform): Promise<void> {
+  if (platform === "win32") return;
+  await fs.promises.chmod(target, mode);
+}

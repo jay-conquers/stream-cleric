@@ -154,18 +154,18 @@ describe("chat hook delivery", () => {
     expect(redactHookUrl("https://hooks.example/in?token=secret")).toBe("https://hooks.example/in");
   });
 
-  it("keeps the secret in bot.json and out of the settings snapshot", () => {
+  it("keeps the secret in bot.json and out of the settings snapshot", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-hook-"));
     const logs: string[] = [];
     const service = new BotService(new BotStore(dir), {
       clientId: () => "client",
       log: (_level, message, extra) => logs.push(`${message} ${JSON.stringify(extra ?? {})}`),
     });
-    service.saveHook({ name: "reader", trigger: "ask", url: "https://hooks.example/in?token=hide-me", secret: "topsecret", enabled: false });
+    await service.saveHook({ name: "reader", trigger: "ask", url: "https://hooks.example/in?token=hide-me", secret: "topsecret", enabled: false });
     const saved = new BotStore(dir).loadConfig().hooks[0];
     expect(saved?.secret).toBe("topsecret");
     expect(service.snapshot(0).hooks[0]).toMatchObject({ secret: "", secretSet: true });
-    service.saveHook({ id: saved?.id, name: "reader", trigger: "ask", url: "https://hooks.example/in?token=hide-me", secret: "" });
+    await service.saveHook({ id: saved?.id, name: "reader", trigger: "ask", url: "https://hooks.example/in?token=hide-me", secret: "" });
     expect(new BotStore(dir).loadConfig().hooks[0]?.secret).toBe("topsecret");
     expect(logs.join(" ")).not.toContain("topsecret");
     expect(logs.join(" ")).not.toContain("hide-me");

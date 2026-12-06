@@ -28,7 +28,7 @@ import type { WithoutSeq, AppEvent } from "../src/shared/types";
 const placement = { ...DEFAULT_VIDEO_PLACEMENT };
 
 describe("sound file pool", () => {
-  it("keeps a single file as filePath and drops blanks, duplicates, and a video pool", () => {
+  it("keeps a single file as filePath and drops blanks, duplicates, and a video pool", async () => {
     expect(collectSoundFiles("  /a.mp3  ", undefined)).toEqual(["/a.mp3"]);
     expect(collectSoundFiles("/a.mp3", [" /a.mp3 ", "", "  ", "/a.mp3", "/b.mp3"])).toEqual(["/a.mp3", "/b.mp3"]);
     expect(collectSoundFiles("/b.mp3", ["/a.mp3", "/b.mp3"])).toEqual(["/a.mp3", "/b.mp3"]);
@@ -39,7 +39,7 @@ describe("sound file pool", () => {
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-sound-pool-"));
     const file = path.join(dir, "redeems.json");
-    saveRedeemFile(file, {
+    await saveRedeemFile(file, {
       soundFolder: "/sounds",
       mappings: [
         sound("one", "/one.mp3"),

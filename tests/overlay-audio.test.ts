@@ -19,13 +19,13 @@ describe("overlay alert volume", () => {
     expect(mixAlertVolume(0.5, 0.5)).toBeCloseTo(0.25);
   });
 
-  it("loads a missing file as full volume and refuses a newer file", () => {
+  it("loads a missing file as full volume and refuses a newer file", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-overlay-audio-"));
     const guard = new ConfigGuard();
     expect(readOverlayAudio(dir, guard).alerts).toBe(1);
     const events: unknown[] = [];
     const audio = new OverlayAudio(dir, (event) => events.push(event), guard);
-    expect(audio.save(0.4)).toBe(0.4);
+    expect(await audio.save(0.4)).toBe(0.4);
     expect(events).toEqual([{ type: "overlay-audio", alerts: 0.4 }]);
     expect(readOverlayAudio(dir, guard).alerts).toBe(0.4);
     fs.writeFileSync(overlayAudioFile(dir), JSON.stringify({ version: 9, alerts: 0.1 }));
