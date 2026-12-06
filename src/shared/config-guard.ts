@@ -267,36 +267,8 @@ export function readUserJson(file: string, options?: { now?: Date; using?: strin
   return defaultConfigGuard.readUserJson(file, options);
 }
 
-export function protectFile(file: string, notice: string): void {
-  defaultConfigGuard.protectFile(file, notice);
-}
-
-export function preserveUnusable(file: string, using: string, now = new Date(), io: ConfigIo = nodeIo): string {
-  return defaultConfigGuard.preserveUnusable(file, using, now, io);
-}
-
-export function fileHold(file: string): ConfigHold {
-  return defaultConfigGuard.fileHold(file);
-}
-
-export function configNotice(file: string): string {
-  return defaultConfigGuard.configNotice(file);
-}
-
 export function configNoticeList(): string[] {
   return defaultConfigGuard.configNoticeList();
-}
-
-export function assertCanReplace(file: string): void {
-  defaultConfigGuard.assertCanReplace(file);
-}
-
-export function markReplaced(file: string): void {
-  defaultConfigGuard.markReplaced(file);
-}
-
-export function canDelete(file: string): boolean {
-  return defaultConfigGuard.canDelete(file);
 }
 
 export function clearConfigGuards(): void {

@@ -8,7 +8,6 @@ import {
   defaultActions,
   emptyActionMemory,
   emptyQueue,
-  featureAllowed,
   ACTION_WEBHOOK_BODY_MAX,
   fillActionPlaceholders,
   interpolateActionChat,
@@ -136,10 +135,6 @@ describe("action chat text", () => {
     expect(capped.endsWith("x")).toBe(true);
   });
 
-  it("leaves the feature allowlist empty", () => {
-    expect(featureAllowed("shell")).toBe(false);
-    expect(featureAllowed("shoutout")).toBe(false);
-  });
 });
 
 describe("action matching and limits", () => {

@@ -304,20 +304,6 @@ export function planRewardImport(
   };
 }
 
-/** How many mappings gained a file. Existing paths are not counted. */
-export function countFilledMappings(before: RedeemMapping[], after: RedeemMapping[]): number {
-  let filled = 0;
-  for (const item of after) {
-    if (!item.filePath) continue;
-    const previous = before.find(
-      (mapping) =>
-        (item.rewardId && mapping.rewardId === item.rewardId) || sameTitle(mapping.title, item.title),
-    );
-    if (!previous?.filePath) filled += 1;
-  }
-  return filled;
-}
-
 /** Fill empty mappings from an import. Existing file paths are left alone. */
 export function mergeImported(
   mappings: RedeemMapping[],

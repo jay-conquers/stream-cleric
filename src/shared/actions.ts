@@ -14,9 +14,6 @@ import { sanitizeEventText, STREAM_EVENT_KINDS, type StreamEvent, type StreamEve
 export const ACTIONS_VERSION = 1;
 export const ACTIONS_NEWER_MESSAGE = `This actions file was written by a newer ${brand.displayName}.`;
 
-/** v1 has no runnable feature names. The normalizer keeps the step and the planner skips it. */
-export const FEATURE_ALLOWLIST: readonly string[] = [];
-
 const RULE_CAP = 30;
 const STEP_CAP = 5;
 const NAME_MAX = 80;
@@ -150,10 +147,6 @@ export function defaultActions(): ActionsFile {
     limits: { stepsPerMinute: 60, chatPerMinute: 8, queueCap: 20 },
     rules: [],
   };
-}
-
-export function featureAllowed(name: string): boolean {
-  return FEATURE_ALLOWLIST.includes(name);
 }
 
 /** Copy a lower version forward. v1 has no field renames. The loader still does not write the file. */

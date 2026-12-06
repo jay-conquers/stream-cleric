@@ -11,7 +11,6 @@ import {
   defaultAssetFolder,
   electronUserDataDir,
   fileUrl,
-  firebotRewardsFile,
   legacyConfigDir,
   legacyDefaultAssetFolder,
   legacyElectronUserDataDir,
@@ -54,7 +53,6 @@ describe("config paths", () => {
     expect(electronUserDataDir(linux)).toBe(path.join("/xdg", "config", "Stream Cleric"));
     expect(legacyConfigDir(linux)).toBe(path.join("/xdg", "config", brand.legacy.configDirName));
     expect(legacyElectronUserDataDir(linux)).toBe(path.join("/xdg", "config", brand.legacy.dataDirName));
-    expect(firebotRewardsFile(linux)).toBe(path.join("/xdg", "config", "Firebot", "v5", "profiles", "Main", "channel-rewards.json"));
   });
 
   it("treats an empty XDG_CONFIG_HOME as unset", () => {
@@ -73,9 +71,6 @@ describe("config paths", () => {
     expect(legacyConfigDir(mac)).toBe(path.join("/Users", "tester", "Library", "Application Support", brand.legacy.dataDirName));
     expect(legacyElectronUserDataDir(mac)).toBe(legacyConfigDir(mac));
     expect(defaultAssetFolder(mac)).toBe(path.join("/Users", "tester", "Music", "StreamCleric-Assets", "Sounds"));
-    expect(firebotRewardsFile(mac)).toBe(
-      path.join("/Users", "tester", "Library", "Application Support", "Firebot", "v5", "profiles", "Main", "channel-rewards.json"),
-    );
   });
 
   it("uses APPDATA on Windows and prefers the Electron appData path", () => {
@@ -89,13 +84,6 @@ describe("config paths", () => {
     expect(legacyConfigDir(win)).toBe(path.join("/Users", "tester", "AppData", "Roaming", brand.legacy.dataDirName));
     expect(legacyElectronUserDataDir(win)).toBe(legacyConfigDir(win));
     expect(defaultAssetFolder(win)).toBe(path.join("/Users", "tester", "Music", "StreamCleric-Assets", "Sounds"));
-    expect(firebotRewardsFile(win)).toBe(
-      path.join("/Users", "tester", "AppData", "Roaming", "Firebot", "v5", "profiles", "Main", "channel-rewards.json"),
-    );
-    const fromEnv = host("win32", { env: { APPDATA: path.join("/env", "Roaming") } });
-    expect(firebotRewardsFile(fromEnv)).toBe(
-      path.join("/env", "Roaming", "Firebot", "v5", "profiles", "Main", "channel-rewards.json"),
-    );
   });
 
   it("falls back to Documents, then Music, for alert media", () => {
