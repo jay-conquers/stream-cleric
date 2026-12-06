@@ -1,5 +1,6 @@
 import type { ChatOverlayFile, ChatOverlayStyle } from "./chat-overlay";
-import type { OverlayLayoutScreen, WidgetTransform } from "./overlay-layout";
+import type { ObsConnectionPublic } from "./obs-connection";
+import type { OverlayLayoutScreen, SceneBinding, WidgetTransform } from "./overlay-layout";
 import type { RedeemMapping, RedeemSnapshot } from "./redeems";
 export type { BotSnapshot } from "../../packages/bot/src/index";
 import type { BotSnapshot } from "../../packages/bot/src/index";
@@ -114,6 +115,12 @@ export interface StreamClericApi {
   saveOverlayStack(order: { id: string; z: number }[]): Promise<OverlayLayoutScreen>;
   setOverlayCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<OverlayLayoutScreen>;
   duplicateOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen>;
+  showOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen>;
+  copyOverlayLayout(): Promise<OverlayLayoutScreen>;
+  saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen>;
+  useOverlayPositionEverywhere(widgetId: string): Promise<OverlayLayoutScreen>;
+  obsConnection(): Promise<ObsConnectionPublic>;
+  saveObsConnection(patch: { host?: string; port?: number; password?: string; connect?: boolean; allowRemote?: boolean }): Promise<ObsConnectionPublic>;
   ttsState(): Promise<TtsPanel>;
   ttsCommand(command: string, id?: string): Promise<TtsPanel>;
   ttsInject(payload: { platform?: string; user?: string; text?: string }): Promise<TtsPanel>;

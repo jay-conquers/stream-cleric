@@ -1,0 +1,720 @@
+import fs from "node:fs";
+import path from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it } from "vitest";
+import { ChatBus } from "../src/main/chat-bus";
+import { buildChatOverlayPage } from "../src/main/chat/page";
+import { DeskHost } from "../src/main/desk-host";
+import { Logger } from "../src/main/logger";
+import { OverlayLayouts, readOverlayLayout } from "../src/main/overlay-layout";
+import { ObsClient, type ObsWire } from "../src/main/obs/client";
+import { loadObsConnection, saveObsConnection } from "../src/main/obs/file";
+import { obsAuthentication } from "../src/main/obs/protocol";
+import { buildCombinedOverlay } from "../src/main/redeems/combined-overlay";
+import { buildAlertsPage } from "../src/main/redeems/overlay-page";
+import { OverlayServer } from "../src/main/server";
+import { SettingsStore } from "../src/main/settings";
+import { ChatOverlayEngine } from "../src/main/stages/chat";
+import type { AppContext } from "../src/main/stages/types";
+import { normalizeChatOverlayFile } from "../src/shared/chat-overlay";
+import { ConfigGuard } from "../src/shared/config-guard";
+import {
+  OBS_EVENT_SUBSCRIPTIONS,
+  audioOwnerIds,
+  defaultObsConnection,
+  obsBackoffMs,
+  obsHostAllowed,
+  obsWebSocketUrl,
+  publicObsConnection,
+} from "../src/shared/obs-connection";
+import {
+  MAX_LAYOUTS,
+  buildAdoptedLayout,
+  crossingWidgets,
+  duplicateLayout,
+  resolveLayout,
+  type LayoutWidget,
+} from "../src/shared/overlay-layout";
+import { OverlayScenePanel } from "../src/renderer/components/OverlayScenePanel";
+import { normalizeBuiltinTts } from "../src/shared/tts-builtin";
+import { expectPrivateMode } from "./expect-mode";
+import { tempDir } from "./helpers/tmp";
+
+const VERSION = "0.18.0";
+const LIVE = "11111111-1111-4111-8111-111111111111";
+const BRB = "22222222-2222-4222-8222-222222222222";
+const AUTH = "trlAhw9MKtsGnmHe6azyRJc41cvO2qpeOVpVI49ldqA=";
+
+describe("obs-websocket protocol", () => {
+  it("builds the v5 authentication secret and subscribes only to general and scene events", () => {
+    expect(obsAuthentication("secret", "PZJ5dVqT", "abc123")).toBe(AUTH);
+    expect(OBS_EVENT_SUBSCRIPTIONS).toBe(5);
+    expect(obsBackoffMs(0)).toBe(1000);
+    expect(obsBackoffMs(1)).toBe(2000);
+    expect(obsBackoffMs(2)).toBe(4000);
+    expect(obsBackoffMs(3)).toBe(8000);
+    expect(obsBackoffMs(4)).toBe(16000);
+    expect(obsBackoffMs(5)).toBe(30000);
+    expect(obsBackoffMs(99)).toBe(30000);
+    expect(obsHostAllowed("127.0.0.1", false)).toBe(true);
+    expect(obsHostAllowed("LOCALHOST", false)).toBe(true);
+    expect(obsHostAllowed("[::1]", false)).toBe(true);
+    expect(obsHostAllowed("10.1.2.3", false)).toBe(false);
+    expect(obsHostAllowed("10.1.2.3", true)).toBe(true);
+    expect(obsWebSocketUrl("127.0.0.1", 4455)).toBe("ws://127.0.0.1:4455");
+    expect(obsWebSocketUrl("::1", 4455)).toBe("ws://[::1]:4455");
+    expect(defaultObsConnection()).toEqual({
+      host: "127.0.0.1",
+      port: 4455,
+      password: "",
+      connect: false,
+      allowRemote: false,
+    });
+  });
+
+  it("follows the program scene, ignores the preview, and leaves the layout file alone when the socket closes", async () => {
+    const dir = tempDir("cleric-obs-");
+    const guard = new ConfigGuard();
+    const { layouts } = harness(dir, guard);
+    await layouts.adopt("default");
+    const copied = await layouts.copyLayout();
+    const copyId = copied.layouts.find((layout) => layout.id !== "main")?.id ?? "";
+    await layouts.saveScenes({
+      map: [{ sceneUuid: LIVE, sceneName: "Live", layoutId: copyId }, { sceneUuid: BRB, sceneName: "BRB", layoutId: "main" }],
+    });
+    const before = fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8");
+    const programs: string[] = [];
+    const writes: Promise<unknown>[] = [];
+    const notices: string[] = [];
+    const studios: boolean[] = [];
+    const sceneLists: number[] = [];
+    const renames: string[] = [];
+    const connections: boolean[] = [];
+    const delays: number[] = [];
+    const pending: { fn: (() => void) | null } = { fn: null };
+    const sockets: FakeSocket[] = [];
+    const client = new ObsClient({
+      load: () => ({ host: "127.0.0.1", port: 4455, password: "secret", connect: true, allowRemote: false }),
+      open: (url) => {
+        expect(url).toBe("ws://127.0.0.1:4455");
+        const socket = new FakeSocket((fake, message) => {
+          const auth = message.d?.authentication;
+          if (auth !== AUTH) {
+            fake.close();
+            return;
+          }
+          fake.receive({ op: 2, d: { negotiatedRpcVersion: 1 } });
+        });
+        sockets.push(socket);
+        return socket;
+      },
+      onProgram: (scene) => {
+        programs.push(scene.sceneUuid);
+        writes.push(layouts.applyProgramScene(scene));
+      },
+      onScenes: (scenes) => sceneLists.push(scenes.length),
+      onStudio: (enabled) => studios.push(enabled),
+      onConnection: (connected) => connections.push(connected),
+      onNotice: (notice) => notices.push(notice),
+      onRename: (sceneUuid, sceneName) => {
+        renames.push(`${sceneUuid}:${sceneName}`);
+        writes.push(layouts.renameScene(sceneUuid, sceneName));
+      },
+      schedule: (fn, ms) => {
+        delays.push(ms);
+        pending.fn = fn;
+        return { cancel: () => { pending.fn = null; } };
+      },
+    });
+    client.start();
+    const socket = sockets[0];
+    if (!socket) throw new Error("missing socket");
+    socket.receive({
+      op: 0,
+      d: { rpcVersion: 1, authentication: { challenge: "abc123", salt: "PZJ5dVqT" } },
+    });
+    const sent = JSON.stringify(socket.sent);
+    expect(sent).not.toContain("secret");
+    expect(sent).not.toContain("SetCurrentProgramScene");
+    const identify = socket.sent.find((message) => message.op === 1);
+    expect(identify?.d).toMatchObject({ rpcVersion: 1, authentication: AUTH, eventSubscriptions: 5 });
+    expect(socket.sent.filter((message) => message.op === 5).map((message) => message.d?.requestType)).toEqual([
+      "GetStudioModeEnabled",
+      "GetSceneList",
+      "GetCurrentProgramScene",
+    ]);
+    await Promise.all(writes);
+    expect(programs).toEqual([LIVE]);
+    expect(studios).toEqual([true]);
+    expect(sceneLists).toEqual([2]);
+    expect(connections).toEqual([true]);
+    expect(notices).toEqual([""]);
+    expect(readActive(dir, guard)).toBe(copyId);
+
+    socket.receive({ op: 4, d: { eventType: "CurrentPreviewSceneChanged", eventData: { sceneName: "BRB", sceneUuid: BRB } } });
+    socket.receive({ op: 4, d: { eventType: "StudioModeStateChanged", eventData: { studioModeEnabled: false } } });
+    await Promise.all(writes);
+    expect(programs).toEqual([LIVE]);
+    expect(client.studioMode).toBe(false);
+    expect(readActive(dir, guard)).toBe(copyId);
+
+    socket.receive({ op: 4, d: { eventType: "CurrentProgramSceneChanged", eventData: { sceneName: "BRB", sceneUuid: BRB } } });
+    await Promise.all(writes);
+    expect(programs).toEqual([LIVE, BRB]);
+    expect(readActive(dir, guard)).toBe("main");
+    socket.receive({ op: 4, d: { eventType: "SceneNameChanged", eventData: { sceneUuid: BRB, sceneName: "Be right back" } } });
+    await Promise.all(writes);
+    expect(renames).toEqual([`${BRB}:Be right back`]);
+    const renamed = readOverlayLayout(dir, guard);
+    expect(renamed.status).toBe("ready");
+    if (renamed.status === "ready") {
+      expect(renamed.file.scenes.map.find((row) => row.sceneUuid === BRB)?.sceneName).toBe("Be right back");
+    }
+
+    socket.receive({ op: 4, d: { eventType: "SceneListChanged", eventData: { scenes: [{ sceneName: "Live", sceneUuid: LIVE }] } } });
+    expect(programs).toEqual([LIVE, BRB]);
+    expect(client.scenes).toEqual([{ sceneName: "Live", sceneUuid: LIVE }]);
+
+    socket.close();
+    socket.receive({ op: 4, d: { eventType: "CurrentProgramSceneChanged", eventData: { sceneName: "Live", sceneUuid: LIVE } } });
+    expect(programs).toEqual([LIVE, BRB]);
+    expect(readActive(dir, guard)).toBe("main");
+    expect(delays).toEqual([1000]);
+    expect(connections.at(-1)).toBe(false);
+    pending.fn?.();
+    expect(sockets).toHaveLength(2);
+    sockets[1]?.close();
+    expect(delays).toEqual([1000, 2000]);
+    expect(programs).toEqual([LIVE, BRB]);
+    const scheduled = pending.fn;
+    client.stop();
+    scheduled?.();
+    expect(sockets).toHaveLength(2);
+    expect(fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8")).not.toBe(before);
+    expect(fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8")).not.toContain("secret");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("does not open a socket until Connect is on, and a rejected password does not rewrite the layout", () => {
+    const dir = tempDir("cleric-obs-reject-");
+    fs.writeFileSync(path.join(dir, "overlay-layout.json"), "{\"version\":1,\"keep\":true}\n");
+    const before = fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8");
+    const opened: string[] = [];
+    const programs: string[] = [];
+    const notices: string[] = [];
+    const client = new ObsClient({
+      load: () => ({ host: "10.1.2.3", port: 4455, password: "nope", connect: true, allowRemote: false }),
+      open: (url) => {
+        opened.push(url);
+        return new FakeSocket();
+      },
+      onProgram: (scene) => programs.push(scene.sceneName),
+      onScenes: () => undefined,
+      onStudio: () => undefined,
+      onConnection: () => undefined,
+      onNotice: (notice) => notices.push(notice),
+      onRename: () => undefined,
+      schedule: () => ({ cancel: () => undefined }),
+    });
+    client.start();
+    expect(opened).toEqual([]);
+    expect(notices.at(-1)).toMatch(/Allow a host/);
+    expect(programs).toEqual([]);
+    client.stop();
+
+    const delays: number[] = [];
+    const held: { socket: FakeSocket | null } = { socket: null };
+    const rejected = new ObsClient({
+      load: () => ({ host: "127.0.0.1", port: 4455, password: "nope", connect: true, allowRemote: false }),
+      open: () => {
+        const socket = new FakeSocket((fake) => fake.close());
+        held.socket = socket;
+        return socket;
+      },
+      onProgram: (scene) => programs.push(scene.sceneName),
+      onScenes: () => undefined,
+      onStudio: () => undefined,
+      onConnection: () => undefined,
+      onNotice: () => undefined,
+      onRename: () => undefined,
+      schedule: (_fn, ms) => {
+        delays.push(ms);
+        return { cancel: () => undefined };
+      },
+    });
+    rejected.start();
+    held.socket?.receive({ op: 0, d: { authentication: { challenge: "abc123", salt: "PZJ5dVqT" } } });
+    expect(programs).toEqual([]);
+    expect(delays).toEqual([1000]);
+    expect(JSON.stringify(held.socket?.sent ?? [])).not.toContain("nope");
+    expect(JSON.stringify(held.socket?.sent ?? [])).not.toContain("SetCurrentProgramScene");
+    rejected.stop();
+    expect(fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8")).toBe(before);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("obs password file", () => {
+  it("keeps the password in obs-websocket.json and out of the public view", async () => {
+    const dir = tempDir("cleric-obs-file-");
+    const guard = new ConfigGuard();
+    expect(loadObsConnection(dir, guard).connect).toBe(false);
+    const saved = await saveObsConnection(dir, { password: "secret-obs", port: 4455 }, guard);
+    expect(saved.password).toBe("secret-obs");
+    expect(saved.connect).toBe(false);
+    const file = path.join(dir, "obs-websocket.json");
+    expectPrivateMode(file, 0o600);
+    expect(fs.readFileSync(file, "utf8")).toContain("secret-obs");
+    const again = await saveObsConnection(dir, { password: "" }, guard);
+    expect(again.password).toBe("secret-obs");
+    const view = publicObsConnection(again, { connected: false, studioMode: false, scenes: [], notice: "" });
+    expect(view.hasPassword).toBe(true);
+    expect(Object.hasOwn(view, "password")).toBe(false);
+    expect(JSON.stringify(view)).not.toContain("secret-obs");
+    await expect(saveObsConnection(dir, { host: "10.1.2.3" }, guard)).rejects.toThrow(/Allow a host/);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).host).toBe("127.0.0.1");
+    await expect(saveObsConnection(dir, { port: 0 }, guard)).rejects.toThrow(/1 to 65535/);
+    const remote = await saveObsConnection(dir, { host: "10.1.2.3", allowRemote: true, connect: false }, guard);
+    expect(remote).toMatchObject({ host: "10.1.2.3", allowRemote: true, connect: false, password: "secret-obs" });
+    expect(fs.existsSync(path.join(dir, "overlay-layout.json"))).toBe(false);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("layout copies and shared positions", () => {
+  it("duplicates a layout without changing the active one, and a widget in both layouts does not fade", () => {
+    const file = buildAdoptedLayout({
+      presetId: "default",
+      chatRect: { left: 1632, top: 0, width: 288, height: 1080 },
+      cardX: 50,
+      cardY: 8,
+      cardWidth: 70,
+    });
+    const localId = "33333333-3333-4333-8333-333333333333";
+    file.layouts[0]?.widgets.push(label(localId));
+    const copy = duplicateLayout(file, "main", "brb");
+    expect(copy.activeId).toBe("main");
+    expect(copy.layouts.map((layout) => layout.id)).toEqual(["main", "brb"]);
+    const duplicated = copy.layouts[1];
+    expect(duplicated?.name).toBe("Main copy");
+    expect(duplicated?.sharedIds).toEqual(file.layouts[0]?.sharedIds);
+    expect(duplicated?.widgets).toHaveLength(1);
+    expect(duplicated?.widgets[0]?.id).not.toBe(localId);
+    expect(duplicated?.widgets[0]?.type).toBe("builtin.label");
+    const full = structuredClone(file);
+    while (full.layouts.length < MAX_LAYOUTS) {
+      full.layouts.push({ ...full.layouts[0], id: `l${full.layouts.length}`, widgets: [], sharedIds: [], overrides: [] });
+    }
+    expect(() => duplicateLayout(full, "main")).toThrow(/32/);
+
+    const chat = { id: "chat", hidden: false, transform: { x: 1, y: 2, width: 3, height: 4, rotation: 0 } };
+    const speech = { id: "speech", hidden: false, transform: { x: 5, y: 6, width: 7, height: 8, rotation: 0 } };
+    const moved = crossingWidgets(
+      [chat, speech],
+      [{ ...chat, transform: { ...chat.transform, x: 90 } }, { ...speech, hidden: true }],
+    );
+    expect(moved).toEqual({ entering: [], leaving: ["speech"] });
+    expect(crossingWidgets([speech], [chat, speech])).toEqual({ entering: ["chat"], leaving: [] });
+  });
+
+  it("writes one shared position, switches on the program scene, and stays put for the same scene", async () => {
+    const dir = tempDir("cleric-obs-layout-");
+    const guard = new ConfigGuard();
+    const broadcasts: { transition?: string; fadeMs?: number; layout?: { id?: string } }[] = [];
+    const { layouts, chat: chatFile } = harness(dir, guard, broadcasts);
+    await layouts.adopt("default");
+    broadcasts.length = 0;
+    const active = layouts.screen().layout?.id;
+    const copied = await layouts.copyLayout();
+    expect(copied.layout?.id).toBe(active);
+    expect(broadcasts).toEqual([]);
+    const copyId = copied.layouts.find((layout) => layout.id !== "main")?.id ?? "";
+    const chat = layouts.screen().layout?.widgets.find((widget) => widget.type === "builtin.chat");
+    const alerts = layouts.screen().layout?.widgets.find((widget) => widget.type === "builtin.alerts");
+    if (!chat || !alerts) throw new Error("missing widgets");
+    const moved = { x: 40, y: 20, width: 500, height: 700, rotation: 0 };
+    await layouts.commitWidget(chat.id, moved);
+    await layouts.useEverywhere(chat.id);
+    const saved = readOverlayLayout(dir, guard);
+    expect(saved.status).toBe("ready");
+    if (saved.status === "ready") {
+      expect(saved.file.layouts.every((layout) => layout.overrides.length === 0)).toBe(true);
+      expect(saved.file.sharedWidgets.find((widget) => widget.id === chat.id)?.transform).toMatchObject(moved);
+      expect(resolveLayout(saved.file, copyId)?.widgets.find((widget) => widget.id === chat.id)?.transform).toMatchObject(moved);
+    }
+    expect(chatFile().presets[0]?.box).toMatchObject({ preset: "custom", unit: "px", x: 40, y: 20, width: 500, height: 700 });
+    await expect(layouts.useEverywhere(alerts.id)).rejects.toThrow(/Alerts stays full canvas/);
+
+    broadcasts.length = 0;
+    await layouts.saveScenes({
+      transition: "cut",
+      map: [{ sceneUuid: LIVE, sceneName: "Live", layoutId: copyId }],
+    });
+    expect(broadcasts).toEqual([]);
+    await layouts.applyProgramScene({ sceneUuid: LIVE, sceneName: "Live" });
+    expect(readActive(dir, guard)).toBe(copyId);
+    expect(broadcasts).toHaveLength(1);
+    expect(broadcasts[0]).toMatchObject({ transition: "cut", layout: { id: copyId } });
+    expect(broadcasts[0]?.fadeMs).toBeUndefined();
+    const settled = fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8");
+    await layouts.applyProgramScene({ sceneUuid: LIVE, sceneName: "Live" });
+    expect(fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8")).toBe(settled);
+    expect(broadcasts).toHaveLength(1);
+
+    await layouts.saveScenes({ transition: "fade", fadeMs: 900 });
+    broadcasts.length = 0;
+    await layouts.applyProgramScene({ sceneName: "Missing" });
+    expect(readActive(dir, guard)).toBe("main");
+    expect(broadcasts[0]).toMatchObject({ transition: "fade", fadeMs: 500, layout: { id: "main" } });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("scene panel", () => {
+  it("offers the connection, the scene map, and an empty password field", () => {
+    const html = renderToStaticMarkup(createElement(OverlayScenePanel, {
+      url: "http://127.0.0.1:4777/overlay",
+      layouts: [{ id: "main", name: "Main" }, { id: "brb", name: "Main copy" }],
+      activeId: "main",
+      scenes: {
+        defaultLayoutId: "main",
+        transition: "cut",
+        fadeMs: 200,
+        map: [{ sceneUuid: LIVE, sceneName: "Live", layoutId: "main" }],
+      },
+      obs: {
+        host: "127.0.0.1",
+        port: 4455,
+        connect: false,
+        allowRemote: false,
+        hasPassword: true,
+        connected: false,
+        studioMode: true,
+        scenes: [
+          { sceneUuid: LIVE, sceneName: "Live" },
+          { sceneUuid: BRB, sceneName: "BRB" },
+        ],
+        notice: "",
+      },
+      onShowLayout: async () => undefined,
+      onCopyLayout: async () => undefined,
+      onScenes: async () => undefined,
+      onSaveObs: async () => undefined,
+    }));
+    expect(html).toContain("Duplicate layout");
+    expect(html).toContain("Allow a host that is not this computer");
+    expect(html).toContain("Password saved");
+    expect(html).toContain("Save OBS connection");
+    expect(html).toContain("Add one source at");
+    expect(html).toContain("Studio mode is on. The layout follows the program scene.");
+    expect(html).toContain("OBS is not connected. The overlay stays on the last layout.");
+    expect(html).toContain("Add scene");
+    expect(html).toContain(">BRB<");
+    expect(html).not.toContain("secret");
+    expect(html).not.toContain('value="secret"');
+    expect(html).not.toContain("Fade milliseconds");
+    const offline = renderToStaticMarkup(createElement(OverlayScenePanel, {
+      url: "http://127.0.0.1:4777/overlay",
+      layouts: [{ id: "main", name: "Main" }],
+      activeId: "main",
+      scenes: { defaultLayoutId: "main", transition: "fade", fadeMs: 200, map: [] },
+      obs: null,
+      onShowLayout: async () => undefined,
+      onCopyLayout: async () => undefined,
+      onScenes: async () => undefined,
+      onSaveObs: async () => undefined,
+    }));
+    expect(offline).toContain("No scenes fetched");
+    expect(offline).toContain("Fade milliseconds");
+    expect(offline).toContain('disabled=""');
+  });
+});
+
+describe("pinned layout sources", () => {
+  const dirs: string[] = [];
+  const servers: OverlayServer[] = [];
+  const engines: ChatOverlayEngine[] = [];
+
+  afterEach(async () => {
+    for (const engine of engines) await engine.stop();
+    engines.length = 0;
+    for (const server of servers) await server.stop();
+    servers.length = 0;
+    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+    dirs.length = 0;
+  });
+
+  it("pins ?layout=, hands audio to the unpinned source, and keeps a pinned source on its layout", async () => {
+    expect(audioOwnerIds([
+      { id: "editor", editor: true, pinned: false, openedAt: 1 },
+      { id: "pin", editor: false, pinned: true, openedAt: 2 },
+      { id: "free", editor: false, pinned: false, openedAt: 3 },
+    ])).toEqual(["free"]);
+    expect(audioOwnerIds([
+      { id: "b", editor: false, pinned: false, openedAt: 2 },
+      { id: "a", editor: false, pinned: false, openedAt: 1 },
+    ])).toEqual(["b", "a"]);
+    expect(audioOwnerIds([
+      { id: "editor", editor: true, pinned: true, openedAt: 1 },
+    ])).toEqual([]);
+    expect(audioOwnerIds([
+      { id: "newer", editor: false, pinned: true, openedAt: 5 },
+      { id: "older", editor: false, pinned: true, openedAt: 4 },
+    ])).toEqual(["older"]);
+
+    const started = await start(dirs, servers, engines);
+    const absent = await fetch(`http://127.0.0.1:${started.port}/overlay`).then((res) => res.text());
+    expect(absent).toBe(buildCombinedOverlay({
+      alertsHtml: buildAlertsPage(VERSION).html,
+      chatHtml: buildChatOverlayPage(VERSION).html,
+      layer: "both",
+      preset: "",
+    }));
+    expect(absent).not.toContain("/ws/layout");
+
+    await started.engine.adoptOverlayLayout("default");
+    const view = await started.engine.saveObsConnection({ password: "secret-obs", connect: false });
+    expect(view.hasPassword).toBe(true);
+    expect(view.connect).toBe(false);
+    expect(Object.hasOwn(view, "password")).toBe(false);
+    expect(JSON.stringify(view)).not.toContain("secret-obs");
+    expect(fs.readFileSync(path.join(started.dir, "obs-websocket.json"), "utf8")).toContain("secret-obs");
+    expectPrivateMode(path.join(started.dir, "obs-websocket.json"), 0o600);
+    await started.engine.saveObsConnection({ password: "" });
+    expect(fs.readFileSync(path.join(started.dir, "obs-websocket.json"), "utf8")).toContain("secret-obs");
+    await expect(started.engine.saveObsConnection({ host: "10.1.2.3" })).rejects.toThrow(/Allow a host/);
+    expect(JSON.parse(fs.readFileSync(path.join(started.dir, "obs-websocket.json"), "utf8")).host).toBe("127.0.0.1");
+
+    const copied = await started.engine.copyOverlayLayout();
+    const copyId = copied.layouts.find((layout) => layout.id !== "main")?.id ?? "";
+    expect(copied.layout?.id).toBe("main");
+    const copyPage = await fetch(`http://127.0.0.1:${started.port}/overlay?layout=${copyId}`).then((res) => res.text());
+    const mainPage = await fetch(`http://127.0.0.1:${started.port}/overlay`).then((res) => res.text());
+    const unknownPage = await fetch(`http://127.0.0.1:${started.port}/overlay?layout=missing`).then((res) => res.text());
+    expect(copyPage).toContain(`"id":"${copyId}"`);
+    expect(copyPage).not.toContain('"id":"main"');
+    expect(mainPage).toContain('"id":"main"');
+    expect(mainPage).not.toContain(`"id":"${copyId}"`);
+    expect(unknownPage).toContain('"id":"main"');
+    expect(copyPage).not.toContain("secret-obs");
+    expect(mainPage).not.toContain("secret-obs");
+    expect(fs.readFileSync(path.join(started.dir, "overlay-layout.json"), "utf8")).not.toContain("secret-obs");
+
+    const pinned = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout?layout=${copyId}`);
+    const pinnedFrames = collect(pinned);
+    await opened(pinned);
+    await waitFor(() => pinnedFrames.some((frame) => frame.type === "audio-owner" && frame.owner === true));
+    expect(pinnedFrames.find((frame) => frame.type === "layout")).toMatchObject({ transition: "cut", layout: { id: copyId } });
+    expect(pinnedFrames.find((frame) => frame.type === "layout")?.fadeMs).toBeUndefined();
+
+    const free = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout`);
+    const freeFrames = collect(free);
+    await opened(free);
+    await waitFor(() => freeFrames.some((frame) => frame.type === "audio-owner" && frame.owner === true));
+    await waitFor(() => pinnedFrames.some((frame) => frame.type === "audio-owner" && frame.owner === false));
+    expect(freeFrames.find((frame) => frame.type === "layout")?.layout?.id).toBe("main");
+
+    free.close();
+    await waitFor(() => pinnedFrames.filter((frame) => frame.type === "audio-owner" && frame.owner === true).length >= 2);
+
+    const editor = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout?editor=1`);
+    const editorFrames = collect(editor);
+    await opened(editor);
+    await waitFor(() => editorFrames.some((frame) => frame.type === "layout"));
+    expect(editorFrames.some((frame) => frame.owner === true)).toBe(false);
+
+    const missing = new WebSocket(`ws://127.0.0.1:${started.port}/ws/layout?layout=missing`);
+    const missingFrames = collect(missing);
+    await opened(missing);
+    await waitFor(() => missingFrames.some((frame) => frame.type === "layout" && frame.layout?.id === "main"));
+    const missingLayouts = missingFrames.filter((frame) => frame.type === "layout").length;
+    const editorLayouts = editorFrames.filter((frame) => frame.type === "layout").length;
+    await started.engine.showOverlayLayout(copyId);
+    await waitFor(() => editorFrames.filter((frame) => frame.type === "layout").length > editorLayouts);
+    expect(editorFrames.filter((frame) => frame.type === "layout").at(-1)?.layout?.id).toBe(copyId);
+    expect(missingFrames.filter((frame) => frame.type === "layout")).toHaveLength(missingLayouts);
+    expect(missingFrames.filter((frame) => frame.type === "layout").every((frame) => frame.layout?.id === "main")).toBe(true);
+
+    await started.engine.saveOverlayScenes({ transition: "fade", fadeMs: 900 });
+    const beforeFade = pinnedFrames.filter((frame) => frame.type === "layout").length;
+    await started.engine.showOverlayLayout("main");
+    await started.engine.showOverlayLayout(copyId);
+    await waitFor(() => pinnedFrames.filter((frame) => frame.type === "layout").length > beforeFade);
+    const faded = pinnedFrames.filter((frame) => frame.type === "layout").at(-1);
+    expect(faded).toMatchObject({ transition: "fade", fadeMs: 500, layout: { id: copyId } });
+    const everything = JSON.stringify([...pinnedFrames, ...freeFrames, ...editorFrames, ...missingFrames]);
+    expect(everything).not.toContain("alert-play");
+    expect(everything).not.toContain("tts-show");
+    expect(everything).not.toContain("secret-obs");
+    pinned.close();
+    editor.close();
+    missing.close();
+  });
+});
+
+function harness(
+  dir: string,
+  guard: ConfigGuard,
+  broadcasts: { transition?: string; fadeMs?: number; layout?: { id?: string } }[] = [],
+): { layouts: OverlayLayouts; chat: () => ReturnType<typeof normalizeChatOverlayFile> } {
+  let chat = normalizeChatOverlayFile(undefined);
+  let speech = normalizeBuiltinTts(null);
+  const layouts = new OverlayLayouts({
+    dir,
+    guard,
+    broadcast: (frame) => {
+      broadcasts.push(frame as { transition?: string; fadeMs?: number; layout?: { id?: string } });
+    },
+    preview: () => undefined,
+    sendTo: () => undefined,
+    chatFile: () => chat,
+    writeChat: async (file) => {
+      chat = file;
+      return file;
+    },
+    speech: () => speech,
+    writeSpeech: async (patch) => {
+      speech = { ...speech, ...patch };
+    },
+    pushSpeechStyle: () => undefined,
+  });
+  return { layouts, chat: () => chat };
+}
+
+function readActive(dir: string, guard: ConfigGuard): string {
+  const loaded = readOverlayLayout(dir, guard);
+  if (loaded.status !== "ready") throw new Error(loaded.status);
+  return loaded.file.activeId;
+}
+
+function label(id: string): LayoutWidget {
+  return {
+    id,
+    type: "builtin.label",
+    name: "Note",
+    z: 4,
+    locked: false,
+    hidden: false,
+    opacity: 1,
+    transform: { x: 1, y: 2, width: 100, height: 40, rotation: 0 },
+    settings: {},
+    packageId: null,
+  };
+}
+
+class FakeSocket implements ObsWire {
+  sent: { op?: number; d?: Record<string, unknown> }[] = [];
+  private closed = false;
+  private listeners: Record<"message" | "close" | "error", ((event: { data?: unknown }) => void)[]> = {
+    message: [],
+    close: [],
+    error: [],
+  };
+
+  constructor(private readonly onIdentify: (socket: FakeSocket, message: { d?: Record<string, unknown> }) => void = () => undefined) {}
+
+  addEventListener(type: "message" | "close" | "error", listener: (event: { data?: unknown }) => void): void {
+    this.listeners[type].push(listener);
+  }
+
+  send(data: string): void {
+    const message = JSON.parse(data) as { op?: number; d?: Record<string, unknown> };
+    this.sent.push(message);
+    if (message.op === 1) this.onIdentify(this, message);
+    if (message.op === 5) this.respond(String(message.d?.requestType ?? ""), String(message.d?.requestId ?? ""));
+  }
+
+  receive(message: unknown): void {
+    const data = JSON.stringify(message);
+    for (const listener of [...this.listeners.message]) listener({ data });
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const listener of [...this.listeners.close]) listener({});
+  }
+
+  private respond(requestType: string, requestId: string): void {
+    const responseData = requestType === "GetStudioModeEnabled"
+      ? { studioModeEnabled: true }
+      : requestType === "GetSceneList"
+        ? {
+            currentProgramSceneName: "Live",
+            currentProgramSceneUuid: LIVE,
+            scenes: [
+              { sceneName: "Live", sceneUuid: LIVE },
+              { sceneName: "BRB", sceneUuid: BRB },
+            ],
+          }
+        : requestType === "GetCurrentProgramScene"
+          ? { currentProgramSceneName: "Live", currentProgramSceneUuid: LIVE }
+          : {};
+    this.receive({
+      op: 6,
+      d: { requestType, requestId, requestStatus: { result: true, code: 100 }, responseData },
+    });
+  }
+}
+
+function collect(socket: WebSocket): { type?: string; owner?: boolean; transition?: string; fadeMs?: number; layout?: { id?: string } }[] {
+  const frames: { type?: string; owner?: boolean; transition?: string; fadeMs?: number; layout?: { id?: string } }[] = [];
+  socket.addEventListener("message", (event) => {
+    frames.push(JSON.parse(String(event.data)) as { type?: string });
+  });
+  return frames;
+}
+
+function opened(socket: WebSocket): Promise<void> {
+  return new Promise((resolve, reject) => {
+    socket.addEventListener("open", () => resolve());
+    socket.addEventListener("error", () => reject(new Error("websocket failed")));
+  });
+}
+
+function waitFor(ready: () => boolean): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (ready()) {
+        clearInterval(timer);
+        resolve();
+      } else if (Date.now() - started > 4000) {
+        clearInterval(timer);
+        reject(new Error("timed out waiting for a layout frame"));
+      }
+    }, 15);
+  });
+}
+
+async function start(
+  dirs: string[],
+  servers: OverlayServer[],
+  engines: ChatOverlayEngine[],
+): Promise<{ dir: string; port: number; engine: ChatOverlayEngine }> {
+  const dir = tempDir("cleric-obs-pin-");
+  dirs.push(dir);
+  const bus = new ChatBus();
+  const server = new OverlayServer(() => bus.messages, new Logger(null));
+  servers.push(server);
+  const port = await server.start(0);
+  const ctx: AppContext = {
+    host: new DeskHost(),
+    log: new Logger(null),
+    settings: new SettingsStore(dir),
+    tokens: {} as AppContext["tokens"],
+    chat: bus,
+    server,
+    helix: {} as AppContext["helix"],
+    auth: {} as AppContext["auth"],
+    emit: () => {},
+    version: VERSION,
+    badgeImage: () => null,
+  };
+  ctx.host.redeems = { alertsPage: () => buildAlertsPage(VERSION).html } as AppContext["host"]["redeems"];
+  const engine = new ChatOverlayEngine(ctx);
+  engines.push(engine);
+  await engine.start();
+  return { dir, port, engine };
+}

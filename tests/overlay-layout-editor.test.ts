@@ -241,6 +241,7 @@ describe("overlay canvas", () => {
       onStack: async () => undefined,
       onCanvas: async () => undefined,
       onDuplicate: async () => undefined,
+      onUseEverywhere: async () => undefined,
     };
     const chatHtml = renderToStaticMarkup(createElement(OverlayCanvas, { ...props, initialSelectedId: chat.id }));
     expect(chatHtml).toContain('tabindex="0"');
@@ -256,12 +257,15 @@ describe("overlay canvas", () => {
     expect(chatHtml).toContain('data-testid="snap" checked=""');
     expect(chatHtml).toContain('data-testid="guides" checked=""');
     expect(chatHtml).toContain(">Forward<");
+    expect(chatHtml).toContain(">Use this position on every layout<");
+    expect(chatHtml).not.toContain('disabled="">Use this position on every layout<');
     expect(chatHtml).toContain('data-testid="lock-builtin.alerts" disabled=""');
     expect(chatHtml).toContain('aria-label="Alerts, locked"');
     expect(chatHtml).not.toMatch(/data-testid="live-drag"[^>]*checked/);
     const alertsHtml = renderToStaticMarkup(createElement(OverlayCanvas, { ...props, initialSelectedId: alerts.id }));
     expect(alertsHtml).not.toContain("data-testid=\"resize-");
     expect(alertsHtml).toContain('readOnly=""');
+    expect(alertsHtml).toContain('disabled="">Use this position on every layout<');
     const confirm = renderToStaticMarkup(createElement(AdoptConfirm, { url: "http://127.0.0.1:4777/overlay" }));
     expect(confirm).toContain("Cancel writes nothing.");
     expect(confirm).toContain("http://127.0.0.1:4777/overlay");
@@ -276,8 +280,16 @@ describe("overlay canvas", () => {
     expect(script).toContain('get("editor") === "1"');
     expect(script).toContain("volume.set.call(this, 0)");
     expect(script).toContain("will-change");
+    expect(script).toContain('payload.type === "audio-owner"');
+    expect(script).toContain('search.has("layout")');
+    expect(script).toContain("layout-fade");
+    expect(script).toContain("restoreOutputs");
     expect(script).not.toContain(".play(");
     expect(script).not.toContain("location.reload");
+    expect(script).not.toContain("prefers-reduced-motion");
+    expect(script).not.toContain("SetCurrentProgramScene");
+    const page = buildLayoutShell({ alertsHtml: "<p>alerts</p>", message: layoutFrame(adopted) });
+    expect(page).toContain("@keyframes layout-fade");
 
     const dir = tempDir("cleric-layout-editor-");
     const guard = new ConfigGuard();

@@ -54,6 +54,7 @@ export function OverlayCanvas({
   onStack,
   onCanvas,
   onDuplicate,
+  onUseEverywhere,
 }: {
   layout: ResolvedLayout;
   previewUrl: string;
@@ -67,6 +68,7 @@ export function OverlayCanvas({
   onStack: (order: StackRow[]) => Promise<void>;
   onCanvas: (patch: { snap?: boolean; guides?: boolean }) => Promise<void>;
   onDuplicate: (widgetId: string) => Promise<void>;
+  onUseEverywhere: (widgetId: string) => Promise<void>;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const [draft, setDraft] = useState<WidgetTransform | null>(null);
@@ -374,6 +376,14 @@ export function OverlayCanvas({
         <button type="button" className="ghost" disabled={!selected} onClick={() => void changeStack("back")}>Back</button>
         <button type="button" className="ghost" disabled={!selected} onClick={() => void changeStack("front")}>Front</button>
         <button type="button" className="ghost" disabled={!selected} onClick={() => selected && void onDuplicate(selected.id)}>Duplicate</button>
+        <button
+          type="button"
+          className="ghost"
+          disabled={!selected || !selected.shared || selected.type === "builtin.alerts"}
+          onClick={() => selected && void onUseEverywhere(selected.id)}
+        >
+          Use this position on every layout
+        </button>
         <button type="button" className="ghost" disabled={history.undo.length === 0} onClick={() => void runUndo()}>Undo</button>
         <button type="button" className="ghost" disabled={history.redo.length === 0} onClick={() => void runRedo()}>Redo</button>
       </div>

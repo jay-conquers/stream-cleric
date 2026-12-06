@@ -992,6 +992,16 @@ label.check-row {
 .overlay-preview-wrap { display: grid; gap: 8px; align-content: start; min-width: 0; max-width: 100%; }
 .overlay-preview-wrap .form-note { overflow-wrap: anywhere; }
 .overlay-form { min-width: 0; max-width: 100%; }
+.layout-scenes { display: grid; gap: 10px; margin: 0 0 16px; }
+.layout-scenes .file-row { flex-wrap: wrap; }
+.layout-scenes label:not(.layout-live) { display: grid; gap: 4px; }
+.layout-scenes input, .layout-scenes select {
+  border: 1px solid var(--line);
+  background: var(--input);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.layout-scenes-map { display: grid; gap: 8px; }
 .overlay-preview {
   position: relative;
   width: 100%;
