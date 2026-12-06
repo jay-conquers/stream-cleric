@@ -11,6 +11,20 @@ export const KICK_EVENT_SUBSCRIPTIONS = [
   { name: "moderation.banned", version: 1 },
 ] as const;
 
+/**
+ * Follows, new subs, renewals, and gifted subs.
+ * Subscribed only while actions are on. events:subscribe already covers them.
+ * Kicks and channel-point redemptions stay off this list.
+ */
+export const KICK_ACTION_EVENT_SUBSCRIPTIONS = [
+  { name: "channel.followed", version: 1 },
+  { name: "channel.subscription.new", version: 1 },
+  { name: "channel.subscription.renewal", version: 1 },
+  { name: "channel.subscription.gifts", version: 1 },
+] as const;
+
+const KICK_ACTION_EVENT_NAMES = new Set<string>(KICK_ACTION_EVENT_SUBSCRIPTIONS.map((event) => event.name));
+
 export interface KickIdentity {
   userId: string;
   name: string;
@@ -100,14 +114,48 @@ export class KickApi {
     return id || null;
   }
 
-  /** Subscribe to the events Stream Cleric reads. Returns the first Kick error, if one event was refused. */
-  async ensureSubscriptions(): Promise<string> {
+  /**
+   * Subscribe to the events Stream Cleric reads.
+   * `extra` is added one event at a time so a refusal does not drop chat, live status, or bans.
+   * Returns the first Kick error, if one event was refused.
+   */
+  async ensureSubscriptions(extra: readonly { name: string; version: number }[] = []): Promise<string> {
     const current = await this.request("GET", "/events/subscriptions");
     const have = new Set(listRecords(current).map((row) => scalarText(row.event)));
     const missing = KICK_EVENT_SUBSCRIPTIONS.filter((event) => !have.has(event.name));
-    if (missing.length === 0) return "";
+    let problem = "";
+    if (missing.length > 0) problem = await this.createSubscriptions(missing);
+    for (const event of extra) {
+      if (have.has(event.name) || KICK_EVENT_SUBSCRIPTIONS.some((base) => base.name === event.name)) continue;
+      try {
+        const one = await this.createSubscriptions([event]);
+        if (one && !problem) problem = one;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Kick refused that subscription.";
+        if (!problem) problem = message;
+      }
+    }
+    return problem;
+  }
+
+  /**
+   * Remove follow and subscription webhooks. Chat, live status, and bans are left in place.
+   * A failed delete does not remove those.
+   */
+  async releaseActionSubscriptions(): Promise<void> {
+    const current = await this.request("GET", "/events/subscriptions");
+    const ids = listRecords(current)
+      .filter((row) => KICK_ACTION_EVENT_NAMES.has(scalarText(row.event)))
+      .map((row) => scalarText(row.id))
+      .filter(Boolean);
+    if (ids.length === 0) return;
+    const query = ids.map((id) => `id=${encodeURIComponent(id)}`).join("&");
+    await this.request("DELETE", `/events/subscriptions?${query}`);
+  }
+
+  private async createSubscriptions(events: readonly { name: string; version: number }[]): Promise<string> {
     const created = await this.request("POST", "/events/subscriptions", {
-      body: { method: "webhook", events: missing },
+      body: { method: "webhook", events },
     });
     const errors = listRecords(created).map((row) => scalarText(row.error)).filter(Boolean);
     return errors[0] ?? "";

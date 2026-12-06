@@ -1,9 +1,9 @@
 import { readBrandEnv } from "../../shared/brand";
 import { youtubeSendStatus, type YoutubeSendStatus } from "../../shared/platform/youtube-send";
-import { YoutubeDataApi, isChatClosedError } from "../../shared/platform/youtube-api";
+import { YoutubeDataApi, isChatClosedError, type YoutubeLiveSnapshot } from "../../shared/platform/youtube-api";
 import type { LiveStreamingViewers } from "../../shared/parsers/youtube";
 import { redactError } from "../../shared/redact";
-import { youtubeTitleBlock } from "../../shared/platform/youtube-broadcast";
+import { youtubeBroadcastScopeMissing, youtubeTitleBlock } from "../../shared/platform/youtube-broadcast";
 import {
   createYoutubeAuthRequest,
   exchangeYoutubeCode,
@@ -123,6 +123,17 @@ export class YoutubeDesk {
       this.log?.error("youtube viewer count failed", { message: redactError(err) });
       return null;
     }
+  }
+
+  /**
+   * Active broadcasts for the signed-in channel. Null when nobody is signed in
+   * or the saved scopes cannot list broadcasts, so the caller does not spend quota.
+   * A connected account uses the existing youtube.force-ssl login. Nothing new is requested.
+   */
+  async listOwnLiveBroadcasts(): Promise<YoutubeLiveSnapshot[] | null> {
+    if (!this.sender()) return null;
+    if (youtubeBroadcastScopeMissing(this.scopes())) return null;
+    return this.api().listOwnLiveBroadcasts();
   }
 
   /** Fetch the active or upcoming broadcast, then change its title. Not polled. */

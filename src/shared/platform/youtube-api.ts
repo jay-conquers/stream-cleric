@@ -66,6 +66,33 @@ export interface YoutubeBroadcast {
   liveChatId: string;
 }
 
+/** One row from liveBroadcasts.list. Profile and stream keys are not read. */
+export interface YoutubeLiveSnapshot {
+  id: string;
+  title: string;
+  channelId: string;
+  life: string;
+  actualStartTime: string;
+  actualEndTime: string;
+}
+
+/** liveBroadcasts.list item. A missing id is not a broadcast. */
+export function parseYoutubeLiveBroadcast(item: unknown): YoutubeLiveSnapshot | null {
+  const row = asRecord(item);
+  if (!row || Array.isArray(item)) return null;
+  const id = text(row.id);
+  if (!id) return null;
+  const snippet = asRecord(row.snippet);
+  return {
+    id,
+    title: text(snippet?.title).slice(0, 200),
+    channelId: text(snippet?.channelId),
+    life: text(asRecord(row.status)?.lifeCycleStatus).toLowerCase(),
+    actualStartTime: text(snippet?.actualStartTime),
+    actualEndTime: text(snippet?.actualEndTime),
+  };
+}
+
 export interface YoutubeChatPage {
   messages: NormalizedChatMessage[];
   pollingIntervalMillis: number | null;
@@ -118,6 +145,25 @@ export class YoutubeDataApi {
       if (err instanceof YoutubeApiError && err.reason === "insufficientPermissions") throw new Error(YOUTUBE_TITLE_RELOGIN);
       throw err;
     }
+  }
+
+  /**
+   * Broadcasts YouTube currently marks active. One list call, 1 quota unit.
+   * Callers decide which lifeCycleStatus counts as on air.
+   */
+  async listOwnLiveBroadcasts(): Promise<YoutubeLiveSnapshot[]> {
+    const json = await this.request("GET", "/liveBroadcasts", YOUTUBE_QUOTA_COSTS.liveBroadcastsList, {
+      part: "snippet,status",
+      mine: "true",
+      broadcastStatus: "active",
+      maxResults: "10",
+    });
+    const rows: YoutubeLiveSnapshot[] = [];
+    for (const item of arrayOf(json.items)) {
+      const parsed = parseYoutubeLiveBroadcast(item);
+      if (parsed) rows.push(parsed);
+    }
+    return rows;
   }
 
   async listActiveBroadcast(preferredVideoId?: string): Promise<YoutubeBroadcast | null> {

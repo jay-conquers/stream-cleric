@@ -17,7 +17,12 @@ export const NOTICE_KINDS = [
   "membership",
   "gifted-membership",
   "milestone",
+  "stream-online",
+  "stream-offline",
 ] as const;
+
+/** Chat lines for these stay off until someone turns them on. Other notices stay on. */
+const NOTICE_OFF_BY_DEFAULT = new Set<NoticeKind>(["stream-online", "stream-offline"]);
 
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 
@@ -49,11 +54,13 @@ export const NOTICE_LABELS: { key: NoticeKind; label: string }[] = [
   { key: "membership", label: "YouTube memberships" },
   { key: "gifted-membership", label: "YouTube gifted memberships" },
   { key: "milestone", label: "YouTube milestones" },
+  { key: "stream-online", label: "Stream started" },
+  { key: "stream-offline", label: "Stream ended" },
 ];
 
 export function defaultFeed(): FeedToggles {
   const notices = {} as Record<NoticeKind, boolean>;
-  for (const kind of NOTICE_KINDS) notices[kind] = true;
+  for (const kind of NOTICE_KINDS) notices[kind] = !NOTICE_OFF_BY_DEFAULT.has(kind);
   return {
     emotes: { bttv: true, ffz: true, seventv: true },
     notices,

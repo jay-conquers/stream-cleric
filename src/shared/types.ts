@@ -122,7 +122,7 @@ export interface Settings {
    * The key is still written by Save so an existing file is not reshaped.
    */
   autoImportFirebot: boolean;
-  /** Emote providers and per-notice visibility. Missing keys stay on. */
+  /** Emote providers and per-notice visibility. Missing keys stay on, except stream start and end, which stay off. */
   feed: FeedToggles;
   /** Chat-box platforms. A new install is Twitch only. Offline does not clear these. */
   sendTargets: SendTargets;

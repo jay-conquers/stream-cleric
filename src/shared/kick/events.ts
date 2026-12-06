@@ -49,6 +49,20 @@ export interface KickLiveLine {
   channelSlug: string;
 }
 
+export interface KickNoticeLine {
+  id: string;
+  noticeKind: "follow" | "sub" | "resub" | "subgift";
+  channelSlug: string;
+  channelId: string;
+  userId: string;
+  login: string;
+  displayName: string;
+  anonymous: boolean;
+  amount: string;
+  count: number;
+  at: number;
+}
+
 /** Shorter than a minute rounds up. Longer than 7 days is rejected. */
 export function kickTimeoutMinutes(seconds: number): number {
   if (!Number.isInteger(seconds) || seconds < 1) throw new Error("Enter a timeout from 1 second to 14 days.");
@@ -145,6 +159,75 @@ export function mapKickModerationEvent(body: unknown, now = Date.now()): KickMod
   };
 }
 
+/**
+ * channel.followed version 1. The relay message id is the source id.
+ * The payload has no follow time. Profile pictures are not copied.
+ */
+export function mapKickFollowEvent(body: unknown, sourceId: string, now = Date.now()): KickNoticeLine | null {
+  const id = sourceId.trim();
+  const row = asRecord(body);
+  if (!id || !row || Array.isArray(body)) return null;
+  const person = personFrom(asRecord(row.follower));
+  if (!person) return null;
+  const broadcaster = asRecord(row.broadcaster);
+  return noticeLine({
+    id,
+    noticeKind: "follow",
+    broadcaster,
+    person,
+    amount: "",
+    count: 1,
+    at: timeFrom(row.created_at, now),
+  });
+}
+
+/** channel.subscription.new is a sub. channel.subscription.renewal is a resub. */
+export function mapKickSubscriptionEvent(
+  body: unknown,
+  sourceId: string,
+  kind: "sub" | "resub",
+  now = Date.now(),
+): KickNoticeLine | null {
+  const id = sourceId.trim();
+  const row = asRecord(body);
+  if (!id || !row || Array.isArray(body)) return null;
+  const person = personFrom(asRecord(row.subscriber));
+  if (!person) return null;
+  const duration = positiveInt(row.duration);
+  return noticeLine({
+    id,
+    noticeKind: kind,
+    broadcaster: asRecord(row.broadcaster),
+    person,
+    amount: duration ? `${duration} mo` : "",
+    count: 1,
+    at: timeFrom(row.created_at, now),
+  });
+}
+
+/**
+ * channel.subscription.gifts version 1. One webhook is one gift event.
+ * The count is the giftee list, or 1 when Kick names a gifter and no giftees.
+ */
+export function mapKickGiftEvent(body: unknown, sourceId: string, now = Date.now()): KickNoticeLine | null {
+  const id = sourceId.trim();
+  const row = asRecord(body);
+  if (!id || !row || Array.isArray(body)) return null;
+  const person = personFrom(asRecord(row.gifter));
+  if (!person) return null;
+  const giftees = Array.isArray(row.giftees) ? row.giftees.length : 0;
+  const count = Math.min(10_000, Math.max(giftees, 1));
+  return noticeLine({
+    id,
+    noticeKind: "subgift",
+    broadcaster: asRecord(row.broadcaster),
+    person,
+    amount: String(count),
+    count,
+    at: timeFrom(row.created_at, now),
+  });
+}
+
 export function mapKickLiveEvent(body: unknown): KickLiveLine | null {
   const row = asRecord(body);
   if (!row || Array.isArray(body) || typeof row.is_live !== "boolean") return null;
@@ -155,6 +238,54 @@ export function mapKickLiveEvent(body: unknown): KickLiveLine | null {
     broadcasterId: scalarText(broadcaster?.user_id),
     channelSlug: scalarText(broadcaster?.channel_slug),
   };
+}
+
+function noticeLine(input: {
+  id: string;
+  noticeKind: KickNoticeLine["noticeKind"];
+  broadcaster: Record<string, unknown> | null;
+  person: { userId: string; login: string; displayName: string; anonymous: boolean };
+  amount: string;
+  count: number;
+  at: number;
+}): KickNoticeLine {
+  return {
+    id: input.id.slice(0, 120),
+    noticeKind: input.noticeKind,
+    channelSlug: scalarText(input.broadcaster?.channel_slug).slice(0, 40),
+    channelId: scalarText(input.broadcaster?.user_id).slice(0, 40),
+    userId: input.person.userId.slice(0, 40),
+    login: input.person.login.slice(0, 40),
+    displayName: input.person.displayName.slice(0, 40),
+    anonymous: input.person.anonymous,
+    amount: input.amount.slice(0, 40),
+    count: input.count,
+    at: input.at,
+  };
+}
+
+function personFrom(row: Record<string, unknown> | null): { userId: string; login: string; displayName: string; anonymous: boolean } | null {
+  if (!row) return null;
+  const anonymous = row.is_anonymous === true;
+  const userId = anonymous ? "" : scalarText(row.user_id);
+  const username = anonymous ? "" : scalarText(row.username);
+  if (!anonymous && !userId && !username) return null;
+  return {
+    userId,
+    login: anonymous ? "" : username.toLowerCase(),
+    displayName: username || "someone",
+    anonymous: anonymous || !username,
+  };
+}
+
+function timeFrom(value: unknown, now: number): number {
+  const parsed = Date.parse(scalarText(value));
+  return Number.isFinite(parsed) ? parsed : now;
+}
+
+function positiveInt(value: unknown): number | null {
+  if (typeof value === "number" && Number.isInteger(value) && value > 0 && value < 10_000) return value;
+  return null;
 }
 
 function splitKickContent(content: string): { plain: string; emotes: KickEmotePiece[] } {

@@ -177,6 +177,50 @@ export function chatFromFollow(body: unknown, channel: string, now = Date.now())
   };
 }
 
+/**
+ * stream.online and stream.offline version 1.
+ * Online events whose type is not `live` (premiere, rerun, playlist, watch_party) are dropped.
+ * A payload without a stream id is dropped. There is no separate scope for these subscriptions.
+ */
+export function chatFromStreamStatus(
+  body: unknown,
+  subscriptionType: string,
+  channel: string,
+  now = Date.now(),
+): ChatMessage | null {
+  if (subscriptionType !== "stream.online" && subscriptionType !== "stream.offline") return null;
+  const root = asRecord(body);
+  const event = asRecord(asRecord(root?.payload)?.event) ?? asRecord(root?.event) ?? asRecord(root);
+  if (!event) return null;
+  const streamId = asString(event.id);
+  if (!streamId) return null;
+  const streamType = asString(event.type);
+  if (subscriptionType === "stream.online" && streamType && streamType !== "live") return null;
+  const userId = asString(event.broadcaster_user_id) ?? "";
+  const login = clipPlain(event.broadcaster_user_login, 25).toLowerCase();
+  const name = clipPlain(event.broadcaster_user_name, 40) || login || "Channel";
+  const online = subscriptionType === "stream.online";
+  const noticeKind = online ? "stream-online" : "stream-offline";
+  const notice = online ? "Stream started" : "Stream ended";
+  return {
+    id: `${noticeKind}-${streamId}`,
+    platform: "twitch",
+    channel: clipPlain(event.broadcaster_user_login, 25) || channel,
+    username: login || name.toLowerCase(),
+    displayName: name,
+    authorId: userId || undefined,
+    color: colorForName(name),
+    badges: [],
+    segments: [],
+    plainText: notice,
+    timestamp: online ? timestampFrom(event.started_at, now) : now,
+    kind: "system",
+    noticeKind,
+    notice,
+    deskOnly: true,
+  };
+}
+
 const MODERATE_ACTIONS = new Set([
   "ban",
   "timeout",

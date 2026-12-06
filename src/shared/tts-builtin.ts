@@ -107,11 +107,11 @@ export interface PlatformFlags {
   kick: boolean;
 }
 
-export const TTS_TRIGGERS = ["command", "follow", "sub", "resub", "subgift", "raid", "cheer", "redemption", "superchat"] as const;
+export const TTS_TRIGGERS = ["command", "follow", "sub", "resub", "subgift", "raid", "cheer", "redemption", "superchat", "stream-online", "stream-offline"] as const;
 
 export type TtsTrigger = (typeof TTS_TRIGGERS)[number];
 
-export type TtsTemplateKey = "follow" | "sub" | "resub" | "subgift" | "subgiftGroup" | "raid" | "cheer" | "superchat" | "redemption";
+export type TtsTemplateKey = "follow" | "sub" | "resub" | "subgift" | "subgiftGroup" | "raid" | "cheer" | "superchat" | "redemption" | "stream-online" | "stream-offline";
 
 export type TtsTemplates = Record<TtsTemplateKey, string>;
 
@@ -125,6 +125,8 @@ export const DEFAULT_TEMPLATES: TtsTemplates = {
   cheer: "{name} cheered {count}.",
   superchat: "{name} sent a Super Chat. {message}",
   redemption: "{name} redeemed {message}.",
+  "stream-online": "Stream started.",
+  "stream-offline": "Stream ended.",
 };
 
 export function defaultTriggerPlatforms(): Record<TtsTrigger, PlatformFlags> {
@@ -138,6 +140,8 @@ export function defaultTriggerPlatforms(): Record<TtsTrigger, PlatformFlags> {
     cheer: { twitch: true, youtube: true, kick: true },
     redemption: { twitch: true, youtube: true, kick: true },
     superchat: { twitch: true, youtube: true, kick: true },
+    "stream-online": { twitch: true, youtube: true, kick: false },
+    "stream-offline": { twitch: true, youtube: true, kick: false },
   };
 }
 
@@ -766,6 +770,8 @@ export const EVENT_TEMPLATES: Record<string, string> = {
   cheer: DEFAULT_TEMPLATES.cheer,
   superchat: DEFAULT_TEMPLATES.superchat,
   redemption: DEFAULT_TEMPLATES.redemption,
+  "stream-online": DEFAULT_TEMPLATES["stream-online"],
+  "stream-offline": DEFAULT_TEMPLATES["stream-offline"],
 };
 
 export function renderEventLine(

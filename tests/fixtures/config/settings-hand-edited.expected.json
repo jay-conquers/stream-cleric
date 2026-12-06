@@ -27,7 +27,9 @@
       "supersticker": true,
       "membership": true,
       "gifted-membership": true,
-      "milestone": true
+      "milestone": true,
+      "stream-online": false,
+      "stream-offline": false
     },
     "modLog": true
   },

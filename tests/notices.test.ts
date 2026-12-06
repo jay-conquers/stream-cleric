@@ -192,11 +192,16 @@ describe("eventsub notices and moderation", () => {
 });
 
 describe("notice toggles", () => {
-  it("defaults on, persists an off switch, and ignores unknown keys", () => {
+  it("defaults on, persists an off switch, and ignores unknown keys", async () => {
     const defaults = defaultFeed();
     expect(defaults.emotes).toEqual({ bttv: true, ffz: true, seventv: true });
     expect(defaults.modLog).toBe(true);
     expect(noticeEnabled(defaults, "watch-streak")).toBe(true);
+    expect(noticeEnabled(defaults, "stream-online")).toBe(false);
+    expect(noticeEnabled(defaults, "stream-offline")).toBe(false);
+    const keptOff = mergeFeed(defaults, { notices: { follow: true } });
+    expect(keptOff.notices["stream-online"]).toBe(false);
+    expect(keptOff.notices["stream-offline"]).toBe(false);
     const next = mergeFeed(defaults, { notices: { cheer: false, notARealOne: false }, emotes: { bttv: false }, modLog: false });
     expect(next.notices.cheer).toBe(false);
     expect(next.notices.sub).toBe(true);
@@ -206,7 +211,7 @@ describe("notice toggles", () => {
     expect("notARealOne" in next.notices).toBe(false);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-feed-"));
     const store = new SettingsStore(dir);
-    store.update({ feed: next });
+    await store.update({ feed: next });
     expect(store.load().feed.notices.cheer).toBe(false);
     expect(store.load().feed.emotes.bttv).toBe(false);
     expect(noticeDedupeKey({ ...chat(), noticeKind: "sub", notice: "Ace subscribed" })).toBe("sub|ace|ace subscribed");
