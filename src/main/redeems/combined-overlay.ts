@@ -47,7 +47,7 @@ export function overlayLayer(value: string | null): OverlayLayer {
  * is only `/overlay/chat`, so nothing here opens a second alerts socket.
  * The layout script moves frames. It does not reload the page or start playback.
  */
-export function buildLayoutShell(input: { alertsHtml: string; message: LayoutMessage; prefix?: string }): string {
+export function buildLayoutShell(input: { alertsHtml: string; message: LayoutMessage; prefix?: string; editor?: boolean }): string {
   const prefix = input.prefix ?? "";
   const layout = input.message.layout;
   const alerts = layout.widgets.find((widget) => widget.type === "builtin.alerts");
@@ -57,7 +57,7 @@ export function buildLayoutShell(input: { alertsHtml: string; message: LayoutMes
   html = html.includes("</head>") ? html.replace("</head>", `${style}</head>`) : `${style}${html}`;
   const body = hidden ? `<body class="alerts-hidden">` : `<body>`;
   html = html.includes("<body>") ? html.replace("<body>", body) : `${body}${html}`;
-  const frames = layoutFrames(prefix, layout);
+  const frames = layoutFrames(prefix, layout, input.editor === true);
   html = html.includes(body) ? html.replace(body, `${body}${frames}`) : `${frames}${html}`;
   const tail = `${ttsLayerMarkup(prefix)}<script>${layoutShellScript(overlayAsset(prefix, "/ws/layout"), input.message)}</script>`;
   return html.includes("</body>") ? html.replace("</body>", `${tail}</body>`) : `${html}${tail}`;
@@ -163,6 +163,8 @@ window.__layoutSpeechFrame = true;
   }
   var kindLabels = ${JSON.stringify(ACTION_KIND_LABELS)};
   var recentEvents = [];
+  var previewGoals = {};
+  var previewAlertTimer = 0;
   var timerRows = {};
   var nowPlaying = { timerId: "", name: "" };
   var streamOnlineAt = 0;
@@ -266,7 +268,7 @@ window.__layoutSpeechFrame = true;
     }
     if (widget.type === "builtin.goal") {
       var label = typeof s.label === "string" && s.label ? s.label + " " : "";
-      fillText(el, label + String(s.current || 0) + " / " + String(s.target || 0), 42);
+      fillText(el, label + String(goalNumber(widget)) + " / " + String(s.target || 0), 42);
       el.style.fontFamily = "sans-serif";
       return;
     }
@@ -402,6 +404,82 @@ window.__layoutSpeechFrame = true;
     if (ev.kind === "stream.online") streamOnlineAt = ev.at > 0 ? ev.at : Date.now();
     if (ev.kind === "stream.offline") streamOnlineAt = 0;
   }
+  function goalNumber(widget) {
+    var s = widget.settings || {};
+    if (editorPreview && previewGoals[widget.id] != null) return previewGoals[widget.id];
+    return Number(s.current) || 0;
+  }
+  function previewGoalAdd(kind, ev) {
+    if (kind === "custom") return 0;
+    if (kind === "sub") return ev.kind === "sub" || ev.kind === "resub" || ev.kind === "gift" ? 1 : 0;
+    if (ev.kind !== kind) return 0;
+    if (ev.kind === "cheer" || ev.kind === "tip") {
+      var display = ev.amount && ev.amount.display ? String(ev.amount.display) : "";
+      var match = display.match(/-?\\d+(?:\\.\\d+)?/);
+      if (!match) return 1;
+      var value = Number(match[0]);
+      if (!isFinite(value) || value < 0) return 1;
+      return Math.max(0, Math.round(value));
+    }
+    return 1;
+  }
+  function bumpPreviewGoals(ev) {
+    if (!editorPreview || !ev || ev.test !== true || !shownLayout) return;
+    var widgets = shownLayout.widgets || [];
+    for (var i = 0; i < widgets.length; i++) {
+      var widget = widgets[i];
+      if (!widget || widget.type !== "builtin.goal" || !widget.settings) continue;
+      var add = previewGoalAdd(widget.settings.kind || "follow", ev);
+      if (!add) continue;
+      var base = previewGoals[widget.id] != null ? previewGoals[widget.id] : (Number(widget.settings.current) || 0);
+      var next = Math.round(base + add);
+      if (next < 0) next = 0;
+      if (next > 1000000000) next = 1000000000;
+      previewGoals[widget.id] = next;
+    }
+  }
+  function showPreviewAlert(text) {
+    if (!text || !shownLayout) return;
+    var alerts = widgetOf(shownLayout, "builtin.alerts");
+    if (!alerts || alerts.hidden) return;
+    var el = document.getElementById("preview-alert");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "preview-alert";
+      el.style.position = "absolute";
+      el.style.left = "50%";
+      el.style.top = "12%";
+      el.style.transform = "translateX(-50%)";
+      el.style.maxWidth = "70%";
+      el.style.color = "#fff";
+      el.style.font = "600 42px sans-serif";
+      el.style.textAlign = "center";
+      el.style.textShadow = "0 2px 6px #000";
+      el.style.zIndex = "5";
+      el.style.pointerEvents = "none";
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    el.style.display = "block";
+    if (previewAlertTimer) clearTimeout(previewAlertTimer);
+    previewAlertTimer = setTimeout(function () {
+      el.style.display = "none";
+      el.textContent = "";
+    }, 6000);
+  }
+  function showPreviewSpeech(user, text) {
+    if (window.__layoutSpeechHidden) return;
+    var card = document.getElementById("tts-card");
+    var name = document.getElementById("tts-card-name");
+    var message = document.getElementById("tts-card-message");
+    var badge = document.getElementById("tts-card-badge");
+    if (name) name.textContent = user || "Preview";
+    if (message) message.textContent = text || "";
+    if (badge) badge.textContent = "Test";
+    if (!card) return;
+    card.style.display = "block";
+    card.style.opacity = "1";
+  }
   function applyLayout(payload) {
     if (!payload || payload.type !== "layout" || !payload.layout) return;
     var layout = payload.layout;
@@ -483,12 +561,21 @@ window.__layoutSpeechFrame = true;
     }
     if (payload && payload.type === "stream-event" && payload.event) {
       noteStream(payload.event);
+      if (payload.event.test === true) {
+        bumpPreviewGoals(payload.event);
+        showPreviewAlert(eventLine(payload.event));
+      }
       paintBuiltins(shownLayout);
+      return;
+    }
+    if (payload && payload.type === "preview-speech") {
+      showPreviewSpeech(payload.user, payload.text);
       return;
     }
     if (payload && payload.type === "goals" && payload.rows && shownLayout) {
       var widgets = shownLayout.widgets || [];
       for (var g = 0; g < payload.rows.length; g++) {
+        delete previewGoals[payload.rows[g].id];
         for (var w = 0; w < widgets.length; w++) {
           if (widgets[w].id === payload.rows[g].id && widgets[w].settings) widgets[w].settings.current = payload.rows[g].current;
         }
@@ -531,11 +618,11 @@ function layoutShellStyle(width: number, height: number): string {
   </style>`;
 }
 
-function layoutFrames(prefix: string, layout: ResolvedLayout): string {
+function layoutFrames(prefix: string, layout: ResolvedLayout, editor = false): string {
   const chat = layout.widgets.find((widget) => widget.type === "builtin.chat");
   const speech = layout.widgets.find((widget) => widget.type === "builtin.speech");
   const preset = chat && typeof chat.settings.presetId === "string" ? chat.settings.presetId : "default";
-  const src = `${overlayAsset(prefix, "/overlay/chat")}?fit=widget&preset=${encodeURIComponent(preset)}`;
+  const src = `${overlayAsset(prefix, "/overlay/chat")}?fit=widget&preset=${encodeURIComponent(preset)}${editor ? "&editor=1" : ""}`;
   const chatSrc = chat && !chat.hidden ? ` src="${src}"` : "";
   return `<iframe id="chat-frame" title="Chat" data-src="${src}"${chatSrc} allow="autoplay" style="${frameStyle(chat)}"></iframe><div id="speech-frame" style="${frameStyle(speech)}"></div><div id="layout-widgets"></div>`;
 }

@@ -94,7 +94,10 @@ function pageTemplate(prefix: string): string {
       svg.setAttribute("viewBox", "0 0 24 24");
       svg.setAttribute("class", "platform");
       const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      if (platform === "youtube") {
+      if (platform === "test") {
+        svg.setAttribute("fill", "#9aa4b2");
+        path.setAttribute("d", "M4 4h16v16H4z");
+      } else if (platform === "youtube") {
         svg.setAttribute("fill", "#ff4d4d");
         path.setAttribute("d", "M21.2 7.4a2.7 2.7 0 0 0-1.9-1.9C17.6 5 12 5 12 5s-5.6 0-7.3.5a2.7 2.7 0 0 0-1.9 1.9C2.3 9.1 2.3 12 2.3 12s0 2.9.5 4.6a2.7 2.7 0 0 0 1.9 1.9C6.4 19 12 19 12 19s5.6 0 7.3-.5a2.7 2.7 0 0 0 1.9-1.9c.5-1.7.5-4.6.5-4.6s0-2.9-.5-4.6zM10.2 15.1V8.9L15.6 12l-5.4 3.1z");
       } else {
@@ -195,18 +198,27 @@ function pageTemplate(prefix: string): string {
       return row;
     }
 
+    var previewLines = [];
+    var lastFrame = null;
+
     function render(frame) {
       if (!frame || !frame.style || !Array.isArray(frame.lines)) return;
+      lastFrame = frame;
       applyStyle(frame.style, frame.box);
       const log = document.getElementById("log");
       const nodes = document.createDocumentFragment();
-      for (const line of frame.lines) nodes.append(lineEl(line, frame.style));
+      const lines = frame.lines.concat(previewLines);
+      for (const line of lines) nodes.append(lineEl(line, frame.style));
       log.replaceChildren(nodes);
       log.scrollTop = frame.style.direction === "down" ? log.scrollHeight : 0;
     }
 
     function connect() {
-      const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "${socketPath}?preset=" + encodeURIComponent(PRESET));
+      var editorBit = "";
+      try {
+        if (new URLSearchParams(location.search).get("editor") === "1") editorBit = "&editor=1";
+      } catch (err) {}
+      const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "${socketPath}?preset=" + encodeURIComponent(PRESET) + editorBit);
       socket.onmessage = function (event) {
         if (reloading) return;
         let message;
@@ -216,6 +228,12 @@ function pageTemplate(prefix: string): string {
             reloading = true;
             location.reload();
           }
+          return;
+        }
+        if (message.type === "preview-line" && message.line) {
+          previewLines.push(message.line);
+          if (previewLines.length > 8) previewLines = previewLines.slice(previewLines.length - 8);
+          if (lastFrame) render(lastFrame);
           return;
         }
         if (message.type === "chat-frame") render(message);

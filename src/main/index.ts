@@ -18,6 +18,7 @@ import type { PlatformStreamDraft, StreamEditRequest } from "../shared/stream-ed
 import type { StreamUpdate } from "../shared/types";
 import { asRecord } from "../shared/record";
 import type { LayoutWidget, WidgetTransform } from "../shared/overlay-layout";
+import { isPreviewTestKind } from "../shared/overlay-preview";
 import type { SoundTimerInput } from "../shared/sound-timers";
 import type { Appearance } from "../shared/appearance";
 import { applyDesktopShell } from "./desktop-shell";
@@ -473,6 +474,12 @@ function registerIpc(runtime: Runtime): void {
       if (typeof widgetId !== "string" || !widgetId.trim()) throw new Error("That timer is not on this layout.");
       if (command !== "start" && command !== "pause" && command !== "reset") throw new Error("That timer command is not available.");
       runtime.commandOverlayTimer(widgetId, command);
+    }),
+  );
+  ipcMain.handle("app:overlay-layout-preview-test", (_event, kind: unknown, onStream: unknown) =>
+    guard(() => {
+      if (typeof kind !== "string" || !isPreviewTestKind(kind)) throw new Error("That preview is not available.");
+      runtime.previewOverlayTest(kind, onStream === true);
     }),
   );
   ipcMain.handle("app:overlay-layout-media", (_event, kind: unknown) =>
