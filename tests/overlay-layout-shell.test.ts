@@ -134,7 +134,11 @@ describe("layout shell", () => {
     expect(shell).not.toContain("preset=vertical");
     expect(shell).toContain("translate3d(1632px,0px,0)");
     expect(shell).toContain("/ws/layout");
-    expect(counts(shell)).toEqual(counts(legacy));
+    const shellCounts = counts(shell);
+    const legacyCounts = counts(legacy);
+    expect(shellCounts.audio).toBe(legacyCounts.audio + 1);
+    expect(shell).toContain('el.id = "widget-sound"');
+    expect({ ...shellCounts, audio: legacyCounts.audio }).toEqual(legacyCounts);
     expect(shell.match(/\/ws\/layout/g)).toHaveLength(1);
     expect(shell.match(/<iframe/g)).toHaveLength(1);
     expect(shell).not.toContain('src="/overlay/alerts"');

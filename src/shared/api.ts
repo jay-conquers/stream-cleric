@@ -123,6 +123,9 @@ export interface StreamClericApi {
   resetOverlayGoal(widgetId: string): Promise<OverlayLayoutScreen>;
   commandOverlayTimer(widgetId: string, command: "start" | "pause" | "reset"): Promise<void>;
   previewOverlayTest(kind: string, onStream: boolean): Promise<void>;
+  previewOverlayAudio(on: boolean): Promise<void>;
+  pressOverlayWidgetButton(widgetId: string, fieldId: string): Promise<void>;
+  overlayWidgetLogs(): Promise<{ id: string; level: "info" | "warn" | "error"; message: string }[]>;
   pickOverlayMedia(kind: "image" | "video" | "sound"): Promise<{ mediaId: string } | null>;
   inspectOverlayPackageFile(): Promise<PackageConfirmView | null>;
   inspectOverlayPackageFolder(): Promise<PackageConfirmView | null>;

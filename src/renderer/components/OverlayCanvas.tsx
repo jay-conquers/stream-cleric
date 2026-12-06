@@ -78,6 +78,9 @@ export function OverlayCanvas({
   onTimer,
   onPickMedia,
   onPreviewTest,
+  onPreviewAudio,
+  onWidgetButton,
+  widgetLogs = [],
   packages = [],
   onAddPackage,
   onImportFile,
@@ -107,6 +110,9 @@ export function OverlayCanvas({
   onTimer?: (widgetId: string, command: "start" | "pause" | "reset") => Promise<void>;
   onPickMedia?: (kind: "image" | "video" | "sound") => Promise<string | null>;
   onPreviewTest?: (kind: string, onStream: boolean) => Promise<void>;
+  onPreviewAudio?: (on: boolean) => void;
+  onWidgetButton?: (widgetId: string, fieldId: string) => void;
+  widgetLogs?: readonly { id: string; level: string; message: string }[];
   packages?: readonly InstalledPackageSummary[];
   onAddPackage?: (packageId: string, version: string) => Promise<ResolvedWidget | null>;
   onImportFile?: () => Promise<void>;
@@ -117,6 +123,7 @@ export function OverlayCanvas({
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const [previewOnStream, setPreviewOnStream] = useState(false);
+  const [previewSounds, setPreviewSounds] = useState(false);
   const [draft, setDraft] = useState<WidgetTransform | null>(null);
   const [guides, setGuides] = useState<GuideLine[]>([]);
   const [zoom, setZoom] = useState<number | "fit">("fit");
@@ -487,6 +494,19 @@ export function OverlayCanvas({
         <label className="layout-live">
           <input
             type="checkbox"
+            data-testid="preview-sounds"
+            checked={previewSounds}
+            onChange={(event) => {
+              const on = event.target.checked;
+              setPreviewSounds(on);
+              if (onPreviewAudio) onPreviewAudio(on);
+            }}
+          />
+          Play sounds in the preview
+        </label>
+        <label className="layout-live">
+          <input
+            type="checkbox"
             data-testid="live-drag"
             checked={liveDrag}
             onChange={(event) => onLiveDrag(event.target.checked)}
@@ -546,7 +566,7 @@ export function OverlayCanvas({
             type="button"
             className="ghost"
             data-testid={`add-package-${item.id}`}
-            title={`${item.name}${item.author ? ` by ${item.author}` : ""}. ${item.license || "No license declared"}. ${item.attribution} This package does not run.`}
+            title={`${item.name}${item.author ? ` by ${item.author}` : ""}. ${item.license || "No license declared"}. ${item.attribution} This package runs in a sandbox and cannot reach the network.`}
             disabled={layout.widgets.length >= MAX_WIDGETS || !onAddPackage}
             onClick={() => void addPackageWidget(item)}
           >
@@ -684,6 +704,8 @@ export function OverlayCanvas({
           packages={packages}
           onSettings={(patch) => commitSettings(selected, patch)}
           onPickMedia={(kind) => onPickMedia ? onPickMedia(kind) : Promise.resolve(null)}
+          onButton={onWidgetButton ? (fieldId) => onWidgetButton(selected.id, fieldId) : undefined}
+          logs={widgetLogs.filter((line) => line.id === selected.id)}
         />
       ) : null}
       <div className="layout-layers" role="listbox" aria-label="Layers">

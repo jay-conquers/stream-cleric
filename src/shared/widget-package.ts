@@ -24,8 +24,8 @@ export const LAYOUT_FILE_CAP = 200;
 export const PACKAGE_FONT_BYTES = 2 * 1024 * 1024;
 export const PACKAGE_FIELD_CAP = 40;
 
-export const PACKAGE_INERT_NOTE = "This package is installed and does not run. Its code stays on disk until a later update.";
-export const LAYOUT_IMPORT_NOTE = "Chat keeps a preset only when this installation already has it. Otherwise it uses default. Speech uses this installation's voice settings. The imported position is kept. Package code does not run.";
+export const PACKAGE_INERT_NOTE = "This package runs in a sandbox on the overlay. It cannot reach the network, other widgets, or files on this computer.";
+export const LAYOUT_IMPORT_NOTE = "Chat keeps a preset only when this installation already has it. Otherwise it uses default. Speech uses this installation's voice settings. The imported position is kept. Package code runs only in its sandbox.";
 
 const PACKAGE_ID = /^[a-z0-9][a-z0-9.-]{0,62}[a-z0-9]$/;
 const SEMVER = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
@@ -202,11 +202,20 @@ export function checkPackageFiles(
   return checkLayoutMap(files, appVersion);
 }
 
-export function summarizeManifest(value: unknown, appVersion: string): InstalledPackageSummary | null {
+export function packageManifest(value: unknown, appVersion: string): WidgetManifest | null {
   const row = jsonObject(value);
   if (!row) return null;
   try {
-    const manifest = widgetManifest(row, appVersion);
+    return widgetManifest(row, appVersion);
+  } catch {
+    return null;
+  }
+}
+
+export function summarizeManifest(value: unknown, appVersion: string): InstalledPackageSummary | null {
+  const manifest = packageManifest(value, appVersion);
+  if (!manifest) return null;
+  try {
     return {
       id: manifest.id,
       version: manifest.version,

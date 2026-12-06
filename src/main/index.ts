@@ -482,6 +482,21 @@ function registerIpc(runtime: Runtime): void {
       runtime.previewOverlayTest(kind, onStream === true);
     }),
   );
+  ipcMain.handle("app:overlay-preview-audio", (_event, on: unknown) =>
+    guard(() => {
+      runtime.previewOverlayAudio(on === true);
+    }),
+  );
+  ipcMain.handle("app:overlay-widget-button", (_event, widgetId: unknown, fieldId: unknown) =>
+    guard(() => {
+      if (typeof widgetId !== "string" || !widgetId.trim()) throw new Error("That widget is not on this layout.");
+      if (typeof fieldId !== "string") throw new Error("That button is not on this widget.");
+      runtime.pressOverlayWidgetButton(widgetId, fieldId);
+    }),
+  );
+  ipcMain.handle("app:overlay-widget-logs", () =>
+    guard(() => runtime.overlayWidgetLogs()),
+  );
   ipcMain.handle("app:overlay-layout-media", (_event, kind: unknown) =>
     guard(async () => {
       if (kind !== "image" && kind !== "video" && kind !== "sound") throw new Error("Choose an image, a video, or a sound.");

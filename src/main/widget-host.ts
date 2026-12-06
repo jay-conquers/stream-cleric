@@ -1,0 +1,490 @@
+/**
+ * Store, document, and message checks for package widgets.
+ * Package JavaScript is served as text inside the sandboxed document.
+ * This file does not evaluate it.
+ */
+
+import path from "node:path";
+import type { OverlayLine } from "../shared/chat-overlay";
+import type { StreamEvent } from "../shared/stream-event";
+import type { ConfigGuard } from "../shared/config-guard";
+import { readJson, writePrivateJson } from "../shared/private-file";
+import { resolveLayout, type OverlayLayoutFile } from "../shared/overlay-layout";
+import { applyFieldSettings, packageManifest, type PackageField, type WidgetManifest } from "../shared/widget-package";
+import {
+  applyWidgetStore,
+  parseWidgetCommand,
+  publicWidgetText,
+  widgetInstanceFromPath,
+  WIDGET_MESSAGE_MAX,
+  type WidgetCommand,
+} from "../shared/widget-sandbox";
+import { readOverlayLayout } from "./overlay-layout";
+import { readInstalledPackageIds } from "./widget-packages";
+import { assetMime, buildWidgetDocument, readPackageBytes, widgetDocumentHeaders } from "./widget-document";
+
+const ASSET_PATH = /^\/overlay\/widget\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/asset\/(.+)$/i;
+const AUDIO = /\.(mp3|ogg|wav)$/i;
+const MEDIA_ID = /^[a-f0-9]{16,64}$/;
+
+export interface WidgetClient {
+  editor: boolean;
+  layoutId: string;
+}
+
+export interface WidgetLogLine {
+  id: string;
+  level: "info" | "warn" | "error";
+  message: string;
+}
+
+interface Session {
+  clientId: string;
+  instanceId: string;
+  seen: Set<string>;
+}
+
+interface Located {
+  id: string;
+  name: string;
+  packageId: string;
+  version: string;
+  settings: Record<string, unknown>;
+  width: number;
+  height: number;
+  editor: boolean;
+  manifest: WidgetManifest;
+}
+
+interface ShellFile {
+  name: string;
+  url: string;
+  mime: string;
+}
+
+export class WidgetHost {
+  private readonly file: string;
+  private memory: Record<string, Record<string, unknown>> = Object.create(null);
+  private writing: Promise<void> = Promise.resolve();
+  private readonly sessions = new Map<string, Session>();
+  private readonly lines = new Map<string, Set<string>>();
+  private readonly hits = new Map<string, number[]>();
+  private readonly logLines: WidgetLogLine[] = [];
+
+  constructor(private readonly deps: {
+    dir: string;
+    guard: ConfigGuard;
+    send: (clientId: string, event: unknown) => void;
+    client: (clientId: string) => WidgetClient | null;
+    recents: () => StreamEvent[];
+    lines: () => readonly OverlayLine[];
+  }) {
+    this.file = path.join(deps.dir, "widget-store.json");
+    this.memory = readStore(readJson(this.file));
+  }
+
+  flush(): Promise<void> {
+    return this.writing;
+  }
+
+  logs(): WidgetLogLine[] {
+    return this.logLines.slice(-100);
+  }
+
+  drop(clientId: string): void {
+    for (const key of [...this.sessions.keys()]) {
+      if (key.startsWith(`${clientId}\n`)) {
+        this.sessions.delete(key);
+        this.lines.delete(key);
+      }
+    }
+  }
+
+  handleText(clientId: string, text: string): void {
+    if (text.length > WIDGET_MESSAGE_MAX + 512) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (!parsed || typeof parsed !== "object") return;
+    const row = parsed as { type?: unknown; id?: unknown; message?: unknown };
+    if (row.type !== "widget-up" || typeof row.id !== "string") return;
+    const command = parseWidgetCommand(row.message);
+    const located = this.locate(row.id, clientId);
+    if (!command || !located) return;
+    try {
+      this.dispatch(clientId, located, command);
+    } catch {
+      return;
+    }
+  }
+
+  notifySettings(instanceId: string): void {
+    for (const session of this.sessionsFor(instanceId)) {
+      const located = this.locate(instanceId, session.clientId);
+      if (!located) continue;
+      const built = this.payload(located, "widget-settings");
+      this.down(session.clientId, instanceId, built.message, built.files);
+    }
+  }
+
+  notifyStream(event: StreamEvent, audience: "all" | "editors" | "stream" = "all"): void {
+    let published: StreamEvent;
+    try {
+      published = publicEvent(event);
+    } catch {
+      return;
+    }
+    for (const session of this.sessions.values()) {
+      const located = this.locate(session.instanceId, session.clientId);
+      if (!located || !located.manifest.permissions.includes("events")) continue;
+      if (audience === "editors" && !located.editor) continue;
+      if (audience === "stream" && located.editor) continue;
+      if (session.seen.has(event.id)) continue;
+      session.seen.add(event.id);
+      this.down(session.clientId, session.instanceId, { v: 1, type: "stream-event", event: published }, []);
+    }
+  }
+
+  syncChat(rows: readonly OverlayLine[], clearUser = ""): void {
+    const lines = rows.map(publicLine).filter((line) => line.id);
+    for (const session of this.sessions.values()) {
+      const located = this.locate(session.instanceId, session.clientId);
+      if (!located || !located.manifest.permissions.includes("chat")) continue;
+      const key = sessionKey(session.clientId, session.instanceId);
+      const previous = this.lines.get(key) ?? new Set<string>();
+      const next = new Set(lines.map((line) => line.id));
+      if (clearUser) this.down(session.clientId, session.instanceId, { v: 1, type: "chat", clearUser: publicWidgetText(clearUser) }, []);
+      for (const id of previous) {
+        if (!next.has(id)) this.down(session.clientId, session.instanceId, { v: 1, type: "chat", removed: id }, []);
+      }
+      for (const line of lines) {
+        if (!previous.has(line.id)) this.down(session.clientId, session.instanceId, { v: 1, type: "chat", line }, []);
+      }
+      this.lines.set(key, next);
+    }
+  }
+
+  pressButton(instanceId: string, fieldId: string): void {
+    for (const session of this.sessionsFor(instanceId)) {
+      const located = this.locate(instanceId, session.clientId);
+      const field = located?.manifest.fields.find((item) => item.id === fieldId && item.type === "button");
+      if (!located || !field) continue;
+      this.down(session.clientId, instanceId, { v: 1, type: "widget-button", id: fieldId }, []);
+    }
+  }
+
+  serve(pathname: string, fetchDest?: string): { status: number; headers: Record<string, string>; body: Buffer } {
+    const documentId = widgetInstanceFromPath(pathname);
+    if (documentId) {
+      if (fetchDest === "document") return empty(404);
+      return this.document(documentId);
+    }
+    const asset = ASSET_PATH.exec(pathname);
+    if (!asset?.[1] || !asset[2]) return empty(404);
+    let name = "";
+    try {
+      name = decodeURIComponent(asset[2]);
+    } catch {
+      return empty(404);
+    }
+    return this.asset(asset[1].toLowerCase(), name);
+  }
+
+  private dispatch(clientId: string, located: Located, command: WidgetCommand): void {
+    const allowed = located.manifest.permissions;
+    if (command.type === "ready") {
+      if (!this.allow(`${located.id}:ready`, 8)) return;
+      const recents = allowed.includes("events") ? this.deps.recents().slice(-25) : [];
+      const session: Session = { clientId, instanceId: located.id, seen: new Set(recents.map((event) => event.id)) };
+      this.sessions.set(sessionKey(clientId, located.id), session);
+      const built = this.payload(located, "widget-load", recents);
+      this.down(clientId, located.id, built.message, built.files);
+      if (allowed.includes("store")) {
+        for (const [key, value] of Object.entries(this.memory[located.id] ?? {})) {
+          this.down(clientId, located.id, { v: 1, type: "store", key, value }, []);
+        }
+      }
+      if (allowed.includes("chat")) {
+        try {
+          const current = this.deps.lines().map(publicLine).filter((line) => line.id);
+          this.lines.set(sessionKey(clientId, located.id), new Set(current.map((line) => line.id)));
+        } catch {
+          this.lines.set(sessionKey(clientId, located.id), new Set());
+        }
+      }
+      return;
+    }
+    if (command.type === "log") {
+      if (!this.allow(`${located.id}:log`, 20)) return;
+      this.logLines.push({ id: located.id, level: command.level, message: command.message });
+      if (this.logLines.length > 200) this.logLines.splice(0, this.logLines.length - 200);
+      return;
+    }
+    if (command.type === "store-get" || command.type === "store-set") {
+      if (!allowed.includes("store") || !this.allow(`${located.id}:store`, 30)) return;
+      if (command.type === "store-get") {
+        const value = this.memory[located.id]?.[command.key] ?? null;
+        this.down(clientId, located.id, { v: 1, type: "store", key: command.key, value }, []);
+        return;
+      }
+      const current = this.memory[located.id] ?? Object.create(null);
+      const result = applyWidgetStore(current, command.key, command.value);
+      if (!result.ok) {
+        if (result.error === "full") this.down(clientId, located.id, { v: 1, type: "store", error: "full" }, []);
+        return;
+      }
+      this.memory[located.id] = result.store;
+      if (Object.keys(result.store).length === 0) delete this.memory[located.id];
+      this.persist();
+      const value = command.value === null ? null : result.store[command.key] ?? null;
+      for (const session of this.sessionsFor(located.id)) {
+        this.down(session.clientId, located.id, { v: 1, type: "store", key: command.key, value }, []);
+      }
+      return;
+    }
+    if (command.type === "play-sound") {
+      if (!allowed.includes("audio") || !this.allow(`${located.id}:audio`, 4)) return;
+      const target = this.soundTarget(located, command.asset);
+      if (!target) return;
+      this.deps.send(clientId, { type: "widget-play", id: located.id, url: target.url, volume: target.volume });
+    }
+  }
+
+  private payload(located: Located, type: "widget-load" | "widget-settings", recents: StreamEvent[] = []): { message: Record<string, unknown>; files: ShellFile[] } {
+    const fieldData: Record<string, unknown> = {};
+    const files: ShellFile[] = [];
+    const seen = new Set<string>();
+    let settings: Record<string, unknown> = { packageVersion: located.manifest.version };
+    try {
+      settings = applyFieldSettings(located.manifest.fields, located.settings, located.manifest.version);
+    } catch {
+      settings = { packageVersion: located.manifest.version };
+    }
+    for (const field of located.manifest.fields) {
+      if (field.type === "button") continue;
+      const raw = settings[field.id];
+      if ((field.type === "image" || field.type === "sound" || field.type === "video") && typeof raw === "string" && MEDIA_ID.test(raw)) {
+        const token = `media:${raw}`;
+        fieldData[field.id] = token;
+        if (!seen.has(token)) {
+          seen.add(token);
+          files.push({ name: token, url: `/overlay/layout-media/${raw}`, mime: assetMime(field.type === "video" ? "clip.mp4" : field.type === "sound" ? "clip.mp3" : "clip.png") });
+        }
+        continue;
+      }
+      fieldData[field.id] = typeof raw === "string" ? publicWidgetText(raw) : raw ?? "";
+    }
+    const assets: Record<string, string> = {};
+    for (const name of located.manifest.assets) {
+      assets[name] = name;
+      files.push({ name, url: `/overlay/widget/${located.id}/asset/${encodeURIComponent(name)}`, mime: assetMime(name) });
+    }
+    const message: Record<string, unknown> = {
+      v: 1,
+      type,
+      fieldData,
+      widget: { id: located.id, name: publicWidgetText(located.name) || "Package" },
+      canvas: { width: located.width, height: located.height },
+      editor: located.editor,
+      assets,
+    };
+    if (type === "widget-load" && located.manifest.permissions.includes("events")) {
+      message.recents = recents.map(publicEvent);
+    }
+    return { message, files };
+  }
+
+  private soundTarget(located: Located, asset: string): { url: string; volume: number } | null {
+    const volume = volumeOf(located.manifest.fields, located.settings, located.manifest.version);
+    if (MEDIA_ID.test(asset)) {
+      const field = located.manifest.fields.find((item) => item.type === "sound" && located.settings[item.id] === asset);
+      if (!field) return null;
+      return { url: `/overlay/layout-media/${asset}`, volume };
+    }
+    if (located.manifest.assets.includes(asset) && AUDIO.test(asset)) {
+      return { url: `/overlay/widget/${located.id}/asset/${encodeURIComponent(asset)}`, volume };
+    }
+    return null;
+  }
+
+  private document(instanceId: string): { status: number; headers: Record<string, string>; body: Buffer } {
+    const located = this.locate(instanceId, null);
+    if (!located) return empty(404);
+    const html = readPackageBytes(this.deps.dir, located.packageId, located.version, located.manifest.entry.html);
+    const css = readPackageBytes(this.deps.dir, located.packageId, located.version, located.manifest.entry.css);
+    const js = readPackageBytes(this.deps.dir, located.packageId, located.version, located.manifest.entry.js);
+    if (!html || !css || !js) return empty(404);
+    const body = Buffer.from(buildWidgetDocument({
+      html: html.toString("utf8"),
+      css: css.toString("utf8"),
+      js: js.toString("utf8"),
+    }));
+    return { status: 200, headers: { ...widgetDocumentHeaders(), "Content-Length": String(body.length) }, body };
+  }
+
+  private asset(instanceId: string, name: string): { status: number; headers: Record<string, string>; body: Buffer } {
+    const located = this.locate(instanceId, null);
+    if (!located || !located.manifest.assets.includes(name)) return empty(404);
+    const bytes = readPackageBytes(this.deps.dir, located.packageId, located.version, name);
+    if (!bytes) return empty(404);
+    return {
+      status: 200,
+      headers: {
+        "Content-Type": assetMime(name),
+        "Content-Length": String(bytes.length),
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      },
+      body: bytes,
+    };
+  }
+
+  private locate(instanceId: string, clientId: string | null): Located | null {
+    const loaded = readOverlayLayout(this.deps.dir, this.deps.guard);
+    if (loaded.status !== "ready") return null;
+    const client = clientId ? this.deps.client(clientId) : null;
+    if (clientId && !client) return null;
+    const installed = readInstalledPackageIds(this.deps.dir);
+    for (const layoutId of layoutIds(loaded.file, client)) {
+      const layout = resolveLayout(loaded.file, layoutId, { installedPackageIds: installed });
+      const widget = layout?.widgets.find((item) => item.id === instanceId);
+      if (!widget?.packageId || widget.placeholder) continue;
+      const version = typeof widget.settings.packageVersion === "string" ? widget.settings.packageVersion : "";
+      const manifestPath = readPackageBytes(this.deps.dir, widget.packageId, version, "manifest.json");
+      if (!manifestPath || !layout) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(manifestPath.toString("utf8"));
+      } catch {
+        continue;
+      }
+      const manifest = packageManifest(parsed, "999.0.0");
+      if (!manifest || manifest.id !== widget.packageId || manifest.version !== version) continue;
+      return {
+        id: widget.id,
+        name: widget.name,
+        packageId: widget.packageId,
+        version,
+        settings: widget.settings,
+        width: layout.width,
+        height: layout.height,
+        editor: client?.editor === true,
+        manifest,
+      };
+    }
+    return null;
+  }
+
+  private sessionsFor(instanceId: string): Session[] {
+    return [...this.sessions.values()].filter((session) => session.instanceId === instanceId);
+  }
+
+  private down(clientId: string, id: string, body: Record<string, unknown>, files: ShellFile[]): void {
+    const message = scrubMessage(body);
+    this.deps.send(clientId, files.length > 0 ? { type: "widget-down", id, message, files } : { type: "widget-down", id, message });
+  }
+
+  private persist(): void {
+    const snapshot = this.memory;
+    this.writing = this.writing.then(() => writePrivateJson(this.file, { version: 1, widgets: snapshot })).catch(() => undefined);
+  }
+
+  private allow(key: string, limit: number): boolean {
+    const now = Date.now();
+    const rows = (this.hits.get(key) ?? []).filter((at) => now - at < 10_000);
+    if (rows.length >= limit) {
+      this.hits.set(key, rows);
+      return false;
+    }
+    rows.push(now);
+    this.hits.set(key, rows);
+    return true;
+  }
+}
+
+function layoutIds(file: OverlayLayoutFile, client: WidgetClient | null): string[] {
+  if (!client) return file.layouts.map((layout) => layout.id);
+  if (!client.layoutId) return [file.activeId];
+  return [resolveLayout(file, client.layoutId) ? client.layoutId : file.scenes.defaultLayoutId];
+}
+
+function volumeOf(fields: readonly PackageField[], settings: Record<string, unknown>, version: string): number {
+  const field = fields.find((item) => item.id === "volume" && (item.type === "number" || item.type === "slider"));
+  if (!field) return 1;
+  try {
+    const raw = applyFieldSettings(fields, settings, version).volume;
+    if (typeof raw !== "number" || !Number.isFinite(raw)) return 1;
+    const max = typeof field.max === "number" && field.max > 1 ? field.max : 1;
+    return Math.min(1, Math.max(0, raw / max));
+  } catch {
+    return 1;
+  }
+}
+
+function publicEvent(event: StreamEvent): StreamEvent {
+  return {
+    ...event,
+    channel: publicWidgetText(event.channel),
+    text: publicWidgetText(event.text),
+    title: publicWidgetText(event.title),
+    actor: {
+      ...event.actor,
+      login: publicWidgetText(event.actor.login),
+      displayName: publicWidgetText(event.actor.displayName),
+    },
+    amount: event.amount ? { ...event.amount, display: publicWidgetText(event.amount.display), currency: publicWidgetText(event.amount.currency) } : null,
+  };
+}
+
+function publicLine(line: OverlayLine): OverlayLine {
+  return {
+    ...line,
+    name: publicWidgetText(line.name),
+    badges: line.badges.filter((badge) => badge.url.startsWith("data:") || badge.url.startsWith("blob:")),
+    parts: line.parts.map((part) => ({ type: "text" as const, text: publicWidgetText(part.text) })),
+    notice: line.notice ? publicWidgetText(line.notice) : undefined,
+    amount: line.amount ? publicWidgetText(line.amount) : undefined,
+  };
+}
+
+function readStore(value: unknown): Record<string, Record<string, unknown>> {
+  const row = value && typeof value === "object" ? value as { widgets?: unknown } : {};
+  const widgets = row.widgets && typeof row.widgets === "object" ? row.widgets as Record<string, unknown> : {};
+  const memory: Record<string, Record<string, unknown>> = Object.create(null);
+  for (const [id, store] of Object.entries(widgets)) {
+    if (!store || typeof store !== "object" || Array.isArray(store)) continue;
+    let current: Record<string, unknown> = Object.create(null);
+    for (const [key, entry] of Object.entries(store as Record<string, unknown>)) {
+      const result = applyWidgetStore(current, key, entry);
+      if (result.ok) current = result.store;
+    }
+    if (Object.keys(current).length > 0) memory[id] = current;
+  }
+  return memory;
+}
+
+function sessionKey(clientId: string, instanceId: string): string {
+  return `${clientId}\n${instanceId}`;
+}
+
+function empty(status: number): { status: number; headers: Record<string, string>; body: Buffer } {
+  return { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }, body: Buffer.alloc(0) };
+}
+
+function scrubMessage(value: unknown): Record<string, unknown> {
+  const scrubbed = scrubValue(value);
+  return scrubbed && typeof scrubbed === "object" && !Array.isArray(scrubbed) ? scrubbed as Record<string, unknown> : {};
+}
+
+function scrubValue(value: unknown): unknown {
+  if (typeof value === "string") return publicWidgetText(value);
+  if (Array.isArray(value)) return value.map(scrubValue);
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) out[key] = scrubValue(entry);
+  return out;
+}

@@ -1,27 +1,31 @@
 import type { ResolvedWidget } from "../../shared/overlay-layout";
 import type { InstalledPackageSummary, PackageField } from "../../shared/widget-package";
 
-/** Settings for an installed package. The values are saved. The package does not run. */
+/** Settings for an installed package. The package runs in the overlay sandbox. */
 export function OverlayPackageSettings({
   widget,
   packages,
   onSettings,
   onPickMedia,
+  onButton,
+  logs = [],
 }: {
   widget: ResolvedWidget;
   packages: readonly InstalledPackageSummary[];
   onSettings: (patch: Record<string, unknown>) => Promise<void>;
   onPickMedia: (kind: "image" | "video" | "sound") => Promise<string | null>;
+  onButton?: (fieldId: string) => void;
+  logs?: readonly { level: string; message: string }[];
 }) {
   if (!widget.packageId) return null;
   const installed = packages.filter((item) => item.id === widget.packageId);
   const version = typeof widget.settings.packageVersion === "string" ? widget.settings.packageVersion : "";
   const summary = installed.find((item) => item.version === version) ?? installed[0];
-  if (!summary) return <p className="form-note">Package not installed. This package does not run.</p>;
+  if (!summary) return <p className="form-note">Package not installed.</p>;
   const groups = fieldGroups(summary.fields);
   return (
     <div className="layout-settings" data-testid="package-settings">
-      <p className="form-note" data-testid="package-inert">This package does not run.</p>
+      <p className="form-note" data-testid="package-inert">This package runs in a sandbox. It cannot reach the network.</p>
       <p className="form-note">
         {summary.name}
         {summary.author ? ` by ${summary.author}` : ""}
@@ -52,10 +56,16 @@ export function OverlayPackageSettings({
               value={widget.settings[field.id]}
               onSettings={onSettings}
               onPickMedia={onPickMedia}
+              onButton={onButton}
             />
           ))}
         </div>
       ))}
+      {logs.length > 0 ? (
+        <ul data-testid="package-log">
+          {logs.map((line, index) => <li key={`${line.level}-${index}`}>{line.level}: {line.message}</li>)}
+        </ul>
+      ) : null}
     </div>
   );
 }
@@ -65,14 +75,20 @@ function PackageFieldControl({
   value,
   onSettings,
   onPickMedia,
+  onButton,
 }: {
   field: PackageField;
   value: unknown;
   onSettings: (patch: Record<string, unknown>) => Promise<void>;
   onPickMedia: (kind: "image" | "video" | "sound") => Promise<string | null>;
+  onButton?: (fieldId: string) => void;
 }) {
   if (field.type === "button") {
-    return <button type="button" className="ghost" disabled>{field.label}. This package does not run.</button>;
+    return (
+      <button type="button" className="ghost" data-testid={`package-button-${field.id}`} disabled={!onButton} onClick={() => onButton?.(field.id)}>
+        {field.label}
+      </button>
+    );
   }
   if (field.type === "checkbox") {
     return (

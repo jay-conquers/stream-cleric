@@ -34,6 +34,7 @@ import { ObsClient, type ObsWire } from "../obs/client";
 import { loadObsConnection, saveObsConnection, type ObsConnectionPatch } from "../obs/file";
 import { OverlayLayouts, readOverlayLayout } from "../overlay-layout";
 import { PackageDesk, readInstalledPackageIds } from "../widget-packages";
+import { WidgetHost } from "../widget-host";
 import { buildChatOverlayPage } from "../chat/page";
 import type { AppContext, StageModule } from "./types";
 import { TtsClient } from "../tts/client";
@@ -61,6 +62,7 @@ export class ChatOverlayEngine {
   private removeOpen: (() => void) | null = null;
   private removeClose: (() => void) | null = null;
   private removeText: (() => void) | null = null;
+  private removeLayoutText: (() => void) | null = null;
   private shortcutNote = "Global shortcuts are off.";
   private shortcutSupported = true;
   private readonly tts: TtsClient;
@@ -68,7 +70,7 @@ export class ChatOverlayEngine {
   private readonly library: TtsLibrary;
   private readonly clips = new Map<string, Buffer>();
   private readonly layouts: OverlayLayouts;
-  private readonly layoutSockets = new Map<string, { editor: boolean; pinned: boolean; openedAt: number; owner: boolean }>();
+  private readonly layoutSockets = new Map<string, { editor: boolean; pinned: boolean; layoutId: string; openedAt: number; owner: boolean }>();
   private recent: StreamEvent[] = [];
   private goalChain: Promise<void> = Promise.resolve();
   private readonly widgetTimers = new Map<string, { elapsedMs: number; running: boolean; at: number }>();
@@ -79,6 +81,7 @@ export class ChatOverlayEngine {
   private obsNotice = "";
   private saving: Promise<void> = Promise.resolve();
   private readonly packages: PackageDesk;
+  private readonly widgets: WidgetHost;
 
   constructor(
     private readonly ctx: AppContext,
@@ -115,6 +118,17 @@ export class ChatOverlayEngine {
       pushSpeechStyle: () => this.pushTtsStyle(),
     });
     this.packages = new PackageDesk(path.dirname(ctx.settings.file), ctx.version);
+    this.widgets = new WidgetHost({
+      dir: path.dirname(ctx.settings.file),
+      guard: ctx.host.files,
+      send: (id, event) => this.ctx.server.sendTo(id, event),
+      client: (id) => {
+        const row = this.layoutSockets.get(id);
+        return row ? { editor: row.editor, layoutId: row.layoutId } : null;
+      },
+      recents: () => this.recent,
+      lines: () => this.widgetChatLines(),
+    });
   }
 
   get overlayHash(): string {
@@ -170,6 +184,13 @@ export class ChatOverlayEngine {
     server.registerPrefix("GET", "/overlay/layout-media/", (_req, res, url) => {
       serveLayoutMedia(path.dirname(this.ctx.settings.file), res, url.pathname);
     });
+    server.registerPrefix("GET", "/overlay/widget/", (req, res, url) => {
+      const dest = req.headers["sec-fetch-dest"];
+      const fetchDest = typeof dest === "string" ? dest : Array.isArray(dest) ? dest[0] : undefined;
+      const served = this.widgets.serve(url.pathname, fetchDest);
+      res.writeHead(served.status, served.headers);
+      res.end(served.body);
+    });
     server.registerRoute("GET", "/overlay/tts-font", (_req, res) => {
       const file = this.speech.read().cardFontPath;
       if (!file || !fontFileAllowed(file)) {
@@ -193,6 +214,7 @@ export class ChatOverlayEngine {
         this.layoutSockets.set(info.id, {
           editor: info.editor,
           pinned: info.layoutId.length > 0,
+          layoutId: info.layoutId,
           openedAt: info.openedAt,
           owner: false,
         });
@@ -214,6 +236,7 @@ export class ChatOverlayEngine {
     this.removeClose = server.onSocketClose((pathname, info) => {
       if (pathname === "/ws/layout") {
         this.layoutSockets.delete(info.id);
+        this.widgets.drop(info.id);
         this.syncAudioOwners();
         return;
       }
@@ -230,10 +253,20 @@ export class ChatOverlayEngine {
       }
       if (message.type === "tts-done") this.speech.done(typeof message.id === "string" ? message.id : "");
     });
+    this.removeLayoutText = server.onLayoutText((clientId, text) => this.widgets.handleText(clientId, text));
     this.unsubscribe = this.ctx.chat.subscribe({
-      onMessage: () => this.pushAll(),
-      onDelete: () => this.pushAll(),
-      onClear: () => this.pushAll(),
+      onMessage: () => {
+        this.pushAll();
+        this.pushWidgetChat();
+      },
+      onDelete: () => {
+        this.pushAll();
+        this.pushWidgetChat();
+      },
+      onClear: (_platform, username) => {
+        this.pushAll();
+        this.pushWidgetChat(username ?? "");
+      },
     });
     this.ctx.log.info("chat overlay ready", { hash: this.page.hash });
     this.applyShortcuts();
@@ -271,9 +304,11 @@ export class ChatOverlayEngine {
     this.removeOpen?.();
     this.removeClose?.();
     this.removeText?.();
+    this.removeLayoutText?.();
     this.removeOpen = null;
     this.removeClose = null;
     this.removeText = null;
+    this.removeLayoutText = null;
     this.clients.clear();
     this.layoutSockets.clear();
     this.obs?.stop();
@@ -389,7 +424,10 @@ export class ChatOverlayEngine {
   }
 
   saveOverlayWidgetSettings(widgetId: string, settings: Record<string, unknown>): Promise<OverlayLayoutScreen> {
-    return this.layouts.saveSettings(widgetId, settings);
+    return this.layouts.saveSettings(widgetId, settings).then((screen) => {
+      this.widgets.notifySettings(widgetId);
+      return screen;
+    });
   }
 
   resetOverlayGoal(widgetId: string): Promise<OverlayLayoutScreen> {
@@ -502,6 +540,7 @@ export class ChatOverlayEngine {
     if (!scrubbed) return;
     this.recent = rememberEvents(this.recent, scrubbed.event);
     this.ctx.server.sendLayout({ type: "stream-event", event: scrubbed.event }, "all");
+    this.widgets.notifyStream(scrubbed.event);
     this.goalChain = this.goalChain.then(() => this.layouts.noteGoal(scrubbed.event)).catch(() => undefined);
   }
 
@@ -525,6 +564,23 @@ export class ChatOverlayEngine {
     const frame = previewStreamFrame(kind, Date.now());
     if (!frame) throw new Error("That preview is not available.");
     this.ctx.server.sendLayout(frame, audience);
+    this.widgets.notifyStream(frame.event, audience);
+  }
+
+  previewOverlayAudio(on: boolean): void {
+    this.requireLayout();
+    this.ctx.server.sendLayout({ type: "preview-audio", on }, "editors");
+  }
+
+  pressOverlayWidgetButton(widgetId: string, fieldId: string): void {
+    this.requireLayout();
+    if (!/^[A-Za-z][A-Za-z0-9]{0,31}$/.test(fieldId)) throw new Error("That button is not on this widget.");
+    this.widgets.pressButton(widgetId, fieldId);
+  }
+
+  overlayWidgetLogs(): { id: string; level: "info" | "warn" | "error"; message: string }[] {
+    this.requireLayout();
+    return this.widgets.logs();
   }
 
   private sendPreviewChat(line: ReturnType<typeof previewChatLine>, onStream: boolean): void {
@@ -875,6 +931,21 @@ export class ChatOverlayEngine {
     if (this.timer) return;
     this.timer = setInterval(() => this.pushAll(), 250);
     this.timer.unref?.();
+  }
+
+  private widgetChatLines() {
+    const style = resolvePreset(this.data, "default");
+    return projectChatOverlay(
+      filterEnabled(this.ctx.chat.messages, (message) => message.platform, this.ctx.settings.load().platforms),
+      style,
+      Date.now(),
+      this.ctx.badgeImage,
+      this.ctx.emoteForOverlay,
+    );
+  }
+
+  private pushWidgetChat(clearUser = ""): void {
+    this.widgets.syncChat(this.widgetChatLines(), clearUser);
   }
 
   private pushAll(): void {
