@@ -1,6 +1,6 @@
 import { safeEmoteUrl } from "./emote-url";
 import type { WordEmote } from "./word-emotes";
-import { asRecord } from "./record";
+import { asRecord, nonEmptyString as asString } from "./record";
 
 export interface ThirdPartyPayloads {
   bttvGlobal?: unknown;
@@ -91,6 +91,3 @@ function pickSevenFile(files: unknown[]): string | null {
 }
 
 
-function asString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}

@@ -9,6 +9,7 @@ import { sanitizeOutputDeviceId } from "./audio-output";
 import { alertClipKind } from "./alert-media";
 import { isSafeSoundPath } from "./chat-alert";
 import { normalizePlacement, type VideoPlacement } from "./redeems";
+import { jsonObject } from "./record";
 import { sanitizeEventText, STREAM_EVENT_KINDS, type StreamEvent, type StreamEventKind } from "./stream-event";
 
 export const ACTIONS_VERSION = 1;
@@ -600,8 +601,7 @@ function arrayOf(value: unknown): string[] {
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  return value as Record<string, unknown>;
+  return jsonObject(value);
 }
 
 function slug(value: string): string {

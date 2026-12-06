@@ -1,5 +1,5 @@
-import { parseEventSubEnvelope } from "../../shared/eventsub";
-import { asRecord } from "../../shared/record";
+import { eventSubNotificationEvent, parseEventSubEnvelope } from "../../shared/eventsub";
+import { asRecord, nonEmptyString as asString } from "../../shared/record";
 import { EventSubSocket } from "../twitch/eventsub-socket";
 
 export interface EventSubRedemption {
@@ -31,7 +31,7 @@ export function parseEventSubFrame(raw: string): EventSubFrame {
   }
   if (frame.type === "keepalive" || frame.type === "reconnect" || frame.type === "revocation" || frame.type === "ignore") return frame;
   if (frame.subscriptionType !== REDEMPTION) return { type: "ignore" };
-  const event = asRecord(asRecord(asRecord(frame.body)?.payload)?.event);
+  const event = eventSubNotificationEvent(frame.body);
   const reward = asRecord(event?.reward);
   const redemptionId = asString(event?.id);
   const rewardId = asString(reward?.id);
@@ -108,6 +108,3 @@ export class EventSubClient {
   }
 }
 
-function asString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}

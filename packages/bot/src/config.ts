@@ -1,10 +1,9 @@
-import crypto from "node:crypto";
 import { normalizeHooks, type ChatHook } from "./chat-hook.ts";
 import { normalizeKeywords } from "./keywords.ts";
 import { normalizeQuotes, type Quote } from "./quotes.ts";
 import { normalizePlatformTarget, type PlatformTarget } from "../../../src/shared/platform/target.ts";
 import { defaultThanks, normalizeThanks, type ThanksSettings } from "./thanks.ts";
-import { asRecord, clampInt, commandName } from "./values.ts";
+import { asRecord, clampInt, commandName, slugToken } from "./values.ts";
 
 export { commandName };
 
@@ -415,8 +414,7 @@ function finiteTime(value: unknown): number {
 }
 
 function slugId(value: string): string {
-  const clean = value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 40);
-  return clean || `id${crypto.randomBytes(4).toString("hex")}`;
+  return slugToken(value, "id");
 }
 
 function cleanLogin(value: unknown): string {

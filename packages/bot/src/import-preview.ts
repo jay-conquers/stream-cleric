@@ -3,6 +3,7 @@ import { normalizeCommand, normalizeTimer, type BotCommand, type BotTimer, type 
 import { importStreamElements } from "./se.ts";
 import { explainFirebotImport, type ImportedMapping } from "../../../src/shared/redeems.ts";
 import { jsonObject } from "../../../src/shared/record.ts";
+import { numberOr } from "./values.ts";
 
 export type ImportSource = "nightbot" | "streamelements" | "firebot" | "stream-cleric" | "twitch" | "mixed" | "none";
 
@@ -462,7 +463,3 @@ function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function numberOr(value: unknown, fallback: number): number {
-  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : Number.NaN;
-  return Number.isFinite(number) ? Math.round(number) : fallback;
-}

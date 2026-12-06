@@ -1,6 +1,7 @@
 import { normalizeKeywords } from "./keywords.ts";
 import { commandName, normalizeCommand, normalizeTimer, type BotCommand, type BotTimer, type TimerMode, type UserLevel } from "./model.ts";
 import { asRecord } from "../../../src/shared/record.ts";
+import { numberOr } from "./values.ts";
 
 /** Map a StreamElements commands/timers payload. The JWT itself is never read here. */
 export function importStreamElements(commandsPayload: unknown, timersPayload: unknown): { commands: BotCommand[]; timers: BotTimer[] } {
@@ -186,8 +187,4 @@ function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function numberOr(value: unknown, fallback: number): number {
-  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : Number.NaN;
-  return Number.isFinite(number) ? Math.round(number) : fallback;
-}
 
