@@ -251,6 +251,10 @@ function label(file: string): string {
       return "the Kick app (kick-client.json)";
     case "kick-relay.json":
       return "the relay secret (kick-relay.json)";
+    case "overlay-layout.json":
+      return "the overlay layout (overlay-layout.json)";
+    case "obs-websocket.json":
+      return "the OBS WebSocket password (obs-websocket.json)";
     case "google-client.json":
       return "the Google client (google-client.json)";
     case "enabled-platforms.json":
