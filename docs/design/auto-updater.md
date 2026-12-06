@@ -10,7 +10,9 @@
 
 **Phase 4 is in the app.** Whenever the OBS socket is down, Settings says OBS was not checked, including while Twitch, YouTube, or Kick is live. Those platforms still block Check, Download, and Restart. A connected stream or recording still blocks those three and cancels a download in progress. `GetStreamStatus` treats `outputReconnecting` as streaming, and `OBS_WEBSOCKET_OUTPUT_RECONNECTED` stays live. An event or reply with no output fields does not clear a known stream or recording. The client still does not send `SetCurrentProgramScene`.
 
-**Phase 5 is in the app.** Linux still keeps one `StreamCleric.AppImage.previous`. The new copy is written before the older previous file is deleted, and Restart is refused when that copy cannot be written. A second update leaves the running file and that one previous file. Windows names the previous release and opens `https://github.com/jay-conquers/stream-cleric/releases/tag/vMAJOR.MINOR.PATCH` for that version. The app does not download that exe and does not downgrade. Phase 6 is not started.
+**Phase 5 is in the app.** Linux still keeps one `StreamCleric.AppImage.previous`. The new copy is written before the older previous file is deleted, and Restart is refused when that copy cannot be written. A second update leaves the running file and that one previous file. Windows names the previous release and opens `https://github.com/jay-conquers/stream-cleric/releases/tag/vMAJOR.MINOR.PATCH` for that version. The app does not download that exe and does not downgrade.
+
+**Phase 6 is not armed.** Cantrip Labs LLC does not hold the certificates, so this repository does not sign. `scripts/signing-plan.mjs` refuses a Windows publisher name, `verifyUpdateCodeSignature: true`, a macOS zip, `latest-mac.yml`, and `updateManifest: false`. electron-builder stays on 26, so there is no Ed25519 manifest key. macOS stays a manual DMG. The Mac restart path stays off until a signed zip has shipped. The widget catalog key is not an app key.
 
 Read on 6 December 2026 against Stream Cleric 0.18.0, on main `4190724`. The comparison pages in [Sources](#sources) were read the same day. Where two of those pages disagree, both are named and the disagreement is left in place.
 
@@ -39,6 +41,8 @@ Public releases are on `jay-conquers/stream-cleric`. The README names the curren
 **Phase 4 is the OBS dialog.** The unchecked line stays on screen while Twitch, YouTube, or Kick is live, and those platforms still block the buttons. A reconnecting stream counts as streaming. A status reply or event with no output fields does not clear a known stream or recording. The client still does not change the program scene. This change does not cut a tag and does not publish a release.
 
 **Phase 5 is the previous copy.** Linux keeps one `StreamCleric.AppImage.previous` beside the running file. The new copy is written before the older previous file is deleted. Restart is refused when that copy cannot be written. Windows names the previous release and opens that GitHub release page. The app does not download the previous exe. This change does not cut a tag and does not publish a release.
+
+**Phase 6 is the signing gate.** The tag workflow refuses a publisher name, a macOS zip, and an Ed25519 opt-out. Windows stays unsigned. macOS stays a manual DMG. A signed Mac restart is not enabled. electron-builder stays on 26. This change does not cut a tag and does not publish a release.
 
 `scripts/install-local.sh` copies the AppImage to `~/Applications/StreamCleric.AppImage` and writes a desktop file whose `Exec` line points at that path. The running AppImage is that file, not a versioned name.
 
@@ -190,7 +194,7 @@ The Docker images stay a CI build check. The tag workflow does not push them unl
 - Exactly one previous AppImage: the running file plus `StreamCleric.AppImage.previous`. The new previous file is written before the older previous file is deleted. Windows opens the previous release page and does not download that exe. No automatic downgrade.
 - The bot container is not updated.
 - No beta channel in these phases.
-- No OS code signing and no notarization in the first phases.
+- No OS code signing and no notarization until Cantrip Labs LLC holds the certificates. The release check refuses a publisher name, a macOS zip, and `latest-mac.yml`.
 - Dev and tests do not contact GitHub.
 
 ## Test plan for the later phases

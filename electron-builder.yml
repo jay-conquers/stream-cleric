@@ -37,6 +37,8 @@ linux:
       Terminal: "false"
       StartupNotify: "true"
 # Unsigned desktop targets. No certificate, no notarization, no publisher.
+# scripts/signing-plan.mjs refuses a publisher name, a macOS zip, and an
+# Ed25519 key until Cantrip Labs LLC holds the certificates.
 # macOS is Apple Silicon (arm64) only.
 # npm run build:appimage, build:win, and build:mac package these.
 # GitHub Actions uploads the Windows NSIS and macOS DMG artifacts.
