@@ -25,7 +25,7 @@ import { applyDesktopShell } from "./desktop-shell";
 import { themeSourceFor, windowBackground } from "./appearance";
 import { PAGE_CSP } from "./page-csp";
 import { updateAutoOn, updateMode } from "../shared/app-update";
-import { configureDesktopUpdater, updateTransport } from "./app-updater";
+import { configureDesktopUpdater, readPreviousReleaseVersion, rememberPreviousRelease, updateTransport } from "./app-updater";
 import { createUpdateSession } from "./update-session";
 
 protocol.registerSchemesAsPrivileged([
@@ -150,6 +150,7 @@ function startUpdates(runtime: Runtime): void {
     live: () => runtime.desktopLiveFlags(),
     auto: () => updateAutoOn(runtime.settings.load().updateCheck),
     setAuto: (on) => runtime.settings.update({ updateCheck: on }),
+    previousRelease: () => readPreviousReleaseVersion(path.dirname(runtime.settings.file)),
     onChange: (screen) => runtime.broadcast({ type: "app-update", screen }),
   });
   updates = session;
@@ -165,7 +166,14 @@ function startUpdates(runtime: Runtime): void {
   })
     .then((configured) => {
       if (!configured.updater) return;
-      session.use(updateTransport({ kind, version, updater: configured.updater, appImage, quit: () => app.quit() }));
+      session.use(updateTransport({
+        kind,
+        version,
+        updater: configured.updater,
+        appImage,
+        quit: () => app.quit(),
+        rememberPrevious: (current) => rememberPreviousRelease(path.dirname(runtime.settings.file), current),
+      }));
     })
     .catch((err: unknown) => {
       runtime.log.error("updater did not start", { message: redactError(err) });

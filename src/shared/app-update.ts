@@ -19,6 +19,42 @@ export const GATEKEEPER_NOTE = "macOS Gatekeeper can say Apple cannot verify the
 /** The one previous AppImage kept beside the running file. */
 export const PREVIOUS_APPIMAGE_NAME = "StreamCleric.AppImage.previous";
 
+/**
+ * The GitHub release page for one MAJOR.MINOR.PATCH of this repo.
+ * A version that is not that shape has no page. This is not a download URL.
+ */
+export function previousReleasePage(version: string): string | null {
+  if (!validSemver(version)) return null;
+  return `https://github.com/${UPDATE_OWNER}/${UPDATE_REPO}/releases/tag/v${version}`;
+}
+
+/**
+ * The one previous Windows release the dialog can open.
+ * A downloaded update names the running version, because that is the install NSIS will replace.
+ * After a newer build is running, the remembered version is the one that build replaced.
+ * Linux keeps a file instead. The app does not download the exe.
+ */
+export function windowsPreviousRelease(input: {
+  mode: UpdateMode["kind"];
+  running: string;
+  remembered: string | null;
+  phase: UpdatePhase;
+  remoteVersion: string | null;
+}): { version: string; url: string; note: string } | null {
+  if (input.mode !== "nsis") return null;
+  const pending = input.remoteVersion != null
+    && newerAppRelease(input.running, input.remoteVersion)
+    && (input.phase === "available" || input.phase === "downloading" || input.phase === "ready");
+  const version = pending
+    ? input.running
+    : input.remembered && newerAppRelease(input.remembered, input.running)
+      ? input.remembered
+      : null;
+  const url = version ? previousReleasePage(version) : null;
+  if (!version || !url) return null;
+  return { version, url, note: `The previous release is ${version}. The app does not download it.` };
+}
+
 export interface UpdateFeed {
   provider: "github";
   owner: typeof UPDATE_OWNER;
@@ -155,6 +191,8 @@ export interface UpdateScreen {
   blocked: string | null;
   obsNote: string | null;
   releaseUrl: string | null;
+  /** Windows only. The previous release page. The app does not download that exe. */
+  previousRelease: { version: string; url: string; note: string } | null;
   smartScreen: string | null;
   gatekeeper: string | null;
 }
@@ -168,6 +206,7 @@ export function presentUpdate(input: {
   message: string;
   autoCheck: boolean;
   live: StreamLiveFlags;
+  previousRelease?: string | null;
 }): UpdateScreen {
   const installable = input.mode.kind === "appimage" || input.mode.kind === "nsis";
   const blocked = installable ? updateBlockedReason(input.live) : null;
@@ -191,6 +230,13 @@ export function presentUpdate(input: {
     blocked,
     obsNote: installable ? obsUncheckedNote(input.live) : null,
     releaseUrl: installable ? null : UPDATE_RELEASE_PAGE,
+    previousRelease: windowsPreviousRelease({
+      mode: input.mode.kind,
+      running: input.version,
+      remembered: input.previousRelease ?? null,
+      phase: input.phase,
+      remoteVersion: input.remoteVersion,
+    }),
     smartScreen: input.mode.kind === "nsis" ? SMARTSCREEN_NOTE : null,
     gatekeeper: input.mode.kind === "manual-dmg" ? GATEKEEPER_NOTE : null,
   };
