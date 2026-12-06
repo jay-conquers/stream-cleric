@@ -111,19 +111,6 @@ function assetFolder(host: PathHost, name: string): string {
   return path.join(base, ...tail);
 }
 
-export function firebotRewardsFile(host: PathHost = currentPathHost()): string {
-  const rest = ["Firebot", "v5", "profiles", "Main", "channel-rewards.json"];
-  if (host.platform === "win32") {
-    const base = host.appData || host.env.APPDATA || path.join(host.homedir, "AppData", "Roaming");
-    return path.join(base, ...rest);
-  }
-  if (host.platform === "darwin") {
-    return path.join(host.homedir, "Library", "Application Support", ...rest);
-  }
-  const config = host.env.XDG_CONFIG_HOME || path.join(host.homedir, ".config");
-  return path.join(config, ...rest);
-}
-
 /** `file:` URL for a filesystem path. Handles Windows drive letters and spaces. */
 export function fileUrl(filePath: string): string {
   return pathToFileURL(filePath).href;

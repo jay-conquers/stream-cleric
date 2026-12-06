@@ -39,12 +39,6 @@ export async function playSoundTimerClip(input: { audioBase64: string; mime: str
   }
 }
 
-/** Drops a clip that has not finished. Going offline calls this so it cannot keep playing. */
-export function stopSoundTimerClip(): void {
-  generation += 1;
-  stopElement();
-}
-
 function stopElement(): void {
   const audio = current;
   current = null;
