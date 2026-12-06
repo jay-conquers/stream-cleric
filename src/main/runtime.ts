@@ -198,6 +198,22 @@ export class Runtime extends RuntimeBot {
     this.chat().settleOverlayDrag();
   }
 
+  patchOverlayWidget(widgetId: string, patch: { locked?: boolean; hidden?: boolean }): Promise<OverlayLayoutScreen> {
+    return this.chat().patchOverlayWidget(widgetId, patch);
+  }
+
+  saveOverlayStack(order: { id: string; z: number }[]): Promise<OverlayLayoutScreen> {
+    return this.chat().saveOverlayStack(order);
+  }
+
+  setOverlayCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<OverlayLayoutScreen> {
+    return this.chat().setOverlayCanvas(patch);
+  }
+
+  duplicateOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen> {
+    return this.chat().duplicateOverlayWidget(widgetId);
+  }
+
 
   ttsPanel(): Promise<TtsPanel> {
     return this.chat().panel();

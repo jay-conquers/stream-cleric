@@ -1216,7 +1216,7 @@ label.check-row {
 .layout-toolbar, .layout-fields, .layout-layers { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .layout-zoom, .layout-live { display: flex; gap: 8px; align-items: center; }
 .layout-zoom input[type="range"] { width: 120px; }
-.layout-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.layout-fields { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .layout-fields input { width: 100%; }
 .layout-stage {
   width: 100%;
@@ -1267,4 +1267,9 @@ label.check-row {
 .layout-handle-s { left: 50%; top: 100%; cursor: ns-resize; }
 .layout-handle-sw { left: 0; top: 100%; cursor: nesw-resize; }
 .layout-handle-w { left: 0; top: 50%; cursor: ew-resize; }
-.layout-layers { display: grid; justify-items: start; }
+.layout-layers { display: grid; justify-items: stretch; gap: 4px; }
+.layout-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.layout-row.on { outline: 2px solid var(--focus); border-radius: 8px; }
+.layout-guide { position: absolute; pointer-events: none; background: var(--focus); z-index: 1100; }
+.layout-guide-x { top: 0; bottom: 0; width: 1px; }
+.layout-guide-y { left: 0; right: 0; height: 1px; }

@@ -110,6 +110,10 @@ export interface StreamClericApi {
   commitOverlayWidget(widgetId: string, transform: WidgetTransform): Promise<OverlayLayoutScreen>;
   previewOverlayWidget(widgetId: string, transform: WidgetTransform, live: boolean): Promise<void>;
   settleOverlayDrag(): Promise<void>;
+  patchOverlayWidget(widgetId: string, patch: { locked?: boolean; hidden?: boolean }): Promise<OverlayLayoutScreen>;
+  saveOverlayStack(order: { id: string; z: number }[]): Promise<OverlayLayoutScreen>;
+  setOverlayCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<OverlayLayoutScreen>;
+  duplicateOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen>;
   ttsState(): Promise<TtsPanel>;
   ttsCommand(command: string, id?: string): Promise<TtsPanel>;
   ttsInject(payload: { platform?: string; user?: string; text?: string }): Promise<TtsPanel>;

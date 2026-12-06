@@ -16,6 +16,7 @@ import {
 import { overlayLinks } from "../../shared/overlay-address";
 import { LIVE_DRAG_DEFAULT } from "../../shared/overlay-editor";
 import type { OverlayLayoutScreen, WidgetTransform } from "../../shared/overlay-layout";
+import type { StackRow } from "../../shared/overlay-editor";
 import { OverlayCanvas } from "./OverlayCanvas";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import type { ChatMessage } from "../../shared/types";
@@ -199,6 +200,54 @@ export function ChatOverlayView({
     const bridge = api();
     if (!bridge) return;
     void bridge.previewOverlayWidget(widgetId, transform, liveDrag).catch(() => undefined);
+  }
+
+  function showScreen(next: OverlayLayoutScreen): void {
+    setLayoutScreen(next);
+    setLayoutOn(next.active);
+    setError(null);
+  }
+
+  async function patchWidget(widgetId: string, patch: { locked?: boolean; hidden?: boolean }): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      showScreen(await bridge.patchOverlayWidget(widgetId, patch));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update that widget.");
+      throw err;
+    }
+  }
+
+  async function saveStack(order: StackRow[]): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      showScreen(await bridge.saveOverlayStack(order));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not reorder the layers.");
+      throw err;
+    }
+  }
+
+  async function saveCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      showScreen(await bridge.setOverlayCanvas(patch));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the canvas.");
+    }
+  }
+
+  async function duplicateWidget(widgetId: string): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      showScreen(await bridge.duplicateOverlayWidget(widgetId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not duplicate that widget.");
+    }
   }
 
   function choose(id: string): void {
@@ -460,6 +509,10 @@ export function ChatOverlayView({
               const bridge = api();
               if (bridge) void bridge.settleOverlayDrag();
             }}
+            onPresence={patchWidget}
+            onStack={saveStack}
+            onCanvas={saveCanvas}
+            onDuplicate={duplicateWidget}
           />
         ) : (
         <div className="overlay-preview-wrap">

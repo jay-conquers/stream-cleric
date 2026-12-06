@@ -1,6 +1,7 @@
 import path from "node:path";
 import { chatBoxRect, customChatBox, resolvePreset, type ChatOverlayFile } from "../shared/chat-overlay";
 import { defaultConfigGuard, type ConfigGuard } from "../shared/config-guard";
+import { duplicatePlan } from "../shared/overlay-editor";
 import {
   buildAdoptedLayout,
   cardPercentsFromSpeech,
@@ -9,6 +10,7 @@ import {
   positionSharedWidget,
   resolveLayout,
   speechTransformFromCard,
+  type LayoutWidget,
   type OverlayLayoutFile,
   type OverlayLayoutScreen,
   type ResolvedWidget,
@@ -117,7 +119,8 @@ export class OverlayLayouts {
   async commitWidget(widgetId: string, transform: WidgetTransform): Promise<OverlayLayoutScreen> {
     const loaded = this.ready();
     const widget = this.widgetById(loaded, widgetId);
-    if (widget.locked || widget.type === "builtin.alerts") throw new Error("Alerts stays full canvas.");
+    if (widget.type === "builtin.alerts") throw new Error("Alerts stays full canvas.");
+    if (widget.locked) throw new Error("Unlock the widget before moving it.");
     if (widget.type === "builtin.chat") await this.moveChat(transform);
     else if (widget.type === "builtin.speech") await this.moveSpeech(transform);
     else throw new Error("This build moves chat and speech.");
@@ -143,6 +146,47 @@ export class OverlayLayouts {
     const message = { ...frame, dragging: widget.id };
     if (live) this.deps.broadcast(message);
     else this.deps.preview(message);
+  }
+
+  /** Lock and hide. Alerts stays locked. The picture hides and its audio keeps playing. */
+  async patchPresence(widgetId: string, patch: { locked?: boolean; hidden?: boolean }): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    this.widgetById(loaded, widgetId);
+    const next = structuredClone(loaded);
+    const target = mutableWidget(next, widgetId);
+    if (!target) throw new Error("That widget is not on this layout.");
+    if (typeof patch.hidden === "boolean") target.hidden = patch.hidden;
+    if (typeof patch.locked === "boolean" && target.type !== "builtin.alerts") target.locked = patch.locked;
+    return this.persist(next);
+  }
+
+  async saveStack(order: { id: string; z: number }[]): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const next = structuredClone(loaded);
+    for (const row of order) {
+      if (typeof row.id !== "string" || !Number.isFinite(row.z)) throw new Error("Missing a layer order.");
+      const target = mutableWidget(next, row.id);
+      if (!target) throw new Error("That widget is not on this layout.");
+      target.z = Math.round(row.z);
+    }
+    return this.persist(next);
+  }
+
+  async setCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const next = structuredClone(loaded);
+    const layout = next.layouts.find((item) => item.id === next.activeId);
+    if (!layout) throw new Error("The layout file has no active layout.");
+    if (typeof patch.snap === "boolean") layout.snap = patch.snap;
+    if (typeof patch.guides === "boolean") layout.guides = patch.guides;
+    return this.persist(next);
+  }
+
+  duplicate(widgetId: string): never {
+    const widget = this.widgetById(this.ready(), widgetId);
+    const plan = duplicatePlan(widget);
+    if (!plan.ok) throw new Error(plan.message);
+    throw new Error("This build keeps one chat, one alerts widget, and one speech widget.");
   }
 
   /** Drop a drag that did not commit, so will-change clears on open pages. */
@@ -274,14 +318,17 @@ export class OverlayLayouts {
     const widget = resolved?.widgets.find((item) => item.type === "builtin.speech");
     if (!widget || !resolved) return;
     const speech = this.deps.speech();
-    const transform = speechTransformFromCard({
-      cardX: speech.cardX,
-      cardY: speech.cardY,
-      cardWidth: speech.cardWidth,
-      canvasWidth: resolved.width,
-      canvasHeight: resolved.height,
-      height: widget.transform.height,
-    });
+    const transform = {
+      ...speechTransformFromCard({
+        cardX: speech.cardX,
+        cardY: speech.cardY,
+        cardWidth: speech.cardWidth,
+        canvasWidth: resolved.width,
+        canvasHeight: resolved.height,
+        height: widget.transform.height,
+      }),
+      rotation: widget.transform.rotation,
+    };
     if (sameBox(widget.transform, transform)) return;
     const next = withWidgetTransform(loaded.file, loaded.file.activeId, widget.id, transform);
     const frame = layoutFrame(next);
@@ -303,12 +350,31 @@ export class OverlayLayouts {
     return widget;
   }
 
+  private async persist(file: OverlayLayoutFile): Promise<OverlayLayoutScreen> {
+    const normalized = normalizeOverlayLayout(file);
+    if (!normalized.ok) throw new Error(normalized.message);
+    const frame = layoutFrame(normalized.file);
+    await saveOverlayLayout(this.deps.dir, normalized.file, this.deps.guard);
+    this.deps.broadcast(frame);
+    return { active: true, layout: resolveLayout(normalized.file, normalized.file.activeId) };
+  }
+
   private widgetById(file: OverlayLayoutFile, widgetId: string): ResolvedWidget {
     const resolved = resolveLayout(file, file.activeId);
     const widget = resolved?.widgets.find((item) => item.id === widgetId);
     if (!widget) throw new Error("That widget is not on this layout.");
     return widget;
   }
+}
+
+function mutableWidget(file: OverlayLayoutFile, widgetId: string): LayoutWidget | null {
+  const shared = file.sharedWidgets.find((widget) => widget.id === widgetId);
+  if (shared) return shared;
+  for (const layout of file.layouts) {
+    const local = layout.widgets.find((widget) => widget.id === widgetId);
+    if (local) return local;
+  }
+  return null;
 }
 
 function withWidgetTransform(

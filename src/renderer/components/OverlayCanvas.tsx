@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, 
 import type { ResolvedLayout, ResolvedWidget, WidgetTransform } from "../../shared/overlay-layout";
 import {
   NUDGE_HINT,
+  ROTATE_HINT,
   canMoveWidget,
   clampZoom,
   commitNumber,
@@ -14,13 +15,19 @@ import {
   dragTransform,
   recordEdit,
   redoEdit,
+  reorderZ,
   resizeTransform,
+  rotateTransform,
   sameTransform,
+  snapBox,
   undoEdit,
   widgetLabel,
   type EditorHistory,
   type NumberField,
   type ResizeHandle,
+  type StackRow,
+  type ZMove,
+  type GuideLine,
 } from "../../shared/overlay-editor";
 
 const HANDLES: { id: ResizeHandle; label: string }[] = [
@@ -43,6 +50,10 @@ export function OverlayCanvas({
   onCommit,
   onPreview,
   onSettle,
+  onPresence,
+  onStack,
+  onCanvas,
+  onDuplicate,
 }: {
   layout: ResolvedLayout;
   previewUrl: string;
@@ -52,14 +63,21 @@ export function OverlayCanvas({
   onCommit: (widgetId: string, transform: WidgetTransform) => Promise<void>;
   onPreview: (widgetId: string, transform: WidgetTransform) => void;
   onSettle: () => void;
+  onPresence: (widgetId: string, patch: { locked?: boolean; hidden?: boolean }) => Promise<void>;
+  onStack: (order: StackRow[]) => Promise<void>;
+  onCanvas: (patch: { snap?: boolean; guides?: boolean }) => Promise<void>;
+  onDuplicate: (widgetId: string) => Promise<void>;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const [draft, setDraft] = useState<WidgetTransform | null>(null);
+  const [guides, setGuides] = useState<GuideLine[]>([]);
   const [zoom, setZoom] = useState<number | "fit">("fit");
   const [view, setView] = useState({ width: 0, height: 0 });
   const [history, setHistory] = useState<EditorHistory>(emptyHistory());
-  const [fields, setFields] = useState<Record<NumberField, string>>({ x: "", y: "", width: "", height: "" });
+  const [fields, setFields] = useState<Record<NumberField, string>>({ x: "", y: "", width: "", height: "", rotation: "" });
   const historyRef = useRef(history);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
   const scaleRef = useRef(1);
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -106,6 +124,7 @@ export function OverlayCanvas({
       y: String(shown.y),
       width: String(shown.width),
       height: String(shown.height),
+      rotation: String(shown.rotation),
     });
   }, [shown]);
 
@@ -118,7 +137,7 @@ export function OverlayCanvas({
     if (sameTransform(before, after)) return;
     try {
       await onCommit(widgetId, after);
-      remember(recordEdit(historyRef.current, { widgetId, before, after }));
+      remember(recordEdit(historyRef.current, { kind: "transform", widgetId, before, after }));
     } catch {
       // The saved layout is unchanged. The box snaps back to it.
     }
@@ -130,7 +149,7 @@ export function OverlayCanvas({
     if (!result.edit) return;
     remember(result.history);
     try {
-      await onCommit(result.edit.widgetId, result.edit.before);
+      await applyEdit(result.edit, "before");
     } catch {
       remember(previous);
     }
@@ -142,10 +161,22 @@ export function OverlayCanvas({
     if (!result.edit) return;
     remember(result.history);
     try {
-      await onCommit(result.edit.widgetId, result.edit.after);
+      await applyEdit(result.edit, "after");
     } catch {
       remember(previous);
     }
+  }
+
+  async function applyEdit(edit: EditorHistory["undo"][number], side: "before" | "after"): Promise<void> {
+    if (edit.kind === "presence") {
+      await onPresence(edit.widgetId, side === "before" ? edit.before : edit.after);
+      return;
+    }
+    if (edit.kind === "stack") {
+      await onStack(side === "before" ? edit.before : edit.after);
+      return;
+    }
+    await onCommit(edit.widgetId, side === "before" ? edit.before : edit.after);
   }
 
   function onKeyDown(event: ReactKeyboardEvent): void {
@@ -175,7 +206,16 @@ export function OverlayCanvas({
       return;
     }
     const widget = layout.widgets.find((item) => item.id === selectedId);
+    if (action.type === "duplicate") {
+      if (widget) void onDuplicate(widget.id);
+      return;
+    }
     if (!widget || !canMoveWidget(widget)) return;
+    if (action.type === "rotate") {
+      const next = rotateTransform(widget.transform, action.degrees);
+      void commitChange(widget.id, widget.transform, next);
+      return;
+    }
     const next = nudgeTransform(widget.transform, action.direction, action.shift);
     void commitChange(widget.id, widget.transform, next);
   }
@@ -192,19 +232,45 @@ export function OverlayCanvas({
     let moved = false;
     const move = (ev: PointerEvent) => {
       const delta = pointerDelta(origin, { x: ev.clientX, y: ev.clientY }, scaleRef.current);
-      const next = mode === "move"
+      const raw = mode === "move"
         ? dragTransform(start, delta.dx, delta.dy, ev.shiftKey, false)
         : resizeTransform(start, mode, delta.dx, delta.dy, false);
-      latest = next;
-      if (!sameTransform(start, next)) moved = true;
-      setDraft(next);
-      if (moved) onPreview(widget.id, next);
+      if (sameTransform(raw, start)) {
+        latest = start;
+        setDraft(start);
+        setGuides([]);
+        return;
+      }
+      const current = layoutRef.current;
+      const axisLock = mode === "move" && ev.shiftKey ? (raw.y === start.y ? "x" : "y") : null;
+      const snapped = snapBox({
+        box: raw,
+        mode,
+        others: current.widgets.filter((item) => item.id !== widget.id).map((item) => ({
+          transform: item.transform,
+          hidden: item.hidden,
+        })),
+        canvasWidth: current.width,
+        canvasHeight: current.height,
+        grid: current.grid,
+        snap: current.snap,
+        axisLock,
+        axes: mode === "move"
+          ? { x: raw.x !== start.x, y: raw.y !== start.y }
+          : undefined,
+      });
+      latest = snapped.transform;
+      moved = true;
+      setDraft(snapped.transform);
+      setGuides(current.guides ? snapped.guides : []);
+      onPreview(widget.id, snapped.transform);
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       stopDrag.current = null;
       setDraft(null);
+      setGuides([]);
       if (moved && !sameTransform(start, latest)) void commitChange(widget.id, start, latest);
       else if (moved) onSettle();
     };
@@ -226,13 +292,38 @@ export function OverlayCanvas({
         y: String(selected.transform.y),
         width: String(selected.transform.width),
         height: String(selected.transform.height),
+        rotation: String(selected.transform.rotation),
       });
       return;
     }
     void commitChange(selected.id, selected.transform, next);
   }
 
+  async function changePresence(widget: ResolvedWidget, patch: { locked?: boolean; hidden?: boolean }): Promise<void> {
+    const before = { locked: widget.locked, hidden: widget.hidden };
+    const after = { locked: patch.locked ?? widget.locked, hidden: patch.hidden ?? widget.hidden };
+    try {
+      await onPresence(widget.id, patch);
+      remember(recordEdit(historyRef.current, { kind: "presence", widgetId: widget.id, before, after }));
+    } catch {
+      // The saved layout is unchanged.
+    }
+  }
+
+  async function changeStack(move: ZMove): Promise<void> {
+    if (!selected) return;
+    const before = layout.widgets.map((item) => ({ id: item.id, z: item.z }));
+    const after = reorderZ(before, selected.id, move);
+    try {
+      await onStack(after);
+      remember(recordEdit(historyRef.current, { kind: "stack", before, after }));
+    } catch {
+      // The saved layout is unchanged.
+    }
+  }
+
   const percent = Math.round(shownScale * 100);
+  const fieldLabel: Record<NumberField, string> = { x: "X", y: "Y", width: "Width", height: "Height", rotation: "Rotation" };
 
   return (
     <div className="layout-editor" onKeyDown={onKeyDown}>
@@ -260,6 +351,29 @@ export function OverlayCanvas({
           />
           Update the stream while dragging
         </label>
+        <label className="layout-live">
+          <input
+            type="checkbox"
+            data-testid="snap"
+            checked={layout.snap}
+            onChange={(event) => void onCanvas({ snap: event.target.checked })}
+          />
+          Snap
+        </label>
+        <label className="layout-live">
+          <input
+            type="checkbox"
+            data-testid="guides"
+            checked={layout.guides}
+            onChange={(event) => void onCanvas({ guides: event.target.checked })}
+          />
+          Guides
+        </label>
+        <button type="button" className="ghost" disabled={!selected} onClick={() => void changeStack("backward")}>Backward</button>
+        <button type="button" className="ghost" disabled={!selected} onClick={() => void changeStack("forward")}>Forward</button>
+        <button type="button" className="ghost" disabled={!selected} onClick={() => void changeStack("back")}>Back</button>
+        <button type="button" className="ghost" disabled={!selected} onClick={() => void changeStack("front")}>Front</button>
+        <button type="button" className="ghost" disabled={!selected} onClick={() => selected && void onDuplicate(selected.id)}>Duplicate</button>
         <button type="button" className="ghost" disabled={history.undo.length === 0} onClick={() => void runUndo()}>Undo</button>
         <button type="button" className="ghost" disabled={history.redo.length === 0} onClick={() => void runRedo()}>Redo</button>
       </div>
@@ -299,6 +413,10 @@ export function OverlayCanvas({
                     width: box.width * shownScale,
                     height: box.height * shownScale,
                     zIndex: active ? 1000 : widget.z,
+                    transform: `rotate(${box.rotation}deg)`,
+                    transformOrigin: "center center",
+                    pointerEvents: widget.locked ? "none" : "auto",
+                    opacity: widget.hidden ? 0.35 : 1,
                   }}
                   onPointerDown={(event) => beginDrag(event, widget, "move")}
                 >
@@ -315,14 +433,22 @@ export function OverlayCanvas({
                 </div>
               );
             })}
+            {guides.map((guide) => (
+              <div
+                key={`${guide.axis}-${guide.at}`}
+                className={guide.axis === "x" ? "layout-guide layout-guide-x" : "layout-guide layout-guide-y"}
+                data-testid="guide"
+                style={guide.axis === "x" ? { left: guide.at * shownScale } : { top: guide.at * shownScale }}
+              />
+            ))}
           </div>
         </div>
       </div>
       {selected && shown ? (
         <div className="layout-fields">
-          {(["x", "y", "width", "height"] as const).map((field) => (
+          {(["x", "y", "width", "height", "rotation"] as const).map((field) => (
             <label key={field}>
-              {field === "x" ? "X" : field === "y" ? "Y" : field === "width" ? "Width" : "Height"}
+              {fieldLabel[field]}
               <input
                 type="number"
                 value={fields[field]}
@@ -343,20 +469,35 @@ export function OverlayCanvas({
       )}
       <div className="layout-layers" role="listbox" aria-label="Layers">
         {layerOrder(layout.widgets).map((widget) => (
-          <button
+          <div
             key={widget.id}
-            type="button"
             role="option"
             aria-selected={widget.id === selectedId}
             aria-label={widgetLabel(widget)}
-            className={widget.id === selectedId ? "text-button on" : "text-button"}
-            onClick={() => setSelectedId(widget.id)}
+            className={widget.id === selectedId ? "layout-row on" : "layout-row"}
           >
-            {widget.name}
-          </button>
+            <button type="button" className="text-button" onClick={() => setSelectedId(widget.id)}>{widget.name}</button>
+            <button
+              type="button"
+              className="ghost"
+              data-testid={`lock-${widget.type}`}
+              disabled={widget.type === "builtin.alerts"}
+              onClick={() => void changePresence(widget, { locked: !widget.locked })}
+            >
+              {widget.locked ? "Unlock" : "Lock"}
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              data-testid={`hide-${widget.type}`}
+              onClick={() => void changePresence(widget, { hidden: !widget.hidden })}
+            >
+              {widget.hidden ? "Show" : "Hide"}
+            </button>
+          </div>
         ))}
       </div>
-      <p className="form-note">{NUDGE_HINT} Undo keeps the last 20 moves on this layout.</p>
+      <p className="form-note">{NUDGE_HINT} {ROTATE_HINT} Undo keeps the last 20 edits on this layout.</p>
     </div>
   );
 }

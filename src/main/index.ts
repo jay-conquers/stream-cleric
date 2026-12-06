@@ -411,6 +411,34 @@ function registerIpc(runtime: Runtime): void {
   on("app:overlay-layout-settle", () => {
     runtime.settleOverlayDrag();
   });
+  ipcMain.handle("app:overlay-layout-presence", (_event, widgetId: unknown, patch: unknown) =>
+    guard(() => {
+      if (typeof widgetId !== "string" || !widgetId.trim()) throw new Error("That widget is not on this layout.");
+      const row = asRecord(patch) ?? {};
+      return runtime.patchOverlayWidget(widgetId, {
+        locked: typeof row.locked === "boolean" ? row.locked : undefined,
+        hidden: typeof row.hidden === "boolean" ? row.hidden : undefined,
+      });
+    }),
+  );
+  ipcMain.handle("app:overlay-layout-stack", (_event, order: unknown) =>
+    guard(() => runtime.saveOverlayStack(asStack(order))),
+  );
+  ipcMain.handle("app:overlay-layout-canvas", (_event, patch: unknown) =>
+    guard(() => {
+      const row = asRecord(patch) ?? {};
+      return runtime.setOverlayCanvas({
+        snap: typeof row.snap === "boolean" ? row.snap : undefined,
+        guides: typeof row.guides === "boolean" ? row.guides : undefined,
+      });
+    }),
+  );
+  ipcMain.handle("app:overlay-layout-duplicate", (_event, widgetId: unknown) =>
+    guard(() => {
+      if (typeof widgetId !== "string" || !widgetId.trim()) throw new Error("That widget is not on this layout.");
+      return runtime.duplicateOverlayWidget(widgetId);
+    }),
+  );
   on("app:tts-state", () => runtime.ttsPanel());
   ipcMain.handle("app:tts-command", (_event, command: unknown, id: unknown) =>
     guard(() => {
@@ -544,6 +572,17 @@ function registerIpc(runtime: Runtime): void {
       return result.filePaths[0] ?? null;
     }),
   );
+}
+
+function asStack(value: unknown): { id: string; z: number }[] {
+  if (!Array.isArray(value)) throw new Error("Missing a layer order.");
+  return value.map((item) => {
+    const row = asRecord(item);
+    if (!row || typeof row.id !== "string" || typeof row.z !== "number" || !Number.isFinite(row.z)) {
+      throw new Error("Missing a layer order.");
+    }
+    return { id: row.id, z: row.z };
+  });
 }
 
 function asWidgetTransform(value: unknown): WidgetTransform {

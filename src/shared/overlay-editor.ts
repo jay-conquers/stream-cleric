@@ -15,24 +15,48 @@ export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 2;
 
 export const NUDGE_HINT = "Arrow keys move the selection 1 px. Shift moves 10 px.";
+export const ROTATE_HINT = "Brackets rotate 15°. Shift rotates 1°.";
+export const SNAP_PX = 6;
+export const ROTATE_STEP = 15;
+export const ROTATE_FINE = 1;
+export const DUPLICATE_OFFSET = 24;
+export const DUPLICATE_REFUSAL = "Chat, alerts, and speech already have their one widget.";
 
 export type NudgeDirection = "left" | "right" | "up" | "down";
 export type ResizeHandle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
-export type NumberField = "x" | "y" | "width" | "height";
+export type NumberField = "x" | "y" | "width" | "height" | "rotation";
+export type ZMove = "forward" | "backward" | "front" | "back";
+export type DragMode = "move" | ResizeHandle;
 
 export interface EditorHistory {
   undo: EditorEdit[];
   redo: EditorEdit[];
 }
 
-export interface EditorEdit {
-  widgetId: string;
-  before: WidgetTransform;
-  after: WidgetTransform;
+export interface WidgetPresence {
+  locked: boolean;
+  hidden: boolean;
+}
+
+export interface StackRow {
+  id: string;
+  z: number;
+}
+
+export type EditorEdit =
+  | { kind: "transform"; widgetId: string; before: WidgetTransform; after: WidgetTransform }
+  | { kind: "presence"; widgetId: string; before: WidgetPresence; after: WidgetPresence }
+  | { kind: "stack"; before: StackRow[]; after: StackRow[] };
+
+export interface GuideLine {
+  axis: "x" | "y";
+  at: number;
 }
 
 export type OverlayKeyAction =
   | { type: "nudge"; direction: NudgeDirection; shift: boolean }
+  | { type: "rotate"; degrees: number }
+  | { type: "duplicate" }
   | { type: "undo" }
   | { type: "redo" }
   | { type: "clear" }
@@ -160,13 +184,15 @@ export function commitNumber(
   if (!text) return null;
   const value = Number(text);
   if (!Number.isFinite(value)) return null;
-  const next = { ...current, [field]: Math.round(value) };
-  if (field === "width" || field === "height") next[field] = Math.max(MIN_WIDGET_PX, next[field]);
+  const next = { ...current };
+  if (field === "rotation") next.rotation = wrapRotation(value);
+  else if (field === "width" || field === "height") next[field] = Math.max(MIN_WIDGET_PX, Math.round(value));
+  else next[field] = Math.round(value);
   return sameTransform(current, next) ? null : next;
 }
 
 export function recordEdit(history: EditorHistory, edit: EditorEdit): EditorHistory {
-  if (sameTransform(edit.before, edit.after)) return history;
+  if (!editChanged(edit)) return history;
   const undo = [...history.undo, edit];
   return {
     undo: undo.length > UNDO_LIMIT ? undo.slice(undo.length - UNDO_LIMIT) : undo,
@@ -212,7 +238,13 @@ export function overlayKeyAction(input: {
   if (input.key === "ArrowRight") return { type: "nudge", direction: "right", shift: input.shiftKey };
   if (input.key === "ArrowUp") return { type: "nudge", direction: "up", shift: input.shiftKey };
   if (input.key === "ArrowDown") return { type: "nudge", direction: "down", shift: input.shiftKey };
+  const bracket = input.key === "[" || input.key === "{" ? -1 : input.key === "]" || input.key === "}" ? 1 : 0;
+  if (bracket !== 0) {
+    const fine = input.shiftKey || input.key === "{" || input.key === "}";
+    return { type: "rotate", degrees: bracket * (fine ? ROTATE_FINE : ROTATE_STEP) };
+  }
   const command = (input.metaKey || input.ctrlKey) && !input.altKey;
+  if (command && (input.key === "d" || input.key === "D")) return { type: "duplicate" };
   if (command && (input.key === "z" || input.key === "Z")) {
     return input.shiftKey ? { type: "redo" } : { type: "undo" };
   }
@@ -240,4 +272,227 @@ export function previewVolume(search: string, level: number): number {
   const query = search.startsWith("?") ? search.slice(1) : search;
   if (new URLSearchParams(query).get("editor") === "1") return 0;
   return level;
+}
+
+/** Degrees wrapped into -180..180, matching the layout normalizer. */
+export function wrapRotation(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  let degrees = value % 360;
+  if (degrees > 180) degrees -= 360;
+  else if (degrees < -180) degrees += 360;
+  return Math.round(degrees * 100) / 100;
+}
+
+export function rotateTransform(current: WidgetTransform, degrees: number): WidgetTransform {
+  return { ...current, rotation: wrapRotation(current.rotation + degrees) };
+}
+
+export function reorderZ(widgets: readonly StackRow[], id: string, move: ZMove): StackRow[] {
+  const ordered = [...widgets].sort((a, b) => a.z - b.z || a.id.localeCompare(b.id));
+  const index = ordered.findIndex((item) => item.id === id);
+  if (index < 0) return ordered.map((item, place) => ({ id: item.id, z: place + 1 }));
+  const next = ordered.slice();
+  const [item] = next.splice(index, 1);
+  if (!item) return ordered.map((row, place) => ({ id: row.id, z: place + 1 }));
+  if (move === "front") next.push(item);
+  else if (move === "back") next.unshift(item);
+  else if (move === "forward") next.splice(Math.min(index + 1, next.length), 0, item);
+  else next.splice(Math.max(0, index - 1), 0, item);
+  return next.map((row, place) => ({ id: row.id, z: place + 1 }));
+}
+
+export function duplicatePlan(widget: { type: string; name: string; transform: WidgetTransform; z: number }):
+  | { ok: false; message: string }
+  | { ok: true; name: string; transform: WidgetTransform; z: number } {
+  if (widget.type === "builtin.chat" || widget.type === "builtin.alerts" || widget.type === "builtin.speech") {
+    return { ok: false, message: DUPLICATE_REFUSAL };
+  }
+  return {
+    ok: true,
+    name: `${widget.name} copy`.slice(0, 40),
+    z: widget.z + 1,
+    transform: {
+      ...widget.transform,
+      x: widget.transform.x + DUPLICATE_OFFSET,
+      y: widget.transform.y + DUPLICATE_OFFSET,
+    },
+  };
+}
+
+/** Scale every widget except alerts, which becomes the new full canvas. */
+export function scaledTransform(
+  widget: { type: string; transform: WidgetTransform },
+  from: { width: number; height: number },
+  to: { width: number; height: number },
+): WidgetTransform {
+  if (widget.type === "builtin.alerts") return { x: 0, y: 0, width: to.width, height: to.height, rotation: 0 };
+  if (from.width <= 0 || from.height <= 0) return { ...widget.transform };
+  const sx = to.width / from.width;
+  const sy = to.height / from.height;
+  return {
+    x: Math.round(widget.transform.x * sx),
+    y: Math.round(widget.transform.y * sy),
+    width: Math.max(MIN_WIDGET_PX, Math.round(widget.transform.width * sx)),
+    height: Math.max(MIN_WIDGET_PX, Math.round(widget.transform.height * sy)),
+    rotation: widget.transform.rotation,
+  };
+}
+
+/** Keep pixel positions. Alerts still becomes the new full canvas. */
+export function keptPixels(
+  widget: { type: string; transform: WidgetTransform },
+  to: { width: number; height: number },
+): WidgetTransform {
+  if (widget.type === "builtin.alerts") return { x: 0, y: 0, width: to.width, height: to.height, rotation: 0 };
+  return { ...widget.transform };
+}
+
+export interface SnapTarget {
+  transform: WidgetTransform;
+  hidden: boolean;
+}
+
+export interface SnapResult {
+  transform: WidgetTransform;
+  guides: GuideLine[];
+}
+
+/**
+ * Snap a drag or resize. A guide within 6 px wins. Otherwise the moving edge
+ * snaps to the layout grid. Snap off leaves the box alone.
+ * Locked widgets are included in `others` so they stay snap targets.
+ */
+export function snapBox(input: {
+  box: WidgetTransform;
+  mode: DragMode;
+  others: readonly SnapTarget[];
+  canvasWidth: number;
+  canvasHeight: number;
+  grid: number;
+  snap: boolean;
+  /** The axis a shift-drag is allowed to change. The other axis is left alone. */
+  axisLock: "x" | "y" | null;
+  /**
+   * Axes the pointer moved. An axis that did not move can still meet a guide
+   * within 6 px. It does not jump onto the grid.
+   */
+  axes?: { x: boolean; y: boolean };
+}): SnapResult {
+  if (!input.snap) return { transform: { ...input.box }, guides: [] };
+  const vertical = guideLines("x", input);
+  const horizontal = guideLines("y", input);
+  let box = { ...input.box };
+  const guides: GuideLine[] = [];
+  if (movesX(input.mode) && input.axisLock !== "y") {
+    const hit = snapEdge(box, input.mode, "x", vertical, input.grid, input.axes?.x !== false);
+    box = hit.box;
+    if (hit.guide !== null) guides.push({ axis: "x", at: hit.guide });
+  }
+  if (movesY(input.mode) && input.axisLock !== "x") {
+    const hit = snapEdge(box, input.mode, "y", horizontal, input.grid, input.axes?.y !== false);
+    box = hit.box;
+    if (hit.guide !== null) guides.push({ axis: "y", at: hit.guide });
+  }
+  return { transform: box, guides };
+}
+
+function editChanged(edit: EditorEdit): boolean {
+  if (edit.kind === "presence") return edit.before.locked !== edit.after.locked || edit.before.hidden !== edit.after.hidden;
+  if (edit.kind === "stack") {
+    if (edit.before.length !== edit.after.length) return true;
+    return edit.before.some((row, index) => row.id !== edit.after[index]?.id || row.z !== edit.after[index]?.z);
+  }
+  return !sameTransform(edit.before, edit.after);
+}
+
+function guideLines(axis: "x" | "y", input: { others: readonly SnapTarget[]; canvasWidth: number; canvasHeight: number }): number[] {
+  if (axis === "x") {
+    const lines = [0, input.canvasWidth / 2, input.canvasWidth];
+    for (const other of input.others) {
+      if (other.hidden) continue;
+      const box = other.transform;
+      lines.push(box.x, box.x + box.width / 2, box.x + box.width);
+    }
+    return lines;
+  }
+  const lines = [0, input.canvasHeight / 2, input.canvasHeight];
+  for (const other of input.others) {
+    if (other.hidden) continue;
+    const box = other.transform;
+    lines.push(box.y, box.y + box.height / 2, box.y + box.height);
+  }
+  return lines;
+}
+
+function movesX(mode: DragMode): boolean {
+  return mode === "move" || mode === "e" || mode === "w" || mode === "ne" || mode === "nw" || mode === "se" || mode === "sw";
+}
+
+function movesY(mode: DragMode): boolean {
+  return mode === "move" || mode === "n" || mode === "s" || mode === "ne" || mode === "nw" || mode === "se" || mode === "sw";
+}
+
+function snapEdge(
+  box: WidgetTransform,
+  mode: DragMode,
+  axis: "x" | "y",
+  lines: readonly number[],
+  grid: number,
+  allowGrid: boolean,
+): { box: WidgetTransform; guide: number | null } {
+  const points = edgePoints(box, mode, axis);
+  let best: { shift: number; at: number; dist: number } | null = null;
+  for (const point of points) {
+    for (const at of lines) {
+      const shift = at - point;
+      const dist = Math.abs(shift);
+      if (dist <= SNAP_PX && (!best || dist < best.dist)) best = { shift, at, dist };
+    }
+  }
+  if (best) return { box: applyShift(box, mode, axis, best.shift), guide: best.at };
+  const edge = points[0];
+  if (!allowGrid || edge === undefined || grid <= 1) return { box, guide: null };
+  const snapped = Math.round(edge / grid) * grid;
+  return { box: applyShift(box, mode, axis, snapped - edge), guide: null };
+}
+
+function edgePoints(box: WidgetTransform, mode: DragMode, axis: "x" | "y"): number[] {
+  if (axis === "x") {
+    const left = box.x;
+    const right = box.x + box.width;
+    const center = box.x + box.width / 2;
+    if (mode === "move") return [left, center, right];
+    if (mode === "w" || mode === "nw" || mode === "sw") return [left];
+    return [right];
+  }
+  const top = box.y;
+  const bottom = box.y + box.height;
+  const center = box.y + box.height / 2;
+  if (mode === "move") return [top, center, bottom];
+  if (mode === "n" || mode === "nw" || mode === "ne") return [top];
+  return [bottom];
+}
+
+function applyShift(box: WidgetTransform, mode: DragMode, axis: "x" | "y", shift: number): WidgetTransform {
+  if (shift === 0) return box;
+  if (axis === "x") {
+    if (mode === "move") return { ...box, x: Math.round(box.x + shift) };
+    if (mode === "w" || mode === "nw" || mode === "sw") {
+      const width = box.width - shift;
+      if (width < MIN_WIDGET_PX) return box;
+      return { ...box, x: Math.round(box.x + shift), width: Math.round(width) };
+    }
+    const width = box.width + shift;
+    if (width < MIN_WIDGET_PX) return box;
+    return { ...box, width: Math.round(width) };
+  }
+  if (mode === "move") return { ...box, y: Math.round(box.y + shift) };
+  if (mode === "n" || mode === "nw" || mode === "ne") {
+    const height = box.height - shift;
+    if (height < MIN_WIDGET_PX) return box;
+    return { ...box, y: Math.round(box.y + shift), height: Math.round(height) };
+  }
+  const height = box.height + shift;
+  if (height < MIN_WIDGET_PX) return box;
+  return { ...box, height: Math.round(height) };
 }
