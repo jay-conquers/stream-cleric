@@ -1,10 +1,10 @@
 # Widget store hookup
 
-**Status: proposal.** Nothing in [Open questions](#open-questions) is accepted. This document does not change the app. It does not add a registry URL, a catalog, a protocol handler, a signature, or an account.
+**Status: accepted.** The owner accepted every decision in [Decisions (Dec 6, 2026)](#decisions-dec-6-2026) on 6 December 2026. The change from the draft is that the first catalog is free: there are no paid widgets, accounts, purchases, paid-widget licenses, or download grants. That material is kept under [Deferred: possible later paid widgets](#deferred-possible-later-paid-widgets). This document does not change the app. It does not add a registry URL, a catalog, a protocol handler, a signature, or an account.
 
 Read on 6 December 2026 against Stream Cleric 0.18.0, after the overlay layout editor phases 8a, 8b, and 9 had shipped and phase 10 had documented them. The comparison pages in [Sources](#sources) were read the same day. Where two of those pages disagree, both are named and the disagreement is left in place.
 
-The app stays **AGPL-3.0-only**. A widget or layout package remains a separate work with its own license field, as the overlay layout editor design already decided. A paid package is still a separate work. Selling that package, or running a website that lists it, does not relicense the app and does not add a contributor license agreement.
+The app stays **AGPL-3.0-only**. A widget or layout package remains a separate work with its own license field, as the overlay layout editor design already decided. The first catalog does not sell packages. A later paid package would still be a separate work. Selling it, or running a website that lists it, would not relicense the app and would not add a contributor license agreement.
 
 Defaults stay generic. No channel name, portrait, or other personal art is a sample package, an empty-state image, or a baked catalog row. The company that would run the site is Cantrip Labs LLC. The hostnames the owner already controls are `streamcleric.com` and `streamcleric.app`. Those names appear here as the proposed hosts of a future catalog. They are not written into the app by this document.
 
@@ -18,7 +18,7 @@ The official catalog is something the streamer turns on. The app writes its own 
 
 A package from the official catalog carries a signature on top of the sha256 the app already checks. A package from a file, a folder, or another registry can stay unsigned. The confirm screen says which case it is.
 
-An account, a purchase, and a license are optional. The app, the overlay editor, file import, and free catalog packages all work with no account. Paid packages are bought on the website. The overlay sandbox still has no network.
+Every package in the first catalog is free and has a public download URL. There is no account, no purchase, no paid-widget license, and no download grant. The overlay sandbox still has no network. A later paid catalog is a sketch only. It is not a build phase.
 
 The website is a separate piece of work from the AGPL app: pages, a published index, file hosting, and a review queue for authors. The app's job is to read that index and to hand the zip to the importer it already has.
 
@@ -94,7 +94,7 @@ interface CatalogEntry extends RegistryEntry {
 }
 ```
 
-`url` stays required for a free entry. A paid entry omits `url` and is specified under [Accounts, purchases, and licensing](#accounts-purchases-and-licensing). A phase 9 client rejects a row with no `url`, which is the right outcome: an old build does not try to download a package that has no public address.
+`url` is required on every entry the first catalog publishes. A row with no `url` is skipped. It is not shown as something to buy. Extra fields are ignored, including a reserved `purchase` flag named in the deferred sketch and not read by this version. A phase 9 client already rejects a row with no `url`, so a later index can add a paid row without making this client download it.
 
 The catalog list lives on the Overlay tab, in a section next to the library. It is not a new top-level tab and it is not a browser view of the website. Each row shows the name when the entry has one, otherwise the id, plus version, author, license, attribution, kind, and the trust label from [Signing and trust](#signing-and-trust). A preview picture is optional and is specified with the website. The picture is not a widget asset and is not given to the sandbox.
 
@@ -164,7 +164,7 @@ The official row, when the streamer turns the catalog on, is:
 }
 ```
 
-That URL is the recommended host, and it is open question 1. The id `official` is reserved. The app treats a row as the official catalog only when the id is `official` and the index URL is exactly the constant in the app. A row that uses the id with any other URL is refused and left unwritten. A pasted third-party URL cannot take the official badge by choosing that id.
+That URL is the host in decision 1. The id `official` is reserved. The app treats a row as the official catalog only when the id is `official` and the index URL is exactly the constant in the app. A row that uses the id with any other URL is refused and left unwritten. A pasted third-party URL cannot take the official badge by choosing that id.
 
 The control is on the Overlay tab: "Show the Stream Cleric catalog." Turning it on writes the official row. If the file is missing, the file becomes a one-element array. If the file has other rows and fewer than 8, the official row is appended. If the file already has 8 rows, the button explains the cap and writes nothing. Turning it off removes the official row and leaves every other row. Installed widgets and layouts stay.
 
@@ -191,7 +191,7 @@ The confirm screen and the catalog row use one of these labels:
 
 "Signature check failed" and "Revoked" have no Accept button. "Not signed by Cantrip Labs" still has Accept. File, folder, and pasted-URL import stay on that unsigned path. Phase 8a does not grow a signature requirement.
 
-The revocation list is a small https document at a constant next to the index, signed by the same key. The app fetches it only when the official catalog is on, with the same timeout and size rules as the index. A failed fetch leaves installed files unchanged and shows a library message. The last good list, if the app has one, stays in use and the catalog says it could not be refreshed. A revoked version cannot be installed. A version the streamer already installed is marked revoked in the library and can be removed with the existing remove control. The app does not delete it on its own. That removal behavior is open question 5.
+The revocation list is a small https document at a constant next to the index, signed by the same key. The app fetches it only when the official catalog is on, with the same timeout and size rules as the index. A failed fetch leaves installed files unchanged and shows a library message. The last good list, if the app has one, stays in use and the catalog says it could not be refreshed. A revoked version cannot be installed. A version the streamer already installed is marked revoked in the library and can be removed with the existing remove control. The app does not delete it on its own. That removal behavior is decision 5.
 
 Key rotation ships in an app release: the new public key is in the source, and the previous key is kept for a dated window so a page signed by the previous key still verifies until that date. The private key never rotates through the app. A stolen signing key is handled by a release that removes the key and by a revocation list signed by the replacement key. People on an old build keep the old key until they update the app. That is the same bound as any other pinned key, and it is why the official catalog stays opt-in and why unsigned import still works.
 
@@ -199,32 +199,49 @@ Third-party registries are not signed by the Cantrip Labs key. A later, separate
 
 The app code-signing certificate, when one exists, is a different key. It signs the executable. It does not sign widget zips. A widget signature does not make the executable signed. macOS notarization of the app, when it exists, does not cover JavaScript inside the overlay sandbox.
 
-## Accounts, purchases, and licensing
+## The first catalog is free
 
-The app runs with no account. The overlay editor, file and folder import, pasted https URLs, free catalog installs, and the running overlay all work with no account. The headless bot does not read the catalog and does not read an account token.
+The first catalog has no accounts and no paid packages. The overlay editor, file and folder import, pasted https URLs, catalog installs, and the running overlay all work with no account, because there is nothing to sign in to. The headless bot does not read the catalog. The SPDX license field on a package stays. That field is the package's copyright license, shown on the confirm screen. It is not a paid-widget license and not a download grant.
 
-A paid entry in the public index has no `url`. It has a price string the website wrote, the same author, license, and attribution fields, and `purchase: true`. The catalog row says the price and offers "Buy on the website", which opens the system browser to an https page on the catalog host. The app has no card form and no payment library.
+## Deferred: possible later paid widgets
 
-After the purchase, the website shows the same `streamcleric://install` link. The app, if the streamer has signed in, asks the site for a short-lived https download URL:
+Not part of the first catalog, and not part of the numbered phases. Decisions 6 and 11 record this as "no paid widgets at launch; paid downloads deferred." The sketch is here so a later version can add paid packages without a new zip format and without breaking an index this version already understands.
+
+Reserved fields are optional and unused. The first client does not read them:
+
+```ts
+interface CatalogEntry {
+  // The fields the first catalog reads stay as specified above.
+  /** Ignored. A later catalog may set true. This version never reads it. */
+  purchase?: boolean;
+}
+```
+
+A future paid entry may omit `url`. This version skips a row with no `url` and does not show a price or a buy button. A future client can read the same index. Adding `purchase`, or leaving `url` off a new row, does not change the zip format, the confirm screen, or the sha256 check. The install link does not grow a license key or a bearer token.
+
+If that later catalog is built, the sketch is:
+
+- Checkout stays on the website. The app has no card form and no payment library.
+- The public index lists the package with `purchase: true` and no zip `url`. The same author, license, and attribution fields stay.
+- After purchase, the website shows the same `streamcleric://install` link. The app asks for a short-lived https download URL:
 
 ```text
 GET https://streamcleric.com/catalog/download?id=<id>&version=<version>
 Authorization: Bearer <token>
 ```
 
-The response is `{ "url": "<https>", "expires": "<ISO time>" }`. The app downloads that URL with `downloadPackage` and checks the sha256 published in the public index. The bearer token is sent only to that download-grant URL. It is not sent to the zip host when the grant is a signed URL. It is not put in `widget-load`, not written into the layout file, and not given to the sandbox. The sandbox stays `connect-src 'none'`, so package JavaScript cannot call a license server even if a paid widget wanted to.
-
-The token is stored in its own file in the config directory, mode `0600` on platforms that honor that mode, the same way other private files are written. Windows keeps the file in the config directory without a chmod. Signing in is optional and starts in the system browser. The site sends the app back through `streamcleric://session?code=<one-time code>`. The app exchanges the code for the token over https. The token itself is never in the URL. A code that is reused fails. Signing out deletes the token file. Installed packages stay.
-
-A lapsed purchase stops new downloads of that package. It does not delete the installed files, and the overlay keeps running. The sandbox could not phone home to enforce a subscription anyway. Enforcing one by deleting files when a server is unreachable would make a working overlay depend on the website. Open question 6 records the recommendation to leave installed files in place.
-
-The AGPL app does not require the catalog, the account, or a paid package in order to function. The website can be a separate copyright of Cantrip Labs LLC. The client that fetches the index stays in this repository so a fork can point it somewhere else or leave it off.
+- The response is `{ "url": "<https>", "expires": "<ISO time>" }`. The app downloads that URL with `downloadPackage` and checks the sha256 published in the public index. The bearer token is sent only to that download-grant URL. It is not sent to the zip host when the grant is a self-contained https URL. It is not put in `widget-load`, the layout file, or the sandbox. The sandbox stays `connect-src 'none'`, so package JavaScript cannot call a license server.
+- Sign-in starts in the system browser. The site returns `streamcleric://session?code=<one-time code>`. This version's parser rejects that link, because the only accepted path is `install`. A later version exchanges the code for a token over https. The token is never in the URL. A code that is reused fails. Signing out deletes the token file. Installed packages stay.
+- The token file uses mode `0600` on platforms that honor that mode, the same way other private files are written. Windows keeps the file in the config directory without a chmod.
+- A lapsed purchase stops new downloads of that package. It does not delete the installed files, and the overlay keeps running. Deleting files because a server is unreachable would make a working overlay depend on the website.
+- The headless bot does not read the catalog and does not read a token.
+- The AGPL app still runs with the catalog off and with no account. The website can stay a separate copyright of Cantrip Labs LLC. The client that fetches the index stays in this repository so a fork can point it somewhere else or leave it off.
 
 ## The website
 
-The website is not the Electron app and it is not a phase that lands in the desk. The recommended split is open question 1: `streamcleric.com` serves the catalog pages, the index, the revocation list, and the zip files. `streamcleric.app` redirects to the same paths. One registry row, one host. A third-party CDN is not part of the default. The sha256 still pins the bytes if a later decision puts files somewhere else.
+The website is not the Electron app and it is not a phase that lands in the desk. Decision 1: `streamcleric.com` serves the catalog pages, the index, the revocation list, and the zip files. `streamcleric.app` redirects to the same paths. One registry row, one host. A third-party CDN is not part of the default. The sha256 still pins the bytes if a later decision puts files somewhere else.
 
-The public index for old clients can stay a JSON array. The index the new client prefers is the signed `CatalogPage` object. The site publishes the signed object at the official URL once the client that understands it has shipped. Zips live at stable https URLs. Replacing the bytes at a URL means a new sha256 and a new index entry. The site does not list private purchase URLs in the public index.
+The public index for old clients can stay a JSON array. The index the new client prefers is the signed `CatalogPage` object. The site publishes the signed object at the official URL once the client that understands it has shipped. Zips live at stable https URLs. Replacing the bytes at a URL means a new sha256 and a new index entry. Every zip URL in the first index is public.
 
 Author submissions are a form on the site. The author uploads a zip and states the license, attribution, and whether the package is a widget or a layout. The site runs the same structural checks the app runs: size caps, the extension allowlist, no SVG, no `http:` or `https:` in js, css, or html after comment stripping, a package id, a semver version, and `api: 1`. The site does not execute the JavaScript. A person reviews the submission before it is in the signed index. There is no direct publish from an author. The app never uploads a package.
 
@@ -234,7 +251,7 @@ The agreement an author accepts is a license for Cantrip Labs LLC to distribute 
 
 ## Privacy, offline use, and the app updater
 
-With the catalog off and no account, the app does not contact `streamcleric.com` or `streamcleric.app`.
+With the catalog off, the app does not contact `streamcleric.com` or `streamcleric.app`.
 
 With the catalog on, the app sends:
 
@@ -242,9 +259,7 @@ With the catalog on, the app sends:
 - `GET` of the revocation list, only for the official catalog.
 - `GET` of one zip, only for Review or for an install link the streamer accepted through to the download step. The confirm screen is after the download, because the importer already works that way: it has to hash the bytes it will install. The download is not an install. Cancel still deletes nothing that was installed, and a failed hash deletes nothing.
 
-Those requests use the `StreamCleric` user agent defined in `brand.ts`, plus the app version. Today's package download does not set that header. The catalog phase does. The requests do not carry the channel name, chat, OAuth tokens for Twitch, YouTube, or Kick, the layout file, the widget store, or the list of installed package ids. The client filters the index locally, which is why the installed list stays on the machine. There is no cookie and no `Authorization` header on those requests.
-
-The account token is sent only to the session-exchange URL and the download-grant URL, and only after the streamer signs in. Search text in the first catalog is not sent, because the filter runs on pages already fetched.
+Those requests use the `StreamCleric` user agent defined in `brand.ts`, plus the app version. Today's package download does not set that header. The catalog phase does. The requests do not carry the channel name, chat, OAuth tokens for Twitch, YouTube, or Kick, the layout file, the widget store, or the list of installed package ids. The client filters the index locally, which is why the installed list stays on the machine. There is no cookie and no `Authorization` header. The first catalog has no account token to send. Search text in the first catalog is not sent, because the filter runs on pages already fetched.
 
 A preview image, if the index grows one, is an https image with a size cap, no SVG, downloaded only when the catalog section is open. It is shown in the desk. It is not passed to the widget iframe.
 
@@ -263,14 +278,14 @@ The app updater, which does not exist in this tree, stays a separate design when
 - The official catalog fetches nothing until the streamer turns it on.
 - No link, signature, or registry row installs a package. Accept on the confirm screen does.
 - The public scheme cannot load renderer files. The file scheme is not registered with the operating system as a public handler.
-- Package JavaScript gains no network permission, no extra sandbox flag, and no account token.
+- Package JavaScript gains no network permission and no extra sandbox flag. The first version has no account token to hand it.
 - The app does not upload a layout, a widget, chat, or a token to the catalog.
 - Index and zip URLs are https, one redirect, 15 seconds, no credentials in the URL. The zip size caps stay 8 MiB for a widget and 32 MiB for a layout.
 - A bare array index stays at 100 entries and 256 KiB. A signed official page chain stops at 20 pages.
 - At most 8 registries, the same cap as phase 9.
 - The official id cannot be pointed at another host.
 - Unsigned import keeps working.
-- No payment UI in the app. No account required to run it.
+- The first catalog is free. There is no account, no purchase, no paid-widget license, and no download grant. There is no payment UI.
 - No auto-update of the app in these phases. No OS code signing and no notarization in these phases.
 - No StreamElements importer. The porting note in `docs/widgets.md` stays a note, not a converter.
 - Live OBS testing of the overlay is still pending, as the phase 10 docs say. This design does not claim that pass.
@@ -288,7 +303,7 @@ This document adds no tests. The phases that implement it should assert at least
 - Argument scanning finds the install URL when it is not the last argument.
 - A signed page with a bad signature is not shown. A revoked version cannot be accepted. An already installed revoked version stays on disk until the streamer removes it.
 - File import of an unsigned zip still reaches the confirm screen.
-- A paid entry with no `url` is not downloaded unless a download grant was requested. The grant request is the only place an `Authorization` header is attached. The widget iframe document still has no token and still has `connect-src 'none'`.
+- A catalog row with no `url` is skipped and is not downloaded. A row that includes a `purchase` field is treated like any other row when it has a public `url`, and the field is ignored. No request sends an `Authorization` header. The widget iframe document still has no token and still has `connect-src 'none'`.
 - The architecture check stays green. Shared catalog types do not import Node. The renderer does not import `src/main`.
 - The string the legacy-name test rejects stays out of `src/renderer`, `src/preload`, `packages/bot/src`, and `packages/relay/src`. This design document may name other products. Those source trees may not.
 
@@ -296,49 +311,48 @@ Packaging checks for the protocol phase are on the built artifacts, not in vites
 
 ## Phased build
 
-Sizes are review load, not calendar time. Each phase is its own change once this proposal is accepted. None of them is started by this document.
+Sizes are review load, not calendar time. Each phase is its own change. None of them is started by this document. Accounts, purchases, paid-widget licenses, and download grants are not phases. They stay in the deferred sketch.
 
 | Phase | What ships | Size |
 | --- | --- | --- |
-| 1 | Catalog types: `kind`, `name`, `summary`, and a parsed list of entries that are not installed. A bare array still parses. No fetch, no UI, no official URL written anywhere the app would call. | Small |
+| 1 | Catalog types: `kind`, `name`, `summary`, and a parsed list of entries that are not installed. A bare array still parses. A `purchase` field, if present, is ignored. A row with no `url` is skipped. No fetch, no UI, no official URL written anywhere the app would call. | Small |
 | 2 | Overlay tab list of entries from registries already in the file, including ids that are not installed. Review opens the existing confirm screen. Bad sha256 leaves files unchanged. Layout and widget kinds both go through the phase 8a importer. Refresh stays on a button. | Medium |
 | 3 | "Show the Stream Cleric catalog" writes and removes the official row. Off by default. No fetch while off. Third-party add and remove is an https URL field, not a JSON editor. The official button is present only together with phase 5, or it stays hidden until phase 5. It does not ship pointed at an unsigned host. | Medium |
 | 4 | Public `streamcleric://install` handling on the AppImage desktop file, the NSIS registration, and the DMG plist. Cold start and `second-instance`. `open-url` before ready. The link only opens the confirm screen. The file scheme is untouched. Editor off stops the fetch. | Medium |
 | 5 | Official page signatures, the pinned public key, the revocation list, and the four trust labels. Unsigned file import unchanged. A bad signature or a revocation refuses Accept and does not change files. | Medium |
-| 6 | The website: signed index, zip hosting, submission form, and human review. This is a separate tree from the app. The app phase that pairs with it is a local fixture of a signed page and a revocation list, not a live dependency in tests. | Large, and outside the desk |
-| 7 | Optional sign-in and paid download grants. The app still runs with the catalog off and with no account. No payment library in the desk. Installed files stay when a purchase lapses. | Medium |
+| 6 | The website: signed index, zip hosting, submission form, and human review. Every published package is free and has a public zip URL. This is a separate tree from the app. The app phase that pairs with it is a local fixture of a signed page and a revocation list, not a live dependency in tests. | Large, and outside the desk |
 
-Explicitly not in these phases: an app auto-updater, OS code signing, notarization, a StreamElements importer, a network permission for package JavaScript, and eval of package JavaScript.
+Explicitly not in these phases: accounts, purchases, paid-widget licenses, download grants, an app auto-updater, OS code signing, notarization, a StreamElements importer, a network permission for package JavaScript, and eval of package JavaScript.
 
-When phase 3 exists, `docs/widgets.md` and the README gain a short description of the button and of the fact that it is off until the streamer turns it on. That doc edit is part of phase 3, not part of this proposal.
+When phase 3 exists, `docs/widgets.md` and the README gain a short description of the button and of the fact that it is off until the streamer turns it on. That doc edit is part of phase 3, not part of this document.
 
-## Open questions
+## Decisions (Dec 6, 2026)
 
-These are for the owner. Each recommendation is the one this proposal would build. None of them is accepted.
+Accepted 6 December 2026. These replace the open questions from the draft. Questions 6 and 11 are recorded as "no paid widgets at launch; paid downloads deferred."
 
-1. **Which hostname is the catalog?** Recommend `streamcleric.com` for the pages, the index, the revocation list, the download grant, and the zip files, with `streamcleric.app` redirecting to the same paths. One official registry row. A second host as a second registry would double the fetch and split the trust label.
+1. **Which hostname is the catalog?** `streamcleric.com` serves the pages, the index, the revocation list, and the zip files. `streamcleric.app` redirects to the same paths. One official registry row.
 
-2. **Does the official catalog ship on, opt-in, or absent?** Recommend opt-in and off by default. The URL constant may live in the source so a button can write `registries.json`. The app does not fetch on first launch and does not ship a populated `registries.json`. Phase 9 shipped with no default URL. This keeps that.
+2. **Does the official catalog ship on, opt-in, or absent?** Opt-in, and off by default. The URL constant lives in the source so a button can write `registries.json`. The app does not fetch on first launch and does not ship a populated `registries.json`. Phase 9 shipped with no default URL. This keeps that.
 
-3. **When does the official button appear?** Recommend only after signatures verify. A button labeled as the Stream Cleric catalog should not point at an unsigned index.
+3. **When does the official button appear?** Only after signatures verify. The button does not point at an unsigned index.
 
-4. **Can a signed official package skip the confirm screen?** Recommend no. A website link opens the confirm screen. Accept stays required. The signature changes the label on that screen. It does not replace the screen.
+4. **Can a signed official package skip the confirm screen?** No. A website link opens the confirm screen. Accept stays required. The signature changes the label on that screen.
 
-5. **What happens to a package the streamer already installed, after it is revoked?** Recommend the library shows Revoked and the existing remove control is how it goes away. The app does not delete it because a revocation list arrived. A new install of that version has no Accept button.
+5. **What happens to a package the streamer already installed, after it is revoked?** The library shows Revoked. The existing remove control is how it goes away. The app does not delete it because a revocation list arrived. A new install of that version has no Accept button.
 
-6. **Does a lapsed purchase stop the installed widget?** Recommend no. New downloads stop. The installed files keep running, including offline. The sandbox cannot call a license server, and this design does not add that call.
+6. **Does a lapsed purchase stop the installed widget?** No paid widgets at launch; paid downloads deferred. The first catalog has nothing to lapse. The deferred sketch keeps installed files in place if a later purchase lapses.
 
-7. **Who holds the catalog signing key, and where does it live?** Recommend one Ed25519 key held by Cantrip Labs LLC, offline, used to sign the index and the revocation list. The public key is in the AGPL source. The private key is not in the app repository and not in the workflow that builds installers. Rotation is a new public key in an app release, with the previous key accepted until a date that release names. The certificate that later signs the Windows or macOS executable is a different key and a different project.
+7. **Who holds the catalog signing key, and where does it live?** One Ed25519 key held by Cantrip Labs LLC, offline, used to sign the index and the revocation list. The public key is in the AGPL source. The private key is not in the app repository and not in the workflow that builds installers. Rotation is a new public key in an app release, with the previous key accepted until a date that release names. The certificate that later signs the Windows or macOS executable is a different key and a different project.
 
-8. **How are unsigned and third-party registries shown, and can people add them?** Recommend yes, from the Overlay tab, by pasting an https index URL. Every such row is labeled "Not signed by Cantrip Labs" on the list and on the confirm screen. File and folder import keep that same unsigned label and keep working. A link cannot add a third-party URL.
+8. **How are unsigned and third-party registries shown, and can people add them?** Yes. From the Overlay tab, by pasting an https index URL. Every such row is labeled "Not signed by Cantrip Labs" on the list and on the confirm screen. File and folder import keep that same unsigned label and keep working. A link cannot add a third-party URL.
 
-9. **Where does the catalog UI sit?** Recommend a section on the Overlay tab. Entries that are not installed and entries that have an update are both there. Review uses the existing confirm screen. The section is not a web view of the website.
+9. **Where does the catalog UI sit?** A section on the Overlay tab. Entries that are not installed and entries that have an update are both there. Review uses the existing confirm screen. The section is not a web view of the website.
 
-10. **How does this meet the app updater and OS code signing?** Recommend a separate later design. The widget index is not an app update feed. Widget signatures are not the app's Authenticode or Developer ID signature. Unsigned installers can still verify a catalog signature because the trust root is the public key in the source. The README's SmartScreen and Gatekeeper steps stay accurate until the app itself is signed.
+10. **How does this meet the app updater and OS code signing?** A separate later design. The widget index is not an app update feed. Widget signatures are not the app's Authenticode or Developer ID signature. Unsigned installers can still verify a catalog signature because the trust root is the public key in the source. The README's SmartScreen and Gatekeeper steps stay accurate until the app itself is signed.
 
-11. **Is an account required for anything in the free app?** Recommend no. Browsing the official catalog, installing a free package, and running the overlay need no account. The account exists for paid download grants. The token stays out of the widget sandbox.
+11. **Is an account required for anything in the app?** No paid widgets at launch; paid downloads deferred. The first version has no accounts. Browsing the catalog, installing a package, and running the overlay need no account. There is no sign-in and no token.
 
-12. **Who reviews author submissions?** Recommend a person, before the entry is in the signed index. The site runs the structural checks and does not execute the package. Authors do not publish straight to the index. The app does not upload. The author's agreement covers distribution of that package and is not a CLA for the app.
+12. **Who reviews author submissions?** A person, before the entry is in the signed index. The site runs the structural checks and does not execute the package. Authors do not publish straight to the index. The app does not upload. The author's agreement covers distribution of that package and is not a CLA for the app.
 
 ## Sources
 
