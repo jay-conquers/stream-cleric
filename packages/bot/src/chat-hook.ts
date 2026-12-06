@@ -1,9 +1,8 @@
-import crypto from "node:crypto";
 import { brand, readBrandEnvFlag } from "../../../src/shared/brand.ts";
 import { checkHookUrl as sharedCheckHookUrl, redactHookUrl } from "../../../src/shared/hook-url.ts";
 import { normalizeKeywords } from "./keywords.ts";
 import type { ChatLine, RuntimeMemory, UserLevel } from "./model.ts";
-import { commandName, levelAllows, splitCommand } from "./values.ts";
+import { commandName, levelAllows, slugToken, splitCommand } from "./values.ts";
 import { normalizePlatformTarget, targetsPlatform, type PlatformTarget } from "../../../src/shared/platform/target.ts";
 
 export const HOOK_BACKFILL_MS = 12_000;
@@ -275,8 +274,7 @@ function cleanName(value: string): string {
 }
 
 function slug(value: string): string {
-  const clean = value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 40);
-  return clean || `hook${crypto.randomBytes(4).toString("hex")}`;
+  return slugToken(value, "hook");
 }
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {

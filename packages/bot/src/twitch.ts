@@ -1,5 +1,5 @@
 import { brand } from "../../../src/shared/brand.ts";
-import { parseEventSubEnvelope } from "../../../src/shared/eventsub.ts";
+import { eventSubNotificationEvent, parseEventSubEnvelope } from "../../../src/shared/eventsub.ts";
 import { BOT_SCOPES, type ChatLine, type UserLevel } from "./model.ts";
 import { asRecord } from "../../../src/shared/record.ts";
 
@@ -17,7 +17,7 @@ export function parseChatFrame(raw: string): { kind: "welcome"; sessionId: strin
   if (frame.type === "keepalive") return { kind: "keepalive" };
   if (frame.type === "reconnect") return { kind: "reconnect", url: frame.url };
   if (frame.type === "notification" && frame.subscriptionType === "channel.chat.message") {
-    const event = asRecord(asRecord(asRecord(frame.body)?.payload)?.event);
+    const event = eventSubNotificationEvent(frame.body);
     const message = asRecord(event?.message);
     const login = text(event?.chatter_user_login);
     const userId = text(event?.chatter_user_id);

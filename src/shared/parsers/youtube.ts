@@ -2,7 +2,7 @@ import { colorForName, safeEmoteUrl } from "../emote-url";
 import type { NoticeKind } from "../feed-toggles";
 import { clipPlain, hashText } from "../plain";
 import type { ChatBadge, ChatMessage, ModAction, Segment } from "../types";
-import { asRecord } from "../record";
+import { asRecord, nonEmptyString as asString } from "../record";
 
 export interface LiveContinuation {
   token: string;
@@ -604,6 +604,3 @@ function textOf(value: unknown): string {
 }
 
 
-function asString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}

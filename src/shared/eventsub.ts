@@ -13,6 +13,11 @@ export type EventSubEnvelope =
   | { type: "notification"; subscriptionType: string | null; body: unknown }
   | { type: "ignore" };
 
+/** The event object inside a notification body. Missing pieces stay null. */
+export function eventSubNotificationEvent(body: unknown): Record<string, unknown> | null {
+  return asRecord(asRecord(asRecord(body)?.payload)?.event);
+}
+
 export function parseEventSubEnvelope(raw: string): EventSubEnvelope {
   let body: unknown;
   try {
