@@ -2,17 +2,16 @@
 
 ## Unreleased
 
-- A Sound Timer clip stops when the desk goes offline, the stream ends, that timer is switched off or deleted, or the app quits. It stops in the desk and on the alerts overlay. Redeem sounds, speech, and other audio keep playing.
-
 ## 0.18.0
 
-Dec 2, 2026. Internal names now match Stream Cleric.
+Dec 6, 2026. Internal names now match Stream Cleric.
 
 - Config, Electron window data, and the default alert-media folder use the Stream Cleric paths. The first launch copies the previous folders (`rascal` / `Rascal`, and `Rascal-Assets`) and leaves them in place. The copy does not run when the new folder already exists, and it does not print file contents.
 - `STREAMCLERIC_` is the environment prefix. `RASCAL_` is still read when the new name is unset or empty. The new name wins when both are set.
 - The app id is `app.streamcleric.desktop`. The executable, desktop file, and window class are `stream-cleric`. The window loads `stream-cleric://`.
 - Chat hooks sign the body as `X-Stream-Cleric-Signature` and also send that value as `X-Rascal-Signature`.
 - The overlay port stays 4777 and the bot portal port stays 4788.
+- A Sound Timer clip stops when the desk goes offline, the stream ends, that timer is switched off or deleted, or the app quits. It stops in the desk and on the alerts overlay. Redeem sounds, speech, and other audio keep playing.
 - Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.18.0`. An Intel Mac build is not produced.
 
 ## 0.17.0
