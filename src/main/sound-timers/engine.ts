@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { isSafeSoundPath } from "../../shared/chat-alert";
+import { scrubPublicText } from "../../shared/event-frame";
 import { defaultConfigGuard, type ConfigGuard } from "../../shared/config-guard";
 import {
   ALERTS_SOCKET,
@@ -70,6 +71,8 @@ export class SoundTimerEngine {
   private started = false;
   /** Timer whose Test clip was last started in the desk. Empty when none is in flight. */
   private appTimerId = "";
+  /** Name currently announced to now-playing. Never a file path. */
+  private overlayCue: { timerId: string; name: string } | null = null;
 
   constructor(private readonly deps: SoundTimerEngineDeps) {
     const disk = readSoundTimers(deps.dir, deps.guard ?? defaultConfigGuard);
@@ -168,6 +171,11 @@ export class SoundTimerEngine {
       this.publish();
       return this.snapshot();
     });
+  }
+
+  /** The timer name on the layout page, if a live clip is in flight. */
+  layoutCue(): { timerId: string; name: string } | null {
+    return this.overlayCue ? { timerId: this.overlayCue.timerId, name: this.overlayCue.name } : null;
   }
 
   /** Plays one file in the app at the timer volume. Does not send it to the overlay. */
@@ -296,6 +304,10 @@ export class SoundTimerEngine {
     const id = this.hold(sound.bytes, sound.mime);
     const volume = clampSoundVolume(this.config.volume);
     this.deps.server.broadcast({ type: "sound-timer-play", id, volume, timerId }, ALERTS_SOCKET);
+    const timer = this.config.timers.find((item) => item.id === timerId);
+    const name = scrubPublicText(timer?.name ?? "", 80);
+    this.overlayCue = name ? { timerId, name } : null;
+    this.deps.server.sendLayout({ type: "now-playing", timerId, name }, "all");
   }
 
   private playInApp(sound: LoadedSound, timerId: string): void {
@@ -317,6 +329,10 @@ export class SoundTimerEngine {
       timerId ? { type: "sound-timer-stop", timerId } : { type: "sound-timer-stop" },
       ALERTS_SOCKET,
     );
+    if (!timerId || !this.overlayCue || this.overlayCue.timerId === timerId) {
+      this.overlayCue = null;
+      this.deps.server.sendLayout({ type: "now-playing", timerId: timerId ?? "", name: "" }, "all");
+    }
     if (timerId && this.appTimerId !== timerId) return;
     this.appTimerId = "";
     this.deps.emit({ type: "sound-timer-stop" });

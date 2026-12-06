@@ -357,7 +357,10 @@ export class RuntimeChat extends RuntimeCore {
         play: (sound) => this.playActionSound(sound),
         show: (clip) => this.showAlertClip(clip),
         hook: (call) => sendActionWebhook(call, fetch, { allowPrivateHttp: readBrandEnvFlag("HOOK_PRIVATE_HTTP") }).then((result) => ({ code: result.code })),
-        publish: (frame) => this.server.broadcast(frame, "/ws/events"),
+        publish: (frame) => {
+          this.server.broadcast(frame, "/ws/events");
+          this.host.chat?.ingestStreamEvent(frame);
+        },
         layoutActive: () => readOverlayLayout(path.dirname(this.settings.file), this.host.files).status === "ready",
         speak: (line) => {
           void this.host.chat?.inject({ platform: line.platform, user: line.user, text: line.text });

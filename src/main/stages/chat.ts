@@ -18,7 +18,11 @@ import { writePrivateJson } from "../../shared/private-file";
 import { overlayHelloMessage } from "../redeems/overlay-page";
 import { buildCombinedOverlay, buildLayoutShell, buildTtsOverlayPage, overlayLayer } from "../redeems/combined-overlay";
 import { audioOwnerIds, publicObsConnection, type ObsConnectionPublic, type ObsSceneInfo } from "../../shared/obs-connection";
-import { layoutMessage, resolveLayout, type OverlayLayoutFile, type OverlayLayoutScreen, type SceneBinding, type WidgetTransform } from "../../shared/overlay-layout";
+import { layoutMessage, resolveLayout, type LayoutWidget, type OverlayLayoutFile, type OverlayLayoutScreen, type SceneBinding, type WidgetTransform } from "../../shared/overlay-layout";
+import { rememberEvents } from "../../shared/overlay-widgets";
+import { streamEventFrame } from "../../shared/event-frame";
+import type { StreamEvent } from "../../shared/stream-event";
+import { importLayoutMedia, serveLayoutMedia } from "../overlay-media";
 import { ObsClient, type ObsWire } from "../obs/client";
 import { loadObsConnection, saveObsConnection, type ObsConnectionPatch } from "../obs/file";
 import { OverlayLayouts, readOverlayLayout } from "../overlay-layout";
@@ -57,6 +61,9 @@ export class ChatOverlayEngine {
   private readonly clips = new Map<string, Buffer>();
   private readonly layouts: OverlayLayouts;
   private readonly layoutSockets = new Map<string, { editor: boolean; pinned: boolean; openedAt: number; owner: boolean }>();
+  private recent: StreamEvent[] = [];
+  private goalChain: Promise<void> = Promise.resolve();
+  private readonly widgetTimers = new Map<string, { elapsedMs: number; running: boolean; at: number }>();
   private obs: ObsClient | null = null;
   private obsScenes: ObsSceneInfo[] = [];
   private obsStudio = false;
@@ -150,6 +157,9 @@ export class ChatOverlayEngine {
       });
       res.end(image.bytes);
     });
+    server.registerPrefix("GET", "/overlay/layout-media/", (_req, res, url) => {
+      serveLayoutMedia(path.dirname(this.ctx.settings.file), res, url.pathname);
+    });
     server.registerRoute("GET", "/overlay/tts-font", (_req, res) => {
       const file = this.speech.read().cardFontPath;
       if (!file || !fontFileAllowed(file)) {
@@ -177,6 +187,7 @@ export class ChatOverlayEngine {
           owner: false,
         });
         this.layouts.send(info.id, info.layoutId);
+        this.pushWidgetState(info.id);
         this.syncAudioOwners();
         return;
       }
@@ -351,7 +362,81 @@ export class ChatOverlayEngine {
   }
 
   duplicateOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen> {
-    this.layouts.duplicate(widgetId);
+    return this.layouts.duplicate(widgetId);
+  }
+
+  addOverlayWidget(type: string): Promise<OverlayLayoutScreen> {
+    return this.layouts.addWidget(type);
+  }
+
+  removeOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen> {
+    this.widgetTimers.delete(widgetId);
+    return this.layouts.removeWidget(widgetId);
+  }
+
+  restoreOverlayWidget(widget: LayoutWidget): Promise<OverlayLayoutScreen> {
+    return this.layouts.restoreWidget(widget);
+  }
+
+  saveOverlayWidgetSettings(widgetId: string, settings: Record<string, unknown>): Promise<OverlayLayoutScreen> {
+    return this.layouts.saveSettings(widgetId, settings);
+  }
+
+  resetOverlayGoal(widgetId: string): Promise<OverlayLayoutScreen> {
+    return this.layouts.resetGoal(widgetId);
+  }
+
+  importOverlayMedia(source: string, kind: "image" | "video"): Promise<string> {
+    return importLayoutMedia(path.dirname(this.ctx.settings.file), source, kind);
+  }
+
+  commandOverlayTimer(widgetId: string, command: "start" | "pause" | "reset"): void {
+    const screen = this.layouts.screen();
+    const widget = screen.layout?.widgets.find((item) => item.id === widgetId);
+    if (!widget || widget.type !== "builtin.timer") throw new Error("That timer is not on this layout.");
+    if (widget.settings.mode === "uptime") return;
+    const now = Date.now();
+    const row = this.widgetTimers.get(widgetId) ?? { elapsedMs: 0, running: false, at: now };
+    let next = row;
+    if (command === "reset") next = { elapsedMs: 0, running: false, at: now };
+    else if (command === "pause") {
+      const elapsed = row.elapsedMs + (row.running ? Math.max(0, now - row.at) : 0);
+      next = { elapsedMs: elapsed, running: false, at: now };
+    } else if (command === "start") {
+      if (!row.running) next = { elapsedMs: row.elapsedMs, running: true, at: now };
+    } else {
+      throw new Error("That timer command is not available.");
+    }
+    this.widgetTimers.set(widgetId, next);
+    this.ctx.server.sendLayout({ type: "timers", rows: this.timerRows() }, "all");
+  }
+
+  /** Scrubbed stream events for the event list, goals, and uptime. Nothing is written as a log. */
+  ingestStreamEvent(frame: unknown): void {
+    if (!this.layouts.active()) return;
+    const row = frame && typeof frame === "object" ? frame as { type?: unknown; event?: StreamEvent } : null;
+    if (!row || row.type !== "stream-event" || !row.event || typeof row.event.kind !== "string") return;
+    const scrubbed = streamEventFrame(row.event);
+    if (!scrubbed) return;
+    this.recent = rememberEvents(this.recent, scrubbed.event);
+    this.ctx.server.sendLayout({ type: "stream-event", event: scrubbed.event }, "all");
+    this.goalChain = this.goalChain.then(() => this.layouts.noteGoal(scrubbed.event)).catch(() => undefined);
+  }
+
+  private timerRows(): { id: string; elapsedMs: number; running: boolean; at: number }[] {
+    return [...this.widgetTimers.entries()].map(([id, row]) => ({
+      id,
+      elapsedMs: row.elapsedMs,
+      running: row.running,
+      at: row.at,
+    }));
+  }
+
+  private pushWidgetState(id: string): void {
+    if (this.recent.length > 0) this.ctx.server.sendTo(id, { type: "event-recent", events: this.recent });
+    if (this.widgetTimers.size > 0) this.ctx.server.sendTo(id, { type: "timers", rows: this.timerRows() });
+    const cue = this.ctx.host.soundTimers?.layoutCue() ?? null;
+    if (cue) this.ctx.server.sendTo(id, { type: "now-playing", timerId: cue.timerId, name: cue.name });
   }
 
   showOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {

@@ -17,7 +17,7 @@ import { normalizePlacement, type RedeemMapping } from "../shared/redeems";
 import type { PlatformStreamDraft, StreamEditRequest } from "../shared/stream-edit";
 import type { StreamUpdate } from "../shared/types";
 import { asRecord } from "../shared/record";
-import type { WidgetTransform } from "../shared/overlay-layout";
+import type { LayoutWidget, WidgetTransform } from "../shared/overlay-layout";
 import type { SoundTimerInput } from "../shared/sound-timers";
 import type { Appearance } from "../shared/appearance";
 import { applyDesktopShell } from "./desktop-shell";
@@ -439,6 +439,59 @@ function registerIpc(runtime: Runtime): void {
       return runtime.duplicateOverlayWidget(widgetId);
     }),
   );
+  ipcMain.handle("app:overlay-layout-add", (_event, type: unknown) =>
+    guard(() => {
+      if (typeof type !== "string") throw new Error("That widget is not in this library.");
+      return runtime.addOverlayWidget(type);
+    }),
+  );
+  ipcMain.handle("app:overlay-layout-remove", (_event, widgetId: unknown) =>
+    guard(() => {
+      if (typeof widgetId !== "string" || !widgetId.trim()) throw new Error("That widget is not on this layout.");
+      return runtime.removeOverlayWidget(widgetId);
+    }),
+  );
+  ipcMain.handle("app:overlay-layout-restore", (_event, widget: unknown) =>
+    guard(() => runtime.restoreOverlayWidget(asLayoutWidget(widget))),
+  );
+  ipcMain.handle("app:overlay-layout-settings", (_event, widgetId: unknown, settings: unknown) =>
+    guard(() => {
+      if (typeof widgetId !== "string" || !widgetId.trim()) throw new Error("That widget is not on this layout.");
+      const row = asRecord(settings);
+      if (!row) throw new Error("Those settings could not be saved.");
+      return runtime.saveOverlayWidgetSettings(widgetId, row);
+    }),
+  );
+  ipcMain.handle("app:overlay-layout-goal-reset", (_event, widgetId: unknown) =>
+    guard(() => {
+      if (typeof widgetId !== "string" || !widgetId.trim()) throw new Error("That widget is not a goal.");
+      return runtime.resetOverlayGoal(widgetId);
+    }),
+  );
+  ipcMain.handle("app:overlay-layout-timer", (_event, widgetId: unknown, command: unknown) =>
+    guard(() => {
+      if (typeof widgetId !== "string" || !widgetId.trim()) throw new Error("That timer is not on this layout.");
+      if (command !== "start" && command !== "pause" && command !== "reset") throw new Error("That timer command is not available.");
+      runtime.commandOverlayTimer(widgetId, command);
+    }),
+  );
+  ipcMain.handle("app:overlay-layout-media", (_event, kind: unknown) =>
+    guard(async () => {
+      if (kind !== "image" && kind !== "video") throw new Error("Choose an image or a video.");
+      const result = await dialog.showOpenDialog({
+        title: kind === "image" ? "Choose an image" : "Choose a video",
+        properties: ["openFile"],
+        filters: kind === "image"
+          ? [{ name: "Image", extensions: ["png", "jpg", "jpeg", "gif", "webp"] }]
+          : [{ name: "Video", extensions: ["mp4", "webm"] }],
+      });
+      if (result.canceled) return null;
+      const file = result.filePaths[0];
+      if (!file) return null;
+      const mediaId = await runtime.importOverlayMedia(file, kind);
+      return { mediaId };
+    }),
+  );
   ipcMain.handle("app:overlay-layout-show", (_event, layoutId: unknown) =>
     guard(() => {
       if (typeof layoutId !== "string" || !layoutId.trim()) throw new Error("That layout is not in this file.");
@@ -630,6 +683,25 @@ function asStack(value: unknown): { id: string; z: number }[] {
     }
     return { id: row.id, z: row.z };
   });
+}
+
+function asLayoutWidget(value: unknown): LayoutWidget {
+  const row = asRecord(value);
+  if (!row || typeof row.id !== "string" || typeof row.type !== "string" || typeof row.name !== "string") {
+    throw new Error("That widget is not on this layout.");
+  }
+  return {
+    id: row.id,
+    type: row.type,
+    name: row.name,
+    z: typeof row.z === "number" ? row.z : 0,
+    locked: row.locked === true,
+    hidden: row.hidden === true,
+    opacity: typeof row.opacity === "number" ? row.opacity : 1,
+    transform: asWidgetTransform(row.transform),
+    settings: asRecord(row.settings) ?? {},
+    packageId: null,
+  };
 }
 
 function asWidgetTransform(value: unknown): WidgetTransform {

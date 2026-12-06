@@ -1,0 +1,95 @@
+/**
+ * Copies a picked image or video into overlay-media and serves it by id.
+ * The layout file stores the id. The socket and the page never see a path.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
+import type { ServerResponse } from "node:http";
+import { sniffImage, sniffVideo } from "../shared/alert-media";
+import {
+  LAYOUT_IMAGE_BYTES,
+  LAYOUT_VIDEO_BYTES,
+  mediaLimitMessage,
+} from "../shared/overlay-widgets";
+import { writePrivateBytes } from "../shared/private-file";
+
+const MEDIA_ID = /^[a-f0-9]{16,64}$/;
+const PREFIX = "/overlay/layout-media/";
+
+export function layoutMediaDir(dir: string): string {
+  return path.join(dir, "overlay-media");
+}
+
+export async function importLayoutMedia(dir: string, source: string, kind: "image" | "video"): Promise<string> {
+  const file = path.resolve(source);
+  if (!file || file.includes("\0")) throw new Error(kind === "image" ? "Choose an image." : "Choose a video.");
+  let bytes: Buffer;
+  try {
+    bytes = await fs.promises.readFile(file);
+  } catch {
+    throw new Error(kind === "image" ? "That image could not be read." : "That video could not be read.");
+  }
+  const limit = kind === "image" ? LAYOUT_IMAGE_BYTES : LAYOUT_VIDEO_BYTES;
+  if (bytes.length > limit) throw new Error(mediaLimitMessage(kind, bytes.length));
+  const mime = kind === "image" ? sniffImage(bytes) : sniffVideo(bytes);
+  if (!mime) {
+    throw new Error(kind === "image" ? "Choose a PNG, JPEG, GIF, or WebP image." : "Choose an MP4 or WebM video.");
+  }
+  const id = randomBytes(16).toString("hex");
+  await writePrivateBytes(path.join(layoutMediaDir(dir), id), bytes);
+  return id;
+}
+
+export function readLayoutMedia(dir: string, id: string): { bytes: Buffer; mime: string } | null {
+  if (!MEDIA_ID.test(id)) return null;
+  const root = path.resolve(layoutMediaDir(dir));
+  const resolved = path.resolve(root, id);
+  if (resolved !== path.join(root, id)) return null;
+  let realRoot = root;
+  let real = resolved;
+  try {
+    realRoot = fs.realpathSync(root);
+    real = fs.realpathSync(resolved);
+  } catch {
+    return null;
+  }
+  if (real !== path.join(realRoot, id)) return null;
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(real);
+  } catch {
+    return null;
+  }
+  if (!stat.isFile() || stat.size <= 0 || stat.size > LAYOUT_VIDEO_BYTES) return null;
+  const bytes = fs.readFileSync(real);
+  const mime = sniffImage(bytes) ?? sniffVideo(bytes);
+  return mime ? { bytes, mime } : null;
+}
+
+export function serveLayoutMedia(dir: string, res: ServerResponse, pathname: string): void {
+  const id = decodeMediaId(pathname);
+  const media = id ? readLayoutMedia(dir, id) : null;
+  if (!media) {
+    res.writeHead(404, { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    res.end();
+    return;
+  }
+  res.writeHead(200, {
+    "Content-Type": media.mime,
+    "Content-Length": media.bytes.length,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(media.bytes);
+}
+
+function decodeMediaId(pathname: string): string {
+  if (!pathname.startsWith(PREFIX)) return "";
+  try {
+    return decodeURIComponent(pathname.slice(PREFIX.length));
+  } catch {
+    return "";
+  }
+}

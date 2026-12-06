@@ -1,3 +1,4 @@
+import { ACTION_KIND_LABELS } from "../../shared/actions-form";
 import { overlayAsset } from "../../shared/overlay-address";
 import type { LayoutMessage, ResolvedLayout, ResolvedWidget } from "../../shared/overlay-layout";
 
@@ -160,6 +161,247 @@ window.__layoutSpeechFrame = true;
     var card = document.getElementById("tts-card");
     return !!(card && card.style.display && card.style.display !== "none");
   }
+  var kindLabels = ${JSON.stringify(ACTION_KIND_LABELS)};
+  var recentEvents = [];
+  var timerRows = {};
+  var nowPlaying = { timerId: "", name: "" };
+  var streamOnlineAt = 0;
+  var timerClock = null;
+  var hostTypes = { "builtin.chat": 1, "builtin.alerts": 1, "builtin.speech": 1 };
+  function mediaStart(el) {
+    var start = el && el.play;
+    if (typeof start !== "function") return;
+    var result = start.call(el);
+    if (result && result.catch) result.catch(function () {});
+  }
+  function mediaStop(el) {
+    if (el && typeof el.pause === "function") el.pause();
+  }
+  function mediaSrc(id) {
+    return typeof id === "string" && /^[a-f0-9]{16,64}$/.test(id) ? "/overlay/layout-media/" + id : "";
+  }
+  function formatClock(ms) {
+    var total = Math.max(0, Math.floor(ms / 1000));
+    var h = Math.floor(total / 3600);
+    var m = Math.floor((total % 3600) / 60);
+    var sec = total % 60;
+    var ss = sec < 10 ? "0" + sec : String(sec);
+    if (h > 0) return h + ":" + (m < 10 ? "0" + m : String(m)) + ":" + ss;
+    return m + ":" + ss;
+  }
+  function clockText(widget) {
+    var s = widget.settings || {};
+    var mode = s.mode || "countdown";
+    if (mode === "uptime") return formatClock(streamOnlineAt > 0 ? Date.now() - streamOnlineAt : 0);
+    var row = timerRows[widget.id] || { elapsedMs: 0, running: false, at: 0 };
+    var elapsed = row.elapsedMs + (row.running ? Math.max(0, Date.now() - row.at) : 0);
+    if (mode === "countdown") return formatClock(Math.max(0, (Number(s.durationSec) || 0) * 1000 - elapsed));
+    return formatClock(elapsed);
+  }
+  function timerLive(widget) {
+    if (!shownWidget(widget) || widget.type !== "builtin.timer") return false;
+    var mode = widget.settings && widget.settings.mode;
+    if (mode === "uptime") return streamOnlineAt > 0;
+    var row = timerRows[widget.id];
+    return !!(row && row.running);
+  }
+  function armTimerClock() {
+    var list = shownLayout && shownLayout.widgets ? shownLayout.widgets : [];
+    var live = false;
+    for (var i = 0; i < list.length; i++) if (timerLive(list[i])) live = true;
+    if (live && !timerClock) timerClock = setInterval(tickTimers, 1000);
+    if (!live && timerClock) {
+      clearInterval(timerClock);
+      timerClock = null;
+    }
+  }
+  function tickTimers() {
+    var list = shownLayout && shownLayout.widgets ? shownLayout.widgets : [];
+    for (var i = 0; i < list.length; i++) {
+      var widget = list[i];
+      if (!timerLive(widget)) continue;
+      var el = document.getElementById("widget-" + widget.id);
+      if (el) el.textContent = clockText(widget);
+    }
+    armTimerClock();
+  }
+  function eventLine(ev) {
+    var parts = [kindLabels[ev.kind] || ev.kind || "", ev.actor && ev.actor.displayName ? ev.actor.displayName : ""];
+    if (ev.count > 1) parts.push(String(ev.count));
+    if (ev.title) parts.push(ev.title);
+    if (ev.amount && ev.amount.display) parts.push(ev.amount.display);
+    if (ev.text) parts.push(ev.text);
+    var line = "";
+    for (var i = 0; i < parts.length; i++) {
+      if (!parts[i]) continue;
+      line = line ? line + " " + parts[i] : String(parts[i]);
+    }
+    return line;
+  }
+  function fillText(el, text, size) {
+    el.textContent = text;
+    el.style.color = "#ffffff";
+    el.style.fontSize = size + "px";
+    el.style.lineHeight = "1.2";
+    el.style.padding = "8px";
+    el.style.boxSizing = "border-box";
+    el.style.textShadow = "0 1px 2px rgba(0,0,0,0.85)";
+    el.style.whiteSpace = "pre-wrap";
+    el.style.overflow = "hidden";
+  }
+  function fillWidget(el, widget, videoSlot) {
+    var s = widget.settings || {};
+    if (widget.type === "builtin.label") {
+      el.textContent = typeof s.text === "string" ? s.text : "Label";
+      el.style.color = typeof s.color === "string" ? s.color : "#ffffff";
+      el.style.fontSize = (Number(s.size) || 48) + "px";
+      el.style.fontFamily = typeof s.fontFamily === "string" ? s.fontFamily : "sans-serif";
+      el.style.textAlign = s.align === "center" || s.align === "right" ? s.align : "left";
+      el.style.lineHeight = "1.1";
+      el.style.padding = "4px";
+      el.style.whiteSpace = "pre-wrap";
+      el.style.overflow = "hidden";
+      el.style.textShadow = "0 1px 2px rgba(0,0,0,0.85)";
+      return;
+    }
+    if (widget.type === "builtin.goal") {
+      var label = typeof s.label === "string" && s.label ? s.label + " " : "";
+      fillText(el, label + String(s.current || 0) + " / " + String(s.target || 0), 42);
+      el.style.fontFamily = "sans-serif";
+      return;
+    }
+    if (widget.type === "builtin.timer") {
+      fillText(el, clockText(widget), 56);
+      el.style.fontFamily = "monospace";
+      return;
+    }
+    if (widget.type === "builtin.now-playing") {
+      var want = typeof s.timerId === "string" ? s.timerId : "";
+      var name = nowPlaying.name && (!want || want === nowPlaying.timerId) ? nowPlaying.name : "";
+      fillText(el, name, 36);
+      el.style.fontFamily = "sans-serif";
+      return;
+    }
+    if (widget.type === "builtin.event-list") {
+      var kinds = s.kinds || [];
+      var lines = [];
+      for (var i = recentEvents.length - 1; i >= 0 && lines.length < 25; i--) {
+        if (kinds.indexOf(recentEvents[i].kind) < 0) continue;
+        lines.push(eventLine(recentEvents[i]));
+      }
+      el.textContent = "";
+      el.style.color = "#ffffff";
+      el.style.fontSize = "22px";
+      el.style.fontFamily = "sans-serif";
+      el.style.lineHeight = "1.3";
+      el.style.padding = "8px";
+      el.style.overflow = "hidden";
+      el.style.textShadow = "0 1px 2px rgba(0,0,0,0.85)";
+      for (var n = 0; n < lines.length; n++) {
+        var row = document.createElement("div");
+        row.textContent = lines[n];
+        el.appendChild(row);
+      }
+      return;
+    }
+    if (widget.type === "builtin.image") {
+      var src = mediaSrc(s.mediaId);
+      var img = el.querySelector("img");
+      if (!img) {
+        img = document.createElement("img");
+        img.alt = "";
+        img.style.width = "100%";
+        img.style.height = "100%";
+        el.appendChild(img);
+      }
+      img.style.objectFit = s.fit === "cover" ? "cover" : "contain";
+      if (src) {
+        if (img.getAttribute("src") !== src) img.setAttribute("src", src);
+        el.style.outline = "";
+      } else {
+        img.removeAttribute("src");
+        el.style.outline = editorPreview ? "2px dashed rgba(255,255,255,0.85)" : "";
+        el.style.outlineOffset = "-2px";
+      }
+      return;
+    }
+    if (widget.type === "builtin.video") {
+      var video = el.querySelector("video");
+      if (!video) {
+        video = document.createElement("video");
+        video.setAttribute("playsinline", "");
+        video.style.width = "100%";
+        video.style.height = "100%";
+        video.style.objectFit = "contain";
+        el.appendChild(video);
+      }
+      var videoSrc = mediaSrc(s.mediaId);
+      if ((video.getAttribute("src") || "") !== videoSrc) {
+        if (videoSrc) video.setAttribute("src", videoSrc);
+        else video.removeAttribute("src");
+      }
+      if (s.loop === false) video.removeAttribute("loop");
+      else video.setAttribute("loop", "");
+      var wantMute = s.muted !== false;
+      video.muted = wantMute;
+      video.volume = wantMute ? 0 : (typeof s.volume === "number" ? s.volume : 1);
+      var allowed = shownWidget(widget) && !!videoSrc && videoSlot < 2;
+      var playing = video.getAttribute("data-playing") === "1";
+      if (!allowed) {
+        if (playing || !video.paused) {
+          mediaStop(video);
+          try { video.currentTime = 0; } catch (err) {}
+        }
+        video.removeAttribute("data-playing");
+        video.removeAttribute("autoplay");
+        return;
+      }
+      if (!playing) {
+        video.setAttribute("autoplay", "");
+        video.setAttribute("data-playing", "1");
+        mediaStart(video);
+      }
+    }
+  }
+  function paintBuiltins(layout) {
+    var root = document.getElementById("layout-widgets");
+    if (!root || !layout) return;
+    var seen = {};
+    var slot = 0;
+    var list = layout.widgets || [];
+    for (var i = 0; i < list.length; i++) {
+      var widget = list[i];
+      if (!widget || hostTypes[widget.type]) continue;
+      seen[widget.id] = 1;
+      var el = document.getElementById("widget-" + widget.id);
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "widget-" + widget.id;
+        el.style.overflow = "hidden";
+        root.appendChild(el);
+      }
+      place(el, widget, null);
+      var videoSlot = slot;
+      if (widget.type === "builtin.video" && shownWidget(widget) && widget.settings && mediaSrc(widget.settings.mediaId)) slot += 1;
+      fillWidget(el, widget, videoSlot);
+    }
+    var kids = root.children;
+    for (var j = kids.length - 1; j >= 0; j--) {
+      var child = kids[j];
+      var id = child.id.slice(7);
+      if (seen[id]) continue;
+      mediaStop(child.querySelector("video"));
+      root.removeChild(child);
+    }
+    armTimerClock();
+  }
+  function noteStream(ev) {
+    if (!ev || !ev.kind) return;
+    recentEvents.push(ev);
+    if (recentEvents.length > 25) recentEvents = recentEvents.slice(recentEvents.length - 25);
+    if (ev.kind === "stream.online") streamOnlineAt = ev.at > 0 ? ev.at : Date.now();
+    if (ev.kind === "stream.offline") streamOnlineAt = 0;
+  }
   function applyLayout(payload) {
     if (!payload || payload.type !== "layout" || !payload.layout) return;
     var layout = payload.layout;
@@ -213,6 +455,7 @@ window.__layoutSpeechFrame = true;
       fillSpeech(card);
     }
     shownLayout = layout;
+    paintBuiltins(layout);
   }
   applyLayout(${initial});
   var editorQuery = "";
@@ -231,6 +474,43 @@ window.__layoutSpeechFrame = true;
       setAudioOwner(payload.owner === true);
       return;
     }
+    if (payload && payload.type === "event-recent" && payload.events) {
+      recentEvents = [];
+      streamOnlineAt = 0;
+      for (var i = 0; i < payload.events.length; i++) noteStream(payload.events[i]);
+      paintBuiltins(shownLayout);
+      return;
+    }
+    if (payload && payload.type === "stream-event" && payload.event) {
+      noteStream(payload.event);
+      paintBuiltins(shownLayout);
+      return;
+    }
+    if (payload && payload.type === "goals" && payload.rows && shownLayout) {
+      var widgets = shownLayout.widgets || [];
+      for (var g = 0; g < payload.rows.length; g++) {
+        for (var w = 0; w < widgets.length; w++) {
+          if (widgets[w].id === payload.rows[g].id && widgets[w].settings) widgets[w].settings.current = payload.rows[g].current;
+        }
+      }
+      paintBuiltins(shownLayout);
+      return;
+    }
+    if (payload && payload.type === "timers" && payload.rows) {
+      timerRows = {};
+      for (var t = 0; t < payload.rows.length; t++) timerRows[payload.rows[t].id] = payload.rows[t];
+      paintBuiltins(shownLayout);
+      return;
+    }
+    if (payload && payload.type === "now-playing") {
+      if (!payload.name) {
+        if (!payload.timerId || nowPlaying.timerId === payload.timerId) nowPlaying = { timerId: "", name: "" };
+      } else {
+        nowPlaying = { timerId: String(payload.timerId || ""), name: String(payload.name) };
+      }
+      paintBuiltins(shownLayout);
+      return;
+    }
     applyLayout(payload);
   };
 })();
@@ -244,7 +524,8 @@ function layoutShellStyle(width: number, height: number): string {
     html, body { width: ${w}px; height: ${h}px; pointer-events: none; }
     body > video:not(#tts-clip), body > img, body > .action-caption { z-index: var(--alerts-z, 2); }
     body.alerts-hidden > video:not(#tts-clip), body.alerts-hidden > img, body.alerts-hidden > .action-caption { visibility: hidden; }
-    #chat-frame, #speech-frame { pointer-events: none; overflow: hidden; background: transparent; border: 0; }
+    #chat-frame, #speech-frame, #layout-widgets { pointer-events: none; overflow: hidden; background: transparent; border: 0; }
+    #layout-widgets { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
     #tts-clip { z-index: 4; }
     @keyframes layout-fade { from { opacity: 0 } to { opacity: 1 } }
   </style>`;
@@ -256,7 +537,7 @@ function layoutFrames(prefix: string, layout: ResolvedLayout): string {
   const preset = chat && typeof chat.settings.presetId === "string" ? chat.settings.presetId : "default";
   const src = `${overlayAsset(prefix, "/overlay/chat")}?fit=widget&preset=${encodeURIComponent(preset)}`;
   const chatSrc = chat && !chat.hidden ? ` src="${src}"` : "";
-  return `<iframe id="chat-frame" title="Chat" data-src="${src}"${chatSrc} allow="autoplay" style="${frameStyle(chat)}"></iframe><div id="speech-frame" style="${frameStyle(speech)}"></div>`;
+  return `<iframe id="chat-frame" title="Chat" data-src="${src}"${chatSrc} allow="autoplay" style="${frameStyle(chat)}"></iframe><div id="speech-frame" style="${frameStyle(speech)}"></div><div id="layout-widgets"></div>`;
 }
 
 function frameStyle(widget: ResolvedWidget | undefined): string {

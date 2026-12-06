@@ -3,6 +3,7 @@ import { chatBoxRect, customChatBox, resolvePreset, type ChatOverlayFile } from 
 import { defaultConfigGuard, type ConfigGuard } from "../shared/config-guard";
 import { duplicatePlan } from "../shared/overlay-editor";
 import {
+  MAX_WIDGETS,
   buildAdoptedLayout,
   cardPercentsFromSpeech,
   duplicateLayout,
@@ -22,6 +23,16 @@ import {
   type SceneBinding,
   type WidgetTransform,
 } from "../shared/overlay-layout";
+import {
+  addWidgetProblem,
+  applyGoalEvent,
+  defaultWidgetSize,
+  freshLibrarySettings,
+  isLibraryWidget,
+  libraryWidgetName,
+  placeWidgetBox,
+  type GoalEventInput,
+} from "../shared/overlay-widgets";
 import { writePrivateJson } from "../shared/private-file";
 import type { BuiltinTtsSettings } from "../shared/tts-builtin";
 
@@ -127,7 +138,7 @@ export class OverlayLayouts {
     if (widget.locked) throw new Error("Unlock the widget before moving it.");
     if (widget.type === "builtin.chat") await this.moveChat(transform);
     else if (widget.type === "builtin.speech") await this.moveSpeech(transform);
-    else throw new Error("This build moves chat and speech.");
+    else return this.persist(withWidgetTransform(loaded, loaded.activeId, widget.id, transform));
     return this.screen();
   }
 
@@ -139,7 +150,6 @@ export class OverlayLayouts {
     const loaded = this.ready();
     const widget = this.widgetById(loaded, widgetId);
     if (widget.locked || widget.type === "builtin.alerts") return;
-    if (widget.type !== "builtin.chat" && widget.type !== "builtin.speech") return;
     const next = withWidgetTransform(loaded, loaded.activeId, widget.id, transform);
     let frame;
     try {
@@ -186,11 +196,132 @@ export class OverlayLayouts {
     return this.persist(next);
   }
 
-  duplicate(widgetId: string): never {
-    const widget = this.widgetById(this.ready(), widgetId);
+  duplicate(widgetId: string): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const widget = this.widgetById(loaded, widgetId);
     const plan = duplicatePlan(widget);
     if (!plan.ok) throw new Error(plan.message);
-    throw new Error("This build keeps one chat, one alerts widget, and one speech widget.");
+    const resolved = resolveLayout(loaded, loaded.activeId);
+    if (!resolved) throw new Error("The layout file has no active layout.");
+    if (resolved.widgets.length >= MAX_WIDGETS) throw new Error("This layout already has 32 widgets.");
+    const next = structuredClone(loaded);
+    const layout = next.layouts.find((item) => item.id === next.activeId);
+    const source = mutableWidget(loaded, widgetId);
+    if (!layout) throw new Error("The layout file has no active layout.");
+    layout.widgets.push({
+      id: crypto.randomUUID(),
+      type: widget.type,
+      name: plan.name,
+      z: plan.z,
+      locked: false,
+      hidden: widget.hidden,
+      opacity: widget.opacity,
+      transform: plan.transform,
+      settings: structuredClone(source?.settings ?? widget.settings),
+      packageId: null,
+    });
+    return this.persist(next);
+  }
+
+  async addWidget(type: string): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const resolved = resolveLayout(loaded, loaded.activeId);
+    if (!resolved) throw new Error("The layout file has no active layout.");
+    const problem = addWidgetProblem(type, resolved.widgets.length);
+    if (problem) throw new Error(problem);
+    if (!isLibraryWidget(type)) throw new Error("That widget is not in this library.");
+    const next = structuredClone(loaded);
+    const layout = next.layouts.find((item) => item.id === next.activeId);
+    if (!layout) throw new Error("The layout file has no active layout.");
+    const id = crypto.randomUUID();
+    const size = defaultWidgetSize(type);
+    layout.widgets.push({
+      id,
+      type,
+      name: libraryWidgetName(type, resolved.widgets.map((item) => item.name)),
+      z: resolved.widgets.reduce((max, item) => Math.max(max, item.z), 0) + 1,
+      locked: false,
+      hidden: false,
+      opacity: 1,
+      transform: placeWidgetBox(
+        { width: resolved.width, height: resolved.height },
+        size,
+        resolved.widgets.map((item) => item.transform),
+      ),
+      settings: freshLibrarySettings(type),
+      packageId: null,
+    });
+    const saved = await this.persist(next);
+    if (!saved.layout?.widgets.some((item) => item.id === id)) throw new Error("That widget did not fit on this layout.");
+    return saved;
+  }
+
+  async removeWidget(widgetId: string): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const widget = this.widgetById(loaded, widgetId);
+    if (!isLibraryWidget(widget.type)) throw new Error("Chat, alerts, and speech stay on the layout.");
+    return this.persist(withoutWidget(loaded, widgetId));
+  }
+
+  async restoreWidget(widget: LayoutWidget): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const resolved = resolveLayout(loaded, loaded.activeId);
+    if (!resolved) throw new Error("The layout file has no active layout.");
+    if (resolved.widgets.some((item) => item.id === widget.id)) return this.screen();
+    if (!isLibraryWidget(widget.type)) throw new Error("Chat, alerts, and speech stay on the layout.");
+    if (resolved.widgets.length >= MAX_WIDGETS) throw new Error("This layout already has 32 widgets.");
+    const next = structuredClone(loaded);
+    const layout = next.layouts.find((item) => item.id === next.activeId);
+    if (!layout) throw new Error("The layout file has no active layout.");
+    if (next.sharedWidgets.some((item) => item.id === widget.id)) {
+      layout.sharedIds.push(widget.id);
+    } else {
+      layout.widgets.push({
+        id: widget.id,
+        type: widget.type,
+        name: widget.name,
+        z: widget.z,
+        locked: widget.locked,
+        hidden: widget.hidden,
+        opacity: widget.opacity,
+        transform: widget.transform,
+        settings: structuredClone(widget.settings),
+        packageId: null,
+      });
+    }
+    return this.persist(next);
+  }
+
+  async saveSettings(widgetId: string, settings: Record<string, unknown>): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const widget = this.widgetById(loaded, widgetId);
+    if (!isLibraryWidget(widget.type)) throw new Error("Chat, alerts, and speech keep their own settings.");
+    const next = structuredClone(loaded);
+    const target = mutableWidget(next, widgetId);
+    if (!target) throw new Error("That widget is not on this layout.");
+    target.settings = { ...target.settings, ...settings };
+    return this.persist(next);
+  }
+
+  resetGoal(widgetId: string): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    const widget = this.widgetById(loaded, widgetId);
+    if (widget.type !== "builtin.goal") throw new Error("That widget is not a goal.");
+    return this.saveSettings(widgetId, { current: 0 });
+  }
+
+  /** Follow, sub, cheer, and tip goals, plus a reset when the stream starts. */
+  async noteGoal(event: GoalEventInput): Promise<void> {
+    let loaded: OverlayLayoutFile;
+    try {
+      loaded = this.ready();
+    } catch {
+      return;
+    }
+    const applied = applyGoalEvent(loaded, event);
+    if (!applied) return;
+    await this.persist(applied.file);
+    this.deps.broadcast({ type: "goals", rows: applied.rows });
   }
 
   /** Drop a drag that did not commit, so will-change clears on open pages. */
@@ -503,6 +634,19 @@ function screenFrom(file: OverlayLayoutFile): OverlayLayoutScreen {
     layouts: file.layouts.map((layout) => ({ id: layout.id, name: layout.name })),
     scenes: file.scenes,
   };
+}
+
+function withoutWidget(file: OverlayLayoutFile, widgetId: string): OverlayLayoutFile {
+  const next = structuredClone(file);
+  for (const layout of next.layouts) {
+    if (layout.id !== next.activeId) continue;
+    layout.widgets = layout.widgets.filter((item) => item.id !== widgetId);
+    layout.sharedIds = layout.sharedIds.filter((id) => id !== widgetId);
+    layout.overrides = layout.overrides.filter((item) => item.id !== widgetId);
+  }
+  const referenced = new Set(next.layouts.flatMap((layout) => layout.sharedIds));
+  next.sharedWidgets = next.sharedWidgets.filter((item) => item.id !== widgetId || referenced.has(item.id));
+  return next;
 }
 
 function mutableWidget(file: OverlayLayoutFile, widgetId: string): LayoutWidget | null {

@@ -1,0 +1,275 @@
+import { ACTION_KIND_LABELS, ACTION_KINDS } from "../../shared/actions-form";
+import type { ResolvedWidget } from "../../shared/overlay-layout";
+import { isLibraryWidget } from "../../shared/overlay-widgets";
+
+const GOAL_KINDS = [
+  ["follow", "Follow"],
+  ["sub", "Subscription"],
+  ["cheer", "Cheer"],
+  ["tip", "Tip"],
+  ["custom", "Custom"],
+] as const;
+
+const TIMER_MODES = [
+  ["countdown", "Countdown"],
+  ["countup", "Count up"],
+  ["uptime", "Uptime"],
+] as const;
+
+export function OverlayWidgetSettings({
+  widget,
+  onSettings,
+  onGoalReset,
+  onTimer,
+  onPickMedia,
+}: {
+  widget: ResolvedWidget;
+  onSettings: (patch: Record<string, unknown>) => Promise<void>;
+  onGoalReset: () => Promise<void>;
+  onTimer: (command: "start" | "pause" | "reset") => Promise<void>;
+  onPickMedia: (kind: "image" | "video") => Promise<string | null>;
+}) {
+  if (!isLibraryWidget(widget.type)) return null;
+  const settings = widget.settings;
+  return (
+    <div className="layout-settings">
+      {widget.type === "builtin.event-list" ? (
+        <fieldset className="layout-kinds">
+          <legend>Events</legend>
+          {ACTION_KINDS.map((kind) => (
+            <label key={kind}>
+              <input
+                type="checkbox"
+                checked={kindList(settings.kinds).includes(kind)}
+                onChange={(event) => void onSettings({ kinds: nextKinds(settings.kinds, kind, event.target.checked) })}
+              />
+              {ACTION_KIND_LABELS[kind]}
+            </label>
+          ))}
+          <p className="form-note">The list shows the last 25 of these. Follows stay out of chat.</p>
+        </fieldset>
+      ) : null}
+      {widget.type === "builtin.goal" ? (
+        <>
+          <label>
+            Counts
+            <select value={text(settings.kind, "follow")} onChange={(event) => void onSettings({ kind: event.target.value })}>
+              {GOAL_KINDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          <label>
+            Label
+            <input
+              key={`${widget.id}-label-${text(settings.label, "")}`}
+              type="text"
+              maxLength={80}
+              defaultValue={text(settings.label, "")}
+              onBlur={(event) => void onSettings({ label: event.target.value })}
+            />
+          </label>
+          <label>
+            Target
+            <input
+              key={`${widget.id}-target-${number(settings.target, 1)}`}
+              type="number"
+              min={1}
+              defaultValue={number(settings.target, 1)}
+              onBlur={(event) => void onSettings({ target: Number(event.target.value) })}
+            />
+          </label>
+          <label>
+            Current
+            <input
+              key={`${widget.id}-current-${number(settings.current, 0)}`}
+              type="number"
+              min={0}
+              defaultValue={number(settings.current, 0)}
+              onBlur={(event) => void onSettings({ current: Number(event.target.value) })}
+            />
+          </label>
+          <button type="button" className="ghost" onClick={() => void onGoalReset()}>Reset</button>
+          <label className="layout-live">
+            <input
+              type="checkbox"
+              checked={settings.resetOnStreamStart === true}
+              onChange={(event) => void onSettings({ resetOnStreamStart: event.target.checked })}
+            />
+            Reset when the stream starts
+          </label>
+          <p className="form-note">Cheers and tips add the amount. A stream end leaves the number where it is.</p>
+        </>
+      ) : null}
+      {widget.type === "builtin.label" ? (
+        <>
+          <label>
+            Text
+            <input
+              key={`${widget.id}-text-${text(settings.text, "Label")}`}
+              type="text"
+              maxLength={200}
+              defaultValue={text(settings.text, "Label")}
+              onBlur={(event) => void onSettings({ text: event.target.value })}
+            />
+          </label>
+          <label>
+            Color
+            <input
+              type="color"
+              value={text(settings.color, "#ffffff")}
+              onChange={(event) => void onSettings({ color: event.target.value })}
+            />
+          </label>
+          <label>
+            Size
+            <input
+              key={`${widget.id}-size-${number(settings.size, 48)}`}
+              type="number"
+              min={12}
+              max={160}
+              defaultValue={number(settings.size, 48)}
+              onBlur={(event) => void onSettings({ size: Number(event.target.value) })}
+            />
+          </label>
+          <label>
+            Align
+            <select value={text(settings.align, "left")} onChange={(event) => void onSettings({ align: event.target.value })}>
+              <option value="left">Left</option>
+              <option value="center">Center</option>
+              <option value="right">Right</option>
+            </select>
+          </label>
+          <label>
+            Font
+            <input
+              key={`${widget.id}-font-${text(settings.fontFamily, "")}`}
+              type="text"
+              maxLength={200}
+              defaultValue={text(settings.fontFamily, "")}
+              onBlur={(event) => void onSettings({ fontFamily: event.target.value })}
+            />
+          </label>
+        </>
+      ) : null}
+      {widget.type === "builtin.image" ? (
+        <>
+          <label>
+            Fit
+            <select value={text(settings.fit, "contain")} onChange={(event) => void onSettings({ fit: event.target.value })}>
+              <option value="contain">Contain</option>
+              <option value="cover">Cover</option>
+            </select>
+          </label>
+          <button type="button" className="ghost" onClick={() => void choose("image")}>Choose image</button>
+          <p className="form-note">{settings.mediaId ? "Image ready." : "No image yet. The editor shows a dashed outline, and the live source stays empty."}</p>
+        </>
+      ) : null}
+      {widget.type === "builtin.video" ? (
+        <>
+          <label className="layout-live">
+            <input
+              type="checkbox"
+              checked={settings.loop !== false}
+              onChange={(event) => void onSettings({ loop: event.target.checked })}
+            />
+            Loop
+          </label>
+          <label className="layout-live">
+            <input
+              type="checkbox"
+              checked={settings.muted !== false}
+              onChange={(event) => void onSettings({ muted: event.target.checked })}
+            />
+            Muted
+          </label>
+          <label>
+            Volume
+            <input
+              key={`${widget.id}-volume-${number(settings.volume, 1)}`}
+              type="number"
+              min={0}
+              max={1}
+              step={0.05}
+              disabled={settings.muted !== false}
+              defaultValue={number(settings.volume, 1)}
+              onBlur={(event) => void onSettings({ volume: Number(event.target.value) })}
+            />
+          </label>
+          <button type="button" className="ghost" onClick={() => void choose("video")}>Choose video</button>
+          <p className="form-note">Muted and looping. The shell owns the audio, a hidden video pauses, and a third video waits on its first frame.</p>
+        </>
+      ) : null}
+      {widget.type === "builtin.timer" ? (
+        <>
+          <label>
+            Mode
+            <select value={text(settings.mode, "countdown")} onChange={(event) => void onSettings({ mode: event.target.value })}>
+              {TIMER_MODES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          {settings.mode === "uptime" ? (
+            <p className="form-note">Uptime stays at 0:00 until the stream goes live, then returns to 0:00 when it ends.</p>
+          ) : (
+            <>
+              {settings.mode === "countdown" ? (
+                <label>
+                  Duration (seconds)
+                  <input
+                    key={`${widget.id}-duration-${number(settings.durationSec, 60)}`}
+                    type="number"
+                    min={1}
+                    max={86400}
+                    defaultValue={number(settings.durationSec, 60)}
+                    onBlur={(event) => void onSettings({ durationSec: Number(event.target.value) })}
+                  />
+                </label>
+              ) : null}
+              <button type="button" className="ghost" onClick={() => void onTimer("start")}>Start</button>
+              <button type="button" className="ghost" onClick={() => void onTimer("pause")}>Pause</button>
+              <button type="button" className="ghost" onClick={() => void onTimer("reset")}>Reset</button>
+            </>
+          )}
+        </>
+      ) : null}
+      {widget.type === "builtin.now-playing" ? (
+        <>
+          <label>
+            Timer id
+            <input
+              key={`${widget.id}-timer-${text(settings.timerId, "")}`}
+              type="text"
+              maxLength={64}
+              defaultValue={text(settings.timerId, "")}
+              placeholder="Any timer"
+              onBlur={(event) => void onSettings({ timerId: event.target.value })}
+            />
+          </label>
+          <p className="form-note">Shows the timer name. It does not start or stop the sound.</p>
+        </>
+      ) : null}
+    </div>
+  );
+
+  async function choose(kind: "image" | "video"): Promise<void> {
+    const mediaId = await onPickMedia(kind);
+    if (mediaId) await onSettings({ mediaId });
+  }
+}
+
+function text(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function number(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function kindList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && (ACTION_KINDS as readonly string[]).includes(item));
+}
+
+function nextKinds(value: unknown, kind: string, checked: boolean): string[] {
+  const current = kindList(value);
+  if (checked) return current.includes(kind) ? current : [...current, kind];
+  return current.filter((item) => item !== kind);
+}

@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { ResolvedLayout, ResolvedWidget, WidgetTransform } from "../../shared/overlay-layout";
+import { MAX_WIDGETS } from "../../shared/overlay-layout";
+import { LIBRARY_WIDGET_TYPES, isLibraryWidget, libraryWidgetName } from "../../shared/overlay-widgets";
+import { OverlayWidgetSettings } from "./OverlayWidgetSettings";
 import {
   NUDGE_HINT,
   ROTATE_HINT,
@@ -55,6 +58,13 @@ export function OverlayCanvas({
   onCanvas,
   onDuplicate,
   onUseEverywhere,
+  onAdd,
+  onRemove,
+  onRestore,
+  onSettings,
+  onGoalReset,
+  onTimer,
+  onPickMedia,
 }: {
   layout: ResolvedLayout;
   previewUrl: string;
@@ -69,6 +79,13 @@ export function OverlayCanvas({
   onCanvas: (patch: { snap?: boolean; guides?: boolean }) => Promise<void>;
   onDuplicate: (widgetId: string) => Promise<void>;
   onUseEverywhere: (widgetId: string) => Promise<void>;
+  onAdd?: (type: string) => Promise<ResolvedWidget | null>;
+  onRemove?: (widgetId: string) => Promise<void>;
+  onRestore?: (widget: ResolvedWidget) => Promise<void>;
+  onSettings?: (widgetId: string, settings: Record<string, unknown>) => Promise<Record<string, unknown> | void>;
+  onGoalReset?: (widgetId: string) => Promise<void>;
+  onTimer?: (widgetId: string, command: "start" | "pause" | "reset") => Promise<void>;
+  onPickMedia?: (kind: "image" | "video") => Promise<string | null>;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const [draft, setDraft] = useState<WidgetTransform | null>(null);
@@ -178,12 +195,71 @@ export function OverlayCanvas({
       await onStack(side === "before" ? edit.before : edit.after);
       return;
     }
+    if (edit.kind === "add") {
+      if (side === "before") await requireRemove(edit.widget.id);
+      else await requireRestore(edit.widget);
+      return;
+    }
+    if (edit.kind === "delete") {
+      if (side === "before") await requireRestore(edit.widget);
+      else await requireRemove(edit.widget.id);
+      return;
+    }
+    if (edit.kind === "settings") {
+      if (!onSettings) throw new Error("Those settings could not be saved.");
+      await onSettings(edit.widgetId, side === "before" ? edit.before : edit.after);
+      return;
+    }
     await onCommit(edit.widgetId, side === "before" ? edit.before : edit.after);
+  }
+
+  function requireRemove(widgetId: string): Promise<void> {
+    if (!onRemove) return Promise.reject(new Error("That widget is not on this layout."));
+    return onRemove(widgetId);
+  }
+
+  function requireRestore(widget: ResolvedWidget): Promise<void> {
+    if (!onRestore) return Promise.reject(new Error("That widget is not on this layout."));
+    return onRestore(widget);
+  }
+
+  async function addLibraryWidget(type: string): Promise<void> {
+    if (!onAdd || layout.widgets.length >= MAX_WIDGETS) return;
+    const created = await onAdd(type);
+    if (!created) return;
+    setSelectedId(created.id);
+    remember(recordEdit(historyRef.current, { kind: "add", widget: created }));
+  }
+
+  async function removeLibraryWidget(widget: ResolvedWidget): Promise<void> {
+    if (!onRemove || !isLibraryWidget(widget.type)) return;
+    await onRemove(widget.id);
+    if (selectedId === widget.id) setSelectedId(null);
+    remember(recordEdit(historyRef.current, { kind: "delete", widget }));
+  }
+
+  async function commitSettings(widget: ResolvedWidget, patch: Record<string, unknown>): Promise<void> {
+    if (!onSettings) return;
+    const before = widget.settings;
+    const after = { ...before, ...patch };
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    const saved = await onSettings(widget.id, patch);
+    remember(recordEdit(historyRef.current, {
+      kind: "settings",
+      widgetId: widget.id,
+      before,
+      after: saved ?? after,
+    }));
   }
 
   function onKeyDown(event: ReactKeyboardEvent): void {
     const target = event.target;
-    if (target instanceof Element && target.closest("input, textarea, select")) return;
+    if (target instanceof Element && target.closest("input, textarea, select, button")) return;
+    if ((event.key === "Delete" || event.key === "Backspace") && selected && isLibraryWidget(selected.type)) {
+      event.preventDefault();
+      void removeLibraryWidget(selected);
+      return;
+    }
     const action = overlayKeyAction(event);
     if (!action) return;
     event.preventDefault();
@@ -387,6 +463,20 @@ export function OverlayCanvas({
         <button type="button" className="ghost" disabled={history.undo.length === 0} onClick={() => void runUndo()}>Undo</button>
         <button type="button" className="ghost" disabled={history.redo.length === 0} onClick={() => void runRedo()}>Redo</button>
       </div>
+      <div className="layout-library">
+        {LIBRARY_WIDGET_TYPES.map((type) => (
+          <button
+            key={type}
+            type="button"
+            className="ghost"
+            data-testid={`add-${type}`}
+            disabled={layout.widgets.length >= MAX_WIDGETS || !onAdd}
+            onClick={() => void addLibraryWidget(type)}
+          >
+            {libraryWidgetName(type, [])}
+          </button>
+        ))}
+      </div>
       <div className="layout-stage" ref={stageRef}>
         <div className="layout-scaled" style={{ width: layout.width * shownScale, height: layout.height * shownScale }}>
           <iframe
@@ -477,6 +567,27 @@ export function OverlayCanvas({
       ) : (
         <p className="form-note">Select a widget on the canvas or in the layer list.</p>
       )}
+      {selected && isLibraryWidget(selected.type) ? (
+        <OverlayWidgetSettings
+          widget={selected}
+          onSettings={(patch) => commitSettings(selected, patch)}
+          onGoalReset={async () => {
+            if (!onGoalReset) return;
+            const before = selected.settings;
+            await onGoalReset(selected.id);
+            remember(recordEdit(historyRef.current, {
+              kind: "settings",
+              widgetId: selected.id,
+              before,
+              after: { ...before, current: 0 },
+            }));
+          }}
+          onTimer={async (command) => {
+            if (onTimer) await onTimer(selected.id, command);
+          }}
+          onPickMedia={(kind) => onPickMedia ? onPickMedia(kind) : Promise.resolve(null)}
+        />
+      ) : null}
       <div className="layout-layers" role="listbox" aria-label="Layers">
         {layerOrder(layout.widgets).map((widget) => (
           <div
@@ -504,6 +615,16 @@ export function OverlayCanvas({
             >
               {widget.hidden ? "Show" : "Hide"}
             </button>
+            {isLibraryWidget(widget.type) ? (
+              <button
+                type="button"
+                className="ghost"
+                data-testid={`remove-${widget.type}`}
+                onClick={() => void removeLibraryWidget(widget)}
+              >
+                Delete
+              </button>
+            ) : null}
           </div>
         ))}
       </div>

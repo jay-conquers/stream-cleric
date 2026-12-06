@@ -21,6 +21,9 @@ export const MIN_FADE_MS = 50;
 export const MAX_FADE_MS = 500;
 export const DEFAULT_FADE_MS = 200;
 export const SETTINGS_LIMIT = 32 * 1024;
+export const TIMER_DURATION_DEFAULT = 60;
+export const TIMER_DURATION_MIN = 1;
+export const TIMER_DURATION_MAX = 24 * 60 * 60;
 /** A `/ws/layout` frame larger than this is refused and not sent. */
 export const LAYOUT_FRAME_LIMIT = 256 * 1024;
 /** Speech height used when the card has not been measured on a page. */
@@ -756,7 +759,10 @@ function builtinSettings(type: BuiltinWidgetType, raw: Record<string, unknown>):
         volume: round2(clamp(number(raw.volume, 1), 0, 1)),
       };
     case "builtin.timer":
-      return { mode: oneOf(raw.mode, TIMER_MODES, "countdown") };
+      return {
+        mode: oneOf(raw.mode, TIMER_MODES, "countdown"),
+        durationSec: integer(raw.durationSec, TIMER_DURATION_DEFAULT, TIMER_DURATION_MIN, TIMER_DURATION_MAX),
+      };
     case "builtin.now-playing":
       return { timerId: textSetting(raw.timerId, 64, "").trim() };
   }
