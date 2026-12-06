@@ -256,6 +256,35 @@ describe("obs-websocket protocol", () => {
       d: { eventType: "RecordStateChanged", eventData: { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED" } },
     });
     expect(outputs.at(-1)).toEqual({ streaming: false, recording: false });
+    socket.receive({
+      op: 6,
+      d: {
+        requestType: "GetStreamStatus",
+        requestId: stream?.d?.requestId,
+        requestStatus: { result: true, code: 100 },
+        responseData: { outputActive: false, outputReconnecting: true },
+      },
+    });
+    expect(outputs.at(-1)).toEqual({ streaming: true, recording: false });
+    socket.receive({ op: 4, d: { eventType: "StreamStateChanged", eventData: {} } });
+    expect(outputs.at(-1)).toEqual({ streaming: true, recording: false });
+    socket.receive({
+      op: 4,
+      d: { eventType: "StreamStateChanged", eventData: { outputState: "OBS_WEBSOCKET_OUTPUT_RECONNECTED" } },
+    });
+    expect(outputs.at(-1)).toEqual({ streaming: true, recording: false });
+    socket.receive({ op: 4, d: { eventType: "RecordStateChanged", eventData: {} } });
+    expect(outputs.at(-1)).toEqual({ streaming: true, recording: false });
+    socket.receive({
+      op: 6,
+      d: {
+        requestType: "GetStreamStatus",
+        requestId: stream?.d?.requestId,
+        requestStatus: { result: true, code: 100 },
+        responseData: {},
+      },
+    });
+    expect(outputs.at(-1)).toEqual({ streaming: true, recording: false });
     socket.close();
     expect(outputs.at(-1)).toBeNull();
     client.stop();

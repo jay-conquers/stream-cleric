@@ -53,6 +53,24 @@ describe("update session", () => {
     expect(fake.calls.download).toBe(0);
   });
 
+  it("keeps the unchecked note while a platform is live and does not check when that platform ends", async () => {
+    const live = { ...quietStream(), youtubeLive: true };
+    const fake = fakeTransport(offer());
+    const session = sessionFor(live, fake.transport);
+    const screen = await session.startup();
+    expect(screen.message).toBe("YouTube is live.");
+    expect(screen.obsNote).toBe("OBS was not checked.");
+    expect(screen.canCheck).toBe(false);
+    expect(screen.canDownload).toBe(false);
+    expect(screen.canRestart).toBe(false);
+    expect(fake.calls.check).toBe(0);
+    live.youtubeLive = false;
+    session.noteLive();
+    expect(session.screen().obsNote).toMatch(/can still be restarted/);
+    expect(session.screen().canCheck).toBe(true);
+    expect(fake.calls.check).toBe(0);
+  });
+
   it("treats a connected OBS stream or recording as live for the check, the buttons, and a download", async () => {
     for (const obs of [
       { streaming: true, recording: false },
@@ -343,8 +361,39 @@ describe("update settings", () => {
       live: { ...quietStream(), twitchLive: true },
     });
     const liveHtml = render(settings, live);
+    expect(button(liveHtml, "settings-update-check")).toContain("disabled");
     expect(button(liveHtml, "settings-update-download")).toContain("disabled");
     expect(button(liveHtml, "settings-update-restart")).toContain("disabled");
+    expect(liveHtml).toContain("OBS was not checked.");
+    expect(liveHtml).not.toContain("can still be restarted");
+
+    const obsStreaming = presentUpdate({
+      version: CURRENT,
+      mode: { kind: "appimage" },
+      phase: "ready",
+      remoteVersion: "0.19.0",
+      message: "0.19.0 is downloaded. Restart and update waits for a click.",
+      autoCheck: true,
+      live: { ...quietStream(), obs: { streaming: true, recording: false } },
+    });
+    const obsHtml = render(settings, obsStreaming);
+    expect(obsHtml).toContain("OBS is streaming.");
+    expect(obsHtml).not.toContain("OBS was not checked");
+    expect(button(obsHtml, "settings-update-download")).toContain("disabled");
+    expect(button(obsHtml, "settings-update-restart")).toContain("disabled");
+
+    const obsIdle = presentUpdate({
+      version: CURRENT,
+      mode: { kind: "appimage" },
+      phase: "available",
+      remoteVersion: "0.19.0",
+      message: "0.19.0 is available. Download waits for a click.",
+      autoCheck: true,
+      live: { ...quietStream(), obs: { streaming: false, recording: false } },
+    });
+    const idleHtml = render(settings, obsIdle);
+    expect(idleHtml).not.toContain("OBS was not checked");
+    expect(button(idleHtml, "settings-update-download")).not.toContain("disabled");
 
     const mac = presentUpdate({
       version: CURRENT,
