@@ -1,6 +1,6 @@
 # App auto-updater
 
-**Status: proposal.** Nothing in [Open questions](#open-questions) is accepted. This document does not change the app. It does not add an updater, a publish target, or a signing key.
+**Status: accepted.** The owner accepted every decision in [Decisions (Dec 6, 2026)](#decisions-dec-6-2026) on 6 December 2026. This document does not change the app. It does not add an updater, a publish target, or a signing key.
 
 Read on 6 December 2026 against Stream Cleric 0.18.0, on main `4190724`. The comparison pages in [Sources](#sources) were read the same day. Where two of those pages disagree, both are named and the disagreement is left in place.
 
@@ -127,7 +127,7 @@ The headless bot does not make these requests. The Docker image does not contain
 
 `electron-updater` does not keep the previous app as a one-click downgrade. `allowDowngrade` stays false.
 
-On Linux, before the new AppImage replaces `APPIMAGE`, the updater copies the current file to `StreamCleric.AppImage.previous` in the same directory, replacing any older previous file. One generation. If the copy cannot be written, Restart is refused and the current file stays. After the new version has run, the previous file is still there until the next successful update replaces it. The streamer can run that file by hand. The desktop file is not switched back automatically.
+On Linux, a successful update leaves exactly two AppImage files in the directory `APPIMAGE` points at: the new file at that path, and one previous file named `StreamCleric.AppImage.previous`. The previous file is the version that was running before this update. The updater deletes any existing `StreamCleric.AppImage.previous` first, then copies the current file to that name, then replaces the current file. The older previous file is gone. A third AppImage is not kept, so old versions do not pile up. The first update has no previous file to delete. If the copy cannot be written, Restart is refused and the current file and any existing previous file stay as they are. The streamer can run the previous file by hand. The desktop file is not switched back automatically.
 
 On Windows, the NSIS install replaces the per-user install. Rollback is running the previous release's exe from the GitHub release. The dialog names that version and opens the release page. The app does not download it by itself.
 
@@ -141,10 +141,12 @@ The bot's rollback stays the one `deploy/fly/README.md` already describes: deplo
 
 This waits until Cantrip Labs LLC exists and holds the certificates. It is not one of the first phases.
 
-- Windows: sign the NSIS exe. Set `verifyUpdateCodeSignature` to true. Set `publisherName` to that certificate's subject. `SHA256SUMS.txt` and the SHA-512 still have to match. SmartScreen's unsigned warning should stop being the normal path. The README changes in that same release, not before.
+- Windows: sign the NSIS exe with Azure Artifact Signing, enrolled as Cantrip Labs LLC once the LLC exists. Set `verifyUpdateCodeSignature` to true. Set `publisherName` to that certificate's subject. `SHA256SUMS.txt` and the SHA-512 still have to match. Signing does not make SmartScreen silent on the first signed builds. The README changes in that same release, and it still mentions SmartScreen until reputation exists.
 - macOS: Developer ID for the app and the installer, notarization, a zip target beside the DMG, and `latest-mac.yml`. Squirrel.Mac then checks the Team ID. Gatekeeper's unsigned steps come out of the README in that same release.
 - The update-manifest Ed25519 key, once electron-builder 27 is the version this repo builds with, signs `latest*.yml`. The private key is not the OS certificate and not the widget catalog key. The public key is in the app. After that key has shipped, the release workflow does not set `updateManifest: false`.
 - A revoked widget still does not mark the app unsigned, and an app signature does not make a widget signed. Decision 10 of the store design stays in force.
+
+Microsoft's code-signing options page, read 6 December 2026, recommends Azure Artifact Signing (formerly Trusted Signing) for apps distributed outside the Microsoft Store. The page lists the cost as about $9.99 a month. It says no hardware token is required, and that signing runs from CI, including GitHub Actions. It lists availability as organizations in the USA, Canada, the European Union, and the United Kingdom, and as individuals in the USA and Canada. The plan is to enroll as Cantrip Labs LLC after the LLC is formed, and to sign from the tag workflow. The same page says a new signed file can still show a SmartScreen warning until it has reputation, and that signing later releases with the same publisher lets that reputation carry forward. It also says an EV certificate no longer bypasses SmartScreen. That change is dated 2024 on the page. An EV certificate is not the plan.
 
 ## CI and the release workflow
 
@@ -169,7 +171,7 @@ The Docker images stay a CI build check. The tag workflow does not push them unl
 - The feed is the HTTPS GitHub provider for `jay-conquers/stream-cleric`. No token in the app. An `https` to `http` redirect is refused.
 - Unsigned Windows updates can still show SmartScreen.
 - `APPIMAGE` unset means no in-place update. Extract-and-run and `electron .` are in that set.
-- One previous AppImage. No automatic Windows rollback.
+- Exactly one previous AppImage: the running file plus `StreamCleric.AppImage.previous`. Each update deletes the older previous file before it writes the new one. No automatic Windows rollback.
 - The bot container is not updated.
 - No beta channel in these phases.
 - No OS code signing and no notarization in the first phases.
@@ -181,6 +183,7 @@ This document adds no tests. The phases that implement it should assert at least
 
 - An unpackaged app does not construct a network request. The fixture feed is local.
 - A manifest whose SHA-512 does not match the file is not installed. The previous file is unchanged.
+- A second successful Linux update deletes the oldest previous AppImage. The directory then holds the running file and one previous file.
 - A manifest version older than the running version is not an update.
 - A feed other than the pinned GitHub provider is not used. An `https` to `http` redirect is refused.
 - Twitch live, YouTube `live`, or Kick `live` disables Download and Restart. Clearing the flag enables them. Quit does not call install.
@@ -200,18 +203,18 @@ Sizes are review load, not calendar time. Each phase is its own change. None of 
 | 2 | The tag workflow publishes the GitHub Release: AppImage, NSIS, DMG, `SHA256SUMS.txt`, `latest.yml`, `latest-linux.yml`. Pull requests stay `--publish never`. The app still does not check. | Medium |
 | 3 | Settings shows Check for updates, Download, and Restart and update, for the AppImage and NSIS only. Download and restart wait for an explicit click and refuse while a platform is live. Quit does not install. macOS shows the DMG link. A missing `APPIMAGE` explains extract-and-run and does not replace a file. | Medium |
 | 4 | When the OBS socket is connected, `GetStreamStatus` and `GetRecordStatus` also disable Download and Restart. The client still does not change the program scene. If OBS is not connected, the dialog says it was not checked. | Small |
-| 5 | Linux keeps `StreamCleric.AppImage.previous` beside the running file, one generation, or refuses Restart when that copy cannot be written. Windows links to the previous GitHub release. No automatic downgrade. | Small |
-| 6 | After Cantrip Labs LLC holds the certificates: sign the NSIS exe and set publisher verification, add the signed notarized macOS zip, publish `latest-mac.yml`, and only then enable the Mac restart path. If electron-builder 27 is the version in the repo by then, sign `latest*.yml` with its own Ed25519 key and do not opt out afterward. The widget catalog key is not reused. | Large, and blocked on the LLC |
+| 5 | Linux keeps exactly one previous AppImage, `StreamCleric.AppImage.previous`, beside the running file. Each update deletes the older previous file first, then copies the current file, then replaces it. Restart is refused when that copy cannot be written. Windows links to the previous GitHub release. No automatic downgrade. | Small |
+| 6 | After Cantrip Labs LLC exists: enroll in Azure Artifact Signing and sign the NSIS exe from GitHub Actions, set publisher verification, add the signed notarized macOS zip, publish `latest-mac.yml`, and only then enable the Mac restart path. If electron-builder 27 is the version in the repo by then, sign `latest*.yml` with its own Ed25519 key and do not opt out afterward. The widget catalog key is not reused. | Large, and blocked on the LLC |
 
 Explicitly not in these phases: a widget install, a catalog fetch, a beta channel, a Docker push, an update during a live stream, and an install on quit.
 
 When phase 3 exists, the README says the app can check GitHub Releases, that Restart waits until the stream is down, and that unsigned Windows and macOS builds still show SmartScreen and Gatekeeper. That doc edit is part of phase 3, not part of this document.
 
-## Open questions
+## Decisions (Dec 6, 2026)
 
-These are for the owner. Each recommendation is the one this proposal would build. None of them is accepted.
+Accepted 6 December 2026. These replace the open questions from the draft.
 
-1. **Where do updates come from?** GitHub Releases for `jay-conquers/stream-cleric`, now. `streamcleric.com` can mirror the same files in a later release that changes the constant. The widget index is not the feed. The app does not contact the site until that release.
+1. **Where do updates come from?** GitHub Releases for `jay-conquers/stream-cleric`. `streamcleric.com` can mirror the same files in a later release that changes the constant. The widget index is not the feed. The app does not contact the site until that release.
 
 2. **Does the app check by itself?** Yes, once, when the window is ready and no platform is live. It does not download and it does not restart. Settings has Check for updates, and a switch that turns the automatic check off. The default is on. A live stream skips the check.
 
@@ -223,13 +226,13 @@ These are for the owner. Each recommendation is the one this proposal would buil
 
 6. **What counts as "do not update while streaming"?** Download and Restart are disabled while Twitch, YouTube, or Kick reports live, and, when the OBS socket is up, while OBS reports streaming or recording. Quit never installs. A stream that starts mid-download cancels the download. If OBS is not connected, the dialog says so, and the platform flags still apply.
 
-7. **How does rollback work?** One previous AppImage, beside the current file, or no restart if that copy fails. Windows opens the previous GitHub release. The app does not downgrade itself. The bot image is rolled back the way the Fly notes already say, by deploying the previous image.
+7. **How does rollback work?** Exactly one previous AppImage. The directory holds the running file plus `StreamCleric.AppImage.previous`. Each update deletes the older previous file, then copies the current file into that name, then replaces the current file. Restart is refused if that copy cannot be written. Windows opens the previous GitHub release. The app does not downgrade itself. The bot image is rolled back the way the Fly notes already say, by deploying the previous image.
 
 8. **Does the updater touch the headless bot?** No. The Docker image has no `electron-updater`. A desktop update does not pull or restart a container. Release notes can tell an operator to pull a new image. This design does not add that push to the tag workflow.
 
-9. **Ship unsigned Windows updates before the certificate?** Yes. `verifyUpdateCodeSignature` stays false. The dialog keeps the SmartScreen warning. The alternative is no Windows updater until the LLC exists, and the recommendation is not to wait, because the SHA-512 check is already the bar for a corrupted download. The certificate phase turns verification on.
+9. **Ship unsigned Windows updates before the certificate?** Yes. `verifyUpdateCodeSignature` stays false. The dialog keeps the SmartScreen warning. The SHA-512 check is the bar for a corrupted download until the certificate exists. The certificate phase turns verification on.
 
-10. **Who holds the certificates, and when?** Cantrip Labs LLC, after it exists. One Apple Developer ID and one Windows Authenticode certificate. They are not in this repository and not in CI until that phase. They are not the widget catalog key. macOS auto-update stays off until that phase has notarized a zip.
+10. **Who holds the certificates, and when?** Cantrip Labs LLC, after it exists. macOS uses an Apple Developer ID. Windows uses Azure Artifact Signing, enrolled as the LLC, signing from GitHub Actions, with no hardware token. They are not in this repository and not in CI until that phase. They are not the widget catalog key. macOS auto-update stays off until that phase has notarized a zip. A signed Windows build can still show SmartScreen until reputation builds. An EV certificate is not part of the plan.
 
 ## Sources
 
@@ -245,6 +248,7 @@ Read 6 December 2026 unless the page itself carries an earlier date, which is no
 - electron-builder signed update manifests and the v27 migration notes, `https://www.electron.build/docs/features/signed-update-manifests/` and `https://www.electron.build/docs/migration/v27-build-changes`. The Ed25519 manifest requirement is described as new in v27. The changelog entry read the same day is 27.0.0-alpha.10.
 - electron-builder key rotation, `https://www.electron.build/docs/features/key-rotation`. Squirrel.Mac checks the update signature against the running app's Apple Team ID.
 - electron-builder Windows configuration, `https://www.electron.build/docs/win/`. `publisherName` and `verifyUpdateCodeSignature`. The page's "still applies when verification is false" sentence is the current docs, which also describe v27. This repo is on 26.18.0.
+- Microsoft, "Code signing options for Windows app developers", `https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options`. Azure Artifact Signing is about $9.99 a month, needs no hardware token, and signs from GitHub Actions. SmartScreen reputation still builds over time. EV certificates no longer bypass SmartScreen; the page dates that change to 2024.
 - electron-builder issue 7807, NSIS installer killed during Windows session end. Cited from the Auto Update page's `autoInstallEvent` section.
 - AppImage packaging guide, environment variables, `https://docs.appimage.org/packaging-guide/environment-variables.html`. `APPIMAGE` is the absolute path of the file.
 - electron-updater `AppImageUpdater.ts` on electron-builder main, `https://github.com/electron-userland/electron-builder/blob/master/packages/electron-updater/src/AppImageUpdater.ts`. Inactive when `APPIMAGE` is unset.
