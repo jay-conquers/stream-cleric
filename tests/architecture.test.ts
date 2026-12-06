@@ -49,6 +49,26 @@ describe("package boundaries", () => {
     expect(nodeShared, "split the Node part out of shared before the window imports it").toEqual([]);
   });
 
+  it("only the main process imports electron-updater", () => {
+    const roots = ["src", "packages"].flatMap((dir) => sourceFiles(dir));
+    const importers = roots.flatMap((file) => {
+      const text = readFileSync(file, "utf8");
+      const dynamic = [...text.matchAll(/import\(\s*["']([^"']+)["']\s*\)/g)].map((match) => match[1]);
+      const specs = [...valueImports(file), ...dynamic];
+      return specs.some((spec) => spec === "electron-updater" || spec.startsWith("electron-updater/"))
+        ? [path.relative(process.cwd(), file).split(path.sep).join("/")]
+        : [];
+    });
+    expect(importers.sort()).toEqual(["src/main/app-updater.ts"]);
+  });
+
+  it("shared update comparison does not import Node", () => {
+    const text = readFileSync("src/shared/app-update.ts", "utf8");
+    expect(text).not.toMatch(/from "node:/);
+    expect(text).not.toMatch(/electron-updater/);
+    expect(text).not.toMatch(/from "electron"/);
+  });
+
   it("only the window file in src/main imports Electron", () => {
     const importers: string[] = [];
     for (const file of sourceFiles("src/main")) {

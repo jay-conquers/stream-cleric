@@ -1,6 +1,8 @@
 # App auto-updater
 
-**Status: accepted.** The owner accepted every decision in [Decisions (Dec 6, 2026)](#decisions-dec-6-2026) on 6 December 2026. This document does not change the app. It does not add an updater, a publish target, or a signing key.
+**Status: accepted.** The owner accepted every decision in [Decisions (Dec 6, 2026)](#decisions-dec-6-2026) on 6 December 2026.
+
+**Phase 1 is in the app.** `src/shared/app-update.ts` and `src/main/app-updater.ts` parse a local `latest.yml` or `latest-linux.yml`, compare `MAJOR.MINOR.PATCH`, and refuse a bad SHA-512, a different size, another feed, or an `https` to `http` redirect. An unpackaged app does not read the fixture. macOS does not construct `electron-updater`. Download and restart wait for a click and refuse while Twitch, YouTube, Kick, or a connected OBS output is live. Quit does not install. A Linux replace keeps `StreamCleric.AppImage.previous`. The new copy is written before the older previous file is deleted, so a failed copy leaves the current file and the existing previous file in place. `electron-updater` 6.8.12 is the dependency that matches electron-builder 26. That version spells manual install as `autoInstallOnAppQuit = false`. `autoInstallEvent` is the electron-updater 7 name for the same decision. The app does not check GitHub, does not show a control, and does not publish `latest.yml`. `publish` stays null. Phases 2–6 are not started.
 
 Read on 6 December 2026 against Stream Cleric 0.18.0, on main `4190724`. The comparison pages in [Sources](#sources) were read the same day. Where two of those pages disagree, both are named and the disagreement is left in place.
 
@@ -22,7 +24,7 @@ Public releases are on `jay-conquers/stream-cleric`. The README names the curren
 
 `electron-builder.yml` sets `publish: null`. Windows sets `signExecutable: false`, `verifyUpdateCodeSignature: false`, and `forceCodeSigning: false`. macOS is arm64 only, with `identity: null`, `notarize: false`, and `gatekeeperAssess: false`. The mac target is a DMG. There is no zip target. Linux is an x64 AppImage. There is no `nsis` block, so the NSIS defaults in electron-builder 26.18.0 apply: `oneClick` defaults to true and `perMachine` defaults to false. That is a per-user install.
 
-`scripts/build-appimage.sh` runs electron-builder with `--publish never`. `.github/workflows/appimage.yml` builds the AppImage, the NSIS installer, and the DMG on pull requests and on pushes to main, and uploads them as Actions artifacts. It does not create a GitHub Release and it does not write `latest.yml`. `permissions.contents` on those jobs is `read`, except the artifact upload permission. `electron-updater` is not a dependency. Nothing in `src/` calls `autoUpdater`.
+`scripts/build-appimage.sh` runs electron-builder with `--publish never`. `.github/workflows/appimage.yml` builds the AppImage, the NSIS installer, and the DMG on pull requests and on pushes to main, and uploads them as Actions artifacts. It does not create a GitHub Release and it does not write `latest.yml`. `permissions.contents` on those jobs is `read`, except the artifact upload permission. Phase 1 changed two of those facts: `electron-updater` 6.8.12 is now a desktop dependency, and `src/main/app-updater.ts` configures it. The app still does not call `checkForUpdates`, and nothing in `src/` calls Electron's `autoUpdater`.
 
 `scripts/install-local.sh` copies the AppImage to `~/Applications/StreamCleric.AppImage` and writes a desktop file whose `Exec` line points at that path. The running AppImage is that file, not a versioned name.
 

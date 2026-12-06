@@ -1,0 +1,196 @@
+/**
+ * Update policy for the desktop app. This module compares versions and decides
+ * whether a check, download, or restart is allowed. It does not read a feed
+ * URL from a config file, and it does not import Node.
+ */
+
+import { jsonObject } from "./record";
+import { compareSemver, validSemver } from "./widget-package";
+
+export const UPDATE_OWNER = "jay-conquers";
+export const UPDATE_REPO = "stream-cleric";
+export const UPDATE_CHANNEL = "latest";
+/** The one previous AppImage kept beside the running file. */
+export const PREVIOUS_APPIMAGE_NAME = "StreamCleric.AppImage.previous";
+
+export interface UpdateFeed {
+  provider: "github";
+  owner: typeof UPDATE_OWNER;
+  repo: typeof UPDATE_REPO;
+  protocol: "https";
+  private: false;
+  releaseType: "release";
+}
+
+/** The only feed the app will use. A fork changes these constants in source. */
+export function pinnedUpdateFeed(): UpdateFeed {
+  return {
+    provider: "github",
+    owner: UPDATE_OWNER,
+    repo: UPDATE_REPO,
+    protocol: "https",
+    private: false,
+    releaseType: "release",
+  };
+}
+
+/** True when `candidate` is a newer MAJOR.MINOR.PATCH than `current`. */
+export function newerAppRelease(current: string, candidate: string): boolean {
+  if (!validSemver(current) || !validSemver(candidate)) return false;
+  return compareSemver(candidate, current) > 0;
+}
+
+export function updateChannelFile(platform: string): "latest.yml" | "latest-linux.yml" | null {
+  if (platform === "win32") return "latest.yml";
+  if (platform === "linux") return "latest-linux.yml";
+  return null;
+}
+
+export type UpdateMode =
+  | { kind: "appimage" }
+  | { kind: "nsis" }
+  | { kind: "manual-dmg"; reason: string }
+  | { kind: "inactive"; reason: string };
+
+export function updateMode(input: { packaged: boolean; platform: string; appImage: string | null }): UpdateMode {
+  if (input.platform === "darwin") {
+    return { kind: "manual-dmg", reason: "macOS updates stay a manual DMG download until the app is signed." };
+  }
+  if (input.platform !== "linux" && input.platform !== "win32") {
+    return { kind: "inactive", reason: "This platform has no updater." };
+  }
+  if (!input.packaged) {
+    return { kind: "inactive", reason: "An unpackaged app does not check for updates." };
+  }
+  if (input.platform === "linux" && !input.appImage) {
+    return {
+      kind: "inactive",
+      reason: "APPIMAGE is unset, so this process cannot replace the AppImage. Extract-and-run and a dev run do not update in place.",
+    };
+  }
+  return input.platform === "linux" ? { kind: "appimage" } : { kind: "nsis" };
+}
+
+export interface StreamLiveFlags {
+  twitchLive: boolean;
+  youtubeLive: boolean;
+  kickLive: boolean;
+  /** Null when OBS is not connected. Streaming and recording are then unchecked. */
+  obs: { streaming: boolean; recording: boolean } | null;
+}
+
+export function quietStream(): StreamLiveFlags {
+  return { twitchLive: false, youtubeLive: false, kickLive: false, obs: null };
+}
+
+/** Why Download and Restart stay disabled, or null when they may run. */
+export function updateBlockedReason(flags: StreamLiveFlags): string | null {
+  if (flags.twitchLive) return "Twitch is live.";
+  if (flags.youtubeLive) return "YouTube is live.";
+  if (flags.kickLive) return "Kick is live.";
+  if (flags.obs?.streaming) return "OBS is streaming.";
+  if (flags.obs?.recording) return "OBS is recording.";
+  return null;
+}
+
+/** Shown when the platform flags are clear and OBS was not connected. */
+export function obsUncheckedNote(flags: StreamLiveFlags): string | null {
+  if (updateBlockedReason(flags) || flags.obs) return null;
+  return "OBS was not checked. A stream that is live only inside OBS can still be restarted from a click.";
+}
+
+export function updateActionProblem(input: {
+  action: "check" | "download" | "restart";
+  userRequested: boolean;
+  mode: UpdateMode;
+  live: StreamLiveFlags;
+}): string | null {
+  if (input.action !== "check" && !input.userRequested) return "That update step waits for a click.";
+  if (input.mode.kind !== "appimage" && input.mode.kind !== "nsis") return input.mode.reason;
+  return updateBlockedReason(input.live);
+}
+
+/** Quit never installs. There is no quit path that replaces the app. */
+export function finishQuit(): { installed: false; reason: string } {
+  return { installed: false, reason: "Quit does not install an update." };
+}
+
+/**
+ * Rejects any feed that is not the pinned public GitHub provider.
+ * The app does not read this from a file the streamer can edit.
+ */
+export function updateFeedProblem(feed: unknown): string | null {
+  const row = jsonObject(feed);
+  if (!row) return "The update feed is the GitHub provider for jay-conquers/stream-cleric.";
+  if (row.provider !== "github") return "The update feed is the GitHub provider for jay-conquers/stream-cleric.";
+  if (row.owner !== UPDATE_OWNER || row.repo !== UPDATE_REPO) return "The update feed is pinned to jay-conquers/stream-cleric.";
+  if (row.protocol !== "https") return "The update feed has to be https.";
+  if (row.private === true) return "The update feed is a public repository.";
+  if (typeof row.token === "string" && row.token.length > 0) return "The update feed does not take a token.";
+  if (row.host != null) return "The update feed is pinned to github.com.";
+  if (row.channel != null && row.channel !== UPDATE_CHANNEL) return "The update channel is latest.";
+  if (row.releaseType != null && row.releaseType !== "release") return "A prerelease is not offered.";
+  if (row.url != null) return "The update feed does not take a separate URL.";
+  const headers = jsonObject(row.requestHeaders);
+  if (headers) {
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === "authorization") return "The update feed does not send an Authorization header.";
+    }
+  }
+  return null;
+}
+
+/** A manifest or release URL on the pinned repository. Installer CDN redirects are not feed URLs. */
+export function updateFeedUrlProblem(url: string): string | null {
+  const parsed = parseUrl(url);
+  if (!parsed) return "That update feed is not a URL.";
+  if (parsed.username || parsed.password) return "That update feed contains a username.";
+  if (parsed.protocol !== "https:") return "The update feed has to be https.";
+  if (blockedUpdateHost(parsed.hostname)) return "The updater does not contact streamcleric.com.";
+  if (parsed.hostname !== "github.com") return "The update feed is pinned to github.com/jay-conquers/stream-cleric.";
+  const path = parsed.pathname.replace(/\/+$/, "");
+  const prefix = `/${UPDATE_OWNER}/${UPDATE_REPO}/releases`;
+  if (path !== prefix && !path.startsWith(`${prefix}/`)) return "The update feed is pinned to github.com/jay-conquers/stream-cleric.";
+  const base = path.split("/").pop() ?? "";
+  if (base.endsWith(".yml") && base !== "latest.yml" && base !== "latest-linux.yml") return "The update channel is latest.";
+  if ([...parsed.searchParams.keys()].some((key) => /token|authorization/i.test(key))) return "The update feed does not take a token.";
+  return null;
+}
+
+/**
+ * An https to http redirect is refused, except a loopback address talking to
+ * itself. A public host that redirects at this computer is refused too.
+ * The redirect target may be any other https host: GitHub's asset host can change.
+ */
+export function updateRedirectProblem(fromUrl: string, toUrl: string): string | null {
+  const from = parseUrl(fromUrl);
+  const to = parseUrl(toUrl);
+  if (!from || !to) return "That update URL is not a usable address.";
+  if (from.username || from.password || to.username || to.password) return "That update URL contains a username.";
+  if (blockedUpdateHost(from.hostname) || blockedUpdateHost(to.hostname)) return "The updater does not contact streamcleric.com.";
+  if (!isLoopback(from.hostname) && isLoopback(to.hostname)) return "A redirect to this computer is refused.";
+  if (from.protocol === "https:" && to.protocol === "http:") return "An https to http redirect is refused.";
+  if (to.protocol === "http:" && !isLoopback(to.hostname)) return "An https to http redirect is refused.";
+  if (to.protocol !== "https:" && !(to.protocol === "http:" && isLoopback(from.hostname) && isLoopback(to.hostname))) {
+    return "The update feed has to stay on https.";
+  }
+  return null;
+}
+
+function blockedUpdateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  return host === "streamcleric.com" || host === "www.streamcleric.com" || host === "streamcleric.app" || host === "www.streamcleric.app";
+}
+
+function isLoopback(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  return host === "localhost" || host === "::1" || host.startsWith("127.");
+}
+
+function parseUrl(value: string): URL | null {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
