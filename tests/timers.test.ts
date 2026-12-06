@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { flushDurableWrites } from "../src/shared/durable-write";
 import { startHttp } from "../packages/bot/src/http";
 import { TwitchChatPlatform } from "../packages/bot/src/platform/twitch-adapter";
 import { BotService } from "../packages/bot/src/service";
@@ -225,6 +226,7 @@ describe("streamelements import", () => {
     expect(saved.seJwtSet).toBe(false);
     expect(logs.join("\n")).not.toContain(secret);
     expect(logs.join("\n")).not.toContain(jwt);
+    await flushDurableWrites();
     const secrets = fs.readFileSync(store.secretFile, "utf8");
     expect(secrets).not.toContain(secret);
     expect(secrets).not.toContain(jwt);
@@ -265,6 +267,7 @@ describe("streamelements import", () => {
     expect(logs.join("\n")).not.toContain(secret);
     expect(logs.join("\n")).not.toContain(first);
     await service.importSe(`  ${second}  `);
+    await flushDurableWrites();
     const secrets = fs.readFileSync(store.secretFile, "utf8");
     expect(secrets).not.toContain(replacement);
     expect(secrets).not.toContain(secret);
@@ -293,6 +296,7 @@ describe("streamelements import", () => {
       const againText = await again.text();
       expect(againText).not.toContain(replacement);
       expect(againText).not.toContain(secret);
+      await flushDurableWrites();
       const after = fs.readFileSync(store.secretFile, "utf8");
       expect(after).not.toContain(replacement);
       expect(after).not.toContain(secret);

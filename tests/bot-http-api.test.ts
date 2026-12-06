@@ -2,6 +2,7 @@ import http from "node:http";
 import path from "node:path";
 import fs from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { flushDurableWrites } from "../src/shared/durable-write";
 import { FakeSocket } from "./helpers/fake-socket";
 import { json, until } from "./helpers/fetch-router";
 import { BOT_LOGIN, BOT_USER_ID, BROADCASTER_ID, CHANNEL, CLIENT_ID, YT_BOT_CHANNEL, createBot, readJson, startHttp, type BotFixture } from "./helpers/bot";
@@ -158,6 +159,7 @@ describe("bot http api", () => {
     expect(imported.json.commands.map((item: { name: string }) => item.name)).toEqual(["one", "two", "se"]);
     expect(imported.json.seJwtSet).toBe(false);
     expect(imported.text).not.toContain("sig-SECRET");
+    await flushDurableWrites();
     expect(readJson(dir, "bot-secrets.json").seJwt).toBe("");
     expect((await post("/api/import/tokens", { accessToken: "a", refreshToken: "r", userId: BOT_USER_ID, login: BOT_LOGIN })).json.botLogin).toBe(BOT_LOGIN);
     expect((await post("/api/import/youtube-tokens", { accessToken: "ya29.a", refreshToken: "r", channelId: YT_BOT_CHANNEL, title: "Bot" })).json.platforms[1].separateAccount).toBe("Bot");
