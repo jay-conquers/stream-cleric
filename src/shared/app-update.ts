@@ -121,12 +121,17 @@ export function updateAutoOn(value: unknown): boolean {
   return value !== false;
 }
 
-export function streamLiveFlags(input: { twitchLive: boolean; youtubeState: string; kickLive: boolean }): StreamLiveFlags {
+export function streamLiveFlags(input: {
+  twitchLive: boolean;
+  youtubeState: string;
+  kickLive: boolean;
+  obs?: { streaming: boolean; recording: boolean } | null;
+}): StreamLiveFlags {
   return {
     twitchLive: input.twitchLive,
     youtubeLive: input.youtubeState === "live",
     kickLive: input.kickLive,
-    obs: null,
+    obs: input.obs ?? null,
   };
 }
 

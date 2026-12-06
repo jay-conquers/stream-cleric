@@ -3,8 +3,9 @@ import { obsIdentify } from "./protocol";
 
 /**
  * Outbound obs-websocket v5 client.
- * It subscribes to General and Scenes, follows the program scene, and ignores the studio preview.
- * It never sends SetCurrentProgramScene. Disconnect leaves the overlay on the last layout.
+ * It subscribes to General, Scenes, and Outputs, follows the program scene, and ignores the studio preview.
+ * It reads GetStreamStatus and GetRecordStatus. It never sends SetCurrentProgramScene.
+ * Disconnect leaves the overlay on the last layout.
  */
 
 export interface ObsProgramScene {
@@ -25,6 +26,7 @@ export interface ObsClientDeps {
   onScenes: (scenes: ObsSceneInfo[]) => void;
   onStudio: (enabled: boolean) => void;
   onConnection: (connected: boolean) => void;
+  onOutput?: (output: { streaming: boolean; recording: boolean } | null) => void;
   onNotice: (notice: string) => void;
   onRename: (sceneUuid: string, sceneName: string) => void;
   schedule?: (fn: () => void, ms: number) => { cancel: () => void };
@@ -45,6 +47,8 @@ export class ObsClient {
   private socket: ObsWire | null = null;
   private timer: { cancel: () => void } | null = null;
   private password = "";
+  private streaming: boolean | null = null;
+  private recording: boolean | null = null;
 
   constructor(private readonly deps: ObsClientDeps) {}
 
@@ -60,6 +64,7 @@ export class ObsClient {
     this.timer?.cancel();
     this.timer = null;
     this.dropSocket();
+    this.clearOutput();
     const wasConnected = this.connected;
     this.connected = false;
     this.identified = false;
@@ -77,6 +82,7 @@ export class ObsClient {
     const file = this.deps.load();
     if (!file.connect) {
       this.notice = "";
+      this.clearOutput();
       this.deps.onNotice("");
       this.deps.onConnection(false);
       return;
@@ -114,6 +120,7 @@ export class ObsClient {
   private fail(generation: number): void {
     if (generation !== this.generation) return;
     this.dropSocket();
+    this.clearOutput();
     this.identified = false;
     this.applied = false;
     if (this.connected) {
@@ -175,6 +182,8 @@ export class ObsClient {
     this.request("GetStudioModeEnabled");
     this.request("GetSceneList");
     this.request("GetCurrentProgramScene");
+    this.request("GetStreamStatus");
+    this.request("GetRecordStatus");
   }
 
   private request(requestType: string): void {
@@ -196,6 +205,8 @@ export class ObsClient {
       this.noteScenes(readScenes(body.scenes));
       this.noteProgram(programScene(body), false);
     } else if (requestType === "GetCurrentProgramScene") this.noteProgram(programScene(body), false);
+    else if (requestType === "GetStreamStatus" && outputAnswered(body)) this.noteStream(outputLive(body));
+    else if (requestType === "GetRecordStatus" && outputAnswered(body)) this.noteRecord(outputLive(body));
   }
 
   private onEvent(data: Record<string, unknown>): void {
@@ -212,6 +223,14 @@ export class ObsClient {
     }
     if (eventType === "SceneListChanged") {
       this.noteScenes(readScenes(body.scenes));
+      return;
+    }
+    if (eventType === "StreamStateChanged") {
+      this.noteStream(outputLive(body));
+      return;
+    }
+    if (eventType === "RecordStateChanged") {
+      this.noteRecord(outputLive(body));
       return;
     }
     if (eventType === "SceneNameChanged") {
@@ -234,6 +253,32 @@ export class ObsClient {
     this.deps.onScenes(scenes);
   }
 
+  private noteStream(active: boolean): void {
+    this.streaming = active;
+    this.publishOutput();
+  }
+
+  private noteRecord(active: boolean): void {
+    this.recording = active;
+    this.publishOutput();
+  }
+
+  private publishOutput(): void {
+    if (!this.connected) {
+      this.deps.onOutput?.(null);
+      return;
+    }
+    if (this.streaming === true || this.recording === true || (this.streaming !== null && this.recording !== null)) {
+      this.deps.onOutput?.({ streaming: this.streaming === true, recording: this.recording === true });
+    }
+  }
+
+  private clearOutput(): void {
+    this.streaming = null;
+    this.recording = null;
+    this.deps.onOutput?.(null);
+  }
+
   private noteProgram(scene: ObsProgramScene | null, fromEvent: boolean): void {
     if (!scene) return;
     if (!fromEvent && this.applied) return;
@@ -248,6 +293,26 @@ export class ObsClient {
       // The close handler reconnects. The payload is not logged.
     }
   }
+}
+
+const ACTIVE_OUTPUT = new Set([
+  "OBS_WEBSOCKET_OUTPUT_STARTING",
+  "OBS_WEBSOCKET_OUTPUT_STARTED",
+  "OBS_WEBSOCKET_OUTPUT_RECONNECTING",
+  "OBS_WEBSOCKET_OUTPUT_PAUSED",
+  "OBS_WEBSOCKET_OUTPUT_RESUMED",
+]);
+
+/** A stream or recording that is on, starting, reconnecting, or paused. */
+function outputAnswered(body: Record<string, unknown>): boolean {
+  return "outputActive" in body || "outputState" in body || "outputPaused" in body;
+}
+
+function outputLive(body: Record<string, unknown>): boolean {
+  if (body.outputPaused === true) return true;
+  const state = typeof body.outputState === "string" ? body.outputState : "";
+  if (ACTIVE_OUTPUT.has(state)) return true;
+  return body.outputActive === true;
 }
 
 function programScene(body: Record<string, unknown>): ObsProgramScene | null {

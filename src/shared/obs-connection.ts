@@ -31,8 +31,8 @@ export interface ObsConnectionFile {
 export const OBS_DEFAULT_HOST = "127.0.0.1";
 export const OBS_DEFAULT_PORT = 4455;
 
-/** General (bit 0) and Scenes (bit 2). Nothing else, so meters stay off. */
-export const OBS_EVENT_SUBSCRIPTIONS = (1 << 0) | (1 << 2);
+/** General (bit 0), Scenes (bit 2), and Outputs (bit 6). Meters stay off. */
+export const OBS_EVENT_SUBSCRIPTIONS = (1 << 0) | (1 << 2) | (1 << 6);
 
 export const OBS_BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000] as const;
 

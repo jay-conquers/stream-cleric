@@ -288,7 +288,9 @@ export class ChatOverlayEngine {
       },
       onConnection: (connected) => {
         this.obsConnected = connected;
+        if (!connected) this.ctx.noteObsOutput?.(null);
       },
+      onOutput: (output) => this.ctx.noteObsOutput?.(output),
       onNotice: (notice) => {
         this.obsNotice = notice;
       },

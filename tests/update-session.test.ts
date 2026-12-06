@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { updateTransport, type UpdateDownload, type UpdateTransport } from "../src/main/app-updater";
 import { SettingsStore } from "../src/main/settings";
+import { Runtime } from "../src/main/runtime";
 import { createUpdateSession } from "../src/main/update-session";
 import { asSettingsPatch } from "../src/main/ipc-args";
 import { SettingsView } from "../src/renderer/components/SettingsView";
@@ -50,6 +51,46 @@ describe("update session", () => {
     expect(fake.calls.check).toBe(0);
     expect((await session.check()).phase).toBe("available");
     expect(fake.calls.download).toBe(0);
+  });
+
+  it("treats a connected OBS stream or recording as live for the check, the buttons, and a download", async () => {
+    for (const obs of [
+      { streaming: true, recording: false },
+      { streaming: false, recording: true },
+    ] as const) {
+      const live: StreamLiveFlags = { ...quietStream(), obs: { ...obs } };
+      const fake = fakeTransport(offer());
+      const session = sessionFor(live, fake.transport);
+      const started = await session.startup();
+      expect(started.canCheck).toBe(false);
+      expect(started.canDownload).toBe(false);
+      expect(started.canRestart).toBe(false);
+      expect(started.message).toMatch(/^OBS is /);
+      expect(fake.calls.check).toBe(0);
+
+      live.obs = { streaming: false, recording: false };
+      expect((await session.check()).phase).toBe("available");
+      live.obs = { ...obs };
+      expect((await session.download()).canDownload).toBe(false);
+      expect((await session.restart()).canRestart).toBe(false);
+      expect(fake.calls.download).toBe(0);
+      expect(fake.calls.install).toBe(0);
+
+      live.obs = { streaming: false, recording: false };
+      const held = fakeTransport(offer(), { hold: true });
+      const downloading = sessionFor(live, held.transport);
+      await downloading.check();
+      const pending = downloading.download();
+      await Promise.resolve();
+      live.obs = { ...obs };
+      downloading.noteLive();
+      const cancelled = await pending;
+      expect(cancelled.phase).toBe("available");
+      expect(cancelled.message).toMatch(/^OBS is /);
+      expect(cancelled.message).toContain("The download was cancelled.");
+      expect(held.calls.install).toBe(0);
+      expect((await downloading.restart()).canRestart).toBe(false);
+    }
   });
 
   it("does not check at startup when the switch is off, and turning it on does not check", async () => {
@@ -229,6 +270,24 @@ describe("update transport", () => {
     expect(installed).toBe(0);
     await transport.install(got, quietStream());
     expect(installed).toBe(1);
+  });
+});
+
+describe("OBS output on the desk", () => {
+  it("passes a connected stream or recording into the update check and clears it when OBS disconnects", () => {
+    const runtime = new Runtime({ dir: tempDir("cleric-obs-live-"), version: CURRENT });
+    let notes = 0;
+    runtime.setHooks({ live: () => { notes += 1; } });
+    expect(runtime.desktopLiveFlags().obs).toBeNull();
+    runtime.noteObsOutput({ streaming: true, recording: false });
+    expect(runtime.desktopLiveFlags().obs).toEqual({ streaming: true, recording: false });
+    runtime.noteObsOutput({ streaming: false, recording: true });
+    expect(runtime.desktopLiveFlags().obs).toEqual({ streaming: false, recording: true });
+    runtime.noteObsOutput(null);
+    expect(runtime.desktopLiveFlags().obs).toBeNull();
+    expect(notes).toBe(3);
+    runtime.noteObsOutput(null);
+    expect(notes).toBe(3);
   });
 });
 

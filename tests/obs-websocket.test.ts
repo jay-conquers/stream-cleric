@@ -47,9 +47,9 @@ const BRB = "22222222-2222-4222-8222-222222222222";
 const AUTH = "trlAhw9MKtsGnmHe6azyRJc41cvO2qpeOVpVI49ldqA=";
 
 describe("obs-websocket protocol", () => {
-  it("builds the v5 authentication secret and subscribes only to general and scene events", () => {
+  it("builds the v5 authentication secret and subscribes to general, scene, and output events", () => {
     expect(obsAuthentication("secret", "PZJ5dVqT", "abc123")).toBe(AUTH);
-    expect(OBS_EVENT_SUBSCRIPTIONS).toBe(5);
+    expect(OBS_EVENT_SUBSCRIPTIONS).toBe(69);
     expect(obsBackoffMs(0)).toBe(1000);
     expect(obsBackoffMs(1)).toBe(2000);
     expect(obsBackoffMs(2)).toBe(4000);
@@ -137,12 +137,16 @@ describe("obs-websocket protocol", () => {
     const sent = JSON.stringify(socket.sent);
     expect(sent).not.toContain("secret");
     expect(sent).not.toContain("SetCurrentProgramScene");
+    expect(sent).toContain("GetStreamStatus");
+    expect(sent).toContain("GetRecordStatus");
     const identify = socket.sent.find((message) => message.op === 1);
-    expect(identify?.d).toMatchObject({ rpcVersion: 1, authentication: AUTH, eventSubscriptions: 5 });
+    expect(identify?.d).toMatchObject({ rpcVersion: 1, authentication: AUTH, eventSubscriptions: 69 });
     expect(socket.sent.filter((message) => message.op === 5).map((message) => message.d?.requestType)).toEqual([
       "GetStudioModeEnabled",
       "GetSceneList",
       "GetCurrentProgramScene",
+      "GetStreamStatus",
+      "GetRecordStatus",
     ]);
     await Promise.all(writes);
     expect(programs).toEqual([LIVE]);
@@ -194,6 +198,67 @@ describe("obs-websocket protocol", () => {
     expect(fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8")).not.toBe(before);
     expect(fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8")).not.toContain("secret");
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("reports a stream or recording from GetStreamStatus and GetRecordStatus, then clears it when the socket closes", () => {
+    const outputs: Array<{ streaming: boolean; recording: boolean } | null> = [];
+    const sockets: FakeSocket[] = [];
+    const client = new ObsClient({
+      load: () => ({ host: "127.0.0.1", port: 4455, password: "", connect: true, allowRemote: false }),
+      open: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+      onProgram: () => undefined,
+      onScenes: () => undefined,
+      onStudio: () => undefined,
+      onConnection: () => undefined,
+      onNotice: () => undefined,
+      onRename: () => undefined,
+      onOutput: (output) => outputs.push(output),
+    });
+    client.start();
+    const socket = sockets[0];
+    if (!socket) throw new Error("missing socket");
+    socket.receive({ op: 0, d: { rpcVersion: 1 } });
+    socket.receive({ op: 2, d: { negotiatedRpcVersion: 1 } });
+    expect(JSON.stringify(socket.sent)).not.toContain("SetCurrentProgramScene");
+    const stream = socket.sent.find((message) => message.op === 5 && message.d?.requestType === "GetStreamStatus");
+    const record = socket.sent.find((message) => message.op === 5 && message.d?.requestType === "GetRecordStatus");
+    socket.receive({
+      op: 6,
+      d: {
+        requestType: "GetStreamStatus",
+        requestId: stream?.d?.requestId,
+        requestStatus: { result: true, code: 100 },
+        responseData: { outputActive: true },
+      },
+    });
+    expect(outputs.at(-1)).toEqual({ streaming: true, recording: false });
+    socket.receive({
+      op: 6,
+      d: {
+        requestType: "GetRecordStatus",
+        requestId: record?.d?.requestId,
+        requestStatus: { result: true, code: 100 },
+        responseData: { outputActive: false, outputPaused: true },
+      },
+    });
+    expect(outputs.at(-1)).toEqual({ streaming: true, recording: true });
+    socket.receive({
+      op: 4,
+      d: { eventType: "StreamStateChanged", eventData: { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED" } },
+    });
+    expect(outputs.at(-1)).toEqual({ streaming: false, recording: true });
+    socket.receive({
+      op: 4,
+      d: { eventType: "RecordStateChanged", eventData: { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED" } },
+    });
+    expect(outputs.at(-1)).toEqual({ streaming: false, recording: false });
+    socket.close();
+    expect(outputs.at(-1)).toBeNull();
+    client.stop();
   });
 
   it("does not open a socket until Connect is on, and a rejected password does not rewrite the layout", () => {

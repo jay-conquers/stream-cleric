@@ -380,13 +380,24 @@ export class RuntimeCore {
     this.hooks = hooks;
   }
 
-  /** Twitch, YouTube, and Kick live flags. OBS stays unread until a later phase. */
+  private obsOutput: { streaming: boolean; recording: boolean } | null = null;
+
+  /** Twitch, YouTube, Kick, and a connected OBS stream or recording. */
   desktopLiveFlags(): StreamLiveFlags {
     return streamLiveFlags({
       twitchLive: this.stream?.live === true,
       youtubeState: this.status.youtube.state,
       kickLive: this.kick.snapshot().live === true,
+      obs: this.obsOutput,
     });
+  }
+
+  /** The OBS socket reported stream and record status. Null means it is not connected. */
+  noteObsOutput(output: { streaming: boolean; recording: boolean } | null): void {
+    const previous = this.obsOutput;
+    this.obsOutput = output;
+    if (previous?.streaming === output?.streaming && previous?.recording === output?.recording) return;
+    this.hooks.live?.();
   }
 
   broadcast(event: WithoutSeq<AppEvent>): void {
@@ -461,6 +472,7 @@ export class RuntimeCore {
         userInput: string;
       }) => this.offerRedeem(redemption),
       emoteForOverlay: (url: string) => this.emoteImages.overlayUrl(url, this.server.port),
+      noteObsOutput: (output: { streaming: boolean; recording: boolean } | null) => this.noteObsOutput(output),
     };
   }
 
