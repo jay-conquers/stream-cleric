@@ -1,0 +1,431 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { updateTransport, type UpdateDownload, type UpdateTransport } from "../src/main/app-updater";
+import { SettingsStore } from "../src/main/settings";
+import { createUpdateSession } from "../src/main/update-session";
+import { asSettingsPatch } from "../src/main/ipc-args";
+import { SettingsView } from "../src/renderer/components/SettingsView";
+import {
+  UPDATE_RELEASE_PAGE,
+  obsUncheckedNote,
+  presentUpdate,
+  quietStream,
+  updateMode,
+  type StreamLiveFlags,
+  type UpdateScreen,
+} from "../src/shared/app-update";
+import type { AuthState, ConnectionStatus, Settings } from "../src/shared/types";
+import { overlayEndpoint } from "../src/shared/overlay-address";
+import { tempDir } from "./helpers/tmp";
+
+const CURRENT = "0.18.0";
+
+describe("update session", () => {
+  it("checks once at startup and does not download", async () => {
+    const live = quietStream();
+    const fake = fakeTransport(offer());
+    const session = sessionFor(live, fake.transport);
+    expect((await session.startup()).phase).toBe("available");
+    expect(fake.calls).toEqual({ check: 1, download: 0, discard: 0, install: 0 });
+    await session.startup();
+    expect(fake.calls.check).toBe(1);
+    expect(session.quit().installed).toBe(false);
+    expect(fake.calls.install).toBe(0);
+  });
+
+  it("skips the startup check while a platform is live and does not check when it ends", async () => {
+    const live = { ...quietStream(), twitchLive: true };
+    const fake = fakeTransport(offer());
+    const session = sessionFor(live, fake.transport);
+    const screen = await session.startup();
+    expect(screen.message).toBe("Twitch is live.");
+    expect(screen.canCheck).toBe(false);
+    expect(fake.calls.check).toBe(0);
+    live.twitchLive = false;
+    session.noteLive();
+    expect(fake.calls.check).toBe(0);
+    expect((await session.check()).phase).toBe("available");
+    expect(fake.calls.download).toBe(0);
+  });
+
+  it("does not check at startup when the switch is off, and turning it on does not check", async () => {
+    let auto = false;
+    const fake = fakeTransport(offer());
+    const session = createUpdateSession({
+      version: CURRENT,
+      mode: { kind: "appimage" },
+      live: quietStream,
+      auto: () => auto,
+      setAuto: (on) => {
+        auto = on;
+      },
+    });
+    session.use(fake.transport);
+    expect((await session.startup()).autoCheck).toBe(false);
+    expect(fake.calls.check).toBe(0);
+    expect((await session.setAutoCheck(true)).autoCheck).toBe(true);
+    expect(fake.calls.check).toBe(0);
+    expect((await session.check()).phase).toBe("available");
+  });
+
+  it("refuses download and restart until a click, and cancels a download that goes live", async () => {
+    const live = quietStream();
+    const fake = fakeTransport(offer());
+    const session = sessionFor(live, fake.transport);
+    await session.check();
+    live.twitchLive = true;
+    expect((await session.download()).canDownload).toBe(false);
+    expect(fake.calls.download).toBe(0);
+    live.twitchLive = false;
+    const held = fakeTransport(offer(), { hold: true });
+    const sessionHeld = sessionFor(live, held.transport);
+    await sessionHeld.check();
+    const pending = sessionHeld.download();
+    await Promise.resolve();
+    live.twitchLive = true;
+    sessionHeld.noteLive();
+    const cancelled = await pending;
+    expect(cancelled.message).toContain("The download was cancelled.");
+    expect(cancelled.phase).toBe("available");
+    expect(held.calls.discard).toBeGreaterThan(0);
+    expect(held.calls.install).toBe(0);
+    expect((await sessionHeld.restart()).canRestart).toBe(false);
+  });
+
+  it("drops a download whose SHA-512 does not match and installs only from Restart", async () => {
+    const live = quietStream();
+    const found = offer();
+    const bad = fakeTransport(found, { bytes: Buffer.alloc(found.size, 7) });
+    const session = sessionFor(live, bad.transport);
+    await session.check();
+    const failed = await session.download();
+    expect(failed.phase).toBe("error");
+    expect(failed.message).toMatch(/SHA-512/);
+    expect(bad.calls.install).toBe(0);
+    expect(bad.calls.discard).toBeGreaterThan(0);
+
+    const good = fakeTransport(offer());
+    const ready = sessionFor(live, good.transport);
+    await ready.check();
+    expect((await ready.download()).phase).toBe("ready");
+    expect((await ready.download()).phase).toBe("ready");
+    expect(good.calls.download).toBe(1);
+    await ready.restart();
+    expect(good.calls.install).toBe(1);
+    ready.quit();
+    expect(good.calls.install).toBe(1);
+  });
+
+  it("does not construct a check for macOS or a missing APPIMAGE", async () => {
+    const mac = createUpdateSession({
+      version: CURRENT,
+      mode: updateMode({ packaged: true, platform: "darwin", appImage: null }),
+      live: quietStream,
+      auto: () => true,
+      setAuto: () => undefined,
+    });
+    const macScreen = await mac.startup();
+    expect(macScreen.mode).toBe("manual-dmg");
+    expect(macScreen.releaseUrl).toBe(UPDATE_RELEASE_PAGE);
+    expect(macScreen.canCheck).toBe(false);
+    expect(macScreen.canRestart).toBe(false);
+    expect(macScreen.gatekeeper).toMatch(/Gatekeeper/);
+    expect(macScreen.showAuto).toBe(false);
+
+    const extracted = createUpdateSession({
+      version: CURRENT,
+      mode: updateMode({ packaged: true, platform: "linux", appImage: null }),
+      live: quietStream,
+      auto: () => true,
+      setAuto: () => undefined,
+    });
+    const extractedScreen = await extracted.startup();
+    expect(extractedScreen.mode).toBe("inactive");
+    expect(extractedScreen.message).toMatch(/Extract-and-run/);
+    expect(extractedScreen.releaseUrl).toBe(UPDATE_RELEASE_PAGE);
+    expect(extractedScreen.canRestart).toBe(false);
+    await extracted.restart();
+    expect(extractedScreen.canRestart).toBe(false);
+  });
+});
+
+describe("update transport", () => {
+  it("keeps one previous AppImage and does not use the electron-updater install", async () => {
+    const dir = tempDir("cleric-update-transport-");
+    const appImage = path.join(dir, "StreamCleric.AppImage");
+    const current = Buffer.from("current-app");
+    const next = Buffer.from("next-app-bytes");
+    fs.writeFileSync(appImage, current);
+    const sha512 = createHash("sha512").update(next).digest("base64");
+    let installed = 0;
+    let spawned: string | null = null;
+    let quit = 0;
+    const transport = updateTransport({
+      kind: "appimage",
+      version: CURRENT,
+      appImage,
+      quit: () => {
+        quit += 1;
+      },
+      spawnApp: (file) => {
+        spawned = file;
+      },
+      updater: updaterStub({
+        check: async () => ({
+          isUpdateAvailable: true,
+          updateInfo: { version: "0.19.0", files: [{ sha512, size: next.length }] },
+        }),
+        download: async () => {
+          const file = path.join(dir, "cached.AppImage");
+          fs.writeFileSync(file, next);
+          return [file];
+        },
+        install: () => {
+          installed += 1;
+        },
+      }),
+    });
+    expect(await transport.check()).toMatchObject({ version: "0.19.0", sha512, size: next.length });
+    const got = await transport.download(() => undefined);
+    await transport.install(got, quietStream());
+    expect(installed).toBe(0);
+    expect(spawned).toBe(appImage);
+    expect(quit).toBe(1);
+    expect(fs.readFileSync(appImage)).toEqual(next);
+    expect(fs.readFileSync(path.join(dir, "StreamCleric.AppImage.previous"))).toEqual(current);
+    expect(fs.existsSync(path.join(dir, "cached.AppImage"))).toBe(false);
+  });
+
+  it("asks Windows to quit and install only after the hash matches", async () => {
+    const dir = tempDir("cleric-update-win-");
+    const next = Buffer.from("windows-installer");
+    const installer = path.join(dir, "installer.exe");
+    fs.writeFileSync(installer, next);
+    const sha512 = createHash("sha512").update(next).digest("base64");
+    let installed = 0;
+    const transport = updateTransport({
+      kind: "nsis",
+      version: CURRENT,
+      appImage: null,
+      quit: () => undefined,
+      updater: updaterStub({
+        check: async () => ({
+          isUpdateAvailable: true,
+          updateInfo: { version: "0.19.0", files: [{ sha512, size: next.length }] },
+        }),
+        download: async () => [installer],
+        install: () => {
+          installed += 1;
+        },
+      }),
+    });
+    await transport.check();
+    const got = await transport.download(() => undefined);
+    await expect(transport.install({ ...got, bytes: Buffer.alloc(got.bytes.length, 3) }, quietStream())).rejects.toThrow(/SHA-512/);
+    expect(installed).toBe(0);
+    await transport.install(got, quietStream());
+    expect(installed).toBe(1);
+  });
+});
+
+describe("update settings", () => {
+  it("stores the on/off switch and drops a feed URL", async () => {
+    const dir = tempDir("cleric-update-settings-");
+    const store = new SettingsStore(dir);
+    expect(store.load().updateCheck).toBe(true);
+    await store.update({ updateCheck: false });
+    const file = JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")) as Record<string, unknown>;
+    expect(file.updateCheck).toBe(false);
+    expect(file.updateUrl).toBeUndefined();
+    expect(JSON.stringify(file)).not.toContain("http");
+    delete file.updateCheck;
+    file.updateCheck = "https://evil.example/latest.yml";
+    fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify(file));
+    expect(new SettingsStore(dir).load().updateCheck).toBe(true);
+    const patch = asSettingsPatch({ twitchChannel: "examplechannel", updateCheck: false, updateUrl: "https://evil.example" });
+    expect(patch).toEqual({ twitchChannel: "examplechannel" });
+    expect(JSON.stringify(patch)).not.toContain("http");
+  });
+
+  it("shows the three buttons on Linux, the DMG link on macOS, and no replace button without APPIMAGE", async () => {
+    const settings = await new SettingsStore(tempDir("cleric-update-html-")).update({
+      twitchChannel: "examplechannel",
+      twitchClientId: "client1234567890",
+    });
+    const linux = presentUpdate({
+      version: CURRENT,
+      mode: { kind: "appimage" },
+      phase: "available",
+      remoteVersion: "0.19.0",
+      message: "0.19.0 is available. Download waits for a click.",
+      autoCheck: true,
+      live: quietStream(),
+    });
+    const linuxHtml = render(settings, linux);
+    expect(button(linuxHtml, "settings-update-check")).not.toContain("disabled");
+    expect(button(linuxHtml, "settings-update-download")).not.toContain("disabled");
+    expect(button(linuxHtml, "settings-update-restart")).toContain("disabled");
+    expect(linuxHtml).toContain("Restart and update");
+    expect(linuxHtml).toContain(obsUncheckedNote(quietStream()) ?? "");
+    expect(linuxHtml).not.toContain("Download the DMG");
+    expect(linuxHtml).not.toContain('data-setting="updateCheck"');
+
+    const live = presentUpdate({
+      version: CURRENT,
+      mode: { kind: "appimage" },
+      phase: "available",
+      remoteVersion: "0.19.0",
+      message: "0.19.0 is available. Download waits for a click.",
+      autoCheck: true,
+      live: { ...quietStream(), twitchLive: true },
+    });
+    const liveHtml = render(settings, live);
+    expect(button(liveHtml, "settings-update-download")).toContain("disabled");
+    expect(button(liveHtml, "settings-update-restart")).toContain("disabled");
+
+    const mac = presentUpdate({
+      version: CURRENT,
+      mode: updateMode({ packaged: true, platform: "darwin", appImage: null }),
+      phase: "idle",
+      remoteVersion: null,
+      message: "",
+      autoCheck: true,
+      live: quietStream(),
+    });
+    const macHtml = render(settings, mac);
+    expect(macHtml).toContain("Download the DMG");
+    expect(macHtml).toContain(`data-release-url="${UPDATE_RELEASE_PAGE}"`);
+    expect(macHtml).toContain("Gatekeeper");
+    expect(macHtml).not.toContain("Restart and update");
+    expect(macHtml).not.toContain("settings-update-check");
+
+    const extracted = presentUpdate({
+      version: CURRENT,
+      mode: updateMode({ packaged: true, platform: "linux", appImage: null }),
+      phase: "idle",
+      remoteVersion: null,
+      message: "",
+      autoCheck: true,
+      live: quietStream(),
+    });
+    const extractedHtml = render(settings, extracted);
+    expect(extractedHtml).toContain("Extract-and-run");
+    expect(extractedHtml).toContain("Open the release");
+    expect(extractedHtml).not.toContain("Restart and update");
+
+    const windows = presentUpdate({
+      version: CURRENT,
+      mode: { kind: "nsis" },
+      phase: "ready",
+      remoteVersion: "0.19.0",
+      message: "0.19.0 is downloaded. Restart and update waits for a click.",
+      autoCheck: true,
+      live: quietStream(),
+    });
+    const windowsHtml = render(settings, windows);
+    expect(windowsHtml).toContain("Windows protected your PC");
+    expect(windowsHtml).toContain("Run anyway");
+    expect(button(windowsHtml, "settings-update-restart")).not.toContain("disabled");
+  });
+});
+
+function sessionFor(live: StreamLiveFlags, transport: UpdateTransport) {
+  const session = createUpdateSession({
+    version: CURRENT,
+    mode: { kind: "appimage" },
+    live: () => live,
+    auto: () => true,
+    setAuto: () => undefined,
+  });
+  session.use(transport);
+  return session;
+}
+
+function offer(): { version: string; sha512: string; size: number; bytes: Buffer } {
+  const bytes = Buffer.from("next-app-bytes");
+  return { version: "0.19.0", sha512: createHash("sha512").update(bytes).digest("base64"), size: bytes.length, bytes };
+}
+
+function fakeTransport(
+  found: { version: string; sha512: string; size: number; bytes: Buffer },
+  options: { bytes?: Buffer; hold?: boolean } = {},
+): {
+  transport: UpdateTransport;
+  calls: { check: number; download: number; discard: number; install: number };
+} {
+  const calls = { check: 0, download: 0, discard: 0, install: 0 };
+  const bytes = options.bytes ?? found.bytes;
+  const download: UpdateDownload = { bytes, file: "cached.bin", sha512: found.sha512, size: found.size };
+  const transport: UpdateTransport = {
+    async check() {
+      calls.check += 1;
+      return { version: found.version, sha512: found.sha512, size: found.size };
+    },
+    download(cancel) {
+      calls.download += 1;
+      return new Promise((resolve, reject) => {
+        cancel(() => reject(new Error("cancelled")));
+        if (!options.hold) resolve(download);
+      });
+    },
+    discard() {
+      calls.discard += 1;
+    },
+    async install() {
+      calls.install += 1;
+    },
+  };
+  return { transport, calls };
+}
+
+function updaterStub(input: {
+  check: () => Promise<unknown>;
+  download: () => Promise<string[]>;
+  install: () => void;
+}) {
+  return {
+    autoDownload: false,
+    autoInstallOnAppQuit: false,
+    allowDowngrade: false,
+    allowPrerelease: false,
+    channel: null,
+    requestHeaders: null,
+    checkForUpdates: input.check,
+    downloadUpdate: input.download,
+    quitAndInstall: input.install,
+  };
+}
+
+function render(settings: Settings, screen: UpdateScreen): string {
+  const auth: AuthState = { loggedIn: false, login: null, userId: null, scopes: [], missingScopes: [], clientIdSet: true };
+  const status: ConnectionStatus = {
+    twitch: { state: "idle", detail: "" },
+    youtube: { state: "idle", detail: "" },
+    kick: { state: "idle", detail: "" },
+    overlay: overlayEndpoint(true, "127.0.0.1", 4777),
+  };
+  return renderToStaticMarkup(
+    createElement(SettingsView, {
+      settings,
+      auth,
+      status,
+      version: CURRENT,
+      updateScreen: screen,
+      onSave: async () => undefined,
+      onLogin: () => undefined,
+      onLogout: () => undefined,
+      onOpenConsole: () => undefined,
+    }),
+  );
+}
+
+function button(html: string, testid: string): string {
+  const marker = `data-testid="${testid}"`;
+  const at = html.indexOf(marker);
+  const start = html.lastIndexOf("<button", at);
+  return html.slice(start, html.indexOf(">", at) + 1);
+}

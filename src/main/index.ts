@@ -24,6 +24,9 @@ import type { Appearance } from "../shared/appearance";
 import { applyDesktopShell } from "./desktop-shell";
 import { themeSourceFor, windowBackground } from "./appearance";
 import { PAGE_CSP } from "./page-csp";
+import { updateAutoOn, updateMode } from "../shared/app-update";
+import { configureDesktopUpdater, updateTransport } from "./app-updater";
+import { createUpdateSession } from "./update-session";
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -51,6 +54,7 @@ try {
 }
 
 let win: BrowserWindow | null = null;
+let updates: ReturnType<typeof createUpdateSession> | null = null;
 
 if (!legacyHomeReady) {
   // Leave the new folder uncreated so the next launch can copy again.
@@ -105,11 +109,13 @@ async function boot(): Promise<void> {
   runtime.attachSender((event) => {
     if (win && !win.isDestroyed()) win.webContents.send("app:event", event);
   });
+  startUpdates(runtime);
   runtime.setHooks({
     alwaysOnTop: (value) => {
       if (win && !win.isDestroyed()) win.setAlwaysOnTop(value, "floating");
     },
     appearance: (value) => applySavedAppearance(value),
+    live: () => updates?.noteLive(),
   });
   try {
     await runtime.start();
@@ -132,6 +138,44 @@ async function boot(): Promise<void> {
     }
   });
   app.on("window-all-closed", () => app.quit());
+}
+
+function startUpdates(runtime: Runtime): void {
+  const version = readVersion();
+  const appImage = process.env.APPIMAGE ?? null;
+  const mode = updateMode({ packaged: app.isPackaged, platform: process.platform, appImage });
+  const session = createUpdateSession({
+    version,
+    mode,
+    live: () => runtime.desktopLiveFlags(),
+    auto: () => updateAutoOn(runtime.settings.load().updateCheck),
+    setAuto: (on) => runtime.settings.update({ updateCheck: on }),
+    onChange: (screen) => runtime.broadcast({ type: "app-update", screen }),
+  });
+  updates = session;
+  if (mode.kind !== "appimage" && mode.kind !== "nsis") return;
+  const kind = mode.kind;
+  const pending = configureDesktopUpdater({
+    version,
+    packaged: true,
+    platform: process.platform,
+    appImage,
+    relaunch: () => app.relaunch(),
+    quit: () => app.quit(),
+  })
+    .then((configured) => {
+      if (!configured.updater) return;
+      session.use(updateTransport({ kind, version, updater: configured.updater, appImage, quit: () => app.quit() }));
+    })
+    .catch((err: unknown) => {
+      runtime.log.error("updater did not start", { message: redactError(err) });
+    });
+  session.arm(pending);
+}
+
+function requireUpdates(): NonNullable<typeof updates> {
+  if (!updates) throw new Error("The update check is not available.");
+  return updates;
 }
 
 function installDesktopShell(): void {
@@ -204,7 +248,10 @@ function createWindow(runtime: Runtime): void {
     },
   });
   win.setAlwaysOnTop(settings.alwaysOnTop, "floating");
-  win.once("ready-to-show", () => win?.show());
+  win.once("ready-to-show", () => {
+    win?.show();
+    void updates?.startup();
+  });
   win.webContents.on("did-finish-load", () => broadcastTheme());
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   const blockNavigation = (event: { preventDefault: () => void }, url: string) => {
@@ -285,6 +332,11 @@ function registerIpc(runtime: Runtime): void {
   ipcMain.handle("app:update-settings", (_event, patch: unknown) =>
     guard(() => runtime.updateSettings(asSettingsPatch(patch))),
   );
+  ipcMain.handle("app:update-screen", () => guard(() => requireUpdates().screen()));
+  ipcMain.handle("app:update-check", () => guard(() => requireUpdates().check()));
+  ipcMain.handle("app:update-download", () => guard(() => requireUpdates().download()));
+  ipcMain.handle("app:update-restart", () => guard(() => requireUpdates().restart()));
+  ipcMain.handle("app:update-auto", (_event, on: unknown) => guard(() => requireUpdates().setAutoCheck(on === true)));
   on("app:login", () => runtime.startLogin());
   on("app:cancel-login", () => runtime.cancelLogin());
   on("app:logout", () => runtime.logout());

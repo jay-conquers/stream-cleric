@@ -19,7 +19,9 @@ import { TabPicker } from "./DeskTabs";
 import { PlatformPicker } from "./PlatformPicker";
 import { applyDocumentTheme } from "../appearance";
 import type { Appearance } from "../../shared/appearance";
+import type { UpdateScreen } from "../../shared/app-update";
 import type { AuthState, ConnectionStatus, Settings } from "../../shared/types";
+import { UpdateSettings } from "./UpdateSettings";
 
 function blockEnter(event: KeyboardEvent<HTMLInputElement | HTMLSelectElement>): void {
   if (event.key === "Enter") event.preventDefault();
@@ -85,6 +87,9 @@ export function SettingsView({
   actionsEnabled = false,
   actionsPaused = false,
   onActions,
+  updateScreen = null,
+  onUpdateAction,
+  onOpenRelease,
 }: {
   settings: Settings;
   auth: AuthState;
@@ -97,6 +102,9 @@ export function SettingsView({
   actionsEnabled?: boolean;
   actionsPaused?: boolean;
   onActions?: (enabled: boolean) => void;
+  updateScreen?: UpdateScreen | null;
+  onUpdateAction?: (action: "check" | "download" | "restart" | "auto", on?: boolean) => void;
+  onOpenRelease?: (url: string) => void;
 }) {
   const [clientId, setClientId] = useState(settings.twitchClientId);
   const [channel, setChannel] = useState(settings.twitchChannel);
@@ -780,6 +788,10 @@ export function SettingsView({
                 Version <span data-testid="settings-version">{version}</span>
               </p>
               <ImportPanel twitchOn={twitchOn} onLogin={onLogin} />
+            </SettingsSection>
+
+            <SettingsSection id="updates">
+              <UpdateSettings version={version} screen={updateScreen} onAction={onUpdateAction} onOpenRelease={onOpenRelease} />
             </SettingsSection>
 
             <SettingsSection id="advanced">

@@ -1,4 +1,5 @@
 import type { Appearance } from "./appearance";
+import type { UpdateScreen } from "./app-update";
 import type { FeedToggles, NoticeKind } from "./feed-toggles";
 import type { SendTargets } from "./send-targets";
 import type { ChatAlertSettings } from "./chat-alert";
@@ -133,6 +134,11 @@ export interface Settings {
   /** Desk appearance. Dark is the navy default. System follows the OS. */
   appearance: Appearance;
   /**
+   * When true, the packaged app checks GitHub Releases once at startup.
+   * Missing on an older file, which stays on. This is not a feed URL.
+   */
+  updateCheck: boolean;
+  /**
    * Panels removed from the top bar. Missing on older files, which show every tab.
    * Chat is never listed. This does not stop the bot, a connection, or an overlay.
    */
@@ -230,7 +236,8 @@ export type AppEvent =
   | { seq: number; type: "chat-alert" }
   | { seq: number; type: "sound-timers"; soundTimers: SoundTimersSnapshot }
   | { seq: number; type: "sound-timer-play"; volume: number; mime: string; audioBase64: string }
-  | { seq: number; type: "sound-timer-stop" };
+  | { seq: number; type: "sound-timer-stop" }
+  | { seq: number; type: "app-update"; screen: UpdateScreen };
 
 export interface AppSnapshot {
   seq: number;

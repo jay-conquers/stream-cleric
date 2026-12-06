@@ -8,6 +8,7 @@ import type { KickDeskState } from "../shared/kick/desk-state";
 import type { YoutubeDeskState } from "../shared/youtube/desk-state";
 import type { ActionsScreen } from "../shared/api";
 import type { SoundTimersSnapshot } from "../shared/sound-timers";
+import type { UpdateScreen } from "../shared/app-update";
 import type { AppEvent, AuthState, ChatMessage, ConnectionStatus, LoginPrompt, ModAction, Settings, StreamInfo } from "../shared/types";
 import { ChatFeed } from "./components/ChatFeed";
 import { ModLogPanel } from "./components/ModLogPanel";
@@ -75,6 +76,7 @@ export function App() {
   const [chatOverlay, setChatOverlay] = useState<ChatOverlayFile>(defaultChatOverlayFile());
   const [toast, setToast] = useState<{ tone: "error" | "ok"; text: string } | null>(null);
   const [version, setVersion] = useState("");
+  const [updateScreen, setUpdateScreen] = useState<UpdateScreen | null>(null);
   const [fileNotices, setFileNotices] = useState<string[]>([]);
   const [actions, setActions] = useState<ActionsScreen | null>(null);
   const [soundTimers, setSoundTimers] = useState<SoundTimersSnapshot | null>(null);
@@ -134,6 +136,7 @@ export function App() {
       else if (event.type === "sound-timers") setSoundTimers(event.soundTimers);
       else if (event.type === "sound-timer-play") void playSoundTimerClip(event);
       else if (event.type === "sound-timer-stop") stopSoundTimerClip();
+      else if (event.type === "app-update") setUpdateScreen(event.screen);
     };
     const unsubscribe = bridge.onEvent((event) => {
       if (!live) queued.push(event);
@@ -159,6 +162,7 @@ export function App() {
         setFileNotices(snap.fileNotices ?? []);
         setReady(true);
         void bridge.actionsState?.().then(setActions).catch(() => undefined);
+        void bridge.updateScreen().then(setUpdateScreen).catch(() => undefined);
         live = true;
         for (const event of queued) {
           if (event.seq > seq) {
@@ -506,6 +510,25 @@ export function App() {
             }).catch((err: unknown) => {
               setToast({ tone: "error", text: plainIpcError(err, "Could not change actions.") });
             });
+          }}
+          updateScreen={updateScreen}
+          onUpdateAction={(action, on) => {
+            const bridge = api();
+            if (!bridge) return;
+            const run =
+              action === "check"
+                ? bridge.updateCheck()
+                : action === "download"
+                  ? bridge.updateDownload()
+                  : action === "restart"
+                    ? bridge.updateRestart()
+                    : bridge.setUpdateCheck(on === true);
+            void run.then(setUpdateScreen).catch((err: unknown) => {
+              setToast({ tone: "error", text: plainIpcError(err, "That update step did not finish.") });
+            });
+          }}
+          onOpenRelease={(url) => {
+            void api()?.openExternal(url);
           }}
         />
       ) : (

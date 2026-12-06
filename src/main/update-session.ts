@@ -1,0 +1,225 @@
+/**
+ * Settings update actions. A check does not download. A download does not
+ * restart. Quit does not install. This file does not import electron-updater
+ * and it does not choose a feed URL.
+ */
+
+import { verifyUpdateBytes, type UpdateDownload, type UpdateTransport } from "./app-updater";
+import {
+  finishQuit,
+  presentUpdate,
+  updateBlockedReason,
+  type StreamLiveFlags,
+  type UpdateMode,
+  type UpdatePhase,
+  type UpdateScreen,
+} from "../shared/app-update";
+
+const IDLE = "Check for updates looks at the GitHub release. Nothing downloads until Download is clicked.";
+
+export function createUpdateSession(input: {
+  version: string;
+  mode: UpdateMode;
+  live: () => StreamLiveFlags;
+  auto: () => boolean;
+  setAuto: (on: boolean) => Promise<unknown> | unknown;
+  onChange?: (screen: UpdateScreen) => void;
+}): {
+  screen(): UpdateScreen;
+  arm(ready: Promise<void>): void;
+  use(transport: UpdateTransport | null): void;
+  startup(): Promise<UpdateScreen>;
+  check(): Promise<UpdateScreen>;
+  download(): Promise<UpdateScreen>;
+  restart(): Promise<UpdateScreen>;
+  setAutoCheck(on: boolean): Promise<UpdateScreen>;
+  noteLive(): void;
+  quit(): ReturnType<typeof finishQuit>;
+} {
+  let transport: UpdateTransport | null = null;
+  let ready: Promise<void> = Promise.resolve();
+  let started = false;
+  let phase: UpdatePhase = "idle";
+  let remoteVersion: string | null = null;
+  let message = installable(input.mode) ? IDLE : "";
+  let offer: { sha512: string; size: number } | null = null;
+  let download: UpdateDownload | null = null;
+  let stopDownload: (() => void) | null = null;
+  let published = "";
+  let flight: Promise<UpdateScreen> | null = null;
+
+  function installableMode(): boolean {
+    return installable(input.mode);
+  }
+
+  function view(): UpdateScreen {
+    return presentUpdate({
+      version: input.version,
+      mode: input.mode,
+      phase,
+      remoteVersion,
+      message,
+      autoCheck: input.auto(),
+      live: input.live(),
+    });
+  }
+
+  function publish(): void {
+    const next = JSON.stringify(view());
+    if (next === published) return;
+    published = next;
+    input.onChange?.(view());
+  }
+
+  function refuse(text: string, next: UpdatePhase = phase): UpdateScreen {
+    phase = next;
+    message = text;
+    publish();
+    return view();
+  }
+
+  function look(): Promise<UpdateScreen> {
+    if (phase === "downloading") return Promise.resolve(view());
+    if (flight) return flight;
+    flight = run().finally(() => {
+      flight = null;
+    });
+    return flight;
+  }
+
+  async function run(): Promise<UpdateScreen> {
+    const blocked = updateBlockedReason(input.live());
+    if (!installableMode()) return refuse(input.mode.kind === "manual-dmg" || input.mode.kind === "inactive" ? input.mode.reason : "This platform has no updater.");
+    if (blocked) return refuse(blocked);
+    if (!transport) return refuse("The update check is not available.", "error");
+    if (download) {
+      transport.discard(download.file);
+      download = null;
+    }
+    phase = "checking";
+    message = "Checking for updates.";
+    publish();
+    try {
+      const found = await transport.check();
+      const blockedNow = updateBlockedReason(input.live());
+      if (blockedNow) return refuse(blockedNow, "idle");
+      if (!found) {
+        remoteVersion = null;
+        offer = null;
+        return refuse("This copy is current.", "current");
+      }
+      remoteVersion = found.version;
+      offer = { sha512: found.sha512, size: found.size };
+      phase = "available";
+      message = `${found.version} is available. Download waits for a click.`;
+      publish();
+      return view();
+    } catch {
+      return refuse("The update check did not finish.", "error");
+    }
+  }
+
+  return {
+    screen: view,
+    arm(pending) {
+      ready = pending;
+    },
+    use(next) {
+      transport = next;
+    },
+    async startup() {
+      if (started) return view();
+      started = true;
+      await ready;
+      if (!input.auto()) return view();
+      if (!installableMode() || updateBlockedReason(input.live())) {
+        const blocked = updateBlockedReason(input.live());
+        if (blocked) message = blocked;
+        publish();
+        return view();
+      }
+      return look();
+    },
+    check() {
+      return look();
+    },
+    async download() {
+      const blocked = updateBlockedReason(input.live());
+      if (!installableMode()) return refuse(input.mode.kind === "inactive" || input.mode.kind === "manual-dmg" ? input.mode.reason : "This platform has no updater.");
+      if (blocked) return refuse(blocked);
+      if (phase === "downloading" || phase === "ready") return view();
+      if (phase !== "available" || !offer || !transport) return refuse("Download waits until a newer release has been found.");
+      const current = transport;
+      const expected = offer;
+      phase = "downloading";
+      message = "Downloading.";
+      publish();
+      try {
+        const got = await current.download((stop) => {
+          stopDownload = stop;
+        });
+        stopDownload = null;
+        if (updateBlockedReason(input.live())) {
+          current.discard(got.file);
+          download = null;
+          return refuse(`${updateBlockedReason(input.live())} The download was cancelled.`, "available");
+        }
+        const problem = verifyUpdateBytes(got.bytes, { url: "update", sha512: expected.sha512, size: expected.size });
+        if (problem || got.sha512 !== expected.sha512 || got.size !== expected.size) {
+          current.discard(got.file);
+          download = null;
+          return refuse(problem ?? "That download does not match the published file.", "error");
+        }
+        download = got;
+        phase = "ready";
+        message = `${remoteVersion ?? "The update"} is downloaded. Restart and update waits for a click.`;
+        publish();
+        return view();
+      } catch {
+        stopDownload = null;
+        const live = updateBlockedReason(input.live());
+        if (live) return refuse(`${live} The download was cancelled.`, "available");
+        current.discard(download?.file ?? null);
+        download = null;
+        return refuse("The download did not finish.", "available");
+      }
+    },
+    async restart() {
+      const blocked = updateBlockedReason(input.live());
+      if (!installableMode()) return refuse(input.mode.kind === "inactive" || input.mode.kind === "manual-dmg" ? input.mode.reason : "This platform has no updater.");
+      if (blocked) return refuse(blocked);
+      if (phase !== "ready" || !download || !transport) return refuse("Restart waits until the download has been checked.");
+      const file = download;
+      try {
+        await transport.install(file, input.live());
+        return view();
+      } catch {
+        return refuse("The update was not installed. This copy is unchanged.", "ready");
+      }
+    },
+    async setAutoCheck(on) {
+      await input.setAuto(on);
+      publish();
+      return view();
+    },
+    noteLive() {
+      const blocked = updateBlockedReason(input.live());
+      if (phase === "downloading" && blocked) {
+        stopDownload?.();
+        stopDownload = null;
+        transport?.discard(download?.file ?? null);
+        download = null;
+        phase = "available";
+        message = `${blocked} The download was cancelled.`;
+      }
+      publish();
+    },
+    quit() {
+      return finishQuit();
+    },
+  };
+}
+
+function installable(mode: UpdateMode): boolean {
+  return mode.kind === "appimage" || mode.kind === "nsis";
+}

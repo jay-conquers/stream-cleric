@@ -35,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
   platforms: defaultPlatformSelection(),
   tabs: defaultTabs(),
   appearance: "dark",
+  updateCheck: true,
 };
 
 export class SettingsStore {
@@ -160,6 +161,7 @@ export function mergeSettings(current: Settings, patch: Partial<Settings>): Sett
     platforms: selectionFromPatch(current.platforms ?? defaultPlatformSelection(), patch.platforms),
     tabs: tabsFromPatch(current.tabs ?? defaultTabs(), patch.tabs),
     appearance: appearanceFrom(patch.appearance !== undefined ? patch.appearance : current.appearance),
+    updateCheck: typeof patch.updateCheck === "boolean" ? patch.updateCheck : current.updateCheck !== false,
     windowBounds: patch.windowBounds !== undefined ? patch.windowBounds : current.windowBounds,
   };
   if (next.twitchClientId && !/^[a-zA-Z0-9]{10,80}$/.test(next.twitchClientId)) {

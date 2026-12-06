@@ -23,6 +23,7 @@ import { OverlayServer } from "./server";
 import { SettingsStore } from "./settings";
 import type { RedeemSnapshot } from "../shared/redeems";
 import { overlayEndpoint } from "../shared/overlay-address";
+import { streamLiveFlags, type StreamLiveFlags } from "../shared/app-update";
 import { deskLiveSignals, soundTimersShouldRun } from "../shared/sound-timers";
 import { DeskHost } from "./desk-host";
 import { defaultChatOverlayFile } from "../shared/chat-overlay";
@@ -80,7 +81,7 @@ export class RuntimeCore {
   protected chatterTimer: NodeJS.Timeout | null = null;
   protected broadcasterCache: { login: string; id: string } | null = null;
   protected sender: ((event: AppEvent) => void) | null = null;
-  protected hooks: { alwaysOnTop?: (value: boolean) => void; appearance?: (value: Appearance) => void } = {};
+  protected hooks: { alwaysOnTop?: (value: boolean) => void; appearance?: (value: Appearance) => void; live?: () => void } = {};
   protected status: ConnectionStatus;
 
   readonly host = new DeskHost();
@@ -375,8 +376,21 @@ export class RuntimeCore {
     this.sender = sender;
   }
 
-  setHooks(hooks: { alwaysOnTop?: (value: boolean) => void; appearance?: (value: Appearance) => void }): void {
+  setHooks(hooks: { alwaysOnTop?: (value: boolean) => void; appearance?: (value: Appearance) => void; live?: () => void }): void {
     this.hooks = hooks;
+  }
+
+  /** Twitch, YouTube, and Kick live flags. OBS stays unread until a later phase. */
+  desktopLiveFlags(): StreamLiveFlags {
+    return streamLiveFlags({
+      twitchLive: this.stream?.live === true,
+      youtubeState: this.status.youtube.state,
+      kickLive: this.kick.snapshot().live === true,
+    });
+  }
+
+  broadcast(event: WithoutSeq<AppEvent>): void {
+    this.emit(event);
   }
 
 
@@ -530,6 +544,7 @@ export class RuntimeCore {
       kickLive: kick.live,
     }));
     this.host.soundTimers?.setLive(live);
+    this.hooks.live?.();
   }
 
   protected applyTwitchChannel(): void {}
