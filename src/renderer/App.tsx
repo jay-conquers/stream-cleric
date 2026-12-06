@@ -29,7 +29,7 @@ import { twitchLoginMissesReadScopes } from "../shared/scopes";
 import { kickLink, twitchLink, youtubeLink, type SendTargets } from "../shared/send-targets";
 import { defaultChatAlert } from "../shared/chat-alert";
 import { playChatChime } from "./chat-sound";
-import { playSoundTimerClip } from "./sound-timer-audio";
+import { playSoundTimerClip, stopSoundTimerClip } from "./sound-timer-audio";
 import { SoundTimersView } from "./components/SoundTimersView";
 import { BrandMark, Wordmark, GearIcon, PinIcon } from "./components/icons";
 import { StatusPill } from "./components/StatusPill";
@@ -133,6 +133,7 @@ export function App() {
       else if (event.type === "tts-play-local") void playLocalWav(event.wavBase64, event.deviceId);
       else if (event.type === "sound-timers") setSoundTimers(event.soundTimers);
       else if (event.type === "sound-timer-play") void playSoundTimerClip(event);
+      else if (event.type === "sound-timer-stop") stopSoundTimerClip();
     };
     const unsubscribe = bridge.onEvent((event) => {
       if (!live) queued.push(event);
