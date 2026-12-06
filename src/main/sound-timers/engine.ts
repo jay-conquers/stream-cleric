@@ -57,6 +57,7 @@ export interface SoundTimerEngineDeps {
 /**
  * Schedules sound timers. A live play goes to the alerts overlay at this section's volume.
  * Test plays in the app at that same volume and does not also play on the overlay.
+ * Going offline, switching a timer off, deleting it, or stopping the engine stops that clip.
  */
 export class SoundTimerEngine {
   private readonly clock = new SoundTimerClock();
@@ -67,6 +68,8 @@ export class SoundTimerEngine {
   private epoch = 0;
   private pending: ReturnType<typeof setTimeout> | null = null;
   private started = false;
+  /** Timer whose Test clip was last started in the desk. Empty when none is in flight. */
+  private appTimerId = "";
 
   constructor(private readonly deps: SoundTimerEngineDeps) {
     const disk = readSoundTimers(deps.dir, deps.guard ?? defaultConfigGuard);
@@ -88,7 +91,7 @@ export class SoundTimerEngine {
     this.epoch += 1;
     this.clearPending();
     this.clock.goOffline();
-    this.stopOverlay();
+    this.stopPlayback();
   }
 
   /** Confirmed live. A repeat of the same value leaves the current waits alone. */
@@ -98,7 +101,7 @@ export class SoundTimerEngine {
     this.clearPending();
     if (!live) {
       this.clock.goOffline();
-      this.stopOverlay();
+      this.stopPlayback();
       this.publish();
       return;
     }
@@ -151,6 +154,7 @@ export class SoundTimerEngine {
     if (!this.config.timers.some((timer) => timer.id === id)) throw new Error("That timer is gone.");
     return this.persist({ ...this.config, timers: this.config.timers.filter((timer) => timer.id !== id) }).then(() => {
       this.clock.drop(id);
+      this.stopPlayback(id);
       this.arm();
       this.publish();
       return this.snapshot();
@@ -172,7 +176,7 @@ export class SoundTimerEngine {
     if (!timer) throw new Error("That timer is gone.");
     const loaded = await this.loadChosen(timer.filePaths);
     if (!loaded) throw new Error("None of these files are on disk.");
-    this.playInApp(loaded);
+    this.playInApp(loaded, timer.id);
   }
 
   private assertWritable(): void {
@@ -196,6 +200,7 @@ export class SoundTimerEngine {
   }
 
   private reschedule(timer: SoundTimer, previous: SoundTimer | undefined): void {
+    if (!timerCanSchedule(timer)) this.stopPlayback(timer.id);
     if (!this.clock.isLive()) return;
     const timingChanged = !previous
       || previous.delayMs !== timer.delayMs
@@ -238,17 +243,19 @@ export class SoundTimerEngine {
     if (!timer || !timerCanSchedule(timer)) return;
     const loaded = await this.loadChosen(timer.filePaths);
     if (!this.still(epoch)) return;
+    const current = this.config.timers.find((item) => item.id === id);
+    if (!current || !timerCanSchedule(current)) return;
     if (!loaded) {
-      this.deps.log.info("sound timer skipped", { name: timer.name, reason: "missing" });
+      this.deps.log.info("sound timer skipped", { name: current.name, reason: "missing" });
       // A zero delay would otherwise schedule the next attempt immediately.
       if (this.clock.isLive() && this.clock.nextIn(Date.now()) === 0) {
-        this.clock.armDelay({ ...timer, delayMs: 1_000 }, Date.now());
+        this.clock.armDelay({ ...current, delayMs: 1_000 }, Date.now());
         this.arm();
       }
       return;
     }
-    this.playOnOverlay(loaded);
-    this.deps.log.info("sound timer played", { name: timer.name });
+    this.playOnOverlay(loaded, current.id);
+    this.deps.log.info("sound timer played", { name: current.name });
   }
 
   private still(epoch: number): boolean {
@@ -285,13 +292,14 @@ export class SoundTimerEngine {
     }
   }
 
-  private playOnOverlay(sound: LoadedSound): void {
+  private playOnOverlay(sound: LoadedSound, timerId: string): void {
     const id = this.hold(sound.bytes, sound.mime);
     const volume = clampSoundVolume(this.config.volume);
-    this.deps.server.broadcast({ type: "sound-timer-play", id, volume }, ALERTS_SOCKET);
+    this.deps.server.broadcast({ type: "sound-timer-play", id, volume, timerId }, ALERTS_SOCKET);
   }
 
-  private playInApp(sound: LoadedSound): void {
+  private playInApp(sound: LoadedSound, timerId: string): void {
+    this.appTimerId = timerId;
     this.deps.emit({
       type: "sound-timer-play",
       volume: clampSoundVolume(this.config.volume),
@@ -300,8 +308,18 @@ export class SoundTimerEngine {
     });
   }
 
-  private stopOverlay(): void {
-    this.deps.server.broadcast({ type: "sound-timer-stop" }, ALERTS_SOCKET);
+  /**
+   * Stops Sound Timer audio in the desk and on the alerts overlay.
+   * A timer id stops that timer. No id stops every in-flight timer clip.
+   */
+  private stopPlayback(timerId?: string): void {
+    this.deps.server.broadcast(
+      timerId ? { type: "sound-timer-stop", timerId } : { type: "sound-timer-stop" },
+      ALERTS_SOCKET,
+    );
+    if (timerId && this.appTimerId !== timerId) return;
+    this.appTimerId = "";
+    this.deps.emit({ type: "sound-timer-stop" });
   }
 
   private hold(bytes: Buffer, mime: string): string {

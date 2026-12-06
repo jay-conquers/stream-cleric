@@ -229,7 +229,8 @@ export type AppEvent =
   | { seq: number; type: "tts-play-local"; deviceId: string; wavBase64: string }
   | { seq: number; type: "chat-alert" }
   | { seq: number; type: "sound-timers"; soundTimers: SoundTimersSnapshot }
-  | { seq: number; type: "sound-timer-play"; volume: number; mime: string; audioBase64: string };
+  | { seq: number; type: "sound-timer-play"; volume: number; mime: string; audioBase64: string }
+  | { seq: number; type: "sound-timer-stop" };
 
 export interface AppSnapshot {
   seq: number;

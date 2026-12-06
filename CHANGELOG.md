@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A Sound Timer clip stops when the desk goes offline, the stream ends, that timer is switched off or deleted, or the app quits. It stops in the desk and on the alerts overlay. Redeem sounds, speech, and other audio keep playing.
+
 ## 0.18.0
 
 Dec 2, 2026. Internal names now match Stream Cleric.

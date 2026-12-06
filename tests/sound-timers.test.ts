@@ -405,9 +405,96 @@ describe("sound timer playback", () => {
     expect(alerts.plays).toEqual([]);
   });
 
+  it("stops a playing clip in the app and on the overlay when that timer is switched off, the desk goes offline, or the desk quits", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-sound-stop-"));
+    const wav = path.join(dir, "one.wav");
+    fs.writeFileSync(wav, buildChimeWav());
+    const started = await start(dir);
+    closers.push(started.close);
+    const alerts = await listen(started.port, "/ws/alerts");
+    const playing = await started.engine.saveTimer({
+      name: "Clip",
+      enabled: true,
+      filePaths: [wav],
+      delayMinutes: 0,
+      minMinutes: 0,
+      maxMinutes: 0,
+    });
+    const other = await started.engine.saveTimer({
+      name: "Other",
+      enabled: true,
+      filePaths: [wav],
+      delayMinutes: 5,
+      minMinutes: 1,
+      maxMinutes: 5,
+    });
+    const id = playing.timers.find((timer) => timer.name === "Clip")?.id ?? "";
+    const otherId = other.timers.find((timer) => timer.name === "Other")?.id ?? "";
+    await started.engine.test(id);
+    const before = started.events.filter((event) => event.type === "sound-timer-stop").length;
+    await started.engine.saveTimer({
+      id: otherId,
+      name: "Other",
+      enabled: false,
+      filePaths: [wav],
+      delayMinutes: 5,
+      minMinutes: 1,
+      maxMinutes: 5,
+    });
+    expect(started.events.filter((event) => event.type === "sound-timer-stop")).toHaveLength(before);
+    const otherStop = JSON.parse(await alerts.nextStop()) as { type: string; timerId?: string };
+    expect(otherStop).toEqual({ type: "sound-timer-stop", timerId: otherId });
+
+    const switchedOff = alerts.nextStop();
+    await started.engine.saveTimer({
+      id,
+      name: "Clip",
+      enabled: false,
+      filePaths: [wav],
+      delayMinutes: 0,
+      minMinutes: 0,
+      maxMinutes: 0,
+    });
+    expect(started.events.filter((event) => event.type === "sound-timer-stop").length).toBe(before + 1);
+    expect(JSON.parse(await switchedOff)).toEqual({ type: "sound-timer-stop", timerId: id });
+    expect(alerts.plays).toEqual([]);
+
+    await started.engine.deleteTimer(otherId);
+    const removed = JSON.parse(await alerts.nextStop()) as { type: string; timerId?: string };
+    expect(removed).toEqual({ type: "sound-timer-stop", timerId: otherId });
+    expect(started.events.filter((event) => event.type === "sound-timer-stop").length).toBe(before + 1);
+
+    await started.engine.saveTimer({
+      id,
+      name: "Clip",
+      enabled: true,
+      filePaths: [wav],
+      delayMinutes: 0,
+      minMinutes: 0,
+      maxMinutes: 0,
+    });
+    started.engine.setLive(true);
+    const body = await alerts.nextPlay();
+    const frame = JSON.parse(body) as { type: string; timerId?: string };
+    expect(frame.type).toBe("sound-timer-play");
+    expect(frame.timerId).toBe(id);
+    const offline = alerts.nextStop();
+    started.engine.setLive(false);
+    const offlineFrame = JSON.parse(await offline) as { type: string; timerId?: string };
+    expect(offlineFrame).toEqual({ type: "sound-timer-stop" });
+    expect(started.events.filter((event) => event.type === "sound-timer-stop").length).toBe(before + 2);
+
+    await started.engine.test(id);
+    const beforeQuit = started.events.filter((event) => event.type === "sound-timer-stop").length;
+    started.engine.stop();
+    expect(started.events.filter((event) => event.type === "sound-timer-stop").length).toBe(beforeQuit + 1);
+  });
+
   it("adds timer playback to the alerts page without a second overlay", () => {
     const alerts = buildAlertsPage("0.18.0").html;
     expect(alerts).toContain('if (message.type === "sound-timer-play") playTimerAudio(message);');
+    expect(alerts).toContain('if (message.type === "sound-timer-stop") stopTimerAudio(message.timerId);');
+    expect(alerts).toContain("item.timerId !== timerId");
     expect(alerts).toContain('"/overlay/timer-sound/"');
     expect(alerts).toContain('if (message.type === "alert-play" && message.job) play(message.job);');
     expect(alerts).toContain('if (message.type === "action-sound") playActionSound(message);');
@@ -501,34 +588,67 @@ async function start(dir: string, extra: { readFile?: (filePath: string) => Prom
   };
 }
 
-function listen(port: number, socketPath: string): Promise<{ plays: string[]; nextPlay: () => Promise<string> }> {
+function listen(port: number, socketPath: string): Promise<{
+  plays: string[];
+  nextPlay: () => Promise<string>;
+  nextStop: () => Promise<string>;
+}> {
   const plays: string[] = [];
-  let waiting: ((value: string) => void) | null = null;
+  const stops: string[] = [];
+  let waitingPlay: ((value: string) => void) | null = null;
+  let waitingStop: ((value: string) => void) | null = null;
   const socket = new WebSocket(`ws://127.0.0.1:${port}${socketPath}`);
   socket.addEventListener("message", (event) => {
     const body = String(event.data);
-    if (!body.includes('"sound-timer-play"')) return;
-    plays.push(body);
-    if (waiting) {
-      const resolve = waiting;
-      waiting = null;
-      resolve(body);
+    if (body.includes('"sound-timer-play"')) {
+      deliver(body, plays, waitingPlay, (next) => {
+        waitingPlay = next;
+      });
+      return;
     }
+    if (!body.includes('"sound-timer-stop"')) return;
+    deliver(body, stops, waitingStop, (next) => {
+      waitingStop = next;
+    });
   });
   return new Promise((resolve, reject) => {
     socket.addEventListener("open", () => {
       resolve({
         plays,
-        nextPlay: () => {
-          const existing = plays[0];
-          if (existing) return Promise.resolve(existing);
-          return new Promise((done) => {
-            waiting = done;
-          });
-        },
+        nextPlay: () => nextFrame(plays, (done) => {
+          waitingPlay = done;
+        }),
+        nextStop: () => nextFrame(stops, (done) => {
+          waitingStop = done;
+        }),
       });
     });
     socket.addEventListener("error", () => reject(new Error(`socket ${socketPath} failed`)));
+  });
+}
+
+function deliver(
+  body: string,
+  frames: string[],
+  waiting: ((value: string) => void) | null,
+  setWaiting: (next: ((value: string) => void) | null) => void,
+): void {
+  if (waiting) {
+    setWaiting(null);
+    waiting(body);
+    return;
+  }
+  frames.push(body);
+}
+
+function nextFrame(frames: string[], wait: (done: (value: string) => void) => void): Promise<string> {
+  const existing = frames[0];
+  if (existing) {
+    frames.shift();
+    return Promise.resolve(existing);
+  }
+  return new Promise((done) => {
+    wait(done);
   });
 }
 

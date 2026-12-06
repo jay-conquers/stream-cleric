@@ -304,7 +304,7 @@ function pageTemplate(prefix: string): string {
           clearActionClip();
           actionBusy = false;
         }
-        if (message.type === "sound-timer-stop") stopTimerAudio();
+        if (message.type === "sound-timer-stop") stopTimerAudio(message.timerId);
         if (message.type === "sound-timer-play") playTimerAudio(message);
       };
       socket.onclose = function () { if (!reloading) setTimeout(connect, 1000); };
@@ -313,14 +313,23 @@ function pageTemplate(prefix: string): string {
     var timerQueue = [];
     var timerBusy = false;
     var timerToken = 0;
+    var timerCurrentId = "";
 
-    function stopTimerAudio() {
+    function stopTimerAudio(timerId) {
+      var selective = typeof timerId === "string" && timerId.length > 0;
+      if (selective) {
+        timerQueue = timerQueue.filter(function (item) { return item.timerId !== timerId; });
+        if (timerCurrentId !== timerId) return;
+      } else {
+        timerQueue = [];
+      }
       timerToken += 1;
-      timerQueue = [];
+      timerCurrentId = "";
       timerBusy = false;
       timerAudio.pause();
       timerAudio.removeAttribute("src");
       timerAudio.load();
+      if (timerQueue.length) nextTimerAudio();
     }
 
     function playTimerAudio(message) {
@@ -336,10 +345,12 @@ function pageTemplate(prefix: string): string {
       var mine = timerToken;
       if (!message) {
         timerBusy = false;
+        timerCurrentId = "";
         timerAudio.removeAttribute("src");
         return;
       }
       timerBusy = true;
+      timerCurrentId = typeof message.timerId === "string" ? message.timerId : "";
       var advance = function () {
         if (mine === timerToken) nextTimerAudio();
       };
