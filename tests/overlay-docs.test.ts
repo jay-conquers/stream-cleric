@@ -33,6 +33,24 @@ describe("overlay docs", () => {
     expect(widgets).toContain("colorpicker");
     expect(widgets).toContain("store-set");
     expect(widgets).not.toMatch(/rewrites four things/);
+    expect(readme).toContain("{twitch.game|Offline}");
+    expect(readme).toContain("Primary platform");
+    expect(readme).toContain("Read Twitch subscriber count");
+    expect(readme).toContain("Read YouTube member count");
+    expect(readme).toContain("Include fonts");
+    expect(readme).toContain("Missing font: ");
+    expect(readme).toContain("Upload font");
+    expect(readme).toContain("Smooth edges");
+    expect(widgets).toContain("live:twitch.game");
+    expect(widgets).toContain('"type": "live"');
+    expect(widgets).toContain("Uses the installed font Example Face.");
+    expect(widgets).toContain("Example Face is unavailable.");
+    expect(widgets).toContain("connect-src 'none'");
+    expect(widgets).toContain("primaryPlatform");
+    expect(widgets).toContain("Reads the subscriber count");
+    expect(widgets).toContain("Reads the member count. The count stays unknown until you allow it in Settings.");
+    expect(speech).toContain("Smooth edges");
+    expect(readme + widgets + speech).not.toMatch(/Comic Sans|decapi\.me/i);
   });
 
   it("keeps resize handles at 24px and does not animate the editor when motion is reduced", () => {
