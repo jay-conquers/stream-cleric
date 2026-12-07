@@ -1,0 +1,375 @@
+/**
+ * Live values a widget can show. Phase 1 is this module only.
+ * The desk does not fill it yet, and nothing here polls or draws.
+ * docs/design/live-data-and-fonts.md
+ */
+
+import { scrubPublicText } from "./event-frame";
+
+export const LIVE_STALE_MS = 3 * 60 * 1000;
+export const LIVE_FALLBACK_MAX = 80;
+export const LIVE_COUNT_MAX = 1_000_000_000;
+
+const PLATFORMS = ["twitch", "youtube", "kick"] as const;
+export type LivePlatform = (typeof PLATFORMS)[number];
+
+/**
+ * Keys a placeholder may name. `twitch.subs`, `youtube.members`,
+ * `youtube.game`, and `kick.followers` are here so the templates parse.
+ * This phase never writes those four.
+ */
+export const LIVE_VALUE_KEYS = [
+  "twitch.live",
+  "twitch.title",
+  "twitch.game",
+  "twitch.viewers",
+  "twitch.uptime",
+  "twitch.followers",
+  "twitch.latestFollower",
+  "twitch.latestSub",
+  "twitch.subs",
+  "twitch.latestCheer",
+  "twitch.latestCheerAmount",
+  "twitch.topCheerer",
+  "twitch.topCheerAmount",
+  "twitch.latestRaid",
+  "twitch.latestRaidViewers",
+  "youtube.live",
+  "youtube.title",
+  "youtube.game",
+  "youtube.viewers",
+  "youtube.uptime",
+  "youtube.subscribers",
+  "youtube.members",
+  "youtube.latestMember",
+  "youtube.latestSuperChat",
+  "youtube.latestSuperChatAmount",
+  "kick.live",
+  "kick.title",
+  "kick.game",
+  "kick.viewers",
+  "kick.uptime",
+  "kick.followers",
+  "kick.latestSub",
+  "obs.scene",
+  "obs.streaming",
+  "obs.recording",
+  "soundtimers.track",
+  "latestTip",
+  "latestTipAmount",
+  "live",
+  "title",
+  "game",
+  "viewers",
+  "uptime",
+] as const;
+
+export type LiveValueKey = (typeof LIVE_VALUE_KEYS)[number];
+
+const KEY_SET = new Set<string>(LIVE_VALUE_KEYS);
+
+/** Present in the inventory, and left absent until a later phase fills them. */
+const UNFILLED_KEYS = new Set<LiveValueKey>(["twitch.subs", "youtube.members", "youtube.game", "kick.followers"]);
+
+const COMBINED_KEYS = ["live", "title", "game", "viewers", "uptime"] as const;
+
+const NAME_MAX = 40;
+const TITLE_MAX = 80;
+const CLOCK_MAX = 40;
+
+export interface PlatformReading {
+  live: boolean;
+  title?: string;
+  game?: string;
+  viewers?: number;
+  uptime?: string;
+  followers?: number;
+  latestFollower?: string;
+  latestSub?: string;
+  latestCheer?: string;
+  latestCheerAmount?: string;
+  topCheerer?: string;
+  topCheerAmount?: string;
+  latestRaid?: string;
+  latestRaidViewers?: number;
+}
+
+export interface YoutubeReading {
+  live: boolean;
+  title?: string;
+  viewers?: number;
+  uptime?: string;
+  subscribers?: number;
+  latestMember?: string;
+  latestSuperChat?: string;
+  latestSuperChatAmount?: string;
+}
+
+export interface KickReading {
+  live: boolean;
+  title?: string;
+  game?: string;
+  viewers?: number;
+  uptime?: string;
+  latestSub?: string;
+}
+
+export interface ObsReading {
+  scene?: string;
+  streaming?: boolean;
+  recording?: boolean;
+}
+
+export interface LiveSnapshotDraft {
+  twitch?: PlatformReading;
+  youtube?: YoutubeReading;
+  kick?: KickReading;
+  obs?: ObsReading;
+  /**
+   * Omitted means Sound Timers has not reported.
+   * "" means a report arrived and nothing is playing.
+   */
+  soundtimersTrack?: string;
+  latestTip?: string;
+  latestTipAmount?: string;
+  primaryPlatform?: LivePlatform;
+  polledAt?: Partial<Record<LivePlatform, number>>;
+}
+
+export interface LiveSnapshot {
+  /** Missing key means absent. "" is a known empty string, used for the track. */
+  values: Partial<Record<LiveValueKey, string>>;
+  polledAt: Partial<Record<LivePlatform, number>>;
+  primaryPlatform: LivePlatform;
+}
+
+export function isLiveValueKey(value: string): value is LiveValueKey {
+  return KEY_SET.has(value);
+}
+
+export function emptyLiveSnapshot(primaryPlatform: LivePlatform = "twitch"): LiveSnapshot {
+  return { values: {}, polledAt: {}, primaryPlatform };
+}
+
+/** A copy of the strings a widget is allowed to see. No poll time and no platform choice. */
+export function readLiveValues(snapshot: LiveSnapshot): Partial<Record<LiveValueKey, string>> {
+  return { ...snapshot.values };
+}
+
+export function buildLiveSnapshot(draft: LiveSnapshotDraft): LiveSnapshot {
+  const snapshot = emptyLiveSnapshot(primaryOf(draft.primaryPlatform));
+  if (draft.twitch) fillTwitch(snapshot.values, draft.twitch);
+  if (draft.youtube) fillYoutube(snapshot.values, draft.youtube);
+  if (draft.kick) fillKick(snapshot.values, draft.kick);
+  if (draft.obs) fillObs(snapshot.values, draft.obs);
+  if (draft.soundtimersTrack !== undefined) {
+    const track = draft.soundtimersTrack === "" ? "" : textValue(draft.soundtimersTrack, NAME_MAX);
+    if (track !== undefined) snapshot.values["soundtimers.track"] = track;
+  }
+  putText(snapshot.values, "latestTip", draft.latestTip, NAME_MAX);
+  putText(snapshot.values, "latestTipAmount", draft.latestTipAmount, NAME_MAX);
+  if (draft.polledAt) {
+    for (const platform of PLATFORMS) {
+      const at = draft.polledAt[platform];
+      if (typeof at === "number" && Number.isFinite(at)) snapshot.polledAt[platform] = at;
+    }
+  }
+  return recompute(snapshot);
+}
+
+/** Drop every key for one platform. Combined values are computed again. */
+export function forgetPlatform(snapshot: LiveSnapshot, platform: LivePlatform): LiveSnapshot {
+  const next = clone(snapshot);
+  const prefix = `${platform}.`;
+  for (const key of LIVE_VALUE_KEYS) {
+    if (key.startsWith(prefix)) delete next.values[key];
+  }
+  delete next.polledAt[platform];
+  return recompute(next);
+}
+
+/**
+ * A failed poll keeps title and category.
+ * Viewers, uptime, live, and the Twitch follower total become absent once
+ * the last success is three minutes old. Subscriber and member counts are
+ * not part of this clock.
+ */
+export function noteFailedPoll(snapshot: LiveSnapshot, platform: LivePlatform, now: number): LiveSnapshot {
+  const at = snapshot.polledAt[platform];
+  if (at === undefined || !Number.isFinite(now) || now - at < LIVE_STALE_MS) return snapshot;
+  const next = clone(snapshot);
+  delete next.values[`${platform}.live`];
+  delete next.values[`${platform}.viewers`];
+  delete next.values[`${platform}.uptime`];
+  if (platform === "twitch") delete next.values["twitch.followers"];
+  return recompute(next);
+}
+
+/**
+ * Replace placeholders in a streamer's template. The layout stores the
+ * template. The label setter still caps that template at 200 characters,
+ * and the goal label at 80, before this runs.
+ */
+export function applyLiveTemplate(template: string, snapshot: LiveSnapshot): string {
+  let out = "";
+  let i = 0;
+  while (i < template.length) {
+    const ch = template[i];
+    if (ch === "\\" && (template[i + 1] === "{" || template[i + 1] === "}")) {
+      out += template[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch !== "{") {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    const end = template.indexOf("}", i + 1);
+    if (end < 0) {
+      out += template.slice(i);
+      break;
+    }
+    const raw = template.slice(i, end + 1);
+    const inner = template.slice(i + 1, end);
+    out += resolvePlaceholder(inner, snapshot) ?? raw;
+    i = end + 1;
+  }
+  return out;
+}
+
+function resolvePlaceholder(inner: string, snapshot: LiveSnapshot): string | undefined {
+  const pipes = countChar(inner, "|");
+  if (pipes > 1 || inner.includes("{") || inner.includes("\n") || inner.includes("\r")) return undefined;
+  const splitAt = inner.indexOf("|");
+  const key = splitAt < 0 ? inner : inner.slice(0, splitAt);
+  const fallback = splitAt < 0 ? "" : inner.slice(splitAt + 1);
+  if ([...fallback].length > LIVE_FALLBACK_MAX) return undefined;
+  if (!/^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)?$/.test(key)) return undefined;
+  if (!isLiveValueKey(key)) return fallback;
+  const value = snapshot.values[key];
+  if (value === undefined) return fallback;
+  return value;
+}
+
+function fillTwitch(values: LiveSnapshot["values"], reading: PlatformReading): void {
+  putFlag(values, "twitch.live", reading.live);
+  putText(values, "twitch.title", reading.title, TITLE_MAX);
+  putText(values, "twitch.game", reading.game, TITLE_MAX);
+  if (reading.live) {
+    putCount(values, "twitch.viewers", reading.viewers);
+    putText(values, "twitch.uptime", reading.uptime, CLOCK_MAX);
+  }
+  putCount(values, "twitch.followers", reading.followers);
+  putText(values, "twitch.latestFollower", reading.latestFollower, NAME_MAX);
+  putText(values, "twitch.latestSub", reading.latestSub, NAME_MAX);
+  putText(values, "twitch.latestCheer", reading.latestCheer, NAME_MAX);
+  putText(values, "twitch.latestCheerAmount", reading.latestCheerAmount, NAME_MAX);
+  putText(values, "twitch.topCheerer", reading.topCheerer, NAME_MAX);
+  putText(values, "twitch.topCheerAmount", reading.topCheerAmount, NAME_MAX);
+  putText(values, "twitch.latestRaid", reading.latestRaid, NAME_MAX);
+  putCount(values, "twitch.latestRaidViewers", reading.latestRaidViewers);
+}
+
+function fillYoutube(values: LiveSnapshot["values"], reading: YoutubeReading): void {
+  putFlag(values, "youtube.live", reading.live);
+  if (reading.live) {
+    putText(values, "youtube.title", reading.title, TITLE_MAX);
+    putCount(values, "youtube.viewers", reading.viewers);
+    putText(values, "youtube.uptime", reading.uptime, CLOCK_MAX);
+  }
+  putCount(values, "youtube.subscribers", reading.subscribers);
+  putText(values, "youtube.latestMember", reading.latestMember, NAME_MAX);
+  putText(values, "youtube.latestSuperChat", reading.latestSuperChat, NAME_MAX);
+  putText(values, "youtube.latestSuperChatAmount", reading.latestSuperChatAmount, NAME_MAX);
+}
+
+function fillKick(values: LiveSnapshot["values"], reading: KickReading): void {
+  putFlag(values, "kick.live", reading.live);
+  putText(values, "kick.title", reading.title, TITLE_MAX);
+  putText(values, "kick.game", reading.game, TITLE_MAX);
+  if (reading.live) {
+    putCount(values, "kick.viewers", reading.viewers);
+    putText(values, "kick.uptime", reading.uptime, CLOCK_MAX);
+  }
+  putText(values, "kick.latestSub", reading.latestSub, NAME_MAX);
+}
+
+function fillObs(values: LiveSnapshot["values"], reading: ObsReading): void {
+  putText(values, "obs.scene", reading.scene, TITLE_MAX);
+  if (reading.streaming !== undefined) putFlag(values, "obs.streaming", reading.streaming);
+  if (reading.recording !== undefined) putFlag(values, "obs.recording", reading.recording);
+}
+
+function recompute(snapshot: LiveSnapshot): LiveSnapshot {
+  for (const key of COMBINED_KEYS) delete snapshot.values[key];
+  const answered = PLATFORMS.filter((platform) => {
+    const flag = snapshot.values[`${platform}.live`];
+    return flag === "true" || flag === "false";
+  });
+  if (answered.length > 0) {
+    snapshot.values.live = answered.some((platform) => snapshot.values[`${platform}.live`] === "true") ? "true" : "false";
+  }
+  const source = combinedSource(snapshot);
+  if (source) {
+    copyCombined(snapshot.values, "title", snapshot.values[`${source}.title`]);
+    copyCombined(snapshot.values, "game", source === "youtube" ? undefined : snapshot.values[`${source}.game`]);
+    copyCombined(snapshot.values, "viewers", snapshot.values[`${source}.viewers`]);
+    copyCombined(snapshot.values, "uptime", snapshot.values[`${source}.uptime`]);
+  }
+  for (const key of UNFILLED_KEYS) delete snapshot.values[key];
+  return snapshot;
+}
+
+function combinedSource(snapshot: LiveSnapshot): LivePlatform | undefined {
+  const live = PLATFORMS.filter((platform) => snapshot.values[`${platform}.live`] === "true");
+  if (live.length === 0) return undefined;
+  if (live.length === 1) return live[0];
+  if (live.includes(snapshot.primaryPlatform)) return snapshot.primaryPlatform;
+  return undefined;
+}
+
+function copyCombined(values: LiveSnapshot["values"], key: "title" | "game" | "viewers" | "uptime", value: string | undefined): void {
+  if (value) values[key] = value;
+}
+
+function putFlag(values: LiveSnapshot["values"], key: LiveValueKey, live: boolean): void {
+  if (UNFILLED_KEYS.has(key)) return;
+  values[key] = live ? "true" : "false";
+}
+
+function putText(values: LiveSnapshot["values"], key: LiveValueKey, value: string | undefined, max: number): void {
+  if (UNFILLED_KEYS.has(key)) return;
+  const text = textValue(value, max);
+  if (text !== undefined) values[key] = text;
+}
+
+function putCount(values: LiveSnapshot["values"], key: LiveValueKey, value: number | undefined): void {
+  if (UNFILLED_KEYS.has(key) || value === undefined) return;
+  if (!Number.isInteger(value) || value < 0 || value > LIVE_COUNT_MAX) return;
+  values[key] = String(value);
+}
+
+function textValue(value: string | undefined, max: number): string | undefined {
+  if (value === undefined) return undefined;
+  const scrubbed = scrubPublicText(value, max);
+  return scrubbed ? scrubbed : undefined;
+}
+
+function primaryOf(value: LivePlatform | undefined): LivePlatform {
+  return value === "youtube" || value === "kick" ? value : "twitch";
+}
+
+function clone(snapshot: LiveSnapshot): LiveSnapshot {
+  return {
+    values: { ...snapshot.values },
+    polledAt: { ...snapshot.polledAt },
+    primaryPlatform: snapshot.primaryPlatform,
+  };
+}
+
+function countChar(value: string, ch: string): number {
+  let n = 0;
+  for (let i = 0; i < value.length; i += 1) if (value[i] === ch) n += 1;
+  return n;
+}
