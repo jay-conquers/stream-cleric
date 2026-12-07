@@ -175,6 +175,59 @@ export function resizeTransform(
   };
 }
 
+export const INSPECTOR_FIELDS = ["x", "y", "width", "height", "rotation"] as const;
+
+/** Spinner and arrow edits commit after this pause. Typed text waits for Enter or blur. */
+export const INSPECTOR_STEP_MS = 200;
+
+export function inspectorFieldText(transform: WidgetTransform): Record<NumberField, string> {
+  return {
+    x: String(transform.x),
+    y: String(transform.y),
+    width: String(transform.width),
+    height: String(transform.height),
+    rotation: String(transform.rotation),
+  };
+}
+
+/** Copy saved numbers into fields that are not focused and have no uncommitted text. */
+export function syncInspectorFields(
+  current: Record<NumberField, string>,
+  shown: WidgetTransform,
+  blocked: ReadonlySet<NumberField>,
+): Record<NumberField, string> {
+  let changed = false;
+  const next = { ...current };
+  for (const field of INSPECTOR_FIELDS) {
+    if (blocked.has(field)) continue;
+    const text = String(shown[field]);
+    if (next[field] !== text) {
+      next[field] = text;
+      changed = true;
+    }
+  }
+  return changed ? next : current;
+}
+
+/** One spinner or arrow step. A blank field does not step. */
+export function stepNumberText(raw: string, direction: 1 | -1, step = 1): string | null {
+  const text = raw.trim();
+  if (!text) return null;
+  const current = Number(text);
+  const amount = Number.isFinite(step) && step > 0 ? step : 1;
+  if (!Number.isFinite(current)) return null;
+  const places = decimalPlaces(amount);
+  const scale = 10 ** places;
+  const next = Math.round((current + direction * amount) * scale) / scale;
+  return String(next);
+}
+
+function decimalPlaces(value: number): number {
+  const text = String(value);
+  const dot = text.indexOf(".");
+  return dot === -1 ? 0 : Math.min(6, text.length - dot - 1);
+}
+
 /** A blank or non-numeric field is not a commit. Locked widgets are not edited. */
 export function commitNumber(
   current: WidgetTransform,

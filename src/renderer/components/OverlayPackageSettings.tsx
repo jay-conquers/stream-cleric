@@ -24,13 +24,13 @@ export function OverlayPackageSettings({
   if (!summary) return <p className="form-note">Package not installed.</p>;
   const groups = fieldGroups(summary.fields);
   return (
-    <div className="layout-settings" data-testid="package-settings">
+    <div className="package-settings" data-testid="package-settings">
       <p className="form-note" data-testid="package-inert">This package runs in a sandbox. It cannot reach the network.</p>
       <p className="form-note" data-testid="package-credit">
         {summary.name}. {summary.author || "No author"}. {summary.license || "No license declared"}. {summary.attribution || "No attribution"}
       </p>
       {installed.length > 1 ? (
-        <label>
+        <label className="package-version">
           Version
           <select
             data-testid="package-version"
@@ -43,21 +43,45 @@ export function OverlayPackageSettings({
       ) : (
         <p className="form-note">Version {summary.version}</p>
       )}
-      {groups.map((group) => (
-        <div key={group.name || "fields"}>
-          {group.name ? <p className="form-note">{group.name}</p> : null}
-          {group.fields.map((field) => (
-            <PackageFieldControl
-              key={field.id}
-              field={field}
-              value={widget.settings[field.id]}
-              onSettings={onSettings}
-              onPickMedia={onPickMedia}
-              onButton={onButton}
-            />
-          ))}
-        </div>
-      ))}
+      <div className="package-groups">
+        {groups.map((group) => {
+          const controls = group.fields.filter((field) => field.type !== "button");
+          const actions = group.fields.filter((field) => field.type === "button");
+          return (
+            <section key={group.name || "fields"} className="package-group" data-testid="package-group">
+              {group.name ? <h3 className="package-group-title">{group.name}</h3> : null}
+              {controls.length > 0 ? (
+                <div className="package-fields">
+                  {controls.map((field) => (
+                    <PackageFieldControl
+                      key={field.id}
+                      field={field}
+                      value={widget.settings[field.id]}
+                      onSettings={onSettings}
+                      onPickMedia={onPickMedia}
+                      onButton={onButton}
+                    />
+                  ))}
+                </div>
+              ) : null}
+              {actions.length > 0 ? (
+                <div className="package-actions">
+                  {actions.map((field) => (
+                    <PackageFieldControl
+                      key={field.id}
+                      field={field}
+                      value={widget.settings[field.id]}
+                      onSettings={onSettings}
+                      onPickMedia={onPickMedia}
+                      onButton={onButton}
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </section>
+          );
+        })}
+      </div>
       {logs.length > 0 ? (
         <ul data-testid="package-log">
           {logs.map((line, index) => <li key={`${line.level}-${index}`}>{line.level}: {line.message}</li>)}
@@ -89,7 +113,7 @@ function PackageFieldControl({
   }
   if (field.type === "checkbox") {
     return (
-      <label>
+      <label className="check-row">
         <input type="checkbox" checked={value === true} onChange={(event) => void onSettings({ [field.id]: event.target.checked })} />
         {field.label}
       </label>

@@ -1249,6 +1249,95 @@ label.check-row {
 .layout-zoom input[type="range"] { width: 120px; }
 .layout-fields { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .layout-fields input { width: 100%; }
+.package-settings {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+.package-settings .form-note { margin: 0; overflow-wrap: anywhere; }
+.package-version {
+  display: grid;
+  gap: 4px;
+  max-width: 240px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.package-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 16px 20px;
+  align-items: start;
+  min-width: 0;
+}
+.package-group {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  align-content: start;
+}
+.package-group-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+.package-fields {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.package-fields > label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.package-fields > label.check-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  color: var(--text);
+  font-size: 14px;
+}
+.package-fields input:not([type="checkbox"]):not([type="radio"]),
+.package-fields select,
+.package-fields textarea,
+.package-version select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--input);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.package-fields input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.package-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.package-actions button,
+.package-fields button {
+  position: static;
+  max-width: 100%;
+}
+.package-settings ul { margin: 0; padding-left: 1.2rem; min-width: 0; }
 .layout-stage {
   width: 100%;
   height: 420px;
