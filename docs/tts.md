@@ -14,7 +14,7 @@ Add one OBS browser source: `http://127.0.0.1:4777/overlay`. That page plays cha
 
 The Overlay tab can turn on a layout editor for that same URL. **Use the layout editor** writes `overlay-layout.json` only after you confirm. Cancel writes nothing. The speech card becomes a widget on the canvas, next to chat and alerts. Refresh the OBS source once. It stays on `http://127.0.0.1:4777/overlay` with no preset query. Delete `overlay-layout.json` to go back to the old page.
 
-Moving the speech widget writes the card's x percent, y percent, and width. Those are the same fields the TTS tab saves. Card art, the font file, colors, the badge, the progress bar, and **Overlay speech volume** stay on the TTS tab. Changing them still updates an open `/overlay` source.
+Moving the speech widget writes the card's x percent, y percent, and width. Those are the same fields the TTS tab saves. Card art, the font, colors, the badge, the progress bar, and **Overlay speech volume** stay on the TTS tab. Changing them still updates an open `/overlay` source.
 
 Set the browser source to the layout's width and height. A new layout is 1920×1080. Transparency stays on, and custom CSS stays empty.
 
@@ -44,9 +44,9 @@ Show the card is on by default. Turning it off hides the card and still plays th
 
 The platform badge is on by default and sits to the left of the name. The labels are TW, YT, Kick, and TEST. Each platform has its own color: Twitch purple, YouTube red, Kick green, and a neutral gray for TEST. The progress bar is on by default. It follows this line's audio from left to right, starts over for the next line, and hides with the card when the line ends. Fill, track, and thickness are on the TTS tab. The card fades and slides for about a quarter of a second when it appears and when it hides. That motion is on by default.
 
-The 16:9 preview shows a sample TEST badge and a half-full bar so those can be placed on the art. The preview does not load the font file.
+The 16:9 preview shows a sample TEST badge and a half-full bar so those can be placed on the art. The preview shows size, color, and placement. The stream uses the font you picked.
 
-Remove image clears the art. Reset card clears the art and puts the card back to the neutral defaults, including the plate, badge, bar, and motion. The font file can be a `.ttf`, `.otf`, or `.woff2` on this computer. Leave it empty to use the system font. Text size, color, align, where the card sits, and where the words sit on the image are on the TTS tab. **Save built-in voice** writes the fields you changed. An empty Piper program, voice file, speaker, or font that you did not clear is left as it was. Changing a card control updates `/overlay` while it is open.
+Remove image clears the art. Reset card clears the art and puts the card back to the neutral defaults, including the plate, badge, bar, and motion. The card uses the same font picker as a label: **System font**, or a `.ttf`, `.otf`, `.woff`, or `.woff2` you uploaded. **Smooth edges** starts on. Text size, color, align, where the card sits, and where the words sit on the image are on the TTS tab. **Save built-in voice** writes the fields you changed. An empty Piper program, voice file, speaker, or font that you did not clear is left as it was. Changing a card control updates `/overlay` while it is open.
 
 ## An existing Piper voice
 
