@@ -13,6 +13,7 @@ import { CHAT_ALWAYS_NOTE } from "../src/shared/desk-tabs";
 import { KICK_RELAY_DOCS_URL } from "../src/shared/kick/docs";
 import { overlayEndpoint } from "../src/shared/overlay-address";
 import type { AuthState, ConnectionStatus, Settings } from "../src/shared/types";
+import { defaultOptionalNotices, type OptionalCountNotices } from "../src/shared/optional-counts";
 
 const AUTH: AuthState = { loggedIn: false, login: null, userId: null, scopes: [], missingScopes: [], clientIdSet: true };
 const LOGGED_IN: AuthState = {
@@ -47,7 +48,7 @@ async function loadSettings(patch: Record<string, unknown> = {}): Promise<Settin
   });
 }
 
-function htmlFor(settings: Settings, auth: AuthState = AUTH): string {
+function htmlFor(settings: Settings, auth: AuthState = AUTH, notices: OptionalCountNotices = defaultOptionalNotices()): string {
   return renderToStaticMarkup(
     createElement(SettingsView, {
       settings,
@@ -58,6 +59,8 @@ function htmlFor(settings: Settings, auth: AuthState = AUTH): string {
       onLogin: () => undefined,
       onLogout: () => undefined,
       onOpenConsole: () => undefined,
+      countNotices: notices,
+      onAllowCount: () => undefined,
     }),
   );
 }
@@ -355,6 +358,45 @@ describe("settings screen sections", () => {
     expect(youtubeOnly).toMatch(/id="tab-chat"[^>]*disabled/);
     expect(section(youtubeOnly, "advanced")).toContain("Overlay port");
     expect(section(youtubeOnly, "chat")).toContain("Bot connection");
+  });
+
+  it("keeps both optional counts off until the streamer turns one on", async () => {
+    expect(html).toContain("Read Twitch subscriber count");
+    expect(html).toContain("Read YouTube member count");
+    expect(html).toContain('data-setting="optionalCounts.twitchSubs"');
+    expect(html).toContain('data-setting="optionalCounts.youtubeMembers"');
+    expect(html).not.toContain("Subscriber count needs permission");
+    expect(html).not.toContain("Member count needs permission");
+    expect(html).not.toContain("Twitch did not return a subscriber count.");
+    expect(html).not.toContain("YouTube did not return a member count.");
+
+    const twitch = htmlFor(
+      await loadSettings({ optionalCounts: { twitchSubs: true, youtubeMembers: false } }),
+      { ...LOGGED_IN, scopes: [] },
+    );
+    expect(twitch).toContain("Subscriber count needs permission to read your subscriber list. Everything else keeps working until you allow it.");
+    expect(twitch).toContain(">Allow<");
+    expect(twitch).not.toContain("Member count needs permission");
+
+    const granted = htmlFor(
+      await loadSettings({ optionalCounts: { twitchSubs: true, youtubeMembers: false } }),
+      { ...LOGGED_IN, scopes: ["channel:read:subscriptions"] },
+    );
+    expect(granted).not.toContain("Subscriber count needs permission");
+
+    const youtube = htmlFor(
+      await loadSettings({ optionalCounts: { twitchSubs: false, youtubeMembers: true } }),
+      AUTH,
+    );
+    expect(youtube).toContain("Member count needs permission to read your channel members. Everything else keeps working until you allow it.");
+    expect(youtube).not.toContain("Subscriber count needs permission");
+
+    const errored = htmlFor(
+      await loadSettings({ optionalCounts: { twitchSubs: false, youtubeMembers: true } }),
+      AUTH,
+      { twitch: "none", youtube: "error" },
+    );
+    expect(errored).toContain("YouTube did not return a member count. Turning memberships on in Studio is not enough unless YouTube has allowed this app to read the member list.");
   });
 });
 

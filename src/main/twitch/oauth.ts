@@ -1,5 +1,6 @@
 import { redact, redactError } from "../../shared/redact";
-import { missingScopes, REQUIRED_SCOPES } from "../../shared/scopes";
+import { tokenSuperset, twitchDeviceScopes } from "../../shared/optional-counts";
+import { missingScopes } from "../../shared/scopes";
 import type { AuthState, LoginPrompt } from "../../shared/types";
 import { isAbort, sleep } from "../../shared/sleep";
 import type { Logger } from "../logger";
@@ -113,14 +114,16 @@ export class TwitchAuth {
     await this.refreshing;
   }
 
-  async login(): Promise<void> {
+  async login(options?: { subscriptions?: boolean }): Promise<void> {
     if (this.abort) throw new Error("A login is already in progress.");
     const clientId = this.deps.clientId();
     if (!clientId) throw new Error("Add your Twitch client ID in Settings first.");
     const controller = new AbortController();
     this.abort = controller;
     try {
-      const device = await this.startDevice(clientId, controller.signal);
+      const allowSubs = options?.subscriptions === true;
+      const savedScopes = this.deps.tokens.current?.scopes ?? [];
+      const device = await this.startDevice(clientId, controller.signal, allowSubs);
       this.prompt = {
         userCode: device.user_code,
         verificationUri: device.verification_uri,
@@ -139,6 +142,9 @@ export class TwitchAuth {
       const identity = await this.validate(token.access_token, controller.signal);
       if (identity.client_id !== clientId) {
         throw new Error("Twitch returned a token for a different application.");
+      }
+      if (allowSubs && !tokenSuperset(savedScopes, identity.scopes)) {
+        throw new Error("Twitch did not keep the permissions this login already had.");
       }
       await this.deps.tokens.save({
         clientId,
@@ -208,10 +214,10 @@ export class TwitchAuth {
     this.notify();
   }
 
-  private async startDevice(clientId: string, signal: AbortSignal): Promise<DeviceStart> {
+  private async startDevice(clientId: string, signal: AbortSignal, allowSubs = false): Promise<DeviceStart> {
     const body = new URLSearchParams({
       client_id: clientId,
-      scopes: REQUIRED_SCOPES.join(" "),
+      scopes: twitchDeviceScopes(allowSubs),
     });
     const response = await this.fetchForm("https://id.twitch.tv/oauth2/device", body, signal);
     const json = (await response.json().catch(() => ({}))) as Partial<DeviceStart> & { message?: string };

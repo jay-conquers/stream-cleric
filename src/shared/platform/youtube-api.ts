@@ -10,6 +10,7 @@ import {
   type YoutubeEditableBroadcast,
 } from "./youtube-broadcast";
 import { YOUTUBE_QUOTA_COSTS, youtubeQuotaAllowsRead, type YoutubeQuotaMeter } from "./youtube-quota";
+import { memberTotal } from "../optional-counts";
 import { readChannelSubscriberCount, readLiveStreamingViewers, type LiveStreamingViewers } from "../parsers/youtube";
 import { asRecord } from "../record";
 
@@ -108,6 +109,19 @@ export interface YoutubeChannelIdentity {
 /** `channels.list` statistics. `refused` is HTTP 403. `skipped` spent no units. */
 export type ChannelSubscriberRead =
   | { status: "ok"; count: number | null }
+  | { status: "skipped" }
+  | { status: "refused" };
+
+/**
+ * `members.list`. `ok` is pageInfo.totalResults only.
+ * `refused` is HTTP 403 or memberships not enabled, and the hourly timer does not retry it.
+ * `absent` is a body with no totalResults. `retry` keeps the last number.
+ * `skipped` spent no units.
+ */
+export type ChannelMemberRead =
+  | { status: "ok"; count: number }
+  | { status: "absent" }
+  | { status: "retry" }
   | { status: "skipped" }
   | { status: "refused" };
 
@@ -220,6 +234,29 @@ export class YoutubeDataApi {
     } catch (err) {
       if (err instanceof YoutubeApiError && err.status === 403) return { status: "refused" };
       throw err;
+    }
+  }
+
+  /**
+   * Member count for the signed-in channel. One `members.list` page (1 unit).
+   * Only `pageInfo.totalResults` is kept. Member rows are not returned.
+   * A 403 is a refusal: the caller does not arm another hourly read.
+   */
+  async channelMemberCount(): Promise<ChannelMemberRead> {
+    if (this.deps.meter && !youtubeQuotaAllowsRead(this.deps.meter.snapshot())) return { status: "skipped" };
+    try {
+      const json = await this.request("GET", "/members", YOUTUBE_QUOTA_COSTS.membersList, {
+        part: "snippet",
+        maxResults: "1",
+      });
+      const count = memberTotal(json);
+      if (count === null) return { status: "absent" };
+      return { status: "ok", count };
+    } catch (err) {
+      if (!(err instanceof YoutubeApiError)) return { status: "retry" };
+      if (err.status === 429 || err.status >= 500 || isQuotaError(err)) return { status: "retry" };
+      if (err.status === 403 || /membership/i.test(`${err.reason} ${err.detail}`)) return { status: "refused" };
+      return { status: "retry" };
     }
   }
 

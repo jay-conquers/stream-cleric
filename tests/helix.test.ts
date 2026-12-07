@@ -202,4 +202,65 @@ describe("helix stream info", () => {
     expect(followerTotal({ data: [{ user_id: "11111" }] })).toBeNull();
     expect(followerTotal({ total: 0, data: [{ user_id: "11111" }] })).toBe(0);
   });
+
+  it("reads the subscriber total once, drops the subscriber row, and does not pass user_id", async () => {
+    const urls: string[] = [];
+    const body = {
+      total: 4,
+      data: [{ broadcaster_id: "42", broadcaster_login: "examplechannel", user_id: "11111", user_login: "userloginname", user_name: "UserDisplayName" }],
+      pagination: { cursor: "next-page" },
+    };
+    const fetchImpl: typeof fetch = async (input) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify(body));
+    };
+    const helix = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl,
+    });
+    const read = await helix.getSubscriberTotal("42");
+    expect(read).toEqual({ kind: "ok", count: 4 });
+    expect(JSON.stringify(read)).not.toContain("11111");
+    expect(JSON.stringify(read)).not.toContain("userloginname");
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain("/subscriptions?");
+    expect(urls[0]).toContain("broadcaster_id=42");
+    expect(urls[0]).toContain("first=1");
+    expect(urls[0]).not.toContain("user_id=");
+    expect(urls[0]).not.toContain("after=");
+
+    const missing = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl: async () => new Response(JSON.stringify({ data: [{ user_id: "11111" }] })),
+    });
+    await expect(missing.getSubscriberTotal("42")).resolves.toEqual({ kind: "absent" });
+
+    const denied = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl: async () => new Response(JSON.stringify({ message: "forbidden" }), { status: 403 }),
+    });
+    await expect(denied.getSubscriberTotal("42")).resolves.toEqual({ kind: "absent" });
+
+    const limited = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl: async () => new Response(JSON.stringify({ message: "slow" }), { status: 429 }),
+    });
+    await expect(limited.getSubscriberTotal("42")).resolves.toEqual({ kind: "retry" });
+
+    const zero = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl: async () => new Response(JSON.stringify({ total: 0, data: [{ user_id: "11111" }] })),
+    });
+    await expect(zero.getSubscriberTotal("42")).resolves.toEqual({ kind: "ok", count: 0 });
+  });
 });

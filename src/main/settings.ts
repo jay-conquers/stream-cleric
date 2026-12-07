@@ -16,6 +16,7 @@ import {
   selectionFromPatch,
 } from "../shared/platform/selection";
 import { appearanceFrom } from "../shared/appearance";
+import { defaultOptionalCounts, optionalCountsFrom } from "../shared/optional-counts";
 import type { Settings } from "../shared/types";
 import { readPlatformSetup } from "./platform-setup";
 import { defaultConfigGuard, type ConfigGuard } from "../shared/config-guard";
@@ -36,6 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tabs: defaultTabs(),
   appearance: "dark",
   updateCheck: true,
+  optionalCounts: defaultOptionalCounts(),
 };
 
 export class SettingsStore {
@@ -162,6 +164,7 @@ export function mergeSettings(current: Settings, patch: Partial<Settings>): Sett
     tabs: tabsFromPatch(current.tabs ?? defaultTabs(), patch.tabs),
     appearance: appearanceFrom(patch.appearance !== undefined ? patch.appearance : current.appearance),
     updateCheck: typeof patch.updateCheck === "boolean" ? patch.updateCheck : current.updateCheck !== false,
+    optionalCounts: optionalCountsFrom(patch.optionalCounts, current.optionalCounts ?? defaultOptionalCounts()),
     windowBounds: patch.windowBounds !== undefined ? patch.windowBounds : current.windowBounds,
   };
   if (next.twitchClientId && !/^[a-zA-Z0-9]{10,80}$/.test(next.twitchClientId)) {

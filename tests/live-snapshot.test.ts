@@ -44,6 +44,22 @@ describe("live snapshot", () => {
     expect(applyLiveTemplate("{youtube.members}", snapshot)).toBe("");
   });
 
+  it("writes a subscriber and member total, including zero, and keeps it when viewers go stale", () => {
+    const snapshot = buildLiveSnapshot(draft({
+      twitch: { live: true, viewers: 3, followers: 2, subs: 0 },
+      youtube: { live: true, viewers: 1, members: 0 },
+      polledAt: { twitch: NOW, youtube: NOW },
+    }));
+    expect(snapshot.values["twitch.subs"]).toBe("0");
+    expect(snapshot.values["youtube.members"]).toBe("0");
+    expect(JSON.stringify(snapshot)).not.toContain("11111");
+    const stale = noteFailedPoll(snapshot, "twitch", NOW + LIVE_STALE_MS);
+    expect(stale.values["twitch.subs"]).toBe("0");
+    expect(stale.values).not.toHaveProperty("twitch.viewers");
+    expect(stale.values).not.toHaveProperty("twitch.followers");
+    expect(stale.values["youtube.members"]).toBe("0");
+  });
+
   it("substitutes a known value, an absent value, and a known empty track", () => {
     const snapshot = buildLiveSnapshot(draft({ soundtimersTrack: "" }));
     expect(applyLiveTemplate("Now {twitch.game|Offline}", snapshot)).toBe("Now Science & Technology");

@@ -354,6 +354,46 @@ describe("live feed", () => {
     expect(SUBSCRIBER_POLL_MS).toBe(60 * 60 * 1000);
   });
 
+  it("keeps an optional count across a viewer poll and drops it only when that count is cleared", () => {
+    const subs = applyLiveFact(emptyLiveFeed(), { type: "twitch-subs", count: 0 });
+    expect(subs.snapshot.values["twitch.subs"]).toBe("0");
+    const polled = applyLiveFact(subs, {
+      type: "twitch-poll",
+      ok: true,
+      now: NOW,
+      title: "Desk",
+      game: "Chat",
+      live: true,
+      viewers: 3,
+      startedAt: "2026-12-07T02:00:00.000Z",
+      followers: 2,
+    });
+    expect(polled.snapshot.values["twitch.subs"]).toBe("0");
+    expect(polled.snapshot.values["twitch.viewers"]).toBe("3");
+    const stale = applyLiveFact(polled, { type: "twitch-poll", ok: false, now: NOW + 3 * 60 * 1000 });
+    expect(stale.snapshot.values["twitch.subs"]).toBe("0");
+    expect(stale.snapshot.values).not.toHaveProperty("twitch.viewers");
+    expect(stale.snapshot.values).not.toHaveProperty("twitch.followers");
+    const cleared = applyLiveFact(stale, { type: "twitch-subs", clear: true });
+    expect(cleared.snapshot.values).not.toHaveProperty("twitch.subs");
+    expect(JSON.stringify(cleared.snapshot)).not.toContain("11111");
+
+    const members = applyLiveFact(emptyLiveFeed(), { type: "youtube-members", count: 7 });
+    const status = applyLiveFact(members, {
+      type: "youtube",
+      known: true,
+      live: true,
+      title: "Members only",
+      viewers: 4,
+      now: NOW,
+    });
+    expect(status.snapshot.values["youtube.members"]).toBe("7");
+    expect(status.snapshot.values["youtube.title"]).toBe("Members only");
+    const gone = applyLiveFact(status, { type: "youtube-members", clear: true });
+    expect(gone.snapshot.values).not.toHaveProperty("youtube.members");
+    expect(gone.snapshot.values["youtube.title"]).toBe("Members only");
+  });
+
   it("does not add a subscriber or member scope to the login everyone already completes", () => {
     expect(REQUIRED_SCOPES).not.toContain("channel:read:subscriptions");
     expect(YOUTUBE_OAUTH_SCOPE).not.toContain("youtube.channel-memberships.creator");

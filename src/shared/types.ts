@@ -1,4 +1,5 @@
 import type { Appearance } from "./appearance";
+import type { OptionalCountNotices, OptionalCountSettings } from "./optional-counts";
 import type { UpdateScreen } from "./app-update";
 import type { FeedToggles, NoticeKind } from "./feed-toggles";
 import type { SendTargets } from "./send-targets";
@@ -139,6 +140,11 @@ export interface Settings {
    */
   updateCheck: boolean;
   /**
+   * Optional subscriber and member counts. Both off until the streamer turns one on.
+   * Turning one on does not start a login.
+   */
+  optionalCounts: OptionalCountSettings;
+  /**
    * Panels removed from the top bar. Missing on older files, which show every tab.
    * Chat is never listed. This does not stop the bot, a connection, or an overlay.
    */
@@ -237,7 +243,8 @@ export type AppEvent =
   | { seq: number; type: "sound-timers"; soundTimers: SoundTimersSnapshot }
   | { seq: number; type: "sound-timer-play"; volume: number; mime: string; audioBase64: string }
   | { seq: number; type: "sound-timer-stop" }
-  | { seq: number; type: "app-update"; screen: UpdateScreen };
+  | { seq: number; type: "app-update"; screen: UpdateScreen }
+  | { seq: number; type: "optional-counts"; notices: OptionalCountNotices };
 
 export interface AppSnapshot {
   seq: number;
@@ -254,4 +261,6 @@ export interface AppSnapshot {
   version: string;
   /** Plain-language notes when a saved file could not be read. Empty when every file loaded. */
   fileNotices: string[];
+  /** Editor notes for the optional counts. Absent values stay on the fallback. */
+  optionalCountNotices: OptionalCountNotices;
 }

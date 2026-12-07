@@ -346,6 +346,12 @@ function registerIpc(runtime: Runtime): void {
   ipcMain.handle("app:update-restart", () => guard(() => requireUpdates().restart()));
   ipcMain.handle("app:update-auto", (_event, on: unknown) => guard(() => requireUpdates().setAutoCheck(on === true)));
   on("app:login", () => runtime.startLogin());
+  ipcMain.handle("app:allow-optional-count", (_event, which: unknown) =>
+    guard(async () => {
+      if (which !== "twitch" && which !== "youtube") throw new Error("That count cannot be allowed.");
+      return runtime.allowOptionalCount(which);
+    }),
+  );
   on("app:cancel-login", () => runtime.cancelLogin());
   on("app:logout", () => runtime.logout());
   ipcMain.handle("app:open-external", (_event, url: unknown) =>

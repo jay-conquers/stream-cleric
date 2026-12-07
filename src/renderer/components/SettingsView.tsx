@@ -15,6 +15,14 @@ import { SETTINGS_SECTIONS, TWITCH_SCOPE_REASONS, settingsFormDirty, settingsFor
 import { AlertOutputPicker } from "./AlertOutputPicker";
 import { ImportPanel } from "./ImportPanel";
 import { CheckRow } from "./CheckRow";
+import { OptionalCountPrompt, countEditorNote } from "./OptionalCountPrompt";
+import {
+  TWITCH_SUBS_SCOPE,
+  YOUTUBE_MEMBERS_SCOPE,
+  defaultOptionalNotices,
+  scopeGranted,
+  type OptionalCountNotices,
+} from "../../shared/optional-counts";
 import { TabPicker } from "./DeskTabs";
 import { PlatformPicker } from "./PlatformPicker";
 import { applyDocumentTheme } from "../appearance";
@@ -90,6 +98,9 @@ export function SettingsView({
   updateScreen = null,
   onUpdateAction,
   onOpenRelease,
+  youtubeScopes = [],
+  countNotices = defaultOptionalNotices(),
+  onAllowCount,
 }: {
   settings: Settings;
   auth: AuthState;
@@ -105,6 +116,9 @@ export function SettingsView({
   updateScreen?: UpdateScreen | null;
   onUpdateAction?: (action: "check" | "download" | "restart" | "auto", on?: boolean) => void;
   onOpenRelease?: (url: string) => void;
+  youtubeScopes?: readonly string[];
+  countNotices?: OptionalCountNotices;
+  onAllowCount?: (which: "twitch" | "youtube") => void;
 }) {
   const [clientId, setClientId] = useState(settings.twitchClientId);
   const [channel, setChannel] = useState(settings.twitchChannel);
@@ -306,6 +320,19 @@ export function SettingsView({
     document.getElementById(`settings-section-${id}`)?.scrollIntoView({ block: "start" });
   }
 
+  const twitchCountNote = countEditorNote({
+    key: "twitch.subs",
+    wanted: twitchOn && settings.optionalCounts.twitchSubs,
+    granted: scopeGranted(auth.scopes, TWITCH_SUBS_SCOPE),
+    notice: countNotices.twitch,
+  });
+  const youtubeCountNote = countEditorNote({
+    key: "youtube.members",
+    wanted: youtubeOn && settings.optionalCounts.youtubeMembers,
+    granted: scopeGranted(youtubeScopes, YOUTUBE_MEMBERS_SCOPE),
+    notice: countNotices.youtube,
+  });
+
   return (
     <section ref={rootRef} className="settings" data-testid="settings">
       <div className="settings-inner">
@@ -413,6 +440,17 @@ export function SettingsView({
                       </>
                     )}
                   </div>
+                  <CheckRow
+                    id="settings-twitch-subs"
+                    setting="optionalCounts.twitchSubs"
+                    checked={settings.optionalCounts.twitchSubs}
+                    onChange={(on) => {
+                      void onSave({ optionalCounts: { ...settings.optionalCounts, twitchSubs: on } });
+                    }}
+                  >
+                    Read Twitch subscriber count
+                  </CheckRow>
+                  {twitchCountNote ? <OptionalCountPrompt note={twitchCountNote} onAllow={onAllowCount} /> : null}
                 </div>
               ) : null}
 
@@ -436,6 +474,17 @@ export function SettingsView({
                       }}
                     />
                   </Field>
+                  <CheckRow
+                    id="settings-youtube-members"
+                    setting="optionalCounts.youtubeMembers"
+                    checked={settings.optionalCounts.youtubeMembers}
+                    onChange={(on) => {
+                      void onSave({ optionalCounts: { ...settings.optionalCounts, youtubeMembers: on } });
+                    }}
+                  >
+                    Read YouTube member count
+                  </CheckRow>
+                  {youtubeCountNote ? <OptionalCountPrompt note={youtubeCountNote} onAllow={onAllowCount} /> : null}
                 </div>
               ) : null}
 

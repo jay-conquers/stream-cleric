@@ -40,6 +40,7 @@ const api: StreamClericApi = {
   updateRestart: () => ipcRenderer.invoke("app:update-restart"),
   setUpdateCheck: (on) => ipcRenderer.invoke("app:update-auto", on),
   startLogin: () => ipcRenderer.invoke("app:login"),
+  allowOptionalCount: (which) => ipcRenderer.invoke("app:allow-optional-count", which),
   cancelLogin: () => ipcRenderer.invoke("app:cancel-login"),
   logout: () => ipcRenderer.invoke("app:logout"),
   openExternal: (url) => ipcRenderer.invoke("app:open-external", url),
