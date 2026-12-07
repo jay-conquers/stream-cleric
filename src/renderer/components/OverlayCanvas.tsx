@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent as ReactChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { LiveValueKey } from "../../shared/live-snapshot";
 import type { ResolvedLayout, ResolvedWidget, WidgetTransform } from "../../shared/overlay-layout";
 import { MAX_WIDGETS } from "../../shared/overlay-layout";
@@ -16,6 +16,9 @@ import {
   commitNumber,
   emptyHistory,
   fitScale,
+  INSPECTOR_FIELDS,
+  INSPECTOR_STEP_MS,
+  inspectorFieldText,
   layerOrder,
   nudgeTransform,
   overlayKeyAction,
@@ -28,6 +31,8 @@ import {
   rotateTransform,
   sameTransform,
   snapBox,
+  stepNumberText,
+  syncInspectorFields,
   undoEdit,
   widgetLabel,
   type EditorHistory,
@@ -37,6 +42,26 @@ import {
   type ZMove,
   type GuideLine,
 } from "../../shared/overlay-editor";
+
+const TYPED_INPUTS = new Set([
+  "insertText",
+  "insertCompositionText",
+  "insertFromPaste",
+  "insertFromDrop",
+  "insertFromYank",
+  "deleteContentBackward",
+  "deleteContentForward",
+  "deleteByCut",
+  "deleteByDrag",
+  "historyUndo",
+  "historyRedo",
+]);
+
+function typedInspectorInput(event: ReactChangeEvent<HTMLInputElement>): boolean {
+  const native = event.nativeEvent;
+  if (!("inputType" in native)) return false;
+  return TYPED_INPUTS.has(String((native as InputEvent).inputType));
+}
 
 const HANDLES: { id: ResizeHandle; label: string }[] = [
   { id: "nw", label: "Resize from the top left" },
@@ -147,6 +172,11 @@ export function OverlayCanvas({
   const [view, setView] = useState({ width: 0, height: 0 });
   const [history, setHistory] = useState<EditorHistory>(emptyHistory());
   const [fields, setFields] = useState<Record<NumberField, string>>({ x: "", y: "", width: "", height: "", rotation: "" });
+  const dirtyFields = useRef<Set<NumberField>>(new Set());
+  const pendingFields = useRef<Partial<Record<NumberField, number>>>({});
+  const fieldNodes = useRef<Partial<Record<NumberField, HTMLInputElement | null>>>({});
+  const commitTimers = useRef<Partial<Record<NumberField, number>>>({});
+  const trackedSelection = useRef(initialSelectedId);
   const [packageUrl, setPackageUrl] = useState("");
   const [packageHash, setPackageHash] = useState("");
   const historyRef = useRef(history);
@@ -166,7 +196,10 @@ export function OverlayCanvas({
 
   const selected = layout.widgets.find((widget) => widget.id === selectedId) ?? null;
   const shown = draft ?? selected?.transform ?? null;
+  const shownKey = shown ? `${shown.x}\n${shown.y}\n${shown.width}\n${shown.height}\n${shown.rotation}` : "";
   const movable = selected ? canMoveWidget(selected) : false;
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
 
   useEffect(() => {
     if (layoutId.current === layout.id) return;
@@ -191,29 +224,54 @@ export function OverlayCanvas({
     return () => observer.disconnect();
   }, []);
 
+  useEffect(() => () => {
+    for (const timer of Object.values(commitTimers.current)) {
+      if (timer) window.clearTimeout(timer);
+    }
+  }, []);
+
+  // Sync from the numbers. A poll replaces the transform object without changing them.
   useEffect(() => {
     if (!shown) return;
-    setFields({
-      x: String(shown.x),
-      y: String(shown.y),
-      width: String(shown.width),
-      height: String(shown.height),
-      rotation: String(shown.rotation),
-    });
-  }, [shown]);
+    if (trackedSelection.current !== selectedId) {
+      trackedSelection.current = selectedId;
+      dirtyFields.current.clear();
+      pendingFields.current = {};
+      for (const timer of Object.values(commitTimers.current)) {
+        if (timer) window.clearTimeout(timer);
+      }
+      commitTimers.current = {};
+      setFields(inspectorFieldText(shown));
+      return;
+    }
+    const blocked = new Set<NumberField>();
+    for (const field of INSPECTOR_FIELDS) {
+      const node = fieldNodes.current[field];
+      if (node && document.activeElement === node) blocked.add(field);
+      const waiting = pendingFields.current[field];
+      if (waiting !== undefined) {
+        if (waiting === shown[field]) delete pendingFields.current[field];
+        else blocked.add(field);
+      }
+      if (dirtyFields.current.has(field)) blocked.add(field);
+    }
+    setFields((current) => syncInspectorFields(current, shown, blocked));
+  }, [shownKey, selectedId]);
 
   function remember(next: EditorHistory): void {
     historyRef.current = next;
     setHistory(next);
   }
 
-  async function commitChange(widgetId: string, before: WidgetTransform, after: WidgetTransform): Promise<void> {
-    if (sameTransform(before, after)) return;
+  async function commitChange(widgetId: string, before: WidgetTransform, after: WidgetTransform): Promise<boolean> {
+    if (sameTransform(before, after)) return true;
     try {
       await onCommit(widgetId, after);
       remember(recordEdit(historyRef.current, { kind: "transform", widgetId, before, after }));
+      return true;
     } catch {
       // The saved layout is unchanged. The box snaps back to it.
+      return false;
     }
   }
 
@@ -424,20 +482,62 @@ export function OverlayCanvas({
     window.addEventListener("pointerup", up);
   }
 
-  function commitField(field: NumberField): void {
-    if (!selected) return;
-    const next = commitNumber(selected.transform, field, fields[field], !movable);
+  function commitField(field: NumberField, raw: string): void {
+    const timer = commitTimers.current[field];
+    if (timer) window.clearTimeout(timer);
+    delete commitTimers.current[field];
+    const widget = selectedRef.current;
+    if (!widget) return;
+    const base = widget.transform;
+    const next = commitNumber(base, field, raw, !canMoveWidget(widget));
     if (!next) {
-      setFields({
-        x: String(selected.transform.x),
-        y: String(selected.transform.y),
-        width: String(selected.transform.width),
-        height: String(selected.transform.height),
-        rotation: String(selected.transform.rotation),
-      });
+      dirtyFields.current.delete(field);
+      const fallback = pendingFields.current[field] ?? base[field];
+      setFields((current) => ({ ...current, [field]: String(fallback) }));
       return;
     }
-    void commitChange(selected.id, selected.transform, next);
+    dirtyFields.current.delete(field);
+    if (pendingFields.current[field] === next[field]) {
+      setFields((current) => ({ ...current, [field]: String(next[field]) }));
+      return;
+    }
+    pendingFields.current[field] = next[field];
+    setFields((current) => ({ ...current, [field]: String(next[field]) }));
+    void commitChange(widget.id, base, next).then((saved) => {
+      if (saved || pendingFields.current[field] !== next[field]) return;
+      delete pendingFields.current[field];
+      dirtyFields.current.delete(field);
+      const current = selectedRef.current;
+      if (!current || current.id !== widget.id) return;
+      setFields((existing) => ({ ...existing, [field]: String(current.transform[field]) }));
+    });
+  }
+
+  function changeField(field: NumberField, event: ReactChangeEvent<HTMLInputElement>): void {
+    const value = event.target.value;
+    dirtyFields.current.add(field);
+    setFields((current) => ({ ...current, [field]: value }));
+    if (typedInspectorInput(event)) return;
+    const existing = commitTimers.current[field];
+    if (existing) window.clearTimeout(existing);
+    commitTimers.current[field] = window.setTimeout(() => {
+      delete commitTimers.current[field];
+      commitField(field, value);
+    }, INSPECTOR_STEP_MS);
+  }
+
+  function keyField(field: NumberField, event: ReactKeyboardEvent<HTMLInputElement>): void {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.currentTarget.blur();
+      return;
+    }
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    const step = Number(event.currentTarget.step);
+    const next = stepNumberText(event.currentTarget.value, event.key === "ArrowUp" ? 1 : -1, step);
+    if (next == null) return;
+    commitField(field, next);
   }
 
   async function changePresence(widget: ResolvedWidget, patch: { locked?: boolean; hidden?: boolean }): Promise<void> {
@@ -704,15 +804,13 @@ export function OverlayCanvas({
               {fieldLabel[field]}
               <input
                 type="number"
+                data-testid={`inspector-${field}`}
+                ref={(node) => { fieldNodes.current[field] = node; }}
                 value={fields[field]}
                 readOnly={!movable}
-                onChange={(event) => setFields((current) => ({ ...current, [field]: event.target.value }))}
-                onBlur={() => commitField(field)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.currentTarget.blur();
-                  }
-                }}
+                onChange={(event) => changeField(field, event)}
+                onBlur={(event) => commitField(field, event.currentTarget.value)}
+                onKeyDown={(event) => keyField(field, event)}
               />
             </label>
           ))}

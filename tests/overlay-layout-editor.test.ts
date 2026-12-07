@@ -37,6 +37,8 @@ import {
   rotateTransform,
   scaledTransform,
   snapBox,
+  stepNumberText,
+  syncInspectorFields,
   undoEdit,
   widgetLabel,
 } from "../src/shared/overlay-editor";
@@ -45,6 +47,8 @@ import {
   cardPercentsFromSpeech,
   layoutFrame,
   resolveLayout,
+  sameOverlayScreen,
+  type OverlayLayoutScreen,
   type WidgetTransform,
 } from "../src/shared/overlay-layout";
 import { normalizeBuiltinTts } from "../src/shared/tts-builtin";
@@ -208,6 +212,36 @@ describe("snap, rotation, stack, and resolution math", () => {
     expect(duplicatePlan({ type: "label", name: "Title", transform: box, z: 4 })).toMatchObject({
       ok: true, name: "Title copy", z: 5, transform: { x: 30, y: 64 },
     });
+  });
+
+  it("keeps an uncommitted inspector field and treats an identical screen as unchanged", () => {
+    const current = { x: "10", y: "20", width: "100", height: "80", rotation: "0" };
+    const same = syncInspectorFields(current, { ...BOX }, new Set(["x"]));
+    expect(same.x).toBe("10");
+    expect(same).toBe(current);
+    const typed = syncInspectorFields({ ...current, x: "42" }, { ...BOX }, new Set(["x"]));
+    expect(typed.x).toBe("42");
+    expect(typed.y).toBe("20");
+    expect(stepNumberText("10", 1, 1)).toBe("11");
+    expect(stepNumberText("10", -1, 1)).toBe("9");
+    expect(stepNumberText("", 1, 1)).toBeNull();
+    const screen: OverlayLayoutScreen = {
+      active: true,
+      layout: null,
+      layouts: [{ id: "main", name: "Main" }],
+      scenes: null,
+      liveValues: { "twitch.game": "Final Fantasy XI" },
+    };
+    const copy: OverlayLayoutScreen = {
+      layouts: [{ name: "Main", id: "main" }],
+      active: true,
+      scenes: null,
+      layout: null,
+      liveValues: { "twitch.game": "Final Fantasy XI" },
+    };
+    expect(sameOverlayScreen(screen, copy)).toBe(true);
+    expect(sameOverlayScreen(screen, { ...copy, active: false })).toBe(false);
+    expect(sameOverlayScreen(null, screen)).toBe(false);
   });
 });
 

@@ -178,6 +178,34 @@ export interface OverlayLayoutScreen {
   liveValues?: Partial<Record<LiveValueKey, string>>;
 }
 
+/** A poll can build a new object with the same numbers. That is not a change. */
+export function sameOverlayScreen(
+  left: OverlayLayoutScreen | null | undefined,
+  right: OverlayLayoutScreen | null | undefined,
+): boolean {
+  return samePlain(left, right);
+}
+
+function samePlain(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index += 1) {
+      if (!samePlain(left[index], right[index])) return false;
+    }
+    return true;
+  }
+  const a = left as Record<string, unknown>;
+  const b = right as Record<string, unknown>;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(b, key) || !samePlain(a[key], b[key])) return false;
+  }
+  return true;
+}
+
 export interface SceneQuery {
   sceneUuid?: string;
   sceneName?: string;

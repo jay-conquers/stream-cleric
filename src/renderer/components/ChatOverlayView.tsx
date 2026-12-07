@@ -18,7 +18,7 @@ import { cssFamily } from "../../shared/font-file";
 import { overlayLinks } from "../../shared/overlay-address";
 import { LIVE_DRAG_DEFAULT } from "../../shared/overlay-editor";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
-import type { OverlayLayoutScreen, ResolvedWidget, SceneMap, WidgetTransform } from "../../shared/overlay-layout";
+import { sameOverlayScreen, type OverlayLayoutScreen, type ResolvedWidget, type SceneMap, type WidgetTransform } from "../../shared/overlay-layout";
 import type { StackRow } from "../../shared/overlay-editor";
 import { OverlayScenePanel } from "./OverlayScenePanel";
 import { OverlayCanvas } from "./OverlayCanvas";
@@ -164,7 +164,7 @@ export function ChatOverlayView({
     let stop = false;
     const pull = () => {
       void bridge.overlayLayoutScreen().then((screen) => {
-        if (!stop) setLayoutScreen(screen);
+        if (!stop) setLayoutScreen((current) => (sameOverlayScreen(current, screen) ? current : screen));
       }).catch(() => undefined);
       void bridge.obsConnection().then((status) => {
         if (!stop) setObs(status);
