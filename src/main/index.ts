@@ -671,6 +671,13 @@ function registerIpc(runtime: Runtime): void {
   ipcMain.handle("app:overlay-layout-scenes", (_event, patch: unknown) =>
     guard(() => runtime.saveOverlayScenes(asScenes(patch))),
   );
+  ipcMain.handle("app:overlay-layout-primary", (_event, layoutId: unknown, platform: unknown) =>
+    guard(() => {
+      if (typeof layoutId !== "string" || !layoutId.trim()) throw new Error("That layout is not in this file.");
+      const primary = platform === "youtube" || platform === "kick" ? platform : "twitch";
+      return runtime.setOverlayPrimary(layoutId, primary);
+    }),
+  );
   ipcMain.handle("app:overlay-layout-everywhere", (_event, widgetId: unknown) =>
     guard(() => {
       if (typeof widgetId !== "string" || !widgetId.trim()) throw new Error("That widget is not on this layout.");

@@ -1,4 +1,7 @@
+import { useEffect, useRef, useState } from "react";
 import { ACTION_KIND_LABELS, ACTION_KINDS } from "../../shared/actions-form";
+import { insertLivePlaceholder, LIVE_INSERT_GROUPS, previewLiveLine } from "../../shared/live-feed";
+import type { LiveValueKey } from "../../shared/live-snapshot";
 import type { ResolvedWidget } from "../../shared/overlay-layout";
 import { isLibraryWidget } from "../../shared/overlay-widgets";
 
@@ -18,12 +21,14 @@ const TIMER_MODES = [
 
 export function OverlayWidgetSettings({
   widget,
+  liveValues,
   onSettings,
   onGoalReset,
   onTimer,
   onPickMedia,
 }: {
   widget: ResolvedWidget;
+  liveValues?: Partial<Record<LiveValueKey, string>>;
   onSettings: (patch: Record<string, unknown>) => Promise<void>;
   onGoalReset: () => Promise<void>;
   onTimer: (command: "start" | "pause" | "reset") => Promise<void>;
@@ -57,16 +62,14 @@ export function OverlayWidgetSettings({
               {GOAL_KINDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
-          <label>
-            Label
-            <input
-              key={`${widget.id}-label-${text(settings.label, "")}`}
-              type="text"
-              maxLength={80}
-              defaultValue={text(settings.label, "")}
-              onBlur={(event) => void onSettings({ label: event.target.value })}
-            />
-          </label>
+          <TemplateField
+            key={`${widget.id}-label`}
+            label="Label"
+            saved={text(settings.label, "")}
+            max={80}
+            liveValues={liveValues}
+            onCommit={(label) => onSettings({ label })}
+          />
           <label>
             Target
             <input
@@ -101,16 +104,14 @@ export function OverlayWidgetSettings({
       ) : null}
       {widget.type === "builtin.label" ? (
         <>
-          <label>
-            Text
-            <input
-              key={`${widget.id}-text-${text(settings.text, "Label")}`}
-              type="text"
-              maxLength={200}
-              defaultValue={text(settings.text, "Label")}
-              onBlur={(event) => void onSettings({ text: event.target.value })}
-            />
-          </label>
+          <TemplateField
+            key={`${widget.id}-text`}
+            label="Text"
+            saved={text(settings.text, "Label")}
+            max={200}
+            liveValues={liveValues}
+            onCommit={(value) => onSettings({ text: value })}
+          />
           <label>
             Color
             <input
@@ -272,4 +273,77 @@ function nextKinds(value: unknown, kind: string, checked: boolean): string[] {
   const current = kindList(value);
   if (checked) return current.includes(kind) ? current : [...current, kind];
   return current.filter((item) => item !== kind);
+}
+
+function TemplateField({
+  label,
+  saved,
+  max,
+  liveValues,
+  onCommit,
+}: {
+  label: string;
+  saved: string;
+  max: number;
+  liveValues?: Partial<Record<LiveValueKey, string>>;
+  onCommit: (value: string) => Promise<void>;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState(saved);
+  useEffect(() => {
+    setDraft(saved);
+  }, [saved]);
+  const preview = previewLiveLine(draft, liveValues ?? {});
+  const counts = draft.includes("{twitch.subs") || draft.includes("{youtube.members");
+  return (
+    <>
+      <label>
+        {label}
+        <input
+          ref={ref}
+          type="text"
+          maxLength={max}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={() => void onCommit(draft)}
+        />
+      </label>
+      <label>
+        Insert value
+        <select
+          aria-label={`Insert value into ${label}`}
+          value=""
+          onChange={(event) => {
+            const key = event.target.value;
+            const node = ref.current;
+            const start = node?.selectionStart ?? draft.length;
+            const end = node?.selectionEnd ?? start;
+            const next = insertLivePlaceholder(draft, key, start, end, max);
+            if (!next) return;
+            setDraft(next.text);
+            void onCommit(next.text);
+            requestAnimationFrame(() => {
+              const input = ref.current;
+              if (!input) return;
+              input.focus();
+              input.setSelectionRange(next.caret, next.caret);
+            });
+          }}
+        >
+          <option value="">Choose a value</option>
+          {LIVE_INSERT_GROUPS.map((group) => (
+            <optgroup key={group.label} label={group.label}>
+              {group.rows.map((row) => (
+                <option key={row.key} value={row.key} disabled={!row.insert}>{row.label}</option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </label>
+      <p className="form-note">Preview: {preview}</p>
+      {counts ? (
+        <p className="form-note">Subscriber count and member count stay on the fallback until you allow that read. Inserting one does not log you in.</p>
+      ) : null}
+    </>
+  );
 }

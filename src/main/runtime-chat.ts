@@ -188,8 +188,10 @@ export class RuntimeChat extends RuntimeCore {
     try {
       this.stream = await this.helix.getStreamInfo(state.userId);
       this.emit({ type: "stream", stream: this.stream });
+      if (this.stream) this.pushTwitch(this.stream, Date.now());
     } catch (err) {
       this.log.error("stream info failed", { message: redactError(err) });
+      this.pushLive({ type: "twitch-poll", ok: false, now: Date.now() });
       if (!quiet) throw err;
     } finally {
       this.noteSoundTimers();
@@ -669,6 +671,7 @@ export class RuntimeChat extends RuntimeCore {
     if (this.status.youtube.viewers === count) return;
     this.status = { ...this.status, youtube: { ...this.status.youtube, viewers: count } };
     this.emit({ type: "status", status: this.status });
+    this.pushYoutube();
   }
 
 
@@ -721,6 +724,7 @@ export class RuntimeChat extends RuntimeCore {
     this.disarmStreamPoll();
     this.stream = null;
     this.emit({ type: "stream", stream: null });
+    this.pushLive({ type: "twitch-logout" });
     this.noteSoundTimers();
   }
 
@@ -751,6 +755,7 @@ export class RuntimeChat extends RuntimeCore {
         this.armChatterPoll();
         this.armStreamPoll();
         void this.refreshViewers();
+        if (this.stream) this.pushTwitch(this.stream, Date.now());
       }
     } else {
       this.platforms.get("twitch")?.stop();
@@ -762,6 +767,7 @@ export class RuntimeChat extends RuntimeCore {
       if (this.auth.prompt) this.auth.cancel();
       this.status = { ...this.status, twitch: { state: "idle", detail: "Twitch is off.", viewers: null } };
       this.emit({ type: "status", status: this.status });
+      this.pushLive({ type: "twitch-logout" });
     }
     if (youtube) {
       const wasOff = this.status.youtube.detail === "YouTube is off.";
@@ -785,6 +791,7 @@ export class RuntimeChat extends RuntimeCore {
       };
       this.emit({ type: "status", status: this.status });
       this.host.bot?.service.setYoutubeLive({ live: false, known: false });
+      this.pushLive({ type: "youtube-logout" });
     }
     if (kick) {
       const wasOff = this.status.kick.detail === "Kick is off.";
@@ -793,10 +800,12 @@ export class RuntimeChat extends RuntimeCore {
         this.status = { ...this.status, kick: { ...this.status.kick, state: "idle", detail: "Connecting to Kick…" } };
         this.emit({ type: "status", status: this.status });
       }
+      this.pushKick();
     } else {
       this.platforms.get("kick")?.stop();
       this.status = { ...this.status, kick: { state: "idle", detail: "Kick is off.", viewers: null, account: this.status.kick.account } };
       this.emit({ type: "status", status: this.status });
+      this.pushLive({ type: "kick-logout" });
     }
     this.host.redeems?.setPlatformEnabled(twitch);
     this.host.chat?.refresh();

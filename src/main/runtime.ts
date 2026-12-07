@@ -311,6 +311,10 @@ export class Runtime extends RuntimeBot {
     return this.chat().saveOverlayScenes(patch);
   }
 
+  setOverlayPrimary(layoutId: string, platform: "twitch" | "youtube" | "kick"): Promise<OverlayLayoutScreen> {
+    return this.chat().setOverlayPrimary(layoutId, platform);
+  }
+
   useOverlayPositionEverywhere(widgetId: string): Promise<OverlayLayoutScreen> {
     return this.chat().useOverlayPositionEverywhere(widgetId);
   }

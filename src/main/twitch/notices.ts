@@ -2,6 +2,7 @@ import { TWITCH_EVENTSUB_URL } from "../../shared/eventsub-url";
 import { parseEventSubEnvelope } from "../../shared/eventsub";
 import { applyWordEmotes, type WordEmote } from "../../shared/word-emotes";
 import { filterWordEmotes, type EmoteFlags, type FeedToggles } from "../../shared/feed-toggles";
+import { readChannelUpdate } from "../../shared/live-feed";
 import { chatFromCheer, chatFromFollow, chatFromNotification, chatFromStreamStatus, modActionFromModerate } from "../../shared/parsers/eventsub-events";
 import { BITS_READ_SCOPE, MODERATE_READ_SCOPES } from "../../shared/scopes";
 import { redactError } from "../../shared/redact";
@@ -31,6 +32,9 @@ export class NoticeSocket {
       onCheerActive?: (active: boolean) => void;
       /** stream.online and stream.offline are subscribed only while actions are on. */
       actionsEnabled?: () => boolean;
+      /** channel.update is subscribed only while a layout file is on. It needs no new scope. */
+      layoutActive?: () => boolean;
+      onChannelUpdate?: (update: { title: string; category: string }) => void;
       log: { info: (message: string, extra?: Record<string, unknown>) => void; error: (message: string, extra?: Record<string, unknown>) => void };
     },
   ) {
@@ -118,6 +122,11 @@ export class NoticeSocket {
       if (message) this.deps.onChat(message);
       return;
     }
+    if (type === "channel.update") {
+      const update = readChannelUpdate(body);
+      if (update) this.deps.onChannelUpdate?.(update);
+      return;
+    }
     if (type === "channel.chat.notification") {
       const message = chatFromNotification(body, channel);
       if (!message) return;
@@ -190,6 +199,15 @@ export class NoticeSocket {
         )
       : false;
     this.deps.onCheerActive?.(cheer);
+    if (this.deps.layoutActive?.() === true) {
+      await this.trySubscribe(
+        "channel.update",
+        "2",
+        { broadcaster_user_id: broadcasterId },
+        sessionId,
+        "Twitch did not subscribe to channel updates. The category still refreshes on the minute poll.",
+      );
+    }
     if (this.deps.actionsEnabled?.() === true) {
       await this.trySubscribe(
         "stream.online",

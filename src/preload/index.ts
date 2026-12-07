@@ -110,6 +110,7 @@ const api: StreamClericApi = {
   showOverlayLayout: (layoutId) => ipcRenderer.invoke("app:overlay-layout-show", layoutId),
   copyOverlayLayout: () => ipcRenderer.invoke("app:overlay-layout-copy"),
   saveOverlayScenes: (patch) => ipcRenderer.invoke("app:overlay-layout-scenes", patch),
+  setOverlayPrimary: (layoutId, platform) => ipcRenderer.invoke("app:overlay-layout-primary", layoutId, platform),
   useOverlayPositionEverywhere: (widgetId) => ipcRenderer.invoke("app:overlay-layout-everywhere", widgetId),
   obsConnection: () => ipcRenderer.invoke("app:obs-connection"),
   saveObsConnection: (patch) => ipcRenderer.invoke("app:obs-connection-save", patch),

@@ -11,6 +11,7 @@ import {
   positionSharedWidget,
   resolveLayout,
   sceneLayoutMessage,
+  setLayoutPrimary,
   useSharedPositionOnEveryLayout,
   type OverlayLayoutFile,
   type WidgetTransform,
@@ -74,7 +75,13 @@ describe("overlay layout normalizer", () => {
     expect(documented.layouts[0]?.widgets[0]?.transform).toEqual({ x: 1632, y: 0, width: 288, height: 1080, rotation: 0 });
     expect(documented.layouts[0]?.widgets[0]?.settings).toEqual({ presetId: "default" });
     expect(documented.sharedWidgets).toEqual([]);
+    expect(documented.layouts[0]?.primaryPlatform).toBe("twitch");
     expect(documented.scenes).toEqual({ defaultLayoutId: "main", transition: "cut", fadeMs: 200, map: [] });
+    const youtube = setLayoutPrimary(documented, "main", "youtube");
+    expect(youtube.layouts[0]?.primaryPlatform).toBe("youtube");
+    expect(resolveLayout(youtube, "main")?.primaryPlatform).toBe("youtube");
+    const junk = ready({ version: 1, layouts: [{ id: "main", name: "Main", widgets: [], primaryPlatform: "mixer" }] });
+    expect(junk.layouts[0]?.primaryPlatform).toBe("twitch");
     expect(normalizeOverlayLayout(documented)).toEqual({ ok: true, file: documented });
 
     const blank = ready({ version: 1, layouts: [{ id: "main", name: "Main", widgets: [] }] });

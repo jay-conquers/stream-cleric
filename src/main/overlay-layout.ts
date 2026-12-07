@@ -9,6 +9,7 @@ import {
   buildAdoptedLayout,
   cardPercentsFromSpeech,
   duplicateLayout,
+  setLayoutPrimary,
   layoutFrame,
   layoutIdForScene,
   layoutMessage,
@@ -189,6 +190,11 @@ export class OverlayLayouts {
       target.z = Math.round(row.z);
     }
     return this.persist(next);
+  }
+
+  async setPrimary(layoutId: string, platform: OverlayLayout["primaryPlatform"]): Promise<OverlayLayoutScreen> {
+    const loaded = this.ready();
+    return this.persist(setLayoutPrimary(loaded, layoutId, platform));
   }
 
   async setCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<OverlayLayoutScreen> {

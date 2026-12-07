@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
+import type { LivePlatform } from "../../shared/live-snapshot";
 import type { SceneMap } from "../../shared/overlay-layout";
 
 /**
@@ -10,9 +11,11 @@ export function OverlayScenePanel({
   url,
   layouts,
   activeId,
+  primaryPlatform,
   scenes,
   obs,
   onShowLayout,
+  onPrimary,
   onCopyLayout,
   onScenes,
   onSaveObs,
@@ -20,9 +23,11 @@ export function OverlayScenePanel({
   url: string;
   layouts: { id: string; name: string }[];
   activeId: string;
+  primaryPlatform: LivePlatform;
   scenes: SceneMap;
   obs: ObsConnectionPublic | null;
   onShowLayout: (layoutId: string) => Promise<void>;
+  onPrimary: (platform: LivePlatform) => Promise<void>;
   onCopyLayout: () => Promise<void>;
   onScenes: (patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneMap["map"] }) => Promise<void>;
   onSaveObs: (patch: { host?: string; port?: number; password?: string; connect?: boolean; allowRemote?: boolean }) => Promise<void>;
@@ -66,6 +71,23 @@ export function OverlayScenePanel({
         </label>
         <button type="button" className="ghost" onClick={() => void onCopyLayout()}>Duplicate layout</button>
       </div>
+      <label>
+        Primary platform
+        <select
+          aria-label="Primary platform"
+          value={primaryPlatform}
+          onChange={(event) => {
+            const value = event.target.value;
+            const platform: LivePlatform = value === "youtube" || value === "kick" ? value : "twitch";
+            void onPrimary(platform);
+          }}
+        >
+          <option value="twitch">Twitch</option>
+          <option value="youtube">YouTube</option>
+          <option value="kick">Kick</option>
+        </select>
+      </label>
+      <p className="form-note">When two platforms are live, the combined category uses this platform. A chip that must stay on one site uses that site's own placeholder.</p>
       <p className="form-note">The unpinned source shows this layout until OBS changes the program scene.</p>
       <div className="file-row">
         <label>

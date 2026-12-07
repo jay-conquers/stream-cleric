@@ -253,6 +253,7 @@ describe("package shell", () => {
         grid: 8,
         snap: false,
         guides: false,
+        primaryPlatform: "twitch",
         widgets: [{
           id: randomUUID(),
           type: "example.goal-bar",

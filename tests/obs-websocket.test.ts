@@ -471,6 +471,7 @@ describe("scene panel", () => {
       url: "http://127.0.0.1:4777/overlay",
       layouts: [{ id: "main", name: "Main" }, { id: "brb", name: "Main copy" }],
       activeId: "main",
+      primaryPlatform: "twitch",
       scenes: {
         defaultLayoutId: "main",
         transition: "cut",
@@ -492,11 +493,13 @@ describe("scene panel", () => {
         notice: "",
       },
       onShowLayout: async () => undefined,
+      onPrimary: async () => undefined,
       onCopyLayout: async () => undefined,
       onScenes: async () => undefined,
       onSaveObs: async () => undefined,
     }));
     expect(html).toContain("Duplicate layout");
+    expect(html).toContain("Primary platform");
     expect(html).toContain("Allow a host that is not this computer");
     expect(html).toContain("Password saved");
     expect(html).toContain("Save OBS connection");
@@ -512,9 +515,11 @@ describe("scene panel", () => {
       url: "http://127.0.0.1:4777/overlay",
       layouts: [{ id: "main", name: "Main" }],
       activeId: "main",
+      primaryPlatform: "youtube",
       scenes: { defaultLayoutId: "main", transition: "fade", fadeMs: 200, map: [] },
       obs: null,
       onShowLayout: async () => undefined,
+      onPrimary: async () => undefined,
       onCopyLayout: async () => undefined,
       onScenes: async () => undefined,
       onSaveObs: async () => undefined,

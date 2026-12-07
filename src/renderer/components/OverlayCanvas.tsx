@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import type { LiveValueKey } from "../../shared/live-snapshot";
 import type { ResolvedLayout, ResolvedWidget, WidgetTransform } from "../../shared/overlay-layout";
 import { MAX_WIDGETS } from "../../shared/overlay-layout";
 import { LIBRARY_WIDGET_TYPES, isLibraryWidget, libraryWidgetName } from "../../shared/overlay-widgets";
@@ -79,6 +80,7 @@ export function OverlayCanvas({
   onAdd,
   onRemove,
   onRestore,
+  liveValues,
   onSettings,
   onGoalReset,
   onTimer,
@@ -115,6 +117,7 @@ export function OverlayCanvas({
   onAdd?: (type: string) => Promise<ResolvedWidget | null>;
   onRemove?: (widgetId: string) => Promise<void>;
   onRestore?: (widget: ResolvedWidget) => Promise<void>;
+  liveValues?: Partial<Record<LiveValueKey, string>>;
   onSettings?: (widgetId: string, settings: Record<string, unknown>) => Promise<Record<string, unknown> | void>;
   onGoalReset?: (widgetId: string) => Promise<void>;
   onTimer?: (widgetId: string, command: "start" | "pause" | "reset") => Promise<void>;
@@ -720,6 +723,7 @@ export function OverlayCanvas({
       {selected && isLibraryWidget(selected.type) ? (
         <OverlayWidgetSettings
           widget={selected}
+          liveValues={liveValues}
           onSettings={(patch) => commitSettings(selected, patch)}
           onGoalReset={async () => {
             if (!onGoalReset) return;

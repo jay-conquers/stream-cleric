@@ -170,6 +170,7 @@ window.__layoutSpeechFrame = true;
   var previewAlertTimer = 0;
   var timerRows = {};
   var nowPlaying = { timerId: "", name: "" };
+  var liveLabels = {};
   var streamOnlineAt = 0;
   var timerClock = null;
   var hostTypes = { "builtin.chat": 1, "builtin.alerts": 1, "builtin.speech": 1 };
@@ -243,6 +244,10 @@ window.__layoutSpeechFrame = true;
     }
     return line;
   }
+  function liveLabel(widget, fallback) {
+    if (liveLabels && Object.prototype.hasOwnProperty.call(liveLabels, widget.id)) return String(liveLabels[widget.id]);
+    return fallback;
+  }
   function fillText(el, text, size) {
     el.textContent = text;
     el.style.color = "#ffffff";
@@ -257,7 +262,7 @@ window.__layoutSpeechFrame = true;
   function fillWidget(el, widget, videoSlot) {
     var s = widget.settings || {};
     if (widget.type === "builtin.label") {
-      el.textContent = typeof s.text === "string" ? s.text : "Label";
+      el.textContent = liveLabel(widget, typeof s.text === "string" ? s.text : "Label");
       el.style.color = typeof s.color === "string" ? s.color : "#ffffff";
       el.style.fontSize = (Number(s.size) || 48) + "px";
       el.style.fontFamily = typeof s.fontFamily === "string" ? s.fontFamily : "sans-serif";
@@ -270,7 +275,9 @@ window.__layoutSpeechFrame = true;
       return;
     }
     if (widget.type === "builtin.goal") {
-      var label = typeof s.label === "string" && s.label ? s.label + " " : "";
+      var rawLabel = typeof s.label === "string" ? s.label : "";
+      var labelText = liveLabel(widget, rawLabel);
+      var label = labelText ? labelText + " " : "";
       fillText(el, label + String(goalNumber(widget)) + " / " + String(s.target || 0), 42);
       el.style.fontFamily = "sans-serif";
       return;
@@ -619,6 +626,11 @@ window.__layoutSpeechFrame = true;
     if (payload && payload.type === "timers" && payload.rows) {
       timerRows = {};
       for (var t = 0; t < payload.rows.length; t++) timerRows[payload.rows[t].id] = payload.rows[t];
+      paintBuiltins(shownLayout);
+      return;
+    }
+    if (payload && payload.type === "live-text" && payload.labels && typeof payload.labels === "object") {
+      liveLabels = payload.labels;
       paintBuiltins(shownLayout);
       return;
     }

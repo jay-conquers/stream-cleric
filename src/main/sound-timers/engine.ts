@@ -53,6 +53,8 @@ export interface SoundTimerEngineDeps {
   guard?: ConfigGuard;
   random?: () => number;
   readFile?: (filePath: string) => Promise<LoadedSound>;
+  /** The name on the now-playing line. Empty means nothing is playing. Never a path. */
+  onCue?: (cue: { timerId: string; name: string }) => void;
 }
 
 /**
@@ -308,6 +310,7 @@ export class SoundTimerEngine {
     const name = scrubPublicText(timer?.name ?? "", 80);
     this.overlayCue = name ? { timerId, name } : null;
     this.deps.server.sendLayout({ type: "now-playing", timerId, name }, "all");
+    this.deps.onCue?.({ timerId, name });
   }
 
   private playInApp(sound: LoadedSound, timerId: string): void {
@@ -332,6 +335,7 @@ export class SoundTimerEngine {
     if (!timerId || !this.overlayCue || this.overlayCue.timerId === timerId) {
       this.overlayCue = null;
       this.deps.server.sendLayout({ type: "now-playing", timerId: timerId ?? "", name: "" }, "all");
+      this.deps.onCue?.({ timerId: timerId ?? "", name: "" });
     }
     if (timerId && this.appTimerId !== timerId) return;
     this.appTimerId = "";

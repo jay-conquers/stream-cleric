@@ -20,6 +20,8 @@ export interface KickConnectionDeps {
   onChat?: (line: KickChatLine) => void;
   onModeration?: (line: KickModerationLine) => void;
   onLive?: (line: KickLiveLine) => void;
+  /** The 60-second channel read failed. The next poll tries again. */
+  onIdentityFailed?: () => void;
   /** Follows, subscriptions, and gifted subs. Ignored while this returns false. */
   onNotice?: (line: KickNoticeLine) => void;
   /** True only while actions are on. The base chat, live, and ban subscriptions do not use this. */
@@ -44,13 +46,13 @@ export class KickConnection {
   private poll: ReturnType<typeof setInterval> | null = null;
   private detail = "Kick is off.";
   private state: "idle" | "connecting" | "connected" | "reconnecting" | "error" = "idle";
-  private identity: { userId: string; login: string; slug: string; title: string; category: string; categoryId: string; live: boolean; viewers: number | null } | null = null;
+  private identity: { userId: string; login: string; slug: string; title: string; category: string; categoryId: string; live: boolean; viewers: number | null; startedAt: string } | null = null;
   private subscribed = false;
   private actionEventsOn = false;
 
   constructor(private readonly deps: KickConnectionDeps) {}
 
-  snapshot(): { detail: string; state: KickConnection["state"]; account: string | null; userId: string | null; live: boolean; liveKnown: boolean; viewers: number | null; title: string; category: string; categoryId: string } {
+  snapshot(): { detail: string; state: KickConnection["state"]; account: string | null; userId: string | null; live: boolean; liveKnown: boolean; viewers: number | null; title: string; category: string; categoryId: string; startedAt: string } {
     const tokens = this.deps.tokens();
     return {
       detail: this.detail,
@@ -64,6 +66,7 @@ export class KickConnection {
       title: this.identity?.title ?? "",
       category: this.identity?.category ?? "",
       categoryId: this.identity?.categoryId ?? "",
+      startedAt: this.identity?.startedAt ?? "",
     };
   }
 
@@ -399,7 +402,7 @@ export class KickConnection {
       this.remember(who);
       this.deps.onLive?.({ live: who.live, title: who.title, broadcasterId: who.userId, channelSlug: who.slug });
     } catch {
-      // The next poll tries again. Chat still arrives on the relay.
+      this.deps.onIdentityFailed?.();
     }
   }
 
@@ -431,6 +434,7 @@ export class KickConnection {
       categoryId: who.categoryId,
       live: who.live,
       viewers: who.viewers,
+      startedAt: who.startedAt,
     };
   }
 
