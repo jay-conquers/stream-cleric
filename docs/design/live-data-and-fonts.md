@@ -1,6 +1,6 @@
 # Live stream data and user fonts
 
-Status: draft, for review. Nothing here is accepted.
+Status: accepted. The decisions at the end are the ones to build.
 
 This document does not change the app. It was read against Stream Cleric 0.18.0 on 7 December 2026, at main `6f018dc` (`6f018dcb79f7d6cbd93328943757b6002f402496`). The app stays AGPL-3.0-only. Defaults stay generic. No channel name, portrait, or font ships with the app.
 
@@ -15,7 +15,7 @@ The app already holds the connections. Twitch, YouTube, Kick, OBS, and Sound Tim
 
 ## Goal
 
-A label can say `{twitch.game|Offline}` and show the current Twitch category, or the word Offline when the desk does not know it. The same mechanism covers the other values a bottom bar, a goal, or a third-party widget usually wants. The desk fills them from connections it already has. A new scope is a last resort, called out below, and this draft recommends none.
+A label can say `{twitch.game|Offline}` and show the current Twitch category, or the word Offline when the desk does not know it. The same mechanism covers the other values a bottom bar, a goal, or a third-party widget usually wants. The desk fills them from connections it already has. Two counts need a scope the login does not ask for today. Those scopes are optional. A streamer who never uses the counts is never sent through login again.
 
 A streamer can install a TTF, OTF, WOFF, or WOFF2 file and pick it on every text widget. A layout export includes the font bytes only after the streamer says the font may be redistributed. That box starts unchecked. The app does not judge the license. The owner's own fonts are not defaults and are not bundled.
 
@@ -76,7 +76,7 @@ The snapshot has no access token, no refresh token, no client secret, no broadca
 
 ### Inventory
 
-"New scope" means a scope that is not in `REQUIRED_SCOPES`, `YOUTUBE_OAUTH_SCOPE`, or `KICK_SCOPES` today. Adding one forces a fresh login. Refresh does not grant it. This draft adds none.
+"New scope" means a scope that is not in `REQUIRED_SCOPES`, `YOUTUBE_OAUTH_SCOPE`, or `KICK_SCOPES` today. The every-login list stays as it is. The two optional scopes below are requested only after the streamer clicks Allow. A token refresh does not add a scope the login never asked for.
 
 | Key | What it is | Where it comes from | Scope | New scope | How it updates |
 |---|---|---|---|---|---|
@@ -88,7 +88,7 @@ The snapshot has no access token, no refresh token, no client secret, no broadca
 | `twitch.followers` | Follower total | Get Channel Followers `total` | `moderator:read:followers` | no | The same 60s Twitch poll, one extra call. A follow event may refresh it once, debounced. |
 | `twitch.latestFollower` | Display name | `channel.follow` | `moderator:read:followers` | no | The event. Empty until the first follow this session. |
 | `twitch.latestSub` | Display name of the latest sub, resub, or gift | `channel.chat.notification` | `user:read:chat` | no | The event |
-| `twitch.subs` | Subscriber count | Get Broadcaster Subscriptions | `channel:read:subscriptions` | **yes** | Not in this design. The value does not exist. |
+| `twitch.subs` | Subscriber count, the response `total` only | Get Broadcaster Subscriptions, `first=1`, no `user_id` | `channel:read:subscriptions` | **yes, optional** | At most once an hour, and only after the streamer allows it. See Optional counts. |
 | `twitch.latestCheer` | Display name | `channel.cheer`, or the IRC bits tag until that subscription is up | `bits:read` | no | The event |
 | `twitch.latestCheerAmount` | Scrubbed amount, such as `100 bits` | The same event | `bits:read` | no | The event |
 | `twitch.topCheerer` | Display name of the largest cheer this stream | The cheers already received | `bits:read` | no | Recomputed from those events. Cleared on `stream.online`. |
@@ -101,7 +101,7 @@ The snapshot has no access token, no refresh token, no client secret, no broadca
 | `youtube.viewers` | Concurrent viewers | `videos.list` `liveStreamingDetails` | `youtube.force-ssl` | no | At most once a minute, and only while live. Skipped when the quota meter is low, backing off, or exhausted. |
 | `youtube.uptime` | Time since the broadcast's actual start, when that read included it | The broadcast the desk already fetched | `youtube.force-ssl` | no | Same cadence as the viewers read. Absent when not live. |
 | `youtube.subscribers` | Subscriber count | `channels.list` `part=statistics` `mine=true` (1 unit) | the existing `youtube.force-ssl` token, if Google accepts it | no | At most once an hour. A 403 leaves the value absent. No scope is added to make it succeed. |
-| `youtube.members` | Member count | Members API | a memberships scope we do not request | **yes** | Not in this design. |
+| `youtube.members` | Member count, `pageInfo.totalResults` only | `members.list`, one page, `maxResults=1` | `youtube.channel-memberships.creator` | **yes, optional** | At most once an hour, and only after the streamer allows it. Often unavailable. See Optional counts. |
 | `youtube.latestMember` | Display name | Live chat membership notice | the existing chat read | no | The event |
 | `youtube.latestSuperChat` | Display name | Live chat super chat notice | the existing chat read | no | The event |
 | `youtube.latestSuperChatAmount` | Scrubbed amount | The same notice | the existing chat read | no | The event |
@@ -130,6 +130,48 @@ Helix rate limits are a point bucket per client id, per user, per minute. Twitch
 
 YouTube's default quota is the 10,000 units already coded. A viewers read once a minute for a four-hour stream is on the order of a few hundred units. The quota meter remains the authority. When it says stop, the viewers value stays at the last success and then becomes absent after three minutes, the same stale rule as below.
 
+### Optional counts
+
+`twitch.subs` and `youtube.members` are the two values that need a scope the current login does not request.
+
+| Count | Scope | Where it is documented |
+|---|---|---|
+| `twitch.subs` | `channel:read:subscriptions` | [Get Broadcaster Subscriptions](https://dev.twitch.tv/docs/api/reference/subscriptions/), read 7 December 2026. The user id on the token must be the broadcaster. The response `total` is the subscriber count. Passing `user_id` omits `total`, so the call does not pass it. |
+| `youtube.members` | `https://www.googleapis.com/auth/youtube.channel-memberships.creator` | [members.list](https://developers.google.com/youtube/v3/docs/members/list) and the [members resource](https://developers.google.com/youtube/v3/docs/members), both updated 3 December 2026 and read 7 December 2026. |
+
+These scopes are not added to `REQUIRED_SCOPES` or to `YOUTUBE_OAUTH_SCOPE`. The Twitch device-code login and the YouTube connect button keep requesting the scopes they request today. `missingScopes()` keeps comparing against `REQUIRED_SCOPES` only, so the existing "log in again" banner does not appear for a streamer who has never asked for a count. Chat, titles, categories, followers, and the rest of the desk keep working on the token they already have.
+
+The app asks in exactly two places, and both wait for a click:
+
+- The streamer inserts `{twitch.subs}` or `{youtube.members}`, or opens a layout or a package that already uses that key, and the current token does not include the scope.
+- Settings has two controls, both off by default: "Read Twitch subscriber count" and "Read YouTube member count."
+
+The Twitch line is: "Subscriber count needs permission to read your subscriber list. Everything else keeps working until you allow it."
+
+The YouTube line is: "Member count needs permission to read your channel members. Everything else keeps working until you allow it."
+
+An **Allow** button starts a login that asks for the existing scopes plus the one new scope. Closing or denying that prompt leaves the saved token where it was. The new token replaces the saved one only when it still contains every scope the saved token had. A YouTube response that drops `youtube.force-ssl` is discarded. A Twitch response that drops any scope the saved token had is discarded. Nothing in startup, and no package, starts this login by itself.
+
+Turning a Settings control off stops the poll and clears that count. It does not log the streamer out. Twitch and Google do not offer a way to drop one scope and keep the rest, so the permission can remain on the account until the streamer disconnects that platform. The overlay simply stops showing the number.
+
+The live overlay never shows the explanation. The placeholder fallback is what viewers see until a count exists. `{twitch.subs|—}` shows the em dash the streamer typed. An empty fallback shows nothing.
+
+What the count itself does:
+
+- **Not granted.** The value is absent. The editor shows the one line and Allow. The overlay shows the fallback.
+- **Twitch `total`, including 0.** That number is the value. A known zero is `"0"`, not the fallback.
+- **Twitch error, including a channel that cannot read subscriptions.** The value is absent. The editor says "Twitch did not return a subscriber count." The overlay shows the fallback. An error is not stored as zero.
+- **YouTube `pageInfo.totalResults`, including 0.** That number is the value.
+- **YouTube refuses.** The members resource says access is limited to creators who have a dedicated YouTube Partner Manager, and that the project has to be allowlisted by that manager. The scope does not go through Google's normal OAuth verification, so the consent screen can warn that the app is unverified for it. `members.list` also requires a channel that has memberships enabled, authorized by the owner or by someone who picked that channel and can view its revenue or manage its settings. A grant is not enough. A 403, or the memberships-not-enabled error, leaves the value absent immediately. The editor says "YouTube did not return a member count. Turning memberships on in Studio is not enough unless YouTube has allowed this app to read the member list." The overlay shows the fallback. The app does not retry that 403 on the hourly timer. The streamer can press Allow again later, or turn the Settings control off and on, to try once more.
+- **YouTube omits `totalResults`.** The value is absent, with the same editor line. The app does not add up `items`. A partial page is not a count.
+- **Rate limit, quota, or a 5xx.** The last successful number stays. The editor marks it stale. Three failed reads in a row, or a logout, clear it. The hourly timer does not speed up.
+
+The call is one page. Twitch uses `first=1`. YouTube uses `maxResults=1`. Both responses include other people's ids and names: Twitch `data[]` has `user_id`, `user_login`, and `user_name`, and YouTube `items[]` has the member's channel id, handle, and image URL. The desk reads `total` or `totalResults` and drops the rest before the body is logged and before the snapshot is built. The snapshot gains a decimal string and nothing else. Member and subscriber rows are not written to disk.
+
+The poll runs only while the Settings control is on, or while an open layout or an installed widget lists the key. It does not run for a streamer who never used the count. It does not run faster than once an hour. It uses the quota meter, and it does not start when the meter is low, backing off, or exhausted.
+
+A package that lists `live:twitch.subs` or `live:youtube.members` does not open the consent screen. The confirm screen adds a sentence: "Reads the subscriber count" or "Reads the member count. The count stays unknown until you allow it in Settings." The widget sees the key only after the streamer has allowed it and a read has succeeded.
+
 ### Combined values
 
 Per-platform keys always exist. Combined keys are only the five in the table: `live`, `title`, `game`, `viewers`, `uptime`.
@@ -146,7 +188,7 @@ Three states, and they are not the same:
 
 - **Unknown.** The desk has no successful read, the platform is logged out, OBS is disconnected, or the platform has no such field. The placeholder uses its fallback. There is no em dash invented by the app. A fallback of empty shows nothing.
 - **Offline.** The platform has answered and is not live. `{twitch.viewers}`, `{twitch.uptime}`, `{kick.viewers}`, `{kick.uptime}`, `{youtube.viewers}`, and `{youtube.uptime}` are absent. `{twitch.title}`, `{twitch.game}`, `{kick.title}`, and `{kick.game}` still show the channel's saved title and category, because those endpoints return them while offline. `{youtube.title}` is absent while no broadcast is live, because the title we have is the broadcast's.
-- **Stale.** A later poll failed. The last successful title, category, and counts stay for three minutes. After that, viewers, uptime, and live fall back to absent. Title and category stay until a successful read replaces them, because a failed poll is not evidence that the channel cleared its category. The editor's preview marks a stale value, the overlay does not flash empty at the first failure.
+- **Stale.** A later poll failed. The last successful title, category, follower total, and viewer counts stay for three minutes. After that, viewers, uptime, and live fall back to absent. Title and category stay until a successful read replaces them, because a failed poll is not evidence that the channel cleared its category. The editor's preview marks a stale value, the overlay does not flash empty at the first failure. `twitch.subs` and `youtube.members` follow the hourly rule in Optional counts instead of this three-minute one.
 
 `soundtimers.track` is the empty string when no timer is playing. That is a known answer. The fallback is not used. A fallback on that key is used only when Sound Timers has never reported, which is the unknown state at startup before the first message.
 
@@ -183,7 +225,7 @@ The label settings, and the goal label, gain an **Insert value** menu. It is gro
 
 Under the field, one line shows the preview: `Preview: Science & Technology`, or `Preview: Offline` when the fallback is what would be drawn. The canvas draws the same string. The preview uses the live snapshot. It does not invent sample data when the snapshot has a real value. When the value is absent, the preview uses the fallback and nothing else.
 
-The menu lists `youtube.game` as "YouTube has no category" and does not insert it. The menu does not list `twitch.subs` or `youtube.members`. Those keys are not in the snapshot.
+The menu lists `youtube.game` as "YouTube has no category" and does not insert it. Subscriber count and member count are in the menu. Inserting one while the scope is missing leaves the braces in the label and shows the one line from Optional counts. The insert does not start a login. Allow does.
 
 A 28-pixel bar is four or five labels, each with height 28, placed along the bottom. Alignment, color, and size are the settings the label already has. Snap and the existing guides are how they line up. No new widget, no new layout type.
 
@@ -281,8 +323,8 @@ A widget package does not gain a way to carry a user font. Its own `woff2` asset
 ### What this does not do
 
 - It does not call `decapi.me`, StreamElements, or any other site to learn the category.
-- It does not add `channel:read:subscriptions`, a YouTube memberships scope, or any other scope.
-- It does not put a token or a user id in the layout file, the export, or the `live` message.
+- It does not add `channel:read:subscriptions` or the YouTube memberships scope to the login everyone already completes. Those two are optional, and only after Allow.
+- It does not put a token or a user id in the layout file, the export, or the `live` message. The subscriber and member calls discard the rows that carry those ids.
 - It does not give the sandbox a network permission, a filesystem path, or a font URL it can fetch.
 - It does not change `builtin.now-playing` into a category widget, and it does not change the uptime timer's `stream.online` rule.
 - It does not add a chip widget. Height 16 is already legal, and 28 fits.
@@ -305,6 +347,8 @@ A widget package does not gain a way to carry a user font. Its own `woff2` asset
 | Twitch live poll | 60 seconds, never faster |
 | YouTube viewers poll | 60 seconds, only while live, and only when the quota meter allows |
 | YouTube subscriber read | 1 hour |
+| Twitch subscriber count | 1 hour, one page (`first=1`), only after Allow |
+| YouTube member count | 1 hour, one page (`maxResults=1`), only after Allow |
 | Stale viewers, uptime, and live | 3 minutes, then absent |
 | `fonts.json` | one object per installed font, no URLs |
 
@@ -326,46 +370,51 @@ Desk tests with fakes:
 - `channel.update` with a new category changes the label without waiting for the 60-second poll.
 - A package fixture with `live:twitch.game` receives that key and no other. The widget document's CSP still has `connect-src 'none'`.
 - The speech card, a label, and the chat preset can select the installed family. A layout that names a missing id renders `DEFAULT_FONT`.
+- The ordinary Twitch and YouTube login strings do not contain `channel:read:subscriptions` or `youtube.channel-memberships.creator`. `missingScopes()` on a token that lacks only those two is empty.
+- A layout containing `{twitch.subs}` does not start a login. The editor exposes Allow. Until Allow succeeds, the snapshot has no `twitch.subs` and the overlay shows the fallback.
+- A fixture subscription body includes `total` and a `data` row with a `user_id`. The snapshot receives the total and the test asserts the user id is absent from the snapshot, the layout file, and the log line.
+- A fixture `members.list` body includes `pageInfo.totalResults` and an item channel id. The snapshot receives the total. A 403 fixture leaves the count absent and does not schedule the hourly retry. A body with items and no `totalResults` leaves the count absent.
 
 No test calls Twitch, YouTube, Kick, or `decapi.me`.
 
 ## Phased build
 
-Each phase is one pull request, after this document is accepted. Sizes are how much a reviewer has to hold, not a schedule. No phase adds a scope or a network call from a widget.
+Each phase is one pull request. Sizes are how much a reviewer has to hold, not a schedule. No phase adds a scope to the login everyone already completes, and no phase lets a widget open a network connection. Phase 3b is the only phase that asks for a new scope, and only after the streamer clicks Allow.
 
 | Phase | What it ships | Size | Notes |
 |---|---|---|---|
-| 1 | The snapshot type, the placeholder parser, and the combined-value rules. Tests with plain objects. No UI and no new poll. | Small. One shared module. | Review the absent-versus-empty rules here, before any widget reads them. |
+| 1 | The snapshot type, the placeholder parser, and the combined-value rules. Tests with plain objects. No UI and no new poll. The inventory includes `twitch.subs` and `youtube.members` so those templates parse. Their values stay absent until phase 3b. | Small. One shared module. | Review the absent-versus-empty rules here, before any widget reads them. |
 | 2 | The desk fills the snapshot from data it already has: the Twitch 60-second poll, the Kick 60-second channel read, the YouTube broadcast it already fetched, OBS program scene and outputs, Sound Timers, and the stream events it already handles. Subscribe to `channel.update` v2 on the existing EventSub socket. `primaryPlatform` on the layout. Labels, goal labels, and the insert menu. Preview line. | Medium. | The category chip works in this phase. No follower total yet, no package API yet. |
-| 3 | Follower total on the existing Twitch poll, one Get Channel Followers call. YouTube viewers at the cadence above, through the quota meter. Subscriber count at most hourly, left absent on 403. | Small. | Still no new scope. Diff should show no new string in `REQUIRED_SCOPES`. |
-| 4 | `live:<key>` permissions, the confirm-screen sentences, and the `live` postMessage. | Medium. | The security-sensitive one. Review the allow-list and the CSP together. |
+| 3 | Follower total on the existing Twitch poll, one Get Channel Followers call. YouTube viewers at the cadence above, through the quota meter. Channel subscriber count (`youtube.subscribers`) at most hourly, left absent on 403. | Small. | No new scope. Diff should show no new string in `REQUIRED_SCOPES` or `YOUTUBE_OAUTH_SCOPE`. |
+| 3b | Optional `twitch.subs` and `youtube.members`. Settings controls, the one-line Allow prompt, the superset-token rule, the hourly single-page read, and dropping the subscriber and member rows. | Medium. | Review the login strings separately from the parsers. A normal login must stay unchanged. A 403 from YouTube must not be retried on the timer. |
+| 4 | `live:<key>` permissions, the confirm-screen sentences, and the `live` postMessage. | Medium. | The security-sensitive one. Review the allow-list and the CSP together. A package that lists a count cannot start Allow. |
 | 5 | Font upload, `fonts.json`, the checker, the picker on every text widget, the speech card moving from a path to an id, the loopback font route, and `smoothing`. | Medium. | Fixture fonts are generated. No font file is added to the repo. |
 | 6 | Export checkbox, default off, and the missing-font notice on import. The package `fonts` array and the blob `@font-face`. | Medium. | Depends on phase 5. Review the unchecked path first: name recorded, bytes absent. |
-| 7 | README and the widget author note describe placeholders, the `live:` permission, and the font checkbox. | Small. | Docs land with the behavior, not before phase 2. |
+| 7 | README and the widget author note describe placeholders, the `live:` permission, the optional counts, and the font checkbox. | Small. | Docs land with the behavior, not before phase 2. |
 
-Phase 2 is the one that unblocks the bottom bar: a 28-pixel label, `{twitch.game|Offline}`, and, once phase 5 has landed, a font the streamer installed. Phases 3 and 4 can follow in either order after phase 2. Phase 6 waits for phase 5.
+Phase 2 is the one that unblocks the bottom bar: a 28-pixel label, `{twitch.game|Offline}`, and, once phase 5 has landed, a font the streamer installed. Phases 3, 3b, and 4 can follow in either order after phase 2, except that 3b waits until the placeholder parser from phase 1 can see `{twitch.subs}` and `{youtube.members}`. Phase 6 waits for phase 5.
 
-## Open questions
+## Decisions
 
-Each one has a recommended answer. Accepting the document means accepting these, or replacing a row.
+Accepted 7 December 2026, from the owner's review. These replace the open questions in the draft.
 
-| # | Question | Recommended answer |
-|---|---|---|
-| 1 | Add `channel:read:subscriptions` so a chip can show the subscriber count? | No. It is a new login for every existing token. Latest sub name already arrives on `channel.chat.notification`. The count stays absent. |
-| 2 | Add a YouTube memberships scope for a member count? | No. Latest member name already arrives as a live chat notice. The count stays absent. A 403 on `channels.list statistics` also stays absent, with no new YouTube scope. |
-| 3 | Should the category chip keep calling `decapi.me` every five minutes? | No. The desk already reads `game_name` from Helix. `channel.update` makes it faster than five minutes without a new site. |
-| 4 | When Twitch and YouTube are both live, what does `{game}` show? | The layout's `primaryPlatform`, default Twitch. It does not join the two names. A chip that must stay on Twitch uses `{twitch.game}`. |
-| 5 | Does `{twitch.game}` clear when the channel goes offline? | No. Get Channel Information still returns the category. Viewers and uptime do clear. `{youtube.game}` is always absent, because there is no game field. |
-| 6 | Should the uptime timer widget start using `started_at` too? | No. The timer stays on `stream.online` / `stream.offline`, as the overlay design decided. The placeholder uses `started_at`, so a restart mid-stream still shows uptime. |
-| 7 | Top cheerer from Get Bits Leaderboard? | No. The largest cheer this stream, from events we already receive, cleared on `stream.online`. The leaderboard is a different fact and another poll. |
-| 8 | Include viewer user ids or logins in the `live` message? | No. Display names only, after `scrubPublicText`. The existing `events` message is unchanged, including its `actor.id`. |
-| 9 | Add a chip widget for the 28-pixel bar? | No. Label height may already be 16. The bar is ordinary labels. |
-| 10 | Include font bytes in an export unless the streamer opts out? | No. The checkbox starts unchecked, with the warning that the app does not check the license. Unchecked exports record the family name. |
-| 11 | Ship a default font, or the owner's fonts? | No. "System font" is `DEFAULT_FONT`. Uploaded fonts stay in the streamer's config directory. |
-| 12 | Let a package install a font into the shared library? | No. A package keeps its own `woff2` assets. The `fonts` array only names faces the streamer has already installed. |
-| 13 | How far does font validation parse? | Magic bytes and the name table. No glyph bytecode. Refuse a file that does not yield a family name, or a duplicate family. |
-| 14 | Keep the free-text CSS font field so a streamer can type a system family? | No. The picker lists the system stack and installed families. A typed `url()` was possible before. It will not be. |
-| 15 | Where is the primary platform stored? | On the layout, as `twitch`, `youtube`, or `kick`. Not in `settings.json`, and not as an account id. |
+| # | Decision |
+|---|---|
+| 1 | Subscriber count is in. The scope is `channel:read:subscriptions`. It is not added to `REQUIRED_SCOPES`. Existing logins keep working, and the count stays absent until the streamer clicks Allow on a layout that uses `{twitch.subs}` or turns the Settings control on. The one line is "Subscriber count needs permission to read your subscriber list. Everything else keeps working until you allow it." The call reads `total` from one page and discards the subscriber rows. |
+| 2 | YouTube member count is in. The scope is `https://www.googleapis.com/auth/youtube.channel-memberships.creator`. It is not added to the every-login YouTube scope. The same Allow rule as decision 1 applies, with the line "Member count needs permission to read your channel members. Everything else keeps working until you allow it." YouTube limits this endpoint to allowlisted projects and to channels with memberships enabled. When YouTube refuses, or omits `totalResults`, the count is absent and the overlay shows the fallback. The editor says a Studio memberships switch is not enough unless YouTube has allowed this app to read the member list. The call keeps `pageInfo.totalResults` and discards the member rows. |
+| 3 | The category chip does not call `decapi.me`. The desk reads `game_name` from Helix. `channel.update` moves the title and category without waiting for the poll. |
+| 4 | When two platforms are live, `{game}` uses the layout's `primaryPlatform`, default Twitch. It does not join the names. A chip that must stay on Twitch uses `{twitch.game}`. |
+| 5 | `{twitch.game}` stays when the channel goes offline, because Get Channel Information still returns the category. Viewers and uptime clear. `{youtube.game}` is always absent. YouTube has no game field. |
+| 6 | The uptime timer widget stays on `stream.online` and `stream.offline`. The placeholder uses `started_at`, so a restart mid-stream still shows uptime. |
+| 7 | Top cheerer is the largest cheer this stream, from events the app already receives, cleared on `stream.online`. Get Bits Leaderboard is not called. |
+| 8 | The `live` message carries display names only, after `scrubPublicText`. No viewer user id and no login. The existing `events` message is unchanged, including its `actor.id`. |
+| 9 | There is no chip widget. Label height may already be 16. The 28-pixel bar is ordinary labels. |
+| 10 | Font bytes are included in an export only when the streamer checks the box. The box starts unchecked. The app does not check the license. An unchecked export records the family name. |
+| 11 | The default face is the system stack, `DEFAULT_FONT`. The owner's fonts are not in the app, the installer, or the default layout. |
+| 12 | A package cannot install a font into the shared library. Its own `woff2` assets stay inside the package. The `fonts` array only names faces the streamer has already installed. |
+| 13 | Font validation reads the magic bytes and the name table. It does not run glyph bytecode. A file with no family name, or a family that is already installed, is refused. |
+| 14 | The free-text CSS font field goes away. The picker lists the system stack and installed families. |
+| 15 | `primaryPlatform` is stored on the layout as `twitch`, `youtube`, or `kick`. It is not in `settings.json` and it is not an account id. |
 
 ## Sources
 
@@ -373,13 +422,15 @@ Twitch, read 7 December 2026:
 
 - [Channel EventSub reference](https://dev.twitch.tv/docs/eventsub/reference/channel/). `channel.update` v2 needs no authorization and carries `title` and `category_name`. `channel.follow` v2 needs `moderator:read:followers`. `channel.cheer` needs `bits:read`. `channel.subscribe` needs `channel:read:subscriptions`. `channel.raid` v1 needs no authorization.
 - [Managing EventSub subscriptions](https://dev.twitch.tv/docs/eventsub/manage-subscriptions/). A user who has authorized the app makes `channel.update` cost 0. WebSocket subscriptions use a user token.
-- [Helix API reference](https://dev.twitch.tv/docs/api/reference/). Get Channel Information, Get Streams, Get Channel Followers, Get Broadcaster Subscriptions, Get Bits Leaderboard.
+- [Helix API reference](https://dev.twitch.tv/docs/api/reference/). Get Channel Information, Get Streams, Get Channel Followers, Get Bits Leaderboard.
+- [Get Broadcaster Subscriptions](https://dev.twitch.tv/docs/api/reference/subscriptions/). Scope `channel:read:subscriptions`. `total` is the subscriber count. A `user_id` filter omits `total`. The `data` rows include subscriber user ids and logins.
 - [Twitch API concepts](https://dev.twitch.tv/docs/api/guide/). Rate limits are a point bucket per client id per user per minute. The default cost is 1. The sample `Ratelimit-Limit` header is 800.
 
 YouTube, as already cited in this repo:
 
 - `src/shared/platform/youtube-broadcast.ts` quotes the liveBroadcasts update behavior and the missing game field. [liveBroadcasts.update](https://developers.google.com/youtube/v3/live/docs/liveBroadcasts/update).
 - Quota units in `src/shared/platform/youtube-quota.ts`, from [YouTube Data API quota](https://developers.google.com/youtube/v3/getting-started). `videos.list` and `channels.list` are 1 unit. The daily figure coded here is 10,000.
+- [members.list](https://developers.google.com/youtube/v3/docs/members/list) and [REST Resource: members](https://developers.google.com/youtube/v3/docs/members), both last updated 3 December 2026. Scope `youtube.channel-memberships.creator`. Access is allowlisted through a YouTube Partner Manager, and that scope skips the normal OAuth verification process. The list call returns member channel ids. `pageInfo.totalResults` is the count this design keeps.
 
 Stream Cleric, this tree:
 
