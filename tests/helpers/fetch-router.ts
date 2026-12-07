@@ -6,6 +6,8 @@ export interface RecordedRequest {
   query: URLSearchParams;
   headers: Record<string, string>;
   body: string;
+  /** Set once the handler's response is in hand. Missing while that promise is still pending. */
+  responseStatus?: number;
 }
 
 export type FetchHandler = (request: RecordedRequest) => Response | undefined | Promise<Response | undefined>;
@@ -30,7 +32,9 @@ export function fetchRouter(handler: FetchHandler): { fetchImpl: typeof fetch; c
       body,
     };
     calls.push(request);
-    return (await handler(request)) ?? json({ error: "not mocked" }, 404);
+    const response = (await handler(request)) ?? json({ error: "not mocked" }, 404);
+    request.responseStatus = response.status;
+    return response;
   };
   return { fetchImpl, calls };
 }
@@ -53,10 +57,13 @@ export function bodyOf(request: RecordedRequest | undefined): unknown {
 }
 
 /** Resolve once `predicate` holds. The bot handles chat on promise chains the test cannot await directly. */
-export async function until(predicate: () => boolean, label = "condition", timeoutMs = 3_000): Promise<void> {
+export async function until(predicate: () => boolean, label = "condition", timeoutMs = 3_000, detail?: () => string): Promise<void> {
   const started = Date.now();
   while (!predicate()) {
-    if (Date.now() - started > timeoutMs) throw new Error(`Timed out waiting for ${label}.`);
+    if (Date.now() - started > timeoutMs) {
+      const extra = detail ? detail() : "";
+      throw new Error(`Timed out waiting for ${label}.${extra ? ` ${extra}` : ""}`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }

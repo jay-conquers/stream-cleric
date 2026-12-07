@@ -64,7 +64,20 @@ describe("twitch chat through the bot", () => {
     });
     expect(subscription?.headers.authorization).toBe("Bearer bot-access-TESTTOKEN");
     expect(subscription?.headers["client-id"]).toBe(CLIENT_ID);
-    await until(() => fixture.service.snapshot(0).status === `Listening as ${BOT_LOGIN}.`, "listening status");
+    const listening = `Listening as ${BOT_LOGIN}.`;
+    let snap = fixture.service.snapshot(0);
+    await until(
+      () => {
+        snap = fixture.service.snapshot(0);
+        return snap.status === listening;
+      },
+      "listening status",
+      3_000,
+      () => {
+        const calls = fixture.calls.map((call) => `${call.method} ${call.where} -> ${call.responseStatus ?? "pending"}`).join(", ");
+        return `Status was ${JSON.stringify(snap.status)}. Connected ${String(snap.connected)}. Bot login ${JSON.stringify(snap.botLogin)}. Logs: ${fixture.logs.join(" | ") || "(none)"}. Calls: ${calls || "(none)"}.`;
+      },
+    );
 
     socket.receive(twitchChat({ ...ace, text: "!hello" }));
     await until(() => fixture.twitchSays().length === 1, "reply");
