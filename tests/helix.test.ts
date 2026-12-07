@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChannelPatch, Helix } from "../src/main/twitch/helix";
+import { buildChannelPatch, followerTotal, Helix } from "../src/main/twitch/helix";
 
 describe("helix stream info", () => {
   it("validates title, category, and tags before they are sent", () => {
@@ -171,5 +171,35 @@ describe("helix stream info", () => {
       { name: "Cedar", login: "cedar" },
     ]);
     expect(rows).toHaveLength(2);
+  });
+
+  it("reads the follower total once and drops the follower row", async () => {
+    const urls: string[] = [];
+    const body = {
+      total: 8,
+      data: [{ user_id: "11111", user_login: "userloginname", user_name: "UserDisplayName", followed_at: "2022-05-24T22:22:08Z" }],
+      pagination: { cursor: "next-page" },
+    };
+    const fetchImpl: typeof fetch = async (input) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify(body));
+    };
+    const helix = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl,
+    });
+    const total = await helix.getFollowerTotal("42");
+    expect(total).toBe(8);
+    expect(JSON.stringify(total)).not.toContain("11111");
+    expect(followerTotal(body)).toBe(8);
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain("/channels/followers?");
+    expect(urls[0]).toContain("broadcaster_id=42");
+    expect(urls[0]).toContain("first=1");
+    expect(urls[0]).not.toContain("after=");
+    expect(followerTotal({ data: [{ user_id: "11111" }] })).toBeNull();
+    expect(followerTotal({ total: 0, data: [{ user_id: "11111" }] })).toBe(0);
   });
 });

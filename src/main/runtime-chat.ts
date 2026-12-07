@@ -35,10 +35,16 @@ import { loadKickRelay } from "./kick/files";
 import { sendActionWebhook } from "./actions/webhook";
 import { loadBotLink } from "./bot-link";
 import { RemoteBot } from "./bot-remote";
+import { followerRefreshDue, nextSubscriberWait } from "../shared/live-feed";
 import { RuntimeCore } from "./runtime-core";
 
 export class RuntimeChat extends RuntimeCore {
   private actions: ActionRunner | null = null;
+  private followersReadAt: number | null = null;
+  private subscriberTimer: ReturnType<typeof setTimeout> | null = null;
+  private subscriberRefused = false;
+  private subscriberArmed = false;
+  private subscriberGeneration = 0;
   private tips: TipClient | null = null;
   private actionSoundRoute = false;
   private actionCheerAt: { key: string; at: number }[] = [];
@@ -188,6 +194,15 @@ export class RuntimeChat extends RuntimeCore {
     try {
       this.stream = await this.helix.getStreamInfo(state.userId);
       this.emit({ type: "stream", stream: this.stream });
+      try {
+        const total = await this.helix.getFollowerTotal(state.userId);
+        if (typeof total === "number") {
+          this.twitchFollowers = total;
+          this.followersReadAt = Date.now();
+        }
+      } catch (followerErr) {
+        this.log.error("follower total failed", { message: redactError(followerErr) });
+      }
       if (this.stream) this.pushTwitch(this.stream, Date.now());
     } catch (err) {
       this.log.error("stream info failed", { message: redactError(err) });
@@ -259,6 +274,7 @@ export class RuntimeChat extends RuntimeCore {
 
   protected acceptChat(message: ChatMessage): void {
     if (!isPlatformEnabled(this.settings.load().platforms, message.platform)) return;
+    if (message.platform === "twitch" && message.noticeKind === "follow") this.noteTwitchFollow();
     this.rememberChatter(message);
     const feed = this.settings.load().feed;
     if (message.noticeKind && !noticeEnabled(feed, message.noticeKind)) {
@@ -671,7 +687,6 @@ export class RuntimeChat extends RuntimeCore {
     if (this.status.youtube.viewers === count) return;
     this.status = { ...this.status, youtube: { ...this.status.youtube, viewers: count } };
     this.emit({ type: "status", status: this.status });
-    this.pushYoutube();
   }
 
 
@@ -723,9 +738,89 @@ export class RuntimeChat extends RuntimeCore {
   protected forgetStream(): void {
     this.disarmStreamPoll();
     this.stream = null;
+    this.twitchFollowers = null;
+    this.followersReadAt = null;
     this.emit({ type: "stream", stream: null });
     this.pushLive({ type: "twitch-logout" });
     this.noteSoundTimers();
+  }
+
+  /** One extra Get Channel Followers call after a follow, collapsed across a burst. */
+  private noteTwitchFollow(now = Date.now()): void {
+    if (!this.twitchOn() || !this.auth.state().loggedIn) return;
+    if (!followerRefreshDue(this.followersReadAt, now)) return;
+    this.followersReadAt = now;
+    void this.refreshFollowers();
+  }
+
+  private async refreshFollowers(): Promise<void> {
+    const state = this.auth.state();
+    if (!this.twitchOn() || !state.loggedIn || !state.userId) return;
+    try {
+      const total = await this.helix.getFollowerTotal(state.userId);
+      if (typeof total !== "number") return;
+      this.twitchFollowers = total;
+      this.followersReadAt = Date.now();
+      if (this.stream) this.pushTwitch(this.stream, Date.now());
+      else this.pushLive({ type: "twitch-followers", count: total });
+    } catch (err) {
+      this.log.error("follower total failed", { message: redactError(err) });
+    }
+  }
+
+  /** At most once an hour, and not again after a 403 until YouTube is turned off and on. */
+  protected armSubscriberPoll(): void {
+    if (this.subscriberArmed || this.subscriberRefused) return;
+    this.subscriberArmed = true;
+    void this.refreshSubscribers();
+  }
+
+  protected disarmSubscriberPoll(): void {
+    this.subscriberGeneration += 1;
+    this.subscriberArmed = false;
+    if (this.subscriberTimer) clearTimeout(this.subscriberTimer);
+    this.subscriberTimer = null;
+    this.subscriberRefused = false;
+    this.youtubeSubscribersHeld = null;
+  }
+
+  private scheduleSubscriberPoll(): void {
+    if (this.subscriberTimer) clearTimeout(this.subscriberTimer);
+    const wait = nextSubscriberWait(this.subscriberRefused);
+    if (wait === null) {
+      this.subscriberTimer = null;
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.subscriberTimer = null;
+      void this.refreshSubscribers();
+    }, wait);
+    timer.unref();
+    this.subscriberTimer = timer;
+  }
+
+  private async refreshSubscribers(): Promise<void> {
+    const generation = this.subscriberGeneration;
+    if (!this.youtubeOn() || this.subscriberRefused) return;
+    let refused = false;
+    try {
+      const read = await this.youtubeSend.channelSubscribers();
+      if (generation !== this.subscriberGeneration || !this.youtubeOn()) return;
+      if (read?.status === "refused") {
+        refused = true;
+        this.subscriberRefused = true;
+        this.youtubeSubscribersHeld = null;
+        this.pushLive({ type: "youtube-subscribers", refused: true });
+      } else if (read?.status === "ok" && typeof read.count === "number") {
+        this.youtubeSubscribersHeld = read.count;
+        this.pushLive({ type: "youtube-subscribers", count: read.count });
+      }
+    } catch (err) {
+      this.log.error("youtube subscriber count failed", { message: redactError(err) });
+    }
+    if (generation !== this.subscriberGeneration || !this.youtubeOn()) return;
+    if (refused) this.subscriberRefused = true;
+    this.scheduleSubscriberPoll();
   }
 
 
@@ -776,7 +871,10 @@ export class RuntimeChat extends RuntimeCore {
         this.status = { ...this.status, youtube: { ...this.status.youtube, state: "idle", detail: "Waiting to check YouTube" } };
         this.emit({ type: "status", status: this.status });
       }
+      this.armSubscriberPoll();
     } else {
+      this.disarmSubscriberPoll();
+      this.forgetYoutubeCounts();
       this.platforms.get("youtube")?.stop();
       this.status = {
         ...this.status,

@@ -11,6 +11,17 @@ interface HelixDeps {
   fetchImpl?: typeof fetch;
 }
 
+/**
+ * Follower total from Get Channel Followers.
+ * Only `total` is kept. Follower rows (`user_id`, login, display name) are dropped.
+ * A missing total is not zero.
+ */
+export function followerTotal(body: unknown): number | null {
+  const total = asRecord(body)?.total;
+  if (typeof total !== "number" || !Number.isInteger(total) || total < 0) return null;
+  return total;
+}
+
 export function buildChannelPatch(update: StreamUpdate): { title: string; game_id: string; tags: string[] } {
   const title = update.title.trim();
   if (!title) throw new Error("Title cannot be empty.");
@@ -47,6 +58,17 @@ export class Helix {
       viewerCount: live && typeof live.viewer_count === "number" ? live.viewer_count : null,
       startedAt: live ? str(live.started_at) || null : null,
     };
+  }
+
+  /**
+   * One Get Channel Followers call. `first=1` so the page is a single row,
+   * and the return value is only `total`. Default Helix cost is 1. This does not page.
+   */
+  async getFollowerTotal(broadcasterId: string): Promise<number | null> {
+    const id = broadcasterId.trim();
+    if (!/^\d+$/.test(id)) return null;
+    const json = await this.request("GET", `/channels/followers?broadcaster_id=${encodeURIComponent(id)}&first=1`);
+    return followerTotal(json);
   }
 
   async searchCategories(query: string): Promise<CategoryHit[]> {

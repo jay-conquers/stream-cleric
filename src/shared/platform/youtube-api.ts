@@ -9,8 +9,8 @@ import {
   YOUTUBE_TITLE_RELOGIN,
   type YoutubeEditableBroadcast,
 } from "./youtube-broadcast";
-import { YOUTUBE_QUOTA_COSTS, type YoutubeQuotaMeter } from "./youtube-quota";
-import { readLiveStreamingViewers, type LiveStreamingViewers } from "../parsers/youtube";
+import { YOUTUBE_QUOTA_COSTS, youtubeQuotaAllowsRead, type YoutubeQuotaMeter } from "./youtube-quota";
+import { readChannelSubscriberCount, readLiveStreamingViewers, type LiveStreamingViewers } from "../parsers/youtube";
 import { asRecord } from "../record";
 
 const API = "https://www.googleapis.com/youtube/v3";
@@ -105,6 +105,12 @@ export interface YoutubeChannelIdentity {
   title: string;
 }
 
+/** `channels.list` statistics. `refused` is HTTP 403. `skipped` spent no units. */
+export type ChannelSubscriberRead =
+  | { status: "ok"; count: number | null }
+  | { status: "skipped" }
+  | { status: "refused" };
+
 export class YoutubeDataApi {
   constructor(
     private readonly deps: {
@@ -177,19 +183,44 @@ export class YoutubeDataApi {
   }
 
   /**
-   * Concurrent viewers for a live video. One `videos.list` call (1 quota unit).
+   * Concurrent viewers for a live video. One `videos.list` call (1 quota unit),
+   * and `actualStartTime` from that same item.
+   * Skipped, with no request, when the quota meter is low, backing off, or used up.
    * `ended` is set when the broadcast has `actualEndTime`. A missing count is not zero.
    */
   async concurrentViewers(videoId: string): Promise<LiveStreamingViewers> {
     const id = videoId.trim();
-    if (!id) return { count: null, ended: true };
+    if (!id) return { count: null, ended: true, startedAt: null };
+    if (this.deps.meter && !youtubeQuotaAllowsRead(this.deps.meter.snapshot())) {
+      return { count: null, ended: false, startedAt: null, skipped: true };
+    }
     const json = await this.request("GET", "/videos", YOUTUBE_QUOTA_COSTS.videosList, {
       part: "liveStreamingDetails",
       id,
     });
     const row = arrayOf(json.items)[0];
-    if (!row) return { count: null, ended: false };
+    if (!row) return { count: null, ended: false, startedAt: null };
     return readLiveStreamingViewers(row);
+  }
+
+  /**
+   * Subscriber count for the signed-in channel. One `channels.list` of `statistics` (1 unit).
+   * A 403 is a refusal: the caller leaves the count absent and does not retry on the timer.
+   * No new scope is requested. The channel id in the body is not returned.
+   */
+  async channelSubscriberCount(): Promise<ChannelSubscriberRead> {
+    if (this.deps.meter && !youtubeQuotaAllowsRead(this.deps.meter.snapshot())) return { status: "skipped" };
+    try {
+      const json = await this.request("GET", "/channels", YOUTUBE_QUOTA_COSTS.channelsList, {
+        part: "statistics",
+        mine: "true",
+        maxResults: "1",
+      });
+      return { status: "ok", count: readChannelSubscriberCount(json) };
+    } catch (err) {
+      if (err instanceof YoutubeApiError && err.status === 403) return { status: "refused" };
+      throw err;
+    }
   }
 
   async liveChatForVideo(videoId: string): Promise<YoutubeBroadcast | null> {

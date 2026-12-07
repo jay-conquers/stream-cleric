@@ -9,6 +9,7 @@ import { YOUTUBE_OAUTH_SCOPE } from "../src/shared/platform/youtube-oauth";
 import { YoutubeQuotaMeter } from "../src/shared/platform/youtube-quota";
 import {
   chooseConcurrentViewers,
+  readChannelSubscriberCount,
   readConcurrentViewers,
   readLiveStreamingViewers,
 } from "../src/shared/parsers/youtube";
@@ -81,18 +82,24 @@ describe("concurrent viewer parsing", () => {
     expect(readLiveStreamingViewers({ liveStreamingDetails: { concurrentViewers: "22" } })).toEqual({
       count: 22,
       ended: false,
+      startedAt: null,
     });
-    expect(readLiveStreamingViewers({ liveStreamingDetails: { concurrentViewers: 0 } })).toEqual({ count: 0, ended: false });
+    expect(readLiveStreamingViewers({ liveStreamingDetails: { concurrentViewers: 0 } })).toEqual({
+      count: 0,
+      ended: false,
+      startedAt: null,
+    });
     expect(readLiveStreamingViewers({ liveStreamingDetails: { actualStartTime: "2026-11-29T00:00:00Z" } })).toEqual({
       count: null,
       ended: false,
+      startedAt: "2026-11-29T00:00:00Z",
     });
     expect(
       readLiveStreamingViewers({
-        liveStreamingDetails: { concurrentViewers: "22", actualEndTime: "2026-11-29T02:00:00Z" },
+        liveStreamingDetails: { concurrentViewers: "22", actualEndTime: "2026-11-29T02:00:00Z", actualStartTime: "2026-11-29T00:00:00Z" },
       }),
-    ).toEqual({ count: null, ended: true });
-    expect(readLiveStreamingViewers({ id: VIDEO })).toEqual({ count: null, ended: false });
+    ).toEqual({ count: null, ended: true, startedAt: "2026-11-29T00:00:00Z" });
+    expect(readLiveStreamingViewers({ id: VIDEO })).toEqual({ count: null, ended: false, startedAt: null });
     expect(chooseConcurrentViewers({ api: { count: 9, ended: false }, page: 4 })).toBe(9);
     expect(chooseConcurrentViewers({ api: { count: null, ended: true }, page: 4 })).toBeNull();
     expect(chooseConcurrentViewers({ api: { count: null, ended: false }, page: 4 })).toBe(4);
@@ -114,7 +121,11 @@ describe("videos.list concurrent viewers", () => {
       });
     };
     const api = new YoutubeDataApi({ token: async () => "ya29.SECRETTOKEN", fetchImpl, meter });
-    await expect(api.concurrentViewers(VIDEO)).resolves.toEqual({ count: 22, ended: false });
+    await expect(api.concurrentViewers(VIDEO)).resolves.toEqual({
+      count: 22,
+      ended: false,
+      startedAt: "2026-11-29T00:00:00Z",
+    });
     expect(calls[0]).toContain("/videos?");
     expect(calls[0]).toContain("part=liveStreamingDetails");
     expect(calls[0]).toContain(`id=${VIDEO}`);
@@ -125,7 +136,7 @@ describe("videos.list concurrent viewers", () => {
       fetchImpl: async () =>
         json({ items: [{ liveStreamingDetails: { concurrentViewers: "22", actualEndTime: "2026-11-29T02:00:00Z" } }] }),
     });
-    await expect(ended.concurrentViewers(VIDEO)).resolves.toEqual({ count: null, ended: true });
+    await expect(ended.concurrentViewers(VIDEO)).resolves.toEqual({ count: null, ended: true, startedAt: null });
   });
 
   it("uses the desk login and returns null when the login cannot answer", async () => {
@@ -141,7 +152,7 @@ describe("videos.list concurrent viewers", () => {
 
     const signedIn = youtubeDesk(fs.mkdtempSync(path.join(os.tmpdir(), "cleric-yt-viewers-in-")), { fetchImpl });
     signedIn.replace(tokens());
-    await expect(signedIn.concurrentViewers(VIDEO)).resolves.toEqual({ count: 15, ended: false });
+    await expect(signedIn.concurrentViewers(VIDEO)).resolves.toEqual({ count: 15, ended: false, startedAt: null });
     expect(urls.some((url) => url.includes("part=liveStreamingDetails"))).toBe(true);
 
     const failing = youtubeDesk(fs.mkdtempSync(path.join(os.tmpdir(), "cleric-yt-viewers-err-")), {
@@ -149,6 +160,84 @@ describe("videos.list concurrent viewers", () => {
     });
     failing.replace(tokens());
     await expect(failing.concurrentViewers(VIDEO)).resolves.toBeNull();
+  });
+
+  it("does not call videos.list when the quota meter is low, backing off, or used up", async () => {
+    const calls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      calls.push(String(input));
+      return json({ items: [{ liveStreamingDetails: { concurrentViewers: "9" } }] });
+    };
+    const low = new YoutubeQuotaMeter();
+    low.usedUnits = 9_600;
+    const backingOff = new YoutubeQuotaMeter();
+    backingOff.fail(false);
+    const exhausted = new YoutubeQuotaMeter();
+    exhausted.fail(true);
+    for (const meter of [low, backingOff, exhausted]) {
+      const api = new YoutubeDataApi({ token: async () => "ya29.SECRETTOKEN", fetchImpl, meter });
+      await expect(api.concurrentViewers(VIDEO)).resolves.toMatchObject({ skipped: true, count: null });
+      expect(meter.usedUnits).toBe(meter === low ? 9_600 : 0);
+    }
+    expect(calls).toEqual([]);
+    expect(low.snapshot().state).toBe("low");
+    expect(backingOff.snapshot().state).toBe("backoff");
+    expect(exhausted.snapshot().state).toBe("exhausted");
+  });
+});
+
+describe("channels.list subscriber count", () => {
+  it("reads subscriberCount, including zero, and drops the channel id", () => {
+    const body = {
+      items: [{ id: "UCsecretchannelid0000001", statistics: { subscriberCount: "1200", hiddenSubscriberCount: false } }],
+    };
+    expect(readChannelSubscriberCount(body)).toBe(1200);
+    expect(JSON.stringify(readChannelSubscriberCount(body))).not.toContain("UCsecretchannelid0000001");
+    expect(readChannelSubscriberCount({ items: [{ id: "UCsecretchannelid0000001", statistics: { subscriberCount: "0" } }] })).toBe(0);
+    expect(readChannelSubscriberCount({ items: [{ id: "UCsecretchannelid0000001", statistics: {} }] })).toBeNull();
+    expect(readChannelSubscriberCount({})).toBeNull();
+  });
+
+  it("spends one unit on statistics and leaves a 403 as a refusal", async () => {
+    const calls: string[] = [];
+    const meter = new YoutubeQuotaMeter();
+    const fetchImpl: typeof fetch = async (input) => {
+      calls.push(String(input));
+      return json({
+        items: [{ id: "UCsecretchannelid0000001", statistics: { subscriberCount: "42" } }],
+      });
+    };
+    const api = new YoutubeDataApi({ token: async () => "ya29.SECRETTOKEN", fetchImpl, meter });
+    await expect(api.channelSubscriberCount()).resolves.toEqual({ status: "ok", count: 42 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("/channels?");
+    expect(calls[0]).toContain("part=statistics");
+    expect(calls[0]).toContain("mine=true");
+    expect(calls[0]).not.toContain("snippet");
+    expect(meter.usedUnits).toBe(1);
+
+    const refused = new YoutubeDataApi({
+      token: async () => "ya29.SECRETTOKEN",
+      meter: new YoutubeQuotaMeter(),
+      fetchImpl: async () =>
+        json({ error: { code: 403, message: "forbidden", errors: [{ reason: "forbidden", message: "forbidden" }] } }, 403),
+    });
+    await expect(refused.channelSubscriberCount()).resolves.toEqual({ status: "refused" });
+
+    const blocked = new YoutubeQuotaMeter();
+    blocked.usedUnits = 9_600;
+    let spent = 0;
+    const skipped = new YoutubeDataApi({
+      token: async () => "ya29.SECRETTOKEN",
+      meter: blocked,
+      fetchImpl: async () => {
+        spent += 1;
+        return json({ items: [] });
+      },
+    });
+    await expect(skipped.channelSubscriberCount()).resolves.toEqual({ status: "skipped" });
+    expect(spent).toBe(0);
+    expect(blocked.usedUnits).toBe(9_600);
   });
 });
 

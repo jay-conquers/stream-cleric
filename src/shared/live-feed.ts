@@ -30,6 +30,22 @@ export function emptyLiveFeed(primary: LivePlatform = "twitch"): LiveFeed {
   return { draft: { primaryPlatform: primary }, snapshot: emptyLiveSnapshot(primary), topBits: 0 };
 }
 
+/** A follow may refresh the follower total once. Further follows inside this window wait. */
+export const FOLLOWER_REFRESH_MS = 15_000;
+
+/** Channel subscriber count. Not the three-minute viewer clock. */
+export const SUBSCRIBER_POLL_MS = 60 * 60 * 1000;
+
+export function followerRefreshDue(lastAt: number | null, now: number): boolean {
+  if (lastAt === null || !Number.isFinite(lastAt) || !Number.isFinite(now)) return true;
+  return now - lastAt >= FOLLOWER_REFRESH_MS;
+}
+
+/** Null means a 403 already happened, so the hourly timer is not armed again. */
+export function nextSubscriberWait(refused: boolean): number | null {
+  return refused ? null : SUBSCRIBER_POLL_MS;
+}
+
 export type LiveFact =
   | {
       type: "twitch-poll";
@@ -40,8 +56,11 @@ export type LiveFact =
       live: boolean;
       viewers: number | null;
       startedAt: string | null;
+      /** Omitted or null keeps the previous total. A number, including 0, replaces it. */
+      followers?: number | null;
     }
   | { type: "twitch-poll"; ok: false; now: number }
+  | { type: "twitch-followers"; count: number }
   | { type: "twitch-logout" }
   | { type: "channel-update"; title: string; category: string }
   | {
@@ -58,6 +77,17 @@ export type LiveFact =
   | { type: "kick-poll"; ok: false; now: number }
   | { type: "kick-logout" }
   | { type: "youtube"; known: boolean; live: boolean; title: string; viewers: number | null; now: number }
+  | {
+      type: "youtube-viewers";
+      ok: true;
+      now: number;
+      count: number | null;
+      startedAt: string | null;
+      ended: boolean;
+    }
+  | { type: "youtube-viewers"; ok: false; now: number }
+  | { type: "youtube-subscribers"; count: number }
+  | { type: "youtube-subscribers"; refused: true }
   | { type: "youtube-logout" }
   | { type: "obs-scene"; scene: string }
   | { type: "obs-output"; streaming: boolean; recording: boolean }
@@ -105,6 +135,8 @@ export function applyLiveFact(feed: LiveFeed, fact: LiveFact): LiveFeed {
   switch (fact.type) {
     case "twitch-poll":
       return fact.ok ? twitchPoll(feed, fact) : failedPoll(feed, "twitch", fact.now);
+    case "twitch-followers":
+      return twitchFollowers(feed, fact.count);
     case "twitch-logout":
       return forget(feed, "twitch");
     case "channel-update":
@@ -115,6 +147,10 @@ export function applyLiveFact(feed: LiveFeed, fact: LiveFact): LiveFeed {
       return forget(feed, "kick");
     case "youtube":
       return youtube(feed, fact);
+    case "youtube-viewers":
+      return fact.ok ? youtubeViewers(feed, fact) : failedYoutubeViewers(feed, fact.now);
+    case "youtube-subscribers":
+      return youtubeSubscribers(feed, fact);
     case "youtube-logout":
       return forget(feed, "youtube");
     case "obs-scene":
@@ -173,6 +209,7 @@ export const LIVE_INSERT_GROUPS: { label: string; rows: LiveInsertRow[] }[] = [
       { key: "twitch.live", label: "Twitch is live", insert: true },
       { key: "twitch.viewers", label: "Twitch viewers", insert: true },
       { key: "twitch.uptime", label: "Twitch uptime", insert: true },
+      { key: "twitch.followers", label: "Twitch followers", insert: true },
       { key: "twitch.latestFollower", label: "Latest Twitch follower", insert: true },
       { key: "twitch.latestSub", label: "Latest Twitch sub", insert: true },
       { key: "twitch.subs", label: "Twitch subscriber count", insert: true },
@@ -192,6 +229,7 @@ export const LIVE_INSERT_GROUPS: { label: string; rows: LiveInsertRow[] }[] = [
       { key: "youtube.game", label: "YouTube has no category", insert: false },
       { key: "youtube.viewers", label: "YouTube viewers", insert: true },
       { key: "youtube.uptime", label: "YouTube uptime", insert: true },
+      { key: "youtube.subscribers", label: "YouTube subscribers", insert: true },
       { key: "youtube.latestMember", label: "Latest YouTube member", insert: true },
       { key: "youtube.latestSuperChat", label: "Latest Super Chat", insert: true },
       { key: "youtube.latestSuperChatAmount", label: "Latest Super Chat amount", insert: true },
@@ -264,7 +302,7 @@ function twitchPoll(feed: LiveFeed, fact: Extract<LiveFact, { type: "twitch-poll
     game: fact.game,
     viewers: fact.live ? countOrUndefined(fact.viewers) : undefined,
     uptime: fact.live ? uptimeFrom(fact.startedAt, fact.now) : undefined,
-    followers: undefined,
+    followers: typeof fact.followers === "number" ? countOrUndefined(fact.followers) : prev?.followers,
   };
   draft.polledAt = { ...draft.polledAt, twitch: fact.now };
   return publish(feed, draft, feed.topBits);
@@ -316,6 +354,20 @@ function channelUpdate(feed: LiveFeed, fact: Extract<LiveFact, { type: "channel-
   return publish(feed, draft, feed.topBits);
 }
 
+function twitchFollowers(feed: LiveFeed, count: number): LiveFeed {
+  const followers = countOrUndefined(count);
+  if (followers === undefined) return feed;
+  const draft = cloneDraft(feed.draft);
+  const prev = draft.twitch;
+  draft.twitch = {
+    live: prev?.live ?? false,
+    ...prev,
+    liveKnown: prev ? prev.liveKnown : false,
+    followers,
+  };
+  return publish(feed, draft, feed.topBits);
+}
+
 function youtube(feed: LiveFeed, fact: Extract<LiveFact, { type: "youtube" }>): LiveFeed {
   if (!fact.known) return feed;
   const draft = cloneDraft(feed.draft);
@@ -324,11 +376,59 @@ function youtube(feed: LiveFeed, fact: Extract<LiveFact, { type: "youtube" }>): 
     ...prev,
     live: fact.live,
     liveKnown: true,
+    retainTitle: false,
     title: fact.title,
-    viewers: fact.live ? countOrUndefined(fact.viewers) : undefined,
-    uptime: undefined,
-    subscribers: undefined,
+    viewers: fact.live ? prev?.viewers : undefined,
+    uptime: fact.live ? prev?.uptime : undefined,
   };
+  return publish(feed, draft, feed.topBits);
+}
+
+function youtubeViewers(feed: LiveFeed, fact: Extract<LiveFact, { type: "youtube-viewers"; ok: true }>): LiveFeed {
+  const draft = cloneDraft(feed.draft);
+  const prev = draft.youtube ?? { live: false, liveKnown: false };
+  draft.polledAt = { ...draft.polledAt, youtube: fact.now };
+  if (fact.ended) {
+    draft.youtube = { ...prev, viewers: undefined, uptime: undefined };
+    return publish(feed, draft, feed.topBits);
+  }
+  const count = countOrUndefined(fact.count);
+  draft.youtube = {
+    ...prev,
+    liveKnown: prev.live ? true : prev.liveKnown,
+    retainTitle: prev.live ? false : prev.retainTitle,
+    viewers: count === undefined ? prev.viewers : count,
+    uptime: fact.startedAt ? uptimeFrom(fact.startedAt, fact.now) ?? prev.uptime : prev.uptime,
+  };
+  return publish(feed, draft, feed.topBits);
+}
+
+function failedYoutubeViewers(feed: LiveFeed, now: number): LiveFeed {
+  const at = feed.draft.polledAt?.youtube;
+  if (at === undefined || !Number.isFinite(now) || now - at < LIVE_STALE_MS) return feed;
+  const prev = feed.draft.youtube;
+  if (!prev) return feed;
+  const draft = cloneDraft(feed.draft);
+  draft.youtube = {
+    ...prev,
+    liveKnown: false,
+    retainTitle: Boolean(prev.title),
+    viewers: undefined,
+    uptime: undefined,
+  };
+  return publish(feed, draft, feed.topBits);
+}
+
+function youtubeSubscribers(feed: LiveFeed, fact: Extract<LiveFact, { type: "youtube-subscribers" }>): LiveFeed {
+  const draft = cloneDraft(feed.draft);
+  const prev = draft.youtube ?? { live: false, liveKnown: false };
+  if ("refused" in fact) {
+    draft.youtube = { ...prev, subscribers: undefined };
+    return publish(feed, draft, feed.topBits);
+  }
+  const count = countOrUndefined(fact.count);
+  if (count === undefined) return feed;
+  draft.youtube = { ...prev, subscribers: count };
   return publish(feed, draft, feed.topBits);
 }
 

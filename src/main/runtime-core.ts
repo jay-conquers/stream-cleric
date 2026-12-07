@@ -45,6 +45,8 @@ import { sharedQuotaMeter } from "../shared/platform/youtube-quota";
 import { YoutubeLiveWatch } from "../shared/platform/youtube-live";
 import { overlayLayoutActive } from "./overlay-layout";
 import type { LiveFact } from "../shared/live-feed";
+import { LIVE_STALE_MS } from "../shared/live-snapshot";
+import { redactError } from "../shared/redact";
 
 export class RuntimeCore {
   readonly settings: SettingsStore;
@@ -68,7 +70,11 @@ export class RuntimeCore {
   protected seq = 0;
   private loggedFileNotices = false;
   protected stream: StreamInfo | null = null;
+  /** Last Get Channel Followers total. Not cleared by a failed followers call. */
+  protected twitchFollowers: number | null = null;
   protected streamTimer: NodeJS.Timeout | null = null;
+  protected youtubeViewersHeld: Extract<LiveFact, { type: "youtube-viewers"; ok: true }> | null = null;
+  protected youtubeSubscribersHeld: number | null = null;
   protected viewerTimer: NodeJS.Timeout | null = null;
   protected readonly modLog: ModAction[] = [];
   protected scopeNoted = false;
@@ -224,7 +230,7 @@ export class RuntimeCore {
         if (!this.youtubeOn()) return;
         this.setYoutubeViewers(count);
       },
-      liveViewers: (videoId) => this.youtubeSend.concurrentViewers(videoId),
+      liveViewers: (videoId) => this.readYoutubeViewers(videoId),
       onHealth: (health) => {
         if (!this.youtubeOn()) return;
         this.host.bot?.service.noteYoutubeReader(health.ok);
@@ -429,6 +435,12 @@ export class RuntimeCore {
     const now = Date.now();
     if (this.stream) this.pushTwitch(this.stream, now);
     this.pushYoutube();
+    if (this.youtubeViewersHeld && now - this.youtubeViewersHeld.now < LIVE_STALE_MS) {
+      this.pushLive(this.youtubeViewersHeld);
+    }
+    if (this.youtubeSubscribersHeld !== null) {
+      this.pushLive({ type: "youtube-subscribers", count: this.youtubeSubscribersHeld });
+    }
     this.pushKick();
     if (this.obsOutput) {
       this.pushLive({ type: "obs-output", streaming: this.obsOutput.streaming, recording: this.obsOutput.recording });
@@ -445,7 +457,43 @@ export class RuntimeCore {
       live: stream.live,
       viewers: stream.viewerCount,
       startedAt: stream.startedAt,
+      followers: this.twitchFollowers,
     });
+  }
+
+  /**
+   * videos.list at the page reader's once-a-minute cadence, only while that reader is live.
+   * A skipped or failed read keeps the last count, then the snapshot drops it after three minutes.
+   */
+  private async readYoutubeViewers(videoId: string) {
+    const now = Date.now();
+    let result: Awaited<ReturnType<YoutubeDesk["concurrentViewers"]>> = null;
+    try {
+      result = await this.youtubeSend.concurrentViewers(videoId);
+    } catch (err) {
+      this.log.error("youtube viewer count failed", { message: redactError(err) });
+      result = null;
+    }
+    if (!result || result.skipped || (result.count === null && !result.ended)) {
+      this.pushLive({ type: "youtube-viewers", ok: false, now });
+      return result?.skipped ? null : result;
+    }
+    const sample = {
+      type: "youtube-viewers" as const,
+      ok: true as const,
+      now,
+      count: result.count,
+      startedAt: result.startedAt ?? null,
+      ended: result.ended,
+    };
+    this.youtubeViewersHeld = sample;
+    this.pushLive(sample);
+    return result;
+  }
+
+  protected forgetYoutubeCounts(): void {
+    this.youtubeViewersHeld = null;
+    this.youtubeSubscribersHeld = null;
   }
 
   protected pushYoutube(): void {

@@ -29,6 +29,11 @@ export interface QuotaSnapshot {
   detail: string;
 }
 
+/** Viewers and the subscriber count wait while the meter is low, backing off, or used up. */
+export function youtubeQuotaAllowsRead(snapshot: Pick<QuotaSnapshot, "state">): boolean {
+  return snapshot.state === "idle" || snapshot.state === "ok";
+}
+
 /**
  * Wait at least as long as YouTube asked (`pollingIntervalMillis`).
  * Errors stretch that wait. A used-up quota pauses polling. A thin remainder slows the loop

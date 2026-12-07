@@ -1,6 +1,6 @@
 import { readBrandEnv } from "../../shared/brand";
 import { youtubeSendStatus, type YoutubeSendStatus } from "../../shared/platform/youtube-send";
-import { YoutubeDataApi, isChatClosedError, type YoutubeLiveSnapshot } from "../../shared/platform/youtube-api";
+import { YoutubeDataApi, isChatClosedError, type ChannelSubscriberRead, type YoutubeLiveSnapshot } from "../../shared/platform/youtube-api";
 import type { LiveStreamingViewers } from "../../shared/parsers/youtube";
 import { redactError } from "../../shared/redact";
 import { youtubeBroadcastScopeMissing, youtubeTitleBlock } from "../../shared/platform/youtube-broadcast";
@@ -115,6 +115,21 @@ export class YoutubeDesk {
    * Null when nobody is signed in or the request failed, so the page reader can fall back.
    * An ended broadcast is `{ ended: true }`, which clears the count instead of falling back.
    */
+  /**
+   * Subscriber count through the saved YouTube login.
+   * Null when nobody is signed in, so nothing is requested.
+   * A 403 comes back as `refused` and the caller does not arm another hourly read.
+   */
+  async channelSubscribers(): Promise<ChannelSubscriberRead | null> {
+    if (!this.sender()) return null;
+    try {
+      return await this.api().channelSubscriberCount();
+    } catch (err) {
+      this.log?.error("youtube subscriber count failed", { message: redactError(err) });
+      return null;
+    }
+  }
+
   async concurrentViewers(videoId: string): Promise<LiveStreamingViewers | null> {
     if (!videoId.trim() || !this.sender()) return null;
     try {
