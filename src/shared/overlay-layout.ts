@@ -908,12 +908,23 @@ function textSetting(value: unknown, max: number, fallback: string): string {
   return value.length > max ? value.slice(0, max) : value;
 }
 
-/** Empty is the system font. A saved CSS family becomes empty. */
-function textFace(raw: Record<string, unknown>): { fontId: string; smoothing: boolean } {
-  return {
-    fontId: storedFontId(raw.fontId, raw.fontFamily),
+/** Empty is the system font. A saved CSS family becomes empty. A missing import keeps the family name for the editor notice. */
+function textFace(raw: Record<string, unknown>): { fontId: string; smoothing: boolean; missingFont?: string } {
+  const fontId = storedFontId(raw.fontId, raw.fontFamily);
+  const face: { fontId: string; smoothing: boolean; missingFont?: string } = {
+    fontId,
     smoothing: raw.smoothing !== false,
   };
+  if (!fontId) {
+    const missing = missingFontName(raw.missingFont);
+    if (missing) face.missingFont = missing;
+  }
+  return face;
+}
+
+function missingFontName(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value.trim().replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").slice(0, 200);
 }
 
 function colorSetting(value: unknown): string {

@@ -668,9 +668,12 @@ function registerIpc(runtime: Runtime): void {
       return { saved: true };
     }),
   );
-  ipcMain.handle("app:overlay-package-export-layout", () =>
+  ipcMain.handle("app:overlay-package-export-fonts", () =>
+    guard(() => runtime.layoutExportFonts()),
+  );
+  ipcMain.handle("app:overlay-package-export-layout", (_event, includeFonts: unknown) =>
     guard(async () => {
-      const packed = await runtime.exportOverlayLayoutPackage();
+      const packed = await runtime.exportOverlayLayoutPackage(includeFonts === true);
       const result = await dialog.showSaveDialog({
         title: "Export layout",
         defaultPath: packed.name,

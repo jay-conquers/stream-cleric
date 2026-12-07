@@ -7,6 +7,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { sniffImage, sniffVideo } from "../shared/alert-media";
+import { FONT_ID } from "../shared/font-file";
 import { jsonObject } from "../shared/record";
 import {
   MAX_LAYOUTS,
@@ -21,6 +22,7 @@ import {
   LAYOUT_UNPACKED_BYTES,
   LAYOUT_ZIP_BYTES,
   PACKAGE_FILE_CAP,
+  PACKAGE_FONT_BYTES,
   PACKAGE_INERT_NOTE,
   WIDGET_UNPACKED_BYTES,
   WIDGET_ZIP_BYTES,
@@ -33,10 +35,12 @@ import {
   summarizeManifest,
   type InstalledPackageSummary,
   type LayoutFileCheck,
+  type LayoutFontRecord,
   type PackageConfirmView,
   type PackageFileCheck,
   type WidgetFileCheck,
 } from "../shared/widget-package";
+import { FontLibrary } from "./font-library";
 import { layoutMediaDir } from "./overlay-media";
 import { readZip, writeZip, type ZipLimits } from "./zip-package";
 
@@ -220,6 +224,7 @@ export class PackageDesk {
     width: number,
     height: number,
     widgets: Record<string, unknown>[],
+    includeFonts = false,
   ): Promise<Buffer> {
     const files = new Map<string, Buffer>();
     const packages = new Map<string, InstalledPackageSummary>();
@@ -241,7 +246,7 @@ export class PackageDesk {
       if (!ext) throw new Error("That media file has no allowed type.");
       files.set(`media/${id}.${ext}`, bytes);
     }
-    const manifest = {
+    const manifest: Record<string, unknown> = {
       format: "stream-cleric.layout",
       formatVersion: 1,
       name,
@@ -253,6 +258,8 @@ export class PackageDesk {
       height,
       widgets,
     };
+    const fontRecords = await this.bundleFonts(widgets, files, includeFonts);
+    if (fontRecords.length > 0) manifest.fonts = fontRecords;
     files.set("manifest.json", Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8"));
     return writeZip(zipEntries(files));
   }
@@ -263,8 +270,36 @@ export class PackageDesk {
     return summary;
   }
 
+  private bundleFonts(
+    widgets: Record<string, unknown>[],
+    files: Map<string, Buffer>,
+    includeFonts: boolean,
+  ): { id: string; family: string; format?: string; sha256?: string }[] {
+    const library = new FontLibrary(this.dir);
+    const installed = new Map(library.list().map((font) => [font.id, font]));
+    const records: { id: string; family: string; format?: string; sha256?: string }[] = [];
+    const seen = new Set<string>();
+    for (const widget of widgets) {
+      const settings = jsonObject(widget.settings);
+      const fontId = typeof settings?.fontId === "string" ? settings.fontId : "";
+      if (!FONT_ID.test(fontId) || seen.has(fontId)) continue;
+      seen.add(fontId);
+      const font = installed.get(fontId);
+      if (!font) continue;
+      const bytes = includeFonts ? library.read(font.id) : null;
+      if (bytes && bytes.bytes.length <= PACKAGE_FONT_BYTES) {
+        files.set(`fonts/${font.id}.${font.format}`, bytes.bytes);
+        records.push({ id: font.id, family: font.family, format: font.format, sha256: font.sha256 });
+        continue;
+      }
+      records.push({ id: font.id, family: font.family });
+    }
+    return records;
+  }
+
   private stage(files: Map<string, Buffer>, kind: "widget" | "layout" | "auto", digest: string, compressed?: number): PackageConfirmView {
     const check = checkPackageFiles(files, this.appVersion, kind);
+    if (check.kind === "layout") assertFontHashes(files, check.fonts);
     if (check.kind === "widget" && compressed !== undefined && compressed > WIDGET_ZIP_BYTES) {
       throw new Error(`That package is ${compressed} bytes. The limit is ${WIDGET_ZIP_BYTES} bytes.`);
     }
@@ -307,7 +342,8 @@ export class PackageDesk {
     const groups = packageGroups(pending.files);
     assertNotInstalled(this.dir, groups.map((group) => ({ id: group.id, version: group.version })));
     const planned = await planMedia(this.dir, mediaEntries(pending.files));
-    const widgets = check.widgets.map((widget) => rewriteWidget(widget, planned.replace, presets));
+    const adopted = await adoptFonts(this.dir, pending.files, check.fonts);
+    const widgets = check.widgets.map((widget) => rewriteWidget(applyFontMap(widget, adopted), planned.replace, presets));
     const layout = layoutFile(check, widgets);
     const installed = await this.writePackages(groups, planned.writes, token);
     this.pending.delete(token);
@@ -376,6 +412,7 @@ function confirmView(token: string, check: PackageFileCheck, digest: string): Pa
       sha256: digest,
       note: hasInstance ? `${PACKAGE_INERT_NOTE} If this layout has room, the saved instance is added.` : PACKAGE_INERT_NOTE,
       needsLicenseAck: check.needsLicenseAck,
+      fontNotes: manifest.fonts.map((name) => `Uses the installed font ${name}.`),
     };
   }
   return {
@@ -394,6 +431,9 @@ function confirmView(token: string, check: PackageFileCheck, digest: string): Pa
     sha256: digest,
     note: LAYOUT_IMPORT_NOTE,
     needsLicenseAck: check.needsLicenseAck,
+    fontNotes: check.fonts
+      .filter((font) => font.format && font.sha256)
+      .map((font) => `The exporter said this font can be shared: ${font.family}.`),
   };
 }
 
@@ -478,6 +518,63 @@ function instanceSettings(files: Map<string, Buffer>): Record<string, unknown> |
   if (!bytes) return null;
   const row = jsonObject(JSON.parse(bytes.toString("utf8")) as unknown);
   return jsonObject(row?.settings);
+}
+
+function assertFontHashes(files: Map<string, Buffer>, fonts: readonly LayoutFontRecord[]): void {
+  for (const font of fonts) {
+    if (!font.format || !font.sha256) continue;
+    const name = `fonts/${font.id}.${font.format}`;
+    const bytes = files.get(name);
+    const got = bytes ? createHash("sha256").update(bytes).digest("hex") : "";
+    if (!bytes || got !== font.sha256 || bytes.length > PACKAGE_FONT_BYTES) {
+      throw new Error("That font file does not match its sha256.");
+    }
+  }
+}
+
+interface FontAdoption {
+  ids: Map<string, string>;
+  missing: Map<string, string>;
+}
+
+async function adoptFonts(dir: string, files: Map<string, Buffer>, fonts: readonly LayoutFontRecord[]): Promise<FontAdoption> {
+  const library = new FontLibrary(dir);
+  const ids = new Map<string, string>();
+  const missing = new Map<string, string>();
+  for (const font of fonts) {
+    const existing = library.list().find((item) => item.family === font.family);
+    if (existing) {
+      ids.set(font.id, existing.id);
+      continue;
+    }
+    const bytes = font.format ? files.get(`fonts/${font.id}.${font.format}`) : undefined;
+    if (!bytes) {
+      missing.set(font.id, font.family);
+      ids.set(font.id, "");
+      continue;
+    }
+    try {
+      const installed = await library.install(bytes, `font.${font.format}`);
+      ids.set(font.id, installed.id);
+    } catch {
+      missing.set(font.id, font.family);
+      ids.set(font.id, "");
+    }
+  }
+  return { ids, missing };
+}
+
+function applyFontMap(widget: Record<string, unknown>, adopted: FontAdoption): Record<string, unknown> {
+  const settings = jsonObject(widget.settings);
+  if (!settings) return widget;
+  const fontId = typeof settings.fontId === "string" ? settings.fontId : "";
+  if (!adopted.ids.has(fontId)) return widget;
+  const nextId = adopted.ids.get(fontId) ?? "";
+  const next: Record<string, unknown> = { ...settings, fontId: nextId };
+  const family = adopted.missing.get(fontId);
+  if (family && !nextId) next.missingFont = family;
+  else delete next.missingFont;
+  return { ...widget, settings: next };
 }
 
 function rewriteWidget(widget: Record<string, unknown>, replace: Map<string, string>, presets: Set<string>): Record<string, unknown> {

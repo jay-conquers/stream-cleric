@@ -377,11 +377,18 @@ export class OverlayLayouts {
       target.settings = applyFieldSettings(match.fields, { ...target.settings, ...settings }, match.version);
       return this.persist(next);
     }
-    if (!isLibraryWidget(widget.type)) throw new Error("Chat, alerts, and speech keep their own settings.");
+    if (widget.type === "builtin.chat" || widget.type === "builtin.speech") {
+      throw new Error("Chat and speech keep their own settings.");
+    }
+    if (!isLibraryWidget(widget.type) && widget.type !== "builtin.alerts") {
+      throw new Error("That widget keeps its own settings.");
+    }
     const next = structuredClone(loaded);
     const target = mutableWidget(next, widgetId);
     if (!target) throw new Error("That widget is not on this layout.");
-    target.settings = { ...target.settings, ...settings };
+    const patch = { ...settings };
+    if (Object.prototype.hasOwnProperty.call(settings, "fontId")) patch.missingFont = "";
+    target.settings = { ...target.settings, ...patch };
     return this.persist(next);
   }
 

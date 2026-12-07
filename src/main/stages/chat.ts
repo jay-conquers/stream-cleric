@@ -557,7 +557,23 @@ export class ChatOverlayEngine {
     return { name: `${widget.packageId}-${version}.sc-widget`, bytes };
   }
 
-  async exportOverlayLayoutPackage(): Promise<{ name: string; bytes: Buffer }> {
+  layoutExportFonts(): { id: string; family: string }[] {
+    this.requireLayout();
+    const widgets = this.layouts.screen().layout?.widgets ?? [];
+    const installed = new Map(this.fonts.list().map((font) => [font.id, font.family]));
+    const rows: { id: string; family: string }[] = [];
+    const seen = new Set<string>();
+    for (const widget of widgets) {
+      const fontId = typeof widget.settings.fontId === "string" ? widget.settings.fontId : "";
+      const family = installed.get(fontId);
+      if (!family || seen.has(fontId)) continue;
+      seen.add(fontId);
+      rows.push({ id: fontId, family });
+    }
+    return rows;
+  }
+
+  async exportOverlayLayoutPackage(includeFonts = false): Promise<{ name: string; bytes: Buffer }> {
     this.requireLayout();
     const layout = this.layouts.screen().layout;
     if (!layout) throw new Error("The layout file has no active layout.");
@@ -573,7 +589,7 @@ export class ChatOverlayEngine {
       settings: widget.settings,
       packageId: widget.packageId,
     }));
-    const bytes = await this.packages.exportLayout(layout.name, layout.width, layout.height, widgets);
+    const bytes = await this.packages.exportLayout(layout.name, layout.width, layout.height, widgets, includeFonts);
     const slug = layout.name.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 32) || "layout";
     return { name: `${slug}.sc-layout`, bytes };
   }

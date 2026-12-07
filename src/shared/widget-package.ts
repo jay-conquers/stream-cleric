@@ -3,6 +3,7 @@
  * packages. It does not run package JavaScript, open a frame, or touch disk.
  */
 
+import { FONT_ID, type FontFormat } from "./font-file";
 import { packagePermissionAllowed } from "./live-package";
 import { jsonObject } from "./record";
 import { SPDX_LICENSE_IDS } from "./spdx-licenses";
@@ -66,6 +67,8 @@ export interface WidgetManifest {
   fields: PackageField[];
   permissions: string[];
   assets: string[];
+  /** Family names from the streamer's library. At most eight, each at most 80 characters. */
+  fonts: string[];
 }
 
 export interface InstalledPackageSummary {
@@ -96,6 +99,8 @@ export interface PackageConfirmView {
   sha256: string;
   note: string;
   needsLicenseAck: boolean;
+  /** Share sentences for bundled layout fonts, and package font sentences. */
+  fontNotes?: string[];
 }
 
 export interface WidgetFileCheck {
@@ -103,6 +108,14 @@ export interface WidgetFileCheck {
   manifest: WidgetManifest;
   files: string[];
   needsLicenseAck: boolean;
+}
+
+export interface LayoutFontRecord {
+  id: string;
+  family: string;
+  /** Empty when the export recorded the name and left the bytes out. */
+  format: FontFormat | "";
+  sha256: string;
 }
 
 export interface LayoutFileCheck {
@@ -116,8 +129,24 @@ export interface LayoutFileCheck {
   height: number;
   widgets: Record<string, unknown>[];
   packages: { id: string; version: string; manifest: WidgetManifest }[];
+  fonts: LayoutFontRecord[];
   files: string[];
   needsLicenseAck: boolean;
+}
+
+const LAYOUT_FONT_PATH = /^fonts\/([a-f0-9]{32})\.(ttf|otf|woff|woff2)$/;
+
+/** A layout zip may carry `fonts/<id>.<ext>`. A package asset may not use this name to enter the shared library. */
+export function layoutFontPath(name: string): { id: string; format: FontFormat } | null {
+  const match = LAYOUT_FONT_PATH.exec(name);
+  const format = match?.[2];
+  if (!match?.[1] || (format !== "ttf" && format !== "otf" && format !== "woff" && format !== "woff2")) return null;
+  return { id: match[1], format };
+}
+
+export function archiveExtensionProblem(name: string): string | null {
+  if (layoutFontPath(name)) return null;
+  return extensionProblem(name);
 }
 
 export type PackageFileCheck = WidgetFileCheck | LayoutFileCheck;
@@ -296,6 +325,8 @@ function checkLayoutMap(files: ReadonlyMap<string, Buffer>, appVersion: string):
   const row = parseJson(required(files, "manifest.json"), "manifest.json");
   requireFormatVersion(row.formatVersion);
   const name = plainText(row.name, "name");
+  const fonts = layoutFontsOf(row.fonts);
+  const declaredFonts = new Set(fonts.filter((font) => font.format).map((font) => `fonts/${font.id}.${font.format}`));
   const license = licenseId(row.license);
   const author = plainText(row.author, "author");
   const attribution = plainText(row.attribution, "attribution");
@@ -319,6 +350,12 @@ function checkLayoutMap(files: ReadonlyMap<string, Buffer>, appVersion: string):
     if (mediaName(fileName)) {
       const size = fileByteProblem(fileName, files.get(fileName)?.length ?? 0);
       if (size) throw new Error(size);
+      continue;
+    }
+    if (layoutFontPath(fileName)) {
+      if (!declaredFonts.has(fileName)) throw new Error(`That layout contains an unexpected file: ${fileName}.`);
+      const size = files.get(fileName)?.length ?? 0;
+      if (size > PACKAGE_FONT_BYTES) throw new Error(`That font is ${size} bytes. The limit is ${PACKAGE_FONT_BYTES} bytes.`);
       continue;
     }
     throw new Error(`That layout contains an unexpected file: ${fileName}.`);
@@ -363,6 +400,7 @@ function checkLayoutMap(files: ReadonlyMap<string, Buffer>, appVersion: string):
     height,
     widgets,
     packages,
+    fonts,
     files: [...files.keys()].sort(),
     needsLicenseAck,
   };
@@ -427,6 +465,7 @@ function widgetManifest(row: Record<string, unknown>, appVersion: string): Widge
     fields: fieldsOf(row.fields),
     permissions: permissionsOf(row.permissions),
     assets: assetsOf(row.assets),
+    fonts: fontsOf(row.fonts),
   };
 }
 
@@ -535,6 +574,60 @@ function assetsOf(value: unknown): string[] {
     assets.push(item);
   }
   return assets;
+}
+
+function fontsOf(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error("fonts must be a list.");
+  if (value.length > 8) throw new Error(`That package names ${value.length} fonts. The limit is 8.`);
+  const fonts: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") throw new Error("That font name must be text.");
+    const name = item.trim();
+    if (!name) throw new Error("That font name is empty.");
+    if (name.length > 80) throw new Error("That font name is longer than 80 characters.");
+    if (/[\u0000-\u001f\u007f]/.test(name)) throw new Error("That font name must be plain text.");
+    if (fonts.includes(name)) throw new Error(`That font is listed twice: ${name}.`);
+    fonts.push(name);
+  }
+  return fonts;
+}
+
+function layoutFontsOf(value: unknown): LayoutFontRecord[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error("fonts must be a list.");
+  const fonts: LayoutFontRecord[] = [];
+  const ids = new Set<string>();
+  for (const item of value) {
+    const row = jsonObject(item);
+    if (!row) throw new Error("That font entry is not an object.");
+    const id = typeof row.id === "string" ? row.id : "";
+    if (!FONT_ID.test(id)) throw new Error("That font id is not allowed.");
+    if (ids.has(id)) throw new Error("That font is listed twice.");
+    ids.add(id);
+    const family = fontFamilyText(row.family);
+    const format = row.format;
+    const sha256 = row.sha256;
+    if (format === undefined && sha256 === undefined) {
+      fonts.push({ id, family, format: "", sha256: "" });
+      continue;
+    }
+    if (format !== "ttf" && format !== "otf" && format !== "woff" && format !== "woff2") {
+      throw new Error("That font format is not allowed.");
+    }
+    if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256)) {
+      throw new Error("That font file does not match its sha256.");
+    }
+    fonts.push({ id, family, format, sha256 });
+  }
+  return fonts;
+}
+
+function fontFamilyText(value: unknown): string {
+  if (typeof value !== "string") throw new Error("That font name must be text.");
+  const name = value.trim().replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").slice(0, 200);
+  if (!name) throw new Error("That font has no family name.");
+  return name;
 }
 
 function permissionsOf(value: unknown): string[] {
