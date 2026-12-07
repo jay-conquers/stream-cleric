@@ -2,15 +2,16 @@
 
 ## Unreleased
 
-## 0.19.0
+## 0.19.1
 
 Dec 7, 2026. Overlay layouts, live values, and fonts you upload.
 
+- 0.19.0 was never published because the Windows release build failed.
 - The Overlay tab can turn the layout editor on for the existing `/overlay` source. Widgets can be moved, resized, and rotated. An OBS program scene can switch layouts. A package is installed only after the confirm screen, and it runs in a sandbox with no network.
 - A label or a goal label can show `{twitch.game|Offline}` and the other values the desk already has. Twitch subscriber count and YouTube member count stay off until you allow them in Settings.
 - Upload a TTF, OTF, WOFF, or WOFF2. The picker starts at System font. Exporting a layout includes those font files only when Include fonts is checked. A missing font uses the system font and says so.
 - Linux and Windows can check GitHub Releases from Settings. Download and restart wait for a click, and both stay off while a channel is live or a connected OBS output is streaming or recording. macOS stays a manual DMG.
-- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.19.0`. An Intel Mac build is not produced.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.19.1`. An Intel Mac build is not produced.
 
 ## 0.18.0
 

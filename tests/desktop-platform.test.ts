@@ -116,7 +116,10 @@ describe("packaging scripts", () => {
     expect(workflow).toContain("name: StreamCleric-AppImage");
     expect(workflow).toContain("./scripts/build-appimage.sh");
     expect(workflow).toContain("runs-on: windows-latest");
-    expect(workflow).toContain("npm run build:win");
+    expect(workflow).toContain("shell: bash");
+    expect(workflow).toContain(
+      "npx electron-builder --win nsis --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric",
+    );
     expect(workflow).toContain("name: StreamCleric-Windows-NSIS");
     expect(workflow).toContain("runs-on: macos-latest");
     expect(workflow).toContain("npm run build:mac");

@@ -86,8 +86,12 @@ jobs:
       - name: Build
         run: npm run build
       - name: Package the NSIS installer without uploading
+        # PowerShell splits an unquoted -c.publish.repo=... flag and electron-builder
+        # then opens ".publish.repo=..." as a config file. Git Bash passes it through.
+        # The other run steps in this job have no dotted -flag.property arguments.
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        shell: bash
         run: npx electron-builder --win nsis --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric
       - name: Require latest.yml and refuse latest-mac.yml
         env:
