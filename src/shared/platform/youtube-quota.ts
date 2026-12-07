@@ -10,6 +10,8 @@ export const YOUTUBE_QUOTA_COSTS = {
   liveBroadcastsUpdate: 50,
   videosList: 1,
   channelsList: 1,
+  /** members.list. A list read is 1 unit. One page, maxResults=1. */
+  membersList: 1,
   liveChatMessagesList: 5,
   liveChatMessagesInsert: 20,
   liveChatMessagesDelete: 20,

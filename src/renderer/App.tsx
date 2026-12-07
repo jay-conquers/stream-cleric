@@ -10,6 +10,7 @@ import type { ActionsScreen } from "../shared/api";
 import type { SoundTimersSnapshot } from "../shared/sound-timers";
 import type { UpdateScreen } from "../shared/app-update";
 import type { AppEvent, AuthState, ChatMessage, ConnectionStatus, LoginPrompt, ModAction, Settings, StreamInfo } from "../shared/types";
+import { defaultOptionalNotices, type OptionalCountNotices } from "../shared/optional-counts";
 import { ChatFeed } from "./components/ChatFeed";
 import { ModLogPanel } from "./components/ModLogPanel";
 import { ChatOverlayView } from "./components/ChatOverlayView";
@@ -68,6 +69,7 @@ export function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [status, setStatus] = useState<ConnectionStatus | null>(null);
   const [auth, setAuth] = useState<AuthState | null>(null);
+  const [countNotices, setCountNotices] = useState<OptionalCountNotices>(defaultOptionalNotices());
   const [settings, setSettings] = useState<Settings | null>(null);
   const [stream, setStream] = useState<StreamInfo | null>(null);
   const [login, setLogin] = useState<LoginPrompt | null>(null);
@@ -128,6 +130,7 @@ export function App() {
         );
       } else if (event.type === "status") setStatus(event.status);
       else if (event.type === "auth") setAuth(event.auth);
+      else if (event.type === "optional-counts") setCountNotices(event.notices);
       else if (event.type === "login") setLogin(event.login);
       else if (event.type === "stream") setStream(event.stream);
       else if (event.type === "redeems") setRedeems(event.redeems);
@@ -153,6 +156,7 @@ export function App() {
         setModLog(snap.modLog ?? []);
         setStatus(snap.status);
         setAuth(snap.auth);
+        setCountNotices(snap.optionalCountNotices ?? defaultOptionalNotices());
         setSettings(snap.settings);
         setStream(snap.stream);
         setLogin(snap.login);
@@ -293,6 +297,17 @@ export function App() {
     }
   }
 
+  async function allowOptionalCount(which: "twitch" | "youtube"): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      const url = await bridge.allowOptionalCount(which);
+      if (url) await bridge.openExternal(url);
+    } catch (err) {
+      setToast({ tone: "error", text: err instanceof Error ? err.message : "That permission did not start." });
+    }
+  }
+
   async function loginFlow(): Promise<void> {
     const bridge = api();
     if (!bridge) return;
@@ -430,6 +445,10 @@ export function App() {
           enabledIds={enabledIds}
           overlayUrl={status.overlay.urls.chat}
           onFile={setChatOverlay}
+          twitchScopes={auth.scopes}
+          youtubeScopes={youtubeDesk?.scopes ?? []}
+          countNotices={countNotices}
+          onAllowCount={(which) => void allowOptionalCount(which)}
         />
       ) : shownView === "tts" ? (
         <TtsView enabledIds={enabledIds} />
@@ -530,6 +549,9 @@ export function App() {
           onOpenRelease={(url) => {
             void api()?.openExternal(url);
           }}
+          youtubeScopes={youtubeDesk?.scopes ?? []}
+          countNotices={countNotices}
+          onAllowCount={(which) => void allowOptionalCount(which)}
         />
       ) : (
         <div className="workspace">

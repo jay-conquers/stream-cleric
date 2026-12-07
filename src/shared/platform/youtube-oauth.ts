@@ -1,9 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
+import { YOUTUBE_OAUTH_SCOPE } from "./youtube-scope";
+
+export { YOUTUBE_OAUTH_SCOPE };
 
 /** Loopback port for Google's redirect. Not the overlay (4777) or the mod portal (4788). */
 export const YOUTUBE_OAUTH_PORT = 4799;
 export const YOUTUBE_OAUTH_PATH = "/youtube/callback";
-export const YOUTUBE_OAUTH_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl";
 
 export interface YoutubeOAuthClient {
   clientId: string;
@@ -29,7 +31,12 @@ export function youtubeRedirectUri(port = YOUTUBE_OAUTH_PORT): string {
   return `http://127.0.0.1:${port}${YOUTUBE_OAUTH_PATH}`;
 }
 
-export function createYoutubeAuthRequest(client: YoutubeOAuthClient, port = YOUTUBE_OAUTH_PORT, redirectUri = youtubeRedirectUri(port)): YoutubeAuthRequest {
+export function createYoutubeAuthRequest(
+  client: YoutubeOAuthClient,
+  port = YOUTUBE_OAUTH_PORT,
+  redirectUri = youtubeRedirectUri(port),
+  scopes = YOUTUBE_OAUTH_SCOPE,
+): YoutubeAuthRequest {
   const clientId = client.clientId.trim();
   if (!clientId) throw new Error("Add a Google client ID before connecting YouTube.");
   const state = randomBytes(16).toString("hex");
@@ -39,7 +46,7 @@ export function createYoutubeAuthRequest(client: YoutubeOAuthClient, port = YOUT
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
   url.searchParams.set("response_type", "code");
-  url.searchParams.set("scope", YOUTUBE_OAUTH_SCOPE);
+  url.searchParams.set("scope", scopes);
   url.searchParams.set("access_type", "offline");
   url.searchParams.set("prompt", "consent");
   url.searchParams.set("code_challenge", challenge);

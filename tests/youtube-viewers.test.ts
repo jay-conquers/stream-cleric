@@ -239,6 +239,77 @@ describe("channels.list subscriber count", () => {
     expect(spent).toBe(0);
     expect(blocked.usedUnits).toBe(9_600);
   });
+
+  it("reads members.list totalResults, drops the member row, and does not retry a 403", async () => {
+    const calls: string[] = [];
+    const meter = new YoutubeQuotaMeter();
+    const body = {
+      pageInfo: { totalResults: 6, resultsPerPage: 1 },
+      items: [{ snippet: { memberDetails: { channelId: "UCmembersecret000000001", displayName: "Member Name" } } }],
+    };
+    const api = new YoutubeDataApi({
+      token: async () => "ya29.SECRETTOKEN",
+      meter,
+      fetchImpl: async (input) => {
+        calls.push(String(input));
+        return json(body);
+      },
+    });
+    const read = await api.channelMemberCount();
+    expect(read).toEqual({ status: "ok", count: 6 });
+    expect(JSON.stringify(read)).not.toContain("UCmembersecret000000001");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("/members?");
+    expect(calls[0]).toContain("part=snippet");
+    expect(calls[0]).toContain("maxResults=1");
+    expect(calls[0]).not.toContain("pageToken");
+    expect(meter.usedUnits).toBe(1);
+
+    const omitted = new YoutubeDataApi({
+      token: async () => "ya29.SECRETTOKEN",
+      meter: new YoutubeQuotaMeter(),
+      fetchImpl: async () => json({ items: [{ snippet: { memberDetails: { channelId: "UCmembersecret000000001" } } }] }),
+    });
+    await expect(omitted.channelMemberCount()).resolves.toEqual({ status: "absent" });
+
+    const zero = new YoutubeDataApi({
+      token: async () => "ya29.SECRETTOKEN",
+      meter: new YoutubeQuotaMeter(),
+      fetchImpl: async () => json({ pageInfo: { totalResults: 0 }, items: [] }),
+    });
+    await expect(zero.channelMemberCount()).resolves.toEqual({ status: "ok", count: 0 });
+
+    const refused = new YoutubeDataApi({
+      token: async () => "ya29.SECRETTOKEN",
+      meter: new YoutubeQuotaMeter(),
+      fetchImpl: async () =>
+        json({ error: { code: 403, message: "forbidden", errors: [{ reason: "forbidden", message: "forbidden" }] } }, 403),
+    });
+    await expect(refused.channelMemberCount()).resolves.toEqual({ status: "refused" });
+
+    const disabled = new YoutubeDataApi({
+      token: async () => "ya29.SECRETTOKEN",
+      meter: new YoutubeQuotaMeter(),
+      fetchImpl: async () =>
+        json({ error: { code: 400, message: "memberships are off", errors: [{ reason: "membershipsNotEnabled", message: "memberships are off" }] } }, 400),
+    });
+    await expect(disabled.channelMemberCount()).resolves.toEqual({ status: "refused" });
+
+    const blocked = new YoutubeQuotaMeter();
+    blocked.usedUnits = 9_600;
+    let spent = 0;
+    const skipped = new YoutubeDataApi({
+      token: async () => "ya29.SECRETTOKEN",
+      meter: blocked,
+      fetchImpl: async () => {
+        spent += 1;
+        return json({ pageInfo: { totalResults: 1 } });
+      },
+    });
+    await expect(skipped.channelMemberCount()).resolves.toEqual({ status: "skipped" });
+    expect(spent).toBe(0);
+    expect(blocked.usedUnits).toBe(9_600);
+  });
 });
 
 describe("youtube page reader viewer count", () => {

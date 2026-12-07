@@ -1,5 +1,6 @@
 import { TWITCH_TITLE_MAX } from "../../shared/defaults";
 import { chatterPageCursor, parseChatterRows, type ChatterName } from "../../shared/mentions";
+import { subscriptionTotal } from "../../shared/optional-counts";
 import { redact } from "../../shared/redact";
 import type { CategoryHit, StreamInfo, StreamUpdate } from "../../shared/types";
 import { asRecord } from "../../shared/record";
@@ -16,6 +17,17 @@ interface HelixDeps {
  * Only `total` is kept. Follower rows (`user_id`, login, display name) are dropped.
  * A missing total is not zero.
  */
+export class HelixHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+export type SubscriberTotalRead = { kind: "ok"; count: number } | { kind: "retry" } | { kind: "absent" };
+
 export function followerTotal(body: unknown): number | null {
   const total = asRecord(body)?.total;
   if (typeof total !== "number" || !Number.isInteger(total) || total < 0) return null;
@@ -69,6 +81,26 @@ export class Helix {
     if (!/^\d+$/.test(id)) return null;
     const json = await this.request("GET", `/channels/followers?broadcaster_id=${encodeURIComponent(id)}&first=1`);
     return followerTotal(json);
+  }
+
+  /**
+   * One Get Broadcaster Subscriptions call. `first=1`, and `user_id` is omitted so `total` is present.
+   * The return value is only `total`. Subscriber rows are dropped. This does not page.
+   * 429 and 5xx can be retried later. Any other error leaves the count absent.
+   */
+  async getSubscriberTotal(broadcasterId: string): Promise<SubscriberTotalRead> {
+    const id = broadcasterId.trim();
+    if (!/^\d+$/.test(id)) return { kind: "absent" };
+    try {
+      const json = await this.request("GET", `/subscriptions?broadcaster_id=${encodeURIComponent(id)}&first=1`);
+      const count = subscriptionTotal(json);
+      if (count === null) return { kind: "absent" };
+      return { kind: "ok", count };
+    } catch (err) {
+      if (err instanceof HelixHttpError && (err.status === 429 || err.status >= 500)) return { kind: "retry" };
+      if (err instanceof HelixHttpError) return { kind: "absent" };
+      return { kind: "retry" };
+    }
   }
 
   async searchCategories(query: string): Promise<CategoryHit[]> {
@@ -308,7 +340,7 @@ export class Helix {
       }
     }
     if (!response.ok && !tolerate.includes(response.status)) {
-      throw new Error(redact(str(json.message) || `Twitch returned HTTP ${response.status}.`));
+      throw new HelixHttpError(redact(str(json.message) || `Twitch returned HTTP ${response.status}.`), response.status);
     }
     return json;
   }

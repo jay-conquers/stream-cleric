@@ -8,5 +8,5 @@ export interface YoutubeDeskState {
   status: string;
   login: { verificationUri: string; expiresAt: number } | null;
   /** Which connect button is waiting on the Google redirect. */
-  purpose: "desk" | "bot" | null;
+  purpose: "desk" | "bot" | "members" | null;
 }

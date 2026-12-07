@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { Appearance } from "../shared/appearance";
 import { brand, readBrandEnv } from "../shared/brand";
+import { defaultOptionalNotices, type OptionalCountNotices } from "../shared/optional-counts";
 import { chatFeedConnected, SessionChatters, type ChatterName } from "../shared/mentions";
 import { filterEnabled, isPlatformEnabled } from "../shared/platform/selection";
 import type { DeskPlatform } from "../shared/platform/desk";
@@ -175,6 +176,7 @@ export class RuntimeCore {
             this.disarmStreamPoll();
           }
         }
+        this.noteOptionalCounts();
       },
     });
     this.helix = new Helix({
@@ -547,7 +549,15 @@ export class RuntimeCore {
       chatOverlay: this.host.chat?.file() ?? defaultChatOverlayFile(),
       version: this.version,
       fileNotices,
+      optionalCountNotices: this.optionalCountNotices(),
     };
+  }
+
+  /** Overridden once the hourly counts exist. A login change can start a poll. It cannot start Allow. */
+  protected noteOptionalCounts(): void {}
+
+  protected optionalCountNotices(): OptionalCountNotices {
+    return defaultOptionalNotices();
   }
 
 

@@ -1,9 +1,10 @@
 import { readBrandEnv } from "../../shared/brand";
 import { youtubeSendStatus, type YoutubeSendStatus } from "../../shared/platform/youtube-send";
-import { YoutubeDataApi, isChatClosedError, type ChannelSubscriberRead, type YoutubeLiveSnapshot } from "../../shared/platform/youtube-api";
+import { YoutubeDataApi, isChatClosedError, type ChannelMemberRead, type ChannelSubscriberRead, type YoutubeLiveSnapshot } from "../../shared/platform/youtube-api";
 import type { LiveStreamingViewers } from "../../shared/parsers/youtube";
 import { redactError } from "../../shared/redact";
 import { youtubeBroadcastScopeMissing, youtubeTitleBlock } from "../../shared/platform/youtube-broadcast";
+import { youtubeAuthScopes, youtubeTokenAcceptable } from "../../shared/optional-counts";
 import {
   createYoutubeAuthRequest,
   exchangeYoutubeCode,
@@ -37,7 +38,7 @@ export function youtubeDesk(dir: string, deps?: { log?: Logger; fetchImpl?: type
 export class YoutubeDesk {
   private tokens: YoutubeBotTokens | null;
   private prompt: YoutubeAuthRequest | null = null;
-  private purpose: "desk" | "bot" | null = null;
+  private purpose: "desk" | "bot" | "members" | null = null;
   private abort: AbortController | null = null;
   private failBot: ((err: Error) => void) | null = null;
   private note = "";
@@ -128,6 +129,21 @@ export class YoutubeDesk {
       this.log?.error("youtube subscriber count failed", { message: redactError(err) });
       return null;
     }
+  }
+
+  /**
+   * Member count through the saved YouTube login.
+   * Null when nobody is signed in, so nothing is requested.
+   * The body is not logged. A 403 comes back as `refused`.
+   */
+  async channelMembers(): Promise<ChannelMemberRead | null> {
+    if (!this.sender()) return null;
+    return this.api().channelMemberCount();
+  }
+
+  /** Google login that adds the members scope. The saved token is replaced only when it keeps every current scope. */
+  async allowMembers(): Promise<void> {
+    await this.begin("members");
   }
 
   async concurrentViewers(videoId: string): Promise<LiveStreamingViewers | null> {
@@ -270,10 +286,10 @@ export class YoutubeDesk {
     return this.tokens ?? this.store.loadYoutubeTokens();
   }
 
-  private async begin(purpose: "desk" | "bot", onBot?: (tokens: YoutubeBotTokens) => void): Promise<void> {
+  private async begin(purpose: "desk" | "bot" | "members", onBot?: (tokens: YoutubeBotTokens) => void): Promise<void> {
     if (this.abort) throw new Error("YouTube login is already waiting.");
     const client = this.google();
-    const request = createYoutubeAuthRequest(client);
+    const request = createYoutubeAuthRequest(client, undefined, undefined, youtubeAuthScopes(purpose === "members"));
     this.prompt = request;
     this.purpose = purpose;
     this.note = "Waiting for Google to approve YouTube.";
@@ -287,7 +303,7 @@ export class YoutubeDesk {
     client: YoutubeOAuthClient,
     request: YoutubeAuthRequest,
     controller: AbortController,
-    purpose: "desk" | "bot",
+    purpose: "desk" | "bot" | "members",
     onBot?: (tokens: YoutubeBotTokens) => void,
   ): Promise<void> {
     try {
@@ -311,7 +327,13 @@ export class YoutubeDesk {
         title: identity.title,
       };
       if (!tokens.refreshToken) throw new Error("Google did not return a refresh token. Approve the prompt again.");
-      if (purpose === "desk") this.replace(tokens);
+      if (purpose === "members") {
+        const saved = this.sender()?.scopes ?? [];
+        if (!youtubeTokenAcceptable(saved, tokens.scopes)) {
+          throw new Error("Google did not keep the permissions this login already had.");
+        }
+        this.replace(tokens);
+      } else if (purpose === "desk") this.replace(tokens);
       onBot?.(tokens);
       this.failBot = null;
       this.prompt = null;

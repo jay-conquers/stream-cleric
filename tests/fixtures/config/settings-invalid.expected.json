@@ -7,6 +7,10 @@
   "alwaysOnTop": false,
   "appearance": "dark",
   "updateCheck": true,
+  "optionalCounts": {
+    "twitchSubs": false,
+    "youtubeMembers": false
+  },
   "autoImportFirebot": true,
   "feed": {
     "emotes": {

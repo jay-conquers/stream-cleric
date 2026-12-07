@@ -22,6 +22,9 @@ export function asSettingsPatch(value: unknown): SettingsPatch {
   if (row.appearance === "dark" || row.appearance === "light" || row.appearance === "system") {
     patch.appearance = appearanceFrom(row.appearance);
   }
+  if (row.optionalCounts && typeof row.optionalCounts === "object") {
+    patch.optionalCounts = row.optionalCounts as SettingsPatch["optionalCounts"];
+  }
   return patch;
 }
 

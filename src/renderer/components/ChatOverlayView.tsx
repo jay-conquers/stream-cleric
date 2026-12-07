@@ -26,6 +26,8 @@ import type { RegistryUpdate } from "../../shared/widget-registry";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import type { ChatMessage } from "../../shared/types";
 import { CheckRow } from "./CheckRow";
+import { OptionalCountLayoutNotes } from "./OptionalCountPrompt";
+import { defaultOptionalNotices, type OptionalCountNotices } from "../../shared/optional-counts";
 import { ColorField } from "./ColorField";
 import { TwitchMark, YouTubeMark } from "./icons";
 
@@ -102,12 +104,20 @@ export function ChatOverlayView({
   enabledIds,
   overlayUrl,
   onFile,
+  twitchScopes = [],
+  youtubeScopes = [],
+  countNotices = defaultOptionalNotices(),
+  onAllowCount,
 }: {
   file: ChatOverlayFile;
   messages: ChatMessage[];
   enabledIds?: readonly string[];
   overlayUrl: string;
   onFile: (file: ChatOverlayFile) => void;
+  twitchScopes?: readonly string[];
+  youtubeScopes?: readonly string[];
+  countNotices?: OptionalCountNotices;
+  onAllowCount?: (which: "twitch" | "youtube") => void;
 }) {
   const initial = file.presets[0] ?? defaultPreset();
   const [selected, setSelected] = useState(initial.id);
@@ -763,6 +773,17 @@ export function ChatOverlayView({
         </form>
 
         {layoutOn && layoutScreen?.layout ? (
+          <>
+          {packageConfirm ? null : (
+            <OptionalCountLayoutNotes
+              widgets={layoutScreen.layout.widgets}
+              packagePermissions={(layoutScreen.packages ?? []).map((item) => item.permissions)}
+              twitchScopes={twitchScopes}
+              youtubeScopes={youtubeScopes}
+              notices={countNotices}
+              onAllow={onAllowCount}
+            />
+          )}
           <OverlayCanvas
             layout={layoutScreen.layout}
             previewUrl={`${links.combined}?editor=1`}
@@ -845,6 +866,7 @@ export function ChatOverlayView({
               }
             }}
           />
+          </>
         ) : (
         <div className="overlay-preview-wrap">
           <p className="form-note">{messages.length > 0 ? "Live chat, with this preset's filters." : "Sample lines until chat arrives. Nightbot and !play are in the sample so you can see them drop out."}</p>

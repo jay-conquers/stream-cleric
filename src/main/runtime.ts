@@ -184,6 +184,7 @@ export class Runtime extends RuntimeBot {
   }
 
   overlayLayoutScreen(): OverlayLayoutScreen {
+    this.syncOptionalCounts();
     return this.chat().overlayLayoutScreen();
   }
 
@@ -228,7 +229,10 @@ export class Runtime extends RuntimeBot {
   }
 
   saveOverlayWidgetSettings(widgetId: string, settings: Record<string, unknown>): Promise<OverlayLayoutScreen> {
-    return this.chat().saveOverlayWidgetSettings(widgetId, settings);
+    return this.chat().saveOverlayWidgetSettings(widgetId, settings).then((screen) => {
+      this.syncOptionalCounts();
+      return screen;
+    });
   }
 
   resetOverlayGoal(widgetId: string): Promise<OverlayLayoutScreen> {

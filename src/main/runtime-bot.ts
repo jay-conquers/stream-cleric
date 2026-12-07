@@ -77,8 +77,24 @@ export class RuntimeBot extends RuntimeChat {
       this.syncEnabledPlatforms(prev.platforms);
       await this.syncBotPlatforms();
     }
+    this.syncOptionalCounts();
     this.emit({ type: "auth", auth: this.auth.state() });
     return this.settings.load();
+  }
+
+  /**
+   * The extra-scope login. Only the Allow button reaches this.
+   * Twitch opens the browser itself. YouTube returns the consent URL for the caller to open.
+   */
+  async allowOptionalCount(which: "twitch" | "youtube"): Promise<string | null> {
+    if (which === "twitch") {
+      await this.auth.login({ subscriptions: true });
+      this.syncOptionalCounts();
+      return null;
+    }
+    this.resetYoutubeMembersRefusal();
+    await this.youtubeSend.allowMembers();
+    return this.youtubeSend.state().login?.verificationUri ?? null;
   }
 
 
@@ -405,6 +421,7 @@ export class RuntimeBot extends RuntimeChat {
       },
     };
     this.emit({ type: "status", status: this.status });
+    this.syncOptionalCounts();
   }
 
   /** Tell the embedded bot, or the server the desk is linked to, which platforms may connect. */

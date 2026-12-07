@@ -18,6 +18,7 @@ import type { EditorRule } from "./actions-form";
 import type { TabSettings } from "./desk-tabs";
 import type { SoundTimerInput, SoundTimersSnapshot } from "./sound-timers";
 import type { Appearance } from "./appearance";
+import type { OptionalCountSettings } from "./optional-counts";
 import type { PlatformSelection } from "./platform/selection";
 import type { MentionRoster } from "./mentions";
 import type { ModerationCommand } from "./moderation";
@@ -47,6 +48,7 @@ export interface SettingsPatch {
   platforms?: PlatformSelection;
   tabs?: TabSettings;
   appearance?: Appearance;
+  optionalCounts?: OptionalCountSettings;
 }
 
 export interface ActionsScreen {
@@ -77,6 +79,11 @@ export interface StreamClericApi {
   updateRestart(): Promise<UpdateScreen>;
   setUpdateCheck(on: boolean): Promise<UpdateScreen>;
   startLogin(): Promise<AuthState>;
+  /**
+   * Starts the extra-scope login. Only the Allow button calls this.
+   * A YouTube consent URL is returned for the caller to open. Twitch opens its own browser.
+   */
+  allowOptionalCount(which: "twitch" | "youtube"): Promise<string | null>;
   cancelLogin(): Promise<void>;
   logout(): Promise<AuthState>;
   openExternal(url: string): Promise<void>;

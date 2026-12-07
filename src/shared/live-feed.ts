@@ -61,6 +61,8 @@ export type LiveFact =
     }
   | { type: "twitch-poll"; ok: false; now: number }
   | { type: "twitch-followers"; count: number }
+  | { type: "twitch-subs"; count: number }
+  | { type: "twitch-subs"; clear: true }
   | { type: "twitch-logout" }
   | { type: "channel-update"; title: string; category: string }
   | {
@@ -88,6 +90,8 @@ export type LiveFact =
   | { type: "youtube-viewers"; ok: false; now: number }
   | { type: "youtube-subscribers"; count: number }
   | { type: "youtube-subscribers"; refused: true }
+  | { type: "youtube-members"; count: number }
+  | { type: "youtube-members"; clear: true }
   | { type: "youtube-logout" }
   | { type: "obs-scene"; scene: string }
   | { type: "obs-output"; streaming: boolean; recording: boolean }
@@ -137,6 +141,10 @@ export function applyLiveFact(feed: LiveFeed, fact: LiveFact): LiveFeed {
       return fact.ok ? twitchPoll(feed, fact) : failedPoll(feed, "twitch", fact.now);
     case "twitch-followers":
       return twitchFollowers(feed, fact.count);
+    case "twitch-subs":
+      return "clear" in fact
+        ? optionalPlatformCount(feed, "twitch", "subs", { clear: true })
+        : optionalPlatformCount(feed, "twitch", "subs", { count: fact.count });
     case "twitch-logout":
       return forget(feed, "twitch");
     case "channel-update":
@@ -151,6 +159,10 @@ export function applyLiveFact(feed: LiveFeed, fact: LiveFact): LiveFeed {
       return fact.ok ? youtubeViewers(feed, fact) : failedYoutubeViewers(feed, fact.now);
     case "youtube-subscribers":
       return youtubeSubscribers(feed, fact);
+    case "youtube-members":
+      return "clear" in fact
+        ? optionalPlatformCount(feed, "youtube", "members", { clear: true })
+        : optionalPlatformCount(feed, "youtube", "members", { count: fact.count });
     case "youtube-logout":
       return forget(feed, "youtube");
     case "obs-scene":
@@ -416,6 +428,25 @@ function failedYoutubeViewers(feed: LiveFeed, now: number): LiveFeed {
     viewers: undefined,
     uptime: undefined,
   };
+  return publish(feed, draft, feed.topBits);
+}
+
+function optionalPlatformCount(
+  feed: LiveFeed,
+  platform: "twitch" | "youtube",
+  field: "subs" | "members",
+  fact: { count?: number; clear?: true },
+): LiveFeed {
+  const draft = cloneDraft(feed.draft);
+  const prev = draft[platform];
+  if (fact.clear) {
+    if (!prev) return feed;
+    draft[platform] = { ...prev, [field]: undefined };
+    return publish(feed, draft, feed.topBits);
+  }
+  const count = countOrUndefined(fact.count ?? null);
+  if (count === undefined) return feed;
+  draft[platform] = { ...(prev ?? { live: false, liveKnown: false }), [field]: count };
   return publish(feed, draft, feed.topBits);
 }
 

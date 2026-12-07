@@ -14,9 +14,9 @@ const PLATFORMS = ["twitch", "youtube", "kick"] as const;
 export type LivePlatform = (typeof PLATFORMS)[number];
 
 /**
- * Keys a placeholder may name. `twitch.subs`, `youtube.members`,
- * `youtube.game`, and `kick.followers` are here so the templates parse.
- * This phase never writes those four.
+ * Keys a placeholder may name. `youtube.game` and `kick.followers`
+ * stay absent. `twitch.subs` and `youtube.members` are written only
+ * after an allowed hourly read.
  */
 export const LIVE_VALUE_KEYS = [
   "twitch.live",
@@ -69,7 +69,7 @@ export type LiveValueKey = (typeof LIVE_VALUE_KEYS)[number];
 const KEY_SET = new Set<string>(LIVE_VALUE_KEYS);
 
 /** Present in the inventory, and left absent until a later phase fills them. */
-const UNFILLED_KEYS = new Set<LiveValueKey>(["twitch.subs", "youtube.members", "youtube.game", "kick.followers"]);
+const UNFILLED_KEYS = new Set<LiveValueKey>(["youtube.game", "kick.followers"]);
 
 const COMBINED_KEYS = ["live", "title", "game", "viewers", "uptime"] as const;
 
@@ -90,6 +90,8 @@ export interface PlatformReading {
   viewers?: number;
   uptime?: string;
   followers?: number;
+  /** Paid subscriber total. Absent until an allowed read. Zero is a real zero. */
+  subs?: number;
   latestFollower?: string;
   latestSub?: string;
   latestCheer?: string;
@@ -113,6 +115,8 @@ export interface YoutubeReading {
   viewers?: number;
   uptime?: string;
   subscribers?: number;
+  /** Channel member total. Absent until an allowed read. Zero is a real zero. */
+  members?: number;
   latestMember?: string;
   latestSuperChat?: string;
   latestSuperChatAmount?: string;
@@ -277,6 +281,7 @@ function fillTwitch(values: LiveSnapshot["values"], reading: PlatformReading): v
     putText(values, "twitch.uptime", reading.uptime, CLOCK_MAX);
   }
   putCount(values, "twitch.followers", reading.followers);
+  putCount(values, "twitch.subs", reading.subs);
   putText(values, "twitch.latestFollower", reading.latestFollower, NAME_MAX);
   putText(values, "twitch.latestSub", reading.latestSub, NAME_MAX);
   putText(values, "twitch.latestCheer", reading.latestCheer, NAME_MAX);
@@ -296,6 +301,7 @@ function fillYoutube(values: LiveSnapshot["values"], reading: YoutubeReading): v
     putText(values, "youtube.uptime", reading.uptime, CLOCK_MAX);
   }
   putCount(values, "youtube.subscribers", reading.subscribers);
+  putCount(values, "youtube.members", reading.members);
   putText(values, "youtube.latestMember", reading.latestMember, NAME_MAX);
   putText(values, "youtube.latestSuperChat", reading.latestSuperChat, NAME_MAX);
   putText(values, "youtube.latestSuperChatAmount", reading.latestSuperChatAmount, NAME_MAX);

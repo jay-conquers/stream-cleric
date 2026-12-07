@@ -294,7 +294,6 @@ function TemplateField({
     setDraft(saved);
   }, [saved]);
   const preview = previewLiveLine(draft, liveValues ?? {});
-  const counts = draft.includes("{twitch.subs") || draft.includes("{youtube.members");
   return (
     <>
       <label>
@@ -341,9 +340,6 @@ function TemplateField({
         </select>
       </label>
       <p className="form-note">Preview: {preview}</p>
-      {counts ? (
-        <p className="form-note">Subscriber count and member count stay on the fallback until you allow that read. Inserting one does not log you in.</p>
-      ) : null}
     </>
   );
 }
