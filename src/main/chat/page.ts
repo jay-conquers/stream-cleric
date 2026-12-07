@@ -1,4 +1,6 @@
 import { brand } from "../../shared/brand";
+import { DEFAULT_FONT } from "../../shared/chat-overlay";
+import { fontClientPrelude } from "../../shared/font-file";
 import { overlayAsset } from "../../shared/overlay-address";
 import { bakeOverlayPage } from "../redeems/overlay-page";
 
@@ -9,6 +11,8 @@ export function buildChatOverlayPage(version: string, prefix = ""): { html: stri
 
 function pageTemplate(prefix: string): string {
   const socketPath = overlayAsset(prefix, "/ws/overlay-chat");
+  const fontList = overlayAsset(prefix, "/overlay/fonts");
+  const fontPrefix = overlayAsset(prefix, "/overlay/font/");
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -42,6 +46,7 @@ function pageTemplate(prefix: string): string {
 <body>
   <div id="log"></div>
   <script>
+    ${fontClientPrelude(DEFAULT_FONT, "sc-chat-faces")}
     const OVERLAY_HASH = "__HASH__";
     const OVERLAY_VERSION = "__VERSION__";
     const PRESET = new URLSearchParams(location.search).get("preset") || "default";
@@ -56,12 +61,19 @@ function pageTemplate(prefix: string): string {
       return "rgba(" + red + ", " + green + ", " + blue + ", " + opacity + ")";
     }
 
+    var lastChatStyle = null;
+    var lastChatBox = null;
+    scLoadFaces(${JSON.stringify(fontList)}, ${JSON.stringify(fontPrefix)}, function () {
+      if (lastChatStyle) applyStyle(lastChatStyle, lastChatBox);
+    });
+
     function applyStyle(style, box) {
+      lastChatStyle = style;
+      lastChatBox = box;
       const log = document.getElementById("log");
-      const family = style.fontFamily && style.fontFamily.indexOf("sans-serif") === -1 ? style.fontFamily + ", sans-serif" : style.fontFamily;
       const rect = box && box.width ? box : { left: 0, top: 0, width: 1920, height: 1080 };
-      log.style.fontFamily = family || "sans-serif";
-      log.style.fontSize = style.fontSize + "px";
+      var px = Math.round(Number(style.fontSize));
+      scPaint(log, style.fontId, Number.isFinite(px) ? px : 28, style.smoothing !== false, 28);
       log.style.color = style.textColor;
       if (FIT_WIDGET) {
         document.documentElement.style.width = "100%";

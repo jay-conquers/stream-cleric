@@ -121,7 +121,9 @@ describe("overlay widget math", () => {
     });
     expect(normalized.ok).toBe(true);
     if (!normalized.ok) return;
-    expect(resolveLayout(normalized.file, "main")?.widgets[0]?.settings).toEqual({ mode: "countup", durationSec: 86400 });
+    expect(resolveLayout(normalized.file, "main")?.widgets[0]?.settings).toEqual({
+      mode: "countup", durationSec: 86400, fontId: "", smoothing: true,
+    });
   });
 });
 

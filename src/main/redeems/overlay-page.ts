@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { brand } from "../../shared/brand";
+import { DEFAULT_FONT } from "../../shared/chat-overlay";
+import { fontClientPrelude } from "../../shared/font-file";
 import { overlayAsset } from "../../shared/overlay-address";
 
 export interface OverlayHello {
@@ -36,6 +38,8 @@ function pageTemplate(prefix: string): string {
   const soundPath = overlayAsset(prefix, "/overlay/action-sound/");
   const timerSoundPath = overlayAsset(prefix, "/overlay/timer-sound/");
   const socketPath = overlayAsset(prefix, "/ws/alerts");
+  const fontList = overlayAsset(prefix, "/overlay/fonts");
+  const fontPrefix = overlayAsset(prefix, "/overlay/font/");
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -47,11 +51,13 @@ function pageTemplate(prefix: string): string {
     video, img { position: absolute; object-fit: contain; background: transparent; }
     audio { display: none; }
     .action-clip { display: none; position: absolute; left: 50%; top: 16%; width: 40%; height: 40%; object-fit: contain; transform: translateX(-50%); background: transparent; }
-    .action-caption { position: absolute; left: 50%; bottom: 10%; width: 70%; transform: translateX(-50%); color: #fff; font: 600 42px system-ui, sans-serif; text-align: center; text-shadow: 0 2px 6px #000; }
+    .action-caption { position: absolute; left: 50%; bottom: 10%; width: 70%; transform: translateX(-50%); color: #fff; font: 600 42px ${DEFAULT_FONT}; text-align: center; text-shadow: 0 2px 6px #000; }
   </style>
 </head>
 <body>
   <script>
+    ${fontClientPrelude(DEFAULT_FONT, "sc-alert-faces")}
+    scLoadFaces(${JSON.stringify(fontList)}, ${JSON.stringify(fontPrefix)}, function () { paintAlertCaption(); });
     const OVERLAY_HASH = "__HASH__";
     const OVERLAY_VERSION = "__VERSION__";
     const video = document.createElement("video");
@@ -70,6 +76,13 @@ function pageTemplate(prefix: string): string {
     actionVideo.playsInline = true;
     const actionCaption = document.createElement("div");
     actionCaption.className = "action-caption";
+    var alertFontId = "";
+    var alertSmoothing = true;
+    function paintAlertCaption() {
+      scPaint(actionCaption, alertFontId, 42, alertSmoothing, 42);
+      actionCaption.style.fontWeight = "600";
+      actionCaption.style.textAlign = "center";
+    }
     const timerAudio = document.createElement("audio");
     document.body.append(video, image, audio, actionAudio, actionImage, actionVideo, actionCaption, timerAudio);
     let jobId = "";
@@ -287,6 +300,11 @@ function pageTemplate(prefix: string): string {
           }
           socket.send(JSON.stringify({ type: "overlay-hello", version: OVERLAY_VERSION, overlayHash: OVERLAY_HASH }));
           return;
+        }
+        if (message.type === "alert-caption") {
+          alertFontId = typeof message.fontId === "string" ? message.fontId : "";
+          alertSmoothing = message.smoothing !== false;
+          paintAlertCaption();
         }
         if (message.type === "overlay-audio") {
           var nextMaster = Number(message.alerts);

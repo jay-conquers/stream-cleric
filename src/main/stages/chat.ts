@@ -42,7 +42,10 @@ import { WidgetHost } from "../widget-host";
 import { buildChatOverlayPage } from "../chat/page";
 import type { AppContext, StageModule } from "./types";
 import { TtsClient } from "../tts/client";
-import { BuiltinSpeech, fontFileAllowed } from "../tts/builtin";
+import { BuiltinSpeech } from "../tts/builtin";
+import { fontCatalogBody, FontLibrary, serveInstalledFont } from "../font-library";
+import { ttsSettingsPath } from "../tts/settings-file";
+import { jsonObject } from "../../shared/record";
 import { layoutFor, readCardImage } from "../tts/card";
 import { overlayAsset } from "../../shared/overlay-address";
 import { nextScales, ttsOverlayVolume, type BuiltinTtsSettings } from "../../shared/tts-builtin";
@@ -71,6 +74,7 @@ export class ChatOverlayEngine {
   private shortcutSupported = true;
   private readonly tts: TtsClient;
   private readonly speech: BuiltinSpeech;
+  private readonly fonts: FontLibrary;
   private readonly library: TtsLibrary;
   private readonly clips = new Map<string, Buffer>();
   private readonly layouts: OverlayLayouts;
@@ -98,6 +102,7 @@ export class ChatOverlayEngine {
     this.page = buildChatOverlayPage(ctx.version);
     this.tts = new TtsClient(() => this.data.ttsBaseUrl, fetchImpl);
     this.library = new TtsLibrary(path.join(electronUserDataDir(), "tts"), fetchImpl);
+    this.fonts = new FontLibrary(path.dirname(ctx.settings.file));
     this.speech = new BuiltinSpeech(path.dirname(ctx.settings.file), {
       broadcast: (event) => this.ctx.server.broadcast(event, "/ws/tts"),
       overlayCount: () => this.ctx.server.clientCount("/ws/tts"),
@@ -122,6 +127,7 @@ export class ChatOverlayEngine {
       speech: () => this.speech.read(),
       writeSpeech: (patch) => this.speech.save(patch).then(() => undefined),
       pushSpeechStyle: () => this.pushTtsStyle(),
+      pushAlertCaption: () => this.pushAlertCaption(),
     });
     this.packages = new PackageDesk(path.dirname(ctx.settings.file), ctx.version);
     this.widgets = new WidgetHost({
@@ -147,8 +153,20 @@ export class ChatOverlayEngine {
     return this.page.hash;
   }
 
+  listFonts() {
+    return this.fonts.faces();
+  }
+
+  installFont(file: string): Promise<{ id: string; family: string; format: string }> {
+    return this.fonts.install(fs.readFileSync(file), path.basename(file)).then((font) => {
+      this.announceFonts();
+      return { id: font.id, family: font.family, format: font.format };
+    });
+  }
+
   async start(): Promise<void> {
     await this.saving;
+    await this.migrateSpeechFont();
     const server = this.ctx.server;
     const sendPage = (res: ServerResponse, html: string): void => {
       res.writeHead(200, {
@@ -203,23 +221,20 @@ export class ChatOverlayEngine {
       res.writeHead(served.status, served.headers);
       res.end(served.body);
     });
-    server.registerRoute("GET", "/overlay/tts-font", (_req, res) => {
-      const file = this.speech.read().cardFontPath;
-      if (!file || !fontFileAllowed(file)) {
-        res.writeHead(404);
-        res.end();
-        return;
-      }
-      try {
-        const bytes = fs.readFileSync(file);
-        const ext = path.extname(file).toLowerCase();
-        const type = ext === ".woff2" ? "font/woff2" : ext === ".woff" ? "font/woff" : ext === ".otf" ? "font/otf" : "font/ttf";
-        res.writeHead(200, { "Content-Type": type, "Content-Length": bytes.length, "Cache-Control": "no-store" });
-        res.end(bytes);
-      } catch {
-        res.writeHead(404);
-        res.end();
-      }
+    server.registerRoute("GET", "/overlay/fonts", (_req, res) => {
+      const body = fontCatalogBody(this.fonts);
+      res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": Buffer.byteLength(body),
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+      res.end(body);
+    });
+    server.registerPrefix("GET", "/overlay/font/", (_req, res, url) => {
+      const served = serveInstalledFont(this.fonts, url.pathname);
+      res.writeHead(served.status, served.headers);
+      res.end(served.body ?? undefined);
     });
     this.removeOpen = server.onSocketOpen((pathname, info) => {
       if (pathname === "/ws/layout") {
@@ -237,6 +252,10 @@ export class ChatOverlayEngine {
       }
       if (pathname === "/ws/tts") {
         this.pushTtsStyle();
+        return;
+      }
+      if (pathname === "/ws/alerts") {
+        this.pushAlertCaption();
         return;
       }
       if (pathname !== "/ws/overlay-chat") return;
@@ -747,12 +766,16 @@ export class ChatOverlayEngine {
     return buildLayoutShell({ alertsHtml, message, editor: url.searchParams.get("editor") === "1" });
   }
 
-  saveTts(patch: { baseUrl?: string; shortcuts?: boolean } & Partial<BuiltinTtsSettings>): Promise<ChatOverlayFile> {
+  async saveTts(patch: { baseUrl?: string; shortcuts?: boolean; cardFontPath?: string } & Partial<BuiltinTtsSettings>): Promise<ChatOverlayFile> {
     const next = { ...this.data };
     if (typeof patch.baseUrl === "string") next.ttsBaseUrl = parseTtsBaseUrl(patch.baseUrl);
     if (typeof patch.shortcuts === "boolean") next.ttsShortcuts = patch.shortcuts;
+    const { cardFontPath, baseUrl: _baseUrl, shortcuts: _shortcuts, ...speechPatch } = patch;
+    if (typeof cardFontPath === "string") {
+      speechPatch.cardFontId = cardFontPath.trim() ? await this.fonts.adoptPath(cardFontPath) : "";
+    }
     return this.replace(next).then(async (saved) => {
-      await this.speech.save(patch);
+      await this.speech.save(speechPatch);
       if (patch.cardX !== undefined || patch.cardY !== undefined || patch.cardWidth !== undefined) {
         await this.layouts.followSpeech();
       }
@@ -769,13 +792,40 @@ export class ChatOverlayEngine {
   private pushTtsStyle(): void {
     const settings = this.speech.read();
     const rev = Date.now();
-    if (settings.cardFontPath && fontFileAllowed(settings.cardFontPath)) {
-      this.ctx.server.broadcast({ type: "tts-font", url: true, rev }, "/ws/tts");
-    } else {
-      this.ctx.server.broadcast({ type: "tts-font", url: false }, "/ws/tts");
-    }
+    this.ctx.server.broadcast({ type: "tts-font", id: settings.cardFontId, rev }, "/ws/tts");
     this.ctx.server.broadcast({ type: "tts-card", ...layoutFor(settings), rev }, "/ws/tts");
     this.ctx.server.broadcast({ type: "tts-volume", volume: ttsOverlayVolume(settings) }, "/ws/tts");
+  }
+
+  private async migrateSpeechFont(): Promise<void> {
+    const file = ttsSettingsPath(path.dirname(this.ctx.settings.file));
+    const row = jsonObject(readJsonFile(file));
+    const legacy = row && typeof row.cardFontPath === "string" ? row.cardFontPath.trim() : "";
+    if (!legacy) return;
+    const id = this.speech.read().cardFontId || await this.fonts.adoptPath(legacy);
+    await this.speech.save({ cardFontId: id });
+  }
+
+  private announceFonts(): void {
+    this.ctx.server.sendLayout({ type: "fonts" }, "all");
+    this.pushAll();
+    this.pushTtsStyle();
+    this.pushAlertCaption();
+  }
+
+  private pushAlertCaption(): void {
+    const dir = path.dirname(this.ctx.settings.file);
+    const loaded = readOverlayLayout(dir, this.ctx.host.files);
+    const layout = loaded.status === "ready"
+      ? resolveLayout(loaded.file, loaded.file.activeId, { installedPackageIds: readInstalledPackageIds(dir) })
+      : null;
+    const alerts = layout?.widgets.find((widget) => widget.type === "builtin.alerts");
+    const fontId = typeof alerts?.settings.fontId === "string" ? alerts.settings.fontId : "";
+    this.ctx.server.broadcast({
+      type: "alert-caption",
+      fontId,
+      smoothing: alerts?.settings.smoothing !== false,
+    }, "/ws/alerts");
   }
 
   async panel(): Promise<TtsPanel> {

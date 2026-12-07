@@ -1,4 +1,5 @@
 import { overlayEmoteAllowed, safeEmoteUrl } from "./emote-url";
+import { storedFontId } from "./font-file";
 import type { ChatBadge, ChatMessage, Platform } from "./types";
 import { asRecord } from "./record";
 
@@ -18,7 +19,10 @@ export const DEFAULT_HIDDEN_USERS = [
 export interface ChatOverlayStyle {
   id: string;
   name: string;
-  fontFamily: string;
+  /** Empty uses the system stack. Anything else is an installed font id. */
+  fontId: string;
+  /** On by default. Off asks the overlay for integer sizes and no smoothing. */
+  smoothing: boolean;
   fontSize: number;
   textColor: string;
   useAuthorColor: boolean;
@@ -101,7 +105,8 @@ export function defaultPreset(id = "default"): ChatOverlayStyle {
   return {
     id,
     name: vertical ? "Vertical" : id === "default" ? "Main" : id,
-    fontFamily: DEFAULT_FONT,
+    fontId: "",
+    smoothing: true,
     fontSize: vertical ? 34 : 28,
     textColor: "#f4f6fb",
     useAuthorColor: true,
@@ -190,7 +195,8 @@ export function normalizePreset(value: unknown, base?: ChatOverlayStyle): ChatOv
   return {
     id,
     name,
-    fontFamily: cleanFont(row.fontFamily, seed.fontFamily),
+    fontId: storedFontId(row.fontId, row.fontFamily),
+    smoothing: row.smoothing !== false,
     fontSize: clampInt(row.fontSize, 12, 72, seed.fontSize),
     textColor: colorOr(row.textColor, seed.textColor),
     useAuthorColor: typeof row.useAuthorColor === "boolean" ? row.useAuthorColor : seed.useAuthorColor,
@@ -462,12 +468,6 @@ function normalizeUsers(value: unknown, fallback: string[]): string[] {
     if (out.length >= 80) break;
   }
   return out;
-}
-
-function cleanFont(value: unknown, fallback: string): string {
-  if (typeof value !== "string") return fallback;
-  const cleaned = value.replace(/[;{}<>\\]/g, "").replace(/[\r\n]/g, " ").trim().slice(0, 80);
-  return cleaned || fallback;
 }
 
 function colorOr(value: unknown, fallback: string): string {

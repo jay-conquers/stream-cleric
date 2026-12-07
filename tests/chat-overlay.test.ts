@@ -282,21 +282,39 @@ describe("chat overlay socket", () => {
     await engine.saveTts({ cardImagePath: path.join(dir, "notes.txt") });
     expect((await fetch(`http://127.0.0.1:${port}/overlay/tts-card`)).status).toBe(404);
     expect(engine.readTts().piperBin).toBe("");
-    await engine.saveTts({ piperBin: "/opt/piper/piper", modelPath: "/voices/a.onnx", speakerName: "Calm", cardFontPath: "/fonts/card.ttf" });
+    const fontFile = path.join(dir, "card.ttf");
+    fs.writeFileSync(fontFile, tinyFont("Card Face"));
+    await engine.saveTts({ piperBin: "/opt/piper/piper", modelPath: "/voices/a.onnx", speakerName: "Calm", cardFontPath: fontFile });
+    const fontId = engine.readTts().cardFontId;
+    expect(fontId).toMatch(/^[a-f0-9]{32}$/);
+    const served = await fetch(`http://127.0.0.1:${port}/overlay/font/${fontId}`);
+    expect(served.status).toBe(200);
+    expect(served.headers.get("cache-control")).toBe("no-store");
+    expect(served.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(Buffer.from(await served.arrayBuffer()).equals(fs.readFileSync(fontFile))).toBe(true);
+    expect((await fetch(`http://127.0.0.1:${port}/overlay/font/../secrets`)).status).toBe(404);
+    const catalog = await (await fetch(`http://127.0.0.1:${port}/overlay/fonts`)).json() as { fonts: { id: string; path?: string }[] };
+    expect(catalog.fonts.map((font) => font.id)).toContain(fontId);
+    expect(JSON.stringify(catalog)).not.toContain(fontFile);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "tts.json"), "utf8")).cardFontPath).toBeUndefined();
     await engine.saveTts({
       mode: "builtin",
       piperBin: undefined,
       modelPath: undefined,
       speakerName: undefined,
-      cardFontPath: undefined,
+      cardFontId: undefined,
       cardImagePath: undefined,
     });
     expect(engine.readTts().piperBin).toBe("/opt/piper/piper");
     expect(engine.readTts().modelPath).toBe("/voices/a.onnx");
     expect(engine.readTts().speakerName).toBe("Calm");
-    expect(engine.readTts().cardFontPath).toBe("/fonts/card.ttf");
-    await engine.saveTts({ cardFontPath: "" });
-    expect(engine.readTts().cardFontPath).toBe("");
+    expect(engine.readTts().cardFontId).toBe(fontId);
+    await engine.saveTts({ cardFontPath: path.join(dir, "missing.ttf") });
+    expect(engine.readTts().cardFontId).toBe("");
+    await engine.saveTts({ cardFontId: fontId });
+    expect(engine.readTts().cardFontId).toBe(fontId);
+    await engine.saveTts({ cardFontId: "" });
+    expect(engine.readTts().cardFontId).toBe("");
     expect(engine.readTts().piperBin).toBe("/opt/piper/piper");
     expect(engine.readTts().cardX).toBe(40);
     expect(engine.readTts().cardPlateFill).toBe("#112233");
@@ -305,6 +323,29 @@ describe("chat overlay socket", () => {
     expect(engine.readTts().speakerName).toBe("Calm");
   });
 });
+
+function tinyFont(family: string): Buffer {
+  const text = Buffer.from(family, "utf16le");
+  for (let index = 0; index + 1 < text.length; index += 2) text.writeUInt16BE(text.readUInt16LE(index), index);
+  const name = Buffer.alloc(18 + text.length);
+  name.writeUInt16BE(1, 2);
+  name.writeUInt16BE(18, 4);
+  name.writeUInt16BE(3, 6);
+  name.writeUInt16BE(1, 8);
+  name.writeUInt16BE(0x0409, 10);
+  name.writeUInt16BE(1, 12);
+  name.writeUInt16BE(text.length, 14);
+  text.copy(name, 18);
+  const file = Buffer.alloc(28 + name.length);
+  file[1] = 1;
+  file.writeUInt16BE(1, 4);
+  file.writeUInt16BE(16, 6);
+  file.write("name", 12, "ascii");
+  file.writeUInt32BE(28, 20);
+  file.writeUInt32BE(name.length, 24);
+  name.copy(file, 28);
+  return file;
+}
 
 function fakeContext(dir: string, chat: ChatBus, server: OverlayServer): AppContext {
   return {

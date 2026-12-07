@@ -87,11 +87,13 @@ describe("speech card and save", () => {
       modelPath: "/voices/multi.onnx",
       speakerName: "Calm",
       cardFontPath: "/fonts/card.ttf",
+      cardFontId: "a".repeat(32),
     });
     expect(loaded.piperBin).toBe("/opt/piper/piper");
     expect(loaded.modelPath).toBe("/voices/multi.onnx");
     expect(loaded.speakerName).toBe("Calm");
-    expect(loaded.cardFontPath).toBe("/fonts/card.ttf");
+    expect(loaded.cardFontId).toBe("a".repeat(32));
+    expect("cardFontPath" in loaded).toBe(false);
     expect(loaded.cardImagePath).toBe("");
     expect(loaded.cardX).toBe(50);
     expect(loaded.cardY).toBe(8);
@@ -138,16 +140,16 @@ describe("speech card and save", () => {
       piperBin: "",
       modelPath: "",
       speakerName: "",
-      cardFontPath: "",
+      cardFontId: "",
       cardImagePath: "",
       volume: 0,
     }, []);
     expect(wiped).toEqual({ mode: "builtin" });
-    expect(ttsSavePatch({ mode: "builtin", piperBin: "", cardFontPath: "/fonts/card.ttf" }, ["piperBin"])).toEqual({
+    expect(ttsSavePatch({ mode: "builtin", piperBin: "", cardFontId: "a".repeat(32) }, ["piperBin"])).toEqual({
       mode: "builtin",
       piperBin: "",
     });
-    expect(ttsSavePatch({ mode: "builtin", cardPlateFill: "#222222", piperBin: "", cardFontPath: "" }, ["cardPlateFill"])).toEqual({
+    expect(ttsSavePatch({ mode: "builtin", cardPlateFill: "#222222", piperBin: "", cardFontId: "" }, ["cardPlateFill"])).toEqual({
       mode: "builtin",
       cardPlateFill: "#222222",
     });

@@ -141,6 +141,8 @@ export interface StreamClericApi {
   pressOverlayWidgetButton(widgetId: string, fieldId: string): Promise<void>;
   overlayWidgetLogs(): Promise<{ id: string; level: "info" | "warn" | "error"; message: string }[]>;
   pickOverlayMedia(kind: "image" | "video" | "sound"): Promise<{ mediaId: string } | null>;
+  listFonts(): Promise<{ id: string; family: string; format: "ttf" | "otf" | "woff" | "woff2" }[]>;
+  installFont(): Promise<{ id: string; family: string; format: "ttf" | "otf" | "woff" | "woff2" } | null>;
   inspectOverlayPackageFile(): Promise<PackageConfirmView | null>;
   inspectOverlayPackageFolder(): Promise<PackageConfirmView | null>;
   inspectOverlayPackageUrl(url: string, sha256: string): Promise<PackageConfirmView>;
@@ -173,7 +175,8 @@ export interface StreamClericApi {
     noiseScale?: number;
     noiseW?: number;
     sentenceSilence?: number;
-    cardFontPath?: string;
+    cardFontId?: string;
+    cardSmoothing?: boolean;
     cardImagePath?: string;
     cardX?: number;
     cardY?: number;

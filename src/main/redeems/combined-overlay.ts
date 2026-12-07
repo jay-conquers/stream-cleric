@@ -1,4 +1,6 @@
 import { ACTION_KIND_LABELS } from "../../shared/actions-form";
+import { DEFAULT_FONT } from "../../shared/chat-overlay";
+import { fontClientPrelude } from "../../shared/font-file";
 import { overlayAsset } from "../../shared/overlay-address";
 import type { LayoutMessage, ResolvedLayout, ResolvedWidget } from "../../shared/overlay-layout";
 import { widgetBridgeJs } from "../widget-bridge";
@@ -67,9 +69,13 @@ export function buildLayoutShell(input: { alertsHtml: string; message: LayoutMes
 /** Client script for `/ws/layout`. It must not start audio or reload the page. */
 export function layoutShellScript(socketPath: string, message: LayoutMessage): string {
   const initial = JSON.stringify(message).replace(/</g, "\\u003c");
+  const root = socketPath.endsWith("/ws/layout") ? socketPath.slice(0, -"/ws/layout".length) : "";
   return `
 window.__layoutSpeechFrame = true;
 (function () {
+  ${fontClientPrelude(DEFAULT_FONT, "sc-layout-faces")}
+  var scFontList = ${JSON.stringify(`${root}/overlay/fonts`)};
+  var scFontPrefix = ${JSON.stringify(`${root}/overlay/font/`)};
   var socketPath = ${JSON.stringify(socketPath)};
   var volume = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "volume");
   var requestedVolumes = typeof WeakMap === "function" ? new WeakMap() : null;
@@ -264,8 +270,7 @@ window.__layoutSpeechFrame = true;
     if (widget.type === "builtin.label") {
       el.textContent = liveLabel(widget, typeof s.text === "string" ? s.text : "Label");
       el.style.color = typeof s.color === "string" ? s.color : "#ffffff";
-      el.style.fontSize = (Number(s.size) || 48) + "px";
-      el.style.fontFamily = typeof s.fontFamily === "string" ? s.fontFamily : "sans-serif";
+      scPaint(el, s.fontId, s.size, s.smoothing !== false, 48);
       el.style.textAlign = s.align === "center" || s.align === "right" ? s.align : "left";
       el.style.lineHeight = "1.1";
       el.style.padding = "4px";
@@ -279,19 +284,19 @@ window.__layoutSpeechFrame = true;
       var labelText = liveLabel(widget, rawLabel);
       var label = labelText ? labelText + " " : "";
       fillText(el, label + String(goalNumber(widget)) + " / " + String(s.target || 0), 42);
-      el.style.fontFamily = "sans-serif";
+      scPaint(el, s.fontId, 42, s.smoothing !== false, 42);
       return;
     }
     if (widget.type === "builtin.timer") {
       fillText(el, clockText(widget), 56);
-      el.style.fontFamily = "monospace";
+      scPaint(el, s.fontId, 56, s.smoothing !== false, 56);
       return;
     }
     if (widget.type === "builtin.now-playing") {
       var want = typeof s.timerId === "string" ? s.timerId : "";
       var name = nowPlaying.name && (!want || want === nowPlaying.timerId) ? nowPlaying.name : "";
       fillText(el, name, 36);
-      el.style.fontFamily = "sans-serif";
+      scPaint(el, s.fontId, 36, s.smoothing !== false, 36);
       return;
     }
     if (widget.type === "builtin.event-list") {
@@ -303,8 +308,7 @@ window.__layoutSpeechFrame = true;
       }
       el.textContent = "";
       el.style.color = "#ffffff";
-      el.style.fontSize = "22px";
-      el.style.fontFamily = "sans-serif";
+      scPaint(el, s.fontId, 22, s.smoothing !== false, 22);
       el.style.lineHeight = "1.3";
       el.style.padding = "8px";
       el.style.overflow = "hidden";
@@ -565,6 +569,7 @@ window.__layoutSpeechFrame = true;
     var pin = params.get("layout");
     if (pin) layoutQuery = (editorQuery ? "&" : "?") + "layout=" + encodeURIComponent(pin);
   } catch (err) {}
+  scLoadFaces(scFontList, scFontPrefix, function () { paintBuiltins(shownLayout); });
   var socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + socketPath + editorQuery + layoutQuery);
   socket.onopen = function () {
     try { flushWidgetQueue(); } catch (err) {}
@@ -572,6 +577,10 @@ window.__layoutSpeechFrame = true;
   socket.onmessage = function (event) {
     var payload;
     try { payload = JSON.parse(event.data); } catch (err) { return; }
+    if (payload && payload.type === "fonts") {
+      scLoadFaces(scFontList, scFontPrefix, function () { paintBuiltins(shownLayout); });
+      return;
+    }
     if (payload && payload.type === "preview-audio") {
       previewSounds = payload.on === true;
       if (editorPreview) {
@@ -693,11 +702,14 @@ export function buildTtsOverlayPage(prefix = ""): string {
 
 function ttsLayerMarkup(prefix: string): string {
   const socketPath = overlayAsset(prefix, "/ws/tts");
-  const fontPath = overlayAsset(prefix, "/overlay/tts-font");
+  const fontPrefix = overlayAsset(prefix, "/overlay/font/");
+  const fontList = overlayAsset(prefix, "/overlay/fonts");
   const cardPath = overlayAsset(prefix, "/overlay/tts-card");
-  return `<div id="tts-card" style="display:none;position:absolute;left:50%;top:8%;transform:translateX(-50%);max-width:70%;color:#fff;font:600 42px var(--tts-font, system-ui, sans-serif);text-align:center;text-shadow:0 2px 6px #000"></div>
+  return `<div id="tts-card" style="display:none;position:absolute;left:50%;top:8%;transform:translateX(-50%);max-width:70%;color:#fff;font:600 42px var(--tts-font, ${DEFAULT_FONT});text-align:center;text-shadow:0 2px 6px #000"></div>
 <video id="tts-clip" style="display:none;position:absolute;left:50%;top:16%;width:40%;height:40%;object-fit:contain;transform:translateX(-50%);background:transparent" playsinline></video>
 <script>
+  ${fontClientPrelude(DEFAULT_FONT, "sc-tts-faces")}
+  scLoadFaces(${JSON.stringify(fontList)}, ${JSON.stringify(fontPrefix)});
   const ttsCard = document.getElementById("tts-card");
   const ttsAudio = document.createElement("audio");
   const ttsClip = document.getElementById("tts-clip");
@@ -740,7 +752,7 @@ function ttsLayerMarkup(prefix: string): string {
   ttsFill.style.height = "100%";
   ttsFill.style.width = "0%";
   document.body.append(ttsAudio);
-  var ttsLegacyStyle = "display:none;position:absolute;left:50%;top:8%;transform:translateX(-50%);max-width:70%;color:#fff;font:600 42px var(--tts-font, system-ui, sans-serif);text-align:center;text-shadow:0 2px 6px #000";
+  var ttsLegacyStyle = "display:none;position:absolute;left:50%;top:8%;transform:translateX(-50%);max-width:70%;color:#fff;font:600 42px var(--tts-font, ${DEFAULT_FONT});text-align:center;text-shadow:0 2px 6px #000";
   var ttsCustom = false;
   var ttsCardStyle = null;
   var ttsPlaying = false;
@@ -890,9 +902,10 @@ function ttsLayerMarkup(prefix: string): string {
     ttsCard.style.maxWidth = card.image ? "none" : (ttsNum(card.plateMaxWidth, 560, 160, 1600) + "px");
     ttsCard.style.margin = "0";
     ttsCard.style.boxSizing = "border-box";
-    ttsCard.style.fontFamily = "var(--tts-font, system-ui, sans-serif)";
+    ttsCard.style.fontFamily = "var(--tts-font, " + SC_DEFAULT_FONT + ")";
     ttsCard.style.fontWeight = "600";
-    ttsCard.style.fontSize = ttsNum(card.fontSize, 42, 12, 160) + "px";
+    ttsCard.style.fontSize = Math.round(ttsNum(card.fontSize, 42, 12, 160)) + "px";
+    scSmoothing(ttsCard, card.smoothing !== false);
     ttsCard.style.textAlign = ttsAlign(card.align);
     ttsCard.style.textShadow = "0 2px 6px #000";
     ttsCard.style.lineHeight = "1.25";
@@ -996,17 +1009,12 @@ function ttsLayerMarkup(prefix: string): string {
     let message;
     try { message = JSON.parse(event.data); } catch (err) { return; }
     if (message.type === "tts-font") {
-      var oldFace = document.getElementById("tts-font-face");
-      if (oldFace) oldFace.remove();
-      if (!message.url) {
+      if (!scFontIdOk(message.id)) {
         document.documentElement.style.removeProperty("--tts-font");
         return;
       }
-      var face = document.createElement("style");
-      face.id = "tts-font-face";
-      face.textContent = "@font-face{font-family:tts-card;src:url(" + JSON.stringify("${fontPath}?v=" + (message.rev || "")) + ")}";
-      document.head.append(face);
-      document.documentElement.style.setProperty("--tts-font", "tts-card");
+      scInstallFaces([{ id: message.id }].concat(scFontFaces), ${JSON.stringify(fontPrefix)});
+      document.documentElement.style.setProperty("--tts-font", scFamily(message.id));
       return;
     }
     if (message.type === "tts-card") {

@@ -4,6 +4,7 @@ import {
   CHAT_BOX_PRESETS,
   chatBoxRect,
   chatFlow,
+  DEFAULT_FONT,
   defaultPreset,
   hexToRgba,
   overlayTextShadow,
@@ -13,6 +14,7 @@ import {
   type ChatOverlayFile,
   type ChatOverlayStyle,
 } from "../../shared/chat-overlay";
+import { cssFamily } from "../../shared/font-file";
 import { overlayLinks } from "../../shared/overlay-address";
 import { LIVE_DRAG_DEFAULT } from "../../shared/overlay-editor";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
@@ -26,6 +28,7 @@ import type { RegistryUpdate } from "../../shared/widget-registry";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import type { ChatMessage } from "../../shared/types";
 import { CheckRow } from "./CheckRow";
+import { FontPicker, useFontChoices, type FontChoice } from "./FontPicker";
 import { OptionalCountLayoutNotes } from "./OptionalCountPrompt";
 import { defaultOptionalNotices, type OptionalCountNotices } from "../../shared/optional-counts";
 import { ColorField } from "./ColorField";
@@ -108,6 +111,7 @@ export function ChatOverlayView({
   youtubeScopes = [],
   countNotices = defaultOptionalNotices(),
   onAllowCount,
+  fonts,
 }: {
   file: ChatOverlayFile;
   messages: ChatMessage[];
@@ -118,7 +122,9 @@ export function ChatOverlayView({
   youtubeScopes?: readonly string[];
   countNotices?: OptionalCountNotices;
   onAllowCount?: (which: "twitch" | "youtube") => void;
+  fonts?: readonly FontChoice[];
 }) {
+  const installed = useFontChoices(fonts);
   const initial = file.presets[0] ?? defaultPreset();
   const [selected, setSelected] = useState(initial.id);
   const [draft, setDraft] = useState<ChatOverlayStyle>(initial);
@@ -675,10 +681,13 @@ export function ChatOverlayView({
             Name
             <input value={draft.name} onChange={(event) => edit({ name: event.target.value })} />
           </label>
-          <label>
-            Font family
-            <input value={draft.fontFamily} onChange={(event) => edit({ fontFamily: event.target.value })} />
-          </label>
+          <FontPicker
+            fonts={installed}
+            value={draft.fontId}
+            smoothing={draft.smoothing !== false}
+            onFont={(fontId) => edit({ fontId })}
+            onSmoothing={(smoothing) => edit({ smoothing })}
+          />
           <label>
             Font size ({draft.fontSize}px)
             <input type="range" min={12} max={72} value={draft.fontSize} onChange={(event) => edit({ fontSize: Number(event.target.value) })} />
@@ -875,7 +884,7 @@ export function ChatOverlayView({
               ref={logRef}
               className="overlay-log"
               style={{
-                fontFamily: draft.fontFamily,
+                fontFamily: cssFamily(draft.fontId, installed, DEFAULT_FONT),
                 fontSize: Math.min(draft.fontSize, 18),
                 color: draft.textColor,
                 left: `${(rect.left / 1920) * 100}%`,
