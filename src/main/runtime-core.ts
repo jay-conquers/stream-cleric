@@ -43,6 +43,8 @@ import { youtubeDesk, type YoutubeDesk } from "./youtube/desk";
 import { actionsAreEnabled } from "./actions/file";
 import { sharedQuotaMeter } from "../shared/platform/youtube-quota";
 import { YoutubeLiveWatch } from "../shared/platform/youtube-live";
+import { overlayLayoutActive } from "./overlay-layout";
+import type { LiveFact } from "../shared/live-feed";
 
 export class RuntimeCore {
   readonly settings: SettingsStore;
@@ -123,7 +125,11 @@ export class RuntimeCore {
       log: (level, message) => this.log[level](message),
       onChat: (line) => this.acceptChat(kickChatMessage(line)),
       onModeration: (line) => this.pushKickMod(line),
-      onLive: () => this.noteSoundTimers(),
+      onLive: () => {
+        this.noteSoundTimers();
+        this.pushKick();
+      },
+      onIdentityFailed: () => this.pushLive({ type: "kick-poll", ok: false, now: Date.now() }),
       onNotice: (line) => this.acceptChat(kickNoticeMessage(line)),
       actionEvents: () => this.actionsAreOn(),
       onStatus: (state, detail) => this.publishKick(state, detail),
@@ -247,6 +253,7 @@ export class RuntimeCore {
           videoId: youtube.videoId,
         });
         this.noteSoundTimers();
+        this.pushYoutube();
       },
       log: this.log,
       fetchImpl: deps.fetchImpl,
@@ -265,6 +272,8 @@ export class RuntimeCore {
         this.cheerEvents = active;
       },
       actionsEnabled: () => this.actionsAreOn(),
+      layoutActive: () => overlayLayoutActive(path.dirname(this.settings.file), this.host.files),
+      onChannelUpdate: (update) => this.pushLive({ type: "channel-update", title: update.title, category: update.category }),
       log: this.log,
     });
     this.youtubeLiveWatch = new YoutubeLiveWatch({
@@ -396,8 +405,74 @@ export class RuntimeCore {
   noteObsOutput(output: { streaming: boolean; recording: boolean } | null): void {
     const previous = this.obsOutput;
     this.obsOutput = output;
+    this.pushLive(output
+      ? { type: "obs-output", streaming: output.streaming, recording: output.recording }
+      : { type: "obs-clear" });
     if (previous?.streaming === output?.streaming && previous?.recording === output?.recording) return;
     this.hooks.live?.();
+  }
+
+  private liveSink: ((fact: LiveFact) => void) | null = null;
+
+  protected pushLive(fact: LiveFact): void {
+    this.liveSink?.(fact);
+  }
+
+  protected rememberLiveSink(sink: ((fact: LiveFact) => void) | null): void {
+    this.liveSink = sink;
+    if (!sink) return;
+    this.pushHeldLive();
+  }
+
+  /** Replay the readings already in memory so a new listener does not wait for the next poll. */
+  private pushHeldLive(): void {
+    const now = Date.now();
+    if (this.stream) this.pushTwitch(this.stream, now);
+    this.pushYoutube();
+    this.pushKick();
+    if (this.obsOutput) {
+      this.pushLive({ type: "obs-output", streaming: this.obsOutput.streaming, recording: this.obsOutput.recording });
+    }
+  }
+
+  protected pushTwitch(stream: StreamInfo, now: number): void {
+    this.pushLive({
+      type: "twitch-poll",
+      ok: true,
+      now,
+      title: stream.title,
+      game: stream.gameName,
+      live: stream.live,
+      viewers: stream.viewerCount,
+      startedAt: stream.startedAt,
+    });
+  }
+
+  protected pushYoutube(): void {
+    const youtube = this.status.youtube;
+    this.pushLive({
+      type: "youtube",
+      known: youtube.state === "live" || youtube.state === "offline",
+      live: youtube.state === "live",
+      title: youtube.title ?? "",
+      viewers: youtube.viewers ?? null,
+      now: Date.now(),
+    });
+  }
+
+  protected pushKick(): void {
+    const snap = this.kick.snapshot();
+    this.pushLive({
+      type: "kick-poll",
+      ok: true,
+      now: Date.now(),
+      liveKnown: snap.liveKnown,
+      live: snap.live,
+      title: snap.title,
+      category: snap.category,
+      viewers: snap.viewers,
+      startedAt: snap.startedAt,
+    });
   }
 
   broadcast(event: WithoutSeq<AppEvent>): void {
@@ -473,6 +548,9 @@ export class RuntimeCore {
       }) => this.offerRedeem(redemption),
       emoteForOverlay: (url: string) => this.emoteImages.overlayUrl(url, this.server.port),
       noteObsOutput: (output: { streaming: boolean; recording: boolean } | null) => this.noteObsOutput(output),
+      noteLive: (fact: LiveFact) => this.pushLive(fact),
+      setLiveSink: (sink: ((fact: LiveFact) => void) | null) => this.rememberLiveSink(sink),
+      resyncNotices: () => this.notices.resync(),
     };
   }
 

@@ -1,6 +1,6 @@
 /**
- * Live values a widget can show. Phase 1 is this module only.
- * The desk does not fill it yet, and nothing here polls or draws.
+ * Live values a widget can show.
+ * The desk fills a snapshot from data it already has. See src/shared/live-feed.ts.
  * docs/design/live-data-and-fonts.md
  */
 
@@ -79,6 +79,12 @@ const CLOCK_MAX = 40;
 
 export interface PlatformReading {
   live: boolean;
+  /**
+   * False means this reading does not know whether the channel is live.
+   * The live flag, viewers, and uptime stay absent. Title, category, and names still apply.
+   * Omitted means the live flag is known.
+   */
+  liveKnown?: boolean;
   title?: string;
   game?: string;
   viewers?: number;
@@ -96,6 +102,8 @@ export interface PlatformReading {
 
 export interface YoutubeReading {
   live: boolean;
+  /** False keeps the live flag, title, viewers, and uptime absent. Omitted means the flag is known. */
+  liveKnown?: boolean;
   title?: string;
   viewers?: number;
   uptime?: string;
@@ -107,6 +115,8 @@ export interface YoutubeReading {
 
 export interface KickReading {
   live: boolean;
+  /** False keeps the live flag, viewers, and uptime absent. Title and category still apply. */
+  liveKnown?: boolean;
   title?: string;
   game?: string;
   viewers?: number;
@@ -253,10 +263,11 @@ function resolvePlaceholder(inner: string, snapshot: LiveSnapshot): string | und
 }
 
 function fillTwitch(values: LiveSnapshot["values"], reading: PlatformReading): void {
-  putFlag(values, "twitch.live", reading.live);
+  const known = reading.liveKnown !== false;
+  if (known) putFlag(values, "twitch.live", reading.live);
   putText(values, "twitch.title", reading.title, TITLE_MAX);
   putText(values, "twitch.game", reading.game, TITLE_MAX);
-  if (reading.live) {
+  if (known && reading.live) {
     putCount(values, "twitch.viewers", reading.viewers);
     putText(values, "twitch.uptime", reading.uptime, CLOCK_MAX);
   }
@@ -272,8 +283,9 @@ function fillTwitch(values: LiveSnapshot["values"], reading: PlatformReading): v
 }
 
 function fillYoutube(values: LiveSnapshot["values"], reading: YoutubeReading): void {
-  putFlag(values, "youtube.live", reading.live);
-  if (reading.live) {
+  const known = reading.liveKnown !== false;
+  if (known) putFlag(values, "youtube.live", reading.live);
+  if (known && reading.live) {
     putText(values, "youtube.title", reading.title, TITLE_MAX);
     putCount(values, "youtube.viewers", reading.viewers);
     putText(values, "youtube.uptime", reading.uptime, CLOCK_MAX);
@@ -285,10 +297,11 @@ function fillYoutube(values: LiveSnapshot["values"], reading: YoutubeReading): v
 }
 
 function fillKick(values: LiveSnapshot["values"], reading: KickReading): void {
-  putFlag(values, "kick.live", reading.live);
+  const known = reading.liveKnown !== false;
+  if (known) putFlag(values, "kick.live", reading.live);
   putText(values, "kick.title", reading.title, TITLE_MAX);
   putText(values, "kick.game", reading.game, TITLE_MAX);
-  if (reading.live) {
+  if (known && reading.live) {
     putCount(values, "kick.viewers", reading.viewers);
     putText(values, "kick.uptime", reading.uptime, CLOCK_MAX);
   }

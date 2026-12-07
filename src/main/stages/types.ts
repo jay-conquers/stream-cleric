@@ -1,3 +1,4 @@
+import type { LiveFact } from "../../shared/live-feed";
 import type { ChatBadge, WithoutSeq, AppEvent } from "../../shared/types";
 import type { ChatBus } from "../chat-bus";
 import type { Logger } from "../logger";
@@ -42,6 +43,12 @@ export interface AppContext {
   emoteForOverlay?: (url: string) => string | null;
   /** OBS stream and record status. Null when the socket is down. */
   noteObsOutput?: (output: { streaming: boolean; recording: boolean } | null) => void;
+  /** A fact the live snapshot can use. Ignored until the chat stage is listening. */
+  noteLive?: (fact: LiveFact) => void;
+  /** The chat stage receives facts from polls and events that already ran. */
+  setLiveSink?: (sink: ((fact: LiveFact) => void) | null) => void;
+  /** Open a new EventSub session so channel.update follows a newly adopted layout. */
+  resyncNotices?: () => void;
 }
 
 export interface StageModule {

@@ -455,6 +455,7 @@ export class RuntimeBot extends RuntimeChat {
 
   async kickLogout(): Promise<KickDeskState> {
     this.kick.logout();
+    this.pushLive({ type: "kick-logout" });
     await this.host.bot?.service.reconnectPlatform("kick");
     return this.kickDeskState();
   }

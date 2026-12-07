@@ -1,0 +1,240 @@
+import { describe, expect, it } from "vitest";
+import { REQUIRED_SCOPES } from "../src/shared/scopes";
+import { YOUTUBE_OAUTH_SCOPE } from "../src/shared/platform/youtube-oauth";
+import {
+  applyLiveFact,
+  emptyLiveFeed,
+  insertLivePlaceholder,
+  LIVE_INSERT_GROUPS,
+  liveEventFact,
+  liveTextForWidgets,
+  previewLiveLine,
+  readChannelUpdate,
+} from "../src/shared/live-feed";
+import { applyLiveTemplate, LIVE_STALE_MS } from "../src/shared/live-snapshot";
+import type { StreamEvent } from "../src/shared/stream-event";
+
+const NOW = Date.parse("2026-12-07T03:00:00.000Z");
+
+function poll(patch: { live?: boolean; viewers?: number | null; game?: string; title?: string; startedAt?: string | null; now?: number } = {}) {
+  return applyLiveFact(emptyLiveFeed(), {
+    type: "twitch-poll",
+    ok: true,
+    now: patch.now ?? NOW,
+    title: patch.title ?? "Night raid",
+    game: patch.game ?? "Science & Technology",
+    live: patch.live ?? true,
+    viewers: patch.viewers === undefined ? 12 : patch.viewers,
+    startedAt: patch.startedAt === undefined ? "2026-12-07T01:30:00.000Z" : patch.startedAt,
+  });
+}
+
+describe("live feed", () => {
+  it("shows a Helix category and viewer count, then keeps the category when the poll stops", () => {
+    const live = poll();
+    expect(applyLiveTemplate("{twitch.game|Offline}", live.snapshot)).toBe("Science & Technology");
+    expect(applyLiveTemplate("{twitch.viewers|0}", live.snapshot)).toBe("12");
+    expect(live.snapshot.values["twitch.uptime"]).toBe("1:30:00");
+    expect(live.snapshot.values).not.toHaveProperty("twitch.followers");
+
+    const early = applyLiveFact(live, { type: "twitch-poll", ok: false, now: NOW + 60_000 });
+    expect(applyLiveTemplate("{twitch.viewers|0}", early.snapshot)).toBe("12");
+    expect(applyLiveTemplate("{twitch.game|Offline}", early.snapshot)).toBe("Science & Technology");
+
+    const stopped = applyLiveFact(live, { type: "twitch-poll", ok: false, now: NOW + LIVE_STALE_MS });
+    expect(applyLiveTemplate("{twitch.viewers|0}", stopped.snapshot)).toBe("0");
+    expect(applyLiveTemplate("{twitch.game|Offline}", stopped.snapshot)).toBe("Science & Technology");
+    expect(stopped.snapshot.values).not.toHaveProperty("twitch.live");
+    expect(stopped.snapshot.values).not.toHaveProperty("twitch.uptime");
+    expect(stopped.snapshot.values).not.toHaveProperty("twitch.followers");
+  });
+
+  it("applies channel.update without waiting for the next poll and drops the user id", () => {
+    const live = poll();
+    const body = {
+      metadata: { message_type: "notification", subscription_type: "channel.update" },
+      payload: {
+        event: {
+          broadcaster_user_id: "42",
+          broadcaster_user_login: "examplechannel",
+          title: "Night",
+          category_id: "509670",
+          category_name: "Just Chatting",
+        },
+      },
+    };
+    const update = readChannelUpdate(body);
+    expect(update).toEqual({ title: "Night", category: "Just Chatting" });
+    const next = applyLiveFact(live, { type: "channel-update", title: update?.title ?? "", category: update?.category ?? "" });
+    expect(next.snapshot.values["twitch.game"]).toBe("Just Chatting");
+    expect(next.snapshot.values["twitch.title"]).toBe("Night");
+    expect(next.snapshot.values["twitch.viewers"]).toBe("12");
+    expect(next.snapshot.polledAt.twitch).toBe(NOW);
+    expect(JSON.stringify(next.snapshot.values)).not.toContain("42");
+    expect(JSON.stringify(next.snapshot.values)).not.toContain("509670");
+    expect(JSON.stringify(next.snapshot.values)).not.toContain("examplechannel");
+  });
+
+  it("drops a platform on logout and leaves YouTube with no category", () => {
+    const twitch = poll();
+    const gone = applyLiveFact(twitch, { type: "twitch-logout" });
+    expect(gone.snapshot.values).not.toHaveProperty("twitch.game");
+    expect(applyLiveTemplate("{twitch.game|Offline}", gone.snapshot)).toBe("Offline");
+
+    const youtube = applyLiveFact(emptyLiveFeed("youtube"), {
+      type: "youtube",
+      known: true,
+      live: true,
+      title: "Members only",
+      viewers: 4,
+      now: NOW,
+    });
+    expect(youtube.snapshot.values["youtube.title"]).toBe("Members only");
+    expect(youtube.snapshot.values["youtube.viewers"]).toBe("4");
+    expect(youtube.snapshot.values).not.toHaveProperty("youtube.game");
+    expect(youtube.snapshot.values).not.toHaveProperty("game");
+    expect(youtube.snapshot.values).not.toHaveProperty("youtube.subscribers");
+    expect(youtube.snapshot.values).not.toHaveProperty("youtube.members");
+  });
+
+  it("keeps a Kick category from the channel read and clears viewers after a failed read", () => {
+    const kick = applyLiveFact(emptyLiveFeed(), {
+      type: "kick-poll",
+      ok: true,
+      now: NOW,
+      liveKnown: true,
+      live: true,
+      title: "Kick night",
+      category: "Just Chatting",
+      viewers: 8,
+      startedAt: "2026-12-07T02:00:00.000Z",
+    });
+    expect(kick.snapshot.values["kick.game"]).toBe("Just Chatting");
+    expect(kick.snapshot.values["kick.viewers"]).toBe("8");
+    expect(kick.snapshot.values["kick.uptime"]).toBe("1:00:00");
+    expect(kick.snapshot.values).not.toHaveProperty("kick.followers");
+    const stale = applyLiveFact(kick, { type: "kick-poll", ok: false, now: NOW + LIVE_STALE_MS });
+    expect(stale.snapshot.values["kick.game"]).toBe("Just Chatting");
+    expect(stale.snapshot.values).not.toHaveProperty("kick.viewers");
+    const offline = applyLiveFact(kick, {
+      type: "kick-poll",
+      ok: true,
+      now: NOW + 1000,
+      liveKnown: true,
+      live: false,
+      title: "Kick night",
+      category: "Just Chatting",
+      viewers: null,
+      startedAt: "",
+    });
+    expect(offline.snapshot.values["kick.game"]).toBe("Just Chatting");
+    expect(offline.snapshot.values["kick.live"]).toBe("false");
+    expect(offline.snapshot.values).not.toHaveProperty("kick.viewers");
+  });
+
+  it("records OBS, a sound timer, and scrubbed event names without an actor id", () => {
+    let feed = applyLiveFact(emptyLiveFeed(), { type: "obs-scene", scene: "Starting Soon" });
+    feed = applyLiveFact(feed, { type: "obs-output", streaming: true, recording: false });
+    expect(feed.snapshot.values["obs.scene"]).toBe("Starting Soon");
+    expect(feed.snapshot.values["obs.streaming"]).toBe("true");
+    expect(feed.snapshot.values["obs.recording"]).toBe("false");
+    feed = applyLiveFact(feed, { type: "obs-clear" });
+    expect(feed.snapshot.values).not.toHaveProperty("obs.scene");
+    expect(feed.snapshot.values).not.toHaveProperty("obs.streaming");
+
+    feed = applyLiveFact(feed, { type: "track", reported: true, name: "Raid horn" });
+    expect(applyLiveTemplate("{soundtimers.track|silence}", feed.snapshot)).toBe("Raid horn");
+    feed = applyLiveFact(feed, { type: "track", reported: true, name: "" });
+    expect(feed.snapshot.values["soundtimers.track"]).toBe("");
+    expect(applyLiveTemplate("{soundtimers.track|silence}", feed.snapshot)).toBe("");
+
+    const event: StreamEvent = {
+      v: 1,
+      id: "follow:twitch::user-9",
+      sourceId: "user-9",
+      kind: "follow",
+      platform: "twitch",
+      provider: "",
+      channel: "example",
+      at: NOW,
+      actor: { id: "user-9", login: "ace", displayName: "Ace" },
+      amount: null,
+      text: "",
+      title: "",
+      count: 1,
+      test: false,
+      origin: "live",
+    };
+    feed = applyLiveFact(feed, liveEventFact(event));
+    expect(feed.snapshot.values["twitch.latestFollower"]).toBe("Ace");
+    expect(JSON.stringify(feed.snapshot)).not.toContain("user-9");
+    expect(JSON.stringify(feed.snapshot)).not.toContain("\"ace\"");
+
+    feed = applyLiveFact(feed, {
+      type: "event",
+      kind: "cheer",
+      platform: "twitch",
+      displayName: "Ace",
+      amountDisplay: "50 bits",
+      amountMinor: 50,
+      count: 1,
+    });
+    feed = applyLiveFact(feed, {
+      type: "event",
+      kind: "cheer",
+      platform: "twitch",
+      displayName: "Bee",
+      amountDisplay: "20 bits",
+      amountMinor: 20,
+      count: 1,
+    });
+    expect(feed.snapshot.values["twitch.latestCheer"]).toBe("Bee");
+    expect(feed.snapshot.values["twitch.topCheerer"]).toBe("Ace");
+    expect(feed.snapshot.values["twitch.topCheerAmount"]).toBe("50 bits");
+    feed = applyLiveFact(feed, {
+      type: "event",
+      kind: "stream.online",
+      platform: "twitch",
+      displayName: "",
+      amountDisplay: "",
+      amountMinor: 0,
+      count: 1,
+    });
+    expect(feed.snapshot.values).not.toHaveProperty("twitch.topCheerer");
+    expect(feed.snapshot.values["twitch.latestFollower"]).toBe("Ace");
+  });
+
+  it("substitutes label and goal text and inserts a placeholder without resolving it", () => {
+    const live = poll();
+    const labels = liveTextForWidgets([
+      { id: "label-1", type: "builtin.label", settings: { text: "{twitch.game|Offline}" } },
+      { id: "goal-1", type: "builtin.goal", settings: { label: "{twitch.viewers|0} viewers" } },
+      { id: "chat-1", type: "builtin.chat", settings: { presetId: "default" } },
+    ], live.snapshot);
+    expect(labels).toEqual({
+      "label-1": "Science & Technology",
+      "goal-1": "12 viewers",
+    });
+    expect(previewLiveLine("{twitch.game|Offline}", {})).toBe("Offline");
+    expect(previewLiveLine("{twitch.game|Offline}", live.snapshot.values)).toBe("Science & Technology");
+
+    const inserted = insertLivePlaceholder("Live: ", "twitch.game", 6, 6, 200);
+    expect(inserted).toEqual({ text: "Live: {twitch.game|}", caret: 19 });
+    expect(insertLivePlaceholder("", "youtube.game", 0, 0, 200)).toBeNull();
+    const youtube = LIVE_INSERT_GROUPS.find((group) => group.label === "YouTube");
+    expect(youtube?.rows.find((row) => row.key === "youtube.game")).toEqual({
+      key: "youtube.game",
+      label: "YouTube has no category",
+      insert: false,
+    });
+    expect(LIVE_INSERT_GROUPS.flatMap((group) => group.rows).some((row) => row.key === "twitch.subs" && row.insert)).toBe(true);
+    expect(LIVE_INSERT_GROUPS.flatMap((group) => group.rows).some((row) => row.key === "youtube.members" && row.insert)).toBe(true);
+    expect(LIVE_INSERT_GROUPS.flatMap((group) => group.rows).some((row) => row.key === "twitch.followers" || row.key === "kick.followers")).toBe(false);
+  });
+
+  it("does not add a subscriber or member scope to the login everyone already completes", () => {
+    expect(REQUIRED_SCOPES).not.toContain("channel:read:subscriptions");
+    expect(YOUTUBE_OAUTH_SCOPE).not.toContain("youtube.channel-memberships.creator");
+    expect(YOUTUBE_OAUTH_SCOPE).toBe("https://www.googleapis.com/auth/youtube.force-ssl");
+  });
+});

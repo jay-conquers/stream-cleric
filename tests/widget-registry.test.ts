@@ -494,6 +494,7 @@ function canvasProps(): {
       grid: 8,
       snap: true,
       guides: true,
+      primaryPlatform: "twitch",
       widgets: [widget],
     },
     previewUrl: "http://127.0.0.1:4777/overlay?editor=1",

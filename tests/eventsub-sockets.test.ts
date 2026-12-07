@@ -35,10 +35,12 @@ describe("desk notice socket", () => {
     scopes: readonly string[] = [...MODERATE_READ_SCOPES, "user:read:chat", "moderator:read:followers"],
     subscribe: Mock<Subscribe> = vi.fn<Subscribe>(async () => undefined),
     actionsEnabled?: () => boolean,
+    layoutActive?: () => boolean,
   ) {
     const chats: ChatMessage[] = [];
     const actions: ModAction[] = [];
     const problems: string[] = [];
+    const updates: { title: string; category: string }[] = [];
     const log = logSink();
     let channel = "examplechannel";
     const socket = new NoticeSocket({
@@ -52,9 +54,11 @@ describe("desk notice socket", () => {
       onModAction: (action) => actions.push(action),
       onScopeProblem: (text) => problems.push(text),
       actionsEnabled,
+      layoutActive,
+      onChannelUpdate: (update) => updates.push(update),
       log,
     });
-    return { socket, subscribe, chats, actions, problems, log, setChannel: (next: string) => (channel = next) };
+    return { socket, subscribe, chats, actions, problems, updates, log, setChannel: (next: string) => (channel = next) };
   }
 
   it("subscribes to moderation, notices, and follows for the chat channel after the welcome", async () => {
@@ -69,6 +73,44 @@ describe("desk notice socket", () => {
       ["channel.follow", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
     ]);
     socket.stop();
+  });
+
+  it("subscribes to channel.update v2 only while a layout file is on", async () => {
+    const off = notices();
+    off.socket.start();
+    FakeSocket.latest().receive(welcomeFrame("sess-off"));
+    await flush();
+    expect(off.subscribe.mock.calls.map((call) => call[0])).not.toContain("channel.update");
+    off.socket.stop();
+
+    const on = notices(
+      [...MODERATE_READ_SCOPES, "user:read:chat", "moderator:read:followers"],
+      vi.fn<Subscribe>(async () => undefined),
+      undefined,
+      () => true,
+    );
+    on.socket.start();
+    FakeSocket.latest().receive(welcomeFrame("sess-layout"));
+    await flush();
+    expect(on.subscribe.mock.calls).toContainEqual([
+      "channel.update",
+      "2",
+      { broadcaster_user_id: "42" },
+      "sess-layout",
+    ]);
+    FakeSocket.latest().receive(notificationFrame("channel.update", {
+      broadcaster_user_id: "42",
+      broadcaster_user_login: "examplechannel",
+      title: "Night",
+      category_id: "509670",
+      category_name: "Science & Technology",
+    }));
+    await flush();
+    expect(on.updates).toEqual([{ title: "Night", category: "Science & Technology" }]);
+    expect(JSON.stringify(on.updates)).not.toContain("42");
+    expect(JSON.stringify(on.updates)).not.toContain("509670");
+    expect(on.problems.some((text) => /channel update/i.test(text))).toBe(false);
+    on.socket.stop();
   });
 
   it("adds stream start and end only while actions are on", async () => {

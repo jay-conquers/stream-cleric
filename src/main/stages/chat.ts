@@ -18,6 +18,8 @@ import { writePrivateJson } from "../../shared/private-file";
 import { overlayHelloMessage } from "../redeems/overlay-page";
 import { buildCombinedOverlay, buildLayoutShell, buildTtsOverlayPage, overlayLayer } from "../redeems/combined-overlay";
 import { audioOwnerIds, publicObsConnection, type ObsConnectionPublic, type ObsSceneInfo } from "../../shared/obs-connection";
+import { applyLiveFact, emptyLiveFeed, liveEventFact, liveTextForWidgets, type LiveFeed } from "../../shared/live-feed";
+import { readLiveValues, type LivePlatform } from "../../shared/live-snapshot";
 import { layoutMessage, resolveLayout, type LayoutWidget, type OverlayLayoutFile, type OverlayLayoutScreen, type SceneBinding, type WidgetTransform } from "../../shared/overlay-layout";
 import { rememberEvents } from "../../shared/overlay-widgets";
 import {
@@ -72,6 +74,7 @@ export class ChatOverlayEngine {
   private readonly library: TtsLibrary;
   private readonly clips = new Map<string, Buffer>();
   private readonly layouts: OverlayLayouts;
+  private feed: LiveFeed = emptyLiveFeed();
   private readonly layoutSockets = new Map<string, { editor: boolean; pinned: boolean; layoutId: string; openedAt: number; owner: boolean }>();
   private recent: StreamEvent[] = [];
   private goalChain: Promise<void> = Promise.resolve();
@@ -131,6 +134,11 @@ export class ChatOverlayEngine {
       },
       recents: () => this.recent,
       lines: () => this.widgetChatLines(),
+    });
+    this.ctx.setLiveSink?.((fact) => {
+      this.feed = applyLiveFact(this.feed, fact);
+      this.alignActivePrimary();
+      this.publishLive();
     });
   }
 
@@ -278,7 +286,8 @@ export class ChatOverlayEngine {
       load: () => loadObsConnection(dir, this.ctx.host.files),
       open: (url) => new WebSocket(url) as ObsWire,
       onProgram: (scene) => {
-        void this.layouts.applyProgramScene(scene);
+        this.ctx.noteLive?.({ type: "obs-scene", scene: scene.sceneName });
+        void this.layouts.applyProgramScene(scene).then(() => this.publishLive());
       },
       onScenes: (scenes) => {
         this.obsScenes = scenes;
@@ -316,6 +325,7 @@ export class ChatOverlayEngine {
     this.removeLayoutText = null;
     this.clients.clear();
     this.layoutSockets.clear();
+    this.ctx.setLiveSink?.(null);
     this.obs?.stop();
     this.obs = null;
     this.obsConnected = false;
@@ -372,7 +382,12 @@ export class ChatOverlayEngine {
   }
 
   adoptOverlayLayout(presetId: string): Promise<OverlayLayoutFile> {
-    return this.layouts.adopt(presetId);
+    return this.layouts.adopt(presetId).then((file) => {
+      this.ctx.resyncNotices?.();
+      this.alignActivePrimary();
+      this.publishLive();
+      return file;
+    });
   }
 
   moveChatWidget(transform: WidgetTransform): Promise<void> {
@@ -384,7 +399,10 @@ export class ChatOverlayEngine {
   }
 
   overlayLayoutScreen(): OverlayLayoutScreen {
-    return this.layouts.screen();
+    const screen = this.layouts.screen();
+    if (!screen.active || !screen.layout) return screen;
+    this.alignActivePrimary();
+    return { ...screen, liveValues: readLiveValues(this.feed.snapshot) };
   }
 
   commitOverlayWidget(widgetId: string, transform: WidgetTransform): Promise<OverlayLayoutScreen> {
@@ -429,9 +447,10 @@ export class ChatOverlayEngine {
   }
 
   saveOverlayWidgetSettings(widgetId: string, settings: Record<string, unknown>): Promise<OverlayLayoutScreen> {
-    return this.layouts.saveSettings(widgetId, settings).then((screen) => {
+    return this.layouts.saveSettings(widgetId, settings).then(() => {
       this.widgets.notifySettings(widgetId);
-      return screen;
+      this.publishLive();
+      return this.overlayLayoutScreen();
     });
   }
 
@@ -568,6 +587,7 @@ export class ChatOverlayEngine {
     const scrubbed = streamEventFrame(row.event);
     if (!scrubbed) return;
     this.recent = rememberEvents(this.recent, scrubbed.event);
+    this.ctx.noteLive?.(liveEventFact(scrubbed.event));
     this.ctx.server.sendLayout({ type: "stream-event", event: scrubbed.event }, "all");
     this.widgets.notifyStream(scrubbed.event);
     this.goalChain = this.goalChain.then(() => this.layouts.noteGoal(scrubbed.event)).catch(() => undefined);
@@ -634,10 +654,24 @@ export class ChatOverlayEngine {
     if (this.widgetTimers.size > 0) this.ctx.server.sendTo(id, { type: "timers", rows: this.timerRows() });
     const cue = this.ctx.host.soundTimers?.layoutCue() ?? null;
     if (cue) this.ctx.server.sendTo(id, { type: "now-playing", timerId: cue.timerId, name: cue.name });
+    const labels = this.labelsFor(this.layoutSockets.get(id));
+    if (labels) this.ctx.server.sendTo(id, { type: "live-text", labels });
   }
 
   showOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
-    return this.layouts.showLayout(layoutId);
+    return this.layouts.showLayout(layoutId).then(() => {
+      this.alignActivePrimary();
+      this.publishLive();
+      return this.overlayLayoutScreen();
+    });
+  }
+
+  setOverlayPrimary(layoutId: string, platform: LivePlatform): Promise<OverlayLayoutScreen> {
+    return this.layouts.setPrimary(layoutId, platform).then(() => {
+      this.alignActivePrimary();
+      this.publishLive();
+      return this.overlayLayoutScreen();
+    });
   }
 
   copyOverlayLayout(): Promise<OverlayLayoutScreen> {
@@ -971,6 +1005,36 @@ export class ChatOverlayEngine {
       this.ctx.badgeImage,
       this.ctx.emoteForOverlay,
     );
+  }
+
+  private alignActivePrimary(): void {
+    if (!this.layouts.active()) return;
+    const primary = this.layouts.screen().layout?.primaryPlatform;
+    if (!primary || this.feed.snapshot.primaryPlatform === primary) return;
+    this.feed = applyLiveFact(this.feed, { type: "primary", platform: primary });
+  }
+
+  /** Each open layout source gets the labels for the layout it is showing. */
+  private publishLive(): void {
+    if (!this.layouts.active()) return;
+    for (const [id, client] of this.layoutSockets) {
+      const labels = this.labelsFor(client);
+      if (labels) this.ctx.server.sendTo(id, { type: "live-text", labels });
+    }
+  }
+
+  private labelsFor(client: { pinned: boolean; layoutId: string } | undefined): Record<string, string> | null {
+    if (!client || !this.layouts.active()) return null;
+    const dir = path.dirname(this.ctx.settings.file);
+    const loaded = readOverlayLayout(dir, this.ctx.host.files);
+    if (loaded.status !== "ready") return null;
+    const layoutId = client.pinned && client.layoutId ? client.layoutId : loaded.file.activeId;
+    const layout = resolveLayout(loaded.file, layoutId, { installedPackageIds: readInstalledPackageIds(dir) });
+    if (!layout) return null;
+    const snapshot = layout.primaryPlatform === this.feed.snapshot.primaryPlatform
+      ? this.feed.snapshot
+      : applyLiveFact(this.feed, { type: "primary", platform: layout.primaryPlatform }).snapshot;
+    return liveTextForWidgets(layout.widgets, snapshot);
   }
 
   private pushWidgetChat(clearUser = ""): void {

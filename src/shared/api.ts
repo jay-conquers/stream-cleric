@@ -147,6 +147,7 @@ export interface StreamClericApi {
   showOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen>;
   copyOverlayLayout(): Promise<OverlayLayoutScreen>;
   saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen>;
+  setOverlayPrimary(layoutId: string, platform: "twitch" | "youtube" | "kick"): Promise<OverlayLayoutScreen>;
   useOverlayPositionEverywhere(widgetId: string): Promise<OverlayLayoutScreen>;
   obsConnection(): Promise<ObsConnectionPublic>;
   saveObsConnection(patch: { host?: string; port?: number; password?: string; connect?: boolean; allowRemote?: boolean }): Promise<ObsConnectionPublic>;

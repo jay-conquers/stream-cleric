@@ -12,6 +12,7 @@ export const soundTimersStage: StageModule = {
       emit: ctx.emit,
       media: ctx.host.media,
       guard: ctx.host.files,
+      onCue: (cue) => ctx.noteLive?.({ type: "track", reported: true, name: cue.name }),
     });
     ctx.host.soundTimers = engine;
     engine.start();

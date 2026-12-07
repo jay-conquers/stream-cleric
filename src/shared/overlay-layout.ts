@@ -8,6 +8,7 @@
 import { DEFAULT_FONT, presetQuery, type ChatBoxRect } from "./chat-overlay";
 import { jsonObject, scalarText } from "./record";
 import { STREAM_EVENT_KINDS, type StreamEventKind } from "./stream-event";
+import type { LivePlatform, LiveValueKey } from "./live-snapshot";
 import type { InstalledPackageSummary } from "./widget-package";
 
 export const OVERLAY_LAYOUT_VERSION = 1 as const;
@@ -104,6 +105,8 @@ export interface OverlayLayout {
   grid: number;
   snap: boolean;
   guides: boolean;
+  /** Which platform fills `{game}` when more than one is live. Not an account id. */
+  primaryPlatform: LivePlatform;
   widgets: LayoutWidget[];
   sharedIds: string[];
   overrides: LayoutOverride[];
@@ -144,6 +147,7 @@ export interface ResolvedLayout {
   grid: number;
   snap: boolean;
   guides: boolean;
+  primaryPlatform: LivePlatform;
   widgets: ResolvedWidget[];
 }
 
@@ -166,6 +170,11 @@ export interface OverlayLayoutScreen {
   scenes: SceneMap | null;
   /** Installed packages. Empty when the layout editor is off. Package code runs only in its sandbox. */
   packages?: InstalledPackageSummary[];
+  /**
+   * Public live strings for the label preview.
+   * Absent when the layout editor is off, so the no-file screen stays unchanged.
+   */
+  liveValues?: Partial<Record<LiveValueKey, string>>;
 }
 
 export interface SceneQuery {
@@ -190,6 +199,7 @@ interface DraftLayout {
   grid: number;
   snap: boolean;
   guides: boolean;
+  primaryPlatform: LivePlatform;
   widgets: LayoutWidget[];
   sharedIds: string[];
   overrides: { id: string; transform: unknown }[];
@@ -286,6 +296,7 @@ export function resolveLayout(
     grid: layout.grid,
     snap: layout.snap,
     guides: layout.guides,
+    primaryPlatform: layout.primaryPlatform,
     widgets,
   };
 }
@@ -368,6 +379,23 @@ export function duplicateLayout(file: OverlayLayoutFile, sourceId: string, nextI
   const normalized = normalizeOverlayLayout(next);
   if (!normalized.ok) throw new Error(normalized.message);
   return normalized.file;
+}
+
+/** One layout's combined-value platform. Anything else stays Twitch. */
+export function setLayoutPrimary(file: OverlayLayoutFile, layoutId: string, platform: LivePlatform): OverlayLayoutFile {
+  const source = file.layouts.find((item) => item.id === layoutId);
+  if (!source) throw new Error("That layout is not in this file.");
+  const next = structuredClone(file);
+  const layout = next.layouts.find((item) => item.id === layoutId);
+  if (!layout) throw new Error("That layout is not in this file.");
+  layout.primaryPlatform = primaryPlatformOf(platform);
+  const normalized = normalizeOverlayLayout(next);
+  if (!normalized.ok) throw new Error(normalized.message);
+  return normalized.file;
+}
+
+function primaryPlatformOf(value: unknown): LivePlatform {
+  return value === "youtube" || value === "kick" ? value : "twitch";
 }
 
 /** Widgets that appear or disappear. A widget in both layouts does not fade, even when it moves. */
@@ -591,6 +619,7 @@ function parseLayout(value: unknown): DraftLayout | null {
     grid: integer(row.grid, 8, 1, 128),
     snap: flag(row.snap, true),
     guides: flag(row.guides, true),
+    primaryPlatform: primaryPlatformOf(row.primaryPlatform),
     widgets,
     sharedIds: uniqueStrings(Array.isArray(row.sharedIds) ? row.sharedIds.flatMap((item) => {
       const id = uuid(item);
@@ -653,6 +682,7 @@ function composeLayout(layout: DraftLayout, shared: Map<string, LayoutWidget>, l
     grid: layout.grid,
     snap: layout.snap,
     guides: layout.guides,
+    primaryPlatform: layout.primaryPlatform,
     widgets: kept.filter((item) => !item.shared).map((item) => item.widget),
     sharedIds,
     overrides,

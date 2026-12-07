@@ -298,6 +298,17 @@ export function ChatOverlayView({
     }
   }
 
+  async function savePrimary(platform: "twitch" | "youtube" | "kick"): Promise<void> {
+    const bridge = api();
+    const layoutId = layoutScreen?.layout?.id;
+    if (!bridge || !layoutId) return;
+    try {
+      showScreen(await bridge.setOverlayPrimary(layoutId, platform));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the primary platform.");
+    }
+  }
+
   async function saveScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneMap["map"] }): Promise<void> {
     const bridge = api();
     if (!bridge) return;
@@ -608,9 +619,11 @@ export function ChatOverlayView({
           url={links.combined}
           layouts={layoutScreen.layouts}
           activeId={layoutScreen.layout?.id ?? ""}
+          primaryPlatform={layoutScreen.layout?.primaryPlatform ?? "twitch"}
           scenes={layoutScreen.scenes}
           obs={obs}
           onShowLayout={showLayout}
+          onPrimary={savePrimary}
           onCopyLayout={copyLayout}
           onScenes={saveScenes}
           onSaveObs={saveObs}
@@ -769,6 +782,7 @@ export function ChatOverlayView({
             onAdd={addWidget}
             onRemove={removeWidget}
             onRestore={restoreWidget}
+            liveValues={layoutScreen.liveValues}
             onSettings={saveWidgetSettings}
             onGoalReset={resetGoal}
             onTimer={commandTimer}
