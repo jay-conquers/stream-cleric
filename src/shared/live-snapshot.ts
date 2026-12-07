@@ -102,8 +102,13 @@ export interface PlatformReading {
 
 export interface YoutubeReading {
   live: boolean;
-  /** False keeps the live flag, title, viewers, and uptime absent. Omitted means the flag is known. */
+  /**
+   * False keeps the live flag, viewers, and uptime absent.
+   * Title still applies when `retainTitle` is set. Omitted means the flag is known.
+   */
   liveKnown?: boolean;
+  /** Keep the title after a viewers poll goes stale. An offline read clears this. */
+  retainTitle?: boolean;
   title?: string;
   viewers?: number;
   uptime?: string;
@@ -285,8 +290,8 @@ function fillTwitch(values: LiveSnapshot["values"], reading: PlatformReading): v
 function fillYoutube(values: LiveSnapshot["values"], reading: YoutubeReading): void {
   const known = reading.liveKnown !== false;
   if (known) putFlag(values, "youtube.live", reading.live);
+  if (reading.retainTitle || (known && reading.live)) putText(values, "youtube.title", reading.title, TITLE_MAX);
   if (known && reading.live) {
-    putText(values, "youtube.title", reading.title, TITLE_MAX);
     putCount(values, "youtube.viewers", reading.viewers);
     putText(values, "youtube.uptime", reading.uptime, CLOCK_MAX);
   }

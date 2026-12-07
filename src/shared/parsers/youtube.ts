@@ -156,6 +156,10 @@ export function readConcurrentViewers(player: unknown): number | null {
 export interface LiveStreamingViewers {
   count: number | null;
   ended: boolean;
+  /** `actualStartTime` from the same item, when YouTube sent one. */
+  startedAt?: string | null;
+  /** The quota meter said stop. No videos.list call was made. */
+  skipped?: boolean;
 }
 
 /**
@@ -166,10 +170,27 @@ export interface LiveStreamingViewers {
  */
 export function readLiveStreamingViewers(item: unknown): LiveStreamingViewers {
   const details = asRecord(asRecord(item)?.liveStreamingDetails);
-  if (!details) return { count: null, ended: false };
+  if (!details) return { count: null, ended: false, startedAt: null };
+  const startedAt = clock(details.actualStartTime);
   const ended = typeof details.actualEndTime === "string" && details.actualEndTime.trim().length > 0;
-  if (ended) return { count: null, ended: true };
-  return { count: parseCount(details.concurrentViewers), ended: false };
+  if (ended) return { count: null, ended: true, startedAt };
+  return { count: parseCount(details.concurrentViewers), ended: false, startedAt };
+}
+
+/**
+ * `channels.list` `statistics.subscriberCount` for the signed-in channel.
+ * The channel id on the item is not returned. A missing count is not zero.
+ */
+export function readChannelSubscriberCount(body: unknown): number | null {
+  const items = asRecord(body)?.items;
+  const first = Array.isArray(items) ? asRecord(items[0]) : null;
+  const stats = asRecord(first?.statistics);
+  if (!stats) return null;
+  return parseCount(stats.subscriberCount);
+}
+
+function clock(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 /**

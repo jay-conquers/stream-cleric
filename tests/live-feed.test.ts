@@ -4,12 +4,16 @@ import { YOUTUBE_OAUTH_SCOPE } from "../src/shared/platform/youtube-oauth";
 import {
   applyLiveFact,
   emptyLiveFeed,
+  followerRefreshDue,
+  FOLLOWER_REFRESH_MS,
   insertLivePlaceholder,
   LIVE_INSERT_GROUPS,
   liveEventFact,
   liveTextForWidgets,
+  nextSubscriberWait,
   previewLiveLine,
   readChannelUpdate,
+  SUBSCRIBER_POLL_MS,
 } from "../src/shared/live-feed";
 import { applyLiveTemplate, LIVE_STALE_MS } from "../src/shared/live-snapshot";
 import type { StreamEvent } from "../src/shared/stream-event";
@@ -90,7 +94,17 @@ describe("live feed", () => {
       now: NOW,
     });
     expect(youtube.snapshot.values["youtube.title"]).toBe("Members only");
-    expect(youtube.snapshot.values["youtube.viewers"]).toBe("4");
+    expect(youtube.snapshot.values).not.toHaveProperty("youtube.viewers");
+    const counted = applyLiveFact(youtube, {
+      type: "youtube-viewers",
+      ok: true,
+      now: NOW,
+      count: 4,
+      startedAt: "2026-12-07T02:00:00.000Z",
+      ended: false,
+    });
+    expect(counted.snapshot.values["youtube.viewers"]).toBe("4");
+    expect(counted.snapshot.values["youtube.uptime"]).toBe("1:00:00");
     expect(youtube.snapshot.values).not.toHaveProperty("youtube.game");
     expect(youtube.snapshot.values).not.toHaveProperty("game");
     expect(youtube.snapshot.values).not.toHaveProperty("youtube.subscribers");
@@ -229,7 +243,115 @@ describe("live feed", () => {
     });
     expect(LIVE_INSERT_GROUPS.flatMap((group) => group.rows).some((row) => row.key === "twitch.subs" && row.insert)).toBe(true);
     expect(LIVE_INSERT_GROUPS.flatMap((group) => group.rows).some((row) => row.key === "youtube.members" && row.insert)).toBe(true);
-    expect(LIVE_INSERT_GROUPS.flatMap((group) => group.rows).some((row) => row.key === "twitch.followers" || row.key === "kick.followers")).toBe(false);
+    expect(LIVE_INSERT_GROUPS.flatMap((group) => group.rows).some((row) => row.key === "twitch.followers" && row.insert)).toBe(true);
+    expect(LIVE_INSERT_GROUPS.flatMap((group) => group.rows).some((row) => row.key === "youtube.subscribers" && row.insert)).toBe(true);
+    expect(LIVE_INSERT_GROUPS.flatMap((group) => group.rows).some((row) => row.key === "kick.followers")).toBe(false);
+  });
+
+  it("shows the follower total and clears it with viewers after the poll has been stopped for three minutes", () => {
+    const body = {
+      total: 8,
+      data: [{ user_id: "11111", user_login: "userloginname", user_name: "UserDisplayName" }],
+    };
+    const live = applyLiveFact(emptyLiveFeed(), {
+      type: "twitch-poll",
+      ok: true,
+      now: NOW,
+      title: "Night raid",
+      game: "Science & Technology",
+      live: true,
+      viewers: 12,
+      startedAt: "2026-12-07T01:30:00.000Z",
+      followers: body.total,
+    });
+    expect(previewLiveLine("{twitch.followers|0}", live.snapshot.values)).toBe("8");
+    expect(JSON.stringify(live.snapshot)).not.toContain("11111");
+    expect(JSON.stringify(live.snapshot)).not.toContain("userloginname");
+    const kept = applyLiveFact(live, { type: "twitch-poll", ok: false, now: NOW + 60_000 });
+    expect(kept.snapshot.values["twitch.followers"]).toBe("8");
+    expect(kept.snapshot.values["twitch.game"]).toBe("Science & Technology");
+    const stopped = applyLiveFact(live, { type: "twitch-poll", ok: false, now: NOW + LIVE_STALE_MS });
+    expect(stopped.snapshot.values).not.toHaveProperty("twitch.followers");
+    expect(stopped.snapshot.values).not.toHaveProperty("twitch.viewers");
+    expect(stopped.snapshot.values["twitch.game"]).toBe("Science & Technology");
+    expect(previewLiveLine("{twitch.followers|0}", stopped.snapshot.values)).toBe("0");
+    const again = applyLiveFact(stopped, {
+      type: "twitch-poll",
+      ok: true,
+      now: NOW + LIVE_STALE_MS + 1,
+      title: "Night raid",
+      game: "Science & Technology",
+      live: true,
+      viewers: 3,
+      startedAt: "2026-12-07T01:30:00.000Z",
+    });
+    expect(again.snapshot.values).not.toHaveProperty("twitch.followers");
+    const refreshed = applyLiveFact(again, { type: "twitch-followers", count: 9 });
+    expect(refreshed.snapshot.values["twitch.followers"]).toBe("9");
+    expect(followerRefreshDue(NOW, NOW + FOLLOWER_REFRESH_MS - 1)).toBe(false);
+    expect(followerRefreshDue(NOW, NOW + FOLLOWER_REFRESH_MS)).toBe(true);
+    expect(followerRefreshDue(null, NOW)).toBe(true);
+  });
+
+  it("keeps a YouTube title when viewers go stale and writes a subscriber count of zero", () => {
+    let feed = applyLiveFact(emptyLiveFeed("youtube"), {
+      type: "youtube",
+      known: true,
+      live: true,
+      title: "Members only",
+      viewers: null,
+      now: NOW,
+    });
+    feed = applyLiveFact(feed, {
+      type: "youtube-viewers",
+      ok: true,
+      now: NOW,
+      count: 4,
+      startedAt: "2026-12-07T02:00:00.000Z",
+      ended: false,
+    });
+    feed = applyLiveFact(feed, { type: "youtube-subscribers", count: 0 });
+    expect(feed.snapshot.values["youtube.subscribers"]).toBe("0");
+    expect(feed.snapshot.values["youtube.viewers"]).toBe("4");
+    const early = applyLiveFact(feed, { type: "youtube-viewers", ok: false, now: NOW + 60_000 });
+    expect(early.snapshot.values["youtube.viewers"]).toBe("4");
+    expect(early.snapshot.values["youtube.title"]).toBe("Members only");
+    const stale = applyLiveFact(feed, { type: "youtube-viewers", ok: false, now: NOW + LIVE_STALE_MS });
+    expect(stale.snapshot.values["youtube.title"]).toBe("Members only");
+    expect(stale.snapshot.values).not.toHaveProperty("youtube.viewers");
+    expect(stale.snapshot.values).not.toHaveProperty("youtube.uptime");
+    expect(stale.snapshot.values).not.toHaveProperty("youtube.live");
+    expect(stale.snapshot.values["youtube.subscribers"]).toBe("0");
+    const status = applyLiveFact(feed, {
+      type: "youtube",
+      known: true,
+      live: true,
+      title: "Still live",
+      viewers: 99,
+      now: NOW + 1000,
+    });
+    expect(status.snapshot.values["youtube.viewers"]).toBe("4");
+    expect(status.snapshot.values["youtube.subscribers"]).toBe("0");
+    expect(status.snapshot.values["youtube.title"]).toBe("Still live");
+    const offline = applyLiveFact(feed, {
+      type: "youtube",
+      known: true,
+      live: false,
+      title: "Members only",
+      viewers: null,
+      now: NOW + 1000,
+    });
+    expect(offline.snapshot.values["youtube.live"]).toBe("false");
+    expect(offline.snapshot.values).not.toHaveProperty("youtube.title");
+    expect(offline.snapshot.values).not.toHaveProperty("youtube.viewers");
+    expect(offline.snapshot.values["youtube.subscribers"]).toBe("0");
+    const refused = applyLiveFact(feed, { type: "youtube-subscribers", refused: true });
+    expect(refused.snapshot.values).not.toHaveProperty("youtube.subscribers");
+    expect(refused.snapshot.values["youtube.viewers"]).toBe("4");
+    expect(JSON.stringify(refused.snapshot)).not.toContain("UCsecretchannelid0000001");
+    expect(nextSubscriberWait(true)).toBeNull();
+    expect(nextSubscriberWait(false)).toBe(SUBSCRIBER_POLL_MS);
+    expect(SUBSCRIBER_POLL_MS).toBe(60 * 60 * 1000);
   });
 
   it("does not add a subscriber or member scope to the login everyone already completes", () => {
