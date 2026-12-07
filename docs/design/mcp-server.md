@@ -1,6 +1,6 @@
 # Built-in MCP server
 
-**Status: proposal.** This document does not change the app. [Open questions](#open-questions) each have a recommended answer. Accepting that table is the whole review.
+**Status: accepted.** The owner accepted every decision in [Decisions](#decisions) on 7 December 2026. There are no open questions. This document does not change the app.
 
 Read 7 December 2026 against Stream Cleric 0.19.1 (`429d66ec` on `main`). The Model Context Protocol TypeScript SDK docs were read the same day: the v2 package split, stateless streamable HTTP, the stdio subpath, and `createMcpHandler` serving protocol `2026-07-28` plus stateless 2025-era clients.
 
@@ -121,7 +121,7 @@ These match buttons that already stay on the desk.
 | `alert_skip` | `skipAlert` | Drops the alert the overlay is playing. |
 | `alert_clear` | `clearAlerts` | Clears the overlay alert queue. |
 
-`tts_skip`, `alert_skip`, and `alert_clear` change what viewers hear or see for a moment. They sit in Local because they only stop something already playing, they match a keyboard shortcut or an on-screen button, and a confirmation dialog would land after the moment passed. The audit line still records them. Open question 6 records this call.
+`tts_skip`, `alert_skip`, and `alert_clear` change what viewers hear or see for a moment. They sit in Local because they only stop something already playing, they match a keyboard shortcut or an on-screen button, and a confirmation dialog would land after the moment passed. The audit line still records them. [Decision 6](#decisions) is this call.
 
 ### Live
 
@@ -173,7 +173,7 @@ These are refused in every phase, including with the opt-out on:
 
 ## Resources
 
-Resources are pull-only in v1. A client calls `resources/read`. The server does not subscribe the client to a second event protocol. `/ws/events` stays the overlay's socket. If the SDK's resource-subscribe helper is a thin poll later, it can sit on the same readers. v1 does not add it.
+Resources are pull-only. A client calls `resources/read`. The server does not subscribe the client to a second event protocol. `/ws/events` stays the overlay's socket. Ask questions are not a resource. [Decision 15](#decisions) sends them as a notification on an Ask session, with `ask_pending` for a client that polls.
 
 | URI | Body | Same data as |
 |---|---|---|
@@ -477,39 +477,39 @@ Each phase is one pull request. Sizes are how much a reviewer has to hold, not a
 
 Phase 1 is usable from a client that can POST to loopback, for reads only. Phase 2 is usable for writes if a test or a temporary flag sets the opt-out. Phase 3 is the first build where a streamer can turn the opt-out on without editing a file. Phase 4 is the first build where `!askjeeves` can run inside the app. Phase 5 is the first build where another program can answer that same command.
 
-## Open questions
+## Decisions
 
-Recommended answers are the ones to accept or replace. The rest of the document assumes the recommended column.
+Accepted 7 December 2026, from the owner's review. These replace the open questions in the draft. The rest of this document already follows them.
 
-| # | Question | Recommended answer |
-|---|---|---|
-| 1 | Which SDK package? Jay named `@modelcontextprotocol/sdk`. | Install the v2 packages `@modelcontextprotocol/server` and `@modelcontextprotocol/node`. The v1 name is the package that was split. New code should not depend on it. Pin the versions in phase 1's lockfile. |
-| 2 | Stdio inside Electron, or HTTP? | Streamable HTTP on the existing `127.0.0.1` overlay server, path `/mcp`. Ordinary tool calls stay stateless. A token with the Ask grant uses a session and the GET SSE stream so the desk can push a question. Cap 8 sessions. A stdio shim in phase 3 forwards for assistants that only spawn a process, and holds the session when it is used for Ask. The token is an env var or a `0600` file, never an argv. |
-| 3 | Serve `2026-07-28` only, or also 2025-era clients? | Both. `createMcpHandler` with the default stateless legacy path for clients that do not need Ask. Ask sessions are the 2026 streamable HTTP session mode. A 2025-era client can still poll `ask_pending` if it can send the bearer. |
-| 4 | Desk only, or the headless bot too? | Desk only for v1. The operations worth exposing live in the desk. `packages/bot` stays free of Electron and of this module. |
-| 5 | A new port, or the overlay port? | The overlay port. One loopback bind. `/mcp` is unregistered while the feature is off. The bot port (4788) stays the bot API, with its own key. |
-| 6 | Are skip and clear "safe"? | Yes. `tts_skip`, `alert_skip`, `alert_clear`, and `sound_timer_test` run without a dialog. They are audited. A confirmation would arrive after the sound finished. |
-| 7 | Does `chat_send` use the bot or the streamer's accounts? | The bot, via `postActionChat`. The desk composer `sendChat` stays the streamer's keyboard. `chat_send` is Live and confirms by default. |
-| 8 | Can MCP change the OBS program scene? | No. `layout_show` calls `showOverlayLayout` only. The OBS client still does not send `SetCurrentProgramScene`. Scene-to-layout maps stay a desk feature the tool can read. |
-| 9 | Hide risky tools, or only confirm them? | Both. Moderation, channel edits, and deletes are missing from `tools/list` until that token's category is on, and each call still confirms until the opt-out covers it. |
-| 10 | How fine is the opt-out? | One checkbox per token, **Act without asking**, plus a **Don't ask for this** box on Moderation, Channel, and Deletes. The big checkbox turns the three finer ones on and also skips Live confirmations. All of them default off. The warning sentence is the one in [The opt-out](#the-opt-out). |
-| 11 | Who clicks Allow? | The person at the desk, in an app dialog. The tool call stays open for up to 60 seconds. The model is not given an elicitation it can answer. |
-| 12 | What is stored for the token? | A label, the SHA-256 digest, category grants, and opt-out flags. The secret is shown once and is not written to disk. Compare with `timingSafeEqual` on the digests. |
-| 13 | What goes in the audit log? | Writes, confirmation outcomes, and rate-limit refusals. Not successful reads. Ring of 200. Chat text cut at 80 characters and scrubbed. The client label is stored, the secret is not. |
-| 14 | Rate limits? | 60 reads, 20 local, 8 live, and 4 guarded calls per token per minute, plus the bot's own chat limiter. One guarded call at a time per token. |
-| 15 | Resource subscriptions? | Resources stay pull-only. Ask questions are not a resource. They are a notification on an Ask session, plus `ask_pending` for a client that polls. No second socket and no second events protocol. |
-| 16 | When does the token UI appear? | The master switch, Generate, show-once, and Revoke ship in phase 1, because otherwise nobody can call the read tools. Category grants, the opt-out, the warning, and the audit viewer ship in phase 3. |
-| 17 | May `action_trigger` run webhook and chat steps? | Yes, when the saved rule contains them. The call is Live and confirms by default. The client cannot pass its own URL or its own rule body. |
-| 18 | Create and edit redeems in v1? | No. Delete is the guarded tool. Create and edit can be a later phase under the same confirmation rules. |
-| 19 | Built-in provider, MCP, or webhook as the way a command is answered? | Built-in first (phase 4). MCP and the signed webhook are the same pipeline in phase 5, one answerer per profile, no race. |
-| 20 | When five questions are already waiting, which one is dropped? | The new one. Log it. The action queue's drop-oldest rule stays for ordinary actions. |
-| 21 | What does a new profile post and show? | Audio and the card. Chat stays off until the streamer sets `chat` or `both`. The card shows the name and the question. A checkbox adds the answer to the card and defaults off. |
-| 22 | When is the viewer's cooldown refunded? | After the retry is exhausted on timeout, 429, or 5xx, and when the speech ready list is full. Not on a blocklist hit, a pre-filter hit, or a provider refusal. The global cooldown is never refunded. |
-| 23 | Does **Act without asking** let the agent skip Ask safety? | No. `ask_reply` only accepts a question id and answer text. The grant is separate and defaults off. The viewer's words are not a tool call. |
-| 24 | Chat completions or the Responses API? | Chat completions. It is the shape every OpenAI-compatible base URL shares. The xAI preset posts to `https://api.x.ai/v1/chat/completions` with `reasoning_effort` and `max_completion_tokens`. No tools and no web search. |
-| 25 | What ships as the default persona and voice? | The generic co-host paragraph. The voice is whatever speech is already using. His persona, the obadiah voice name, and `!askjeeves` arrive only through the importer. |
-| 26 | A hook and an Ask profile on the same command? | The Ask profile handles it. The importer's preview names the hook to turn off. The app does not edit tts-queue. |
-| 27 | Where do prices come from? | The streamer types dollars per million tokens. The app multiplies the usage the provider returned, including reasoning tokens when they are present. Empty prices store counts and a blank cost. |
+| # | Decision |
+|---|---|
+| 1 | The packages are `@modelcontextprotocol/server` and `@modelcontextprotocol/node`. The v1 name `@modelcontextprotocol/sdk` was split. New code does not depend on it. Phase 1 pins the versions in the lockfile. |
+| 2 | Transport is streamable HTTP on the existing `127.0.0.1` overlay server, path `/mcp`. Ordinary tool calls stay stateless. A token with the Ask grant uses a session and the GET SSE stream so the desk can push a question. Cap 8 sessions. A stdio shim in phase 3 forwards for assistants that only spawn a process, and holds the session when it is used for Ask. The token is an env var or a `0600` file, never an argv. |
+| 3 | Serve protocol `2026-07-28` and stateless 2025-era clients. `createMcpHandler` uses the default stateless legacy path for clients that do not need Ask. Ask sessions are the 2026 streamable HTTP session mode. A 2025-era client can still poll `ask_pending` if it can send the bearer. |
+| 4 | Desk only for v1. The operations worth exposing live in the desk. `packages/bot` stays free of Electron and of this module. |
+| 5 | One loopback bind, the overlay port. `/mcp` is unregistered while the feature is off. The bot port (4788) stays the bot API, with its own key. |
+| 6 | `tts_skip`, `alert_skip`, `alert_clear`, and `sound_timer_test` run without a dialog. They are audited. A confirmation would arrive after the moment passed. |
+| 7 | `chat_send` uses the bot, via `postActionChat`. The desk composer `sendChat` stays the streamer's keyboard. `chat_send` is Live and confirms by default. |
+| 8 | `layout_show` calls `showOverlayLayout` only. The OBS client still does not send `SetCurrentProgramScene`. Scene-to-layout maps stay a desk feature the tool can read. |
+| 9 | Moderation, channel edits, and deletes are missing from `tools/list` until that token's category is on, and each call still confirms until the opt-out covers it. |
+| 10 | One checkbox per token, **Act without asking**, plus a **Don't ask for this** box on Moderation, Channel, and Deletes. The big checkbox turns the three finer ones on and also skips Live confirmations. All of them default off. The warning sentence is the one in [The opt-out](#the-opt-out). |
+| 11 | The person at the desk clicks Allow, in an app dialog. The tool call stays open for up to 60 seconds. The model is not given an elicitation it can answer. |
+| 12 | A token stores a label, the SHA-256 digest, category grants, and opt-out flags. The secret is shown once and is not written to disk. Compare with `timingSafeEqual` on the digests. |
+| 13 | The audit log records writes, confirmation outcomes, and rate-limit refusals. Successful reads stay out. Ring of 200. Chat text is cut at 80 characters and scrubbed. The client label is stored. The secret is not. |
+| 14 | Rate limits are 60 reads, 20 local, 8 live, and 4 guarded calls per token per minute, plus the bot's own chat limiter. One guarded call at a time per token. |
+| 15 | Resources stay pull-only. Ask questions are not a resource. They are a notification on an Ask session, plus `ask_pending` for a client that polls. No second socket and no second events protocol. |
+| 16 | The master switch, Generate, show-once, and Revoke ship in phase 1, because otherwise nobody can call the read tools. Category grants, the opt-out, the warning, and the audit viewer ship in phase 3. |
+| 17 | `action_trigger` runs webhook and chat steps when the saved rule contains them. The call is Live and confirms by default. The client cannot pass its own URL or its own rule body. |
+| 18 | Create and edit redeems are out of v1. Delete is the guarded tool. A later phase can add create and edit under the same confirmation rules. |
+| 19 | The built-in provider ships first, in phase 4. MCP and the signed webhook are the same pipeline in phase 5, one answerer per profile, no race. |
+| 20 | When five Ask questions are already waiting, the new one is dropped and logged. The action queue's drop-oldest rule stays for ordinary actions. |
+| 21 | A new Ask profile uses audio and the card. Chat stays off until the streamer sets `chat` or `both`. The card shows the name and the question. A checkbox adds the answer to the card and defaults off. |
+| 22 | The viewer's cooldown is refunded after the retry is exhausted on timeout, 429, or 5xx, and when the speech ready list is full. It is not refunded on a blocklist hit, a pre-filter hit, or a provider refusal. The global cooldown is never refunded. |
+| 23 | **Act without asking** does not let the agent skip Ask safety. `ask_reply` only accepts a question id and answer text. The Ask grant is separate and defaults off. The viewer's words are not a tool call. |
+| 24 | The provider call is chat completions. It is the shape every OpenAI-compatible base URL shares. The xAI preset posts to `https://api.x.ai/v1/chat/completions` with `reasoning_effort` and `max_completion_tokens`. No tools and no web search. |
+| 25 | The shipped persona is the generic co-host paragraph. The voice is whatever speech is already using. A personal persona, the obadiah voice name, and `!askjeeves` arrive only through the importer. |
+| 26 | An Ask profile handles a command that also has a chat hook. The importer's preview names the hook to turn off. The app does not edit tts-queue. |
+| 27 | The streamer types dollars per million tokens. The app multiplies the usage the provider returned, including reasoning tokens when they are present. Empty prices store counts and a blank cost. |
 
 ## Sources
 
