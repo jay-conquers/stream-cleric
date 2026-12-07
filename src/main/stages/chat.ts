@@ -397,6 +397,10 @@ export class ChatOverlayEngine {
     return this.speech.read();
   }
 
+  liveValues(): ReturnType<typeof readLiveValues> {
+    return readLiveValues(this.feed.snapshot);
+  }
+
   overlayLayoutState(): { active: boolean } {
     return { active: this.layouts.active() };
   }

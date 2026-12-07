@@ -24,6 +24,7 @@ import type { MentionRoster } from "./mentions";
 import type { ModerationCommand } from "./moderation";
 import type { StreamEditRequest, StreamEditResult } from "./stream-edit";
 import type { UpdateScreen } from "./app-update";
+import type { McpPublicState } from "./mcp";
 import type {
   AppEvent,
   AppSnapshot,
@@ -264,4 +265,9 @@ export interface StreamClericApi {
   kickLogout(): Promise<KickDeskState>;
   kickSaveClient(patch: { clientId?: string; clientSecret?: string }): Promise<KickDeskState>;
   kickSaveRelay(patch: { secret?: string }): Promise<KickDeskState>;
+  mcpState(): Promise<McpPublicState>;
+  mcpSetEnabled(enabled: boolean): Promise<McpPublicState>;
+  /** The secret is in this result only. It is not written to disk and is not returned again. */
+  mcpGenerate(label: string): Promise<{ secret: string; state: McpPublicState }>;
+  mcpRevoke(id: string): Promise<McpPublicState>;
 }

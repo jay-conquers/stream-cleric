@@ -155,6 +155,10 @@ const api: StreamClericApi = {
   kickLogout: () => ipcRenderer.invoke("app:kick-logout"),
   kickSaveClient: (patch) => ipcRenderer.invoke("app:kick-client", patch),
   kickSaveRelay: (patch) => ipcRenderer.invoke("app:kick-relay", patch),
+  mcpState: () => ipcRenderer.invoke("app:mcp-state"),
+  mcpSetEnabled: (enabled) => ipcRenderer.invoke("app:mcp-enabled", enabled),
+  mcpGenerate: (label) => ipcRenderer.invoke("app:mcp-generate", label),
+  mcpRevoke: (id) => ipcRenderer.invoke("app:mcp-revoke", id),
 };
 
 contextBridge.exposeInMainWorld(brand.bridgeGlobal, api);

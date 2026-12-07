@@ -24,6 +24,10 @@ export class Logger {
     this.write("info", message, extra);
   }
 
+  warn(message: string, extra?: Record<string, unknown>): void {
+    this.write("warn", message, extra);
+  }
+
   error(message: string, extra?: Record<string, unknown>): void {
     this.write("error", message, extra);
   }

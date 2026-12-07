@@ -59,6 +59,12 @@ export class OverlayServer {
     this.prefixes.push({ method: method.toUpperCase(), path: prefix, handler });
   }
 
+  /** Drop one exact route. Unknown paths then fall through to the same 404. */
+  dropRoute(method: string, pathname: string): void {
+    const verb = method.toUpperCase();
+    this.routes = this.routes.filter((route) => route.method !== verb || route.path !== pathname);
+  }
+
   onSocketOpen(listener: (pathname: string, info: SocketOpenInfo) => void): () => void {
     this.openListeners.add(listener);
     return () => this.openListeners.delete(listener);

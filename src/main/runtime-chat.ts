@@ -22,7 +22,8 @@ import { actionsAreEnabled, readActionsDisk, writeActionsEnabled, writeActionsRu
 import { readAlertClip } from "./actions/alert-clip";
 import { actionSoundFrame } from "./actions/overlay-sound";
 import { readChatSoundFile } from "./chat-sound-file";
-import { overlayAlertMessage } from "../shared/event-frame";
+import { overlayAlertMessage, type EventSocketFrame } from "../shared/event-frame";
+import { MCP_RECENT_CAP } from "../shared/mcp";
 import { editorRule, planEditorTest } from "../shared/actions-form";
 import { alertClipKind } from "../shared/alert-media";
 import { placementBox, type VideoPlacement } from "../shared/redeems";
@@ -74,6 +75,7 @@ export class RuntimeChat extends RuntimeCore {
   private tips: TipClient | null = null;
   private actionSoundRoute = false;
   private actionCheerAt: { key: string; at: number }[] = [];
+  private eventFrames: EventSocketFrame[] = [];
 
   async sendChat(text: string, destinations?: { twitch?: boolean; youtube?: boolean; kick?: boolean }): Promise<void> {
     const message = text.replace(/\r/g, "").trim();
@@ -402,6 +404,7 @@ export class RuntimeChat extends RuntimeCore {
         show: (clip) => this.showAlertClip(clip),
         hook: (call) => sendActionWebhook(call, fetch, { allowPrivateHttp: readBrandEnvFlag("HOOK_PRIVATE_HTTP") }).then((result) => ({ code: result.code })),
         publish: (frame) => {
+          this.rememberEventFrame(frame);
           this.server.broadcast(frame, "/ws/events");
           this.host.chat?.ingestStreamEvent(frame);
         },
@@ -1292,6 +1295,15 @@ export class RuntimeChat extends RuntimeCore {
       reason: "",
       summary: describeDeskMod({ platform: message.platform, actor, target, action, durationSeconds }),
     });
+  }
+
+  rememberEventFrame(frame: EventSocketFrame): void {
+    this.eventFrames.push(frame);
+    if (this.eventFrames.length > MCP_RECENT_CAP) this.eventFrames.splice(0, this.eventFrames.length - MCP_RECENT_CAP);
+  }
+
+  recentEventFrames(): EventSocketFrame[] {
+    return this.eventFrames.slice();
   }
 
   actionsState() {

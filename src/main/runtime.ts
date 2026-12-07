@@ -14,10 +14,17 @@ import type { ShortcutHooks } from "./stages/chat";
 import { startStages, stopStages } from "./stages";
 import { overlayEndpoint } from "../shared/overlay-address";
 import { flushDurableWrites } from "../shared/durable-write";
+import path from "node:path";
 import { idleSoundTimersSnapshot, type SoundTimerInput, type SoundTimersSnapshot } from "../shared/sound-timers";
+import type { McpPublicState, McpStatus } from "../shared/mcp";
+import { readOverlayLayout } from "./overlay-layout";
+import { McpService } from "./mcp-service";
+import type { McpReadDesk } from "./mcp-server";
 import { RuntimeBot } from "./runtime-bot";
 
 export class Runtime extends RuntimeBot {
+  private mcpService: McpService | null = null;
+
   async start(): Promise<void> {
     const settings = this.settings.load();
     const port = await this.server.start(settings.overlayPort);
@@ -43,6 +50,7 @@ export class Runtime extends RuntimeBot {
     await this.syncBotPlatforms();
     this.syncTips();
     this.noteSoundTimers();
+    this.mcp().attach();
     this.log.info(`${brand.slug} started`, {
       version: this.version,
       overlayPort: port,
@@ -493,6 +501,83 @@ export class Runtime extends RuntimeBot {
     const engine = this.host.chat;
     if (!engine) throw new Error("Chat overlay is still starting.");
     return engine;
+  }
+
+  mcpState(): McpPublicState {
+    return this.mcp().state();
+  }
+
+  mcpSetEnabled(enabled: boolean): Promise<McpPublicState> {
+    return this.mcp().setEnabled(enabled);
+  }
+
+  mcpGenerate(label: string): Promise<{ secret: string; state: McpPublicState }> {
+    return this.mcp().generate(label);
+  }
+
+  mcpRevoke(id: string): Promise<McpPublicState> {
+    return this.mcp().revoke(id);
+  }
+
+  private mcp(): McpService {
+    if (!this.mcpService) {
+      this.mcpService = new McpService({
+        dir: path.dirname(this.settings.file),
+        log: this.log,
+        server: this.server,
+        version: this.version,
+        desk: () => this.mcpDesk(),
+      });
+    }
+    return this.mcpService;
+  }
+
+  private mcpDesk(): McpReadDesk {
+    return {
+      status: () => this.mcpStatus(),
+      liveValues: () => this.host.chat?.liveValues() ?? {},
+      events: () => this.recentEventFrames(),
+      chat: () => this.bus.messages,
+      layouts: () => readOverlayLayout(path.dirname(this.settings.file), this.host.files),
+      actions: () => this.actionsState(),
+      redeems: () => this.host.redeems?.snapshot().rewards ?? [],
+      soundTimers: () => this.soundTimersState().timers,
+      tts: () => this.host.chat ? this.ttsPanel() : { mode: "builtin", paused: false, queueLength: 0 },
+      bot: () => this.botState(),
+      audit: () => [],
+    };
+  }
+
+  private mcpStatus(): McpStatus {
+    const settings = this.settings.load();
+    const auth = this.auth.state();
+    const youtube = this.youtubeDeskState();
+    const kickDesk = this.kickDeskState();
+    const kick = this.kick.snapshot();
+    return {
+      platforms: {
+        twitch: {
+          enabled: isPlatformEnabled(settings.platforms, "twitch"),
+          loggedIn: auth.loggedIn,
+          login: auth.login,
+          live: this.stream?.live === true,
+        },
+        youtube: {
+          enabled: isPlatformEnabled(settings.platforms, "youtube"),
+          loggedIn: youtube.connected,
+          login: youtube.account,
+          live: this.status.youtube.state === "live",
+        },
+        kick: {
+          enabled: isPlatformEnabled(settings.platforms, "kick"),
+          loggedIn: kickDesk.loggedIn,
+          login: kickDesk.account,
+          live: kick.live === true,
+        },
+      },
+      obs: { connected: this.host.chat?.obsConnection().connected === true },
+      bot: { placement: this.botLink().mode === "server" ? "remote" : "in-process" },
+    };
   }
 
 }

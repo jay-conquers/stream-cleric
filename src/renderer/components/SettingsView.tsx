@@ -30,6 +30,7 @@ import type { Appearance } from "../../shared/appearance";
 import type { UpdateScreen } from "../../shared/app-update";
 import type { AuthState, ConnectionStatus, Settings } from "../../shared/types";
 import { UpdateSettings } from "./UpdateSettings";
+import { McpSettings } from "./McpSettings";
 
 function blockEnter(event: KeyboardEvent<HTMLInputElement | HTMLSelectElement>): void {
   if (event.key === "Enter") event.preventDefault();
@@ -841,6 +842,10 @@ export function SettingsView({
 
             <SettingsSection id="updates">
               <UpdateSettings version={version} screen={updateScreen} onAction={onUpdateAction} onOpenRelease={onOpenRelease} />
+            </SettingsSection>
+
+            <SettingsSection id="assistants">
+              <McpSettings overlayPort={status.overlay.listening ? status.overlay.port : Number(port) || settings.overlayPort} />
             </SettingsSection>
 
             <SettingsSection id="advanced">

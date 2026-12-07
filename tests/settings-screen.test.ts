@@ -120,6 +120,15 @@ describe("settings screen sections", () => {
     expect(html.toLowerCase()).not.toContain("jeeves");
   });
 
+  it("shows the assistant switch and generate control without a token", () => {
+    const assistants = section(html, "assistants");
+    expect(assistants).toContain("Allow an assistant on this computer");
+    expect(assistants).toContain("Generate token");
+    expect(assistants).toContain('id="settings-mcp-label"');
+    expect(assistants).not.toContain("settings-mcp-secret");
+    expect(assistants).toContain("No tokens yet.");
+  });
+
   it("keeps every existing control and puts developer fields under Advanced", () => {
     const platforms = section(html, "platforms");
     const chat = section(html, "chat");
