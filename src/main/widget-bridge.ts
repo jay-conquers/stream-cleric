@@ -93,19 +93,34 @@ export const widgetBridgeJs = `
     var frame = widgetFrames[payload.id];
     if (!frame || !frame.contentWindow) return;
     var files = payload.files || [];
+    var fonts = payload.fonts || [];
     var jobs = [];
+    var fontJobs = [];
     for (var i = 0; i < files.length; i++) jobs.push(fetchWidgetFile(files[i]));
+    for (var f = 0; f < fonts.length; f++) {
+      var font = fonts[f];
+      if (!font || typeof font.url !== "string" || font.url.indexOf("/overlay/font/") !== 0) continue;
+      fontJobs.push(fetchWidgetFile({ url: font.url, name: font.family, mime: font.mime }));
+    }
     var message = payload.message;
     var target = frame;
     Promise.all(jobs).then(function (rows) {
-      var win = target.contentWindow;
-      if (!win) return;
-      var ready = [];
-      for (var n = 0; n < rows.length; n++) if (rows[n]) ready.push(rows[n]);
-      try {
-        if (ready.length) win.postMessage({ v: 1, type: "asset-bytes", files: ready }, "*");
-        if (message) win.postMessage(message, "*");
-      } catch (err) {}
+      return Promise.all(fontJobs).then(function (fontRows) {
+        var win = target.contentWindow;
+        if (!win) return;
+        var ready = [];
+        var faces = [];
+        for (var n = 0; n < rows.length; n++) if (rows[n]) ready.push(rows[n]);
+        for (var m = 0; m < fontRows.length; m++) {
+          if (!fontRows[m] || typeof fontRows[m].name !== "string") continue;
+          faces.push({ family: fontRows[m].name, mime: fontRows[m].mime, bytes: fontRows[m].bytes });
+        }
+        try {
+          if (faces.length) win.postMessage({ v: 1, type: "font-faces", faces: faces }, "*");
+          if (ready.length) win.postMessage({ v: 1, type: "asset-bytes", files: ready }, "*");
+          if (message) win.postMessage(message, "*");
+        } catch (err) {}
+      });
     }).catch(function () {});
   }
   function fetchWidgetFile(file) {

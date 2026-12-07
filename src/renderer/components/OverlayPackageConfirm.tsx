@@ -41,6 +41,9 @@ export function OverlayPackageConfirm({
       </ul>
       <p>sha256 <code data-testid="package-sha256">{view.sha256}</code></p>
       <p className="form-note" data-testid="package-note">{view.note}</p>
+      {(view.fontNotes ?? []).map((line) => (
+        <p key={line} className="form-note" data-testid="package-font-note">{line}</p>
+      ))}
       {view.needsLicenseAck ? (
         <label className="layout-live">
           <input

@@ -22,6 +22,7 @@ import type { OverlayLayoutScreen, ResolvedWidget, SceneMap, WidgetTransform } f
 import type { StackRow } from "../../shared/overlay-editor";
 import { OverlayScenePanel } from "./OverlayScenePanel";
 import { OverlayCanvas } from "./OverlayCanvas";
+import { LayoutFontExport } from "./LayoutFontExport";
 import { OverlayPackageConfirm } from "./OverlayPackageConfirm";
 import type { PackageConfirmView } from "../../shared/widget-package";
 import type { RegistryUpdate } from "../../shared/widget-registry";
@@ -139,6 +140,7 @@ export function ChatOverlayView({
   const [obs, setObs] = useState<ObsConnectionPublic | null>(null);
   const [liveDrag, setLiveDrag] = useState(LIVE_DRAG_DEFAULT);
   const [packageConfirm, setPackageConfirm] = useState<PackageConfirmView | null>(null);
+  const [fontExport, setFontExport] = useState<string[] | null>(null);
   const [registryUpdates, setRegistryUpdates] = useState<RegistryUpdate[]>([]);
   const [registryNotice, setRegistryNotice] = useState("");
   const [widgetLogs, setWidgetLogs] = useState<{ id: string; level: string; message: string }[]>([]);
@@ -858,7 +860,13 @@ export function ChatOverlayView({
               const bridge = api();
               if (!bridge) return;
               try {
-                await bridge.exportOverlayLayoutPackage();
+                const fonts = await bridge.layoutExportFonts();
+                if (fonts.length === 0) {
+                  await bridge.exportOverlayLayoutPackage(false);
+                  setFontExport(null);
+                } else {
+                  setFontExport(fonts.map((font) => font.family));
+                }
                 setError(null);
               } catch (err) {
                 setError(err instanceof Error ? err.message : "Could not export that layout.");
@@ -955,6 +963,24 @@ export function ChatOverlayView({
         )}
         {packageConfirm ? (
           <OverlayPackageConfirm view={packageConfirm} onAccept={acceptPackage} onCancel={() => void cancelPackage()} />
+        ) : null}
+        {fontExport ? (
+          <LayoutFontExport
+            families={fontExport}
+            onExport={(includeFonts) => {
+              const families = fontExport;
+              setFontExport(null);
+              const bridge = api();
+              if (!bridge) return;
+              void bridge.exportOverlayLayoutPackage(includeFonts).then(() => {
+                setError(null);
+              }).catch((err: unknown) => {
+                setFontExport(families);
+                setError(err instanceof Error ? err.message : "Could not export that layout.");
+              });
+            }}
+            onCancel={() => setFontExport(null)}
+          />
         ) : null}
       </div>
     </section>

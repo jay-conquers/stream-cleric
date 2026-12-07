@@ -34,6 +34,28 @@ const BOOTSTRAP = `<script>(function () {
   window.addEventListener("message", function (event) {
     if (event.source !== window.parent) return;
     var data = event.data;
+    if (!data || data.v !== 1 || data.type !== "font-faces") return;
+    event.stopImmediatePropagation();
+    var faces = data.faces || [];
+    var css = "";
+    for (var i = 0; i < faces.length; i++) {
+      var face = faces[i];
+      if (!face || typeof face.family !== "string" || !face.bytes) continue;
+      var url = URL.createObjectURL(new Blob([face.bytes], { type: typeof face.mime === "string" ? face.mime : "font/ttf" }));
+      var quoted = '"' + face.family.replace(/[\\\\"{}]/g, "") + '"';
+      css += '@font-face{font-family:' + quoted + ';src:url("' + url + '")}';
+    }
+    var node = document.getElementById("widget-fonts");
+    if (!node) {
+      node = document.createElement("style");
+      node.id = "widget-fonts";
+      if (document.head) document.head.appendChild(node);
+    }
+    node.textContent = css;
+  }, true);
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent) return;
+    var data = event.data;
     if (!data || data.v !== 1 || typeof data.type !== "string") return;
     if (data.type === "asset-bytes") {
       event.stopImmediatePropagation();

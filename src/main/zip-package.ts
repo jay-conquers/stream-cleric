@@ -5,7 +5,7 @@
  */
 
 import { deflateRawSync, inflateRawSync } from "node:zlib";
-import { extensionProblem, pathProblem } from "../shared/widget-package";
+import { archiveExtensionProblem, pathProblem } from "../shared/widget-package";
 
 const EOCD = 0x06054b50;
 const ZIP64_LOCATOR = 0x07064b50;
@@ -54,7 +54,7 @@ export function writeZip(entries: readonly ZipEntry[]): Buffer {
   for (const entry of entries) {
     if (names.has(entry.name)) throw new Error(`That package lists ${entry.name} twice.`);
     names.add(entry.name);
-    const problem = pathProblem(entry.name) ?? extensionProblem(entry.name);
+    const problem = pathProblem(entry.name) ?? archiveExtensionProblem(entry.name);
     if (problem) throw new Error(problem);
     const compressed = deflateRawSync(entry.bytes);
     const method = compressed.length < entry.bytes.length ? 8 : 0;
@@ -132,7 +132,7 @@ function readCentral(buffer: Buffer, start: number, count: number, limits: ZipLi
     }
     const path = pathProblem(name);
     if (path) throw new Error(path);
-    const extension = extensionProblem(name);
+    const extension = archiveExtensionProblem(name);
     if (extension) throw new Error(extension);
     if (seen.has(name)) throw new Error(`That package lists ${name} twice.`);
     seen.add(name);

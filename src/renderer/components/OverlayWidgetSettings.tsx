@@ -250,6 +250,9 @@ export function OverlayWidgetSettings({
           <p className="form-note">Shows the timer name. It does not start or stop the sound.</p>
         </>
       ) : null}
+      {TEXT_WIDGETS.has(widget.type) && text(settings.missingFont, "") ? (
+        <p className="form-note" data-testid="missing-font">Missing font: {text(settings.missingFont, "")}. Using the system font.</p>
+      ) : null}
       {TEXT_WIDGETS.has(widget.type) ? (
         <FontPicker
           fonts={installed}

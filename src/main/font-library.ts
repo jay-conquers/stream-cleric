@@ -39,6 +39,10 @@ const CONTENT_TYPE: Record<FontFormat, string> = {
   woff2: "font/woff2",
 };
 
+export function fontMime(format: FontFormat): string {
+  return CONTENT_TYPE[format];
+}
+
 export class FontLibrary {
   private fonts: InstalledFont[] = [];
 

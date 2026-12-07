@@ -21,6 +21,7 @@ import {
   WIDGET_MESSAGE_MAX,
   type WidgetCommand,
 } from "../shared/widget-sandbox";
+import { fontMime, FontLibrary } from "./font-library";
 import { readOverlayLayout } from "./overlay-layout";
 import { readInstalledPackageIds } from "./widget-packages";
 import { assetMime, buildWidgetDocument, readPackageBytes, widgetDocumentHeaders } from "./widget-document";
@@ -62,6 +63,12 @@ interface Located {
 
 interface ShellFile {
   name: string;
+  url: string;
+  mime: string;
+}
+
+interface ShellFont {
+  family: string;
   url: string;
   mime: string;
 }
@@ -220,7 +227,8 @@ export class WidgetHost {
       const session: Session = { clientId, instanceId: located.id, seen: new Set(recents.map((event) => event.id)) };
       this.sessions.set(sessionKey(clientId, located.id), session);
       const built = this.payload(located, "widget-load", recents);
-      this.down(clientId, located.id, built.message, built.files);
+      const fonts = this.fontGrant(located);
+      this.down(clientId, located.id, built.message, built.files, fonts);
       this.postLive(session, allowed, this.currentLive(clientId));
       if (allowed.includes("store")) {
         for (const [key, value] of Object.entries(this.memory[located.id] ?? {})) {
@@ -421,9 +429,29 @@ export class WidgetHost {
     this.down(session.clientId, session.instanceId, body, []);
   }
 
-  private down(clientId: string, id: string, body: Record<string, unknown>, files: ShellFile[]): void {
+  private fontGrant(located: Located): ShellFont[] {
+    const wanted = located.manifest.fonts;
+    if (wanted.length === 0) return [];
+    const installed = new FontLibrary(this.deps.dir).faces();
+    const granted: ShellFont[] = [];
+    for (const family of wanted) {
+      const face = installed.find((item) => item.family === family);
+      if (!face) {
+        this.logLines.push({ id: located.id, level: "warn", message: `${family} is unavailable.` });
+        if (this.logLines.length > 200) this.logLines.splice(0, this.logLines.length - 200);
+        continue;
+      }
+      granted.push({ family: face.family, url: `/overlay/font/${face.id}`, mime: fontMime(face.format) });
+    }
+    return granted;
+  }
+
+  private down(clientId: string, id: string, body: Record<string, unknown>, files: ShellFile[], fonts: ShellFont[] = []): void {
     const message = scrubMessage(body);
-    this.deps.send(clientId, files.length > 0 ? { type: "widget-down", id, message, files } : { type: "widget-down", id, message });
+    const event: Record<string, unknown> = { type: "widget-down", id, message };
+    if (files.length > 0) event.files = files;
+    if (fonts.length > 0) event.fonts = fonts;
+    this.deps.send(clientId, event);
   }
 
   private persist(): void {

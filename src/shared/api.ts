@@ -152,7 +152,8 @@ export interface StreamClericApi {
   cancelOverlayPackage(token: string): Promise<void>;
   addOverlayPackage(packageId: string, version: string): Promise<OverlayLayoutScreen>;
   exportOverlayWidgetPackage(widgetId: string): Promise<{ saved: boolean } | null>;
-  exportOverlayLayoutPackage(): Promise<{ saved: boolean } | null>;
+  layoutExportFonts(): Promise<{ id: string; family: string }[]>;
+  exportOverlayLayoutPackage(includeFonts?: boolean): Promise<{ saved: boolean } | null>;
   showOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen>;
   copyOverlayLayout(): Promise<OverlayLayoutScreen>;
   saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen>;

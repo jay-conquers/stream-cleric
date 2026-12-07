@@ -309,8 +309,12 @@ export class Runtime extends RuntimeBot {
     return this.chat().exportOverlayWidgetPackage(widgetId);
   }
 
-  exportOverlayLayoutPackage() {
-    return this.chat().exportOverlayLayoutPackage();
+  layoutExportFonts() {
+    return this.chat().layoutExportFonts();
+  }
+
+  exportOverlayLayoutPackage(includeFonts = false) {
+    return this.chat().exportOverlayLayoutPackage(includeFonts);
   }
 
   showOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
