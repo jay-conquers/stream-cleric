@@ -56,11 +56,17 @@ export function bodyOf(request: RecordedRequest | undefined): unknown {
   }
 }
 
-/** Resolve once `predicate` holds. The bot handles chat on promise chains the test cannot await directly. */
+/**
+ * Resolve once `predicate` holds. The bot handles chat on promise chains the test cannot await directly.
+ * A stalled worker can cross the deadline inside the predicate, before this function yields.
+ * Flush that queue before giving up so an update already scheduled still counts.
+ */
 export async function until(predicate: () => boolean, label = "condition", timeoutMs = 3_000, detail?: () => string): Promise<void> {
   const started = Date.now();
   while (!predicate()) {
     if (Date.now() - started > timeoutMs) {
+      await Promise.resolve();
+      if (predicate()) return;
       const extra = detail ? detail() : "";
       throw new Error(`Timed out waiting for ${label}.${extra ? ` ${extra}` : ""}`);
     }
