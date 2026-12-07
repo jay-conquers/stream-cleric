@@ -1235,6 +1235,7 @@ label.check-row {
 .layout-confirm dl > div { display: contents; }
 .layout-confirm dt { color: var(--muted); }
 .layout-confirm dd { margin: 0; overflow-wrap: anywhere; }
+.package-permission-line { display: block; }
 .layout-confirm ul { margin: 0; padding-left: 1.2rem; max-height: 160px; overflow: auto; }
 .layout-confirm code { overflow-wrap: anywhere; }
 .layout-library, .layout-settings, .layout-kinds { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

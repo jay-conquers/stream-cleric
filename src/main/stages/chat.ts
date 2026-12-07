@@ -19,7 +19,7 @@ import { overlayHelloMessage } from "../redeems/overlay-page";
 import { buildCombinedOverlay, buildLayoutShell, buildTtsOverlayPage, overlayLayer } from "../redeems/combined-overlay";
 import { audioOwnerIds, publicObsConnection, type ObsConnectionPublic, type ObsSceneInfo } from "../../shared/obs-connection";
 import { applyLiveFact, emptyLiveFeed, liveEventFact, liveTextForWidgets, type LiveFeed } from "../../shared/live-feed";
-import { readLiveValues, type LivePlatform } from "../../shared/live-snapshot";
+import { readLiveValues, type LivePlatform, type LiveValueKey } from "../../shared/live-snapshot";
 import { layoutMessage, resolveLayout, type LayoutWidget, type OverlayLayoutFile, type OverlayLayoutScreen, type SceneBinding, type WidgetTransform } from "../../shared/overlay-layout";
 import { rememberEvents } from "../../shared/overlay-widgets";
 import {
@@ -134,6 +134,7 @@ export class ChatOverlayEngine {
       },
       recents: () => this.recent,
       lines: () => this.widgetChatLines(),
+      live: (clientId) => this.liveValuesFor(clientId),
     });
     this.ctx.setLiveSink?.((fact) => {
       this.feed = applyLiveFact(this.feed, fact);
@@ -1016,11 +1017,29 @@ export class ChatOverlayEngine {
 
   /** Each open layout source gets the labels for the layout it is showing. */
   private publishLive(): void {
+    this.widgets.notifyLive();
     if (!this.layouts.active()) return;
     for (const [id, client] of this.layoutSockets) {
       const labels = this.labelsFor(client);
       if (labels) this.ctx.server.sendTo(id, { type: "live-text", labels });
     }
+  }
+
+  private liveValuesFor(clientId: string): Partial<Record<LiveValueKey, string>> {
+    const snapshot = this.snapshotFor(this.layoutSockets.get(clientId));
+    return readLiveValues(snapshot ?? this.feed.snapshot);
+  }
+
+  private snapshotFor(client: { pinned: boolean; layoutId: string } | undefined) {
+    if (!client || !this.layouts.active()) return null;
+    const dir = path.dirname(this.ctx.settings.file);
+    const loaded = readOverlayLayout(dir, this.ctx.host.files);
+    if (loaded.status !== "ready") return null;
+    const layoutId = client.pinned && client.layoutId ? client.layoutId : loaded.file.activeId;
+    const layout = resolveLayout(loaded.file, layoutId, { installedPackageIds: readInstalledPackageIds(dir) });
+    if (!layout) return null;
+    if (layout.primaryPlatform === this.feed.snapshot.primaryPlatform) return this.feed.snapshot;
+    return applyLiveFact(this.feed, { type: "primary", platform: layout.primaryPlatform }).snapshot;
   }
 
   private labelsFor(client: { pinned: boolean; layoutId: string } | undefined): Record<string, string> | null {

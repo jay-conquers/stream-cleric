@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { packagePermissionLines } from "../../shared/live-package";
 import type { PackageConfirmView } from "../../shared/widget-package";
 
 /** The install confirm screen. It lists the package and does not run it. */
@@ -25,7 +26,14 @@ export function OverlayPackageConfirm({
         <div><dt>License</dt><dd data-testid="package-license">{view.licenseLabel}</dd></div>
         <div><dt>Attribution</dt><dd>{view.attribution || "—"}</dd></div>
         <div><dt>Homepage</dt><dd>{view.homepage || "—"}</dd></div>
-        <div><dt>Permissions</dt><dd>{view.permissions.length > 0 ? view.permissions.join(", ") : "none"}</dd></div>
+        <div>
+          <dt>Permissions</dt>
+          <dd data-testid="package-permissions">
+            {packagePermissionLines(view.permissions).map((line, index) => (
+              <span key={index} className="package-permission-line" data-testid="package-permission-line">{line}</span>
+            ))}
+          </dd>
+        </div>
       </dl>
       <p className="form-note">Files</p>
       <ul data-testid="package-files">

@@ -17,6 +17,7 @@ import type { AppContext } from "../src/main/stages/types";
 import { buildWidgetDocument, readPackageBytes } from "../src/main/widget-document";
 import { writeZip } from "../src/main/zip-package";
 import { streamEventFrame } from "../src/shared/event-frame";
+import type { LiveFact } from "../src/shared/live-feed";
 import type { StreamEvent } from "../src/shared/stream-event";
 import type { ChatMessage } from "../src/shared/types";
 import {
@@ -110,6 +111,7 @@ describe("widget sandbox rules", () => {
     expect(parseWidgetCommand({ v: 2, type: "ready" })).toBeNull();
     expect(parseWidgetCommand({ v: 1, type: "store-set", key: "mine" })).toBeNull();
     expect(parseWidgetCommand({ v: 1, type: "nope" })).toBeNull();
+    expect(parseWidgetCommand({ v: 1, type: "live-get", key: "twitch.game" })).toBeNull();
     expect(parseWidgetCommand({ v: 1, type: "log", level: "warn", message: "x".repeat(400) })?.type).toBe("log");
     const frame = { id: "frame" };
     const other = { id: "page" };
@@ -284,6 +286,122 @@ describe("sandboxed widget host", () => {
     editor.socket.close();
     expect(first.layout?.widgets.some((widget) => widget.packageId)).toBe(true);
   });
+
+  it("sends one listed live key and keeps connect-src none", async () => {
+    const box: { sink: ((fact: LiveFact) => void) | null } = { sink: null };
+    const started = await start({
+      setLiveSink: (next) => { box.sink = next; },
+      noteLive: (fact) => { box.sink?.(fact); },
+    });
+    await started.engine.adoptOverlayLayout("default");
+    await install(started.engine, "/* package */\n", ["live:twitch.game"]);
+    const screen = await started.engine.addOverlayPackage("example.goal-bar", "1.2.0");
+    const id = screen.layout?.widgets.find((widget) => widget.packageId)?.id ?? "";
+    expect(id).not.toBe("");
+    box.sink?.({
+      type: "twitch-poll",
+      ok: true,
+      now: 1_700_000_000_000,
+      title: "Secret Title",
+      game: "Science & Technology https://evil.test/secret",
+      live: true,
+      viewers: 12,
+      startedAt: "2026-01-01T00:00:00.000Z",
+      followers: 3,
+    });
+    const document = await raw(started.port, `/overlay/widget/${id}`, { Origin: "null" });
+    expect(document.status).toBe(200);
+    expect(document.headers["content-security-policy"]).toBe(WIDGET_CSP);
+    expect(document.headers["content-security-policy"]).toContain("connect-src 'none'");
+    const live = openSocket(started.port, "");
+    await live.opened;
+    send(live.socket, id, { v: 1, type: "ready" });
+    await waitFor(() => messages(live.frames, id, "live").length === 1, "live");
+    const first = messages(live.frames, id, "live")[0];
+    expect(first).toEqual({ v: 1, type: "live", data: { "twitch.game": "Science & Technology" } });
+    expect(JSON.stringify(first)).not.toContain("http");
+    expect(JSON.stringify(first)).not.toContain("evil.test");
+    expect(JSON.stringify(first)).not.toContain("Secret Title");
+    expect(JSON.stringify(first)).not.toContain("12");
+    expect(messages(live.frames, id, "widget-load")).toHaveLength(1);
+    expect(messages(live.frames, id, "widget-load")[0]?.type).toBe("widget-load");
+    send(live.socket, id, { v: 1, type: "live-get", key: "twitch.viewers" });
+    started.engine.ingestStreamEvent(streamEventFrame(sample("follow", "follow-live", "hello")));
+    box.sink?.({
+      type: "twitch-poll",
+      ok: true,
+      now: 1_700_000_060_000,
+      title: "Secret Title",
+      game: "Science & Technology",
+      live: true,
+      viewers: 12,
+      startedAt: "2026-01-01T00:00:00.000Z",
+      followers: 3,
+    });
+    await delay(80);
+    expect(messages(live.frames, id, "live")).toHaveLength(1);
+    expect(messages(live.frames, id, "stream-event")).toHaveLength(0);
+    expect(JSON.stringify(messages(live.frames, id, "live"))).not.toContain("user-1");
+    box.sink?.({ type: "channel-update", title: "Secret Title", category: "Just Chatting" });
+    await waitFor(() => messages(live.frames, id, "live").length === 2, "category");
+    expect(messages(live.frames, id, "live")[1]).toEqual({ v: 1, type: "live", data: { "twitch.game": "Just Chatting" } });
+    box.sink?.({ type: "twitch-logout" });
+    await waitFor(() => messages(live.frames, id, "live").length === 3, "logout");
+    expect(messages(live.frames, id, "live")[2]).toEqual({ v: 1, type: "live", data: {} });
+    live.socket.close();
+  });
+
+  it("shows a subscriber count only after a successful read and does not start Allow", async () => {
+    let allowStarts = 0;
+    const box: { sink: ((fact: LiveFact) => void) | null } = { sink: null };
+    const started = await start({
+      setLiveSink: (next) => { box.sink = next; },
+      auth: {
+        login: () => {
+          allowStarts += 1;
+          return Promise.reject(new Error("package started Allow"));
+        },
+      } as AppContext["auth"],
+    });
+    await started.engine.adoptOverlayLayout("default");
+    await install(started.engine, "/* package */\n", ["live:twitch.subs"]);
+    const screen = await started.engine.addOverlayPackage("example.goal-bar", "1.2.0");
+    const id = screen.layout?.widgets.find((widget) => widget.packageId)?.id ?? "";
+    const live = openSocket(started.port, "");
+    await live.opened;
+    send(live.socket, id, { v: 1, type: "ready" });
+    await waitFor(() => messages(live.frames, id, "live").length === 1, "empty live");
+    expect(messages(live.frames, id, "live")[0]).toEqual({ v: 1, type: "live", data: {} });
+    box.sink?.({ type: "twitch-subs", count: 4 });
+    await waitFor(() => messages(live.frames, id, "live").length === 2, "subs");
+    expect(messages(live.frames, id, "live")[1]).toEqual({ v: 1, type: "live", data: { "twitch.subs": "4" } });
+    box.sink?.({ type: "twitch-subs", count: 0 });
+    await waitFor(() => JSON.stringify(messages(live.frames, id, "live")).includes('"0"'), "zero");
+    expect(messages(live.frames, id, "live").at(-1)).toEqual({ v: 1, type: "live", data: { "twitch.subs": "0" } });
+    box.sink?.({ type: "twitch-subs", clear: true });
+    await waitFor(() => {
+      const data = messages(live.frames, id, "live").at(-1)?.data;
+      return !!data && typeof data === "object" && Object.keys(data).length === 0;
+    }, "cleared");
+    const before = messages(live.frames, id, "live").length;
+    box.sink?.({
+      type: "twitch-poll",
+      ok: true,
+      now: 1_700_000_000_000,
+      title: "Secret Title",
+      game: "Science & Technology",
+      live: true,
+      viewers: 9,
+      startedAt: null,
+      followers: 3,
+    });
+    await delay(80);
+    expect(messages(live.frames, id, "live")).toHaveLength(before);
+    expect(JSON.stringify(messages(live.frames, id, "live"))).not.toContain("twitch.game");
+    expect(JSON.stringify(messages(live.frames, id, "live"))).not.toContain("user");
+    expect(allowStarts).toBe(0);
+    live.socket.close();
+  });
 });
 
 describe("hostile widget frame", () => {
@@ -402,7 +520,7 @@ function freshDir(): string {
   return dir;
 }
 
-async function start(): Promise<{ dir: string; port: number; engine: ChatOverlayEngine; bus: ChatBus }> {
+async function start(extra: Partial<AppContext> = {}): Promise<{ dir: string; port: number; engine: ChatOverlayEngine; bus: ChatBus }> {
   const dir = freshDir();
   const bus = new ChatBus();
   const server = new OverlayServer(() => bus.messages, new Logger(null));
@@ -420,6 +538,7 @@ async function start(): Promise<{ dir: string; port: number; engine: ChatOverlay
     emit: () => {},
     version: VERSION,
     badgeImage: () => null,
+    ...extra,
   };
   ctx.host.redeems = { alertsPage: () => "<html><body>alerts</body></html>" } as AppContext["host"]["redeems"];
   const engine = new ChatOverlayEngine(ctx);
@@ -428,15 +547,15 @@ async function start(): Promise<{ dir: string; port: number; engine: ChatOverlay
   return { dir, port, engine, bus };
 }
 
-async function install(engine: ChatOverlayEngine, js: string): Promise<{ js: string }> {
-  const view = engine.inspectOverlayPackageBytes(widgetZip(js), "widget");
+async function install(engine: ChatOverlayEngine, js: string, permissions?: string[]): Promise<{ js: string }> {
+  const view = engine.inspectOverlayPackageBytes(widgetZip(js, permissions), "widget");
   await engine.acceptOverlayPackage(view.token, false);
   return { js };
 }
 
-function widgetZip(js: string): Buffer {
+function widgetZip(js: string, permissions?: string[]): Buffer {
   return writeZip([
-    { name: "manifest.json", bytes: Buffer.from(JSON.stringify(manifest())) },
+    { name: "manifest.json", bytes: Buffer.from(JSON.stringify(manifest(permissions))) },
     { name: "widget.html", bytes: Buffer.from('<script src="/evil.js"></script><iframe src="/x"></iframe><p>Goal</p>') },
     { name: "widget.css", bytes: Buffer.from("p{background:url(assets/logo.png)}") },
     { name: "widget.js", bytes: Buffer.from(js) },
@@ -445,7 +564,7 @@ function widgetZip(js: string): Buffer {
   ]);
 }
 
-function manifest(): Record<string, unknown> {
+function manifest(permissions?: string[]): Record<string, unknown> {
   return {
     format: "stream-cleric.widget",
     formatVersion: 1,
@@ -464,7 +583,7 @@ function manifest(): Record<string, unknown> {
       { id: "volume", type: "slider", label: "Volume", min: 0, max: 100, default: 40 },
       { id: "ping", type: "button", label: "Ping" },
     ],
-    permissions: ["events", "chat", "store", "audio"],
+    permissions: permissions ?? ["events", "chat", "store", "audio"],
     assets: ["assets/logo.png", "assets/beep.wav"],
   };
 }
