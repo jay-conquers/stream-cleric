@@ -73,10 +73,18 @@ jobs:
           cache: npm
       - name: Install
         run: npm ci
-      - name: Package unsigned NSIS
+      - name: Build
+        run: npm run build
+      # Same command as release.yml, still --publish never. This job's token
+      # is contents: read, and the artifact upload below is the exe only.
+      - name: Package the NSIS installer without uploading
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npm run build:win
+        shell: bash
+        run: npx electron-builder --win nsis --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric
+      - name: Require latest.yml and refuse latest-mac.yml
+        shell: bash
+        run: RELEASE_VERSION="$(node -e 'process.stdout.write(require("./package.json").version)')" node scripts/prepare-release.mjs --require-channel win
       - uses: actions/upload-artifact@v4
         with:
           name: StreamCleric-Windows-NSIS

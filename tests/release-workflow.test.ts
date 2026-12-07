@@ -213,6 +213,15 @@ describe("release workflow", () => {
     expect(release.match(/-c\.publish\.provider=github/g)).toHaveLength(3);
     expect(release.match(/-c\.publish\.owner=jay-conquers/g)).toHaveLength(3);
     expect(release.match(/-c\.publish\.repo=stream-cleric/g)).toHaveLength(3);
+    const releaseWin = jobBody(release, "windows");
+    expect(packagingStep(releaseWin)).toContain("shell: bash");
+    const dotted = dottedFlagSteps(releaseWin);
+    expect(dotted).toEqual([packagingStep(releaseWin)]);
+    for (const step of dotted) expect(step).toContain("shell: bash");
+    expect(dottedFlagSteps(jobBody(release, "gate"))).toEqual([]);
+    expect(dottedFlagSteps(jobBody(release, "publish"))).toEqual([]);
+    expect(jobBody(release, "appimage")).toContain("runs-on: ubuntu-latest");
+    expect(jobBody(release, "macos")).toContain("runs-on: macos-latest");
     expect(release.match(/contents: write/g)).toEqual(["contents: write"]);
     expect(release.match(/GH_TOKEN/g)).toEqual(["GH_TOKEN"]);
     expect(release).toContain("GH_TOKEN: ${{ github.token }}");
@@ -240,7 +249,17 @@ describe("release workflow", () => {
     expect(pull).toContain("contents: read");
     expect(pull).not.toContain("contents: write");
     expect(pull).not.toContain("gh release");
-    expect(pull).not.toContain("-c.publish");
+    const pullWin = jobBody(pull, "windows");
+    expect(packagingStep(pullWin)).toContain("shell: bash");
+    for (const step of dottedFlagSteps(pullWin)) expect(step).toContain("shell: bash");
+    expect(packagingStep(pullWin)).toContain(
+      "npx electron-builder --win nsis --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric",
+    );
+    expect(pullWin).toContain("--require-channel win");
+    expect(pullWin).not.toMatch(/path:\s*[|>]?\s*\n(?:\s+.*\n)*?\s+release\/.*latest\.yml/);
+    expect(pullWin).toContain("path: release/StreamCleric-*-win-*.exe");
+    expect(jobBody(pull, "appimage")).not.toContain("-c.publish");
+    expect(jobBody(pull, "macos")).not.toContain("-c.publish");
     expect(pull).toContain("docker build");
     expect(pull).not.toContain("docker push");
     expect(appimage).toContain("--publish never");
@@ -301,6 +320,30 @@ getConfig(process.argv[2], null, extra).then((config) => {
     expect(callers.map((file) => path.relative(root, file).split(path.sep).join("/"))).toEqual(["src/main/app-updater.ts"]);
   });
 });
+
+function jobBody(yaml: string, id: string): string {
+  const marker = `\n  ${id}:\n`;
+  const start = yaml.indexOf(marker);
+  if (start < 0) throw new Error(`missing job ${id}`);
+  const rest = yaml.slice(start + marker.length);
+  const next = rest.search(/\n  [a-z]/);
+  return next < 0 ? rest : rest.slice(0, next);
+}
+
+function steps(job: string): string[] {
+  return job.split(/\n(?= {6}- )/).slice(1);
+}
+
+function packagingStep(job: string): string {
+  const step = steps(job).find((item) => item.includes("npx electron-builder --win nsis"));
+  if (!step) throw new Error("missing Windows packaging step");
+  return step;
+}
+
+/** PowerShell splits an unquoted -name.property argument at the dot. */
+function dottedFlagSteps(job: string): string[] {
+  return steps(job).filter((step) => /(^|\s)-\w+\.\w+/.test(step));
+}
 
 function walk(dir: string): string[] {
   return fs.readdirSync(dir).flatMap((name) => {
