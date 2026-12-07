@@ -3,6 +3,7 @@
  * packages. It does not run package JavaScript, open a frame, or touch disk.
  */
 
+import { packagePermissionAllowed } from "./live-package";
 import { jsonObject } from "./record";
 import { SPDX_LICENSE_IDS } from "./spdx-licenses";
 import {
@@ -34,7 +35,6 @@ const FIELD_ID = /^[A-Za-z][A-Za-z0-9]{0,31}$/;
 const MEDIA_ID = /^[a-f0-9]{16,64}$/;
 const COLOR = /^#[0-9a-f]{6}$/;
 const EXTENSIONS = new Set(["json", "html", "css", "js", "png", "jpg", "jpeg", "webp", "gif", "webm", "mp4", "mp3", "ogg", "wav", "woff2"]);
-const PERMISSIONS = new Set(["events", "chat", "store", "audio"]);
 const FIELD_TYPES = new Set(["text", "textarea", "number", "slider", "checkbox", "dropdown", "color", "image", "sound", "video", "button"]);
 const BUILTINS = new Set<string>(BUILTIN_WIDGET_TYPES);
 const MEDIA_EXT = new Set(["png", "jpg", "jpeg", "webp", "gif", "webm", "mp4", "mp3", "ogg", "wav"]);
@@ -541,7 +541,7 @@ function permissionsOf(value: unknown): string[] {
   if (!Array.isArray(value)) throw new Error("permissions must be a list.");
   const permissions: string[] = [];
   for (const item of value) {
-    if (typeof item !== "string" || !PERMISSIONS.has(item)) throw new Error(`That permission is not allowed: ${shown(item)}.`);
+    if (typeof item !== "string" || !packagePermissionAllowed(item)) throw new Error(`That permission is not allowed: ${shown(item)}.`);
     if (!permissions.includes(item)) permissions.push(item);
   }
   return permissions;

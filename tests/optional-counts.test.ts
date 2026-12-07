@@ -136,6 +136,11 @@ describe("optional counts", () => {
     expect(confirm).not.toContain("allowOptionalCount");
     expect(confirm).not.toContain(TWITCH_SUBS_ALLOW);
     expect(confirm).not.toContain(YOUTUBE_MEMBERS_ALLOW);
+    for (const file of ["src/main/widget-host.ts", "src/main/widget-packages.ts", "src/shared/live-package.ts"]) {
+      const text = fs.readFileSync(file, "utf8");
+      expect(text, file).not.toContain("allowOptionalCount");
+      expect(text, file).not.toContain("auth.login");
+    }
     const index = fs.readFileSync("src/main/index.ts", "utf8");
     expect(index.match(/allowOptionalCount/g)).toHaveLength(1);
   });

@@ -10,6 +10,8 @@ import type { StreamEvent } from "../shared/stream-event";
 import type { ConfigGuard } from "../shared/config-guard";
 import { readJson, writePrivateJson } from "../shared/private-file";
 import { resolveLayout, type OverlayLayoutFile } from "../shared/overlay-layout";
+import { livePackageMessage } from "../shared/live-package";
+import type { LiveValueKey } from "../shared/live-snapshot";
 import { applyFieldSettings, packageManifest, type PackageField, type WidgetManifest } from "../shared/widget-package";
 import {
   applyWidgetStore,
@@ -42,6 +44,8 @@ interface Session {
   clientId: string;
   instanceId: string;
   seen: Set<string>;
+  /** Last `live` data posted to this frame. A repeat of the same data is not sent. */
+  liveSent?: string;
 }
 
 interface Located {
@@ -78,6 +82,8 @@ export class WidgetHost {
     client: (clientId: string) => WidgetClient | null;
     recents: () => StreamEvent[];
     lines: () => readonly OverlayLine[];
+    /** Display strings for the layout this client is showing. No poll time and no account id. */
+    live: (clientId: string) => Partial<Record<LiveValueKey, string>>;
   }) {
     this.file = path.join(deps.dir, "widget-store.json");
     this.memory = readStore(readJson(this.file));
@@ -127,6 +133,19 @@ export class WidgetHost {
       if (!located) continue;
       const built = this.payload(located, "widget-settings");
       this.down(session.clientId, instanceId, built.message, built.files);
+    }
+  }
+
+  /**
+   * Post `{ v: 1, type: "live", data }` to each package that listed a `live:` key.
+   * Built-in widgets do not get this message. A value is included only when the
+   * snapshot already has it, so a count appears after Allow and a successful read.
+   */
+  notifyLive(): void {
+    for (const session of this.sessions.values()) {
+      const located = this.locate(session.instanceId, session.clientId);
+      if (!located) continue;
+      this.postLive(session, located.manifest.permissions, this.currentLive(session.clientId));
     }
   }
 
@@ -202,6 +221,7 @@ export class WidgetHost {
       this.sessions.set(sessionKey(clientId, located.id), session);
       const built = this.payload(located, "widget-load", recents);
       this.down(clientId, located.id, built.message, built.files);
+      this.postLive(session, allowed, this.currentLive(clientId));
       if (allowed.includes("store")) {
         for (const [key, value] of Object.entries(this.memory[located.id] ?? {})) {
           this.down(clientId, located.id, { v: 1, type: "store", key, value }, []);
@@ -381,6 +401,24 @@ export class WidgetHost {
 
   private sessionsFor(instanceId: string): Session[] {
     return [...this.sessions.values()].filter((session) => session.instanceId === instanceId);
+  }
+
+  private currentLive(clientId: string): Partial<Record<LiveValueKey, string>> {
+    try {
+      return this.deps.live(clientId);
+    } catch {
+      return {};
+    }
+  }
+
+  private postLive(session: Session, permissions: readonly string[], values: Partial<Record<LiveValueKey, string>>): void {
+    const message = livePackageMessage(permissions, values);
+    if (!message) return;
+    const encoded = JSON.stringify(message.data);
+    if (session.liveSent === encoded) return;
+    session.liveSent = encoded;
+    const body: Record<string, unknown> = { v: message.v, type: message.type, data: message.data };
+    this.down(session.clientId, session.instanceId, body, []);
   }
 
   private down(clientId: string, id: string, body: Record<string, unknown>, files: ShellFile[]): void {
