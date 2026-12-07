@@ -112,6 +112,8 @@ export interface OverlayLayoutDeps {
   speech: () => BuiltinTtsSettings;
   writeSpeech: (patch: Partial<BuiltinTtsSettings>) => Promise<void>;
   pushSpeechStyle: () => void;
+  /** Caption font for the alerts page. Optional so older callers stay valid. */
+  pushAlertCaption?: () => void;
 }
 
 /**
@@ -657,6 +659,7 @@ export class OverlayLayouts {
     const frame = frameFor(this.deps.dir, normalized.file);
     await saveOverlayLayout(this.deps.dir, normalized.file, this.deps.guard);
     this.deps.broadcast(frame);
+    this.deps.pushAlertCaption?.();
     return screenFrom(normalized.file, this.deps.dir);
   }
 

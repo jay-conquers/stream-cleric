@@ -563,6 +563,20 @@ function registerIpc(runtime: Runtime): void {
   ipcMain.handle("app:overlay-widget-logs", () =>
     guard(() => runtime.overlayWidgetLogs()),
   );
+  ipcMain.handle("app:fonts", () => guard(() => runtime.listFonts()));
+  ipcMain.handle("app:font-install", () =>
+    guard(async () => {
+      const result = await dialog.showOpenDialog({
+        title: "Add a font",
+        properties: ["openFile"],
+        filters: [{ name: "Font", extensions: ["ttf", "otf", "woff", "woff2"] }],
+      });
+      if (result.canceled) return null;
+      const file = result.filePaths[0];
+      if (!file) return null;
+      return runtime.installFont(file);
+    }),
+  );
   ipcMain.handle("app:overlay-layout-media", (_event, kind: unknown) =>
     guard(async () => {
       if (kind !== "image" && kind !== "video" && kind !== "sound") throw new Error("Choose an image, a video, or a sound.");

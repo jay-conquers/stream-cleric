@@ -161,6 +161,16 @@ export class Runtime extends RuntimeBot {
   }
 
 
+  listFonts(): { id: string; family: string; format: string }[] {
+    return this.chat().listFonts();
+  }
+
+
+  installFont(file: string): Promise<{ id: string; family: string; format: string }> {
+    return this.chat().installFont(file);
+  }
+
+
   saveChatPreset(preset: unknown): Promise<ChatOverlayFile> {
     return this.chat().savePreset(preset);
   }
@@ -365,7 +375,9 @@ export class Runtime extends RuntimeBot {
       noiseScale: number(row.noiseScale),
       noiseW: number(row.noiseW),
       sentenceSilence: number(row.sentenceSilence),
+      cardFontId: typeof row.cardFontId === "string" ? row.cardFontId : undefined,
       cardFontPath: typeof row.cardFontPath === "string" ? row.cardFontPath : undefined,
+      cardSmoothing: typeof row.cardSmoothing === "boolean" ? row.cardSmoothing : undefined,
       cardImagePath: typeof row.cardImagePath === "string" ? row.cardImagePath : undefined,
       cardX: number(row.cardX),
       cardY: number(row.cardY),

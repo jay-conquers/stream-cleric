@@ -4,6 +4,16 @@ import { insertLivePlaceholder, LIVE_INSERT_GROUPS, previewLiveLine } from "../.
 import type { LiveValueKey } from "../../shared/live-snapshot";
 import type { ResolvedWidget } from "../../shared/overlay-layout";
 import { isLibraryWidget } from "../../shared/overlay-widgets";
+import { FontPicker, useFontChoices, type FontChoice } from "./FontPicker";
+
+const TEXT_WIDGETS = new Set([
+  "builtin.label",
+  "builtin.goal",
+  "builtin.event-list",
+  "builtin.timer",
+  "builtin.now-playing",
+  "builtin.alerts",
+]);
 
 const GOAL_KINDS = [
   ["follow", "Follow"],
@@ -26,6 +36,7 @@ export function OverlayWidgetSettings({
   onGoalReset,
   onTimer,
   onPickMedia,
+  fonts,
 }: {
   widget: ResolvedWidget;
   liveValues?: Partial<Record<LiveValueKey, string>>;
@@ -33,8 +44,10 @@ export function OverlayWidgetSettings({
   onGoalReset: () => Promise<void>;
   onTimer: (command: "start" | "pause" | "reset") => Promise<void>;
   onPickMedia: (kind: "image" | "video") => Promise<string | null>;
+  fonts?: readonly FontChoice[];
 }) {
-  if (!isLibraryWidget(widget.type)) return null;
+  const installed = useFontChoices(fonts);
+  if (!isLibraryWidget(widget.type) && widget.type !== "builtin.alerts") return null;
   const settings = widget.settings;
   return (
     <div className="layout-settings">
@@ -139,16 +152,6 @@ export function OverlayWidgetSettings({
               <option value="right">Right</option>
             </select>
           </label>
-          <label>
-            Font
-            <input
-              key={`${widget.id}-font-${text(settings.fontFamily, "")}`}
-              type="text"
-              maxLength={200}
-              defaultValue={text(settings.fontFamily, "")}
-              onBlur={(event) => void onSettings({ fontFamily: event.target.value })}
-            />
-          </label>
         </>
       ) : null}
       {widget.type === "builtin.image" ? (
@@ -246,6 +249,15 @@ export function OverlayWidgetSettings({
           </label>
           <p className="form-note">Shows the timer name. It does not start or stop the sound.</p>
         </>
+      ) : null}
+      {TEXT_WIDGETS.has(widget.type) ? (
+        <FontPicker
+          fonts={installed}
+          value={text(settings.fontId, "")}
+          smoothing={settings.smoothing !== false}
+          onFont={(fontId) => void onSettings({ fontId })}
+          onSmoothing={(smoothing) => void onSettings({ smoothing })}
+        />
       ) : null}
     </div>
   );

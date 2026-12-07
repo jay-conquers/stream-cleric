@@ -46,7 +46,7 @@ describe("overlay alert volume", () => {
       layer: "both",
       preset: "",
     });
-    expect(both).toContain('id="tts-card" style="display:none;position:absolute;left:50%;top:8%;transform:translateX(-50%);max-width:70%;color:#fff;font:600 42px var(--tts-font, system-ui, sans-serif);text-align:center;text-shadow:0 2px 6px #000"');
+    expect(both).toContain('id="tts-card" style="display:none;position:absolute;left:50%;top:8%;transform:translateX(-50%);max-width:70%;color:#fff;font:600 42px var(--tts-font, Noto Sans, Liberation Sans, DejaVu Sans, sans-serif);text-align:center;text-shadow:0 2px 6px #000"');
     expect(both).toContain('message.type === "tts-card"');
     expect(both).toContain("ttsAudio.currentTime / duration");
     expect(both).toContain('return "TEST"');

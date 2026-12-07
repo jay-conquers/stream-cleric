@@ -5,7 +5,8 @@
     {
       "id": "default",
       "name": "Main",
-      "fontFamily": "Noto Sans, Liberation Sans, DejaVu Sans, sans-serif",
+      "fontId": "",
+      "smoothing": true,
       "fontSize": 30,
       "textColor": "#f4f6fb",
       "useAuthorColor": true,
@@ -41,7 +42,8 @@
     {
       "id": "verticalcopy",
       "name": "Vertical copy",
-      "fontFamily": "Noto Sans, Liberation Sans, DejaVu Sans, sans-serif",
+      "fontId": "",
+      "smoothing": true,
       "fontSize": 28,
       "textColor": "#abcdef",
       "useAuthorColor": true,

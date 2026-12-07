@@ -146,7 +146,13 @@ describe("layout shell", () => {
     expect(shell).toContain("window.__layoutSpeechFrame = true");
     const message = layoutMessage(adopted, adopted.activeId);
     expect(message).not.toBeNull();
-    if (message) expect(buildLayoutShell({ alertsHtml: buildAlertsPage(VERSION).html, message })).toContain('id="speech-frame"');
+    if (message) {
+      const hosted = buildLayoutShell({ alertsHtml: buildAlertsPage(VERSION).html, message });
+      expect(hosted).toContain('id="speech-frame"');
+      expect(hosted).toContain('getElementById("sc-alert-faces")');
+      expect(hosted).toContain('getElementById("sc-layout-faces")');
+      expect(hosted).toContain('getElementById("sc-tts-faces")');
+    }
 
     expect(await fetch(`http://127.0.0.1:${port}/overlay/chat`).then((res) => res.text())).toBe(buildChatOverlayPage(VERSION).html);
     expect(await fetch(`http://127.0.0.1:${port}/overlay?layer=chat`).then((res) => res.text())).toBe(buildChatOverlayPage(VERSION).html);

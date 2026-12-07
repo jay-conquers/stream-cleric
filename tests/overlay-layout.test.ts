@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { overlayLayoutPath, readOverlayLayout, saveOverlayLayout } from "../src/main/overlay-layout";
-import { DEFAULT_FONT } from "../src/shared/chat-overlay";
 import { ConfigGuard } from "../src/shared/config-guard";
 import {
   layoutIdForScene,
@@ -228,7 +227,18 @@ describe("overlay layout normalizer", () => {
       }],
     });
     expect(turned.layouts[0]?.widgets.map((widget) => widget.transform.rotation)).toEqual([180, -180, 180, 170]);
-    expect(turned.layouts[0]?.widgets[0]?.settings).toMatchObject({ text: "Label", fontFamily: DEFAULT_FONT, color: "#ffffff" });
+    expect(turned.layouts[0]?.widgets[0]?.settings).toMatchObject({ text: "Label", fontId: "", smoothing: true, color: "#ffffff" });
+    const comic = ready({
+      version: 1,
+      layouts: [{ id: "main", widgets: [{ id: widgetId(1), type: "builtin.label", settings: { fontFamily: "Comic Sans MS, url(http://example.invalid/a.woff)" } }] }],
+    });
+    expect(comic.layouts[0]?.widgets[0]?.settings.fontId).toBe("");
+    const kept = "c".repeat(32);
+    const stored = ready({
+      version: 1,
+      layouts: [{ id: "main", widgets: [{ id: widgetId(1), type: "builtin.label", settings: { fontId: kept, smoothing: false } }] }],
+    });
+    expect(stored.layouts[0]?.widgets[0]?.settings).toMatchObject({ fontId: kept, smoothing: false });
 
     const alerts = file.layouts[0]?.widgets.find((widget) => widget.id === ALERTS);
     expect(alerts?.transform).toEqual({ x: 0, y: 0, width: 1280, height: 720, rotation: 0 });

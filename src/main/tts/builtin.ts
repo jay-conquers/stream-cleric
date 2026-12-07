@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import path from "node:path";
 import { readSpeakerMap, ttsOverlayVolume, type BuiltinTtsSettings } from "../../shared/tts-builtin";
 import { layoutFor } from "./card";
 import type { TtsState } from "../../shared/tts";
@@ -138,7 +137,7 @@ export class BuiltinSpeech {
     this.log?.info("speech line", { engine: result.engine satisfies SpeechProducer });
     this.playback.holdWav(line.id, result.wav);
     const rev = Date.now();
-    if (this.settings.cardFontPath) this.playback.broadcast({ type: "tts-font", url: true, rev });
+    this.playback.broadcast({ type: "tts-font", id: this.settings.cardFontId, rev });
     this.playback.broadcast({
       type: "tts-show",
       id: line.id,
@@ -166,8 +165,4 @@ function readJson(file: string): unknown {
   } catch {
     return null;
   }
-}
-
-export function fontFileAllowed(filePath: string): boolean {
-  return [".ttf", ".otf", ".woff", ".woff2"].includes(path.extname(filePath).toLowerCase());
 }

@@ -2,6 +2,7 @@ import { allows, api } from "../api";
 import { platformVisible, visiblePlatforms, type PlatformSelection } from "../../shared/platform/selection";
 import { useEffect, useRef, useState } from "react";
 import { AlertOutputPicker } from "./AlertOutputPicker";
+import { FontPicker, useFontChoices, type FontChoice } from "./FontPicker";
 import { CheckRow } from "./CheckRow";
 import { ColorField } from "./ColorField";
 import { brand } from "../../shared/brand";
@@ -21,10 +22,10 @@ const EMPTY: TtsPanel = {
   catalog: [],
 };
 
-export function TtsView({ enabledIds }: { enabledIds?: readonly string[] } = {}) {
+export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: readonly string[]; fonts?: readonly FontChoice[]; panel?: TtsPanel }) {
   const enabled = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const selection = { confirmed: true, enabled: [...enabled] } satisfies PlatformSelection;
-  const [panel, setPanel] = useState<TtsPanel>(EMPTY);
+  const [panel, setPanel] = useState<TtsPanel>(seeded ?? EMPTY);
   const [baseUrl, setBaseUrl] = useState(EMPTY.baseUrl);
   const [testUser, setTestUser] = useState("viewer");
   const [testText, setTestText] = useState(`This is a test line from ${brand.displayName}.`);
@@ -130,7 +131,7 @@ export function TtsView({ enabledIds }: { enabledIds?: readonly string[] } = {})
           External service
         </button>
       </div> : null}
-      {panel.mode === "builtin" ? <BuiltinFields panel={panel} busy={busy} run={run} /> : null}
+      {panel.mode === "builtin" ? <BuiltinFields panel={panel} busy={busy} run={run} fonts={fonts} /> : null}
       {desktop && panel.mode === "external" ? (
       <form
         className="tts-address"
@@ -314,11 +315,14 @@ function BuiltinFields({
   panel,
   busy,
   run,
+  fonts,
 }: {
   panel: TtsPanel;
   busy: boolean;
   run: (work: () => Promise<TtsPanel>) => Promise<void>;
+  fonts?: readonly FontChoice[];
 }) {
+  const installed = useFontChoices(fonts);
   const saved = panel.builtin;
   const [piperBin, setPiperBin] = useState(saved.piperBin);
   const [modelPath, setModelPath] = useState(saved.modelPath);
@@ -327,7 +331,8 @@ function BuiltinFields({
   const [noiseScale, setNoiseScale] = useState(String(saved.noiseScale));
   const [noiseW, setNoiseW] = useState(String(saved.noiseW));
   const [sentenceSilence, setSentenceSilence] = useState(String(saved.sentenceSilence));
-  const [cardFontPath, setCardFontPath] = useState(saved.cardFontPath);
+  const [cardFontId, setCardFontId] = useState(saved.cardFontId);
+  const [cardSmoothing, setCardSmoothing] = useState(saved.cardSmoothing);
   const [cardImagePath, setCardImagePath] = useState(saved.cardImagePath);
   const [cardX, setCardX] = useState(String(saved.cardX));
   const [cardY, setCardY] = useState(String(saved.cardY));
@@ -375,7 +380,8 @@ function BuiltinFields({
     if (!skip.has("piperBin")) setPiperBin(saved.piperBin);
     if (!skip.has("modelPath")) setModelPath(saved.modelPath);
     if (!skip.has("speakerName")) setSpeakerName(saved.speakerName);
-    if (!skip.has("cardFontPath")) setCardFontPath(saved.cardFontPath);
+    if (!skip.has("cardFontId")) setCardFontId(saved.cardFontId);
+    if (!skip.has("cardSmoothing")) setCardSmoothing(saved.cardSmoothing);
     if (!skip.has("cardImagePath")) setCardImagePath(saved.cardImagePath);
     if (!skip.has("cardX")) setCardX(String(saved.cardX));
     if (!skip.has("cardY")) setCardY(String(saved.cardY));
@@ -452,7 +458,8 @@ function BuiltinFields({
           noiseScale: Number(noiseScale),
           noiseW: Number(noiseW),
           sentenceSilence: Number(sentenceSilence),
-          cardFontPath,
+          cardFontId,
+          cardSmoothing,
           cardImagePath,
           cardX: Number(cardX),
           cardY: Number(cardY),
@@ -645,14 +652,12 @@ function BuiltinFields({
             Reset card
           </button>
         </div>
-        <PathField
-          label="Font file"
-          value={cardFontPath}
-          onChange={(value) => { touch("cardFontPath"); setCardFontPath(value); }}
-          onPicked={(file) => commit({ cardFontPath: file }, "cardFontPath")}
-          kind="font"
-          onClear={cardFontPath ? () => { setCardFontPath(""); commit({ cardFontPath: "" }, "cardFontPath"); } : undefined}
-          clearLabel="Use the system font"
+        <FontPicker
+          fonts={installed}
+          value={cardFontId}
+          smoothing={cardSmoothing}
+          onFont={(fontId) => { setCardFontId(fontId); commit({ cardFontId: fontId }, "cardFontId"); }}
+          onSmoothing={(smoothing) => { setCardSmoothing(smoothing); commit({ cardSmoothing: smoothing }, "cardSmoothing"); }}
         />
         <div className="custom-offset">
           <label>Text size<input type="range" min="12" max="160" step="1" value={cardFontSize} onChange={(event) => { touch("cardFontSize"); setCardFontSize(event.target.value); }} onPointerUp={(event) => commit({ cardFontSize: Number(event.currentTarget.value) }, "cardFontSize")} onKeyUp={(event) => commit({ cardFontSize: Number(event.currentTarget.value) }, "cardFontSize")} />{cardFontSize}</label>

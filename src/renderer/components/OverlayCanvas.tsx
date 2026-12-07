@@ -720,7 +720,7 @@ export function OverlayCanvas({
       ) : (
         <p className="form-note">Select a widget on the canvas or in the layer list.</p>
       )}
-      {selected && isLibraryWidget(selected.type) ? (
+      {selected && (isLibraryWidget(selected.type) || selected.type === "builtin.alerts") ? (
         <OverlayWidgetSettings
           widget={selected}
           liveValues={liveValues}

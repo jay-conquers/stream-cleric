@@ -5,7 +5,8 @@
  * into a partial layout.
  */
 
-import { DEFAULT_FONT, presetQuery, type ChatBoxRect } from "./chat-overlay";
+import { presetQuery, type ChatBoxRect } from "./chat-overlay";
+import { storedFontId } from "./font-file";
 import { jsonObject, scalarText } from "./record";
 import { STREAM_EVENT_KINDS, type StreamEventKind } from "./stream-event";
 import type { LivePlatform, LiveValueKey } from "./live-snapshot";
@@ -767,10 +768,11 @@ function builtinSettings(type: BuiltinWidgetType, raw: Record<string, unknown>):
     case "builtin.chat":
       return { presetId: presetQuery(typeof raw.presetId === "string" ? raw.presetId : undefined) };
     case "builtin.alerts":
+      return textFace(raw);
     case "builtin.speech":
       return {};
     case "builtin.event-list":
-      return { kinds: eventKinds(raw.kinds) };
+      return { kinds: eventKinds(raw.kinds), ...textFace(raw) };
     case "builtin.goal":
       return {
         kind: oneOf(raw.kind, GOAL_KINDS, "follow"),
@@ -778,6 +780,7 @@ function builtinSettings(type: BuiltinWidgetType, raw: Record<string, unknown>):
         target: integer(raw.target, 1, 1, 1_000_000_000),
         current: integer(raw.current, 0, 0, 1_000_000_000),
         resetOnStreamStart: flag(raw.resetOnStreamStart, false),
+        ...textFace(raw),
       };
     case "builtin.label":
       return {
@@ -785,7 +788,7 @@ function builtinSettings(type: BuiltinWidgetType, raw: Record<string, unknown>):
         color: colorSetting(raw.color),
         size: integer(raw.size, 48, 12, 160),
         align: oneOf(raw.align, ALIGNS, "left"),
-        fontFamily: fontFamily(raw.fontFamily),
+        ...textFace(raw),
       };
     case "builtin.image":
       return { mediaId: mediaId(raw.mediaId), fit: raw.fit === "cover" ? "cover" : "contain" };
@@ -800,9 +803,10 @@ function builtinSettings(type: BuiltinWidgetType, raw: Record<string, unknown>):
       return {
         mode: oneOf(raw.mode, TIMER_MODES, "countdown"),
         durationSec: integer(raw.durationSec, TIMER_DURATION_DEFAULT, TIMER_DURATION_MIN, TIMER_DURATION_MAX),
+        ...textFace(raw),
       };
     case "builtin.now-playing":
-      return { timerId: textSetting(raw.timerId, 64, "").trim() };
+      return { timerId: textSetting(raw.timerId, 64, "").trim(), ...textFace(raw) };
   }
 }
 
@@ -904,9 +908,12 @@ function textSetting(value: unknown, max: number, fallback: string): string {
   return value.length > max ? value.slice(0, max) : value;
 }
 
-function fontFamily(value: unknown): string {
-  if (typeof value !== "string" || value.trim() === "") return DEFAULT_FONT;
-  return value.slice(0, 200);
+/** Empty is the system font. A saved CSS family becomes empty. */
+function textFace(raw: Record<string, unknown>): { fontId: string; smoothing: boolean } {
+  return {
+    fontId: storedFontId(raw.fontId, raw.fontFamily),
+    smoothing: raw.smoothing !== false,
+  };
 }
 
 function colorSetting(value: unknown): string {

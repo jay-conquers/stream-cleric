@@ -1,5 +1,7 @@
 /** Built-in speech. An external TTS service over HTTP stays available as the other mode. */
 
+import { fontIdOf } from "./font-file";
+
 export interface Pronunciation {
   from: string;
   to: string;
@@ -17,8 +19,10 @@ export interface BuiltinTtsSettings {
   noiseScale: number;
   noiseW: number;
   sentenceSilence: number;
-  /** A .ttf, .otf, or .woff2 file for the on-stream text card. Empty uses the system font. */
-  cardFontPath: string;
+  /** Installed font id for the on-stream text card. Empty uses the system font. */
+  cardFontId: string;
+  /** On by default. Off asks the overlay for an integer size and no smoothing. */
+  cardSmoothing: boolean;
   /** Image used as the speech card. Empty keeps the plain text line. */
   cardImagePath: string;
   /** Horizontal anchor of the card on the 1920×1080 overlay. 50 is centered. */
@@ -154,7 +158,8 @@ export const DEFAULT_BUILTIN_TTS: BuiltinTtsSettings = {
   noiseScale: 0.3,
   noiseW: 0.3,
   sentenceSilence: 0.3,
-  cardFontPath: "",
+  cardFontId: "",
+  cardSmoothing: true,
   cardImagePath: "",
   cardX: 50,
   cardY: 8,
@@ -226,7 +231,8 @@ export function normalizeBuiltinTts(value: unknown): BuiltinTtsSettings {
     noiseScale: clampNum(row.noiseScale, 0, 1, DEFAULT_BUILTIN_TTS.noiseScale),
     noiseW: clampNum(row.noiseW, 0, 1, DEFAULT_BUILTIN_TTS.noiseW),
     sentenceSilence: clampNum(row.sentenceSilence, 0, 2, DEFAULT_BUILTIN_TTS.sentenceSilence),
-    cardFontPath: cleanPath(row.cardFontPath),
+    cardFontId: fontIdOf(row.cardFontId),
+    cardSmoothing: row.cardSmoothing !== false,
     cardImagePath: cleanPath(row.cardImagePath),
     cardX: clampInt(row.cardX, 0, 100, DEFAULT_BUILTIN_TTS.cardX),
     cardY: clampInt(row.cardY, 0, 90, DEFAULT_BUILTIN_TTS.cardY),
@@ -580,6 +586,8 @@ export interface TtsCardLayout {
   y: number;
   width: number;
   fontSize: number;
+  fontId: string;
+  smoothing: boolean;
   color: string;
   align: "left" | "center" | "right";
   textX: number;
@@ -617,6 +625,8 @@ export function ttsCardLayout(settings: BuiltinTtsSettings, imageReady: boolean)
     y: settings.cardY,
     width: settings.cardWidth,
     fontSize: settings.cardFontSize,
+    fontId: settings.cardFontId,
+    smoothing: settings.cardSmoothing,
     color: settings.cardColor,
     align: settings.cardAlign,
     textX: settings.cardTextX,
@@ -698,7 +708,8 @@ const TTS_TOUCH_KEYS = new Set<string>([
   "piperBin",
   "modelPath",
   "speakerName",
-  "cardFontPath",
+  "cardFontId",
+  "cardSmoothing",
   "cardImagePath",
   "outputDeviceId",
   "cardX",
