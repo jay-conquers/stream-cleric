@@ -2,6 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Logger } from "../src/main/logger";
+import { expectPrivateMode } from "./expect-mode";
 import { createMcpRouteHandler, syncMcpRoute, type McpReadDesk } from "../src/main/mcp-server";
 import { McpStore, digestSecret, tokenAccepted } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
@@ -109,7 +110,7 @@ describe("mcp tokens", () => {
     const file = fs.readFileSync(store.file, "utf8");
     expect(file).not.toContain(created.secret);
     expect(file).toContain(digestSecret(created.secret));
-    expect(fs.statSync(store.file).mode & 0o777).toBe(0o600);
+    expectPrivateMode(store.file, 0o600);
     const saved = JSON.parse(file) as { tokens: { grants: Record<string, boolean>; optOut: Record<string, boolean> }[] };
     expect(saved.tokens[0]?.grants).toEqual({ moderation: false, channel: false, deletes: false, ask: false });
     expect(saved.tokens[0]?.optOut).toEqual({ actWithoutAsking: false, moderation: false, channel: false, deletes: false });
