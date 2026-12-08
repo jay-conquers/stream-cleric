@@ -67,7 +67,7 @@ Settings lists Accounts, Chat, Look, Updates, and More. Account fields, the chat
 | Windows | `%APPDATA%\Stream Cleric` |
 | macOS | `~/Library/Application Support/Stream Cleric` |
 
-On Linux and macOS, secret files are mode `0600` and their directory is mode `0700`. Windows uses the user profile ACL.
+On Linux and macOS, secret files are mode `0600` and their directory is mode `0700`. Windows uses the user profile ACL. The desktop app also seals token and secret files with the operating system key store when that store is available. A Linux session without a key store keeps the private files. The Docker bot and a bot you run on a server do not use the key store; they keep the private files.
 
 Default alert media is `~/Streaming/StreamCleric-Assets/Sounds` on Linux, and `StreamCleric-Assets/Sounds` inside Music on Windows and macOS (Documents if Music is missing). A `soundFolder` saved in `redeems.json` is left as it is.
 

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, globalShortcut, ipcMain, nativeTheme, net, protocol, session, shell } from "electron";
+import { app, BrowserWindow, Menu, dialog, globalShortcut, ipcMain, nativeTheme, net, protocol, safeStorage, session, shell } from "electron";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,6 +28,7 @@ import { updateAutoOn, updateMode } from "../shared/app-update";
 import { configureDesktopUpdater, readPreviousReleaseVersion, rememberPreviousRelease, updateTransport } from "./app-updater";
 import { nodeAppImageLookup, pinAppImage } from "./app-image-path";
 import { createUpdateSession } from "./update-session";
+import { installSecretCipher, migrateSecretDirectory, osKeyStoreAvailable, type SecretCipher } from "../shared/secret-vault";
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -67,6 +68,59 @@ if (!legacyHomeReady) {
   else void boot();
 }
 
+/**
+ * The synchronous safeStorage methods are the ones that stay unavailable when
+ * Linux has no keyring. The async methods still encrypt through a local key
+ * file in that case, which is not the OS store. `basic_text` is that hardcoded
+ * fallback, so it is left unused and the private files stay as they are.
+ * The Docker bot never reaches this function.
+ */
+function installDesktopSecretCipher(): void {
+  const linuxBackend = linuxStorageBackend();
+  let encryptionAvailable = false;
+  try {
+    encryptionAvailable = safeStorage.isEncryptionAvailable();
+  } catch {
+    encryptionAvailable = false;
+  }
+  if (!osKeyStoreAvailable({ encryptionAvailable, platform: process.platform, linuxBackend })) {
+    installSecretCipher(null);
+    return;
+  }
+  const desktop: SecretCipher = {
+    available(): boolean {
+      try {
+        return osKeyStoreAvailable({
+          encryptionAvailable: safeStorage.isEncryptionAvailable(),
+          platform: process.platform,
+          linuxBackend: linuxStorageBackend(),
+        });
+      } catch {
+        return false;
+      }
+    },
+    encrypt(plain: string): Uint8Array {
+      return safeStorage.encryptString(plain);
+    },
+    decrypt(blob: Uint8Array): string {
+      const buffer = Buffer.isBuffer(blob) ? blob : Buffer.from(blob.buffer, blob.byteOffset, blob.byteLength);
+      return safeStorage.decryptString(buffer);
+    },
+  };
+  installSecretCipher(desktop);
+}
+
+function linuxStorageBackend(): string | null {
+  if (process.platform !== "linux") return null;
+  const storage = safeStorage as { getSelectedStorageBackend?: () => string };
+  if (typeof storage.getSelectedStorageBackend !== "function") return null;
+  try {
+    return storage.getSelectedStorageBackend();
+  } catch {
+    return null;
+  }
+}
+
 async function boot(): Promise<void> {
   installDesktopShell();
   app.on("second-instance", () => {
@@ -99,6 +153,15 @@ async function boot(): Promise<void> {
     console.error(err instanceof Error ? err.message : "Could not copy an existing folder into the new location. The previous folder was left as it was.");
     app.exit(1);
     return;
+  }
+  installDesktopSecretCipher();
+  try {
+    const moved = await migrateSecretDirectory(configDir(host));
+    if (moved.failed.length > 0) {
+      console.error(`Could not protect ${moved.failed.join(", ")}. Those files were left unchanged.`);
+    }
+  } catch {
+    console.error("Could not protect saved secrets. Existing files were left unchanged.");
   }
   const runtime = new Runtime({
     dir: configDir(host),
