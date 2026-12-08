@@ -190,9 +190,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
         ) : null}
       </div>
       {showTwitch ? (
-        <p className="form-note">
-          Copy this redirect into your Twitch app, then mod the bot in your channel. {state.redirectUri || "http://localhost:4788/portal/callback"}
-        </p>
+        <p className="form-note">Mod the bot in your channel. The bot redirect is with the Twitch app steps in Settings.</p>
       ) : null}
 
       {showTwitch ? (
@@ -203,6 +201,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
         account={twitch?.account ?? state.botLogin}
         accountMode={twitch?.accountMode ?? "bot"}
         busy={busy}
+        quiet
         onMode={(channel) => void run(() => api()!.botSaveAccounts({ twitch: channel ? "channel" : "bot" }))}
       />
       ) : null}
@@ -315,11 +314,11 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
           <textarea
             value={response}
             onChange={(event) => setResponse(event.target.value)}
-            placeholder="{user} {touser} {1} {count} {uptime} {game} {title} {followage} {random.chatter} {random:yes|no} {random:{user} is better|{touser} is better}"
+            placeholder="Hello {user}"
           />
         </label>
         <PlatformChecks enabledIds={enabled} target={targetFromChecks(commandTwitch, commandYoutube, commandKick)} disabled={busy} onChange={(platforms) => { const next = checksFromTarget(platforms); setCommandTwitch(next.twitch); setCommandYoutube(next.youtube); setCommandKick(next.kick); }} />
-        <p className="form-note">A keyword fires when that word or phrase appears in a normal message. The cooldown above stops it repeating.</p>
+        <p className="form-note">A keyword fires when that word or phrase appears in a normal message. The cooldown above stops it repeating. Variables: {"{user}"} {"{touser}"} {"{1}"} {"{count}"} {"{uptime}"} {"{game}"} {"{title}"} {"{followage}"} {"{random.chatter}"} {"{random:yes|no}"} {"{random:{user} is better|{touser} is better}"}</p>
         <div className="form-actions">
           <button
             type="button"

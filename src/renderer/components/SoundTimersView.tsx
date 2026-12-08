@@ -42,6 +42,34 @@ export function SoundTimersView({
       {error ? <p className="form-error">{error}</p> : null}
       <AudioControls state={state} onChange={onChange} onError={setError} />
       <OverlayNote count={state.overlayCount} />
+      {state.timers.length === 0 ? (
+        <div className="sound-timer-empty">
+          <p className="form-note">Add a timer, then give it a name, sounds, a delay, and a random wait.</p>
+          <button
+            type="button"
+            className="primary"
+            data-testid="add-sound-timer"
+            disabled={state.refused}
+            onClick={() => {
+              void run(setError, async () => {
+                const saved = await api()!.saveSoundTimer({
+                  name: "Timer",
+                  enabled: true,
+                  filePaths: [],
+                  delayMinutes: 5,
+                  minMinutes: 1,
+                  maxMinutes: 5,
+                });
+                onChange(saved);
+                const added = saved.timers[saved.timers.length - 1];
+                if (added) setSelected(added.id);
+              });
+            }}
+          >
+            Add timer
+          </button>
+        </div>
+      ) : (
       <div className="redeem-grid">
         <div className="reward-column">
           <ul className="reward-list" data-testid="sound-timer-list">
@@ -96,10 +124,9 @@ export function SoundTimersView({
               setSelected(null);
             }}
           />
-        ) : (
-          <p className="form-note">Add a timer, then give it a name, sounds, a delay, and a random wait.</p>
-        )}
+        ) : null}
       </div>
+      )}
     </section>
   );
 }

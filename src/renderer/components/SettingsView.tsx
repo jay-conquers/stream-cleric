@@ -475,10 +475,18 @@ export function SettingsView({
     }
   }
 
+  function scrollToSection(id: SettingsSectionId): void {
+    const node = document.getElementById(`settings-section-${id}`);
+    const scroller = rootRef.current;
+    if (!node || !scroller) return;
+    const top = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    scroller.scrollTo({ top, behavior: "auto" });
+  }
+
   function showSection(id: SettingsSectionId): void {
     scheduleSave();
     setActiveSection(id);
-    document.getElementById(`settings-section-${id}`)?.scrollIntoView({ block: "start" });
+    scrollToSection(id);
   }
 
   function onNavKeyDown(event: KeyboardEvent<HTMLElement>): void {
@@ -496,7 +504,7 @@ export function SettingsView({
     const id = ids[next] ?? "platforms";
     setActiveSection(id);
     document.getElementById(`settings-nav-${id}`)?.focus();
-    document.getElementById(`settings-section-${id}`)?.scrollIntoView({ block: "start" });
+    scrollToSection(id);
   }
 
   const twitchCountNote = countEditorNote({
@@ -1092,6 +1100,9 @@ export function SettingsView({
                     <li>Name: {brand.displayName} (optional if this app is already registered; the client ID stays the same)</li>
                     <li>
                       OAuth Redirect URLs: <code>http://localhost</code>
+                    </li>
+                    <li>
+                      Bot account redirect: <code>http://localhost:{brand.portalPort}/portal/callback</code>
                     </li>
                     <li>Category: Application Integration</li>
                     <li>Client type: Public</li>

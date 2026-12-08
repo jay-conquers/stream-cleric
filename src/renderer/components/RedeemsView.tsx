@@ -16,6 +16,18 @@ import {
   type VideoPlacement,
 } from "../../shared/redeems";
 
+function redeemQuietEmpty(state: RedeemSnapshot): boolean {
+  const waiting = state.status === "Log in with Twitch to hear channel points." || state.status === "Twitch is off.";
+  return waiting
+    && state.overlayCount === 0
+    && !state.staleOverlay
+    && !state.scopeMissing
+    && state.rewards.length === 0
+    && state.hidden.length === 0
+    && !state.queue.current
+    && state.queue.pending.length === 0;
+}
+
 export function RedeemsView({
   state,
   onLogin,
@@ -42,7 +54,7 @@ export function RedeemsView({
       <header className="redeem-bar">
         <div>
           <h2>Channel points</h2>
-          <p>{state.status}</p>
+          {redeemQuietEmpty(state) ? <p>Not on stream yet. Rewards show up after you log in.</p> : <p>{state.status}</p>}
         </div>
         <div className="form-actions">
           <button type="button" className="ghost" onClick={() => void run(() => api()!.refreshRedeems())}>
@@ -61,7 +73,7 @@ export function RedeemsView({
           <p>An overlay is still on an older build. It should reload itself. If the video still fills the screen, refresh the OBS browser source.</p>
         </div>
       )}
-      {state.overlayCount === 0 && (
+      {state.overlayCount === 0 && !redeemQuietEmpty(state) && (
         <div className="banner" data-testid="overlay-banner">
           <p>Not on stream yet.</p>
         </div>
@@ -74,7 +86,7 @@ export function RedeemsView({
           </button>
         </div>
       )}
-      <p className="queue-line">
+      {redeemQuietEmpty(state) ? null : <p className="queue-line">
         {state.overlayCount === 0
           ? "No overlay connected"
           : `${state.overlayCount} overlay${state.overlayCount === 1 ? "" : "s"} connected · ${state.overlayVersion} ${state.overlayHash}`}
@@ -83,12 +95,12 @@ export function RedeemsView({
           ? `Playing ${state.queue.current.title} for ${state.queue.current.userName}`
           : "Nothing playing"}
         {state.queue.pending.length > 0 ? ` · ${state.queue.pending.length} waiting` : ""}
-      </p>
+      </p>}
       <div className="redeem-grid">
         <div className="reward-column">
           <CreateReward canManage={state.canManage} />
           <ul className="reward-list">
-            {state.rewards.length === 0 && <li className="count">No rewards loaded yet.</li>}
+            {state.rewards.length === 0 && !redeemQuietEmpty(state) && <li className="count">No rewards loaded yet.</li>}
             {state.rewards.map((item) => (
               <li key={rowKey(item)}>
                 <button
@@ -135,7 +147,7 @@ export function RedeemsView({
             overlayCount={state.overlayCount}
             overlayUrl={state.overlayUrl}
           />
-        ) : (
+        ) : redeemQuietEmpty(state) ? null : (
           <p className="count">Rewards show up here after you log in, or after you import them from Settings.</p>
         )}
       </div>

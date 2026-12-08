@@ -157,7 +157,8 @@ export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: rea
       ) : null}
 
       {desktop ? (
-        <>
+        <details className="more-disclosure">
+          <summary>Queue and shortcuts</summary>
           <CheckRow
             checked={panel.shortcuts.enabled}
             disabled={busy}
@@ -166,15 +167,10 @@ export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: rea
             Global shortcuts
           </CheckRow>
           <p className="form-note">{panel.shortcuts.detail}</p>
-        </>
-      ) : (
-        <p className="form-note">Voice setup and the local speaker stay on the desktop app. This page still shows the queue and plays through the overlay.</p>
-      )}
-
-      {down || !state ? (
-        <p className="tts-wait">The queue, now playing, and recent log show up when the external service answers.</p>
-      ) : (
-        <>
+          {down || !state ? (
+            <p className="tts-wait">The queue, now playing, and recent log show up when the external service answers.</p>
+          ) : (
+            <>
           <dl className="tts-status">
             {enabled.includes("twitch") ? <div><dt>Twitch</dt><dd>{state.status.twitch || "—"}</dd></div> : null}
             {enabled.includes("youtube") ? <div><dt>YouTube</dt><dd>{state.status.youtube || "—"}</dd></div> : null}
@@ -247,44 +243,6 @@ export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: rea
             </section>
           </div>
 
-          <form
-            className="tts-test"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void run(() => api()!.ttsInject({ platform, user: testUser, text: testText }));
-            }}
-          >
-            <h3>Send a test line</h3>
-            <div className="custom-offset">
-              <label>
-                Platform
-                <select
-                  value={platform === "test" || enabled.includes(platform) ? platform : enabled.includes("youtube") ? "youtube" : "twitch"}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    setPlatform(value === "youtube" || value === "kick" || value === "test" ? value : "twitch");
-                  }}
-                >
-                  {enabled.includes("twitch") ? <option value="twitch">Twitch</option> : null}
-                  {enabled.includes("youtube") ? <option value="youtube">YouTube</option> : null}
-                  {enabled.includes("kick") ? <option value="kick">Kick</option> : null}
-                  <option value="test">Test</option>
-                </select>
-              </label>
-              <label>
-                User
-                <input value={testUser} onChange={(event) => setTestUser(event.target.value)} />
-              </label>
-            </div>
-            <label>
-              Text
-              <input value={testText} onChange={(event) => setTestText(event.target.value)} />
-            </label>
-            <button type="submit" className="ghost" disabled={busy}>
-              Queue test line
-            </button>
-          </form>
-
           <dl className="tts-stats">
             <div><dt>Accepted</dt><dd>{state.stats.accepted}</dd></div>
             <div><dt>Blocked</dt><dd>{state.stats.blocked}</dd></div>
@@ -311,8 +269,51 @@ export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: rea
               </ul>
             )}
           </section>
-        </>
+            </>
+          )}
+        </details>
+      ) : (
+        <p className="form-note">Voice setup and the local speaker stay on the desktop app. This page still shows the queue and plays through the overlay.</p>
       )}
+      {!down && state ? (
+        <form
+          className="tts-test"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void run(() => api()!.ttsInject({ platform, user: testUser, text: testText }));
+          }}
+        >
+          <h3>Send a test line</h3>
+          <div className="custom-offset">
+            <label>
+              Platform
+              <select
+                value={platform === "test" || enabled.includes(platform) ? platform : enabled.includes("youtube") ? "youtube" : "twitch"}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setPlatform(value === "youtube" || value === "kick" || value === "test" ? value : "twitch");
+                }}
+              >
+                {enabled.includes("twitch") ? <option value="twitch">Twitch</option> : null}
+                {enabled.includes("youtube") ? <option value="youtube">YouTube</option> : null}
+                {enabled.includes("kick") ? <option value="kick">Kick</option> : null}
+                <option value="test">Test</option>
+              </select>
+            </label>
+            <label>
+              User
+              <input value={testUser} onChange={(event) => setTestUser(event.target.value)} />
+            </label>
+          </div>
+          <label>
+            Text
+            <input value={testText} onChange={(event) => setTestText(event.target.value)} />
+          </label>
+          <button type="submit" className="ghost" disabled={busy}>
+            Queue test line
+          </button>
+        </form>
+      ) : null}
     </section>
   );
 }
@@ -546,11 +547,11 @@ function BuiltinFields({
           </label>
           <div className="custom-offset">
             <label>Speed<input type="range" min="0.5" max="2" step="0.05" value={lengthScale} onChange={(event) => { touch("lengthScale"); setLengthScale(event.target.value); }} />{lengthScale}</label>
-            <details className="more-disclosure"><summary>More voice</summary>
-            <label>Variation<input type="range" min="0" max="1" step="0.05" value={noiseScale} onChange={(event) => { touch("noiseScale"); setNoiseScale(event.target.value); }} />{noiseScale}</label>
-            <label>Noise<input type="range" min="0" max="1" step="0.05" value={noiseW} onChange={(event) => { touch("noiseW"); setNoiseW(event.target.value); }} />{noiseW}</label>
-            <label>Pause between sentences<input type="range" min="0" max="2" step="0.05" value={sentenceSilence} onChange={(event) => { touch("sentenceSilence"); setSentenceSilence(event.target.value); }} />{sentenceSilence}</label>
-            <label>Loudness<input type="range" min="-20" max="20" step="1" value={gainDb} onChange={(event) => { touch("gainDb"); setGainDb(event.target.value); }} onPointerUp={(event) => commit({ gainDb: Number(event.currentTarget.value) }, "gainDb")} onKeyUp={(event) => commit({ gainDb: Number(event.currentTarget.value) }, "gainDb")} />{gainDb}</label>
+            <details className="more-disclosure voice-more"><summary>More voice</summary>
+            <label>Variation<input type="range" min="0" max="1" step="0.05" value={noiseScale} onChange={(event) => { touch("noiseScale"); setNoiseScale(event.target.value); }} /><span className="voice-value">{noiseScale}</span></label>
+            <label>Noise<input type="range" min="0" max="1" step="0.05" value={noiseW} onChange={(event) => { touch("noiseW"); setNoiseW(event.target.value); }} /><span className="voice-value">{noiseW}</span></label>
+            <label>Pause between sentences<input type="range" min="0" max="2" step="0.05" value={sentenceSilence} onChange={(event) => { touch("sentenceSilence"); setSentenceSilence(event.target.value); }} /><span className="voice-value">{sentenceSilence}</span></label>
+            <label>Loudness<input type="range" min="-20" max="20" step="1" value={gainDb} onChange={(event) => { touch("gainDb"); setGainDb(event.target.value); }} onPointerUp={(event) => commit({ gainDb: Number(event.currentTarget.value) }, "gainDb")} onKeyUp={(event) => commit({ gainDb: Number(event.currentTarget.value) }, "gainDb")} /><span className="voice-value">{gainDb}</span></label>
             </details>
           </div>
           <button

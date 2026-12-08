@@ -229,6 +229,6 @@ describe("bot settings screen", () => {
     expect(html).toContain("Thank viewers in chat");
     expect(html).toContain("Shoutout line");
     expect(html).toContain("Import quotes");
-    expect(html).toContain("Also send a Twitch shoutout");
+    expect(html).toContain("own shoutout when the bot is a moderator.");
   });
 });

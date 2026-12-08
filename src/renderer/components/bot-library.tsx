@@ -224,8 +224,8 @@ export function BotLibrary(props: {
           Shoutout line
           <textarea value={shoutout.template} onChange={(event) => setShoutout({ ...shoutout, template: event.target.value })} />
         </label>
-        <CheckRow checked={shoutout.helix} disabled={busy} onChange={(helix) => setShoutout({ ...shoutout, helix })}>
-          Also send a Twitch shoutout when the bot token has moderator:manage:shoutouts
+        <CheckRow checked={shoutout.helix} disabled={busy} title="The bot account needs moderator:manage:shoutouts." onChange={(helix) => setShoutout({ ...shoutout, helix })}>
+          Also send Twitch's own shoutout when the bot is a moderator.
         </CheckRow>
         <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.botSaveExtras({ shoutout }))}>
           Save shoutout

@@ -681,7 +681,7 @@ img { max-width: 100%; }
 }
 .form-actions { margin-top: 4px; }
 
-.settings { min-height: 0; overflow: auto; }
+.settings { min-height: 0; overflow: auto; container-type: size; }
 .settings-inner { max-width: 980px; margin: 0 auto; padding: 22px 18px 48px; display: grid; gap: 18px; }
 .settings-layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 28px; align-items: start; }
 .settings-nav { position: sticky; top: 0; padding: 4px 0; display: grid; gap: 12px; align-content: start; }
@@ -742,9 +742,12 @@ img { max-width: 100%; }
 .settings .settings-section {
   display: grid;
   gap: 10px;
+  align-content: start;
   padding-top: 0;
   border-top: 0;
   scroll-margin-top: 8px;
+  min-height: 100cqh;
+  box-sizing: border-box;
 }
 .settings .settings-section + .settings-section { margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
 .settings-section h4 { margin: 6px 0 0; font-size: 15px; }
@@ -870,12 +873,25 @@ code {
 .reward span { color: var(--faint); font-size: 12px; }
 .reward-editor, .create-reward { display: grid; gap: 10px; align-content: start; }
 .reward-editor { min-width: 0; min-height: 0; overflow: auto; padding-right: 4px; }
+.volume-mixer {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  min-height: auto;
+  height: auto;
+  overflow: visible;
+}
+.volume-mixer .reward-editor {
+  min-height: auto;
+  height: auto;
+  overflow: visible;
+}
 .reward-editor select, .reward-editor input[type="range"] { width: 100%; }
 .file-row { display: flex; gap: 8px; align-items: center; }
 .file-row input { flex: 1; }
 .file-row button { flex: none; }
-.sound-timers {
-  min-height: 0;
+.sound-timer-empty { display: grid; gap: 10px; justify-items: start; }
+.sound-timers {  min-height: 0;
   min-width: 0;
   overflow: hidden;
   padding: 14px 16px 12px;
@@ -970,6 +986,14 @@ label.check-row {
 .reward-editor textarea { display: block; min-height: 72px; resize: vertical; }
 .placement { display: grid; gap: 8px; }
 .custom-offset { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.voice-more { grid-column: 1 / -1; }
+.voice-more label {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0 0;
+}
+.voice-more label input[type="range"] { width: 100%; }
+.voice-value { display: block; }
 .placement-preview {
   width: min(100%, 320px);
   aspect-ratio: 16 / 9;
@@ -1000,6 +1024,7 @@ label.check-row {
   overflow: auto;
   padding: 16px 18px 32px;
   display: grid;
+  grid-auto-rows: max-content;
   gap: 12px;
   align-content: start;
 }
@@ -1047,9 +1072,11 @@ label.check-row {
 .layout-scenes-map { display: grid; gap: 8px; }
 .overlay-log { container-type: inline-size; }
 .overlay-row, .overlay-empty {
-  font-size: min(var(--sample-size, 16px), 11cqi);
-  line-height: 1.25;
+  font-size: clamp(12px, 40cqi, 18px);
+  line-height: 1.3;
+  width: 100%;
 }
+.overlay-row > div { min-width: 0; }
 .overlay-log .emote { height: 1.15em; width: auto; }
 .layout-adopt { display: grid; gap: 8px; justify-items: start; }
 .layout-adopt label { display: grid; gap: 4px; min-width: 12rem; }
@@ -1278,6 +1305,14 @@ label.check-row {
 .first-run-card h1 { margin: 0; font-size: 1.35rem; }
 .first-run-card p { margin: 0; color: var(--muted); }
 .first-run-card .primary { justify-self: start; }
+.first-run-card label { display: grid; gap: 4px; }
+.first-run-card input {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--input);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
 .platform-picker { display: grid; gap: 8px; }
 .appearance-picker {
   border: 0;

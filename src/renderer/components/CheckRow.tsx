@@ -6,6 +6,7 @@ export function CheckRow({
   onChange,
   disabled,
   id,
+  title,
   setting,
   children,
 }: {
@@ -13,12 +14,13 @@ export function CheckRow({
   onChange: (checked: boolean) => void;
   disabled?: boolean;
   id?: string;
+  title?: string;
   /** settings.json key, or a dotted key, for the control this row edits. */
   setting?: string;
   children: ReactNode;
 }) {
   return (
-    <label className="check-row" htmlFor={id}>
+    <label className="check-row" htmlFor={id} title={title}>
       <input
         id={id}
         data-setting={setting}
