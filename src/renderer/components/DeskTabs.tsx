@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CHAT_ALWAYS_NOTE,
   DESK_TABS,
@@ -52,6 +52,9 @@ export function DeskTabs({
   actionsEnabled = false,
   onOpen,
   onHide,
+  leading,
+  before,
+  after,
 }: {
   view: DeskView;
   tabs: TabSettings;
@@ -59,6 +62,12 @@ export function DeskTabs({
   actionsEnabled?: boolean;
   onOpen: (view: DeskView) => void;
   onHide: (id: string) => void;
+  /** Brand and status, on the main row. */
+  leading?: ReactNode;
+  /** Pin and other controls that sit before the job buttons. */
+  before?: ReactNode;
+  /** Settings and other controls that sit after the job buttons. */
+  after?: ReactNode;
 }) {
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -88,9 +97,7 @@ export function DeskTabs({
   const activeTab = DESK_TABS.find((tab) => tab.view === view);
   const activeGroup = GROUPS.find((group) => activeTab && group.ids.includes(activeTab.id)) ?? GROUPS[0]!;
   const sub = visible.filter((tab) => activeGroup?.ids.includes(tab.id) && activeGroup.ids.length > 1);
-  return (
-    <>
-      {GROUPS.filter((group) => visible.some((tab) => group.ids.includes(tab.id))).map((group) => {
+  const groups = GROUPS.filter((group) => visible.some((tab) => group.ids.includes(tab.id))).map((group) => {
         const first = visible.find((tab) => group.ids.includes(tab.id));
         return (
           <button
@@ -106,24 +113,38 @@ export function DeskTabs({
             {group.label}
           </button>
         );
-      })}
-      {sub.map((tab) => (
-        <button
-          key={tab.id}
-          type="button"
-          data-testid={`desk-tab-${tab.id}`}
-          className={view === tab.view ? "text-button on" : "text-button"}
-          aria-current={view === tab.view ? "page" : undefined}
-          onClick={() => onOpen(tab.view)}
-          onContextMenu={tab.locked ? undefined : (event) => {
-            event.preventDefault();
-            const next = place(event.clientX, event.clientY);
-            setMenu({ id: tab.id, x: next.x, y: next.y });
-          }}
-        >
-          {tab.label}
-        </button>
-      ))}
+      });
+  return (
+    <>
+      <div className="topbar-main">
+        {leading}
+        <div className="top-actions">
+          {before}
+          {groups}
+          {after}
+        </div>
+      </div>
+      {sub.length > 0 ? (
+        <nav className="desk-sub" aria-label={activeGroup.label} data-testid="desk-sub">
+          {sub.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              data-testid={`desk-tab-${tab.id}`}
+              className={view === tab.view ? "text-button on" : "text-button"}
+              aria-current={view === tab.view ? "page" : undefined}
+              onClick={() => onOpen(tab.view)}
+              onContextMenu={tab.locked ? undefined : (event) => {
+                event.preventDefault();
+                const next = place(event.clientX, event.clientY);
+                setMenu({ id: tab.id, x: next.x, y: next.y });
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+      ) : null}
       {menu ? (
         <div ref={menuRef} className="tab-menu-host">
           <HideTabMenu

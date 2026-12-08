@@ -20,7 +20,7 @@ describe("overlay docs", () => {
       expect(text).toMatch(/127\.0\.0\.1:4777\/overlay/);
       expect(text).toMatch(/Live OBS testing is still pending/);
     }
-    expect(readme).toContain("Use the layout editor");
+    expect(readme).toContain("Move things around");
     expect(readme).toContain("program scene");
     expect(readme).toContain("Event list");
     expect(readme).toContain("Preview test");

@@ -223,7 +223,9 @@ describe("saved bot config", () => {
 describe("bot settings screen", () => {
   it("shows keyword, quote, shoutout, and thank-you controls", () => {
     const html = renderToStaticMarkup(createElement(BotView));
-    expect(html).toContain("Keywords");
+    expect(html).toContain("No commands yet");
+    expect(html).toContain("Add command");
+    expect(html).not.toContain(">Keywords<");
     expect(html).toContain("Thank viewers in chat");
     expect(html).toContain("Shoutout line");
     expect(html).toContain("Import quotes");

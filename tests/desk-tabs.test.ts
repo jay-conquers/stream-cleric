@@ -190,12 +190,16 @@ describe("desk tab window", () => {
     expect(html).toContain('data-testid="desk-tab-bot"');
     expect(html).toContain('data-testid="desk-tab-stream"');
     expect(html).not.toContain('data-testid="desk-tab-redeems"');
+    expect(html).not.toContain('data-testid="desk-sub"');
     expect(html).not.toContain("Right-click to hide");
     expect(html).not.toContain("Hide tab");
     expect(html.toLowerCase()).not.toContain("jeeves");
     const open = renderToStaticMarkup(
       createElement(DeskTabs, { view: "redeems", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
     );
+    expect(open).toContain('data-testid="desk-sub"');
+    expect(open.indexOf('data-testid="desk-group-on-stream"')).toBeLessThan(open.indexOf('data-testid="desk-sub"'));
+    expect(open.indexOf('data-testid="desk-sub"')).toBeLessThan(open.indexOf('data-testid="desk-tab-redeems"'));
     expect(open).toContain('data-testid="desk-tab-redeems"');
     expect(open).toContain("Channel points");
     expect(open).toContain("Background sounds");
@@ -274,6 +278,8 @@ describe("desk tab window", () => {
     expect(html).toContain('id="tab-sound-timers"');
     expect(html).toContain("Background sounds");
     expect(html).toContain('id="tab-stream"');
+    expect(html).toContain(">Channel<");
+    expect(html).not.toContain("Stream info");
     expect(html).toContain('id="tab-overlay"');
     expect(html).toContain('id="tab-tts"');
     expect(html).toContain('id="tab-bot"');

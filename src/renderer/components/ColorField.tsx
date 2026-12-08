@@ -26,12 +26,14 @@ export function ColorField({
         <input
           type="color"
           aria-label={`${label} swatch`}
+          title={value}
           value={swatchColor(value)}
           onChange={(event) => onChange(event.target.value.toLowerCase())}
         />
         <input
           className="color-hex"
           aria-label={`${label} hex`}
+          title={value}
           spellCheck={false}
           value={text}
           onChange={(event) => {

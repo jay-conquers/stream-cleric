@@ -12,11 +12,20 @@ export function UpdateSettings({
   onAction?: (action: "check" | "download" | "restart" | "auto", on?: boolean) => void;
   onOpenRelease?: (url: string) => void;
 }) {
-  if (!screen) return <p className="count">Update controls load with the app.</p>;
+  if (!screen) {
+    return (
+      <>
+        <p>
+          Version <span data-testid="settings-version">{version}</span>
+        </p>
+        <p className="count">Update controls load with the app.</p>
+      </>
+    );
+  }
   return (
     <>
       <p>
-        Version <span>{version}</span>
+        Version <span data-testid="settings-version">{version}</span>
       </p>
       <p className="count" data-testid="settings-update-status">
         {screen.message}

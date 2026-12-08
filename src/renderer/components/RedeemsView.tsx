@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { brand } from "../../shared/brand";
 import { allows, api } from "../api";
-import { OverlayAddress } from "./OverlayAddress";
 import { AlertsSwitch } from "./AlertsSwitch";
 import { CheckRow } from "./CheckRow";
 import { overlayLinks } from "../../shared/overlay-address";
@@ -20,18 +19,16 @@ import {
 export function RedeemsView({
   state,
   onLogin,
-  alertsUrl = "",
   actionsEnabled = false,
   onOpenAlerts,
 }: {
   state: RedeemSnapshot;
   onLogin: () => void;
-  /** Alerts page from the desk, used when the redeem snapshot has not published one yet. */
+  /** Kept so callers can still pass the alerts page. The address itself is on Overlay. */
   alertsUrl?: string;
   actionsEnabled?: boolean;
   onOpenAlerts?: (view: "redeems" | "actions") => void;
 }) {
-  const page = state.overlayUrl || alertsUrl;
   const [selected, setSelected] = useState<string | null>(state.rewards[0] ? rowKey(state.rewards[0]) : null);
   const reward = selected == null ? null : (state.rewards.find((item) => rowKey(item) === selected) ?? null);
 
@@ -46,7 +43,6 @@ export function RedeemsView({
         <div>
           <h2>Channel points</h2>
           <p>{state.status}</p>
-          <OverlayAddress url={overlayLinks(page).combined} connected={state.overlayCount > 0} />
         </div>
         <div className="form-actions">
           <button type="button" className="ghost" onClick={() => void run(() => api()!.refreshRedeems())}>

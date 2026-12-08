@@ -12,7 +12,7 @@ Add one OBS browser source: `http://127.0.0.1:4777/overlay`. That page plays cha
 
 ### Layout editor
 
-The Overlay tab can turn on a layout editor for that same URL. **Use the layout editor** writes `overlay-layout.json` only after you confirm. Cancel writes nothing. The speech card becomes a widget on the canvas, next to chat and alerts. Refresh the OBS source once. It stays on `http://127.0.0.1:4777/overlay` with no preset query. Delete `overlay-layout.json` to go back to the old page.
+The Overlay tab can turn on a layout editor for that same URL. **Move things around** writes `overlay-layout.json` only after you confirm. Cancel writes nothing. The speech card becomes a widget on the canvas, next to chat and alerts. Refresh the OBS source once. It stays on `http://127.0.0.1:4777/overlay` with no preset query. Delete `overlay-layout.json` to go back to the old page.
 
 Moving the speech widget writes the card's x percent, y percent, and width. Those are the same fields the TTS tab saves. Card art, the font, colors, the badge, the progress bar, and **Overlay speech volume** stay on the TTS tab. Changing them still updates an open `/overlay` source.
 
