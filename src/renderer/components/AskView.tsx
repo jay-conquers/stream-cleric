@@ -84,7 +84,7 @@ export function AskView() {
     <section className="settings ask-page" data-testid="ask-page">
       <h2>Ask</h2>
       <p className="count">
-        A chat command can be answered out loud, in chat, or both. The key stays in the private store. An assistant connection is not required.
+        A command can be answered out loud, in chat, or both.
       </p>
       {screen.message && <p className="banner">{screen.message}</p>}
       {error && <p className="banner">{error}</p>}
@@ -160,7 +160,7 @@ export function AskView() {
                 checked={draft.platforms.includes(platform)}
                 onChange={(checked) => patch({ platforms: togglePlatform(draft.platforms, platform, checked) })}
               >
-                {platform}
+                {platform === "twitch" ? "Twitch" : platform === "youtube" ? "YouTube" : "Kick"}
               </CheckRow>
             ))}
           </fieldset>
@@ -173,11 +173,11 @@ export function AskView() {
             </select>
           </label>
           <label>
-            Output
+            Say it
             <select data-testid="ask-output" value={draft.output} onChange={(event) => patch({ output: event.target.value as AskOutput })}>
-              <option value="audio">Audio</option>
-              <option value="chat">Chat</option>
-              <option value="both">Audio and chat</option>
+              <option value="audio">Out loud</option>
+              <option value="chat">In chat</option>
+              <option value="both">Both</option>
             </select>
           </label>
           <label>
@@ -193,8 +193,8 @@ export function AskView() {
           </CheckRow>
           <NumberInput label="Card X" value={draft.cardX} onChange={(cardX) => patch({ cardX })} />
           <NumberInput label="Card Y" value={draft.cardY} onChange={(cardY) => patch({ cardY })} />
-          <OptionalNumber label="Volume" hint="Blank uses the speech slider. 0 to 1." value={draft.volume} onChange={(volume) => patch({ volume })} />
-          <OptionalNumber label="Gain (dB)" hint="Blank uses the speech slider." value={draft.gainDb} onChange={(gainDb) => patch({ gainDb })} />
+          <OptionalNumber label="Volume" hint="Blank uses the speech volume." value={draft.volume} onChange={(volume) => patch({ volume })} />
+          <OptionalNumber label="Loudness" hint="Blank uses the speech voice." value={draft.gainDb} onChange={(gainDb) => patch({ gainDb })} />
           <label>
             Voice
             <select value={draft.piperVoice} onChange={(event) => patch({ piperVoice: event.target.value })}>
@@ -205,7 +205,13 @@ export function AskView() {
             </select>
           </label>
           {view.voiceNote && <p>{view.voiceNote}</p>}
-
+          <label>
+            Persona
+            <textarea data-testid="ask-persona" rows={6} value={draft.persona} onChange={(event) => patch({ persona: event.target.value })} />
+          </label>
+          <p data-testid="ask-spend">{spendLine(view)}</p>
+          <details className="more-disclosure">
+            <summary>More</summary>
           <h3>Who answers</h3>
           <label>
             Answerer
@@ -217,12 +223,12 @@ export function AskView() {
                 patch(answerer === "webhook" ? { answerer, webhookWait: true } : { answerer });
               }}
             >
-              <option value="builtin">Built-in</option>
-              <option value="mcp">MCP</option>
-              <option value="webhook">Webhook</option>
+              <option value="builtin">Stream Cleric asks the AI</option>
+              <option value="mcp">An assistant answers</option>
+              <option value="webhook">My website answers</option>
             </select>
           </label>
-          <p className="count">Built-in calls the provider below. MCP waits for ask_reply on a connected Ask session. A webhook with Wait for the answer reads JSON {"{ \"answer\": \"...\" }"}.</p>
+          <p className="count">An assistant answers with ask_reply. A website that waits must return {"{ \"answer\": \"...\" }"}.</p>
           {draft.answerer === "webhook" && (
             <>
               <label>
@@ -302,11 +308,7 @@ export function AskView() {
             Blocked answer
             <input value={draft.blockedAnswer} onChange={(event) => patch({ blockedAnswer: event.target.value })} />
           </label>
-          <label>
-            Persona
-            <textarea data-testid="ask-persona" rows={8} value={draft.persona} onChange={(event) => patch({ persona: event.target.value })} />
-          </label>
-          <p className="count">The sample starts as a generic co-host. {"{current_game}"} follows the live category when that box is ticked.</p>
+          <p className="count">The sample is a generic co-host. Turn on the game value if the persona should say what you are playing.</p>
 
           <h3>Live values</h3>
           <fieldset>
@@ -342,13 +344,12 @@ export function AskView() {
           <Lines label="Blocked words" value={draft.blockedWords} onChange={(blockedWords) => patch({ blockedWords })} />
 
           <h3>Spend</h3>
-          <p data-testid="ask-spend">{spendLine(view)}</p>
           {view.status && <p data-testid="ask-status">{view.status}</p>}
           <OptionalNumber label="Credit (dollars)" value={draft.credit} onChange={(credit) => patch({ credit })} />
           <OptionalNumber label="Warn at (dollars)" value={draft.warnAt} onChange={(warnAt) => patch({ warnAt })} />
-          <OptionalNumber label="Prompt price per million" value={draft.prices.promptPerMillion} onChange={(promptPerMillion) => patch({ prices: { ...draft.prices, promptPerMillion } })} />
-          <OptionalNumber label="Completion price per million" value={draft.prices.completionPerMillion} onChange={(completionPerMillion) => patch({ prices: { ...draft.prices, completionPerMillion } })} />
-          <OptionalNumber label="Reasoning price per million" value={draft.prices.reasoningPerMillion} onChange={(reasoningPerMillion) => patch({ prices: { ...draft.prices, reasoningPerMillion } })} />
+          <OptionalNumber label="Price for questions, per million" value={draft.prices.promptPerMillion} onChange={(promptPerMillion) => patch({ prices: { ...draft.prices, promptPerMillion } })} />
+          <OptionalNumber label="Price for answers, per million" value={draft.prices.completionPerMillion} onChange={(completionPerMillion) => patch({ prices: { ...draft.prices, completionPerMillion } })} />
+          <OptionalNumber label="Price for reasoning, per million" value={draft.prices.reasoningPerMillion} onChange={(reasoningPerMillion) => patch({ prices: { ...draft.prices, reasoningPerMillion } })} />
           <CheckRow checked={draft.stopAtWarn} onChange={(checked) => patch({ stopAtWarn: checked })}>
             Skip questions once the estimate reaches the warning amount
           </CheckRow>
@@ -367,6 +368,7 @@ export function AskView() {
           <NumberInput label="Per-person cooldown (seconds)" value={Math.round(draft.userCooldownMs / 1000)} onChange={(seconds) => patch({ userCooldownMs: seconds * 1000 })} />
           <NumberInput label="Waiting answers" value={draft.pendingCap} onChange={(pendingCap) => patch({ pendingCap })} />
           <NumberInput label="Max question length" value={draft.maxQuestionChars} onChange={(maxQuestionChars) => patch({ maxQuestionChars })} />
+          </details>
 
           <button type="submit" data-testid="ask-save" disabled={busy}>Save profile</button>
         </form>
