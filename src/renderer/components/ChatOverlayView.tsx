@@ -878,12 +878,14 @@ export function ChatOverlayView({
               className="overlay-log"
               style={{
                 fontFamily: cssFamily(draft.fontId, installed, DEFAULT_FONT),
+                fontSize: Math.min(draft.fontSize, 20),
                 color: draft.textColor,
                 left: `${(rect.left / 1920) * 100}%`,
                 top: `${(rect.top / 1080) * 100}%`,
                 width: `${(rect.width / 1920) * 100}%`,
                 height: `${(rect.height / 1080) * 100}%`,
                 textAlign: "left",
+                alignItems: rect.left + rect.width / 2 > 960 ? "flex-end" : "flex-start",
                 justifyContent: flow.anchor === "end" ? "flex-end" : "flex-start",
                 textShadow: overlayTextShadow(draft),
               }}

@@ -1070,13 +1070,20 @@ label.check-row {
   padding: 8px 10px;
 }
 .layout-scenes-map { display: grid; gap: 8px; }
-.overlay-log { container-type: inline-size; }
 .overlay-row, .overlay-empty {
-  font-size: clamp(12px, 40cqi, 18px);
   line-height: 1.3;
-  width: 100%;
+  width: max-content;
+  max-width: none;
+  white-space: nowrap;
 }
-.overlay-row > div { min-width: 0; }
+.overlay-row > div {
+  min-width: max-content;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  white-space: nowrap;
+}
 .overlay-log .emote { height: 1.15em; width: auto; }
 .layout-adopt { display: grid; gap: 8px; justify-items: start; }
 .layout-adopt label { display: grid; gap: 4px; min-width: 12rem; }
@@ -1105,12 +1112,13 @@ label.check-row {
   flex-direction: column;
   box-sizing: border-box;
   padding: 6px;
-  overflow: hidden;
+  overflow: visible;
   border: 1px dashed var(--gold);
   border-radius: 8px;
 }
-.overlay-log .badge { height: 1.1em; width: auto; vertical-align: middle; margin-right: 3px; }
-.overlay-row { display: flex; flex: 0 0 auto; gap: 6px; align-items: flex-start; margin: 3px 0; padding: 3px 8px; border-radius: 10px; }
+.overlay-log .badge { height: 1.1em; width: auto; flex: none; vertical-align: middle; margin-right: 0; }
+.overlay-row .platform { flex: none; margin-top: 0; }
+.overlay-row { display: flex; flex: 0 0 auto; flex-wrap: nowrap; gap: 6px; align-items: center; margin: 3px 0; padding: 3px 8px; border-radius: 10px; white-space: nowrap; }
 .overlay-row .name { font-weight: 700; margin-right: 6px; }
 .overlay-empty { margin: 0; color: var(--muted); }
 .tts-up, .tts-down { margin: 0; font-weight: 700; border-radius: 999px; padding: 4px 10px; }
