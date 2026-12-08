@@ -31,10 +31,10 @@ const SPEECH_WAV_NAME = /^stream-cleric-tts-(?:system-)?\d+-\d+\.wav$/;
  * Delete speech wavs left in the temp directory.
  * A successful Piper run used to return before the file was removed.
  */
-export function sweepLeftoverSpeechWavs(dir = os.tmpdir(), olderThanMs = 60_000, now = Date.now()): void {
+export async function sweepLeftoverSpeechWavs(dir = os.tmpdir(), olderThanMs = 60_000, now = Date.now()): Promise<void> {
   let names: string[] = [];
   try {
-    names = fs.readdirSync(dir);
+    names = await fs.promises.readdir(dir);
   } catch {
     return;
   }
@@ -42,9 +42,9 @@ export function sweepLeftoverSpeechWavs(dir = os.tmpdir(), olderThanMs = 60_000,
     if (!SPEECH_WAV_NAME.test(name)) continue;
     const file = path.join(dir, name);
     try {
-      const stat = fs.statSync(file);
+      const stat = await fs.promises.stat(file);
       if (now - stat.mtimeMs < olderThanMs) continue;
-      fs.rmSync(file, { force: true });
+      await fs.promises.rm(file, { force: true });
     } catch {
       // Another line may have removed it already.
     }
@@ -52,7 +52,7 @@ export function sweepLeftoverSpeechWavs(dir = os.tmpdir(), olderThanMs = 60_000,
 }
 
 export async function synthesizeLine(text: string, settings: BuiltinTtsSettings): Promise<{ wav: Buffer; engine: SpeechProducer } | { error: string }> {
-  sweepLeftoverSpeechWavs();
+  await sweepLeftoverSpeechWavs();
   if (settings.engine === "espeak") {
     const spoken = await speakEspeak(text);
     return "wav" in spoken ? { wav: spoken.wav, engine: "espeak" } : spoken;
@@ -105,14 +105,14 @@ async function speakSystem(text: string): Promise<{ wav: Buffer } | { error: str
   const run = await processRunner(command.bin, command.args, command.stdin, command.env);
   if (run.error) return { error: "System voice is not available." };
   try {
-    const wav = fs.readFileSync(command.output);
+    const wav = await fs.promises.readFile(command.output);
     if (wav.length < 44) return { error: "System voice did not write audio." };
     return { wav };
   } catch {
     return { error: "System voice did not write audio." };
   } finally {
-    fs.rmSync(output, { force: true });
-    fs.rmSync(command.output, { force: true });
+    await fs.promises.rm(output, { force: true });
+    await fs.promises.rm(command.output, { force: true });
   }
 }
 
@@ -128,17 +128,17 @@ async function speakPiper(text: string, settings: BuiltinTtsSettings): Promise<{
   const run = await processRunner(settings.piperBin, args, text);
   // runProcess always returns an `error` field. An empty string is success.
   if (run.error) {
-    fs.rmSync(output, { force: true });
+    await fs.promises.rm(output, { force: true });
     return { error: run.error };
   }
   try {
-    const wav = fs.readFileSync(output);
+    const wav = await fs.promises.readFile(output);
     if (wav.length < 44) return { error: "Piper did not write audio." };
     return { wav };
   } catch {
     return { error: "Piper did not write audio." };
   } finally {
-    fs.rmSync(output, { force: true });
+    await fs.promises.rm(output, { force: true });
   }
 }
 
@@ -148,17 +148,17 @@ async function speakEspeak(text: string): Promise<{ wav: Buffer } | { error: str
     ? await processRunner("espeak", espeakArgs(output), text)
     : { error: "" };
   if (bin.error) {
-    fs.rmSync(output, { force: true });
+    await fs.promises.rm(output, { force: true });
     return { error: "No Piper voice is ready, and espeak is not installed." };
   }
   try {
-    const wav = fs.readFileSync(output);
+    const wav = await fs.promises.readFile(output);
     if (wav.length < 44) return { error: "espeak did not write audio." };
     return { wav };
   } catch {
     return { error: "espeak did not write audio." };
   } finally {
-    fs.rmSync(output, { force: true });
+    await fs.promises.rm(output, { force: true });
   }
 }
 

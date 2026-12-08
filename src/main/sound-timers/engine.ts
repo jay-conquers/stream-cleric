@@ -289,7 +289,7 @@ export class SoundTimerEngine {
 
   private async read(filePath: string): Promise<LoadedSound> {
     if (this.deps.readFile) return this.deps.readFile(filePath);
-    return readChatSoundFile(filePath, this.media());
+    return await readChatSoundFile(filePath, this.media());
   }
 
   private exists(filePath: string): boolean {

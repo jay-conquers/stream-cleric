@@ -10,7 +10,7 @@ const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 
 const webm = Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0]);
 
 describe("alert clips", () => {
-  it("accepts a sniffed image or video and refuses a mismatched or remote file", () => {
+  it("accepts a sniffed image or video and refuses a mismatched or remote file", async () => {
     expect(sniffImage(png)).toBe("image/png");
     expect(sniffVideo(webm)).toBe("video/webm");
     const mp4 = new Uint8Array(16);
@@ -30,9 +30,9 @@ describe("alert clips", () => {
     const fake = path.join(dir, "notes.png");
     fs.writeFileSync(image, png);
     fs.writeFileSync(fake, "not an image");
-    expect(readAlertClip(image)).toMatchObject({ kind: "image", mime: "image/png" });
-    expect(() => readAlertClip(fake)).toThrow(/match its type/);
-    expect(() => readAlertClip(path.join(dir, "missing.png"))).toThrow(/could not be read/);
+    expect(await readAlertClip(image)).toMatchObject({ kind: "image", mime: "image/png" });
+    await expect(readAlertClip(fake)).rejects.toThrow(/match its type/);
+    await expect(readAlertClip(path.join(dir, "missing.png"))).rejects.toThrow(/could not be read/);
     const message = overlayAlertMessage({
       media: "image",
       clip: "/tmp/hello.png",

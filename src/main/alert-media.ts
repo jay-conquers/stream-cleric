@@ -19,7 +19,7 @@ export interface AlertMedia {
   exists(filePath: string): boolean;
   stat(filePath: string): AlertMediaStat | null;
   stream(filePath: string, range?: AlertMediaRange): Readable;
-  read(filePath: string): Buffer;
+  read(filePath: string): Promise<Buffer>;
 }
 
 /** Desktop resolver. The file is on this computer. */
@@ -40,7 +40,7 @@ export function localAlertMedia(): AlertMedia {
       return range ? fs.createReadStream(filePath, { start: range.start, end: range.end }) : fs.createReadStream(filePath);
     },
     read(filePath) {
-      return fs.readFileSync(filePath);
+      return fs.promises.readFile(filePath);
     },
   };
 }

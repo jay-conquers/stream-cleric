@@ -154,12 +154,12 @@ export class ChatOverlayEngine {
     return this.page.hash;
   }
 
-  listFonts() {
-    return this.fonts.faces();
+  listFonts(): Promise<{ id: string; family: string; format: string }[]> {
+    return this.fonts.facesAsync();
   }
 
   installFont(file: string): Promise<{ id: string; family: string; format: string }> {
-    return this.fonts.install(fs.readFileSync(file), path.basename(file)).then((font) => {
+    return fs.promises.readFile(file).then((bytes) => this.fonts.install(bytes, path.basename(file))).then((font) => {
       this.announceFonts();
       return { id: font.id, family: font.family, format: font.format };
     });
@@ -197,8 +197,8 @@ export class ChatOverlayEngine {
       res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": wav.length, "Cache-Control": "no-store" });
       res.end(wav);
     });
-    server.registerRoute("GET", "/overlay/tts-card", (_req, res) => {
-      const image = readCardImage(this.speech.read().cardImagePath);
+    server.registerRoute("GET", "/overlay/tts-card", async (_req, res) => {
+      const image = await readCardImage(this.speech.read().cardImagePath);
       if (!image) {
         res.writeHead(404, { "Cache-Control": "no-store" });
         res.end();
@@ -213,17 +213,17 @@ export class ChatOverlayEngine {
       res.end(image.bytes);
     });
     server.registerPrefix("GET", "/overlay/layout-media/", (_req, res, url) => {
-      serveLayoutMedia(path.dirname(this.ctx.settings.file), res, url.pathname);
+      return serveLayoutMedia(path.dirname(this.ctx.settings.file), res, url.pathname);
     });
-    server.registerPrefix("GET", "/overlay/widget/", (req, res, url) => {
+    server.registerPrefix("GET", "/overlay/widget/", async (req, res, url) => {
       const dest = req.headers["sec-fetch-dest"];
       const fetchDest = typeof dest === "string" ? dest : Array.isArray(dest) ? dest[0] : undefined;
-      const served = this.widgets.serve(url.pathname, fetchDest);
+      const served = await this.widgets.serve(url.pathname, fetchDest);
       res.writeHead(served.status, served.headers);
       res.end(served.body);
     });
-    server.registerRoute("GET", "/overlay/fonts", (_req, res) => {
-      const body = fontCatalogBody(this.fonts);
+    server.registerRoute("GET", "/overlay/fonts", async (_req, res) => {
+      const body = await fontCatalogBody(this.fonts);
       res.writeHead(200, {
         "Content-Type": "application/json; charset=utf-8",
         "Content-Length": Buffer.byteLength(body),
@@ -232,8 +232,8 @@ export class ChatOverlayEngine {
       });
       res.end(body);
     });
-    server.registerPrefix("GET", "/overlay/font/", (_req, res, url) => {
-      const served = serveInstalledFont(this.fonts, url.pathname);
+    server.registerPrefix("GET", "/overlay/font/", async (_req, res, url) => {
+      const served = await serveInstalledFont(this.fonts, url.pathname);
       res.writeHead(served.status, served.headers);
       res.end(served.body ?? undefined);
     });
@@ -590,10 +590,10 @@ export class ChatOverlayEngine {
     return { name: `${widget.packageId}-${version}.sc-widget`, bytes };
   }
 
-  layoutExportFonts(): { id: string; family: string }[] {
+  async layoutExportFonts(): Promise<{ id: string; family: string }[]> {
     this.requireLayout();
     const widgets = this.layouts.screen().layout?.widgets ?? [];
-    const installed = new Map(this.fonts.list().map((font) => [font.id, font.family]));
+    const installed = new Map((await this.fonts.facesAsync()).map((font) => [font.id, font.family]));
     const rows: { id: string; family: string }[] = [];
     const seen = new Set<string>();
     for (const widget of widgets) {
@@ -834,7 +834,7 @@ export class ChatOverlayEngine {
     });
   }
 
-  cardImage(): { mime: string; bytes: Buffer } | null {
+  cardImage(): Promise<{ mime: string; bytes: Buffer } | null> {
     return readCardImage(this.speech.read().cardImagePath);
   }
 
@@ -918,7 +918,7 @@ export class ChatOverlayEngine {
     if (op === "download-voice") return this.finishLibrary(await this.useVoice(id, false));
     if (op === "delete-voice") {
       const current = this.speech.read().modelPath;
-      const result = this.library.deleteVoice(id);
+      const result = await this.library.deleteVoice(id);
       if (result.ok && current.includes(`${path.sep}voices${path.sep}${id}${path.sep}`)) await this.speech.save({ modelPath: "", speakerName: "" });
       return this.finishLibrary(result);
     }

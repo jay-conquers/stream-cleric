@@ -39,7 +39,7 @@ function memoryMedia(files: Record<string, Buffer>): AlertMedia & { asked: strin
       asked.push(filePath);
       return Readable.from(files[filePath] ?? Buffer.alloc(0));
     },
-    read(filePath) {
+    async read(filePath) {
       asked.push(filePath);
       const bytes = files[filePath];
       if (!bytes) throw new Error("missing");
@@ -49,26 +49,26 @@ function memoryMedia(files: Record<string, Buffer>): AlertMedia & { asked: strin
 }
 
 describe("alert media resolver", () => {
-  it("reads a local file and does not invent a path", () => {
+  it("reads a local file and does not invent a path", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-media-"));
     const file = path.join(dir, "tone.wav");
     fs.writeFileSync(file, wavBytes());
     const media = localAlertMedia();
     expect(media.exists(file)).toBe(true);
     expect(media.stat(file)).toEqual({ size: wavBytes().length, isFile: true });
-    expect(media.read(file)).toEqual(wavBytes());
+    expect(await media.read(file)).toEqual(wavBytes());
     expect(media.exists(`${file}.missing`)).toBe(false);
     expect(media.stat(`${file}.missing`)).toBeNull();
-    const sound = readChatSoundFile(file, media);
+    const sound = await readChatSoundFile(file, media);
     expect(sound.mime).toBe("audio/wav");
     expect(sound.bytes).toEqual(wavBytes());
   });
 
-  it("passes the saved path to the resolver unchanged", () => {
+  it("passes the saved path to the resolver unchanged", async () => {
     const media = memoryMedia({ [savedWav]: wavBytes(), [savedPng]: pngBytes() });
     const host = new DeskHost(media);
-    expect(readChatSoundFile(savedWav, host.media).mime).toBe("audio/wav");
-    expect(readAlertClip(savedPng, host.media)).toMatchObject({ kind: "image", mime: "image/png" });
+    expect((await readChatSoundFile(savedWav, host.media)).mime).toBe("audio/wav");
+    expect(await readAlertClip(savedPng, host.media)).toMatchObject({ kind: "image", mime: "image/png" });
     expect(media.asked).toContain(savedWav);
     expect(media.asked).toContain(savedPng);
     expect(media.asked.every((item) => item === savedWav || item === savedPng)).toBe(true);

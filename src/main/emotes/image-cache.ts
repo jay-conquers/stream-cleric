@@ -52,12 +52,12 @@ export class EmoteImageCache {
     return `http://127.0.0.1:${port}/emote/${hash}`;
   }
 
-  read(hash: string): { body: Buffer; type: string } | null {
+  async read(hash: string): Promise<{ body: Buffer; type: string } | null> {
     if (!/^[a-f0-9]{64}$/.test(hash)) return null;
     const meta = this.index.get(hash);
     if (!meta) return null;
     try {
-      const body = fs.readFileSync(path.join(this.dir, hash));
+      const body = await fs.promises.readFile(path.join(this.dir, hash));
       if (body.length === 0 || body.length > MAX_BYTES) return null;
       return { body, type: meta.type };
     } catch {
@@ -106,22 +106,18 @@ export class EmoteImageCache {
   private async write(hash: string, body: Buffer, type: string): Promise<void> {
     await writePrivateBytes(path.join(this.dir, hash), body);
     this.index.set(hash, { type, at: Date.now() });
-    this.trim();
+    await this.trim();
     await this.flush();
   }
 
-  private trim(): void {
+  private async trim(): Promise<void> {
     if (this.index.size <= MAX_FILES) return;
     const oldest = [...this.index.entries()].sort((a, b) => a[1].at - b[1].at);
     while (this.index.size > MAX_FILES && oldest.length > 0) {
       const next = oldest.shift();
       if (!next) break;
       this.index.delete(next[0]);
-      try {
-        fs.rmSync(path.join(this.dir, next[0]), { force: true });
-      } catch {
-        // A missing file is already gone.
-      }
+      await fs.promises.rm(path.join(this.dir, next[0]), { force: true }).catch(() => undefined);
     }
   }
 

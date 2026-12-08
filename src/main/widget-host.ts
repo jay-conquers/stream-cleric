@@ -24,7 +24,7 @@ import {
 import { fontMime, FontLibrary } from "./font-library";
 import { readOverlayLayout } from "./overlay-layout";
 import { readInstalledPackageIds } from "./widget-packages";
-import { assetMime, buildWidgetDocument, readPackageBytes, widgetDocumentHeaders } from "./widget-document";
+import { assetMime, buildWidgetDocument, readPackageBytes, readPackageBytesAsync, widgetDocumentHeaders } from "./widget-document";
 
 const ASSET_PATH = /^\/overlay\/widget\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/asset\/(.+)$/i;
 const AUDIO = /\.(mp3|ogg|wav)$/i;
@@ -202,19 +202,19 @@ export class WidgetHost {
     }
   }
 
-  serve(pathname: string, fetchDest?: string): { status: number; headers: Record<string, string>; body: Buffer } {
+  serve(pathname: string, fetchDest?: string): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
     const documentId = widgetInstanceFromPath(pathname);
     if (documentId) {
-      if (fetchDest === "document") return empty(404);
+      if (fetchDest === "document") return Promise.resolve(empty(404));
       return this.document(documentId);
     }
     const asset = ASSET_PATH.exec(pathname);
-    if (!asset?.[1] || !asset[2]) return empty(404);
+    if (!asset?.[1] || !asset[2]) return Promise.resolve(empty(404));
     let name = "";
     try {
       name = decodeURIComponent(asset[2]);
     } catch {
-      return empty(404);
+      return Promise.resolve(empty(404));
     }
     return this.asset(asset[1].toLowerCase(), name);
   }
@@ -338,12 +338,12 @@ export class WidgetHost {
     return null;
   }
 
-  private document(instanceId: string): { status: number; headers: Record<string, string>; body: Buffer } {
+  private async document(instanceId: string): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
     const located = this.locate(instanceId, null);
     if (!located) return empty(404);
-    const html = readPackageBytes(this.deps.dir, located.packageId, located.version, located.manifest.entry.html);
-    const css = readPackageBytes(this.deps.dir, located.packageId, located.version, located.manifest.entry.css);
-    const js = readPackageBytes(this.deps.dir, located.packageId, located.version, located.manifest.entry.js);
+    const html = await readPackageBytesAsync(this.deps.dir, located.packageId, located.version, located.manifest.entry.html);
+    const css = await readPackageBytesAsync(this.deps.dir, located.packageId, located.version, located.manifest.entry.css);
+    const js = await readPackageBytesAsync(this.deps.dir, located.packageId, located.version, located.manifest.entry.js);
     if (!html || !css || !js) return empty(404);
     const body = Buffer.from(buildWidgetDocument({
       html: html.toString("utf8"),
@@ -353,10 +353,10 @@ export class WidgetHost {
     return { status: 200, headers: { ...widgetDocumentHeaders(), "Content-Length": String(body.length) }, body };
   }
 
-  private asset(instanceId: string, name: string): { status: number; headers: Record<string, string>; body: Buffer } {
+  private async asset(instanceId: string, name: string): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
     const located = this.locate(instanceId, null);
     if (!located || !located.manifest.assets.includes(name)) return empty(404);
-    const bytes = readPackageBytes(this.deps.dir, located.packageId, located.version, name);
+    const bytes = await readPackageBytesAsync(this.deps.dir, located.packageId, located.version, name);
     if (!bytes) return empty(404);
     return {
       status: 200,

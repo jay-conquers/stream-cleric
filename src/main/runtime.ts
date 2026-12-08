@@ -77,6 +77,7 @@ export class Runtime extends RuntimeBot {
     await stopStages(this.stageContext());
     await this.server.stop();
     await flushDurableWrites();
+    await this.log.flush();
   }
 
 
@@ -176,7 +177,7 @@ export class Runtime extends RuntimeBot {
   }
 
 
-  listFonts(): { id: string; family: string; format: string }[] {
+  listFonts(): Promise<{ id: string; family: string; format: string }[]> {
     return this.chat().listFonts();
   }
 
@@ -454,7 +455,7 @@ export class Runtime extends RuntimeBot {
     return this.chat().panel();
   }
 
-  ttsCardImage(): { mime: string; bytes: Buffer } | null {
+  ttsCardImage(): Promise<{ mime: string; bytes: Buffer } | null> {
     return this.chat().cardImage();
   }
 

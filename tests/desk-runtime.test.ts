@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildChimeWav } from "../src/shared/chat-alert";
 import { Runtime } from "../src/main/runtime";
 import type { AppEvent, ChatMessage, ModAction } from "../src/shared/types";
-import { bodyOf, fetchRouter, json, type FetchHandler } from "./helpers/fetch-router";
+import { bodyOf, fetchRouter, json, until, type FetchHandler } from "./helpers/fetch-router";
 import { tempDir, writeJson } from "./helpers/bot";
 
 /** The desk runtime without starting its servers or sockets. */
@@ -246,7 +246,7 @@ describe("desk chat intake", () => {
       }],
     });
     internals.acceptChat(chat({ id: "follow", kind: "system", noticeKind: "follow", username: "ada", displayName: "Ada" }));
-    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    await until(() => frames.some((frame) => (frame.event as { type?: string }).type === "action-sound"), "action sound");
     const sounds = frames.filter((frame) => (frame.event as { type?: string }).type === "action-sound");
     expect(sounds).toHaveLength(1);
     expect(sounds[0]?.path).toBe("/ws/alerts");
@@ -275,9 +275,10 @@ describe("desk chat intake", () => {
       }],
     });
     internals.acceptChat(chat({ id: "follow-2", kind: "system", noticeKind: "follow", username: "bea", displayName: "Bea", authorId: "8" }));
-    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    const deskLog = () => (runtime as unknown as { log: { lines: string[] } }).log.lines.join("\n");
+    await until(() => deskLog().includes("not-audio"), "rejected sound");
     expect(frames.filter((frame) => (frame.event as { type?: string }).type === "action-sound")).toHaveLength(1);
-    const log = (runtime as unknown as { log: { lines: string[] } }).log.lines.join("\n");
+    const log = deskLog();
     expect(log).toContain("not-audio");
     expect(log).not.toContain("notes.wav");
     expect(runtime.snapshot().redeems.queue).toEqual({ current: null, pending: [] });
@@ -308,7 +309,10 @@ describe("desk chat intake", () => {
       }],
     });
     internals.acceptChat(chat({ id: "follow", kind: "system", noticeKind: "follow", username: "ada", displayName: "Ada" }));
-    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    await until(
+      () => frames.some((frame) => frame.event.type === "overlay-alert") && frames.some((frame) => frame.event.type === "alert"),
+      "alert clip",
+    );
     const shown = frames.filter((frame) => frame.event.type === "overlay-alert");
     const text = frames.filter((frame) => frame.event.type === "alert");
     expect(shown).toHaveLength(1);
@@ -337,10 +341,11 @@ describe("desk chat intake", () => {
     });
     fs.writeFileSync(path.join(dir, "notes.png"), "not an image");
     internals.acceptChat(chat({ id: "follow-2", kind: "system", noticeKind: "follow", username: "bea", displayName: "Bea", authorId: "8" }));
-    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    const deskLog = () => (runtime as unknown as { log: { lines: string[] } }).log.lines.join("\n");
+    await until(() => deskLog().includes("not-media") && frames.filter((frame) => frame.event.type === "alert").length === 2, "rejected clip");
     expect(frames.filter((frame) => frame.event.type === "overlay-alert")).toHaveLength(1);
     expect(frames.filter((frame) => frame.event.type === "alert")).toHaveLength(2);
-    const log = (runtime as unknown as { log: { lines: string[] } }).log.lines.join("\n");
+    const log = deskLog();
     expect(log).toContain("not-media");
     expect(log).not.toContain("notes.png");
   });

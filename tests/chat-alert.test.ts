@@ -127,21 +127,21 @@ describe("chat alert", () => {
     expect(resolveOutputDeviceId("headphones", outputDeviceList(null))).toBe("headphones");
   });
 
-  it("builds a wav chime and rejects a file that is not audio", () => {
+  it("builds a wav chime and rejects a file that is not audio", async () => {
     const wav = buildChimeWav();
     expect(sniffAudio(wav)).toBe("audio/wav");
     expect(ascii(wav, 0, 4)).toBe("RIFF");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-wav-"));
     const file = path.join(dir, "chime.wav");
     fs.writeFileSync(file, wav);
-    expect(readChatSoundFile(file).mime).toBe("audio/wav");
+    expect((await readChatSoundFile(file)).mime).toBe("audio/wav");
     const text = path.join(dir, "notes.wav");
     fs.writeFileSync(text, "not really a wave file!!!!");
-    expect(() => readChatSoundFile(text)).toThrow(/audio/);
-    expect(() => readChatSoundFile("https://example.com/beep.wav")).toThrow(/local audio/);
+    await expect(readChatSoundFile(text)).rejects.toThrow(/audio/);
+    await expect(readChatSoundFile("https://example.com/beep.wav")).rejects.toThrow(/local audio/);
   });
 
-  it("accepts an MP3 that starts with an ID3v2 tag", () => {
+  it("accepts an MP3 that starts with an ID3v2 tag", async () => {
     // ffmpeg loudnorm writes this shape: "ID3" plus a version byte, not the four characters "ID3".
     const tagged = Uint8Array.from([
       0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x54, 0x58, 0x58, 0x58,
@@ -175,13 +175,13 @@ describe("chat alert", () => {
     const dir = path.dirname(fileURLToPath(import.meta.url));
     const id3File = path.join(dir, "fixtures", "audio", "id3v2.mp3");
     const plainFile = path.join(dir, "fixtures", "audio", "mpeg-frame.mp3");
-    expect(readChatSoundFile(id3File).mime).toBe("audio/mpeg");
-    expect(readChatSoundFile(plainFile).mime).toBe("audio/mpeg");
+    expect((await readChatSoundFile(id3File)).mime).toBe("audio/mpeg");
+    expect((await readChatSoundFile(plainFile)).mime).toBe("audio/mpeg");
     const notes = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cleric-mp3-")), "notes.mp3");
     fs.writeFileSync(notes, "not really an mp3 file!!!");
-    expect(() => readChatSoundFile(notes)).toThrow(/audio/);
-    expect(() => readChatSoundFile("/tmp/../secret.mp3")).toThrow(/local audio/);
-    expect(() => readChatSoundFile("https://example.com/beep.mp3")).toThrow(/local audio/);
+    await expect(readChatSoundFile(notes)).rejects.toThrow(/audio/);
+    await expect(readChatSoundFile("/tmp/../secret.mp3")).rejects.toThrow(/local audio/);
+    await expect(readChatSoundFile("https://example.com/beep.mp3")).rejects.toThrow(/local audio/);
   });
 });
 

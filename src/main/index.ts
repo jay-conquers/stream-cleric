@@ -138,6 +138,7 @@ async function boot(): Promise<void> {
     } catch (err) {
       runtime.log.error("could not finish saving", { message: redactError(err) });
     }
+    await runtime.log.flush();
   });
   app.on("window-all-closed", () => app.quit());
 }
@@ -517,8 +518,8 @@ function registerIpc(runtime: Runtime): void {
   ipcMain.handle("app:sound-timers-audio", (_event, patch: unknown) => guard(() => runtime.saveSoundTimerAudio(asSoundTimerAudio(patch))));
   ipcMain.handle("app:alert-volume", (_event, volume: unknown) => guard(() => runtime.saveAlertVolume(volume)));
   ipcMain.handle("app:tts-card-image", () =>
-    guard(() => {
-      const image = runtime.ttsCardImage();
+    guard(async () => {
+      const image = await runtime.ttsCardImage();
       if (!image) return null;
       return { mime: image.mime, bytes: image.bytes };
     }),
@@ -985,7 +986,7 @@ function registerIpc(runtime: Runtime): void {
       if (result.canceled) return null;
       const file = result.filePaths[0];
       if (!file) return null;
-      return fs.readFileSync(file, "utf8").slice(0, 200_000);
+      return (await fs.promises.readFile(file, "utf8")).slice(0, 200_000);
     }),
   );
   ipcMain.handle("app:chat-sound-pick", () =>
@@ -998,14 +999,14 @@ function registerIpc(runtime: Runtime): void {
       if (result.canceled) return null;
       const file = result.filePaths[0];
       if (!file) return null;
-      readChatSoundFile(file, runtime.host.media);
+      await readChatSoundFile(file, runtime.host.media);
       return file;
     }),
   );
   ipcMain.handle("app:chat-sound-read", (_event, filePath: unknown) =>
-    guard(() => {
+    guard(async () => {
       if (typeof filePath !== "string") throw new Error("Choose a local audio file.");
-      return readChatSoundFile(filePath, runtime.host.media).bytes;
+      return (await readChatSoundFile(filePath, runtime.host.media)).bytes;
     }),
   );
   ipcMain.handle("app:pick-media", (_event, kind: unknown) =>

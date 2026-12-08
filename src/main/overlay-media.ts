@@ -41,35 +41,28 @@ export async function importLayoutMedia(dir: string, source: string, kind: "imag
   return id;
 }
 
-export function readLayoutMedia(dir: string, id: string): { bytes: Buffer; mime: string } | null {
+export async function readLayoutMedia(dir: string, id: string): Promise<{ bytes: Buffer; mime: string } | null> {
   if (!MEDIA_ID.test(id)) return null;
   const root = path.resolve(layoutMediaDir(dir));
   const resolved = path.resolve(root, id);
   if (resolved !== path.join(root, id)) return null;
-  let realRoot = root;
-  let real = resolved;
   try {
-    realRoot = fs.realpathSync(root);
-    real = fs.realpathSync(resolved);
+    const realRoot = await fs.promises.realpath(root);
+    const real = await fs.promises.realpath(resolved);
+    if (real !== path.join(realRoot, id)) return null;
+    const stat = await fs.promises.stat(real);
+    if (!stat.isFile() || stat.size <= 0 || stat.size > LAYOUT_VIDEO_BYTES) return null;
+    const bytes = await fs.promises.readFile(real);
+    const mime = sniffImage(bytes) ?? sniffVideo(bytes) ?? sniffAudio(bytes);
+    return mime ? { bytes, mime } : null;
   } catch {
     return null;
   }
-  if (real !== path.join(realRoot, id)) return null;
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(real);
-  } catch {
-    return null;
-  }
-  if (!stat.isFile() || stat.size <= 0 || stat.size > LAYOUT_VIDEO_BYTES) return null;
-  const bytes = fs.readFileSync(real);
-  const mime = sniffImage(bytes) ?? sniffVideo(bytes) ?? sniffAudio(bytes);
-  return mime ? { bytes, mime } : null;
 }
 
-export function serveLayoutMedia(dir: string, res: ServerResponse, pathname: string): void {
+export async function serveLayoutMedia(dir: string, res: ServerResponse, pathname: string): Promise<void> {
   const id = decodeMediaId(pathname);
-  const media = id ? readLayoutMedia(dir, id) : null;
+  const media = id ? await readLayoutMedia(dir, id) : null;
   if (!media) {
     res.writeHead(404, { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
     res.end();

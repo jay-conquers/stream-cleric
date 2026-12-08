@@ -32,10 +32,12 @@ export function cardImageReady(filePath: string): boolean {
   }
 }
 
-export function readCardImage(filePath: string): { mime: string; bytes: Buffer } | null {
-  if (!cardImageReady(filePath)) return null;
+export async function readCardImage(filePath: string): Promise<{ mime: string; bytes: Buffer } | null> {
+  if (!filePath || !imageFileAllowed(filePath)) return null;
   try {
-    return { mime: imageMime(filePath), bytes: fs.readFileSync(filePath) };
+    const stat = await fs.promises.stat(filePath);
+    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_CARD_IMAGE_BYTES) return null;
+    return { mime: imageMime(filePath), bytes: await fs.promises.readFile(filePath) };
   } catch {
     return null;
   }

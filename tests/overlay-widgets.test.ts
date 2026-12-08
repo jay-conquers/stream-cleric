@@ -233,10 +233,10 @@ describe("overlay library widgets", () => {
     const id = await importLayoutMedia(started.dir, png, "image");
     expect(id).toMatch(/^[a-f0-9]{32}$/);
     expectPrivateMode(path.join(layoutMediaDir(started.dir), id), 0o600);
-    const read = readLayoutMedia(started.dir, id);
+    const read = await readLayoutMedia(started.dir, id);
     expect(read?.mime).toBe("image/png");
-    expect(readLayoutMedia(started.dir, "../overlay-layout.json")).toBeNull();
-    expect(readLayoutMedia(started.dir, "zzzz")).toBeNull();
+    expect(await readLayoutMedia(started.dir, "../overlay-layout.json")).toBeNull();
+    expect(await readLayoutMedia(started.dir, "zzzz")).toBeNull();
     const huge = path.join(started.dir, "big.png");
     fs.writeFileSync(huge, Buffer.alloc(4 * 1024 * 1024 + 1, 0x89));
     await expect(importLayoutMedia(started.dir, huge, "image")).rejects.toThrow(/4194305 bytes/);

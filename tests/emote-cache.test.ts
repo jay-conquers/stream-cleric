@@ -41,7 +41,7 @@ describe("emote image cache", () => {
     expect(seen[0]?.cookie).toBeNull();
     expect(local).toMatch(/^http:\/\/127\.0\.0\.1:4777\/emote\/[a-f0-9]{64}$/);
     const hash = local?.split("/").pop() ?? "";
-    expect(cache.read(hash)?.type).toBe("image/png");
+    expect((await cache.read(hash))?.type).toBe("image/png");
     expectPrivateMode(path.join(dir, "emote-cache", hash), 0o600);
     expect(sniffImage(Buffer.from("<svg></svg>"))).toBeNull();
   });
