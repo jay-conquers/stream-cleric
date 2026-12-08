@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { brand } from "./brand.ts";
 import { blockReplaceUntil, enqueueDurableWrite } from "./durable-write.ts";
+import { openStoredSecret } from "./secret-vault.ts";
 
 /**
  * A missing config file and a file that is present but unreadable are different.
@@ -73,8 +74,13 @@ export class ConfigGuard {
     return this.preserve(file, bytes, "invalid", using, options?.now ?? new Date(), io);
   }
   if (!isPlainObject(value)) return this.preserve(file, bytes, "shape", using, options?.now ?? new Date(), io);
+  const opened = openStoredSecret(file, value, using);
+  if (opened.kind === "locked") {
+    this.setHold(id, "blocked", opened.notice);
+    return { kind: "blocked", notice: opened.notice };
+  }
   this.setHold(id, "ok");
-  return { kind: "ok", value };
+  return { kind: "ok", value: opened.value };
 }
 
 /** A readable file from a newer build stays on disk and must not be replaced. */
@@ -245,6 +251,10 @@ function label(file: string): string {
       return "the chat overlay (chat-overlay.json)";
     case "bot-link.json":
       return "the bot connection (bot-link.json)";
+    case "ask-keys.json":
+      return "the Ask keys (ask-keys.json)";
+    case "ask-hooks.json":
+      return "the Ask webhook secrets (ask-hooks.json)";
     case "kick-tokens.json":
       return "the Kick login (kick-tokens.json)";
     case "kick-client.json":

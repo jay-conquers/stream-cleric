@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { enqueueDurableWrite } from "./durable-write.ts";
 import { chmodPrivate } from "./private-mode.ts";
+import { jsonTextForDisk, refuseLockedSecret, revealJson } from "./secret-vault.ts";
 
 /** Create a directory at mode 0700. On Windows, chmod is skipped. */
 export function ensurePrivateDir(dir: string): void {
@@ -19,7 +20,8 @@ export function writePrivateBytes(file: string, data: string | NodeJS.ArrayBuffe
 }
 
 export function writePrivateJson(file: string, value: unknown): Promise<void> {
-  return writePrivateBytes(file, `${JSON.stringify(value, null, 2)}\n`);
+  refuseLockedSecret(file);
+  return writePrivateBytes(file, jsonTextForDisk(file, value));
 }
 
 function toBuffer(data: string | NodeJS.ArrayBufferView): Buffer {
@@ -30,7 +32,7 @@ function toBuffer(data: string | NodeJS.ArrayBufferView): Buffer {
 
 export function readJson(file: string): unknown {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    return revealJson(file, JSON.parse(fs.readFileSync(file, "utf8")) as unknown);
   } catch {
     return null;
   }

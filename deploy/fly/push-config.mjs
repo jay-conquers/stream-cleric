@@ -4,6 +4,7 @@ import { readBrandEnv } from "../../src/shared/brand.ts";
 import { migrateLegacyHome } from "../../src/shared/migrate-home.ts";
 import { configDir, currentPathHost } from "../../src/shared/paths.ts";
 import { TOKEN_UPLOAD_WARNING, assertRemoteOrigin, tokenModeWarning } from "./token-upload.ts";
+import { isSecretEnvelope, sealedUploadMessage } from "../../src/shared/secret-vault.ts";
 
 const args = process.argv.slice(2);
 const dirFlag = args.indexOf("--dir");
@@ -35,7 +36,7 @@ try {
   process.exit(1);
 }
 
-const config = JSON.parse(fs.readFileSync(path.join(dir, "bot.json"), "utf8"));
+const config = readUpload(path.join(dir, "bot.json"));
 await post("/api/import/config", {
   channelLogin: config.channelLogin,
   broadcasterId: config.broadcasterId,
@@ -46,7 +47,7 @@ await post("/api/import/config", {
 console.log("uploaded commands, timers, and filters");
 
 if (withSe) {
-  const secrets = JSON.parse(fs.readFileSync(path.join(dir, "bot-secrets.json"), "utf8"));
+  const secrets = readUpload(path.join(dir, "bot-secrets.json"));
   if (typeof secrets.seJwt !== "string" || !secrets.seJwt) throw new Error("No StreamElements JWT in bot-secrets.json");
   await post("/api/import/streamelements", { jwt: secrets.seJwt });
   console.log("uploaded the StreamElements JWT");
@@ -63,9 +64,18 @@ if (withTokens) {
   }
   const modeWarning = tokenModeWarning(mode);
   if (modeWarning) console.warn(modeWarning);
-  const tokens = JSON.parse(fs.readFileSync(tokenPath, "utf8"));
+  const tokens = readUpload(tokenPath);
   await post("/api/import/tokens", tokens);
   console.log("uploaded the bot Twitch session");
+}
+
+function readUpload(file) {
+  const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (isSecretEnvelope(parsed)) {
+    console.error(sealedUploadMessage(path.basename(file)));
+    process.exit(1);
+  }
+  return parsed;
 }
 
 async function post(pathname, body) {

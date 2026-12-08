@@ -156,7 +156,7 @@ cat > /data/bot-tokens.json
 chmod 600 /data/bot-tokens.json
 ```
 
-Paste the contents of `~/.config/stream-cleric/bot-tokens.json`, press Ctrl-D, then exit. Restart so the process reads the file:
+Paste the contents of `~/.config/stream-cleric/bot-tokens.json`, press Ctrl-D, then exit. A desktop copy saved by current Stream Cleric may be sealed by the system key store. The server cannot open that file, and `node deploy/fly/push-config.mjs` refuses it without printing it. Sign the bot in from Stream Cleric instead. That stores a new session on the volume as a private file. If the pasted file is still plain JSON, restart so the process reads it:
 
 ```bash
 fly machines restart --app stream-cleric
