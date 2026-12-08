@@ -949,6 +949,13 @@ function registerIpc(runtime: Runtime): void {
       return runtime.askSetKey(id, key);
     }),
   );
+  ipcMain.handle("app:ask-hook", (_event, id: unknown, secret: unknown) =>
+    guard(() => {
+      if (typeof id !== "string" || !id.trim()) throw new Error("Choose a profile first.");
+      if (typeof secret !== "string") throw new Error("Type the webhook secret in the box.");
+      return runtime.askSetHook(id, secret);
+    }),
+  );
   on("app:ask-test", (id, question) => {
     if (typeof id !== "string" || !id.trim()) throw new Error("Choose a profile first.");
     if (typeof question !== "string") throw new Error("Type a question first.");

@@ -285,6 +285,8 @@ export interface StreamClericApi {
   askDelete(id: string): Promise<AskScreen>;
   /** Empty key clears the saved key. The key is not returned. */
   askSetKey(id: string, key: string): Promise<AskScreen>;
+  /** Empty secret clears the saved webhook secret. The secret is not returned. */
+  askSetHook(id: string, secret: string): Promise<AskScreen>;
   askTest(id: string, question: string): Promise<AskScreen>;
   /** The preview has no secret. The desk keeps that value until Accept or Discard. */
   askImportPreview(config: string, persona: string): Promise<AskImportView>;

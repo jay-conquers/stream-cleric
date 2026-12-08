@@ -1,0 +1,273 @@
+/**
+ * Streamable HTTP sessions for tokens with the Ask grant.
+ * Eight sessions. A session with nothing open closes after 30 minutes.
+ * An open GET counts as activity, and that GET is the notification stream.
+ * Tool calls with no session id stay on the stateless handler.
+ */
+
+import { randomUUID } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import type { JSONRPCMessage, McpServer } from "@modelcontextprotocol/server";
+import type { McpTokenRecord } from "../shared/mcp";
+import { ASK_NOTIFICATION, type AskBoard, type AskQuestionCard } from "./ask-board";
+
+export const ASK_SESSION_CAP = 8;
+export const ASK_SESSION_IDLE_MS = 30 * 60 * 1000;
+
+export interface AskSessionSlot {
+  id: string;
+  tokenId: string;
+  lastActivity: number;
+  sseOpen: boolean;
+}
+
+export class AskSessionTable {
+  private rows: AskSessionSlot[] = [];
+
+  constructor(private readonly now: () => number) {}
+
+  /** Drop sessions with nothing open that have been quiet for 30 minutes. An open GET stays. */
+  sweep(): string[] {
+    const now = this.now();
+    const closed: string[] = [];
+    this.rows = this.rows.filter((row) => {
+      if (row.sseOpen) {
+        row.lastActivity = now;
+        return true;
+      }
+      if (now - row.lastActivity >= ASK_SESSION_IDLE_MS) {
+        closed.push(row.id);
+        return false;
+      }
+      return true;
+    });
+    return closed;
+  }
+
+  ids(): string[] {
+    return this.rows.map((row) => row.id);
+  }
+
+  hasRoom(): boolean {
+    return this.rows.length < ASK_SESSION_CAP;
+  }
+
+  /** Oldest session with no open GET, when the table is full. */
+  admit(): { action: "ok" } | { action: "evict"; id: string } | { action: "full" } {
+    if (this.hasRoom()) return { action: "ok" };
+    const quiet = this.rows.filter((row) => !row.sseOpen).sort((a, b) => a.lastActivity - b.lastActivity)[0];
+    if (!quiet) return { action: "full" };
+    return { action: "evict", id: quiet.id };
+  }
+
+  add(id: string, tokenId: string): void {
+    if (this.rows.some((row) => row.id === id)) return;
+    this.rows.push({ id, tokenId, lastActivity: this.now(), sseOpen: false });
+  }
+
+  remove(id: string): void {
+    this.rows = this.rows.filter((row) => row.id !== id);
+  }
+
+  get(id: string): AskSessionSlot | null {
+    return this.rows.find((row) => row.id === id) ?? null;
+  }
+
+  markSse(id: string, open: boolean): void {
+    const row = this.get(id);
+    if (!row) return;
+    row.sseOpen = open;
+    row.lastActivity = this.now();
+  }
+
+  touch(id: string): void {
+    const row = this.get(id);
+    if (!row) return;
+    row.lastActivity = this.now();
+  }
+}
+
+interface HeldSession {
+  id: string;
+  tokenId: string;
+  transport: NodeStreamableHTTPServerTransport;
+  server: McpServer;
+}
+
+export class AskSessions {
+  private readonly table: AskSessionTable;
+  private readonly held = new Map<string, HeldSession>();
+  private gate: Promise<void> = Promise.resolve();
+  private readonly timer: ReturnType<typeof setInterval>;
+
+  constructor(private readonly options: {
+    now?: () => number;
+    board: AskBoard;
+    openServer: (token: McpTokenRecord) => McpServer;
+  }) {
+    const now = options.now ?? (() => Date.now());
+    this.table = new AskSessionTable(now);
+    options.board.bind(
+      () => this.connected(),
+      (card) => this.push(card),
+    );
+    this.timer = setInterval(() => this.prune(), 60_000);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    clearInterval(this.timer);
+  }
+
+  connected(): boolean {
+    this.prune();
+    return this.table.ids().length > 0;
+  }
+
+  wants(req: IncomingMessage, parsed: unknown): boolean {
+    if (sessionHeader(req)) return true;
+    const method = (req.method ?? "GET").toUpperCase();
+    if (method === "GET") return true;
+    return method === "POST" && isInitialize(parsed);
+  }
+
+  async handle(req: IncomingMessage, res: ServerResponse, parsed: unknown, token: McpTokenRecord): Promise<void> {
+    const method = (req.method ?? "GET").toUpperCase();
+    const sid = sessionHeader(req);
+    if (method === "POST" && isInitialize(parsed) && !sid) {
+      await this.enqueue(() => this.open(req, res, parsed, token));
+      return;
+    }
+    this.prune();
+    const slot = sid ? this.table.get(sid) : null;
+    const held = sid ? this.held.get(sid) : undefined;
+    if (!slot || !held || slot.tokenId !== token.id) {
+      const message = sid ? "Session not found" : "Mcp-Session-Id header is required";
+      sendJson(res, sid ? 404 : 400, {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32000, message },
+      });
+      return;
+    }
+    this.table.touch(sid);
+    if (method === "GET") {
+      this.table.markSse(sid, true);
+      res.on("close", () => {
+        this.table.markSse(sid, false);
+        this.table.touch(sid);
+      });
+    }
+    await held.transport.handleRequest(req, res, parsed);
+  }
+
+  private prune(): void {
+    for (const id of this.table.sweep()) this.drop(id);
+  }
+
+  private async open(req: IncomingMessage, res: ServerResponse, parsed: unknown, token: McpTokenRecord): Promise<void> {
+    this.prune();
+    const decision = this.table.admit();
+    if (decision.action === "full") {
+      sendJson(res, 503, {
+        jsonrpc: "2.0",
+        id: requestId(parsed),
+        error: { code: -32000, message: "Ask has eight sessions open." },
+      });
+      return;
+    }
+    if (decision.action === "evict") this.drop(decision.id);
+    let pending: HeldSession | null = null;
+    const transport = new NodeStreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+      enableJsonResponse: true,
+      onsessioninitialized: (id) => {
+        if (!pending) return;
+        pending.id = id;
+        this.table.add(id, token.id);
+        this.held.set(id, pending);
+      },
+      onsessionclosed: (id) => {
+        this.table.remove(id);
+        this.held.delete(id);
+      },
+    });
+    transport.onerror = () => undefined;
+    const server = this.options.openServer(token);
+    pending = { id: "", tokenId: token.id, transport, server };
+    const held = pending;
+    transport.onclose = () => {
+      if (!held.id) return;
+      this.table.remove(held.id);
+      this.held.delete(held.id);
+    };
+    await server.connect(transport);
+    await transport.handleRequest(req, res, parsed);
+    if (!held.id) await transport.close().catch(() => undefined);
+  }
+
+  private push(card: AskQuestionCard): void {
+    const message = {
+      jsonrpc: "2.0",
+      method: ASK_NOTIFICATION,
+      params: {
+        questionId: card.questionId,
+        displayName: card.displayName,
+        platform: card.platform,
+        question: card.question,
+      },
+    } as JSONRPCMessage;
+    for (const held of this.held.values()) {
+      void held.transport.send(message).catch(() => undefined);
+    }
+  }
+
+  private drop(id: string): void {
+    const held = this.held.get(id);
+    this.table.remove(id);
+    this.held.delete(id);
+    if (held) void held.transport.close().catch(() => undefined);
+  }
+
+  private enqueue(task: () => Promise<void>): Promise<void> {
+    const run = this.gate.then(task, task);
+    this.gate = run.then(() => undefined, () => undefined);
+    return run;
+  }
+}
+
+function sessionHeader(req: IncomingMessage): string {
+  const value = req.headers["mcp-session-id"];
+  if (typeof value === "string") return value.trim();
+  if (Array.isArray(value)) return value[0]?.trim() ?? "";
+  return "";
+}
+
+function isInitialize(body: unknown): boolean {
+  if (Array.isArray(body)) return body.some((item) => isInitialize(item));
+  const row = asRecord(body);
+  return row?.method === "initialize";
+}
+
+function requestId(body: unknown): number | string | null {
+  const row = asRecord(body);
+  if (!row) return null;
+  return typeof row.id === "string" || typeof row.id === "number" ? row.id : null;
+}
+
+function asRecord(input: unknown): Record<string, unknown> | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  return input as Record<string, unknown>;
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(payload),
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(payload);
+}

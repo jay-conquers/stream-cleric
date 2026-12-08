@@ -1,7 +1,8 @@
 /**
  * Desk side of Ask. The gate decides. This file calls the provider once that
  * decision is accept, then hands speech and chat to the desk.
- * The API key lives in ask-keys.json. It is not written to ask.json, the screen, or the log.
+ * The API key lives in ask-keys.json. The webhook secret lives in ask-hooks.json.
+ * Neither is written to ask.json, the screen, or the log.
  */
 
 import fs from "node:fs";
@@ -36,6 +37,8 @@ import {
 } from "../shared/ask-ai";
 import { readAskImport, type AskImportPreview } from "../shared/ask-import";
 import { ASK_KEY_REFUSED, ASK_REFUSAL, ASK_VOICE_MISSING, type AskImportView, type AskScreen } from "../shared/ask-desk";
+import { type AskQuestionCard, type AskSeam } from "./ask-board";
+import { callAskWebhook, type AskWebhookCall, type AskWebhookResult } from "./ask-webhook";
 import { ensurePrivateDir, readJson, tightenFile, writePrivateJson } from "../shared/private-file";
 import { redact } from "../shared/redact";
 import { jsonObject } from "../shared/record";
@@ -72,7 +75,13 @@ export interface AskServiceDeps {
   speech: { speak: (clips: AskClip[], onDone: () => void) => void };
   chat: { post: (text: string, platform: string) => Promise<void> };
   conflicts: (command: string) => { hooks: string[]; actions: string[] };
+  /** MCP answerer. Absent in tests that only exercise the built-in provider. */
+  seam?: AskSeam;
+  /** Webhook answerer. The default signs the body and reads JSON { answer }. */
+  fetchWebhook?: (call: AskWebhookCall) => Promise<AskWebhookResult>;
 }
+
+const EMPTY_USAGE: ProviderUsage = { promptTokens: 0, completionTokens: 0, reasoningTokens: 0 };
 
 interface PendingImport {
   preview: AskImportPreview;
@@ -111,17 +120,20 @@ export async function fetchChatCompletion(input: {
 export class AskService {
   private read: AskFileRead;
   private keys: Record<string, string>;
+  private hooks: Record<string, string>;
   private memory: AskMemory = emptyAskMemory();
   private statuses: Record<string, string> = {};
   private pending: PendingImport | null = null;
   private echoes: { text: string; until: number }[] = [];
   private captures: { profileId: string; until: number }[] = [];
   private busy = false;
+  private inflight = 0;
   private tail: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: AskServiceDeps) {
     this.read = normalizeAskFile(readJson(this.askPath()));
-    this.keys = readKeys(this.keyPath());
+    this.keys = readSecretMap(this.keyPath(), "keys");
+    this.hooks = readSecretMap(this.hookPath(), "secrets");
     this.sweepLogs();
   }
 
@@ -130,6 +142,7 @@ export class AskService {
     const profiles = this.file().profiles.map((profile) => ({
       profile,
       keySaved: Boolean(this.keys[profile.id]),
+      hookSaved: Boolean(this.hooks[profile.id]),
       voiceNote: profile.piperVoice.trim() && !voices.includes(profile.piperVoice.trim()) ? ASK_VOICE_MISSING : "",
       spend: spendStatus(profile, this.memory),
       status: this.statuses[profile.id] ?? "",
@@ -154,7 +167,12 @@ export class AskService {
     const wait = async (guard: number): Promise<void> => {
       const current = this.tail;
       await current;
-      if (this.tail !== current && guard < 20) await wait(guard + 1);
+      if (this.inflight > 0 && guard < 30) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await wait(guard + 1);
+        return;
+      }
+      if (this.tail !== current && guard < 30) await wait(guard + 1);
     };
     return wait(0);
   }
@@ -180,6 +198,7 @@ export class AskService {
   delete(id: string): Promise<AskScreen> {
     return this.persist(this.file().profiles.filter((profile) => profile.id !== id))
       .then(() => this.writeKey(id, ""))
+      .then(() => this.writeHook(id, ""))
       .then(() => this.screen());
   }
 
@@ -188,6 +207,14 @@ export class AskService {
       return Promise.reject(new Error("Choose a profile first."));
     }
     return this.writeKey(id, key).then(() => this.screen());
+  }
+
+  /** Empty secret clears the saved secret. The secret is not returned. */
+  setHook(id: string, secret: string): Promise<AskScreen> {
+    if (!this.file().profiles.some((profile) => profile.id === id)) {
+      return Promise.reject(new Error("Choose a profile first."));
+    }
+    return this.writeHook(id, secret).then(() => this.screen());
   }
 
   test(id: string, question: string): Promise<AskScreen> {
@@ -242,6 +269,10 @@ export class AskService {
     return path.join(this.deps.dir, "ask-keys.json");
   }
 
+  private hookPath(): string {
+    return path.join(this.deps.dir, "ask-hooks.json");
+  }
+
   private logDir(): string {
     return path.join(this.deps.dir, "ask-logs");
   }
@@ -262,6 +293,15 @@ export class AskService {
     await this.enqueueWrite(() => writePrivateJson(this.keyPath(), { v: 1, keys }));
     this.keys = keys;
     if (trimmed) this.statuses[id] = "";
+  }
+
+  private async writeHook(id: string, secret: string): Promise<void> {
+    const secrets = { ...this.hooks };
+    const trimmed = secret.trim();
+    if (trimmed) secrets[id] = trimmed;
+    else delete secrets[id];
+    await this.enqueueWrite(() => writePrivateJson(this.hookPath(), { v: 1, secrets }));
+    this.hooks = secrets;
   }
 
   private enqueueWrite(task: () => Promise<void>): Promise<void> {
@@ -294,6 +334,23 @@ export class AskService {
   }
 
   private async complete(profile: AskProfile, pending: AskPending, question: string, started: number): Promise<void> {
+    this.inflight += 1;
+    try {
+      await this.finish(profile, pending, question, started);
+    } finally {
+      this.inflight -= 1;
+    }
+  }
+
+  private async finish(profile: AskProfile, pending: AskPending, question: string, started: number): Promise<void> {
+    if (profile.answerer === "mcp") {
+      await this.answerFromSession(profile, pending, question, started);
+      return;
+    }
+    if (profile.answerer === "webhook") {
+      await this.answerFromWebhook(profile, pending, question, started);
+      return;
+    }
     const key = this.keys[profile.id] ?? "";
     const url = chatCompletionUrl(profile);
     if (!key.trim() || !url) {
@@ -356,6 +413,107 @@ export class AskService {
     }
   }
 
+  private async answerFromSession(profile: AskProfile, pending: AskPending, question: string, started: number): Promise<void> {
+    const seam = this.deps.seam;
+    const card = questionCard(pending, question);
+    if (!seam?.connected()) {
+      await this.afterGate(() => this.fail(profile, pending, question, {
+        retry: false,
+        refundUser: true,
+        speak: "error",
+        status: "no-agent",
+      }, started));
+      return;
+    }
+    seam.offer(card);
+    seam.notify(card);
+    let attempt = 0;
+    try {
+      for (;;) {
+        const text = await seam.wait(pending.id, profile.timeoutMs);
+        if (text) {
+          await this.afterGate(() => this.succeed(profile, pending, question, text, EMPTY_USAGE, started));
+          return;
+        }
+        const outcome = classifyProviderResult({
+          timedOut: true,
+          status: null,
+          refusal: false,
+          attempt,
+          retries: profile.retries,
+        });
+        if (outcome.retry) {
+          attempt += 1;
+          continue;
+        }
+        seam.close(pending.id);
+        await this.afterGate(() => this.fail(profile, pending, question, outcome, started));
+        return;
+      }
+    } catch {
+      seam.close(pending.id);
+      await this.afterGate(() => this.fail(profile, pending, question, {
+        retry: false,
+        refundUser: false,
+        speak: "error",
+        status: "",
+      }, started));
+    }
+  }
+
+  private async answerFromWebhook(profile: AskProfile, pending: AskPending, question: string, started: number): Promise<void> {
+    const card = questionCard(pending, question);
+    if (!profile.webhookWait) {
+      await this.afterGate(() => this.fail(profile, pending, question, {
+        retry: false,
+        refundUser: true,
+        speak: "error",
+        status: "",
+      }, started));
+      return;
+    }
+    let attempt = 0;
+    try {
+      for (;;) {
+        const result = await this.postWebhook(profile, card);
+        if (result.answer) {
+          await this.afterGate(() => this.succeed(profile, pending, question, result.answer, EMPTY_USAGE, started));
+          return;
+        }
+        const outcome = classifyProviderResult({
+          timedOut: result.timedOut,
+          status: result.status,
+          refusal: false,
+          attempt,
+          retries: profile.retries,
+        });
+        if (outcome.retry) {
+          attempt += 1;
+          continue;
+        }
+        await this.afterGate(() => this.fail(profile, pending, question, outcome, started));
+        return;
+      }
+    } catch {
+      await this.afterGate(() => this.fail(profile, pending, question, {
+        retry: false,
+        refundUser: false,
+        speak: "error",
+        status: "",
+      }, started));
+    }
+  }
+
+  private postWebhook(profile: AskProfile, card: AskQuestionCard): Promise<AskWebhookResult> {
+    const send = this.deps.fetchWebhook ?? callAskWebhook;
+    return send({
+      url: profile.webhookUrl,
+      secret: this.hooks[profile.id] ?? "",
+      card,
+      timeoutMs: profile.timeoutMs,
+    });
+  }
+
   private succeed(profile: AskProfile, pending: AskPending, question: string, answer: string, usage: ProviderUsage, started: number): void {
     const noted = noteSpend(this.memory, profile, usage);
     this.memory = noted.memory;
@@ -390,7 +548,7 @@ export class AskService {
     else if (outcome.status === "refusal") this.statuses[profile.id] = ASK_REFUSAL;
     if (applied.speak) this.speakCanned(profile, applied.speak, pending.platform, pending.displayName);
     this.writeLog(profile, pending.platform, pending.displayName, {
-      result: outcome.status === "auth" ? "auth" : outcome.status === "refusal" ? "refusal" : "error",
+      result: outcome.status === "auth" ? "auth" : outcome.status === "refusal" ? "refusal" : outcome.status === "no-agent" ? "no-agent" : "error",
       question,
       latencyMs: Math.max(0, this.deps.now() - started),
     });
@@ -543,9 +701,12 @@ export class AskService {
   }
 
   private scrub(profileId: string, text: string): string {
-    const key = this.keys[profileId] ?? "";
-    if (key.length < 8 || !text.includes(key)) return text;
-    return text.split(key).join("[redacted]");
+    let out = text;
+    for (const secret of [this.keys[profileId] ?? "", this.hooks[profileId] ?? ""]) {
+      if (secret.length < 8 || !out.includes(secret)) continue;
+      out = out.split(secret).join("[redacted]");
+    }
+    return out;
   }
 
   private sweepLogs(): void {
@@ -596,13 +757,22 @@ function viewOf(preview: AskImportPreview, names: { hooks: string[]; actions: st
   };
 }
 
-function readKeys(file: string): Record<string, string> {
+function readSecretMap(file: string, field: "keys" | "secrets"): Record<string, string> {
   const row = jsonObject(readJson(file));
-  const keys = jsonObject(row?.keys);
+  const keys = jsonObject(row?.[field]);
   if (!keys) return {};
   const out: Record<string, string> = {};
   for (const [id, value] of Object.entries(keys)) {
     if (typeof value === "string" && value.trim()) out[id] = value;
   }
   return out;
+}
+
+function questionCard(pending: AskPending, question: string): AskQuestionCard {
+  return {
+    questionId: pending.id,
+    displayName: pending.displayName,
+    platform: pending.platform,
+    question,
+  };
 }

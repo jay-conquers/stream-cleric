@@ -551,6 +551,7 @@ export class Runtime extends RuntimeBot {
         version: this.version,
         desk: () => this.mcpDesk(),
         confirm: (prompt) => this.mcpConfirm(prompt),
+        board: this.askBoard,
       });
     }
     return this.mcpService;

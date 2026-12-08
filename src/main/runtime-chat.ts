@@ -54,6 +54,7 @@ import {
 } from "../shared/optional-counts";
 import { listInstalledPackages } from "./widget-packages";
 import { RuntimeCore } from "./runtime-core";
+import { AskBoard } from "./ask-board";
 import { AskService, fetchChatCompletion, type AskClip } from "./ask-service";
 import type { AskChatLine } from "../shared/ask-ai";
 import type { AskImportView, AskScreen } from "../shared/ask-desk";
@@ -81,6 +82,7 @@ export class RuntimeChat extends RuntimeCore {
   private actionCheerAt: { key: string; at: number }[] = [];
   private eventFrames: EventSocketFrame[] = [];
   private askDesk: AskService | null = null;
+  protected readonly askBoard = new AskBoard();
 
   async sendChat(text: string, destinations?: { twitch?: boolean; youtube?: boolean; kick?: boolean }): Promise<void> {
     const message = text.replace(/\r/g, "").trim();
@@ -1478,6 +1480,10 @@ export class RuntimeChat extends RuntimeCore {
     return this.asks().setKey(id, key);
   }
 
+  askSetHook(id: string, secret: string): Promise<AskScreen> {
+    return this.asks().setHook(id, secret);
+  }
+
   askTest(id: string, question: string): Promise<AskScreen> {
     return this.asks().test(id, question);
   }
@@ -1526,6 +1532,7 @@ export class RuntimeChat extends RuntimeCore {
         },
       },
       conflicts: (command) => this.askConflicts(command),
+      seam: this.askBoard,
     });
     return this.askDesk;
   }

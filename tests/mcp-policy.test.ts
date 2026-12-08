@@ -5,6 +5,7 @@ import {
   confirmSentence,
   confirmationSkipped,
   planMcpCall,
+  toolGranted,
   visibleToolNames,
 } from "../src/shared/mcp-policy";
 import { defaultMcpGrants, defaultMcpOptOut } from "../src/shared/mcp";
@@ -44,7 +45,11 @@ describe("mcp call policy", () => {
     ]));
     expect(visibleToolNames({ ...grants, moderation: true })).not.toContain("stream_update");
     expect(visibleToolNames({ ...grants, ask: true })).not.toContain("moderate_ban");
-    expect(visibleToolNames({ ...grants, ask: true })).not.toContain("ask_pending");
+    expect(visibleToolNames({ ...grants, ask: true })).toEqual(expect.arrayContaining(["ask_pending", "ask_reply"]));
+    expect(toolGranted({ ...grants, ask: true }, "moderate_ban")).toBe(false);
+    expect(toolGranted({ ...grants, ask: true }, "ask_reply")).toBe(true);
+    expect(toolGranted(grants, "ask_pending")).toBe(false);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), actWithoutAsking: true }, "ask_reply")).toBe(false);
   });
 
   it("lets a moderation opt-out skip a ban and still confirm chat", () => {

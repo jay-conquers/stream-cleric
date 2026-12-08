@@ -141,9 +141,9 @@ export function nextMcpOptOut(current: McpOptOut, patch: Partial<McpOptOut>): Mc
   return next;
 }
 
-/** Category grants the Settings screen can change. The Ask grant stays off until a later phase. */
+/** Category grants and the Ask grant. Ask does not turn the others on. */
 export function mcpGrantPatch(input: unknown): Partial<McpGrants> {
-  return boolPatch(input, ["moderation", "channel", "deletes"]);
+  return boolPatch(input, ["moderation", "channel", "deletes", "ask"]);
 }
 
 /** Opt-out flags the Settings screen can change. */

@@ -155,4 +155,47 @@ describe("assistant token settings", () => {
     expect(host.textContent).toContain("No assistant actions yet.");
     expect(host.querySelectorAll("[data-testid='settings-mcp-audit-row']")).toHaveLength(0);
   });
+
+  it("turns on the Ask grant without Act without asking or moderation", async () => {
+    let state: McpPublicState = {
+      enabled: true,
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut() }],
+    };
+    const grants: unknown[] = [];
+    const optOuts: unknown[] = [];
+    window.streamCleric = {
+      mcpState: async () => state,
+      mcpSetEnabled: async () => state,
+      mcpGenerate: async () => ({ secret: "", state }),
+      mcpRevoke: async () => state,
+      mcpSetGrants: async (id: string, patch: { ask?: boolean; moderation?: boolean }) => {
+        grants.push({ id, patch });
+        const token = state.tokens[0];
+        if (!token) return state;
+        state = { ...state, tokens: [{ ...token, grants: { ...token.grants, ...patch } }] };
+        return state;
+      },
+      mcpSetOptOut: async (id: string, patch: Parameters<typeof nextMcpOptOut>[1]) => {
+        optOuts.push({ id, patch });
+        return state;
+      },
+      mcpAudit: async () => [],
+      mcpAuditClear: async () => [],
+    } as unknown as StreamClericApi;
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(createElement(McpSettings, { overlayPort: 4777 }));
+    });
+    expect(host.querySelector<HTMLInputElement>("#settings-mcp-ask-tok-1")?.checked).toBe(false);
+    await act(async () => {
+      host?.querySelector<HTMLInputElement>("#settings-mcp-ask-tok-1")?.click();
+    });
+    expect(grants).toEqual([{ id: "tok-1", patch: { ask: true } }]);
+    expect(optOuts).toEqual([]);
+    expect(host.querySelector<HTMLInputElement>("#settings-mcp-ask-tok-1")?.checked).toBe(true);
+    expect(host.querySelector<HTMLInputElement>("#settings-mcp-act-tok-1")?.checked).toBe(false);
+    expect(host.querySelector<HTMLInputElement>("#settings-mcp-grant-moderation-tok-1")?.checked).toBe(false);
+  });
 });

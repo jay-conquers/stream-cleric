@@ -1,7 +1,7 @@
 /**
  * Which MCP calls exist, which ones a token may see, and which arguments are refused.
  * The dialog, the rate limit, and the audit ring all use this list.
- * Ask tools stay unregistered until a later phase.
+ * Ask tools are listed only while the Ask grant is on. They are never confirmed.
  */
 
 import { scrubPublicText } from "./event-frame";
@@ -96,18 +96,20 @@ export function toolCategory(name: string): McpCategory | null {
 }
 
 export function toolGranted(grants: McpGrants, name: string): boolean {
+  if (toolClass(name) === "ask") return grants.ask === true;
   const category = toolCategory(name);
   if (!category) return toolClass(name) === "read" || toolClass(name) === "local" || toolClass(name) === "live";
   return grants[category] === true;
 }
 
-/** Read, local, and live tools, plus guarded tools whose category is on. Ask stays hidden. */
+/** Read, local, and live tools, guarded tools whose category is on, and Ask tools when that grant is on. */
 export function visibleToolNames(grants: McpGrants): string[] {
   return [
     ...READ_TOOL_NAMES,
     ...LOCAL_TOOL_NAMES,
     ...LIVE_TOOL_NAMES,
     ...GUARDED_TOOL_NAMES.filter((name) => grants[GUARDED_CATEGORY[name]] === true),
+    ...(grants.ask === true ? ASK_TOOL_NAMES : []),
   ];
 }
 

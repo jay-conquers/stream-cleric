@@ -68,6 +68,8 @@ describe("Ask profile defaults", () => {
     );
     const made = newAskProfile("ask");
     expect(made.persona).toBe(SAMPLE_PERSONA);
+    expect(made.answerer).toBe("builtin");
+    expect(made.webhookWait).toBe(true);
     expect(made.command).toBe("ask");
     expect(made.output).toBe("audio");
     expect(made.piperVoice).toBe("");
