@@ -1,8 +1,12 @@
 /**
  * Token record for the built-in MCP server.
  * The secret is never stored. Grants and the opt-out default off.
- * The Settings checkboxes that change them are a later phase. The dialog already honors the flags.
+ * Settings writes them. The confirmation dialog reads the same flags.
  */
+
+/** The sentence under Act without asking. Ordinary language, not a legal paragraph. */
+export const MCP_ACT_WARNING =
+  "This assistant can post in chat, change the overlay, ban, time out, delete, and edit the stream title without a confirmation in Stream Cleric. Leave this off unless you trust this assistant with the channel.";
 
 export interface McpGrants {
   moderation: boolean;
@@ -34,11 +38,23 @@ export interface McpFile {
   tokens: McpTokenRecord[];
 }
 
+/** One audit row Settings may show. No secret and no digest. */
+export interface McpAuditView {
+  at: number;
+  label: string;
+  tool: string;
+  summary: string;
+  result: "ok" | "error" | "denied" | "timed out";
+  confirm: "skipped" | "allowed" | "denied" | "timed out" | "none";
+}
+
 /** What Settings may show. No digest and no secret. */
 export interface McpPublicToken {
   id: string;
   label: string;
   createdAt: number;
+  grants: McpGrants;
+  optOut: McpOptOut;
 }
 
 export interface McpPublicState {
@@ -86,6 +102,73 @@ export function emptyMcpFile(): McpFile {
 export function publishMcpState(file: McpFile): McpPublicState {
   return {
     enabled: file.enabled,
-    tokens: file.tokens.map((token) => ({ id: token.id, label: token.label, createdAt: token.createdAt })),
+    tokens: file.tokens.map((token) => ({
+      id: token.id,
+      label: token.label,
+      createdAt: token.createdAt,
+      grants: { ...token.grants },
+      optOut: { ...token.optOut },
+    })),
   };
+}
+
+/**
+ * Act without asking turns the three finer boxes on, and turning it off clears them.
+ * Unchecking one finer box turns the big one off and leaves the other two as they are.
+ */
+export function nextMcpOptOut(current: McpOptOut, patch: Partial<McpOptOut>): McpOptOut {
+  const asked = mcpOptOutPatch(patch);
+  if (asked.actWithoutAsking === true) {
+    return { actWithoutAsking: true, moderation: true, channel: true, deletes: true };
+  }
+  if (asked.actWithoutAsking === false) {
+    return {
+      actWithoutAsking: false,
+      moderation: asked.moderation === true,
+      channel: asked.channel === true,
+      deletes: asked.deletes === true,
+    };
+  }
+  const next: McpOptOut = {
+    actWithoutAsking: current.actWithoutAsking,
+    moderation: asked.moderation ?? current.moderation,
+    channel: asked.channel ?? current.channel,
+    deletes: asked.deletes ?? current.deletes,
+  };
+  if (current.actWithoutAsking && (asked.moderation === false || asked.channel === false || asked.deletes === false)) {
+    next.actWithoutAsking = false;
+  }
+  return next;
+}
+
+/** Category grants the Settings screen can change. The Ask grant stays off until a later phase. */
+export function mcpGrantPatch(input: unknown): Partial<McpGrants> {
+  return boolPatch(input, ["moderation", "channel", "deletes"]);
+}
+
+/** Opt-out flags the Settings screen can change. */
+export function mcpOptOutPatch(input: unknown): Partial<McpOptOut> {
+  return boolPatch(input, ["actWithoutAsking", "moderation", "channel", "deletes"]);
+}
+
+export function filterMcpAudit(
+  entries: readonly McpAuditView[],
+  filter: { label?: string; tool?: string; result?: string },
+): McpAuditView[] {
+  return entries.filter((entry) => {
+    if (filter.label && entry.label !== filter.label) return false;
+    if (filter.tool && entry.tool !== filter.tool) return false;
+    if (filter.result && entry.result !== filter.result) return false;
+    return true;
+  });
+}
+
+function boolPatch<K extends string>(input: unknown, keys: readonly K[]): Partial<Record<K, boolean>> {
+  const row = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
+  const patch: Partial<Record<K, boolean>> = {};
+  for (const key of keys) {
+    const value = row[key];
+    if (value === true || value === false) patch[key] = value;
+  }
+  return patch;
 }

@@ -16,7 +16,7 @@ import { overlayEndpoint } from "../shared/overlay-address";
 import { flushDurableWrites } from "../shared/durable-write";
 import path from "node:path";
 import { idleSoundTimersSnapshot, type SoundTimerInput, type SoundTimersSnapshot } from "../shared/sound-timers";
-import type { McpPublicState, McpStatus } from "../shared/mcp";
+import { mcpGrantPatch, mcpOptOutPatch, type McpAuditView, type McpGrants, type McpOptOut, type McpPublicState, type McpStatus } from "../shared/mcp";
 import type { StreamEditRequest } from "../shared/stream-edit";
 import { readOverlayLayout } from "./overlay-layout";
 import { McpService } from "./mcp-service";
@@ -524,6 +524,22 @@ export class Runtime extends RuntimeBot {
 
   mcpRevoke(id: string): Promise<McpPublicState> {
     return this.mcp().revoke(id);
+  }
+
+  mcpSetGrants(id: string, patch: Partial<McpGrants> | unknown): Promise<McpPublicState> {
+    return this.mcp().setGrants(id, mcpGrantPatch(patch));
+  }
+
+  mcpSetOptOut(id: string, patch: Partial<McpOptOut> | unknown): Promise<McpPublicState> {
+    return this.mcp().setOptOut(id, mcpOptOutPatch(patch));
+  }
+
+  mcpAudit(): McpAuditView[] {
+    return this.mcp().auditRecent();
+  }
+
+  mcpAuditClear(): Promise<McpAuditView[]> {
+    return this.mcp().auditClear();
   }
 
   private mcp(): McpService {

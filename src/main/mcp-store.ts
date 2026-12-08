@@ -6,6 +6,7 @@ import {
   emptyMcpFile,
   MCP_LABEL_MAX,
   MCP_TOKEN_CAP,
+  nextMcpOptOut,
   publishMcpState,
   type McpFile,
   type McpGrants,
@@ -66,22 +67,24 @@ export class McpStore {
     return { secret, state: this.state() };
   }
 
-  async setGrants(id: string, patch: Partial<McpGrants>): Promise<void> {
+  async setGrants(id: string, patch: Partial<McpGrants>): Promise<McpPublicState> {
+    if (!this.data.tokens.some((token) => token.id === id)) throw new Error("That token is already revoked.");
     this.data = {
       ...this.data,
       tokens: this.data.tokens.map((token) => token.id === id ? { ...token, grants: { ...token.grants, ...flags(patch) } } : token),
     };
-    if (!this.data.tokens.some((token) => token.id === id)) throw new Error("That token is already revoked.");
     await this.persist();
+    return this.state();
   }
 
-  async setOptOut(id: string, patch: Partial<McpOptOut>): Promise<void> {
+  async setOptOut(id: string, patch: Partial<McpOptOut>): Promise<McpPublicState> {
+    if (!this.data.tokens.some((token) => token.id === id)) throw new Error("That token is already revoked.");
     this.data = {
       ...this.data,
-      tokens: this.data.tokens.map((token) => token.id === id ? { ...token, optOut: { ...token.optOut, ...flags(patch) } } : token),
+      tokens: this.data.tokens.map((token) => token.id === id ? { ...token, optOut: nextMcpOptOut(token.optOut, patch) } : token),
     };
-    if (!this.data.tokens.some((token) => token.id === id)) throw new Error("That token is already revoked.");
     await this.persist();
+    return this.state();
   }
 
   async revoke(id: string): Promise<McpPublicState> {

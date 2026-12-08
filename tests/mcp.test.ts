@@ -122,6 +122,42 @@ describe("mcp tokens", () => {
     expect(tokenAccepted(created.secret, store.records())).toBe(false);
     expect(fs.readFileSync(store.file, "utf8")).not.toContain(created.secret);
   });
+
+  it("turns the finer opt-outs on with Act without asking and keeps the secret out of the public state", async () => {
+    const dir = tempDir("cleric-mcp-flags-");
+    const store = new McpStore(dir);
+    const created = await store.create("Cursor");
+    const id = created.state.tokens[0]?.id ?? "";
+    const asking = await store.setOptOut(id, { actWithoutAsking: true });
+    expect(asking.tokens[0]?.optOut).toEqual({
+      actWithoutAsking: true,
+      moderation: true,
+      channel: true,
+      deletes: true,
+    });
+    expect(asking.tokens[0]?.grants.moderation).toBe(false);
+    const one = await store.setOptOut(id, { actWithoutAsking: false, moderation: true });
+    expect(one.tokens[0]?.optOut).toEqual({
+      actWithoutAsking: false,
+      moderation: true,
+      channel: false,
+      deletes: false,
+    });
+    const restored = await store.setOptOut(id, { actWithoutAsking: true });
+    expect(restored.tokens[0]?.optOut.actWithoutAsking).toBe(true);
+    const dropped = await store.setOptOut(id, { moderation: false });
+    expect(dropped.tokens[0]?.optOut).toEqual({
+      actWithoutAsking: false,
+      moderation: false,
+      channel: true,
+      deletes: true,
+    });
+    const granted = await store.setGrants(id, { channel: true });
+    expect(granted.tokens[0]?.grants).toEqual({ moderation: false, channel: true, deletes: false, ask: false });
+    const file = fs.readFileSync(store.file, "utf8");
+    expect(file).not.toContain(created.secret);
+    expect(JSON.stringify(granted)).not.toContain(created.secret);
+  });
 });
 
 describe("mcp route", () => {

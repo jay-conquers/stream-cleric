@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { McpPublicState } from "../shared/mcp";
+import type { McpAuditView, McpGrants, McpOptOut, McpPublicState } from "../shared/mcp";
 import type { Logger } from "./logger";
 import { McpAudit } from "./mcp-audit";
 import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "./mcp-server";
@@ -12,6 +12,7 @@ import type { OverlayServer } from "./server";
  */
 export class McpService {
   private readonly store: McpStore;
+  private readonly audit: McpAudit;
   private readonly handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 
   constructor(private readonly options: {
@@ -23,13 +24,14 @@ export class McpService {
     confirm?: McpConfirmer;
   }) {
     this.store = new McpStore(options.dir);
+    this.audit = new McpAudit(options.dir);
     this.handle = createMcpRouteHandler({
       desk: boundDesk(() => options.desk()),
       tokens: () => this.store.records(),
       log: options.log,
       version: options.version,
       confirm: options.confirm,
-      audit: new McpAudit(options.dir),
+      audit: this.audit,
     });
   }
 
@@ -54,6 +56,23 @@ export class McpService {
 
   async revoke(id: string): Promise<McpPublicState> {
     return this.store.revoke(id);
+  }
+
+  setGrants(id: string, patch: Partial<McpGrants>): Promise<McpPublicState> {
+    return this.store.setGrants(id, patch);
+  }
+
+  setOptOut(id: string, patch: Partial<McpOptOut>): Promise<McpPublicState> {
+    return this.store.setOptOut(id, patch);
+  }
+
+  auditRecent(): McpAuditView[] {
+    return this.audit.recent();
+  }
+
+  async auditClear(): Promise<McpAuditView[]> {
+    await this.audit.clear();
+    return this.audit.recent();
   }
 }
 

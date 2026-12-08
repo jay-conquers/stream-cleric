@@ -159,6 +159,10 @@ const api: StreamClericApi = {
   mcpSetEnabled: (enabled) => ipcRenderer.invoke("app:mcp-enabled", enabled),
   mcpGenerate: (label) => ipcRenderer.invoke("app:mcp-generate", label),
   mcpRevoke: (id) => ipcRenderer.invoke("app:mcp-revoke", id),
+  mcpSetGrants: (id, patch) => ipcRenderer.invoke("app:mcp-grants", id, patch),
+  mcpSetOptOut: (id, patch) => ipcRenderer.invoke("app:mcp-opt-out", id, patch),
+  mcpAudit: () => ipcRenderer.invoke("app:mcp-audit"),
+  mcpAuditClear: () => ipcRenderer.invoke("app:mcp-audit-clear"),
   mcpConfirmRead: () => ipcRenderer.invoke("app:mcp-confirm-read"),
   mcpConfirmAnswer: (answer) => ipcRenderer.invoke("app:mcp-confirm-answer", answer),
 };
