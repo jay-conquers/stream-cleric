@@ -621,9 +621,9 @@ export class RuntimeCore {
 
 
   protected registerEmoteRoute(): void {
-    this.server.registerPrefix("GET", "/emote/", (_req, res, url) => {
+    this.server.registerPrefix("GET", "/emote/", async (_req, res, url) => {
       const hash = url.pathname.slice("/emote/".length);
-      const image = this.emoteImages.read(hash);
+      const image = await this.emoteImages.read(hash);
       if (!image) {
         res.writeHead(404, { "Cache-Control": "no-store" });
         res.end();

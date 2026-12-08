@@ -55,17 +55,37 @@ export class FontLibrary {
     return this.fonts.filter((font) => this.readable(font) !== null).map((font) => ({ ...font }));
   }
 
+  /** Same check as `list`, with the file reads off the JavaScript thread. */
+  async listAsync(): Promise<InstalledFont[]> {
+    const fonts: InstalledFont[] = [];
+    for (const font of this.fonts) {
+      const file = this.fontPath(font);
+      if (!file) continue;
+      try {
+        if (this.checked(font, await fs.promises.readFile(file))) fonts.push({ ...font });
+      } catch {
+        // A missing file is not a face.
+      }
+    }
+    return fonts;
+  }
+
   faces(): FontFace[] {
     return this.list().map(({ id, family, format }) => ({ id, family, format }));
+  }
+
+  async facesAsync(): Promise<FontFace[]> {
+    return (await this.listAsync()).map(({ id, family, format }) => ({ id, family, format }));
   }
 
   async install(bytes: Buffer, filename: string): Promise<InstalledFont> {
     const checked = checkFont(bytes, filename, { maxBytes: PACKAGE_FONT_BYTES, decode: DECODE });
     if (!checked.ok) throw new Error(checked.reason);
-    if (this.list().some((font) => font.family === checked.family)) {
+    const installed = await this.listAsync();
+    if (installed.some((font) => font.family === checked.family)) {
       throw new Error("That family is already installed.");
     }
-    if (this.list().length >= FONT_LIMIT) throw new Error("The font library already holds 32 fonts.");
+    if (installed.length >= FONT_LIMIT) throw new Error("The font library already holds 32 fonts.");
     const font: InstalledFont = {
       id: randomBytes(16).toString("hex"),
       family: checked.family,
@@ -92,13 +112,13 @@ export class FontLibrary {
     if (!trimmed) return "";
     let bytes: Buffer;
     try {
-      bytes = fs.readFileSync(trimmed);
+      bytes = await fs.promises.readFile(trimmed);
     } catch {
       return "";
     }
     const checked = checkFont(bytes, path.basename(trimmed), { maxBytes: PACKAGE_FONT_BYTES, decode: DECODE });
     if (!checked.ok) return "";
-    const existing = this.list().find((font) => font.family === checked.family);
+    const existing = (await this.listAsync()).find((font) => font.family === checked.family);
     if (existing) return existing.id;
     try {
       return (await this.install(bytes, path.basename(trimmed))).id;
@@ -115,17 +135,34 @@ export class FontLibrary {
     return this.readable(font);
   }
 
+  /** Same bytes as `read`, loaded off the JavaScript thread. Overlay requests use this. */
+  async readAsync(id: string): Promise<{ bytes: Buffer; format: FontFormat } | null> {
+    if (!FONT_ID.test(id)) return null;
+    const font = this.fonts.find((item) => item.id === id);
+    if (!font) return null;
+    const file = this.fontPath(font);
+    if (!file) return null;
+    try {
+      return this.checked(font, await fs.promises.readFile(file));
+    } catch {
+      return null;
+    }
+  }
+
   private readable(font: InstalledFont): { bytes: Buffer; format: FontFormat } | null {
     const file = this.fontPath(font);
     if (!file) return null;
     try {
-      const bytes = fs.readFileSync(file);
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
-      if (sha256 !== font.sha256 || bytes.length !== font.bytes) return null;
-      return { bytes, format: font.format };
+      return this.checked(font, fs.readFileSync(file));
     } catch {
       return null;
     }
+  }
+
+  private checked(font: InstalledFont, bytes: Buffer): { bytes: Buffer; format: FontFormat } | null {
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    if (sha256 !== font.sha256 || bytes.length !== font.bytes) return null;
+    return { bytes, format: font.format };
   }
 
   private fontPath(font: InstalledFont): string | null {
@@ -137,14 +174,14 @@ export class FontLibrary {
   }
 }
 
-export function serveInstalledFont(library: FontLibrary, pathname: string): {
+export async function serveInstalledFont(library: FontLibrary, pathname: string): Promise<{
   status: number;
   headers: Record<string, string | number>;
   body: Buffer | null;
-} {
+}> {
   const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
   const id = fontIdFromPath(pathname);
-  const file = id ? library.read(id) : null;
+  const file = id ? await library.readAsync(id) : null;
   if (!file) return { status: 404, headers, body: null };
   return {
     status: 200,
@@ -157,8 +194,8 @@ export function serveInstalledFont(library: FontLibrary, pathname: string): {
   };
 }
 
-export function fontCatalogBody(library: FontLibrary): string {
-  return JSON.stringify({ fonts: library.faces() });
+export async function fontCatalogBody(library: FontLibrary): Promise<string> {
+  return JSON.stringify({ fonts: await library.facesAsync() });
 }
 
 function fontIdFromPath(pathname: string): string {

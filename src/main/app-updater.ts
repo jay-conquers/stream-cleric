@@ -381,7 +381,7 @@ export function updateTransport(input: {
       const file = paths.find((item) => item.length > 0);
       if (!file || !offer) throw new Error("The download did not finish.");
       lastFile = file;
-      return { bytes: fs.readFileSync(file), file, sha512: offer.sha512, size: offer.size };
+      return { bytes: await fs.promises.readFile(file), file, sha512: offer.sha512, size: offer.size };
     },
     discard(file) {
       const target = file ?? lastFile;

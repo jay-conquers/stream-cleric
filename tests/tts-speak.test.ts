@@ -73,7 +73,22 @@ describe("piper playback", () => {
     expect(fs.existsSync(piperFile)).toBe(false);
   });
 
-  it("removes leftover speech wavs from the temp directory", () => {
+  it("reads a large Piper wav and deletes the temp file", async () => {
+    const big = Buffer.alloc(64 * 1024, 7);
+    big.write("RIFF", 0);
+    let piperFile = "";
+    setSpeechProcessRunner(async (_bin, args) => {
+      piperFile = outputOf(args);
+      fs.writeFileSync(piperFile, big);
+      return { error: "" };
+    });
+    const result = await synthesizeLine("hello", voice);
+    expect("wav" in result && result.wav.equals(big)).toBe(true);
+    expect(piperFile).not.toBe("");
+    expect(fs.existsSync(piperFile)).toBe(false);
+  });
+
+  it("removes leftover speech wavs from the temp directory", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-tts-wav-"));
     const stale = path.join(dir, "stream-cleric-tts-4-100.wav");
     const fresh = path.join(dir, "stream-cleric-tts-4-200.wav");
@@ -83,7 +98,7 @@ describe("piper playback", () => {
     fs.writeFileSync(other, "keep");
     const past = new Date(Date.now() - 120_000);
     fs.utimesSync(stale, past, past);
-    sweepLeftoverSpeechWavs(dir, 60_000);
+    await sweepLeftoverSpeechWavs(dir, 60_000);
     expect(fs.existsSync(stale)).toBe(false);
     expect(fs.existsSync(fresh)).toBe(true);
     expect(fs.readFileSync(other, "utf8")).toBe("keep");

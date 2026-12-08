@@ -4,6 +4,7 @@ import { checksumMatches, PIPER_SHA256 } from "../../shared/piper-release";
 import { piperReleaseAsset } from "../../shared/tts-builtin";
 import { bytesMatch, parseVoiceCatalog, voiceFileUrl, type CatalogVoice } from "../../shared/piper-voices";
 import { extractArchive } from "../../shared/safe-archive";
+import { writePrivateBytes } from "../../shared/private-file";
 import type { TtsLibraryView, TtsVoiceChoice } from "../../shared/tts";
 
 const ATTEMPTS = 3;
@@ -118,9 +119,8 @@ export class TtsLibrary {
         this.fail(config.error);
         return config;
       }
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(modelPath, model.bytes);
-      fs.writeFileSync(configPath, config.bytes);
+      await writePrivateBytes(modelPath, Buffer.from(model.bytes));
+      await writePrivateBytes(configPath, Buffer.from(config.bytes));
       onFile?.(modelPath);
       this.status = { phase: "ready", received: 0, total: 0, message: `${voice.name} is ready.`, installed: this.installed() };
       return { ok: true, modelPath };
@@ -139,12 +139,12 @@ export class TtsLibrary {
     }
   }
 
-  deleteVoice(id: string): { ok: true; modelPath: string } | { ok: false; error: string } {
+  async deleteVoice(id: string): Promise<{ ok: true; modelPath: string } | { ok: false; error: string }> {
     if (!/^[A-Za-z0-9._-]{1,80}$/.test(id)) return { ok: false, error: "That voice cannot be removed." };
     const dir = this.voiceDir(id);
     const root = path.resolve(this.voicesDir());
     if (path.resolve(dir) !== root && !path.resolve(dir).startsWith(root + path.sep)) return { ok: false, error: "That voice cannot be removed." };
-    fs.rmSync(dir, { recursive: true, force: true });
+    await fs.promises.rm(dir, { recursive: true, force: true });
     this.status = { ...this.status, message: "The voice was removed.", installed: this.installed() };
     return { ok: true, modelPath: "" };
   }

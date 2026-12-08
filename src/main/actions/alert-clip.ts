@@ -9,7 +9,7 @@ export interface AlertClipFile {
 }
 
 /** Read one local alert clip. The caller keeps the path; the page only receives an id. */
-export function readAlertClip(filePath: string, media: AlertMedia = localAlertMedia()): AlertClipFile {
+export async function readAlertClip(filePath: string, media: AlertMedia = localAlertMedia()): Promise<AlertClipFile> {
   const kind = alertClipKind(filePath);
   if (!kind) throw new Error("Choose a local audio, image, or video file.");
   const stat = media.stat(filePath);
@@ -18,7 +18,7 @@ export function readAlertClip(filePath: string, media: AlertMedia = localAlertMe
   if (!stat.isFile || stat.size <= 0 || stat.size > limit) {
     throw new Error("That alert file is empty or too large.");
   }
-  const bytes = media.read(filePath);
+  const bytes = await media.read(filePath);
   const mime = kind === "audio" ? sniffAudio(bytes) : kind === "image" ? sniffImage(bytes) : sniffVideo(bytes);
   if (!mime) throw new Error("That file does not match its type.");
   return { kind, mime, bytes };

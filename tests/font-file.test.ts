@@ -117,16 +117,16 @@ describe("font checker", () => {
     const library = new FontLibrary(dir);
     const bytes = ttf("Routed");
     const font = await library.install(bytes, "routed.ttf");
-    const served = serveInstalledFont(library, `/overlay/font/${font.id}`);
+    const served = await serveInstalledFont(library, `/overlay/font/${font.id}`);
     expect(served.status).toBe(200);
     expect(served.headers["Cache-Control"]).toBe("no-store");
     expect(served.headers["X-Content-Type-Options"]).toBe("nosniff");
     expect(served.headers["Content-Type"]).toBe("font/ttf");
     expect(served.body?.equals(bytes)).toBe(true);
-    expect(serveInstalledFont(library, "/overlay/font/../secrets").status).toBe(404);
-    expect(serveInstalledFont(library, `/overlay/font/${encodeURIComponent("../../etc/passwd")}`).status).toBe(404);
-    expect(serveInstalledFont(library, "/overlay/tts-font").status).toBe(404);
-    expect(serveInstalledFont(library, `/overlay/font/${"c".repeat(32)}`).status).toBe(404);
+    expect((await serveInstalledFont(library, "/overlay/font/../secrets")).status).toBe(404);
+    expect((await serveInstalledFont(library, `/overlay/font/${encodeURIComponent("../../etc/passwd")}`)).status).toBe(404);
+    expect((await serveInstalledFont(library, "/overlay/tts-font")).status).toBe(404);
+    expect((await serveInstalledFont(library, `/overlay/font/${"c".repeat(32)}`)).status).toBe(404);
   });
 
   it("writes the three smoothing declarations and an integer size, and a missing id uses the system font", () => {

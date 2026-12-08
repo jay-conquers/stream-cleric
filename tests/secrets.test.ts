@@ -50,6 +50,7 @@ describe("secret handling", () => {
 
     const log = new Logger(path.join(dir, "logs", "stream-cleric.log"));
     log.info("session ready", { note: "oauth:should-not-leak" });
+    await log.flush();
     const logText = fs.readFileSync(path.join(dir, "logs", "stream-cleric.log"), "utf8");
     expect(logText).not.toContain("should-not-leak");
     expectPrivateMode(path.join(dir, "logs", "stream-cleric.log"), 0o600);

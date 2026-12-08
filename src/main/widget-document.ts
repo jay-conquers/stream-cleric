@@ -93,13 +93,8 @@ export function buildWidgetDocument(parts: { html: string; css: string; js: stri
 }
 
 export function readPackageBytes(dir: string, packageId: string, version: string, name: string): Buffer | null {
-  if (!PACKAGE_ID.test(packageId) || !packageId.includes(".") || packageId.startsWith("builtin")) return null;
-  if (!SEMVER.test(version)) return null;
-  if (pathProblem(name)) return null;
-  const root = path.resolve(dir, "widgets", packageId, version);
-  const resolved = path.resolve(root, name);
-  const relative = path.relative(root, resolved);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) return null;
+  const resolved = packageFile(dir, packageId, version, name);
+  if (!resolved) return null;
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(resolved);
@@ -108,6 +103,31 @@ export function readPackageBytes(dir: string, packageId: string, version: string
   }
   if (!stat.isFile() || stat.size <= 0 || stat.size > LAYOUT_VIDEO_BYTES) return null;
   return fs.readFileSync(resolved);
+}
+
+/** Overlay documents and assets. The path checks match `readPackageBytes`. */
+export async function readPackageBytesAsync(dir: string, packageId: string, version: string, name: string): Promise<Buffer | null> {
+  const resolved = packageFile(dir, packageId, version, name);
+  if (!resolved) return null;
+  let stat: fs.Stats;
+  try {
+    stat = await fs.promises.lstat(resolved);
+  } catch {
+    return null;
+  }
+  if (!stat.isFile() || stat.size <= 0 || stat.size > LAYOUT_VIDEO_BYTES) return null;
+  return fs.promises.readFile(resolved);
+}
+
+function packageFile(dir: string, packageId: string, version: string, name: string): string | null {
+  if (!PACKAGE_ID.test(packageId) || !packageId.includes(".") || packageId.startsWith("builtin")) return null;
+  if (!SEMVER.test(version)) return null;
+  if (pathProblem(name)) return null;
+  const root = path.resolve(dir, "widgets", packageId, version);
+  const resolved = path.resolve(root, name);
+  const relative = path.relative(root, resolved);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) return null;
+  return resolved;
 }
 
 export function assetMime(name: string): string {

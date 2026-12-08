@@ -195,7 +195,7 @@ describe("sandboxed widget host", () => {
     const wav = path.join(started.dir, "beep.wav");
     fs.writeFileSync(wav, wavBytes());
     const mediaId = await importLayoutMedia(started.dir, wav, "sound");
-    expect(readLayoutMedia(started.dir, mediaId)?.mime).toBe("audio/wav");
+    expect((await readLayoutMedia(started.dir, mediaId))?.mime).toBe("audio/wav");
 
     started.bus.push(chatLine("history-line", "old"));
     started.engine.ingestStreamEvent(streamEventFrame(sample("follow", "follow-before", "before")));

@@ -202,7 +202,7 @@ export class PackageDesk {
 
   async exportWidget(packageId: string, version: string, settings: Record<string, unknown>): Promise<Buffer> {
     const summary = this.summary(packageId, version);
-    const files = readInstalledTree(path.join(this.dir, "widgets", packageId, version));
+    const files = await readInstalledTree(path.join(this.dir, "widgets", packageId, version));
     files.delete("instance.json");
     const clamped = applyFieldSettings(summary.fields, settings, version);
     files.set("instance.json", Buffer.from(`${JSON.stringify({ settings: clamped })}\n`, "utf8"));
@@ -235,7 +235,7 @@ export class PackageDesk {
       const version = typeof settings.packageVersion === "string" ? settings.packageVersion : "";
       const summary = this.summary(packageId, version);
       packages.set(`${packageId}/${version}`, summary);
-      const tree = readInstalledTree(path.join(this.dir, "widgets", packageId, version));
+      const tree = await readInstalledTree(path.join(this.dir, "widgets", packageId, version));
       tree.delete("instance.json");
       for (const [fileName, bytes] of tree) files.set(`packages/${packageId}/${version}/${fileName}`, bytes);
     }
@@ -270,13 +270,13 @@ export class PackageDesk {
     return summary;
   }
 
-  private bundleFonts(
+  private async bundleFonts(
     widgets: Record<string, unknown>[],
     files: Map<string, Buffer>,
     includeFonts: boolean,
-  ): { id: string; family: string; format?: string; sha256?: string }[] {
+  ): Promise<{ id: string; family: string; format?: string; sha256?: string }[]> {
     const library = new FontLibrary(this.dir);
-    const installed = new Map(library.list().map((font) => [font.id, font]));
+    const installed = new Map((await library.listAsync()).map((font) => [font.id, font]));
     const records: { id: string; family: string; format?: string; sha256?: string }[] = [];
     const seen = new Set<string>();
     for (const widget of widgets) {
@@ -286,7 +286,7 @@ export class PackageDesk {
       seen.add(fontId);
       const font = installed.get(fontId);
       if (!font) continue;
-      const bytes = includeFonts ? library.read(font.id) : null;
+      const bytes = includeFonts ? await library.readAsync(font.id) : null;
       if (bytes && bytes.bytes.length <= PACKAGE_FONT_BYTES) {
         files.set(`fonts/${font.id}.${font.format}`, bytes.bytes);
         records.push({ id: font.id, family: font.family, format: font.format, sha256: font.sha256 });
@@ -542,7 +542,7 @@ async function adoptFonts(dir: string, files: Map<string, Buffer>, fonts: readon
   const ids = new Map<string, string>();
   const missing = new Map<string, string>();
   for (const font of fonts) {
-    const existing = library.list().find((item) => item.family === font.family);
+    const existing = (await library.listAsync()).find((item) => item.family === font.family);
     if (existing) {
       ids.set(font.id, existing.id);
       continue;
@@ -657,30 +657,30 @@ async function readPackageDirectory(root: string): Promise<Map<string, Buffer>> 
   return files;
 }
 
-function readInstalledTree(root: string): Map<string, Buffer> {
+async function readInstalledTree(root: string): Promise<Map<string, Buffer>> {
   const files = new Map<string, Buffer>();
-  const walk = (dir: string, prefix: string): void => {
+  const walk = async (dir: string, prefix: string): Promise<void> => {
     let names: string[] = [];
     try {
-      names = fs.readdirSync(dir);
+      names = await fs.promises.readdir(dir);
     } catch {
       throw new Error("That package is not installed.");
     }
     for (const name of names) {
       const rel = prefix ? `${prefix}/${name}` : name;
       const full = safeJoin(root, rel);
-      const item = fs.lstatSync(full);
+      const item = await fs.promises.lstat(full);
       if (item.isSymbolicLink()) throw new Error(`That package contains a symlink: ${rel}.`);
       if (item.isDirectory()) {
-        walk(full, rel);
+        await walk(full, rel);
         continue;
       }
       if (!item.isFile() || item.size > LAYOUT_UNPACKED_BYTES) throw new Error(`That package contains a file that cannot be exported: ${rel}.`);
-      files.set(rel, fs.readFileSync(full));
+      files.set(rel, await fs.promises.readFile(full));
     }
   };
   if (!isRealDirectory(root)) throw new Error("That package is not installed.");
-  walk(root, "");
+  await walk(root, "");
   return files;
 }
 
