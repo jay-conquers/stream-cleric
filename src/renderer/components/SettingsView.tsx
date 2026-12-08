@@ -244,6 +244,63 @@ export function SettingsView({
     chatAlert: alert,
   };
   const dirty = settingsFormDirty(settings, draft);
+  const settingsRef = useRef(settings);
+  const draftRef = useRef(draft);
+  const feedRef = useRef(feed);
+  const alertRef = useRef(alert);
+  const saveQueue = useRef(Promise.resolve());
+  settingsRef.current = settings;
+  feedRef.current = feed;
+  alertRef.current = alert;
+  draftRef.current = draft;
+
+  const alive = useRef(true);
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
+
+  function scheduleSave(): void {
+    saveQueue.current = saveQueue.current
+      .then(async () => {
+        const next = draftRef.current;
+        if (!settingsFormDirty(settingsRef.current, next)) return;
+        if (alive.current) {
+          setBusy(true);
+          setError(null);
+          setSaved(false);
+        }
+        try {
+          await onSaveRef.current(settingsFormPatch(next));
+          if (alive.current) setSaved(true);
+        } catch (err) {
+          if (alive.current) setError(err instanceof Error ? err.message : "Could not save settings.");
+        } finally {
+          if (alive.current) setBusy(false);
+        }
+      })
+      .catch(() => undefined);
+  }
+
+  /** Window close cannot wait for a promise. Queue the write before unload returns. */
+  function flushForClose(): void {
+    const next = draftRef.current;
+    if (!settingsFormDirty(settingsRef.current, next)) return;
+    const patch = settingsFormPatch(next);
+    const bridge = api();
+    if (bridge) {
+      try {
+        bridge.flushSettings(patch);
+        return;
+      } catch {
+        // The async save below still runs if the close is cancelled.
+      }
+    }
+    scheduleSave();
+  }
+
+  function stageDraft(patch: Partial<SettingsFormDraft>): void {
+    draftRef.current = { ...draftRef.current, ...patch };
+    setSaved(false);
+  }
 
   useEffect(() => {
     if (!saved) return;
@@ -281,6 +338,29 @@ export function SettingsView({
     });
   }, []);
 
+  useEffect(() => {
+    alive.current = true;
+    const onPointerDown = (event: PointerEvent): void => {
+      const active = document.activeElement;
+      const root = rootRef.current;
+      if (!(active instanceof HTMLElement) || !root?.contains(active)) return;
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (active === target || active.contains(target)) return;
+      if (target instanceof Element && target.contains(active)) return;
+      scheduleSave();
+    };
+    const onClose = (): void => flushForClose();
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("beforeunload", onClose);
+    return () => {
+      alive.current = false;
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("beforeunload", onClose);
+      scheduleSave();
+    };
+  }, []);
+
   async function saveBotConnection(): Promise<void> {
     setBusy(true);
     setError(null);
@@ -308,18 +388,40 @@ export function SettingsView({
   }
 
   function patchFeed(patch: Partial<FeedToggles>): void {
-    setFeed((current) => ({ ...current, ...patch }));
-    setSaved(false);
+    const next = { ...feedRef.current, ...patch };
+    feedRef.current = next;
+    setFeed(next);
+    draftRef.current = { ...draftRef.current, feed: next };
+    scheduleSave();
   }
 
   function setEmote(key: keyof FeedToggles["emotes"], checked: boolean): void {
-    setFeed((current) => ({ ...current, emotes: { ...current.emotes, [key]: checked } }));
-    setSaved(false);
+    const next = { ...feedRef.current, emotes: { ...feedRef.current.emotes, [key]: checked } };
+    feedRef.current = next;
+    setFeed(next);
+    draftRef.current = { ...draftRef.current, feed: next };
+    scheduleSave();
   }
 
   function setNotice(key: NoticeKind, checked: boolean): void {
-    setFeed((current) => ({ ...current, notices: { ...current.notices, [key]: checked } }));
+    const next = { ...feedRef.current, notices: { ...feedRef.current.notices, [key]: checked } };
+    feedRef.current = next;
+    setFeed(next);
+    draftRef.current = { ...draftRef.current, feed: next };
+    scheduleSave();
+  }
+
+  function stageAlert(patch: Partial<ChatAlertSettings>): void {
+    const next = { ...alertRef.current, ...patch };
+    alertRef.current = next;
+    setAlert(next);
+    draftRef.current = { ...draftRef.current, chatAlert: next };
     setSaved(false);
+  }
+
+  function updateAlert(patch: Partial<ChatAlertSettings>): void {
+    stageAlert(patch);
+    scheduleSave();
   }
 
   function prefersDark(): boolean {
@@ -373,22 +475,8 @@ export function SettingsView({
     }
   }
 
-  async function save(): Promise<void> {
-    if (busy || !dirty) return;
-    setBusy(true);
-    setError(null);
-    setSaved(false);
-    try {
-      await onSave(settingsFormPatch(draft));
-      setSaved(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save settings.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   function showSection(id: SettingsSectionId): void {
+    scheduleSave();
     setActiveSection(id);
     document.getElementById(`settings-section-${id}`)?.scrollIntoView({ block: "start" });
   }
@@ -449,17 +537,7 @@ export function SettingsView({
                 </li>
               ))}
             </ul>
-            <div className="settings-save">
-              <button
-                type="submit"
-                form="settings-form"
-                className={dirty ? "settings-save-button is-dirty" : "settings-save-button"}
-                disabled={!dirty || busy}
-                data-testid="settings-save"
-                data-dirty={dirty ? "true" : "false"}
-              >
-                {busy ? "Saving" : "Save settings"}
-              </button>
+            <div className="settings-save" data-testid="settings-status">
               {saved && !dirty ? <p className="saved">Saved</p> : null}
               {error ? <p className="form-error">{error}</p> : null}
             </div>
@@ -470,7 +548,14 @@ export function SettingsView({
             className="settings-form"
             onSubmit={(event) => {
               event.preventDefault();
-              void save();
+              scheduleSave();
+            }}
+            onBlur={() => scheduleSave()}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.target instanceof HTMLTextAreaElement) return;
+              if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) return;
+              event.preventDefault();
+              scheduleSave();
             }}
           >
             <SettingsSection id="platforms">
@@ -493,7 +578,7 @@ export function SettingsView({
                       placeholder="Blank uses the account you logged in with"
                       onChange={(event) => {
                         setChannel(event.target.value);
-                        setSaved(false);
+                        stageDraft({ twitchChannel: event.target.value });
                       }}
                     />
                   </Field>
@@ -559,10 +644,14 @@ export function SettingsView({
                       value={youtube}
                       spellCheck={false}
                       placeholder="Channel link or ID"
-                      onBlur={() => setYoutube((current) => youtubeChannelIdFromInput(current))}
+                      onBlur={(event) => {
+                        const id = youtubeChannelIdFromInput(event.currentTarget.value);
+                        setYoutube(id);
+                        stageDraft({ youtubeChannelId: id });
+                      }}
                       onChange={(event) => {
                         setYoutube(event.target.value);
-                        setSaved(false);
+                        stageDraft({ youtubeChannelId: event.target.value });
                       }}
                     />
                   </Field>
@@ -612,7 +701,7 @@ export function SettingsView({
                       placeholder="wss://relay.example.com/v1/events"
                       onChange={(event) => {
                         setKickUrl(event.target.value);
-                        setSaved(false);
+                        stageDraft({ kickRelayUrl: event.target.value });
                       }}
                     />
                   </Field>
@@ -773,6 +862,165 @@ export function SettingsView({
                 </div>
               ))}
 
+              <div data-testid="settings-block-alerts">
+              <h4>Message sound</h4>
+              <CheckRow
+                id="settings-alert-enabled"
+                setting="chatAlert.enabled"
+                checked={alert.enabled}
+                onChange={(checked) => updateAlert({ enabled: checked })}
+              >
+                Play a sound for new messages
+              </CheckRow>
+              {alert.enabled ? (
+              <>
+              <CheckRow
+                id="settings-alert-notices"
+                setting="chatAlert.notices"
+                checked={alert.notices}
+                onChange={(checked) => updateAlert({ notices: checked })}
+              >
+                Also play for follows, subs, and raids
+              </CheckRow>
+              <Field id="settings-alert-volume" label="Volume" hint={`${Math.round(alert.volume * 100)}%`}>
+                <input
+                  id="settings-alert-volume"
+                  data-setting="chatAlert.volume"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(alert.volume * 100)}
+                  onChange={(event) => stageAlert({ volume: Number(event.target.value) / 100 })}
+                />
+              </Field>
+              <Field id="settings-alert-cooldown" label="Cooldown (seconds)">
+                <input
+                  id="settings-alert-cooldown"
+                  data-setting="chatAlert.cooldownMs"
+                  inputMode="decimal"
+                  value={String(alert.cooldownMs / 1000)}
+                  onChange={(event) => {
+                    const seconds = Number(event.target.value);
+                    if (!Number.isFinite(seconds)) return;
+                    stageAlert({ cooldownMs: Math.round(seconds * 1000) });
+                  }}
+                />
+              </Field>
+              <AlertOutputPicker
+                deviceId={alert.outputDeviceId}
+                onDeviceId={(outputDeviceId) => updateAlert({ outputDeviceId })}
+                onTest={(outputDeviceId) => {
+                  void playChatChime({
+                    volume: alert.volume,
+                    soundPath: alert.soundPath,
+                    outputDeviceId,
+                    readFile: (filePath) => api()?.readChatSound(filePath) ?? Promise.resolve(null),
+                  });
+                }}
+              />
+              <p className="count">{alert.soundPath ? "Custom sound selected." : "Using the built-in chime."}</p>
+              <div className="form-actions">
+                {allows(api()?.capabilities, "filePicker") ? (
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => {
+                      void api()
+                        ?.pickChatSound()
+                        .then((file) => {
+                          if (file) updateAlert({ soundPath: file });
+                        })
+                        .catch((err: unknown) => {
+                          setError(err instanceof Error ? err.message : "That sound could not be used.");
+                        });
+                    }}
+                  >
+                    Choose sound
+                  </button>
+                ) : null}
+                {alert.soundPath ? (
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => updateAlert({ soundPath: "" })}
+                  >
+                    Use built-in chime
+                  </button>
+                ) : null}
+              </div>
+              </>
+              ) : null}
+              <h4>Actions</h4>
+              <p className="count">
+                Follows, cheers, channel points, and commands can talk or play on stream. Off until you turn it on.
+              </p>
+              <CheckRow id="settings-actions-enabled" checked={actionsEnabled} onChange={(checked) => onActions?.(checked)}>
+                Run actions
+              </CheckRow>
+              {actionsPaused ? <p className="count">Paused after too many in one minute.</p> : null}
+              </div>
+              <div data-testid="settings-block-moderation">
+                <h4>Mod log</h4>
+              <p className="count">Saved on this computer only. Never posted to chat or shown on stream.</p>
+              <CheckRow id="settings-mod-log" setting="feed.modLog" checked={feed.modLog} onChange={(checked) => patchFeed({ modLog: checked })}>
+                Mod log
+              </CheckRow>
+              </div>
+            </SettingsSection>
+
+            <SettingsSection id="app">
+              <fieldset className="appearance-picker">
+                <legend>Appearance</legend>
+                {(
+                  [
+                    ["dark", "Dark"],
+                    ["light", "Light"],
+                    ["system", "Match system"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <label key={value} className="check-row">
+                    <input
+                      type="radio"
+                      name="appearance"
+                      value={value}
+                      data-setting="appearance"
+                      checked={(settings.appearance ?? "dark") === value}
+                      onChange={() => {
+                        void chooseAppearance(value);
+                      }}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </fieldset>
+              <p>
+                Version <span data-testid="settings-version">{version}</span>
+              </p>
+            </SettingsSection>
+
+            <SettingsSection id="updates">
+              <UpdateSettings version={version} screen={updateScreen} onAction={onUpdateAction} onOpenRelease={onOpenRelease} />
+            </SettingsSection>
+
+            <SettingsSection id="advanced">
+              <div data-testid="settings-block-tabs">
+                <h4>Panels</h4>
+              <p className="count">{TABS_SUMMARY}</p>
+              <div data-setting="tabs">
+                <TabPicker tabs={settings.tabs} platforms={settings.platforms} actionsEnabled={actionsEnabled} onToggle={(id, shown) => void changeTab(id, shown)} />
+              </div>
+              </div>
+              <div data-testid="settings-block-tips">
+              <TipsSetup relayUrl={settings.kickRelayUrl} />
+              </div>
+              <div data-testid="settings-block-assistants">
+                <h4>Assistants</h4>
+              <McpSettings overlayPort={status.overlay.listening ? status.overlay.port : Number(port) || settings.overlayPort} />
+              </div>
+              <div data-testid="settings-block-import">
+                <ImportPanel twitchOn={twitchOn} onLogin={onLogin} />
+              </div>
+              <div data-testid="settings-block-bot">
               {allows(api()?.capabilities, "botLink") ? (
               <>
               <h4>Bot connection</h4>
@@ -821,189 +1069,8 @@ export function SettingsView({
               {botNote ? <p className="saved">{botNote}</p> : null}
               </>
               ) : null}
-            </SettingsSection>
-
-            <SettingsSection id="tabs">
-              <p className="count">{TABS_SUMMARY}</p>
-              <div data-setting="tabs">
-                <TabPicker tabs={settings.tabs} platforms={settings.platforms} actionsEnabled={actionsEnabled} onToggle={(id, shown) => void changeTab(id, shown)} />
-              </div>
-            </SettingsSection>
-
-            <SettingsSection id="alerts">
-              <h4>Message sound</h4>
-              <CheckRow
-                id="settings-alert-enabled"
-                setting="chatAlert.enabled"
-                checked={alert.enabled}
-                onChange={(checked) => {
-                  setSaved(false);
-                  setAlert((current) => ({ ...current, enabled: checked }));
-                }}
-              >
-                Play a sound for new messages
-              </CheckRow>
-              {alert.enabled ? (
-              <>
-              <CheckRow
-                id="settings-alert-notices"
-                setting="chatAlert.notices"
-                checked={alert.notices}
-                onChange={(checked) => {
-                  setSaved(false);
-                  setAlert((current) => ({ ...current, notices: checked }));
-                }}
-              >
-                Also play for follows, subs, and raids
-              </CheckRow>
-              <Field id="settings-alert-volume" label="Volume" hint={`${Math.round(alert.volume * 100)}%`}>
-                <input
-                  id="settings-alert-volume"
-                  data-setting="chatAlert.volume"
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(alert.volume * 100)}
-                  onChange={(event) => {
-                    setSaved(false);
-                    setAlert((current) => ({ ...current, volume: Number(event.target.value) / 100 }));
-                  }}
-                />
-              </Field>
-              <Field id="settings-alert-cooldown" label="Cooldown (seconds)">
-                <input
-                  id="settings-alert-cooldown"
-                  data-setting="chatAlert.cooldownMs"
-                  inputMode="decimal"
-                  value={String(alert.cooldownMs / 1000)}
-                  onChange={(event) => {
-                    const seconds = Number(event.target.value);
-                    if (!Number.isFinite(seconds)) return;
-                    setSaved(false);
-                    setAlert((current) => ({ ...current, cooldownMs: Math.round(seconds * 1000) }));
-                  }}
-                />
-              </Field>
-              <AlertOutputPicker
-                deviceId={alert.outputDeviceId}
-                onDeviceId={(outputDeviceId) => {
-                  setSaved(false);
-                  setAlert((current) => ({ ...current, outputDeviceId }));
-                }}
-                onTest={(outputDeviceId) => {
-                  void playChatChime({
-                    volume: alert.volume,
-                    soundPath: alert.soundPath,
-                    outputDeviceId,
-                    readFile: (filePath) => api()?.readChatSound(filePath) ?? Promise.resolve(null),
-                  });
-                }}
-              />
-              <p className="count">{alert.soundPath ? "Custom sound selected." : "Using the built-in chime."}</p>
-              <div className="form-actions">
-                {allows(api()?.capabilities, "filePicker") ? (
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => {
-                      void api()
-                        ?.pickChatSound()
-                        .then((file) => {
-                          if (file) {
-                            setSaved(false);
-                            setAlert((current) => ({ ...current, soundPath: file }));
-                          }
-                        })
-                        .catch((err: unknown) => {
-                          setError(err instanceof Error ? err.message : "That sound could not be used.");
-                        });
-                    }}
-                  >
-                    Choose sound
-                  </button>
-                ) : null}
-                {alert.soundPath ? (
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => {
-                      setSaved(false);
-                      setAlert((current) => ({ ...current, soundPath: "" }));
-                    }}
-                  >
-                    Use built-in chime
-                  </button>
-                ) : null}
-              </div>
-              </>
-              ) : null}
-              <h4>Actions</h4>
-              <p className="count">
-                Follows, cheers, channel points, and commands can talk or play on stream. Off until you turn it on.
-              </p>
-              <CheckRow id="settings-actions-enabled" checked={actionsEnabled} onChange={(checked) => onActions?.(checked)}>
-                Run actions
-              </CheckRow>
-              {actionsPaused ? <p className="count">Paused after too many in one minute.</p> : null}
-            </SettingsSection>
-
-            <SettingsSection id="tips">
-              <TipsSetup relayUrl={settings.kickRelayUrl} />
-            </SettingsSection>
-
-            <SettingsSection id="moderation">
-              <p className="count">Saved on this computer only. Never posted to chat or shown on stream.</p>
-              <CheckRow id="settings-mod-log" setting="feed.modLog" checked={feed.modLog} onChange={(checked) => patchFeed({ modLog: checked })}>
-                Mod log
-              </CheckRow>
-            </SettingsSection>
-
-            <SettingsSection id="app">
-              <fieldset className="appearance-picker">
-                <legend>Appearance</legend>
-                {(
-                  [
-                    ["dark", "Dark"],
-                    ["light", "Light"],
-                    ["system", "Match system"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <label key={value} className="check-row">
-                    <input
-                      type="radio"
-                      name="appearance"
-                      value={value}
-                      data-setting="appearance"
-                      checked={(settings.appearance ?? "dark") === value}
-                      onChange={() => {
-                        void chooseAppearance(value);
-                      }}
-                    />
-                    <span>{label}</span>
-                  </label>
-                ))}
-              </fieldset>
-              <p>
-                Version <span data-testid="settings-version">{version}</span>
-              </p>
-              <ImportPanel twitchOn={twitchOn} onLogin={onLogin} />
-            </SettingsSection>
-
-            <SettingsSection id="updates">
-              <UpdateSettings version={version} screen={updateScreen} onAction={onUpdateAction} onOpenRelease={onOpenRelease} />
-            </SettingsSection>
-
-            <SettingsSection id="assistants">
-              <McpSettings overlayPort={status.overlay.listening ? status.overlay.port : Number(port) || settings.overlayPort} />
-            </SettingsSection>
-
-            <SettingsSection id="advanced">
-              <h4>This computer</h4>
-              <details className="more-disclosure">
-                <summary>Server bot</summary>
                 <p className="count">If you run the bot on a server, the admin token is the same value as {brand.envPrefix}_BOT_API_KEY.</p>
-              </details>
-
+              </div>
               {twitchOn ? (
                 <div className="settings-block register">
                   <h4>Twitch app</h4>
@@ -1018,7 +1085,7 @@ export function SettingsView({
                       placeholder="From the Twitch developer console"
                       onChange={(event) => {
                         setClientId(event.target.value);
-                        setSaved(false);
+                        stageDraft({ twitchClientId: event.target.value });
                       }}
                     />
                   </Field>
@@ -1083,8 +1150,9 @@ export function SettingsView({
                     value={port}
                     inputMode="numeric"
                     onChange={(event) => {
-                      setPort(event.target.value.replace(/[^\d]/g, ""));
-                      setSaved(false);
+                      const next = event.target.value.replace(/[^\d]/g, "");
+                      setPort(next);
+                      stageDraft({ overlayPort: next });
                     }}
                   />
                 </Field>
@@ -1092,11 +1160,6 @@ export function SettingsView({
 
             </SettingsSection>
 
-            <div className="settings-savebar">
-              <p className="count">
-                Saves channels, the relay address, the overlay port, emotes, notices, and the message sound and its output device. Platforms, tabs, the relay secret, the Kick app, import, and the bot connection save with their own controls.
-              </p>
-            </div>
           </form>
         </div>
       </div>

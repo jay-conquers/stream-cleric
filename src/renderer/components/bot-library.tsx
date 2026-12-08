@@ -1,11 +1,178 @@
 import { api } from "../api";
 import { brand } from "../../shared/brand";
-import type { Dispatch, SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { BotSnapshot } from "../../shared/api";
 import type { ShoutoutSettings, ThanksSettings } from "../../../packages/bot/src/model";
 import { CheckRow } from "./CheckRow";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import { PlatformChecks, TimerEditor } from "./bot-editors";
+
+type FilterAction = "delete" | "timeout" | "ban";
+
+export type BlockedWord = { word: string; action: FilterAction; timeoutSec: number };
+
+type WordDraft = BlockedWord & { override: boolean };
+
+/** The shared action is only the default. Words that already differ stay marked as their own. */
+export function draftFromBlacklist(list: readonly BlockedWord[]): { rules: WordDraft[]; action: FilterAction; timeoutSec: number } {
+  if (list.length === 0) return { rules: [], action: "delete", timeoutSec: 60 };
+  const counts = new Map<string, { n: number; action: FilterAction; timeoutSec: number }>();
+  for (const item of list) {
+    const key = `${item.action}\0${item.timeoutSec}`;
+    const row = counts.get(key) ?? { n: 0, action: item.action, timeoutSec: item.timeoutSec };
+    row.n += 1;
+    counts.set(key, row);
+  }
+  let best = { n: 0, action: list[0].action, timeoutSec: list[0].timeoutSec };
+  for (const row of counts.values()) if (row.n > best.n) best = row;
+  return {
+    action: best.action,
+    timeoutSec: best.timeoutSec,
+    rules: list.map((item) => ({
+      word: item.word,
+      action: item.action,
+      timeoutSec: item.timeoutSec,
+      override: item.action !== best.action || item.timeoutSec !== best.timeoutSec,
+    })),
+  };
+}
+
+export function compileBlockedWords(rules: readonly WordDraft[], action: FilterAction, timeoutSec: number): BlockedWord[] {
+  return rules.map((rule) =>
+    rule.override
+      ? { word: rule.word, action: rule.action, timeoutSec: rule.timeoutSec }
+      : { word: rule.word, action, timeoutSec },
+  );
+}
+
+function reconcileWords(text: string, prev: readonly WordDraft[], action: FilterAction, timeoutSec: number): WordDraft[] {
+  const pool = prev.map((rule) => ({ ...rule, used: false }));
+  return text
+    .split(/\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((word) => {
+      const match = pool.find((rule) => !rule.used && rule.word === word);
+      if (!match) return { word, action, timeoutSec, override: false };
+      match.used = true;
+      return { word: match.word, action: match.action, timeoutSec: match.timeoutSec, override: match.override };
+    });
+}
+
+export function BlockedWords({
+  blacklist,
+  ready,
+  busy,
+  onSave,
+}: {
+  blacklist: readonly BlockedWord[];
+  ready: boolean;
+  busy: boolean;
+  onSave: (blacklist: BlockedWord[]) => void;
+}) {
+  const seeded = useRef(false);
+  const [text, setText] = useState("");
+  const [rules, setRules] = useState<WordDraft[]>([]);
+  const [action, setAction] = useState<FilterAction>("delete");
+  const [timeoutSec, setTimeoutSec] = useState("60");
+
+  useEffect(() => {
+    if (!ready || seeded.current) return;
+    seeded.current = true;
+    const draft = draftFromBlacklist(blacklist);
+    setRules(draft.rules);
+    setText(draft.rules.map((rule) => rule.word).join("\n"));
+    setAction(draft.action);
+    setTimeoutSec(String(draft.timeoutSec));
+  }, [ready, blacklist]);
+
+  const fallbackTimeout = Number(timeoutSec) || 60;
+
+  function editRule(index: number, patch: Partial<BlockedWord>): void {
+    setRules((current) =>
+      current.map((rule, i) => {
+        if (i !== index) return rule;
+        const shown = rule.override ? rule : { ...rule, action, timeoutSec: fallbackTimeout };
+        return { ...shown, ...patch, override: true };
+      }),
+    );
+  }
+
+  return (
+    <>
+      <label>
+        Block these words
+        <textarea
+          value={text}
+          placeholder="One word per line"
+          onChange={(event) => {
+            const value = event.target.value;
+            setText(value);
+            setRules(reconcileWords(value, rules, action, fallbackTimeout));
+          }}
+        />
+      </label>
+      <label>
+        What happens
+        <select value={action} onChange={(event) => setAction(event.target.value as FilterAction)}>
+          <option value="delete">Delete the message</option>
+          <option value="timeout">Timeout</option>
+          <option value="ban">Ban</option>
+        </select>
+      </label>
+      <label>
+        Timeout (seconds)
+        <input value={timeoutSec} onChange={(event) => setTimeoutSec(event.target.value)} inputMode="numeric" />
+      </label>
+      <p className="form-note">New words use this. A word with its own action keeps that action.</p>
+      <details className="more-disclosure">
+        <summary>Change one word</summary>
+        {rules.length === 0 ? <p className="form-note">No blocked words yet.</p> : null}
+        {rules.map((rule, index) => {
+          const shownAction = rule.override ? rule.action : action;
+          const shownTimeout = rule.override ? rule.timeoutSec : fallbackTimeout;
+          return (
+            <div key={`${rule.word}-${index}`} className="custom-offset" data-testid={`blocked-word-${index}`}>
+              <span>{rule.word}</span>
+              <label>
+                What happens
+                <select
+                  aria-label={`What happens for ${rule.word}`}
+                  value={shownAction}
+                  onChange={(event) => editRule(index, { action: event.target.value as FilterAction })}
+                >
+                  <option value="delete">Delete the message</option>
+                  <option value="timeout">Timeout</option>
+                  <option value="ban">Ban</option>
+                </select>
+              </label>
+              <label>
+                Timeout (seconds)
+                <input
+                  aria-label={`Timeout for ${rule.word}`}
+                  value={String(shownTimeout)}
+                  inputMode="numeric"
+                  onChange={(event) => {
+                    const seconds = Number(event.target.value);
+                    editRule(index, { timeoutSec: Number.isFinite(seconds) ? seconds : shownTimeout });
+                  }}
+                />
+              </label>
+            </div>
+          );
+        })}
+      </details>
+      <button
+        type="button"
+        className="ghost"
+        disabled={busy}
+        onClick={() => onSave(compileBlockedWords(rules, action, fallbackTimeout))}
+      >
+        Save blocked words
+      </button>
+    </>
+  );
+}
 
 const THANK_ROWS: { key: keyof ThanksSettings; label: string }[] = [
   { key: "follow", label: "Follow" },
@@ -30,11 +197,21 @@ export function BotLibrary(props: {
   setQuoteImport: Dispatch<SetStateAction<string>>;
   thanks: ThanksSettings;
   setThanks: Dispatch<SetStateAction<ThanksSettings>>;
-  words: string;
-  setWords: Dispatch<SetStateAction<string>>;
+  blockedWords: readonly BlockedWord[];
+  filtersReady: boolean;
   enabledIds?: readonly string[];
 }) {
-  const { state, busy, run, setError, shoutout, setShoutout, quoteImport, setQuoteImport, thanks, setThanks, words, setWords } = props;
+  const { state, busy, run, setError, shoutout, setShoutout, quoteImport, setQuoteImport, thanks, setThanks, blockedWords, filtersReady } = props;
+  const thankFocus = useRef<HTMLInputElement | null>(null);
+  function insertThank(token: string): void {
+    const input = thankFocus.current;
+    const key = (input?.dataset.thank as keyof ThanksSettings | undefined) ?? "follow";
+    const current = thanks[key].template;
+    const start = input?.dataset.thank === key ? input.selectionStart ?? current.length : current.length;
+    const end = input?.dataset.thank === key ? input.selectionEnd ?? start : start;
+    const template = `${current.slice(0, start)}${token}${current.slice(end)}`;
+    setThanks({ ...thanks, [key]: { ...thanks[key], template } });
+  }
   const enabled = props.enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const showTwitch = enabled.includes("twitch");
   return (
@@ -58,7 +235,7 @@ export function BotLibrary(props: {
 
       <section className="bot-card">
         <h3>Quotes</h3>
-        <p className="form-note">Everyone can use !quote or !quote 3. Mods can !quote add text and !quote remove 3. Numbers stay put after a removal.</p>
+        <p className="form-note">Viewers type !quote. Mods can add and remove. Numbers do not shuffle.</p>
         <ul className="tts-list">
           {state.quotes.length === 0 ? <li>No quotes yet.</li> : null}
           {state.quotes.map((quote) => (
@@ -113,13 +290,22 @@ export function BotLibrary(props: {
             <label>
               {row.label} line
               <input
+                data-thank={row.key}
                 value={thanks[row.key].template}
+                onFocus={(event) => {
+                  thankFocus.current = event.currentTarget;
+                }}
                 onChange={(event) => setThanks({ ...thanks, [row.key]: { ...thanks[row.key], template: event.target.value } })}
               />
             </label>
           </div>
         ))}
-        <p className="form-note">Variables: {"{user}"} {"{amount}"} {"{count}"}</p>
+        <div className="tts-actions">
+          <span>Insert</span>
+          <button type="button" className="ghost" onMouseDown={(event) => event.preventDefault()} onClick={() => insertThank("{user}")}>name</button>
+          <button type="button" className="ghost" onMouseDown={(event) => event.preventDefault()} onClick={() => insertThank("{amount}")}>amount</button>
+          <button type="button" className="ghost" onMouseDown={(event) => event.preventDefault()} onClick={() => insertThank("{count}")}>count</button>
+        </div>
         <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.botSaveExtras({ thanks }))}>
           Save thank-yous
         </button>
@@ -127,9 +313,6 @@ export function BotLibrary(props: {
 
       <section className="bot-card">
         <h3>Chat timers</h3>
-        <p className="form-note">
-          A timer can run while the stream is live, while it is offline, or both. Each side has its own interval and chat-line minimum. Put one message per line and {brand.displayName} rotates through them. Live and offline come from Twitch and, when the page reader has an answer, from YouTube. YouTube only posts while that channel is live.
-        </p>
         {state.timers.map((timer) => (
           <TimerEditor
             key={timer.id}
@@ -170,28 +353,12 @@ export function BotLibrary(props: {
         >
           Symbol spam limit
         </CheckRow>
-        <label>
-          Blacklist, one per line: word, delete|timeout|ban, seconds
-          <textarea value={words} onChange={(event) => setWords(event.target.value)} />
-        </label>
-        <button
-          type="button"
-          className="ghost"
-          disabled={busy}
-          onClick={() => {
-            const blacklist = words
-              .split(/\n/)
-              .map((line) => line.trim())
-              .filter(Boolean)
-              .map((line) => {
-                const [word, action, seconds] = line.split(",").map((part) => part.trim());
-                return { word, action: action === "timeout" || action === "ban" ? action : "delete", timeoutSec: Number(seconds) || 60 };
-              });
-            void run(() => api()!.botSaveFilters({ blacklist }));
-          }}
-        >
-          Save blacklist
-        </button>
+        <BlockedWords
+          blacklist={blockedWords}
+          ready={filtersReady}
+          busy={busy}
+          onSave={(blacklist) => void run(() => api()!.botSaveFilters({ blacklist }))}
+        />
       </section>
 
       <section className="bot-card">

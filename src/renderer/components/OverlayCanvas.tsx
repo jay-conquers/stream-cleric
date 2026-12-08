@@ -569,6 +569,8 @@ export function OverlayCanvas({
   return (
     <div className="layout-editor" onKeyDown={onKeyDown}>
       <div className="layout-toolbar">
+        <div className="layout-tool-group" data-testid="layout-view">
+          <span>View</span>
         <button type="button" className="ghost" onClick={() => setZoom("fit")}>Fit</button>
         <button type="button" className="ghost" onClick={() => setZoom(1)}>100%</button>
         <label className="layout-zoom">
@@ -583,6 +585,27 @@ export function OverlayCanvas({
             onChange={(event) => setZoom(clampZoom(Number(event.target.value) / 100))}
           />
         </label>
+        <label className="layout-live">
+          <input
+            type="checkbox"
+            data-testid="snap"
+            checked={layout.snap}
+            onChange={(event) => void onCanvas({ snap: event.target.checked })}
+          />
+          Snap
+        </label>
+        <label className="layout-live">
+          <input
+            type="checkbox"
+            data-testid="guides"
+            checked={layout.guides}
+            onChange={(event) => void onCanvas({ guides: event.target.checked })}
+          />
+          Guides
+        </label>
+        </div>
+        <div className="layout-tool-group" data-testid="layout-test">
+          <span>Test</span>
         <label className="layout-live">
           Preview test
           <select
@@ -633,24 +656,9 @@ export function OverlayCanvas({
           />
           Update the stream while dragging
         </label>
-        <label className="layout-live">
-          <input
-            type="checkbox"
-            data-testid="snap"
-            checked={layout.snap}
-            onChange={(event) => void onCanvas({ snap: event.target.checked })}
-          />
-          Snap
-        </label>
-        <label className="layout-live">
-          <input
-            type="checkbox"
-            data-testid="guides"
-            checked={layout.guides}
-            onChange={(event) => void onCanvas({ guides: event.target.checked })}
-          />
-          Guides
-        </label>
+        </div>
+        <div className="layout-tool-group" data-testid="layout-arrange">
+          <span>Arrange</span>
         <button type="button" className="ghost" disabled={!selected} onClick={() => void changeStack("backward")}>Backward</button>
         <button type="button" className="ghost" disabled={!selected} onClick={() => void changeStack("forward")}>Forward</button>
         <button type="button" className="ghost" disabled={!selected} onClick={() => void changeStack("back")}>Back</button>
@@ -666,8 +674,11 @@ export function OverlayCanvas({
         </button>
         <button type="button" className="ghost" disabled={history.undo.length === 0} onClick={() => void runUndo()}>Undo</button>
         <button type="button" className="ghost" disabled={history.redo.length === 0} onClick={() => void runRedo()}>Redo</button>
+        </div>
       </div>
       <div className="layout-library">
+        <details className="more-disclosure">
+          <summary>Add</summary>
         {LIBRARY_WIDGET_TYPES.map((type) => (
           <button
             key={type}
@@ -680,6 +691,7 @@ export function OverlayCanvas({
             {libraryWidgetName(type, [])}
           </button>
         ))}
+        </details>
         {newestPackages(packages).map((item) => {
           const update = registryUpdates.find((row) => row.id === item.id);
           return (

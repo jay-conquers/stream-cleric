@@ -57,6 +57,62 @@ export function OverlayScenePanel({
 
   return (
     <section className="layout-scenes" aria-label="Layouts and OBS scenes">
+      <h3>Connect OBS</h3>
+      <form
+        className="file-row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const parsed = Number(port);
+          const typed = password;
+          setPassword("");
+          void onSaveObs({
+            host,
+            port: Number.isInteger(parsed) ? parsed : undefined,
+            password: typed,
+            connect,
+            allowRemote,
+          });
+        }}
+      >
+        <label>
+          OBS host
+          <input aria-label="OBS host" value={host} onChange={(event) => setHost(event.target.value)} />
+        </label>
+        <label>
+          OBS port
+          <input aria-label="OBS port" value={port} onChange={(event) => setPort(event.target.value)} />
+        </label>
+        <label>
+          OBS password
+          <input
+            aria-label="OBS password"
+            type="password"
+            value={password}
+            placeholder={obs?.hasPassword ? "Password saved" : ""}
+            autoComplete="new-password"
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        </label>
+        <label className="layout-live">
+          <input type="checkbox" checked={connect} onChange={(event) => setConnect(event.target.checked)} />
+          Connect
+        </label>
+        <label className="layout-live">
+          <input
+            type="checkbox"
+            data-testid="obs-allow-remote"
+            checked={allowRemote}
+            onChange={(event) => setAllowRemote(event.target.checked)}
+          />
+          Allow a host that is not this computer
+        </label>
+        <button type="submit">Save OBS connection</button>
+      </form>
+      <p className="form-note">
+        {obs?.connected ? "Connected to OBS." : "OBS is not connected. The overlay stays on the last layout."}
+        {obs?.studioMode ? " Studio mode is on. The layout follows the program scene." : ""}
+        {obs?.notice ? ` ${obs.notice}` : ""}
+      </p>
       <p className="form-note">
         Add one source at <code>{url}</code> for sound. A <code>?layout=</code> source is a picture of that layout and stays quiet while the main source is open.
       </p>
@@ -130,61 +186,6 @@ export function OverlayScenePanel({
           </label>
         ) : null}
       </div>
-      <form
-        className="file-row"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const parsed = Number(port);
-          const typed = password;
-          setPassword("");
-          void onSaveObs({
-            host,
-            port: Number.isInteger(parsed) ? parsed : undefined,
-            password: typed,
-            connect,
-            allowRemote,
-          });
-        }}
-      >
-        <label>
-          OBS host
-          <input aria-label="OBS host" value={host} onChange={(event) => setHost(event.target.value)} />
-        </label>
-        <label>
-          OBS port
-          <input aria-label="OBS port" value={port} onChange={(event) => setPort(event.target.value)} />
-        </label>
-        <label>
-          OBS password
-          <input
-            aria-label="OBS password"
-            type="password"
-            value={password}
-            placeholder={obs?.hasPassword ? "Password saved" : ""}
-            autoComplete="new-password"
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </label>
-        <label className="layout-live">
-          <input type="checkbox" checked={connect} onChange={(event) => setConnect(event.target.checked)} />
-          Connect
-        </label>
-        <label className="layout-live">
-          <input
-            type="checkbox"
-            data-testid="obs-allow-remote"
-            checked={allowRemote}
-            onChange={(event) => setAllowRemote(event.target.checked)}
-          />
-          Allow a host that is not this computer
-        </label>
-        <button type="submit">Save OBS connection</button>
-      </form>
-      <p className="form-note">
-        {obs?.connected ? "Connected to OBS." : "OBS is not connected. The overlay stays on the last layout."}
-        {obs?.studioMode ? " Studio mode is on. The layout follows the program scene." : ""}
-        {obs?.notice ? ` ${obs.notice}` : ""}
-      </p>
       <div className="layout-scenes-map">
         {scenes.map.map((row) => (
           <div key={row.sceneUuid} className="file-row">

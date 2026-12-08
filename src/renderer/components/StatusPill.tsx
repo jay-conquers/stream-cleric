@@ -21,7 +21,7 @@ export function StatusPill({
         {label}
       </span>
       {detail ? (
-        <em className="pill-detail" title={detail}>
+        <em className="pill-detail" title={detail} aria-hidden="true">
           {detail}
         </em>
       ) : null}

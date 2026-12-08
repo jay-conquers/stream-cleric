@@ -55,8 +55,9 @@ describe("status pills", () => {
     expect(css).toMatch(/@container \(max-width: 120px\) \{\s*\.viewer-word \{ display: none; \}/);
     expect(css).toMatch(/@container \(max-width: 72px\) \{\s*\.pill-name \{ display: none; \}/);
     expect(css).toContain("flex: 0 0 auto");
-    expect(css).toMatch(/\.pills \{[^}]*flex-wrap:\s*wrap/s);
-    expect(css).toMatch(/@media \(max-width: 1180px\) \{\s*\.topbar \{ flex-wrap: wrap; \}/);
+    expect(css).toMatch(/\.pills \{[^}]*flex-wrap:\s*nowrap/s);
+    expect(css).toMatch(/@media \(max-width: 1180px\) \{\s*\.topbar \{ flex-wrap: nowrap; \}/);
+    expect(css).not.toMatch(/\.pills \{[^}]*order:\s*3/s);
   });
 
   it("keeps dark text on the light green connected chips", () => {

@@ -22,26 +22,34 @@ export const TWITCH_SCOPE_REASONS = [
   ...MODERATE_READ_SCOPES.map((scope) => [scope, "Mod log"] as const),
 ] as const;
 
+/** Every settings block. The nav only lists the five jobs. */
+export const SETTINGS_SECTION_LABELS = {
+  platforms: "Accounts",
+  chat: "Chat",
+  tabs: "Tabs",
+  alerts: "Alerts",
+  tips: "Tips",
+  moderation: "Moderation",
+  app: "Look",
+  updates: "Updates",
+  assistants: "Assistants",
+  advanced: "More",
+} as const;
+
 /** Left-nav order on the Settings screen. */
 export const SETTINGS_SECTIONS = [
-  { id: "platforms", label: "Platforms" },
-  { id: "chat", label: "Chat & Bot" },
-  { id: "tabs", label: "Tabs" },
-  { id: "alerts", label: "Alerts" },
-  { id: "tips", label: "Tips" },
-  { id: "moderation", label: "Moderation" },
-  { id: "app", label: "App" },
-  { id: "updates", label: "Updates" },
-  { id: "assistants", label: "Assistants" },
-  { id: "advanced", label: "Advanced" },
+  { id: "platforms", label: SETTINGS_SECTION_LABELS.platforms },
+  { id: "chat", label: SETTINGS_SECTION_LABELS.chat },
+  { id: "app", label: SETTINGS_SECTION_LABELS.app },
+  { id: "updates", label: SETTINGS_SECTION_LABELS.updates },
+  { id: "advanced", label: SETTINGS_SECTION_LABELS.advanced },
 ] as const;
 
-export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];
+export type SettingsSectionId = keyof typeof SETTINGS_SECTION_LABELS;
 
-export function settingsSectionLabel(id: SettingsSectionId): string {
-  const found = SETTINGS_SECTIONS.find((section) => section.id === id);
-  if (!found) return id;
-  return found.label;
+export function settingsSectionLabel(id: string): string {
+  if (id in SETTINGS_SECTION_LABELS) return SETTINGS_SECTION_LABELS[id as SettingsSectionId];
+  return id;
 }
 
 /** Fields the Settings save button writes. Other controls save on their own. */

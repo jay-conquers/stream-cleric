@@ -134,11 +134,11 @@ export function TimerEditor({
       {showLive ? (
         <div className="custom-offset">
           <label>
-            Live interval seconds
+            Every (seconds)
             <input value={draft.intervalSec} onChange={(event) => edit({ intervalSec: event.target.value })} />
           </label>
           <label>
-            Live min chat lines
+            After this many chat lines
             <input value={draft.minChatLines} onChange={(event) => edit({ minChatLines: event.target.value })} />
           </label>
         </div>
@@ -146,11 +146,11 @@ export function TimerEditor({
       {showOffline ? (
         <div className="custom-offset">
           <label>
-            Offline interval seconds
+            Every (seconds) while offline
             <input value={draft.offlineIntervalSec} onChange={(event) => edit({ offlineIntervalSec: event.target.value })} />
           </label>
           <label>
-            Offline min chat lines
+            After this many chat lines while offline
             <input value={draft.offlineMinChatLines} onChange={(event) => edit({ offlineMinChatLines: event.target.value })} />
           </label>
         </div>
@@ -225,7 +225,7 @@ export function PlatformCard({
   accountMode: "channel" | "bot";
   busy: boolean;
   onMode: (channel: boolean) => void;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <section className="bot-card">
@@ -233,9 +233,16 @@ export function PlatformCard({
       <p className={connected ? "tts-up" : "tts-down"}>{connected ? "Connected" : "Not connected"}</p>
       <p>{status}</p>
       <p>Posts as {account || "nobody yet"}.</p>
-      <CheckRow checked={accountMode === "channel"} disabled={busy} onChange={onMode}>
-        Post as the signed-in channel instead of a separate bot account
-      </CheckRow>
+      <fieldset className="composer-targets">
+        <label>
+          <input type="radio" name={`${title}-account`} checked={accountMode === "bot"} disabled={busy} onChange={() => onMode(false)} />
+          Separate bot account
+        </label>
+        <label>
+          <input type="radio" name={`${title}-account`} checked={accountMode === "channel"} disabled={busy} onChange={() => onMode(true)} />
+          Post as me
+        </label>
+      </fieldset>
       {children}
     </section>
   );

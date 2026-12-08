@@ -175,7 +175,13 @@ describe("bot http api", () => {
       "user:read:chat user:write:chat user:bot moderator:manage:chat_messages moderator:manage:banned_users moderator:read:followers",
     );
     await until(() => fs.existsSync(path.join(dir, "bot-tokens.json")), "bot tokens");
-    const state = await call(port, { path: "/api/state", headers: auth });
+    let state = await call(port, { path: "/api/state", headers: auth });
+    const deadline = Date.now() + 3_000;
+    while (state.json.login !== null || state.json.status !== "Connecting to Twitch chat…") {
+      if (Date.now() > deadline) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      state = await call(port, { path: "/api/state", headers: auth });
+    }
     expect(state.json).toMatchObject({ botLogin: BOT_LOGIN, login: null, status: "Connecting to Twitch chat…" });
     const out = await call(port, { method: "POST", path: "/api/logout", headers: auth });
     expect(out.json).toMatchObject({ botLogin: null, status: "Bot logged out." });

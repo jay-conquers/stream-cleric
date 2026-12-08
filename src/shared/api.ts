@@ -76,6 +76,11 @@ export interface StreamClericApi {
   updateStreams(request: StreamEditRequest): Promise<StreamEditResult>;
   kickStream(): Promise<{ title: string; categoryId: string; categoryName: string; live: boolean } | null>;
   updateSettings(patch: SettingsPatch): Promise<Settings>;
+  /**
+   * Queue a settings write before the window closes.
+   * The call returns once the write is queued. Quit waits for that write to finish.
+   */
+  flushSettings(patch: SettingsPatch): void;
   updateScreen(): Promise<UpdateScreen>;
   updateCheck(): Promise<UpdateScreen>;
   updateDownload(): Promise<UpdateScreen>;
