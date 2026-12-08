@@ -55,7 +55,7 @@ export function buildLayoutShell(input: { alertsHtml: string; message: LayoutMes
   const layout = input.message.layout;
   const alerts = layout.widgets.find((widget) => widget.type === "builtin.alerts");
   const hidden = !alerts || alerts.hidden;
-  const style = layoutShellStyle(layout.width, layout.height);
+  const style = layoutShellStyle(layout.width, layout.height, input.editor === true);
   let html = input.alertsHtml;
   html = html.includes("</head>") ? html.replace("</head>", `${style}</head>`) : `${style}${html}`;
   const body = hidden ? `<body class="alerts-hidden">` : `<body>`;
@@ -334,10 +334,12 @@ window.__layoutSpeechFrame = true;
       if (src) {
         if (img.getAttribute("src") !== src) img.setAttribute("src", src);
         el.style.outline = "";
+        el.style.boxShadow = "";
       } else {
         img.removeAttribute("src");
-        el.style.outline = editorPreview ? "2px dashed rgba(255,255,255,0.85)" : "";
+        el.style.outline = editorPreview ? "2px dashed #14224c" : "";
         el.style.outlineOffset = "-2px";
+        el.style.boxShadow = editorPreview ? "inset 0 0 0 1px rgba(255,255,255,0.95)" : "";
       }
       return;
     }
@@ -537,6 +539,7 @@ window.__layoutSpeechFrame = true;
     var speech = widgetOf(layout, "builtin.speech");
     var chatFrame = document.getElementById("chat-frame");
     placeOrFade(chatFrame, chat, widgetOf(previous, "builtin.chat"), false);
+    placeOrFade(document.getElementById("alerts-outline"), alerts, widgetOf(previous, "builtin.alerts"), true);
     if (chatFrame) {
       var next = chat && !chat.hidden ? (chatFrame.getAttribute("data-src") || "") : "";
       if ((chatFrame.getAttribute("src") || "") !== next) {
@@ -658,9 +661,28 @@ window.__layoutSpeechFrame = true;
 `;
 }
 
-function layoutShellStyle(width: number, height: number): string {
+function layoutShellStyle(width: number, height: number, editor: boolean): string {
   const w = Math.round(width);
   const h = Math.round(height);
+  const editorCss = editor
+    ? `
+    html { color-scheme: normal; background-color: transparent; }
+    body {
+      background-color: #c5cad3;
+      background-image:
+        linear-gradient(45deg, #e7ebf1 25%, transparent 25%),
+        linear-gradient(-45deg, #e7ebf1 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #e7ebf1 75%),
+        linear-gradient(-45deg, transparent 75%, #e7ebf1 75%);
+      background-size: 48px 48px;
+      background-position: 0 0, 0 24px, 24px -24px, -24px 0;
+    }
+    #chat-frame, #speech-frame, #alerts-outline, #layout-widgets > * {
+      outline: 2px dashed #14224c;
+      outline-offset: -2px;
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.95);
+    }`
+    : "";
   return `<style id="layout-shell">
     html, body { width: ${w}px; height: ${h}px; pointer-events: none; }
     body > video:not(#tts-clip), body > img, body > .action-caption { z-index: var(--alerts-z, 2); }
@@ -669,6 +691,7 @@ function layoutShellStyle(width: number, height: number): string {
     #layout-widgets { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
     #tts-clip { z-index: 4; }
     @keyframes layout-fade { from { opacity: 0 } to { opacity: 1 } }
+    ${editorCss}
   </style>`;
 }
 
@@ -678,7 +701,9 @@ function layoutFrames(prefix: string, layout: ResolvedLayout, editor = false): s
   const preset = chat && typeof chat.settings.presetId === "string" ? chat.settings.presetId : "default";
   const src = `${overlayAsset(prefix, "/overlay/chat")}?fit=widget&preset=${encodeURIComponent(preset)}${editor ? "&editor=1" : ""}`;
   const chatSrc = chat && !chat.hidden ? ` src="${src}"` : "";
-  return `<iframe id="chat-frame" title="Chat" data-src="${src}"${chatSrc} allow="autoplay" style="${frameStyle(chat)}"></iframe><div id="speech-frame" style="${frameStyle(speech)}"></div><div id="layout-widgets"></div>`;
+  const alerts = layout.widgets.find((widget) => widget.type === "builtin.alerts");
+  const alertsOutline = editor ? `<div id="alerts-outline" style="${frameStyle(alerts)}"></div>` : "";
+  return `<iframe id="chat-frame" title="Chat" data-src="${src}"${chatSrc} allow="autoplay" style="${frameStyle(chat)}"></iframe><div id="speech-frame" style="${frameStyle(speech)}"></div>${alertsOutline}<div id="layout-widgets"></div>`;
 }
 
 function frameStyle(widget: ResolvedWidget | undefined): string {

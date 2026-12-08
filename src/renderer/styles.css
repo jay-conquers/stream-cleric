@@ -1473,14 +1473,16 @@ label.check-row {
   background-size: 18px 18px;
   background-position: 0 0, 0 9px, 9px -9px, -9px 0;
 }
-.layout-scaled { position: relative; }
+.layout-scaled { position: relative; overflow: hidden; }
 .layout-scaled iframe {
   position: absolute;
   left: 0;
   top: 0;
   border: 0;
   pointer-events: none;
-  background: transparent;
+  background-color: transparent;
+  /* An inherited color-scheme paints an opaque canvas over the checkerboard. */
+  color-scheme: normal;
 }
 .layout-canvas { position: absolute; inset: 0; }
 .layout-canvas:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }

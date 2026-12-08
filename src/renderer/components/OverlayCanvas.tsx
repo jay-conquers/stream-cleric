@@ -215,10 +215,8 @@ export function OverlayCanvas({
   useEffect(() => {
     const node = stageRef.current;
     if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver((entries) => {
-      const box = entries[0]?.contentRect;
-      if (!box) return;
-      setView({ width: box.width, height: box.height });
+    const observer = new ResizeObserver(() => {
+      setView({ width: node.clientWidth, height: node.clientHeight });
     });
     observer.observe(node);
     return () => observer.disconnect();
@@ -746,7 +744,7 @@ export function OverlayCanvas({
         </details>
       </div>
       <div className="layout-stage" ref={stageRef}>
-        <div className="layout-scaled" style={{ width: layout.width * shownScale, height: layout.height * shownScale }}>
+        <div className="layout-scaled" style={{ width: Math.floor(layout.width * shownScale), height: Math.floor(layout.height * shownScale) }}>
           <iframe
             title="Overlay preview"
             src={previewUrl}

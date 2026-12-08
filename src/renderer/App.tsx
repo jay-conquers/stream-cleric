@@ -78,6 +78,7 @@ export function App() {
   const [redeems, setRedeems] = useState<RedeemSnapshot | null>(null);
   const [chatOverlay, setChatOverlay] = useState<ChatOverlayFile>(defaultChatOverlayFile());
   const [toast, setToast] = useState<{ tone: "error" | "ok"; text: string } | null>(null);
+  const [setupError, setSetupError] = useState<string | null>(null);
   const [version, setVersion] = useState("");
   const [updateScreen, setUpdateScreen] = useState<UpdateScreen | null>(null);
   const [fileNotices, setFileNotices] = useState<string[]>([]);
@@ -372,23 +373,25 @@ export function App() {
         initial={settings.platforms}
         twitchClientId={settings.twitchClientId}
         busy={false}
-        error={toast?.tone === "error" ? toast.text : null}
+        error={setupError}
         onContinue={(draft) => {
+          setSetupError(null);
           const next = confirmPlatformSelection(draft);
           void api()!.updateSettings({ platforms: next }).then((saved) => {
             setSettings(saved);
             void promptPlatformLogins(settings.platforms, saved.platforms, true, saved.twitchClientId);
           }).catch((err: unknown) => {
-            setToast({ tone: "error", text: err instanceof Error ? err.message : "Could not save that choice." });
+            setSetupError(plainIpcError(err, "Could not save that choice."));
           });
         }}
         onSaveTwitch={(draft, clientId) => {
+          setSetupError(null);
           const next = confirmPlatformSelection(draft);
           void api()!.updateSettings({ platforms: next, twitchClientId: clientId }).then((saved) => {
             setSettings(saved);
             void promptPlatformLogins(settings.platforms, saved.platforms, true, saved.twitchClientId);
           }).catch((err: unknown) => {
-            setToast({ tone: "error", text: err instanceof Error ? err.message : "Could not save that choice." });
+            setSetupError(plainIpcError(err, "Could not save that choice."));
           });
         }}
       />
