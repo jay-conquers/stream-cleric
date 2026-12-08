@@ -90,7 +90,7 @@ export function ModMenu({
         <input
           value={custom}
           disabled={busy || !offer.timeout.enabled}
-          placeholder="Custom, such as 90s or 5m"
+          placeholder="Custom time, like 5m"
           aria-label="Custom timeout"
           onChange={(event) => setCustom(event.target.value)}
           onKeyDown={(event) => {

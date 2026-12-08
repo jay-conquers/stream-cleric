@@ -224,7 +224,7 @@ describe("bot settings screen", () => {
   it("shows keyword, quote, shoutout, and thank-you controls", () => {
     const html = renderToStaticMarkup(createElement(BotView));
     expect(html).toContain("Keywords");
-    expect(html).toContain("Chat thank-yous");
+    expect(html).toContain("Thank viewers in chat");
     expect(html).toContain("Shoutout line");
     expect(html).toContain("Import quotes");
     expect(html).toContain("Also send a Twitch shoutout");

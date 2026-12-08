@@ -128,12 +128,12 @@ export function Composer({
         ? `Message #${channel}`
         : "Message"
     : showKick && !showTwitch && !showYoutube
-      ? "Log in with Kick and connect a relay before sending."
+      ? "Finish Kick setup before sending."
       : plan.offline.youtube
-      ? "YouTube is offline. The check stays on."
+      ? "YouTube is offline"
       : canSendYoutube
         ? "Choose a platform to send"
-        : "Log in with Twitch to send chat";
+        : "Log in to send";
 
   return (
     <form
@@ -166,13 +166,12 @@ export function Composer({
       {showYoutube && !canSendYoutube ? (
         <div className="form-note youtube-send-hint" data-testid="youtube-send-hint">
           <p>
-            {sendHint ||
-              "YouTube sending isn't set up yet. The check stays as you left it, and messages skip YouTube until then. Reading chat still works without Google: put the channel ID in Settings. To send, open the Bot tab, save a Google OAuth client, and connect an account. That login asks for youtube.force-ssl."}
+            {sendHint || "YouTube can’t send yet."}
           </p>
           <div className="tts-actions">
             {onOpenBot ? (
               <button type="button" className="ghost" onClick={onOpenBot}>
-                Open Bot
+                Set up YouTube
               </button>
             ) : null}
             {onOpenSettings ? (
@@ -256,7 +255,7 @@ export function Composer({
         </button>
       </div>
       <div className="composer-meta">
-        {error ? <span className="form-error">{error}</span> : <span>{showYoutube && targets.youtube ? "YouTube live chat stops at 200 characters." : "Twitch messages stop at 500 characters."}</span>}
+        {error ? <span className="form-error">{error}</span> : text.length > limit - 40 ? <span>{showYoutube && targets.youtube ? "YouTube live chat stops at 200 characters." : "Twitch messages stop at 500 characters."}</span> : null}
         {text.length > limit - 40 && <span className={remaining < 0 ? "form-error" : ""}>{remaining}</span>}
       </div>
     </form>

@@ -64,8 +64,13 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
   return (
     <div className="settings-block" data-testid="settings-mcp">
       <p className="count">
-        An assistant on this computer can read the stream at http://127.0.0.1:{port}/mcp. Nothing answers that path until this is on. The token is shown once and stored only as a hash.
+        Let an app on this computer read the stream. Nothing works until you turn this on.
       </p>
+      {state.enabled ? (
+        <p className="count">
+          Address <code>http://127.0.0.1:{port}/mcp</code>
+        </p>
+      ) : null}
       <CheckRow
         id="settings-mcp-enabled"
         setting="mcp.enabled"
@@ -82,7 +87,7 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
         Allow an assistant on this computer
       </CheckRow>
       <label htmlFor="settings-mcp-label">
-        Label
+        Name
         <input
           id="settings-mcp-label"
           data-testid="settings-mcp-label"
@@ -190,13 +195,13 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
                     });
                   }}
                 >
-                  Ask
+                  Answer Ask questions
                 </CheckRow>
-                <p className="count">Receive questions and send one answer. This does not grant moderation, channel edits, or deletes.</p>
+                <p className="count">Answer Ask questions only.</p>
                 <CategoryGrant
                   id={token.id}
                   name="moderation"
-                  title="Moderation"
+                  title="Moderate chat"
                   detail="Delete, time out, ban, or unban a chat message."
                   granted={grants.moderation}
                   skip={optOut.moderation}
@@ -219,7 +224,7 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
                 <CategoryGrant
                   id={token.id}
                   name="channel"
-                  title="Channel"
+                  title="Edit the stream"
                   detail="Edit the stream title."
                   granted={grants.channel}
                   skip={optOut.channel}
@@ -242,7 +247,7 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
                 <CategoryGrant
                   id={token.id}
                   name="deletes"
-                  title="Deletes"
+                  title="Delete saved items"
                   detail="Delete a redeem, a bot command, or a bot timer."
                   granted={grants.deletes}
                   skip={optOut.deletes}
@@ -292,7 +297,7 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
               value={toolFilter}
               onChange={(event) => setToolFilter(event.target.value)}
             >
-              <option value="">All tools</option>
+              <option value="">All actions</option>
               {toolNames.map((name) => <option key={name} value={name}>{name}</option>)}
             </select>
           </label>

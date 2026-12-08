@@ -144,18 +144,19 @@ describe("settings screen sections", () => {
     expect(platforms).toContain('id="platform-youtube"');
     expect(platforms).toContain('id="platform-kick"');
     expect(platforms).toContain('data-setting="twitchChannel"');
-    expect(platforms).toContain("Twitch chat channel");
+    expect(platforms).toContain("Chat channel");
     expect(platforms).toContain('aria-label="Log in to Twitch"');
     expect(platforms).toContain(">Log in<");
     expect(platforms).toContain('data-setting="youtubeChannelId"');
     expect(platforms).toContain("YouTube channel ID");
-    expect(platforms).toContain("Find your channel ID in YouTube Studio.");
-    expect(platforms).toContain("sending chat requires connecting Google on the Bot tab.");
+    expect(platforms).toContain("Paste a channel link or ID.");
+    expect(platforms).toContain("Reading chat works before you connect Google.");
     expect(platforms).not.toContain("youtube.force-ssl");
     expect(platforms).toContain('data-testid="kick-settings"');
     expect(platforms).toContain('data-testid="kick-relay-status"');
     expect(platforms).toContain("No relay configured");
-    expect(platforms).toContain("Stream Cleric hosting is not available yet");
+    expect(platforms).toContain("You run the relay yourself for now.");
+    expect(platforms).toContain("What Kick can do");
     expect(platforms).toContain(KICK_RELAY_DOCS_URL);
     expect(platforms).toContain('data-setting="kickRelayUrl"');
     expect(platforms).toContain('data-setting="kickRelay.secret"');
@@ -166,9 +167,11 @@ describe("settings screen sections", () => {
     expect(platforms).not.toContain('data-setting="kickClient.clientId"');
     expect(platforms).not.toContain('data-setting="overlayPort"');
 
-    expect(chat).toContain("BetterTTV global and channel emotes");
-    expect(chat).toContain("FrankerFaceZ global and channel emotes");
-    expect(chat).toContain("7TV global and channel emotes");
+    expect(chat).toContain("Extra emotes");
+    expect(chat).toContain("BetterTTV");
+    expect(chat).toContain("FrankerFaceZ");
+    expect(chat).toContain("7TV");
+    expect(chat).toContain("Choose which");
     expect(chat).toContain('data-setting="feed.emotes.bttv"');
     expect(chat).toContain('data-setting="feed.emotes.ffz"');
     expect(chat).toContain('data-setting="feed.emotes.seventv"');
@@ -178,13 +181,13 @@ describe("settings screen sections", () => {
     }
     expect(chat).not.toContain("Private mod log");
     expect(chat).toContain("Bot connection");
-    expect(chat).toContain("Embedded on this computer");
-    expect(chat).toContain("Server you run");
+    expect(chat).toContain("On this computer");
+    expect(chat).toContain("On a server I run");
     expect(chat).toContain('data-setting="botLink.mode"');
     expect(chat).toContain('data-setting="botLink.serverUrl"');
     expect(chat).toContain('data-setting="botLink.adminToken"');
     expect(chat).toContain("Save bot connection");
-    expect(chat).toContain("Admin token from the server you run");
+    expect(chat).toContain("Admin token");
     expect(chat).not.toContain("STREAMCLERIC_BOT_API_KEY");
     expect(chat).not.toContain("youtube.force-ssl");
 
@@ -196,7 +199,7 @@ describe("settings screen sections", () => {
 
     expect(alerts).toContain("Message sound");
     expect(alerts).toContain("Play a sound for new messages");
-    expect(alerts).toContain("Also play for notices");
+    expect(alerts).toContain("Also play for follows, subs, and raids");
     expect(alerts).toContain('data-setting="chatAlert.enabled"');
     expect(alerts).toContain('data-setting="chatAlert.notices"');
     expect(alerts).toContain('data-setting="chatAlert.volume"');
@@ -205,8 +208,7 @@ describe("settings screen sections", () => {
     expect(alerts).toContain("Output device");
     expect(alerts).toContain("System default");
     expect(alerts).toContain("Refresh devices");
-    expect(alerts).toContain("exclude Stream Cleric from OBS Desktop Audio");
-    expect(alerts).toContain("does not move TTS or redeem alerts");
+    expect(alerts).toContain("Pick a device OBS is not recording");
     expect(alerts).toContain("Test sound");
     expect(alerts).toContain("Choose sound");
     expect(alerts).toContain("Use built-in chime");
@@ -218,21 +220,21 @@ describe("settings screen sections", () => {
     expect(tips).toContain("FOURTHWALL_WEBHOOK_SECRET");
     expect(tips).toContain("/webhooks/kofi");
     expect(tips).toContain("/webhooks/fourthwall");
-    expect(tips).toContain("Not available yet");
-    expect(tips).toContain("a verified payment becomes an action");
-    expect(tips).toContain("48 hours");
+    expect(tips).not.toContain("Not available yet");
+    expect(tips).toContain("can trigger actions");
+    expect(tips).toContain("two days");
     expect(tips).not.toContain("does not turn those payments into actions yet");
     expect(tips).not.toContain("data-setting");
     expect(tips).not.toContain('type="password"');
     expect(alerts).toContain('id="settings-actions-enabled"');
-    expect(alerts).toContain("Enable actions");
+    expect(alerts).toContain("Run actions");
     const actionsToggle = alerts.match(/id="settings-actions-enabled"[^>]*/)?.[0] ?? "";
     expect(actionsToggle).not.toContain("data-setting");
     expect(tabs).not.toContain('id="tab-actions"');
 
     expect(moderation).toContain('data-setting="feed.modLog"');
-    expect(moderation).toContain("Private mod log");
-    expect(moderation).toContain("never posted to chat");
+    expect(moderation).toContain("Mod log");
+    expect(moderation).toContain("Never posted to chat");
 
     expect(app).toContain('data-testid="settings-version"');
     expect(app).toContain("0.14.2");
@@ -245,15 +247,15 @@ describe("settings screen sections", () => {
     expect(app).toContain("YouTube memberships and Super Chat");
     expect(app).not.toContain("The JWT is stored");
 
-    expect(advanced).toContain("Tokens stay in the config folder");
+    expect(advanced).not.toContain("Tokens stay in the config folder");
     expect(advanced).toContain("STREAMCLERIC_BOT_API_KEY");
     expect(advanced).toContain('data-testid="settings-client-id"');
     expect(advanced).toContain('data-setting="twitchClientId"');
     expect(advanced).toContain("Twitch client ID");
     expect(advanced).toContain("Register the Twitch app");
     expect(advanced).toContain("Open Twitch developer console");
-    expect(advanced).toContain("Permissions on the consent screen");
-    expect(advanced).toContain("device code flow");
+    expect(advanced).toContain("What Twitch will ask you to allow");
+    expect(advanced).toContain("never asks for a Twitch client secret");
     expect(advanced).toContain("An older login can be missing the moderator read scopes");
     expect(advanced).not.toMatch(/before 0\.\d+/);
     expect(advanced).not.toContain("0.8.0");
@@ -261,8 +263,8 @@ describe("settings screen sections", () => {
     expect(app).toContain('data-setting="appearance"');
     expect(app).toContain('value="light"');
     expect(app).toContain('value="system"');
-    expect(app).toContain("navy desk");
-    expect(app).toContain("off-white");
+    expect(app).not.toContain("navy desk");
+    expect(app).toContain("Dark");
     const darkChoice = inputWithValue(app, "dark");
     const lightChoice = inputWithValue(app, "light");
     const systemChoice = inputWithValue(app, "system");
@@ -310,7 +312,7 @@ describe("settings screen sections", () => {
     const platforms = section(signedIn, "platforms");
     expect(platforms).toContain("Logged in as");
     expect(platforms).toContain("examplechannel");
-    expect(platforms).toContain("This login is missing a permission. Log out and log in again to grant it.");
+    expect(platforms).toContain("Log in again to allow the missing permission.");
     expect(platforms).not.toContain("Reconnect Twitch to enable cheer events.");
     expect(platforms).not.toContain("Reconnect Twitch to read channel point rewards.");
     expect(platforms).not.toContain("moderator:read:followers");
@@ -324,7 +326,7 @@ describe("settings screen sections", () => {
     const signedIn = htmlFor(settings, { ...LOGGED_IN, missingScopes: ["bits:read"] });
     const platforms = section(signedIn, "platforms");
     expect(platforms).toContain('data-testid="twitch-cheer-scope"');
-    expect(platforms).toContain("Reconnect Twitch to enable cheer events. Chat, redeems, and moderation keep working until you do.");
+    expect(platforms).toContain("Log in again to show cheers. Chat still works.");
     expect(platforms).not.toContain("This login is missing a permission. Log out and log in again to grant it.");
     expect(platforms).not.toContain('data-testid="twitch-redeem-scope"');
     expect(platforms).toContain('aria-label="Log out of Twitch"');
@@ -334,7 +336,7 @@ describe("settings screen sections", () => {
     const signedIn = htmlFor(settings, { ...LOGGED_IN, missingScopes: ["channel:read:redemptions"] });
     const platforms = section(signedIn, "platforms");
     expect(platforms).toContain('data-testid="twitch-redeem-scope"');
-    expect(platforms).toContain("Reconnect Twitch to read channel point rewards. Chat and moderation keep working until you do.");
+    expect(platforms).toContain("Log in again to read channel points. Chat still works.");
     expect(platforms).not.toContain("This login is missing a permission. Log out and log in again to grant it.");
     expect(platforms).toContain('aria-label="Log out of Twitch"');
   });
@@ -370,8 +372,8 @@ describe("settings screen sections", () => {
   });
 
   it("keeps both optional counts off until the streamer turns one on", async () => {
-    expect(html).toContain("Read Twitch subscriber count");
-    expect(html).toContain("Read YouTube member count");
+    expect(html).toContain("Show subscriber count");
+    expect(html).toContain("Show member count");
     expect(html).toContain('data-setting="optionalCounts.twitchSubs"');
     expect(html).toContain('data-setting="optionalCounts.youtubeMembers"');
     expect(html).not.toContain("Subscriber count needs permission");
@@ -383,7 +385,7 @@ describe("settings screen sections", () => {
       await loadSettings({ optionalCounts: { twitchSubs: true, youtubeMembers: false } }),
       { ...LOGGED_IN, scopes: [] },
     );
-    expect(twitch).toContain("Subscriber count needs permission to read your subscriber list. Everything else keeps working until you allow it.");
+    expect(twitch).toContain("Twitch will ask to see your subscriber list. Chat keeps working if you say no.");
     expect(twitch).toContain(">Allow<");
     expect(twitch).not.toContain("Member count needs permission");
 
@@ -397,7 +399,7 @@ describe("settings screen sections", () => {
       await loadSettings({ optionalCounts: { twitchSubs: false, youtubeMembers: true } }),
       AUTH,
     );
-    expect(youtube).toContain("Member count needs permission to read your channel members. Everything else keeps working until you allow it.");
+    expect(youtube).toContain("YouTube will ask to see your members. Chat keeps working if you say no.");
     expect(youtube).not.toContain("Subscriber count needs permission");
 
     const errored = htmlFor(
@@ -405,7 +407,7 @@ describe("settings screen sections", () => {
       AUTH,
       { twitch: "none", youtube: "error" },
     );
-    expect(errored).toContain("YouTube did not return a member count. Turning memberships on in Studio is not enough unless YouTube has allowed this app to read the member list.");
+    expect(errored).toContain("YouTube did not return a member count.");
   });
 });
 

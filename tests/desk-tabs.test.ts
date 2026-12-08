@@ -46,15 +46,14 @@ describe("desk tab rules", () => {
     expect(tabInBar(defaultTabs(), BOTH, "actions")).toBe(false);
     expect(tabInBar(defaultTabs(), BOTH, "actions", { actions: true })).toBe(true);
     expect(DESK_TABS[0]).toMatchObject({ label: "Chat", view: "desk", locked: true });
-    expect(DESK_TABS.find((tab) => tab.id === "redeems")).toMatchObject({ label: "Redeems", view: "redeems", platform: "twitch" });
-    expect(DESK_TABS.find((tab) => tab.id === "sound-timers")).toMatchObject({ label: "Sound Timers", view: "sound-timers", locked: false });
+    expect(DESK_TABS.find((tab) => tab.id === "redeems")).toMatchObject({ label: "Channel points", view: "redeems", platform: "twitch" });
+    expect(DESK_TABS.find((tab) => tab.id === "sound-timers")).toMatchObject({ label: "Background sounds", view: "sound-timers", locked: false });
     expect(DESK_TABS.find((tab) => tab.id === "overlay")).toMatchObject({ label: "Overlay", view: "chat" });
     expect(defaultTabs()).toEqual({ hidden: [] });
-    expect(TABS_SUMMARY).toMatch(/Chat always stays/);
-    expect(TABS_SUMMARY).toMatch(/Settings stays too/);
-    expect(TABS_SUMMARY).toMatch(/bot, overlays, and connections keep running/);
-    expect(tabsPlatformSummary()).toMatch(/Redeems is also hidden while Twitch is turned off/);
-    expect(tabsPlatformSummary()).toMatch(/unless it is hidden here/);
+    expect(TABS_SUMMARY).toMatch(/Chat and Settings stay/);
+    expect(TABS_SUMMARY).toMatch(/does not turn the feature off/);
+    expect(tabsPlatformSummary()).toMatch(/Channel points stays hidden while Twitch is off/);
+    expect(tabsPlatformSummary()).toMatch(/unless you also hide it here/);
     expect(CHAT_ALWAYS_NOTE).toBe("Chat always shows.");
   });
 
@@ -187,18 +186,18 @@ describe("desk tab window", () => {
     expect(html).toContain('data-testid="desk-tab-redeems"');
     expect(html.indexOf('data-testid="desk-tab-redeems"')).toBeLessThan(html.indexOf('data-testid="desk-tab-sound-timers"'));
     expect(html).toContain('data-testid="desk-tab-sound-timers"');
-    expect(html).toContain("Sound Timers");
+    expect(html).toContain("Background sounds");
     expect(html).toContain('data-testid="desk-tab-stream"');
     expect(html).toContain('data-testid="desk-tab-overlay"');
     expect(html).toContain('data-testid="desk-tab-tts"');
     expect(html).toContain('data-testid="desk-tab-bot"');
     expect(html).toContain(">Chat<");
-    expect(html).toContain("Redeems");
+    expect(html).toContain("Channel points");
     expect(html).toContain("Stream info");
     expect(html).toContain("Overlay");
-    expect(html).toContain("TTS");
+    expect(html).toContain("Speech");
     expect(html).toContain("Bot");
-    expect(html).toContain("Right-click to hide");
+    expect(html).not.toContain("Right-click to hide");
     expect(html).not.toContain("Hide tab");
     const chat = html.match(/<button[^>]*data-testid="desk-tab-chat"[^>]*>/)?.[0] ?? "";
     expect(chat).toContain('title="Live chat"');
@@ -264,13 +263,13 @@ describe("desk tab window", () => {
     );
     expect(html).toContain('id="settings-tabs-title">Tabs</h3>');
     expect(html).toContain(TABS_SUMMARY);
-    expect(html).toContain(tabsPlatformSummary());
+    expect(html).not.toContain(tabsPlatformSummary());
     expect(html).toContain(CHAT_ALWAYS_NOTE);
     expect(html).toMatch(/id="tab-chat"[^>]*checked/);
     expect(html).toMatch(/id="tab-chat"[^>]*disabled/);
     expect(html).toContain('id="tab-redeems"');
     expect(html).toContain('id="tab-sound-timers"');
-    expect(html).toContain("Sound Timers");
+    expect(html).toContain("Background sounds");
     expect(html).toContain('id="tab-stream"');
     expect(html).toContain('id="tab-overlay"');
     expect(html).toContain('id="tab-tts"');
@@ -303,7 +302,7 @@ describe("desk tab window", () => {
       }),
     );
     expect(shown).toContain('id="tab-actions"');
-    expect(shown).toContain("Hiding this leaves actions running.");
+    expect(shown).toContain("Hiding this does not stop them.");
   });
 });
 

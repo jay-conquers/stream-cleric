@@ -97,7 +97,7 @@ export function BotLibrary(props: {
       </section>
 
       <section className="bot-card">
-        <h3>Chat thank-yous</h3>
+        <h3>Thank viewers in chat</h3>
         <p className="form-note">
           Off until you turn one on. The bot account posts the line when that notice is shown in chat. A hidden notice, or a duplicate {brand.displayName} already dropped, does not get a thank-you. Gifted subs from the same person a few seconds apart become one line.
         </p>
@@ -126,7 +126,7 @@ export function BotLibrary(props: {
       </section>
 
       <section className="bot-card">
-        <h3>Timers</h3>
+        <h3>Chat timers</h3>
         <p className="form-note">
           A timer can run while the stream is live, while it is offline, or both. Each side has its own interval and chat-line minimum. Put one message per line and {brand.displayName} rotates through them. Live and offline come from Twitch and, when the page reader has an answer, from YouTube. YouTube only posts while that channel is live.
         </p>
@@ -195,9 +195,9 @@ export function BotLibrary(props: {
       </section>
 
       <section className="bot-card">
-        <h3>Mod log</h3>
+        <h3>Bot activity</h3>
         <ul className="tts-recent">
-          {state.log.length === 0 ? <li>No bot actions yet.</li> : null}
+          {state.log.length === 0 ? <li>No bot activity yet.</li> : null}
           {state.log.slice().reverse().map((entry, index) => (
             <li key={`${entry.t}-${index}`}>
               <strong>{entry.action}</strong> <em>{entry.user}</em>

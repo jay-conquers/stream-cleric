@@ -18,7 +18,7 @@ export function SoundTimersView({
   if (!state) {
     return (
       <section className="sound-timers" data-testid="sound-timers">
-        <h2>Sound Timers</h2>
+        <h2>Background sounds</h2>
         <p className="count">Loading sound timers…</p>
       </section>
     );
@@ -29,7 +29,7 @@ export function SoundTimersView({
     <section className="sound-timers" data-testid="sound-timers">
       <header className="redeem-bar">
         <div>
-          <h2>Sound Timers</h2>
+          <h2>Background sounds</h2>
           <p className={state.live ? "live-pill on" : "live-pill"} data-testid="sound-timer-live">
             {state.live ? "Live" : "Not live"}
           </p>
@@ -366,6 +366,6 @@ async function run(onError: (message: string) => void, action: () => Promise<voi
     onError("");
     await action();
   } catch (err) {
-    onError(err instanceof Error ? err.message : "That did not work.");
+    onError(err instanceof Error ? err.message : "Could not save that sound.");
   }
 }

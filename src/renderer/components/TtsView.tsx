@@ -92,7 +92,7 @@ export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: rea
     <section className="tts-page">
       <header className="redeem-bar">
         <div>
-          <h2>Text-to-speech</h2>
+          <h2>Speech</h2>
           <p>
             {panel.mode === "builtin"
               ? "Built-in speech. One OBS browser source at /overlay plays the audio and the text card. Set the card and the overlay speech volume here. /overlay/tts is optional."
@@ -786,7 +786,7 @@ function BuiltinFields({
         disabled={busy}
         onChange={(events) => void run(() => api()!.saveTtsSettings({ events }))}
       >
-        Read selected thank-you lines
+        Read thank-yous out loud
       </CheckRow>
       {(["follow", "sub", "resub", "subgift", "raid", "cheer", "redemption", "superchat", "stream-online", "stream-offline"] as const).map((kind) => (
         <div key={kind}>

@@ -4,7 +4,7 @@ import type { SettingsPatch } from "../../shared/api";
 import { brand } from "../../shared/brand";
 import { NOTICE_LABELS, type FeedToggles, type NoticeKind } from "../../shared/feed-toggles";
 import { defaultChatAlert, type ChatAlertSettings } from "../../shared/chat-alert";
-import { TABS_SUMMARY, setTabShown, tabsPlatformSummary } from "../../shared/desk-tabs";
+import { TABS_SUMMARY, setTabShown } from "../../shared/desk-tabs";
 import { isPlatformEnabled, enableKick, requestPlatformToggle } from "../../shared/platform/selection";
 import { donationWebhookUrls, kickRelayStatus } from "../../shared/kick/protocol";
 import { KICK_RELAY_DOCS_URL } from "../../shared/kick/docs";
@@ -46,24 +46,43 @@ function Field({ id, label, hint, children }: { id: string; label: string; hint?
   );
 }
 
+const TWITCH_NOTICES = ["sub", "resub", "subgift", "raid", "cheer", "follow", "watch-streak", "mod-anniversary", "redemption"] as const;
+const YOUTUBE_NOTICES = ["superchat", "supersticker", "membership", "gifted-membership", "milestone"] as const;
+const EITHER_NOTICES = ["stream-online", "stream-offline"] as const;
+
+function noticeGroups(twitchOn: boolean, youtubeOn: boolean): { label: string; items: { key: NoticeKind; label: string }[] }[] {
+  const byKey = new Map(NOTICE_LABELS.map((item) => [item.key, item]));
+  const take = (keys: readonly NoticeKind[]) => keys.flatMap((key) => {
+    const item = byKey.get(key);
+    return item ? [item] : [];
+  });
+  const groups = [
+    twitchOn ? { label: "Twitch", items: take(TWITCH_NOTICES) } : null,
+    youtubeOn ? { label: "YouTube", items: take(YOUTUBE_NOTICES) } : null,
+    { label: "Either", items: take(EITHER_NOTICES) },
+  ];
+  return groups.filter((group): group is { label: string; items: { key: NoticeKind; label: string }[] } => group !== null && group.items.length > 0);
+}
+
 function TipsSetup({ relayUrl }: { relayUrl: string }) {
   const urls = donationWebhookUrls(relayUrl);
   return (
     <>
-      <p className="count">
-        Ko-fi and Fourthwall can notify the relay you run. This window does not store their tokens. When actions are on, and the relay address and secret are set under Platforms, a verified payment becomes an action.
-      </p>
-      <h4>Ko-fi</h4>
-      <p>1. On the relay, set KOFI_VERIFICATION_TOKEN to the token Ko-fi shows. Leave it on the relay. Do not paste it here.</p>
-      <p>2. In Ko-fi, set the webhook URL to {urls.kofi || "https://<your relay host>/webhooks/kofi"}.</p>
-      <p>3. Ko-fi retries until it gets HTTP 200. Donations are kept. A first subscription payment is kept. Shop orders and commissions are accepted and ignored.</p>
-      <h4>Fourthwall</h4>
-      <p>1. On the relay, set FOURTHWALL_WEBHOOK_SECRET to the shop webhook secret. Leave it on the relay. Do not paste it here.</p>
-      <p>2. In Fourthwall, add a donation webhook to {urls.fourthwall || "https://<your relay host>/webhooks/fourthwall"}.</p>
-      <p>3. Only a completed donation is kept. The signature is checked. The email is not kept.</p>
-      <h4>StreamElements and Streamlabs</h4>
-      <p>Not available yet. There is no token field and no connect button.</p>
-      <p className="count">{brand.displayName} listens on its own connection while actions are on. A repeat within 48 hours is ignored. The relay still keeps a payment in memory for 10 minutes if this window was closed.</p>
+      <h4>Donations</h4>
+      <p className="count">Ko-fi and Fourthwall can trigger actions. Their secrets stay on the relay.</p>
+      <details className="more-disclosure">
+        <summary>Ko-fi</summary>
+        <p>1. Put Ko-fi’s token on the relay, not here. The relay setting is KOFI_VERIFICATION_TOKEN.</p>
+        <p>2. In Ko-fi, set the webhook URL to {urls.kofi || "https://<your relay host>/webhooks/kofi"}.</p>
+        <p>3. Donations are kept. A first subscription payment is kept. Shop orders and commissions are ignored.</p>
+      </details>
+      <details className="more-disclosure">
+        <summary>Fourthwall</summary>
+        <p>1. Put the shop secret on the relay, not here. The relay setting is FOURTHWALL_WEBHOOK_SECRET.</p>
+        <p>2. In Fourthwall, add a donation webhook to {urls.fourthwall || "https://<your relay host>/webhooks/fourthwall"}.</p>
+        <p>3. Only a completed donation is kept. The email is not kept.</p>
+      </details>
+      <p className="count">Repeats within two days are ignored.</p>
     </>
   );
 }
@@ -385,7 +404,7 @@ export function SettingsView({
           >
             <SettingsSection id="platforms">
               <p className="count">
-                Choose the platforms you stream on. At least one stays on. Turning one off hides it and stops its connection. Logins and settings stay saved.
+                At least one stays on. Turning one off stops its connection. Logins stay saved.
               </p>
               <div data-setting="platforms">
                 <PlatformPicker selection={settings.platforms} onToggle={(id, on) => void changePlatform(id, on)} />
@@ -394,13 +413,13 @@ export function SettingsView({
               {twitchOn ? (
                 <div className="settings-block">
                   <h4>Twitch</h4>
-                  <Field id="settings-twitch-channel" label="Twitch chat channel">
+                  <Field id="settings-twitch-channel" label="Chat channel">
                     <input
                       id="settings-twitch-channel"
                       data-setting="twitchChannel"
                       value={channel}
                       spellCheck={false}
-                      placeholder="Leave blank to use the signed-in channel"
+                      placeholder="Blank uses the account you logged in with"
                       onChange={(event) => {
                         setChannel(event.target.value);
                         setSaved(false);
@@ -416,16 +435,16 @@ export function SettingsView({
                         </p>
                         {auth.missingScopes.includes("bits:read") && (
                           <p className="form-error" data-testid="twitch-cheer-scope">
-                            Reconnect Twitch to enable cheer events. Chat, redeems, and moderation keep working until you do.
+                            Log in again to show cheers. Chat still works.
                           </p>
                         )}
                         {auth.missingScopes.includes("channel:read:redemptions") && (
                           <p className="form-error" data-testid="twitch-redeem-scope">
-                            Reconnect Twitch to read channel point rewards. Chat and moderation keep working until you do.
+                            Log in again to read channel points. Chat still works.
                           </p>
                         )}
                         {auth.missingScopes.some((scope) => scope !== "bits:read" && scope !== "channel:read:redemptions") && (
-                          <p className="form-error">This login is missing a permission. Log out and log in again to grant it.</p>
+                          <p className="form-error">Log in again to allow the missing permission.</p>
                         )}
                         <button type="button" className="ghost" aria-label="Log out of Twitch" onClick={onLogout}>
                           Log out
@@ -434,7 +453,7 @@ export function SettingsView({
                     ) : (
                       <>
                         <p>Not signed in.</p>
-                        {!clientId.trim() ? <p className="count">Add a Twitch client ID under Advanced before logging in.</p> : null}
+                        {!clientId.trim() ? <p className="count">Add your Twitch client ID to log in.</p> : null}
                         <button type="button" className="primary" aria-label="Log in to Twitch" onClick={onLogin} disabled={!clientId.trim()}>
                           Log in
                         </button>
@@ -449,7 +468,7 @@ export function SettingsView({
                       void onSave({ optionalCounts: { ...settings.optionalCounts, twitchSubs: on } });
                     }}
                   >
-                    Read Twitch subscriber count
+                    Show subscriber count
                   </CheckRow>
                   {twitchCountNote ? <OptionalCountPrompt note={twitchCountNote} onAllow={onAllowCount} /> : null}
                 </div>
@@ -461,14 +480,14 @@ export function SettingsView({
                   <Field
                     id="settings-youtube-channel"
                     label="YouTube channel ID"
-                    hint="Leave blank to skip YouTube chat. Find your channel ID in YouTube Studio. Reading chat works without signing in; sending chat requires connecting Google on the Bot tab."
+                    hint="Paste a channel link or ID. Reading chat works before you connect Google."
                   >
                     <input
                       id="settings-youtube-channel"
                       data-setting="youtubeChannelId"
                       value={youtube}
                       spellCheck={false}
-                      placeholder="UCxxxxxxxxxxxxxxxxxxxxxx"
+                      placeholder="Channel link or ID"
                       onChange={(event) => {
                         setYoutube(event.target.value);
                         setSaved(false);
@@ -483,7 +502,7 @@ export function SettingsView({
                       void onSave({ optionalCounts: { ...settings.optionalCounts, youtubeMembers: on } });
                     }}
                   >
-                    Read YouTube member count
+                    Show member count
                   </CheckRow>
                   {youtubeCountNote ? <OptionalCountPrompt note={youtubeCountNote} onAllow={onAllowCount} /> : null}
                 </div>
@@ -500,7 +519,7 @@ export function SettingsView({
                     })}
                   </p>
                   <p className="count">
-                    Chat and events need a relay. {brand.displayName} hosting is not available yet.{" "}
+                    You run the relay yourself for now.{" "}
                     <a
                       href={KICK_RELAY_DOCS_URL}
                       onClick={(event) => {
@@ -583,10 +602,14 @@ export function SettingsView({
                     )}
                   </div>
                   <p className="count">
-                    {kickDesk?.loggedIn ? `Signed in as ${kickDesk.account || "your Kick account"}.` : "Not signed in."} Kick posts as this account. A separate bot account, channel-point redeems, follow age, and shoutouts are not available on Kick.
+                    {kickDesk?.loggedIn ? `Signed in as ${kickDesk.account || "your Kick account"}.` : "Not signed in."}{" "}
+                    <details className="more-disclosure">
+                      <summary>What Kick can do</summary>
+                      <p>Kick posts as this account. A separate bot account, channel points, follow age, and shoutouts are not available on Kick.</p>
+                    </details>
                   </p>
                   {kickDesk?.loggedIn && !kickDesk.scopes.includes("channel:write") ? (
-                    <p className="form-error">Log out and log in again to edit the Kick title and category. Chat keeps working.</p>
+                    <p className="form-error">Log in again to edit the Kick title. Chat still works.</p>
                   ) : null}
                 </div>
               ) : null}
@@ -594,38 +617,53 @@ export function SettingsView({
 
             <SettingsSection id="chat">
               <h4>Emotes</h4>
-              <p className="count">Twitch and YouTube emotes in a message always show. These switches add the extra emote sets. They start on.</p>
-              <CheckRow id="settings-emote-bttv" setting="feed.emotes.bttv" checked={feed.emotes.bttv} onChange={(checked) => setEmote("bttv", checked)}>
-                BetterTTV global and channel emotes
+              <CheckRow
+                id="settings-emote-extra"
+                checked={feed.emotes.bttv && feed.emotes.ffz && feed.emotes.seventv}
+                onChange={(checked) => {
+                  setEmote("bttv", checked);
+                  setEmote("ffz", checked);
+                  setEmote("seventv", checked);
+                }}
+              >
+                Extra emotes
               </CheckRow>
-              <CheckRow id="settings-emote-ffz" setting="feed.emotes.ffz" checked={feed.emotes.ffz} onChange={(checked) => setEmote("ffz", checked)}>
-                FrankerFaceZ global and channel emotes
-              </CheckRow>
-              <CheckRow id="settings-emote-seventv" setting="feed.emotes.seventv" checked={feed.emotes.seventv} onChange={(checked) => setEmote("seventv", checked)}>
-                7TV global and channel emotes
-              </CheckRow>
+              <details className="more-disclosure">
+                <summary>Choose which</summary>
+                <CheckRow id="settings-emote-bttv" setting="feed.emotes.bttv" checked={feed.emotes.bttv} onChange={(checked) => setEmote("bttv", checked)}>
+                  BetterTTV
+                </CheckRow>
+                <CheckRow id="settings-emote-ffz" setting="feed.emotes.ffz" checked={feed.emotes.ffz} onChange={(checked) => setEmote("ffz", checked)}>
+                  FrankerFaceZ
+                </CheckRow>
+                <CheckRow id="settings-emote-seventv" setting="feed.emotes.seventv" checked={feed.emotes.seventv} onChange={(checked) => setEmote("seventv", checked)}>
+                  7TV
+                </CheckRow>
+              </details>
 
               <h4>Notices</h4>
-              <p className="count">Each kind can be hidden. Turning one off removes it from this chat view.</p>
-              <div className="toggle-grid">
-                {NOTICE_LABELS.map((item) => (
-                  <CheckRow
-                    key={item.key}
-                    id={`settings-notice-${item.key}`}
-                    setting={`feed.notices.${item.key}`}
-                    checked={feed.notices[item.key]}
-                    onChange={(checked) => setNotice(item.key, checked)}
-                  >
-                    {item.label}
-                  </CheckRow>
-                ))}
-              </div>
+              {noticeGroups(twitchOn, youtubeOn).map((group) => (
+                <div key={group.label} className="toggle-grid" data-notice-group={group.label}>
+                  <h4>{group.label}</h4>
+                  {group.items.map((item) => (
+                    <CheckRow
+                      key={item.key}
+                      id={`settings-notice-${item.key}`}
+                      setting={`feed.notices.${item.key}`}
+                      checked={feed.notices[item.key]}
+                      onChange={(checked) => setNotice(item.key, checked)}
+                    >
+                      {item.label}
+                    </CheckRow>
+                  ))}
+                </div>
+              ))}
 
               {allows(api()?.capabilities, "botLink") ? (
               <>
               <h4>Bot connection</h4>
               <p className="count">
-                Embedded runs the bot on this computer. Server controls a bot you host and does not start a second copy. The address must be https. A server on this computer can use http://localhost.
+                On a server I run uses a bot you host. It does not start a second bot here.
               </p>
               <Field id="settings-bot-mode" label="Mode">
                 <select
@@ -635,8 +673,8 @@ export function SettingsView({
                   onKeyDown={blockEnter}
                   onChange={(event) => setBotMode(event.target.value === "server" ? "server" : "embedded")}
                 >
-                  <option value="embedded">Embedded on this computer</option>
-                  <option value="server">Server you run</option>
+                  <option value="embedded">On this computer</option>
+                  <option value="server">On a server I run</option>
                 </select>
               </Field>
               <Field id="settings-bot-url" label="Server URL">
@@ -659,7 +697,7 @@ export function SettingsView({
                   autoComplete="off"
                   onKeyDown={blockEnter}
                   onChange={(event) => setBotToken(event.target.value)}
-                  placeholder={botTokenSet ? "A token is saved. Type a new one to replace it." : "Admin token from the server you run"}
+                  placeholder={botTokenSet ? "Saved. Type a new one to replace it." : "Admin token"}
                   spellCheck={false}
                 />
               </Field>
@@ -673,7 +711,6 @@ export function SettingsView({
 
             <SettingsSection id="tabs">
               <p className="count">{TABS_SUMMARY}</p>
-              <p className="count">{tabsPlatformSummary()}</p>
               <div data-setting="tabs">
                 <TabPicker tabs={settings.tabs} platforms={settings.platforms} actionsEnabled={actionsEnabled} onToggle={(id, shown) => void changeTab(id, shown)} />
               </div>
@@ -681,9 +718,6 @@ export function SettingsView({
 
             <SettingsSection id="alerts">
               <h4>Message sound</h4>
-              <p className="count">
-                A short chime for new viewer messages. It stays off until you turn it on, and it still plays while this window is in the background. Your own messages, the bot, notices, and chat history do not play it. This chime stays in the app. It is not played on the overlay.
-              </p>
               <CheckRow
                 id="settings-alert-enabled"
                 setting="chatAlert.enabled"
@@ -695,6 +729,8 @@ export function SettingsView({
               >
                 Play a sound for new messages
               </CheckRow>
+              {alert.enabled ? (
+              <>
               <CheckRow
                 id="settings-alert-notices"
                 setting="chatAlert.notices"
@@ -704,7 +740,7 @@ export function SettingsView({
                   setAlert((current) => ({ ...current, notices: checked }));
                 }}
               >
-                Also play for notices
+                Also play for follows, subs, and raids
               </CheckRow>
               <Field id="settings-alert-volume" label="Volume" hint={`${Math.round(alert.volume * 100)}%`}>
                 <input
@@ -785,14 +821,16 @@ export function SettingsView({
                   </button>
                 ) : null}
               </div>
+              </>
+              ) : null}
               <h4>Actions</h4>
               <p className="count">
-                Follows, cheers, redeems, and commands can post in chat or play on the alert overlay. This stays off until you turn it on.
+                Follows, cheers, channel points, and commands can talk or play on stream. Off until you turn it on.
               </p>
               <CheckRow id="settings-actions-enabled" checked={actionsEnabled} onChange={(checked) => onActions?.(checked)}>
-                Enable actions
+                Run actions
               </CheckRow>
-              {actionsPaused ? <p className="count">Actions paused because too many ran in one minute. Turn them on again when you are ready.</p> : null}
+              {actionsPaused ? <p className="count">Paused after too many in one minute.</p> : null}
             </SettingsSection>
 
             <SettingsSection id="tips">
@@ -800,9 +838,9 @@ export function SettingsView({
             </SettingsSection>
 
             <SettingsSection id="moderation">
-              <p className="count">Records timeouts, bans, deletes, and mode changes in this window. It is never posted to chat or drawn on an overlay.</p>
+              <p className="count">Saved on this computer only. Never posted to chat or shown on stream.</p>
               <CheckRow id="settings-mod-log" setting="feed.modLog" checked={feed.modLog} onChange={(checked) => patchFeed({ modLog: checked })}>
-                Private mod log
+                Mod log
               </CheckRow>
             </SettingsSection>
 
@@ -831,9 +869,6 @@ export function SettingsView({
                   </label>
                 ))}
               </fieldset>
-              <p className="count">
-                Dark is the navy desk. Light is off-white, with blue buttons and gold highlights. Match system follows this computer and updates when the computer does.
-              </p>
               <p>
                 Version <span data-testid="settings-version">{version}</span>
               </p>
@@ -850,8 +885,10 @@ export function SettingsView({
 
             <SettingsSection id="advanced">
               <h4>This computer</h4>
-              <p className="count">Tokens stay in the config folder for this account and are never shown here.</p>
-              <p className="count">If you run the bot on a server, the admin token is the same value as {brand.envPrefix}_BOT_API_KEY.</p>
+              <details className="more-disclosure">
+                <summary>Server bot</summary>
+                <p className="count">If you run the bot on a server, the admin token is the same value as {brand.envPrefix}_BOT_API_KEY.</p>
+              </details>
 
               {twitchOn ? (
                 <div className="settings-block register">
@@ -885,11 +922,9 @@ export function SettingsView({
                   <button type="button" className="ghost" onClick={onOpenConsole}>
                     Open Twitch developer console
                   </button>
-                  <p className="count">
-                    The redirect URL is required by the console even though the device code is not sent there. A public client has no secret, which is what a desktop app can safely store.
-                  </p>
-                  <p className="count">Login uses the device code flow. {brand.displayName} never asks for a client secret.</p>
-                  <h4>Permissions on the consent screen</h4>
+                  <p className="count">{brand.displayName} never asks for a Twitch client secret.</p>
+                  <details className="more-disclosure">
+                    <summary>What Twitch will ask you to allow</summary>
                   <ul className="scope-list">
                     {TWITCH_SCOPE_REASONS.map(([scope, reason]) => (
                       <li key={scope}>
@@ -898,6 +933,7 @@ export function SettingsView({
                       </li>
                     ))}
                   </ul>
+                  </details>
                   <p className="count">
                     An older login can be missing the moderator read scopes, user:read:chat, moderator:read:followers, bits:read, or channel:read:redemptions. Log in again and approve the new prompt. Chat and moderation keep working before you do. Redeems wait until channel:read:redemptions is granted. Twitch only lets an app manage rewards it created. Listing rewards also accepts channel:manage:redemptions.
                   </p>
@@ -954,8 +990,21 @@ export function SettingsView({
               <div className="settings-block">
                 <h4>Overlay</h4>
                 <p className="count">
-                  Add one OBS browser source for http://127.0.0.1:{port || "4777"}/overlay. Speech, alerts, and Sound Timers each have a volume slider in the app. OBS keeps that source's fader. /overlay/chat and /overlay/alerts keep working for sources you already added.
+                  OBS browser source: http://127.0.0.1:{port || "4777"}/overlay
                 </p>
+                <details className="more-disclosure">
+                  <summary>Other addresses</summary>
+                  <p>http://127.0.0.1:{port || "4777"}/overlay/chat</p>
+                  <p>http://127.0.0.1:{port || "4777"}/overlay/alerts</p>
+                  <p>http://127.0.0.1:{port || "4777"}/overlay/tts</p>
+                  <p>Add ?layer=chat or ?layer=alerts, or ?preset=vertical, on /overlay.</p>
+                </details>
+                <details className="more-disclosure">
+                  <summary>Sound file</summary>
+                  <p className="count" data-setting="chatAlert.soundPath" data-testid="settings-sound-path">
+                    {alert.soundPath ? alert.soundPath : "Using the built-in chime."}
+                  </p>
+                </details>
                 <Field
                   id="settings-overlay-port"
                   label="Overlay port"
@@ -974,12 +1023,6 @@ export function SettingsView({
                 </Field>
               </div>
 
-              <div className="settings-block">
-                <h4>Sound file</h4>
-                <p className="count" data-setting="chatAlert.soundPath" data-testid="settings-sound-path">
-                  {alert.soundPath ? `Custom sound file: ${alert.soundPath}` : "Using the built-in chime."}
-                </p>
-              </div>
             </SettingsSection>
 
             <div className="settings-savebar">

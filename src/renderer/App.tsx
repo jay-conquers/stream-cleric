@@ -58,7 +58,7 @@ export function FileNotice({ notices, onHide }: { notices: string[]; onHide: () 
         <p key={text}>{text}</p>
       ))}
       <button type="button" className="ghost" onClick={onHide}>
-        Hide this notice
+        Hide
       </button>
     </div>
   );
@@ -356,7 +356,7 @@ export function App() {
   const youtubeOn = isPlatformEnabled(settings.platforms, "youtube");
   const kickOn = isPlatformEnabled(settings.platforms, "kick");
   const shownChannel = twitchOn ? settings.twitchChannel || auth.login || "" : "";
-  const channelLabel = shownChannel ? `#${shownChannel}` : youtubeOn && settings.youtubeChannelId ? "YouTube" : "No channel";
+  const channelLabel = shownChannel ? `#${shownChannel}` : youtubeOn && settings.youtubeChannelId ? "YouTube" : "Not signed in";
   const youtubeTitle = status.youtube.title ? ` · ${status.youtube.title}` : "";
   const enabledIds = settings.platforms.enabled;
 
@@ -453,9 +453,9 @@ export function App() {
 
       {banner && twitchOn && !auth.clientIdSet && shownView === "desk" && (
         <div className="banner">
-          <p>Add a Twitch client ID under Settings → Advanced to edit stream info and send chat. The combined feed works before you log in.</p>
+          <p>Finish Twitch setup to edit the title and send chat. Reading chat already works.</p>
           <button type="button" onClick={() => setBanner(false)}>
-            Dismiss
+            Hide
           </button>
         </div>
       )}

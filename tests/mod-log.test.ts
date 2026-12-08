@@ -37,21 +37,21 @@ describe("mod log empty state", () => {
 
     const missing = panel({ twitchMissingReadScopes: true });
     expect(missing).toContain("No moderation actions yet.");
-    expect(missing).toContain("Twitch needs a fresh login with the moderator read scopes.");
+    expect(missing).toContain("Log in again to record Twitch timeouts and bans.");
 
     const youtube = panel({ youtubeConnected: true });
     expect(youtube).toContain("No moderation actions yet.");
     expect(youtube).toContain('class="count mod-caveat"');
-    expect(youtube).toContain("YouTube only lists deletes and bans the page reader includes.");
+    expect(youtube).toContain("YouTube shows deletes and bans from this live chat.");
 
     const filled = panel({ actions: [action], youtubeConnected: true, twitchMissingReadScopes: true });
     expect(filled).not.toContain("No moderation actions yet.");
     expect(filled).toContain("Example timed out Viewer for 10m on Twitch.");
-    expect(filled).toContain("fresh login");
-    expect(filled).toContain("page reader");
+    expect(filled).toContain("Log in again to record Twitch timeouts and bans.");
+    expect(filled).toContain("this live chat");
 
     const off = panel({ enabled: false, twitchMissingReadScopes: true, youtubeConnected: true });
-    expect(off).toContain("The mod log is off.");
+    expect(off).toContain("Mod log is off.");
     expect(off).not.toContain("No moderation actions yet.");
     expect(off).not.toContain("page reader");
   });
