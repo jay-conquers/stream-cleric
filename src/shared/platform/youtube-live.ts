@@ -1,7 +1,8 @@
 import { colorForName } from "../emote-url";
 import { redactError } from "../redact";
 import type { ChatMessage } from "../types";
-import type { YoutubeLiveSnapshot } from "./youtube-api";
+import { isYoutubeNotLive, type YoutubeLiveSnapshot } from "./youtube-api";
+import { createRepeatGate, YOUTUBE_REPEAT_LOG_MS } from "../repeat-gate";
 
 /**
  * YouTube has no push for "broadcast started" or "broadcast ended".
@@ -135,6 +136,7 @@ export class YoutubeLiveWatch {
   private paused = false;
   private errors = 0;
   private notedSkip = false;
+  private readonly repeat = createRepeatGate(YOUTUBE_REPEAT_LOG_MS);
 
   constructor(
     private readonly deps: {
@@ -237,10 +239,17 @@ export class YoutubeLiveWatch {
       delay = youtubeLivePollDelay({ remaining: safeRemaining(this.deps.remaining), paused: false, errors: 0 });
     } catch (err) {
       if (this.stopped || generation !== this.generation) return;
+      if (isYoutubeNotLive(err)) {
+        delay = youtubeLivePollDelay({ remaining: safeRemaining(this.deps.remaining), paused: false, errors: 0 });
+        return;
+      }
       const quota = isQuotaFailure(err);
       this.errors += 1;
       if (quota) this.paused = true;
-      this.deps.log.error("youtube live watch failed", { message: redactError(err) });
+      const message = redactError(err);
+      if (this.repeat.allow(`youtube live watch failed\n${message}`)) {
+        this.deps.log.error("youtube live watch failed", { message });
+      }
       delay = youtubeLivePollDelay({
         remaining: safeRemaining(this.deps.remaining),
         paused: this.paused,

@@ -1,11 +1,12 @@
 import type { BotPlatform, HookSubject, LoginPromptView, PlatformAccountCard, PlatformFacts } from "../../../../src/shared/platform/bot-platform.ts";
 import { normalizeYoutubeReaderMessage } from "../../../../src/shared/platform/normalize.ts";
-import { isChatClosedError, isQuotaError, YoutubeDataApi } from "../../../../src/shared/platform/youtube-api.ts";
+import { isChatClosedError, isQuotaError, isYoutubeNotLive, YoutubeDataApi } from "../../../../src/shared/platform/youtube-api.ts";
+import { YoutubeAuthError } from "../../../../src/shared/platform/youtube-oauth.ts";
 import { sharedQuotaMeter, YoutubeQuotaMeter, type QuotaSnapshot } from "../../../../src/shared/platform/youtube-quota.ts";
 import { describeYoutubeQuota, shouldUseYoutubeApiPoll } from "../../../../src/shared/platform/youtubei.ts";
 import type { NormalizedChatMessage, PlatformCapabilities, PlatformLiveStatus } from "../../../../src/shared/platform/types.ts";
 import { isAbort, sleep } from "../../../../src/shared/sleep.ts";
-import { YoutubeLive, type PageReaderLog } from "../../../../src/shared/youtube/page-reader.ts";
+import { YOUTUBE_NOT_LIVE, YoutubeLive, type PageReaderLog } from "../../../../src/shared/youtube/page-reader.ts";
 import type { YoutubeBotTokens } from "../store.ts";
 import { YoutubeAccountLogin } from "./youtube-account.ts";
 
@@ -48,6 +49,7 @@ export class YoutubeChatPlatform implements BotPlatform {
   private replies = 0;
   private own: YoutubeLive | null = null;
   private status = "Waiting for YouTube chat from the page reader.";
+  private logged = "";
   private readonly login: YoutubeAccountLogin;
 
   constructor(
@@ -321,7 +323,7 @@ export class YoutubeChatPlatform implements BotPlatform {
 
   private readerStatus(): string {
     if (!this.deps.hasToken()) return "Reading YouTube chat from the page. Connect an account to reply, delete, or ban.";
-    if (!this.live) return "Waiting for YouTube chat from the page reader.";
+    if (!this.live) return YOUTUBE_NOT_LIVE;
     return this.title ? `Reading ${this.title} from the page.` : "Reading YouTube chat from the page.";
   }
 
@@ -370,7 +372,9 @@ export class YoutubeChatPlatform implements BotPlatform {
         if (!this.liveChatId) {
           const found = await this.findChat(signal);
           if (!found) {
-            this.status = "No active YouTube broadcast for the Data API poll.";
+            this.status = YOUTUBE_NOT_LIVE;
+            this.live = false;
+            this.liveKnown = true;
             await sleep(this.meter.delay(), signal);
             continue;
           }
@@ -400,19 +404,36 @@ export class YoutubeChatPlatform implements BotPlatform {
           this.primed = false;
           this.live = false;
           this.liveKnown = true;
-          this.status = "YouTube chat ended. The Data API poll is watching for the next broadcast.";
+          this.status = YOUTUBE_NOT_LIVE;
         }
         await sleep(this.meter.delay(), signal);
       } catch (err) {
         if (!this.apiRunning || generation !== this.generation || isAbort(err)) return;
         this.meter.fail(isQuotaError(err));
+        if (isYoutubeNotLive(err)) {
+          this.liveChatId = "";
+          this.pageToken = "";
+          this.primed = false;
+          this.live = false;
+          this.liveKnown = true;
+          this.status = YOUTUBE_NOT_LIVE;
+          try {
+            await sleep(this.meter.delay(), signal);
+          } catch {
+            return;
+          }
+          continue;
+        }
         if (isChatClosedError(err)) {
           this.liveChatId = "";
           this.pageToken = "";
           this.primed = false;
         }
-        const message = err instanceof Error ? err.message : "YouTube chat failed.";
-        this.deps.log("error", "youtube api poll failed", { message });
+        const message = err instanceof YoutubeAuthError ? err.message : err instanceof Error ? err.message : "YouTube chat failed.";
+        if (this.logged !== message) {
+          this.logged = message;
+          this.deps.log("error", "youtube api poll failed", { message });
+        }
         this.status = message;
         try {
           await sleep(this.meter.delay(), signal);

@@ -395,6 +395,20 @@ export class YoutubeDataApi {
   }
 }
 
+/** `liveBroadcasts.list` uses these when the channel is simply not on air. They are not a failed login. */
+export function isYoutubeNotLive(err: unknown): boolean {
+  if (!(err instanceof YoutubeApiError)) return false;
+  if (err.reason === "liveStreamingNotEnabled" || err.reason === "liveBroadcastNotFound") return true;
+  if (err.status === 404) return true;
+  return /not enabled for live streaming|live broadcast not found/i.test(`${err.reason} ${err.detail}`);
+}
+
+/** The token was accepted and the call needs a scope this login does not have. */
+export function isYoutubeScopeError(err: unknown): boolean {
+  if (!(err instanceof YoutubeApiError) || isYoutubeNotLive(err)) return false;
+  return err.reason === "insufficientPermissions" || err.reason === "ACCESS_TOKEN_SCOPE_INSUFFICIENT";
+}
+
 export function isQuotaError(err: unknown): boolean {
   if (!(err instanceof YoutubeApiError)) return false;
   return err.reason === "quotaExceeded" || err.status === 429;

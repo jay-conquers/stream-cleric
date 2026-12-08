@@ -18,6 +18,9 @@ import { redactError } from "../redact";
 import type { ChatMessage, ModAction } from "../types";
 import { isAbort, sleep } from "../sleep";
 
+/** The channel is not on air. This is a normal answer, not a failed login. */
+export const YOUTUBE_NOT_LIVE = "No live YouTube stream right now.";
+
 /** Enough of a logger for the page reader. The desktop logger satisfies this. */
 export interface PageReaderLog {
   info(message: string, extra?: Record<string, unknown>): void;
@@ -105,7 +108,7 @@ export class YoutubeLive {
         const live = await detectLive(this.channelId, this.fetcher, signal);
         if (!live) {
           this.deps.onViewers?.(null);
-          this.deps.onStatus({ state: "offline", detail: "Channel is offline" });
+          this.deps.onStatus({ state: "offline", detail: YOUTUBE_NOT_LIVE });
           await sleep(20_000, signal);
           continue;
         }
@@ -123,7 +126,7 @@ export class YoutubeLive {
         const ended = await this.poll(session, signal);
         if (!ended) return;
         this.deps.onViewers?.(null);
-        this.deps.onStatus({ state: "offline", detail: "Stream ended. Watching for the next one." });
+        this.deps.onStatus({ state: "offline", detail: YOUTUBE_NOT_LIVE });
         await sleep(15_000, signal);
       } catch (err) {
         if (this.stopped || generation !== this.generation || isAbort(err)) return;

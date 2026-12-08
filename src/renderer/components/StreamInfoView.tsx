@@ -13,6 +13,8 @@ export interface YoutubeStreamContext {
   title: string;
   videoId?: string;
   channelId?: string;
+  /** Set only when the saved login cannot be used until the streamer reconnects. */
+  reconnectMessage?: string | null;
 }
 
 export interface KickStreamContext {
@@ -320,13 +322,14 @@ function PlatformStreamCard({
   }
 
   if ((platform === "youtube" || platform === "kick") && !loggedIn) {
+    const reconnect = platform === "youtube" ? youtube.reconnectMessage?.trim() || "" : "";
     return (
       <div>
         {platform === "youtube" ? <YoutubeNotes /> : <KickNote />}
-        <div className="panel-lock">
-          <p>{block}</p>
+        <div className="panel-lock" data-testid={reconnect ? "youtube-reconnect" : undefined}>
+          <p>{reconnect || block}</p>
           <button type="button" className="primary" onClick={platform === "youtube" ? onYoutubeLogin : onKickLogin}>
-            {platform === "youtube" ? "Connect YouTube" : "Log in with Kick"}
+            {reconnect ? "Reconnect" : platform === "youtube" ? "Connect YouTube" : "Log in with Kick"}
           </button>
         </div>
       </div>

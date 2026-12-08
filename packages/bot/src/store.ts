@@ -274,15 +274,41 @@ export function generateSecret(): string {
 
 export function readYoutubeTokens(value: unknown): YoutubeBotTokens | null {
   const row = asRecord(value);
-  if (!row || typeof row.accessToken !== "string" || typeof row.refreshToken !== "string") return null;
+  if (!row) return null;
+  const accessToken = firstText(row, "accessToken", "access_token");
+  const refreshToken = firstText(row, "refreshToken", "refresh_token");
+  if (!accessToken || !refreshToken) return null;
   return {
-    clientId: typeof row.clientId === "string" ? row.clientId : "",
-    accessToken: row.accessToken,
-    refreshToken: row.refreshToken,
-    expiresAt: typeof row.expiresAt === "number" ? row.expiresAt : 0,
-    scopes: Array.isArray(row.scopes) ? row.scopes.filter((item): item is string => typeof item === "string") : [],
-    channelId: typeof row.channelId === "string" ? row.channelId : "",
-    title: typeof row.title === "string" ? row.title : "",
+    clientId: firstText(row, "clientId", "client_id"),
+    accessToken,
+    refreshToken,
+    expiresAt: firstNumber(row, "expiresAt", "expiry_date", "expiry"),
+    scopes: scopeList(row),
+    channelId: firstText(row, "channelId", "channel_id"),
+    title: firstText(row, "title"),
   };
+}
+
+/** The first non-empty string. A blank camelCase field does not hide a filled snake_case one. */
+function firstText(row: Record<string, unknown>, ...keys: string[]): string {
+  for (const key of keys) {
+    const value = row[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+function firstNumber(row: Record<string, unknown>, ...keys: string[]): number {
+  for (const key of keys) {
+    const value = row[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
+  return 0;
+}
+
+function scopeList(row: Record<string, unknown>): string[] {
+  if (Array.isArray(row.scopes)) return row.scopes.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+  const text = typeof row.scope === "string" ? row.scope : typeof row.scopes === "string" ? row.scopes : "";
+  return text.split(/\s+/).filter(Boolean);
 }
 

@@ -1,17 +1,23 @@
 import { readBrandEnv } from "../../shared/brand";
 import { youtubeSendStatus, type YoutubeSendStatus } from "../../shared/platform/youtube-send";
-import { YoutubeDataApi, isChatClosedError, type ChannelMemberRead, type ChannelSubscriberRead, type YoutubeLiveSnapshot } from "../../shared/platform/youtube-api";
+import { YoutubeDataApi, isChatClosedError, isYoutubeNotLive, isYoutubeScopeError, type ChannelMemberRead, type ChannelSubscriberRead, type YoutubeLiveSnapshot } from "../../shared/platform/youtube-api";
 import type { LiveStreamingViewers } from "../../shared/parsers/youtube";
 import { redactError } from "../../shared/redact";
 import { youtubeBroadcastScopeMissing, youtubeTitleBlock } from "../../shared/platform/youtube-broadcast";
 import { youtubeAuthScopes, youtubeTokenAcceptable } from "../../shared/optional-counts";
+import { youtubeScopesCanQuery } from "../../shared/platform/youtube-scope";
 import {
   createYoutubeAuthRequest,
   exchangeYoutubeCode,
   refreshYoutubeAccessToken,
+  youtubeAuthMessage,
+  youtubeRefreshClient,
+  YoutubeAuthError,
+  type YoutubeAuthKind,
   type YoutubeAuthRequest,
   type YoutubeOAuthClient,
 } from "../../shared/platform/youtube-oauth";
+import { createRepeatGate, YOUTUBE_REPEAT_LOG_MS } from "../../shared/repeat-gate";
 import { sharedQuotaMeter } from "../../shared/platform/youtube-quota";
 import { BotStore, type YoutubeBotTokens } from "../../../packages/bot/src/store";
 import { waitForYoutubeCallback } from "../../shared/platform/youtube-callback";
@@ -49,6 +55,8 @@ export class YoutubeDesk {
   private log: Logger | null;
   private fetchImpl: typeof fetch;
   private onChange: (() => void) | null = null;
+  private authBlock: { kind: YoutubeAuthKind; message: string } | null = null;
+  private readonly repeat = createRepeatGate(YOUTUBE_REPEAT_LOG_MS);
 
   constructor(
     dir: string,
@@ -78,6 +86,7 @@ export class YoutubeDesk {
   }
 
   replace(tokens: YoutubeBotTokens): void {
+    this.authBlock = null;
     this.tokens = tokens;
     this.store.saveDeskYoutubeTokens(tokens);
   }
@@ -100,14 +109,16 @@ export class YoutubeDesk {
 
   state(): YoutubeDeskState {
     const sender = this.sender();
+    const reconnect = this.authBlock ? { message: this.authBlock.message } : null;
     return {
-      connected: sender !== null,
+      connected: sender !== null && reconnect === null,
       account: sender ? sender.title || sender.channelId : null,
       channelId: sender?.channelId || null,
       scopes: sender?.scopes ?? [],
-      status: this.note || (sender ? `Signed in as ${sender.title || sender.channelId}.` : "YouTube send is not connected."),
+      status: reconnect?.message || this.note || (sender ? `Signed in as ${sender.title || sender.channelId}.` : "YouTube send is not connected."),
       login: this.prompt ? { verificationUri: this.prompt.url, expiresAt: this.prompt.expiresAt } : null,
       purpose: this.purpose,
+      reconnect,
     };
   }
 
@@ -126,7 +137,8 @@ export class YoutubeDesk {
     try {
       return await this.api().channelSubscriberCount();
     } catch (err) {
-      this.log?.error("youtube subscriber count failed", { message: redactError(err) });
+      this.noteAuth(err);
+      this.noteFailure("youtube subscriber count failed", err);
       return null;
     }
   }
@@ -151,7 +163,8 @@ export class YoutubeDesk {
     try {
       return await this.api().concurrentViewers(videoId);
     } catch (err) {
-      this.log?.error("youtube viewer count failed", { message: redactError(err) });
+      this.noteAuth(err);
+      this.noteFailure("youtube viewer count failed", err);
       return null;
     }
   }
@@ -164,7 +177,13 @@ export class YoutubeDesk {
   async listOwnLiveBroadcasts(): Promise<YoutubeLiveSnapshot[] | null> {
     if (!this.sender()) return null;
     if (youtubeBroadcastScopeMissing(this.scopes())) return null;
-    return this.api().listOwnLiveBroadcasts();
+    try {
+      return await this.api().listOwnLiveBroadcasts();
+    } catch (err) {
+      if (isYoutubeNotLive(err)) throw err;
+      this.noteAuth(err);
+      throw err;
+    }
   }
 
   /** Fetch the active or upcoming broadcast, then change its title. Not polled. */
@@ -205,6 +224,7 @@ export class YoutubeDesk {
 
   logout(): void {
     this.cancel();
+    this.authBlock = null;
     this.tokens = null;
     this.store.clearDeskYoutubeTokens();
     this.note = "YouTube account logged out.";
@@ -288,6 +308,7 @@ export class YoutubeDesk {
 
   private async begin(purpose: "desk" | "bot" | "members", onBot?: (tokens: YoutubeBotTokens) => void): Promise<void> {
     if (this.abort) throw new Error("YouTube login is already waiting.");
+    this.authBlock = null;
     const client = this.google();
     const request = createYoutubeAuthRequest(client, undefined, undefined, youtubeAuthScopes(purpose === "members"));
     this.prompt = request;
@@ -358,17 +379,75 @@ export class YoutubeDesk {
   private async freshToken(): Promise<string> {
     const tokens = this.sender();
     if (!tokens) throw new Error("Connect a YouTube account in the Bot tab before sending.");
+    if (!tokens.refreshToken.trim()) {
+      this.blockAuth("missing");
+      throw new YoutubeAuthError("missing");
+    }
+    if (!youtubeScopesCanQuery(tokens.scopes)) {
+      this.blockAuth("scope");
+      throw new YoutubeAuthError("scope");
+    }
     if (tokens.expiresAt - Date.now() > 60_000) return tokens.accessToken;
-    const next = await refreshYoutubeAccessToken(this.google(), tokens.refreshToken, this.fetchImpl);
-    const saved: YoutubeBotTokens = {
-      ...tokens,
-      accessToken: next.accessToken,
-      refreshToken: next.refreshToken || tokens.refreshToken,
-      expiresAt: Date.now() + next.expiresIn * 1000,
-    };
-    if (this.tokens && this.tokens.channelId === tokens.channelId && this.tokens.accessToken === tokens.accessToken) this.replace(saved);
-    else this.store.saveYoutubeTokens(saved);
-    return saved.accessToken;
+    if (this.authBlock) throw new YoutubeAuthError(this.authBlock.kind, this.authBlock.message);
+    try {
+      const next = await refreshYoutubeAccessToken(this.refreshClient(tokens), tokens.refreshToken, this.fetchImpl);
+      const granted = next.scope.split(/\s+/).filter(Boolean);
+      if (granted.length > 0 && !youtubeScopesCanQuery(granted)) {
+        this.blockAuth("scope");
+        throw new YoutubeAuthError("scope");
+      }
+      const saved: YoutubeBotTokens = {
+        ...tokens,
+        accessToken: next.accessToken,
+        refreshToken: next.refreshToken || tokens.refreshToken,
+        expiresAt: Date.now() + next.expiresIn * 1000,
+        scopes: granted.length > 0 ? granted : tokens.scopes,
+      };
+      const hadBlock = this.authBlock !== null;
+      if (this.tokens && this.tokens.channelId === tokens.channelId && this.tokens.accessToken === tokens.accessToken) this.replace(saved);
+      else {
+        this.authBlock = null;
+        this.store.saveYoutubeTokens(saved);
+      }
+      if (hadBlock) this.onChange?.();
+      return saved.accessToken;
+    } catch (err) {
+      if (err instanceof YoutubeAuthError) this.blockAuth(err.kind);
+      throw err;
+    }
+  }
+
+  /** The client id stored on the token, with the secret that belongs to that same id. */
+  private refreshClient(tokens: YoutubeBotTokens): YoutubeOAuthClient {
+    const stored = this.store.loadGoogleClient();
+    const client = youtubeRefreshClient({
+      tokenClientId: tokens.clientId,
+      envClientId: readBrandEnv("GOOGLE_CLIENT_ID")?.trim() ?? "",
+      envClientSecret: readBrandEnv("GOOGLE_CLIENT_SECRET") ?? "",
+      storedClientId: stored.clientId,
+      storedClientSecret: stored.clientSecret,
+    });
+    if (!client.clientId) throw new Error("Add a Google client ID in the Bot tab first.");
+    return client;
+  }
+
+  private blockAuth(kind: YoutubeAuthKind): void {
+    const message = youtubeAuthMessage(kind);
+    if (this.authBlock?.kind === kind && this.authBlock.message === message) return;
+    this.authBlock = { kind, message };
+    this.onChange?.();
+  }
+
+  private noteAuth(err: unknown): void {
+    if (err instanceof YoutubeAuthError) this.blockAuth(err.kind);
+    else if (isYoutubeScopeError(err)) this.blockAuth("scope");
+  }
+
+  private noteFailure(event: string, err: unknown): void {
+    if (isYoutubeNotLive(err)) return;
+    const message = redactError(err);
+    if (!this.repeat.allow(`${event}\n${message}`)) return;
+    this.log?.error(event, { message });
   }
 
   private api(): YoutubeDataApi {

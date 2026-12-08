@@ -297,6 +297,18 @@ export function App() {
     }
   }
 
+  async function reconnectYoutube(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    try {
+      const desk = await bridge.youtubeConnect();
+      setYoutubeDesk(desk);
+      if (desk.login?.verificationUri) await bridge.openExternal(desk.login.verificationUri);
+    } catch (err) {
+      setToast({ tone: "error", text: err instanceof Error ? err.message : "YouTube login did not start." });
+    }
+  }
+
   async function allowOptionalCount(which: "twitch" | "youtube"): Promise<void> {
     const bridge = api();
     if (!bridge) return;
@@ -429,6 +441,15 @@ export function App() {
         </div>
       </header>
 
+      {youtubeOn && status.youtube.reconnectMessage ? (
+        <div className="banner" data-testid="youtube-reconnect">
+          <p>{status.youtube.reconnectMessage}</p>
+          <button type="button" onClick={() => void reconnectYoutube()}>
+            Reconnect
+          </button>
+        </div>
+      ) : null}
+
       {banner && twitchOn && !auth.clientIdSet && shownView === "desk" && (
         <div className="banner">
           <p>Add a Twitch client ID under Settings → Advanced to edit stream info and send chat. The combined feed works before you log in.</p>
@@ -463,11 +484,12 @@ export function App() {
           chatChannel={shownChannel}
           enabledIds={enabledIds}
           youtube={{
-            loggedIn: youtubeDesk?.connected === true,
+            loggedIn: youtubeDesk?.connected === true && !status.youtube.reconnectMessage,
             scopes: youtubeDesk?.scopes ?? [],
             title: status.youtube.title ?? "",
             videoId: status.youtube.videoId,
             channelId: status.youtube.accountChannelId || youtubeDesk?.channelId || settings.youtubeChannelId,
+            reconnectMessage: status.youtube.reconnectMessage || youtubeDesk?.reconnect?.message || null,
           }}
           kick={{
             loggedIn: kickDesk?.loggedIn === true,

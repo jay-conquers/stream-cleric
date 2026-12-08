@@ -185,6 +185,8 @@ export interface ConnectionStatus {
     sendHint?: string;
     /** Signed-in YouTube channel. Used to refuse moderating that channel's own account. */
     accountChannelId?: string | null;
+    /** Set only when the saved YouTube login has to be renewed. Absent while the channel is simply offline. */
+    reconnectMessage?: string | null;
   };
   kick: ConnectionSide & {
     viewers?: number | null;
