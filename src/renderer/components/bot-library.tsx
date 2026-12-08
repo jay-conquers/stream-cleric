@@ -42,7 +42,7 @@ export function BotLibrary(props: {
       {showTwitch ? (
       <section className="bot-card">
         <h3>Shoutout</h3>
-        <p className="form-note">Mods use !so username. {brand.displayName} posts this line with the target's login and the game Helix last had on their channel. A custom !so still works for viewers who are not mods.</p>
+        <p className="form-note">Mods type !so name. A custom !so still works for everyone else.</p>
         <label>
           Shoutout line
           <textarea value={shoutout.template} onChange={(event) => setShoutout({ ...shoutout, template: event.target.value })} />

@@ -25,7 +25,7 @@ export function OverlayPackageSettings({
   const groups = fieldGroups(summary.fields);
   return (
     <div className="package-settings" data-testid="package-settings">
-      <p className="form-note" data-testid="package-inert">This package runs in a sandbox. It cannot reach the network.</p>
+      <p className="form-note" data-testid="package-inert">It cannot use the network or other files on this computer.</p>
       <p className="form-note" data-testid="package-credit">
         {summary.name}. {summary.author || "No author"}. {summary.license || "No license declared"}. {summary.attribution || "No attribution"}
       </p>
