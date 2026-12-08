@@ -85,6 +85,7 @@ describe("packaged page policy", () => {
         "media-src 'self' blob:",
         "connect-src 'self'",
         "font-src 'self'",
+        "frame-src http://127.0.0.1:* http://localhost:*",
       ].join("; "),
     );
     const sound = readFileSync(path.join(root, "src/renderer/chat-sound.ts"), "utf8");

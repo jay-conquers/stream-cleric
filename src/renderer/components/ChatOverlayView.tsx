@@ -55,11 +55,8 @@ const SAMPLES: ChatMessage[] = [
         imageUrl: "https://static-cdn.jtvnw.net/badges/v1/5d9f2208-5dd8-11e7-8513-2ff4adfae661/2",
       },
     ],
-    segments: [
-      { type: "text", text: "this layout is " },
-      { type: "emote", text: "Pog", url: "https://cdn.betterttv.net/emote/sample/2x", source: "bttv" },
-    ],
-    plainText: "this layout is Pog",
+    segments: [{ type: "text", text: "Hello" }],
+    plainText: "Hello",
     timestamp: Date.now(),
     kind: "chat",
   },
@@ -71,8 +68,8 @@ const SAMPLES: ChatMessage[] = [
     displayName: "Owner",
     color: "#7dcea0",
     badges: [],
-    segments: [{ type: "text", text: "YouTube owner, mod, and member badges show here too." }],
-    plainText: "YouTube owner, mod, and member badges show here too.",
+    segments: [{ type: "text", text: "Hello" }],
+    plainText: "Hello",
     timestamp: Date.now(),
     kind: "chat",
   },
@@ -154,6 +151,8 @@ export function ChatOverlayView({
   const draftRef = useRef(draft);
   const timer = useRef<number | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [previewScale, setPreviewScale] = useState(1);
   draftRef.current = draft;
 
   useEffect(() => {
@@ -202,6 +201,19 @@ export function ChatOverlayView({
     if (!log) return;
     log.scrollTop = flow.scrollToEnd ? log.scrollHeight : 0;
   }, [flow.scrollToEnd, lines, rect.left, rect.top, rect.width, rect.height]);
+
+  useLayoutEffect(() => {
+    const node = previewRef.current;
+    if (!node) return;
+    const apply = () => {
+      const width = node.clientWidth;
+      if (width > 0) setPreviewScale(width / 1920);
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [layoutOn]);
 
   function edit(patch: Partial<ChatOverlayStyle>, users?: string) {
     const next = { ...draftRef.current, ...patch };
@@ -619,7 +631,7 @@ export function ChatOverlayView({
             <select value={selected} onChange={(event) => choose(event.target.value)}>
               {file.presets.map((preset) => (
                 <option key={preset.id} value={preset.id}>
-                  {preset.name} ({preset.id})
+                  {presetOptionLabel(preset.name, preset.id)}
                 </option>
               ))}
             </select>
@@ -691,7 +703,7 @@ export function ChatOverlayView({
             </label>
             <label>
               <span>Lifetime</span>
-              <span className="field-help">Seconds. 0 stays.</span>
+              <span className="field-help">0 means a message stays.</span>
               <input type="number" min={0} max={600} value={draft.lifetimeSeconds} onChange={(event) => edit({ lifetimeSeconds: Number(event.target.value) })} />
             </label>
           </div>
@@ -704,9 +716,9 @@ export function ChatOverlayView({
                 edit({ direction: value === "top" || value === "down" ? value : "bottom" });
               }}
             >
-              <option value="bottom">Bottom (newest at bottom)</option>
-              <option value="down">Top (newest at bottom, fills downward)</option>
-              <option value="top">Top (newest at top)</option>
+              <option value="bottom">Newest at the bottom</option>
+              <option value="down">Newest at the bottom, filling down</option>
+              <option value="top">Newest at the top</option>
             </select>
           </label>
           {layoutOn ? (
@@ -874,20 +886,26 @@ export function ChatOverlayView({
           </>
         ) : (
         <div className="overlay-preview-wrap">
-          <p className="form-note">{messages.length > 0 ? "Live chat, with this preset's filters." : "Sample lines until chat arrives. Nightbot and !play are in the sample so you can see them drop out."}</p>
-          <div className="overlay-preview" aria-label="Chat overlay preview">
+          <p className="form-note" title={messages.length > 0 ? undefined : "Nightbot and !play are in the sample so you can see them drop out."}>{messages.length > 0 ? "Live chat, with this preset's filters." : "Sample lines until chat arrives."}</p>
+          <div
+            ref={previewRef}
+            className="overlay-preview"
+            aria-label="Chat overlay preview"
+            style={{ ["--preview-scale" as string]: String(previewScale) }}
+          >
             <div
               ref={logRef}
               className="overlay-log"
               style={{
                 fontFamily: cssFamily(draft.fontId, installed, DEFAULT_FONT),
-                ["--sample-size" as string]: `${Math.min(draft.fontSize, 18)}px`,
+                fontSize: draft.fontSize * previewScale,
                 color: draft.textColor,
                 left: `${(rect.left / 1920) * 100}%`,
                 top: `${(rect.top / 1080) * 100}%`,
                 width: `${(rect.width / 1920) * 100}%`,
                 height: `${(rect.height / 1080) * 100}%`,
                 textAlign: "left",
+                alignItems: rect.left + rect.width / 2 > 960 ? "flex-end" : "flex-start",
                 justifyContent: flow.anchor === "end" ? "flex-end" : "flex-start",
                 textShadow: overlayTextShadow(draft),
               }}
@@ -981,6 +999,13 @@ export function AdoptConfirm({ url }: { url: string }) {
       This writes chat, alerts, and speech into a layout at {url}, and Cancel writes nothing.
     </p>
   );
+}
+
+function presetOptionLabel(name: string, id: string): string {
+  const label = name.trim();
+  const key = id.trim();
+  if (!key || key === "default" || label.toLowerCase() === key.toLowerCase() || label.toLowerCase().includes(key.toLowerCase())) return label;
+  return `${label} (${key})`;
 }
 
 function boxSentence(box: ChatBox): string {

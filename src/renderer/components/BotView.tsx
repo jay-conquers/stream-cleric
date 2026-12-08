@@ -65,6 +65,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
   const [name, setName] = useState("");
   const [response, setResponse] = useState("");
   const [adding, setAdding] = useState(false);
+  const [editingId, setEditingId] = useState("");
   const [level, setLevel] = useState("everyone");
   const [cooldown, setCooldown] = useState("5");
   const [busy, setBusy] = useState(false);
@@ -131,6 +132,33 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
     }
   }
 
+  function resetCommandForm(): void {
+    setEditingId("");
+    setName("");
+    setResponse("");
+    setKeywords("");
+    setLevel("everyone");
+    setCooldown("5");
+    setCommandTwitch(showTwitch || (!showYoutube && !showKick));
+    setCommandYoutube(showYoutube && !showTwitch && !showKick);
+    setCommandKick(showKick && !showTwitch && !showYoutube);
+    setAdding(false);
+  }
+
+  function editCommand(command: BotSnapshot["commands"][number]): void {
+    const checks = checksFromTarget(command.platforms);
+    setEditingId(command.id);
+    setName(command.name);
+    setResponse(command.response);
+    setLevel(command.level);
+    setCooldown(String(command.cooldownSec));
+    setKeywords((command.keywords ?? []).join(", "));
+    setCommandTwitch(checks.twitch);
+    setCommandYoutube(checks.youtube);
+    setCommandKick(checks.kick);
+    setAdding(true);
+  }
+
   const twitch = state.platforms.find((platform) => platform.id === "twitch");
   const youtube = state.platforms.find((platform) => platform.id === "youtube");
   const youtubeLogin = state.youtubeLogin ?? (desk.purpose === "bot" ? desk.login : null);
@@ -190,9 +218,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
         ) : null}
       </div>
       {showTwitch ? (
-        <p className="form-note">
-          Copy this redirect into your Twitch app, then mod the bot in your channel. {state.redirectUri || "http://localhost:4788/portal/callback"}
-        </p>
+        <p className="form-note">Mod the bot in your channel. The bot redirect is with the Twitch app steps in Settings.</p>
       ) : null}
 
       {showTwitch ? (
@@ -203,6 +229,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
         account={twitch?.account ?? state.botLogin}
         accountMode={twitch?.accountMode ?? "bot"}
         busy={busy}
+        quiet
         onMode={(channel) => void run(() => api()!.botSaveAccounts({ twitch: channel ? "channel" : "bot" }))}
       />
       ) : null}
@@ -258,7 +285,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
       <section className="bot-card">
         <h3>Commands</h3>
         <ul className="tts-list">
-          {state.commands.length === 0 ? <li>No commands yet. <details className="more-disclosure"><summary>Built-in commands</summary>!permit, !timeout, !ban, !unban, !commands, !cmds, !followage, !accountage, !so, !quote.</details></li> : null}
+          {state.commands.length === 0 ? <li>No commands yet.</li> : null}
           {state.commands.map((command) => (
             <li key={command.id}>
               <p className="tts-line">
@@ -275,9 +302,14 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
               />
               <p>{command.response}</p>
               {command.keywords && command.keywords.length > 0 ? <p className="form-note">Keywords: {command.keywords.join(", ")}</p> : null}
-              <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.botDeleteCommand(command.id))}>
-                Delete
-              </button>
+              <div className="form-actions">
+                <button type="button" className="ghost" disabled={busy} onClick={() => editCommand(command)}>
+                  Edit
+                </button>
+                <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.botDeleteCommand(command.id))}>
+                  Delete
+                </button>
+              </div>
             </li>
           ))}
         </ul>
@@ -315,44 +347,47 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
           <textarea
             value={response}
             onChange={(event) => setResponse(event.target.value)}
-            placeholder="{user} {touser} {1} {count} {uptime} {game} {title} {followage} {random.chatter} {random:yes|no} {random:{user} is better|{touser} is better}"
+            placeholder="Hello {user}"
           />
         </label>
         <PlatformChecks enabledIds={enabled} target={targetFromChecks(commandTwitch, commandYoutube, commandKick)} disabled={busy} onChange={(platforms) => { const next = checksFromTarget(platforms); setCommandTwitch(next.twitch); setCommandYoutube(next.youtube); setCommandKick(next.kick); }} />
-        <p className="form-note">A keyword fires when that word or phrase appears in a normal message. The cooldown above stops it repeating.</p>
+        <p className="form-note">A keyword fires when that word or phrase appears in a normal message. The cooldown above stops it repeating. Variables: {"{user}"} {"{touser}"} {"{1}"} {"{count}"} {"{uptime}"} {"{game}"} {"{title}"} {"{followage}"} {"{random.chatter}"} {"{random:yes|no}"} {"{random:{user} is better|{touser} is better}"}</p>
         <div className="form-actions">
           <button
             type="button"
             className="primary"
             disabled={busy}
             onClick={() => {
+              const existing = editingId ? state.commands.find((item) => item.id === editingId) : undefined;
               void run(() =>
                 api()!.botSaveCommand({
+                  id: existing?.id,
                   name,
                   response,
                   level,
                   keywords: keywords.split(",").map((item) => item.trim()).filter(Boolean),
                   cooldownSec: Number(cooldown) || 0,
-                  userCooldownSec: 15,
-                  enabled: true,
+                  userCooldownSec: existing?.userCooldownSec ?? 15,
+                  enabled: existing ? existing.enabled : true,
+                  aliases: existing?.aliases,
                   platforms: targetFromChecks(commandTwitch, commandYoutube, commandKick),
                 }),
               ).then((ok) => {
                 if (!ok) return;
-                setName("");
-                setResponse("");
-                setKeywords("");
-                setCooldown("5");
-                setAdding(false);
+                resetCommandForm();
               });
             }}
           >
             Save command
           </button>
-          <button type="button" className="ghost" disabled={busy} onClick={() => setAdding(false)}>Cancel</button>
+          <button type="button" className="ghost" disabled={busy} onClick={() => resetCommandForm()}>Cancel</button>
         </div>
         </>
         ) : null}
+        <details className="more-disclosure">
+          <summary>Built-in commands</summary>
+          !permit, !timeout, !ban, !unban, !commands, !cmds, !followage, !accountage, !so, !quote.
+        </details>
       </section>
 
 

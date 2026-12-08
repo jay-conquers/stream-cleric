@@ -36,7 +36,7 @@ import {
   type ProviderUsage,
 } from "../shared/ask-ai";
 import { readAskImport, type AskImportPreview } from "../shared/ask-import";
-import { ASK_KEY_REFUSED, ASK_REFUSAL, ASK_VOICE_MISSING, type AskImportView, type AskScreen } from "../shared/ask-desk";
+import { ASK_KEY_MISSING, ASK_KEY_REFUSED, ASK_REFUSAL, ASK_VOICE_MISSING, type AskImportView, type AskScreen } from "../shared/ask-desk";
 import { type AskQuestionCard, type AskSeam } from "./ask-board";
 import { callAskWebhook, type AskWebhookCall, type AskWebhookResult } from "./ask-webhook";
 import { ensurePrivateDir, readJson, tightenFile, writePrivateJson } from "../shared/private-file";
@@ -353,10 +353,14 @@ export class AskService {
     }
     const key = this.keys[profile.id] ?? "";
     const url = chatCompletionUrl(profile);
-    if (!key.trim() || !url) {
+    if (!key.trim()) {
+      await this.afterGate(() => this.fail(profile, pending, question, { retry: false, refundUser: false, speak: "none", status: "missing" }, started));
+      return;
+    }
+    if (!url) {
       const outcome = classifyProviderResult({
         timedOut: false,
-        status: key.trim() ? 0 : 401,
+        status: 0,
         refusal: false,
         attempt: profile.retries,
         retries: profile.retries,
@@ -544,11 +548,12 @@ export class AskService {
   private fail(profile: AskProfile, pending: AskPending, question: string, outcome: ProviderOutcome, started: number): void {
     const applied = applyProviderFailure(this.memory, profile, pending.id, outcome);
     this.memory = applied.memory;
-    if (outcome.status === "auth") this.statuses[profile.id] = ASK_KEY_REFUSED;
+    if (outcome.status === "missing") this.statuses[profile.id] = ASK_KEY_MISSING;
+    else if (outcome.status === "auth") this.statuses[profile.id] = ASK_KEY_REFUSED;
     else if (outcome.status === "refusal") this.statuses[profile.id] = ASK_REFUSAL;
     if (applied.speak) this.speakCanned(profile, applied.speak, pending.platform, pending.displayName);
     this.writeLog(profile, pending.platform, pending.displayName, {
-      result: outcome.status === "auth" ? "auth" : outcome.status === "refusal" ? "refusal" : outcome.status === "no-agent" ? "no-agent" : "error",
+      result: outcome.status === "missing" ? "missing" : outcome.status === "auth" ? "auth" : outcome.status === "refusal" ? "refusal" : outcome.status === "no-agent" ? "no-agent" : "error",
       question,
       latencyMs: Math.max(0, this.deps.now() - started),
     });

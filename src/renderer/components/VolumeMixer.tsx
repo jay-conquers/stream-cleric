@@ -31,7 +31,7 @@ export function VolumeMixer({
   }, []);
 
   return (
-    <div className="reward-editor" data-testid="volume-mixer">
+    <div className="volume-mixer" data-testid="volume-mixer">
       <h3>Volumes</h3>
       <MixerSlider
         label="Chat beep"

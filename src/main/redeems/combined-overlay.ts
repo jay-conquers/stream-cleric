@@ -55,7 +55,7 @@ export function buildLayoutShell(input: { alertsHtml: string; message: LayoutMes
   const layout = input.message.layout;
   const alerts = layout.widgets.find((widget) => widget.type === "builtin.alerts");
   const hidden = !alerts || alerts.hidden;
-  const style = layoutShellStyle(layout.width, layout.height);
+  const style = layoutShellStyle(layout.width, layout.height, input.editor === true);
   let html = input.alertsHtml;
   html = html.includes("</head>") ? html.replace("</head>", `${style}</head>`) : `${style}${html}`;
   const body = hidden ? `<body class="alerts-hidden">` : `<body>`;
@@ -333,12 +333,11 @@ window.__layoutSpeechFrame = true;
       img.style.objectFit = s.fit === "cover" ? "cover" : "contain";
       if (src) {
         if (img.getAttribute("src") !== src) img.setAttribute("src", src);
-        el.style.outline = "";
       } else {
         img.removeAttribute("src");
-        el.style.outline = editorPreview ? "2px dashed rgba(255,255,255,0.85)" : "";
-        el.style.outlineOffset = "-2px";
       }
+      el.style.outline = "";
+      el.style.boxShadow = "";
       return;
     }
     if (widget.type === "builtin.video") {
@@ -537,6 +536,7 @@ window.__layoutSpeechFrame = true;
     var speech = widgetOf(layout, "builtin.speech");
     var chatFrame = document.getElementById("chat-frame");
     placeOrFade(chatFrame, chat, widgetOf(previous, "builtin.chat"), false);
+    placeOrFade(document.getElementById("alerts-outline"), alerts, widgetOf(previous, "builtin.alerts"), true);
     if (chatFrame) {
       var next = chat && !chat.hidden ? (chatFrame.getAttribute("data-src") || "") : "";
       if ((chatFrame.getAttribute("src") || "") !== next) {
@@ -658,9 +658,12 @@ window.__layoutSpeechFrame = true;
 `;
 }
 
-function layoutShellStyle(width: number, height: number): string {
+function layoutShellStyle(width: number, height: number, editor: boolean): string {
   const w = Math.round(width);
   const h = Math.round(height);
+  const editorCss = editor
+    ? "html, body { color-scheme: normal; background: transparent; }"
+    : "";
   return `<style id="layout-shell">
     html, body { width: ${w}px; height: ${h}px; pointer-events: none; }
     body > video:not(#tts-clip), body > img, body > .action-caption { z-index: var(--alerts-z, 2); }
@@ -669,6 +672,7 @@ function layoutShellStyle(width: number, height: number): string {
     #layout-widgets { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
     #tts-clip { z-index: 4; }
     @keyframes layout-fade { from { opacity: 0 } to { opacity: 1 } }
+    ${editorCss}
   </style>`;
 }
 
@@ -678,7 +682,9 @@ function layoutFrames(prefix: string, layout: ResolvedLayout, editor = false): s
   const preset = chat && typeof chat.settings.presetId === "string" ? chat.settings.presetId : "default";
   const src = `${overlayAsset(prefix, "/overlay/chat")}?fit=widget&preset=${encodeURIComponent(preset)}${editor ? "&editor=1" : ""}`;
   const chatSrc = chat && !chat.hidden ? ` src="${src}"` : "";
-  return `<iframe id="chat-frame" title="Chat" data-src="${src}"${chatSrc} allow="autoplay" style="${frameStyle(chat)}"></iframe><div id="speech-frame" style="${frameStyle(speech)}"></div><div id="layout-widgets"></div>`;
+  const alerts = layout.widgets.find((widget) => widget.type === "builtin.alerts");
+  const alertsOutline = editor ? `<div id="alerts-outline" style="${frameStyle(alerts)}"></div>` : "";
+  return `<iframe id="chat-frame" title="Chat" data-src="${src}"${chatSrc} allow="autoplay" style="${frameStyle(chat)}"></iframe><div id="speech-frame" style="${frameStyle(speech)}"></div>${alertsOutline}<div id="layout-widgets"></div>`;
 }
 
 function frameStyle(widget: ResolvedWidget | undefined): string {

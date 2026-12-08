@@ -196,7 +196,7 @@ export interface ProviderOutcome {
   retry: boolean;
   refundUser: boolean;
   speak: "error" | "blocked" | "none";
-  status: "" | "auth" | "refusal" | "no-agent";
+  status: "" | "auth" | "refusal" | "no-agent" | "missing";
 }
 
 export interface AskSpeechPlan {

@@ -215,6 +215,7 @@ export function PlatformCard({
   account,
   accountMode,
   busy,
+  quiet = false,
   onMode,
   children,
 }: {
@@ -224,14 +225,16 @@ export function PlatformCard({
   account: string | null;
   accountMode: "channel" | "bot";
   busy: boolean;
+  /** Skip the status bar when the page heading already says it. */
+  quiet?: boolean;
   onMode: (channel: boolean) => void;
   children?: ReactNode;
 }) {
   return (
     <section className="bot-card">
       <h3>{title}</h3>
-      <p className={connected ? "tts-up" : "tts-down"}>{connected ? "Connected" : "Not connected"}</p>
-      <p>{status}</p>
+      {quiet ? null : <p className={connected ? "tts-up" : "tts-down"}>{connected ? "Connected" : "Not connected"}</p>}
+      {quiet ? null : <p>{status}</p>}
       <p>Posts as {account || "nobody yet"}.</p>
       <fieldset className="composer-targets">
         <label>

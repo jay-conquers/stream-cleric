@@ -19,6 +19,7 @@ export class BuiltinSpeech {
   readonly queue: BuiltinQueue;
   private settings: BuiltinTtsSettings;
   private speakingId = "";
+  private speakError = "";
 
   constructor(
     private readonly dir: string,
@@ -62,6 +63,11 @@ export class BuiltinSpeech {
 
   state(): TtsState {
     return this.queue.state(this.playback.overlayCount());
+  }
+
+  /** The last line that could not be spoken. Empty after a line produces audio. */
+  lastFailure(): string {
+    return this.speakError;
   }
 
   offer(input: { platform: string; user: string; text: string; exempt?: boolean; alert?: boolean }): { ok: true } | { ok: false; error: string } {
@@ -162,15 +168,18 @@ export class BuiltinSpeech {
       result = await this.synthesize(line.text, settings);
     } catch {
       if (this.speakingId !== line.id) return;
+      this.speakError = "Speech could not play that line.";
       this.release(line, false);
       return;
     }
     if (this.speakingId !== line.id) return;
     if ("error" in result) {
+      this.speakError = result.error;
       this.log?.error("speech line failed", { engine: settings.engine, detail: result.error.slice(0, 200) });
       this.release(line, false);
       return;
     }
+    this.speakError = "";
     this.log?.info("speech line", { engine: result.engine satisfies SpeechProducer });
     this.playback.holdWav(line.id, result.wav);
     const rev = Date.now();

@@ -67,7 +67,7 @@ export function FirstRunPlatforms({
             </ol>
             <label>
               Twitch client ID
-              <input data-testid="first-run-client-id" value={clientId} spellCheck={false} onChange={(event) => setClientId(event.target.value)} />
+              <input data-testid="first-run-client-id" value={clientId} spellCheck={false} placeholder="Paste the client ID" onChange={(event) => setClientId(event.target.value)} />
             </label>
             <p className="count">Stream Cleric never asks for a Twitch client secret.</p>
             {error ? <p className="form-error">{error}</p> : null}

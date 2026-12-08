@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { brand } from "../../shared/brand";
+import { plainIpcError } from "../../shared/ipc-error";
 import { allows, api } from "../api";
 import { AlertsSwitch } from "./AlertsSwitch";
 import { CheckRow } from "./CheckRow";
@@ -16,6 +17,18 @@ import {
   type VideoPlacement,
 } from "../../shared/redeems";
 
+function redeemQuietEmpty(state: RedeemSnapshot): boolean {
+  const waiting = state.status === "Log in with Twitch to hear channel points." || state.status === "Twitch is off.";
+  return waiting
+    && state.overlayCount === 0
+    && !state.staleOverlay
+    && !state.scopeMissing
+    && state.rewards.length === 0
+    && state.hidden.length === 0
+    && !state.queue.current
+    && state.queue.pending.length === 0;
+}
+
 export function RedeemsView({
   state,
   onLogin,
@@ -30,7 +43,15 @@ export function RedeemsView({
   onOpenAlerts?: (view: "redeems" | "actions") => void;
 }) {
   const [selected, setSelected] = useState<string | null>(state.rewards[0] ? rowKey(state.rewards[0]) : null);
+  const [actionError, setActionError] = useState("");
   const reward = selected == null ? null : (state.rewards.find((item) => rowKey(item) === selected) ?? null);
+
+  useEffect(() => {
+    reportRedeemError = setActionError;
+    return () => {
+      if (reportRedeemError === setActionError) reportRedeemError = () => undefined;
+    };
+  }, []);
 
   useEffect(() => {
     if (selected != null && !state.rewards.some((item) => rowKey(item) === selected)) setSelected(null);
@@ -42,7 +63,7 @@ export function RedeemsView({
       <header className="redeem-bar">
         <div>
           <h2>Channel points</h2>
-          <p>{state.status}</p>
+          {redeemQuietEmpty(state) ? <p>Not on stream yet. Rewards show up after you log in.</p> : <p>{state.status}</p>}
         </div>
         <div className="form-actions">
           <button type="button" className="ghost" onClick={() => void run(() => api()!.refreshRedeems())}>
@@ -56,12 +77,13 @@ export function RedeemsView({
           </button>
         </div>
       </header>
+      {actionError ? <p className="form-error" role="alert" data-testid="redeem-error">{actionError}</p> : null}
       {state.staleOverlay && (
         <div className="banner">
           <p>An overlay is still on an older build. It should reload itself. If the video still fills the screen, refresh the OBS browser source.</p>
         </div>
       )}
-      {state.overlayCount === 0 && (
+      {state.overlayCount === 0 && !redeemQuietEmpty(state) && (
         <div className="banner" data-testid="overlay-banner">
           <p>Not on stream yet.</p>
         </div>
@@ -74,7 +96,7 @@ export function RedeemsView({
           </button>
         </div>
       )}
-      <p className="queue-line">
+      {redeemQuietEmpty(state) ? null : <p className="queue-line">
         {state.overlayCount === 0
           ? "No overlay connected"
           : `${state.overlayCount} overlay${state.overlayCount === 1 ? "" : "s"} connected · ${state.overlayVersion} ${state.overlayHash}`}
@@ -83,12 +105,12 @@ export function RedeemsView({
           ? `Playing ${state.queue.current.title} for ${state.queue.current.userName}`
           : "Nothing playing"}
         {state.queue.pending.length > 0 ? ` · ${state.queue.pending.length} waiting` : ""}
-      </p>
+      </p>}
       <div className="redeem-grid">
         <div className="reward-column">
           <CreateReward canManage={state.canManage} />
           <ul className="reward-list">
-            {state.rewards.length === 0 && <li className="count">No rewards loaded yet.</li>}
+            {state.rewards.length === 0 && !redeemQuietEmpty(state) && <li className="count">No rewards loaded yet.</li>}
             {state.rewards.map((item) => (
               <li key={rowKey(item)}>
                 <button
@@ -135,7 +157,7 @@ export function RedeemsView({
             overlayCount={state.overlayCount}
             overlayUrl={state.overlayUrl}
           />
-        ) : (
+        ) : redeemQuietEmpty(state) ? null : (
           <p className="count">Rewards show up here after you log in, or after you import them from Settings.</p>
         )}
       </div>
@@ -280,9 +302,7 @@ function RewardEditor({
           type="button"
           onClick={() => {
             if (overlayCount === 0) {
-              window.alert(
-                `No overlay connected - add the OBS browser source (${overlayLinks(overlayUrl).combined}). The test stays queued and plays when OBS connects.`,
-              );
+              reportRedeemError(`No overlay connected - add the OBS browser source (${overlayLinks(overlayUrl).combined}). The test stays queued and plays when OBS connects.`);
             }
             void run(() => api()!.testRedeem(reward.id, mapping));
           }}
@@ -594,11 +614,18 @@ function CreateReward({ canManage }: { canManage: boolean }) {
   );
 }
 
+let reportRedeemError: (message: string) => void = () => undefined;
+
+function redeemFailure(err: unknown): string {
+  const message = plainIpcError(err, "Could not save that reward.");
+  if (/log in with twitch first/i.test(message)) return "Log in with Twitch first.";
+  return message;
+}
+
 async function run(action: () => Promise<unknown>): Promise<void> {
   try {
     await action();
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not save that reward.";
-    window.alert(message);
+    reportRedeemError(redeemFailure(err));
   }
 }
