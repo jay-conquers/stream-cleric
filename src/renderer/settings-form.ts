@@ -8,18 +8,18 @@ import type { Settings } from "../shared/types";
 /** Shown under Advanced. A normal login does not need this list on screen. */
 export const TWITCH_SCOPE_REASONS = [
   ["chat:read", "Read chat while logged in"],
-  ["chat:edit", "Send chat over IRC if needed"],
-  ["user:write:chat", "Send chat from this desk"],
-  ["user:read:chat", "EventSub notices: subs, raids, watch streaks, mod anniversaries"],
+  ["chat:edit", "Send chat if the normal path fails"],
+  ["user:write:chat", "Send chat from this app"],
+  ["user:read:chat", "Show subs, raids, watch streaks, and mod anniversaries"],
   ["channel:manage:broadcast", "Change title, category, and tags"],
   ["channel:read:redemptions", "Hear channel point redeems and import the reward list"],
   ["channel:manage:redemptions", "Create rewards this app owns"],
-  ["moderator:read:followers", "Show new follows in the desk"],
-  [BITS_READ_SCOPE, "Cheers from EventSub. Power-ups are not read."],
-  [MODERATE_MANAGE_SCOPES[0], "Delete a chat message from this desk"],
-  [MODERATE_MANAGE_SCOPES[1], "Timeout, ban, and unban from this desk"],
+  ["moderator:read:followers", "Show new follows"],
+  [BITS_READ_SCOPE, "Show cheers. Power-ups are not shown."],
+  [MODERATE_MANAGE_SCOPES[0], "Delete a chat message"],
+  [MODERATE_MANAGE_SCOPES[1], "Timeout, ban, and unban"],
   [CHATTER_SCOPE, "Suggest Twitch chatters when you type @"],
-  ...MODERATE_READ_SCOPES.map((scope) => [scope, "Private mod log (channel.moderate)"] as const),
+  ...MODERATE_READ_SCOPES.map((scope) => [scope, "Mod log"] as const),
 ] as const;
 
 /** Left-nav order on the Settings screen. */

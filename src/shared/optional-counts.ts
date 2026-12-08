@@ -14,13 +14,12 @@ export const TWITCH_SUBS_SCOPE = "channel:read:subscriptions";
 export const YOUTUBE_MEMBERS_SCOPE = "https://www.googleapis.com/auth/youtube.channel-memberships.creator";
 
 export const TWITCH_SUBS_ALLOW =
-  "Subscriber count needs permission to read your subscriber list. Everything else keeps working until you allow it.";
+  "Twitch will ask to see your subscriber list. Chat keeps working if you say no.";
 export const YOUTUBE_MEMBERS_ALLOW =
-  "Member count needs permission to read your channel members. Everything else keeps working until you allow it.";
+  "YouTube will ask to see your members. Chat keeps working if you say no.";
 export const TWITCH_SUBS_ERROR = "Twitch did not return a subscriber count.";
-export const YOUTUBE_MEMBERS_ERROR =
-  "YouTube did not return a member count. Turning memberships on in Studio is not enough unless YouTube has allowed this app to read the member list.";
-export const OPTIONAL_COUNT_STALE = "The last count is still showing. The latest read did not succeed.";
+export const YOUTUBE_MEMBERS_ERROR = "YouTube did not return a member count.";
+export const OPTIONAL_COUNT_STALE = "Showing the last count. The new read failed.";
 
 export const OPTIONAL_COUNT_MS = 60 * 60 * 1000;
 export const OPTIONAL_FAILURES = 3;

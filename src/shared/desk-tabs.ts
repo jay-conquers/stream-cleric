@@ -35,11 +35,11 @@ export interface DeskTab {
 
 export const DESK_TABS: readonly DeskTab[] = [
   { id: "chat", label: "Chat", view: "desk", locked: true },
-  { id: "redeems", label: "Redeems", view: "redeems", locked: false, platform: "twitch" },
-  { id: "sound-timers", label: "Sound Timers", view: "sound-timers", locked: false },
+  { id: "redeems", label: "Channel points", view: "redeems", locked: false, platform: "twitch" },
+  { id: "sound-timers", label: "Background sounds", view: "sound-timers", locked: false },
   { id: "stream", label: "Stream info", view: "stream", locked: false },
   { id: "overlay", label: "Overlay", view: "chat", locked: false },
-  { id: "tts", label: "TTS", view: "tts", locked: false },
+  { id: "tts", label: "Speech", view: "tts", locked: false },
   { id: "ask", label: "Ask", view: "ask", locked: false },
   { id: "bot", label: "Bot", view: "bot", locked: false },
   { id: "actions", label: "Actions", view: "actions", locked: false },
@@ -51,7 +51,7 @@ export interface TabSettings {
 }
 
 export const TABS_SUMMARY =
-  "Choose which panels stay in the bar. Chat always stays. Settings stays too, so a hidden panel can be turned back on here. Hiding a panel removes it from this window. The bot, overlays, and connections keep running.";
+  "Choose what shows in the bar. Chat and Settings stay. Hiding a panel does not turn the feature off.";
 
 export const CHAT_ALWAYS_NOTE = "Chat always shows.";
 
@@ -65,7 +65,7 @@ export function tabsPlatformSummary(catalog: readonly DeskTab[] = DESK_TABS): st
     .filter((tab) => tab.platform)
     .map((tab) => {
       const name = platformLabel(tab.platform ?? "");
-      return `${tab.label} is also hidden while ${name} is turned off under Platforms. Turning ${name} back on shows ${tab.label} again, unless it is hidden here.`;
+      return `${tab.label} stays hidden while ${name} is off, unless you also hide it here.`;
     })
     .join(" ");
 }

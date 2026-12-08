@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
-import { brand } from "../../shared/brand";
 import { resolveOutputDeviceId, sanitizeOutputDeviceId, type OutputDeviceList } from "../../shared/audio-output";
 import { listOutputDevices, outputRoutingSupported } from "../output-devices";
 
-const HELP =
-  `Pick headphones or a monitor output that OBS does not capture, or exclude ${brand.displayName} from OBS Desktop Audio, so only you hear the message beep. This does not move TTS or redeem alerts.`;
+const HELP = "Pick a device OBS is not recording, so only you hear it.";
 
 export function AlertOutputPicker({
   deviceId,

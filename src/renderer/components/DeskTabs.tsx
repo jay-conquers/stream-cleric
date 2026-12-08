@@ -86,7 +86,7 @@ export function DeskTabs({
           data-testid={`desk-tab-${tab.id}`}
           className={view === tab.view ? "text-button on" : "text-button"}
           aria-current={view === tab.view ? "page" : undefined}
-          title={tab.locked ? "Live chat" : "Right-click to hide"}
+          title={tab.locked ? "Live chat" : undefined}
           onClick={() => onOpen(view === tab.view ? "desk" : tab.view)}
           onContextMenu={tab.locked ? undefined : (event) => {
             event.preventDefault();
@@ -133,7 +133,7 @@ export function TabPicker({
           <CheckRow key={tab.id} id={`tab-${tab.id}`} checked={tabChosen(tabs, tab.id)} disabled={tab.locked} onChange={(checked) => onToggle(tab.id, checked)}>
             {tab.label}
             {tab.locked ? <span className="count"> {CHAT_ALWAYS_NOTE}</span> : null}
-            {tab.id === "actions" ? <span className="count"> Hiding this leaves actions running. Turn them off under Alerts.</span> : null}
+            {tab.id === "actions" ? <span className="count"> Hiding this does not stop them. Turn them off under Alerts.</span> : null}
             {note ? <span className="count"> {note}</span> : null}
           </CheckRow>
         );

@@ -94,7 +94,7 @@ export function ChatFeed({
         {shown.length === 0 ? (
           <div className="empty">
             <p>No messages yet.</p>
-            <p>{selection ? emptyFeedCopy(selection) : "Twitch chat joins on its own. YouTube chat attaches when the channel goes live."}</p>
+            <p>{selection ? emptyFeedCopy(selection) : "Chat shows up when you are live."}</p>
           </div>
         ) : (
           shown.map((message) => (

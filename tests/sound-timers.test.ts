@@ -549,7 +549,7 @@ describe("sound timer playback", () => {
 describe("sound timer tab", () => {
   it("shows the pool, the waits, a missing-file warning, and the alerts source", () => {
     const html = renderToStaticMarkup(createElement(SoundTimersView, { state: sample(), onChange: () => undefined }));
-    expect(html).toContain("Sound Timers");
+    expect(html).toContain("Background sounds");
     expect(html).toContain('data-testid="sound-timer-live"');
     expect(html).toContain("Not live");
     expect(html).toContain("Farts");

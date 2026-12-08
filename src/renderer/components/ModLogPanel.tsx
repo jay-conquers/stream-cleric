@@ -22,10 +22,10 @@ export function ModLogPanel({
     <aside className="mod-log" data-testid="mod-log" aria-label="Private mod log">
       <header>
         <h2>Mod log</h2>
-        <span className="private-tag">Private · not sent to chat or overlays</span>
+        <span className="private-tag">Private</span>
       </header>
       {!enabled ? (
-        <p className="count">The mod log is off. Turn it on in Settings to record timeouts, bans, deletes, and mode changes.</p>
+        <p className="count">Mod log is off.</p>
       ) : (
         <>
           {shown.length === 0 ? (
@@ -43,9 +43,9 @@ export function ModLogPanel({
               ))}
             </ol>
           )}
-          {showTwitchNote ? <p className="count">Twitch needs a fresh login with the moderator read scopes.</p> : null}
+          {showTwitchNote ? <p className="count">Log in again to record Twitch timeouts and bans.</p> : null}
           {showYoutubeNote ? (
-            <p className="count mod-caveat">YouTube only lists deletes and bans the page reader includes.</p>
+            <p className="count mod-caveat">YouTube shows deletes and bans from this live chat.</p>
           ) : null}
         </>
       )}

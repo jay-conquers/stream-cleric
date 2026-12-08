@@ -36,8 +36,8 @@ export function UpdateSettings({
           </button>
         </>
       ) : null}
-      {screen.smartScreen ? <p data-testid="settings-update-smartscreen">{screen.smartScreen}</p> : null}
-      {screen.gatekeeper ? <p data-testid="settings-update-gatekeeper">{screen.gatekeeper}</p> : null}
+      {(screen.canDownload || screen.canRestart) && screen.smartScreen ? <p data-testid="settings-update-smartscreen">{screen.smartScreen}</p> : null}
+      {screen.releaseUrl && screen.gatekeeper ? <p data-testid="settings-update-gatekeeper">{screen.gatekeeper}</p> : null}
       {screen.showAuto ? (
         <CheckRow id="settings-update-auto" checked={screen.autoCheck} onChange={(checked) => onAction?.("auto", checked)}>
           Check for updates when the app opens

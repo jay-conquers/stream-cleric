@@ -41,7 +41,7 @@ export interface FeedToggles {
 
 export const NOTICE_LABELS: { key: NoticeKind; label: string }[] = [
   { key: "sub", label: "Subscriptions" },
-  { key: "resub", label: "Resubscriptions" },
+  { key: "resub", label: "Resubs" },
   { key: "subgift", label: "Gifted subs" },
   { key: "raid", label: "Raids" },
   { key: "cheer", label: "Cheers" },

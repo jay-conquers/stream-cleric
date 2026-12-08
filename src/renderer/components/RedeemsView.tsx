@@ -602,7 +602,7 @@ async function run(action: () => Promise<unknown>): Promise<void> {
   try {
     await action();
   } catch (err) {
-    const message = err instanceof Error ? err.message : "That did not work.";
+    const message = err instanceof Error ? err.message : "Could not save that reward.";
     window.alert(message);
   }
 }

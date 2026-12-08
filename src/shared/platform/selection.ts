@@ -231,11 +231,8 @@ export function sendTargetsForSelection(
 export function emptyFeedCopy(selection: PlatformSelection | undefined): string {
   const enabled = (selection ?? defaultPlatformSelection()).enabled;
   const names = visiblePlatforms().filter((entry) => enabled.includes(entry.id)).map((entry) => entry.label);
-  if (names.length === 1 && names[0] === "YouTube") return "YouTube chat attaches when the channel goes live.";
-  if (names.length === 1 && names[0] === "Kick") return "Kick chat arrives through a relay. It stays empty until that relay is connected.";
-  if (names.length === 1) return "Twitch chat joins on its own.";
-  if (names.includes("Kick")) return "Twitch chat joins on its own. YouTube chat attaches when the channel goes live. Kick chat arrives through a relay.";
-  return "Twitch chat joins on its own. YouTube chat attaches when the channel goes live.";
+  if (names.includes("Kick") && names.length === 1) return "Chat shows up when you are live. Kick needs a relay first.";
+  return "Chat shows up when you are live.";
 }
 
 /** Platforms that just became active and still need a login. */
