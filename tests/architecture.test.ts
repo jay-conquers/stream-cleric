@@ -15,11 +15,22 @@ function valueImports(file: string): string[] {
   return [...readFileSync(file, "utf8").matchAll(/^(import|export)(?!\s+type\b)[^;]*?from "([^"]+)"/gm)].map((match) => match[2]);
 }
 
+/** Every static or dynamic module specifier, including type-only imports. */
+function moduleSpecifiers(file: string): string[] {
+  const text = readFileSync(file, "utf8");
+  const from = [...text.matchAll(/^(?:import|export)[^;]*?from ["']([^"']+)["']/gm)].map((match) => match[1]);
+  const dynamic = [...text.matchAll(/import\(\s*["']([^"']+)["']\s*\)/g)].map((match) => match[1]);
+  return [...from, ...dynamic];
+}
+
+const BOT_ENTRY = /(?:^|\/)packages\/bot\/src\/index(?:\.ts)?$/;
+
 describe("package boundaries", () => {
-  it("the bot service does not import the desktop", () => {
+  it("the bot service imports shared code and not the desk", () => {
     for (const file of sourceFiles("packages/bot/src")) {
-      for (const spec of valueImports(file)) {
-        expect(spec, file).not.toMatch(/src\/main|src\/renderer|"electron"/);
+      for (const spec of moduleSpecifiers(file)) {
+        expect(spec, file).not.toMatch(/(?:^|\/)electron$|src\/main|src\/renderer|src\/preload|packages\/relay/);
+        if (spec.includes("/src/")) expect(spec, file).toMatch(/\/src\/shared\//);
       }
       const text = readFileSync(file, "utf8");
       expect(text, file).not.toMatch(/from "electron"/);
@@ -27,10 +38,36 @@ describe("package boundaries", () => {
     }
   });
 
-  it("shared code does not import the desktop or the bot at runtime", () => {
+  it("the relay imports shared code and not the desk or the bot", () => {
+    for (const file of sourceFiles("packages/relay/src")) {
+      for (const spec of moduleSpecifiers(file)) {
+        expect(spec, file).not.toMatch(/(?:^|\/)electron$|src\/main|src\/renderer|src\/preload|packages\/bot/);
+        if (spec.includes("/src/")) expect(spec, file).toMatch(/\/src\/shared\//);
+      }
+    }
+  });
+
+  it("shared code does not import the desk, the bot, or the relay", () => {
     for (const file of sourceFiles("src/shared")) {
-      for (const spec of valueImports(file)) {
-        expect(spec, file).not.toMatch(/src\/main|src\/renderer|packages\/bot|"electron"/);
+      for (const spec of moduleSpecifiers(file)) {
+        expect(spec, file).not.toMatch(/(?:^|\/)electron$|src\/main|src\/renderer|src\/preload|packages\/bot|packages\/relay/);
+      }
+    }
+  });
+
+  it("the desk reaches the bot only through its public entry", () => {
+    for (const file of sourceFiles("src/main")) {
+      for (const spec of moduleSpecifiers(file)) {
+        if (!spec.includes("packages/bot")) continue;
+        expect(spec, file).toMatch(BOT_ENTRY);
+      }
+    }
+  });
+
+  it("the window and the preload do not import the bot or the relay", () => {
+    for (const file of [...sourceFiles("src/renderer"), ...sourceFiles("src/preload")]) {
+      for (const spec of moduleSpecifiers(file)) {
+        expect(spec, file).not.toMatch(/packages\/bot|packages\/relay/);
       }
     }
   });

@@ -1,5 +1,5 @@
-import type { ActionSayPlatform, ActionSayResult } from "../../packages/bot/src/action-say.ts";
-import type { BotSnapshot } from "../../packages/bot/src/service.ts";
+import type { ActionSayPlatform, ActionSayResult } from "../shared/action-say.ts";
+import type { BotSnapshot } from "../shared/bot-snapshot.ts";
 
 /** Talks to a bot process on Fly (or any HTTPS host) with the admin token. */
 export class RemoteBot {

@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { ActionSayPlatform, ActionSayResult } from "../../../packages/bot/src/action-say.ts";
+import type { ActionSayPlatform, ActionSayResult } from "../../shared/action-say.ts";
 import {
   ACTIONS_VERSION,
   considerEvent,

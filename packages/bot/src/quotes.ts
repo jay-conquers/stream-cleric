@@ -1,9 +1,6 @@
-export interface Quote {
-  id: number;
-  text: string;
-  by: string;
-  at: number;
-}
+import type { Quote } from "../../../src/shared/bot-model.ts";
+
+export type { Quote };
 
 export interface QuoteResult {
   say: string;

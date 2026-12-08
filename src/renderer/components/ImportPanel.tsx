@@ -1,7 +1,6 @@
 import { api } from "../api";
 import { useState } from "react";
-import type { ImportApplyResult, ImportPreview } from "../../../packages/bot/src/import-preview";
-import { previewImport } from "../../../packages/bot/src/import-preview";
+import type { ImportApplyResult, ImportPreview } from "../../shared/import-preview";
 
 export function ImportPanel({ twitchOn, onLogin }: { twitchOn: boolean; onLogin: () => void }) {
   const [jsonText, setJsonText] = useState("");
@@ -50,9 +49,10 @@ export function ImportPanel({ twitchOn, onLogin }: { twitchOn: boolean; onLogin:
           className="ghost"
           disabled={busy || !jsonText.trim()}
           onClick={() => {
-            setError(null);
-            setResult(null);
-            setPreview(previewImport(jsonText));
+            const text = jsonText;
+            void run(async () => {
+              setPreview(await api()!.importPreview(text));
+            });
           }}
         >
           Preview JSON

@@ -4,9 +4,9 @@ import type { LayoutWidget, OverlayLayoutScreen, SceneBinding, WidgetTransform }
 import type { PackageConfirmView } from "./widget-package";
 import type { RegistryUpdate } from "./widget-registry";
 import type { RedeemMapping, RedeemSnapshot } from "./redeems";
-export type { BotSnapshot } from "../../packages/bot/src/index";
-import type { BotSnapshot } from "../../packages/bot/src/index";
-import type { ImportApplyResult, ImportPreview } from "../../packages/bot/src/import-preview";
+export type { BotSnapshot } from "./bot-snapshot";
+import type { BotSnapshot } from "./bot-snapshot";
+import type { ImportApplyResult, ImportPreview } from "./import-preview";
 import type { KickDeskState } from "./kick/desk-state";
 import type { YoutubeDeskState } from "./youtube/desk-state";
 import type { TtsPanel } from "./tts";
@@ -104,6 +104,8 @@ export interface StreamClericApi {
   restoreHiddenReward(rewardId: string): Promise<RedeemSnapshot>;
   importTwitchPreview(): Promise<ImportPreview>;
   importAccount(secret: string): Promise<ImportPreview>;
+  /** Read a pasted export in the desk. Nothing is saved. */
+  importPreview(payload: unknown): Promise<ImportPreview>;
   importApply(payload: unknown): Promise<ImportApplyResult>;
   testRedeem(rewardId: string, mapping?: RedeemMapping): Promise<void>;
   soundTimersState(): Promise<SoundTimersSnapshot>;

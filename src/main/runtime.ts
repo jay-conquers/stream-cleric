@@ -1,6 +1,6 @@
-import type { ImportApplyResult, ImportPreview } from "../../packages/bot/src/import-preview";
+import type { ImportApplyResult, ImportPreview } from "../shared/import-preview";
 import { brand } from "../shared/brand";
-import { fetchAccountImport, previewTwitchLogin } from "./import-sources";
+import { fetchAccountImport, previewImport, previewTwitchLogin } from "./import-sources";
 import { isPlatformEnabled } from "../shared/platform/selection";
 import { redactError } from "../shared/redact";
 import { jsonObject } from "../shared/record";
@@ -111,6 +111,11 @@ export class Runtime extends RuntimeBot {
 
   importTwitchPreview(): Promise<ImportPreview> {
     return previewTwitchLogin(this.auth.state(), (userId) => this.helix.listCustomRewards(userId, false));
+  }
+
+
+  previewPasted(payload: unknown): ImportPreview {
+    return previewImport(payload);
   }
 
 

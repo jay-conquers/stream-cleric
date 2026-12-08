@@ -1,40 +1,12 @@
 import { brand } from "../../../src/shared/brand.ts";
+import type { ImportPreview, ImportSource, TwitchRewardDraft } from "../../../src/shared/import-preview.ts";
 import { normalizeCommand, normalizeTimer, type BotCommand, type BotTimer, type UserLevel } from "./model.ts";
 import { importStreamElements } from "./se.ts";
-import { explainFirebotImport, type ImportedMapping } from "../../../src/shared/redeems.ts";
+import { explainFirebotImport } from "../../../src/shared/redeems.ts";
 import { jsonObject } from "../../../src/shared/record.ts";
 import { numberOr } from "./values.ts";
 
-export type ImportSource = "nightbot" | "streamelements" | "firebot" | "stream-cleric" | "twitch" | "mixed" | "none";
-
-export interface TwitchRewardDraft {
-  id: string;
-  title: string;
-  cost: number;
-  enabled: boolean;
-}
-
-export interface ImportPreview {
-  source: ImportSource;
-  commands: BotCommand[];
-  timers: BotTimer[];
-  effects: ImportedMapping[];
-  twitchRewards: TwitchRewardDraft[];
-  skipped: string[];
-  notes: string[];
-  /** The Twitch login is missing both reward scopes. Nothing was requested. */
-  needsReconnect: boolean;
-}
-
-export interface ImportApplyResult {
-  commandsAdded: number;
-  timersAdded: number;
-  rewardsAdded: number;
-  rewardsFilled: number;
-  rewardsLeft: number;
-  skipped: string[];
-  error: string;
-}
+export type { ImportApplyResult, ImportPreview, ImportSource, TwitchRewardDraft } from "../../../src/shared/import-preview.ts";
 
 const EMPTY: ImportPreview = {
   source: "none",

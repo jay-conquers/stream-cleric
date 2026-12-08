@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { brand } from "../../shared/brand";
 import type { BotSnapshot } from "../../shared/api";
 import type { YoutubeDeskState } from "../../shared/youtube/desk-state";
-import { defaultShoutout, defaultThanks, type ShoutoutSettings, type ThanksSettings } from "../../../packages/bot/src/model";
+import { defaultShoutout, defaultThanks, type ShoutoutSettings, type ThanksSettings } from "../../shared/bot-model";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import { checksFromTarget, targetFromChecks } from "../../shared/platform/target";
 import { BotHooks } from "./bot-hooks";

@@ -605,6 +605,7 @@ function registerIpc(runtime: Runtime): void {
     }),
   );
   on("app:import-twitch", () => runtime.importTwitchPreview());
+  on("app:import-preview", (payload) => runtime.previewPasted(payload));
   ipcMain.handle("app:import-account", (_event, secret: unknown) =>
     guard(() => {
       if (typeof secret !== "string") throw new Error("Paste a StreamElements JWT or a Nightbot token.");

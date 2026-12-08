@@ -1,37 +1,17 @@
 import { brand, readBrandEnvFlag } from "../../../src/shared/brand.ts";
+import type { ChatHook } from "../../../src/shared/bot-model.ts";
 import { checkHookUrl as sharedCheckHookUrl, redactHookUrl } from "../../../src/shared/hook-url.ts";
 import { normalizeKeywords } from "./keywords.ts";
 import type { ChatLine, RuntimeMemory, UserLevel } from "./model.ts";
 import { commandName, levelAllows, slugToken, splitCommand } from "./values.ts";
-import { normalizePlatformTarget, targetsPlatform, type PlatformTarget } from "../../../src/shared/platform/target.ts";
+import { normalizePlatformTarget, targetsPlatform } from "../../../src/shared/platform/target.ts";
+
+export type { ChatHook };
 
 export const HOOK_BACKFILL_MS = 12_000;
 export const HOOK_REPLY_LIMIT = 450;
 export const HOOK_BODY_LIMIT = 8_192;
 export const HOOK_SIGNATURE_HEADER = brand.signatureHeader;
-
-export interface ChatHook {
-  id: string;
-  name: string;
-  enabled: boolean;
-  /** Command name without the leading !. */
-  trigger: string;
-  keywords: string[];
-  url: string;
-  method: "POST";
-  secret: string;
-  /** True in the settings view when a secret is stored. The secret itself is not sent to the window. */
-  secretSet?: boolean;
-  timeoutMs: number;
-  cooldownSec: number;
-  userCooldownSec: number;
-  level: UserLevel;
-  /** none posts nothing. chat posts a short reply when the service returns one. */
-  reply: "none" | "chat";
-  /** When true, the streamer's own chat lines can fire this hook. Default false. */
-  allowBroadcaster: boolean;
-  platforms: PlatformTarget;
-}
 
 export interface HookPayload {
   hook: string;

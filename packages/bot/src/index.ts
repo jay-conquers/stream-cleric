@@ -9,7 +9,10 @@ export type { BotSnapshot, BotLoginPrompt, PlatformSection } from "./service.ts"
 export type { BotCommand, BotTimer, BotFilters, ModLogEntry, BotAccountMode } from "./model.ts";
 export { decideChat, expandTemplate, levelAllows, dueTimers, portalBase, validateBotServerUrl } from "./model.ts";
 export { importStreamElements, channelIdFromJwt } from "./se.ts";
+export { previewImport, previewTwitchRewards } from "./import-preview.ts";
 export { parseChatFrame, chatSubscription } from "./twitch.ts";
+export { BotStore };
+export type { YoutubeBotTokens } from "./store.ts";
 
 export interface BotHandle {
   service: BotService;

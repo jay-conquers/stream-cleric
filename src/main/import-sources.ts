@@ -1,5 +1,7 @@
-import { previewImport, previewTwitchRewards, type ImportPreview, type TwitchRewardDraft } from "../../packages/bot/src/import-preview.ts";
-import { channelIdFromJwt } from "../../packages/bot/src/se.ts";
+import { channelIdFromJwt, previewImport, previewTwitchRewards } from "../../packages/bot/src/index.ts";
+import type { ImportPreview, TwitchRewardDraft } from "../shared/import-preview.ts";
+
+export { previewImport };
 import { redact } from "../shared/redact.ts";
 import { jsonObject } from "../shared/record.ts";
 
