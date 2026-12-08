@@ -216,7 +216,12 @@ export function OverlayCanvas({
     const node = stageRef.current;
     if (!node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      setView({ width: node.clientWidth, height: node.clientHeight });
+      // Stage padding holds the handles that sit on the canvas edge.
+      const pad = 28;
+      setView({
+        width: Math.max(1, node.clientWidth - pad),
+        height: Math.max(1, node.clientHeight - pad),
+      });
     });
     observer.observe(node);
     return () => observer.disconnect();
@@ -743,7 +748,7 @@ export function OverlayCanvas({
         <button type="button" className="ghost" data-testid="export-widget" disabled={!onExportWidget || !selected?.packageId} onClick={() => selected && void onExportWidget?.(selected.id)}>Export widget</button>
         </details>
       </div>
-      <div className="layout-stage" ref={stageRef}>
+      <div className={zoom === "fit" ? "layout-stage layout-stage-fit" : "layout-stage"} ref={stageRef}>
         <div className="layout-scaled" style={{ width: Math.floor(layout.width * shownScale), height: Math.floor(layout.height * shownScale) }}>
           <iframe
             title="Overlay preview"
@@ -786,6 +791,7 @@ export function OverlayCanvas({
                   }}
                   onPointerDown={(event) => beginDrag(event, widget, "move")}
                 >
+                  <span className="layout-widget-name">{widget.name}</span>
                   {active && canMoveWidget(widget) ? HANDLES.map((handle) => (
                     <button
                       key={handle.id}

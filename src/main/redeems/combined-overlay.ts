@@ -333,14 +333,11 @@ window.__layoutSpeechFrame = true;
       img.style.objectFit = s.fit === "cover" ? "cover" : "contain";
       if (src) {
         if (img.getAttribute("src") !== src) img.setAttribute("src", src);
-        el.style.outline = "";
-        el.style.boxShadow = "";
       } else {
         img.removeAttribute("src");
-        el.style.outline = editorPreview ? "2px dashed #14224c" : "";
-        el.style.outlineOffset = "-2px";
-        el.style.boxShadow = editorPreview ? "inset 0 0 0 1px rgba(255,255,255,0.95)" : "";
       }
+      el.style.outline = "";
+      el.style.boxShadow = "";
       return;
     }
     if (widget.type === "builtin.video") {
@@ -665,23 +662,7 @@ function layoutShellStyle(width: number, height: number, editor: boolean): strin
   const w = Math.round(width);
   const h = Math.round(height);
   const editorCss = editor
-    ? `
-    html { color-scheme: normal; background-color: transparent; }
-    body {
-      background-color: #c5cad3;
-      background-image:
-        linear-gradient(45deg, #e7ebf1 25%, transparent 25%),
-        linear-gradient(-45deg, #e7ebf1 25%, transparent 25%),
-        linear-gradient(45deg, transparent 75%, #e7ebf1 75%),
-        linear-gradient(-45deg, transparent 75%, #e7ebf1 75%);
-      background-size: 48px 48px;
-      background-position: 0 0, 0 24px, 24px -24px, -24px 0;
-    }
-    #chat-frame, #speech-frame, #alerts-outline, #layout-widgets > * {
-      outline: 2px dashed #14224c;
-      outline-offset: -2px;
-      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.95);
-    }`
+    ? "html, body { color-scheme: normal; background: transparent; }"
     : "";
   return `<style id="layout-shell">
     html, body { width: ${w}px; height: ${h}px; pointer-events: none; }
