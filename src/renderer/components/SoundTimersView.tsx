@@ -294,6 +294,9 @@ function TimerEditor({
           Delay after a sound (minutes)
           <input value={delay} inputMode="decimal" aria-label="Delay minutes" onChange={(event) => setDelay(event.target.value)} />
         </label>
+      </div>
+      <details className="more-disclosure">
+        <summary>Vary the wait</summary>
         <label>
           Random wait minimum (minutes)
           <input value={minWait} inputMode="decimal" aria-label="Minimum minutes" onChange={(event) => setMinWait(event.target.value)} />
@@ -302,8 +305,8 @@ function TimerEditor({
           Random wait maximum (minutes)
           <input value={maxWait} inputMode="decimal" aria-label="Maximum minutes" onChange={(event) => setMaxWait(event.target.value)} />
         </label>
-      </div>
-      <p className="form-note">0.5 is 30 seconds. A 5 minute delay and a random wait of 1 to 5 minutes puts sounds 6 to 10 minutes apart.</p>
+      </details>
+      <p className="form-note">0.5 is 30 seconds.</p>
       {issue ? <p className="form-error">{issue}</p> : <p className="form-note">{gapText(delayMs ?? 0, minMs ?? 0, maxMs ?? 0)}</p>}
       <div className="form-actions">
         <button className="primary" type="submit" data-testid="save-sound-timer">Save</button>

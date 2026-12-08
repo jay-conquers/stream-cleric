@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { brand } from "../../shared/brand";
 import { allows, api } from "../api";
 import { OverlayAddress } from "./OverlayAddress";
+import { AlertsSwitch } from "./AlertsSwitch";
 import { CheckRow } from "./CheckRow";
 import { overlayLinks } from "../../shared/overlay-address";
 import {
@@ -20,11 +21,15 @@ export function RedeemsView({
   state,
   onLogin,
   alertsUrl = "",
+  actionsEnabled = false,
+  onOpenAlerts,
 }: {
   state: RedeemSnapshot;
   onLogin: () => void;
   /** Alerts page from the desk, used when the redeem snapshot has not published one yet. */
   alertsUrl?: string;
+  actionsEnabled?: boolean;
+  onOpenAlerts?: (view: "redeems" | "actions") => void;
 }) {
   const page = state.overlayUrl || alertsUrl;
   const [selected, setSelected] = useState<string | null>(state.rewards[0] ? rowKey(state.rewards[0]) : null);
@@ -36,6 +41,7 @@ export function RedeemsView({
 
   return (
     <section className="redeems" data-testid="redeems">
+      {onOpenAlerts ? <AlertsSwitch current="redeems" actionsEnabled={actionsEnabled} onOpen={onOpenAlerts} /> : null}
       <header className="redeem-bar">
         <div>
           <h2>Channel points</h2>
@@ -192,10 +198,10 @@ function RewardEditor({
             });
           }}
         >
-          <option value="none">None</option>
+          <option value="none">Do nothing</option>
           <option value="video">Play video</option>
           <option value="sound">Play sound</option>
-          <option value="tts">Read with TTS</option>
+          <option value="tts">Read their message</option>
         </select>
       </label>
       {mapping.action === "tts" ? (
@@ -569,7 +575,7 @@ function CreateReward({ canManage }: { canManage: boolean }) {
         });
       }}
     >
-      <h3>New {brand.displayName} reward</h3>
+        <h3>Create a channel point reward</h3>
       <div className="create-reward-fields">
         <label>
           Reward name
