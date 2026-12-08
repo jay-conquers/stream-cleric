@@ -481,6 +481,13 @@ export function App() {
           youtubeScopes={youtubeDesk?.scopes ?? []}
           countNotices={countNotices}
           onAllowCount={(which) => void allowOptionalCount(which)}
+          chatVolume={settings.chatAlert?.volume ?? 0.7}
+          alertVolume={redeems?.alertVolume ?? 1}
+          onChatVolume={(volume) => {
+            const chatAlert = { ...(settings.chatAlert ?? { enabled: false, volume, cooldownMs: 2000, notices: false, soundPath: "", outputDeviceId: "" }), volume };
+            setSettings({ ...settings, chatAlert });
+            void api()?.updateSettings({ chatAlert });
+          }}
         />
       ) : shownView === "tts" ? (
         <TtsView enabledIds={enabledIds} />

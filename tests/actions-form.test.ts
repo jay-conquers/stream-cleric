@@ -91,7 +91,7 @@ describe("actions screen", () => {
     expect(html).toContain(">Y<");
     expect(html).toContain("placement-preview");
     expect(html).toContain("16:9");
-    expect(html).toContain("No overlay connected");
+    expect(html).toContain("Not on stream yet");
     expect(html).toContain(ACTION_NOTE);
     expect(html.toLowerCase()).not.toContain("jeeves");
   });
