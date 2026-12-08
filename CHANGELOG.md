@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.22.0
+
+Dec 8, 2026. A simpler desk, and fixes from using it.
+
+- The top bar is Chat, On stream, Bot, and Channel. On stream's pages sit on their own row: channel points, background sounds, overlay, speech, Ask, and actions when that page is open. Clicking the page you already have open stays there.
+- A new install that includes Twitch walks through the developer-console steps and a client ID. Skip for now still opens the desk. A client ID that is already saved skips that card. YouTube's channel field accepts a channel link and stores the id. Kick's relay address, relay secret, and Kick app are steps on the Kick card.
+- Overlay shows one OBS browser-source address, with Copy. Chat only, alerts only, and speech only stay under Other addresses. One mixer sets Chat beep, Alerts, Speech, and Background sounds. On a narrow window the sliders stay above the form.
+- Speech and Ask open as short forms. The voice, queue, and a test line stay up front. Who answers an Ask, prices, filters, limits, the speech card, thank-you lines, and extra voice settings sit under More.
+- Channel points and actions share one alerts switch at the top of both pages. Actions still run only after they are turned on. A new step comes from one menu: say in chat, play a sound, show on stream, read aloud, or send to a website.
+- Settings are Accounts, Chat, Look, Updates, and More. Safe fields save when you leave them, press Enter, change section, leave Settings, or close the window. The Save settings button is gone. Secrets still use their own buttons. The bot page opens on the command list. Saved commands can be edited, and the built-in commands list stays visible.
+- Chat notices are grouped by Twitch, YouTube, and Either. The message chime's volume and sound show only after the chime is on. An assistant's address shows only after Allow an assistant is on. Import can take a file, or a one-time Nightbot or StreamElements token. Thank-you lines have Insert buttons for the name, amount, and count.
+- The layout editor canvas loads and draws each widget's name and outline. Error messages are the plain sentence, without the internal wrapper. Channel points Refresh while logged out says "Log in with Twitch first." on the page. A speech test that cannot play says why. Ask test with no key says no key is saved. A chat action test with Allow test off says to turn Allow test on first. The overlay preview sample scales to fit the chat column.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.22.0`. An Intel Mac build is not produced.
+
 ## 0.21.0
 
 Dec 8, 2026. Ask answers a chat command, YouTube counts stay current, and Linux updates find the AppImage.
