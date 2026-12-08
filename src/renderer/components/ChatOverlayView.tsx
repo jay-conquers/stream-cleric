@@ -587,34 +587,6 @@ export function ChatOverlayView({
           <h2>Overlay</h2>
           <OverlayAddress url={links.combined} />
         </div>
-        {layoutOn ? (
-          <p>Layout editor is on. Refresh the browser source once in OBS.</p>
-        ) : layoutAsk ? (
-          <div className="file-row">
-            <AdoptConfirm url={links.combined} />
-            <label>
-              Preset
-              <select value={layoutPreset} onChange={(event) => setLayoutPreset(event.target.value)}>
-                {file.presets.map((preset) => (
-                  <option key={preset.id} value={preset.id}>{preset.name}</option>
-                ))}
-              </select>
-            </label>
-            <button type="button" onClick={() => void confirmAdopt()}>Use the layout editor</button>
-            <button type="button" className="ghost" onClick={() => setLayoutAsk(false)}>Cancel</button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="ghost"
-            onClick={() => {
-              setLayoutPreset(draft.id);
-              setLayoutAsk(true);
-            }}
-          >
-            Use the layout editor
-          </button>
-        )}
       </header>
       <VolumeMixer chatVolume={chatVolume} alertVolume={alertVolume} onChatVolume={(volume) => onChatVolume?.(volume)} />
 
@@ -765,8 +737,36 @@ export function ChatOverlayView({
               }}
             />
           </label>
-          <p className="form-note">Bots such as Nightbot and Streamelements are hidden by default. Add the TTS bot's username if it posts into chat.</p>
+          <p className="form-note">Nightbot and StreamElements are already hidden. Add a speech bot’s name if it posts in chat.</p>
           {error && <p className="form-error">{error}</p>}
+          {layoutOn ? (
+            <p>Layout editor is on. Refresh the browser source once in OBS.</p>
+          ) : layoutAsk ? (
+            <div className="file-row">
+              <AdoptConfirm url={links.combined} />
+              <label>
+                Preset
+                <select value={layoutPreset} onChange={(event) => setLayoutPreset(event.target.value)}>
+                  {file.presets.map((preset) => (
+                    <option key={preset.id} value={preset.id}>{preset.name}</option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" onClick={() => void confirmAdopt()}>Use the layout editor</button>
+              <button type="button" className="ghost" onClick={() => setLayoutAsk(false)}>Cancel</button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                setLayoutPreset(draft.id);
+                setLayoutAsk(true);
+              }}
+            >
+              Use the layout editor
+            </button>
+          )}
         </form>
 
         {layoutOn && layoutScreen?.layout ? (

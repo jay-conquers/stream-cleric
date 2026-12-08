@@ -171,7 +171,7 @@ export function BotLibrary(props: {
           Symbol spam limit
         </CheckRow>
         <label>
-          Blacklist, one per line: word, delete|timeout|ban, seconds
+          Blocked words, one per line
           <textarea value={words} onChange={(event) => setWords(event.target.value)} />
         </label>
         <button

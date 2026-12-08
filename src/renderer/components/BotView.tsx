@@ -60,7 +60,6 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
   const enabled = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const showTwitch = enabled.includes("twitch");
   const showYoutube = enabled.includes("youtube");
-  const platformNames = visiblePlatforms().filter((entry) => enabled.includes(entry.id)).map((entry) => entry.label);
   const [state, setState] = useState<BotSnapshot>(EMPTY);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -148,11 +147,11 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
       <header className="redeem-bar">
         <div>
           <h2>Bot</h2>
-          <p>Commands, timers, and filters can run on {platformNames.join(" and ") || "the platforms you turn on"}.</p>
         </div>
-        <p className={state.connected ? "tts-up" : "tts-down"}>{state.connected ? `Connected as ${state.botLogin}` : "Not connected"}</p>
+        <p className={state.connected ? "tts-up" : "tts-down"}>{state.connected ? `Connected as ${state.botLogin}` : "Not connected"}. {mode === "server" ? "The bot is on your server." : "The bot is on this computer."}</p>
       </header>
-      <p>{mode === "server" ? "Server mode. This window talks to the Fly bot and does not run a local one." : "Embedded mode. The bot is running on this computer."}</p>
+      <details className="more-disclosure">
+        <summary>Connection</summary>
       <p>{state.status}</p>
       {error ? <p className="form-error">{error}</p> : null}
       {showTwitch && state.login ? (
@@ -263,6 +262,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
         <p className="count">Who posts is chosen above. The Google client is under Settings → YouTube.</p>
       </PlatformCard>
       ) : null}
+      </details>
 
       <section className="bot-card">
         <h3>Commands</h3>

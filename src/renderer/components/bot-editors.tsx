@@ -134,11 +134,11 @@ export function TimerEditor({
       {showLive ? (
         <div className="custom-offset">
           <label>
-            Live interval seconds
+            Every (seconds)
             <input value={draft.intervalSec} onChange={(event) => edit({ intervalSec: event.target.value })} />
           </label>
           <label>
-            Live min chat lines
+            After this many chat lines
             <input value={draft.minChatLines} onChange={(event) => edit({ minChatLines: event.target.value })} />
           </label>
         </div>
@@ -146,11 +146,11 @@ export function TimerEditor({
       {showOffline ? (
         <div className="custom-offset">
           <label>
-            Offline interval seconds
+            Every (seconds) while offline
             <input value={draft.offlineIntervalSec} onChange={(event) => edit({ offlineIntervalSec: event.target.value })} />
           </label>
           <label>
-            Offline min chat lines
+            After this many chat lines while offline
             <input value={draft.offlineMinChatLines} onChange={(event) => edit({ offlineMinChatLines: event.target.value })} />
           </label>
         </div>

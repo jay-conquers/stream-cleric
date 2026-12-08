@@ -569,6 +569,8 @@ export function OverlayCanvas({
   return (
     <div className="layout-editor" onKeyDown={onKeyDown}>
       <div className="layout-toolbar">
+        <div className="layout-tool-group" data-testid="layout-view">
+          <span>View</span>
         <button type="button" className="ghost" onClick={() => setZoom("fit")}>Fit</button>
         <button type="button" className="ghost" onClick={() => setZoom(1)}>100%</button>
         <label className="layout-zoom">
@@ -583,6 +585,9 @@ export function OverlayCanvas({
             onChange={(event) => setZoom(clampZoom(Number(event.target.value) / 100))}
           />
         </label>
+        </div>
+        <div className="layout-tool-group" data-testid="layout-test">
+          <span>Test</span>
         <label className="layout-live">
           Preview test
           <select
@@ -633,6 +638,9 @@ export function OverlayCanvas({
           />
           Update the stream while dragging
         </label>
+        </div>
+        <div className="layout-tool-group" data-testid="layout-arrange">
+          <span>Arrange</span>
         <label className="layout-live">
           <input
             type="checkbox"
@@ -666,6 +674,7 @@ export function OverlayCanvas({
         </button>
         <button type="button" className="ghost" disabled={history.undo.length === 0} onClick={() => void runUndo()}>Undo</button>
         <button type="button" className="ghost" disabled={history.redo.length === 0} onClick={() => void runRedo()}>Redo</button>
+        </div>
       </div>
       <div className="layout-library">
         {LIBRARY_WIDGET_TYPES.map((type) => (

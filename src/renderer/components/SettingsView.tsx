@@ -472,6 +472,11 @@ export function SettingsView({
               event.preventDefault();
               void save();
             }}
+            onBlur={(event) => {
+              const next = event.relatedTarget;
+              if (next instanceof Node && event.currentTarget.contains(next)) return;
+              if (dirty) void save();
+            }}
           >
             <SettingsSection id="platforms">
               <p className="count">
@@ -823,6 +828,41 @@ export function SettingsView({
               ) : null}
             </SettingsSection>
 
+            <SettingsSection id="app">
+              <fieldset className="appearance-picker">
+                <legend>Appearance</legend>
+                {(
+                  [
+                    ["dark", "Dark"],
+                    ["light", "Light"],
+                    ["system", "Match system"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <label key={value} className="check-row">
+                    <input
+                      type="radio"
+                      name="appearance"
+                      value={value}
+                      data-setting="appearance"
+                      checked={(settings.appearance ?? "dark") === value}
+                      onChange={() => {
+                        void chooseAppearance(value);
+                      }}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </fieldset>
+              <p>
+                Version <span data-testid="settings-version">{version}</span>
+              </p>
+              <ImportPanel twitchOn={twitchOn} onLogin={onLogin} />
+            </SettingsSection>
+
+            <SettingsSection id="updates">
+              <UpdateSettings version={version} screen={updateScreen} onAction={onUpdateAction} onOpenRelease={onOpenRelease} />
+            </SettingsSection>
+
             <SettingsSection id="tabs">
               <p className="count">{TABS_SUMMARY}</p>
               <div data-setting="tabs">
@@ -958,41 +998,6 @@ export function SettingsView({
               </CheckRow>
             </SettingsSection>
 
-            <SettingsSection id="app">
-              <fieldset className="appearance-picker">
-                <legend>Appearance</legend>
-                {(
-                  [
-                    ["dark", "Dark"],
-                    ["light", "Light"],
-                    ["system", "Match system"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <label key={value} className="check-row">
-                    <input
-                      type="radio"
-                      name="appearance"
-                      value={value}
-                      data-setting="appearance"
-                      checked={(settings.appearance ?? "dark") === value}
-                      onChange={() => {
-                        void chooseAppearance(value);
-                      }}
-                    />
-                    <span>{label}</span>
-                  </label>
-                ))}
-              </fieldset>
-              <p>
-                Version <span data-testid="settings-version">{version}</span>
-              </p>
-              <ImportPanel twitchOn={twitchOn} onLogin={onLogin} />
-            </SettingsSection>
-
-            <SettingsSection id="updates">
-              <UpdateSettings version={version} screen={updateScreen} onAction={onUpdateAction} onOpenRelease={onOpenRelease} />
-            </SettingsSection>
-
             <SettingsSection id="assistants">
               <McpSettings overlayPort={status.overlay.listening ? status.overlay.port : Number(port) || settings.overlayPort} />
             </SettingsSection>
@@ -1092,11 +1097,6 @@ export function SettingsView({
 
             </SettingsSection>
 
-            <div className="settings-savebar">
-              <p className="count">
-                Saves channels, the relay address, the overlay port, emotes, notices, and the message sound and its output device. Platforms, tabs, the relay secret, the Kick app, import, and the bot connection save with their own controls.
-              </p>
-            </div>
           </form>
         </div>
       </div>

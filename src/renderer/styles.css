@@ -241,9 +241,11 @@ img { max-width: 100%; }
 }
 .pill-name { flex: none; }
 .pill-detail {
-  flex: 1 1 auto;
-  color: var(--muted);
-  font-style: normal;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
 }
 .pill.state-connected, .pill.state-live { border-color: var(--gold); }
 .pill.state-connected i, .pill.state-live i { background: var(--accent); }
