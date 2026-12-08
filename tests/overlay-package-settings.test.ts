@@ -52,7 +52,7 @@ describe("package settings layout", () => {
     expect(actions).toBeGreaterThan(test);
     expect(html.indexOf("Test: follow animation")).toBeGreaterThan(actions);
     expect(html.indexOf("Test: sub animation")).toBeGreaterThan(actions);
-    expect(html).toContain("This package runs in a sandbox. It cannot reach the network.");
+    expect(html).toContain("It cannot use the network or other files on this computer.");
     expect(WIDGET_CSP).toBe("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
 
     const css = fs.readFileSync("src/renderer/styles.css", "utf8");

@@ -64,7 +64,7 @@ export function OverlayWidgetSettings({
               {ACTION_KIND_LABELS[kind]}
             </label>
           ))}
-          <p className="form-note">The list shows the last 25 of these. Follows stay out of chat.</p>
+          <p className="form-note">Last 25. Follows are not in chat.</p>
         </fieldset>
       ) : null}
       {widget.type === "builtin.goal" ? (
@@ -112,7 +112,7 @@ export function OverlayWidgetSettings({
             />
             Reset when the stream starts
           </label>
-          <p className="form-note">Cheers and tips add the amount. A stream end leaves the number where it is.</p>
+          <p className="form-note">Cheers and tips add to this.</p>
         </>
       ) : null}
       {widget.type === "builtin.label" ? (
@@ -199,7 +199,7 @@ export function OverlayWidgetSettings({
             />
           </label>
           <button type="button" className="ghost" onClick={() => void choose("video")}>Choose video</button>
-          <p className="form-note">Muted and looping. The shell owns the audio, a hidden video pauses, and a third video waits on its first frame.</p>
+          <p className="form-note">Muted and looping. A third video waits.</p>
         </>
       ) : null}
       {widget.type === "builtin.timer" ? (
@@ -211,7 +211,7 @@ export function OverlayWidgetSettings({
             </select>
           </label>
           {settings.mode === "uptime" ? (
-            <p className="form-note">Uptime stays at 0:00 until the stream goes live, then returns to 0:00 when it ends.</p>
+            <p className="form-note">Starts when you go live. Resets when you stop.</p>
           ) : (
             <>
               {settings.mode === "countdown" ? (
@@ -247,7 +247,7 @@ export function OverlayWidgetSettings({
               onBlur={(event) => void onSettings({ timerId: event.target.value })}
             />
           </label>
-          <p className="form-note">Shows the timer name. It does not start or stop the sound.</p>
+          <p className="form-note">Shows which sound is playing. It does not start or stop it.</p>
         </>
       ) : null}
       {TEXT_WIDGETS.has(widget.type) && text(settings.missingFont, "") ? (

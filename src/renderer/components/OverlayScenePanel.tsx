@@ -87,8 +87,8 @@ export function OverlayScenePanel({
           <option value="kick">Kick</option>
         </select>
       </label>
-      <p className="form-note">When two platforms are live, the combined category uses this platform. A chip that must stay on one site uses that site's own placeholder.</p>
-      <p className="form-note">The unpinned source shows this layout until OBS changes the program scene.</p>
+      <p className="form-note">Used when two sites are live.</p>
+      <p className="form-note">This layout shows until OBS changes scene.</p>
       <div className="file-row">
         <label>
           Default layout

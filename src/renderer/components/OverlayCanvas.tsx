@@ -688,7 +688,7 @@ export function OverlayCanvas({
                 type="button"
                 className="ghost"
                 data-testid={`add-package-${item.id}`}
-                title={`${creditLine(item)} This package runs in a sandbox and cannot reach the network.`}
+                title={creditLine(item)}
                 disabled={layout.widgets.length >= MAX_WIDGETS || !onAddPackage}
                 onClick={() => void addPackageWidget(item)}
               >

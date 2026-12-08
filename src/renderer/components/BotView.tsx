@@ -267,7 +267,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
       <section className="bot-card">
         <h3>Commands</h3>
         <ul className="tts-list">
-          {state.commands.length === 0 ? <li>No custom commands yet. Built-ins: !permit, !timeout, !ban, !unban, !commands, !cmds, !followage, !accountage, !so, !quote.</li> : null}
+          {state.commands.length === 0 ? <li>No commands yet. Built-ins stay available: !permit, !timeout, !ban, !unban, !commands, !cmds, !followage, !accountage, !so, !quote.</li> : null}
           {state.commands.map((command) => (
             <li key={command.id}>
               <p className="tts-line">
