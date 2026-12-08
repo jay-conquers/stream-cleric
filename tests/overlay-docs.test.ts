@@ -74,7 +74,28 @@ describe("overlay docs", () => {
     const browser = await launchBrowser(found);
     try {
       const page = await browser.newPage();
-      await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded" });
+      // Nothing follows the link, so DOMContentLoaded can run before the sheet.
+      // An unstyled button is 16 by 6. Wait until .layout-handle is actually loaded.
+      await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "load" });
+      await page.waitForFunction(() => {
+        const node = document.querySelector("[data-testid='resize-se']");
+        if (!(node instanceof Element)) return false;
+        for (let i = 0; i < document.styleSheets.length; i += 1) {
+          const sheet = document.styleSheets[i];
+          if (!sheet) continue;
+          let rules: CSSRuleList;
+          try {
+            rules = sheet.cssRules;
+          } catch {
+            continue;
+          }
+          for (let j = 0; j < rules.length; j += 1) {
+            const rule = rules[j];
+            if (rule instanceof CSSStyleRule && rule.selectorText === ".layout-handle") return true;
+          }
+        }
+        return false;
+      });
       const box = await page.$eval("[data-testid='resize-se']", (node) => {
         const rect = node.getBoundingClientRect();
         return { width: rect.width, height: rect.height };
