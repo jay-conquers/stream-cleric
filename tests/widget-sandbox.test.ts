@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -35,6 +34,7 @@ import {
 } from "../src/shared/widget-sandbox";
 import { OverlayPackageSettings } from "../src/renderer/components/OverlayPackageSettings";
 import { expectPrivateMode } from "./expect-mode";
+import { launchBrowser, prepareBrowserTest, skipBrowserTest } from "./helpers/browser";
 import { tempDir } from "./helpers/tmp";
 
 const VERSION = "0.18.0";
@@ -42,9 +42,7 @@ const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
   "base64",
 );
-const CHROME = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find((file) => fs.existsSync(file));
-const PUPPETEER = "/tmp/chrome-check/node_modules/puppeteer-core/lib/cjs/puppeteer/puppeteer-core.js";
-const require = createRequire(import.meta.url);
+const found = prepareBrowserTest();
 const dirs: string[] = [];
 const servers: OverlayServer[] = [];
 const engines: ChatOverlayEngine[] = [];
@@ -405,7 +403,7 @@ describe("sandboxed widget host", () => {
 });
 
 describe("hostile widget frame", () => {
-  it.skipIf(!CHROME || !fs.existsSync(PUPPETEER))("blocks network, parent access, and a spoofed message", async () => {
+  it.skipIf(skipBrowserTest(found))("blocks network, parent access, and a spoofed message", async () => {
     const started = await start();
     await started.engine.adoptOverlayLayout("default");
     const source = [
@@ -432,7 +430,7 @@ describe("hostile widget frame", () => {
     const quiet = widgets[1];
     if (!shown || !quiet) throw new Error("missing widgets");
     await started.engine.patchOverlayWidget(quiet.id, { hidden: true });
-    const browser = await launchBrowser(CHROME ?? "");
+    const browser = await launchBrowser(found);
     try {
       const page = await browser.newPage();
       await page.goto(`http://127.0.0.1:${started.port}/overlay`, { waitUntil: "domcontentloaded" });
@@ -694,26 +692,4 @@ async function waitFor(check: () => boolean, label: string): Promise<void> {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-interface BrowserLike {
-  newPage(): Promise<PageLike>;
-  close(): Promise<void>;
-}
-
-interface PageLike {
-  goto(url: string, options: { waitUntil: string }): Promise<unknown>;
-  waitForSelector(selector: string): Promise<unknown>;
-  $(selector: string): Promise<{ screenshot(options: { path: string }): Promise<void> } | null>;
-  setContent(html: string): Promise<unknown>;
-  screenshot(options: { path: string }): Promise<void>;
-  evaluate<T>(fn: () => T | Promise<T>): Promise<T>;
-  frames(): { url(): string; evaluate<T>(fn: () => T | Promise<T>): Promise<T> }[];
-}
-
-function launchBrowser(executablePath: string): Promise<BrowserLike> {
-  const loaded = require(PUPPETEER) as { launch?: (options: object) => Promise<BrowserLike>; default?: { launch: (options: object) => Promise<BrowserLike> } };
-  const launch = loaded.launch ?? loaded.default?.launch;
-  if (!launch) throw new Error("puppeteer did not load");
-  return launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 }
