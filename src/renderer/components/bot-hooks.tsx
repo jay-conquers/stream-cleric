@@ -36,9 +36,9 @@ export function BotHooks(props: {
   return (
       <section className="bot-card">
         <h3>Chat hooks</h3>
-        <p className="form-note">
-          Send a chat command to your own service. It stays off until you enable it. The secret is stored in bot.json and is not shown again. Leave the secret blank when you edit a hook to keep the one already saved. After you save, press Test to send a sample and see the status and how long it took.
-        </p>
+        <details className="more-disclosure">
+          <summary>Send a command to my own site</summary>
+        <p className="form-note">Leave the secret blank to keep the saved one.</p>
         <ul className="tts-list">
           {state.hooks.length === 0 ? <li>No hooks yet.</li> : null}
           {state.hooks.map((hook) => (
@@ -182,6 +182,7 @@ export function BotHooks(props: {
         >
           Save hook
         </button>
+        </details>
       </section>
   );
 }

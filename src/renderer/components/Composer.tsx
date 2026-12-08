@@ -143,7 +143,7 @@ export function Composer({
         void submit();
       }}
     >
-      <div className="composer-targets">
+      {[showTwitch, showYoutube, showKick].filter(Boolean).length > 1 ? <div className="composer-targets">
         {showTwitch ? (
           <CheckRow id="send-twitch" checked={targets.twitch} onChange={(checked) => onTargets({ ...targets, twitch: checked })}>
             {channel ? `Twitch as ${channel}` : "Twitch"}
@@ -162,7 +162,7 @@ export function Composer({
             {plan.offline.kick ? <em className="offline-note">offline</em> : null}
           </CheckRow>
         ) : null}
-      </div>
+      </div> : null}
       {showYoutube && !canSendYoutube ? (
         <div className="form-note youtube-send-hint" data-testid="youtube-send-hint">
           <p>

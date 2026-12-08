@@ -1,5 +1,4 @@
 import { api } from "../api";
-import { brand } from "../../shared/brand";
 import { useState } from "react";
 import type { ImportApplyResult, ImportPreview } from "../../../packages/bot/src/import-preview";
 import { previewImport } from "../../../packages/bot/src/import-preview";
@@ -29,9 +28,9 @@ export function ImportPanel({ twitchOn, onLogin }: { twitchOn: boolean; onLogin:
   return (
     <div className="settings-block" data-testid="import-panel">
       <h4>Import</h4>
-      <p className="count">
-        Paste a Nightbot, StreamElements, Firebot, or {brand.displayName} export. Nothing is written until you confirm. Commands, timers, and redeem files you already saved are left as they are. This does not create actions.
-      </p>
+      <p className="count">Nothing is saved until you confirm.</p>
+      <details className="more-disclosure">
+        <summary>A file I exported</summary>
       <p className="count">
         Twitch channel point rewards can be read with the login on this desk. Twitch does not include sound or video files. YouTube memberships and Super Chat, Kick, Streamlabs, Fossabot, and Moobot have no import here.
       </p>
@@ -59,8 +58,11 @@ export function ImportPanel({ twitchOn, onLogin }: { twitchOn: boolean; onLogin:
           Preview JSON
         </button>
       </div>
+      </details>
+      <details className="more-disclosure">
+        <summary>Nightbot or StreamElements</summary>
       <label>
-        StreamElements JWT or Nightbot token
+        One-time token
         <input
           type="password"
           value={token}
@@ -101,6 +103,7 @@ export function ImportPanel({ twitchOn, onLogin }: { twitchOn: boolean; onLogin:
           </button>
         ) : null}
       </div>
+      </details>
       {preview ? <ImportPreviewList preview={preview} onLogin={onLogin} /> : null}
       {ready > 0 ? (
         <button

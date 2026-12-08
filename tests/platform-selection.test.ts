@@ -317,9 +317,9 @@ describe("platform picker and filtered surfaces", () => {
         onSend: async () => undefined,
       }),
     );
-    expect(composer).toContain("send-youtube");
+    expect(composer).toContain(">Send<");
     expect(composer).not.toContain("send-twitch");
-    expect(composer).toContain("YouTube as Example");
+    expect(composer).not.toContain("send-youtube");
 
     const auth: AuthState = { loggedIn: false, login: null, userId: null, scopes: [], missingScopes: [], clientIdSet: false };
     const stream = renderToStaticMarkup(
@@ -374,7 +374,7 @@ describe("platform picker and filtered surfaces", () => {
     expect(both).toContain('data-platform="twitch"');
     expect(both).toContain('data-platform="youtube"');
     expect(both).not.toContain('data-platform="kick"');
-    expect(both).toContain("Apply this title to all enabled platforms");
+    expect(both).toContain("Use the same title everywhere");
     expect(both).toContain("Re-login needed");
     expect(both).toContain("https://studio.youtube.com/video/abcdefghijk/livestreaming");
     expect(both).not.toContain('data-testid="kick-category"');

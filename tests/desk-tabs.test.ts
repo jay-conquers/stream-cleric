@@ -181,28 +181,27 @@ describe("desk tab window", () => {
       createElement(DeskTabs, { view: "desk", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
     );
     expect(html.indexOf('data-testid="desk-tab-chat"')).toBeGreaterThan(-1);
-    expect(html.indexOf('data-testid="desk-tab-chat"')).toBeLessThan(html.indexOf('data-testid="desk-tab-redeems"'));
+    expect(html.indexOf('data-testid="desk-tab-chat"')).toBeLessThan(html.indexOf('data-testid="desk-group-on-stream"'));
     expect(html).toMatch(/data-testid="desk-tab-chat"[^>]*class="text-button on"/);
-    expect(html).toContain('data-testid="desk-tab-redeems"');
-    expect(html.indexOf('data-testid="desk-tab-redeems"')).toBeLessThan(html.indexOf('data-testid="desk-tab-sound-timers"'));
-    expect(html).toContain('data-testid="desk-tab-sound-timers"');
-    expect(html).toContain("Background sounds");
-    expect(html).toContain('data-testid="desk-tab-stream"');
-    expect(html).toContain('data-testid="desk-tab-overlay"');
-    expect(html).toContain('data-testid="desk-tab-tts"');
-    expect(html).toContain('data-testid="desk-tab-bot"');
     expect(html).toContain(">Chat<");
-    expect(html).toContain("Channel points");
-    expect(html).toContain("Stream info");
-    expect(html).toContain("Overlay");
-    expect(html).toContain("Speech");
-    expect(html).toContain("Bot");
+    expect(html).toContain(">On stream<");
+    expect(html).toContain(">Bot<");
+    expect(html).toContain(">Channel<");
+    expect(html).toContain('data-testid="desk-tab-bot"');
+    expect(html).toContain('data-testid="desk-tab-stream"');
+    expect(html).not.toContain('data-testid="desk-tab-redeems"');
     expect(html).not.toContain("Right-click to hide");
     expect(html).not.toContain("Hide tab");
-    const chat = html.match(/<button[^>]*data-testid="desk-tab-chat"[^>]*>/)?.[0] ?? "";
-    expect(chat).toContain('title="Live chat"');
-    expect(chat).not.toContain("Right-click to hide");
     expect(html.toLowerCase()).not.toContain("jeeves");
+    const open = renderToStaticMarkup(
+      createElement(DeskTabs, { view: "redeems", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
+    );
+    expect(open).toContain('data-testid="desk-tab-redeems"');
+    expect(open).toContain("Channel points");
+    expect(open).toContain("Background sounds");
+    expect(open).toContain("Overlay");
+    expect(open).toContain("Speech");
+    expect(open.indexOf('data-testid="desk-tab-redeems"')).toBeLessThan(open.indexOf('data-testid="desk-tab-sound-timers"'));
 
     const elsewhere = renderToStaticMarkup(
       createElement(DeskTabs, { view: "tts", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
@@ -215,7 +214,7 @@ describe("desk tab window", () => {
   it("drops a hidden panel, and drops Redeems while Twitch is off without forgetting the checkbox", () => {
     const hidden = renderToStaticMarkup(
       createElement(DeskTabs, {
-        view: "bot",
+        view: "redeems",
         tabs: { hidden: ["tts", "bot", "sound-timers"] },
         platforms: BOTH,
         onOpen: () => undefined,
@@ -229,6 +228,7 @@ describe("desk tab window", () => {
     expect(hidden).toContain('data-testid="desk-tab-stream"');
     expect(hidden).toContain('data-testid="desk-tab-chat"');
     expect(hidden).toContain('data-testid="desk-tab-overlay"');
+    expect(hidden).not.toContain(">Bot<");
 
     const youtube = renderToStaticMarkup(
       createElement(DeskTabs, { view: "desk", tabs: defaultTabs(), platforms: YOUTUBE_ONLY, onOpen: () => undefined, onHide: () => undefined }),
