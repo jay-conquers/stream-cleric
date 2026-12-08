@@ -88,7 +88,8 @@ export class YoutubeDesk {
   replace(tokens: YoutubeBotTokens): void {
     this.authBlock = null;
     this.tokens = tokens;
-    this.store.saveDeskYoutubeTokens(tokens);
+    // In memory first. The file write is intentionally not awaited.
+    void this.store.saveDeskYoutubeTokens(tokens);
   }
 
   /** Why the chat box can or cannot post. Does not throw when the Google client is missing. */
@@ -407,7 +408,8 @@ export class YoutubeDesk {
       if (this.tokens && this.tokens.channelId === tokens.channelId && this.tokens.accessToken === tokens.accessToken) this.replace(saved);
       else {
         this.authBlock = null;
-        this.store.saveYoutubeTokens(saved);
+        // Bot token file. Not awaited, so a refresh still returns as soon as Google answers.
+        void this.store.saveYoutubeTokens(saved);
       }
       if (hadBlock) this.onChange?.();
       return saved.accessToken;

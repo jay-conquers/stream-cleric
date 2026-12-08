@@ -70,7 +70,8 @@ export const botStage: StageModule = {
       const patch: { broadcasterId?: string; channelLogin?: string } = {};
       if (userId && userId !== snap.broadcasterId) patch.broadcasterId = userId;
       if (!configured && channelLogin && channelLogin !== snap.channelLogin) patch.channelLogin = channelLogin;
-      if (patch.broadcasterId || patch.channelLogin) handle.service.setIdentity(patch);
+      // setIdentity updates the bot in memory and returns the config write. This listener does not wait for the file.
+      if (patch.broadcasterId || patch.channelLogin) void handle.service.setIdentity(patch);
     });
     if (link.mode === "server") {
       ctx.log.info("bot is server-connected", { url: link.serverUrl });

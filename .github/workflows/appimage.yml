@@ -26,6 +26,11 @@ jobs:
         run: npm ci
       - name: Typecheck
         run: npm run typecheck
+      # macOS runners have been staying queued and getting cancelled before
+      # this step can run. Ubuntu and Windows still lint.
+      - name: Lint
+        if: matrix.os != 'macos-latest'
+        run: npm run lint
       - name: Test
         run: npm test
       - name: Build

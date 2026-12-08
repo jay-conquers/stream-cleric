@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "typecheck": "tsc --noEmit",
+    "lint": "oxlint",
     "test": "vitest run",
     "build": "node scripts/build.mjs",
     "build:appimage": "npm run build && electron-builder --linux AppImage --publish never",
@@ -35,6 +36,8 @@
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "happy-dom": "^21.0.4",
+    "oxlint": "^1.97.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "puppeteer-core": "^26.0.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",

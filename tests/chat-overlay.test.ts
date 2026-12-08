@@ -252,7 +252,7 @@ describe("chat overlay socket", () => {
       });
       ws.addEventListener("error", () => reject(new Error("speech socket failed")));
     });
-    engine.saveTts({ cardPlateFill: "#112233" });
+    const pendingCard = engine.saveTts({ cardPlateFill: "#112233" });
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("speech card update timed out")), 4000);
       const seen = () => frames.some((frame) => frame.type === "tts-card" && frame.plateFill === "#112233");
@@ -270,6 +270,7 @@ describe("chat overlay socket", () => {
         resolve();
       }
     });
+    await pendingCard;
     expect(frames.some((frame) => frame.type === "tts-volume" && frame.volume === 1)).toBe(true);
     ws.close();
 

@@ -537,15 +537,19 @@ export function App() {
           onLogin={() => void loginFlow()}
           onOpenSettings={() => setView("settings")}
           onOpenExternal={(url) => void api()?.openExternal(url)}
-          onYoutubeLogin={async () => {
-            const desk = await api()!.youtubeConnect();
-            setYoutubeDesk(desk);
-            if (desk.login?.verificationUri) await api()!.openExternal(desk.login.verificationUri);
+          onYoutubeLogin={() => {
+            void (async () => {
+              const desk = await api()!.youtubeConnect();
+              setYoutubeDesk(desk);
+              if (desk.login?.verificationUri) await api()!.openExternal(desk.login.verificationUri);
+            })();
           }}
-          onKickLogin={async () => {
-            const desk = await api()!.kickConnect();
-            setKickDesk(desk);
-            setKickPreview(await api()!.kickStream());
+          onKickLogin={() => {
+            void (async () => {
+              const desk = await api()!.kickConnect();
+              setKickDesk(desk);
+              setKickPreview(await api()!.kickStream());
+            })();
           }}
         />
       ) : shownView === "actions" && actions ? (

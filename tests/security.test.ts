@@ -335,7 +335,7 @@ describe("bot portal", () => {
     };
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-portal-"));
     const service = new BotService(new BotStore(dir), { clientId: () => "client-id-test", fetchImpl, log: () => {} });
-    service.setIdentity({ channelLogin: "examplechannel", broadcasterId: "42" });
+    await service.setIdentity({ channelLogin: "examplechannel", broadcasterId: "42" });
     let clock = Date.now();
     const started = await startHttp(service, { host: "127.0.0.1", port: 0, clientId: () => "client-id-test", fetchImpl, now: () => clock });
     const host = `localhost:${started.port}`;
@@ -394,7 +394,7 @@ describe("bot portal", () => {
     };
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-logout-"));
     const service = new BotService(new BotStore(dir), { clientId: () => "client-id-test", fetchImpl, log: () => {} });
-    service.setIdentity({ channelLogin: "examplechannel", broadcasterId: "42" });
+    await service.setIdentity({ channelLogin: "examplechannel", broadcasterId: "42" });
     const started = await startHttp(service, { host: "127.0.0.1", port: 0, clientId: () => "client-id-test", fetchImpl });
     const host = `localhost:${started.port}`;
     try {

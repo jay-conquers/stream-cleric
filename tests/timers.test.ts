@@ -124,11 +124,11 @@ describe("timer editing", () => {
   it("updates interval and messages on an existing timer and restarts that countdown", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-timer-"));
     const service = new BotService(new BotStore(dir), { clientId: () => "", log: () => {} });
-    service.saveTimer({ name: "plug", message: "one", intervalSec: 600, minChatLines: 5, enabled: true });
+    await service.saveTimer({ name: "plug", message: "one", intervalSec: 600, minChatLines: 5, enabled: true });
     const created = service.snapshot(0).timers[0];
     expect(created?.id).toBeTruthy();
     expect(created?.mode).toBe("both");
-    service.saveTimer(
+    await service.saveTimer(
       {
         id: created?.id,
         name: "plug",

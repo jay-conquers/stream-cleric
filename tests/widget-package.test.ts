@@ -33,7 +33,7 @@ const servers: OverlayServer[] = [];
 const engines: ChatOverlayEngine[] = [];
 
 afterEach(async () => {
-  for (const engine of engines) engine.stop();
+  for (const engine of engines) await engine.stop();
   engines.length = 0;
   for (const server of servers) await server.stop();
   servers.length = 0;

@@ -1,0 +1,49 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // TypeScript 7. typescript-eslint does not support TS 7.0, so type-aware
+  // rules run through oxlint-tsgolint.
+  "plugins": ["unicorn", "typescript", "oxc", "react"],
+  "categories": {
+    "correctness": "error"
+  },
+  "options": {
+    "typeAware": true
+  },
+  "settings": {
+    "react": {
+      "version": "19.3.1"
+    }
+  },
+  "ignorePatterns": ["dist", "release", "out", "coverage", ".vite", "node_modules"],
+  "rules": {
+    "typescript/no-misused-promises": "error",
+    // Warn: a fix would change behavior, the pattern is intentional, or there are too many to clear here.
+    "typescript/no-base-to-string": "warn",
+    "typescript/unbound-method": "warn",
+    "typescript/no-misused-spread": "warn",
+    "typescript/no-redundant-type-constituents": "warn",
+    "typescript/restrict-template-expressions": "warn",
+    "typescript/no-meaningless-void-operator": "warn",
+    "typescript/no-implied-eval": "warn",
+    "typescript/require-array-sort-compare": "warn",
+    "typescript/no-useless-default-assignment": "warn",
+    "eslint/no-control-regex": "warn",
+    "eslint/no-useless-escape": "warn",
+    "unicorn/no-useless-fallback-in-spread": "warn",
+    "unicorn/no-useless-spread": "warn",
+    "unicorn/prefer-string-starts-ends-with": "warn",
+    "react/set-state-in-effect": "warn",
+    "react/refs": "warn",
+    "react/exhaustive-deps": "warn",
+    "react/purity": "warn"
+  },
+  "overrides": [
+    {
+      "files": ["src/renderer/**/*.{ts,tsx}"],
+      "rules": {
+        // Main-process functions named use* are not React hooks, so this stays on the renderer.
+        "react/rules-of-hooks": "error"
+      }
+    }
+  ]
+}
