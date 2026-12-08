@@ -10,6 +10,15 @@ export interface SpokenLine {
   /** Shown on the overlay. Pronunciations do not change this. */
   display: string;
   at: number;
+  /** Set for an Ask clip. Skips the chat speech filters. The last clip of a pair carries onDone. */
+  ask?: {
+    volume: number | null;
+    gainDb: number | null;
+    voice: string;
+    cardX: number;
+    cardY: number;
+    onDone?: () => void;
+  };
 }
 
 /**
@@ -73,6 +82,34 @@ export class BuiltinQueue {
     else this.queue.push(line);
     this.pump();
     return { ok: true, id: line.id };
+  }
+
+  /** Ask clips already passed the Ask filters. They do not take a chat-speech cooldown. */
+  offerRaw(input: { platform: string; user: string; text: string; display: string; ask?: SpokenLine["ask"] }, nowMs: number): string {
+    const line: SpokenLine = {
+      id: `ask-${++this.seq}`,
+      platform: input.platform,
+      user: input.user,
+      text: input.text,
+      display: input.display,
+      at: nowMs,
+      ask: input.ask,
+    };
+    this.queue.push(line);
+    this.pump();
+    return line.id;
+  }
+
+  /** Pull Ask completion callbacks before the queue is wiped, so a clear still frees the next answer. */
+  claimAskDones(): Array<() => void> {
+    const lines = [this.current, ...this.queue, ...this.pending];
+    const dones: Array<() => void> = [];
+    for (const line of lines) {
+      if (!line?.ask?.onDone) continue;
+      dones.push(line.ask.onDone);
+      line.ask = { ...line.ask, onDone: undefined };
+    }
+    return dones;
   }
 
   skip(): void {

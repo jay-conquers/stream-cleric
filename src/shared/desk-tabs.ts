@@ -17,7 +17,7 @@
 
 import { isPlatformEnabled, platformLabel, type PlatformSelection } from "./platform/selection";
 
-export type DeskView = "desk" | "settings" | "redeems" | "sound-timers" | "stream" | "chat" | "tts" | "bot" | "actions";
+export type DeskView = "desk" | "settings" | "redeems" | "sound-timers" | "stream" | "chat" | "tts" | "ask" | "bot" | "actions";
 
 export interface DeskTab {
   id: string;
@@ -40,6 +40,7 @@ export const DESK_TABS: readonly DeskTab[] = [
   { id: "stream", label: "Stream info", view: "stream", locked: false },
   { id: "overlay", label: "Overlay", view: "chat", locked: false },
   { id: "tts", label: "TTS", view: "tts", locked: false },
+  { id: "ask", label: "Ask", view: "ask", locked: false },
   { id: "bot", label: "Bot", view: "bot", locked: false },
   { id: "actions", label: "Actions", view: "actions", locked: false },
 ];

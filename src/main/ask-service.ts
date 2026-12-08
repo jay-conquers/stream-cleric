@@ -1,0 +1,608 @@
+/**
+ * Desk side of Ask. The gate decides. This file calls the provider once that
+ * decision is accept, then hands speech and chat to the desk.
+ * The API key lives in ask-keys.json. It is not written to ask.json, the screen, or the log.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import {
+  ASK_FILE_VERSION,
+  applyProviderFailure,
+  askLogLine,
+  buildSystemMessage,
+  chatCompletionBody,
+  chatCompletionUrl,
+  classifyProviderResult,
+  considerAsk,
+  emptyAskMemory,
+  newAskProfile,
+  normalizeAskFile,
+  noteSpend,
+  planOutput,
+  readChatCompletion,
+  releaseAsk,
+  spendStatus,
+  takeReady,
+  type AskChatLine,
+  type AskFile,
+  type AskFileRead,
+  type AskMemory,
+  type AskPending,
+  type AskProfile,
+  type AskSpeechPlan,
+  type ProviderOutcome,
+  type ProviderUsage,
+} from "../shared/ask-ai";
+import { readAskImport, type AskImportPreview } from "../shared/ask-import";
+import { ASK_KEY_REFUSED, ASK_REFUSAL, ASK_VOICE_MISSING, type AskImportView, type AskScreen } from "../shared/ask-desk";
+import { ensurePrivateDir, readJson, tightenFile, writePrivateJson } from "../shared/private-file";
+import { redact } from "../shared/redact";
+import { jsonObject } from "../shared/record";
+
+const LOG_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
+const ECHO_MS = 120_000;
+
+export interface AskClip {
+  platform: string;
+  user: string;
+  spoken: string;
+  card: string;
+  volume: number | null;
+  gainDb: number | null;
+  voice: string;
+  cardX: number;
+  cardY: number;
+}
+
+export interface AskFetchResult {
+  status: number | null;
+  json: unknown;
+  timedOut: boolean;
+}
+
+export interface AskServiceDeps {
+  dir: string;
+  now: () => number;
+  random: () => number;
+  live: () => Record<string, string>;
+  blockedWords: () => readonly string[];
+  voices: () => readonly string[];
+  fetchCompletion: (input: { url: string; apiKey: string; body: Record<string, unknown>; timeoutMs: number }) => Promise<AskFetchResult>;
+  speech: { speak: (clips: AskClip[], onDone: () => void) => void };
+  chat: { post: (text: string, platform: string) => Promise<void> };
+  conflicts: (command: string) => { hooks: string[]; actions: string[] };
+}
+
+interface PendingImport {
+  preview: AskImportPreview;
+  secret: string;
+}
+
+/** One POST. The key is a header. Failures return a status and do not include the key or the body. */
+export async function fetchChatCompletion(input: {
+  url: string;
+  apiKey: string;
+  body: Record<string, unknown>;
+  timeoutMs: number;
+}): Promise<AskFetchResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(1, input.timeoutMs));
+  try {
+    const response = await fetch(input.url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${input.apiKey}`,
+      },
+      body: JSON.stringify(input.body),
+      signal: controller.signal,
+    });
+    const json: unknown = await response.json().catch(() => null);
+    return { status: response.status, json, timedOut: false };
+  } catch {
+    const timedOut = controller.signal.aborted;
+    return { status: timedOut ? null : 0, json: null, timedOut };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export class AskService {
+  private read: AskFileRead;
+  private keys: Record<string, string>;
+  private memory: AskMemory = emptyAskMemory();
+  private statuses: Record<string, string> = {};
+  private pending: PendingImport | null = null;
+  private echoes: { text: string; until: number }[] = [];
+  private captures: { profileId: string; until: number }[] = [];
+  private busy = false;
+  private tail: Promise<void> = Promise.resolve();
+
+  constructor(private readonly deps: AskServiceDeps) {
+    this.read = normalizeAskFile(readJson(this.askPath()));
+    this.keys = readKeys(this.keyPath());
+    this.sweepLogs();
+  }
+
+  screen(): AskScreen {
+    const voices = this.deps.voices();
+    const profiles = this.file().profiles.map((profile) => ({
+      profile,
+      keySaved: Boolean(this.keys[profile.id]),
+      voiceNote: profile.piperVoice.trim() && !voices.includes(profile.piperVoice.trim()) ? ASK_VOICE_MISSING : "",
+      spend: spendStatus(profile, this.memory),
+      status: this.statuses[profile.id] ?? "",
+    }));
+    return { profiles, voices: [...voices], message: this.read.status === "newer" ? this.read.message : "" };
+  }
+
+  owns(text: string, platform: AskChatLine["platform"]): boolean {
+    if (this.read.status !== "ready") return false;
+    const chat: AskChatLine = { platform, text, displayName: "", login: "", userId: "", roles: [], echo: false };
+    return this.file().profiles.some((profile) => considerAsk(profile, chat, emptyAskMemory(), 0).type !== "ignore");
+  }
+
+  offer(chat: AskChatLine, options: { skipCommand?: boolean } = {}): Promise<void> {
+    const run = this.tail.then(() => this.begin(chat, options));
+    this.tail = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  /** Waits until queued gate work, including a provider result that already arrived, has applied. */
+  flush(): Promise<void> {
+    const wait = async (guard: number): Promise<void> => {
+      const current = this.tail;
+      await current;
+      if (this.tail !== current && guard < 20) await wait(guard + 1);
+    };
+    return wait(0);
+  }
+
+  create(): Promise<AskScreen> {
+    let id = "ask";
+    let n = 2;
+    while (this.file().profiles.some((profile) => profile.id === id)) id = `ask${n++}`;
+    return this.persist([...this.file().profiles, newAskProfile(id)]).then(() => this.screen());
+  }
+
+  save(raw: unknown): Promise<AskScreen> {
+    const normalized = normalizeAskFile({ v: ASK_FILE_VERSION, profiles: [raw] });
+    if (normalized.status !== "ready") return Promise.reject(new Error(normalized.message));
+    const profile = normalized.file.profiles[0];
+    if (!profile) return Promise.reject(new Error("Type a command made of letters and numbers."));
+    const profiles = this.file().profiles.some((item) => item.id === profile.id)
+      ? this.file().profiles.map((item) => (item.id === profile.id ? profile : item))
+      : [...this.file().profiles, profile];
+    return this.persist(profiles).then(() => this.screen());
+  }
+
+  delete(id: string): Promise<AskScreen> {
+    return this.persist(this.file().profiles.filter((profile) => profile.id !== id))
+      .then(() => this.writeKey(id, ""))
+      .then(() => this.screen());
+  }
+
+  setKey(id: string, key: string): Promise<AskScreen> {
+    if (!this.file().profiles.some((profile) => profile.id === id)) {
+      return Promise.reject(new Error("Choose a profile first."));
+    }
+    return this.writeKey(id, key).then(() => this.screen());
+  }
+
+  test(id: string, question: string): Promise<AskScreen> {
+    const profile = this.file().profiles.find((item) => item.id === id);
+    if (!profile) return Promise.reject(new Error("Choose a profile first."));
+    return this.offer({
+      platform: "test",
+      text: question,
+      displayName: "Test",
+      login: "test",
+      userId: "test",
+      roles: [],
+      echo: false,
+    }, { skipCommand: true }).then(() => this.flush()).then(() => this.screen());
+  }
+
+  importPreview(config: string, persona = ""): AskImportView {
+    const read = readAskImport({ config, persona });
+    this.pending = { preview: read.preview, secret: read.secret };
+    const names = read.preview.found ? this.deps.conflicts(read.preview.hookCommand) : { hooks: [], actions: [] };
+    return viewOf(read.preview, names);
+  }
+
+  importAccept(): Promise<AskScreen> {
+    const pending = this.pending;
+    if (!pending?.preview.found) return Promise.reject(new Error("That file has no askjeeves section."));
+    const profile = pending.preview.profile;
+    const profiles = this.file().profiles.filter((item) => item.id !== profile.id);
+    profiles.push(profile);
+    return this.persist(profiles)
+      .then(() => (pending.secret ? this.writeKey(profile.id, pending.secret) : undefined))
+      .then(() => {
+        this.pending = null;
+        return this.screen();
+      });
+  }
+
+  importDiscard(): AskScreen {
+    this.pending = null;
+    return this.screen();
+  }
+
+  private file(): AskFile {
+    return this.read.status === "ready" ? this.read.file : { v: ASK_FILE_VERSION, profiles: [] };
+  }
+
+  private askPath(): string {
+    return path.join(this.deps.dir, "ask.json");
+  }
+
+  private keyPath(): string {
+    return path.join(this.deps.dir, "ask-keys.json");
+  }
+
+  private logDir(): string {
+    return path.join(this.deps.dir, "ask-logs");
+  }
+
+  private async persist(profiles: AskProfile[]): Promise<void> {
+    if (this.read.status === "newer") throw new Error(this.read.message);
+    const next = normalizeAskFile({ v: ASK_FILE_VERSION, profiles });
+    if (next.status !== "ready") throw new Error(next.message);
+    await this.enqueueWrite(() => writePrivateJson(this.askPath(), next.file));
+    this.read = next;
+  }
+
+  private async writeKey(id: string, key: string): Promise<void> {
+    const keys = { ...this.keys };
+    const trimmed = key.trim();
+    if (trimmed) keys[id] = trimmed;
+    else delete keys[id];
+    await this.enqueueWrite(() => writePrivateJson(this.keyPath(), { v: 1, keys }));
+    this.keys = keys;
+    if (trimmed) this.statuses[id] = "";
+  }
+
+  private enqueueWrite(task: () => Promise<void>): Promise<void> {
+    const run = this.tail.then(task, task);
+    this.tail = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private begin(chat: AskChatLine, options: { skipCommand?: boolean }): void {
+    this.captureLine(chat);
+    if (this.read.status !== "ready") return;
+    const echoed = chat.echo || this.isEcho(chat.text);
+    const line: AskChatLine = echoed ? { ...chat, echo: true } : chat;
+    for (const profile of this.file().profiles) {
+      const decision = considerAsk(profile, line, this.memory, this.deps.now(), {
+        blockedWords: this.deps.blockedWords(),
+        random: this.deps.random,
+        skipCommand: options.skipCommand,
+      });
+      this.memory = decision.memory;
+      if (decision.type === "ignore") continue;
+      if (decision.type === "skip") {
+        this.writeLog(profile, line.platform, line.displayName, { result: decision.reason, question: line.text });
+        if (decision.speak) this.speakCanned(profile, decision.speak, line.platform, line.displayName || line.login || "someone");
+        return;
+      }
+      void this.complete(profile, decision.pending, decision.question, this.deps.now());
+      return;
+    }
+  }
+
+  private async complete(profile: AskProfile, pending: AskPending, question: string, started: number): Promise<void> {
+    const key = this.keys[profile.id] ?? "";
+    const url = chatCompletionUrl(profile);
+    if (!key.trim() || !url) {
+      const outcome = classifyProviderResult({
+        timedOut: false,
+        status: key.trim() ? 0 : 401,
+        refusal: false,
+        attempt: profile.retries,
+        retries: profile.retries,
+      });
+      await this.afterGate(() => this.fail(profile, pending, question, outcome, started));
+      return;
+    }
+    const system = buildSystemMessage({
+      profile,
+      live: this.deps.live(),
+      viewerName: pending.displayName,
+      roll: this.deps.random(),
+      recentAnswers: this.memory.recentAnswers[profile.id] ?? [],
+    });
+    const body = chatCompletionBody(profile, system, question);
+    let attempt = 0;
+    try {
+      for (;;) {
+        const result = await this.deps.fetchCompletion({ url, apiKey: key, body, timeoutMs: profile.timeoutMs });
+        const transport = result.timedOut || result.status === null || result.status === 0 || result.status >= 400;
+        if (!transport) {
+          const read = readChatCompletion(result.json, profile.answerWords);
+          if (read.refusal || !read.text) {
+            const outcome: ProviderOutcome = read.refusal
+              ? classifyProviderResult({ timedOut: false, status: result.status, refusal: true, attempt, retries: profile.retries })
+              : { retry: false, refundUser: false, speak: "error", status: "" };
+            await this.afterGate(() => this.fail(profile, pending, question, outcome, started));
+            return;
+          }
+          await this.afterGate(() => this.succeed(profile, pending, question, read.text, read.usage, started));
+          return;
+        }
+        const outcome = classifyProviderResult({
+          timedOut: result.timedOut,
+          status: result.status,
+          refusal: false,
+          attempt,
+          retries: profile.retries,
+        });
+        if (outcome.retry) {
+          attempt += 1;
+          continue;
+        }
+        await this.afterGate(() => this.fail(profile, pending, question, outcome, started));
+        return;
+      }
+    } catch {
+      await this.afterGate(() => this.fail(profile, pending, question, {
+        retry: false,
+        refundUser: false,
+        speak: "error",
+        status: "",
+      }, started));
+    }
+  }
+
+  private succeed(profile: AskProfile, pending: AskPending, question: string, answer: string, usage: ProviderUsage, started: number): void {
+    const noted = noteSpend(this.memory, profile, usage);
+    this.memory = noted.memory;
+    const released = releaseAsk(this.memory, profile, pending.id, answer);
+    this.memory = released.memory;
+    this.statuses[profile.id] = "";
+    if (profile.captureEnabled && profile.captureSec > 0) {
+      this.captures.push({ profileId: profile.id, until: this.deps.now() + profile.captureSec * 1000 });
+    }
+    const latencyMs = Math.max(0, this.deps.now() - started);
+    this.writeLog(profile, pending.platform, pending.displayName, {
+      result: released.speechFull ? "speech-full" : "answer",
+      question,
+      answer,
+      latencyMs,
+      promptTokens: usage.promptTokens,
+      completionTokens: usage.completionTokens,
+      reasoningTokens: usage.reasoningTokens,
+      cost: noted.cost,
+    });
+    if (released.speechFull || profile.output === "chat") {
+      if (!released.speechFull && profile.output === "chat") this.postPlan(profile, pending, answer);
+      return;
+    }
+    this.pump();
+  }
+
+  private fail(profile: AskProfile, pending: AskPending, question: string, outcome: ProviderOutcome, started: number): void {
+    const applied = applyProviderFailure(this.memory, profile, pending.id, outcome);
+    this.memory = applied.memory;
+    if (outcome.status === "auth") this.statuses[profile.id] = ASK_KEY_REFUSED;
+    else if (outcome.status === "refusal") this.statuses[profile.id] = ASK_REFUSAL;
+    if (applied.speak) this.speakCanned(profile, applied.speak, pending.platform, pending.displayName);
+    this.writeLog(profile, pending.platform, pending.displayName, {
+      result: outcome.status === "auth" ? "auth" : outcome.status === "refusal" ? "refusal" : "error",
+      question,
+      latencyMs: Math.max(0, this.deps.now() - started),
+    });
+  }
+
+  private postPlan(profile: AskProfile, pending: AskPending, answer: string): void {
+    const plan = planOutput(profile, {
+      displayName: pending.displayName,
+      question: pending.question,
+      answer,
+      platform: pending.platform,
+    });
+    if (!plan.chat?.post || !plan.chat.text) return;
+    this.rememberEcho(plan.chat.text);
+    void this.deps.chat.post(plan.chat.text, pending.platform).catch(() => undefined);
+  }
+
+  private pump(): void {
+    if (this.busy) return;
+    const next = [...this.memory.ready].sort((a, b) => a.at - b.at)[0];
+    if (!next) return;
+    const profile = this.file().profiles.find((item) => item.id === next.profileId);
+    const taken = takeReady(this.memory, next.profileId);
+    this.memory = taken.memory;
+    const item = taken.item;
+    if (!item || !profile) return;
+    const plan = planOutput(profile, {
+      displayName: item.displayName,
+      question: item.question,
+      answer: item.answer,
+      platform: item.platform,
+    });
+    if (plan.chat?.post && plan.chat.text) {
+      this.rememberEcho(plan.chat.text);
+      void this.deps.chat.post(plan.chat.text, item.platform).catch(() => undefined);
+    }
+    if (!plan.speech) return;
+    const clips = clipsFor(plan.speech, item.platform, this.usableVoice(profile));
+    if (clips.length === 0) return;
+    this.busy = true;
+    this.deps.speech.speak(clips, () => {
+      this.busy = false;
+      this.pumpSoon();
+    });
+  }
+
+  private pumpSoon(): void {
+    const run = this.tail.then(() => this.pump());
+    this.tail = run.then(() => undefined, () => undefined);
+  }
+
+  private afterGate(task: () => void): Promise<void> {
+    const run = this.tail.then(() => task());
+    this.tail = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private speakCanned(profile: AskProfile, text: string, platform: string, name: string): void {
+    const spoken = text.trim();
+    if (!spoken) return;
+    this.deps.speech.speak([{
+      platform,
+      user: name,
+      spoken,
+      card: spoken,
+      volume: profile.volume,
+      gainDb: profile.gainDb,
+      voice: this.usableVoice(profile),
+      cardX: profile.cardX,
+      cardY: profile.cardY,
+    }], () => undefined);
+  }
+
+  private usableVoice(profile: AskProfile): string {
+    const voice = profile.piperVoice.trim();
+    if (!voice) return "";
+    return this.deps.voices().includes(voice) ? voice : "";
+  }
+
+  private rememberEcho(text: string): void {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const now = this.deps.now();
+    this.echoes = this.echoes.filter((item) => item.until > now);
+    this.echoes.push({ text: trimmed, until: now + ECHO_MS });
+    if (this.echoes.length > 40) this.echoes.splice(0, this.echoes.length - 40);
+  }
+
+  private isEcho(text: string): boolean {
+    const trimmed = text.trim();
+    const now = this.deps.now();
+    this.echoes = this.echoes.filter((item) => item.until > now);
+    return this.echoes.some((item) => item.text === trimmed);
+  }
+
+  private captureLine(chat: AskChatLine): void {
+    if (chat.echo || chat.platform === "test") return;
+    const now = this.deps.now();
+    this.captures = this.captures.filter((item) => item.until > now);
+    for (const window of this.captures) {
+      const profile = this.file().profiles.find((item) => item.id === window.profileId);
+      if (!profile?.captureEnabled) continue;
+      this.append("capture", {
+        time: new Date(now).toISOString(),
+        profileId: profile.id,
+        displayName: redact(this.scrub(profile.id, chat.displayName)).slice(0, 40),
+        text: redact(this.scrub(profile.id, chat.text)),
+      });
+    }
+  }
+
+  private writeLog(profile: AskProfile, platform: string, displayName: string, record: {
+    result: string;
+    question?: string;
+    answer?: string;
+    latencyMs?: number;
+    promptTokens?: number;
+    completionTokens?: number;
+    reasoningTokens?: number;
+    cost?: number | null;
+  }): void {
+    if (!profile.logEnabled) return;
+    const line = askLogLine({
+      time: new Date(this.deps.now()).toISOString(),
+      profileId: profile.id,
+      platform,
+      displayName,
+      result: record.result,
+      latencyMs: record.latencyMs,
+      promptTokens: record.promptTokens,
+      completionTokens: record.completionTokens,
+      reasoningTokens: record.reasoningTokens,
+      cost: record.cost,
+      question: record.question === undefined ? undefined : this.scrub(profile.id, record.question),
+      answer: record.answer === undefined ? undefined : this.scrub(profile.id, record.answer),
+    });
+    this.append("log", line);
+  }
+
+  private append(kind: "log" | "capture", line: string | Record<string, unknown>): void {
+    const text = typeof line === "string" ? line : JSON.stringify(line);
+    const dir = this.logDir();
+    ensurePrivateDir(dir);
+    this.sweepLogs();
+    const day = new Date(this.deps.now()).toISOString().slice(0, 10);
+    const name = kind === "capture" ? `capture-${day}.jsonl` : `${day}.jsonl`;
+    const file = path.join(dir, name);
+    fs.appendFileSync(file, `${text}\n`, { encoding: "utf8", mode: 0o600 });
+    tightenFile(file);
+  }
+
+  private scrub(profileId: string, text: string): string {
+    const key = this.keys[profileId] ?? "";
+    if (key.length < 8 || !text.includes(key)) return text;
+    return text.split(key).join("[redacted]");
+  }
+
+  private sweepLogs(): void {
+    const dir = this.logDir();
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      return;
+    }
+    const now = this.deps.now();
+    for (const name of names) {
+      const match = /^(?:capture-)?(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(name);
+      if (!match?.[1]) continue;
+      const at = Date.parse(`${match[1]}T00:00:00.000Z`);
+      if (Number.isNaN(at)) continue;
+      if (now - at > LOG_KEEP_MS) fs.rmSync(path.join(dir, name), { force: true });
+    }
+  }
+}
+
+function clipsFor(plan: AskSpeechPlan, platform: string, voice: string): AskClip[] {
+  const card = plan.cardAnswer ? `${plan.cardQuestion} ${plan.cardAnswer}` : plan.cardQuestion;
+  return [plan.intro, plan.answer].map((spoken) => spoken.trim()).filter(Boolean).map((spoken) => ({
+    platform,
+    user: plan.cardName,
+    spoken,
+    card,
+    volume: plan.volume,
+    gainDb: plan.gainDb,
+    voice,
+    cardX: plan.cardX,
+    cardY: plan.cardY,
+  }));
+}
+
+function viewOf(preview: AskImportPreview, names: { hooks: string[]; actions: string[] }): AskImportView {
+  return {
+    found: preview.found,
+    command: preview.profile.command,
+    unknownKeys: preview.unknownKeys,
+    secretPresent: preview.secretPresent,
+    optInWasOn: preview.optInWasOn,
+    hookCommand: preview.hookCommand,
+    personaFile: preview.personaFile,
+    hooks: names.hooks,
+    actions: names.actions,
+  };
+}
+
+function readKeys(file: string): Record<string, string> {
+  const row = jsonObject(readJson(file));
+  const keys = jsonObject(row?.keys);
+  if (!keys) return {};
+  const out: Record<string, string> = {};
+  for (const [id, value] of Object.entries(keys)) {
+    if (typeof value === "string" && value.trim()) out[id] = value;
+  }
+  return out;
+}

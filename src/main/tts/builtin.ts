@@ -71,15 +71,26 @@ export class BuiltinSpeech {
     return { ok: true };
   }
 
+  /** Speak Ask clips on this queue. Volume, gain, voice, and card position apply to these clips only. */
+  speakDirect(lines: Array<{ platform: string; user: string; text: string; display: string; ask?: SpokenLine["ask"] }>): string[] {
+    const ids = lines.filter((line) => line.text.trim()).map((line) => this.queue.offerRaw(line, this.now()));
+    this.kick();
+    return ids;
+  }
+
   skip(): void {
+    const notify = this.queue.speaking()?.ask?.onDone;
     this.speakingId = "";
     this.queue.skip();
+    notify?.();
     this.kick();
   }
 
   clear(): void {
+    const dones = this.queue.claimAskDones();
     this.speakingId = "";
     this.queue.clear();
+    for (const done of dones) done();
   }
 
   pause(): void {
@@ -112,9 +123,7 @@ export class BuiltinSpeech {
   done(id: string): void {
     const current = this.queue.speaking();
     if (!current || (id && current.id !== id)) return;
-    this.speakingId = "";
-    this.queue.finished(current.id, true);
-    this.kick();
+    this.release(current, true);
   }
 
   private kick(): void {
@@ -124,20 +133,48 @@ export class BuiltinSpeech {
     void this.speak(line);
   }
 
+  private clipSettings(line: SpokenLine): BuiltinTtsSettings {
+    const ask = line.ask;
+    if (!ask) return this.settings;
+    const volume = ask.volume == null ? this.settings.volume : Math.round(Math.min(1, Math.max(0, ask.volume)) * 100);
+    return {
+      ...this.settings,
+      volume,
+      gainDb: ask.gainDb == null ? this.settings.gainDb : ask.gainDb,
+      speakerName: ask.voice.trim() ? ask.voice : this.settings.speakerName,
+      cardX: ask.cardX,
+      cardY: ask.cardY,
+    };
+  }
+
+  private release(line: SpokenLine, ok: boolean): void {
+    const notify = line.ask?.onDone;
+    this.speakingId = "";
+    this.queue.finished(line.id, ok);
+    notify?.();
+    this.kick();
+  }
+
   private async speak(line: SpokenLine): Promise<void> {
-    const result = await this.synthesize(line.text, this.settings);
+    const settings = this.clipSettings(line);
+    let result: Awaited<ReturnType<typeof this.synthesize>>;
+    try {
+      result = await this.synthesize(line.text, settings);
+    } catch {
+      if (this.speakingId !== line.id) return;
+      this.release(line, false);
+      return;
+    }
     if (this.speakingId !== line.id) return;
     if ("error" in result) {
-      this.log?.error("speech line failed", { engine: this.settings.engine, detail: result.error.slice(0, 200) });
-      this.queue.finished(line.id, false);
-      this.speakingId = "";
-      this.kick();
+      this.log?.error("speech line failed", { engine: settings.engine, detail: result.error.slice(0, 200) });
+      this.release(line, false);
       return;
     }
     this.log?.info("speech line", { engine: result.engine satisfies SpeechProducer });
     this.playback.holdWav(line.id, result.wav);
     const rev = Date.now();
-    this.playback.broadcast({ type: "tts-font", id: this.settings.cardFontId, rev });
+    this.playback.broadcast({ type: "tts-font", id: settings.cardFontId, rev });
     this.playback.broadcast({
       type: "tts-show",
       id: line.id,
@@ -145,17 +182,13 @@ export class BuiltinSpeech {
       platform: line.platform,
       text: line.display,
       audio: this.playback.audioPath(line.id),
-      volume: ttsOverlayVolume(this.settings),
-      card: { ...layoutFor(this.settings), rev },
+      volume: ttsOverlayVolume(settings),
+      card: { ...layoutFor(settings), rev },
     });
-    if (this.settings.outputDeviceId) this.playback.playLocal(this.settings.outputDeviceId, result.wav);
-    const timer = setTimeout(() => this.done(line.id), this.settings.maxPlaySec * 1000);
+    if (settings.outputDeviceId) this.playback.playLocal(settings.outputDeviceId, result.wav);
+    const timer = setTimeout(() => this.done(line.id), settings.maxPlaySec * 1000);
     timer.unref?.();
-    if (this.playback.overlayCount() === 0 && !this.settings.outputDeviceId) {
-      this.queue.finished(line.id, true);
-      this.speakingId = "";
-      this.kick();
-    }
+    if (this.playback.overlayCount() === 0 && !settings.outputDeviceId) this.release(line, true);
   }
 }
 
