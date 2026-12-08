@@ -191,7 +191,6 @@ describe("ask extension seam", () => {
     expect(JSON.stringify(sent)).not.toContain("user-99");
     const signature = signAskBody(HOOK_SECRET, seen[0]?.body ?? "");
     expect(seen[0]?.headers[brand.signatureHeader]).toBe(signature);
-    expect(seen[0]?.headers[brand.legacy.signatureHeader]).toBe(signature);
     expect(signature).toBe(`sha256=${createHmac("sha256", HOOK_SECRET).update(seen[0]?.body ?? "").digest("hex")}`);
     expect(box.spoken.some((text) => text.includes("On the hill."))).toBe(true);
     const log = fs.readFileSync(path.join(dir, "ask-logs", "2026-06-15.jsonl"), "utf8");

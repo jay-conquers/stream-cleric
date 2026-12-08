@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { brand, readBrandEnv } from "../shared/brand";
-import { migrateLegacyHome } from "../shared/migrate-home";
 import { configDir, currentPathHost, electronUserDataDir, fileUrl, usePathHost, type PathHost } from "../shared/paths";
 import { assertAllowedExternal } from "./browser";
 import { flushDurableWrites } from "../shared/durable-write";
@@ -46,27 +45,14 @@ if (process.platform === "linux") {
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
 
 const earlyHost = desktopPathHost();
-let legacyHomeReady = true;
-try {
-  // Copy the previous folders before Electron creates the new userData directory.
-  migrateLegacyHome(earlyHost);
-} catch (err) {
-  legacyHomeReady = false;
-  console.error(err instanceof Error ? err.message : "Could not copy an existing folder into the new location. The previous folder was left as it was.");
-}
 
 let win: BrowserWindow | null = null;
 let updates: ReturnType<typeof createUpdateSession> | null = null;
 
-if (!legacyHomeReady) {
-  // Leave the new folder uncreated so the next launch can copy again.
-  app.exit(1);
-} else {
-  app.setName(brand.displayName);
-  app.setPath("userData", electronUserDataDir(earlyHost));
-  if (!app.requestSingleInstanceLock()) app.quit();
-  else void boot();
-}
+app.setName(brand.displayName);
+app.setPath("userData", electronUserDataDir(earlyHost));
+if (!app.requestSingleInstanceLock()) app.quit();
+else void boot();
 
 /**
  * The synchronous safeStorage methods are the ones that stay unavailable when
@@ -147,13 +133,6 @@ async function boot(): Promise<void> {
   }
   const host = electronPathHost();
   usePathHost(host);
-  try {
-    migrateLegacyHome(host);
-  } catch (err) {
-    console.error(err instanceof Error ? err.message : "Could not copy an existing folder into the new location. The previous folder was left as it was.");
-    app.exit(1);
-    return;
-  }
   installDesktopSecretCipher();
   try {
     const moved = await migrateSecretDirectory(configDir(host));

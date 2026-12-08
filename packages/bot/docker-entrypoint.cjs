@@ -43,17 +43,15 @@ function tightenTree(dir, owner) {
   visit(root);
 }
 
-/** `STREAMCLERIC_<suffix>`, then the previous `RASCAL_<suffix>`. An empty value is unset. */
+/** `STREAMCLERIC_<suffix>`. An empty value is unset. */
 function brandEnv(suffix) {
   const current = process.env[`STREAMCLERIC_${suffix}`];
   if (current) return current;
-  const previous = process.env[`RASCAL_${suffix}`];
-  if (previous) return previous;
   return "";
 }
 
 function main() {
-  // Default only when neither name is set, so an older container env still selects the directory.
+  // Default only when the directory is unset.
   if (!brandEnv("BOT_DIR")) process.env.STREAMCLERIC_BOT_DIR = "/data";
   const dir = brandEnv("BOT_DIR");
   fs.mkdirSync(dir, { recursive: true });

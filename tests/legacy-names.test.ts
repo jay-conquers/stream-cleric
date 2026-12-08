@@ -6,22 +6,19 @@ import { brand } from "../src/shared/brand";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-/** Files that may still spell the previous product name, and why. */
-const ALLOW = new Set([
-  "src/shared/brand.ts",
-  "packages/bot/docker-entrypoint.cjs",
-  "packages/bot/Dockerfile",
-  "scripts/install-local.sh",
-  "README.md",
-  "CHANGELOG.md",
-  "docs/self-hosting.md",
-  "docs/chat-hooks.md",
-  "deploy/fly/README.md",
-  "tests/legacy-names.test.ts",
-]);
+/**
+ * 0.18.0 release notes still name the previous product. Nothing in the current
+ * tree reads those names. This file builds the search token so the notes are
+ * the only place the spelling remains.
+ */
+const ALLOW = new Set(["CHANGELOG.md"]);
 
 const SKIP_DIRS = new Set(["node_modules", "dist", "release", "out", "coverage", ".git", ".vite", "artifacts", "__pycache__"]);
 const SKIP_EXT = new Set([".png", ".ico", ".icns", ".jpg", ".jpeg", ".gif", ".webp", ".wav", ".mp3", ".ttf", ".woff", ".woff2"]);
+
+const previousName = ["ras", "cal"].join("");
+const previousPattern = new RegExp(previousName, "i");
+const previousEnv = previousName.toUpperCase() + "_";
 
 function files(dir: string): string[] {
   const found: string[] = [];
@@ -35,15 +32,8 @@ function files(dir: string): string[] {
 }
 
 describe("previous product name", () => {
-  it("keeps the old identifiers only as compatibility data", () => {
-    expect(brand.legacy).toEqual({
-      configDirName: "rascal",
-      dataDirName: "Rascal",
-      envPrefix: "RASCAL",
-      soundFolderName: "Rascal-Assets",
-      logFile: "rascal.log",
-      signatureHeader: "x-rascal-signature",
-    });
+  it("uses only the Stream Cleric identifiers", () => {
+    expect("legacy" in brand).toBe(false);
     expect(brand.envPrefix).toBe("STREAMCLERIC");
     expect(brand.configDirName).toBe("stream-cleric");
     expect(brand.dataDirName).toBe("Stream Cleric");
@@ -58,28 +48,29 @@ describe("previous product name", () => {
     expect(brand.healthService).toBe("stream-cleric");
     expect(brand.botHealthService).toBe("stream-cleric-bot");
     expect(brand.signatureHeader).toBe("x-stream-cleric-signature");
+    expect(brand.logFile).toBe("stream-cleric.log");
+    expect(brand.soundFolderName).toBe("StreamCleric-Assets");
     expect(brand.overlayPort).toBe(4777);
     expect(brand.portalPort).toBe(4788);
   });
 
-  it("keeps the container fallback next to the new names", () => {
+  it("does not keep the previous environment prefix in the container", () => {
     const entry = readFileSync(path.join(root, "packages/bot/docker-entrypoint.cjs"), "utf8");
     const image = readFileSync(path.join(root, "packages/bot/Dockerfile"), "utf8");
     expect(entry).toContain("STREAMCLERIC_");
-    expect(entry).toContain("RASCAL_");
+    expect(entry).not.toContain(previousEnv);
     expect(image).toContain("STREAMCLERIC_BOT_BIND=0.0.0.0");
-    expect(image).toContain("process.env.RASCAL_BOT_PORT");
-    expect(image).not.toContain("ENV RASCAL_");
+    expect(image).not.toContain(previousEnv);
     expect(image).not.toContain("ENV STREAMCLERIC_BOT_DIR");
     expect(image).not.toContain("ENV STREAMCLERIC_BOT_PORT");
   });
 
-  it("does not leave the previous name outside the compatibility list", () => {
+  it("does not spell the previous product name outside the 0.18.0 release notes", () => {
     const hits: string[] = [];
     for (const full of files(root)) {
       const rel = path.relative(root, full).split(path.sep).join("/");
       if (ALLOW.has(rel)) continue;
-      if (rel.toLowerCase().includes("rascal")) hits.push(rel);
+      if (previousPattern.test(rel)) hits.push(rel);
       if (SKIP_EXT.has(path.extname(full).toLowerCase())) continue;
       let text = "";
       try {
@@ -89,7 +80,7 @@ describe("previous product name", () => {
       }
       if (text.includes("\0")) continue;
       text.split(/\r?\n/).forEach((line, index) => {
-        if (/rascal/i.test(line)) hits.push(`${rel}:${index + 1}: ${line.trim().slice(0, 180)}`);
+        if (previousPattern.test(line)) hits.push(`${rel}:${index + 1}: ${line.trim().slice(0, 180)}`);
       });
     }
     expect(hits).toEqual([]);

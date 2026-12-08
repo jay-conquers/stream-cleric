@@ -36,7 +36,7 @@ fly auth login
 
 ## 3. Pick an app name
 
-Fly app names are global. `fly.toml` uses `stream-cleric`. If that name is already taken when you create the app, change `app` to `streamcleric` and use `https://streamcleric.fly.dev` everywhere below. An app you already created as `rascal` is not renamed by this file. Keep deploying to that app by setting `app` back to it, or create the new app and move the volume yourself. Secrets that still use the `RASCAL_` prefix keep working until you set the matching `STREAMCLERIC_` name. The new name wins when both are set.
+Fly app names are global. `fly.toml` uses `stream-cleric`. If that name is already taken when you create the app, change `app` to `streamcleric` and use `https://streamcleric.fly.dev` everywhere below.
 
 From the repository root (the folder that contains `packages/` and `deploy/`):
 

@@ -398,7 +398,7 @@ Prompt injection is bounded by where the text sits. The system message is the pe
 
 A question never calls an MCP write tool. The Ask pipeline does not look at the MCP tool router. `ask_reply` accepts an id and a string. If the answer text says "ban this person" or "call moderate_ban", that string is what gets spoken. The desk does not parse it. **Act without asking** on the same token still only skips confirmation on the tools that token was already granted. It does not let `ask_reply` take a tool name. A token with no Ask grant does not receive the notification and `ask_pending` returns an empty error.
 
-The webhook answerer signs the body with the hook secret (`X-Stream-Cleric-Signature`, and the legacy header so an old receiver still matches). The URL goes through `checkHookUrl`. The response must be JSON `{ "answer": "..." }` under the existing 8 KiB cap, inside the profile timeout. Any other body is a transport failure: one retry, then the refund path. The webhook cannot return a tool call.
+The webhook answerer signs the body with the hook secret (`X-Stream-Cleric-Signature`). The URL goes through `checkHookUrl`. The response must be JSON `{ "answer": "..." }` under the existing 8 KiB cap, inside the profile timeout. Any other body is a transport failure: one retry, then the refund path. The webhook cannot return a tool call.
 
 ### Logging
 

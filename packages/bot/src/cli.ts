@@ -1,19 +1,10 @@
 import { brand, readBrandEnv } from "../../../src/shared/brand.ts";
-import { migrateLegacyHome } from "../../../src/shared/migrate-home.ts";
-import { configDir, currentPathHost } from "../../../src/shared/paths.ts";
+import { configDir } from "../../../src/shared/paths.ts";
 import { startBot } from "./index.ts";
 import { parsePublicBaseUrl, readConfiguredPublicBase } from "./public-url.ts";
 
 async function main(): Promise<void> {
   const explicitDir = readBrandEnv("BOT_DIR");
-  if (!explicitDir) {
-    try {
-      migrateLegacyHome(currentPathHost());
-    } catch (err) {
-      console.error(err instanceof Error ? err.message : "Could not copy an existing folder into the new location. The previous folder was left as it was.");
-      process.exit(1);
-    }
-  }
   const dir = explicitDir || configDir();
   const host = readBrandEnv("BOT_BIND") === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1";
   const explicitPort = readBrandEnv("BOT_PORT");

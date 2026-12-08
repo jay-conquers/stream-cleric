@@ -71,23 +71,11 @@ On Linux and macOS, secret files are mode `0600` and their directory is mode `07
 
 Default alert media is `~/Streaming/StreamCleric-Assets/Sounds` on Linux, and `StreamCleric-Assets/Sounds` inside Music on Windows and macOS (Documents if Music is missing). A `soundFolder` saved in `redeems.json` is left as it is.
 
-### Moving an existing install
+`STREAMCLERIC_` is the environment prefix. An empty value counts as unset. The overlay port stays 4777 and the bot portal port stays 4788.
 
-The first launch copies data from the previous folders and leaves those folders in place. It does not delete them, it does not print file contents, and it does nothing when the new folder is already there. Quit the previous app before that first launch. A copy that is interrupted can be started again. If an empty new folder was created first, remove that empty folder and start again so the copy can run. A large alert library or Electron profile takes a second copy of that disk space until you delete the old folder, and the first launch waits while the copy runs.
+A chat hook with a secret is signed as `X-Stream-Cleric-Signature`.
 
-| System | Previous config | Previous Electron data |
-|---|---|---|
-| Linux | `~/.config/rascal` (`XDG_CONFIG_HOME` is honored) | `~/.config/Rascal` |
-| Windows | `%APPDATA%\Rascal` | same folder |
-| macOS | `~/Library/Application Support/Rascal` | same folder |
-
-The previous default alert folder is copied the same way: `~/Streaming/Rascal-Assets` on Linux, and `Rascal-Assets` inside Music on Windows and macOS. A path already saved in `redeems.json` is not rewritten.
-
-`STREAMCLERIC_` is the environment prefix. `RASCAL_` is still read when the new name is unset or empty. The new name wins when both are set. The overlay port stays 4777 and the bot portal port stays 4788.
-
-A chat hook with a secret is signed as `X-Stream-Cleric-Signature`. The same value is also sent as `X-Rascal-Signature`.
-
-`./scripts/install-local.sh` writes `stream-cleric.desktop` and removes a previous `rascal.desktop` launcher installed by that script.
+`./scripts/install-local.sh` writes `stream-cleric.desktop`.
 
 Import is under Settings → More. Preview the list, then confirm. Stream Cleric does not read a Firebot folder on startup and does not store a StreamElements JWT or a Nightbot token from that screen.
 
@@ -241,7 +229,7 @@ npm run build:mac
 
 `npm run lint` checks the TypeScript, React, and Electron sources for problems typecheck does not catch. `npm run build:appimage` writes `release/StreamCleric-0.22.0.AppImage` on Linux. `npm run build:win` packages the unsigned x64 NSIS installer on Windows. `npm run build:mac` packages the unsigned Apple Silicon DMG on macOS. `npm run dev` starts Vite and Electron from source. Tests do not contact Twitch, YouTube, or Kick.
 
-After an AppImage build, `./scripts/install-local.sh` copies it to `~/Applications/StreamCleric.AppImage` and writes `stream-cleric.desktop`. It also removes a previous `rascal.desktop` launcher installed by that script.
+After an AppImage build, `./scripts/install-local.sh` copies it to `~/Applications/StreamCleric.AppImage` and writes `stream-cleric.desktop`.
 
 How the desk and the bot share code is in [docs/architecture.md](docs/architecture.md).
 

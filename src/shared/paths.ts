@@ -17,9 +17,6 @@ import { brand } from "./brand.ts";
  * Default alert media is `StreamCleric-Assets/Sounds` inside Music
  * (Documents if Music is missing).
  *
- * `legacyConfigDir`, `legacyElectronUserDataDir`, and `legacyDefaultAssetFolder`
- * are the previous locations. Startup copies them when the new folder is absent.
- *
  * A saved asset folder (redeems.json `soundFolder`) is never passed through
  * these helpers. Callers only use `defaultAssetFolder` when the file has none.
  */
@@ -84,22 +81,6 @@ export function electronUserDataDir(host: PathHost = currentPathHost()): string 
  */
 export function defaultAssetFolder(host: PathHost = currentPathHost()): string {
   return assetFolder(host, brand.soundFolderName);
-}
-
-/** Previous Linux config directory, or the previous single folder on Windows and macOS. */
-export function legacyConfigDir(host: PathHost = currentPathHost()): string {
-  return path.join(configHome(host), appDataDirName(host, { config: brand.legacy.configDirName, data: brand.legacy.dataDirName }));
-}
-
-/** Previous Electron `userData`. On Windows and macOS this is the same folder as `legacyConfigDir`. */
-export function legacyElectronUserDataDir(host: PathHost = currentPathHost()): string {
-  if (host.platform === "win32" || host.platform === "darwin") return legacyConfigDir(host);
-  return path.join(configHome(host), brand.legacy.dataDirName);
-}
-
-/** Previous default alert-media folder. A `soundFolder` saved in redeems.json is not rewritten to this. */
-export function legacyDefaultAssetFolder(host: PathHost = currentPathHost()): string {
-  return assetFolder(host, brand.legacy.soundFolderName);
 }
 
 function assetFolder(host: PathHost, name: string): string {

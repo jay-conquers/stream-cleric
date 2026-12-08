@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Startup no longer copies folders, logs, or alert media from the previous product, and it no longer reads that product's environment prefix or signature header. `STREAMCLERIC_` is the only environment prefix. Chat hooks sign with `X-Stream-Cleric-Signature` only. The Linux install script no longer removes the previous desktop launcher.
+
 ## 0.22.0
 
 Dec 8, 2026. A simpler desk, and fixes from using it.

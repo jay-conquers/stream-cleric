@@ -24,7 +24,7 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-Edit `.env`. `PUBLIC_HOST` is the DNS name. `PUBLIC_BASE_URL` is `https://` plus that name, with no path. Generate the two secrets with `openssl rand -hex 32` and put one in `STREAMCLERIC_BOT_API_KEY` and the other in `STREAMCLERIC_BOT_SESSION_SECRET`. The API key is also the admin token you type into the desktop app. A server that already uses the `RASCAL_` prefix keeps working. When both names are set, the `STREAMCLERIC_` value is the one that is used. An empty value counts as unset.
+Edit `.env`. `PUBLIC_HOST` is the DNS name. `PUBLIC_BASE_URL` is `https://` plus that name, with no path. Generate the two secrets with `openssl rand -hex 32` and put one in `STREAMCLERIC_BOT_API_KEY` and the other in `STREAMCLERIC_BOT_SESSION_SECRET`. The API key is also the admin token you type into the desktop app. An empty value counts as unset.
 
 Do not commit `.env`.
 
