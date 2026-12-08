@@ -1,26 +1,26 @@
 # Speech
 
-The TTS tab has two modes.
+The Speech page, under On stream, has two modes.
 
 **Built-in** speaks with a Piper program and a `.onnx` voice on this computer. A successful Piper run is what plays. espeak is used only when Piper is not selected or did not write audio. The app log records `speech line` with `engine` `piper` or `fallback` for each line that played. **External service** uses an external TTS service over HTTP.
 
 ## One overlay
 
-Add one OBS browser source: `http://127.0.0.1:4777/overlay`. That page plays chat, alerts, speech audio, and the speech text card. OBS keeps that source's fader. Do not add a second browser source for speech, redeem alerts, or Sound Timers. Set those levels with the sliders in the app.
+Add one OBS browser source: `http://127.0.0.1:4777/overlay`. That page plays chat, alerts, speech audio, and the speech text card. OBS keeps that source's fader. Do not add a second browser source for speech, redeem alerts, or background sounds. Set Chat beep, Alerts, Speech, and Background sounds on the Overlay mixer.
 
 `/overlay/chat` and `/overlay/alerts` still work if a source already uses them. `/overlay/tts` is an optional extra page. It is not required.
 
 ### Layout editor
 
-The Overlay tab can turn on a layout editor for that same URL. **Move things around** writes `overlay-layout.json` only after you confirm. Cancel writes nothing. The speech card becomes a widget on the canvas, next to chat and alerts. Refresh the OBS source once. It stays on `http://127.0.0.1:4777/overlay` with no preset query. Delete `overlay-layout.json` to go back to the old page.
+The Overlay page can turn on a layout editor for that same URL. **Move things around** writes `overlay-layout.json` only after you confirm. Cancel writes nothing. The speech card becomes a widget on the canvas, next to chat and alerts. Refresh the OBS source once. It stays on `http://127.0.0.1:4777/overlay` with no preset query. Delete `overlay-layout.json` to go back to the old page.
 
-Moving the speech widget writes the card's x percent, y percent, and width. Those are the same fields the TTS tab saves. Card art, the font, colors, the badge, the progress bar, and **Overlay speech volume** stay on the TTS tab. Changing them still updates an open `/overlay` source.
+Moving the speech widget writes the card's x percent, y percent, and width. Those are the same fields the Speech page saves. Card art, the font, colors, the badge, the progress bar, and **Overlay speech volume** stay under Card on the Speech page. Changing them still updates an open `/overlay` source.
 
 Set the browser source to the layout's width and height. A new layout is 1920×1080. Transparency stays on, and custom CSS stays empty.
 
-`?layout=main` pins a second source to the Main layout. That source does not follow OBS scene changes. It stays quiet while the unpinned `/overlay` source is open, because the unpinned source owns speech, alerts, and Sound Timers. The editor preview never owns that sound. A duplicated layout's id is in `overlay-layout.json`. Put that id after `?layout=`.
+`?layout=main` pins a second source to the Main layout. That source does not follow OBS scene changes. It stays quiet while the unpinned `/overlay` source is open, because the unpinned source owns speech, alerts, and background sounds. The editor preview never owns that sound. A duplicated layout's id is in `overlay-layout.json`. Put that id after `?layout=`.
 
-From the Overlay tab you can connect OBS and map a program scene to a layout. The switch can cut or fade. Studio mode follows the program scene, not the preview. If OBS disconnects, the overlay stays on the last layout. The password is stored in `obs-websocket.json`, not in the layout file.
+From the Overlay page you can connect OBS and map a program scene to a layout. The switch can cut or fade. Studio mode follows the program scene, not the preview. If OBS disconnects, the overlay stays on the last layout. The password is stored in `obs-websocket.json`, not in the layout file.
 
 **Preview test** can send a speech line. **Also show on the stream** stays off, so only the editor preview sees it. **Play sounds in the preview** stays off.
 
@@ -30,23 +30,23 @@ Live OBS testing is still pending. This page matches the app. It has not been ch
 
 ### Speech volume
 
-The TTS tab slider **Overlay speech volume** is the built-in speech level on `/overlay`. Gain is added on top of that slider, then the page clamps the level. Leave the output device empty and speech plays only through the overlay. If an output device is selected, that device also plays the line at full level. The overlay slider does not change the device.
+**Overlay speech volume**, under Card on the Speech page, is the built-in speech level on `/overlay`. The Overlay mixer slider Speech writes the same level. Gain is added on top of that slider, then the page clamps the level. Leave the output device empty and speech plays only through the overlay. If an output device is selected, that device also plays the line at full level. The overlay slider does not change the device.
 
-Redeem sounds, redeem videos that have audio, and action sounds share the **Alert volume** slider on Channel points and on Actions. 100% keeps each reward or action at its own level. Sound Timers have their own slider. The chat chime stays in the app and is not on the overlay. Shoutout clips are not played on the overlay.
+Redeem sounds, redeem videos that have audio, and action sounds share the **Alerts** slider on the Overlay mixer. 100% keeps each reward or action at its own level. Background sounds have their own slider on that mixer and on the Background sounds page. The message sound stays in the app and is not on the overlay. Shoutout clips are not played on the overlay.
 
 ### Text card
 
 The same card is used for `!tts` and for thank-you lines that are read aloud. It is drawn on the one `/overlay` source. Chat chime audio stays in the app.
 
-With no image, a neutral dark plate holds the line. The plate also shows through a transparent image. Fill, border, border width, and padding are on the TTS tab. Upload an empty frame if you want your own art. Don't paint the name, the platform badge, or the progress bar into the image. The app draws those.
+With no image, a neutral dark plate holds the line. The plate also shows through a transparent image. Fill, border, border width, and padding are under Card on the Speech page. Upload an empty frame if you want your own art. Don't paint the name, the platform badge, or the progress bar into the image. The app draws those.
 
 Show the card is on by default. Turning it off hides the card and still plays the audio. The name can sit above the message, in front of it as "Name: message", or be left off. Name color and name size start from the body color and size. The name stays on one line and ends in an ellipsis. The message wraps. On an image, text width is the text-width control. On the plate, max width starts at 560 pixels.
 
-The platform badge is on by default and sits to the left of the name. The labels are TW, YT, Kick, and TEST. Each platform has its own color: Twitch purple, YouTube red, Kick green, and a neutral gray for TEST. The progress bar is on by default. It follows this line's audio from left to right, starts over for the next line, and hides with the card when the line ends. Fill, track, and thickness are on the TTS tab. The card fades and slides for about a quarter of a second when it appears and when it hides. That motion is on by default.
+The platform badge is on by default and sits to the left of the name. The labels are TW, YT, Kick, and TEST. Each platform has its own color: Twitch purple, YouTube red, Kick green, and a neutral gray for TEST. The progress bar is on by default. It follows this line's audio from left to right, starts over for the next line, and hides with the card when the line ends. Fill, track, and thickness are under Card on the Speech page. The card fades and slides for about a quarter of a second when it appears and when it hides. That motion is on by default.
 
 The 16:9 preview shows a sample TEST badge and a half-full bar so those can be placed on the art. The preview shows size, color, and placement. The stream uses the font you picked.
 
-Remove image clears the art. Reset card clears the art and puts the card back to the neutral defaults, including the plate, badge, bar, and motion. The card uses the same font picker as a label: **System font**, or a `.ttf`, `.otf`, `.woff`, or `.woff2` you uploaded. **Smooth edges** starts on. Text size, color, align, where the card sits, and where the words sit on the image are on the TTS tab. **Save built-in voice** writes the fields you changed. An empty Piper program, voice file, speaker, or font that you did not clear is left as it was. Changing a card control updates `/overlay` while it is open.
+Remove image clears the art. Reset card clears the art and puts the card back to the neutral defaults, including the plate, badge, bar, and motion. The card uses the same font picker as a label: **System font**, or a `.ttf`, `.otf`, `.woff`, or `.woff2` you uploaded. **Smooth edges** starts on. Text size, color, align, where the card sits, and where the words sit on the image are under Card on the Speech page. **Save voice** writes the fields you changed. An empty Piper program, voice file, speaker, or font that you did not clear is left as it was. Changing a card control updates `/overlay` while it is open.
 
 ## An existing Piper voice
 
@@ -59,7 +59,7 @@ Set the Piper program path and the `.onnx` file. The speaker list is the names i
 
 The first time built-in speech is turned on, the app downloads the official Piper 2023.11.14-2 archive for this computer into the app data folder, checks its sha256, and unpacks it. Voices come from the rhasspy/piper-voices list. Search, filter by language or quality, preview, and delete them there. Use a voice file is for a `.onnx` you already have. Slider values already saved stay until Reset to voice defaults.
 
-New installs use built-in speech. If an external service was already chosen, the TTS tab offers a one-time switch.
+New installs use built-in speech. If an external service was already chosen, the Speech page offers a one-time switch.
 
 Thank-you lines are each off until selected. Each line has its own wording and Twitch, YouTube, and Kick switches. A YouTube membership is not a new subscriber. The live chat feed does not include a free new-subscriber event, so that line is not read. A channel-point reward can be set to Read with TTS so the viewer's text input is spoken. The same step is available on an action.
 

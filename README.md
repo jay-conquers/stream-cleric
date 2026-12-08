@@ -6,14 +6,14 @@ Kick chat arrives through a relay you run. Hosted Kick is not available yet.
 
 ## Downloads
 
-[v0.21.0](https://github.com/jay-conquers/stream-cleric/releases/tag/v0.21.0) is the current public release. Installers are named `StreamCleric-<version>`.
+[v0.22.0](https://github.com/jay-conquers/stream-cleric/releases/tag/v0.22.0) is the current public release. Installers are named `StreamCleric-<version>`.
 
 | Platform | File |
 |---|---|
-| Linux x64 | [StreamCleric-0.21.0.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.21.0/StreamCleric-0.21.0.AppImage) |
-| Windows x64 (NSIS) | [StreamCleric-0.21.0-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.21.0/StreamCleric-0.21.0-win-x64.exe) |
-| macOS Apple Silicon (arm64) | [StreamCleric-0.21.0-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.21.0/StreamCleric-0.21.0-mac-arm64.dmg) |
-| Checksums | [SHA256SUMS.txt](https://github.com/jay-conquers/stream-cleric/releases/download/v0.21.0/SHA256SUMS.txt) |
+| Linux x64 | [StreamCleric-0.22.0.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.22.0/StreamCleric-0.22.0.AppImage) |
+| Windows x64 (NSIS) | [StreamCleric-0.22.0-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.22.0/StreamCleric-0.22.0-win-x64.exe) |
+| macOS Apple Silicon (arm64) | [StreamCleric-0.22.0-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.22.0/StreamCleric-0.22.0-mac-arm64.dmg) |
+| Checksums | [SHA256SUMS.txt](https://github.com/jay-conquers/stream-cleric/releases/download/v0.22.0/SHA256SUMS.txt) |
 
 macOS is Apple Silicon only. An Intel Mac build is not produced.
 
@@ -31,27 +31,31 @@ sha256sum -c SHA256SUMS.txt       # Linux
 shasum -a 256 -c SHA256SUMS.txt   # macOS
 ```
 
-On Windows, `Get-FileHash .\StreamCleric-0.21.0-win-x64.exe -Algorithm SHA256` should match that file's line. Letter case does not matter.
+On Windows, `Get-FileHash .\StreamCleric-0.22.0-win-x64.exe -Algorithm SHA256` should match that file's line. Letter case does not matter.
 
-On Linux, `chmod +x StreamCleric-0.21.0.AppImage` and run it. If FUSE 2 is missing, install `fuse2`, or start with `APPIMAGE_EXTRACT_AND_RUN=1`.
+On Linux, `chmod +x StreamCleric-0.22.0.AppImage` and run it. If FUSE 2 is missing, install `fuse2`, or start with `APPIMAGE_EXTRACT_AND_RUN=1`.
 
 ## Features
 
 - **Chat and mod tools** for Twitch, YouTube, and Kick. Click or right-click a message to delete, time out, ban, or unban. A private mod log stays in Stream Cleric. It is never posted to chat or drawn on an overlay. Viewer counts sit on each platform's status. Subs, raids, cheers, follows, and YouTube Super Chats can show in the column. Each kind has a switch and defaults to on.
 - **Emotes** from Twitch, YouTube, and Kick. BetterTTV, FrankerFaceZ, and 7TV are on by default for Twitch and YouTube, each with its own switch. They are not applied to Kick.
-- **Message chime** for new viewer messages, under Settings → Alerts. It stays off until you turn it on, plays while the window is in the background, and skips your own messages, the bot, duplicates, and chat history. **Output device** routes that chime only. Pick **System default** or another output, then **Refresh devices** and **Test sound**. An unplugged device falls back to the system default. Use an output OBS does not capture. The chime stays in the app. Speech, redeem and action alerts, and Sound Timers play through the one `/overlay` browser source, each with its own volume slider.
+- **Message sound** for new viewer messages, under Settings → Chat. **Play a sound for new messages** stays off until you turn it on. It plays while the window is in the background, and skips your own messages, the bot, duplicates, and chat history. Pick **System default** or another output, then **Refresh devices** and **Test sound**. An unplugged device falls back to the system default. Use an output OBS does not capture. The sound stays in the app. Overlay has one volume mixer for Chat beep, Alerts, Speech, and Background sounds. Those four play through the one `/overlay` browser source. A reward and an action still have their own level.
 - **Bot** with commands, keyword triggers, timers, filters, quotes, and a moderator portal. Built-ins include `!followage`, `!accountage`, `!so`, `!quote`, and `!cmds`. Optional thank-you lines for follows, subs, gifts, cheers, raids, and redeems stay off until you turn them on. Each command, timer, and the filter set can target Twitch, YouTube, Kick, or a combination. A command with no platform target runs on Twitch. A timer can run live, offline, or both. The bot posts as the signed-in channel or as a separate Twitch or YouTube account. Kick posts as the account you signed in with. It runs inside the app or as its own process.
-- **Redeems and overlays.** Map a Twitch channel-point reward to a video, a sound, or nothing. A sound can hold several files and plays one at random on each redeem, including Test. Import is one preview under Settings → App. It can read Twitch channel point rewards with the Twitch login, and Nightbot or StreamElements commands and timers from a paste or a one-time token. A Firebot `channel-rewards.json` can be pasted to copy local sound and video paths. Nothing is written until you confirm, and a file you already set is left alone. Speech can use Piper inside the app, or an external TTS service over HTTP. The combined `/overlay` browser source plays speech and shows the text card along with chat and alerts. The text card can use an image you upload, your own font, and a position you set. With none of that, it stays the plain white line. `/overlay/tts` is optional. Overlay speech, alert sounds, and Sound Timers each have a volume slider in the app. OBS keeps that one source's fader. Stream Cleric only edits rewards it created. Delete removes a reward Stream Cleric created from Twitch and from the app. Any other row is removed from the app only, and a reward that still exists on Twitch stays off the list after refresh until you choose Show again. OBS browser sources serve alerts and chat, including a vertical preset.
-- **Overlay layout.** The Overlay tab can turn the layout editor on for that same `/overlay` source. It does not add a second browser source. Setup, scene switching, widgets, preview tests, and packages are under OBS overlays.
-- **Text-to-speech** speaks in the app. Use an external TTS service over HTTP only when you want that instead.
-- **Stream info** edits the title on every platform that is on. Twitch and Kick also edit the category. YouTube has no game field, so the game title stays in YouTube Studio. A **YouTube Studio** button beside the title opens the current livestream, the channel's livestreaming page, or Studio home. One checkbox can apply a title to every enabled platform. A failure on one platform does not stop the others.
-- **Actions.** Off until you turn them on under Settings → Alerts. A follow, subscription, cheer, raid, channel-point redeem, YouTube paid chat, chat command, or tip can post through the bot, play on the alert overlay, or call an address you choose. Ko-fi and Fourthwall tips use the relay you already run. Their tokens stay on the relay.
+- **Channel points and overlays.** Map a Twitch channel-point reward to a video, a sound, or nothing. A sound can hold several files and plays one at random on each redeem, including Test. Import is one preview under Settings → More. It can read Twitch channel point rewards with the Twitch login, and Nightbot or StreamElements commands and timers from a paste or a one-time token. A Firebot `channel-rewards.json` can be pasted to copy local sound and video paths. Nothing is written until you confirm, and a file you already set is left alone. Speech can use Piper inside the app, or an external service over HTTP. The combined `/overlay` browser source plays speech and shows the text card along with chat and alerts. The text card can use an image you upload, your own font, and a position you set. With none of that, it stays the plain white line. `/overlay/tts` is optional and listed under Other addresses. OBS keeps that one source's fader. Stream Cleric only edits rewards it created. Delete removes a reward Stream Cleric created from Twitch and from the app. Any other row is removed from the app only, and a reward that still exists on Twitch stays off the list after refresh until you choose Show again.
+- **Overlay layout.** The Overlay page, under On stream, can turn the layout editor on for that same `/overlay` source. It does not add a second browser source. The address, the volume mixer, scene switching, widgets, preview tests, and packages are on that page.
+- **Speech** is under On stream. Built-in speech uses Piper in the app. External service is the other mode. The page shows the voice, speed, and Send a test line. More voice holds the extra sliders. Queue and shortcuts, Card, and Thank-yous are their own disclosures. Use an external service only when you want that instead.
+- **Ask** is under On stream. A command can be spoken, posted in chat, or both. More is where you choose who answers: Stream Cleric, an assistant, or a website you run. Save profile writes the form.
+- **Channel** edits the title on every platform that is on. Twitch and Kick also edit the category. YouTube has no game field, so the game title stays in YouTube Studio. A **YouTube Studio** button beside the title opens the current livestream, the channel's livestreaming page, or Studio home. **Use the same title everywhere** can apply a title to every enabled platform. A failure on one platform does not stop the others.
+- **Actions.** Off until you turn on **Run actions** under Settings → Chat. A follow, subscription, cheer, raid, channel-point redeem, YouTube paid chat, chat command, or tip can post through the bot, play on the alert overlay, or call an address you choose. Ko-fi and Fourthwall tips use the relay you already run. Their tokens stay on the relay. With actions on, Channel points and Actions share a switch labeled Channel points and When something happens.
+- **Bot commands.** A saved command has Edit beside Delete. Edit opens the same form, and Save command writes that command. Built-in commands stay listed under the list.
 - **Chat hooks.** A command such as `!ask` can POST the viewer's message to an address you run. See [docs/chat-hooks.md](docs/chat-hooks.md).
 - **Self-hosting.** Run the headless bot with Docker, or use the optional Fly.io example. Kick uses the relay in [docs/kick-relay.md](docs/kick-relay.md).
 
-A new install asks which platforms you use. Twitch starts checked. YouTube and Kick stay off until you select them. Turning Kick on waits until you tick **I understand**.
+A new install asks which platforms you use. Twitch starts checked. YouTube and Kick stay off until you select them. Turning Kick on waits until you tick **I understand**. If Twitch is on and there is no client ID yet, the next card is Set up Twitch. It lists the developer-console steps and asks you to paste the client ID. Skip for now leaves that for Settings. Stream Cleric never asks for a Twitch client secret on that card.
 
-The top bar starts with Chat, then Redeems, Stream info, Overlay, TTS, and Bot. Chat opens the live chat, and it stays highlighted while that view is open. Clicking the tab you already have open returns to Chat. Actions appears after you turn it on under Settings → Alerts. Chat cannot be hidden. Settings is the gear and always stays. Hide a button under Settings → Tabs, or right-click it and choose Hide tab. Hiding a button does not stop the bot, the overlays, or the connections. Redeems is also hidden while Twitch is off.
+The top bar is Chat, On stream, Bot, and Channel. Settings is the gear. Chat opens the live chat and stays highlighted while that view is open. Escape returns to Chat. On stream opens a second row: Channel points, Background sounds, Overlay, Speech, Ask, and Actions. Actions is on that row only after **Run actions** is on. Channel points stays off that row while Twitch is off. Chat cannot be hidden. Hide another panel under Settings → More → Panels. On the On stream row, right-click a page and choose Hide tab. Hiding a button does not stop the bot, the overlays, or the connections.
+
+Settings lists Accounts, Chat, Look, Updates, and More. Account fields, the chat channel, the YouTube channel, the Kick relay address, and the overlay port save when you leave the field, press Enter, change section, leave Settings, or close the window. A Saved note appears under the section list. There is no Save settings button. Save bot connection, Save Google client, Save relay secret, Save Kick app, and Save OBS connection stay as their own buttons, because each stores a secret or a connection.
 
 ## Quick setup
 
@@ -85,7 +89,7 @@ A chat hook with a secret is signed as `X-Stream-Cleric-Signature`. The same val
 
 `./scripts/install-local.sh` writes `stream-cleric.desktop` and removes a previous `rascal.desktop` launcher installed by that script.
 
-Import is under Settings → App. Preview the list, then confirm. Stream Cleric does not read a Firebot folder on startup and does not store a StreamElements JWT or a Nightbot token from that screen.
+Import is under Settings → More. Preview the list, then confirm. Stream Cleric does not read a Firebot folder on startup and does not store a StreamElements JWT or a Nightbot token from that screen.
 
 | Source | What can be imported | What cannot |
 |---|---|---|
@@ -100,8 +104,8 @@ Import is under Settings → App. Preview the list, then confirm. Stream Cleric 
 Stream Cleric is a public client and never asks for a client secret. Tokens stay in the config folder.
 
 1. Register an application at <https://dev.twitch.tv/console/apps>. Redirect URL: `http://localhost`. Category: Application Integration. Client type: Public.
-2. Paste the client ID into Settings → Advanced and choose **Save settings**.
-3. Under Platforms → Twitch, choose **Log in** and approve the code at `twitch.tv/activate`.
+2. Paste the client ID on the first-run card, or later under Settings → More → Twitch app. Leaving the field saves it.
+3. Under Settings → Accounts → Twitch, choose **Log in** and approve the code at `twitch.tv/activate`.
 
 For the moderator portal, also add `http://localhost:4788/portal/callback`. Twitch will not save a `127.0.0.1` redirect. The process listens on `127.0.0.1`.
 
@@ -112,24 +116,24 @@ Chat is read from the public live page and does not spend Data API quota. Sendin
 1. Enable [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com).
 2. Set the OAuth consent screen to External and Testing. Add each Google account that will post or moderate as a test user. Stream Cleric requests `https://www.googleapis.com/auth/youtube.force-ssl`.
 3. Create an OAuth client. A Desktop app client accepts the loopback redirect. A Web application client needs `http://127.0.0.1:4799/youtube/callback`. Stream Cleric listens on `127.0.0.1` and on `::1`.
-4. Open **Bot → YouTube**, paste the client ID and secret, and choose **Save Google client**. They are stored in `google-client.json` (mode `0600` on Linux and macOS) and are not logged. Or set `STREAMCLERIC_GOOGLE_CLIENT_ID` and `STREAMCLERIC_GOOGLE_CLIENT_SECRET`. A set client ID overrides the file.
+4. Under Settings → Accounts → YouTube, paste the client ID and secret, and choose **Save Google client**. They are stored in `google-client.json` (mode `0600` on Linux and macOS) and are not logged. Or set `STREAMCLERIC_GOOGLE_CLIENT_ID` and `STREAMCLERIC_GOOGLE_CLIENT_SECRET`. A set client ID overrides the file.
 5. **Connect channel account**. That account is who the chat box posts as. An optional second account is the bot. It can delete and time people out only when YouTube treats it as a moderator of that live chat. The channel owner can do those without a second account. A timeout is a temporary live-chat ban. Stream Cleric can lift a ban only when this session created it.
 
 Check **YouTube** on the chat screen before sending there. A new install sends to Twitch only, and the checks are saved. YouTube live chat stops at 200 characters. Twitch and Kick stop at 500. When YouTube is checked, the box uses 200. Reading chat does not need the Google login.
 
-Google's default quota is 10,000 units per day. Reading chat is free. A send is 20 units, a ban or timeout is 200, and a title save is 50 plus 1 to fetch the broadcast. The Data API chat poll stays off unless the page reader fails. The Bot tab shows the session estimate.
+Google's default quota is 10,000 units per day. Reading chat is free. A send is 20 units, a ban or timeout is 200, and a title save is 50 plus 1 to fetch the broadcast. The Data API chat poll stays off unless the page reader fails. Settings → Accounts → YouTube → More shows the quota meter, and that switch stays off until normal reading fails.
 
 ### Kick
 
 Kick events are webhooks, so they need a public HTTPS address. The Docker relay, the Kick app, and the webhook URL are in [docs/kick-relay.md](docs/kick-relay.md). Without a relay address and secret, status stays **No relay configured**.
 
-Save the relay address with **Save settings**. **Save relay secret** stores the secret only. The login includes `channel:write`, which Stream info uses for the Kick title and category. That call does not use the relay.
+The relay address is under Settings → Accounts → Kick. Leaving the field saves it. **Save relay secret** stores the secret only. The Kick app is on that same block: paste the client ID and secret, then **Save Kick app**, then **Log in**. The login includes `channel:write`, which Channel uses for the Kick title and category. That call does not use the relay.
 
 Once connected you can read chat, send as the signed-in account, and delete, time out, ban, or unban. A Kick timeout is 1 minute to 7 days, in whole minutes. Kick does not include channel-point redeems, a separate bot account, `!followage`, `!accountage`, `!so`, a viewer list beyond people who spoke this session, or follows, subscriptions, gifted subscriptions, and Kicks gifts in the chat column. Turning Kick off stops its connections and leaves the login saved.
 
 ### OBS overlays
 
-Add a browser source. The pages are loopback only. Leave custom CSS empty, and turn on transparency. The port is 4777 unless you change it in Settings.
+Add one browser source. Overlay shows that address and a Copy button. The other addresses are under Other addresses. The pages are loopback only. Leave custom CSS empty, and turn on transparency. The port is 4777 unless you change it under Settings → More.
 
 | Source | URL |
 |---|---|
@@ -141,13 +145,13 @@ Add a browser source. The pages are loopback only. Leave custom CSS empty, and t
 | Vertical chat | `http://127.0.0.1:4777/overlay/chat?preset=vertical` |
 | One saved layout, pinned | `http://127.0.0.1:4777/overlay?layout=main` |
 
-`/overlay` is the one OBS browser source for chat, alerts, and speech. Alert sound, speech, Sound Timers, and a package's sound play in that page. Set each of those with its slider in the app. OBS keeps that source's fader. Do not add a second browser source to mix them. `/overlay/alerts` and `/overlay/chat` stay as they are for sources you already added. A page counts as connected when it can show alerts, and the count drops when that page closes.
+`/overlay` is the one OBS browser source for chat, alerts, and speech. Alert sound, speech, background sounds, and a package's sound play in that page. Set Chat beep, Alerts, Speech, and Background sounds on the Overlay mixer. OBS keeps that source's fader. Do not add a second browser source to mix them. `/overlay/alerts` and `/overlay/chat` stay as they are for sources you already added, and they are listed under Other addresses. A page counts as connected when it can show alerts, and the count drops when that page closes.
 
 Until you turn the layout editor on, use 1920×1080. `?preset=vertical` on `/overlay` uses the vertical chat box. `?layer=chat` and `?layer=alerts` are the older single-layer pages.
 
 #### Layout editor
 
-On the Overlay tab, **Move things around** asks before it writes anything. Pick the chat preset that matches a source which already uses `?preset=`, then confirm. Cancel writes nothing. Confirm writes `overlay-layout.json` next to `settings.json`, with chat, alerts, and speech on one layout named Main. Refresh the OBS browser source once. After that, the source stays on `http://127.0.0.1:4777/overlay` with no preset query. Delete `overlay-layout.json` to go back to the old page. The app does not turn the editor on by itself.
+On the Overlay page, **Move things around** asks before it writes anything. Pick the chat preset that matches a source which already uses `?preset=`, then confirm. Cancel writes nothing. Confirm writes `overlay-layout.json` next to `settings.json`, with chat, alerts, and speech on one layout named Main. Refresh the OBS browser source once. After that, the source stays on `http://127.0.0.1:4777/overlay` with no preset query. Delete `overlay-layout.json` to go back to the old page. The app does not turn the editor on by itself.
 
 Set the browser source to the layout's width and height. A new layout is 1920×1080. A portrait layout is still one URL. Use that layout's width and height in OBS, for example 1080×1920, with transparency on and custom CSS empty.
 
@@ -157,23 +161,23 @@ The editor can move, resize, and rotate a widget, snap to a grid, show guides, c
 
 #### OBS scenes
 
-The unpinned `/overlay` source shows the layout you have open, until OBS changes the program scene. Connect OBS from the Overlay tab. The host starts at `127.0.0.1` and the port at `4455`. **Save OBS connection** stores the password in `obs-websocket.json`. It is not written into the layout file. A host that is not this computer is refused until you check **Allow a host that is not this computer**.
+The unpinned `/overlay` source shows the layout you have open, until OBS changes the program scene. Connect OBS from the Overlay page. The host starts at `127.0.0.1` and the port at `4455`. **Save OBS connection** stores the password in `obs-websocket.json`. It is not written into the layout file. A host that is not this computer is refused until you check **Allow a host that is not this computer**.
 
 Map a program scene to a layout. **Cut** switches at once. **Fade** is 50 to 500 milliseconds. Studio mode follows the program scene. Changing only the preview scene does not change the layout. If the OBS connection drops, the overlay stays on the last layout.
 
-`?layout=` pins a source to one layout. The first layout's id is `main`, so `?layout=main` stays on Main. A duplicated layout's id is the `id` field in `overlay-layout.json`. A pinned source does not follow scene changes. It stays quiet while the unpinned `/overlay` source is open. That unpinned source owns alert, speech, Sound Timer, and package sound. If no unpinned source is connected, the oldest pinned source takes the sound, and gives it back when the unpinned source connects, without replaying the current item. The editor preview never owns that sound.
+`?layout=` pins a source to one layout. The first layout's id is `main`, so `?layout=main` stays on Main. A duplicated layout's id is the `id` field in `overlay-layout.json`. A pinned source does not follow scene changes. It stays quiet while the unpinned `/overlay` source is open. That unpinned source owns alert, speech, background sounds, and package sound. If no unpinned source is connected, the oldest pinned source takes the sound, and gives it back when the unpinned source connects, without replaying the current item. The editor preview never owns that sound.
 
 Live OBS testing is still pending. These steps match the app. They have not been checked against a live OBS window.
 
 #### Widgets
 
-The library adds Event list, Goal, Label, Image, Video, Timer, and Now playing. A layout holds up to 32 widgets. Event list starts with follows, subscriptions, cheers, raids, and tips, and the settings choose which kinds to show. Goal has a reset button. Now playing shows the Sound Timer that is playing. That audio still plays when the widget is missing. Image, video, and sound files are chosen on this computer. Two decorative videos can play at once. A third stays on its first frame until one of the others is hidden or removed.
+The library adds Event list, Goal, Label, Image, Video, Timer, and Now playing. A layout holds up to 32 widgets. Event list starts with follows, subscriptions, cheers, raids, and tips, and the settings choose which kinds to show. Goal has a reset button. Now playing shows the background sound that is playing. That audio still plays when the widget is missing. Image, video, and sound files are chosen on this computer. Two decorative videos can play at once. A third stays on its first frame until one of the others is hidden or removed.
 
-A label's text and a goal's label can hold a live value, such as `{twitch.game|Offline}`. The layout stores that text. The overlay draws the current value, or the word after the pipe when the desk does not have one. **Insert value** on those two fields inserts `{twitch.game|}` and leaves the cursor between the pipe and the closing brace so you can type the fallback. The menu is grouped into Twitch, YouTube, Kick, OBS, Sound Timers, and Combined. **YouTube has no category** is listed and inserts nothing. A line under the field shows the preview the overlay would draw. Chat messages stay as typed.
+A label's text and a goal's label can hold a live value, such as `{twitch.game|Offline}`. The layout stores that text. The overlay draws the current value, or the word after the pipe when the desk does not have one. **Insert value** on those two fields inserts `{twitch.game|}` and leaves the cursor between the pipe and the closing brace so you can type the fallback. The menu is grouped into Twitch, YouTube, Kick, OBS, Background sounds, and Combined. **YouTube has no category** is listed and inserts nothing. A line under the field shows the preview the overlay would draw. Chat messages stay as typed.
 
 **Primary platform** sits beside the layout list. It is Twitch, YouTube, or Kick, and a new layout uses Twitch. `{title}`, `{game}`, `{viewers}`, and `{uptime}` come from the one platform that is live. When two or more are live, they come from this platform. When this platform is offline and two others are live, those four show their fallback. `{live}` is `true` when any connected platform is live. A label that must stay on one site uses that site's own key, such as `{twitch.game|Offline}`. YouTube has no category, so `{game}` shows the fallback when YouTube is the platform that fills it. The field is saved on the layout.
 
-Settings → Platforms has **Read Twitch subscriber count** while Twitch is on, and **Read YouTube member count** while YouTube is on. Both start off. Turning one on, or placing `{twitch.subs}` or `{youtube.members}` on an open layout, shows one line and **Allow**. Twitch says "Subscriber count needs permission to read your subscriber list. Everything else keeps working until you allow it." YouTube says "Member count needs permission to read your channel members. Everything else keeps working until you allow it." Allow starts a login that asks for the usual scopes plus that one. Closing or denying the prompt leaves the saved login where it was. A new token is kept only when it still has every scope the saved token had. The ordinary Twitch and YouTube logins do not ask for these two. A count is read at most once an hour. Turning the switch off stops that read and clears the number. It does not log you out. Until a count exists, the overlay shows the fallback you typed. An empty fallback shows nothing. A known zero shows `0`. If Twitch cannot return a count, the editor says "Twitch did not return a subscriber count." If YouTube cannot, it says "YouTube did not return a member count. Turning memberships on in Studio is not enough unless YouTube has allowed this app to read the member list." A package cannot press Allow.
+Settings → Accounts has **Show subscriber count** while Twitch is on, and **Show member count** while YouTube is on. Both start off. Turning one on, or placing `{twitch.subs}` or `{youtube.members}` on an open layout, shows one line and **Allow**. Twitch says "Twitch will ask to see your subscriber list. Chat keeps working if you say no." YouTube says "YouTube will ask to see your members. Chat keeps working if you say no." Allow starts a login that asks for the usual scopes plus that one. Closing or denying the prompt leaves the saved login where it was. A new token is kept only when it still has every scope the saved token had. The ordinary Twitch and YouTube logins do not ask for these two. A count is read at most once an hour. Turning the switch off stops that read and clears the number. It does not log you out. Until a count exists, the overlay shows the fallback you typed. An empty fallback shows nothing. A known zero shows `0`. If Twitch cannot return a count, the editor says "Twitch did not return a subscriber count." If YouTube cannot, it says "YouTube did not return a member count." A package cannot press Allow.
 
 **Upload font** accepts a `.ttf`, `.otf`, `.woff`, or `.woff2` file, up to 2 MiB, and the library holds 32 fonts. The family name is read from the file. A second file with the same family is refused. The picker lists **System font** first, then the installed families. System font is the default, and there is no box for a CSS font name. The same picker is on a label, a goal, an event list, a timer, now playing, alerts, each chat preset, and the speech card. **Smooth edges** starts on. Turning it off uses a whole-pixel size and turns edge smoothing off. The app ships no font files.
 
@@ -189,13 +193,13 @@ The app does not ship a registry, a catalog, or a default registry URL. `registr
 
 StreamElements overlay files are not imported. The field and event names a widget author rewrites are in [docs/widgets.md](docs/widgets.md). That note is not a converter.
 
-The speech slider is on the TTS tab. It sets built-in speech on `/overlay`. Gain is added on top, then the page clamps it. An empty TTS output device plays only through the overlay. A chosen device also plays the line at full level and does not follow the slider. Alert volume, on Channel points and on Actions, scales redeem sounds, redeem video audio, and action sounds. 100% keeps each item's own level. The chat chime is not on the overlay. With the layout editor on, the speech card is a widget on the canvas. Moving it updates the card position the TTS tab already saves. Card art, font, and colors stay on the TTS tab. See [docs/tts.md](docs/tts.md).
+The Overlay mixer slider **Speech** sets built-in speech on `/overlay`. The Speech page still has **Overlay speech volume** under Card, and it writes the same level. Gain is added on top, then the page clamps it. An empty speech output device plays only through the overlay. A chosen device also plays the line at full level and does not follow the slider. The mixer slider **Alerts** scales redeem sounds, redeem video audio, and action sounds. 100% keeps each item's own level. Chat beep is not on the overlay. With the layout editor on, the speech card is a widget on the canvas. Moving it updates the card position the Speech page already saves. Card art, font, and colors stay under Card on the Speech page. See [docs/tts.md](docs/tts.md).
 
-Sound Timers are a separate tab. Each timer plays one of its files at random, only while Twitch, YouTube, or Kick is confirmed live. The wait after a sound, and the random wait after that, are set in minutes (0.5 is 30 seconds). Live sounds play through `/overlay` (and through `/overlay/alerts` if that source is the one you already added), at the volume set on the Sound Timers tab. That volume does not change redeem alerts, speech, or the chat chime. Test plays in Stream Cleric at the same volume and does not also play on the overlay. The timers are saved in `sound-timers.json`. An older install with no such file loads with none.
+Background sounds are a page under On stream. Each one plays one of its files at random, only while Twitch, YouTube, or Kick is confirmed live. The wait after a sound, and the random wait after that, are set in minutes (0.5 is 30 seconds). Live sounds play through `/overlay` (and through `/overlay/alerts` if that source is the one you already added), at the Background sounds volume. That volume is on the Overlay mixer and on the Background sounds page. It does not change redeem alerts, speech, or the chat beep. Test plays in Stream Cleric at the same volume and does not also play on the overlay. The timers are saved in `sound-timers.json`. An older install with no such file loads with none.
 
 ## Assistants
 
-Settings → Assistants lets a program on this computer read the stream and, when you allow it, act on it. The address is `http://127.0.0.1:<overlay port>/mcp`. The overlay port is 4777 unless you changed it. Nothing answers until **Allow an assistant on this computer** is on.
+Settings → More → Assistants lets a program on this computer read the stream and, when you allow it, act on it. The address is `http://127.0.0.1:<overlay port>/mcp`. The overlay port is 4777 unless you changed it. Nothing answers until **Allow an assistant on this computer** is on.
 
 Generate a token on that screen. It is shown once. Category grants, **Act without asking**, and **Don't ask for this** are checkboxes on that token. You do not edit the token file.
 
