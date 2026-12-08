@@ -8,6 +8,7 @@ export function AlertsSwitch({
   actionsEnabled: boolean;
   onOpen: (view: "redeems" | "actions") => void;
 }) {
+  if (!actionsEnabled) return null;
   return (
     <div className="form-actions" data-testid="alerts-switch">
       <button type="button" className={current === "redeems" ? "primary" : "ghost"} onClick={() => onOpen("redeems")}>

@@ -254,8 +254,10 @@ describe("settings screen sections", () => {
     expect(chat).toContain('data-setting="feed.modLog"');
     expect(chat).toContain('data-setting="chatAlert.enabled"');
 
-    expect(app).toContain('data-testid="settings-version"');
-    expect(app).toContain("0.14.2");
+    expect(app).not.toContain('data-testid="settings-version"');
+    const updates = section(html, "updates");
+    expect(updates).toContain('data-testid="settings-version"');
+    expect(updates).toContain("0.14.2");
     expect(app).not.toContain('data-setting="autoImportFirebot"');
     expect(app).not.toContain("Import Firebot reward files on startup");
     expect(app).not.toContain('data-testid="import-panel"');

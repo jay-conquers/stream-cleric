@@ -37,7 +37,7 @@ export const DESK_TABS: readonly DeskTab[] = [
   { id: "chat", label: "Chat", view: "desk", locked: true },
   { id: "redeems", label: "Channel points", view: "redeems", locked: false, platform: "twitch" },
   { id: "sound-timers", label: "Background sounds", view: "sound-timers", locked: false },
-  { id: "stream", label: "Stream info", view: "stream", locked: false },
+  { id: "stream", label: "Channel", view: "stream", locked: false },
   { id: "overlay", label: "Overlay", view: "chat", locked: false },
   { id: "tts", label: "Speech", view: "tts", locked: false },
   { id: "ask", label: "Ask", view: "ask", locked: false },

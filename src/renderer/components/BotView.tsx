@@ -63,7 +63,8 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
   const [state, setState] = useState<BotSnapshot>(EMPTY);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [response, setResponse] = useState("Hello {user} ({count})");
+  const [response, setResponse] = useState("");
+  const [adding, setAdding] = useState(false);
   const [level, setLevel] = useState("everyone");
   const [cooldown, setCooldown] = useState("5");
   const [busy, setBusy] = useState(false);
@@ -280,10 +281,15 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
             </li>
           ))}
         </ul>
+        <button type="button" className="primary" data-testid="add-command" disabled={busy || adding} onClick={() => setAdding(true)}>
+          Add command
+        </button>
+        {adding ? (
+        <>
         <div className="custom-offset">
           <label>
             Name
-            <input value={name} onChange={(event) => setName(event.target.value)} placeholder="so" />
+            <input value={name} onChange={(event) => setName(event.target.value)} placeholder="name" />
           </label>
           <label>
             Who can use it
@@ -306,33 +312,47 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
         </label>
         <label>
           Response
-          <textarea value={response} onChange={(event) => setResponse(event.target.value)} />
+          <textarea
+            value={response}
+            onChange={(event) => setResponse(event.target.value)}
+            placeholder="{user} {touser} {1} {count} {uptime} {game} {title} {followage} {random.chatter} {random:yes|no} {random:{user} is better|{touser} is better}"
+          />
         </label>
         <PlatformChecks enabledIds={enabled} target={targetFromChecks(commandTwitch, commandYoutube, commandKick)} disabled={busy} onChange={(platforms) => { const next = checksFromTarget(platforms); setCommandTwitch(next.twitch); setCommandYoutube(next.youtube); setCommandKick(next.kick); }} />
-        <p className="form-note">
-          A keyword fires when that word or phrase appears in a normal message. The cooldown above stops it repeating. Variables: {"{user}"} {"{touser}"} {"{1}"} {"{count}"} {"{uptime}"} {"{game}"} {"{title}"} {"{followage}"} {"{random.chatter}"} {"{random:yes|no}"} {"{random:{user} is better|{touser} is better}"}
-        </p>
-        <button
-          type="button"
-          className="primary"
-          disabled={busy}
-          onClick={() =>
-            void run(() =>
-              api()!.botSaveCommand({
-                name,
-                response,
-                level,
-                keywords: keywords.split(",").map((item) => item.trim()).filter(Boolean),
-                cooldownSec: Number(cooldown) || 0,
-                userCooldownSec: 15,
-                enabled: true,
-                platforms: targetFromChecks(commandTwitch, commandYoutube, commandKick),
-              }),
-            )
-          }
-        >
-          Save command
-        </button>
+        <p className="form-note">A keyword fires when that word or phrase appears in a normal message. The cooldown above stops it repeating.</p>
+        <div className="form-actions">
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            onClick={() => {
+              void run(() =>
+                api()!.botSaveCommand({
+                  name,
+                  response,
+                  level,
+                  keywords: keywords.split(",").map((item) => item.trim()).filter(Boolean),
+                  cooldownSec: Number(cooldown) || 0,
+                  userCooldownSec: 15,
+                  enabled: true,
+                  platforms: targetFromChecks(commandTwitch, commandYoutube, commandKick),
+                }),
+              ).then((ok) => {
+                if (!ok) return;
+                setName("");
+                setResponse("");
+                setKeywords("");
+                setCooldown("5");
+                setAdding(false);
+              });
+            }}
+          >
+            Save command
+          </button>
+          <button type="button" className="ghost" disabled={busy} onClick={() => setAdding(false)}>Cancel</button>
+        </div>
+        </>
+        ) : null}
       </section>
 
 

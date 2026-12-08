@@ -22,6 +22,12 @@ const EMPTY: TtsPanel = {
   catalog: [],
 };
 
+function SpeechStatus({ down, overlays }: { down: boolean; overlays: number }) {
+  if (down) return <p className="tts-down">Service down</p>;
+  if (overlays > 0) return <p className="tts-up">Connected</p>;
+  return <p className="live-pill">Not connected</p>;
+}
+
 export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: readonly string[]; fonts?: readonly FontChoice[]; panel?: TtsPanel }) {
   const enabled = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const selection = { confirmed: true, enabled: [...enabled] } satisfies PlatformSelection;
@@ -99,7 +105,7 @@ export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: rea
               : "Use a speech service I run."}
           </p>
         </div>
-        <p className={down ? "tts-down" : "tts-up"}>{down ? "Service down" : "Connected"}</p>
+        <SpeechStatus down={down} overlays={panel.state?.overlays_connected ?? 0} />
       </header>
 
       {desktop && panel.mode === "external" && !panel.builtin.dismissedBuiltinBanner ? (
@@ -492,7 +498,6 @@ function BuiltinFields({
     >
       {desktop ? (
         <>
-          <p className="form-note">Built-in speech downloads Piper the first time it is turned on, then a voice from the list. An existing program and voice file stay available under Advanced.</p>
           {library.phase === "downloading" || library.phase === "checking" || library.phase === "extracting" ? (
             <p className="form-note">{library.message}{library.total > 0 ? ` ${Math.min(100, Math.round((library.received / library.total) * 100))}%` : ""}</p>
           ) : null}
@@ -502,7 +507,6 @@ function BuiltinFields({
               <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsLibrary("install-piper"))}>Try again</button>
             </div>
           ) : null}
-          {library.phase === "ready" && saved.piperBin ? <p className="form-note">{library.message || "Piper is ready."}</p> : null}
           <VoiceBrowser
             catalog={panel.catalog}
             installed={library.installed.map((item) => item.id)}
@@ -520,6 +524,8 @@ function BuiltinFields({
           />
           <details>
             <summary>Use a voice file…</summary>
+            <p className="form-note">Built-in speech downloads Piper the first time it is turned on, then a voice from the list. The speaker name is a name from speaker_id_map.</p>
+            {library.phase === "ready" && saved.piperBin ? <p className="form-note">{library.message || "Piper is ready."}</p> : null}
             <PathField label="Piper program" value={piperBin} onChange={(value) => { touch("piperBin"); setPiperBin(value); }} kind="piper" />
             <PathField label="Voice file" value={modelPath} onChange={(value) => { touch("modelPath"); setModelPath(value); }} kind="voice" />
           </details>
@@ -535,7 +541,7 @@ function BuiltinFields({
                 {panel.speakers.map((name) => <option key={name} value={name}>{name}</option>)}
               </select>
             ) : (
-              <input value={speakerName} onChange={(event) => { touch("speakerName"); setSpeakerName(event.target.value); }} placeholder="Name from speaker_id_map" />
+              <input value={speakerName} onChange={(event) => { touch("speakerName"); setSpeakerName(event.target.value); }} placeholder="Speaker name" />
             )}
           </label>
           <div className="custom-offset">

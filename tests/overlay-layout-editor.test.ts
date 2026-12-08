@@ -301,9 +301,8 @@ describe("overlay canvas", () => {
     expect(alertsHtml).toContain('readOnly=""');
     expect(alertsHtml).toContain('disabled="">Use this position on every layout<');
     const confirm = renderToStaticMarkup(createElement(AdoptConfirm, { url: "http://127.0.0.1:4777/overlay" }));
-    expect(confirm).toContain("Cancel writes nothing.");
-    expect(confirm).toContain("http://127.0.0.1:4777/overlay");
-    expect(confirm).toContain("This writes chat, alerts, and speech into a layout.");
+    expect(confirm).toContain("This writes chat, alerts, and speech into a layout at http://127.0.0.1:4777/overlay, and Cancel writes nothing.");
+    expect(confirm).not.toContain("preset query");
   });
 
   it("mutes an editor preview in the page script and still saves chat and speech on commit", async () => {

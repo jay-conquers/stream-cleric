@@ -1,8 +1,5 @@
 import { useEffect, useState } from "react";
-import { brand } from "../../shared/brand";
 import { MAX_SOUND_FILES } from "../../shared/redeems";
-import { overlayLinks } from "../../shared/overlay-address";
-import { OverlayAddress } from "./OverlayAddress";
 import { formatMinutes, gapText, parseMinutes, type SoundTimerInput, type SoundTimersSnapshot, type SoundTimerView } from "../../shared/sound-timers";
 import { allows, api } from "../api";
 import { CheckRow } from "./CheckRow";
@@ -34,12 +31,7 @@ export function SoundTimersView({
           <p className={state.live ? "live-pill on" : "live-pill"} data-testid="sound-timer-live">
             {state.live ? "Live" : "Not live"}
           </p>
-          <p className="form-note">
-            {state.live
-              ? "Each timer that is on waits out its delay, then a random wait, then plays. Nothing plays the moment you go live."
-              : "Timers are paused. A wait that was already running is canceled and will not play. They start again at the delay the next time a channel is confirmed live."}
-          </p>
-          <p className="form-note">Sound timers run only while Twitch, YouTube, or Kick is confirmed live. If that status is still unknown, nothing plays.</p>
+          <p className="form-note">Timers play only while you are live.</p>
         </div>
       </header>
       {state.refused && state.message ? (
@@ -49,7 +41,7 @@ export function SoundTimersView({
       ) : null}
       {error ? <p className="form-error">{error}</p> : null}
       <AudioControls state={state} onChange={onChange} onError={setError} />
-      <OverlayNote url={state.overlayUrl} count={state.overlayCount} />
+      <OverlayNote count={state.overlayCount} />
       <div className="redeem-grid">
         <div className="reward-column">
           <ul className="reward-list" data-testid="sound-timer-list">
@@ -153,14 +145,10 @@ function AudioControls({
   );
 }
 
-function OverlayNote({ url, count }: { url: string; count: number }) {
-  const links = overlayLinks(url);
+function OverlayNote({ count }: { count: number }) {
+  if (count > 0) return null;
   return (
-    <div data-testid="sound-timer-overlay">
-      <p className="form-note">Plays through the one OBS browser source. Test plays here in {brand.displayName}, not on the overlay.</p>
-      <OverlayAddress url={links.combined} connected={count > 0} />
-      {count === 0 ? <p className="form-note">Not on stream yet. Test still plays here.</p> : null}
-    </div>
+    <p className="form-note" data-testid="sound-timer-overlay">Not on stream yet.</p>
   );
 }
 

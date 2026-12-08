@@ -147,7 +147,7 @@ Until you turn the layout editor on, use 1920×1080. `?preset=vertical` on `/ove
 
 #### Layout editor
 
-On the Overlay tab, **Use the layout editor** asks before it writes anything. Pick the chat preset that matches a source which already uses `?preset=`, then confirm. Cancel writes nothing. Confirm writes `overlay-layout.json` next to `settings.json`, with chat, alerts, and speech on one layout named Main. Refresh the OBS browser source once. After that, the source stays on `http://127.0.0.1:4777/overlay` with no preset query. Delete `overlay-layout.json` to go back to the old page. The app does not turn the editor on by itself.
+On the Overlay tab, **Move things around** asks before it writes anything. Pick the chat preset that matches a source which already uses `?preset=`, then confirm. Cancel writes nothing. Confirm writes `overlay-layout.json` next to `settings.json`, with chat, alerts, and speech on one layout named Main. Refresh the OBS browser source once. After that, the source stays on `http://127.0.0.1:4777/overlay` with no preset query. Delete `overlay-layout.json` to go back to the old page. The app does not turn the editor on by itself.
 
 Set the browser source to the layout's width and height. A new layout is 1920×1080. A portrait layout is still one URL. Use that layout's width and height in OBS, for example 1080×1920, with transparency on and custom CSS empty.
 

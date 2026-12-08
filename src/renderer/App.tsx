@@ -400,22 +400,32 @@ export function App() {
     <div className="shell">
       {fileNotice}
       <header className="topbar">
-        <div className="brand">
-          <BrandMark />
-          <div className="brand-copy">
-            <strong className="brand-name">{brandTitle(brand.displayName)}</strong>
-            <span title={channelLabel}>{channelLabel}</span>
-          </div>
-        </div>
-        <div className="pills">
-          {twitchOn ? <StatusPill label="Twitch" state={status.twitch.state} detail={status.twitch.detail} viewers={status.twitch.viewers} /> : null}
-          {youtubeOn ? (
-            <StatusPill label="YouTube" state={status.youtube.state} detail={`${status.youtube.detail}${youtubeTitle}`} viewers={status.youtube.viewers} />
-          ) : null}
-          {kickOn ? <StatusPill label="Kick" state={status.kick.state} detail={status.kick.detail} viewers={status.kick.viewers} /> : null}
-        </div>
-        <div className="top-actions">
-          {allows(api()?.capabilities, "alwaysOnTop") ? (
+        <DeskTabs
+          view={shownView}
+          tabs={settings.tabs}
+          platforms={settings.platforms}
+          actionsEnabled={actions?.enabled === true}
+          onOpen={setView}
+          onHide={(id) => void saveTabs(setTabShown(settings.tabs, id, false))}
+          leading={(
+            <>
+              <div className="brand">
+                <BrandMark />
+                <div className="brand-copy">
+                  <strong className="brand-name">{brandTitle(brand.displayName)}</strong>
+                  <span title={channelLabel}>{channelLabel}</span>
+                </div>
+              </div>
+              <div className="pills">
+                {twitchOn ? <StatusPill label="Twitch" state={status.twitch.state} detail={status.twitch.detail} viewers={status.twitch.viewers} /> : null}
+                {youtubeOn ? (
+                  <StatusPill label="YouTube" state={status.youtube.state} detail={`${status.youtube.detail}${youtubeTitle}`} viewers={status.youtube.viewers} />
+                ) : null}
+                {kickOn ? <StatusPill label="Kick" state={status.kick.state} detail={status.kick.detail} viewers={status.kick.viewers} /> : null}
+              </div>
+            </>
+          )}
+          before={allows(api()?.capabilities, "alwaysOnTop") ? (
             <button
               type="button"
               className={settings.alwaysOnTop ? "icon-button on" : "icon-button"}
@@ -431,25 +441,19 @@ export function App() {
               <span className="sr">Always on top</span>
             </button>
           ) : null}
-          <DeskTabs
-            view={shownView}
-            tabs={settings.tabs}
-            platforms={settings.platforms}
-            actionsEnabled={actions?.enabled === true}
-            onOpen={setView}
-            onHide={(id) => void saveTabs(setTabShown(settings.tabs, id, false))}
-          />
-          <button
-            type="button"
-            className={shownView === "settings" ? "icon-button on" : "icon-button"}
-            aria-pressed={shownView === "settings"}
-            title="Settings"
-            onClick={() => setView(shownView === "settings" ? "desk" : "settings")}
-          >
-            <GearIcon />
-            <span className="sr">Settings</span>
-          </button>
-        </div>
+          after={(
+            <button
+              type="button"
+              className={shownView === "settings" ? "icon-button on" : "icon-button"}
+              aria-pressed={shownView === "settings"}
+              title="Settings"
+              onClick={() => setView(shownView === "settings" ? "desk" : "settings")}
+            >
+              <GearIcon />
+              <span className="sr">Settings</span>
+            </button>
+          )}
+        />
       </header>
 
       {youtubeOn && status.youtube.reconnectMessage ? (

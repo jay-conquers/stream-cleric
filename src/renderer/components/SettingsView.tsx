@@ -993,9 +993,6 @@ export function SettingsView({
                   </label>
                 ))}
               </fieldset>
-              <p>
-                Version <span data-testid="settings-version">{version}</span>
-              </p>
             </SettingsSection>
 
             <SettingsSection id="updates">

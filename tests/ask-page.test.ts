@@ -89,7 +89,7 @@ describe("Ask page", () => {
     } as unknown as StreamClericApi;
 
     const page = await render();
-    expect(page.textContent).toContain("No Ask profile yet.");
+    expect(page.textContent).toContain("No answers yet.");
     await act(async () => {
       page.querySelector<HTMLButtonElement>("[data-testid='ask-create']")?.click();
     });

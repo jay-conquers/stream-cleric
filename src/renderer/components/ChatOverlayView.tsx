@@ -742,8 +742,7 @@ export function ChatOverlayView({
           {layoutOn ? (
             <p>Layout editor is on. Refresh the browser source once in OBS.</p>
           ) : layoutAsk ? (
-            <div className="file-row">
-              <AdoptConfirm url={links.combined} />
+            <div className="layout-adopt" data-testid="layout-adopt">
               <label>
                 Preset
                 <select value={layoutPreset} onChange={(event) => setLayoutPreset(event.target.value)}>
@@ -752,8 +751,11 @@ export function ChatOverlayView({
                   ))}
                 </select>
               </label>
-              <button type="button" onClick={() => void confirmAdopt()}>Use the layout editor</button>
-              <button type="button" className="ghost" onClick={() => setLayoutAsk(false)}>Cancel</button>
+              <div className="form-actions">
+                <button type="button" onClick={() => void confirmAdopt()}>Move things around</button>
+                <button type="button" className="ghost" onClick={() => setLayoutAsk(false)}>Cancel</button>
+              </div>
+              <AdoptConfirm url={links.combined} />
             </div>
           ) : (
             <button
@@ -764,7 +766,7 @@ export function ChatOverlayView({
                 setLayoutAsk(true);
               }}
             >
-              Use the layout editor
+              Move things around
             </button>
           )}
         </form>
@@ -879,7 +881,7 @@ export function ChatOverlayView({
               className="overlay-log"
               style={{
                 fontFamily: cssFamily(draft.fontId, installed, DEFAULT_FONT),
-                fontSize: Math.min(draft.fontSize, 18),
+                ["--sample-size" as string]: `${Math.min(draft.fontSize, 18)}px`,
                 color: draft.textColor,
                 left: `${(rect.left / 1920) * 100}%`,
                 top: `${(rect.top / 1080) * 100}%`,
@@ -975,10 +977,20 @@ export function ChatOverlayView({
 
 export function AdoptConfirm({ url }: { url: string }) {
   return (
-    <p>
-      This writes chat, alerts, and speech into a layout. The OBS URL stays {url}. If this source uses a preset query, pick that preset here, then remove the query in OBS. Refresh the source once after this. Cancel writes nothing.
+    <p className="form-note" data-testid="layout-adopt-note">
+      This writes chat, alerts, and speech into a layout at {url}, and Cancel writes nothing.
     </p>
   );
+}
+
+function boxSentence(box: ChatBox): string {
+  const where =
+    box.preset === "custom"
+      ? "Chat uses a custom box."
+      : box.preset === "full"
+        ? "Chat fills the frame."
+        : `Chat sits in the ${BOX_LABELS[box.preset].toLowerCase()}.`;
+  return `${where} Messages stay left-aligned inside the box.`;
 }
 
 const BOX_LABELS: Record<ChatBoxPreset, string> = {
@@ -1073,9 +1085,7 @@ function ChatBoxControls({ box, onChange }: { box: ChatBox; onChange: (box: Chat
           </label>
         </div>
       )}
-      <p className="count">
-        {rect.left}×{rect.top}, {rect.width}×{rect.height} on 1920×1080. Messages stay left-aligned inside the box.
-      </p>
+      <p className="count">{boxSentence(box)}</p>
     </div>
   );
 }

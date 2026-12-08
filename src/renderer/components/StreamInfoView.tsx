@@ -309,7 +309,7 @@ function PlatformStreamCard({
     return (
       <div data-testid="stream-panel">
         <div className="panel-lock">
-          <p>Title, category, and tags need a Twitch login. Reading chat does not.</p>
+          <p>Log in to edit the title. Reading chat already works.</p>
           {auth.clientIdSet ? (
             <button type="button" className="primary" onClick={onLogin}>Log in with Twitch</button>
           ) : (
@@ -552,7 +552,7 @@ function sourceFor(platform: Platform, stream: StreamInfo | null, youtube: Youtu
 function blockFor(platform: Platform, auth: AuthState, youtube: YoutubeStreamContext, kick: KickStreamContext): string | null {
   if (platform === "youtube") return youtubeTitleBlock({ loggedIn: youtube.loggedIn, scopes: youtube.scopes });
   if (platform === "kick") return kickTitleBlock({ loggedIn: kick.loggedIn, scopes: kick.scopes });
-  if (!auth.loggedIn) return "Title, category, and tags need a Twitch login. Reading chat does not.";
+  if (!auth.loggedIn) return "Log in to edit the title. Reading chat already works.";
   if (auth.missingScopes.includes("channel:manage:broadcast")) {
     return "Re-login needed. This Twitch login is missing channel:manage:broadcast. Log in again to edit the title and category.";
   }

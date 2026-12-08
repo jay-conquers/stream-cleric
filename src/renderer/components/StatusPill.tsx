@@ -14,12 +14,14 @@ export function StatusPill({
     typeof viewers === "number" && state !== "offline" && state !== "idle" ? viewers.toLocaleString("en-US") : "";
   const watching = count ? `${count} watching` : "";
   const title = [detail, watching].filter(Boolean).join(" · ");
+  const channel = detail.match(/#[A-Za-z0-9_]{1,25}/)?.[0] ?? "";
   return (
     <p className={`pill state-${state}`} title={title || label} aria-label={title || label}>
       <i aria-hidden="true" />
       <span className="pill-name" title={label}>
         {label}
       </span>
+      {channel ? <span className="pill-channel">{channel}</span> : null}
       {detail ? (
         <em className="pill-detail" title={detail} aria-hidden="true">
           {detail}

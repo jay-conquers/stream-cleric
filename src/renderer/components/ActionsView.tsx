@@ -17,8 +17,6 @@ import {
   type EditorStep,
 } from "../../shared/actions-form";
 import type { ActionsScreen, BotSnapshot } from "../../shared/api";
-import { overlayLinks } from "../../shared/overlay-address";
-import { OverlayAddress } from "./OverlayAddress";
 import { AlertsSwitch } from "./AlertsSwitch";
 import { CheckRow } from "./CheckRow";
 import { PlacementControls } from "./RedeemsView";
@@ -26,7 +24,6 @@ import { PlacementControls } from "./RedeemsView";
 export function ActionsView({
   state,
   overlayCount,
-  overlayUrl,
   onChange,
   alertVolume: _alertVolume = 1,
   onOpenAlerts,
@@ -140,7 +137,6 @@ export function ActionsView({
           </button>
         </div>
       </header>
-      {overlayUrl ? <OverlayAddress url={overlayLinks(overlayUrl).combined} connected={overlayCount > 0} /> : null}
       {overlayCount === 0 && (
         <div className="banner" data-testid="actions-overlay-banner">
           <p>Not on stream yet. Skip and Clear only affect an overlay that is already open. A test is not kept for later.</p>

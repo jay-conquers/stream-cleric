@@ -48,7 +48,7 @@ describe("status pills", () => {
     const css = readFileSync(new URL("../src/renderer/styles.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.pill \{[^}]*white-space:\s*nowrap/s);
     expect(css).toMatch(/\.pill \{[^}]*overflow:\s*hidden/s);
-    expect(css).toMatch(/\.pill \{[^}]*min-width:\s*0/s);
+    expect(css).toMatch(/\.pill \{[^}]*min-width:\s*7rem/s);
     expect(css).toMatch(/\.pill-name,\s*\.pill-detail \{[^}]*text-overflow:\s*ellipsis/s);
     expect(css).toMatch(/\.pill \.viewers \{[^}]*flex:\s*none/s);
     expect(css).toMatch(/@container \(max-width: 160px\) \{\s*\.pill-detail \{ display: none; \}/);

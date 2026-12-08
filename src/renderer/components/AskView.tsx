@@ -99,7 +99,7 @@ export function AskView() {
             if (created) choose(created.profile.id, next);
           });
         }}>
-          New profile
+          New answer
         </button>
         {screen.profiles.length > 0 && (
           <label>
@@ -131,7 +131,7 @@ export function AskView() {
         )}
       </div>
 
-      {!draft && <p>No Ask profile yet.</p>}
+      {!draft && <p>No answers yet.</p>}
 
       {draft && view && (
         <form onSubmit={(event) => {
@@ -418,7 +418,7 @@ export function AskView() {
       )}
 
       <div>
-        <h3>Import !askjeeves</h3>
+        <h3>Import answers</h3>
         <p className="count">
           Open the old config once. Accept copies the profile into Ask and leaves the other program alone. Turn off the chat hook it names.
         </p>
