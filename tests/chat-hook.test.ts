@@ -179,7 +179,7 @@ describe("chat hook settings", () => {
     expect(html).toContain("Chat hooks");
     expect(html).toContain('type="password"');
     expect(html).toContain("Save hook");
-    expect(html).toContain("press Test");
+    expect(html).toContain("Send a command to my own site");
     expect(html).toContain("Let my own messages trigger this hook");
   });
 });

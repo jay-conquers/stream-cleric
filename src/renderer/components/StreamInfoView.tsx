@@ -82,8 +82,7 @@ export function StreamInfoView({
       <div className="stream-page-inner">
         <header className="panel-head">
           <div>
-            <h2>Stream info</h2>
-            <p className="form-note">Title, and category where the platform has one.</p>
+            <h2>Channel</h2>
           </div>
         </header>
         {ids.length > 1 ? (
@@ -106,7 +105,7 @@ export function StreamInfoView({
                 checked={applyAll}
                 onChange={(event) => setApplyAll(event.target.checked)}
               />
-              Apply this title to all enabled platforms
+              Use the same title everywhere
             </label>
             {applyAll ? (
               <label>

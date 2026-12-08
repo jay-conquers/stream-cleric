@@ -37,7 +37,14 @@ export function HideTabMenu({ x, y, onHide }: { x: number; y: number; onHide: ()
   );
 }
 
-/** Top-bar panels. Chat is first and opens the live chat. Clicking the open tab returns to Chat. */
+const GROUPS: { id: string; label: string; ids: string[] }[] = [
+  { id: "chat", label: "Chat", ids: ["chat"] },
+  { id: "on-stream", label: "On stream", ids: ["redeems", "sound-timers", "overlay", "tts", "ask", "actions"] },
+  { id: "bot", label: "Bot", ids: ["bot"] },
+  { id: "channel", label: "Channel", ids: ["stream"] },
+];
+
+/** Top bar jobs. Panels inside On stream stay reachable from the row under it. */
 export function DeskTabs({
   view,
   tabs,
@@ -76,18 +83,38 @@ export function DeskTabs({
     };
   }, [menu]);
 
-  const buttons = DESK_TABS.filter((tab) => tabInBar(tabs, platforms, tab.id, { actions: actionsEnabled }));
+  const gate = { actions: actionsEnabled };
+  const visible = DESK_TABS.filter((tab) => tabInBar(tabs, platforms, tab.id, gate));
+  const activeTab = DESK_TABS.find((tab) => tab.view === view);
+  const activeGroup = GROUPS.find((group) => activeTab && group.ids.includes(activeTab.id)) ?? GROUPS[0]!;
+  const sub = visible.filter((tab) => activeGroup?.ids.includes(tab.id) && activeGroup.ids.length > 1);
   return (
     <>
-      {buttons.map((tab) => (
+      {GROUPS.filter((group) => visible.some((tab) => group.ids.includes(tab.id))).map((group) => {
+        const first = visible.find((tab) => group.ids.includes(tab.id));
+        return (
+          <button
+            key={group.id}
+            type="button"
+            data-testid={group.ids.length === 1 ? `desk-tab-${group.ids[0]}` : `desk-group-${group.id}`}
+            className={group.id === activeGroup?.id ? "text-button on" : "text-button"}
+            onClick={() => {
+              if (!first || group.id === activeGroup?.id) return;
+              onOpen(first.view);
+            }}
+          >
+            {group.label}
+          </button>
+        );
+      })}
+      {sub.map((tab) => (
         <button
           key={tab.id}
           type="button"
           data-testid={`desk-tab-${tab.id}`}
           className={view === tab.view ? "text-button on" : "text-button"}
           aria-current={view === tab.view ? "page" : undefined}
-          title={tab.locked ? "Live chat" : undefined}
-          onClick={() => onOpen(view === tab.view ? "desk" : tab.view)}
+          onClick={() => onOpen(tab.view)}
           onContextMenu={tab.locked ? undefined : (event) => {
             event.preventDefault();
             const next = place(event.clientX, event.clientY);

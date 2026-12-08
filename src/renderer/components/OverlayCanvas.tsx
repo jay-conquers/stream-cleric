@@ -714,6 +714,8 @@ export function OverlayCanvas({
             </div>
           );
         })}
+        <details className="more-disclosure">
+          <summary>Packages</summary>
         <button type="button" className="ghost" data-testid="import-package" disabled={!onImportFile} onClick={() => void onImportFile?.()}>Import package</button>
         <button type="button" className="ghost" data-testid="import-folder" disabled={!onImportFolder} onClick={() => void onImportFolder?.()}>Import folder</button>
         <label>
@@ -721,7 +723,7 @@ export function OverlayCanvas({
           <input data-testid="package-url" value={packageUrl} onChange={(event) => setPackageUrl(event.target.value)} />
         </label>
         <label>
-          sha256
+          Checksum
           <input data-testid="package-hash" value={packageHash} onChange={(event) => setPackageHash(event.target.value)} />
         </label>
         <button type="button" className="ghost" data-testid="import-url" disabled={!onImportUrl} onClick={() => void onImportUrl?.(packageUrl, packageHash)}>Check URL</button>
@@ -729,6 +731,7 @@ export function OverlayCanvas({
         {registryNotice ? <p className="form-note" data-testid="registry-notice">{registryNotice}</p> : null}
         <button type="button" className="ghost" data-testid="export-layout" disabled={!onExportLayout} onClick={() => void onExportLayout?.()}>Export layout</button>
         <button type="button" className="ghost" data-testid="export-widget" disabled={!onExportWidget || !selected?.packageId} onClick={() => selected && void onExportWidget?.(selected.id)}>Export widget</button>
+        </details>
       </div>
       <div className="layout-stage" ref={stageRef}>
         <div className="layout-scaled" style={{ width: layout.width * shownScale, height: layout.height * shownScale }}>

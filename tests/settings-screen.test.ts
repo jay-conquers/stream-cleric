@@ -245,7 +245,7 @@ describe("settings screen sections", () => {
     expect(app).not.toContain('data-setting="autoImportFirebot"');
     expect(app).not.toContain("Import Firebot reward files on startup");
     expect(app).toContain('data-testid="import-panel"');
-    expect(app).toContain("Nothing is written until you confirm");
+    expect(app).toContain("Nothing is saved until you confirm");
     expect(app).toContain("Read Twitch channel rewards");
     expect(app).toContain("It is not saved");
     expect(app).toContain("YouTube memberships and Super Chat");
