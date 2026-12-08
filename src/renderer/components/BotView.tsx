@@ -95,12 +95,11 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
   const [hookNote, setHookNote] = useState("");
   const extrasReady = useRef(false);
 
-  async function refresh(): Promise<void> {
-    const bridge = api();
-    if (!bridge) return;
-    const [next, youtube] = await Promise.all([bridge.botState(), bridge.youtubeDeskState()]);
+  const botToken = useRef(0);
+  const deskToken = useRef(0);
+
+  function takeBot(next: BotSnapshot): void {
     setState(next);
-    setDesk(youtube);
     if (!extrasReady.current) {
       extrasReady.current = true;
       setThanks(next.thanks);
@@ -108,14 +107,47 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
     }
   }
 
+  async function refresh(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    const bot = botToken.current;
+    const desk = deskToken.current;
+    const [next, youtube] = await Promise.all([bridge.botState(), bridge.youtubeDeskState()]);
+    if (bot === botToken.current) takeBot(next);
+    if (desk === deskToken.current) setDesk(youtube);
+  }
+
   useEffect(() => {
-    void api()?.botLink().then((link) => setMode(link.mode));
-    void refresh().catch((err: unknown) => setError(err instanceof Error ? err.message : "Bot is unavailable."));
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "hidden") return;
-      void refresh().catch(() => {});
-    }, 2000);
-    return () => window.clearInterval(timer);
+    let stop = false;
+    let timer = 0;
+    const unsubscribe = api()?.onEvent((event) => {
+      if (stop) return;
+      if (event.type === "bot") {
+        botToken.current += 1;
+        takeBot(event.snapshot);
+      } else if (event.type === "youtube-desk") {
+        deskToken.current += 1;
+        setDesk(event.desk);
+      }
+    });
+    void api()?.botLink().then((link) => {
+      if (stop) return;
+      setMode(link.mode);
+      // The bot process on another computer does not push. Ask while this page is open and the window is visible.
+      if (link.mode !== "server") return;
+      timer = window.setInterval(() => {
+        if (document.visibilityState === "hidden") return;
+        void refresh().catch(() => undefined);
+      }, 2000);
+    });
+    void refresh().catch((err: unknown) => {
+      if (!stop) setError(err instanceof Error ? err.message : "Bot is unavailable.");
+    });
+    return () => {
+      stop = true;
+      unsubscribe?.();
+      if (timer) window.clearInterval(timer);
+    };
   }, []);
 
   async function run(work: () => Promise<BotSnapshot>): Promise<boolean> {

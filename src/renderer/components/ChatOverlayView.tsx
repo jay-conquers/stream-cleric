@@ -168,22 +168,55 @@ export function ChatOverlayView({
     const bridge = api();
     if (!bridge) return;
     let stop = false;
-    const pull = () => {
-      void bridge.overlayLayoutScreen().then((screen) => {
-        if (!stop) setLayoutScreen((current) => (sameOverlayScreen(current, screen) ? current : screen));
-      }).catch(() => undefined);
-      void bridge.obsConnection().then((status) => {
-        if (!stop) setObs(status);
-      }).catch(() => undefined);
-      void bridge.overlayWidgetLogs().then((rows) => {
-        if (!stop) setWidgetLogs(rows);
-      }).catch(() => undefined);
+    let screenToken = 0;
+    let obsToken = 0;
+    let logToken = 0;
+    let liveToken = 0;
+    let latestLive: OverlayLayoutScreen["liveValues"];
+    const applyScreen = (screen: OverlayLayoutScreen) => {
+      setLayoutScreen((current) => (sameOverlayScreen(current, screen) ? current : screen));
     };
-    pull();
-    const timer = window.setInterval(pull, 2000);
+    const screenAt = ++screenToken;
+    const obsAt = ++obsToken;
+    const logAt = ++logToken;
+    const liveAt = liveToken;
+    void bridge.overlayLayoutScreen().then((screen) => {
+      if (stop || screenAt !== screenToken) return;
+      const next = liveToken === liveAt || !latestLive ? screen : { ...screen, liveValues: latestLive };
+      applyScreen(next);
+    }).catch(() => undefined);
+    void bridge.obsConnection().then((status) => {
+      if (!stop && obsAt === obsToken) setObs(status);
+    }).catch(() => undefined);
+    void bridge.overlayWidgetLogs().then((rows) => {
+      if (!stop && logAt === logToken) setWidgetLogs(rows);
+    }).catch(() => undefined);
+    const unsubscribe = bridge.onEvent((event) => {
+      if (stop) return;
+      if (event.type === "overlay-screen") {
+        screenToken += 1;
+        liveToken += 1;
+        latestLive = event.screen.liveValues;
+        applyScreen(event.screen);
+      } else if (event.type === "overlay-live") {
+        liveToken += 1;
+        latestLive = event.liveValues;
+        setLayoutScreen((current) => {
+          if (!current) return current;
+          const next = { ...current, liveValues: event.liveValues };
+          return sameOverlayScreen(current, next) ? current : next;
+        });
+      } else if (event.type === "obs-connection") {
+        obsToken += 1;
+        setObs(event.obs);
+      } else if (event.type === "widget-logs") {
+        logToken += 1;
+        setWidgetLogs(event.logs);
+      }
+    });
     return () => {
       stop = true;
-      window.clearInterval(timer);
+      unsubscribe();
     };
   }, [layoutOn]);
 

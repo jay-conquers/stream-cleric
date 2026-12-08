@@ -27,6 +27,8 @@ export async function startBot(options: {
   log?: (level: "info" | "error", message: string, extra?: Record<string, string>) => void;
   bridge?: ChannelTokenBridge;
   onAccountsChanged?: () => void;
+  /** Desk listener. Fired after a turn that changed the snapshot the bot page shows. */
+  onSnapshot?: () => void;
   youtubeReader?: "external" | "own";
   /** Do not slide to the next port. A public URL has to stay on the port the proxy expects. */
   strictPort?: boolean;
@@ -44,6 +46,7 @@ export async function startBot(options: {
     fetchImpl: options.fetchImpl,
     log: options.log ?? (() => {}),
     onAccountsChanged: options.onAccountsChanged,
+    onSnapshot: options.onSnapshot,
     youtubeReader: options.youtubeReader,
   });
   if (options.bridge) service.setChannelTokenBridge(options.bridge);

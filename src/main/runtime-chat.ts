@@ -421,6 +421,7 @@ export class RuntimeChat extends RuntimeCore {
         speak: (line) => {
           void this.host.chat?.inject({ platform: line.platform, user: line.user, text: line.text });
         },
+        onActivity: () => this.emit({ type: "actions", screen: this.actionsState() }),
       });
     }
     return this.actions;

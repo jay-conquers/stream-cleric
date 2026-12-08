@@ -114,6 +114,8 @@ export interface OverlayLayoutDeps {
   pushSpeechStyle: () => void;
   /** Caption font for the alerts page. Optional so older callers stay valid. */
   pushAlertCaption?: () => void;
+  /** The saved layout changed. The desk tells the editor. Absent callers stay quiet. */
+  onChange?: () => void;
 }
 
 /**
@@ -501,6 +503,7 @@ export class OverlayLayouts {
     const normalized = normalizeOverlayLayout(next);
     if (!normalized.ok) return;
     await saveOverlayLayout(this.deps.dir, normalized.file, this.deps.guard);
+    this.changed();
   }
 
   /** Clear per-layout overrides and write this widget's box as the shared transform. */
@@ -667,7 +670,16 @@ export class OverlayLayouts {
     await saveOverlayLayout(this.deps.dir, normalized.file, this.deps.guard);
     this.deps.broadcast(frame);
     this.deps.pushAlertCaption?.();
+    this.changed();
     return screenFrom(normalized.file, this.deps.dir);
+  }
+
+  private changed(): void {
+    try {
+      this.deps.onChange?.();
+    } catch {
+      // The file is already saved. The desk listener reports its own failure.
+    }
   }
 
   private async writeSharedChat(previous: OverlayLayoutFile, next: OverlayLayoutFile, transform: WidgetTransform): Promise<void> {

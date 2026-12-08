@@ -27,6 +27,7 @@ export class YoutubeAccountLogin {
       clear: () => void;
       log: (level: "info" | "error", message: string, extra?: Record<string, string>) => void;
       onChanged: () => void;
+      onSnapshot: () => void;
       reconnect: () => Promise<void>;
     },
   ) {}
@@ -59,6 +60,7 @@ export class YoutubeAccountLogin {
     this.abort?.abort();
     this.abort = null;
     this.prompt = null;
+    this.deps.onSnapshot();
   }
 
   logout(): void {

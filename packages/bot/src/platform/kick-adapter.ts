@@ -28,7 +28,12 @@ export class KickChatPlatform implements BotPlatform {
   private title = "";
   private category = "";
 
-  constructor(private readonly deps: { store: BotStore; fetchImpl: typeof fetch; log: (level: "info" | "error", message: string) => void }) {
+  constructor(private readonly deps: {
+    store: BotStore;
+    fetchImpl: typeof fetch;
+    log: (level: "info" | "error", message: string) => void;
+    onSnapshot?: () => void;
+  }) {
     this.connection = new KickConnection({
       fetchImpl: deps.fetchImpl,
       client: () => deps.store.loadKickClient(),
@@ -38,6 +43,8 @@ export class KickChatPlatform implements BotPlatform {
       relayUrl: () => deps.store.loadKickRelayUrl(),
       relaySecret: () => deps.store.loadKickRelay().secret,
       log: (level, message) => deps.log(level, message),
+      onStatus: () => deps.onSnapshot?.(),
+      onChange: () => deps.onSnapshot?.(),
       onChat: (line) => {
         const message = kickLineToNormalized(line);
         for (const listener of this.listeners) listener(message);

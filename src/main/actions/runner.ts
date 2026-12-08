@@ -69,6 +69,8 @@ export class ActionRunner {
     speak?: (line: { platform: string; user: string; text: string }) => void;
     postingIds: () => string[];
     now?: () => number;
+    /** Log, pause, or the rate-limit write changed what the actions page shows. */
+    onActivity?: () => void;
   }) {}
 
   offerChat(message: ChatMessage): void {
@@ -93,7 +95,9 @@ export class ActionRunner {
   }
 
   clearBreaker(): void {
+    if (!this.breaker) return;
     this.breaker = false;
+    this.notify();
   }
 
   settled(): Promise<void> {
@@ -157,8 +161,14 @@ export class ActionRunner {
     if (decision.type === "none") return;
     if (decision.type === "trip") {
       this.breaker = true;
-      this.remember("", event.kind, "", "paused");
-      this.chain = this.chain.then(() => this.disable(raw, file));
+      this.remember("", event.kind, "", "paused", true);
+      this.chain = this.chain.then(async () => {
+        try {
+          await this.disable(raw, file);
+        } finally {
+          this.notify();
+        }
+      });
       this.deps.log.info("actions paused", { reason: "rate" });
       return;
     }
@@ -169,9 +179,18 @@ export class ActionRunner {
     }
   }
 
-  private remember(ruleId: string, kind: string, step: string, result: string): void {
+  private remember(ruleId: string, kind: string, step: string, result: string, quiet = false): void {
     this.notes.push({ at: Date.now(), ruleId, kind, step, result });
     if (this.notes.length > 200) this.notes.splice(0, this.notes.length - 200);
+    if (!quiet) this.notify();
+  }
+
+  private notify(): void {
+    try {
+      this.deps.onActivity?.();
+    } catch (err) {
+      this.deps.log.error("action update failed", { message: redactError(err) });
+    }
   }
 
   private layoutIsActive(): boolean {
