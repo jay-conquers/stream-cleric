@@ -1,12 +1,10 @@
 import fs from "node:fs";
 import http from "node:http";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { launchBrowser, prepareBrowserTest, skipBrowserTest } from "./helpers/browser";
 
-const CHROME = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find((file) => fs.existsSync(file));
-const PUPPETEER = "/tmp/chrome-check/node_modules/puppeteer-core/lib/cjs/puppeteer/puppeteer-core.js";
-const require = createRequire(import.meta.url);
+const found = prepareBrowserTest();
 
 describe("overlay docs", () => {
   const readme = fs.readFileSync(path.join("README.md"), "utf8");
@@ -59,7 +57,7 @@ describe("overlay docs", () => {
     expect(css).toMatch(/@media \(prefers-reduced-motion:\s*reduce\)/);
   });
 
-  it.skipIf(!CHROME || !fs.existsSync(PUPPETEER))("draws a 24px handle in the browser", async () => {
+  it.skipIf(skipBrowserTest(found))("draws a 24px handle in the browser", async () => {
     const css = fs.readFileSync(path.join("src", "renderer", "styles.css"));
     const server = http.createServer((req, res) => {
       if (req.url === "/styles.css") {
@@ -73,7 +71,7 @@ describe("overlay docs", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
     const address = server.address();
     const port = address && typeof address === "object" ? address.port : 0;
-    const browser = await launchBrowser(CHROME ?? "");
+    const browser = await launchBrowser(found);
     try {
       const page = await browser.newPage();
       await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded" });
@@ -86,20 +84,5 @@ describe("overlay docs", () => {
       await browser.close();
       await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
     }
-  });
+  }, 60_000);
 });
-
-interface BrowserLike {
-  newPage(): Promise<{
-    goto(url: string, options: { waitUntil: string }): Promise<unknown>;
-    $eval<T>(selector: string, fn: (node: Element) => T): Promise<T>;
-  }>;
-  close(): Promise<void>;
-}
-
-function launchBrowser(executablePath: string): Promise<BrowserLike> {
-  const loaded = require(PUPPETEER) as { launch?: (options: object) => Promise<BrowserLike>; default?: { launch: (options: object) => Promise<BrowserLike> } };
-  const launch = loaded.launch ?? loaded.default?.launch;
-  if (!launch) throw new Error("puppeteer did not load");
-  return launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
-}

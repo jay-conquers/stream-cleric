@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -21,14 +20,13 @@ import type { ResolvedLayout, ResolvedWidget } from "../src/shared/overlay-layou
 import { chooseRegistryUpdates, readRegistryList, registryEntry } from "../src/shared/widget-registry";
 import type { RegistryEntry } from "../src/shared/widget-registry";
 import { creditLine, OverlayCanvas } from "../src/renderer/components/OverlayCanvas";
+import { launchBrowser, prepareBrowserTest, skipBrowserTest } from "./helpers/browser";
 import { tempDir } from "./helpers/tmp";
 
 const VERSION = "0.18.0";
 const INDEX = "https://example.com/widgets.json";
 const ZIP_URL = "https://example.com/goal.sc-widget";
-const CHROME = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find((file) => fs.existsSync(file));
-const PUPPETEER = "/tmp/chrome-check/node_modules/puppeteer-core/lib/cjs/puppeteer/puppeteer-core.js";
-const require = createRequire(import.meta.url);
+const found = prepareBrowserTest();
 const dirs: string[] = [];
 const servers: OverlayServer[] = [];
 const engines: ChatOverlayEngine[] = [];
@@ -262,7 +260,7 @@ describe("widget registries", () => {
     expect(html).not.toContain(ZIP_URL);
   });
 
-  it.skipIf(!CHROME || !fs.existsSync(PUPPETEER))("checks, reviews, and confirms from the library in a browser", async () => {
+  it.skipIf(skipBrowserTest(found))("checks, reviews, and confirms from the library in a browser", async () => {
     const root = path.resolve(".");
     const built = await esbuild.build({
       absWorkingDir: root,
@@ -293,7 +291,7 @@ describe("widget registries", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
     const address = server.address();
     const port = address && typeof address === "object" ? address.port : 0;
-    const browser = await launchBrowser(CHROME ?? "");
+    const browser = await launchBrowser(found);
     try {
       const page = await browser.newPage();
       await page.setViewport({ width: 1280, height: 900 });
@@ -311,6 +309,12 @@ describe("widget registries", () => {
       expect(before.update).toBe("");
       expect(before.network).toBe("0");
       expect(before.installed).toBe("no");
+      // Check for updates is inside the Packages disclosure, which starts closed.
+      await page.evaluate(() => {
+        const button = document.querySelector("[data-testid='check-registries']");
+        const details = button?.closest("details");
+        if (details instanceof HTMLDetailsElement) details.open = true;
+      });
       await page.click("[data-testid='check-registries']");
       await page.waitForSelector("[data-testid='registry-notice']");
       expect(await page.$("[data-testid='update-example.goal-bar']")).toBeNull();
@@ -634,28 +638,4 @@ async function start(editor: boolean): Promise<{ dir: string; engine: ChatOverla
   engines.push(engine);
   await engine.start();
   return { dir, engine };
-}
-
-interface BrowserLike {
-  newPage(): Promise<PageLike>;
-  close(): Promise<void>;
-}
-
-interface PageLike {
-  goto(url: string, options: { waitUntil: string }): Promise<unknown>;
-  setViewport(size: { width: number; height: number }): Promise<unknown>;
-  waitForSelector(selector: string): Promise<unknown>;
-  waitForFunction(fn: () => boolean): Promise<unknown>;
-  click(selector: string): Promise<unknown>;
-  $(selector: string): Promise<unknown>;
-  $eval(selector: string, fn: (node: Element) => string | null): Promise<string | null>;
-  evaluate<T>(fn: () => T | Promise<T>): Promise<T>;
-  screenshot(options: { path: string }): Promise<void>;
-}
-
-function launchBrowser(executablePath: string): Promise<BrowserLike> {
-  const loaded = require(PUPPETEER) as { launch?: (options: object) => Promise<BrowserLike>; default?: { launch: (options: object) => Promise<BrowserLike> } };
-  const launch = loaded.launch ?? loaded.default?.launch;
-  if (!launch) throw new Error("puppeteer did not load");
-  return launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 }
