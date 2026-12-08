@@ -11,10 +11,11 @@ import { KICK_RELAY_DOCS_URL } from "../../shared/kick/docs";
 import type { KickDeskState } from "../../shared/kick/desk-state";
 import { KickRelayDialog } from "./KickRelayNotice";
 import { playChatChime } from "../chat-sound";
-import { SETTINGS_SECTIONS, TWITCH_SCOPE_REASONS, settingsFormDirty, settingsFormPatch, settingsSectionLabel, type SettingsFormDraft, type SettingsSectionId } from "../settings-form";
+import { SETTINGS_SECTIONS, TWITCH_SCOPE_REASONS, settingsFormDirty, settingsFormPatch, settingsSectionLabel, youtubeChannelIdFromInput, type SettingsFormDraft, type SettingsSectionId } from "../settings-form";
 import { AlertOutputPicker } from "./AlertOutputPicker";
 import { ImportPanel } from "./ImportPanel";
 import { CheckRow } from "./CheckRow";
+import { QuotaMeter } from "./bot-editors";
 import { OptionalCountPrompt, countEditorNote } from "./OptionalCountPrompt";
 import {
   TWITCH_SUBS_SCOPE,
@@ -62,6 +63,76 @@ function noticeGroups(twitchOn: boolean, youtubeOn: boolean): { label: string; i
     { label: "Either", items: take(EITHER_NOTICES) },
   ];
   return groups.filter((group): group is { label: string; items: { key: NoticeKind; label: string }[] } => group !== null && group.items.length > 0);
+}
+
+function YoutubeGoogleClient() {
+  const [clientId, setClientId] = useState("");
+  const [secret, setSecret] = useState("");
+  const [secretSet, setSecretSet] = useState(false);
+  const [fromEnv, setFromEnv] = useState(false);
+  const [poll, setPoll] = useState(false);
+  const [quota, setQuota] = useState<{ usedUnits: number; dailyLimit: number; state: string; detail: string } | null>(null);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    void api()?.botState().then((state) => {
+      setClientId(state.googleClientId);
+      setSecretSet(state.googleClientSecretSet);
+      setFromEnv(state.googleClientFromEnv);
+      setPoll(state.youtubeApiPoll);
+      setQuota(state.platforms.find((item) => item.id === "youtube")?.quota ?? null);
+    }).catch(() => undefined);
+  }, []);
+  return (
+    <div data-testid="youtube-google-client">
+      <h4>Google</h4>
+      <p className="count">Copy this redirect into Google: http://127.0.0.1:4799/youtube/callback</p>
+      <Field id="settings-google-client-id" label="Google client ID">
+        <input
+          id="settings-google-client-id"
+          value={clientId}
+          spellCheck={false}
+          autoComplete="off"
+          placeholder={fromEnv ? "Using the client ID from the environment." : "apps.googleusercontent.com"}
+          onChange={(event) => setClientId(event.target.value)}
+        />
+      </Field>
+      <Field id="settings-google-client-secret" label="Google client secret">
+        <input
+          id="settings-google-client-secret"
+          type="password"
+          value={secret}
+          autoComplete="off"
+          placeholder={secretSet ? "A secret is already stored" : "Paste the client secret"}
+          onChange={(event) => setSecret(event.target.value)}
+        />
+      </Field>
+      <button
+        type="button"
+        className="ghost"
+        onClick={() => {
+          void api()?.botSaveGoogleClient({ clientId, clientSecret: secret }).then(() => {
+            setSecret("");
+            setSecretSet(true);
+            setNote("Saved");
+          }).catch((err: unknown) => setNote(err instanceof Error ? err.message : "Could not save the Google client."));
+        }}
+      >
+        Save Google client
+      </button>
+      {note ? <p className="count">{note}</p> : null}
+      <details className="more-disclosure">
+        <summary>More</summary>
+        <CheckRow id="settings-youtube-api-poll" checked={poll} onChange={(checked) => {
+          setPoll(checked);
+          void api()?.botSaveAccounts({ youtubeApiPoll: checked });
+        }}>
+          Also read chat through the YouTube API
+        </CheckRow>
+        <p className="count">Leave this off. It can use up YouTube’s daily limit. It turns on by itself only if normal reading fails three times.</p>
+        <QuotaMeter quota={quota} />
+      </details>
+    </div>
+  );
 }
 
 function TipsSetup({ relayUrl }: { relayUrl: string }) {
@@ -488,6 +559,7 @@ export function SettingsView({
                       value={youtube}
                       spellCheck={false}
                       placeholder="Channel link or ID"
+                      onBlur={() => setYoutube((current) => youtubeChannelIdFromInput(current))}
                       onChange={(event) => {
                         setYoutube(event.target.value);
                         setSaved(false);
@@ -505,6 +577,7 @@ export function SettingsView({
                     Show member count
                   </CheckRow>
                   {youtubeCountNote ? <OptionalCountPrompt note={youtubeCountNote} onAllow={onAllowCount} /> : null}
+                  <YoutubeGoogleClient />
                 </div>
               ) : null}
 
@@ -530,7 +603,7 @@ export function SettingsView({
                       Self-hosting instructions
                     </a>
                   </p>
-                  <Field id="settings-kick-relay-url" label="Relay address">
+                  <Field id="settings-kick-relay-url" label="1. Relay address">
                     <input
                       id="settings-kick-relay-url"
                       data-setting="kickRelayUrl"
@@ -543,7 +616,7 @@ export function SettingsView({
                       }}
                     />
                   </Field>
-                  <Field id="settings-kick-relay-secret" label="Relay secret">
+                  <Field id="settings-kick-relay-secret" label="2. Relay secret">
                     <input
                       id="settings-kick-relay-secret"
                       data-setting="kickRelay.secret"
@@ -572,7 +645,48 @@ export function SettingsView({
                   >
                     Save relay secret
                   </button>
-                  <p className="count">Kick app credentials are under Advanced.</p>
+                  <h4>3. Kick app</h4>
+                  <Field id="settings-kick-client-id" label="Kick client ID">
+                    <input
+                      id="settings-kick-client-id"
+                      data-setting="kickClient.clientId"
+                      value={kickClientId || kickDesk?.clientId || ""}
+                      spellCheck={false}
+                      placeholder="From your Kick developer app"
+                      onKeyDown={blockEnter}
+                      onChange={(event) => setKickClientId(event.target.value)}
+                    />
+                  </Field>
+                  <Field id="settings-kick-client-secret" label="Kick client secret">
+                    <input
+                      id="settings-kick-client-secret"
+                      data-setting="kickClient.clientSecret"
+                      type="password"
+                      value={kickClientSecret}
+                      spellCheck={false}
+                      autoComplete="off"
+                      placeholder={kickDesk?.clientSecretSet ? "Saved. Leave blank to keep it." : "From your Kick developer app"}
+                      onKeyDown={blockEnter}
+                      onChange={(event) => setKickClientSecret(event.target.value)}
+                    />
+                  </Field>
+                  <button
+                    type="button"
+                    className="ghost"
+                    disabled={busy}
+                    onClick={() => {
+                      void api()
+                        ?.kickSaveClient({ clientId: kickClientId || kickDesk?.clientId || "", clientSecret: kickClientSecret })
+                        .then((next) => {
+                          setKickDesk(next);
+                          setKickClientId(next.clientId);
+                          setKickClientSecret("");
+                        })
+                        .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not save the Kick app."));
+                    }}
+                  >
+                    Save Kick app
+                  </button>
                   <div className="tts-actions">
                     {kickDesk?.loggedIn ? (
                       <button
@@ -937,53 +1051,6 @@ export function SettingsView({
                   <p className="count">
                     An older login can be missing the moderator read scopes, user:read:chat, moderator:read:followers, bits:read, or channel:read:redemptions. Log in again and approve the new prompt. Chat and moderation keep working before you do. Redeems wait until channel:read:redemptions is granted. Twitch only lets an app manage rewards it created. Listing rewards also accepts channel:manage:redemptions.
                   </p>
-                </div>
-              ) : null}
-
-              {kickOn ? (
-                <div className="settings-block">
-                  <h4>Kick app</h4>
-                  <Field id="settings-kick-client-id" label="Kick client ID">
-                    <input
-                      id="settings-kick-client-id"
-                      data-setting="kickClient.clientId"
-                      value={kickClientId || kickDesk?.clientId || ""}
-                      spellCheck={false}
-                      placeholder="From your Kick developer app"
-                      onKeyDown={blockEnter}
-                      onChange={(event) => setKickClientId(event.target.value)}
-                    />
-                  </Field>
-                  <Field id="settings-kick-client-secret" label="Kick client secret">
-                    <input
-                      id="settings-kick-client-secret"
-                      data-setting="kickClient.clientSecret"
-                      type="password"
-                      value={kickClientSecret}
-                      spellCheck={false}
-                      autoComplete="off"
-                      placeholder={kickDesk?.clientSecretSet ? "Saved. Leave blank to keep it." : "From your Kick developer app"}
-                      onKeyDown={blockEnter}
-                      onChange={(event) => setKickClientSecret(event.target.value)}
-                    />
-                  </Field>
-                  <button
-                    type="button"
-                    className="ghost"
-                    disabled={busy}
-                    onClick={() => {
-                      void api()
-                        ?.kickSaveClient({ clientId: kickClientId || kickDesk?.clientId || "", clientSecret: kickClientSecret })
-                        .then((next) => {
-                          setKickDesk(next);
-                          setKickClientId(next.clientId);
-                          setKickClientSecret("");
-                        })
-                        .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not save the Kick app."));
-                    }}
-                  >
-                    Save Kick app
-                  </button>
                 </div>
               ) : null}
 

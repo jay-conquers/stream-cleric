@@ -6,10 +6,9 @@ import type { YoutubeDeskState } from "../../shared/youtube/desk-state";
 import { defaultShoutout, defaultThanks, type ShoutoutSettings, type ThanksSettings } from "../../../packages/bot/src/model";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import { checksFromTarget, targetFromChecks } from "../../shared/platform/target";
-import { CheckRow } from "./CheckRow";
 import { BotHooks } from "./bot-hooks";
 import { BotLibrary } from "./bot-library";
-import { PlatformCard, PlatformChecks, QuotaMeter, platformLabel } from "./bot-editors";
+import { PlatformCard, PlatformChecks, platformLabel } from "./bot-editors";
 
 const EMPTY: BotSnapshot = {
   connected: false,
@@ -72,8 +71,6 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<"embedded" | "server">("embedded");
   const [desk, setDesk] = useState<YoutubeDeskState>(EMPTY_DESK);
-  const [clientId, setClientId] = useState("");
-  const [clientSecret, setClientSecret] = useState("");
   const showKick = enabled.includes("kick");
   const [commandTwitch, setCommandTwitch] = useState(showTwitch || (!showYoutube && !showKick));
   const [commandYoutube, setCommandYoutube] = useState(showYoutube && !showTwitch && !showKick);
@@ -98,7 +95,6 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
   const [hookNote, setHookNote] = useState("");
   const extrasReady = useRef(false);
   const seeded = useRef(false);
-  const clientSeeded = useRef(false);
 
   async function refresh(): Promise<void> {
     const bridge = api();
@@ -128,12 +124,6 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
     seeded.current = true;
     setWords(state.filters.blacklist.map((item) => `${item.word}, ${item.action}, ${item.timeoutSec}`).join("\n"));
   }, [state.filters, state.status]);
-
-  useEffect(() => {
-    if (clientSeeded.current || !state.googleClientId) return;
-    clientSeeded.current = true;
-    setClientId(state.googleClientId);
-  }, [state.googleClientId]);
 
   async function run(work: () => Promise<BotSnapshot>): Promise<boolean> {
     setBusy(true);
@@ -238,7 +228,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
         onMode={(channel) => void run(() => api()!.botSaveAccounts({ youtube: channel ? "channel" : "bot" }))}
       >
         <p className="form-note">
-          Redirect URI for the Google client: {state.youtubeRedirectUri}. Channel account: {desk.account || "not connected"}. {desk.status}
+          Channel account: {desk.account || "Not connected"}. {desk.status} Google setup is under Settings → YouTube.
         </p>
         {desk.login && desk.purpose === "desk" ? (
           <div className="banner">
@@ -270,31 +260,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
             Log out bot account
           </button>
         </div>
-        <label>
-          Google client ID
-          <input value={clientId} onChange={(event) => setClientId(event.target.value)} placeholder={state.googleClientFromEnv ? `Using ${brand.envPrefix}_GOOGLE_CLIENT_ID` : "apps.googleusercontent.com"} autoComplete="off" />
-        </label>
-        <label>
-          Google client secret
-          <input type="password" value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} placeholder={state.googleClientSecretSet ? "A secret is already stored" : "Paste the client secret"} autoComplete="off" />
-        </label>
-        <button
-          type="button"
-          className="ghost"
-          disabled={busy}
-          onClick={() => void run(() => api()!.botSaveGoogleClient({ clientId, clientSecret })).then(() => setClientSecret(""))}
-        >
-          Save Google client
-        </button>
-        <CheckRow
-          checked={state.youtubeApiPoll}
-          disabled={busy}
-          onChange={(enabled) => void run(() => api()!.botSaveAccounts({ youtubeApiPoll: enabled }))}
-        >
-          Also poll live chat with the Data API
-        </CheckRow>
-        <p className="form-note">Leave this off. The page reader does not use quota. A 5-hour Data API poll at 5 seconds spends more than the daily quota. It turns on by itself only if the page reader fails three times in a row.</p>
-        <QuotaMeter quota={youtube?.quota ?? null} />
+        <p className="count">Who posts is chosen above. The Google client is under Settings → YouTube.</p>
       </PlatformCard>
       ) : null}
 

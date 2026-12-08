@@ -370,11 +370,21 @@ export function App() {
         {fileNotice}
         <FirstRunPlatforms
         initial={settings.platforms}
+        twitchClientId={settings.twitchClientId}
         busy={false}
         error={toast?.tone === "error" ? toast.text : null}
         onContinue={(draft) => {
           const next = confirmPlatformSelection(draft);
           void api()!.updateSettings({ platforms: next }).then((saved) => {
+            setSettings(saved);
+            void promptPlatformLogins(settings.platforms, saved.platforms, true, saved.twitchClientId);
+          }).catch((err: unknown) => {
+            setToast({ tone: "error", text: err instanceof Error ? err.message : "Could not save that choice." });
+          });
+        }}
+        onSaveTwitch={(draft, clientId) => {
+          const next = confirmPlatformSelection(draft);
+          void api()!.updateSettings({ platforms: next, twitchClientId: clientId }).then((saved) => {
             setSettings(saved);
             void promptPlatformLogins(settings.platforms, saved.platforms, true, saved.twitchClientId);
           }).catch((err: unknown) => {

@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { SettingsStore } from "../src/main/settings";
 import { SettingsView } from "../src/renderer/components/SettingsView";
-import { SETTINGS_SECTIONS, TWITCH_SCOPE_REASONS, settingsFormDirty, settingsFormFromSettings, settingsFormPatch } from "../src/renderer/settings-form";
+import { SETTINGS_SECTIONS, TWITCH_SCOPE_REASONS, settingsFormDirty, settingsFormFromSettings, settingsFormPatch, youtubeChannelIdFromInput } from "../src/renderer/settings-form";
 import { defaultChatAlert } from "../src/shared/chat-alert";
 import { NOTICE_KINDS, NOTICE_LABELS, defaultFeed } from "../src/shared/feed-toggles";
 import { CHAT_ALWAYS_NOTE } from "../src/shared/desk-tabs";
@@ -164,7 +164,11 @@ describe("settings screen sections", () => {
     expect(platforms).toContain('aria-label="Log in to Kick"');
     expect(platforms).toContain("Not signed in.");
     expect(platforms).not.toContain('data-testid="settings-client-id"');
-    expect(platforms).not.toContain('data-setting="kickClient.clientId"');
+    expect(platforms).toContain('data-setting="kickClient.clientId"');
+    expect(platforms).toContain("1. Relay address");
+    expect(platforms).toContain("3. Kick app");
+    expect(platforms).toContain("Save Google client");
+    expect(platforms).toContain("Copy this redirect into Google");
     expect(platforms).not.toContain('data-setting="overlayPort"');
 
     expect(chat).toContain("Extra emotes");
@@ -275,11 +279,11 @@ describe("settings screen sections", () => {
       expect(advanced).toContain(scope);
       expect(advanced).toContain(reason);
     }
-    expect(advanced).toContain('data-setting="kickClient.clientId"');
-    expect(advanced).toContain('data-setting="kickClient.clientSecret"');
-    expect(advanced).toContain("Kick client ID");
-    expect(advanced).toContain("Kick client secret");
-    expect(advanced).toContain("Save Kick app");
+    expect(advanced).not.toContain('data-setting="kickClient.clientId"');
+    expect(advanced).not.toContain('data-setting="kickClient.clientSecret"');
+    expect(advanced).not.toContain("Kick client ID");
+    expect(advanced).not.toContain("Kick client secret");
+    expect(advanced).not.toContain("Save Kick app");
     expect(advanced).toContain('data-setting="overlayPort"');
     expect(advanced).toContain("Overlay port");
     expect(advanced).toContain("Listening on 127.0.0.1:4777");
@@ -432,6 +436,7 @@ describe("settings form keys", () => {
     expect(patch.twitchClientId).toBe("client1234567890");
     expect(patch.twitchChannel).toBe("ExampleChannel");
     expect(patch.youtubeChannelId).toBe("UCexamplechannel00000001");
+    expect(youtubeChannelIdFromInput("https://www.youtube.com/channel/UCexamplechannel00000001/live")).toBe("UCexamplechannel00000001");
     expect(patch.kickRelayUrl).toBe("wss://relay.example.com/v1/events");
     expect(patch.overlayPort).toBe(4777);
     expect(patch.autoImportFirebot).toBe(false);

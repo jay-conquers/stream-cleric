@@ -88,7 +88,7 @@ function canonicalSettingsForm(input: SettingsFormDraft): string {
   return JSON.stringify({
     twitchClientId: input.twitchClientId.trim(),
     twitchChannel: input.twitchChannel.trim().replace(/^#/, "").toLowerCase(),
-    youtubeChannelId: input.youtubeChannelId.trim(),
+    youtubeChannelId: youtubeChannelIdFromInput(input.youtubeChannelId),
     kickRelayUrl: relay,
     overlayPort: Number.isFinite(port) ? port : input.overlayPort.trim(),
     autoImportFirebot: input.autoImportFirebot === true,
@@ -102,11 +102,18 @@ function canonicalSettingsForm(input: SettingsFormDraft): string {
  * Keys match settings.json. Trimming matches the form that shipped before 0.14.0.
  * Platforms, tabs, the Kick secret, the Kick app, and the bot link save on their own.
  */
+/** A Studio or channel URL stores the UC id. Anything else is kept as typed. */
+export function youtubeChannelIdFromInput(value: string): string {
+  const text = value.trim();
+  const match = text.match(/\/channel\/(UC[0-9A-Za-z_-]+)/i);
+  return match?.[1] ?? text;
+}
+
 export function settingsFormPatch(input: SettingsFormDraft): SettingsPatch {
   return {
     twitchClientId: input.twitchClientId.trim(),
     twitchChannel: input.twitchChannel.trim(),
-    youtubeChannelId: input.youtubeChannelId.trim(),
+    youtubeChannelId: youtubeChannelIdFromInput(input.youtubeChannelId),
     kickRelayUrl: input.kickRelayUrl.trim(),
     overlayPort: Number(input.overlayPort),
     autoImportFirebot: input.autoImportFirebot,
