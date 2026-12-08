@@ -54,6 +54,9 @@ import {
 } from "../shared/optional-counts";
 import { listInstalledPackages } from "./widget-packages";
 import { RuntimeCore } from "./runtime-core";
+import { AskService, fetchChatCompletion, type AskClip } from "./ask-service";
+import type { AskChatLine } from "../shared/ask-ai";
+import type { AskImportView, AskScreen } from "../shared/ask-desk";
 
 export class RuntimeChat extends RuntimeCore {
   private actions: ActionRunner | null = null;
@@ -77,6 +80,7 @@ export class RuntimeChat extends RuntimeCore {
   private actionSoundRoute = false;
   private actionCheerAt: { key: string; at: number }[] = [];
   private eventFrames: EventSocketFrame[] = [];
+  private askDesk: AskService | null = null;
 
   async sendChat(text: string, destinations?: { twitch?: boolean; youtube?: boolean; kick?: boolean }): Promise<void> {
     const message = text.replace(/\r/g, "").trim();
@@ -312,7 +316,8 @@ export class RuntimeChat extends RuntimeCore {
     }
     const placed = placeNotice(this.bus.messages, message);
     if (placed.action === "drop") return;
-    this.offerAction(placed.message);
+    const askOwns = this.askOwns(placed.message);
+    if (!askOwns) this.offerAction(placed.message);
     for (const segment of placed.message.segments) {
       if (segment.type === "emote") this.emoteImages.prefetch(segment.url);
     }
@@ -323,6 +328,7 @@ export class RuntimeChat extends RuntimeCore {
     }
     this.maybeAlert(placed.message);
     this.maybeTtsCommand(placed.message);
+    if (askOwns) this.askOffer(placed.message);
     this.thankNotice(placed.message);
     this.bus.push(placed.message);
   }
@@ -1452,6 +1458,127 @@ export class RuntimeChat extends RuntimeCore {
     return note;
   }
 
+  askScreen(): AskScreen {
+    return this.asks().screen();
+  }
+
+  askCreate(): Promise<AskScreen> {
+    return this.asks().create();
+  }
+
+  askSave(profile: unknown): Promise<AskScreen> {
+    return this.asks().save(profile);
+  }
+
+  askDelete(id: string): Promise<AskScreen> {
+    return this.asks().delete(id);
+  }
+
+  askSetKey(id: string, key: string): Promise<AskScreen> {
+    return this.asks().setKey(id, key);
+  }
+
+  askTest(id: string, question: string): Promise<AskScreen> {
+    return this.asks().test(id, question);
+  }
+
+  askImportPreview(config: string, persona: string): AskImportView {
+    return this.asks().importPreview(config, persona);
+  }
+
+  askImportAccept(): Promise<AskScreen> {
+    return this.asks().importAccept();
+  }
+
+  askImportDiscard(): AskScreen {
+    return this.asks().importDiscard();
+  }
+
+  private asks(): AskService {
+    if (this.askDesk) return this.askDesk;
+    const dir = path.dirname(this.settings.file);
+    this.askDesk = new AskService({
+      dir,
+      now: () => Date.now(),
+      random: () => Math.random(),
+      live: () => liveRecord(this.host.chat?.liveValues() ?? {}),
+      blockedWords: () => {
+        const speech = this.host.chat?.readTts().blockedWords ?? [];
+        const bot = this.host.bot?.snapshot().filters.blacklist.map((item) => item.word) ?? [];
+        return [...speech, ...bot];
+      },
+      voices: () => this.host.chat?.ttsSpeakers() ?? [],
+      fetchCompletion: fetchChatCompletion,
+      speech: {
+        speak: (clips: AskClip[], onDone: () => void) => {
+          const chat = this.host.chat;
+          if (!chat) {
+            onDone();
+            return;
+          }
+          chat.speakAsk(clips, onDone);
+        },
+      },
+      chat: {
+        post: async (text, platform) => {
+          if (platform !== "twitch" && platform !== "youtube" && platform !== "kick") return;
+          await this.postActionLine(text, [platform]);
+        },
+      },
+      conflicts: (command) => this.askConflicts(command),
+    });
+    return this.askDesk;
+  }
+
+  private askOwns(message: ChatMessage): boolean {
+    if (message.noticeKind || message.deleted) return false;
+    if (message.platform !== "twitch" && message.platform !== "youtube" && message.platform !== "kick") return false;
+    return this.asks().owns(message.plainText, message.platform);
+  }
+
+  private askOffer(message: ChatMessage): void {
+    if (message.noticeKind || message.deleted) return;
+    if (message.platform !== "twitch" && message.platform !== "youtube" && message.platform !== "kick") return;
+    const botLogin = this.host.bot?.snapshot().botLogin ?? "";
+    const echo = botLogin.length > 0 && message.username.toLowerCase() === botLogin.toLowerCase();
+    const line: AskChatLine = {
+      platform: message.platform,
+      text: message.plainText,
+      displayName: message.displayName,
+      login: message.username,
+      userId: message.authorId ?? "",
+      roles: message.badges.map((badge) => badge.kind),
+      echo,
+    };
+    void this.asks().offer(line).catch((err: unknown) => {
+      this.log.error("ask failed", { message: redactError(err) });
+    });
+  }
+
+  private askConflicts(command: string): { hooks: string[]; actions: string[] } {
+    const name = command.trim().toLowerCase();
+    if (!name) return { hooks: [], actions: [] };
+    const hooks = (this.host.bot?.snapshot().hooks ?? [])
+      .filter((hook) => hook.trigger.toLowerCase() === name)
+      .map((hook) => hook.name);
+    let actions: string[] = [];
+    try {
+      const disk = readActionsDisk(path.dirname(this.settings.file), this.host.files);
+      actions = disk.rules.filter((rule) => rule.command.toLowerCase() === name).map((rule) => rule.name);
+    } catch {
+      actions = [];
+    }
+    return { hooks, actions };
+  }
+
+}
+
+function liveRecord(values: Partial<Record<string, string>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (typeof value === "string") out[key] = value;
+  }
+  return out;
 }
 
 function plainFileError(err: unknown): Error {

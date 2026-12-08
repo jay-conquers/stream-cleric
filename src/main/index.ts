@@ -935,6 +935,43 @@ function registerIpc(runtime: Runtime): void {
   );
   ipcMain.handle("app:mcp-audit", () => runtime.mcpAudit());
   ipcMain.handle("app:mcp-audit-clear", () => guard(() => runtime.mcpAuditClear()));
+  on("app:ask-screen", () => runtime.askScreen());
+  on("app:ask-create", () => runtime.askCreate());
+  on("app:ask-save", (profile) => runtime.askSave(profile));
+  on("app:ask-delete", (id) => {
+    if (typeof id !== "string" || !id.trim()) throw new Error("Choose a profile first.");
+    return runtime.askDelete(id);
+  });
+  ipcMain.handle("app:ask-key", (_event, id: unknown, key: unknown) =>
+    guard(() => {
+      if (typeof id !== "string" || !id.trim()) throw new Error("Choose a profile first.");
+      if (typeof key !== "string") throw new Error("Type the API key in the box.");
+      return runtime.askSetKey(id, key);
+    }),
+  );
+  on("app:ask-test", (id, question) => {
+    if (typeof id !== "string" || !id.trim()) throw new Error("Choose a profile first.");
+    if (typeof question !== "string") throw new Error("Type a question first.");
+    return runtime.askTest(id, question);
+  });
+  on("app:ask-import-preview", (config, persona) => {
+    if (typeof config !== "string") throw new Error("Choose the config file first.");
+    return runtime.askImportPreview(config, typeof persona === "string" ? persona : "");
+  });
+  on("app:ask-import-accept", () => runtime.askImportAccept());
+  on("app:ask-import-discard", () => runtime.askImportDiscard());
+  ipcMain.handle("app:ask-pick", () =>
+    guard(async () => {
+      const result = await dialog.showOpenDialog({
+        title: "Choose a file",
+        properties: ["openFile"],
+      });
+      if (result.canceled) return null;
+      const file = result.filePaths[0];
+      if (!file) return null;
+      return fs.readFileSync(file, "utf8").slice(0, 200_000);
+    }),
+  );
   ipcMain.handle("app:chat-sound-pick", () =>
     guard(async () => {
       const result = await dialog.showOpenDialog({

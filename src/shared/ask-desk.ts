@@ -1,0 +1,45 @@
+/**
+ * What the Ask page is allowed to see.
+ * The API key, the import secret, and the provider body are not in these types.
+ */
+
+import type { AskProfile } from "./ask-ai";
+
+export const ASK_KEY_REFUSED = "The API key was refused. Save a new key to replace it.";
+export const ASK_VOICE_MISSING = "That voice is not installed. These clips use the current speech voice.";
+export const ASK_REFUSAL = "The provider refused that question.";
+
+export interface AskSpendView {
+  spent: number;
+  remaining: number | null;
+  warn: boolean;
+}
+
+export interface AskProfileView {
+  profile: AskProfile;
+  keySaved: boolean;
+  voiceNote: string;
+  spend: AskSpendView;
+  /** A short status line. Empty when the last call succeeded. */
+  status: string;
+}
+
+export interface AskScreen {
+  profiles: AskProfileView[];
+  voices: string[];
+  /** Set when ask.json was written by a newer build. Saving is refused. */
+  message: string;
+}
+
+/** Import preview. The secret is not a field here. */
+export interface AskImportView {
+  found: boolean;
+  command: string;
+  unknownKeys: string[];
+  secretPresent: boolean;
+  optInWasOn: boolean;
+  hookCommand: string;
+  personaFile: string;
+  hooks: string[];
+  actions: string[];
+}

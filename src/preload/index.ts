@@ -165,6 +165,16 @@ const api: StreamClericApi = {
   mcpAuditClear: () => ipcRenderer.invoke("app:mcp-audit-clear"),
   mcpConfirmRead: () => ipcRenderer.invoke("app:mcp-confirm-read"),
   mcpConfirmAnswer: (answer) => ipcRenderer.invoke("app:mcp-confirm-answer", answer),
+  askScreen: () => ipcRenderer.invoke("app:ask-screen"),
+  askCreate: () => ipcRenderer.invoke("app:ask-create"),
+  askSave: (profile) => ipcRenderer.invoke("app:ask-save", profile),
+  askDelete: (id) => ipcRenderer.invoke("app:ask-delete", id),
+  askSetKey: (id, key) => ipcRenderer.invoke("app:ask-key", id, key),
+  askTest: (id, question) => ipcRenderer.invoke("app:ask-test", id, question),
+  askImportPreview: (config, persona) => ipcRenderer.invoke("app:ask-import-preview", config, persona),
+  askImportAccept: () => ipcRenderer.invoke("app:ask-import-accept"),
+  askImportDiscard: () => ipcRenderer.invoke("app:ask-import-discard"),
+  askPick: () => ipcRenderer.invoke("app:ask-pick"),
 };
 
 contextBridge.exposeInMainWorld(brand.bridgeGlobal, api);

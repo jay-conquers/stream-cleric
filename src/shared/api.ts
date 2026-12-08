@@ -25,6 +25,8 @@ import type { ModerationCommand } from "./moderation";
 import type { StreamEditRequest, StreamEditResult } from "./stream-edit";
 import type { UpdateScreen } from "./app-update";
 import type { McpAuditView, McpGrants, McpOptOut, McpPublicState } from "./mcp";
+import type { AskProfile } from "./ask-ai";
+import type { AskImportView, AskScreen } from "./ask-desk";
 import type {
   AppEvent,
   AppSnapshot,
@@ -277,4 +279,17 @@ export interface StreamClericApi {
   /** The sentence in the confirmation window. Empty when this page is not that window. */
   mcpConfirmRead(): Promise<string>;
   mcpConfirmAnswer(answer: "allow" | "deny"): Promise<void>;
+  askScreen(): Promise<AskScreen>;
+  askCreate(): Promise<AskScreen>;
+  askSave(profile: AskProfile): Promise<AskScreen>;
+  askDelete(id: string): Promise<AskScreen>;
+  /** Empty key clears the saved key. The key is not returned. */
+  askSetKey(id: string, key: string): Promise<AskScreen>;
+  askTest(id: string, question: string): Promise<AskScreen>;
+  /** The preview has no secret. The desk keeps that value until Accept or Discard. */
+  askImportPreview(config: string, persona: string): Promise<AskImportView>;
+  askImportAccept(): Promise<AskScreen>;
+  askImportDiscard(): Promise<AskScreen>;
+  /** File text, or null when the dialog is cancelled. The caller drops the text after preview. */
+  askPick(): Promise<string | null>;
 }

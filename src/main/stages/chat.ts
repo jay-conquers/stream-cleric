@@ -43,6 +43,7 @@ import { buildChatOverlayPage } from "../chat/page";
 import type { AppContext, StageModule } from "./types";
 import { TtsClient } from "../tts/client";
 import { BuiltinSpeech } from "../tts/builtin";
+import type { AskClip } from "../ask-service";
 import { fontCatalogBody, FontLibrary, serveInstalledFont } from "../font-library";
 import { ttsSettingsPath } from "../tts/settings-file";
 import { jsonObject } from "../../shared/record";
@@ -395,6 +396,34 @@ export class ChatOverlayEngine {
 
   readTts(): BuiltinTtsSettings {
     return this.speech.read();
+  }
+
+  ttsSpeakers(): string[] {
+    return this.speech.speakers();
+  }
+
+  /** Ask clips skip the chat speech filters. Volume, gain, voice, and card position apply to these clips only. */
+  speakAsk(clips: AskClip[], onDone: () => void): void {
+    const lines = clips.filter((clip) => clip.spoken.trim());
+    if (lines.length === 0) {
+      onDone();
+      return;
+    }
+    const ids = this.speech.speakDirect(lines.map((clip, index) => ({
+      platform: clip.platform,
+      user: clip.user,
+      text: clip.spoken,
+      display: clip.card,
+      ask: {
+        volume: clip.volume,
+        gainDb: clip.gainDb,
+        voice: clip.voice,
+        cardX: clip.cardX,
+        cardY: clip.cardY,
+        onDone: index === lines.length - 1 ? onDone : undefined,
+      },
+    })));
+    if (ids.length === 0) onDone();
   }
 
   liveValues(): ReturnType<typeof readLiveValues> {

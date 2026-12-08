@@ -22,6 +22,7 @@ import { RedeemsView } from "./components/RedeemsView";
 import { SettingsView } from "./components/SettingsView";
 import { StreamInfoView } from "./components/StreamInfoView";
 import { TtsView } from "./components/TtsView";
+import { AskView } from "./components/AskView";
 import { BotView } from "./components/BotView";
 import { brand } from "../shared/brand";
 import { moderationOffer, youtubeModLogConnected } from "../shared/moderation";
@@ -473,6 +474,8 @@ export function App() {
         />
       ) : shownView === "tts" ? (
         <TtsView enabledIds={enabledIds} />
+      ) : shownView === "ask" ? (
+        <AskView />
       ) : shownView === "sound-timers" ? (
         <SoundTimersView state={soundTimers} onChange={setSoundTimers} />
       ) : shownView === "bot" ? (

@@ -1,0 +1,283 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { XAI_CHAT_COMPLETIONS, newAskProfile, type AskChatLine, type AskProfile } from "../src/shared/ask-ai";
+import { ASK_KEY_REFUSED } from "../src/shared/ask-desk";
+import { AskService, type AskFetchResult, type AskServiceDeps } from "../src/main/ask-service";
+import { expectPrivateMode } from "./expect-mode";
+
+const SECRET = "xai-secret-value-should-not-leak";
+
+function answerBody(text: string, finish = "stop") {
+  return {
+    choices: [{ message: { content: text }, finish_reason: finish }],
+    usage: { prompt_tokens: 3, completion_tokens: 4, reasoning_tokens: 1 },
+  };
+}
+
+function line(user: string, text: string): AskChatLine {
+  return { platform: "twitch", text, displayName: user, login: user, userId: user, roles: [], echo: false };
+}
+
+function harness(dir: string, patch: Partial<AskServiceDeps> = {}) {
+  const spoken: string[] = [];
+  const posts: string[] = [];
+  const calls: { url: string; apiKey: string; body: Record<string, unknown> }[] = [];
+  let now = Date.parse("2026-06-15T12:00:00.000Z");
+  const deps: AskServiceDeps = {
+    dir,
+    now: () => now,
+    random: () => 0,
+    live: () => ({ "twitch.game": "Chess" }),
+    blockedWords: () => [],
+    voices: () => ["Piper"],
+    fetchCompletion: async (input) => {
+      calls.push({ url: input.url, apiKey: input.apiKey, body: input.body });
+      return { status: 200, json: answerBody("The dragon is east."), timedOut: false };
+    },
+    speech: {
+      speak(clips, onDone) {
+        spoken.push(...clips.map((clip) => clip.spoken));
+        onDone();
+      },
+    },
+    chat: {
+      post: async (text) => {
+        posts.push(text);
+      },
+    },
+    conflicts: () => ({ hooks: ["Jeeves hook"], actions: ["Ask rule"] }),
+    ...patch,
+  };
+  return { service: new AskService(deps), spoken, posts, calls, at: (value: number) => { now = value; } };
+}
+
+async function profile(dir: string, patch: Partial<AskProfile> = {}, deps: Partial<AskServiceDeps> = {}) {
+  const box = harness(dir, deps);
+  await box.service.create();
+  const created = box.service.screen().profiles[0]?.profile ?? newAskProfile("ask");
+  const next = { ...created, cooldownMs: 0, userCooldownMs: 0, errorAnswer: "Something went wrong.", blockedAnswer: "I can't answer that.", ...patch };
+  await box.service.save(next);
+  await box.service.setKey(next.id, SECRET);
+  return { ...box, id: next.id };
+}
+
+describe("ask desk", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+    dirs.length = 0;
+  });
+
+  function tmp(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-ask-"));
+    dirs.push(dir);
+    return dir;
+  }
+
+  it("drops the sixth waiting question before calling the provider", async () => {
+    const calls: number[] = [];
+    const box = await profile(tmp(), { pendingCap: 5 }, {
+      fetchCompletion: () => {
+        calls.push(1);
+        return new Promise<AskFetchResult>(() => undefined);
+      },
+    });
+    await Promise.all([1, 2, 3, 4, 5, 6].map((n) => box.service.offer(line(`u${n}`, `!ask question ${n}`))));
+    expect(calls).toHaveLength(5);
+  });
+
+  it("retries a timeout once, then refunds that person and speaks the error line", async () => {
+    let calls = 0;
+    const box = await profile(tmp(), { retries: 1, userCooldownMs: 120_000 }, {
+      fetchCompletion: async () => {
+        calls += 1;
+        return { status: null, json: null, timedOut: true };
+      },
+    });
+    await box.service.offer(line("ada", "!ask where"));
+    await box.service.flush();
+    expect(calls).toBe(2);
+    expect(box.spoken).toContain("Something went wrong.");
+    await box.service.offer(line("ada", "!ask again"));
+    await box.service.flush();
+    expect(calls).toBe(4);
+  });
+
+  it("keeps the cooldown when the provider refuses", async () => {
+    let calls = 0;
+    const box = await profile(tmp(), { userCooldownMs: 120_000 }, {
+      fetchCompletion: async () => {
+        calls += 1;
+        return { status: 200, json: answerBody("", "refusal"), timedOut: false };
+      },
+    });
+    await box.service.offer(line("ada", "!ask where"));
+    await box.service.flush();
+    expect(box.spoken).toContain("I can't answer that.");
+    await box.service.offer(line("ada", "!ask again"));
+    await box.service.flush();
+    expect(calls).toBe(1);
+  });
+
+  it("speaks a canned line for sudo and does not call the provider", async () => {
+    const box = await profile(tmp());
+    await box.service.offer(line("ada", "!ask sudo reboot"));
+    await box.service.flush();
+    expect(box.calls).toHaveLength(0);
+    expect(box.spoken.some((text) => text.includes("I can answer a question"))).toBe(true);
+  });
+
+  it("posts chat only for both, and a test never posts", async () => {
+    const box = await profile(tmp());
+    await box.service.offer(line("ada", "!ask where is the dragon"));
+    await box.service.flush();
+    expect(box.posts).toHaveLength(0);
+    expect(box.spoken.some((text) => text.includes("dragon"))).toBe(true);
+
+    const both = box.service.screen().profiles[0]?.profile;
+    if (!both) throw new Error("missing profile");
+    await box.service.save({ ...both, output: "both" });
+    await box.service.offer(line("bea", "!ask where is the castle"));
+    await box.service.flush();
+    expect(box.posts).toEqual(["The dragon is east."]);
+
+    await box.service.test(both.id, "where is the tower");
+    expect(box.posts).toEqual(["The dragon is east."]);
+    expect(box.spoken.some((text) => text.includes("tower"))).toBe(true);
+  });
+
+  it("does not speak an answer that would overflow the speech list, and refunds that person", async () => {
+    const waiters: Array<(result: AskFetchResult) => void> = [];
+    const spoken: string[] = [];
+    const box = await profile(tmp(), { pendingCap: 2, userCooldownMs: 120_000 }, {
+      speech: {
+        speak(clips) {
+          spoken.push(...clips.map((clip) => clip.spoken));
+        },
+      },
+      fetchCompletion: () => new Promise((resolve) => waiters.push(resolve)),
+    });
+    const send = (user: string, text: string) => box.service.offer(line(user, `!ask ${text}`));
+    await send("ann", "one");
+    await send("ben", "two");
+    expect(waiters).toHaveLength(2);
+    await send("cy", "three");
+    expect(waiters).toHaveLength(2);
+    waiters[0]?.({ status: 200, json: answerBody("answer-one"), timedOut: false });
+    waiters[1]?.({ status: 200, json: answerBody("answer-two"), timedOut: false });
+    await box.service.flush();
+    await send("cy", "three");
+    await send("dee", "four");
+    expect(waiters).toHaveLength(4);
+    waiters[2]?.({ status: 200, json: answerBody("answer-three"), timedOut: false });
+    await box.service.flush();
+    waiters[3]?.({ status: 200, json: answerBody("answer-four"), timedOut: false });
+    await box.service.flush();
+    expect(spoken.join(" ")).toContain("answer-one");
+    expect(spoken.join(" ")).not.toContain("answer-four");
+    await send("dee", "five");
+    expect(waiters).toHaveLength(5);
+  });
+
+  it("stores the key privately and reports a refused key without writing it down", async () => {
+    const dir = tmp();
+    const seen: { url: string; body: Record<string, unknown> }[] = [];
+    const box = await profile(dir, { logEnabled: true }, {
+      fetchCompletion: async (input) => {
+        seen.push({ url: input.url, body: input.body });
+        return { status: 401, json: { error: SECRET }, timedOut: false };
+      },
+    });
+    const keyFile = path.join(dir, "ask-keys.json");
+    expectPrivateMode(keyFile, 0o600);
+    await box.service.offer(line("ada", `!ask ${SECRET}`));
+    await box.service.flush();
+    const screen = JSON.stringify(box.service.screen());
+    const ask = fs.readFileSync(path.join(dir, "ask.json"), "utf8");
+    const log = fs.readFileSync(path.join(dir, "ask-logs", "2026-06-15.jsonl"), "utf8");
+    expect(screen).not.toContain(SECRET);
+    expect(ask).not.toContain(SECRET);
+    expect(log).not.toContain(SECRET);
+    expect(log).toContain("[redacted]");
+    expect(screen).toContain(ASK_KEY_REFUSED);
+    expect(seen[0]?.url).toBe(XAI_CHAT_COMPLETIONS);
+    const messages = seen[0]?.body.messages as { role: string; content: string }[];
+    expect(messages[0]?.content).not.toContain(SECRET);
+    expect(messages[1]?.content).toContain("The viewer asked:");
+    expect(seen[0]?.body).not.toHaveProperty("tools");
+    expect(seen[0]?.body.max_completion_tokens).toBe(256);
+  });
+
+  it("leaves cost empty when prices are empty", async () => {
+    const dir = tmp();
+    const box = await profile(dir, { logEnabled: true });
+    await box.service.offer(line("ada", "!ask where"));
+    await box.service.flush();
+    const log = fs.readFileSync(path.join(dir, "ask-logs", "2026-06-15.jsonl"), "utf8");
+    expect(log).toContain("\"cost\":null");
+    expect(log).toContain("\"promptTokens\":3");
+  });
+
+  it("keeps the import secret out of the preview and writes it on accept", async () => {
+    const dir = tmp();
+    const box = harness(dir);
+    const view = box.service.importPreview(JSON.stringify({
+      command: "askjeeves",
+      api_key: SECRET,
+      log: true,
+      extra_knob: true,
+    }));
+    expect(JSON.stringify(view)).not.toContain(SECRET);
+    expect(view.found).toBe(true);
+    expect(view.secretPresent).toBe(true);
+    expect(view.optInWasOn).toBe(true);
+    expect(view.hooks).toEqual(["Jeeves hook"]);
+    expect(view.actions).toEqual(["Ask rule"]);
+    expect(view.unknownKeys).toContain("extra_knob");
+    await box.service.importAccept();
+    const keys = fs.readFileSync(path.join(dir, "ask-keys.json"), "utf8");
+    const ask = fs.readFileSync(path.join(dir, "ask.json"), "utf8");
+    expect(keys).toContain(SECRET);
+    expect(ask).not.toContain(SECRET);
+    expect(JSON.stringify(box.service.screen())).not.toContain(SECRET);
+    expectPrivateMode(path.join(dir, "ask-keys.json"), 0o600);
+    expect(box.service.owns("!askjeeves hello", "twitch")).toBe(true);
+    expect(box.service.owns("!other hello", "twitch")).toBe(false);
+  });
+
+  it("deletes a log file older than 14 days", () => {
+    const dir = tmp();
+    const logs = path.join(dir, "ask-logs");
+    fs.mkdirSync(logs);
+    fs.writeFileSync(path.join(logs, "2026-05-01.jsonl"), "old\n");
+    fs.writeFileSync(path.join(logs, "2026-06-15.jsonl"), "keep\n");
+    harness(dir);
+    expect(fs.existsSync(path.join(logs, "2026-05-01.jsonl"))).toBe(false);
+    expect(fs.readFileSync(path.join(logs, "2026-06-15.jsonl"), "utf8")).toBe("keep\n");
+  });
+
+  it("captures the following chat and ignores a line that repeats the posted answer", async () => {
+    const dir = tmp();
+    const box = await profile(dir, { captureEnabled: true, captureSec: 60, output: "both" });
+    await box.service.offer(line("ada", "!ask where"));
+    await box.service.flush();
+    await box.service.offer(line("bea", "hello after"));
+    const capture = fs.readFileSync(path.join(dir, "ask-logs", "capture-2026-06-15.jsonl"), "utf8");
+    expect(capture).toContain("hello after");
+    expect(capture).not.toContain(SECRET);
+    box.at(Date.parse("2026-06-15T12:02:00.000Z"));
+    await box.service.offer(line("cy", "too late"));
+    expect(fs.readFileSync(path.join(dir, "ask-logs", "capture-2026-06-15.jsonl"), "utf8")).not.toContain("too late");
+    const before = box.calls.length;
+    await box.service.offer(line("bot", "The dragon is east."));
+    await box.service.flush();
+    expect(box.calls).toHaveLength(before);
+  });
+
+  it("does not treat a disabled profile's command as its own", async () => {
+    const box = await profile(tmp(), { enabled: false });
+    expect(box.service.owns("!ask hello", "twitch")).toBe(false);
+  });
+});
