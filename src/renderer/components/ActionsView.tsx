@@ -11,6 +11,7 @@ import {
   clipKindOf,
   emptyRule,
   emptyStep,
+  planEditorTest,
   validateRules,
   type ActionBotFacts,
   type EditorRule,
@@ -202,6 +203,12 @@ export function ActionsView({
               if (problems[0]) {
                 setNotice(null);
                 setError(problems[0]);
+                return;
+              }
+              const plan = planEditorTest(rule);
+              if (plan.error) {
+                setNotice(null);
+                setError(plan.error);
                 return;
               }
               if (overlayCount === 0 && rule.steps.some((step) => step.type === "sound" || (step.type === "alert" && step.path))) {

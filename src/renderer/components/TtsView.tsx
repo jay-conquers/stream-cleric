@@ -280,7 +280,13 @@ export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: rea
           className="tts-test"
           onSubmit={(event) => {
             event.preventDefault();
-            void run(() => api()!.ttsInject({ platform, user: testUser, text: testText }));
+            void run(async () => {
+              const bridge = api();
+              if (!bridge) return panel;
+              const sent = await bridge.ttsInject({ platform, user: testUser, text: testText });
+              await new Promise((resolve) => window.setTimeout(resolve, 400));
+              return bridge.ttsState().catch(() => sent);
+            });
           }}
         >
           <h3>Send a test line</h3>

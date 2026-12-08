@@ -6,6 +6,7 @@
 import type { AskProfile } from "./ask-ai";
 
 export const ASK_KEY_REFUSED = "The API key was refused. Save a new key to replace it.";
+export const ASK_KEY_MISSING = "No key is saved yet.";
 export const ASK_VOICE_MISSING = "That voice is not installed. These clips use the current speech voice.";
 export const ASK_REFUSAL = "The provider refused that question.";
 

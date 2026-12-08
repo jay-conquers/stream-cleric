@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { brand } from "../../shared/brand";
+import { plainIpcError } from "../../shared/ipc-error";
 import { allows, api } from "../api";
 import { AlertsSwitch } from "./AlertsSwitch";
 import { CheckRow } from "./CheckRow";
@@ -42,7 +43,15 @@ export function RedeemsView({
   onOpenAlerts?: (view: "redeems" | "actions") => void;
 }) {
   const [selected, setSelected] = useState<string | null>(state.rewards[0] ? rowKey(state.rewards[0]) : null);
+  const [actionError, setActionError] = useState("");
   const reward = selected == null ? null : (state.rewards.find((item) => rowKey(item) === selected) ?? null);
+
+  useEffect(() => {
+    reportRedeemError = setActionError;
+    return () => {
+      if (reportRedeemError === setActionError) reportRedeemError = () => undefined;
+    };
+  }, []);
 
   useEffect(() => {
     if (selected != null && !state.rewards.some((item) => rowKey(item) === selected)) setSelected(null);
@@ -68,6 +77,7 @@ export function RedeemsView({
           </button>
         </div>
       </header>
+      {actionError ? <p className="form-error" role="alert" data-testid="redeem-error">{actionError}</p> : null}
       {state.staleOverlay && (
         <div className="banner">
           <p>An overlay is still on an older build. It should reload itself. If the video still fills the screen, refresh the OBS browser source.</p>
@@ -292,9 +302,7 @@ function RewardEditor({
           type="button"
           onClick={() => {
             if (overlayCount === 0) {
-              window.alert(
-                `No overlay connected - add the OBS browser source (${overlayLinks(overlayUrl).combined}). The test stays queued and plays when OBS connects.`,
-              );
+              reportRedeemError(`No overlay connected - add the OBS browser source (${overlayLinks(overlayUrl).combined}). The test stays queued and plays when OBS connects.`);
             }
             void run(() => api()!.testRedeem(reward.id, mapping));
           }}
@@ -606,11 +614,18 @@ function CreateReward({ canManage }: { canManage: boolean }) {
   );
 }
 
+let reportRedeemError: (message: string) => void = () => undefined;
+
+function redeemFailure(err: unknown): string {
+  const message = plainIpcError(err, "Could not save that reward.");
+  if (/log in with twitch first/i.test(message)) return "Log in with Twitch first.";
+  return message;
+}
+
 async function run(action: () => Promise<unknown>): Promise<void> {
   try {
     await action();
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not save that reward.";
-    window.alert(message);
+    reportRedeemError(redeemFailure(err));
   }
 }

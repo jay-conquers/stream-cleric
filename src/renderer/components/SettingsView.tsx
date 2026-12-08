@@ -11,7 +11,8 @@ import { KICK_RELAY_DOCS_URL } from "../../shared/kick/docs";
 import type { KickDeskState } from "../../shared/kick/desk-state";
 import { KickRelayDialog } from "./KickRelayNotice";
 import { playChatChime } from "../chat-sound";
-import { SETTINGS_SECTIONS, TWITCH_SCOPE_REASONS, settingsFormDirty, settingsFormPatch, settingsSectionLabel, youtubeChannelIdFromInput, type SettingsFormDraft, type SettingsSectionId } from "../settings-form";
+import { SETTINGS_SECTIONS, TWITCH_SCOPE_REASONS, settingsErrorField, settingsFormDirty, settingsFormPatch, settingsSectionLabel, youtubeChannelIdFromInput, type SettingsFormDraft, type SettingsSectionId } from "../settings-form";
+import { plainIpcError } from "../../shared/ipc-error";
 import { AlertOutputPicker } from "./AlertOutputPicker";
 import { ImportPanel } from "./ImportPanel";
 import { CheckRow } from "./CheckRow";
@@ -37,11 +38,12 @@ function blockEnter(event: KeyboardEvent<HTMLInputElement | HTMLSelectElement>):
   if (event.key === "Enter") event.preventDefault();
 }
 
-function Field({ id, label, hint, children }: { id: string; label: string; hint?: ReactNode; children: ReactNode }) {
+function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: ReactNode; error?: string | null; children: ReactNode }) {
   return (
     <label htmlFor={id}>
       {label}
       {children}
+      {error ? <span className="form-error" role="alert">{error}</span> : null}
       {hint ? <span className="count">{hint}</span> : null}
     </label>
   );
@@ -254,6 +256,20 @@ export function SettingsView({
   alertRef.current = alert;
   draftRef.current = draft;
 
+  function fieldError(setting: string): string | null {
+    return settingsErrorField(error) === setting ? error : null;
+  }
+
+  function noteSettingsError(err: unknown): void {
+    const message = plainIpcError(err, "Could not save settings.");
+    setError(message);
+    const field = settingsErrorField(message);
+    if (!field) return;
+    window.requestAnimationFrame(() => {
+      document.querySelector(`[data-setting="${field}"]`)?.scrollIntoView({ block: "center" });
+    });
+  }
+
   const alive = useRef(true);
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
@@ -272,7 +288,7 @@ export function SettingsView({
           await onSaveRef.current(settingsFormPatch(next));
           if (alive.current) setSaved(true);
         } catch (err) {
-          if (alive.current) setError(err instanceof Error ? err.message : "Could not save settings.");
+          if (alive.current) noteSettingsError(err);
         } finally {
           if (alive.current) setBusy(false);
         }
@@ -547,7 +563,7 @@ export function SettingsView({
             </ul>
             <div className="settings-save" data-testid="settings-status">
               {saved && !dirty ? <p className="saved">Saved</p> : null}
-              {error ? <p className="form-error">{error}</p> : null}
+              {error && !settingsErrorField(error) ? <p className="form-error">{error}</p> : null}
             </div>
           </nav>
 
@@ -577,7 +593,7 @@ export function SettingsView({
               {twitchOn ? (
                 <div className="settings-block">
                   <h4>Twitch</h4>
-                  <Field id="settings-twitch-channel" label="Chat channel">
+                  <Field id="settings-twitch-channel" label="Chat channel" error={fieldError("twitchChannel")}>
                     <input
                       id="settings-twitch-channel"
                       data-setting="twitchChannel"
@@ -645,6 +661,7 @@ export function SettingsView({
                     id="settings-youtube-channel"
                     label="YouTube channel ID"
                     hint="Paste a channel link or ID. Reading chat works before you connect Google."
+                    error={fieldError("youtubeChannelId")}
                   >
                     <input
                       id="settings-youtube-channel"
@@ -700,7 +717,7 @@ export function SettingsView({
                       Self-hosting instructions
                     </a>
                   </p>
-                  <Field id="settings-kick-relay-url" label="1. Relay address">
+                  <Field id="settings-kick-relay-url" label="1. Relay address" error={fieldError("kickRelayUrl")}>
                     <input
                       id="settings-kick-relay-url"
                       data-setting="kickRelayUrl"
@@ -1079,7 +1096,7 @@ export function SettingsView({
               {twitchOn ? (
                 <div className="settings-block register">
                   <h4>Twitch app</h4>
-                  <Field id="settings-client-id" label="Twitch client ID">
+                  <Field id="settings-client-id" label="Twitch client ID" error={fieldError("twitchClientId")}>
                     <input
                       id="settings-client-id"
                       data-testid="settings-client-id"
@@ -1151,6 +1168,7 @@ export function SettingsView({
                   id="settings-overlay-port"
                   label="Overlay port"
                   hint={status.overlay.listening ? `Listening on ${status.overlay.host}:${status.overlay.port}` : "Overlay server is not listening"}
+                  error={fieldError("overlayPort")}
                 >
                   <input
                     id="settings-overlay-port"

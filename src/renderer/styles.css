@@ -886,6 +886,10 @@ code {
   height: auto;
   overflow: visible;
 }
+.volume-mixer .reward-editor input[type="range"] {
+  width: 129px;
+  max-width: calc(100% - 16px);
+}
 .reward-editor select, .reward-editor input[type="range"] { width: 100%; }
 .file-row { display: flex; gap: 8px; align-items: center; }
 .file-row input { flex: 1; }
@@ -1089,6 +1093,7 @@ label.check-row {
 .layout-adopt label { display: grid; gap: 4px; min-width: 12rem; }
 .layout-adopt .form-note { margin: 0; max-width: 36rem; }
 .overlay-preview {
+  --preview-scale: 1;
   position: relative;
   width: 100%;
   max-width: 100%;
@@ -1111,15 +1116,16 @@ label.check-row {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  padding: 6px;
-  overflow: visible;
+  padding: calc(6px * var(--preview-scale));
+  overflow: hidden;
   border: 1px dashed var(--gold);
-  border-radius: 8px;
+  border-radius: calc(8px * var(--preview-scale));
 }
 .overlay-log .badge { height: 1.1em; width: auto; flex: none; vertical-align: middle; margin-right: 0; }
+.overlay-preview .platform svg { width: calc(16px * var(--preview-scale)); height: calc(16px * var(--preview-scale)); }
 .overlay-row .platform { flex: none; margin-top: 0; }
-.overlay-row { display: flex; flex: 0 0 auto; flex-wrap: nowrap; gap: 6px; align-items: center; margin: 3px 0; padding: 3px 8px; border-radius: 10px; white-space: nowrap; }
-.overlay-row .name { font-weight: 700; margin-right: 6px; }
+.overlay-row { display: flex; flex: 0 0 auto; flex-wrap: nowrap; gap: calc(6px * var(--preview-scale)); align-items: center; margin: calc(3px * var(--preview-scale)) 0; padding: calc(3px * var(--preview-scale)) calc(8px * var(--preview-scale)); border-radius: calc(10px * var(--preview-scale)); white-space: nowrap; }
+.overlay-row .name { font-weight: 700; margin-right: calc(6px * var(--preview-scale)); }
 .overlay-empty { margin: 0; color: var(--muted); }
 .tts-up, .tts-down { margin: 0; font-weight: 700; border-radius: 999px; padding: 4px 10px; }
 .tts-up, .redeem-bar p.tts-up { background: var(--ok); color: var(--on-ok); }

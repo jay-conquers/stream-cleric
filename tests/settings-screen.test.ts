@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { SettingsStore } from "../src/main/settings";
 import { SettingsView } from "../src/renderer/components/SettingsView";
-import { SETTINGS_SECTIONS, TWITCH_SCOPE_REASONS, settingsFormDirty, settingsFormFromSettings, settingsFormPatch, youtubeChannelIdFromInput } from "../src/renderer/settings-form";
+import { SETTINGS_SECTIONS, TWITCH_SCOPE_REASONS, settingsErrorField, settingsFormDirty, settingsFormFromSettings, settingsFormPatch, youtubeChannelIdFromInput } from "../src/renderer/settings-form";
 import { defaultChatAlert } from "../src/shared/chat-alert";
 import { NOTICE_KINDS, NOTICE_LABELS, defaultFeed } from "../src/shared/feed-toggles";
 import { CHAT_ALWAYS_NOTE } from "../src/shared/desk-tabs";
@@ -431,6 +431,11 @@ describe("settings screen sections", () => {
 });
 
 describe("settings form keys", () => {
+  it("points a client id rejection at the client id field", () => {
+    expect(settingsErrorField("That client ID does not look like a Twitch client ID.")).toBe("twitchClientId");
+    expect(settingsErrorField("Could not save the bot connection.")).toBeNull();
+  });
+
   it("saves the same settings.json keys the old form wrote", async () => {
     const feed = defaultFeed();
     feed.emotes.bttv = false;

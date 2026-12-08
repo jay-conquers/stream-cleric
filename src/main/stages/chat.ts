@@ -889,7 +889,7 @@ export class ChatOverlayEngine {
       catalog: this.library.choices(),
     };
     if (builtin.mode === "builtin") {
-      return { ...shared, ok: true, error: "", state: this.speech.state() };
+      return { ...shared, ok: true, error: this.speech.lastFailure(), state: this.speech.state() };
     }
     const result = await this.tts.state();
     return {

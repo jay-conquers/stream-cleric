@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { XAI_CHAT_COMPLETIONS, newAskProfile, type AskChatLine, type AskProfile } from "../src/shared/ask-ai";
-import { ASK_KEY_REFUSED } from "../src/shared/ask-desk";
+import { ASK_KEY_MISSING, ASK_KEY_REFUSED } from "../src/shared/ask-desk";
 import { AskService, type AskFetchResult, type AskServiceDeps } from "../src/main/ask-service";
 import { expectPrivateMode } from "./expect-mode";
 
@@ -179,6 +179,18 @@ describe("ask desk", () => {
     expect(spoken.join(" ")).not.toContain("answer-four");
     await send("dee", "five");
     expect(waiters).toHaveLength(5);
+  });
+
+  it("says no key is saved when a question is asked without one", async () => {
+    const box = harness(tmp(), {
+      fetchCompletion: async () => {
+        throw new Error("should not call the provider");
+      },
+    });
+    await box.service.create();
+    await box.service.test("ask", "What is a lab?");
+    expect(box.service.screen().profiles[0]?.status).toBe(ASK_KEY_MISSING);
+    expect(box.calls).toHaveLength(0);
   });
 
   it("stores the key privately and reports a refused key without writing it down", async () => {

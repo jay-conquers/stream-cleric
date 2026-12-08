@@ -117,6 +117,24 @@ export function youtubeChannelIdFromInput(value: string): string {
   return match?.[1] ?? text;
 }
 
+/** Validation sentences from the settings file, and the field they belong next to. */
+const SETTINGS_FIELD_BY_ERROR: Record<string, string> = {
+  "That client ID does not look like a Twitch client ID.": "twitchClientId",
+  "Twitch channel should be the login name, like examplechannel.": "twitchChannel",
+  "YouTube channel ID should look like UCxxxxxxxxxxxxxxxxxxxxxx.": "youtubeChannelId",
+  "Overlay port must be between 1024 and 65535.": "overlayPort",
+  "Relay address should be a ws:// or wss:// URL.": "kickRelayUrl",
+  "Put the relay secret in its own field. The address cannot carry a secret or a query string.": "kickRelayUrl",
+  "A relay on another machine needs wss://.": "kickRelayUrl",
+  "Relay address should start with ws:// or wss://.": "kickRelayUrl",
+};
+
+/** The settings.json key for a validation sentence, or null when the message is not about one field. */
+export function settingsErrorField(message: string | null | undefined): string | null {
+  if (!message) return null;
+  return SETTINGS_FIELD_BY_ERROR[message] ?? null;
+}
+
 export function settingsFormPatch(input: SettingsFormDraft): SettingsPatch {
   return {
     twitchClientId: input.twitchClientId.trim(),

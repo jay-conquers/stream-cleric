@@ -445,12 +445,7 @@ export function editorRule(value: unknown): EditorRule {
   return row;
 }
 
-export function plainIpcError(err: unknown, fallback: string): string {
-  const message = err instanceof Error ? err.message : fallback;
-  const marker = ": Error: ";
-  const at = message.lastIndexOf(marker);
-  return (at >= 0 ? message.slice(at + marker.length) : message) || fallback;
-}
+export { plainIpcError } from "./ipc-error";
 
 export function clipKindOf(path: string): AlertClipKind | "" {
   return alertClipKind(path) ?? "";

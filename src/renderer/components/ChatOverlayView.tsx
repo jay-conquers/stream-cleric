@@ -151,6 +151,8 @@ export function ChatOverlayView({
   const draftRef = useRef(draft);
   const timer = useRef<number | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [previewScale, setPreviewScale] = useState(1);
   draftRef.current = draft;
 
   useEffect(() => {
@@ -199,6 +201,19 @@ export function ChatOverlayView({
     if (!log) return;
     log.scrollTop = flow.scrollToEnd ? log.scrollHeight : 0;
   }, [flow.scrollToEnd, lines, rect.left, rect.top, rect.width, rect.height]);
+
+  useLayoutEffect(() => {
+    const node = previewRef.current;
+    if (!node) return;
+    const apply = () => {
+      const width = node.clientWidth;
+      if (width > 0) setPreviewScale(width / 1920);
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [layoutOn]);
 
   function edit(patch: Partial<ChatOverlayStyle>, users?: string) {
     const next = { ...draftRef.current, ...patch };
@@ -872,13 +887,18 @@ export function ChatOverlayView({
         ) : (
         <div className="overlay-preview-wrap">
           <p className="form-note" title={messages.length > 0 ? undefined : "Nightbot and !play are in the sample so you can see them drop out."}>{messages.length > 0 ? "Live chat, with this preset's filters." : "Sample lines until chat arrives."}</p>
-          <div className="overlay-preview" aria-label="Chat overlay preview">
+          <div
+            ref={previewRef}
+            className="overlay-preview"
+            aria-label="Chat overlay preview"
+            style={{ ["--preview-scale" as string]: String(previewScale) }}
+          >
             <div
               ref={logRef}
               className="overlay-log"
               style={{
                 fontFamily: cssFamily(draft.fontId, installed, DEFAULT_FONT),
-                fontSize: Math.min(draft.fontSize, 20),
+                fontSize: draft.fontSize * previewScale,
                 color: draft.textColor,
                 left: `${(rect.left / 1920) * 100}%`,
                 top: `${(rect.top / 1080) * 100}%`,

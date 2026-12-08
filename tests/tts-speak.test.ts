@@ -109,4 +109,19 @@ describe("piper playback", () => {
     expect(events.some((event) => event.type === "tts-show" && event.platform === "test")).toBe(true);
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  it("keeps the reason a line could not be spoken", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-tts-fail-"));
+    const speech = new BuiltinSpeech(dir, {
+      broadcast() {},
+      overlayCount: () => 0,
+      holdWav() {},
+      playLocal() {},
+      audioPath: () => "",
+    }, () => 1, null, async () => ({ error: "No Piper voice is ready, and espeak is not installed." }));
+    expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(speech.lastFailure()).toBe("No Piper voice is ready, and espeak is not installed.");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });
