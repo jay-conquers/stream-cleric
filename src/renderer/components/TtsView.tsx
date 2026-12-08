@@ -95,8 +95,8 @@ export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: rea
           <h2>Speech</h2>
           <p>
             {panel.mode === "builtin"
-              ? "Built-in speech. One OBS browser source at /overlay plays the audio and the text card. Set the card and the overlay speech volume here. /overlay/tts is optional."
-              : "Use an external TTS service over HTTP."}
+              ? "Reads lines on stream. Volumes are on the Overlay tab."
+              : "Use a speech service I run."}
           </p>
         </div>
         <p className={down ? "tts-down" : "tts-up"}>{down ? "Service down" : "Connected"}</p>

@@ -33,6 +33,8 @@ import { FontPicker, useFontChoices, type FontChoice } from "./FontPicker";
 import { OptionalCountLayoutNotes } from "./OptionalCountPrompt";
 import { defaultOptionalNotices, type OptionalCountNotices } from "../../shared/optional-counts";
 import { ColorField } from "./ColorField";
+import { OverlayAddress } from "./OverlayAddress";
+import { VolumeMixer } from "./VolumeMixer";
 import { TwitchMark, YouTubeMark } from "./icons";
 
 const SAMPLES: ChatMessage[] = [
@@ -113,6 +115,9 @@ export function ChatOverlayView({
   countNotices = defaultOptionalNotices(),
   onAllowCount,
   fonts,
+  chatVolume = 0.7,
+  alertVolume = 1,
+  onChatVolume,
 }: {
   file: ChatOverlayFile;
   messages: ChatMessage[];
@@ -124,6 +129,9 @@ export function ChatOverlayView({
   countNotices?: OptionalCountNotices;
   onAllowCount?: (which: "twitch" | "youtube") => void;
   fonts?: readonly FontChoice[];
+  chatVolume?: number;
+  alertVolume?: number;
+  onChatVolume?: (volume: number) => void;
 }) {
   const installed = useFontChoices(fonts);
   const initial = file.presets[0] ?? defaultPreset();
@@ -132,7 +140,6 @@ export function ChatOverlayView({
   const [usersText, setUsersText] = useState(initial.hiddenUsers.join("\n"));
   const [newName, setNewName] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const [layoutOn, setLayoutOn] = useState(false);
   const [layoutAsk, setLayoutAsk] = useState(false);
   const [layoutPreset, setLayoutPreset] = useState(initial.id);
@@ -182,10 +189,6 @@ export function ChatOverlayView({
   }, [layoutOn]);
 
   const links = overlayLinks(overlayUrl);
-  const presetQuery = draft.id === "default" ? "" : `?preset=${encodeURIComponent(draft.id)}`;
-  const presetUrl = `${links.combined}${presetQuery}`;
-  const shownUrl = layoutOn ? links.combined : presetUrl;
-  const chatOnlyUrl = `${links.chat}${presetQuery}`;
   const rect = chatBoxRect(draft.box);
   const allowed = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const visibleMessages = messages.filter((message) => allowed.includes(message.platform));
@@ -582,28 +585,10 @@ export function ChatOverlayView({
       <header className="redeem-bar">
         <div>
           <h2>Overlay</h2>
-          <p>OBS browser source, transparent. Changes reach open sources over the socket.</p>
+          <OverlayAddress url={links.combined} />
         </div>
-        <div className="overlay-url">
-          <code>{shownUrl}</code>
-          <button
-            type="button"
-            className="ghost"
-            onClick={() => {
-              void navigator.clipboard.writeText(shownUrl).then(() => {
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 1500);
-              });
-            }}
-          >
-            {copied ? "Copied" : "Copy"}
-          </button>
-        </div>
-        <p className="count">
-          Chat only: <code>{chatOnlyUrl}</code>
-        </p>
         {layoutOn ? (
-          <p>The layout editor is on. Refresh the OBS browser source once. It stays on {links.combined} with no preset query. Add one source at that URL for sound. A ?layout= source stays on that layout and stays quiet while this source is open.</p>
+          <p>Layout editor is on. Refresh the browser source once in OBS.</p>
         ) : layoutAsk ? (
           <div className="file-row">
             <AdoptConfirm url={links.combined} />
@@ -631,6 +616,7 @@ export function ChatOverlayView({
           </button>
         )}
       </header>
+      <VolumeMixer chatVolume={chatVolume} alertVolume={alertVolume} onChatVolume={(volume) => onChatVolume?.(volume)} />
 
       {layoutOn && layoutScreen?.scenes ? (
         <OverlayScenePanel

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { brand } from "../../shared/brand";
 import { MAX_SOUND_FILES } from "../../shared/redeems";
 import { overlayLinks } from "../../shared/overlay-address";
+import { OverlayAddress } from "./OverlayAddress";
 import { formatMinutes, gapText, parseMinutes, type SoundTimerInput, type SoundTimersSnapshot, type SoundTimerView } from "../../shared/sound-timers";
 import { allows, api } from "../api";
 import { CheckRow } from "./CheckRow";
@@ -147,7 +148,7 @@ function AudioControls({
           onBlur={(event) => saveVolume(Number(event.currentTarget.value))}
         />
       </label>
-      <p className="form-note">This volume is only for Sound Timers. Redeem alerts, speech, and the chat chime keep their own levels.</p>
+      <p className="form-note">Background sounds only. The other volumes are on Overlay.</p>
     </div>
   );
 }
@@ -156,16 +157,9 @@ function OverlayNote({ url, count }: { url: string; count: number }) {
   const links = overlayLinks(url);
   return (
     <div data-testid="sound-timer-overlay">
-      <p className="form-note">
-        A live timer plays through the one OBS browser source at /overlay, at the volume above. /overlay/alerts still plays it if that source is already in OBS. Test plays here in {brand.displayName} at that same volume, and does not also play on the overlay. OBS keeps that source's fader.
-      </p>
-      <p className="count">
-        Overlay: <code>{links.combined}</code>
-      </p>
-      <p className="count">
-        Alerts only: <code data-testid="sound-timer-url">{links.alerts}</code>
-      </p>
-      {count === 0 ? <p className="form-note">That source is not connected, so a live sound is not heard in OBS. Test still plays here.</p> : null}
+      <p className="form-note">Plays through the one OBS browser source. Test plays here in {brand.displayName}, not on the overlay.</p>
+      <OverlayAddress url={links.combined} connected={count > 0} />
+      {count === 0 ? <p className="form-note">Not on stream yet. Test still plays here.</p> : null}
     </div>
   );
 }

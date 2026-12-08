@@ -18,7 +18,7 @@ import {
 } from "../../shared/actions-form";
 import type { ActionsScreen, BotSnapshot } from "../../shared/api";
 import { overlayLinks } from "../../shared/overlay-address";
-import { AlertVolumeControl } from "./AlertVolumeControl";
+import { OverlayAddress } from "./OverlayAddress";
 import { CheckRow } from "./CheckRow";
 import { PlacementControls } from "./RedeemsView";
 
@@ -27,15 +27,16 @@ export function ActionsView({
   overlayCount,
   overlayUrl,
   onChange,
-  alertVolume = 1,
+  alertVolume: _alertVolume = 1,
 }: {
   state: ActionsScreen;
   overlayCount: number;
   overlayUrl: string;
   onChange: (next: ActionsScreen) => void;
-  /** Redeem and action audio on the overlay. Defaults to full when the desk has not published it yet. */
+  /** Redeem and action audio on the overlay. The mixer on Overlay owns the slider. */
   alertVolume?: number;
 }) {
+  void _alertVolume;
   const [rules, setRules] = useState(state.rules);
   const [selected, setSelected] = useState(state.rules[0]?.id ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -135,13 +136,10 @@ export function ActionsView({
           </button>
         </div>
       </header>
-      <AlertVolumeControl volume={alertVolume} />
+      {overlayUrl ? <OverlayAddress url={overlayLinks(overlayUrl).combined} connected={overlayCount > 0} /> : null}
       {overlayCount === 0 && (
         <div className="banner" data-testid="actions-overlay-banner">
-          <p>
-            No overlay connected - add the OBS browser source{overlayUrl ? ` (${overlayLinks(overlayUrl).combined})` : ""}.
-            {overlayUrl ? ` Alerts only: ${overlayLinks(overlayUrl).alerts}.` : ""} Skip and Clear only affect an overlay that is already open. A test is not kept for later.
-          </p>
+          <p>Not on stream yet. Skip and Clear only affect an overlay that is already open. A test is not kept for later.</p>
         </div>
       )}
       {log.length > 0 && (
@@ -207,7 +205,7 @@ export function ActionsView({
                 return;
               }
               if (overlayCount === 0 && rule.steps.some((step) => step.type === "sound" || (step.type === "alert" && step.path))) {
-                window.alert(`No overlay connected - add the OBS browser source${overlayUrl ? ` (${overlayLinks(overlayUrl).combined})` : ""}. This test is not kept for later.`);
+                window.alert("Not on stream yet. This test is not saved.");
               }
               setError(null);
               setNotice(null);

@@ -568,7 +568,7 @@ describe("sound timer tab", () => {
     expect(html).not.toContain("browser source, separate");
     expect(html).toContain("one OBS browser source");
     expect(html).toContain("Test plays here");
-    expect(html).toContain("Redeem alerts, speech, and the chat chime keep their own levels.");
+    expect(html).toContain("Background sounds only.");
     expect(html).toContain('data-testid="sound-timer-volume"');
     expect(html).not.toContain("Output device");
     expect(html).toContain("On");

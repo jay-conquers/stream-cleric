@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { brand } from "../../shared/brand";
 import { allows, api } from "../api";
-import { AlertVolumeControl } from "./AlertVolumeControl";
+import { OverlayAddress } from "./OverlayAddress";
 import { CheckRow } from "./CheckRow";
 import { overlayLinks } from "../../shared/overlay-address";
 import {
@@ -40,12 +40,7 @@ export function RedeemsView({
         <div>
           <h2>Channel points</h2>
           <p>{state.status}</p>
-          <p className="count">
-            OBS browser source: <code>{overlayLinks(page).combined}</code>
-          </p>
-          <p className="count">
-            Alerts only: <code>{page}</code>
-          </p>
+          <OverlayAddress url={overlayLinks(page).combined} connected={state.overlayCount > 0} />
         </div>
         <div className="form-actions">
           <button type="button" className="ghost" onClick={() => void run(() => api()!.refreshRedeems())}>
@@ -59,7 +54,6 @@ export function RedeemsView({
           </button>
         </div>
       </header>
-      <AlertVolumeControl volume={state.alertVolume} />
       {state.staleOverlay && (
         <div className="banner">
           <p>An overlay is still on an older build. It should reload itself. If the video still fills the screen, refresh the OBS browser source.</p>
@@ -67,7 +61,7 @@ export function RedeemsView({
       )}
       {state.overlayCount === 0 && (
         <div className="banner" data-testid="overlay-banner">
-          <p>No overlay connected - add the OBS browser source ({overlayLinks(state.overlayUrl).combined}). Alerts only: {state.overlayUrl}</p>
+          <p>Not on stream yet.</p>
         </div>
       )}
       {state.scopeMissing && (

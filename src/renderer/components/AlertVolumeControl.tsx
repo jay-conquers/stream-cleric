@@ -25,7 +25,7 @@ export function AlertVolumeControl({ volume }: { volume: number }) {
   return (
     <div className="reward-editor" data-testid="alert-volume-control">
       <label>
-        Alert volume {level}
+        Alerts {level}
         <input
           type="range"
           min={0}
@@ -38,9 +38,7 @@ export function AlertVolumeControl({ volume }: { volume: number }) {
           onBlur={(event) => commit(Number(event.currentTarget.value))}
         />
       </label>
-      <p className="form-note">
-        This scales redeem sounds, redeem video audio, and action sounds on the one /overlay browser source. Each redeem or action keeps its own level. 100% is that level unchanged. OBS uses that source's fader. The chat chime stays in the app.
-      </p>
+      <p className="form-note">Redeem and action sounds. 100% keeps each item’s own level.</p>
       {error ? <p className="form-error">{error}</p> : null}
     </div>
   );
