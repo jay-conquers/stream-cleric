@@ -190,7 +190,7 @@ describe("bot http api", () => {
 
   it("finishes a YouTube bot login on the public callback and checks the host", async () => {
     const { port, auth, dir, service } = await serve({ youtube: false, files: { "google-client.json": { clientId: "web.apps.googleusercontent.com", clientSecret: "google-SECRET" } } });
-    service.setIdentity({ publicUrl: "https://bot.example.com" });
+    await service.setIdentity({ publicUrl: "https://bot.example.com" });
     const started = await call(port, { method: "POST", path: "/api/youtube/login", headers: auth });
     const authorize = new URL(started.json.youtubeLogin.verificationUri);
     expect(authorize.origin + authorize.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");

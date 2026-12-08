@@ -133,9 +133,9 @@ describe("overlay library widgets", () => {
   const engines: ChatOverlayEngine[] = [];
 
   afterEach(async () => {
-    for (const engine of engines) engine.stop();
+    for (const engine of engines) await engine.stop();
     engines.length = 0;
-    for (const engine of heldEngines) engine.stop();
+    for (const engine of heldEngines) await engine.stop();
     heldEngines.length = 0;
     for (const server of servers) await server.stop();
     servers.length = 0;

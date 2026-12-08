@@ -175,7 +175,7 @@ describe("import preview", () => {
   it("adds imported commands through the bot API without returning the token", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-import-http-"));
     const service = new BotService(new BotStore(dir), { clientId: () => "client", log: () => undefined });
-    service.importJson({ commands: [{ name: "so", response: "keep me" }], timers: [] });
+    await service.importJson({ commands: [{ name: "so", response: "keep me" }], timers: [] });
     const httpServer = await startHttp(service, { host: "127.0.0.1", port: 0, clientId: () => "client" });
     try {
       const response = await fetch(`http://127.0.0.1:${httpServer.port}/api/import/add`, {

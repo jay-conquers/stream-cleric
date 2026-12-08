@@ -257,13 +257,14 @@ export class YoutubeLiveWatch {
       });
     } finally {
       this.busy = false;
-      if (this.stopped || generation !== this.generation) return;
-      if (this.soon) {
-        this.soon = false;
-        this.arm(0);
-        return;
+      if (!this.stopped && generation === this.generation) {
+        if (this.soon) {
+          this.soon = false;
+          this.arm(0);
+        } else {
+          this.arm(delay);
+        }
       }
-      this.arm(delay);
     }
   }
 
