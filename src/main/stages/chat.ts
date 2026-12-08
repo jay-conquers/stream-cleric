@@ -89,6 +89,8 @@ export class ChatOverlayEngine {
   private obsStudio = false;
   private obsConnected = false;
   private obsNotice = "";
+  private liveSent = "";
+  private obsSent = "";
   private saving: Promise<void> = Promise.resolve();
   private readonly packages: PackageDesk;
   private readonly widgets: WidgetHost;
@@ -129,6 +131,7 @@ export class ChatOverlayEngine {
       writeSpeech: (patch) => this.speech.save(patch).then(() => undefined),
       pushSpeechStyle: () => this.pushTtsStyle(),
       pushAlertCaption: () => this.pushAlertCaption(),
+      onChange: () => this.publishOverlayScreen(),
     });
     this.packages = new PackageDesk(path.dirname(ctx.settings.file), ctx.version);
     this.widgets = new WidgetHost({
@@ -142,11 +145,13 @@ export class ChatOverlayEngine {
       recents: () => this.recent,
       lines: () => this.widgetChatLines(),
       live: (clientId) => this.liveValuesFor(clientId),
+      onLog: () => this.publishWidgetLogs(),
     });
     this.ctx.setLiveSink?.((fact) => {
       this.feed = applyLiveFact(this.feed, fact);
       this.alignActivePrimary();
       this.publishLive();
+      this.publishLiveValues();
     });
   }
 
@@ -312,17 +317,21 @@ export class ChatOverlayEngine {
       },
       onScenes: (scenes) => {
         this.obsScenes = scenes;
+        this.publishObs();
       },
       onStudio: (enabled) => {
         this.obsStudio = enabled;
+        this.publishObs();
       },
       onConnection: (connected) => {
         this.obsConnected = connected;
         if (!connected) this.ctx.noteObsOutput?.(null);
+        this.publishObs();
       },
       onOutput: (output) => this.ctx.noteObsOutput?.(output),
       onNotice: (notice) => {
         this.obsNotice = notice;
+        this.publishObs();
       },
       onRename: (sceneUuid, sceneName) => {
         void this.layouts.renameScene(sceneUuid, sceneName);
@@ -1112,6 +1121,35 @@ export class ChatOverlayEngine {
     const primary = this.layouts.screen().layout?.primaryPlatform;
     if (!primary || this.feed.snapshot.primaryPlatform === primary) return;
     this.feed = applyLiveFact(this.feed, { type: "primary", platform: primary });
+  }
+
+  private publishOverlayScreen(): void {
+    if (!this.layouts.active()) return;
+    const screen = this.overlayLayoutScreen();
+    this.liveSent = JSON.stringify(screen.liveValues ?? {});
+    this.ctx.emit({ type: "overlay-screen", screen });
+  }
+
+  private publishLiveValues(): void {
+    if (!this.layouts.active()) return;
+    const liveValues = readLiveValues(this.feed.snapshot);
+    const json = JSON.stringify(liveValues);
+    if (json === this.liveSent) return;
+    this.liveSent = json;
+    this.ctx.emit({ type: "overlay-live", liveValues });
+  }
+
+  private publishObs(): void {
+    const obs = this.obsConnection();
+    const json = JSON.stringify(obs);
+    if (json === this.obsSent) return;
+    this.obsSent = json;
+    this.ctx.emit({ type: "obs-connection", obs });
+  }
+
+  private publishWidgetLogs(): void {
+    if (!this.layouts.active()) return;
+    this.ctx.emit({ type: "widget-logs", logs: this.widgets.logs() });
   }
 
   /** Each open layout source gets the labels for the layout it is showing. */

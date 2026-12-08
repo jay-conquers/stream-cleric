@@ -398,6 +398,40 @@ describe("desk chat intake", () => {
   });
 });
 
+describe("desk actions push", () => {
+  it("pushes the actions screen when a step runs and when the rate limit turns actions off", async () => {
+    const { dir, events, internals } = desk();
+    writeJson(dir, "actions.json", {
+      version: 1,
+      enabled: true,
+      limits: { stepsPerMinute: 60, chatPerMinute: 1, queueCap: 20 },
+      rules: [{
+        id: "thanks",
+        name: "Thanks",
+        enabled: true,
+        kinds: ["chat.command"],
+        command: "thanks",
+        cooldownMs: 0,
+        userCooldownMs: 0,
+        steps: [{ id: "say", type: "chat", text: "Hi {user}", platforms: ["twitch"] }],
+      }],
+    });
+    internals.acceptChat(chat({ id: "c1", plainText: "!thanks", displayName: "Ada" }));
+    await vi.waitFor(() => {
+      expect(events.some((event) => event.type === "actions" && event.screen.log.some((line) => line.result === "bot-stopped"))).toBe(true);
+    });
+    const ran = events.filter((event) => event.type === "actions").at(-1);
+    expect(ran?.screen.enabled).toBe(true);
+    expect(ran?.screen.paused).toBe(false);
+    internals.acceptChat(chat({ id: "c2", plainText: "!thanks", username: "bob", displayName: "Bob", authorId: "8" }));
+    await vi.waitFor(() => {
+      const last = events.filter((event) => event.type === "actions").at(-1);
+      expect(last?.screen.paused).toBe(true);
+      expect(last?.screen.enabled).toBe(false);
+    });
+  });
+});
+
 describe("desk settings and bot link", () => {
   it("rejects a bad setting and logs out when the Twitch client id changes", async () => {
     const { runtime, dir } = desk({ loggedIn: true, settings: { twitchClientId: "client1234567890" } });

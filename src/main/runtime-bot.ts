@@ -422,6 +422,7 @@ export class RuntimeBot extends RuntimeChat {
       },
     };
     this.emit({ type: "status", status: this.status });
+    this.emit({ type: "youtube-desk", desk });
     this.syncOptionalCounts();
   }
 

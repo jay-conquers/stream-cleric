@@ -51,6 +51,8 @@ export class TwitchChatPlatform implements BotPlatform {
       pushLog?: (entry: { t: number; action: string; user: string; text: string; by: string }) => void;
       productName?: () => string;
       serviceStopped?: () => boolean;
+      /** Socket, status text, or the device-code prompt changed. */
+      changed?: () => void;
     },
   ) {
     const noop = () => undefined;
@@ -73,6 +75,7 @@ export class TwitchChatPlatform implements BotPlatform {
       pushLog: deps.pushLog ?? noop,
       productName: deps.productName ?? (() => brand.displayName),
       stopped: deps.serviceStopped ?? (() => false),
+      changed: deps.changed,
       open: () => this.open(),
       disconnect: () => this.disconnect(),
       setStreamLive: (live) => this.setStreamLive(live),
@@ -166,14 +169,14 @@ export class TwitchChatPlatform implements BotPlatform {
     const previous = this.socket;
     this.socket = socket;
     previous?.close();
-    this.status = "Connecting to Twitch chat…";
+    this.mark("Connecting to Twitch chat…");
     socket.addEventListener("message", (event) => {
       void this.onFrame(String(event.data));
     });
     socket.addEventListener("close", () => {
       if (this.socket !== socket || this.stopped) return;
       this.socket = null;
-      this.status = "Chat disconnected. Reconnecting…";
+      this.mark("Chat disconnected. Reconnecting…");
       setTimeout(() => void this.connect(), 3000);
     });
   }
@@ -182,6 +185,7 @@ export class TwitchChatPlatform implements BotPlatform {
     this.stopped = true;
     this.socket?.close();
     this.socket = null;
+    this.mark();
   }
 
   async sendMessage(text: string): Promise<void> {
@@ -238,7 +242,7 @@ export class TwitchChatPlatform implements BotPlatform {
     const broadcaster = this.deps.broadcasterId();
     const botUser = this.deps.botUserId();
     if (!broadcaster || !botUser) {
-      this.status = "Set the channel, then connect the bot.";
+      this.mark("Set the channel, then connect the bot.");
       return;
     }
     const token = await this.deps.accessToken();
@@ -248,8 +252,13 @@ export class TwitchChatPlatform implements BotPlatform {
       body: JSON.stringify(chatSubscription(sessionId, broadcaster, botUser)),
     });
     const login = this.deps.botLogin();
-    this.status = response.ok ? `Listening as ${login || "the bot"}.` : "Twitch did not subscribe the bot to chat.";
+    this.mark(response.ok ? `Listening as ${login || "the bot"}.` : "Twitch did not subscribe the bot to chat.");
     if (!response.ok) this.deps.log("error", "bot chat subscription failed", { status: String(response.status) });
+  }
+
+  private mark(status?: string): void {
+    if (status !== undefined) this.status = status;
+    this.deps.changed?.();
   }
 }
 

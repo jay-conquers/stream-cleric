@@ -7,6 +7,15 @@ import type { AppContext, StageModule } from "./types";
 
 export async function startEmbeddedBot(ctx: AppContext): Promise<void> {
   if (ctx.host.bot) return;
+  let lastSnapshot = "";
+  const publishBot = () => {
+    const snapshot = ctx.host.bot?.snapshot();
+    if (!snapshot) return;
+    const json = JSON.stringify(snapshot);
+    if (json === lastSnapshot) return;
+    lastSnapshot = json;
+    ctx.emit({ type: "bot", snapshot });
+  };
   const settings = ctx.settings.load();
   const dir = path.dirname(ctx.settings.file);
   const desk = youtubeDesk(dir);
@@ -28,6 +37,7 @@ export async function startEmbeddedBot(ctx: AppContext): Promise<void> {
       else ctx.log.info(message, extra);
     },
     onAccountsChanged: () => ctx.youtubeAuthChanged?.(),
+    onSnapshot: () => publishBot(),
     youtubeReader: "external",
     files: ctx.host.files,
   });

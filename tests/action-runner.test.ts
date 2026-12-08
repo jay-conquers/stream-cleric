@@ -54,6 +54,7 @@ function followFile(extra: Record<string, unknown> = {}) {
 function harness(dir: string, postingIds: () => string[] = () => []) {
   const posted: string[] = [];
   const notes: string[] = [];
+  let activity = 0;
   const runner = new ActionRunner({
     dir,
     now: () => 1_000_000,
@@ -66,8 +67,11 @@ function harness(dir: string, postingIds: () => string[] = () => []) {
       posted.push(text);
       return { results: [{ platform: "twitch", posted: true, reason: "", detail: "", sentText: text }] };
     },
+    onActivity: () => {
+      activity += 1;
+    },
   });
-  return { posted, notes, runner };
+  return { posted, notes, runner, activity: () => activity };
 }
 
 describe("action runner", () => {
@@ -95,13 +99,15 @@ describe("action runner", () => {
   it("posts a follow through the bot and pauses without rewriting the rules", async () => {
     const dir = tempDir("cleric-actions-");
     fs.writeFileSync(path.join(dir, "actions.json"), JSON.stringify(followFile()));
-    const { posted, notes, runner } = harness(dir);
+    const { posted, notes, runner, activity } = harness(dir);
     runner.offerChat(line({ id: "f1", noticeKind: "follow", displayName: "Ada" }));
     await runner.settled();
     expect(posted).toEqual(["Hi Ada"]);
+    expect(activity()).toBe(1);
 
     runner.offerChat(line({ id: "f2", noticeKind: "follow", username: "bob", displayName: "Bob", authorId: "8" }));
     await runner.settled();
+    expect(activity()).toBe(2);
     expect(posted).toEqual(["Hi Ada"]);
     const saved = JSON.parse(fs.readFileSync(path.join(dir, "actions.json"), "utf8"));
     expect(saved.enabled).toBe(false);

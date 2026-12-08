@@ -74,6 +74,7 @@ export class YoutubeChatPlatform implements BotPlatform {
       saveTokens?: (tokens: YoutubeBotTokens) => void | Promise<void>;
       clearTokens?: () => void;
       onChanged?: () => void;
+      onSnapshot?: () => void;
     },
   ) {
     const noop = () => undefined;
@@ -89,6 +90,7 @@ export class YoutubeChatPlatform implements BotPlatform {
       clear: deps.clearTokens ?? noop,
       log: deps.log,
       onChanged: deps.onChanged ?? noop,
+      onSnapshot: deps.onSnapshot ?? noop,
       reconnect: () => this.reconnect(),
     });
   }
@@ -209,7 +211,7 @@ export class YoutubeChatPlatform implements BotPlatform {
     this.remember(message);
     this.live = true;
     this.liveKnown = true;
-    if (!this.pollingApi()) this.status = this.readerStatus();
+    if (!this.pollingApi()) this.noteStatus(this.readerStatus());
     for (const listener of this.listeners) listener(message);
   }
 
@@ -220,7 +222,7 @@ export class YoutubeChatPlatform implements BotPlatform {
         this.videoId = input.videoId;
         this.liveChatId = "";
       }
-      if (!this.pollingApi()) this.status = this.readerStatus();
+      if (!this.pollingApi()) this.noteStatus(this.readerStatus());
       return;
     }
     this.live = input.live;
@@ -230,13 +232,13 @@ export class YoutubeChatPlatform implements BotPlatform {
       this.videoId = input.videoId;
       this.liveChatId = "";
     }
-    if (!this.pollingApi()) this.status = this.readerStatus();
+    if (!this.pollingApi()) this.noteStatus(this.readerStatus());
   }
 
   setOptIn(enabled: boolean): void {
     if (enabled) void this.startApiPoll();
     else if (!this.autoFallback) void this.stopApiPoll();
-    if (!this.pollingApi()) this.status = this.readerStatus();
+    if (!this.pollingApi()) this.noteStatus(this.readerStatus());
   }
 
   noteReader(ok: boolean): void {
@@ -246,13 +248,13 @@ export class YoutubeChatPlatform implements BotPlatform {
         this.autoFallback = false;
         if (!this.optIn()) void this.stopApiPoll();
       }
-      if (!this.pollingApi()) this.status = this.readerStatus();
+      if (!this.pollingApi()) this.noteStatus(this.readerStatus());
       return;
     }
     this.readerFailures += 1;
     if (shouldUseYoutubeApiPoll({ optIn: false, consecutiveReaderFailures: this.readerFailures })) {
       this.autoFallback = true;
-      this.status = "The page reader failed, so the bot is polling the Data API until chat recovers.";
+      this.noteStatus("The page reader failed, so the bot is polling the Data API until chat recovers.");
       void this.startApiPoll();
     }
   }
@@ -260,7 +262,7 @@ export class YoutubeChatPlatform implements BotPlatform {
   async connect(): Promise<void> {
     if (this.deps.ownReader) this.startOwnReader();
     if (this.optIn()) await this.startApiPoll();
-    else this.status = this.readerStatus();
+    else this.noteStatus(this.readerStatus());
   }
 
   async disconnect(): Promise<void> {
@@ -269,7 +271,7 @@ export class YoutubeChatPlatform implements BotPlatform {
     await this.stopApiPoll();
     this.live = false;
     this.liveKnown = false;
-    this.status = "YouTube bot is idle.";
+    this.noteStatus("YouTube bot is idle.");
   }
 
   async sendMessage(text: string): Promise<void> {
@@ -319,6 +321,12 @@ export class YoutubeChatPlatform implements BotPlatform {
 
   private pollingApi(): boolean {
     return this.apiRunning && (this.optIn() || this.autoFallback);
+  }
+
+  private noteStatus(status: string): void {
+    if (this.status === status) return;
+    this.status = status;
+    this.deps.onSnapshot?.();
   }
 
   private readerStatus(): string {
@@ -372,7 +380,7 @@ export class YoutubeChatPlatform implements BotPlatform {
         if (!this.liveChatId) {
           const found = await this.findChat(signal);
           if (!found) {
-            this.status = YOUTUBE_NOT_LIVE;
+            this.noteStatus(YOUTUBE_NOT_LIVE);
             this.live = false;
             this.liveKnown = true;
             await sleep(this.meter.delay(), signal);
@@ -404,7 +412,7 @@ export class YoutubeChatPlatform implements BotPlatform {
           this.primed = false;
           this.live = false;
           this.liveKnown = true;
-          this.status = YOUTUBE_NOT_LIVE;
+          this.noteStatus(YOUTUBE_NOT_LIVE);
         }
         await sleep(this.meter.delay(), signal);
       } catch (err) {
@@ -416,7 +424,7 @@ export class YoutubeChatPlatform implements BotPlatform {
           this.primed = false;
           this.live = false;
           this.liveKnown = true;
-          this.status = YOUTUBE_NOT_LIVE;
+          this.noteStatus(YOUTUBE_NOT_LIVE);
           try {
             await sleep(this.meter.delay(), signal);
           } catch {
@@ -434,7 +442,7 @@ export class YoutubeChatPlatform implements BotPlatform {
           this.logged = message;
           this.deps.log("error", "youtube api poll failed", { message });
         }
-        this.status = message;
+        this.noteStatus(message);
         try {
           await sleep(this.meter.delay(), signal);
         } catch {

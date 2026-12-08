@@ -1,6 +1,6 @@
 import { allows, api } from "../api";
 import { brand } from "../../shared/brand";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ACTION_KIND_LABELS,
   ACTION_KIND_NOTE,
@@ -47,6 +47,8 @@ export function ActionsView({
   const [paused, setPaused] = useState(state.paused);
   const [bot, setBot] = useState<ActionBotFacts | null>(null);
   const rule = rules.find((item) => item.id === selected) ?? rules[0] ?? null;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   useEffect(() => {
     setRules(state.rules);
@@ -62,15 +64,13 @@ export function ActionsView({
   }, []);
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      void api()?.actionsState().then((next) => {
-        setLog(next.log);
-        setPaused(next.paused);
-        if (!next.enabled || next.refused) onChange(next);
-      }).catch(() => undefined);
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [onChange]);
+    return api()?.onEvent((event) => {
+      if (event.type !== "actions") return;
+      setLog(event.screen.log);
+      setPaused(event.screen.paused);
+      if (!event.screen.enabled || event.screen.refused) onChangeRef.current(event.screen);
+    });
+  }, []);
 
   async function save(next: EditorRule[], rollback?: EditorRule[]): Promise<void> {
     const problems = validateRules(next, { allowPrivateHttp: state.allowPrivateHttp === true });

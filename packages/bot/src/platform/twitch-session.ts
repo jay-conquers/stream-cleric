@@ -30,6 +30,7 @@ export interface TwitchSessionDeps {
   disconnect: () => Promise<void>;
   setStreamLive: (live: boolean) => void;
   liveKnown: () => boolean;
+  changed?: () => void;
 }
 
 /** Twitch login, stream facts, and the built-in lookups. The socket stays on the adapter. */
@@ -144,6 +145,7 @@ export class TwitchSession {
     if (!clientId) throw new Error(`Add the Twitch client ID in ${this.deps.productName()} settings first.`);
     this.prompt = await startDevice(clientId, this.deps.fetchImpl());
     this.deps.setStatus("Waiting for the bot account to approve the code.");
+    this.deps.changed?.();
     const controller = new AbortController();
     this.loginAbort = controller;
     void this.finishLogin(clientId, controller);
@@ -153,6 +155,7 @@ export class TwitchSession {
     this.loginAbort?.abort();
     this.loginAbort = null;
     this.prompt = null;
+    this.deps.changed?.();
   }
 
   logout(): void {
@@ -189,6 +192,7 @@ export class TwitchSession {
           login: identity.login,
         });
         this.prompt = null;
+        this.deps.changed?.();
         this.deps.setStatus(`Logged in as ${identity.login}. Mod that account in your channel so it can timeout and delete.`);
         this.deps.log("info", "bot login succeeded", { login: identity.login });
         await this.deps.open();
@@ -196,6 +200,7 @@ export class TwitchSession {
       }
     } catch (err) {
       this.prompt = null;
+      this.deps.changed?.();
       this.deps.setStatus(err instanceof Error ? err.message : "Bot login failed.");
       this.deps.log("error", "bot login failed", { message: safeError(err) });
     } finally {

@@ -91,6 +91,8 @@ export class WidgetHost {
     lines: () => readonly OverlayLine[];
     /** Display strings for the layout this client is showing. No poll time and no account id. */
     live: (clientId: string) => Partial<Record<LiveValueKey, string>>;
+    /** A package wrote a log line the editor can show. */
+    onLog?: () => void;
   }) {
     this.file = path.join(deps.dir, "widget-store.json");
     this.memory = readStore(readJson(this.file));
@@ -249,6 +251,7 @@ export class WidgetHost {
       if (!this.allow(`${located.id}:log`, 20)) return;
       this.logLines.push({ id: located.id, level: command.level, message: command.message });
       if (this.logLines.length > 200) this.logLines.splice(0, this.logLines.length - 200);
+      this.deps.onLog?.();
       return;
     }
     if (command.type === "store-get" || command.type === "store-set") {

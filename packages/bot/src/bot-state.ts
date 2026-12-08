@@ -44,6 +44,8 @@ export class BotState {
       fetchImpl?: typeof fetch;
       log: (level: "info" | "error", message: string, extra?: Record<string, string>) => void;
       onAccountsChanged?: () => void;
+      /** The desk is showing this bot. Called after a visible snapshot change, on a microtask. */
+      onSnapshot?: () => void;
       /** Embedded desk already reads YouTube. Headless mode reads for itself. */
       youtubeReader?: "external" | "own";
     },
@@ -76,15 +78,20 @@ export class BotState {
       channelLogin: () => this.file.channelLogin,
       statusOverride: () => this.statusOverride,
       setStatus: (status) => {
+        if (this.statusOverride === status) return;
         this.statusOverride = status;
+        this.noteSnapshot();
       },
+      changed: () => this.noteSnapshot(),
       saveBotTokens: (tokens) => {
         this.tokens = tokens;
+        this.noteSnapshot();
         return this.store.saveTokens(tokens);
       },
       clearBotTokens: () => {
         this.tokens = null;
         this.store.clearTokens();
+        this.noteSnapshot();
       },
       validate: (accessToken) => this.validate(accessToken),
       shoutout: () => this.file.shoutout,
@@ -109,24 +116,30 @@ export class BotState {
       accountMode: () => this.file.accounts.youtube,
       note: () => this.youtubeNote,
       setNote: (note) => {
+        if (this.youtubeNote === note) return;
         this.youtubeNote = note;
+        this.noteSnapshot();
       },
       google: () => this.google(),
       redirect: () => this.youtubeRedirect(),
       saveTokens: (tokens) => {
         this.youtubeTokens = tokens;
+        this.noteSnapshot();
         return this.store.saveYoutubeTokens(tokens);
       },
       clearTokens: () => {
         this.youtubeTokens = null;
         this.store.clearYoutubeTokens();
+        this.noteSnapshot();
       },
       onChanged: () => this.deps.onAccountsChanged?.(),
+      onSnapshot: () => this.noteSnapshot(),
     });
     const kick = new KickChatPlatform({
       store,
       fetchImpl,
       log: (level, message) => this.deps.log(level, message),
+      onSnapshot: () => this.noteSnapshot(),
     });
     this.registry.register(twitch);
     this.registry.register(youtube);
@@ -232,6 +245,7 @@ export class BotState {
   protected rememberConfig(file: BotFile): Promise<void> {
     const queued = this.store.queueConfig(file);
     this.file = queued.next;
+    this.noteSnapshot();
     return queued.pending.then(
       () => {
         this.durableFile = queued.next;
@@ -300,6 +314,19 @@ export class BotState {
   protected pushLog(entry: ModLogEntry): void {
     this.log.push(entry);
     if (this.log.length > 200) this.log.splice(0, this.log.length - 200);
+    this.noteSnapshot();
+  }
+
+  private snapshotQueued = false;
+
+  /** One notice per turn, after every sync change in that turn has landed. */
+  protected noteSnapshot(): void {
+    if (!this.deps.onSnapshot || this.snapshotQueued) return;
+    this.snapshotQueued = true;
+    queueMicrotask(() => {
+      this.snapshotQueued = false;
+      this.deps.onSnapshot?.();
+    });
   }
 
 
