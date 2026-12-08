@@ -107,7 +107,7 @@ export function updateMode(input: { packaged: boolean; platform: string; appImag
   if (input.platform === "linux" && !input.appImage) {
     return {
       kind: "inactive",
-      reason: "APPIMAGE is unset, so this process cannot replace the AppImage. Extract-and-run and a dev run do not update in place.",
+      reason: "This copy could not find its AppImage, so it cannot update itself. Extract-and-run and a dev run do not update in place. Open the release page to download the new version.",
     };
   }
   return input.platform === "linux" ? { kind: "appimage" } : { kind: "nsis" };

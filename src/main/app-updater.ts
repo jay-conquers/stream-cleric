@@ -31,6 +31,7 @@ import {
 import { validSemver } from "../shared/widget-package";
 import { jsonObject } from "../shared/record";
 import { readJson, writePrivateJson } from "../shared/private-file";
+import { redactError } from "../shared/redact";
 
 export interface ParsedUpdateFile {
   url: string;
@@ -83,6 +84,8 @@ export interface UpdateTransport {
 }
 
 export type OpenDesktopUpdater = (kind: "appimage" | "nsis", app: UpdaterApp, feed: UpdateFeed) => Promise<DesktopUpdaterHandle> | DesktopUpdaterHandle;
+
+export type UpdaterLog = (level: "info" | "warn" | "error", message: string, extra?: Record<string, unknown>) => void;
 
 export interface ConfiguredUpdate {
   mode: UpdateMode;
@@ -277,6 +280,8 @@ export async function configureDesktopUpdater(input: {
   onQuitRegistered?: (handler: (exitCode: number) => void) => void;
   relaunch?: () => void;
   quit?: () => void;
+  /** App log. electron-updater's own logger is otherwise discarded. */
+  log?: UpdaterLog;
 }): Promise<ConfiguredUpdate> {
   const feed = pinnedUpdateFeed();
   const feedProblem = updateFeedProblem(feed);
@@ -317,6 +322,7 @@ export async function configureDesktopUpdater(input: {
   const withEvent = updater as DesktopUpdaterHandle & { autoInstallEvent?: string };
   if ("autoInstallEvent" in updater) withEvent.autoInstallEvent = "manual";
   if (updater.channel != null) updater.allowDowngrade = false;
+  bindUpdaterLog(updater, input.log);
   return {
     mode,
     feed,
@@ -349,7 +355,15 @@ export function updateTransport(input: {
         isUpdateAvailable?: boolean;
         updateInfo?: { version?: string; files?: Array<{ sha512?: string; size?: number }> };
       } | null;
-      if (!result?.isUpdateAvailable) return null;
+      // A missing APPIMAGE makes AppImageUpdater return null and log nothing the app can see.
+      if (result == null) {
+        throw new Error(
+          input.kind === "appimage"
+            ? "The update check did not run because the AppImage path was not available."
+            : "The update check did not run.",
+        );
+      }
+      if (!result.isUpdateAvailable) return null;
       const version = result.updateInfo?.version;
       const file = result.updateInfo?.files?.[0];
       const size = file?.size;
@@ -423,6 +437,49 @@ function downloadWith(updater: DesktopUpdaterHandle, token: CancellationToken): 
 function spawnAppImage(file: string): void {
   const child = spawn(file, [], { detached: true, stdio: "ignore" });
   child.unref();
+}
+
+/**
+ * Writes checking, available, not-available, download progress, downloaded, and error.
+ * Also forwards electron-updater's logger, which is where a missing APPIMAGE is reported.
+ */
+function bindUpdaterLog(updater: DesktopUpdaterHandle, log: UpdaterLog | undefined): void {
+  if (!log) return;
+  const target = updater as DesktopUpdaterHandle & {
+    on?: (event: string, listener: (...args: unknown[]) => void) => void;
+    logger?: { info(message?: unknown): void; warn(message?: unknown): void; error(message?: unknown): void } | null;
+  };
+  if ("logger" in updater) target.logger = updaterLogger(log);
+  if (typeof target.on !== "function") return;
+  target.on("checking-for-update", () => log("info", "updater checking"));
+  target.on("update-available", (info) => log("info", "updater available", versionExtra(info)));
+  target.on("update-not-available", (info) => log("info", "updater not-available", versionExtra(info)));
+  target.on("download-progress", (progress) => log("info", "updater download progress", percentExtra(progress)));
+  target.on("update-downloaded", (info) => log("info", "updater downloaded", versionExtra(info)));
+  target.on("error", (err) => log("error", "updater error", { message: redactError(err) }));
+}
+
+function updaterLogger(log: UpdaterLog): { info(message?: unknown): void; warn(message?: unknown): void; error(message?: unknown): void } {
+  const write = (level: "info" | "warn" | "error", message?: unknown) => {
+    const text = typeof message === "string" ? message : message == null ? "" : String(message);
+    if (!text) return;
+    log(level, `updater ${text}`);
+  };
+  return {
+    info: (message) => write("info", message),
+    warn: (message) => write("warn", message),
+    error: (message) => write("error", message),
+  };
+}
+
+function versionExtra(info: unknown): Record<string, unknown> | undefined {
+  const row = jsonObject(info);
+  return row && typeof row.version === "string" ? { version: row.version } : undefined;
+}
+
+function percentExtra(progress: unknown): Record<string, unknown> | undefined {
+  const row = jsonObject(progress);
+  return row && typeof row.percent === "number" ? { percent: row.percent } : undefined;
 }
 
 async function openElectronUpdater(kind: "appimage" | "nsis", app: UpdaterApp, feed: UpdateFeed): Promise<DesktopUpdaterHandle> {

@@ -205,10 +205,126 @@ describe("update session", () => {
     const extractedScreen = await extracted.startup();
     expect(extractedScreen.mode).toBe("inactive");
     expect(extractedScreen.message).toMatch(/Extract-and-run/);
+    expect(extractedScreen.message).toMatch(/could not find its AppImage/);
+    expect(extractedScreen.message).toMatch(/release page/);
     expect(extractedScreen.releaseUrl).toBe(UPDATE_RELEASE_PAGE);
     expect(extractedScreen.canRestart).toBe(false);
     await extracted.restart();
     expect(extractedScreen.canRestart).toBe(false);
+  });
+});
+
+describe("update feedback", () => {
+  it("shows checking, the result, and the error text, and writes each one to the log", async () => {
+    const seen: string[] = [];
+    const logs: string[] = [];
+    const fake = fakeTransport(offer());
+    const session = createUpdateSession({
+      version: CURRENT,
+      mode: { kind: "appimage" },
+      live: quietStream,
+      auto: () => true,
+      setAuto: () => undefined,
+      onChange: (screen) => seen.push(screen.message),
+      log: (level, message, extra) => logs.push(`${level} ${message} ${extra?.version ?? extra?.message ?? ""}`.trim()),
+    });
+    session.use(fake.transport);
+    const found = await session.check();
+    expect(seen).toContain("Checking…");
+    expect(found.phase).toBe("available");
+    expect(found.message).toMatch(/^Update available\./);
+    expect(logs).toContain("info updater checking");
+    expect(logs).toContain("info updater available 0.19.0");
+
+    const downloaded = await session.download();
+    expect(seen).toContain("Downloading…");
+    expect(downloaded.message).toBe("Ready, restart to update.");
+    expect(downloaded.canRestart).toBe(true);
+    expect(logs).toContain("info updater downloaded 0.19.0");
+
+    const current = fakeTransport(offer());
+    current.transport.check = async () => null;
+    const quiet = createUpdateSession({
+      version: CURRENT,
+      mode: { kind: "appimage" },
+      live: quietStream,
+      auto: () => false,
+      setAuto: () => undefined,
+      log: (level, message) => logs.push(`${level} ${message}`),
+    });
+    quiet.use(current.transport);
+    expect((await quiet.check()).message).toBe("Up to date.");
+    expect(logs).toContain("info updater not-available");
+
+    const broken = fakeTransport(offer());
+    broken.transport.check = async () => {
+      throw new Error("APPIMAGE env is not defined");
+    };
+    const failed = createUpdateSession({
+      version: CURRENT,
+      mode: { kind: "appimage" },
+      live: quietStream,
+      auto: () => false,
+      setAuto: () => undefined,
+      log: (level, message, extra) => logs.push(`${level} ${message} ${extra?.message ?? ""}`.trim()),
+    });
+    failed.use(broken.transport);
+    const error = await failed.check();
+    expect(error.phase).toBe("error");
+    expect(error.message).toBe("APPIMAGE env is not defined");
+    expect(logs).toContain("error updater error APPIMAGE env is not defined");
+
+    const early = createUpdateSession({
+      version: CURRENT,
+      mode: { kind: "appimage" },
+      live: quietStream,
+      auto: () => false,
+      setAuto: () => undefined,
+    });
+    early.use(fakeTransport(offer()).transport);
+    const refused = await early.restart();
+    expect(refused.message).toBe("Restart waits until the download has been checked.");
+    expect(refused.canRestart).toBe(false);
+
+    const installing = fakeTransport(offer());
+    installing.transport.install = async () => {
+      installing.calls.install += 1;
+      throw new Error("The previous AppImage could not be written. Restart was refused.");
+    };
+    const restart = sessionFor(quietStream(), installing.transport);
+    await restart.check();
+    await restart.download();
+    const held = await restart.restart();
+    expect(held.phase).toBe("ready");
+    expect(held.message).toMatch(/previous AppImage/);
+    expect(installing.calls.install).toBe(1);
+  });
+
+  it("puts the status line on the settings page for each update result", async () => {
+    const settings = await new SettingsStore(tempDir("cleric-update-status-")).update({
+      twitchChannel: "examplechannel",
+      twitchClientId: "client1234567890",
+    });
+    for (const message of [
+      "Checking…",
+      "Up to date.",
+      "Update available. 0.20.0 is ready to download. Download waits for a click.",
+      "Downloading…",
+      "Ready, restart to update.",
+      "The update check did not run because the AppImage path was not available.",
+    ]) {
+      const html = render(settings, presentUpdate({
+        version: CURRENT,
+        mode: { kind: "appimage" },
+        phase: "idle",
+        remoteVersion: null,
+        message,
+        autoCheck: true,
+        live: quietStream(),
+      }));
+      const status = html.slice(html.indexOf('data-testid="settings-update-status"'), html.indexOf("</p>", html.indexOf('data-testid="settings-update-status"')));
+      expect(status).toContain(message);
+    }
   });
 });
 
@@ -294,6 +410,21 @@ describe("update transport", () => {
     await transport.install(got, quietStream());
     expect(installed).toBe(1);
     expect(remembered).toEqual([CURRENT]);
+  });
+
+  it("does not treat a disabled AppImage check as up to date", async () => {
+    const transport = updateTransport({
+      kind: "appimage",
+      version: CURRENT,
+      appImage: null,
+      quit: () => undefined,
+      updater: updaterStub({
+        check: async () => null,
+        download: async () => [],
+        install: () => undefined,
+      }),
+    });
+    await expect(transport.check()).rejects.toThrow(/AppImage path was not available/);
   });
 });
 
@@ -429,6 +560,7 @@ describe("update settings", () => {
     });
     const extractedHtml = render(settings, extracted);
     expect(extractedHtml).toContain("Extract-and-run");
+    expect(extractedHtml).toContain("could not find its AppImage");
     expect(extractedHtml).toContain("Open the release");
     expect(extractedHtml).not.toContain("Restart and update");
 

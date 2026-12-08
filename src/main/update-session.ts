@@ -4,7 +4,8 @@
  * and it does not choose a feed URL.
  */
 
-import { verifyUpdateBytes, type UpdateDownload, type UpdateTransport } from "./app-updater";
+import { verifyUpdateBytes, type UpdateDownload, type UpdateTransport, type UpdaterLog } from "./app-updater";
+import { redactError } from "../shared/redact";
 import {
   finishQuit,
   presentUpdate,
@@ -26,6 +27,8 @@ export function createUpdateSession(input: {
   /** The version the last Windows update replaced. Null until that file exists. */
   previousRelease?: () => string | null;
   onChange?: (screen: UpdateScreen) => void;
+  /** App log. A check, a result, and an error are written here as well as shown. */
+  log?: UpdaterLog;
 }): {
   screen(): UpdateScreen;
   arm(ready: Promise<void>): void;
@@ -81,6 +84,15 @@ export function createUpdateSession(input: {
     return view();
   }
 
+  function note(level: "info" | "warn" | "error", text: string, extra?: Record<string, unknown>): void {
+    input.log?.(level, text, extra);
+  }
+
+  function failureText(err: unknown, fallback: string): string {
+    const text = redactError(err).trim();
+    return text || fallback;
+  }
+
   function look(): Promise<UpdateScreen> {
     if (phase === "downloading") return Promise.resolve(view());
     if (flight) return flight;
@@ -94,13 +106,18 @@ export function createUpdateSession(input: {
     const blocked = updateBlockedReason(input.live());
     if (!installableMode()) return refuse(input.mode.kind === "manual-dmg" || input.mode.kind === "inactive" ? input.mode.reason : "This platform has no updater.");
     if (blocked) return refuse(blocked);
-    if (!transport) return refuse("The update check is not available.", "error");
+    if (!transport) {
+      const text = "The update check is not available.";
+      note("error", "updater error", { message: text });
+      return refuse(text, "error");
+    }
     if (download) {
       transport.discard(download.file);
       download = null;
     }
     phase = "checking";
-    message = "Checking for updates.";
+    message = "Checking…";
+    note("info", "updater checking");
     publish();
     try {
       const found = await transport.check();
@@ -109,16 +126,20 @@ export function createUpdateSession(input: {
       if (!found) {
         remoteVersion = null;
         offer = null;
-        return refuse("This copy is current.", "current");
+        note("info", "updater not-available");
+        return refuse("Up to date.", "current");
       }
       remoteVersion = found.version;
       offer = { sha512: found.sha512, size: found.size };
       phase = "available";
-      message = `${found.version} is available. Download waits for a click.`;
+      message = `Update available. ${found.version} is ready to download. Download waits for a click.`;
+      note("info", "updater available", { version: found.version });
       publish();
       return view();
-    } catch {
-      return refuse("The update check did not finish.", "error");
+    } catch (err) {
+      const text = failureText(err, "The update check did not finish.");
+      note("error", "updater error", { message: text });
+      return refuse(text, "error");
     }
   }
 
@@ -155,7 +176,7 @@ export function createUpdateSession(input: {
       const current = transport;
       const expected = offer;
       phase = "downloading";
-      message = "Downloading.";
+      message = "Downloading…";
       publish();
       try {
         const got = await current.download((stop) => {
@@ -171,33 +192,46 @@ export function createUpdateSession(input: {
         if (problem || got.sha512 !== expected.sha512 || got.size !== expected.size) {
           current.discard(got.file);
           download = null;
-          return refuse(problem ?? "That download does not match the published file.", "error");
+          const text = problem ?? "That download does not match the published file.";
+          note("error", "updater error", { message: text });
+          return refuse(text, "error");
         }
         download = got;
         phase = "ready";
-        message = `${remoteVersion ?? "The update"} is downloaded. Restart and update waits for a click.`;
+        message = "Ready, restart to update.";
+        note("info", "updater downloaded", remoteVersion ? { version: remoteVersion } : undefined);
         publish();
         return view();
-      } catch {
+      } catch (err) {
         stopDownload = null;
         const live = updateBlockedReason(input.live());
         if (live) return refuse(`${live} The download was cancelled.`, "available");
+        const text = failureText(err, "The download did not finish.");
+        note("error", "updater error", { message: text });
         current.discard(download?.file ?? null);
         download = null;
-        return refuse("The download did not finish.", "available");
+        return refuse(text, "available");
       }
     },
     async restart() {
       const blocked = updateBlockedReason(input.live());
       if (!installableMode()) return refuse(input.mode.kind === "inactive" || input.mode.kind === "manual-dmg" ? input.mode.reason : "This platform has no updater.");
       if (blocked) return refuse(blocked);
-      if (phase !== "ready" || !download || !transport) return refuse("Restart waits until the download has been checked.");
+      if (phase !== "ready" || !download || !transport) {
+        const text = "Restart waits until the download has been checked.";
+        note("error", "updater error", { message: text });
+        return refuse(text);
+      }
       const file = download;
+      message = "Restarting to update.";
+      publish();
       try {
         await transport.install(file, input.live());
         return view();
-      } catch {
-        return refuse("The update was not installed. This copy is unchanged.", "ready");
+      } catch (err) {
+        const text = failureText(err, "The update was not installed. This copy is unchanged.");
+        note("error", "updater error", { message: text });
+        return refuse(text, "ready");
       }
     },
     async setAutoCheck(on) {
