@@ -1,19 +1,11 @@
 import path from "node:path";
+import type { McpAuditView } from "../shared/mcp";
 import { MCP_AUDIT_CAP } from "../shared/mcp-policy";
 import { scrubPublicText } from "../shared/event-frame";
 import { readJson, writePrivateJson } from "../shared/private-file";
 
-export type McpAuditResult = "ok" | "error" | "denied" | "timed out";
-export type McpAuditConfirm = "skipped" | "allowed" | "denied" | "timed out" | "none";
-
-export interface McpAuditEntry {
-  at: number;
-  label: string;
-  tool: string;
-  summary: string;
-  result: McpAuditResult;
-  confirm: McpAuditConfirm;
-}
+export type McpAuditEntry = McpAuditView;
+export type McpAuditConfirm = McpAuditView["confirm"];
 
 /**
  * The last 200 write entries, in the config dir, mode 0600.
@@ -43,10 +35,20 @@ export class McpAudit {
       result: entry.result,
       confirm: entry.confirm,
     };
-    this.entries.push(next);
-    if (this.entries.length > MCP_AUDIT_CAP) this.entries.splice(0, this.entries.length - MCP_AUDIT_CAP);
-    const snapshot = this.entries.map((item) => ({ ...item }));
-    this.writing = this.writing.then(() => writePrivateJson(this.file, { version: 1, entries: snapshot }));
+    this.writing = this.writing.then(() => {
+      this.entries.push(next);
+      if (this.entries.length > MCP_AUDIT_CAP) this.entries.splice(0, this.entries.length - MCP_AUDIT_CAP);
+      return writePrivateJson(this.file, { version: 1, entries: this.entries.map((item) => ({ ...item })) });
+    });
+    return this.writing;
+  }
+
+  /** Drop every row. Settings is the only caller. */
+  clear(): Promise<void> {
+    this.writing = this.writing.then(() => {
+      this.entries = [];
+      return writePrivateJson(this.file, { version: 1, entries: [] });
+    });
     return this.writing;
   }
 }

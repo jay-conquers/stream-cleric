@@ -193,6 +193,35 @@ The speech slider is on the TTS tab. It sets built-in speech on `/overlay`. Gain
 
 Sound Timers are a separate tab. Each timer plays one of its files at random, only while Twitch, YouTube, or Kick is confirmed live. The wait after a sound, and the random wait after that, are set in minutes (0.5 is 30 seconds). Live sounds play through `/overlay` (and through `/overlay/alerts` if that source is the one you already added), at the volume set on the Sound Timers tab. That volume does not change redeem alerts, speech, or the chat chime. Test plays in Stream Cleric at the same volume and does not also play on the overlay. The timers are saved in `sound-timers.json`. An older install with no such file loads with none.
 
+## Assistants
+
+Settings → Assistants lets a program on this computer read the stream and, when you allow it, act on it. The address is `http://127.0.0.1:<overlay port>/mcp`. The overlay port is 4777 unless you changed it. Nothing answers until **Allow an assistant on this computer** is on.
+
+Generate a token on that screen. It is shown once. Category grants, **Act without asking**, and **Don't ask for this** are checkboxes on that token. You do not edit the token file.
+
+Live tools ask in the app before they run: post in chat, show a layout, test a redeem, and run a saved action. Local tools do not ask: test a sound timer, skip speech, skip the alert that is playing, and clear the alert queue. They are still listed under Recent assistant actions. Moderation, channel edits, and deletes stay hidden until that token's category is on, and each of those still asks until **Don't ask for this** is on for that category. **Act without asking** skips the confirmation for live tools and for every granted category. Logout, reading token files, installing a package, and changing the OBS program scene are refused.
+
+Recent assistant actions is the last 200 of those calls, newest first. Clear removes them. You can filter the list by token, tool, or outcome.
+
+An assistant that only speaks on its standard input can run `scripts/mcp-stdio.mjs` from a checkout of this repo. The script does not listen. It forwards to the address above. Set `STREAM_CLERIC_MCP_TOKEN` in the environment, or `STREAM_CLERIC_MCP_TOKEN_FILE` to a file that is mode `0600`. Do not pass the token as an argument. Set `STREAM_CLERIC_MCP_PORT` when the overlay port is not 4777.
+
+```json
+{
+  "mcpServers": {
+    "stream-cleric": {
+      "command": "node",
+      "args": ["scripts/mcp-stdio.mjs"],
+      "env": {
+        "STREAM_CLERIC_MCP_TOKEN": "the token Settings showed once",
+        "STREAM_CLERIC_MCP_PORT": "4777"
+      }
+    }
+  }
+}
+```
+
+That block belongs in the assistant's own config. The token stays in the environment. It is not written into Stream Cleric's files.
+
 ## Build from source
 
 Node.js 22 and Python 3. Python's standard library resizes the PNGs in `build/brand` during the build. No image library is required. The first package step needs network access so Electron can download.

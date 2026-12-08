@@ -737,6 +737,13 @@ img { max-width: 100%; }
 .register ol, .scope-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 .scope-list { list-style: none; padding: 0; }
 .scope-list li { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; align-items: baseline; }
+.mcp-token { grid-template-columns: 1fr; gap: 8px; }
+.mcp-token-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; }
+.mcp-grant { display: grid; gap: 4px; margin-left: 12px; }
+.mcp-audit { display: grid; gap: 8px; }
+.mcp-audit h4 { margin: 0; }
+.mcp-audit-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.mcp-audit .scope-list li { grid-template-columns: max-content max-content max-content minmax(0, 1fr); }
 .scope-list code { white-space: nowrap; }
 .settings-block > .ghost { justify-self: start; }
 code {

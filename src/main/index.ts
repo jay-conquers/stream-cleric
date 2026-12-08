@@ -894,6 +894,20 @@ function registerIpc(runtime: Runtime): void {
       return runtime.mcpRevoke(id);
     }),
   );
+  ipcMain.handle("app:mcp-grants", (_event, id: unknown, patch: unknown) =>
+    guard(() => {
+      if (typeof id !== "string" || !id.trim()) throw new Error("That token is already revoked.");
+      return runtime.mcpSetGrants(id, patch);
+    }),
+  );
+  ipcMain.handle("app:mcp-opt-out", (_event, id: unknown, patch: unknown) =>
+    guard(() => {
+      if (typeof id !== "string" || !id.trim()) throw new Error("That token is already revoked.");
+      return runtime.mcpSetOptOut(id, patch);
+    }),
+  );
+  ipcMain.handle("app:mcp-audit", () => runtime.mcpAudit());
+  ipcMain.handle("app:mcp-audit-clear", () => guard(() => runtime.mcpAuditClear()));
   ipcMain.handle("app:chat-sound-pick", () =>
     guard(async () => {
       const result = await dialog.showOpenDialog({

@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { McpSettings } from "../src/renderer/components/McpSettings";
-import type { McpPublicState } from "../src/shared/mcp";
+import { MCP_ACT_WARNING, defaultMcpGrants, defaultMcpOptOut, nextMcpOptOut, type McpAuditView, type McpPublicState } from "../src/shared/mcp";
 import type { StreamClericApi } from "../src/shared/api";
 
 describe("assistant token settings", () => {
@@ -32,14 +32,21 @@ describe("assistant token settings", () => {
         return state;
       },
       mcpGenerate: async (label: string) => {
-        state = { enabled: state.enabled, tokens: [...state.tokens, { id: "tok-1", label, createdAt: 1 }] };
+        state = {
+          enabled: state.enabled,
+          tokens: [...state.tokens, { id: "tok-1", label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut() }],
+        };
         return { secret, state };
       },
       mcpRevoke: async (id: string) => {
         state = { ...state, tokens: state.tokens.filter((token) => token.id !== id) };
         return state;
       },
-    } as StreamClericApi;
+      mcpSetGrants: async () => state,
+      mcpSetOptOut: async () => state,
+      mcpAudit: async () => [],
+      mcpAuditClear: async () => [],
+    } as unknown as StreamClericApi;
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -73,5 +80,79 @@ describe("assistant token settings", () => {
     });
     expect(host.textContent).toContain("No tokens yet.");
     expect(host.textContent).not.toContain(secret);
+  });
+
+  it("writes the opt-out and the category grant, and filters the audit list", async () => {
+    let state: McpPublicState = {
+      enabled: true,
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut() }],
+    };
+    const grants: unknown[] = [];
+    const optOuts: unknown[] = [];
+    let audit: McpAuditView[] = [
+      { at: 2, label: "Cursor", tool: "chat_send", summary: "post", result: "ok", confirm: "allowed" },
+      { at: 1, label: "Claude", tool: "moderate_ban", summary: "ban", result: "denied", confirm: "denied" },
+    ];
+    window.streamCleric = {
+      mcpState: async () => state,
+      mcpSetEnabled: async () => state,
+      mcpGenerate: async () => ({ secret: "", state }),
+      mcpRevoke: async () => state,
+      mcpSetGrants: async (id: string, patch: { moderation?: boolean }) => {
+        grants.push({ id, patch });
+        const token = state.tokens[0];
+        if (!token) return state;
+        state = { ...state, tokens: [{ ...token, grants: { ...token.grants, ...patch } }] };
+        return state;
+      },
+      mcpSetOptOut: async (id: string, patch: Parameters<typeof nextMcpOptOut>[1]) => {
+        optOuts.push({ id, patch });
+        const token = state.tokens[0];
+        if (!token) return state;
+        state = { ...state, tokens: [{ ...token, optOut: nextMcpOptOut(token.optOut, patch) }] };
+        return state;
+      },
+      mcpAudit: async () => audit,
+      mcpAuditClear: async () => {
+        audit = [];
+        return audit;
+      },
+    } as unknown as StreamClericApi;
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(createElement(McpSettings, { overlayPort: 4777 }));
+    });
+    expect(host.textContent).toContain(MCP_ACT_WARNING);
+    expect(host.textContent).toContain("post");
+    expect(host.textContent).toContain("ban");
+    await act(async () => {
+      host?.querySelector<HTMLInputElement>("#settings-mcp-act-tok-1")?.click();
+    });
+    expect(optOuts).toEqual([{ id: "tok-1", patch: { actWithoutAsking: true } }]);
+    expect(host.querySelector<HTMLInputElement>("#settings-mcp-skip-moderation-tok-1")?.checked).toBe(true);
+    expect(host.querySelector<HTMLInputElement>("#settings-mcp-skip-channel-tok-1")?.checked).toBe(true);
+    expect(host.querySelector<HTMLInputElement>("#settings-mcp-skip-deletes-tok-1")?.checked).toBe(true);
+    expect(grants).toEqual([]);
+    await act(async () => {
+      host?.querySelector<HTMLInputElement>("#settings-mcp-grant-moderation-tok-1")?.click();
+    });
+    expect(grants).toEqual([{ id: "tok-1", patch: { moderation: true } }]);
+    const tool = host.querySelector<HTMLSelectElement>("#settings-mcp-audit-tool");
+    await act(async () => {
+      if (!tool) return;
+      tool.value = "chat_send";
+      tool.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const rows = [...(host.querySelectorAll("[data-testid='settings-mcp-audit-row']"))];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.textContent).toContain("chat_send");
+    expect(rows[0]?.textContent).not.toContain("moderate_ban");
+    await act(async () => {
+      host?.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-audit-clear']")?.click();
+    });
+    expect(host.textContent).toContain("No assistant actions yet.");
+    expect(host.querySelectorAll("[data-testid='settings-mcp-audit-row']")).toHaveLength(0);
   });
 });
