@@ -45,8 +45,6 @@
   --stage: #0A1024;
   --checker: #1C2C54;
   --checker-base: #121C3C;
-  --save-bg: #16213F;
-  --save-text: #A9B8D6;
   --platform-twitch: #c4a3ff;
   --platform-youtube: #ff8b8b;
   --ok-ink: #3dd68c;
@@ -106,8 +104,6 @@
   --stage: #E4EAF4;
   --checker: #E4EAF4;
   --checker-base: #FFFFFF;
-  --save-bg: #FFFFFF;
-  --save-text: #4A5E88;
   --platform-twitch: #6941b5;
   --platform-youtube: #c23030;
   --ok-ink: #146b3a;
@@ -170,7 +166,6 @@ img { max-width: 100%; }
   gap: 8px;
   color: var(--muted);
 }
-.boot-mark, .boot-logo { width: 42px; height: 42px; }
 .boot-logo { width: min(240px, 72%); height: auto; }
 .hint { color: var(--muted); font-size: 12px; display: block; margin-top: 6px; }
 
@@ -706,32 +701,6 @@ img { max-width: 100%; }
 }
 .settings-nav a:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .settings-save { display: grid; gap: 8px; }
-.settings-save-button {
-  width: 100%;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--save-bg);
-  color: var(--save-text);
-  font-weight: 700;
-  padding: 9px 10px;
-}
-.settings-nav .settings-save-button:disabled {
-  opacity: 1;
-  background: var(--save-bg);
-  color: var(--save-text);
-  border-color: var(--line);
-}
-.settings-save-button.is-dirty {
-  background: var(--accent);
-  border-color: var(--accent-deep);
-  color: var(--on-accent);
-}
-.settings-save-button.is-dirty:hover:not(:disabled) { background: var(--accent-deep); }
-.settings-nav .settings-save-button.is-dirty:disabled {
-  opacity: 0.72;
-  background: var(--accent);
-  color: var(--on-accent);
-}
 .settings-save .form-error,
 .settings-save .saved { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .settings .output-device { display: grid; gap: 6px; }
@@ -761,17 +730,6 @@ img { max-width: 100%; }
 }
 .settings-section:focus { outline: none; }
 .settings-section:focus-visible { outline: 2px solid var(--link); outline-offset: 4px; }
-.settings-savebar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-top: 16px;
-  padding: 12px 0 0;
-  border-top: 1px solid var(--line);
-}
-.settings-savebar .form-error,
-.settings-savebar .count { margin: 0; flex: 1 1 100%; }
 .settings header p, .account p, .register p { color: var(--muted); }
 .register ol, .scope-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 .scope-list { list-style: none; padding: 0; }
@@ -1043,8 +1001,6 @@ label.check-row {
 .timer-editor { display: grid; gap: 8px; padding: 8px 0 12px; border-bottom: 1px solid var(--line); }
 .bot-card h3, .bot-card p { margin: 0; }
 .bot-card textarea, .bot-page input, .bot-page select { width: 100%; border: 1px solid var(--line); background: var(--input); border-radius: 10px; padding: 8px 10px; }
-.overlay-url { display: flex; gap: 8px; align-items: center; min-width: 0; max-width: 100%; flex: 1 1 220px; }
-.overlay-url code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .redeem-bar { min-width: 0; }
 .overlay-layout {
   min-width: 0;
