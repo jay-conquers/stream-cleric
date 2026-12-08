@@ -1,0 +1,918 @@
+/**
+ * Ask AI gate. A pure function over a profile, a chat line, and the pending list.
+ * The desk calls the provider, the speech engine, and the bot only after this says accept.
+ * The API key is not a field on the profile. It stays in the private store.
+ */
+
+import { brand } from "./brand";
+import { scrubPublicText } from "./event-frame";
+import { LIVE_VALUE_KEYS, type LiveValueKey } from "./live-snapshot";
+import { redact } from "./redact";
+import { sanitizeEventText } from "./stream-event";
+
+export const ASK_FILE_VERSION = 1;
+export const ASK_NEWER_MESSAGE = `This Ask file was written by a newer ${brand.displayName}.`;
+export const XAI_CHAT_COMPLETIONS = "https://api.x.ai/v1/chat/completions";
+
+export const SAMPLE_PERSONA = [
+  "You are a co-host on a live stream. Answer the viewer's question in about 40 words.",
+  "Be clear and friendly. The stream is currently {current_game}.",
+  "Do not claim you can run commands, open files, or change the stream.",
+  "If you do not know, say so in one sentence.",
+].join("\n");
+
+export const DEFAULT_INTRO = "{name} asks, {question}.";
+export const DEFAULT_GAME_FALLBACK = "a game";
+export const DEFAULT_CANNED = ["I can answer a question. I can't run commands on this computer."];
+export const DEFAULT_PREFILTER = ["sudo", "rm -rf", "shutdown", "/etc/", "/usr/", "~/", "../", "/[a-z]:[\\\\/]/"];
+
+const LIVE_KEYS = new Set<string>(LIVE_VALUE_KEYS);
+const CHAT_LIMIT: Record<AskPlatform, number> = { twitch: 450, youtube: 200, kick: 500 };
+const SECRET_FIELDS = new Set(["apikey", "api_key", "key", "token", "secret", "authorization", "xai_api_key", "openai_api_key"]);
+
+export type AskPlatform = "twitch" | "youtube" | "kick";
+export type AskAudience = "everyone" | "subs" | "mods";
+export type AskOutput = "audio" | "chat" | "both";
+export type AskPreset = "xai" | "custom";
+
+export interface AskRegular {
+  name: string;
+  aliases: string[];
+}
+
+export interface AskNameRow {
+  from: string;
+  to: string;
+}
+
+export interface AskVariable {
+  key: string;
+  weight: number;
+  hint: string;
+}
+
+export interface AskPrices {
+  promptPerMillion: number | null;
+  completionPerMillion: number | null;
+  reasoningPerMillion: number | null;
+}
+
+export interface AskProfile {
+  id: string;
+  enabled: boolean;
+  command: string;
+  platforms: AskPlatform[];
+  audience: AskAudience;
+  cooldownMs: number;
+  userCooldownMs: number;
+  pendingCap: number;
+  maxQuestionChars: number;
+  output: AskOutput;
+  introTemplate: string;
+  chatTemplate: string;
+  cardShowAnswer: boolean;
+  cardX: number;
+  cardY: number;
+  volume: number | null;
+  gainDb: number | null;
+  piperVoice: string;
+  preset: AskPreset;
+  baseUrl: string;
+  model: string;
+  reasoningEffort: string;
+  maxOutputTokens: number;
+  /** Custom presets send max_tokens until the streamer selects the newer field. xAI always sends max_completion_tokens. */
+  useMaxCompletionTokens: boolean;
+  answerWords: number;
+  timeoutMs: number;
+  retries: number;
+  errorAnswer: string;
+  blockedAnswer: string;
+  persona: string;
+  gameFallback: string;
+  gameNames: AskNameRow[];
+  liveContext: LiveValueKey[];
+  regulars: AskRegular[];
+  varietyCount: number;
+  avoidPhrases: string[];
+  variables: AskVariable[];
+  prefilter: string[];
+  cannedLines: string[];
+  blockedWords: string[];
+  credit: number | null;
+  warnAt: number | null;
+  prices: AskPrices;
+  logEnabled: boolean;
+  captureEnabled: boolean;
+  captureSec: number;
+  /** When on, a question is skipped once the local estimate reaches warnAt. The estimate itself never stops a question. */
+  stopAtWarn: boolean;
+}
+
+export interface AskFile {
+  v: typeof ASK_FILE_VERSION;
+  profiles: AskProfile[];
+}
+
+export type AskFileRead = { status: "ready"; file: AskFile } | { status: "newer"; message: string };
+
+export interface AskChatLine {
+  platform: AskPlatform | "test";
+  text: string;
+  displayName: string;
+  login: string;
+  userId: string;
+  roles: readonly string[];
+  echo: boolean;
+}
+
+export interface AskPending {
+  id: string;
+  profileId: string;
+  userKey: string;
+  question: string;
+  displayName: string;
+  platform: AskChatLine["platform"];
+  at: number;
+}
+
+export interface AskReady extends AskPending {
+  answer: string;
+}
+
+export interface ProviderUsage {
+  promptTokens: number;
+  completionTokens: number;
+  reasoningTokens: number;
+}
+
+export interface AskMemory {
+  globalUntil: Record<string, number>;
+  userUntil: Record<string, number>;
+  pending: AskPending[];
+  ready: AskReady[];
+  lastCanned: Record<string, string>;
+  recentAnswers: Record<string, string[]>;
+  spent: Record<string, number>;
+  tokens: Record<string, ProviderUsage>;
+}
+
+export type AskSkipReason =
+  | "empty"
+  | "too-long"
+  | "queue-full"
+  | "cooldown"
+  | "user-cooldown"
+  | "audience"
+  | "prefilter"
+  | "blocked"
+  | "spend";
+
+export type AskDecision =
+  | { type: "ignore"; memory: AskMemory }
+  | { type: "skip"; reason: AskSkipReason; memory: AskMemory; speak: string }
+  | { type: "accept"; memory: AskMemory; pending: AskPending; question: string };
+
+export interface ProviderOutcome {
+  retry: boolean;
+  refundUser: boolean;
+  speak: "error" | "blocked" | "none";
+  status: "" | "auth" | "refusal";
+}
+
+export interface AskSpeechPlan {
+  intro: string;
+  answer: string;
+  cardName: string;
+  cardQuestion: string;
+  cardAnswer: string;
+  cardX: number;
+  cardY: number;
+  volume: number | null;
+  gainDb: number | null;
+  voice: string;
+}
+
+export interface AskOutputPlan {
+  speech: AskSpeechPlan | null;
+  chat: { text: string; post: boolean } | null;
+}
+
+export interface AskLogRecord {
+  time: string;
+  profileId: string;
+  platform: string;
+  displayName: string;
+  result: string;
+  latencyMs?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  reasoningTokens?: number;
+  cost?: number | null;
+  question?: string;
+  answer?: string;
+}
+
+export function emptyAskMemory(): AskMemory {
+  return {
+    globalUntil: {},
+    userUntil: {},
+    pending: [],
+    ready: [],
+    lastCanned: {},
+    recentAnswers: {},
+    spent: {},
+    tokens: {},
+  };
+}
+
+export function newAskProfile(id: string): AskProfile {
+  return {
+    id: commandName(id) || "ask",
+    enabled: true,
+    command: "ask",
+    platforms: ["twitch", "youtube"],
+    audience: "everyone",
+    cooldownMs: 10_000,
+    userCooldownMs: 120_000,
+    pendingCap: 5,
+    maxQuestionChars: 400,
+    output: "audio",
+    introTemplate: DEFAULT_INTRO,
+    chatTemplate: "",
+    cardShowAnswer: false,
+    cardX: 50,
+    cardY: 8,
+    volume: null,
+    gainDb: null,
+    piperVoice: "",
+    preset: "xai",
+    baseUrl: XAI_CHAT_COMPLETIONS,
+    model: "",
+    reasoningEffort: "",
+    maxOutputTokens: 256,
+    useMaxCompletionTokens: true,
+    answerWords: 40,
+    timeoutMs: 45_000,
+    retries: 1,
+    errorAnswer: "",
+    blockedAnswer: "",
+    persona: SAMPLE_PERSONA,
+    gameFallback: DEFAULT_GAME_FALLBACK,
+    gameNames: [],
+    liveContext: ["twitch.game"],
+    regulars: [],
+    varietyCount: 5,
+    avoidPhrases: [],
+    variables: [],
+    prefilter: [...DEFAULT_PREFILTER],
+    cannedLines: [...DEFAULT_CANNED],
+    blockedWords: [],
+    credit: null,
+    warnAt: null,
+    prices: { promptPerMillion: null, completionPerMillion: null, reasoningPerMillion: null },
+    logEnabled: false,
+    captureEnabled: false,
+    captureSec: 60,
+    stopAtWarn: false,
+  };
+}
+
+/** A newer file is refused whole. Callers keep the bytes on disk. */
+export function normalizeAskFile(raw: unknown): AskFileRead {
+  if (raw == null || raw === "") return { status: "ready", file: { v: ASK_FILE_VERSION, profiles: [] } };
+  const row = asRecord(raw);
+  if (!row) return { status: "ready", file: { v: ASK_FILE_VERSION, profiles: [] } };
+  if ("v" in row && (typeof row.v !== "number" || !Number.isInteger(row.v) || row.v > ASK_FILE_VERSION)) {
+    return { status: "newer", message: ASK_NEWER_MESSAGE };
+  }
+  const profiles = Array.isArray(row.profiles) ? row.profiles.map(normalizeProfile).filter((item): item is AskProfile => item !== null) : [];
+  return { status: "ready", file: { v: ASK_FILE_VERSION, profiles } };
+}
+
+export function askAudienceAllows(audience: AskAudience, platform: string, roles: readonly string[]): boolean {
+  const lowered = roles.map((role) => role.toLowerCase());
+  if (lowered.includes("broadcaster") || lowered.includes("owner")) return true;
+  if (audience === "everyone") return true;
+  if (audience === "mods") return lowered.includes("mod");
+  const subscriber = lowered.includes("sub") || lowered.includes("member");
+  if (platform === "youtube") return subscriber || lowered.includes("mod");
+  return subscriber || lowered.includes("vip") || lowered.includes("mod");
+}
+
+export function considerAsk(
+  profile: AskProfile,
+  chat: AskChatLine,
+  memory: AskMemory,
+  now: number,
+  options: { blockedWords?: readonly string[]; random?: () => number; skipCommand?: boolean } = {},
+): AskDecision {
+  if (!profile.enabled) return { type: "ignore", memory };
+  if (chat.echo) return { type: "ignore", memory };
+  const split = splitCommand(chat.text);
+  const test = chat.platform === "test";
+  if (!options.skipCommand) {
+    if (split) {
+      if (split.command !== profile.command) return { type: "ignore", memory };
+    } else if (!test) {
+      return { type: "ignore", memory };
+    }
+  }
+  if (!test && !profile.platforms.includes(chat.platform as AskPlatform)) return { type: "ignore", memory };
+  if (!test && !askAudienceAllows(profile.audience, chat.platform, chat.roles)) {
+    return { type: "skip", reason: "audience", memory, speak: "" };
+  }
+  const question = askedQuestion(chat, profile, split, options.skipCommand === true);
+  if (!question) return { type: "skip", reason: "empty", memory, speak: "" };
+  if ([...question].length > profile.maxQuestionChars) {
+    return { type: "skip", reason: "too-long", memory, speak: profile.errorAnswer.trim() };
+  }
+  const waiting = memory.pending.filter((item) => item.profileId === profile.id);
+  if (waiting.length >= profile.pendingCap) return { type: "skip", reason: "queue-full", memory, speak: "" };
+  const who = userKey(chat);
+  if (!test) {
+    const globalUntil = memory.globalUntil[profile.id] ?? 0;
+    if (now < globalUntil) return { type: "skip", reason: "cooldown", memory, speak: "" };
+    const userUntil = memory.userUntil[pair(profile.id, who)] ?? 0;
+    if (now < userUntil) return { type: "skip", reason: "user-cooldown", memory, speak: "" };
+  }
+  const random = options.random ?? Math.random;
+  if (patternHits(question, profile.prefilter)) {
+    const speak = pickCanned(profile.cannedLines, memory.lastCanned[profile.id] ?? "", random);
+    return {
+      type: "skip",
+      reason: "prefilter",
+      memory: { ...memory, lastCanned: { ...memory.lastCanned, [profile.id]: speak } },
+      speak,
+    };
+  }
+  const blocked = [...profile.blockedWords, ...(options.blockedWords ?? [])];
+  if (wordHits(question, blocked)) {
+    return { type: "skip", reason: "blocked", memory, speak: profile.blockedAnswer.trim() };
+  }
+  if (profile.stopAtWarn && profile.warnAt !== null && (memory.spent[profile.id] ?? 0) >= profile.warnAt) {
+    return { type: "skip", reason: "spend", memory, speak: "" };
+  }
+  const pending: AskPending = {
+    id: pendingId(profile.id, who, now, memory.pending.length),
+    profileId: profile.id,
+    userKey: who,
+    question,
+    displayName: chat.displayName.trim() || chat.login.trim() || "someone",
+    platform: chat.platform,
+    at: now,
+  };
+  const globalUntil = test ? memory.globalUntil : { ...memory.globalUntil, [profile.id]: now + Math.max(0, profile.cooldownMs) };
+  const userUntil = test ? memory.userUntil : { ...memory.userUntil, [pair(profile.id, who)]: now + Math.max(0, profile.userCooldownMs) };
+  return {
+    type: "accept",
+    question,
+    pending,
+    memory: { ...memory, pending: [...memory.pending, pending], globalUntil, userUntil },
+  };
+}
+
+export function chatCompletionUrl(profile: AskProfile): string {
+  if (profile.preset === "xai") return XAI_CHAT_COMPLETIONS;
+  return profile.baseUrl.trim();
+}
+
+/** Chat completions body. The viewer text is the user turn. There is no tools field. */
+export function chatCompletionBody(profile: AskProfile, system: string, question: string): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    model: profile.model,
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: viewerTurn(question) },
+    ],
+  };
+  const limit = Math.max(1, Math.round(profile.maxOutputTokens));
+  if (profile.preset === "xai" || profile.useMaxCompletionTokens) body.max_completion_tokens = limit;
+  else body.max_tokens = limit;
+  const effort = profile.reasoningEffort.trim();
+  if (effort) body.reasoning_effort = effort;
+  return body;
+}
+
+export function viewerTurn(question: string): string {
+  return `The viewer asked: ${question}`;
+}
+
+export function buildSystemMessage(input: {
+  profile: AskProfile;
+  live: Readonly<Record<string, string>>;
+  viewerName: string;
+  roll: number;
+  recentAnswers?: readonly string[];
+}): string {
+  const roll = Math.min(0.999999, Math.max(0, input.roll));
+  const persona = (input.profile.persona.trim() || SAMPLE_PERSONA).replace(/\{([A-Za-z0-9_.]+)\}/g, (token, key: string) => {
+    if (key === "current_game") return currentGame(input.profile, input.live);
+    if (!LIVE_KEYS.has(key)) return token;
+    if (!input.profile.liveContext.includes(key as LiveValueKey)) return "";
+    const value = input.live[key];
+    return typeof value === "string" ? value : "";
+  });
+  const lines = [persona];
+  if (input.profile.regulars.length > 0) {
+    const listed = input.profile.regulars
+      .filter((person) => person.name.trim())
+      .map((person) => (person.aliases.length > 0 ? `${person.name} (${person.aliases.join(", ")})` : person.name));
+    if (listed.length > 0) lines.push(`Known regulars: ${listed.join(", ")}.`);
+  }
+  const known = regularName(input.profile.regulars, input.viewerName);
+  if (known) lines.push(`This viewer is ${known}.`);
+  const count = Math.max(0, Math.round(input.profile.varietyCount));
+  const remembered = count === 0 ? [] : (input.recentAnswers ?? []).slice(-count);
+  if (remembered.length > 0) {
+    lines.push("Recent openers to avoid:");
+    for (const answer of remembered) lines.push(`- ${answer}`);
+  }
+  if (input.profile.avoidPhrases.length > 0) lines.push(`Do not use these phrases: ${input.profile.avoidPhrases.join(", ")}.`);
+  for (const variable of input.profile.variables) {
+    if (!variable.hint.trim()) continue;
+    if (roll < variable.weight) lines.push(variable.hint.trim());
+  }
+  return lines.join("\n");
+}
+
+export function limitAnswerWords(text: string, words: number): string {
+  const cap = Math.max(1, Math.round(words));
+  const parts = text.trim().split(/\s+/).filter(Boolean);
+  if (parts.length <= cap) return parts.join(" ");
+  const joined = parts.slice(0, cap).join(" ");
+  const marks = [...joined.matchAll(/[.!?](?=\s|$)/g)];
+  const last = marks.at(-1);
+  if (last && last.index !== undefined) return joined.slice(0, last.index + 1).trim();
+  return joined;
+}
+
+export function readChatCompletion(body: unknown, answerWords: number): { text: string; usage: ProviderUsage; refusal: boolean } {
+  const row = asRecord(body);
+  const choice = asRecord(Array.isArray(row?.choices) ? row.choices[0] : null);
+  const message = asRecord(choice?.message);
+  const content = typeof message?.content === "string" ? message.content : "";
+  const usageRow = asRecord(row?.usage);
+  const details = asRecord(usageRow?.completion_tokens_details);
+  const usage: ProviderUsage = {
+    promptTokens: count(usageRow?.prompt_tokens),
+    completionTokens: count(usageRow?.completion_tokens),
+    reasoningTokens: count(usageRow?.reasoning_tokens ?? details?.reasoning_tokens),
+  };
+  const text = scrubPublicText(limitAnswerWords(content, answerWords), 2_000);
+  return { text, usage, refusal: isRefusal(row, choice) };
+}
+
+export function classifyProviderResult(input: {
+  timedOut: boolean;
+  status: number | null;
+  refusal: boolean;
+  attempt: number;
+  retries: number;
+}): ProviderOutcome {
+  if (input.refusal) return { retry: false, refundUser: false, speak: "blocked", status: "refusal" };
+  if (input.status === 401) return { retry: false, refundUser: false, speak: "error", status: "auth" };
+  const transport = input.timedOut || input.status === 429 || (input.status !== null && input.status >= 500);
+  if (!transport) return { retry: false, refundUser: false, speak: "error", status: "" };
+  if (input.attempt < input.retries) return { retry: true, refundUser: false, speak: "none", status: "" };
+  return { retry: false, refundUser: true, speak: "error", status: "" };
+}
+
+export function applyProviderFailure(
+  memory: AskMemory,
+  profile: AskProfile,
+  pendingId: string,
+  outcome: ProviderOutcome,
+): { memory: AskMemory; speak: string; status: ProviderOutcome["status"] } {
+  if (outcome.retry) return { memory, speak: "", status: outcome.status };
+  const item = memory.pending.find((row) => row.id === pendingId && row.profileId === profile.id);
+  if (!item) return { memory, speak: "", status: outcome.status };
+  const pending = memory.pending.filter((row) => row.id !== item.id);
+  const userUntil = { ...memory.userUntil };
+  if (outcome.refundUser) delete userUntil[pair(profile.id, item.userKey)];
+  const speak = outcome.speak === "blocked" ? profile.blockedAnswer.trim() : outcome.speak === "error" ? profile.errorAnswer.trim() : "";
+  return { memory: { ...memory, pending, userUntil }, speak, status: outcome.status };
+}
+
+export function releaseAsk(
+  memory: AskMemory,
+  profile: AskProfile,
+  pendingId: string,
+  answer: string,
+): { memory: AskMemory; speechFull: boolean } {
+  const item = memory.pending.find((row) => row.id === pendingId && row.profileId === profile.id);
+  if (!item) return { memory, speechFull: false };
+  const pending = memory.pending.filter((row) => row.id !== item.id);
+  const waiting = memory.ready.filter((row) => row.profileId === profile.id);
+  if (profile.output !== "chat" && waiting.length >= profile.pendingCap) {
+    const userUntil = { ...memory.userUntil };
+    delete userUntil[pair(profile.id, item.userKey)];
+    return { memory: { ...memory, pending, userUntil }, speechFull: true };
+  }
+  const remembered = remember(memory, profile.id, answer, profile.varietyCount);
+  if (profile.output === "chat") return { memory: { ...remembered, pending }, speechFull: false };
+  const next: AskReady = { ...item, answer };
+  return { memory: { ...remembered, pending, ready: [...memory.ready, next] }, speechFull: false };
+}
+
+/** Hands the oldest ready answer to the speech queue. */
+export function takeReady(memory: AskMemory, profileId: string): { memory: AskMemory; item: AskReady | null } {
+  const index = memory.ready.findIndex((item) => item.profileId === profileId);
+  if (index < 0) return { memory, item: null };
+  const item = memory.ready[index] ?? null;
+  return { memory: { ...memory, ready: memory.ready.filter((_, at) => at !== index) }, item };
+}
+
+export function spendStatus(profile: AskProfile, memory: AskMemory): { spent: number; remaining: number | null; warn: boolean } {
+  const spent = memory.spent[profile.id] ?? 0;
+  return {
+    spent,
+    remaining: profile.credit === null ? null : profile.credit - spent,
+    warn: profile.warnAt !== null && spent >= profile.warnAt,
+  };
+}
+
+export function noteSpend(
+  memory: AskMemory,
+  profile: AskProfile,
+  usage: ProviderUsage,
+): { memory: AskMemory; cost: number | null; warn: boolean } {
+  const previous = memory.tokens[profile.id] ?? { promptTokens: 0, completionTokens: 0, reasoningTokens: 0 };
+  const tokens: ProviderUsage = {
+    promptTokens: previous.promptTokens + usage.promptTokens,
+    completionTokens: previous.completionTokens + usage.completionTokens,
+    reasoningTokens: previous.reasoningTokens + usage.reasoningTokens,
+  };
+  const cost = priceUsage(usage, profile.prices);
+  const spent = cost === null ? (memory.spent[profile.id] ?? 0) : (memory.spent[profile.id] ?? 0) + cost;
+  const warn = profile.warnAt !== null && spent >= profile.warnAt;
+  return {
+    memory: { ...memory, tokens: { ...memory.tokens, [profile.id]: tokens }, spent: { ...memory.spent, [profile.id]: spent } },
+    cost,
+    warn,
+  };
+}
+
+export function planOutput(
+  profile: AskProfile,
+  input: { displayName: string; question: string; answer: string; platform: AskChatLine["platform"] },
+): AskOutputPlan {
+  const name = scrubPublicText(input.displayName, 40) || "someone";
+  const question = scrubPublicText(input.question, 2_000);
+  const answer = scrubPublicText(input.answer, 2_000);
+  const test = input.platform === "test";
+  const speech =
+    profile.output === "chat"
+      ? null
+      : {
+          intro: fillSpeech(profile.introTemplate || DEFAULT_INTRO, name, question, answer),
+          answer,
+          cardName: name,
+          cardQuestion: question,
+          cardAnswer: profile.cardShowAnswer ? answer : "",
+          cardX: profile.cardX,
+          cardY: profile.cardY,
+          volume: profile.volume,
+          gainDb: profile.gainDb,
+          voice: profile.piperVoice,
+        };
+  if (profile.output === "audio") return { speech, chat: null };
+  const template = profile.chatTemplate.trim();
+  const raw = template ? fillSpeech(template, name, question, answer) : answer;
+  const limit = input.platform === "test" ? CHAT_LIMIT.twitch : CHAT_LIMIT[input.platform];
+  const text = scrubPublicText(raw, limit);
+  if (!text) return { speech, chat: null };
+  return { speech, chat: { text, post: !test } };
+}
+
+/** One JSONL record. Only the listed fields are written. Question and answer text pass through redact. */
+export function askLogLine(record: AskLogRecord): string {
+  const line: Record<string, unknown> = {
+    time: record.time,
+    profileId: record.profileId,
+    platform: record.platform,
+    displayName: scrubPublicText(record.displayName, 40),
+    result: record.result,
+  };
+  if (record.latencyMs !== undefined) line.latencyMs = record.latencyMs;
+  if (record.promptTokens !== undefined) line.promptTokens = record.promptTokens;
+  if (record.completionTokens !== undefined) line.completionTokens = record.completionTokens;
+  if (record.reasoningTokens !== undefined) line.reasoningTokens = record.reasoningTokens;
+  if (record.cost !== undefined) line.cost = record.cost;
+  if (record.question !== undefined) line.question = redact(record.question);
+  if (record.answer !== undefined) line.answer = redact(record.answer);
+  return JSON.stringify(line);
+}
+
+function currentGame(profile: AskProfile, live: Readonly<Record<string, string>>): string {
+  if (!profile.liveContext.includes("twitch.game")) return profile.gameFallback || DEFAULT_GAME_FALLBACK;
+  const raw = live["twitch.game"]?.trim() ?? "";
+  if (!raw) return profile.gameFallback || DEFAULT_GAME_FALLBACK;
+  const row = profile.gameNames.find((item) => item.from.trim().toLowerCase() === raw.toLowerCase());
+  return row?.to.trim() || raw;
+}
+
+function regularName(people: readonly AskRegular[], viewerName: string): string {
+  const needle = viewerName.trim().toLowerCase();
+  if (!needle) return "";
+  for (const person of people) {
+    const names = [person.name, ...person.aliases].map((item) => item.trim().toLowerCase());
+    if (names.includes(needle)) return person.name.trim();
+  }
+  return "";
+}
+
+function fillSpeech(template: string, name: string, question: string, answer: string): string {
+  return template
+    .replaceAll("{name}", name)
+    .replaceAll("{question}", question)
+    .replaceAll("{answer}", answer)
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function priceUsage(usage: ProviderUsage, prices: AskPrices): number | null {
+  const rows: Array<[number, number | null]> = [
+    [usage.promptTokens, prices.promptPerMillion],
+    [usage.completionTokens, prices.completionPerMillion],
+    [usage.reasoningTokens, prices.reasoningPerMillion],
+  ];
+  if (rows.every(([, price]) => price === null)) return null;
+  let cost = 0;
+  for (const [tokens, price] of rows) {
+    if (tokens <= 0) continue;
+    if (price === null) return null;
+    cost += (tokens / 1_000_000) * price;
+  }
+  return cost;
+}
+
+function remember(memory: AskMemory, profileId: string, answer: string, count: number): AskMemory {
+  const clean = answer.trim();
+  if (!clean || count <= 0) return memory;
+  const recent = [...(memory.recentAnswers[profileId] ?? []), clean].slice(-count);
+  return { ...memory, recentAnswers: { ...memory.recentAnswers, [profileId]: recent } };
+}
+
+function isRefusal(body: Record<string, unknown> | null, choice: Record<string, unknown> | null): boolean {
+  const finish = typeof choice?.finish_reason === "string" ? choice.finish_reason : "";
+  if (finish === "refusal" || finish === "content_filter") return true;
+  const error = asRecord(body?.error);
+  const code = `${error?.code ?? ""} ${error?.type ?? ""}`;
+  return /moderation|content_policy|content_filter/i.test(code);
+}
+
+function patternHits(text: string, patterns: readonly string[]): boolean {
+  const hay = text.toLowerCase();
+  for (const pattern of patterns) {
+    const rule = pattern.trim();
+    if (!rule) continue;
+    if (rule.startsWith("/") && rule.endsWith("/") && rule.length > 2) {
+      try {
+        if (new RegExp(rule.slice(1, -1), "i").test(text)) return true;
+      } catch {
+        continue;
+      }
+      continue;
+    }
+    if (hay.includes(rule.toLowerCase())) return true;
+  }
+  return false;
+}
+
+function wordHits(text: string, words: readonly string[]): boolean {
+  for (const word of words) {
+    const rule = word.trim();
+    if (!rule) continue;
+    const escaped = rule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(?:^|\\W)${escaped}(?:$|\\W)`, "i").test(text)) return true;
+  }
+  return false;
+}
+
+function pickCanned(lines: readonly string[], previous: string, random: () => number): string {
+  const usable = lines.map((line) => line.trim()).filter(Boolean);
+  const pool = usable.length > 0 ? usable : DEFAULT_CANNED;
+  const choices = pool.length > 1 ? pool.filter((line) => line !== previous) : pool;
+  const drawn = random();
+  const roll = Number.isFinite(drawn) ? Math.min(0.999999, Math.max(0, drawn)) : 0;
+  const index = Math.min(choices.length - 1, Math.floor(roll * choices.length));
+  return choices[index] ?? DEFAULT_CANNED[0];
+}
+
+function askedQuestion(
+  chat: AskChatLine,
+  profile: AskProfile,
+  split: { command: string; question: string } | null,
+  skipCommand: boolean,
+): string {
+  if (split && (split.command === profile.command || skipCommand)) return split.question;
+  if (chat.platform === "test" || skipCommand) return chat.text.trim();
+  return "";
+}
+
+function splitCommand(text: string): { command: string; question: string } | null {
+  const match = /^!([A-Za-z0-9_]{1,40})\b\s*([\s\S]*)$/.exec(text.trim());
+  if (!match) return null;
+  return { command: match[1].toLowerCase(), question: (match[2] ?? "").trim() };
+}
+
+function pendingId(profileId: string, who: string, now: number, count: number): string {
+  return `${profileId}:${who}:${now}:${count}`;
+}
+
+function pair(profileId: string, who: string): string {
+  return `${profileId}:${who}`;
+}
+
+function userKey(chat: AskChatLine): string {
+  const id = chat.userId.trim().toLowerCase();
+  if (id) return id.slice(0, 80);
+  const login = chat.login.trim().toLowerCase();
+  if (login) return login.slice(0, 40);
+  return (chat.displayName.trim().toLowerCase() || "someone").slice(0, 40);
+}
+
+function commandName(value: string): string {
+  const text = value.trim().replace(/^!+/, "").toLowerCase();
+  const match = /^[a-z0-9_]{1,40}/.exec(text);
+  return match?.[0] ?? "";
+}
+
+function normalizeProfile(raw: unknown): AskProfile | null {
+  const row = asRecord(stripSecrets(raw));
+  if (!row) return null;
+  const id = commandName(typeof row.id === "string" ? row.id : "");
+  if (!id) return null;
+  const base = newAskProfile(id);
+  const preset = row.preset === "custom" ? "custom" : "xai";
+  return {
+    ...base,
+    id,
+    enabled: row.enabled !== false,
+    command: commandName(typeof row.command === "string" ? row.command : base.command) || base.command,
+    platforms: platformsOf(row.platforms, base.platforms),
+    audience: row.audience === "subs" || row.audience === "mods" ? row.audience : "everyone",
+    cooldownMs: nonNegative(row.cooldownMs, base.cooldownMs),
+    userCooldownMs: nonNegative(row.userCooldownMs, base.userCooldownMs),
+    pendingCap: clampInt(row.pendingCap, 1, 20, base.pendingCap),
+    maxQuestionChars: clampInt(row.maxQuestionChars, 1, 2_000, base.maxQuestionChars),
+    output: row.output === "chat" || row.output === "both" ? row.output : "audio",
+    introTemplate: textOf(row.introTemplate, 200) || base.introTemplate,
+    chatTemplate: textOf(row.chatTemplate, 200),
+    cardShowAnswer: row.cardShowAnswer === true,
+    cardX: clampNumber(row.cardX, 0, 100, base.cardX),
+    cardY: clampNumber(row.cardY, 0, 100, base.cardY),
+    volume: row.volume === null ? null : optionalUnit(row.volume),
+    gainDb: optionalNumber(row.gainDb),
+    piperVoice: textOf(row.piperVoice, 80),
+    preset,
+    baseUrl: preset === "xai" ? XAI_CHAT_COMPLETIONS : textOf(row.baseUrl, 300),
+    model: textOf(row.model, 80),
+    reasoningEffort: textOf(row.reasoningEffort, 40),
+    maxOutputTokens: clampInt(row.maxOutputTokens, 1, 8_000, base.maxOutputTokens),
+    useMaxCompletionTokens: preset === "xai" ? true : row.useMaxCompletionTokens === true,
+    answerWords: clampInt(row.answerWords, 1, 400, base.answerWords),
+    timeoutMs: clampInt(row.timeoutMs, 1_000, 120_000, base.timeoutMs),
+    retries: clampInt(row.retries, 0, 3, base.retries),
+    errorAnswer: textOf(row.errorAnswer, 200),
+    blockedAnswer: textOf(row.blockedAnswer, 200),
+    persona: typeof row.persona === "string" && row.persona.trim() ? row.persona.slice(0, 20_000) : base.persona,
+    gameFallback: textOf(row.gameFallback, 80) || base.gameFallback,
+    gameNames: nameRows(row.gameNames),
+    liveContext: liveKeys(row.liveContext),
+    regulars: regularsOf(row.regulars),
+    varietyCount: clampInt(row.varietyCount, 0, 20, base.varietyCount),
+    avoidPhrases: stringList(row.avoidPhrases, 20, 80),
+    variables: variablesOf(row.variables),
+    prefilter: Array.isArray(row.prefilter) ? stringList(row.prefilter, 40, 80) : base.prefilter,
+    cannedLines: Array.isArray(row.cannedLines) ? stringList(row.cannedLines, 20, 200) : base.cannedLines,
+    blockedWords: stringList(row.blockedWords, 100, 40),
+    credit: optionalNumber(row.credit),
+    warnAt: optionalNumber(row.warnAt),
+    prices: pricesOf(row.prices),
+    logEnabled: row.logEnabled === true,
+    captureEnabled: row.captureEnabled === true,
+    captureSec: clampInt(row.captureSec, 0, 600, base.captureSec),
+    stopAtWarn: row.stopAtWarn === true,
+  };
+}
+
+function stripSecrets(raw: unknown): unknown {
+  const row = asRecord(raw);
+  if (!row) return raw;
+  const copy: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (SECRET_FIELDS.has(key.toLowerCase())) continue;
+    copy[key] = value;
+  }
+  return copy;
+}
+
+function platformsOf(value: unknown, fallback: AskPlatform[]): AskPlatform[] {
+  if (!Array.isArray(value)) return fallback;
+  const platforms = value.filter((item): item is AskPlatform => item === "twitch" || item === "youtube" || item === "kick");
+  return platforms.length > 0 ? [...new Set(platforms)] : fallback;
+}
+
+function liveKeys(value: unknown): LiveValueKey[] {
+  if (!Array.isArray(value)) return ["twitch.game"];
+  const keys = value.filter((item): item is LiveValueKey => typeof item === "string" && LIVE_KEYS.has(item));
+  return [...new Set(keys)];
+}
+
+function nameRows(value: unknown): AskNameRow[] {
+  if (!Array.isArray(value)) return [];
+  const rows: AskNameRow[] = [];
+  for (const item of value) {
+    const row = asRecord(item);
+    const from = textOf(row?.from, 80);
+    const to = textOf(row?.to, 80);
+    if (from && to) rows.push({ from, to });
+    if (rows.length >= 40) break;
+  }
+  return rows;
+}
+
+function regularsOf(value: unknown): AskRegular[] {
+  if (!Array.isArray(value)) return [];
+  const people: AskRegular[] = [];
+  for (const item of value) {
+    const row = asRecord(item);
+    const name = textOf(row?.name, 40);
+    if (!name) continue;
+    people.push({ name, aliases: stringList(row?.aliases, 10, 40) });
+    if (people.length >= 40) break;
+  }
+  return people;
+}
+
+function variablesOf(value: unknown): AskVariable[] {
+  if (!Array.isArray(value)) return [];
+  const variables: AskVariable[] = [];
+  for (const item of value) {
+    const row = asRecord(item);
+    const key = textOf(row?.key, 40);
+    if (!key) continue;
+    const weight = typeof row?.weight === "number" && Number.isFinite(row.weight) ? Math.min(1, Math.max(0, row.weight)) : 0;
+    variables.push({ key, weight, hint: textOf(row?.hint, 200) });
+    if (variables.length >= 10) break;
+  }
+  return variables;
+}
+
+function pricesOf(value: unknown): AskPrices {
+  const row = asRecord(value);
+  return {
+    promptPerMillion: optionalNumber(row?.promptPerMillion),
+    completionPerMillion: optionalNumber(row?.completionPerMillion),
+    reasoningPerMillion: optionalNumber(row?.reasoningPerMillion),
+  };
+}
+
+function stringList(value: unknown, cap: number, max: number): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    const text = textOf(item, max);
+    if (text) out.push(text);
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+
+function textOf(value: unknown, max: number): string {
+  return typeof value === "string" ? sanitizeEventText(value, max).trim() : "";
+}
+
+function nonNegative(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : fallback;
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
+function optionalNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function optionalUnit(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.min(1, Math.max(0, value));
+}
+
+function count(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
