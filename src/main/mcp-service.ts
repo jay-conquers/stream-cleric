@@ -1,7 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { McpPublicState } from "../shared/mcp";
 import type { Logger } from "./logger";
-import { createMcpRouteHandler, syncMcpRoute, type McpReadDesk } from "./mcp-server";
+import { McpAudit } from "./mcp-audit";
+import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "./mcp-server";
 import { McpStore } from "./mcp-store";
 import type { OverlayServer } from "./server";
 
@@ -19,25 +20,16 @@ export class McpService {
     server: OverlayServer;
     version: string;
     desk: () => McpReadDesk;
+    confirm?: McpConfirmer;
   }) {
     this.store = new McpStore(options.dir);
     this.handle = createMcpRouteHandler({
-      desk: {
-        status: () => options.desk().status(),
-        liveValues: () => options.desk().liveValues(),
-        events: () => options.desk().events(),
-        chat: () => options.desk().chat(),
-        layouts: () => options.desk().layouts(),
-        actions: () => options.desk().actions(),
-        redeems: () => options.desk().redeems(),
-        soundTimers: () => options.desk().soundTimers(),
-        tts: () => options.desk().tts(),
-        bot: () => options.desk().bot(),
-        audit: () => options.desk().audit(),
-      },
+      desk: boundDesk(() => options.desk()),
       tokens: () => this.store.records(),
       log: options.log,
       version: options.version,
+      confirm: options.confirm,
+      audit: new McpAudit(options.dir),
     });
   }
 
@@ -63,4 +55,40 @@ export class McpService {
   async revoke(id: string): Promise<McpPublicState> {
     return this.store.revoke(id);
   }
+}
+
+/** Read the desk at call time so a write uses the methods that exist now. */
+function boundDesk(read: () => McpReadDesk): McpReadDesk {
+  return {
+    status: () => read().status(),
+    liveValues: () => read().liveValues(),
+    events: () => read().events(),
+    chat: () => read().chat(),
+    layouts: () => read().layouts(),
+    actions: () => read().actions(),
+    redeems: () => read().redeems(),
+    soundTimers: () => read().soundTimers(),
+    tts: () => read().tts(),
+    bot: () => read().bot(),
+    audit: () => read().audit(),
+    soundTimerTest: (id) => forward(read().soundTimerTest, id),
+    ttsSkip: () => forward(read().ttsSkip),
+    alertSkip: () => forward(read().alertSkip),
+    alertClear: () => forward(read().alertClear),
+    chatSend: (text, platforms) => forward(read().chatSend, text, platforms),
+    layoutShow: (layoutId) => forward(read().layoutShow, layoutId),
+    redeemTest: (rewardId) => forward(read().redeemTest, rewardId),
+    actionTrigger: (ruleId) => forward(read().actionTrigger, ruleId),
+    moderate: (command) => forward(read().moderate, command),
+    streamUpdate: (request) => forward(read().streamUpdate, request),
+    redeemDelete: (rewardId) => forward(read().redeemDelete, rewardId),
+    commandDelete: (id) => forward(read().commandDelete, id),
+    timerDelete: (id) => forward(read().timerDelete, id),
+    messageTarget: (messageId) => forward(read().messageTarget, messageId),
+  };
+}
+
+function forward(fn: unknown, ...args: unknown[]): Promise<unknown> {
+  if (typeof fn !== "function") return Promise.reject(new Error("That call failed."));
+  return Promise.resolve((fn as (...args: unknown[]) => unknown)(...args));
 }

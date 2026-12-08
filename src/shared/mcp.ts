@@ -1,6 +1,7 @@
 /**
  * Token record for the built-in MCP server.
- * The secret is never stored. Category grants and the opt-out stay off until a later phase.
+ * The secret is never stored. Grants and the opt-out default off.
+ * The Settings checkboxes that change them are a later phase. The dialog already honors the flags.
  */
 
 export interface McpGrants {

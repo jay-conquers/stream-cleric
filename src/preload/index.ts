@@ -159,6 +159,8 @@ const api: StreamClericApi = {
   mcpSetEnabled: (enabled) => ipcRenderer.invoke("app:mcp-enabled", enabled),
   mcpGenerate: (label) => ipcRenderer.invoke("app:mcp-generate", label),
   mcpRevoke: (id) => ipcRenderer.invoke("app:mcp-revoke", id),
+  mcpConfirmRead: () => ipcRenderer.invoke("app:mcp-confirm-read"),
+  mcpConfirmAnswer: (answer) => ipcRenderer.invoke("app:mcp-confirm-answer", answer),
 };
 
 contextBridge.exposeInMainWorld(brand.bridgeGlobal, api);

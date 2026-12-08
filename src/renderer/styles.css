@@ -1401,3 +1401,13 @@ label.check-row {
 .layout-guide { position: absolute; pointer-events: none; background: var(--focus); z-index: 1100; }
 .layout-guide-x { top: 0; bottom: 0; width: 1px; }
 .layout-guide-y { left: 0; right: 0; height: 1px; }
+.mcp-confirm {
+  min-height: 100vh;
+  box-sizing: border-box;
+  display: grid;
+  align-content: center;
+  gap: 16px;
+  padding: 20px;
+}
+.mcp-confirm p { margin: 0; }
+.mcp-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }

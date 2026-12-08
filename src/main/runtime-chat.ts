@@ -19,6 +19,7 @@ import { applyStreamEdits, commitKickChannel, commitYoutubeTitle, planStreamEdit
 import type { CategoryHit, ChatMessage, ModAction, StreamInfo, StreamUpdate } from "../shared/types";
 import { stoppedActionSay, type ActionSayPlatform } from "../../packages/bot/src/action-say.ts";
 import { actionsAreEnabled, readActionsDisk, writeActionsEnabled, writeActionsRules } from "./actions/file";
+import { ruleForTrigger } from "./actions/trigger";
 import { readAlertClip } from "./actions/alert-clip";
 import { actionSoundFrame } from "./actions/overlay-sound";
 import { readChatSoundFile } from "./chat-sound-file";
@@ -1373,6 +1374,26 @@ export class RuntimeChat extends RuntimeCore {
 
   actionsClear() {
     this.server.broadcast({ type: "overlay-alert-clear" }, "/ws/alerts");
+  }
+
+  /** Run one saved rule now. The client passes an id, not a rule body or a URL. */
+  async triggerAction(ruleId: string): Promise<string> {
+    const disk = readActionsDisk(path.dirname(this.settings.file), this.host.files);
+    const rule = ruleForTrigger(disk.rules, ruleId);
+    if (!rule) throw new Error("That action is not saved.");
+    return this.actionsTest(rule);
+  }
+
+  postBotChat(text: string, platforms: ActionSayPlatform[]) {
+    return this.postActionLine(text, platforms);
+  }
+
+  messageTarget(messageId: string): string {
+    const message = this.bus.messages.find((item) => item.id === messageId);
+    const name = message?.displayName || message?.username || "";
+    const cleaned = name.replace(/^@+/, "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
+    if (!cleaned || cleaned.length > 40 || cleaned.includes("://")) return "";
+    return `@${cleaned}`;
   }
 
   async actionsTest(rule: unknown): Promise<string> {
