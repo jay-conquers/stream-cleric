@@ -20,6 +20,8 @@
     "start": "electron ."
   },
   "dependencies": {
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
     "electron-updater": "6.8.12",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

@@ -781,6 +781,20 @@ function registerIpc(runtime: Runtime): void {
   on("app:kick-logout", () => runtime.kickLogout());
   on("app:kick-client", (patch) => runtime.kickSaveClient(patch));
   on("app:kick-relay", (patch) => runtime.kickSaveRelay(patch));
+  on("app:mcp-state", () => runtime.mcpState());
+  ipcMain.handle("app:mcp-enabled", (_event, enabled: unknown) => guard(() => runtime.mcpSetEnabled(enabled === true)));
+  ipcMain.handle("app:mcp-generate", (_event, label: unknown) =>
+    guard(() => {
+      if (typeof label !== "string") throw new Error("Type a label for this assistant.");
+      return runtime.mcpGenerate(label);
+    }),
+  );
+  ipcMain.handle("app:mcp-revoke", (_event, id: unknown) =>
+    guard(() => {
+      if (typeof id !== "string" || !id.trim()) throw new Error("That token is already revoked.");
+      return runtime.mcpRevoke(id);
+    }),
+  );
   ipcMain.handle("app:chat-sound-pick", () =>
     guard(async () => {
       const result = await dialog.showOpenDialog({

@@ -32,6 +32,7 @@ export const SETTINGS_SECTIONS = [
   { id: "moderation", label: "Moderation" },
   { id: "app", label: "App" },
   { id: "updates", label: "Updates" },
+  { id: "assistants", label: "Assistants" },
   { id: "advanced", label: "Advanced" },
 ] as const;
 
