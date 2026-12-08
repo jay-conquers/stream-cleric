@@ -2,7 +2,16 @@
 
 ## Unreleased
 
-- On Linux, Check for updates finds the AppImage when the launcher does not set APPIMAGE, including AppImageLauncher. Settings says whether it is checking, up to date, downloading, ready to restart, or what went wrong, and the same events are written to the app log. If the AppImage cannot be found, Settings links to the release page.
+## 0.21.0
+
+Dec 8, 2026. Ask answers a chat command, YouTube counts stay current, and Linux updates find the AppImage.
+
+- Ask stays off until you turn a profile on and save a key. The key is typed once, stored on this computer, and is not written into the profile or the log. A one-time import reads a tts-queue !askjeeves setup. You preview it, then accept. The other program is left alone.
+- The Ask page edits the persona, who can ask, spend limits, and whether the answer is spoken, posted in chat, or both. Test speaks a line and does not post to chat. The sample persona is a generic co-host.
+- Each Ask profile picks one answerer: the built-in AI, a connected assistant, or a signed webhook. An assistant needs the Ask grant on its token. It receives the question and can send one answer. That grant does not add moderation, channel edits, or deletes. The webhook secret is saved on this computer and is not shown again.
+- On Linux, Check for updates and Restart and update now work when the AppImage is started through AppImageLauncher and APPIMAGE is unset. Settings says whether it is checking, up to date, downloading, ready to restart, or what went wrong, and the same events are written to the app log. If the AppImage cannot be found, Settings links to the release page.
+- YouTube viewer and subscriber counts refresh with the saved login. Being offline is no longer shown as a broken connection.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.21.0`. An Intel Mac build is not produced.
 
 ## 0.20.0
 
