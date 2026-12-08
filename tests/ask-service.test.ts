@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { XAI_CHAT_COMPLETIONS, newAskProfile, type AskChatLine, type AskProfile } from "../src/shared/ask-ai";
 import { ASK_KEY_REFUSED } from "../src/shared/ask-desk";
 import { AskService, type AskFetchResult, type AskServiceDeps } from "../src/main/ask-service";
+import { expectPrivateMode } from "./expect-mode";
 
 const SECRET = "xai-secret-value-should-not-leak";
 
@@ -190,7 +191,7 @@ describe("ask desk", () => {
       },
     });
     const keyFile = path.join(dir, "ask-keys.json");
-    expect(fs.statSync(keyFile).mode & 0o777).toBe(0o600);
+    expectPrivateMode(keyFile, 0o600);
     await box.service.offer(line("ada", `!ask ${SECRET}`));
     await box.service.flush();
     const screen = JSON.stringify(box.service.screen());
@@ -241,7 +242,7 @@ describe("ask desk", () => {
     expect(keys).toContain(SECRET);
     expect(ask).not.toContain(SECRET);
     expect(JSON.stringify(box.service.screen())).not.toContain(SECRET);
-    expect(fs.statSync(path.join(dir, "ask-keys.json")).mode & 0o777).toBe(0o600);
+    expectPrivateMode(path.join(dir, "ask-keys.json"), 0o600);
     expect(box.service.owns("!askjeeves hello", "twitch")).toBe(true);
     expect(box.service.owns("!other hello", "twitch")).toBe(false);
   });
