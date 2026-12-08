@@ -35,8 +35,8 @@ describe("overlay docs", () => {
     expect(widgets).not.toMatch(/rewrites four things/);
     expect(readme).toContain("{twitch.game|Offline}");
     expect(readme).toContain("Primary platform");
-    expect(readme).toContain("Read Twitch subscriber count");
-    expect(readme).toContain("Read YouTube member count");
+    expect(readme).toContain("Show subscriber count");
+    expect(readme).toContain("Show member count");
     expect(readme).toContain("Include fonts");
     expect(readme).toContain("Missing font: ");
     expect(readme).toContain("Upload font");

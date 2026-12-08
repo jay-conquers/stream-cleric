@@ -73,10 +73,10 @@ Turn Kick on in the platform list. The notice explains that Kick needs hosting o
 
 In Settings, with Kick on:
 
-1. Relay address: `wss://<your-host>/v1/events`. Choose **Save settings** in the left sidebar. The address is part of that save. **Save relay secret** does not store it.
+1. Relay address: `wss://<your-host>/v1/events`, under Settings → Accounts → Kick. Leaving the field saves it. **Save relay secret** does not store the address.
 2. Relay secret: the same string as `RELAY_SECRET`, at least 16 characters. Choose **Save relay secret**.
-3. Under Advanced, Kick client ID and client secret. Choose **Save Kick app**.
-4. Under Kick, choose **Log in** and approve the app.
+3. On that same Kick block, Kick client ID and client secret. Choose **Save Kick app**.
+4. Choose **Log in** and approve the app.
 
 The login asks for `user:read`, `channel:read`, `channel:write`, `chat:write`, `events:subscribe`, `moderation:ban`, and `moderation:chat_message:manage`. After that, Stream Cleric subscribes to `chat.message.sent`, `livestream.status.updated`, and `moderation.banned`. Kick posts those to the webhook URL on the app. The relay checks the signature and forwards the event to Stream Cleric.
 
@@ -106,7 +106,7 @@ A bot with no saved platform list connects Twitch and YouTube only. Kick is not 
 - Stream Cleric hosting. It is not built. The relay above is the way to receive Kick events until then.
 - Chat or events with no relay.
 - A second Kick account for the bot. Messages are sent as the signed-in user.
-- Channel-point redeems in the Redeems panel.
+- Channel-point redeems. Channel points is a Twitch page.
 - `!followage`, `!accountage`, and `!so`. Kick's API does not provide those the way Twitch does.
 - A viewer list for `@` mentions. Kick suggests people who have spoken in this session.
 - BetterTTV, FrankerFaceZ, and 7TV on Kick messages.
