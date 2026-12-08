@@ -34,6 +34,9 @@ const api: StreamClericApi = {
   updateStreams: (request) => ipcRenderer.invoke("app:update-streams", request),
   kickStream: () => ipcRenderer.invoke("app:kick-stream"),
   updateSettings: (patch) => ipcRenderer.invoke("app:update-settings", patch),
+  flushSettings: (patch) => {
+    ipcRenderer.sendSync("app:flush-settings", patch);
+  },
   updateScreen: () => ipcRenderer.invoke("app:update-screen"),
   updateCheck: () => ipcRenderer.invoke("app:update-check"),
   updateDownload: () => ipcRenderer.invoke("app:update-download"),

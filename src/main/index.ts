@@ -466,6 +466,15 @@ function registerIpc(runtime: Runtime): void {
   ipcMain.handle("app:update-settings", (_event, patch: unknown) =>
     guard(() => runtime.updateSettings(asSettingsPatch(patch))),
   );
+  ipcMain.on("app:flush-settings", (event, patch: unknown) => {
+    try {
+      const pending = runtime.updateSettings(asSettingsPatch(patch));
+      void pending.catch(() => undefined);
+      event.returnValue = null;
+    } catch (err) {
+      event.returnValue = err instanceof Error ? err.message : "Could not save settings.";
+    }
+  });
   ipcMain.handle("app:update-screen", () => guard(() => requireUpdates().screen()));
   ipcMain.handle("app:update-check", () => guard(() => requireUpdates().check()));
   ipcMain.handle("app:update-download", () => guard(() => requireUpdates().download()));

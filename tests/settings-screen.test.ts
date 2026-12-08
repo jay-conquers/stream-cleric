@@ -307,16 +307,11 @@ describe("settings screen sections", () => {
     expect(advanced).toContain("/tmp/cleric-chime.wav");
     expect(advanced).not.toContain('data-setting="twitchChannel"');
 
-    const nav = html.indexOf('data-testid="settings-nav"');
-    const form = html.indexOf('id="settings-form"');
-    const save = html.indexOf('data-testid="settings-save"');
-    expect(save).toBeGreaterThan(nav);
-    expect(save).toBeLessThan(form);
-    const saveTag = html.slice(html.lastIndexOf("<button", save), html.indexOf(">", save));
-    expect(saveTag).toContain("disabled");
-    expect(saveTag).toContain('data-dirty="false"');
-    expect(saveTag).not.toContain("is-dirty");
-    expect(html).toContain("Save settings");
+    expect(html).toContain('data-testid="settings-status"');
+    expect(html).not.toContain('data-testid="settings-save"');
+    expect(html).not.toContain("Save settings");
+    expect(html).toContain("Save relay secret");
+    expect(html).toContain("Save bot connection");
     expect(html).not.toContain("Log in with Twitch");
     const settingsSource = fs.readFileSync("src/renderer/components/SettingsView.tsx", "utf8");
     const appSource = fs.readFileSync("src/renderer/App.tsx", "utf8");

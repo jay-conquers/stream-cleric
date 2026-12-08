@@ -254,24 +254,47 @@ export function SettingsView({
   alertRef.current = alert;
   draftRef.current = draft;
 
+  const alive = useRef(true);
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
+
   function scheduleSave(): void {
     saveQueue.current = saveQueue.current
       .then(async () => {
         const next = draftRef.current;
         if (!settingsFormDirty(settingsRef.current, next)) return;
-        setBusy(true);
-        setError(null);
-        setSaved(false);
+        if (alive.current) {
+          setBusy(true);
+          setError(null);
+          setSaved(false);
+        }
         try {
-          await onSave(settingsFormPatch(next));
-          setSaved(true);
+          await onSaveRef.current(settingsFormPatch(next));
+          if (alive.current) setSaved(true);
         } catch (err) {
-          setError(err instanceof Error ? err.message : "Could not save settings.");
+          if (alive.current) setError(err instanceof Error ? err.message : "Could not save settings.");
         } finally {
-          setBusy(false);
+          if (alive.current) setBusy(false);
         }
       })
       .catch(() => undefined);
+  }
+
+  /** Window close cannot wait for a promise. Queue the write before unload returns. */
+  function flushForClose(): void {
+    const next = draftRef.current;
+    if (!settingsFormDirty(settingsRef.current, next)) return;
+    const patch = settingsFormPatch(next);
+    const bridge = api();
+    if (bridge) {
+      try {
+        bridge.flushSettings(patch);
+        return;
+      } catch {
+        // The async save below still runs if the close is cancelled.
+      }
+    }
+    scheduleSave();
   }
 
   function stageDraft(patch: Partial<SettingsFormDraft>): void {
@@ -313,6 +336,29 @@ export function SettingsView({
       setBotUrl(link.serverUrl);
       setBotTokenSet(link.tokenSet);
     });
+  }, []);
+
+  useEffect(() => {
+    alive.current = true;
+    const onPointerDown = (event: PointerEvent): void => {
+      const active = document.activeElement;
+      const root = rootRef.current;
+      if (!(active instanceof HTMLElement) || !root?.contains(active)) return;
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (active === target || active.contains(target)) return;
+      if (target instanceof Element && target.contains(active)) return;
+      scheduleSave();
+    };
+    const onClose = (): void => flushForClose();
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("beforeunload", onClose);
+    return () => {
+      alive.current = false;
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("beforeunload", onClose);
+      scheduleSave();
+    };
   }, []);
 
   async function saveBotConnection(): Promise<void> {
@@ -429,13 +475,8 @@ export function SettingsView({
     }
   }
 
-  async function save(): Promise<void> {
-    if (busy || !dirty) return;
-    scheduleSave();
-    await saveQueue.current;
-  }
-
   function showSection(id: SettingsSectionId): void {
+    scheduleSave();
     setActiveSection(id);
     document.getElementById(`settings-section-${id}`)?.scrollIntoView({ block: "start" });
   }
@@ -496,17 +537,7 @@ export function SettingsView({
                 </li>
               ))}
             </ul>
-            <div className="settings-save">
-              <button
-                type="submit"
-                form="settings-form"
-                className={dirty ? "settings-save-button is-dirty" : "settings-save-button"}
-                disabled={!dirty || busy}
-                data-testid="settings-save"
-                data-dirty={dirty ? "true" : "false"}
-              >
-                {busy ? "Saving" : "Save settings"}
-              </button>
+            <div className="settings-save" data-testid="settings-status">
               {saved && !dirty ? <p className="saved">Saved</p> : null}
               {error ? <p className="form-error">{error}</p> : null}
             </div>
@@ -517,9 +548,15 @@ export function SettingsView({
             className="settings-form"
             onSubmit={(event) => {
               event.preventDefault();
-              void save();
+              scheduleSave();
             }}
             onBlur={() => scheduleSave()}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.target instanceof HTMLTextAreaElement) return;
+              if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) return;
+              event.preventDefault();
+              scheduleSave();
+            }}
           >
             <SettingsSection id="platforms">
               <p className="count">
