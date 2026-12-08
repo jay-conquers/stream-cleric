@@ -2,7 +2,6 @@ import { createHmac } from "node:crypto";
 import { readBrandEnvFlag } from "../../../src/shared/brand.ts";
 import {
   HOOK_BODY_LIMIT,
-  HOOK_LEGACY_SIGNATURE_HEADER,
   HOOK_SIGNATURE_HEADER,
   checkHookUrl,
   parseHookReply,
@@ -56,7 +55,6 @@ export async function callChatHook(
   if (hook.secret) {
     const signature = signHookBody(hook.secret, body);
     headers[HOOK_SIGNATURE_HEADER] = signature;
-    headers[HOOK_LEGACY_SIGNATURE_HEADER] = signature;
   }
   const started = Date.now();
   const signal = AbortSignal.timeout(hook.timeoutMs);

@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HOOK_LEGACY_SIGNATURE_HEADER, HOOK_SIGNATURE_HEADER } from "../packages/bot/src/chat-hook";
+import { HOOK_SIGNATURE_HEADER } from "../packages/bot/src/chat-hook";
 import { FakeSocket } from "./helpers/fake-socket";
 import { bodyOf, json, settle, until } from "./helpers/fetch-router";
 import {
@@ -201,7 +201,6 @@ describe("twitch chat through the bot", () => {
     expect(fixture.twitchSays()).toEqual(["it is noon"]);
     const call = fixture.sent("hooks.example/in", "POST")[0];
     expect(call?.headers[HOOK_SIGNATURE_HEADER]).toBe(`sha256=${createHmac("sha256", "hook-SECRET").update(call?.body ?? "").digest("hex")}`);
-    expect(call?.headers[HOOK_LEGACY_SIGNATURE_HEADER]).toBe(call?.headers[HOOK_SIGNATURE_HEADER]);
     expect(bodyOf(call)).toEqual({
       hook: "reader",
       platform: "twitch",

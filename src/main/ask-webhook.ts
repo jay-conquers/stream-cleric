@@ -51,7 +51,6 @@ export async function callAskWebhook(call: AskWebhookCall): Promise<AskWebhookRe
   if (call.secret) {
     const signature = signAskBody(call.secret, body);
     headers[brand.signatureHeader] = signature;
-    headers[brand.legacy.signatureHeader] = signature;
   }
   const timeoutMs = Math.max(1, call.timeoutMs);
   const signal = AbortSignal.timeout(timeoutMs);

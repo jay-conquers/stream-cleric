@@ -8,7 +8,6 @@ import { describe, expect, it } from "vitest";
 import { BotView } from "../src/renderer/components/BotView";
 import { callChatHook, signHookBody } from "../packages/bot/src/chat-hook-send";
 import {
-  HOOK_LEGACY_SIGNATURE_HEADER,
   HOOK_SIGNATURE_HEADER,
   buildHookPayload,
   checkHookUrl,
@@ -118,17 +117,14 @@ describe("chat hook delivery", () => {
     const body = JSON.stringify(payload);
     expect(signHookBody("topsecret", body)).toBe(`sha256=${createHmac("sha256", "topsecret").update(body).digest("hex")}`);
     let seen = "";
-    let previous = "";
     const fetchImpl: typeof fetch = async (_url, init) => {
       const headers = new Headers(init?.headers);
       seen = String(headers.get(HOOK_SIGNATURE_HEADER));
-      previous = String(headers.get(HOOK_LEGACY_SIGNATURE_HEADER));
       expect(init?.redirect).toBe("manual");
       return new Response(JSON.stringify({ reply: "heard hello" }), { status: 200, headers: { "content-type": "application/json" } });
     };
     const result = await callChatHook(data, payload, fetchImpl, { resolve: resolvePublic });
     expect(seen).toBe(signHookBody("topsecret", body));
-    expect(previous).toBe(seen);
     expect(result.reply).toBe("heard hello");
     expect(parseHookReply("plain answer", "text/plain")).toBe("plain answer");
     expect(parseHookReply('{"ok":true}', "application/json")).toBe("");

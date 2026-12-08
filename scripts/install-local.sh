@@ -31,16 +31,11 @@ StartupNotify=true
 EOF
 
 chmod 0644 "$HOME/.local/share/applications/stream-cleric.desktop"
-# Drop the launcher this script used to install under the previous name.
-rm -f "$HOME/.local/share/applications/rascal.desktop" \
-  "$HOME/.local/share/icons/hicolor/256x256/apps/rascal.png"
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 
 echo "Installed:"
 echo "  $HOME/Applications/StreamCleric.AppImage"
 echo "  $HOME/.local/share/applications/stream-cleric.desktop"
 echo "Stream Cleric should show up in the Hyprland launcher. If it does not, restart the launcher."
-echo "A previous rascal.desktop launcher from this script is removed."
-echo "The old Ember launcher entry is left in place. Remove ~/.local/share/applications/ember.desktop if it still appears."
 echo "If the AppImage refuses to start, install fuse2 or run:"
 echo "  APPIMAGE_EXTRACT_AND_RUN=1 $HOME/Applications/StreamCleric.AppImage"

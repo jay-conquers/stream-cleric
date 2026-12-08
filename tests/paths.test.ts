@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { brand } from "../src/shared/brand";
 import { browserUserAgent } from "../src/shared/defaults";
 import {
   configDir,
@@ -11,9 +10,6 @@ import {
   defaultAssetFolder,
   electronUserDataDir,
   fileUrl,
-  legacyConfigDir,
-  legacyDefaultAssetFolder,
-  legacyElectronUserDataDir,
   usePathHost,
   type PathHost,
 } from "../src/shared/paths";
@@ -39,9 +35,6 @@ describe("config paths", () => {
     expect(configDir(linux)).toBe(path.join("/home", "tester", ".config", "stream-cleric"));
     expect(electronUserDataDir(linux)).toBe(path.join("/home", "tester", ".config", "Stream Cleric"));
     expect(defaultAssetFolder(linux)).toBe(path.join("/home", "tester", "Streaming", "StreamCleric-Assets", "Sounds"));
-    expect(legacyConfigDir(linux)).toBe(path.join("/home", "tester", ".config", brand.legacy.configDirName));
-    expect(legacyElectronUserDataDir(linux)).toBe(path.join("/home", "tester", ".config", brand.legacy.dataDirName));
-    expect(legacyDefaultAssetFolder(linux)).toBe(path.join("/home", "tester", "Streaming", brand.legacy.soundFolderName, "Sounds"));
   });
 
   it("honors XDG_CONFIG_HOME and ignores an Electron appData override on Linux", () => {
@@ -51,8 +44,6 @@ describe("config paths", () => {
     });
     expect(configDir(linux)).toBe(path.join("/xdg", "config", "stream-cleric"));
     expect(electronUserDataDir(linux)).toBe(path.join("/xdg", "config", "Stream Cleric"));
-    expect(legacyConfigDir(linux)).toBe(path.join("/xdg", "config", brand.legacy.configDirName));
-    expect(legacyElectronUserDataDir(linux)).toBe(path.join("/xdg", "config", brand.legacy.dataDirName));
   });
 
   it("treats an empty XDG_CONFIG_HOME as unset", () => {
@@ -68,8 +59,6 @@ describe("config paths", () => {
     expect(configHome(mac)).toBe(path.join("/Users", "tester", "Library", "Application Support"));
     expect(configDir(mac)).toBe(path.join("/Users", "tester", "Library", "Application Support", "Stream Cleric"));
     expect(electronUserDataDir(mac)).toBe(configDir(mac));
-    expect(legacyConfigDir(mac)).toBe(path.join("/Users", "tester", "Library", "Application Support", brand.legacy.dataDirName));
-    expect(legacyElectronUserDataDir(mac)).toBe(legacyConfigDir(mac));
     expect(defaultAssetFolder(mac)).toBe(path.join("/Users", "tester", "Music", "StreamCleric-Assets", "Sounds"));
   });
 
@@ -81,8 +70,6 @@ describe("config paths", () => {
     });
     expect(configDir(win)).toBe(path.join("/Users", "tester", "AppData", "Roaming", "Stream Cleric"));
     expect(electronUserDataDir(win)).toBe(configDir(win));
-    expect(legacyConfigDir(win)).toBe(path.join("/Users", "tester", "AppData", "Roaming", brand.legacy.dataDirName));
-    expect(legacyElectronUserDataDir(win)).toBe(legacyConfigDir(win));
     expect(defaultAssetFolder(win)).toBe(path.join("/Users", "tester", "Music", "StreamCleric-Assets", "Sounds"));
   });
 

@@ -127,20 +127,17 @@ describe("token files", () => {
     expect(new BotStore(dir).loadSecrets()).toEqual(first);
     fs.writeFileSync(path.join(dir, "bot-secrets.json"), JSON.stringify({ apiKey: "short", sessionSecret: "s".repeat(20), seJwt: "jwt" }));
     const replaced = new BotStore(dir).loadSecrets();
+    await flushDurableWrites();
     expect(replaced.apiKey).not.toBe("short");
     expect(replaced).toMatchObject({ sessionSecret: "s".repeat(20), seJwt: "jwt" });
     const currentKey = `${brand.envPrefix}_BOT_API_KEY`;
-    const previousKey = `${brand.legacy.envPrefix}_BOT_API_KEY`;
-    process.env[previousKey] = "p".repeat(24);
+    process.env[currentKey] = "";
     try {
-      expect(new BotStore(dir).loadSecrets().apiKey).toBe("p".repeat(24));
+      expect(new BotStore(dir).loadSecrets().apiKey).toBe(replaced.apiKey);
       process.env[currentKey] = "n".repeat(24);
       expect(new BotStore(dir).loadSecrets().apiKey).toBe("n".repeat(24));
-      process.env[currentKey] = "";
-      expect(new BotStore(dir).loadSecrets().apiKey).toBe("p".repeat(24));
     } finally {
       delete process.env[currentKey];
-      delete process.env[previousKey];
     }
   });
 });

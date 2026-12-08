@@ -99,7 +99,7 @@ The desk reaches an embedded bot by calling `getBot().service` (`src/main/stages
 
 Secrets are written with `writePrivateJson` (`src/shared/private-file.ts`): mode `0600` and directory `0700` on Linux and macOS. Windows keeps the profile ACL (`src/shared/private-mode.ts`). Kick's relay secret is `kick-relay.json`, not `settings.json`. The StreamElements JWT used by the one-shot importer is a bot secret. Logs go through `src/shared/redact.ts`.
 
-Config paths are `src/shared/paths.ts`. Linux uses `$XDG_CONFIG_HOME/stream-cleric` or `~/.config/stream-cleric`. Windows uses `%APPDATA%\Stream Cleric`. macOS uses `~/Library/Application Support/Stream Cleric`. The first launch copies the previous folders into these paths and leaves the old folders in place. The README lists that copy.
+Config paths are `src/shared/paths.ts`. Linux uses `$XDG_CONFIG_HOME/stream-cleric` or `~/.config/stream-cleric`. Windows uses `%APPDATA%\Stream Cleric`. macOS uses `~/Library/Application Support/Stream Cleric`.
 
 ### Tabs and settings
 

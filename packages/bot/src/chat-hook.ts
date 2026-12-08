@@ -9,7 +9,6 @@ export const HOOK_BACKFILL_MS = 12_000;
 export const HOOK_REPLY_LIMIT = 450;
 export const HOOK_BODY_LIMIT = 8_192;
 export const HOOK_SIGNATURE_HEADER = brand.signatureHeader;
-export const HOOK_LEGACY_SIGNATURE_HEADER = brand.legacy.signatureHeader;
 
 export interface ChatHook {
   id: string;
