@@ -32,25 +32,64 @@ export function PlatformPicker({
 
 export function FirstRunPlatforms({
   initial,
+  twitchClientId = "",
   busy,
   error,
   onContinue,
+  onSaveTwitch,
 }: {
   initial: PlatformSelection;
+  twitchClientId?: string;
   busy: boolean;
   error: string | null;
   onContinue: (selection: PlatformSelection) => void;
+  onSaveTwitch?: (selection: PlatformSelection, clientId: string) => void;
 }) {
   const [draft, setDraft] = useState(initial);
   const [notice, setNotice] = useState(false);
+  const [step, setStep] = useState<"platforms" | "twitch">("platforms");
+  const [clientId, setClientId] = useState(twitchClientId);
+  const needsTwitch = draft.enabled.includes("twitch") && !twitchClientId.trim();
   return (
     <main className="first-run">
       <section className="first-run-card" data-testid="first-run">
         <Wordmark className="boot-logo" alt="" />
+        {step === "twitch" ? (
+          <>
+            <h1>Set up Twitch</h1>
+            <p>Do this once at the Twitch developer console. Create a new app. Do not reuse a Firebot client.</p>
+            <ol>
+              <li>Name: Stream Cleric</li>
+              <li>OAuth Redirect URL: http://localhost</li>
+              <li>Category: Application Integration</li>
+              <li>Client type: Public</li>
+              <li>Create, then paste the Client ID below</li>
+            </ol>
+            <label>
+              Twitch client ID
+              <input data-testid="first-run-client-id" value={clientId} spellCheck={false} onChange={(event) => setClientId(event.target.value)} />
+            </label>
+            <p className="count">Stream Cleric never asks for a Twitch client secret.</p>
+            {error ? <p className="form-error">{error}</p> : null}
+            <button
+              className="primary"
+              type="button"
+              disabled={busy || !clientId.trim()}
+              onClick={() => {
+                if (onSaveTwitch) onSaveTwitch(draft, clientId.trim());
+                else onContinue(draft);
+              }}
+            >
+              {busy ? "Saving" : "Save and log in"}
+            </button>
+            <button className="ghost" type="button" disabled={busy} onClick={() => onContinue(draft)}>
+              Skip for now
+            </button>
+          </>
+        ) : (
+          <>
         <h1>Which platforms do you stream on?</h1>
-        <p>
-          Choose at least one. You can change this later in Settings. Turning a platform off hides it and stops its connection. Your logins stay saved.
-        </p>
+        <p>Pick at least one. You can change this in Settings. Logins stay saved.</p>
         <PlatformPicker
           selection={draft}
           onToggle={(id, on) => {
@@ -64,9 +103,19 @@ export function FirstRunPlatforms({
           }}
         />
         {error ? <p className="form-error">{error}</p> : null}
-        <button className="primary" type="button" disabled={busy || draft.enabled.length === 0} onClick={() => onContinue(draft)}>
+        <button
+          className="primary"
+          type="button"
+          disabled={busy || draft.enabled.length === 0}
+          onClick={() => {
+            if (needsTwitch) setStep("twitch");
+            else onContinue(draft);
+          }}
+        >
           {busy ? "Saving" : "Continue"}
         </button>
+          </>
+        )}
       </section>
       {notice ? (
         <KickRelayDialog
