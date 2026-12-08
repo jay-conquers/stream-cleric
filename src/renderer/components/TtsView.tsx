@@ -105,8 +105,8 @@ export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: rea
       {desktop && panel.mode === "external" && !panel.builtin.dismissedBuiltinBanner ? (
         <div className="banner">
           <p>An external speech service is configured. Built-in speech can run in this app instead, and the combined overlay page plays it.</p>
-          <button type="button" onClick={() => void run(() => api()!.saveTtsSettings({ mode: "builtin", dismissedBuiltinBanner: true }))}>Switch to built-in TTS</button>
-          <button type="button" onClick={() => void run(() => api()!.saveTtsSettings({ dismissedBuiltinBanner: true }))}>Keep external</button>
+          <button type="button" onClick={() => void run(() => api()!.saveTtsSettings({ mode: "builtin", dismissedBuiltinBanner: true }))}>Use the built-in voice</button>
+          <button type="button" onClick={() => void run(() => api()!.saveTtsSettings({ dismissedBuiltinBanner: true }))}>Keep my service</button>
         </div>
       ) : null}
       {panel.error ? (
@@ -539,11 +539,13 @@ function BuiltinFields({
             )}
           </label>
           <div className="custom-offset">
-            <label>Speed (length_scale)<input type="range" min="0.5" max="2" step="0.05" value={lengthScale} onChange={(event) => { touch("lengthScale"); setLengthScale(event.target.value); }} />{lengthScale}</label>
-            <label>Variation (noise_scale)<input type="range" min="0" max="1" step="0.05" value={noiseScale} onChange={(event) => { touch("noiseScale"); setNoiseScale(event.target.value); }} />{noiseScale}</label>
+            <label>Speed<input type="range" min="0.5" max="2" step="0.05" value={lengthScale} onChange={(event) => { touch("lengthScale"); setLengthScale(event.target.value); }} />{lengthScale}</label>
+            <details className="more-disclosure"><summary>More voice</summary>
+            <label>Variation<input type="range" min="0" max="1" step="0.05" value={noiseScale} onChange={(event) => { touch("noiseScale"); setNoiseScale(event.target.value); }} />{noiseScale}</label>
             <label>Noise<input type="range" min="0" max="1" step="0.05" value={noiseW} onChange={(event) => { touch("noiseW"); setNoiseW(event.target.value); }} />{noiseW}</label>
             <label>Pause between sentences<input type="range" min="0" max="2" step="0.05" value={sentenceSilence} onChange={(event) => { touch("sentenceSilence"); setSentenceSilence(event.target.value); }} />{sentenceSilence}</label>
-            <label>Gain (dB)<input type="range" min="-20" max="20" step="1" value={gainDb} onChange={(event) => { touch("gainDb"); setGainDb(event.target.value); }} onPointerUp={(event) => commit({ gainDb: Number(event.currentTarget.value) }, "gainDb")} onKeyUp={(event) => commit({ gainDb: Number(event.currentTarget.value) }, "gainDb")} />{gainDb}</label>
+            <label>Loudness<input type="range" min="-20" max="20" step="1" value={gainDb} onChange={(event) => { touch("gainDb"); setGainDb(event.target.value); }} onPointerUp={(event) => commit({ gainDb: Number(event.currentTarget.value) }, "gainDb")} onKeyUp={(event) => commit({ gainDb: Number(event.currentTarget.value) }, "gainDb")} />{gainDb}</label>
+            </details>
           </div>
           <button
             type="button"
@@ -580,8 +582,10 @@ function BuiltinFields({
         </>
       ) : null}
       <section className="tts-card-settings" data-testid="tts-card-settings">
+        <details className="more-disclosure">
+          <summary>Card</summary>
         <h3>Text card</h3>
-        <p className="form-note">Shown on the one /overlay browser source while a !tts line or a thank-you line is speaking. Audio still plays if the card is hidden. Upload an empty frame. Don't paint the name, the platform badge, or the progress bar into the image. The app draws those. Reset card clears the image and returns the card to the neutral defaults. The font file is separate.</p>
+        <p className="form-note">Shows while a line is speaking.</p>
         <CheckRow checked={saved.cardShow} disabled={busy} onChange={(cardShow) => void run(() => api()!.saveTtsSettings({ cardShow }))}>
           Show the card
         </CheckRow>
@@ -772,6 +776,7 @@ function BuiltinFields({
           progressTrack={saved.cardProgressTrack}
           progressHeight={Number(cardProgressHeight)}
         />
+      </details>
       </section>
       <label>
         Pronunciations
@@ -781,6 +786,8 @@ function BuiltinFields({
         Skip lines containing
         <input value={blocked} onChange={(event) => { touch("blockedWords"); setBlocked(event.target.value); }} placeholder="comma separated" />
       </label>
+      <details className="more-disclosure">
+        <summary>Thank-yous</summary>
       <CheckRow
         checked={saved.events}
         disabled={busy}
@@ -863,7 +870,8 @@ function BuiltinFields({
       </CheckRow>
       <p className="form-note">Gifted subs from the same person inside the window are one line. A minimum of 0 reads every cheer or Super Chat. A YouTube membership is not a new subscriber and is not read.</p>
       <p className="form-note">Mods can type !tts skip, !tts clear, or !tts followed by a line. The combined /overlay page plays the audio and shows the card. /overlay/tts is an extra page, not required. Save keeps a Piper path, voice file, speaker, or font you did not clear.</p>
-      <button type="submit" className="primary" disabled={busy}>Save built-in voice</button>
+      </details>
+      <button type="submit" className="primary" disabled={busy}>Save voice</button>
     </form>
   );
 }
