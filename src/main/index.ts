@@ -26,6 +26,7 @@ import { themeSourceFor, windowBackground } from "./appearance";
 import { PAGE_CSP } from "./page-csp";
 import { updateAutoOn, updateMode } from "../shared/app-update";
 import { configureDesktopUpdater, readPreviousReleaseVersion, rememberPreviousRelease, updateTransport } from "./app-updater";
+import { nodeAppImageLookup, pinAppImage } from "./app-image-path";
 import { createUpdateSession } from "./update-session";
 
 protocol.registerSchemesAsPrivileged([
@@ -143,8 +144,11 @@ async function boot(): Promise<void> {
 
 function startUpdates(runtime: Runtime): void {
   const version = readVersion();
-  const appImage = process.env.APPIMAGE ?? null;
+  const appImage = runningAppImage(runtime);
   const mode = updateMode({ packaged: app.isPackaged, platform: process.platform, appImage });
+  const log = (level: "info" | "warn" | "error", message: string, extra?: Record<string, unknown>) => {
+    runtime.log[level](message, extra);
+  };
   const session = createUpdateSession({
     version,
     mode,
@@ -153,6 +157,7 @@ function startUpdates(runtime: Runtime): void {
     setAuto: (on) => runtime.settings.update({ updateCheck: on }),
     previousRelease: () => readPreviousReleaseVersion(path.dirname(runtime.settings.file)),
     onChange: (screen) => runtime.broadcast({ type: "app-update", screen }),
+    log,
   });
   updates = session;
   if (mode.kind !== "appimage" && mode.kind !== "nsis") return;
@@ -164,6 +169,7 @@ function startUpdates(runtime: Runtime): void {
     appImage,
     relaunch: () => app.relaunch(),
     quit: () => app.quit(),
+    log,
   })
     .then((configured) => {
       if (!configured.updater) return;
@@ -180,6 +186,27 @@ function startUpdates(runtime: Runtime): void {
       runtime.log.error("updater did not start", { message: redactError(err) });
     });
   session.arm(pending);
+}
+
+/**
+ * AppImageLauncher's binfmt interpreter does not set APPIMAGE. electron-updater
+ * refuses the check in that case, and the refusal used to be discarded.
+ * The discovered file is written into APPIMAGE before electron-updater is constructed.
+ */
+function runningAppImage(runtime: Runtime): string | null {
+  if (process.platform !== "linux" || !app.isPackaged) return process.env.APPIMAGE ? process.env.APPIMAGE : null;
+  try {
+    const found = pinAppImage(nodeAppImageLookup());
+    if (found) {
+      runtime.log.info("updater appimage", { path: found });
+      return found;
+    }
+  } catch (err) {
+    runtime.log.error("updater error", { message: redactError(err) });
+    return process.env.APPIMAGE ? process.env.APPIMAGE : null;
+  }
+  runtime.log.error("updater error", { message: "The AppImage file for this copy could not be found." });
+  return null;
 }
 
 function requireUpdates(): NonNullable<typeof updates> {

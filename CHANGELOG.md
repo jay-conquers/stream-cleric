@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Linux, Check for updates finds the AppImage when the launcher does not set APPIMAGE, including AppImageLauncher. Settings says whether it is checking, up to date, downloading, ready to restart, or what went wrong, and the same events are written to the app log. If the AppImage cannot be found, Settings links to the release page.
+
 ## 0.20.0
 
 Dec 8, 2026. Assistants on this computer, and overlay editor fixes.

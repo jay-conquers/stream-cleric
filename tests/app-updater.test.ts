@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -578,6 +579,56 @@ describe("electron-updater", () => {
     expect(shipped.updater?.allowDowngrade).toBe(false);
     expect(shipped.updater?.allowPrerelease).toBe(false);
     expect(shipped.feed).toEqual(pinnedUpdateFeed());
+  });
+
+  it("logs every updater event and the missing APPIMAGE warning", async () => {
+    const lines: Array<{ level: string; message: string; extra?: Record<string, unknown> }> = [];
+    const emitter = new EventEmitter();
+    let checked = 0;
+    const updater = Object.assign(emitter, {
+      autoDownload: true,
+      autoInstallOnAppQuit: true,
+      allowDowngrade: true,
+      allowPrerelease: true,
+      channel: null as string | null,
+      requestHeaders: null,
+      logger: null as { warn?: (message?: unknown) => void } | null,
+      checkForUpdates: () => {
+        checked += 1;
+        return Promise.reject(new Error("checkForUpdates contacted a feed"));
+      },
+      quitAndInstall() {
+        checked += 1;
+      },
+    });
+    const configured = await configureDesktopUpdater({
+      version: CURRENT,
+      packaged: true,
+      platform: "linux",
+      appImage: "/opt/StreamCleric.AppImage",
+      open: () => updater,
+      log: (level, message, extra) => lines.push({ level, message, extra }),
+    });
+    expect(configured.updater?.autoDownload).toBe(false);
+    expect(configured.updater?.autoInstallOnAppQuit).toBe(false);
+    updater.emit("checking-for-update");
+    updater.emit("update-available", { version: "0.20.0", files: [{ url: "https://github.com/jay-conquers/stream-cleric/releases/download/v0.20.0/StreamCleric-0.20.0.AppImage" }] });
+    updater.emit("update-not-available", { version: "0.19.1" });
+    updater.emit("download-progress", { percent: 40, transferred: 4, total: 10 });
+    updater.emit("update-downloaded", { version: "0.20.0" });
+    updater.emit("error", new Error("APPIMAGE env is not defined"));
+    updater.logger?.warn?.("APPIMAGE env is not defined, current application is not an AppImage");
+    expect(lines).toEqual([
+      { level: "info", message: "updater checking", extra: undefined },
+      { level: "info", message: "updater available", extra: { version: "0.20.0" } },
+      { level: "info", message: "updater not-available", extra: { version: "0.19.1" } },
+      { level: "info", message: "updater download progress", extra: { percent: 40 } },
+      { level: "info", message: "updater downloaded", extra: { version: "0.20.0" } },
+      { level: "error", message: "updater error", extra: { message: "APPIMAGE env is not defined" } },
+      { level: "warn", message: "updater APPIMAGE env is not defined, current application is not an AppImage", extra: undefined },
+    ]);
+    expect(checked).toBe(0);
+    expect(JSON.stringify(lines)).not.toContain("releases/download");
   });
 });
 
