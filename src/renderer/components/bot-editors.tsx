@@ -225,7 +225,7 @@ export function PlatformCard({
   accountMode: "channel" | "bot";
   busy: boolean;
   onMode: (channel: boolean) => void;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <section className="bot-card">
@@ -233,9 +233,16 @@ export function PlatformCard({
       <p className={connected ? "tts-up" : "tts-down"}>{connected ? "Connected" : "Not connected"}</p>
       <p>{status}</p>
       <p>Posts as {account || "nobody yet"}.</p>
-      <CheckRow checked={accountMode === "channel"} disabled={busy} onChange={onMode}>
-        Post as the signed-in channel instead of a separate bot account
-      </CheckRow>
+      <fieldset className="composer-targets">
+        <label>
+          <input type="radio" name={`${title}-account`} checked={accountMode === "bot"} disabled={busy} onChange={() => onMode(false)} />
+          Separate bot account
+        </label>
+        <label>
+          <input type="radio" name={`${title}-account`} checked={accountMode === "channel"} disabled={busy} onChange={() => onMode(true)} />
+          Post as me
+        </label>
+      </fieldset>
       {children}
     </section>
   );

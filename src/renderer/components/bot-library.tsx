@@ -32,9 +32,13 @@ export function BotLibrary(props: {
   setThanks: Dispatch<SetStateAction<ThanksSettings>>;
   words: string;
   setWords: Dispatch<SetStateAction<string>>;
+  filterAction: "delete" | "timeout" | "ban";
+  setFilterAction: Dispatch<SetStateAction<"delete" | "timeout" | "ban">>;
+  filterTimeout: string;
+  setFilterTimeout: Dispatch<SetStateAction<string>>;
   enabledIds?: readonly string[];
 }) {
-  const { state, busy, run, setError, shoutout, setShoutout, quoteImport, setQuoteImport, thanks, setThanks, words, setWords } = props;
+  const { state, busy, run, setError, shoutout, setShoutout, quoteImport, setQuoteImport, thanks, setThanks, words, setWords, filterAction, setFilterAction, filterTimeout, setFilterTimeout } = props;
   const enabled = props.enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const showTwitch = enabled.includes("twitch");
   return (
@@ -58,7 +62,7 @@ export function BotLibrary(props: {
 
       <section className="bot-card">
         <h3>Quotes</h3>
-        <p className="form-note">Everyone can use !quote or !quote 3. Mods can !quote add text and !quote remove 3. Numbers stay put after a removal.</p>
+        <p className="form-note">Viewers type !quote. Mods can add and remove. Numbers do not shuffle.</p>
         <ul className="tts-list">
           {state.quotes.length === 0 ? <li>No quotes yet.</li> : null}
           {state.quotes.map((quote) => (
@@ -119,7 +123,7 @@ export function BotLibrary(props: {
             </label>
           </div>
         ))}
-        <p className="form-note">Variables: {"{user}"} {"{amount}"} {"{count}"}</p>
+        <p className="form-note">Insert name, amount, or count: {"{user}"} {"{amount}"} {"{count}"}</p>
         <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.botSaveExtras({ thanks }))}>
           Save thank-yous
         </button>
@@ -127,9 +131,6 @@ export function BotLibrary(props: {
 
       <section className="bot-card">
         <h3>Chat timers</h3>
-        <p className="form-note">
-          A timer can run while the stream is live, while it is offline, or both. Each side has its own interval and chat-line minimum. Put one message per line and {brand.displayName} rotates through them. Live and offline come from Twitch and, when the page reader has an answer, from YouTube. YouTube only posts while that channel is live.
-        </p>
         {state.timers.map((timer) => (
           <TimerEditor
             key={timer.id}
@@ -171,26 +172,37 @@ export function BotLibrary(props: {
           Symbol spam limit
         </CheckRow>
         <label>
-          Blocked words, one per line
-          <textarea value={words} onChange={(event) => setWords(event.target.value)} />
+          Block these words
+          <textarea value={words} onChange={(event) => setWords(event.target.value)} placeholder="One word per line" />
+        </label>
+        <label>
+          What happens
+          <select value={filterAction} onChange={(event) => setFilterAction(event.target.value as "delete" | "timeout" | "ban")}>
+            <option value="delete">Delete the message</option>
+            <option value="timeout">Timeout</option>
+            <option value="ban">Ban</option>
+          </select>
+        </label>
+        <label>
+          Timeout (seconds)
+          <input value={filterTimeout} onChange={(event) => setFilterTimeout(event.target.value)} inputMode="numeric" />
         </label>
         <button
           type="button"
           className="ghost"
           disabled={busy}
           onClick={() => {
+            const action = filterAction;
+            const timeoutSec = Number(filterTimeout) || 60;
             const blacklist = words
               .split(/\n/)
               .map((line) => line.trim())
               .filter(Boolean)
-              .map((line) => {
-                const [word, action, seconds] = line.split(",").map((part) => part.trim());
-                return { word, action: action === "timeout" || action === "ban" ? action : "delete", timeoutSec: Number(seconds) || 60 };
-              });
+              .map((word) => ({ word, action, timeoutSec }));
             void run(() => api()!.botSaveFilters({ blacklist }));
           }}
         >
-          Save blacklist
+          Save blocked words
         </button>
       </section>
 

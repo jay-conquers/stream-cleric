@@ -585,6 +585,24 @@ export function OverlayCanvas({
             onChange={(event) => setZoom(clampZoom(Number(event.target.value) / 100))}
           />
         </label>
+        <label className="layout-live">
+          <input
+            type="checkbox"
+            data-testid="snap"
+            checked={layout.snap}
+            onChange={(event) => void onCanvas({ snap: event.target.checked })}
+          />
+          Snap
+        </label>
+        <label className="layout-live">
+          <input
+            type="checkbox"
+            data-testid="guides"
+            checked={layout.guides}
+            onChange={(event) => void onCanvas({ guides: event.target.checked })}
+          />
+          Guides
+        </label>
         </div>
         <div className="layout-tool-group" data-testid="layout-test">
           <span>Test</span>
@@ -641,24 +659,6 @@ export function OverlayCanvas({
         </div>
         <div className="layout-tool-group" data-testid="layout-arrange">
           <span>Arrange</span>
-        <label className="layout-live">
-          <input
-            type="checkbox"
-            data-testid="snap"
-            checked={layout.snap}
-            onChange={(event) => void onCanvas({ snap: event.target.checked })}
-          />
-          Snap
-        </label>
-        <label className="layout-live">
-          <input
-            type="checkbox"
-            data-testid="guides"
-            checked={layout.guides}
-            onChange={(event) => void onCanvas({ guides: event.target.checked })}
-          />
-          Guides
-        </label>
         <button type="button" className="ghost" disabled={!selected} onClick={() => void changeStack("backward")}>Backward</button>
         <button type="button" className="ghost" disabled={!selected} onClick={() => void changeStack("forward")}>Forward</button>
         <button type="button" className="ghost" disabled={!selected} onClick={() => void changeStack("back")}>Back</button>
@@ -677,6 +677,8 @@ export function OverlayCanvas({
         </div>
       </div>
       <div className="layout-library">
+        <details className="more-disclosure">
+          <summary>Add</summary>
         {LIBRARY_WIDGET_TYPES.map((type) => (
           <button
             key={type}
@@ -689,6 +691,7 @@ export function OverlayCanvas({
             {libraryWidgetName(type, [])}
           </button>
         ))}
+        </details>
         {newestPackages(packages).map((item) => {
           const update = registryUpdates.find((row) => row.id === item.id);
           return (

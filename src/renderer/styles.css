@@ -197,11 +197,12 @@ img { max-width: 100%; }
 .brand-copy > span { color: var(--muted); font-size: 12px; }
 .pills {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
   flex: 1 1 16rem;
   min-width: 0;
+  overflow: hidden;
 }
 .pills > .pill {
   flex: 1 1 7.5rem;
@@ -1187,9 +1188,9 @@ label.check-row {
 .field-help { color: var(--faint); font-size: 12px; line-height: 1.3; min-height: 2.6em; }
 
 @media (max-width: 1180px) {
-  .topbar { flex-wrap: wrap; }
-  .pills { order: 3; flex: 1 0 100%; width: 100%; }
-  .top-actions { flex-wrap: wrap; max-width: 100%; }
+  .topbar { flex-wrap: nowrap; }
+  .pills { flex-wrap: nowrap; overflow: hidden; }
+  .top-actions { flex-wrap: nowrap; }
 }
 @media (max-width: 920px) {
   .scope-list li { grid-template-columns: 1fr; }

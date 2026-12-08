@@ -67,6 +67,8 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
   const [level, setLevel] = useState("everyone");
   const [cooldown, setCooldown] = useState("5");
   const [words, setWords] = useState("");
+  const [filterAction, setFilterAction] = useState<"delete" | "timeout" | "ban">("delete");
+  const [filterTimeout, setFilterTimeout] = useState("60");
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<"embedded" | "server">("embedded");
   const [desk, setDesk] = useState<YoutubeDeskState>(EMPTY_DESK);
@@ -121,7 +123,13 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
   useEffect(() => {
     if (seeded.current || state.status === "Starting the bot…") return;
     seeded.current = true;
-    setWords(state.filters.blacklist.map((item) => `${item.word}, ${item.action}, ${item.timeoutSec}`).join("\n"));
+    const blocked = state.filters.blacklist;
+    setWords(blocked.map((item) => item.word).join("\n"));
+    const first = blocked[0];
+    if (first && blocked.every((item) => item.action === first.action && item.timeoutSec === first.timeoutSec)) {
+      setFilterAction(first.action);
+      setFilterTimeout(String(first.timeoutSec));
+    }
   }, [state.filters, state.status]);
 
   async function run(work: () => Promise<BotSnapshot>): Promise<boolean> {
@@ -157,7 +165,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
       {showTwitch && state.login ? (
         <div className="banner">
           <p>
-            Approve <strong>{state.login.userCode}</strong> at {state.login.verificationUri}. Use the bot account, not your broadcaster login.
+            Approve <strong>{state.login.userCode}</strong>. Use the bot account, not your channel account.
           </p>
         </div>
       ) : null}
@@ -198,7 +206,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
       </div>
       {showTwitch ? (
         <p className="form-note">
-          Portal: {state.portalUrl || "http://localhost:4788/portal"}. Add this redirect to the Twitch application: {state.redirectUri || "http://localhost:4788/portal/callback"}. Then /mod the bot account in your channel.
+          Copy this redirect into your Twitch app, then mod the bot in your channel. {state.redirectUri || "http://localhost:4788/portal/callback"}
         </p>
       ) : null}
 
@@ -211,9 +219,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
         accountMode={twitch?.accountMode ?? "bot"}
         busy={busy}
         onMode={(channel) => void run(() => api()!.botSaveAccounts({ twitch: channel ? "channel" : "bot" }))}
-      >
-        <p className="form-note">A separate bot account is the usual choice. Post as the signed-in channel only when that login should speak for the bot.</p>
-      </PlatformCard>
+      />
       ) : null}
 
       {showYoutube ? (
@@ -267,7 +273,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
       <section className="bot-card">
         <h3>Commands</h3>
         <ul className="tts-list">
-          {state.commands.length === 0 ? <li>No commands yet. Built-ins stay available: !permit, !timeout, !ban, !unban, !commands, !cmds, !followage, !accountage, !so, !quote.</li> : null}
+          {state.commands.length === 0 ? <li>No commands yet. <details className="more-disclosure"><summary>Built-in commands</summary>!permit, !timeout, !ban, !unban, !commands, !cmds, !followage, !accountage, !so, !quote.</details></li> : null}
           {state.commands.map((command) => (
             <li key={command.id}>
               <p className="tts-line">
@@ -312,7 +318,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
         </div>
         <label>
           Keywords
-          <input value={keywords} onChange={(event) => setKeywords(event.target.value)} placeholder="alot, on accident, deez nutz" />
+          <input value={keywords} onChange={(event) => setKeywords(event.target.value)} placeholder="Optional words that also run this" />
         </label>
         <label>
           Response
@@ -378,6 +384,10 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
         setThanks={setThanks}
         words={words}
         setWords={setWords}
+        filterAction={filterAction}
+        setFilterAction={setFilterAction}
+        filterTimeout={filterTimeout}
+        setFilterTimeout={setFilterTimeout}
         enabledIds={enabled}
       />
     </section>
