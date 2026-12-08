@@ -19,6 +19,7 @@ import {
 import type { ActionsScreen, BotSnapshot } from "../../shared/api";
 import { overlayLinks } from "../../shared/overlay-address";
 import { OverlayAddress } from "./OverlayAddress";
+import { AlertsSwitch } from "./AlertsSwitch";
 import { CheckRow } from "./CheckRow";
 import { PlacementControls } from "./RedeemsView";
 
@@ -28,6 +29,7 @@ export function ActionsView({
   overlayUrl,
   onChange,
   alertVolume: _alertVolume = 1,
+  onOpenAlerts,
 }: {
   state: ActionsScreen;
   overlayCount: number;
@@ -35,6 +37,7 @@ export function ActionsView({
   onChange: (next: ActionsScreen) => void;
   /** Redeem and action audio on the overlay. The mixer on Overlay owns the slider. */
   alertVolume?: number;
+  onOpenAlerts?: (view: "redeems" | "actions") => void;
 }) {
   void _alertVolume;
   const [rules, setRules] = useState(state.rules);
@@ -109,6 +112,7 @@ export function ActionsView({
 
   return (
     <section className="redeems" data-testid="actions">
+      {onOpenAlerts ? <AlertsSwitch current="actions" actionsEnabled onOpen={onOpenAlerts} /> : null}
       <header className="redeem-bar">
         <div>
           <h2>Actions</h2>
@@ -257,23 +261,26 @@ function RuleEditor({
       <CheckRow checked={rule.enabled} onChange={(enabled) => onChange({ ...rule, enabled })}>Enabled</CheckRow>
       <fieldset>
         <legend>When</legend>
-        {ACTION_KINDS.map((kind) => (
-          <CheckRow
-            key={kind}
-            checked={rule.kinds.includes(kind)}
-            onChange={(checked) => onChange({
-              ...rule,
-              kinds: checked ? [...rule.kinds, kind] : rule.kinds.filter((item) => item !== kind),
-            })}
-          >
-            {ACTION_KIND_LABELS[kind]}
-          </CheckRow>
-        ))}
-        <p className="count">{ACTION_KIND_NOTE}</p>
+        <details className="more-disclosure">
+          <summary>Which events</summary>
+          {ACTION_KINDS.map((kind) => (
+            <CheckRow
+              key={kind}
+              checked={rule.kinds.includes(kind)}
+              onChange={(checked) => onChange({
+                ...rule,
+                kinds: checked ? [...rule.kinds, kind] : rule.kinds.filter((item) => item !== kind),
+              })}
+            >
+              {ACTION_KIND_LABELS[kind]}
+            </CheckRow>
+          ))}
+          <p className="count">{ACTION_KIND_NOTE}</p>
+        </details>
       </fieldset>
       <fieldset>
         <legend>Platforms</legend>
-        <p className="count">Leave these off to run on every platform.</p>
+        <p className="count">Blank means every platform.</p>
         {(["twitch", "youtube", "kick"] as const).map((id) => (
           <CheckRow
             key={id}
@@ -287,25 +294,33 @@ function RuleEditor({
           </CheckRow>
         ))}
       </fieldset>
-      <label>
-        Command
-        <input value={rule.command} placeholder="ask" onChange={(event) => onChange({ ...rule, command: event.target.value })} />
-        <span className="count">Used for chat commands. Leave blank for other events. A chat command does not run until this is filled in.</span>
-      </label>
-      <label>
-        Reward title
-        <input value={rule.rewardTitle} placeholder="Hydrate" onChange={(event) => onChange({ ...rule, rewardTitle: event.target.value })} />
-        <span className="count">Used for channel points. Leave blank to match every reward. Filling this in means the action runs only for that reward.</span>
-      </label>
-      <label>
-        Minimum amount
-        <input value={rule.minAmount} inputMode="numeric" placeholder="Blank for any amount" onChange={(event) => onChange({ ...rule, minAmount: event.target.value.replace(/[^\d]/g, "") })} />
-        <span className="count">Whole number in the smallest unit. 350 USD is $3.50. 100 BITS is 100 bits. Blank matches any amount.</span>
-      </label>
-      <label>
-        Currency
-        <input value={rule.currency} placeholder="USD or BITS" onChange={(event) => onChange({ ...rule, currency: event.target.value.toUpperCase() })} />
-      </label>
+      {rule.kinds.includes("chat.command") ? (
+        <label>
+          Command
+          <input value={rule.command} placeholder="ask" onChange={(event) => onChange({ ...rule, command: event.target.value })} />
+          <span className="count">The word after !</span>
+        </label>
+      ) : null}
+      {rule.kinds.includes("redeem") ? (
+        <label>
+          Reward title
+          <input value={rule.rewardTitle} placeholder="Hydrate" onChange={(event) => onChange({ ...rule, rewardTitle: event.target.value })} />
+          <span className="count">Reward name. Blank matches every reward.</span>
+        </label>
+      ) : null}
+      {rule.kinds.some((kind) => kind === "cheer" || kind === "tip" || kind === "superchat" || kind === "supersticker") ? (
+        <>
+          <label>
+            Minimum amount
+            <input value={rule.minAmount} inputMode="numeric" placeholder="Blank for any amount" onChange={(event) => onChange({ ...rule, minAmount: event.target.value.replace(/[^\d]/g, "") })} />
+            <span className="count">Blank matches any amount.</span>
+          </label>
+          <label>
+            Currency
+            <input value={rule.currency} placeholder="Dollars, Bits, or Any" onChange={(event) => onChange({ ...rule, currency: event.target.value.toUpperCase() })} />
+          </label>
+        </>
+      ) : null}
       <label>
         Cooldown (seconds)
         <input value={rule.cooldownSeconds} inputMode="numeric" onChange={(event) => onChange({ ...rule, cooldownSeconds: event.target.value.replace(/[^\d]/g, "") })} />
@@ -334,13 +349,25 @@ function RuleEditor({
         />
       ))}
       {rule.steps.length < 5 && (
-        <div className="form-actions">
-          <button type="button" className="ghost" onClick={() => onChange({ ...rule, steps: [...rule.steps, emptyStep("chat")] })}>Add chat</button>
-          <button type="button" className="ghost" onClick={() => onChange({ ...rule, steps: [...rule.steps, emptyStep("sound")] })}>Add sound</button>
-          <button type="button" className="ghost" onClick={() => onChange({ ...rule, steps: [...rule.steps, emptyStep("alert")] })}>Add alert</button>
-          <button type="button" className="ghost" onClick={() => onChange({ ...rule, steps: [...rule.steps, emptyStep("webhook")] })}>Add webhook</button>
-          <button type="button" className="ghost" onClick={() => onChange({ ...rule, steps: [...rule.steps, emptyStep("tts")] })}>Read with TTS</button>
-        </div>
+        <label>
+          Add a step
+          <select
+            value=""
+            onChange={(event) => {
+              const type = event.target.value;
+              if (type === "chat" || type === "sound" || type === "alert" || type === "webhook" || type === "tts") {
+                onChange({ ...rule, steps: [...rule.steps, emptyStep(type)] });
+              }
+            }}
+          >
+            <option value="">Choose</option>
+            <option value="chat">Say in chat</option>
+            <option value="sound">Play a sound</option>
+            <option value="alert">Show on stream</option>
+            <option value="tts">Read aloud</option>
+            <option value="webhook">Send to a website</option>
+          </select>
+        </label>
       )}
       <p className={error ? "form-error" : "count"} aria-live="polite">{error || notice || "\u00a0"}</p>
       <div className="form-actions">
