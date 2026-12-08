@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FontLibrary } from "../src/main/font-library";
 import { saveOverlayLayout } from "../src/main/overlay-layout";
 import { OverlayLayouts } from "../src/main/overlay-layout";
-import { widgetBridgeJs } from "../src/main/widget-bridge";
+import { layoutShellScript } from "../src/main/redeems/combined-overlay";
 import { buildWidgetDocument } from "../src/main/widget-document";
 import { WidgetHost } from "../src/main/widget-host";
 import { PackageDesk } from "../src/main/widget-packages";
@@ -214,8 +214,23 @@ describe("package fonts", () => {
     expect(document).not.toContain("/overlay/font");
     const script = document.slice(document.indexOf("<script>") + 8, document.indexOf("</script>"));
     expect(() => new Function(script)).not.toThrow();
-    expect(widgetBridgeJs).toContain('type: "font-faces"');
-    expect(widgetBridgeJs).toContain('url.indexOf("/overlay/font/") !== 0');
+    const bridge = layoutShellScript("/ws/layout", {
+      type: "layout",
+      transition: "cut",
+      layout: {
+        id: "00000000-0000-4000-8000-000000000001",
+        name: "Main",
+        width: 1920,
+        height: 1080,
+        grid: 8,
+        snap: true,
+        guides: true,
+        primaryPlatform: "twitch",
+        widgets: [],
+      },
+    });
+    expect(bridge).toContain('type: "font-faces"');
+    expect(bridge).toContain('url.indexOf("/overlay/font/") !== 0');
     expect(WIDGET_CSP).toContain("connect-src 'none'");
     expect(WIDGET_CSP).toContain("font-src data: blob:");
     expect(WIDGET_CSP).not.toContain("/overlay/font");

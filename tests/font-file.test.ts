@@ -11,7 +11,6 @@ import {
   FONT_BYTE_LIMIT,
   FONT_ID,
   checkFont,
-  fontClientPrelude,
   textPaint,
 } from "../src/shared/font-file";
 import { PACKAGE_FONT_BYTES } from "../src/shared/widget-package";
@@ -142,16 +141,16 @@ describe("font checker", () => {
     expect(missing.fontFamily).toBe(DEFAULT_FONT);
     expect(missing.fontSize).toBe("20px");
     expect(missing.webkitFontSmoothing).toBeUndefined();
-    const page = fontClientPrelude(DEFAULT_FONT);
-    expect(page).toContain('webkitFontSmoothing = "none"');
-    expect(page).toContain('fontSmooth = "never"');
-    expect(page).toContain('textRendering = "geometricPrecision"');
-    expect(page).not.toContain("image-rendering");
+    const client = fs.readFileSync(path.join("src", "overlay", "fonts.ts"), "utf8");
+    expect(client).toContain('webkitFontSmoothing = "none"');
+    expect(client).toContain('fontSmooth = "never"');
+    expect(client).toContain('textRendering = "geometricPrecision"');
+    expect(client).not.toContain("image-rendering");
     expect(WIDGET_CSP).toContain("connect-src 'none'");
     expect(WIDGET_CSP).not.toContain("/overlay/font");
     const checker = fs.readFileSync(path.join("src", "shared", "font-file.ts"), "utf8");
     expect(checker).not.toMatch(/from ["']node:/);
-    expect(checker.slice(0, checker.indexOf("function fontClientPrelude"))).not.toContain("fetch(");
+    expect(checker).not.toContain("fetch(");
     const tracked = execSync("git ls-files '*.ttf' '*.otf' '*.woff' '*.woff2'", { encoding: "utf8" });
     expect(tracked.trim()).toBe("");
   });

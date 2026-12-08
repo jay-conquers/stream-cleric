@@ -1,7 +1,8 @@
 import { build } from "esbuild";
 import { spawnSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
 import { build as viteBuild } from "vite";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -23,7 +24,7 @@ const shared = {
   platform: "node",
   target: "node22",
   format: "cjs",
-  external: ["electron"],
+  external: ["electron", "esbuild"],
   sourcemap: true,
   legalComments: "none",
 };
@@ -33,6 +34,20 @@ await build({
   entryPoints: ["src/main/index.ts"],
   outfile: "dist/main/index.cjs",
 });
+
+const overlayWriter = path.resolve("dist/overlay/write-templates.mjs");
+await build({
+  entryPoints: ["src/main/overlay-script.ts"],
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  outfile: overlayWriter,
+  external: ["esbuild"],
+  logLevel: "silent",
+});
+const { writeOverlayTemplates } = await import(pathToFileURL(overlayWriter).href);
+writeOverlayTemplates(path.resolve("dist/overlay"));
+rmSync(overlayWriter);
 
 await build({
   ...shared,

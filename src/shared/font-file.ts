@@ -106,68 +106,6 @@ export function checkFont(bytes: Uint8Array, filename: string, options: { maxByt
   return { ok: true, family, format };
 }
 
-/** Browser helpers for the overlay host pages. Widget documents do not receive this. */
-export function fontClientPrelude(fallback: string, styleId = "sc-font-faces"): string {
-  const faceStyle = JSON.stringify(styleId);
-  return `
-  var scFontFaces = [];
-  var SC_DEFAULT_FONT = ${JSON.stringify(fallback)};
-  function scFontIdOk(id) { return typeof id === "string" && /^[a-f0-9]{32}$/.test(id); }
-  function scFamily(id) {
-    if (!scFontIdOk(id)) return SC_DEFAULT_FONT;
-    for (var i = 0; i < scFontFaces.length; i++) if (scFontFaces[i] && scFontFaces[i].id === id) return '"sc-' + id + '", ' + SC_DEFAULT_FONT;
-    return SC_DEFAULT_FONT;
-  }
-  function scSmoothing(el, on) {
-    if (!el || !el.style) return;
-    if (on === false) {
-      el.style.webkitFontSmoothing = "none";
-      el.style.fontSmooth = "never";
-      el.style.textRendering = "geometricPrecision";
-    } else {
-      el.style.webkitFontSmoothing = "";
-      el.style.fontSmooth = "";
-      el.style.textRendering = "";
-    }
-  }
-  function scPaint(el, id, size, smoothing, fallbackSize) {
-    if (!el || !el.style) return;
-    var numeric = Number(size);
-    var px = Number.isFinite(numeric) ? Math.round(numeric) : fallbackSize;
-    el.style.fontFamily = scFamily(id);
-    el.style.fontSize = px + "px";
-    scSmoothing(el, smoothing);
-  }
-  function scInstallFaces(fonts, urlPrefix) {
-    scFontFaces = [];
-    var css = "";
-    var list = Array.isArray(fonts) ? fonts : [];
-    for (var i = 0; i < list.length; i++) {
-      var font = list[i];
-      if (!font || !scFontIdOk(font.id)) continue;
-      scFontFaces.push({ id: font.id });
-      css += '@font-face{font-family:"sc-' + font.id + '";src:url("' + urlPrefix + font.id + '")}';
-    }
-    var node = document.getElementById(${faceStyle});
-    if (!node) {
-      node = document.createElement("style");
-      node.id = ${faceStyle};
-      if (document.head) document.head.append(node);
-    }
-    node.textContent = css;
-  }
-  function scLoadFaces(listUrl, urlPrefix, done) {
-    var finish = function () { if (done) done(); };
-    try {
-      fetch(listUrl).then(function (res) { return res.json(); }).then(function (body) {
-        scInstallFaces(body && body.fonts, urlPrefix);
-        finish();
-      }).catch(finish);
-    } catch (err) { finish(); }
-  }
-  `;
-}
-
 function extensionOf(filename: string): FontFormat | null {
   const match = /\.([A-Za-z0-9]+)$/.exec(filename.trim());
   if (!match) return null;
