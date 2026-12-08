@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.20.0
+
+Dec 8, 2026. Assistants on this computer, and overlay editor fixes.
+
+- Settings → Assistants can let a program on this computer read the stream and, when you allow it, act on it. Nothing answers until **Allow an assistant on this computer** is on. Generate a token for each assistant. It is shown once. Revoke removes it. The category grants and the confirmation boxes are on that token. You do not edit the token file.
+- The address is `http://127.0.0.1:<overlay port>/mcp`. The overlay port is 4777 unless you changed it.
+- Posting in chat, showing a layout, testing a redeem, and running a saved action ask in the app before they run. Testing a sound timer, skipping speech, skipping the alert that is playing, and clearing the alert queue do not ask. Those calls still appear under Recent assistant actions.
+- Moderation, channel edits, and deletes stay off until that token's category is on. Each of those still asks until **Don't ask for this** is on for that category. **Act without asking** skips the confirmation for live tools and for every granted category. Leave it off unless you trust that assistant with the channel: it can post in chat, change the overlay, ban, time out, delete, and edit the stream title without a confirmation in Stream Cleric.
+- Logout, reading token files, installing a package, and changing the OBS program scene are refused.
+- Recent assistant actions is the last 200 calls, newest first. You can filter by token, tool, or outcome. Clear removes them.
+- An assistant that only speaks on its standard input can run `scripts/mcp-stdio.mjs` from a checkout. The token is `STREAM_CLERIC_MCP_TOKEN`, or a mode `0600` file named by `STREAM_CLERIC_MCP_TOKEN_FILE`. It is not a command-line argument.
+- In the overlay editor, X, Y, Width, Height, and Rotation stay as you type them. Enter or leaving the field saves the number. Package widget settings are separate sections, with the heading on top and the checkbox beside its label.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.20.0`. An Intel Mac build is not produced.
+
 ## 0.19.1
 
 Dec 7, 2026. Overlay layouts, live values, and fonts you upload.
