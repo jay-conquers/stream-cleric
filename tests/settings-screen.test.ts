@@ -81,6 +81,15 @@ function section(html: string, id: string): string {
   return next === -1 ? rest : rest.slice(0, next);
 }
 
+function block(html: string, id: string): string {
+  const marker = `data-testid="settings-block-${id}"`;
+  const start = html.indexOf(marker);
+  expect(start, id).toBeGreaterThanOrEqual(0);
+  const rest = html.slice(start + marker.length);
+  const next = rest.search(/data-testid="settings-(section|block)-/);
+  return next === -1 ? rest : rest.slice(0, next);
+}
+
 const FORM_KEYS = [
   "autoImportFirebot",
   "chatAlert",
@@ -121,7 +130,7 @@ describe("settings screen sections", () => {
   });
 
   it("shows the assistant switch and generate control without a token", () => {
-    const assistants = section(html, "assistants");
+    const assistants = block(html, "assistants");
     expect(assistants).toContain("Allow an assistant on this computer");
     expect(assistants).toContain("Generate token");
     expect(assistants).toContain('id="settings-mcp-label"');
@@ -132,11 +141,12 @@ describe("settings screen sections", () => {
   it("keeps every existing control and puts developer fields under Advanced", () => {
     const platforms = section(html, "platforms");
     const chat = section(html, "chat");
-    const tabs = section(html, "tabs");
-    const alerts = section(html, "alerts");
-    const moderation = section(html, "moderation");
+    const tabs = block(html, "tabs");
+    const alerts = block(html, "alerts");
+    const moderation = block(html, "moderation");
     const app = section(html, "app");
     const advanced = section(html, "advanced");
+    const bot = block(html, "bot");
 
     expect(platforms).toContain('data-setting="platforms"');
     expect(platforms).toContain('data-testid="platform-picker"');
@@ -183,16 +193,18 @@ describe("settings screen sections", () => {
       expect(chat).toContain(item.label);
       expect(chat).toContain(`data-setting="feed.notices.${item.key}"`);
     }
-    expect(chat).not.toContain("Private mod log");
-    expect(chat).toContain("Bot connection");
-    expect(chat).toContain("On this computer");
-    expect(chat).toContain("On a server I run");
-    expect(chat).toContain('data-setting="botLink.mode"');
-    expect(chat).toContain('data-setting="botLink.serverUrl"');
-    expect(chat).toContain('data-setting="botLink.adminToken"');
-    expect(chat).toContain("Save bot connection");
-    expect(chat).toContain("Admin token");
-    expect(chat).not.toContain("STREAMCLERIC_BOT_API_KEY");
+    expect(chat).toContain("Mod log");
+    expect(chat).not.toContain("Bot connection");
+    expect(chat).not.toContain('data-setting="botLink.mode"');
+    expect(bot).toContain("Bot connection");
+    expect(bot).toContain("On this computer");
+    expect(bot).toContain("On a server I run");
+    expect(bot).toContain('data-setting="botLink.mode"');
+    expect(bot).toContain('data-setting="botLink.serverUrl"');
+    expect(bot).toContain('data-setting="botLink.adminToken"');
+    expect(bot).toContain("Save bot connection");
+    expect(bot).toContain("Admin token");
+    expect(bot).toContain("STREAMCLERIC_BOT_API_KEY");
     expect(chat).not.toContain("youtube.force-ssl");
 
     expect(tabs).toContain('data-setting="tabs"');
@@ -219,7 +231,7 @@ describe("settings screen sections", () => {
     expect(alerts).toContain("Custom sound selected.");
     expect(alerts).not.toContain("/tmp/cleric-chime.wav");
 
-    const tips = section(html, "tips");
+    const tips = block(html, "tips");
     expect(tips).toContain("KOFI_VERIFICATION_TOKEN");
     expect(tips).toContain("FOURTHWALL_WEBHOOK_SECRET");
     expect(tips).toContain("/webhooks/kofi");
@@ -239,17 +251,21 @@ describe("settings screen sections", () => {
     expect(moderation).toContain('data-setting="feed.modLog"');
     expect(moderation).toContain("Mod log");
     expect(moderation).toContain("Never posted to chat");
+    expect(chat).toContain('data-setting="feed.modLog"');
+    expect(chat).toContain('data-setting="chatAlert.enabled"');
 
     expect(app).toContain('data-testid="settings-version"');
     expect(app).toContain("0.14.2");
     expect(app).not.toContain('data-setting="autoImportFirebot"');
     expect(app).not.toContain("Import Firebot reward files on startup");
-    expect(app).toContain('data-testid="import-panel"');
-    expect(app).toContain("Nothing is saved until you confirm");
-    expect(app).toContain("Read Twitch channel rewards");
-    expect(app).toContain("It is not saved");
-    expect(app).toContain("YouTube memberships and Super Chat");
-    expect(app).not.toContain("The JWT is stored");
+    expect(app).not.toContain('data-testid="import-panel"');
+    const imported = block(html, "import");
+    expect(imported).toContain('data-testid="import-panel"');
+    expect(imported).toContain("Nothing is saved until you confirm");
+    expect(imported).toContain("Read Twitch channel rewards");
+    expect(imported).toContain("It is not saved");
+    expect(imported).toContain("YouTube memberships and Super Chat");
+    expect(imported).not.toContain("The JWT is stored");
 
     expect(advanced).not.toContain("Tokens stay in the config folder");
     expect(advanced).toContain("STREAMCLERIC_BOT_API_KEY");
@@ -372,7 +388,9 @@ describe("settings screen sections", () => {
     expect(youtubeOnly).toContain('id="tab-chat"');
     expect(youtubeOnly).toMatch(/id="tab-chat"[^>]*disabled/);
     expect(section(youtubeOnly, "advanced")).toContain("Overlay port");
-    expect(section(youtubeOnly, "chat")).toContain("Bot connection");
+    expect(section(youtubeOnly, "chat")).not.toContain("Bot connection");
+    expect(block(youtubeOnly, "bot")).toContain("Bot connection");
+    expect(block(youtubeOnly, "import")).toContain('data-testid="import-panel"');
   });
 
   it("keeps both optional counts off until the streamer turns one on", async () => {

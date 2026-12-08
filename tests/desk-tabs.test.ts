@@ -261,7 +261,10 @@ describe("desk tab window", () => {
         onOpenConsole: () => undefined,
       }),
     );
-    expect(html).toContain('id="settings-tabs-title">Tabs</h3>');
+    const more = html.slice(html.indexOf('data-testid="settings-section-advanced"'));
+    expect(more).toContain('data-testid="settings-block-tabs"');
+    expect(more).toContain(">Panels</h4>");
+    expect(html).not.toContain('id="settings-tabs-title"');
     expect(html).toContain(TABS_SUMMARY);
     expect(html).not.toContain(tabsPlatformSummary());
     expect(html).toContain(CHAT_ALWAYS_NOTE);

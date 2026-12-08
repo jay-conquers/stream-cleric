@@ -66,9 +66,6 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
   const [response, setResponse] = useState("Hello {user} ({count})");
   const [level, setLevel] = useState("everyone");
   const [cooldown, setCooldown] = useState("5");
-  const [words, setWords] = useState("");
-  const [filterAction, setFilterAction] = useState<"delete" | "timeout" | "ban">("delete");
-  const [filterTimeout, setFilterTimeout] = useState("60");
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<"embedded" | "server">("embedded");
   const [desk, setDesk] = useState<YoutubeDeskState>(EMPTY_DESK);
@@ -95,7 +92,6 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
   const [hookId, setHookId] = useState("");
   const [hookNote, setHookNote] = useState("");
   const extrasReady = useRef(false);
-  const seeded = useRef(false);
 
   async function refresh(): Promise<void> {
     const bridge = api();
@@ -119,18 +115,6 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
     }, 2000);
     return () => window.clearInterval(timer);
   }, []);
-
-  useEffect(() => {
-    if (seeded.current || state.status === "Starting the bot…") return;
-    seeded.current = true;
-    const blocked = state.filters.blacklist;
-    setWords(blocked.map((item) => item.word).join("\n"));
-    const first = blocked[0];
-    if (first && blocked.every((item) => item.action === first.action && item.timeoutSec === first.timeoutSec)) {
-      setFilterAction(first.action);
-      setFilterTimeout(String(first.timeoutSec));
-    }
-  }, [state.filters, state.status]);
 
   async function run(work: () => Promise<BotSnapshot>): Promise<boolean> {
     setBusy(true);
@@ -382,12 +366,8 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
         setQuoteImport={setQuoteImport}
         thanks={thanks}
         setThanks={setThanks}
-        words={words}
-        setWords={setWords}
-        filterAction={filterAction}
-        setFilterAction={setFilterAction}
-        filterTimeout={filterTimeout}
-        setFilterTimeout={setFilterTimeout}
+        blockedWords={state.filters.blacklist}
+        filtersReady={state.status !== "Starting the bot…"}
         enabledIds={enabled}
       />
     </section>
