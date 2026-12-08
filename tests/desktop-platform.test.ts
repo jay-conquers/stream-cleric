@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +17,18 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 function roles(entries: AppMenuEntry[] | undefined): string[] {
   return (entries ?? []).flatMap((entry) => (entry.role ? [entry.role] : []));
+}
+
+function filePatterns(yaml: string): string[] {
+  const lines = yaml.split("\n");
+  const start = lines.findIndex((line) => line === "files:");
+  const patterns: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^\S/.test(line)) break;
+    const match = /^\s+-\s+"?([^"]+)"?\s*$/.exec(line);
+    if (match?.[1]) patterns.push(match[1]);
+  }
+  return patterns;
 }
 
 describe("desktop shell", () => {
@@ -129,6 +142,46 @@ describe("packaging scripts", () => {
     expect(builder).toMatch(/win:[\s\S]*arch:\s*\n\s*- x64/);
     expect(builder).toMatch(/mac:[\s\S]*arch:\s*\n\s*- arm64\n/);
     expect(builder).not.toMatch(/mac:[\s\S]*\n\s*- x64/);
+  });
+
+  it("leaves source maps and the bundled libraries out of the installer", () => {
+    const build = readFileSync(path.join(root, "scripts/build.mjs"), "utf8");
+    expect(build).toContain("sourcemap: true");
+    const patterns = filePatterns(readFileSync(path.join(root, "electron-builder.yml"), "utf8"));
+    expect(patterns).toContain("dist/**/*");
+    expect(patterns).toContain("!dist/**/*.map");
+    expect(patterns).toContain("build/icons/**/*");
+    expect(patterns).toContain("package.json");
+    expect(patterns).toContain("!**/node_modules/**");
+
+    const { FileMatcher } = createRequire(import.meta.url)("app-builder-lib/out/fileMatcher.js") as {
+      FileMatcher: new (from: string, to: string, expand: (pattern: string) => string, patterns: string[]) => {
+        createFilter: () => (file: string, stat: { isDirectory: () => boolean; moduleFullFilePath?: string }) => boolean;
+      };
+    };
+    const expand = (pattern: string) => pattern;
+    const fileStat = { isDirectory: () => false };
+    const included = new FileMatcher(root, root, expand, patterns).createFilter();
+    expect(included(path.join(root, "dist/main/index.cjs"), fileStat)).toBe(true);
+    expect(included(path.join(root, "dist/preload/index.cjs"), fileStat)).toBe(true);
+    expect(included(path.join(root, "dist/renderer/index.html"), fileStat)).toBe(true);
+    expect(included(path.join(root, "build/icons/256x256.png"), fileStat)).toBe(true);
+    expect(included(path.join(root, "package.json"), fileStat)).toBe(true);
+    expect(included(path.join(root, "dist/main/index.cjs.map"), fileStat)).toBe(false);
+    expect(included(path.join(root, "dist/preload/index.cjs.map"), fileStat)).toBe(false);
+
+    const modulePatterns = ["**/*", ...patterns.filter((pattern) => pattern.startsWith("!"))];
+    const moduleFilter = new FileMatcher(root, "/tmp/app/node_modules/react", expand, modulePatterns).createFilter();
+    const shipped = {
+      isDirectory: () => false,
+      moduleFullFilePath: "/tmp/app/node_modules/react/index.js",
+    };
+    expect(moduleFilter(path.join(root, "node_modules/react/index.js"), shipped)).toBe(false);
+    const updater = {
+      isDirectory: () => false,
+      moduleFullFilePath: "/tmp/app/node_modules/electron-updater/out/main.js",
+    };
+    expect(moduleFilter(path.join(root, "node_modules/electron-updater/out/main.js"), updater)).toBe(false);
   });
 });
 

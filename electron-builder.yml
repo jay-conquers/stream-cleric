@@ -9,8 +9,13 @@ directories:
   buildResources: build
 files:
   - dist/**/*
+  # scripts/build.mjs still writes these maps. They are for a local build, not the installer.
+  - "!dist/**/*.map"
   - build/icons/**/*
   - package.json
+  # react, the MCP packages, and electron-updater are already inside dist.
+  # electron-builder copies production dependencies unless a negation pattern excludes them.
+  - "!**/node_modules/**"
 extraMetadata:
   main: dist/main/index.cjs
 linux:
