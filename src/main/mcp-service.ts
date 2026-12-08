@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { McpAuditView, McpGrants, McpOptOut, McpPublicState } from "../shared/mcp";
+import type { AskBoard } from "./ask-board";
 import type { Logger } from "./logger";
 import { McpAudit } from "./mcp-audit";
 import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "./mcp-server";
@@ -22,6 +23,7 @@ export class McpService {
     version: string;
     desk: () => McpReadDesk;
     confirm?: McpConfirmer;
+    board?: AskBoard;
   }) {
     this.store = new McpStore(options.dir);
     this.audit = new McpAudit(options.dir);
@@ -32,6 +34,7 @@ export class McpService {
       version: options.version,
       confirm: options.confirm,
       audit: this.audit,
+      board: options.board,
     });
   }
 

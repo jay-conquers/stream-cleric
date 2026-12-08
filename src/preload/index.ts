@@ -170,6 +170,7 @@ const api: StreamClericApi = {
   askSave: (profile) => ipcRenderer.invoke("app:ask-save", profile),
   askDelete: (id) => ipcRenderer.invoke("app:ask-delete", id),
   askSetKey: (id, key) => ipcRenderer.invoke("app:ask-key", id, key),
+  askSetHook: (id, secret) => ipcRenderer.invoke("app:ask-hook", id, secret),
   askTest: (id, question) => ipcRenderer.invoke("app:ask-test", id, question),
   askImportPreview: (config, persona) => ipcRenderer.invoke("app:ask-import-preview", config, persona),
   askImportAccept: () => ipcRenderer.invoke("app:ask-import-accept"),

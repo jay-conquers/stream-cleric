@@ -13,9 +13,9 @@ import type { StreamClericApi } from "../src/shared/api";
 
 const SECRET = "xai-secret-value-should-not-leak";
 
-function viewOf(profile: AskProfile, keySaved = false): AskScreen {
+function viewOf(profile: AskProfile, keySaved = false, hookSaved = false): AskScreen {
   return {
-    profiles: [{ profile, keySaved, voiceNote: "", spend: { spent: 0, remaining: null, warn: false }, status: "" }],
+    profiles: [{ profile, keySaved, hookSaved, voiceNote: "", spend: { spent: 0, remaining: null, warn: false }, status: "" }],
     voices: [],
     message: "",
   };
@@ -97,6 +97,7 @@ describe("Ask page", () => {
     const output = page.querySelector<HTMLSelectElement>("[data-testid='ask-output']");
     expect(persona?.value).toBe(SAMPLE_PERSONA);
     expect(output?.value).toBe("audio");
+    expect(page.querySelector<HTMLSelectElement>("[data-testid='ask-answerer']")?.value).toBe("builtin");
     expect(page.textContent).toContain("No key yet.");
 
     await act(async () => {
@@ -141,5 +142,57 @@ describe("Ask page", () => {
       page.querySelector<HTMLButtonElement>("[data-testid='ask-test']")?.click();
     });
     expect(tested).toBe("where is the dragon");
+  });
+
+  it("clears the webhook secret and leaves it out of the page", async () => {
+    const secret = "hook-secret-value-should-not-leak";
+    let screen: AskScreen = { profiles: [], voices: [], message: "" };
+    window.streamCleric = {
+      askScreen: async () => screen,
+      askCreate: async () => {
+        screen = viewOf(newAskProfile("ask"));
+        return screen;
+      },
+      askSave: async (profile: AskProfile) => {
+        screen = viewOf(profile, false, screen.profiles[0]?.hookSaved === true);
+        return screen;
+      },
+      askDelete: async () => screen,
+      askSetKey: async () => screen,
+      askSetHook: async () => {
+        const profile = screen.profiles[0]?.profile ?? newAskProfile("ask");
+        screen = viewOf(profile, false, true);
+        return screen;
+      },
+      askTest: async () => screen,
+      askImportPreview: async () => ({ found: false, command: "", unknownKeys: [], secretPresent: false, optInWasOn: false, hookCommand: "", personaFile: "", hooks: [], actions: [] }),
+      askImportAccept: async () => screen,
+      askImportDiscard: async () => screen,
+      askPick: async () => null,
+    } as unknown as StreamClericApi;
+    const page = await render();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-create']")?.click();
+    });
+    const answerer = page.querySelector<HTMLSelectElement>("[data-testid='ask-answerer']");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+      setter?.call(answerer, "webhook");
+      answerer?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(page.textContent).toContain("Wait for the answer");
+    expect(page.textContent).toContain("No webhook secret yet.");
+    const field = page.querySelector<HTMLInputElement>("[data-testid='ask-hook']");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(field, secret);
+      field?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-hook-save']")?.click();
+    });
+    expect(page.querySelector<HTMLInputElement>("[data-testid='ask-hook']")?.value).toBe("");
+    expect(page.textContent).not.toContain(secret);
+    expect(page.textContent).toContain("A webhook secret is saved.");
   });
 });

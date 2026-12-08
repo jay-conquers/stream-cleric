@@ -4,6 +4,7 @@ import { CheckRow } from "./CheckRow";
 import {
   SAMPLE_PERSONA,
   XAI_CHAT_COMPLETIONS,
+  type AskAnswerer,
   type AskAudience,
   type AskNameRow,
   type AskOutput,
@@ -27,6 +28,7 @@ export function AskView() {
   const [selected, setSelected] = useState("");
   const [draft, setDraft] = useState<AskProfile | null>(null);
   const [key, setKey] = useState("");
+  const [hookSecret, setHookSecret] = useState("");
   const [question, setQuestion] = useState("");
   const [imported, setImported] = useState<AskImportView | null>(null);
   const [error, setError] = useState("");
@@ -71,6 +73,7 @@ export function AskView() {
     setSelected(id);
     setDraft(next ? next.profile : null);
     setKey("");
+    setHookSecret("");
   }
 
   function patch(partial: Partial<AskProfile>): void {
@@ -202,6 +205,58 @@ export function AskView() {
             </select>
           </label>
           {view.voiceNote && <p>{view.voiceNote}</p>}
+
+          <h3>Who answers</h3>
+          <label>
+            Answerer
+            <select
+              data-testid="ask-answerer"
+              value={draft.answerer}
+              onChange={(event) => {
+                const answerer = event.target.value as AskAnswerer;
+                patch(answerer === "webhook" ? { answerer, webhookWait: true } : { answerer });
+              }}
+            >
+              <option value="builtin">Built-in</option>
+              <option value="mcp">MCP</option>
+              <option value="webhook">Webhook</option>
+            </select>
+          </label>
+          <p className="count">Built-in calls the provider below. MCP waits for ask_reply on a connected Ask session. A webhook with Wait for the answer reads JSON {"{ \"answer\": \"...\" }"}.</p>
+          {draft.answerer === "webhook" && (
+            <>
+              <label>
+                Webhook URL
+                <input data-testid="ask-webhook-url" value={draft.webhookUrl} onChange={(event) => patch({ webhookUrl: event.target.value })} />
+              </label>
+              <CheckRow checked={draft.webhookWait} onChange={(checked) => patch({ webhookWait: checked })}>
+                Wait for the answer
+              </CheckRow>
+              <p className="count">The body is signed. Ordinary action webhooks stay a five-second call and drop the body.</p>
+              <p data-testid="ask-hook-status">{view.hookSaved ? "A webhook secret is saved." : "No webhook secret yet."}</p>
+              <label>
+                Webhook secret
+                <input
+                  type="password"
+                  data-testid="ask-hook"
+                  autoComplete="off"
+                  value={hookSecret}
+                  onChange={(event) => setHookSecret(event.target.value)}
+                />
+              </label>
+              <button type="button" data-testid="ask-hook-save" disabled={busy} onClick={() => {
+                const typed = hookSecret;
+                setHookSecret("");
+                void run(async () => {
+                  const bridge = api();
+                  if (!bridge) return;
+                  setScreen(await bridge.askSetHook(draft.id, typed));
+                });
+              }}>
+                Save webhook secret
+              </button>
+            </>
+          )}
 
           <h3>Provider</h3>
           <label>

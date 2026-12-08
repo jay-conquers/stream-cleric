@@ -3,6 +3,7 @@ import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotoc
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
+  ASK_TOOL_NAMES,
   MCP_RESOURCES,
   READ_TOOL_NAMES,
   redactActions,
@@ -32,8 +33,10 @@ import {
 } from "../shared/mcp-policy";
 import { redactError } from "../shared/redact";
 import { scrubPublicText } from "../shared/event-frame";
+import { AskBoard } from "./ask-board";
 import type { Logger } from "./logger";
 import { McpAudit, type McpAuditConfirm } from "./mcp-audit";
+import { AskSessions } from "./mcp-sessions";
 import { McpGuardLock, McpRateLimit } from "./mcp-limit";
 import { matchingToken } from "./mcp-store";
 import type { OverlayServer } from "./server";
@@ -123,11 +126,22 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
 
 const noArgs = fromJsonSchema<Record<string, never>>({ type: "object", properties: {} });
 const anyArgs = fromJsonSchema<Record<string, unknown>>({ type: "object", additionalProperties: true });
+const replyArgs = fromJsonSchema<{ questionId?: string; text?: string }>({
+  type: "object",
+  properties: {
+    questionId: { type: "string" },
+    text: { type: "string" },
+  },
+  required: ["questionId", "text"],
+  additionalProperties: true,
+});
 
 /**
- * Stateless loopback handler. It does not call listen.
+ * Loopback handler. It does not call listen.
  * A missing token and a wrong token answer 401 with the same empty JSON body.
- * Live and guarded calls wait on the confirmer. The default confirmer denies.
+ * Tokens without the Ask grant stay stateless. A token with the Ask grant can
+ * open a session; its GET is the question stream. Tool calls with no session id
+ * still run. Live and guarded calls wait on the confirmer. The default confirmer denies.
  */
 export function createMcpRouteHandler(options: {
   desk: McpReadDesk;
@@ -138,14 +152,21 @@ export function createMcpRouteHandler(options: {
   audit?: McpAudit | null;
   confirmMs?: number;
   now?: () => number;
+  board?: AskBoard;
 }): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   const confirm = options.confirm ?? (async () => "deny" as const);
   const audit = options.audit ?? null;
   const confirmMs = options.confirmMs ?? MCP_CONFIRM_MS;
   const limit = new McpRateLimit(options.now);
   const guard = new McpGuardLock();
+  const board = options.board ?? new AskBoard();
+  const sessions = new AskSessions({
+    now: options.now,
+    board,
+    openServer: (token) => buildServer(options.desk, options.version, board, token.grants),
+  });
   const handler = createMcpHandler(
-    () => buildServer(options.desk, options.version),
+    () => buildServer(options.desk, options.version, board),
     {
       legacy: "stateless",
       maxRequestBodySize: MCP_BODY_MAX,
@@ -168,11 +189,11 @@ export function createMcpRouteHandler(options: {
       sendJson(res, 401, {});
       return;
     }
-    if ((req.method ?? "GET").toUpperCase() === "DELETE") {
+    const method = (req.method ?? "GET").toUpperCase();
+    if (method === "DELETE" && !(token.grants.ask && headerString(req.headers["mcp-session-id"]))) {
       sendJson(res, 200, {});
       return;
     }
-    const method = (req.method ?? "GET").toUpperCase();
     let parsed: unknown;
     if (method !== "GET" && method !== "HEAD") {
       const body = await readBody(req);
@@ -189,6 +210,10 @@ export function createMcpRouteHandler(options: {
       }
     }
     const call = rpcCall(parsed);
+    if (call && call.method === "tools/call" && toolClass(call.name) === "ask" && token.grants.ask !== true) {
+      sendToolError(res, call.id, "");
+      return;
+    }
     if (call && call.method === "tools/call" && screened(token, call.name)) {
       const planned = planMcpCall(call.name, call.args);
       if (!planned.ok) {
@@ -220,6 +245,10 @@ export function createMcpRouteHandler(options: {
     }
     const context: McpRequestContext = { token, confirm, audit, guard, confirmMs };
     await requestContext.run(context, async () => {
+      if (token.grants.ask && sessions.wants(req, parsed)) {
+        await sessions.handle(req, res, parsed, token);
+        return;
+      }
       await node(req, res, parsed);
     });
   };
@@ -238,13 +267,16 @@ export function syncMcpRoute(
   }
 }
 
-function buildServer(desk: McpReadDesk, version: string): McpServer {
-  const grants = requestContext.getStore()?.token.grants ?? defaultMcpGrants();
+function buildServer(desk: McpReadDesk, version: string, board: AskBoard, grants = requestContext.getStore()?.token.grants ?? defaultMcpGrants()): McpServer {
   const server = new McpServer(
     { name: "stream-cleric", version },
     { instructions: MCP_INSTRUCTIONS },
   );
   for (const name of visibleToolNames(grants)) {
+    if ((ASK_TOOL_NAMES as readonly string[]).includes(name)) {
+      registerAskTool(server, board, name);
+      continue;
+    }
     if ((READ_TOOL_NAMES as readonly string[]).includes(name)) {
       server.registerTool(
         name,
@@ -279,6 +311,35 @@ function buildServer(desk: McpReadDesk, version: string): McpServer {
     );
   }
   return server;
+}
+
+function registerAskTool(server: McpServer, board: AskBoard, name: string): void {
+  if (name === "ask_pending") {
+    server.registerTool(
+      name,
+      {
+        description: "Questions offered to this token that are still unanswered. Each row has a question id, display name, platform, and the question. There is no user id.",
+        inputSchema: noArgs,
+      },
+      async () => ok({ questions: board.pending() }),
+    );
+    return;
+  }
+  server.registerTool(
+    name,
+    {
+      description: "Answer one offered question. The text is the answer and nothing else. The first reply for that id wins.",
+      inputSchema: replyArgs,
+    },
+    async (args) => {
+      const questionId = typeof args?.questionId === "string" ? args.questionId.trim() : "";
+      const text = typeof args?.text === "string" ? args.text.trim() : "";
+      if (!questionId || !text) return fail("That call is incomplete.");
+      const result = board.reply(questionId, text);
+      if (!result.ok) return fail(result.message);
+      return ok({ questionId });
+    },
+  );
 }
 
 async function readTool(desk: McpReadDesk, name: ReadToolName): Promise<unknown> {

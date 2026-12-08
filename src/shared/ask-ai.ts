@@ -28,12 +28,26 @@ export const DEFAULT_PREFILTER = ["sudo", "rm -rf", "shutdown", "/etc/", "/usr/"
 
 const LIVE_KEYS = new Set<string>(LIVE_VALUE_KEYS);
 const CHAT_LIMIT: Record<AskPlatform, number> = { twitch: 450, youtube: 200, kick: 500 };
-const SECRET_FIELDS = new Set(["apikey", "api_key", "key", "token", "secret", "authorization", "xai_api_key", "openai_api_key"]);
+const SECRET_FIELDS = new Set([
+  "apikey",
+  "api_key",
+  "key",
+  "token",
+  "secret",
+  "authorization",
+  "xai_api_key",
+  "openai_api_key",
+  "webhooksecret",
+  "webhook_secret",
+  "hooksecret",
+  "hook_secret",
+]);
 
 export type AskPlatform = "twitch" | "youtube" | "kick";
 export type AskAudience = "everyone" | "subs" | "mods";
 export type AskOutput = "audio" | "chat" | "both";
 export type AskPreset = "xai" | "custom";
+export type AskAnswerer = "builtin" | "mcp" | "webhook";
 
 export interface AskRegular {
   name: string;
@@ -107,6 +121,11 @@ export interface AskProfile {
   captureSec: number;
   /** When on, a question is skipped once the local estimate reaches warnAt. The estimate itself never stops a question. */
   stopAtWarn: boolean;
+  /** Built-in calls the provider. MCP and webhook do not, and they do not fall back to it. */
+  answerer: AskAnswerer;
+  webhookUrl: string;
+  /** A webhook answerer reads JSON { answer } inside the profile timeout. */
+  webhookWait: boolean;
 }
 
 export interface AskFile {
@@ -177,7 +196,7 @@ export interface ProviderOutcome {
   retry: boolean;
   refundUser: boolean;
   speak: "error" | "blocked" | "none";
-  status: "" | "auth" | "refusal";
+  status: "" | "auth" | "refusal" | "no-agent";
 }
 
 export interface AskSpeechPlan {
@@ -275,6 +294,9 @@ export function newAskProfile(id: string): AskProfile {
     captureEnabled: false,
     captureSec: 60,
     stopAtWarn: false,
+    answerer: "builtin",
+    webhookUrl: "",
+    webhookWait: true,
   };
 }
 
@@ -354,7 +376,7 @@ export function considerAsk(
     return { type: "skip", reason: "spend", memory, speak: "" };
   }
   const pending: AskPending = {
-    id: pendingId(profile.id, who, now, memory.pending.length),
+    id: pendingId(profile.id, now, memory.pending.length),
     profileId: profile.id,
     userKey: who,
     question,
@@ -717,8 +739,8 @@ function splitCommand(text: string): { command: string; question: string } | nul
   return { command: match[1].toLowerCase(), question: (match[2] ?? "").trim() };
 }
 
-function pendingId(profileId: string, who: string, now: number, count: number): string {
-  return `${profileId}:${who}:${now}:${count}`;
+function pendingId(profileId: string, now: number, count: number): string {
+  return `${profileId}:${now}:${count}`;
 }
 
 function pair(profileId: string, who: string): string {
@@ -795,6 +817,9 @@ function normalizeProfile(raw: unknown): AskProfile | null {
     captureEnabled: row.captureEnabled === true,
     captureSec: clampInt(row.captureSec, 0, 600, base.captureSec),
     stopAtWarn: row.stopAtWarn === true,
+    answerer: row.answerer === "mcp" || row.answerer === "webhook" ? row.answerer : "builtin",
+    webhookUrl: textOf(row.webhookUrl, 300),
+    webhookWait: row.webhookWait !== false,
   };
 }
 

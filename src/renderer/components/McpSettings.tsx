@@ -178,6 +178,21 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
                   Act without asking
                 </CheckRow>
                 <p className="count" data-testid={`settings-mcp-warning-${token.id}`}>{MCP_ACT_WARNING}</p>
+                <CheckRow
+                  id={`settings-mcp-ask-${token.id}`}
+                  checked={grants.ask}
+                  disabled={busy}
+                  onChange={(checked) => {
+                    void run(async () => {
+                      const bridge = api();
+                      if (!bridge) return;
+                      setState(await bridge.mcpSetGrants(token.id, { ask: checked }));
+                    });
+                  }}
+                >
+                  Ask
+                </CheckRow>
+                <p className="count">Receive questions and send one answer. This does not grant moderation, channel edits, or deletes.</p>
                 <CategoryGrant
                   id={token.id}
                   name="moderation"

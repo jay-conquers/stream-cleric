@@ -18,6 +18,8 @@ export interface AskSpendView {
 export interface AskProfileView {
   profile: AskProfile;
   keySaved: boolean;
+  /** True when a webhook secret is stored. The secret itself is not on this view. */
+  hookSaved: boolean;
   voiceNote: string;
   spend: AskSpendView;
   /** A short status line. Empty when the last call succeeded. */
