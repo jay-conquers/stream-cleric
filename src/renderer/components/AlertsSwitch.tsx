@@ -14,11 +14,9 @@ export function AlertsSwitch({
       <button type="button" className={current === "redeems" ? "primary" : "ghost"} onClick={() => onOpen("redeems")}>
         Channel points
       </button>
-      {actionsEnabled ? (
-        <button type="button" className={current === "actions" ? "primary" : "ghost"} onClick={() => onOpen("actions")}>
-          When something happens
-        </button>
-      ) : null}
+      <button type="button" className={current === "actions" ? "primary" : "ghost"} onClick={() => onOpen("actions")}>
+        When something happens
+      </button>
     </div>
   );
 }

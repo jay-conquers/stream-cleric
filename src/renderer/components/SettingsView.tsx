@@ -829,13 +829,13 @@ export function SettingsView({
                       </button>
                     )}
                   </div>
-                  <p className="count">
+                  <div className="count">
                     {kickDesk?.loggedIn ? `Signed in as ${kickDesk.account || "your Kick account"}.` : "Not signed in."}{" "}
                     <details className="more-disclosure">
                       <summary>What Kick can do</summary>
                       <p>Kick posts as this account. A separate bot account, channel points, follow age, and shoutouts are not available on Kick.</p>
                     </details>
-                  </p>
+                  </div>
                   {kickDesk?.loggedIn && !kickDesk.scopes.includes("channel:write") ? (
                     <p className="form-error">Log in again to edit the Kick title. Chat still works.</p>
                   ) : null}
