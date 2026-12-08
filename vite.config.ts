@@ -12,6 +12,12 @@ export default defineConfig({
   build: {
     outDir: path.join(root, "dist/renderer"),
     emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        index: path.join(root, "src/renderer/index.html"),
+        confirm: path.join(root, "src/renderer/confirm.html"),
+      },
+    },
   },
   server: {
     host: "127.0.0.1",

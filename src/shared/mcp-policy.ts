@@ -1,0 +1,380 @@
+/**
+ * Which MCP calls exist, which ones a token may see, and which arguments are refused.
+ * The dialog, the rate limit, and the audit ring all use this list.
+ * Ask tools stay unregistered until a later phase.
+ */
+
+import { scrubPublicText } from "./event-frame";
+import type { McpGrants, McpOptOut } from "./mcp";
+import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, READ_TOOL_NAMES } from "./mcp-tools";
+import { TIMEOUT_LIMIT_SECONDS } from "./moderation";
+import type { PlatformStreamDraft, StreamEditRequest } from "./stream-edit";
+
+export const MCP_CONFIRM_MS = 60_000;
+export const MCP_AUDIT_CAP = 200;
+export const MCP_RATE_WINDOW_MS = 60_000;
+export const MCP_CHAT_SUMMARY = 80;
+
+export const MCP_RATE_LIMITS = {
+  read: 60,
+  local: 20,
+  live: 8,
+  guarded: 4,
+} as const;
+
+export type McpToolClass = "read" | "local" | "live" | "guarded";
+export type McpRateBucket = keyof typeof MCP_RATE_LIMITS;
+export type McpCategory = "moderation" | "channel" | "deletes";
+
+export const MCP_REFUSED_TOOL_NAMES = [
+  "logout",
+  "oauth_start",
+  "token_import",
+  "import_tokens",
+  "google_client_save",
+  "read_token_file",
+  "write_token_file",
+  "read_settings_secrets",
+  "SetCurrentProgramScene",
+  "obs_set_scene",
+  "widget_install",
+  "package_install",
+  "bot_export",
+  "bot_import",
+  "streamelements_import",
+] as const;
+
+const REFUSED_NAMES = new Set<string>(MCP_REFUSED_TOOL_NAMES.map((name) => name.toLowerCase()));
+
+const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory> = {
+  moderate_delete: "moderation",
+  moderate_timeout: "moderation",
+  moderate_ban: "moderation",
+  moderate_unban: "moderation",
+  stream_update: "channel",
+  redeem_delete: "deletes",
+  command_delete: "deletes",
+  timer_delete: "deletes",
+};
+
+const PLATFORMS = ["twitch", "youtube", "kick"] as const;
+type PlatformName = (typeof PLATFORMS)[number];
+
+export type McpCall =
+  | { tool: "sound_timer_test"; id: string }
+  | { tool: "tts_skip" }
+  | { tool: "alert_skip" }
+  | { tool: "alert_clear" }
+  | { tool: "chat_send"; text: string; platforms: PlatformName[] }
+  | { tool: "layout_show"; layoutId: string }
+  | { tool: "redeem_test"; rewardId: string }
+  | { tool: "action_trigger"; ruleId: string }
+  | { tool: "moderate_delete"; messageId: string }
+  | { tool: "moderate_timeout"; messageId: string; seconds: number }
+  | { tool: "moderate_ban"; messageId: string }
+  | { tool: "moderate_unban"; messageId: string }
+  | { tool: "stream_update"; request: StreamEditRequest }
+  | { tool: "redeem_delete"; rewardId: string }
+  | { tool: "command_delete"; id: string }
+  | { tool: "timer_delete"; id: string };
+
+export function toolClass(name: string): McpToolClass | "ask" | "refused" | null {
+  if (REFUSED_NAMES.has(name.toLowerCase()) || name === "SetCurrentProgramScene") return "refused";
+  if ((READ_TOOL_NAMES as readonly string[]).includes(name)) return "read";
+  if ((LOCAL_TOOL_NAMES as readonly string[]).includes(name)) return "local";
+  if ((LIVE_TOOL_NAMES as readonly string[]).includes(name)) return "live";
+  if ((GUARDED_TOOL_NAMES as readonly string[]).includes(name)) return "guarded";
+  if ((ASK_TOOL_NAMES as readonly string[]).includes(name)) return "ask";
+  return null;
+}
+
+export function toolCategory(name: string): McpCategory | null {
+  if ((GUARDED_TOOL_NAMES as readonly string[]).includes(name)) {
+    return GUARDED_CATEGORY[name as (typeof GUARDED_TOOL_NAMES)[number]];
+  }
+  return null;
+}
+
+export function toolGranted(grants: McpGrants, name: string): boolean {
+  const category = toolCategory(name);
+  if (!category) return toolClass(name) === "read" || toolClass(name) === "local" || toolClass(name) === "live";
+  return grants[category] === true;
+}
+
+/** Read, local, and live tools, plus guarded tools whose category is on. Ask stays hidden. */
+export function visibleToolNames(grants: McpGrants): string[] {
+  return [
+    ...READ_TOOL_NAMES,
+    ...LOCAL_TOOL_NAMES,
+    ...LIVE_TOOL_NAMES,
+    ...GUARDED_TOOL_NAMES.filter((name) => grants[GUARDED_CATEGORY[name]] === true),
+  ];
+}
+
+/** Live confirms unless Act without asking is on. A category opt-out covers only that category. */
+export function confirmationSkipped(optOut: McpOptOut, name: string): boolean {
+  const kind = toolClass(name);
+  if (kind === "live") return optOut.actWithoutAsking === true;
+  if (kind !== "guarded") return false;
+  if (optOut.actWithoutAsking === true) return true;
+  const category = toolCategory(name);
+  if (category === "moderation") return optOut.moderation === true;
+  if (category === "channel") return optOut.channel === true;
+  if (category === "deletes") return optOut.deletes === true;
+  return false;
+}
+
+export function rateBucket(name: string): McpRateBucket | null {
+  const kind = toolClass(name);
+  if (kind === "read" || kind === "local" || kind === "live" || kind === "guarded") return kind;
+  return null;
+}
+
+export function planMcpCall(name: string, args: unknown): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  if (toolClass(name) === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  const row = asArgs(args);
+  if (row === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  if (!row) return { ok: false, refused: false, message: "That call is incomplete." };
+  if (name === "action_trigger" && jsonHasUrl(args)) return { ok: false, refused: true, message: "That call is refused." };
+  if (hasRefusedKey(row, name)) return { ok: false, refused: true, message: "That call is refused." };
+  return planKnown(name, row);
+}
+
+export function confirmSentence(label: string, call: McpCall, target = ""): string {
+  const who = scrubPublicText(label, 80) || "This assistant";
+  const person = target.startsWith("@") ? target : target ? target : "that message";
+  switch (call.tool) {
+    case "sound_timer_test":
+      return `${who} wants to test a sound timer.`;
+    case "tts_skip":
+      return `${who} wants to skip the current speech line.`;
+    case "alert_skip":
+      return `${who} wants to skip the alert that is playing.`;
+    case "alert_clear":
+      return `${who} wants to clear the alert queue.`;
+    case "chat_send":
+      return `${who} wants to post in chat: ${scrubPublicText(call.text, MCP_CHAT_SUMMARY)}`;
+    case "layout_show":
+      return `${who} wants to show overlay layout ${scrubPublicText(call.layoutId, 80)}.`;
+    case "redeem_test":
+      return `${who} wants to test a channel redeem.`;
+    case "action_trigger":
+      return `${who} wants to run saved action ${scrubPublicText(call.ruleId, 80)}.`;
+    case "moderate_delete":
+      return `${who} wants to delete a message from ${person}.`;
+    case "moderate_timeout":
+      return `${who} wants to time out ${person} for ${timeoutPhrase(call.seconds)}.`;
+    case "moderate_ban":
+      return `${who} wants to ban ${person}.`;
+    case "moderate_unban":
+      return `${who} wants to unban ${person}.`;
+    case "stream_update":
+      return `${who} wants to update the stream title.`;
+    case "redeem_delete":
+      return `${who} wants to delete a channel redeem.`;
+    case "command_delete":
+      return `${who} wants to delete a bot command.`;
+    case "timer_delete":
+      return `${who} wants to delete a bot timer.`;
+    default:
+      return `${who} wants to run a tool.`;
+  }
+}
+
+export function timeoutPhrase(seconds: number): string {
+  if (seconds % 86_400 === 0) return count(seconds / 86_400, "day");
+  if (seconds % 3_600 === 0) return count(seconds / 3_600, "hour");
+  if (seconds % 60 === 0) return count(seconds / 60, "minute");
+  return count(seconds, "second");
+}
+
+function count(value: number, unit: string): string {
+  return value === 1 ? `1 ${unit}` : `${value} ${unit}s`;
+}
+
+function planKnown(name: string, row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  if (name === "sound_timer_test") return idCall("sound_timer_test", row, "id", "That sound timer is not saved.");
+  if (name === "tts_skip" || name === "alert_skip" || name === "alert_clear") {
+    if (Object.keys(row).length > 0) return { ok: false, refused: true, message: "That call is refused." };
+    return { ok: true, call: { tool: name } };
+  }
+  if (name === "chat_send") return planChat(row);
+  if (name === "layout_show") return idCall("layout_show", row, "layoutId", "That layout is not saved.");
+  if (name === "redeem_test") return idCall("redeem_test", row, "rewardId", "That redeem is not in the app.");
+  if (name === "action_trigger") return idCall("action_trigger", row, "ruleId", "That action is not saved.");
+  if (name === "moderate_delete" || name === "moderate_ban" || name === "moderate_unban") return planModerate(name, row);
+  if (name === "moderate_timeout") return planTimeout(row);
+  if (name === "stream_update") return planStream(row);
+  if (name === "redeem_delete") return idCall("redeem_delete", row, "rewardId", "That redeem is not in the app.");
+  if (name === "command_delete") return idCall("command_delete", row, "id", "That command is not saved.");
+  if (name === "timer_delete") return idCall("timer_delete", row, "id", "That timer is not saved.");
+  return { ok: false, refused: false, message: "That tool is not available." };
+}
+
+function idCall(
+  tool: "sound_timer_test" | "layout_show" | "redeem_test" | "action_trigger" | "redeem_delete" | "command_delete" | "timer_delete",
+  row: Record<string, unknown>,
+  key: string,
+  missing: string,
+): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  const extra = Object.keys(row).filter((item) => item !== key);
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  const id = safeId(row[key]);
+  if (id === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  if (!id) return { ok: false, refused: false, message: missing };
+  if (tool === "sound_timer_test") return { ok: true, call: { tool, id } };
+  if (tool === "layout_show") return { ok: true, call: { tool, layoutId: id } };
+  if (tool === "redeem_test" || tool === "redeem_delete") return { ok: true, call: { tool, rewardId: id } };
+  if (tool === "action_trigger") return { ok: true, call: { tool, ruleId: id } };
+  return { ok: true, call: { tool, id } };
+}
+
+function planChat(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  const extra = Object.keys(row).filter((key) => key !== "text" && key !== "platforms");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  if (typeof row.text !== "string") return { ok: false, refused: false, message: "Chat text is required." };
+  const text = row.text.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (!text || text.length > 500) return { ok: false, refused: false, message: "Chat text is required." };
+  if (isUrl(text) || isPath(text)) return { ok: false, refused: true, message: "That call is refused." };
+  if (!Array.isArray(row.platforms) || row.platforms.length < 1 || row.platforms.length > 3) {
+    return { ok: false, refused: false, message: "Name a platform: twitch, youtube, or kick." };
+  }
+  const platforms: PlatformName[] = [];
+  for (const item of row.platforms) {
+    if (item !== "twitch" && item !== "youtube" && item !== "kick") {
+      return { ok: false, refused: false, message: "Name a platform: twitch, youtube, or kick." };
+    }
+    if (!platforms.includes(item)) platforms.push(item);
+  }
+  return { ok: true, call: { tool: "chat_send", text, platforms } };
+}
+
+function planModerate(
+  tool: "moderate_delete" | "moderate_ban" | "moderate_unban",
+  row: Record<string, unknown>,
+): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  const extra = Object.keys(row).filter((key) => key !== "messageId");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  const messageId = messageIdOf(row.messageId);
+  if (messageId === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  if (!messageId) return { ok: false, refused: false, message: "Choose a chat message first." };
+  return { ok: true, call: { tool, messageId } };
+}
+
+function planTimeout(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  const extra = Object.keys(row).filter((key) => key !== "messageId" && key !== "seconds");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  const messageId = messageIdOf(row.messageId);
+  if (messageId === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  if (!messageId) return { ok: false, refused: false, message: "Choose a chat message first." };
+  const seconds = typeof row.seconds === "number" ? row.seconds : Number.NaN;
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > TIMEOUT_LIMIT_SECONDS) {
+    return { ok: false, refused: false, message: "Enter a timeout from 1 second to 14 days." };
+  }
+  return { ok: true, call: { tool: "moderate_timeout", messageId, seconds } };
+}
+
+function planStream(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  const extra = Object.keys(row).filter((key) => key !== "applyAll" && key !== "title" && key !== "edits");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  const applyAll = row.applyAll === true;
+  const title = typeof row.title === "string" ? cleanLine(row.title, 140) : "";
+  if (title === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  if (!Array.isArray(row.edits)) return { ok: false, refused: false, message: "That stream update is incomplete." };
+  if (row.edits.length > 3) return { ok: false, refused: false, message: "That stream update is incomplete." };
+  const edits: PlatformStreamDraft[] = [];
+  for (const item of row.edits) {
+    const edit = asArgs(item);
+    if (edit === "refused" || !edit) return { ok: false, refused: edit === "refused", message: edit === "refused" ? "That call is refused." : "That stream update is incomplete." };
+    const draft = streamDraft(edit);
+    if (draft === "refused") return { ok: false, refused: true, message: "That call is refused." };
+    if (!draft) return { ok: false, refused: false, message: "That stream update is incomplete." };
+    edits.push(draft);
+  }
+  if (applyAll && !title) return { ok: false, refused: false, message: "A title is required." };
+  return { ok: true, call: { tool: "stream_update", request: { applyAll, title, edits } } };
+}
+
+function streamDraft(row: Record<string, unknown>): PlatformStreamDraft | "refused" | null {
+  const extra = Object.keys(row).filter((key) => key !== "platform" && key !== "title" && key !== "gameId" && key !== "tags");
+  if (extra.length > 0) return "refused";
+  const platform = row.platform;
+  if (platform !== "twitch" && platform !== "youtube" && platform !== "kick") return null;
+  const title = typeof row.title === "string" ? cleanLine(row.title, 140) : "";
+  if (title === "refused") return "refused";
+  if (!title) return null;
+  const draft: PlatformStreamDraft = { platform, title };
+  if (row.gameId !== undefined) {
+    const gameId = typeof row.gameId === "string" ? row.gameId.trim() : "";
+    if (!gameId || gameId.length > 64 || isUrl(gameId) || isPath(gameId)) return gameId ? "refused" : null;
+    draft.gameId = gameId;
+  }
+  if (row.tags !== undefined) {
+    if (!Array.isArray(row.tags) || row.tags.length > 10) return "refused";
+    const tags: string[] = [];
+    for (const tag of row.tags) {
+      if (typeof tag !== "string") return "refused";
+      const cleaned = cleanLine(tag, 25);
+      if (cleaned === "refused" || !cleaned) return cleaned === "refused" ? "refused" : null;
+      tags.push(cleaned);
+    }
+    draft.tags = tags;
+  }
+  return draft;
+}
+
+function asArgs(args: unknown): Record<string, unknown> | "refused" | null {
+  if (args === undefined || args === null) return {};
+  if (typeof args === "string") return jsonHasUrl(args) || isPath(args) ? "refused" : null;
+  if (typeof args !== "object" || Array.isArray(args)) return "refused";
+  return args as Record<string, unknown>;
+}
+
+const REFUSED_KEYS = new Set(["steps", "rule", "url", "path", "file", "filePath", "secret", "token", "authorization"]);
+
+function hasRefusedKey(row: Record<string, unknown>, name: string): boolean {
+  for (const [key, value] of Object.entries(row)) {
+    if (REFUSED_KEYS.has(key)) return true;
+    if (typeof value === "string" && name !== "chat_send" && (isUrl(value) || isPath(value))) return true;
+    if (typeof value === "string" && name === "chat_send" && key !== "text" && (isUrl(value) || isPath(value))) return true;
+  }
+  return false;
+}
+
+function safeId(value: unknown): string | "refused" | null {
+  if (typeof value !== "string") return null;
+  const id = value.trim();
+  if (!id) return null;
+  if (isUrl(id) || isPath(id) || id.includes("://")) return "refused";
+  if (id.length > 80 || /[\s/\\]/.test(id) || id.includes("..")) return "refused";
+  return id;
+}
+
+function messageIdOf(value: unknown): string | "refused" | null {
+  if (typeof value !== "string") return null;
+  const id = value.trim();
+  if (!id) return null;
+  if (isUrl(id) || isPath(id) || id.includes("://") || /[\s/\\]/.test(id)) return "refused";
+  if (id.length > 200) return null;
+  return id;
+}
+
+function cleanLine(value: string, max: number): string | "refused" {
+  const text = value.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (!text) return "";
+  if (isUrl(text) || isPath(text)) return "refused";
+  return [...text].slice(0, max).join("");
+}
+
+function jsonHasUrl(value: unknown): boolean {
+  return /https?:\/\//i.test(JSON.stringify(value) ?? "");
+}
+
+function isUrl(value: string): boolean {
+  return /^https?:\/\//i.test(value.trim());
+}
+
+function isPath(value: string): boolean {
+  const text = value.trim();
+  return /^(?:\/|~\/|\.\.\/|[A-Za-z]:[\\/])/.test(text) || text.includes("\\");
+}

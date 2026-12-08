@@ -198,7 +198,7 @@ describe("mcp route", () => {
     expect(lines).toContain("mcp auth refused");
   });
 
-  it("lists only the read tools and redacts live values, actions, and speech", async () => {
+  it("lists read, local, and live tools and redacts live values, actions, and speech", async () => {
     const { port, token } = await start(desk({
       tts: async () => ({
         mode: "builtin",
@@ -221,7 +221,17 @@ describe("mcp route", () => {
       "bot_state_read",
       "audit_recent",
     ]));
-    for (const hidden of ["sound_timer_test", "chat_send", "moderate_ban", "stream_update", "ask_pending", "ask_reply"]) {
+    expect(names).toEqual(expect.arrayContaining([
+      "sound_timer_test",
+      "tts_skip",
+      "alert_skip",
+      "alert_clear",
+      "chat_send",
+      "layout_show",
+      "redeem_test",
+      "action_trigger",
+    ]));
+    for (const hidden of ["moderate_ban", "moderate_delete", "stream_update", "redeem_delete", "ask_pending", "ask_reply"]) {
       expect(names).not.toContain(hidden);
     }
     const live = await rpc(port, token, "tools/call", { name: "live_values_read", arguments: {} });

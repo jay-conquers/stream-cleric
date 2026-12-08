@@ -117,6 +117,7 @@ async function boot(): Promise<void> {
     appearance: (value) => applySavedAppearance(value),
     live: () => updates?.noteLive(),
   });
+  installMcpConfirm(runtime);
   try {
     await runtime.start();
   } catch (err) {
@@ -224,6 +225,104 @@ function ensureThemeChannel(): void {
   nativeTheme.on("updated", () => {
     broadcastTheme();
   });
+}
+
+/**
+ * One small window in front of the desk. The model does not confirm itself.
+ * Closing the window, or the 60 second timer in the handler, does not run the call.
+ */
+function installMcpConfirm(runtime: Runtime): void {
+  let dialogWin: BrowserWindow | null = null;
+  let sentence = "";
+  let chain = Promise.resolve();
+  let answerer: ((answer: "allow" | "deny") => void) | null = null;
+
+  ipcMain.handle("app:mcp-confirm-read", (event) => {
+    if (!dialogWin || event.sender !== dialogWin.webContents) return "";
+    return sentence;
+  });
+  ipcMain.handle("app:mcp-confirm-answer", (event, answer: unknown) => {
+    if (!dialogWin || event.sender !== dialogWin.webContents) return;
+    if (answer !== "allow" && answer !== "deny") return;
+    answerer?.(answer);
+  });
+
+  runtime.setMcpConfirm((prompt) => {
+    const run = chain.then(() => openMcpConfirm(prompt));
+    chain = run.then(() => undefined, () => undefined);
+    return run;
+  });
+
+  function openMcpConfirm(prompt: { sentence: string; signal: AbortSignal }): Promise<"allow" | "deny"> {
+    if (prompt.signal.aborted) return Promise.resolve("deny");
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (answer: "allow" | "deny") => {
+        if (settled) return;
+        settled = true;
+        sentence = "";
+        resolve(answer);
+        if (dialogWin && !dialogWin.isDestroyed()) dialogWin.close();
+      };
+      sentence = prompt.sentence;
+      answerer = done;
+      const parent = win && !win.isDestroyed() ? win : undefined;
+      const dialog = new BrowserWindow({
+        parent,
+        modal: parent !== undefined,
+        width: 460,
+        height: 230,
+        useContentSize: true,
+        resizable: false,
+        minimizable: false,
+        maximizable: false,
+        fullscreenable: false,
+        show: false,
+        alwaysOnTop: true,
+        autoHideMenuBar: true,
+        backgroundColor: windowBackground(nativeTheme.shouldUseDarkColors),
+        title: brand.displayName,
+        icon: iconPath(),
+        webPreferences: {
+          preload: path.join(__dirname, "../preload/index.cjs"),
+          contextIsolation: true,
+          nodeIntegration: false,
+          nodeIntegrationInWorker: false,
+          nodeIntegrationInSubFrames: false,
+          sandbox: true,
+          webSecurity: true,
+          allowRunningInsecureContent: false,
+        },
+      });
+      dialogWin = dialog;
+      dialog.setMenuBarVisibility(false);
+      dialog.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      dialog.webContents.on("will-navigate", (event, url) => {
+        const devUrl = readBrandEnv("RENDERER_URL");
+        if (url.startsWith(`${brand.protocol}://app/`)) return;
+        if (devUrl && url.startsWith(devUrl)) return;
+        event.preventDefault();
+      });
+      dialog.once("ready-to-show", () => {
+        if (!dialog.isDestroyed()) dialog.show();
+      });
+      dialog.on("closed", () => {
+        if (dialogWin === dialog) dialogWin = null;
+        if (answerer === done) answerer = null;
+        done("deny");
+      });
+      const onAbort = () => {
+        if (!dialog.isDestroyed()) dialog.close();
+      };
+      if (prompt.signal.aborted) onAbort();
+      else prompt.signal.addEventListener("abort", onAbort, { once: true });
+      const devUrl = readBrandEnv("RENDERER_URL");
+      const url = !app.isPackaged && devUrl
+        ? new URL("confirm.html", devUrl.endsWith("/") ? devUrl : `${devUrl}/`).href
+        : `${brand.protocol}://app/confirm.html`;
+      void dialog.loadURL(url);
+    });
+  }
 }
 
 function createWindow(runtime: Runtime): void {

@@ -270,4 +270,7 @@ export interface StreamClericApi {
   /** The secret is in this result only. It is not written to disk and is not returned again. */
   mcpGenerate(label: string): Promise<{ secret: string; state: McpPublicState }>;
   mcpRevoke(id: string): Promise<McpPublicState>;
+  /** The sentence in the confirmation window. Empty when this page is not that window. */
+  mcpConfirmRead(): Promise<string>;
+  mcpConfirmAnswer(answer: "allow" | "deny"): Promise<void>;
 }

@@ -66,6 +66,24 @@ export class McpStore {
     return { secret, state: this.state() };
   }
 
+  async setGrants(id: string, patch: Partial<McpGrants>): Promise<void> {
+    this.data = {
+      ...this.data,
+      tokens: this.data.tokens.map((token) => token.id === id ? { ...token, grants: { ...token.grants, ...flags(patch) } } : token),
+    };
+    if (!this.data.tokens.some((token) => token.id === id)) throw new Error("That token is already revoked.");
+    await this.persist();
+  }
+
+  async setOptOut(id: string, patch: Partial<McpOptOut>): Promise<void> {
+    this.data = {
+      ...this.data,
+      tokens: this.data.tokens.map((token) => token.id === id ? { ...token, optOut: { ...token.optOut, ...flags(patch) } } : token),
+    };
+    if (!this.data.tokens.some((token) => token.id === id)) throw new Error("That token is already revoked.");
+    await this.persist();
+  }
+
   async revoke(id: string): Promise<McpPublicState> {
     const next = this.data.tokens.filter((token) => token.id !== id);
     if (next.length === this.data.tokens.length) throw new Error("That token is already revoked.");
@@ -85,22 +103,36 @@ export class McpStore {
   }
 }
 
+/** SHA-256 of the presented secret, then a constant-time compare with every stored digest. */
+export function matchingToken<T extends { digest: string }>(presented: string, tokens: readonly T[]): T | null {
+  const hash = createHash("sha256").update(presented).digest();
+  const rows: readonly (T | null)[] = tokens.length > 0 ? tokens : [null];
+  let found: T | null = null;
+  for (const token of rows) {
+    const digest = token?.digest ?? "0".repeat(64);
+    if (!/^[0-9a-f]{64}$/i.test(digest)) continue;
+    const stored = Buffer.from(digest, "hex");
+    if (stored.length !== hash.length) continue;
+    if (timingSafeEqual(hash, stored) && presented.length > 0 && token) found = token;
+  }
+  return presented.length > 0 ? found : null;
+}
+
 /** SHA-256 of the presented secret, then a constant-time compare with the stored digest. */
 export function tokenAccepted(presented: string, tokens: readonly { digest: string }[]): boolean {
-  const hash = createHash("sha256").update(presented).digest();
-  const rows = tokens.length > 0 ? tokens : [{ digest: "0".repeat(64) }];
-  let matched = false;
-  for (const token of rows) {
-    if (!/^[0-9a-f]{64}$/i.test(token.digest)) continue;
-    const stored = Buffer.from(token.digest, "hex");
-    if (stored.length !== hash.length) continue;
-    if (timingSafeEqual(hash, stored) && presented.length > 0) matched = true;
-  }
-  return presented.length > 0 && matched;
+  return matchingToken(presented, tokens) !== null;
 }
 
 export function digestSecret(secret: string): string {
   return createHash("sha256").update(secret).digest("hex");
+}
+
+function flags<T extends Record<string, boolean>>(patch: Partial<T>): Partial<T> {
+  const out: Partial<T> = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === true || value === false) out[key as keyof T] = value as T[keyof T];
+  }
+  return out;
 }
 
 function cleanLabel(label: string): string {

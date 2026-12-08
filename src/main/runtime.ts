@@ -17,13 +17,20 @@ import { flushDurableWrites } from "../shared/durable-write";
 import path from "node:path";
 import { idleSoundTimersSnapshot, type SoundTimerInput, type SoundTimersSnapshot } from "../shared/sound-timers";
 import type { McpPublicState, McpStatus } from "../shared/mcp";
+import type { StreamEditRequest } from "../shared/stream-edit";
 import { readOverlayLayout } from "./overlay-layout";
 import { McpService } from "./mcp-service";
-import type { McpReadDesk } from "./mcp-server";
+import type { McpConfirmer, McpReadDesk } from "./mcp-server";
 import { RuntimeBot } from "./runtime-bot";
 
 export class Runtime extends RuntimeBot {
   private mcpService: McpService | null = null;
+  private mcpConfirm: McpConfirmer = async () => "deny";
+
+  /** The in-app dialog. A missing window denies the call. */
+  setMcpConfirm(confirm: McpConfirmer): void {
+    this.mcpConfirm = confirm;
+  }
 
   async start(): Promise<void> {
     const settings = this.settings.load();
@@ -527,6 +534,7 @@ export class Runtime extends RuntimeBot {
         server: this.server,
         version: this.version,
         desk: () => this.mcpDesk(),
+        confirm: (prompt) => this.mcpConfirm(prompt),
       });
     }
     return this.mcpService;
@@ -545,6 +553,27 @@ export class Runtime extends RuntimeBot {
       tts: () => this.host.chat ? this.ttsPanel() : { mode: "builtin", paused: false, queueLength: 0 },
       bot: () => this.botState(),
       audit: () => [],
+      soundTimerTest: (id) => this.testSoundTimer(id),
+      ttsSkip: async () => {
+        const chat = this.host.chat;
+        if (!chat) throw new Error("Speech is still starting.");
+        await chat.command("skip");
+      },
+      alertSkip: async () => this.skipAlert(),
+      alertClear: async () => this.clearAlerts(),
+      chatSend: (text, platforms) => this.postBotChat(text, platforms.filter((id): id is "twitch" | "youtube" | "kick" => id === "twitch" || id === "youtube" || id === "kick")),
+      layoutShow: (layoutId) => this.showOverlayLayout(layoutId),
+      redeemTest: (rewardId) => this.testRedeem(rewardId),
+      actionTrigger: (ruleId) => this.triggerAction(ruleId),
+      moderate: (command) => this.moderate(command),
+      streamUpdate: (request) => this.updateStreams(request as StreamEditRequest),
+      redeemDelete: async (rewardId) => {
+        const reward = this.host.redeems?.snapshot().rewards.find((item) => item.id === rewardId);
+        await this.deleteReward(rewardId, reward?.title ?? "");
+      },
+      commandDelete: (id) => this.botDeleteCommand(id),
+      timerDelete: (id) => this.botDeleteTimer(id),
+      messageTarget: (messageId) => this.messageTarget(messageId),
     };
   }
 
