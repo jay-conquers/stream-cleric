@@ -54,6 +54,7 @@ const EMPTY_DESK: YoutubeDeskState = {
   status: "",
   login: null,
   purpose: null,
+  reconnect: null,
 };
 
 export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {}) {
@@ -257,7 +258,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
         ) : null}
         <div className="tts-actions">
           <button type="button" className="primary" disabled={busy} onClick={() => void run(async () => { await api()!.youtubeConnect(); return api()!.botState(); })}>
-            Connect channel account
+            {desk.reconnect ? "Reconnect" : "Connect channel account"}
           </button>
           <button type="button" className="ghost" disabled={busy || !desk.connected} onClick={() => void run(async () => { await api()!.youtubeLogout(); return api()!.botState(); })}>
             Log out channel

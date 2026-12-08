@@ -418,6 +418,7 @@ export class RuntimeBot extends RuntimeChat {
         sendAccount: desk.account,
         sendHint: ready.hint,
         accountChannelId: desk.channelId,
+        reconnectMessage: desk.reconnect?.message ?? null,
       },
     };
     this.emit({ type: "status", status: this.status });

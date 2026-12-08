@@ -3,6 +3,57 @@ import { YOUTUBE_OAUTH_SCOPE } from "./youtube-scope";
 
 export { YOUTUBE_OAUTH_SCOPE };
 
+export type YoutubeAuthKind = "revoked" | "scope" | "client" | "missing";
+
+export const YOUTUBE_AUTH_REVOKED =
+  "This YouTube refresh token expired or was revoked. Reconnect YouTube. Reading chat keeps working.";
+export const YOUTUBE_AUTH_SCOPE =
+  "This YouTube login is missing a required scope. Reconnect to grant it. Reading chat keeps working.";
+export const YOUTUBE_AUTH_CLIENT = "Google rejected the client ID or secret for this YouTube login.";
+export const YOUTUBE_AUTH_MISSING =
+  "This YouTube login has no refresh token. Reconnect once. Reading chat keeps working.";
+
+export class YoutubeAuthError extends Error {
+  readonly kind: YoutubeAuthKind;
+
+  constructor(kind: YoutubeAuthKind, message = youtubeAuthMessage(kind)) {
+    super(message);
+    this.name = "YoutubeAuthError";
+    this.kind = kind;
+  }
+}
+
+export function youtubeAuthMessage(kind: YoutubeAuthKind): string {
+  if (kind === "scope") return YOUTUBE_AUTH_SCOPE;
+  if (kind === "client") return YOUTUBE_AUTH_CLIENT;
+  if (kind === "missing") return YOUTUBE_AUTH_MISSING;
+  return YOUTUBE_AUTH_REVOKED;
+}
+
+/**
+ * Refresh with the client that issued the saved token.
+ * An environment client id is used only when it is that same id, or when the token did not record one.
+ * A different id must not be paired with this refresh token: Google answers invalid_grant, which is not a finished login.
+ */
+export function youtubeRefreshClient(input: {
+  tokenClientId: string;
+  envClientId: string;
+  envClientSecret: string;
+  storedClientId: string;
+  storedClientSecret: string;
+}): YoutubeOAuthClient {
+  const tokenId = input.tokenClientId.trim();
+  const envId = input.envClientId.trim();
+  const storedId = input.storedClientId.trim();
+  const clientId = tokenId || envId || storedId;
+  let clientSecret = "";
+  if (clientId && storedId === clientId) clientSecret = input.storedClientSecret;
+  if (!clientSecret && clientId && envId === clientId) clientSecret = input.envClientSecret;
+  if (!clientSecret && !tokenId && envId) clientSecret = input.envClientSecret;
+  if (!clientSecret && !tokenId) clientSecret = input.storedClientSecret;
+  return { clientId, clientSecret };
+}
+
 /** Loopback port for Google's redirect. Not the overlay (4777) or the mod portal (4788). */
 export const YOUTUBE_OAUTH_PORT = 4799;
 export const YOUTUBE_OAUTH_PATH = "/youtube/callback";
@@ -70,6 +121,7 @@ export async function exchangeYoutubeCode(
       code_verifier: request.verifier,
     },
     fetchImpl,
+    "exchange",
   );
 }
 
@@ -78,7 +130,7 @@ export async function refreshYoutubeAccessToken(
   refreshToken: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<YoutubeRefreshResult> {
-  const next = await tokenRequest(client, { grant_type: "refresh_token", refresh_token: refreshToken }, fetchImpl);
+  const next = await tokenRequest(client, { grant_type: "refresh_token", refresh_token: refreshToken }, fetchImpl, "refresh");
   return { ...next, refreshToken: next.refreshToken || refreshToken };
 }
 
@@ -86,6 +138,7 @@ async function tokenRequest(
   client: YoutubeOAuthClient,
   fields: Record<string, string>,
   fetchImpl: typeof fetch,
+  purpose: "exchange" | "refresh",
 ): Promise<YoutubeRefreshResult> {
   const body = new URLSearchParams({ client_id: client.clientId.trim(), ...fields });
   const secret = client.clientSecret.trim();
@@ -101,14 +154,28 @@ async function tokenRequest(
     expires_in?: number;
     scope?: string;
     error?: string;
+    error_description?: string;
   };
   if (!response.ok || !json.access_token) {
+    if (purpose === "refresh") throw refreshFailure(json);
     throw new Error(json.error === "invalid_client" ? "Google rejected the client ID or secret." : "Google did not finish the YouTube login.");
   }
   return {
     accessToken: json.access_token,
     refreshToken: json.refresh_token ?? "",
     expiresIn: json.expires_in ?? 3600,
-    scope: json.scope ?? YOUTUBE_OAUTH_SCOPE,
+    scope: json.scope ?? (purpose === "exchange" ? YOUTUBE_OAUTH_SCOPE : ""),
   };
+}
+
+function refreshFailure(json: { error?: string; error_description?: string }): YoutubeAuthError {
+  const error = json.error ?? "";
+  const description = json.error_description ?? "";
+  if (error === "invalid_client" || error === "unauthorized_client" || error === "deleted_client") {
+    return new YoutubeAuthError("client");
+  }
+  if (error === "invalid_scope" || /insufficient authentication scopes/i.test(description)) {
+    return new YoutubeAuthError("scope");
+  }
+  return new YoutubeAuthError("revoked");
 }

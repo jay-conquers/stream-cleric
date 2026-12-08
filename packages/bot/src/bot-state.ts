@@ -2,7 +2,7 @@ import { brand, readBrandEnv } from "../../../src/shared/brand.ts";
 import type { BotPlatform } from "../../../src/shared/platform/bot-platform.ts";
 import { normalizeEnabledIds } from "../../../src/shared/platform/selection.ts";
 import { PlatformRegistry } from "../../../src/shared/platform/registry.ts";
-import { refreshYoutubeAccessToken, type YoutubeOAuthClient } from "../../../src/shared/platform/youtube-oauth.ts";
+import { refreshYoutubeAccessToken, youtubeRefreshClient, type YoutubeOAuthClient } from "../../../src/shared/platform/youtube-oauth.ts";
 import type { NormalizedChatMessage } from "../../../src/shared/platform/types.ts";
 import { detectLive } from "../../../src/shared/youtube/page-reader.ts";
 import type { SentLine } from "./chat-hook.ts";
@@ -203,7 +203,7 @@ export class BotState {
     const tokens = this.youtubeSession();
     if (!tokens) throw new Error("Connect a YouTube account first.");
     if (tokens.expiresAt - Date.now() > 60_000) return tokens.accessToken;
-    const next = await refreshYoutubeAccessToken(this.google(), tokens.refreshToken, this.fetchImpl());
+    const next = await refreshYoutubeAccessToken(this.youtubeRefreshClient(tokens.clientId), tokens.refreshToken, this.fetchImpl());
     const saved: YoutubeBotTokens = {
       ...tokens,
       accessToken: next.accessToken,
@@ -280,6 +280,20 @@ export class BotState {
     const clientSecret = readBrandEnv("GOOGLE_CLIENT_SECRET") ?? "";
     if (clientId) return { clientId, clientSecret };
     return this.store.loadGoogleClient();
+  }
+
+  /** Refresh uses the client id stored with the token, not a different environment client. */
+  protected youtubeRefreshClient(tokenClientId: string): YoutubeOAuthClient {
+    const stored = this.store.loadGoogleClient();
+    const client = youtubeRefreshClient({
+      tokenClientId,
+      envClientId: readBrandEnv("GOOGLE_CLIENT_ID")?.trim() ?? "",
+      envClientSecret: readBrandEnv("GOOGLE_CLIENT_SECRET") ?? "",
+      storedClientId: stored.clientId,
+      storedClientSecret: stored.clientSecret,
+    });
+    if (!client.clientId) throw new Error("Add a Google client ID before connecting YouTube.");
+    return client;
   }
 
 

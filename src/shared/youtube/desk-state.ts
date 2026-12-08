@@ -9,4 +9,6 @@ export interface YoutubeDeskState {
   login: { verificationUri: string; expiresAt: number } | null;
   /** Which connect button is waiting on the Google redirect. */
   purpose: "desk" | "bot" | "members" | null;
+  /** Set only when this saved login cannot be used until the streamer reconnects. */
+  reconnect: { message: string } | null;
 }
