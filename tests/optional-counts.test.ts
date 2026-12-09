@@ -142,6 +142,8 @@ describe("optional counts", () => {
       expect(text, file).not.toContain("auth.login");
     }
     const index = fs.readFileSync("src/main/index.ts", "utf8");
-    expect(index.match(/allowOptionalCount/g)).toHaveLength(1);
+    expect(index).not.toContain("allowOptionalCount");
+    const accounts = fs.readFileSync("src/main/ipc/accounts.ts", "utf8");
+    expect(accounts.match(/allowOptionalCount/g)).toHaveLength(1);
   });
 });
