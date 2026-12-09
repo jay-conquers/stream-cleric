@@ -29,7 +29,7 @@ Two programs. The desk is Electron (`src/main`, `src/renderer`). The bot is `pac
 | Bot chat | `postActionChat` in `packages/bot/src/service.ts` | `POST /api/action-say` with the bot API key (`authorizedLocal` in `packages/bot/src/http.ts`). The desk reaches an in-process bot or a remote one through `RemoteBot` (`src/main/runtime-chat.ts`). Platforms are `twitch`, `youtube`, and `kick`. |
 | Desk chat composer | `sendChat` in `src/main/runtime-chat.ts` | The streamer's own accounts. An 800 ms gap, and the platform length caps (Twitch 500, YouTube 200, Kick's own cap). MCP does not call this. A bot line is `postActionChat`. |
 | Actions | `ActionRunner` in `src/main/actions/runner.ts`, `actionsTest` | Saved rules in `actions.json` have an `id` (`ActionRule` in `src/shared/actions.ts`). `actionsTest` already walks a rule's steps (sound, alert, and the rest). There is no "run rule id now" method yet. Phase 2 adds one that uses this walker. |
-| Redeems | `src/main/runtime.ts` | `refreshRedeems`, `createReward`, `updateReward`, `deleteReward`, `testRedeem`, `skipAlert`, `clearAlerts`. |
+| Redeems | `RedeemImportService` in `src/main/redeem-import-service.ts` | `Runtime` still exposes `refreshRedeems`, `createReward`, `updateReward`, `deleteReward`, `testRedeem`, `skipAlert`, `clearAlerts`. |
 | Sound timers | `testSoundTimer` | Test playback stays in the desk. It is not sent to the overlay. |
 | TTS | `speech.skip()`, `tts.skip()`, shortcut Ctrl+Alt+S | Skip the current line. Pause is the existing speech control. Built-in speech already has Piper, a per-voice model, volume, `gainDb`, a word blocklist, and the on-stream card (`src/shared/tts-builtin.ts`, `#tts-card` in `src/main/redeems/combined-overlay.ts`). The card defaults to the top centre of the overlay (`left: 50%`, `top: 8%`). `cardShow: false` keeps the audio and hides the card. |
 | Chat commands | `chat.command` on an action rule (`src/shared/actions.ts`) and chat hooks (`packages/bot/src/chat-hook.ts`) | A hook can POST a command to a program the streamer runs and, if asked, post a short reply. Action webhooks (`src/main/actions/webhook.ts`) time out at 5 seconds and drop the response body. The signature header is `X-Stream-Cleric-Signature`, HMAC-SHA256 of the raw body. |
@@ -521,7 +521,7 @@ In the repo, read 7 December 2026 at 0.19.1:
 - `src/shared/moderation.ts` — `ModerationCommand` and the timeout cap.
 - `src/shared/stream-edit.ts`, `src/shared/types.ts` — stream title updates.
 - `src/shared/actions.ts`, `src/main/actions/runner.ts` — rule ids and the step walker.
-- `src/main/runtime.ts`, `src/main/runtime-chat.ts` — redeems, `sendChat`, `postActionChat`, `actionsTest`, moderation entry.
+- `src/main/redeem-import-service.ts`, `src/main/runtime.ts`, `src/main/runtime-chat.ts` — redeems, `sendChat`, `postActionChat`, `actionsTest`, moderation entry.
 - `packages/bot/src/http.ts`, `packages/bot/src/service.ts` — local bearer, `postActionChat`, command and timer routes.
 - `src/shared/kick/signature.ts` — `secretsMatch`.
 - `tests/architecture.test.ts` — the bot cannot import the desk.
