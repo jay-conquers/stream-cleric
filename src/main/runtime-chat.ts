@@ -8,7 +8,6 @@ import { mentionSuggestions, type MentionRoster } from "../shared/mentions";
 import { isPlatformEnabled, type PlatformSelection } from "../shared/platform/selection";
 import {
   describeDeskMod,
-  hasChatterScope,
   moderationOffer,
   parseModerationCommand,
   type ModerationCommand,
@@ -37,7 +36,7 @@ import { loadKickRelay } from "./kick/files";
 import { sendActionWebhook } from "./actions/webhook";
 import { loadBotLink } from "./bot-link";
 import { RemoteBot } from "./bot-remote";
-import { followerRefreshDue, nextSubscriberWait } from "../shared/live-feed";
+import { LiveReadingsService } from "./live-readings-service";
 import type { OptionalCountNotices } from "../shared/optional-counts";
 import { RuntimeCore } from "./runtime-core";
 import { StreamInfoService } from "./stream-info-service";
@@ -47,12 +46,38 @@ import { AskBoard } from "./ask-board";
 import type { AskImportView, AskScreen } from "../shared/ask-desk";
 
 export class RuntimeChat extends RuntimeCore {
+  constructor(deps: ConstructorParameters<typeof RuntimeCore>[0]) {
+    super(deps);
+    this.liveReadings = new LiveReadingsService({
+      twitchOn: () => this.twitchOn(),
+      youtubeOn: () => this.youtubeOn(),
+      auth: () => this.auth.state(),
+      chatChannel: () => this.chatChannel(),
+      broadcasterId: () => this.twitchBroadcasterId(),
+      viewerCount: (channel) => this.helix.getViewerCount(channel),
+      followerTotal: (userId) => this.helix.getFollowerTotal(userId),
+      listChatters: (broadcasterId, moderatorId) => this.helix.listChatters(broadcasterId, moderatorId),
+      channelSubscribers: () => this.youtubeSend.channelSubscribers(),
+      stream: () => this.stream,
+      setFollowers: (total) => {
+        this.twitchFollowers = total;
+      },
+      status: () => this.status,
+      setStatus: (status) => {
+        this.status = status;
+      },
+      emitStatus: (status) => this.emit({ type: "status", status }),
+      pushTwitch: (stream, now) => this.pushTwitch(stream, now),
+      pushLive: (fact) => this.pushLive(fact),
+      log: this.log,
+      twitchLive: () => this.stream?.live === true,
+      youtubeState: () => this.status.youtube.state,
+      kickLive: () => this.kick.snapshot().live === true,
+      onLive: () => this.hooks.live?.(),
+    });
+  }
+
   private actions: ActionRunner | null = null;
-  private followersReadAt: number | null = null;
-  private subscriberTimer: ReturnType<typeof setTimeout> | null = null;
-  private subscriberRefused = false;
-  private subscriberArmed = false;
-  private subscriberGeneration = 0;
   private readonly optionalCounts = new OptionalCountService({
     counts: () => this.settings.load().optionalCounts,
     twitchOn: () => this.twitchOn(),
@@ -90,7 +115,7 @@ export class RuntimeChat extends RuntimeCore {
     },
     noteFollowers: (total) => {
       this.twitchFollowers = total;
-      this.followersReadAt = Date.now();
+      this.readings().noteFollowerRead();
     },
     emit: (event) => this.emit(event),
     pushTwitch: (stream, now) => this.pushTwitch(stream, now),
@@ -245,7 +270,7 @@ export class RuntimeChat extends RuntimeCore {
 
   protected acceptChat(message: ChatMessage): void {
     if (!isPlatformEnabled(this.settings.load().platforms, message.platform)) return;
-    if (message.platform === "twitch" && message.noticeKind === "follow") this.noteTwitchFollow();
+    if (message.platform === "twitch" && message.noticeKind === "follow") this.readings().noteFollow();
     this.rememberChatter(message);
     const feed = this.settings.load().feed;
     if (message.noticeKind && !noticeEnabled(feed, message.noticeKind)) {
@@ -629,173 +654,55 @@ export class RuntimeChat extends RuntimeCore {
   }
 
 
-  protected async refreshViewers(): Promise<void> {
-    if (!this.twitchOn()) {
-      this.setTwitchViewers(null);
-      return;
-    }
-    if (!this.auth.state().loggedIn) {
-      this.setTwitchViewers(null);
-      return;
-    }
-    const channel = this.chatChannel();
-    if (!channel) {
-      this.setTwitchViewers(null);
-      return;
-    }
-    try {
-      this.setTwitchViewers(await this.helix.getViewerCount(channel));
-    } catch (err) {
-      this.log.error("viewer count failed", { message: redactError(err) });
-    }
+  protected refreshViewers(): Promise<void> {
+    return this.readings().refreshViewers();
   }
-
 
   protected setTwitchViewers(count: number | null): void {
-    if (this.status.twitch.viewers === count) return;
-    this.status = { ...this.status, twitch: { ...this.status.twitch, viewers: count } };
-    this.emit({ type: "status", status: this.status });
+    this.readings().setTwitchViewers(count);
   }
-
 
   protected setYoutubeViewers(count: number | null): void {
-    if (this.status.youtube.viewers === count) return;
-    this.status = { ...this.status, youtube: { ...this.status.youtube, viewers: count } };
-    this.emit({ type: "status", status: this.status });
+    this.readings().setYoutubeViewers(count);
   }
-
 
   protected armChatterPoll(): void {
-    if (this.chatterTimer) return;
-    void this.refreshChatters();
-    this.chatterTimer = setInterval(() => {
-      void this.refreshChatters();
-    }, 60_000);
+    this.readings().armChatters();
   }
-
 
   protected disarmChatterPoll(): void {
-    if (this.chatterTimer) clearInterval(this.chatterTimer);
-    this.chatterTimer = null;
-    this.listedTwitch = [];
+    this.readings().disarmChatters();
   }
 
-
-  protected async refreshChatters(): Promise<void> {
-    if (!this.twitchOn()) return;
-    const auth = this.auth.state();
-    if (!auth.loggedIn || !auth.userId || !hasChatterScope(auth.scopes)) return;
-    if (!this.chatChannel()) return;
-    try {
-      const broadcasterId = await this.twitchBroadcasterId();
-      this.listedTwitch = await this.helix.listChatters(broadcasterId, auth.userId);
-    } catch (err) {
-      this.log.error("chatters refresh failed", { message: redactError(err) });
-    }
+  protected refreshChatters(): Promise<void> {
+    return this.readings().refreshChatters();
   }
-
 
   protected armViewerPoll(): void {
-    if (this.viewerTimer) return;
-    this.viewerTimer = setInterval(() => {
-      void this.refreshViewers();
-    }, 60_000);
+    this.readings().armViewers();
   }
-
 
   protected disarmViewerPoll(): void {
-    if (!this.viewerTimer) return;
-    clearInterval(this.viewerTimer);
-    this.viewerTimer = null;
+    this.readings().disarmViewers();
   }
-
 
   protected forgetStream(): void {
     this.disarmStreamPoll();
     this.stream = null;
     this.twitchFollowers = null;
-    this.followersReadAt = null;
+    this.readings().clearFollowerRead();
     this.emit({ type: "stream", stream: null });
     this.pushLive({ type: "twitch-logout" });
     this.noteSoundTimers();
   }
 
-  /** One extra Get Channel Followers call after a follow, collapsed across a burst. */
-  private noteTwitchFollow(now = Date.now()): void {
-    if (!this.twitchOn() || !this.auth.state().loggedIn) return;
-    if (!followerRefreshDue(this.followersReadAt, now)) return;
-    this.followersReadAt = now;
-    void this.refreshFollowers();
-  }
-
-  private async refreshFollowers(): Promise<void> {
-    const state = this.auth.state();
-    if (!this.twitchOn() || !state.loggedIn || !state.userId) return;
-    try {
-      const total = await this.helix.getFollowerTotal(state.userId);
-      if (typeof total !== "number") return;
-      this.twitchFollowers = total;
-      this.followersReadAt = Date.now();
-      if (this.stream) this.pushTwitch(this.stream, Date.now());
-      else this.pushLive({ type: "twitch-followers", count: total });
-    } catch (err) {
-      this.log.error("follower total failed", { message: redactError(err) });
-    }
-  }
-
   /** At most once an hour, and not again after a 403 until YouTube is turned off and on. */
   protected armSubscriberPoll(): void {
-    if (this.subscriberArmed || this.subscriberRefused) return;
-    this.subscriberArmed = true;
-    void this.refreshSubscribers();
+    this.readings().armSubscribers();
   }
 
   protected disarmSubscriberPoll(): void {
-    this.subscriberGeneration += 1;
-    this.subscriberArmed = false;
-    if (this.subscriberTimer) clearTimeout(this.subscriberTimer);
-    this.subscriberTimer = null;
-    this.subscriberRefused = false;
-    this.youtubeSubscribersHeld = null;
-  }
-
-  private scheduleSubscriberPoll(): void {
-    if (this.subscriberTimer) clearTimeout(this.subscriberTimer);
-    const wait = nextSubscriberWait(this.subscriberRefused);
-    if (wait === null) {
-      this.subscriberTimer = null;
-      return;
-    }
-    const timer = setTimeout(() => {
-      this.subscriberTimer = null;
-      void this.refreshSubscribers();
-    }, wait);
-    timer.unref();
-    this.subscriberTimer = timer;
-  }
-
-  private async refreshSubscribers(): Promise<void> {
-    const generation = this.subscriberGeneration;
-    if (!this.youtubeOn() || this.subscriberRefused) return;
-    let refused = false;
-    try {
-      const read = await this.youtubeSend.channelSubscribers();
-      if (generation !== this.subscriberGeneration || !this.youtubeOn()) return;
-      if (read?.status === "refused") {
-        refused = true;
-        this.subscriberRefused = true;
-        this.youtubeSubscribersHeld = null;
-        this.pushLive({ type: "youtube-subscribers", refused: true });
-      } else if (read?.status === "ok" && typeof read.count === "number") {
-        this.youtubeSubscribersHeld = read.count;
-        this.pushLive({ type: "youtube-subscribers", count: read.count });
-      }
-    } catch (err) {
-      this.log.error("youtube subscriber count failed", { message: redactError(err) });
-    }
-    if (generation !== this.subscriberGeneration || !this.youtubeOn()) return;
-    if (refused) this.subscriberRefused = true;
-    this.scheduleSubscriberPoll();
+    this.readings().disarmSubscribers();
   }
 
 

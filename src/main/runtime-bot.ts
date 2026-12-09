@@ -24,10 +24,10 @@ export class RuntimeBot extends RuntimeChat {
     }
     if (next.twitchChannel !== prev.twitchChannel) {
       this.session.clear("twitch");
-      this.listedTwitch = [];
+      this.readings().clearListed();
       this.broadcasterCache = null;
       this.applyTwitchChannel();
-      if (this.chatterTimer) void this.refreshChatters();
+      if (this.readings().chatterPollOn()) void this.refreshChatters();
       if (loadBotLink(path.dirname(this.settings.file), this.host.files).mode === "embedded") {
         const login = this.auth.state().loggedIn ? this.auth.state().login ?? "" : "";
         await this.host.bot?.service.setIdentity({ channelLogin: next.twitchChannel || login });
