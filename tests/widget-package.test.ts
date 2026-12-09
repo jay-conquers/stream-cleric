@@ -18,7 +18,7 @@ import { PackageDesk, downloadPackage } from "../src/main/widget-packages";
 import { readZip, writeZip } from "../src/main/zip-package";
 import type { LayoutMessage } from "../src/shared/overlay-layout";
 import { SPDX_LICENSE_IDS } from "../src/shared/spdx-licenses";
-import { WIDGET_UNPACKED_BYTES, WIDGET_ZIP_BYTES } from "../src/shared/widget-package";
+import { WIDGET_UNPACKED_BYTES, WIDGET_ZIP_BYTES, checkPackageFiles } from "../src/shared/widget-package";
 import { OverlayPackageConfirm } from "../src/renderer/components/OverlayPackageConfirm";
 import { expectPrivateMode } from "./expect-mode";
 import { tempDir } from "./helpers/tmp";
@@ -446,6 +446,44 @@ function walk(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir, { recursive: true }).map(String).sort();
 }
+
+describe("layout package canvas", () => {
+  function files(width: number, height: number): Map<string, Buffer> {
+    return new Map([["manifest.json", Buffer.from(JSON.stringify({
+      format: "stream-cleric.layout",
+      formatVersion: 1,
+      name: "Show",
+      license: "MIT",
+      author: "Ada",
+      attribution: "Ada",
+      homepage: "",
+      width,
+      height,
+      widgets: [{
+        id: "6f1c0b3e-7a0d-4e1a-9c2b-1d5e8a0b7c11",
+        type: "builtin.label",
+        name: "Label",
+        z: 1,
+        locked: false,
+        hidden: false,
+        opacity: 1,
+        transform: { x: 0, y: 0, width: 100, height: 40, rotation: 0 },
+        settings: { text: "Label" },
+        packageId: null,
+      }],
+    }))]]);
+  }
+
+  it("accepts 480p and 4K and refuses a canvas below 360", () => {
+    const sd = checkPackageFiles(files(854, 480), "0.23.0", "layout");
+    expect(sd.kind).toBe("layout");
+    if (sd.kind === "layout") expect(sd).toMatchObject({ width: 854, height: 480 });
+    const fourK = checkPackageFiles(files(3840, 2160), "0.23.0", "layout");
+    if (fourK.kind === "layout") expect(fourK).toMatchObject({ width: 3840, height: 2160 });
+    expect(() => checkPackageFiles(files(200, 200), "0.23.0", "layout")).toThrow(/outside 360\.\.3840/);
+    expect(() => checkPackageFiles(files(1920, 1080), "0.23.0", "layout")).not.toThrow();
+  });
+});
 
 async function start(): Promise<{ dir: string; engine: ChatOverlayEngine }> {
   const dir = freshDir();

@@ -1,14 +1,16 @@
 import path from "node:path";
 import { chatBoxRect, customChatBox, resolvePreset, type ChatOverlayFile } from "../shared/chat-overlay";
 import { defaultConfigGuard, type ConfigGuard } from "../shared/config-guard";
-import { duplicatePlan } from "../shared/overlay-editor";
+import { duplicatePlan, resizeLayoutCanvas } from "../shared/overlay-editor";
 import {
   MAX_LAYOUTS,
   MAX_PACKAGE_WIDGETS,
   MAX_WIDGETS,
   buildAdoptedLayout,
+  canvasSizeProblem,
   cardPercentsFromSpeech,
   duplicateLayout,
+  readCanvasSize,
   setLayoutPrimary,
   layoutFrame,
   layoutIdForScene,
@@ -20,6 +22,7 @@ import {
   speechTransformFromCard,
   useSharedPositionOnEveryLayout,
   type LayoutWidget,
+  type OverlayCanvasPatch,
   type OverlayLayout,
   type OverlayLayoutFile,
   type OverlayLayoutScreen,
@@ -98,6 +101,15 @@ export async function saveOverlayLayout(
 /** True only for a version-1 layout the desk can show. A missing or newer file is not active. */
 export function overlayLayoutActive(dir: string, guard: ConfigGuard = defaultConfigGuard): boolean {
   return readOverlayLayout(dir, guard).status === "ready";
+}
+
+/** The open layout's size, or null while the layout editor is off. */
+export function activeLayoutCanvas(dir: string, guard: ConfigGuard = defaultConfigGuard): { width: number; height: number } | null {
+  const loaded = readOverlayLayout(dir, guard);
+  if (loaded.status !== "ready") return null;
+  const layout = loaded.file.layouts.find((item) => item.id === loaded.file.activeId);
+  if (!layout) return null;
+  return { width: layout.width, height: layout.height };
 }
 
 export interface OverlayLayoutDeps {
@@ -201,14 +213,32 @@ export class OverlayLayouts {
     return this.persist(setLayoutPrimary(loaded, layoutId, platform));
   }
 
-  async setCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<OverlayLayoutScreen> {
+  async setCanvas(patch: OverlayCanvasPatch): Promise<OverlayLayoutScreen> {
     const loaded = this.ready();
-    const next = structuredClone(loaded);
-    const layout = next.layouts.find((item) => item.id === next.activeId);
+    const draft = structuredClone(loaded);
+    const layout = draft.layouts.find((item) => item.id === draft.activeId);
     if (!layout) throw new Error("The layout file has no active layout.");
     if (typeof patch.snap === "boolean") layout.snap = patch.snap;
     if (typeof patch.guides === "boolean") layout.guides = patch.guides;
-    return this.persist(next);
+    const resizing = patch.width !== undefined || patch.height !== undefined || patch.widgets !== undefined;
+    if (!resizing) return this.persist(draft);
+    const problem = canvasSizeProblem(patch.width, patch.height);
+    if (problem) throw new Error(problem);
+    const size = readCanvasSize(patch.width, patch.height);
+    const resized = patch.widgets
+      ? resizeLayoutCanvas(draft, draft.activeId, size, { widgets: patch.widgets })
+      : patch.fit === "scale" || patch.fit === "keep"
+        ? resizeLayoutCanvas(draft, draft.activeId, size, { fit: patch.fit })
+        : null;
+    if (!resized) throw new Error("Choose scale widgets or keep pixel positions.");
+    await this.persist(resized);
+    try {
+      await this.dualWriteCanvas(loaded, resized);
+    } catch (err) {
+      await this.persist(loaded).catch(() => undefined);
+      throw err;
+    }
+    return this.screen();
   }
 
   duplicate(widgetId: string): Promise<OverlayLayoutScreen> {
@@ -607,8 +637,8 @@ export class OverlayLayouts {
     if (!preset) return;
     const resolved = resolveLayout(loaded.file, loaded.file.activeId);
     const widget = resolved?.widgets.find((item) => item.type === "builtin.chat" && item.settings.presetId === presetId);
-    if (!widget) return;
-    const rect = chatBoxRect(preset.box);
+    if (!widget || !resolved) return;
+    const rect = chatBoxRect(preset.box, { width: resolved.width, height: resolved.height });
     const transform: WidgetTransform = {
       x: rect.left,
       y: rect.top,
@@ -719,6 +749,48 @@ export class OverlayLayouts {
     }
     this.deps.broadcast(frameFor(this.deps.dir, next));
     this.deps.pushSpeechStyle();
+  }
+
+  /** Chat pixels and speech percents follow the open layout. Other layouts are left alone. */
+  private async dualWriteCanvas(previous: OverlayLayoutFile, next: OverlayLayoutFile): Promise<void> {
+    const before = resolveLayout(previous, previous.activeId);
+    const after = resolveLayout(next, next.activeId);
+    if (!before || !after) return;
+    const beforeChat = before.widgets.find((widget) => widget.type === "builtin.chat");
+    const afterChat = after.widgets.find((widget) => widget.type === "builtin.chat");
+    const chatBefore = this.deps.chatFile();
+    const speechBefore = this.deps.speech();
+    try {
+      if (beforeChat && afterChat && !sameBox(beforeChat.transform, afterChat.transform)) {
+        const presetId = typeof afterChat.settings.presetId === "string" ? afterChat.settings.presetId : "default";
+        const preset = chatBefore.presets.find((item) => item.id === presetId) ?? resolvePreset(chatBefore, presetId);
+        await this.deps.writeChat({
+          ...chatBefore,
+          presets: chatBefore.presets.map((item) => (item.id === preset.id ? { ...item, box: customChatBox({
+            left: afterChat.transform.x,
+            top: afterChat.transform.y,
+            width: afterChat.transform.width,
+            height: afterChat.transform.height,
+          }) } : item)),
+        });
+      }
+      const afterSpeech = after.widgets.find((widget) => widget.type === "builtin.speech");
+      if (afterSpeech) {
+        const percents = cardPercentsFromSpeech(afterSpeech.transform, after.width, after.height);
+        if (speechBefore.cardX !== percents.cardX || speechBefore.cardY !== percents.cardY || speechBefore.cardWidth !== percents.cardWidth) {
+          await this.deps.writeSpeech(percents);
+          this.deps.pushSpeechStyle();
+        }
+      }
+    } catch (err) {
+      await this.deps.writeChat(chatBefore).catch(() => undefined);
+      await this.deps.writeSpeech({
+        cardX: speechBefore.cardX,
+        cardY: speechBefore.cardY,
+        cardWidth: speechBefore.cardWidth,
+      }).catch(() => undefined);
+      throw err;
+    }
   }
 
   private widgetById(file: OverlayLayoutFile, widgetId: string): ResolvedWidget {

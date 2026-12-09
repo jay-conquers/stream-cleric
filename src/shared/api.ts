@@ -1,6 +1,6 @@
 import type { ChatOverlayFile, ChatOverlayStyle } from "./chat-overlay";
 import type { ObsConnectionPublic } from "./obs-connection";
-import type { LayoutWidget, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "./overlay-layout";
+import type { LayoutWidget, OverlayCanvasPatch, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "./overlay-layout";
 import type { PackageConfirmView } from "./widget-package";
 import type { RegistryUpdate } from "./widget-registry";
 import type { RedeemMapping, RedeemSnapshot } from "./redeems";
@@ -138,7 +138,7 @@ export interface StreamClericApi {
   settleOverlayDrag(): Promise<void>;
   patchOverlayWidget(widgetId: string, patch: { locked?: boolean; hidden?: boolean }): Promise<OverlayLayoutScreen>;
   saveOverlayStack(order: { id: string; z: number }[]): Promise<OverlayLayoutScreen>;
-  setOverlayCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<OverlayLayoutScreen>;
+  setOverlayCanvas(patch: OverlayCanvasPatch): Promise<OverlayLayoutScreen>;
   duplicateOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen>;
   addOverlayWidget(type: string): Promise<OverlayLayoutScreen>;
   removeOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen>;

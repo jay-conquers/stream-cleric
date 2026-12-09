@@ -13,6 +13,7 @@ import type { ConfigGuard } from "../shared/config-guard";
 import { CHEER_DEDUPE_MS, cheerDedupeKey, shouldThankNotice } from "../shared/feed-toggles";
 import { redactError } from "../shared/redact";
 import { placementBox, type VideoPlacement } from "../shared/redeems";
+import { activeLayoutCanvas } from "./overlay-layout";
 import type { ChatMessage } from "../shared/types";
 import { overlayAlertMessage, type EventSocketFrame } from "../shared/event-frame";
 import type { AlertMedia } from "./alert-media";
@@ -284,7 +285,8 @@ export class ActionDeskService {
     const file = await readAlertClip(clip.path, this.deps.media);
     this.ensureActionClipRoute();
     const id = this.deps.holdClip(file.bytes, file.mime);
-    const box = file.kind === "video" && clip.placement ? placementBox(clip.placement) : null;
+    const canvas = activeLayoutCanvas(this.deps.dir(), this.deps.files) ?? undefined;
+    const box = file.kind === "video" && clip.placement ? placementBox(clip.placement, 16 / 9, canvas) : null;
     this.deps.broadcast(overlayAlertMessage({
       media: file.kind,
       clip: id,

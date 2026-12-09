@@ -8,7 +8,7 @@
 
 import type { ChatOverlayFile } from "../shared/chat-overlay";
 import type { ObsConnectionPublic } from "../shared/obs-connection";
-import type { LayoutWidget, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "../shared/overlay-layout";
+import type { LayoutWidget, OverlayCanvasPatch, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "../shared/overlay-layout";
 import { idleSoundTimersSnapshot, type SoundTimerInput, type SoundTimersSnapshot } from "../shared/sound-timers";
 import type { TtsPanel } from "../shared/tts";
 import type { BuiltinTtsSettings } from "../shared/tts-builtin";
@@ -134,7 +134,7 @@ export class OverlaySpeechService {
     return this.overlay().saveOverlayStack(order);
   }
 
-  setOverlayCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<OverlayLayoutScreen> {
+  setOverlayCanvas(patch: OverlayCanvasPatch): Promise<OverlayLayoutScreen> {
     return this.overlay().setOverlayCanvas(patch);
   }
 

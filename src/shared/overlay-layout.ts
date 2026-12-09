@@ -16,7 +16,13 @@ export const OVERLAY_LAYOUT_VERSION = 1 as const;
 export const MAX_LAYOUTS = 32;
 export const MAX_WIDGETS = 32;
 export const MAX_PACKAGE_WIDGETS = 8;
-export const MIN_CANVAS = 640;
+/**
+ * Smallest canvas edge. 640×360 and 854×480 are common stream sizes, and both
+ * edges of those sizes have to fit. Existing layouts are 1920×1080 or larger,
+ * so lowering this floor does not rewrite them. 3840 still covers 4K landscape
+ * and 4K portrait.
+ */
+export const MIN_CANVAS = 360;
 export const MAX_CANVAS = 3840;
 export const DEFAULT_CANVAS_WIDTH = 1920;
 export const DEFAULT_CANVAS_HEIGHT = 1080;
@@ -176,6 +182,18 @@ export interface OverlayLayoutScreen {
    * Absent when the layout editor is off, so the no-file screen stays unchanged.
    */
   liveValues?: Partial<Record<LiveValueKey, string>>;
+}
+
+/** A canvas edit from the layout editor. Size is the open layout only. */
+export interface OverlayCanvasPatch {
+  snap?: boolean;
+  guides?: boolean;
+  width?: number;
+  height?: number;
+  /** How widgets move when the size changes. Ignored when `widgets` is set. */
+  fit?: "scale" | "keep";
+  /** Undo restores these positions instead of scaling a second time. Alerts are ignored. */
+  widgets?: { id: string; transform: WidgetTransform }[];
 }
 
 /** A poll can build a new object with the same numbers. That is not a change. */
@@ -986,6 +1004,48 @@ function integer(value: unknown, fallback: number, min: number, max: number): nu
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Custom resolution check. An empty pair, a decimal, and a size outside
+ * 360–3840 each get their own sentence. The normalizer still clamps a file
+ * that is already on disk so an older layout keeps loading.
+ */
+export function canvasSizeProblem(width: unknown, height: unknown): string | null {
+  if (edgeMissing(width) && edgeMissing(height)) return "Enter a width and a height.";
+  return edgeProblem(width, "Width") ?? edgeProblem(height, "Height");
+}
+
+export function readCanvasSize(width: unknown, height: unknown): { width: number; height: number } {
+  const problem = canvasSizeProblem(width, height);
+  if (problem) throw new Error(problem);
+  return { width: edgeNumber(width), height: edgeNumber(height) };
+}
+
+function edgeMissing(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  return typeof value === "string" && value.trim() === "";
+}
+
+function edgeProblem(value: unknown, label: string): string | null {
+  if (edgeMissing(value)) return `Enter a ${label.toLowerCase()}.`;
+  const parsed = edgeNumberOrNull(value);
+  if (parsed === null) return `${label} must be a whole number.`;
+  if (parsed < MIN_CANVAS || parsed > MAX_CANVAS) return `${label} must be from ${MIN_CANVAS} to ${MAX_CANVAS}.`;
+  return null;
+}
+
+function edgeNumber(value: unknown): number {
+  const parsed = edgeNumberOrNull(value);
+  if (parsed === null) throw new Error("Width and height must be whole numbers.");
+  return parsed;
+}
+
+function edgeNumberOrNull(value: unknown): number | null {
+  if (typeof value === "number") return Number.isSafeInteger(value) ? value : null;
+  if (typeof value !== "string" || !/^\d+$/.test(value.trim())) return null;
+  const parsed = Number(value.trim());
+  return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
 function round2(value: number): number {

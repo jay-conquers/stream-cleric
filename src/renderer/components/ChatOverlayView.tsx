@@ -18,7 +18,7 @@ import { cssFamily } from "../../shared/font-file";
 import { overlayLinks } from "../../shared/overlay-address";
 import { LIVE_DRAG_DEFAULT } from "../../shared/overlay-editor";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
-import { sameOverlayScreen, type OverlayLayoutScreen, type ResolvedWidget, type SceneMap, type WidgetTransform } from "../../shared/overlay-layout";
+import { sameOverlayScreen, type OverlayCanvasPatch, type OverlayLayoutScreen, type ResolvedLayout, type ResolvedWidget, type SceneMap, type WidgetTransform } from "../../shared/overlay-layout";
 import type { StackRow } from "../../shared/overlay-editor";
 import { OverlayScenePanel } from "./OverlayScenePanel";
 import { OverlayCanvas } from "./OverlayCanvas";
@@ -323,13 +323,16 @@ export function ChatOverlayView({
     }
   }
 
-  async function saveCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<void> {
+  async function saveCanvas(patch: OverlayCanvasPatch): Promise<ResolvedLayout | null> {
     const bridge = api();
-    if (!bridge) return;
+    if (!bridge) return null;
     try {
-      showScreen(await bridge.setOverlayCanvas(patch));
+      const next = await bridge.setOverlayCanvas(patch);
+      showScreen(next);
+      return next.layout;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the canvas.");
+      return null;
     }
   }
 

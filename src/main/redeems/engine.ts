@@ -27,6 +27,7 @@ import { buildAlertsPage, overlayHelloMessage } from "./overlay-page";
 import { AlertQueue, type AlertJob } from "./queue";
 import { defaultSoundFolder, loadRedeemFile, normalizeMapping, saveRedeemFile, type RedeemFile } from "./store";
 import { OverlayAudio } from "../overlay-audio";
+import { activeLayoutCanvas } from "../overlay-layout";
 
 const REWARD_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
@@ -550,7 +551,8 @@ export class RedeemEngine {
   }
 
   private push(job: AlertJob): void {
-    this.ctx.server.broadcast(redeemAlertPlay(job), "/ws/alerts");
+    const canvas = activeLayoutCanvas(path.dirname(this.ctx.settings.file), this.ctx.host.files) ?? undefined;
+    this.ctx.server.broadcast(redeemAlertPlay(job, canvas), "/ws/alerts");
   }
 
   private async fulfill(rewardId: string, redemptionId: string): Promise<void> {
@@ -723,7 +725,7 @@ export class RedeemEngine {
 }
 
 /** The redeem frame OBS already understands. Field names and values stay as they are. */
-export function redeemAlertPlay(job: AlertJob): {
+export function redeemAlertPlay(job: AlertJob, canvas?: { width: number; height: number }): {
   type: "alert-play";
   job: {
     id: string;
@@ -745,7 +747,7 @@ export function redeemAlertPlay(job: AlertJob): {
       media,
       volume: job.volume / 100,
       maxDurationMs: job.maxDurationMs,
-      box: media === "audio" ? null : placementBox(normalizePlacement(job.placement)),
+      box: media === "audio" ? null : placementBox(normalizePlacement(job.placement), 16 / 9, canvas),
     },
   };
 }

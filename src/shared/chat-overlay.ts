@@ -255,13 +255,26 @@ export function normalizeChatBox(value: unknown, fallback: ChatBox): ChatBox {
   };
 }
 
-/** Pixel box on the 1920×1080 canvas. A right column at 15% is x=85%, width=15%, full height. */
-export function chatBoxRect(box: ChatBox): ChatBoxRect {
+const CHAT_PAGE = { width: 1920, height: 1080 };
+
+/**
+ * Pixel box for a chat preset. The legacy chat page is 1920×1080, which is the
+ * default. A layout passes its own width and height so a percent preset follows
+ * that canvas. Custom pixel boxes stay pixels and are clamped to the canvas.
+ */
+export function chatBoxRect(box: ChatBox, canvas: { width: number; height: number } = CHAT_PAGE): ChatBoxRect {
+  const page = pageSize(canvas);
   const item = normalizeChatBox(box, box);
-  if (item.preset === "custom") return customRect(item);
-  if (item.preset === "full") return insetRect(item.marginPercent);
-  if (item.preset === "bottom-strip") return stripRect(item);
-  return columnRect(item.preset === "right-column" ? "right" : "left", item);
+  if (item.preset === "custom") return customRect(item, page);
+  if (item.preset === "full") return insetRect(item.marginPercent, page);
+  if (item.preset === "bottom-strip") return stripRect(item, page);
+  return columnRect(item.preset === "right-column" ? "right" : "left", item, page);
+}
+
+function pageSize(canvas: { width: number; height: number }): { width: number; height: number } {
+  const width = Number.isFinite(canvas.width) && canvas.width >= 1 ? Math.round(canvas.width) : CHAT_PAGE.width;
+  const height = Number.isFinite(canvas.height) && canvas.height >= 1 ? Math.round(canvas.height) : CHAT_PAGE.height;
+  return { width, height };
 }
 
 /** The pixel box a layout write stores back into a chat preset. */
@@ -384,28 +397,28 @@ function badgeImages(badges: ChatBadge[], badgeUrl?: (badge: ChatBadge) => strin
   return images;
 }
 
-function columnRect(side: "left" | "right", box: ChatBox): ChatBoxRect {
-  const marginX = (box.marginPercent / 100) * 1920;
-  const marginY = (box.marginPercent / 100) * 1080;
-  let width = Math.round((box.sizePercent / 100) * 1920);
+function columnRect(side: "left" | "right", box: ChatBox, page: { width: number; height: number }): ChatBoxRect {
+  const marginX = (box.marginPercent / 100) * page.width;
+  const marginY = (box.marginPercent / 100) * page.height;
+  let width = Math.round((box.sizePercent / 100) * page.width);
   const top = Math.round(marginY);
-  let height = Math.round(1080 - marginY * 2);
-  let left = side === "right" ? Math.round(1920 - marginX - width) : Math.round(marginX);
+  let height = Math.round(page.height - marginY * 2);
+  let left = side === "right" ? Math.round(page.width - marginX - width) : Math.round(marginX);
   if (left < 0) {
     width += left;
     left = 0;
   }
-  if (left + width > 1920) width = 1920 - left;
+  if (left + width > page.width) width = page.width - left;
   return { left, top, width: Math.max(1, width), height: Math.max(1, height) };
 }
 
-function stripRect(box: ChatBox): ChatBoxRect {
-  const marginX = (box.marginPercent / 100) * 1920;
-  const marginY = (box.marginPercent / 100) * 1080;
-  let height = Math.round((box.sizePercent / 100) * 1080);
+function stripRect(box: ChatBox, page: { width: number; height: number }): ChatBoxRect {
+  const marginX = (box.marginPercent / 100) * page.width;
+  const marginY = (box.marginPercent / 100) * page.height;
+  let height = Math.round((box.sizePercent / 100) * page.height);
   const left = Math.round(marginX);
-  const width = Math.max(1, Math.round(1920 - marginX * 2));
-  let top = Math.round(1080 - marginY - height);
+  const width = Math.max(1, Math.round(page.width - marginX * 2));
+  let top = Math.round(page.height - marginY - height);
   if (top < 0) {
     height += top;
     top = 0;
@@ -413,29 +426,29 @@ function stripRect(box: ChatBox): ChatBoxRect {
   return { left, top, width, height: Math.max(1, height) };
 }
 
-function insetRect(marginPercent: number): ChatBoxRect {
-  const marginX = (marginPercent / 100) * 1920;
-  const marginY = (marginPercent / 100) * 1080;
+function insetRect(marginPercent: number, page: { width: number; height: number }): ChatBoxRect {
+  const marginX = (marginPercent / 100) * page.width;
+  const marginY = (marginPercent / 100) * page.height;
   return {
     left: Math.round(marginX),
     top: Math.round(marginY),
-    width: Math.max(1, Math.round(1920 - marginX * 2)),
-    height: Math.max(1, Math.round(1080 - marginY * 2)),
+    width: Math.max(1, Math.round(page.width - marginX * 2)),
+    height: Math.max(1, Math.round(page.height - marginY * 2)),
   };
 }
 
-function customRect(box: ChatBox): ChatBoxRect {
-  const x = box.unit === "px" ? box.x : (box.x / 100) * 1920;
-  const y = box.unit === "px" ? box.y : (box.y / 100) * 1080;
-  const width = box.unit === "px" ? box.width : (box.width / 100) * 1920;
-  const height = box.unit === "px" ? box.height : (box.height / 100) * 1080;
-  const left = clamp(Math.round(x), 0, 1919);
-  const top = clamp(Math.round(y), 0, 1079);
+function customRect(box: ChatBox, page: { width: number; height: number }): ChatBoxRect {
+  const x = box.unit === "px" ? box.x : (box.x / 100) * page.width;
+  const y = box.unit === "px" ? box.y : (box.y / 100) * page.height;
+  const width = box.unit === "px" ? box.width : (box.width / 100) * page.width;
+  const height = box.unit === "px" ? box.height : (box.height / 100) * page.height;
+  const left = clamp(Math.round(x), 0, page.width - 1);
+  const top = clamp(Math.round(y), 0, page.height - 1);
   return {
     left,
     top,
-    width: Math.max(1, Math.min(Math.round(width), 1920 - left)),
-    height: Math.max(1, Math.min(Math.round(height), 1080 - top)),
+    width: Math.max(1, Math.min(Math.round(width), page.width - left)),
+    height: Math.max(1, Math.min(Math.round(height), page.height - top)),
   };
 }
 

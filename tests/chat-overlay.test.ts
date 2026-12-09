@@ -93,6 +93,12 @@ describe("chat overlay renderer", () => {
     expect(resolvePreset(file, "vertical").widthPercent).toBe(78);
     expect(resolvePreset(file, "vertical").box.preset).toBe("left-column");
     expect(chatBoxRect(resolvePreset(file, "default").box)).toEqual({ left: 1632, top: 0, width: 288, height: 1080 });
+    expect(chatBoxRect(resolvePreset(file, "default").box, { width: 3840, height: 2160 })).toEqual({
+      left: 3264, top: 0, width: 576, height: 2160,
+    });
+    expect(chatBoxRect(resolvePreset(file, "default").box, { width: 854, height: 480 })).toEqual({
+      left: 726, top: 0, width: 128, height: 480,
+    });
     expect(legacyChatBox(32, "left").preset).toBe("left-column");
     expect(chatBoxRect(legacyChatBox(32, "right")).left).toBeGreaterThan(1000);
     expect(chatBoxRect({ preset: "custom", sizePercent: 15, marginPercent: 0, x: 85, y: 0, width: 15, height: 100, unit: "percent" })).toEqual({

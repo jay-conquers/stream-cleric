@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The overlay layout editor has a Resolution menu. It includes common landscape and portrait sizes, from 640×360 and 854×480 up to 3840×2160, and a custom width and height from 360 to 3840. Changing the size asks whether to scale widgets or keep pixel positions. Alerts fill the new canvas. A shared widget moves only on the layout you have open, and the other layouts keep their size. Set the OBS browser source to the new width and height. The editor says so next to the menu. The page without the layout editor stays 1920×1080.
+
 ## 0.23.0
 
 Dec 8, 2026. Chat fills the column, saved logins are sealed, and the installers are smaller.
