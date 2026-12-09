@@ -7,22 +7,31 @@ import type { ChatOverlayFile } from "../shared/chat-overlay";
 import type { ObsConnectionPublic } from "../shared/obs-connection";
 import type { LayoutWidget, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "../shared/overlay-layout";
 import type { TtsPanel } from "../shared/tts";
-import type { BuiltinTtsSettings } from "../shared/tts-builtin";
 import type { ShortcutHooks } from "./stages/chat";
 import { startStages, stopStages } from "./stages";
 import { overlayEndpoint } from "../shared/overlay-address";
 import { flushDurableWrites } from "../shared/durable-write";
 import path from "node:path";
-import { idleSoundTimersSnapshot, type SoundTimerInput, type SoundTimersSnapshot } from "../shared/sound-timers";
+import type { SoundTimerInput, SoundTimersSnapshot } from "../shared/sound-timers";
 import { mcpGrantPatch, mcpOptOutPatch, type McpAuditView, type McpGrants, type McpOptOut, type McpPublicState, type McpStatus } from "../shared/mcp";
 import type { StreamEditRequest } from "../shared/stream-edit";
 import { readOverlayLayout } from "./overlay-layout";
 import { McpService } from "./mcp-service";
 import type { McpConfirmer, McpReadDesk } from "./mcp-server";
+import { OverlaySpeechService } from "./overlay-speech-service";
 import { RedeemImportService } from "./redeem-import-service";
 import { RuntimeBot } from "./runtime-bot";
 
 export class Runtime extends RuntimeBot {
+  private readonly overlaySpeech = new OverlaySpeechService({
+    chat: () => this.host.chat,
+    soundTimers: () => this.host.soundTimers,
+    setShortcuts: (hooks) => {
+      this.host.shortcuts = hooks;
+      this.host.chat?.applyShortcuts();
+    },
+    syncOptionalCounts: () => this.syncOptionalCounts(),
+  });
   private readonly redeems = new RedeemImportService({
     engine: () => this.host.redeems,
     auth: () => this.auth.state(),
@@ -150,308 +159,219 @@ export class Runtime extends RuntimeBot {
 
 
   listFonts(): Promise<{ id: string; family: string; format: string }[]> {
-    return this.chat().listFonts();
+    return this.overlaySpeech.listFonts();
   }
-
 
   installFont(file: string): Promise<{ id: string; family: string; format: string }> {
-    return this.chat().installFont(file);
+    return this.overlaySpeech.installFont(file);
   }
-
 
   saveChatPreset(preset: unknown): Promise<ChatOverlayFile> {
-    return this.chat().savePreset(preset);
+    return this.overlaySpeech.saveChatPreset(preset);
   }
-
 
   createChatPreset(name: string, basedOnId: string): Promise<ChatOverlayFile> {
-    return this.chat().createPreset(name, basedOnId);
+    return this.overlaySpeech.createChatPreset(name, basedOnId);
   }
 
-
   deleteChatPreset(id: string): Promise<ChatOverlayFile> {
-    return this.chat().deletePreset(id);
+    return this.overlaySpeech.deleteChatPreset(id);
   }
 
   overlayLayoutState(): { active: boolean } {
-    return this.chat().overlayLayoutState();
+    return this.overlaySpeech.overlayLayoutState();
   }
 
   adoptOverlayLayout(presetId: string): Promise<{ active: boolean }> {
-    return this.chat().adoptOverlayLayout(presetId).then(() => ({ active: true }));
+    return this.overlaySpeech.adoptOverlayLayout(presetId);
   }
 
   overlayLayoutScreen(): OverlayLayoutScreen {
-    this.syncOptionalCounts();
-    return this.chat().overlayLayoutScreen();
+    return this.overlaySpeech.overlayLayoutScreen();
   }
 
   commitOverlayWidget(widgetId: string, transform: WidgetTransform): Promise<OverlayLayoutScreen> {
-    return this.chat().commitOverlayWidget(widgetId, transform);
+    return this.overlaySpeech.commitOverlayWidget(widgetId, transform);
   }
 
   previewOverlayWidget(widgetId: string, transform: WidgetTransform, live: boolean): void {
-    this.chat().previewOverlayWidget(widgetId, transform, live);
+    this.overlaySpeech.previewOverlayWidget(widgetId, transform, live);
   }
 
   settleOverlayDrag(): void {
-    this.chat().settleOverlayDrag();
+    this.overlaySpeech.settleOverlayDrag();
   }
 
   patchOverlayWidget(widgetId: string, patch: { locked?: boolean; hidden?: boolean }): Promise<OverlayLayoutScreen> {
-    return this.chat().patchOverlayWidget(widgetId, patch);
+    return this.overlaySpeech.patchOverlayWidget(widgetId, patch);
   }
 
   saveOverlayStack(order: { id: string; z: number }[]): Promise<OverlayLayoutScreen> {
-    return this.chat().saveOverlayStack(order);
+    return this.overlaySpeech.saveOverlayStack(order);
   }
 
   setOverlayCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<OverlayLayoutScreen> {
-    return this.chat().setOverlayCanvas(patch);
+    return this.overlaySpeech.setOverlayCanvas(patch);
   }
 
   duplicateOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen> {
-    return this.chat().duplicateOverlayWidget(widgetId);
+    return this.overlaySpeech.duplicateOverlayWidget(widgetId);
   }
 
   addOverlayWidget(type: string): Promise<OverlayLayoutScreen> {
-    return this.chat().addOverlayWidget(type);
+    return this.overlaySpeech.addOverlayWidget(type);
   }
 
   removeOverlayWidget(widgetId: string): Promise<OverlayLayoutScreen> {
-    return this.chat().removeOverlayWidget(widgetId);
+    return this.overlaySpeech.removeOverlayWidget(widgetId);
   }
 
   restoreOverlayWidget(widget: LayoutWidget): Promise<OverlayLayoutScreen> {
-    return this.chat().restoreOverlayWidget(widget);
+    return this.overlaySpeech.restoreOverlayWidget(widget);
   }
 
   saveOverlayWidgetSettings(widgetId: string, settings: Record<string, unknown>): Promise<OverlayLayoutScreen> {
-    return this.chat().saveOverlayWidgetSettings(widgetId, settings).then((screen) => {
-      this.syncOptionalCounts();
-      return screen;
-    });
+    return this.overlaySpeech.saveOverlayWidgetSettings(widgetId, settings);
   }
 
   resetOverlayGoal(widgetId: string): Promise<OverlayLayoutScreen> {
-    return this.chat().resetOverlayGoal(widgetId);
+    return this.overlaySpeech.resetOverlayGoal(widgetId);
   }
 
   commandOverlayTimer(widgetId: string, command: "start" | "pause" | "reset"): void {
-    this.chat().commandOverlayTimer(widgetId, command);
+    this.overlaySpeech.commandOverlayTimer(widgetId, command);
   }
 
   previewOverlayTest(kind: string, onStream: boolean): void {
-    this.chat().previewOverlayTest(kind, onStream);
+    this.overlaySpeech.previewOverlayTest(kind, onStream);
   }
 
   previewOverlayAudio(on: boolean): void {
-    this.chat().previewOverlayAudio(on);
+    this.overlaySpeech.previewOverlayAudio(on);
   }
 
   pressOverlayWidgetButton(widgetId: string, fieldId: string): void {
-    this.chat().pressOverlayWidgetButton(widgetId, fieldId);
+    this.overlaySpeech.pressOverlayWidgetButton(widgetId, fieldId);
   }
 
   overlayWidgetLogs(): { id: string; level: "info" | "warn" | "error"; message: string }[] {
-    return this.chat().overlayWidgetLogs();
+    return this.overlaySpeech.overlayWidgetLogs();
   }
 
   importOverlayMedia(source: string, kind: "image" | "video" | "sound"): Promise<string> {
-    return this.chat().importOverlayMedia(source, kind);
+    return this.overlaySpeech.importOverlayMedia(source, kind);
   }
 
   inspectOverlayPackageBytes(bytes: Buffer, kind: "widget" | "layout" | "auto", expected?: string) {
-    return this.chat().inspectOverlayPackageBytes(bytes, kind, expected);
+    return this.overlaySpeech.inspectOverlayPackageBytes(bytes, kind, expected);
   }
 
   inspectOverlayPackageDirectory(root: string) {
-    return this.chat().inspectOverlayPackageDirectory(root);
+    return this.overlaySpeech.inspectOverlayPackageDirectory(root);
   }
 
   inspectOverlayPackageUrl(url: string, expected: string) {
-    return this.chat().inspectOverlayPackageUrl(url, expected);
+    return this.overlaySpeech.inspectOverlayPackageUrl(url, expected);
   }
 
   checkOverlayRegistries() {
-    return this.chat().checkOverlayRegistries();
+    return this.overlaySpeech.checkOverlayRegistries();
   }
 
   reviewOverlayRegistryPackage(packageId: string) {
-    return this.chat().reviewOverlayRegistryPackage(packageId);
+    return this.overlaySpeech.reviewOverlayRegistryPackage(packageId);
   }
 
   acceptOverlayPackage(token: string, acknowledged: boolean) {
-    return this.chat().acceptOverlayPackage(token, acknowledged);
+    return this.overlaySpeech.acceptOverlayPackage(token, acknowledged);
   }
 
   cancelOverlayPackage(token: string): void {
-    this.chat().cancelOverlayPackage(token);
+    this.overlaySpeech.cancelOverlayPackage(token);
   }
 
   addOverlayPackage(packageId: string, version: string) {
-    return this.chat().addOverlayPackage(packageId, version);
+    return this.overlaySpeech.addOverlayPackage(packageId, version);
   }
 
   exportOverlayWidgetPackage(widgetId: string) {
-    return this.chat().exportOverlayWidgetPackage(widgetId);
+    return this.overlaySpeech.exportOverlayWidgetPackage(widgetId);
   }
 
   layoutExportFonts() {
-    return this.chat().layoutExportFonts();
+    return this.overlaySpeech.layoutExportFonts();
   }
 
   exportOverlayLayoutPackage(includeFonts = false) {
-    return this.chat().exportOverlayLayoutPackage(includeFonts);
+    return this.overlaySpeech.exportOverlayLayoutPackage(includeFonts);
   }
 
   showOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen> {
-    return this.chat().showOverlayLayout(layoutId);
+    return this.overlaySpeech.showOverlayLayout(layoutId);
   }
 
   copyOverlayLayout(): Promise<OverlayLayoutScreen> {
-    return this.chat().copyOverlayLayout();
+    return this.overlaySpeech.copyOverlayLayout();
   }
 
   saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen> {
-    return this.chat().saveOverlayScenes(patch);
+    return this.overlaySpeech.saveOverlayScenes(patch);
   }
 
   setOverlayPrimary(layoutId: string, platform: "twitch" | "youtube" | "kick"): Promise<OverlayLayoutScreen> {
-    return this.chat().setOverlayPrimary(layoutId, platform);
+    return this.overlaySpeech.setOverlayPrimary(layoutId, platform);
   }
 
   useOverlayPositionEverywhere(widgetId: string): Promise<OverlayLayoutScreen> {
-    return this.chat().useOverlayPositionEverywhere(widgetId);
+    return this.overlaySpeech.useOverlayPositionEverywhere(widgetId);
   }
 
   obsConnection(): ObsConnectionPublic {
-    return this.chat().obsConnection();
+    return this.overlaySpeech.obsConnection();
   }
 
   saveObsConnection(patch: { host?: string; port?: number; password?: string; connect?: boolean; allowRemote?: boolean }): Promise<ObsConnectionPublic> {
-    return this.chat().saveObsConnection(patch);
+    return this.overlaySpeech.saveObsConnection(patch);
   }
-
 
   ttsPanel(): Promise<TtsPanel> {
-    return this.chat().panel();
+    return this.overlaySpeech.ttsPanel();
   }
-
 
   ttsCommand(command: string, id?: string): Promise<TtsPanel> {
-    return this.chat().command(command, id);
+    return this.overlaySpeech.ttsCommand(command, id);
   }
 
-
   ttsInject(payload: unknown): Promise<TtsPanel> {
-    return this.chat().inject(payload);
+    return this.overlaySpeech.ttsInject(payload);
   }
 
   ttsLibrary(op: string, id = ""): Promise<TtsPanel> {
-    return this.chat().libraryOp(op, id);
+    return this.overlaySpeech.ttsLibrary(op, id);
   }
 
-
   async saveTtsSettings(patch: unknown): Promise<TtsPanel> {
-    const row = patch && typeof patch === "object" ? (patch as Record<string, unknown>) : {};
-    const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
-    await this.chat().saveTts({
-      baseUrl: typeof row.baseUrl === "string" ? row.baseUrl : undefined,
-      shortcuts: typeof row.shortcuts === "boolean" ? row.shortcuts : undefined,
-      mode: row.mode === "builtin" || row.mode === "external" ? row.mode : undefined,
-      piperBin: typeof row.piperBin === "string" ? row.piperBin : undefined,
-      modelPath: typeof row.modelPath === "string" ? row.modelPath : undefined,
-      speakerName: typeof row.speakerName === "string" ? row.speakerName : undefined,
-      lengthScale: number(row.lengthScale),
-      noiseScale: number(row.noiseScale),
-      noiseW: number(row.noiseW),
-      sentenceSilence: number(row.sentenceSilence),
-      cardFontId: typeof row.cardFontId === "string" ? row.cardFontId : undefined,
-      cardFontPath: typeof row.cardFontPath === "string" ? row.cardFontPath : undefined,
-      cardSmoothing: typeof row.cardSmoothing === "boolean" ? row.cardSmoothing : undefined,
-      cardImagePath: typeof row.cardImagePath === "string" ? row.cardImagePath : undefined,
-      cardX: number(row.cardX),
-      cardY: number(row.cardY),
-      cardWidth: number(row.cardWidth),
-      cardFontSize: number(row.cardFontSize),
-      cardColor: typeof row.cardColor === "string" ? row.cardColor : undefined,
-      cardAlign: row.cardAlign === "left" || row.cardAlign === "center" || row.cardAlign === "right" ? row.cardAlign : undefined,
-      cardTextX: number(row.cardTextX),
-      cardTextY: number(row.cardTextY),
-      cardTextWidth: number(row.cardTextWidth),
-      cardShow: typeof row.cardShow === "boolean" ? row.cardShow : undefined,
-      cardNameLayout: row.cardNameLayout === "name-above" || row.cardNameLayout === "name-message" || row.cardNameLayout === "message" ? row.cardNameLayout : undefined,
-      cardNameColor: typeof row.cardNameColor === "string" ? row.cardNameColor : undefined,
-      cardNameSize: number(row.cardNameSize),
-      cardPlate: typeof row.cardPlate === "boolean" ? row.cardPlate : undefined,
-      cardPlateFill: typeof row.cardPlateFill === "string" ? row.cardPlateFill : undefined,
-      cardPlateBorder: typeof row.cardPlateBorder === "string" ? row.cardPlateBorder : undefined,
-      cardPlateBorderWidth: number(row.cardPlateBorderWidth),
-      cardPlatePadding: number(row.cardPlatePadding),
-      cardPlateMaxWidth: number(row.cardPlateMaxWidth),
-      cardBadge: typeof row.cardBadge === "boolean" ? row.cardBadge : undefined,
-      cardBadgeTwitch: typeof row.cardBadgeTwitch === "string" ? row.cardBadgeTwitch : undefined,
-      cardBadgeYoutube: typeof row.cardBadgeYoutube === "string" ? row.cardBadgeYoutube : undefined,
-      cardBadgeKick: typeof row.cardBadgeKick === "string" ? row.cardBadgeKick : undefined,
-      cardBadgeTest: typeof row.cardBadgeTest === "string" ? row.cardBadgeTest : undefined,
-      cardProgress: typeof row.cardProgress === "boolean" ? row.cardProgress : undefined,
-      cardProgressFill: typeof row.cardProgressFill === "string" ? row.cardProgressFill : undefined,
-      cardProgressTrack: typeof row.cardProgressTrack === "string" ? row.cardProgressTrack : undefined,
-      cardProgressHeight: number(row.cardProgressHeight),
-      cardMotion: typeof row.cardMotion === "boolean" ? row.cardMotion : undefined,
-      outputDeviceId: typeof row.outputDeviceId === "string" ? row.outputDeviceId : undefined,
-      pronunciations: Array.isArray(row.pronunciations) ? row.pronunciations as { from: string; to: string }[] : undefined,
-      maxChars: number(row.maxChars),
-      maxQueue: number(row.maxQueue),
-      cooldownMs: number(row.cooldownMs),
-      blockedWords: Array.isArray(row.blockedWords) ? row.blockedWords.filter((item): item is string => typeof item === "string") : undefined,
-      events: typeof row.events === "boolean" ? row.events : undefined,
-      eventKinds: Array.isArray(row.eventKinds) ? row.eventKinds.filter((item): item is string => typeof item === "string") : undefined,
-      readSubMessage: typeof row.readSubMessage === "boolean" ? row.readSubMessage : undefined,
-      dismissedBuiltinBanner: typeof row.dismissedBuiltinBanner === "boolean" ? row.dismissedBuiltinBanner : undefined,
-      bitsMin: number(row.bitsMin),
-      superChatMin: number(row.superChatMin),
-      giftWindowSec: number(row.giftWindowSec),
-      raidDelaySec: number(row.raidDelaySec),
-      volume: number(row.volume),
-      gainDb: number(row.gainDb),
-      userCooldownMs: number(row.userCooldownMs),
-      commandAudience: row.commandAudience === "everyone" || row.commandAudience === "subs" || row.commandAudience === "vips" || row.commandAudience === "mods" ? row.commandAudience : undefined,
-      engine: row.engine === "piper" || row.engine === "system" || row.engine === "espeak" ? row.engine : undefined,
-      blockedUsers: Array.isArray(row.blockedUsers) ? row.blockedUsers.filter((item): item is string => typeof item === "string") : undefined,
-      scalesCustom: typeof row.scalesCustom === "boolean" ? row.scalesCustom : undefined,
-      templates: row.templates && typeof row.templates === "object" ? row.templates as BuiltinTtsSettings["templates"] : undefined,
-      triggerPlatforms: row.triggerPlatforms && typeof row.triggerPlatforms === "object" ? row.triggerPlatforms as BuiltinTtsSettings["triggerPlatforms"] : undefined,
-    });
-    return this.chat().panel();
+    return this.overlaySpeech.saveTtsSettings(patch);
   }
 
   ttsCardImage(): Promise<{ mime: string; bytes: Buffer } | null> {
-    return this.chat().cardImage();
+    return this.overlaySpeech.ttsCardImage();
   }
-
 
   setShortcutHooks(hooks: ShortcutHooks | null): void {
-    this.host.shortcuts = hooks;
-    this.host.chat?.applyShortcuts();
+    this.overlaySpeech.setShortcutHooks(hooks);
   }
 
-
   soundTimersState(): SoundTimersSnapshot {
-    return this.host.soundTimers?.snapshot() ?? idleSoundTimersSnapshot();
+    return this.overlaySpeech.soundTimersState();
   }
 
   saveSoundTimer(input: SoundTimerInput): Promise<SoundTimersSnapshot> {
-    const engine = this.host.soundTimers;
-    if (!engine) throw new Error("Sound timers are still starting.");
-    return engine.saveTimer(input);
+    return this.overlaySpeech.saveSoundTimer(input);
   }
 
   deleteSoundTimer(id: string): Promise<SoundTimersSnapshot> {
-    const engine = this.host.soundTimers;
-    if (!engine) throw new Error("Sound timers are still starting.");
-    return engine.deleteTimer(id);
+    return this.overlaySpeech.deleteSoundTimer(id);
   }
 
   saveAlertVolume(volume: unknown): Promise<RedeemSnapshot> {
@@ -459,22 +379,13 @@ export class Runtime extends RuntimeBot {
   }
 
   saveSoundTimerAudio(patch: { volume?: unknown }): Promise<SoundTimersSnapshot> {
-    const engine = this.host.soundTimers;
-    if (!engine) throw new Error("Sound timers are still starting.");
-    return engine.saveAudio(patch);
+    return this.overlaySpeech.saveSoundTimerAudio(patch);
   }
 
   testSoundTimer(id: string): Promise<void> {
-    const engine = this.host.soundTimers;
-    if (!engine) throw new Error("Sound timers are still starting.");
-    return engine.test(id);
+    return this.overlaySpeech.testSoundTimer(id);
   }
 
-  protected chat() {
-    const engine = this.host.chat;
-    if (!engine) throw new Error("Chat overlay is still starting.");
-    return engine;
-  }
 
   mcpState(): McpPublicState {
     return this.mcp().state();
