@@ -197,7 +197,7 @@ img { max-width: 100%; }
 }
 .desk-sub .text-button,
 .top-actions .text-button { white-space: nowrap; }
-.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; grid-area: brand; }
 .brand svg, .brand img { width: 26px; height: 26px; display: block; flex: none; object-fit: contain; }
 .brand-copy { min-width: 0; }
 .brand-copy > strong, .brand-copy > span {
@@ -216,13 +216,17 @@ img { max-width: 100%; }
   align-items: center;
   gap: 8px;
   flex: 1 1 16rem;
+  grid-area: pills;
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
 }
+/* Size to the status text, up to 21rem, and shrink so the next platform stays in the row. */
 .pills > .pill {
-  flex: 0 0 auto;
-  min-width: 7rem;
-  max-width: 20rem;
+  flex: 0 1 auto;
+  min-width: 0;
+  width: auto;
+  max-width: min(21rem, 100%);
 }
 .studio-link { flex: 0 0 auto; white-space: nowrap; padding: 5px 10px; font-size: 12px; max-width: 100%; }
 .pill {
@@ -232,8 +236,8 @@ img { max-width: 100%; }
   flex: 0 0 auto;
   width: max-content;
   min-width: 7rem;
-  /* 20rem fits the platform, a normal channel, and the count. A longer name ellipsizes. */
-  max-width: 20rem;
+  /* 21rem fits the platform, a channel, and a disconnect sentence. A longer name ellipsizes. */
+  max-width: 21rem;
   margin: 0;
   padding: 5px 10px;
   border-radius: 999px;
@@ -266,7 +270,9 @@ img { max-width: 100%; }
   white-space: nowrap;
 }
 .pill-detail {
-  flex: 1 1 auto;
+  /* The sentence gives up space before a short channel name turns into an ellipsis. */
+  flex: 1 100 auto;
+  min-width: 0;
   color: var(--muted);
 }
 .pill-detail.sr {
@@ -281,7 +287,7 @@ img { max-width: 100%; }
 .pill.state-offline i { background: var(--faint); }
 .pill.state-connecting i, .pill.state-reconnecting i { background: var(--gold-dot); }
 .pill.state-error i { background: var(--danger-dot); }
-.top-actions { display: flex; gap: 6px; flex: 0 0 auto; flex-wrap: nowrap; justify-content: flex-end; }
+.top-actions { display: flex; gap: 6px; flex: 0 0 auto; flex-wrap: nowrap; justify-content: flex-end; grid-area: actions; }
 .icon-button {
   width: 34px;
   height: 34px;
@@ -1270,6 +1276,35 @@ label.check-row {
   .topbar { flex-wrap: nowrap; }
   .pills { flex-wrap: nowrap; overflow: hidden; }
   .top-actions { flex-wrap: nowrap; }
+}
+/*
+  One row cannot keep two or three status sentences beside the tabs.
+  The pills move under the brand and the buttons, and each one ellipsizes in its own border.
+  A single pill stays on the main row until the window is too narrow for its sentence.
+*/
+@media (max-width: 1120px) {
+  .topbar-main:has(> .pills > .pill:nth-child(3)) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "brand actions" "pills pills";
+    gap: 8px 16px;
+  }
+}
+@media (max-width: 1040px) {
+  .topbar-main:has(> .pills > .pill:nth-child(2)) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "brand actions" "pills pills";
+    gap: 8px 16px;
+  }
+}
+@media (max-width: 860px) {
+  .topbar-main:has(> .pills > .pill) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "brand actions" "pills pills";
+    gap: 8px 16px;
+  }
 }
 @media (max-width: 920px) {
   .scope-list li { grid-template-columns: 1fr; }
