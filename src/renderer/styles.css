@@ -189,6 +189,8 @@ img { max-width: 100%; }
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  /* Same 14px inset as .topbar-main, packed to the end so this row meets the settings button. */
+  justify-content: flex-end;
   gap: 6px;
   min-width: 0;
   padding: 0 14px 10px;
