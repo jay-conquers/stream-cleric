@@ -190,10 +190,29 @@ describe("on stream sub row", () => {
       expect(minWindow).not.toBeNull();
       assertRow(minWindow!, 1);
 
-      await page.setViewport({ width: 640, height: 560, deviceScaleFactor: 1 });
+      const first = normal!.sub[0]!;
+      const last = normal!.sub[normal!.sub.length - 1]!;
+      const wrapWidth = Math.floor(last.right - first.left + 28) - 24;
+      expect(wrapWidth).toBeGreaterThan(480);
+      expect(wrapWidth).toBeLessThan(760);
+      await page.setViewport({ width: wrapWidth, height: 560, deviceScaleFactor: 1 });
       const wrapped = await measure();
       expect(wrapped).not.toBeNull();
-      assertRow(wrapped!, 2);
+      expect(wrapped!.lineCount).toBeGreaterThan(1);
+      expect(wrapped!.overlapsMain).toBe(false);
+      expect(wrapped!.outside).toBe(false);
+      for (const right of wrapped!.lineRights) expect(Math.abs(right - (wrapped!.clientWidth - 14))).toBeLessThan(1);
+      if (wrapped!.settings.right <= wrapped!.clientWidth + 0.5) {
+        for (const right of wrapped!.lineRights) expect(Math.abs(right - wrapped!.settings.right)).toBeLessThan(1);
+      }
+      for (let i = 0; i < wrapped!.sub.length; i += 1) {
+        for (let j = i + 1; j < wrapped!.sub.length; j += 1) {
+          const a = wrapped!.sub[i]!;
+          const b = wrapped!.sub[j]!;
+          const separated = a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5;
+          expect(separated).toBe(true);
+        }
+      }
 
       try {
         await fs.promises.mkdir("/opt/cursor/artifacts", { recursive: true });
@@ -201,7 +220,7 @@ describe("on stream sub row", () => {
         await page.screenshot({ path: "/opt/cursor/artifacts/on-stream-tabs-normal.png" });
         await page.setViewport({ width: 760, height: 560, deviceScaleFactor: 2 });
         await page.screenshot({ path: "/opt/cursor/artifacts/on-stream-tabs-min.png" });
-        await page.setViewport({ width: 640, height: 560, deviceScaleFactor: 2 });
+        await page.setViewport({ width: wrapWidth, height: 560, deviceScaleFactor: 2 });
         await page.screenshot({ path: "/opt/cursor/artifacts/on-stream-tabs-narrow.png" });
       } catch {
         // The measurements above are the check. The pictures are for review.
