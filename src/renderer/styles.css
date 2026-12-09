@@ -330,7 +330,6 @@ img { max-width: 100%; }
   display: flex;
   flex-direction: column;
 }
-.chat-column > .chat-title,
 .chat-column > .mod-toggle,
 .chat-column > .composer {
   flex: 0 0 auto;
@@ -343,24 +342,6 @@ img { max-width: 100%; }
   flex: 0 0 190px;
   height: 190px;
 }
-.chat-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  margin: 0;
-  padding: 8px 14px 0;
-}
-.chat-title label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1 1 auto;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-.chat-title .ghost { flex: none; }
 .mod-toggle {
   display: flex;
   align-items: center;
@@ -570,8 +551,7 @@ img { max-width: 100%; }
   background: var(--panel);
 }
 .composer-row { position: relative; display: flex; gap: 8px; align-items: flex-end; }
-.composer textarea, .stream-page textarea, .settings input, .stream-page input, .settings textarea, .settings select,
-.chat-title input {
+.composer textarea, .stream-page textarea, .settings input, .stream-page input, .settings textarea, .settings select {
   width: 100%;
   border: 1px solid var(--line);
   background: var(--input);
@@ -580,13 +560,7 @@ img { max-width: 100%; }
   outline: none;
   resize: none;
 }
-.chat-title input {
-  flex: 1 1 auto;
-  min-width: 0;
-  width: auto;
-}
 .composer textarea:focus, .stream-page textarea:focus, .stream-page input:focus, .settings input:focus,
-.chat-title input:focus,
 .overlay-form input:focus, .overlay-form textarea:focus, .overlay-form select:focus,
 .bot-page input:focus, .bot-page textarea:focus, .bot-page select:focus,
 .tts-page input:focus, .tts-page select:focus, .reward-editor input:focus, .reward-editor select:focus,
