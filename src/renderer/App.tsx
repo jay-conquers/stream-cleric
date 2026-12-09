@@ -30,6 +30,7 @@ import { resolveDeskView, setTabShown, type DeskView, type TabSettings } from ".
 import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, type PlatformSelection } from "../shared/platform/selection";
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
 import { kickLink, twitchLink, youtubeLink, type SendTargets } from "../shared/send-targets";
+import { chatSetupBanner } from "../shared/setup-copy";
 import { defaultChatAlert } from "../shared/chat-alert";
 import { playChatChime } from "./chat-sound";
 import { playSoundTimerClip, stopSoundTimerClip } from "./sound-timer-audio";
@@ -498,7 +499,7 @@ export function App() {
 
       {banner && twitchOn && !auth.clientIdSet && shownView === "desk" && (
         <div className="banner">
-          <p>Finish Twitch setup to edit the title and send chat. Reading chat already works.</p>
+          <p>{chatSetupBanner(settings.twitchChannel)}</p>
           <button type="button" onClick={() => setBanner(false)}>
             Hide
           </button>

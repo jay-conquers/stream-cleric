@@ -3,6 +3,7 @@ import { KICK_TITLE_MAX, TWITCH_TITLE_MAX, YOUTUBE_TITLE_MAX } from "../../share
 import { kickTitleBlock } from "../../shared/kick/channel";
 import { youtubeTitleBlock } from "../../shared/platform/youtube-broadcast";
 import { streamInfoPlatforms } from "../../shared/stream-platforms";
+import { channelTitleLock } from "../../shared/setup-copy";
 import type { PlatformStreamDraft, PlatformStreamResult, StreamEditRequest, StreamEditResult } from "../../shared/stream-edit";
 import type { AuthState, CategoryHit, Platform, StreamInfo } from "../../shared/types";
 import { YoutubeStudioButton } from "./YoutubeStudioButton";
@@ -238,7 +239,7 @@ function PlatformStreamCard({
   const [error, setError] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const dirtyRef = useRef(false);
-  const block = blockFor(platform, auth, youtube, kick);
+  const block = blockFor(platform, auth, youtube, kick, chatChannel);
   const loggedIn = platform === "twitch" ? auth.loggedIn : platform === "youtube" ? youtube.loggedIn : kick.loggedIn;
   const max = platform === "youtube" ? YOUTUBE_TITLE_MAX : platform === "kick" ? KICK_TITLE_MAX : TWITCH_TITLE_MAX;
 
@@ -309,7 +310,7 @@ function PlatformStreamCard({
     return (
       <div data-testid="stream-panel">
         <div className="panel-lock">
-          <p>Log in to edit the title. Reading chat already works.</p>
+          <p>{channelTitleLock(chatChannel)}</p>
           {auth.clientIdSet ? (
             <button type="button" className="primary" onClick={onLogin}>Log in with Twitch</button>
           ) : (
@@ -549,10 +550,10 @@ function sourceFor(platform: Platform, stream: StreamInfo | null, youtube: Youtu
   return { title: kick.title, gameId: kick.categoryId, gameName: kick.categoryName, tags: [] };
 }
 
-function blockFor(platform: Platform, auth: AuthState, youtube: YoutubeStreamContext, kick: KickStreamContext): string | null {
+function blockFor(platform: Platform, auth: AuthState, youtube: YoutubeStreamContext, kick: KickStreamContext, channel: string): string | null {
   if (platform === "youtube") return youtubeTitleBlock({ loggedIn: youtube.loggedIn, scopes: youtube.scopes });
   if (platform === "kick") return kickTitleBlock({ loggedIn: kick.loggedIn, scopes: kick.scopes });
-  if (!auth.loggedIn) return "Log in to edit the title. Reading chat already works.";
+  if (!auth.loggedIn) return channelTitleLock(channel);
   if (auth.missingScopes.includes("channel:manage:broadcast")) {
     return "Re-login needed. This Twitch login is missing channel:manage:broadcast. Log in again to edit the title and category.";
   }

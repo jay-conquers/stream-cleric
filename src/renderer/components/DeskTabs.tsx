@@ -95,8 +95,14 @@ export function DeskTabs({
   const gate = { actions: actionsEnabled };
   const visible = DESK_TABS.filter((tab) => tabInBar(tabs, platforms, tab.id, gate));
   const activeTab = DESK_TABS.find((tab) => tab.view === view);
-  const activeGroup = GROUPS.find((group) => activeTab && group.ids.includes(activeTab.id)) ?? GROUPS[0]!;
-  const sub = visible.filter((tab) => activeGroup?.ids.includes(tab.id) && activeGroup.ids.length > 1);
+  // Settings is not a tab in these groups. Falling back to Chat made that
+  // button look selected and ignored the click that should leave Settings.
+  const activeGroup = view === "settings"
+    ? null
+    : (GROUPS.find((group) => activeTab && group.ids.includes(activeTab.id)) ?? GROUPS[0]!);
+  const sub = activeGroup && activeGroup.ids.length > 1
+    ? visible.filter((tab) => activeGroup.ids.includes(tab.id))
+    : [];
   const groups = GROUPS.filter((group) => visible.some((tab) => group.ids.includes(tab.id))).map((group) => {
         const first = visible.find((tab) => group.ids.includes(tab.id));
         return (
@@ -104,9 +110,9 @@ export function DeskTabs({
             key={group.id}
             type="button"
             data-testid={group.ids.length === 1 ? `desk-tab-${group.ids[0]}` : `desk-group-${group.id}`}
-            className={group.id === activeGroup?.id ? "text-button on" : "text-button"}
+            className={activeGroup && group.id === activeGroup.id ? "text-button on" : "text-button"}
             onClick={() => {
-              if (!first || group.id === activeGroup?.id) return;
+              if (!first || (activeGroup && group.id === activeGroup.id)) return;
               onOpen(first.view);
             }}
           >
@@ -124,7 +130,7 @@ export function DeskTabs({
           {after}
         </div>
       </div>
-      {sub.length > 0 ? (
+      {activeGroup && sub.length > 0 ? (
         <nav className="desk-sub" aria-label={activeGroup.label} data-testid="desk-sub">
           {sub.map((tab) => (
             <button
@@ -181,7 +187,7 @@ export function TabPicker({
           <CheckRow key={tab.id} id={`tab-${tab.id}`} checked={tabChosen(tabs, tab.id)} disabled={tab.locked} onChange={(checked) => onToggle(tab.id, checked)}>
             {tab.label}
             {tab.locked ? <span className="count"> {CHAT_ALWAYS_NOTE}</span> : null}
-            {tab.id === "actions" ? <span className="count"> Hiding this does not stop them. Turn them off under Alerts.</span> : null}
+            {tab.id === "actions" ? <span className="count"> Hiding this does not stop them. Turn them off with Run actions under Settings, Chat.</span> : null}
             {note ? <span className="count"> {note}</span> : null}
           </CheckRow>
         );

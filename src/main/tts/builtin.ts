@@ -153,10 +153,10 @@ export class BuiltinSpeech {
     };
   }
 
-  private release(line: SpokenLine, ok: boolean): void {
+  private release(line: SpokenLine, ok: boolean, failure = ""): void {
     const notify = line.ask?.onDone;
     this.speakingId = "";
-    this.queue.finished(line.id, ok);
+    this.queue.finished(line.id, ok, failure);
     notify?.();
     this.kick();
   }
@@ -169,14 +169,14 @@ export class BuiltinSpeech {
     } catch {
       if (this.speakingId !== line.id) return;
       this.speakError = "Speech could not play that line.";
-      this.release(line, false);
+      this.release(line, false, this.speakError);
       return;
     }
     if (this.speakingId !== line.id) return;
     if ("error" in result) {
       this.speakError = result.error;
       this.log?.error("speech line failed", { engine: settings.engine, detail: result.error.slice(0, 200) });
-      this.release(line, false);
+      this.release(line, false, result.error);
       return;
     }
     this.speakError = "";

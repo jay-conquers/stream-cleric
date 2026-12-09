@@ -426,32 +426,71 @@ export function duplicatePlan(widget: { type: string; name: string; transform: W
   };
 }
 
-/** Scale every widget except alerts, which becomes the new full canvas. */
+/**
+ * Scale every widget except alerts, which becomes the new full canvas.
+ * A landscape/portrait change scales size by the geometric mean so the
+ * shape stays, then every box is moved fully onto the new canvas.
+ * Same-aspect sizes keep the per-axis scale, so a layout that already
+ * lands on the canvas is left as that scale produced it.
+ */
 export function scaledTransform(
   widget: { type: string; transform: WidgetTransform },
   from: { width: number; height: number },
   to: { width: number; height: number },
 ): WidgetTransform {
   if (widget.type === "builtin.alerts") return { x: 0, y: 0, width: to.width, height: to.height, rotation: 0 };
-  if (from.width <= 0 || from.height <= 0) return { ...widget.transform };
+  if (from.width <= 0 || from.height <= 0) return fitWidgetOnCanvas(widget.transform, to);
   const sx = to.width / from.width;
   const sy = to.height / from.height;
-  return {
+  const sizeScale = canvasAspectChanged(from, to) ? Math.sqrt(sx * sy) : null;
+  return fitWidgetOnCanvas({
     x: Math.round(widget.transform.x * sx),
     y: Math.round(widget.transform.y * sy),
-    width: Math.max(MIN_WIDGET_PX, Math.round(widget.transform.width * sx)),
-    height: Math.max(MIN_WIDGET_PX, Math.round(widget.transform.height * sy)),
+    width: Math.max(MIN_WIDGET_PX, Math.round(widget.transform.width * (sizeScale ?? sx))),
+    height: Math.max(MIN_WIDGET_PX, Math.round(widget.transform.height * (sizeScale ?? sy))),
     rotation: widget.transform.rotation,
-  };
+  }, to);
 }
 
-/** Keep pixel positions. Alerts still becomes the new full canvas. */
+/** Keep pixel positions. A box that would hang off is moved onto the canvas. Alerts still fill it. */
 export function keptPixels(
   widget: { type: string; transform: WidgetTransform },
   to: { width: number; height: number },
 ): WidgetTransform {
   if (widget.type === "builtin.alerts") return { x: 0, y: 0, width: to.width, height: to.height, rotation: 0 };
-  return { ...widget.transform };
+  return fitWidgetOnCanvas(widget.transform, to);
+}
+
+/**
+ * Move a widget fully onto the canvas. A box bigger than the canvas shrinks
+ * with its shape kept. A box that already fits is returned unchanged.
+ */
+export function fitWidgetOnCanvas(transform: WidgetTransform, canvas: { width: number; height: number }): WidgetTransform {
+  const canvasWidth = Math.max(1, Math.round(canvas.width));
+  const canvasHeight = Math.max(1, Math.round(canvas.height));
+  let width = transform.width;
+  let height = transform.height;
+  if (width > canvasWidth || height > canvasHeight) {
+    const scale = Math.min(canvasWidth / Math.max(width, 1), canvasHeight / Math.max(height, 1));
+    width = Math.max(MIN_WIDGET_PX, Math.min(canvasWidth, Math.round(width * scale)));
+    height = Math.max(MIN_WIDGET_PX, Math.min(canvasHeight, Math.round(height * scale)));
+  }
+  let x = transform.x;
+  let y = transform.y;
+  if (x < 0) x = 0;
+  if (y < 0) y = 0;
+  if (x + width > canvasWidth) x = canvasWidth - width;
+  if (y + height > canvasHeight) y = canvasHeight - height;
+  if (x === transform.x && y === transform.y && width === transform.width && height === transform.height) return { ...transform };
+  return { x, y, width, height, rotation: transform.rotation };
+}
+
+/** True when the canvas shape changes enough to stretch a per-axis scale. 16:9 presets, including 854×480, stay false. */
+export function canvasAspectChanged(from: { width: number; height: number }, to: { width: number; height: number }): boolean {
+  if (from.height <= 0 || to.height <= 0 || from.width <= 0 || to.width <= 0) return false;
+  const fromAspect = from.width / from.height;
+  const toAspect = to.width / to.height;
+  return Math.abs(fromAspect - toAspect) / fromAspect > 0.02;
 }
 
 /**

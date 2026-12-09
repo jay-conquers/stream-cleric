@@ -212,8 +212,11 @@ describe("snap, rotation, stack, and resolution math", () => {
     expect(scaledTransform(alerts, { width: 1920, height: 1080 }, { width: 1280, height: 720 })).toEqual({
       x: 0, y: 0, width: 1280, height: 720, rotation: 0,
     });
-    expect(keptPixels(chat, { width: 1280, height: 720 })).toEqual(chat.transform);
+    expect(keptPixels(chat, { width: 1280, height: 720 })).toEqual({ x: 1088, y: 0, width: 192, height: 720, rotation: 10 });
     expect(keptPixels(alerts, { width: 1280, height: 720 })).toEqual({ x: 0, y: 0, width: 1280, height: 720, rotation: 0 });
+    expect(keptPixels({ type: "builtin.label", transform: { x: 10, y: 10, width: 200, height: 40, rotation: 0 } }, { width: 1280, height: 720 })).toEqual({
+      x: 10, y: 10, width: 200, height: 40, rotation: 0,
+    });
     expect(duplicatePlan({ type: "builtin.chat", name: "Chat", transform: box, z: 1 })).toEqual({ ok: false, message: DUPLICATE_REFUSAL });
     expect(duplicatePlan({ type: "label", name: "Title", transform: box, z: 4 })).toMatchObject({
       ok: true, name: "Title copy", z: 5, transform: { x: 30, y: 64 },
@@ -494,9 +497,10 @@ describe("overlay resolution", () => {
     const custom = resizeLayoutCanvas(fourK, otherId, readCanvasSize("1600", "900"), { fit: "keep" });
     expect(resolveLayout(custom, otherId)).toMatchObject({ width: 1600, height: 900 });
     expect(resolveLayout(custom, "main")).toMatchObject({ width: 3840, height: 2160 });
-    expect(resolveLayout(custom, otherId)?.widgets.find((widget) => widget.type === "builtin.chat")?.transform).toMatchObject({
-      x: 1632, width: 288, height: 1080,
-    });
+    const keptOnCustom = resolveLayout(custom, otherId)?.widgets.find((widget) => widget.type === "builtin.chat")?.transform;
+    expect(keptOnCustom).toMatchObject({ x: 1360, y: 0, width: 240, height: 900 });
+    expect(keptOnCustom && keptOnCustom.x + keptOnCustom.width).toBeLessThanOrEqual(1600);
+    expect(keptOnCustom && keptOnCustom.y + keptOnCustom.height).toBeLessThanOrEqual(900);
 
     const sd = resizeLayoutCanvas(copied, "main", { width: 854, height: 480 }, { fit: "scale" });
     const sdChat = resolveLayout(sd, "main")?.widgets.find((widget) => widget.type === "builtin.chat");
@@ -506,10 +510,57 @@ describe("overlay resolution", () => {
     });
     const kept = resizeLayoutCanvas(copied, "main", { width: 854, height: 480 }, { fit: "keep" });
     const keptChat = resolveLayout(kept, "main")?.widgets.find((widget) => widget.type === "builtin.chat");
-    expect(keptChat?.transform).toMatchObject({ x: 1632, y: 0, width: 288 });
-    expect(keptChat?.transform.height).toBeLessThanOrEqual(960);
+    expect(keptChat?.transform).toMatchObject({ x: 726, y: 0, width: 128, height: 480 });
+    expect((keptChat?.transform.x ?? 0) + (keptChat?.transform.width ?? 0)).toBeLessThanOrEqual(854);
+    expect((keptChat?.transform.y ?? 0) + (keptChat?.transform.height ?? 0)).toBeLessThanOrEqual(480);
     expect(resolveLayout(kept, otherId)?.widgets.find((widget) => widget.type === "builtin.chat")?.transform.height).toBe(1080);
     expect(() => resizeLayoutCanvas(copied, "main", { width: 100, height: 100 }, { fit: "scale" })).toThrow(/360 to 3840/);
+  });
+
+  it("lands every widget on the canvas, and does not stretch a landscape to portrait scale", () => {
+    const hd = { width: 1920, height: 1080 };
+    const shoutout = { type: "builtin.shoutout", transform: { x: 1200, y: 600, width: 640, height: 420, rotation: 0 } };
+    const label = { type: "builtin.label", transform: { x: 40, y: 40, width: 480, height: 80, rotation: 0 } };
+    const chat = { type: "builtin.chat", transform: { x: 1632, y: 0, width: 288, height: 1080, rotation: 0 } };
+    const onCanvas = (box: { x: number; y: number; width: number; height: number }, canvas: { width: number; height: number }) => {
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(canvas.width);
+      expect(box.y + box.height).toBeLessThanOrEqual(canvas.height);
+    };
+    const sameShape = (box: { width: number; height: number }, original: { width: number; height: number }) => {
+      expect(box.width / box.height).toBeCloseTo(original.width / original.height, 1);
+    };
+
+    const hd720 = { width: 1280, height: 720 };
+    for (const widget of [shoutout, label, chat]) {
+      const scaled = scaledTransform(widget, hd, hd720);
+      onCanvas(scaled, hd720);
+      sameShape(scaled, widget.transform);
+    }
+
+    const sd = { width: 854, height: 480 };
+    const kept = keptPixels(shoutout, sd);
+    onCanvas(kept, sd);
+    sameShape(kept, shoutout.transform);
+    expect(kept).toMatchObject({ width: 640, height: 420 });
+
+    const portrait = { width: 1080, height: 1920 };
+    const fitted = scaledTransform(shoutout, hd, portrait);
+    onCanvas(fitted, portrait);
+    sameShape(fitted, shoutout.transform);
+    expect(fitted).toMatchObject({ width: 640, height: 420 });
+
+    const back = scaledTransform({ type: shoutout.type, transform: fitted }, portrait, hd);
+    onCanvas(back, hd);
+    sameShape(back, shoutout.transform);
+
+    const hung = scaledTransform(
+      { type: "builtin.shoutout", transform: { x: 1463, y: 200, width: 707, height: 400, rotation: 0 } },
+      hd,
+      hd,
+    );
+    onCanvas(hung, hd);
   });
 
   it("records a resolution change so undo restores the previous canvas", () => {

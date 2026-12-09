@@ -95,6 +95,30 @@ describe("send targets", () => {
     expect(inputChecked(liveHtml, "send-youtube")).toBe(true);
     expect(liveHtml).not.toContain("offline-note");
   });
+
+  it("disables Send while logged out, matching the log-in placeholder", () => {
+    const html = renderToStaticMarkup(
+      createElement(Composer, {
+        channel: "",
+        targets: { twitch: true, youtube: false },
+        shown: { twitch: true, youtube: false, kick: false },
+        onTargets: () => undefined,
+        twitch: twitchLink({ state: "idle" }, false),
+        youtube: youtubeLink({ state: "idle" }),
+        canSendYoutube: false,
+        youtubeAccount: null,
+        onSend: async () => undefined,
+      }),
+    );
+    expect(html).toContain("Log in to send");
+    const button = html.match(/<button[^>]*data-testid="composer-send"[^>]*>/)?.[0] ?? "";
+    expect(button).toContain("disabled");
+    expect(button).toContain('title="Log in to send"');
+    const css = fs.readFileSync(new URL("../src/renderer/styles.css", import.meta.url), "utf8");
+    const rule = css.slice(css.indexOf(".primary:disabled"), css.indexOf(".ghost {"));
+    expect(rule).toContain("opacity: 0.55");
+    expect(rule).not.toContain("opacity: 1");
+  });
 });
 
 function inputChecked(html: string, id: string): boolean {
