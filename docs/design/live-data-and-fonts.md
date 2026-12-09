@@ -33,7 +33,7 @@ A widget's rectangle already allows a height of 16 pixels (`src/shared/overlay-l
 
 Twitch login asks for the scopes in `src/shared/scopes.ts`. The ones that matter here are already on that list: `channel:manage:broadcast` (editing the title, not reading it), `moderator:read:followers`, `bits:read`, and `user:read:chat`. `channel:read:subscriptions` is not requested. A saved token from before a scope was added does not gain it on refresh. The next login asks.
 
-`Helix.getStreamInfo` (`src/main/twitch/helix.ts`) calls Get Channel Information and Get Streams. The desk polls that pair every 60 seconds while Twitch is logged in (`armStreamPoll` in `src/main/runtime-chat.ts`). The result is `StreamInfo`: title, game id, game name, tags, language, live, viewer count, and `startedAt`. Viewer count and `startedAt` are null when Get Streams has no row. The channel's title and category are still returned when the channel is offline. The desk does not subscribe to `channel.update`.
+`Helix.getStreamInfo` (`src/main/twitch/helix.ts`) calls Get Channel Information and Get Streams. The desk polls that pair every 60 seconds while Twitch is logged in (`armPoll` in `src/main/stream-info-service.ts`, called through `armStreamPoll`). The result is `StreamInfo`: title, game id, game name, tags, language, live, viewer count, and `startedAt`. Viewer count and `startedAt` are null when Get Streams has no row. The channel's title and category are still returned when the channel is offline. The desk does not subscribe to `channel.update`.
 
 Notices (`src/main/twitch/notices.ts`) already subscribe, when the scope is present, to:
 

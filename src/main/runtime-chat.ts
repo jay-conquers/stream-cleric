@@ -15,7 +15,7 @@ import {
   type ModerationContext,
 } from "../shared/moderation";
 import { redactError } from "../shared/redact";
-import { applyStreamEdits, commitKickChannel, commitYoutubeTitle, planStreamEdits, type PlatformStreamDraft, type StreamEditRequest, type StreamEditResult } from "../shared/stream-edit";
+import type { StreamEditRequest, StreamEditResult } from "../shared/stream-edit";
 import type { CategoryHit, ChatMessage, ModAction, StreamInfo, StreamUpdate } from "../shared/types";
 import { stoppedActionSay, type ActionSayPlatform } from "../shared/action-say.ts";
 import { actionsAreEnabled, readActionsDisk, writeActionsEnabled, writeActionsRules } from "./actions/file";
@@ -40,6 +40,7 @@ import { RemoteBot } from "./bot-remote";
 import { followerRefreshDue, nextSubscriberWait } from "../shared/live-feed";
 import type { OptionalCountNotices } from "../shared/optional-counts";
 import { RuntimeCore } from "./runtime-core";
+import { StreamInfoService } from "./stream-info-service";
 import { OptionalCountService } from "./optional-count-service";
 import { AskDesk } from "./ask-desk";
 import { AskBoard } from "./ask-board";
@@ -71,6 +72,44 @@ export class RuntimeChat extends RuntimeCore {
   private actionCheerAt: { key: string; at: number }[] = [];
   private eventFrames: EventSocketFrame[] = [];
   protected readonly askBoard = new AskBoard();
+  private readonly streamInfo = new StreamInfoService({
+    twitchOn: () => this.twitchOn(),
+    youtubeOn: () => this.youtubeOn(),
+    kickOn: () => this.kickOn(),
+    enabledPlatforms: () => this.settings.load().platforms.enabled,
+    auth: () => this.auth.state(),
+    requireUser: () => this.requireUser(),
+    searchTwitch: (query) => this.helix.searchCategories(query),
+    searchKick: (query) => this.kick.searchCategories(query),
+    updateTwitch: (userId, update) => this.helix.updateStream(userId, update),
+    streamInfo: (userId) => this.helix.getStreamInfo(userId),
+    followerTotal: (userId) => this.helix.getFollowerTotal(userId),
+    stream: () => this.stream,
+    setStream: (stream) => {
+      this.stream = stream;
+    },
+    noteFollowers: (total) => {
+      this.twitchFollowers = total;
+      this.followersReadAt = Date.now();
+    },
+    emit: (event) => this.emit(event),
+    pushTwitch: (stream, now) => this.pushTwitch(stream, now),
+    pushLive: (fact) => this.pushLive(fact),
+    noteSoundTimers: () => this.noteSoundTimers(),
+    log: this.log,
+    timer: () => this.streamTimer,
+    setTimer: (timer) => {
+      this.streamTimer = timer;
+    },
+    kickSnapshot: () => this.kick.snapshot(),
+    kickScopes: () => this.kick.scopes(),
+    readKickChannel: () => this.kick.readChannel(),
+    updateKick: (title, categoryId) => this.kick.updateStream(title, categoryId),
+    youtubeLoggedIn: () => Boolean(this.youtubeSend.current()),
+    youtubeScopes: () => this.youtubeSend.scopes(),
+    youtubeVideoId: () => this.status.youtube.videoId,
+    updateYoutubeTitle: (title, videoId) => this.youtubeSend.updateLiveTitle(title, videoId),
+  });
   private readonly ask = new AskDesk({
     configDir: () => path.dirname(this.settings.file),
     files: () => this.host.files,
@@ -129,137 +168,35 @@ export class RuntimeChat extends RuntimeCore {
 
 
   searchCategories(query: string, platform: "twitch" | "kick" = "twitch"): Promise<CategoryHit[]> {
-    if (platform === "kick") {
-      if (!this.kickOn()) throw new Error("Turn Kick on in Settings to edit stream info.");
-      return this.kick.searchCategories(query);
-    }
-    if (!this.twitchOn()) throw new Error("Turn Twitch on in Settings to edit stream info.");
-    this.requireUser();
-    return this.helix.searchCategories(query);
+    return this.streamInfo.searchCategories(query, platform);
   }
 
-
-  async updateStreams(request: StreamEditRequest): Promise<StreamEditResult> {
-    const drafts = planStreamEdits({ enabled: this.settings.load().platforms.enabled, request });
-    if (drafts.length === 0) throw new Error("Turn a platform on in Settings to edit stream info.");
-    const results = await applyStreamEdits(drafts, {
-      twitch: (draft) => this.saveTwitchStream(draft),
-      youtube: (draft) => this.saveYoutubeStream(draft),
-      kick: (draft) => this.saveKickStream(draft),
-    });
-    if (results.length > 0 && results.every((row) => row.ok)) {
-      this.emit({ type: "toast", tone: "ok", text: "Stream info saved." });
-    }
-    return { results, stream: this.stream };
+  updateStreams(request: StreamEditRequest): Promise<StreamEditResult> {
+    return this.streamInfo.updateStreams(request);
   }
-
 
   /**
    * One read of the signed-in Kick channel for the stream form.
    * This does not poll, and it does not open the relay.
    */
-  async kickStream(): Promise<{ title: string; categoryId: string; categoryName: string; live: boolean } | null> {
-    if (!this.kickOn()) return null;
-    const snap = this.kick.snapshot();
-    if (!snap.userId && this.kick.scopes().length === 0) return null;
-    try {
-      const who = await this.kick.readChannel();
-      return { title: who.title, categoryId: who.categoryId, categoryName: who.category, live: who.live };
-    } catch (err) {
-      this.log.error("kick stream info failed", { message: redactError(err) });
-      return null;
-    }
+  kickStream(): Promise<{ title: string; categoryId: string; categoryName: string; live: boolean } | null> {
+    return this.streamInfo.kickStream();
   }
 
-
-  async updateStream(update: StreamUpdate): Promise<StreamInfo> {
-    if (!this.twitchOn()) throw new Error("Turn Twitch on in Settings to edit stream info.");
-    const user = this.requireUser();
-    await this.helix.updateStream(user.userId, update);
-    await this.refreshStream(false);
-    if (!this.stream) throw new Error("Saved, but Twitch did not return the channel.");
-    this.emit({ type: "toast", tone: "ok", text: "Stream info saved." });
-    return this.stream;
+  updateStream(update: StreamUpdate): Promise<StreamInfo> {
+    return this.streamInfo.updateStream(update);
   }
 
-
-  private async saveTwitchStream(draft: PlatformStreamDraft): Promise<void> {
-    if (!this.twitchOn()) throw new Error("Turn Twitch on in Settings to edit stream info.");
-    const auth = this.auth.state();
-    if (!auth.loggedIn) throw new Error("Log in with Twitch to change the title and category.");
-    if (auth.missingScopes.includes("channel:manage:broadcast")) {
-      throw new Error("Re-login needed. This Twitch login is missing channel:manage:broadcast. Log in again to edit the title and category.");
-    }
-    const user = this.requireUser();
-    await this.helix.updateStream(user.userId, { title: draft.title, gameId: draft.gameId ?? "", tags: draft.tags ?? [] });
-    await this.refreshStream(false);
+  protected refreshStream(quiet: boolean): Promise<void> {
+    return this.streamInfo.refresh(quiet);
   }
-
-
-  private async saveYoutubeStream(draft: PlatformStreamDraft): Promise<void> {
-    if (!this.youtubeOn()) throw new Error("Turn YouTube on in Settings to edit stream info.");
-    await commitYoutubeTitle({
-      loggedIn: Boolean(this.youtubeSend.current()),
-      scopes: this.youtubeSend.scopes(),
-      title: draft.title,
-      preferredVideoId: this.status.youtube.videoId,
-      save: (title, videoId) => this.youtubeSend.updateLiveTitle(title, videoId),
-    });
-  }
-
-
-  private async saveKickStream(draft: PlatformStreamDraft): Promise<void> {
-    if (!this.kickOn()) throw new Error("Turn Kick on in Settings to edit stream info.");
-    const snap = this.kick.snapshot();
-    await commitKickChannel({
-      loggedIn: Boolean(snap.userId) || this.kick.scopes().length > 0,
-      scopes: this.kick.scopes(),
-      title: draft.title,
-      categoryId: draft.gameId,
-      save: (title, categoryId) => this.kick.updateStream(title, categoryId),
-    });
-  }
-
-
-  protected async refreshStream(quiet: boolean): Promise<void> {
-    if (!this.twitchOn()) return;
-    const state = this.auth.state();
-    if (!state.loggedIn || !state.userId) return;
-    try {
-      this.stream = await this.helix.getStreamInfo(state.userId);
-      this.emit({ type: "stream", stream: this.stream });
-      try {
-        const total = await this.helix.getFollowerTotal(state.userId);
-        if (typeof total === "number") {
-          this.twitchFollowers = total;
-          this.followersReadAt = Date.now();
-        }
-      } catch (followerErr) {
-        this.log.error("follower total failed", { message: redactError(followerErr) });
-      }
-      if (this.stream) this.pushTwitch(this.stream, Date.now());
-    } catch (err) {
-      this.log.error("stream info failed", { message: redactError(err) });
-      this.pushLive({ type: "twitch-poll", ok: false, now: Date.now() });
-      if (!quiet) throw err;
-    } finally {
-      this.noteSoundTimers();
-    }
-  }
-
 
   protected armStreamPoll(): void {
-    if (this.streamTimer) return;
-    this.streamTimer = setInterval(() => {
-      void this.refreshStream(true);
-    }, 60_000);
+    this.streamInfo.armPoll();
   }
 
-
   protected disarmStreamPoll(): void {
-    if (!this.streamTimer) return;
-    clearInterval(this.streamTimer);
-    this.streamTimer = null;
+    this.streamInfo.disarmPoll();
   }
 
 
