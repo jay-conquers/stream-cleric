@@ -2,7 +2,22 @@
 
 ## Unreleased
 
+## 0.24.0
+
+Dec 9, 2026. A resolution menu in the overlay editor, fixes from using 0.23.0, and status pills that stay readable in a narrow window.
+
 - The overlay layout editor has a Resolution menu. It includes common landscape and portrait sizes, from 640×360 and 854×480 up to 3840×2160, and a custom width and height from 360 to 3840. Changing the size asks whether to scale widgets or keep pixel positions. Alerts fill the new canvas. A shared widget moves only on the layout you have open, and the other layouts keep their size. Set the OBS browser source to the new width and height. The editor says so next to the menu. The page without the layout editor stays 1920×1080.
+- Check for updates no longer shows a JavaScript error. A check that cannot finish is a sentence on the page. The raw error stays in the log.
+- YouTube with no channel ID says to set one in Settings, instead of staying on "Waiting to check YouTube". That sentence is there at launch, and it stays after YouTube is turned off and on.
+- Empty chat says chat shows up when a channel is connected, and that the channel does not have to be live. Kick on its own still says a relay is needed first.
+- Add client ID opens the Twitch client ID field under Settings → More → Twitch app. Accounts names that place, and Open the Twitch client ID goes to the same field.
+- YouTube directions point to Settings → Accounts, under YouTube. Add Google client opens those fields. Connect YouTube opens the Bot page, which is where the account is connected. Saving a title no longer mentions quota units.
+- The first-run buttons stay on screen at the smallest window. Continue, Save and log in, Skip for now, and the Kick confirmation stay put. The steps scroll inside the card when they do not fit.
+- A dropped Twitch connection shows the channel and "Disconnected. Retrying…" on the status pill. "Set a Twitch channel in Settings." and "Set a YouTube channel ID in Settings." are written on the pill as well.
+- Quotes can be added and removed with a text box. Import a saved list is still there for a JSON list.
+- Before login, the Bot page's Not connected state is neutral. Red is kept for a failed connection.
+- The Twitch and YouTube status pills stay visible and readable when the window is narrow. A long sentence shortens inside its own pill, and the full sentence stays the tooltip. The channel name keeps its space ahead of that sentence. When the pills do not fit beside the tabs, they move to their own row under the name and the buttons.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.24.0`. An Intel Mac build is not produced.
 
 ## 0.23.0
 
