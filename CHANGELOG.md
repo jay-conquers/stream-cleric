@@ -2,7 +2,18 @@
 
 ## Unreleased
 
+## 0.23.0
+
+Dec 8, 2026. Chat fills the column, saved logins are sealed, and the installers are smaller.
+
+- The chat feed fills the column, including when the mod log is open. The stream title form is gone from Chat. Titles, categories, and tags stay on the Channel tab. The Twitch status pill shows the viewer count after the channel name. A long channel name shortens, and the word "watching" stays visible.
+- On stream's page row sits on the right, lined up with the main tabs. Its right edge meets the settings button. A line that wraps stays on that edge.
+- Saved logins and secrets are sealed with the operating system's key store: macOS Keychain, Windows DPAPI, or the Linux keyring. A plain file is replaced only after the sealed copy opens to the same value. If that check fails, the plain file stays and the saved login still loads. Linux without a keyring, and a bot you run on a server or in Docker, keep the private files. Chat-hook secrets stay in the bot config, because the headless bot signs those hooks and has no key store.
 - Startup no longer copies folders, logs, or alert media from the previous product, and it no longer reads that product's environment prefix or signature header. `STREAMCLERIC_` is the only environment prefix. Chat hooks sign with `X-Stream-Cleric-Signature` only. The Linux install script no longer removes the previous desktop launcher.
+- The installers leave out source maps and a second copy of libraries the app already bundles. The Linux AppImage is about 6 MB smaller. Windows and macOS use the same file list, so those installers leave the same files out.
+- The app log rotates before it passes 5 MiB and keeps three older files. Voice models, speech audio, and overlay files are read off the main thread, so a large file does not freeze the window. Actions, the bot page, and the overlay editor update when something changes, instead of asking every two seconds. A bot running on another computer still refreshes every two seconds, and only while the Bot page is open.
+- Overlay browser scripts are type-checked and still served on the same addresses. The desk is split into smaller services. The window behaves the same.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.23.0`. An Intel Mac build is not produced.
 
 ## 0.22.0
 
