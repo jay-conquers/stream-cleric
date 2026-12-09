@@ -44,16 +44,20 @@ describe("status pills", () => {
     expect(zero).toContain(" watching");
   });
 
-  it("stays on one line, ellipsizes, and drops watching when the chip is narrow", () => {
+  it("stays on one line and keeps the viewer count by shrinking the channel", () => {
     const css = readFileSync(new URL("../src/renderer/styles.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.pill \{[^}]*white-space:\s*nowrap/s);
     expect(css).toMatch(/\.pill \{[^}]*overflow:\s*hidden/s);
+    expect(css).toMatch(/\.pill \{[^}]*width:\s*max-content/s);
     expect(css).toMatch(/\.pill \{[^}]*min-width:\s*7rem/s);
+    expect(css).toMatch(/\.pill \{[^}]*max-width:\s*20rem/s);
+    expect(css).not.toMatch(/\.pill \{[^}]*container-type:\s*inline-size/s);
     expect(css).toMatch(/\.pill-name,\s*\.pill-detail \{[^}]*text-overflow:\s*ellipsis/s);
+    expect(css).toMatch(/\.pill-channel \{[^}]*flex:\s*0 1 auto/s);
+    expect(css).toMatch(/\.pill-channel \{[^}]*min-width:\s*0/s);
+    expect(css).toMatch(/\.pill-channel \{[^}]*text-overflow:\s*ellipsis/s);
+    expect(css).not.toMatch(/\.pill-name,\s*\.pill-channel \{[^}]*flex:\s*none/s);
     expect(css).toMatch(/\.pill \.viewers \{[^}]*flex:\s*none/s);
-    expect(css).toMatch(/@container \(max-width: 160px\) \{\s*\.pill-detail \{ display: none; \}/);
-    expect(css).toMatch(/@container \(max-width: 120px\) \{\s*\.viewer-word \{ display: none; \}/);
-    expect(css).toMatch(/@container \(max-width: 72px\) \{\s*\.pill-name \{ display: none; \}/);
     expect(css).toContain("flex: 0 0 auto");
     expect(css).toMatch(/\.pills \{[^}]*flex-wrap:\s*nowrap/s);
     expect(css).toMatch(/@media \(max-width: 1180px\) \{\s*\.topbar \{ flex-wrap: nowrap; \}/);
