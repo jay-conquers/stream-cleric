@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.25.0
+
+Dec 9, 2026. Shoutouts and raids can play a Twitch clip, and fixes from using 0.24.0.
+
+- `!so` and `!shoutout` still post the chat shoutout, and can also send Twitch's own shoutout. They play a clip from that channel on the overlay. The clip is a Shoutout clip widget. Add it in the overlay editor to move the video. Until then it uses the default spot. The player starts as clean video. If that file cannot play, the page uses the official Twitch player. Official Twitch player can be selected on its own. Clip choice starts at Random. Maximum length starts at 60 seconds. The same channel waits 60 seconds before another clip. Mods can type `!stopclip`.
+- The Bot page has Shoutouts. Who can use `!so` is Mods, VIPs, Subscribers, Followers, and Everyone. Mods starts checked. The broadcaster always can. If nothing is checked, only the broadcaster can. A viewer is allowed when any checked group includes them. Followers asks Twitch whether that viewer follows. If that check cannot be done, the shoutout says so instead of treating them as not following.
+- Play a clip when someone raids starts off. A raid clip waits for the raid delay, then for the raid thank-you if one is being read aloud. Minimum raid viewers starts at 0, which plays a clip for every raid once the switch is on.
+- With Settings open, Chat, Bot, and Channel leave Settings.
+- A speech test with no voice ready says so under Queue test line. It says no voice is ready, and to choose or download one, then queue the test again.
+- Changing the overlay resolution keeps every widget on the canvas and does not stretch them. Scale keeps each widget's shape when the canvas aspect changes. Keep pixel positions still leaves a box that already fits. Alerts still fill the canvas. A layout that is not being resized is left as it was saved.
+- The shoutout name card stays under the clean video, including when the clip is silent. It shows the name, the login, and the title.
+- With no channel and nobody signed in, the chat banner and the Channel page say to set a Twitch channel before chat can be read. Once a channel is set, they say reading chat already works. Send is faded while logged out.
+- The Panels list for Actions says to turn them off with Run actions under Settings, Chat. Hiding the tab does not stop them.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.25.0`. An Intel Mac build is not produced.
+
 ## 0.24.0
 
 Dec 9, 2026. A resolution menu in the overlay editor, fixes from using 0.23.0, and status pills that stay readable in a narrow window.
