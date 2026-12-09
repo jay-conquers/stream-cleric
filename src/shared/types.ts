@@ -93,6 +93,10 @@ export interface ChatMessage {
   plainText: string;
   timestamp: number;
   kind: MessageKind;
+  /** Twitch msg-id or EventSub notice_type, when this line is a notice. */
+  noticeId?: string;
+  /** Login of the message this one replies to. */
+  replyLogin?: string;
   amount?: string;
   /** Twitch USERNOTICE system-msg, or a YouTube membership header. */
   notice?: string;

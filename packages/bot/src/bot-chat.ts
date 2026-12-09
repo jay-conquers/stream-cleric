@@ -1,6 +1,7 @@
 import { EMPTY_FACTS, liveFlag, type BotPlatform } from "../../../src/shared/platform/bot-platform.ts";
 import { targetsPlatform } from "../../../src/shared/platform/target.ts";
 import type { ChatPlatform, NormalizedChatMessage } from "../../../src/shared/platform/types.ts";
+import { FOLLOW_SCOPE_MESSAGE, FOLLOW_UNKNOWN_MESSAGE, shoutoutFollowDecision } from "../../../src/shared/shoutout-play.ts";
 import { countTimerLine, decideChat, type BotDecision, type BotFile, type ChatLine } from "./model.ts";
 import { buildHookPayload, consumeOutgoing, decideChatHook, noteOutgoing, redactHookUrl } from "./chat-hook.ts";
 import { callChatHook } from "./chat-hook-send.ts";
@@ -61,6 +62,31 @@ export class BotChat extends BotEditing {
   }
 
 
+  private async gateShoutoutFollow(
+    platform: BotPlatform,
+    decision: BotDecision,
+    line: ChatLine,
+    now: number,
+    facts: Awaited<ReturnType<BotPlatform["factsFor"]>>,
+    botUserId: string,
+    messagePlatform: string,
+    chatters: readonly string[],
+  ): Promise<BotDecision> {
+    const followerId = decision.lookup?.kind === "shoutout" ? decision.lookup.followerId : "";
+    if (!followerId) return decision;
+    const follow = platform.speakerFollows ? await platform.speakerFollows(followerId) : "unknown";
+    const next = shoutoutFollowDecision(follow);
+    if (next === "allow") return decision;
+    if (next === "deny") {
+      return decideChat(this.file, this.memory, line, now, facts, botUserId, messagePlatform, { chatters, skipShoutout: true });
+    }
+    return {
+      ...decision,
+      lookup: null,
+      say: [next === "report-scope" ? FOLLOW_SCOPE_MESSAGE : FOLLOW_UNKNOWN_MESSAGE],
+    };
+  }
+
   protected async onPlatformMessage(message: NormalizedChatMessage): Promise<void> {
     if (!this.platformAllowed(message.platform)) return;
     const platform = this.registry.get(message.platform);
@@ -72,11 +98,14 @@ export class BotChat extends BotEditing {
       displayName: message.user.displayName,
       text: message.text,
       roles: message.user.roles,
+      ...(message.replyLogin ? { replyLogin: message.replyLogin } : {}),
     };
     const facts = await platform.factsFor(line.userId);
     const botUserId = platform.postingIdentity()?.userId ?? "";
     const now = Date.now();
-    const decision = decideChat(this.file, this.memory, line, now, facts, botUserId, message.platform, { chatters: this.rememberChatter(line, now, botUserId) });
+    const chatters = this.rememberChatter(line, now, botUserId);
+    let decision = decideChat(this.file, this.memory, line, now, facts, botUserId, message.platform, { chatters });
+    decision = await this.gateShoutoutFollow(platform, decision, line, now, facts, botUserId, message.platform, chatters);
     if (decision.quotes) await this.rememberConfig({ ...this.file, quotes: decision.quotes });
     if (decision.lookup) {
       const looked = await platform.builtinLookup(decision.lookup.kind, decision.lookup.login, line.displayName);

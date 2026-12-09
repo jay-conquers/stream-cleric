@@ -103,6 +103,7 @@ export function chatFromNotification(body: unknown, channel: string, now = Date.
     timestamp: timestampFrom(asRecord(root?.metadata)?.message_timestamp, now),
     kind: "system",
     noticeKind: draft.kind,
+    noticeId: noticeType,
     notice,
     amount: draft.amount,
   };

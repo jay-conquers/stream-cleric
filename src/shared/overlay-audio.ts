@@ -18,9 +18,11 @@ export function mixAlertVolume(item: number, master: number): number {
 export interface OverlayAudioFile {
   version: 1;
   alerts: number;
+  /** Shoutout clip video. The official embed player cannot use this. */
+  shoutouts: number;
 }
 
 export function normalizeOverlayAudio(value: unknown): OverlayAudioFile {
-  const row = value && typeof value === "object" ? (value as { alerts?: unknown }) : {};
-  return { version: 1, alerts: clampAlertVolume(row.alerts) };
+  const row = value && typeof value === "object" ? (value as { alerts?: unknown; shoutouts?: unknown }) : {};
+  return { version: 1, alerts: clampAlertVolume(row.alerts), shoutouts: clampAlertVolume(row.shoutouts) };
 }

@@ -104,6 +104,23 @@ export class TwitchSession {
     return { ...this.facts, followage };
   }
 
+  /**
+   * Helix Get Channel Followers for this chatter.
+   * An empty list means they do not follow. A missing scope is not that.
+   */
+  async speakerFollows(userId: string): Promise<"yes" | "no" | "scope" | "unknown"> {
+    const scopes = this.deps.session()?.scopes ?? [];
+    if (!scopes.includes("moderator:read:followers")) return "scope";
+    const broadcasterId = this.deps.broadcasterId();
+    if (!broadcasterId || !/^\d+$/.test(userId)) return "unknown";
+    try {
+      const followed = await this.deps.helix.followedAt(broadcasterId, userId);
+      return followed ? "yes" : "no";
+    } catch {
+      return "unknown";
+    }
+  }
+
   async builtinLookup(kind: "followage" | "accountage" | "shoutout", login: string, speakerName: string): Promise<string> {
     try {
       const profile = await this.deps.helix.userByLogin(login);

@@ -112,6 +112,7 @@ export function normalizeTwitchChatFields(input: {
   displayName: string;
   roles: readonly ChatRole[];
   publishedAt?: number;
+  replyLogin?: string;
 }): NormalizedChatMessage {
   const user: NormalizedChatUser = {
     id: input.userId,
@@ -127,6 +128,7 @@ export function normalizeTwitchChatFields(input: {
     text: input.text,
     publishedAt: input.publishedAt ?? Date.now(),
     user,
+    ...(input.replyLogin ? { replyLogin: input.replyLogin } : {}),
   };
 }
 

@@ -52,9 +52,10 @@ function overlayDistFile(entry: OverlayEntry): string | null {
 
 function stampOf(file: string): string {
   const dir = path.dirname(file);
-  const extra = path.join(dir, "fonts.ts");
-  const files = extra === file || !fs.existsSync(extra) ? [file] : [file, extra];
-  return files.map((item) => `${item}:${fs.statSync(item).mtimeMs}`).join("|");
+  const extras = ["fonts.ts", "shoutout.ts"]
+    .map((name) => path.join(dir, name))
+    .filter((item) => item !== file && fs.existsSync(item));
+  return [file, ...extras].map((item) => `${item}:${fs.statSync(item).mtimeMs}`).join("|");
 }
 
 function stripSourceComments(code: string): string {

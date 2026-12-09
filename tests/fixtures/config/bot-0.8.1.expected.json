@@ -158,7 +158,8 @@
   },
   "shoutout": {
     "template": "Go follow {target}!",
-    "helix": false
+    "helix": false,
+    "audience": { "mods": true, "vips": false, "subscribers": false, "followers": false, "everyone": false }
   },
   "hooks": [
     {

@@ -3,6 +3,7 @@ import { brand } from "../../shared/brand";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { BotSnapshot } from "../../shared/api";
 import type { ShoutoutSettings, ThanksSettings } from "../../shared/bot-model";
+import { defaultShoutoutClips, type ClipChoice, type ClipPlayerPreference, type ShoutoutClipSettings } from "../../shared/shoutout-play";
 import { CheckRow } from "./CheckRow";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import { PlatformChecks, TimerEditor } from "./bot-editors";
@@ -211,6 +212,114 @@ function QuoteDraft({ busy, onAdd }: { busy: boolean; onAdd: (text: string) => P
   );
 }
 
+function ShoutoutClipFields({ busy }: { busy: boolean }) {
+  const [clips, setClips] = useState<ShoutoutClipSettings>(defaultShoutoutClips());
+  const [channel, setChannel] = useState("");
+  const [status, setStatus] = useState("");
+
+  useEffect(() => {
+    void api()?.shoutoutClipState?.().then((state) => {
+      setClips(state);
+    }).catch(() => undefined);
+  }, []);
+
+  function save(patch: Partial<ShoutoutClipSettings>): void {
+    const next = { ...clips, ...patch };
+    setClips(next);
+    setStatus("");
+    void api()?.saveShoutoutClips(patch).then(setClips).catch((err: unknown) => {
+      setStatus(err instanceof Error ? err.message : "Could not save shoutout clips.");
+    });
+  }
+
+  return (
+    <>
+      <label>
+        Clip player
+        <select
+          data-testid="shoutout-player"
+          value={clips.player}
+          disabled={busy}
+          onChange={(event) => save({ player: event.target.value as ClipPlayerPreference })}
+        >
+          <option value="clean">Clean video</option>
+          <option value="official">Official Twitch player</option>
+        </select>
+      </label>
+      <p className="form-note">Clean video uses Twitch's website player data; it may stop working if Twitch changes it. The official player is the fallback, and it is the only player when that option is selected.</p>
+      <label>
+        Clip choice
+        <select
+          data-testid="shoutout-choice"
+          value={clips.choice}
+          disabled={busy}
+          onChange={(event) => save({ choice: event.target.value as ClipChoice })}
+        >
+          <option value="random">Random</option>
+          <option value="views">Most viewed</option>
+          <option value="latest">Latest</option>
+          <option value="featured">Featured only</option>
+        </select>
+      </label>
+      <label>
+        Maximum length in seconds
+        <input
+          data-testid="shoutout-max"
+          value={String(clips.maxSeconds)}
+          disabled={busy}
+          onChange={(event) => setClips({ ...clips, maxSeconds: Number(event.target.value) })}
+          onBlur={() => save({ maxSeconds: clips.maxSeconds })}
+        />
+      </label>
+      <label>
+        Per-channel cooldown in seconds
+        <input
+          data-testid="shoutout-cooldown"
+          value={String(clips.cooldownSec)}
+          disabled={busy}
+          onChange={(event) => setClips({ ...clips, cooldownSec: Number(event.target.value) })}
+          onBlur={() => save({ cooldownSec: clips.cooldownSec })}
+        />
+      </label>
+      <CheckRow checked={clips.raidEnabled} disabled={busy} onChange={(raidEnabled) => save({ raidEnabled })}>
+        Play a clip when someone raids
+      </CheckRow>
+      <label>
+        Minimum raid viewers
+        <input
+          data-testid="shoutout-raid-min"
+          value={String(clips.raidMinViewers)}
+          disabled={busy}
+          onChange={(event) => setClips({ ...clips, raidMinViewers: Number(event.target.value) })}
+          onBlur={() => save({ raidMinViewers: clips.raidMinViewers })}
+        />
+      </label>
+      <p className="form-note">0 plays a clip for every raid. The clip waits for the raid delay, then for the raid thank-you if one is being read aloud. Add Shoutout clip in the overlay editor to move the video. Until then it uses the default spot.</p>
+      <label>
+        Test channel
+        <input data-testid="shoutout-test-channel" value={channel} onChange={(event) => setChannel(event.target.value)} />
+      </label>
+      <button
+        type="button"
+        className="ghost"
+        data-testid="shoutout-test"
+        disabled={busy}
+        onClick={() => {
+          setStatus("");
+          void api()?.testShoutoutClip(channel).then((result) => {
+            setStatus(result.message);
+          }).catch((err: unknown) => {
+            setStatus(err instanceof Error ? err.message : "Could not play a test clip.");
+          });
+        }}
+      >
+        Play test clip
+      </button>
+      {status ? <p className="form-note" data-testid="shoutout-status">{status}</p> : null}
+    </>
+  );
+}
+
 export function BotLibrary(props: {
   state: BotSnapshot;
   busy: boolean;
@@ -242,9 +351,9 @@ export function BotLibrary(props: {
   return (
 <>
       {showTwitch ? (
-      <section className="bot-card">
-        <h3>Shoutout</h3>
-        <p className="form-note">Mods type !so name. A custom !so still works for everyone else.</p>
+      <section className="bot-card" data-testid="shoutouts">
+        <h3>Shoutouts</h3>
+        <p className="form-note">Type !so name, !so @name, a twitch.tv link, or !so as a reply. A clip from that channel plays on the overlay. Mods can type !stopclip. A custom !so still works for people who are not allowed to use this one.</p>
         <label>
           Shoutout line
           <textarea value={shoutout.template} onChange={(event) => setShoutout({ ...shoutout, template: event.target.value })} />
@@ -252,6 +361,24 @@ export function BotLibrary(props: {
         <CheckRow checked={shoutout.helix} disabled={busy} title="The bot account needs moderator:manage:shoutouts." onChange={(helix) => setShoutout({ ...shoutout, helix })}>
           Also send Twitch's own shoutout when the bot is a moderator.
         </CheckRow>
+        <p className="form-note">Who can use !so. The broadcaster always can. If nothing here is checked, only they can.</p>
+        <CheckRow checked={shoutout.audience.mods} disabled={busy} onChange={(mods) => setShoutout({ ...shoutout, audience: { ...shoutout.audience, mods } })}>
+          Mods
+        </CheckRow>
+        <CheckRow checked={shoutout.audience.vips} disabled={busy} onChange={(vips) => setShoutout({ ...shoutout, audience: { ...shoutout.audience, vips } })}>
+          VIPs
+        </CheckRow>
+        <CheckRow checked={shoutout.audience.subscribers} disabled={busy} onChange={(subscribers) => setShoutout({ ...shoutout, audience: { ...shoutout.audience, subscribers } })}>
+          Subscribers
+        </CheckRow>
+        <CheckRow checked={shoutout.audience.followers} disabled={busy} onChange={(followers) => setShoutout({ ...shoutout, audience: { ...shoutout.audience, followers } })}>
+          Followers
+        </CheckRow>
+        <CheckRow checked={shoutout.audience.everyone} disabled={busy} onChange={(everyone) => setShoutout({ ...shoutout, audience: { ...shoutout.audience, everyone } })}>
+          Everyone
+        </CheckRow>
+        <p className="form-note">A viewer can use !so when any checked group includes them. Followers asks Twitch if that viewer follows, which needs moderator:read:followers. If that permission is missing, the shoutout says so instead of assuming they do not follow.</p>
+        <ShoutoutClipFields busy={busy} />
         <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.botSaveExtras({ shoutout }))}>
           Save shoutout
         </button>

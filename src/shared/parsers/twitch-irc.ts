@@ -184,8 +184,15 @@ function messageFrom(input: {
   const segments = body ? segmentsFromEmotes(body, input.tags.emotes) : [];
   const timestamp = Number(input.tags["tmi-sent-ts"]);
   const noticeKind = classifyIrcNotice(input.command, input.tags);
+  const noticeId = input.command === "USERNOTICE" ? (input.tags["msg-id"] || "").toLowerCase() : "";
   const bits = Number(input.tags.bits);
-  const amount = noticeKind === "cheer" && Number.isInteger(bits) && bits > 0 ? `${bits} bits` : undefined;
+  const raidViewers = noticeId === "raid" ? Number(input.tags["msg-param-viewerCount"]) : 0;
+  const amount = noticeKind === "cheer" && Number.isInteger(bits) && bits > 0
+    ? `${bits} bits`
+    : noticeId === "raid" && Number.isInteger(raidViewers) && raidViewers > 0
+      ? `${raidViewers} viewers`
+      : undefined;
+  const replyLogin = (input.tags["reply-parent-user-login"] || "").replace(/^@/, "").toLowerCase();
   return {
     id: input.tags.id || `twitch-${login}-${timestamp || Date.now()}-${hashText(plain)}`,
     platform: "twitch",
@@ -200,6 +207,8 @@ function messageFrom(input: {
     timestamp: Number.isFinite(timestamp) && timestamp > 0 ? timestamp : Date.now(),
     kind,
     notice,
+    ...(noticeId ? { noticeId } : {}),
+    ...(replyLogin ? { replyLogin } : {}),
     ...(noticeKind ? { noticeKind } : {}),
     ...(amount ? { amount } : {}),
   };

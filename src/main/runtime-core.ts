@@ -52,6 +52,7 @@ import { redactError } from "../shared/redact";
 import type { LiveReadingsService } from "./live-readings-service";
 
 export class RuntimeCore {
+  protected readonly fetchImpl: typeof fetch = fetch;
   readonly settings: SettingsStore;
   readonly log: Logger;
   readonly version: string;
@@ -101,6 +102,7 @@ export class RuntimeCore {
     fetchImpl?: typeof fetch;
   }) {
     this.version = deps.version ?? "0.24.0";
+    this.fetchImpl = deps.fetchImpl ?? fetch;
     this.log = new Logger(path.join(deps.dir, "logs", brand.logFile));
     this.youtubeSend = youtubeDesk(deps.dir, { log: this.log, fetchImpl: deps.fetchImpl });
     this.youtubeSend.setOnChange(() => this.publishYoutubeSend());

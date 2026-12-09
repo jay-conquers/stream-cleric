@@ -32,6 +32,8 @@ export interface NormalizedChatMessage {
   text: string;
   publishedAt: number;
   user: NormalizedChatUser;
+  /** Login of the message this one replies to, when the platform sent one. */
+  replyLogin?: string;
 }
 
 export interface PlatformLiveStatus {

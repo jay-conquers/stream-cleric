@@ -38,6 +38,8 @@ function pageTemplate(prefix: string): string {
   const soundPath = overlayAsset(prefix, "/overlay/action-sound/");
   const timerSoundPath = overlayAsset(prefix, "/overlay/timer-sound/");
   const socketPath = overlayAsset(prefix, "/ws/alerts");
+  const shoutoutPrefix = overlayAsset(prefix, "/overlay/shoutout-clip/");
+  const shoutoutDone = overlayAsset(prefix, "/overlay/shoutout-clip/done");
   const fontList = overlayAsset(prefix, "/overlay/fonts");
   const fontPrefix = overlayAsset(prefix, "/overlay/font/");
   const script = renderOverlay("alerts", {
@@ -52,6 +54,8 @@ function pageTemplate(prefix: string): string {
     scTokenSoundPath: JSON.stringify(soundPath),
     scTokenTimerSoundPath: JSON.stringify(timerSoundPath),
     scTokenSocketPath: JSON.stringify(socketPath),
+    scTokenShoutoutPrefix: JSON.stringify(shoutoutPrefix),
+    scTokenShoutoutDone: JSON.stringify(shoutoutDone),
   });
   return `<!doctype html>
 <html lang="en">
@@ -65,6 +69,10 @@ function pageTemplate(prefix: string): string {
     audio { display: none; }
     .action-clip { display: none; position: absolute; left: 50%; top: 16%; width: 40%; height: 40%; object-fit: contain; transform: translateX(-50%); background: transparent; }
     .action-caption { position: absolute; left: 50%; bottom: 10%; width: 70%; transform: translateX(-50%); color: #fff; font: 600 42px ${DEFAULT_FONT}; text-align: center; text-shadow: 0 2px 6px #000; }
+    #shoutout-stage { display: none; position: absolute; left: 50%; top: 12%; width: 640px; height: 420px; transform: translateX(-50%); z-index: 6; pointer-events: none; background: transparent; }
+    #shoutout-stage video, #shoutout-stage iframe { display: block; width: 100%; height: calc(100% - 84px); border: 0; background: #16161a; object-fit: contain; }
+    .shoutout-card { margin-top: 8px; padding: 8px 12px; background: #1c1c1f; color: #f4f4f5; border: 1px solid #3a3a40; border-radius: 8px; text-align: center; font: 600 18px ${DEFAULT_FONT}; line-height: 1.3; }
+    .shoutout-channel, .shoutout-title { font-weight: 500; color: #c8c8d0; font-size: 15px; }
   </style>
 </head>
 <body>

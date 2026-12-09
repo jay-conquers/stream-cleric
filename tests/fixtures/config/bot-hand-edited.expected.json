@@ -173,7 +173,8 @@
   },
   "shoutout": {
     "template": "Go follow {target} at twitch.tv/{target}! They were last playing {game}.",
-    "helix": true
+    "helix": true,
+    "audience": { "mods": true, "vips": false, "subscribers": false, "followers": false, "everyone": false }
   },
   "hooks": [
     {

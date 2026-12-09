@@ -50,6 +50,39 @@ describe("bot commands, filters, and variables", () => {
     expect(second.say).toEqual([]);
   });
 
+  it("shouts out a link, a reply, and a VIP when that option is on", () => {
+    const data = file();
+    const memory = emptyMemory();
+    const link = decideChat(data, memory, line("!so https://twitch.tv/Other", ["everyone", "mod"]), 1_000, facts, "bot");
+    expect(link.lookup).toEqual({ kind: "shoutout", login: "other" });
+    const reply = decideChat(data, memory, { ...line("!so", ["everyone", "broadcaster"]), replyLogin: "guest" }, 1_000, facts, "bot");
+    expect(reply.lookup).toEqual({ kind: "shoutout", login: "guest" });
+    expect(decideChat(data, memory, line("!so ace", ["everyone", "vip"]), 1_000, facts, "bot").lookup).toBeNull();
+    const vips = file({
+      shoutout: { ...defaultBotFile().shoutout, audience: { mods: true, vips: true, subscribers: false, followers: false, everyone: false } },
+    });
+    expect(decideChat(vips, emptyMemory(), line("!so ace", ["everyone", "vip"]), 1_000, facts, "bot").lookup).toEqual({
+      kind: "shoutout",
+      login: "ace",
+    });
+    const followers = file({
+      shoutout: { ...defaultBotFile().shoutout, audience: { mods: false, vips: false, subscribers: false, followers: true, everyone: false } },
+    });
+    expect(decideChat(followers, emptyMemory(), line("!so ace", ["everyone"]), 1_000, facts, "bot").lookup).toEqual({
+      kind: "shoutout",
+      login: "ace",
+      followerId: "7",
+    });
+    const subs = file({
+      shoutout: { ...defaultBotFile().shoutout, audience: { mods: false, vips: false, subscribers: true, followers: false, everyone: false } },
+    });
+    expect(decideChat(subs, emptyMemory(), line("!so ace", ["everyone", "sub"]), 1_000, facts, "bot").lookup).toEqual({
+      kind: "shoutout",
+      login: "ace",
+    });
+    expect(decideChat(subs, emptyMemory(), line("!so ace", ["everyone", "vip"]), 1_000, facts, "bot").lookup).toBeNull();
+  });
+
   it("enforces user level, links, blacklist, and permit", () => {
     const data = file({
       filters: {

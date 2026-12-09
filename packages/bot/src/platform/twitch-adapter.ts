@@ -2,7 +2,7 @@ import { brand } from "../../../../src/shared/brand.ts";
 import type { BotPlatform, HookSubject, LoginPromptView, PlatformAccountCard, PlatformFacts } from "../../../../src/shared/platform/bot-platform.ts";
 import { normalizeTwitchChatFields } from "../../../../src/shared/platform/normalize.ts";
 import type { NormalizedChatMessage, PlatformCapabilities, PlatformLiveStatus } from "../../../../src/shared/platform/types.ts";
-import type { ChatLine, ShoutoutSettings } from "../model.ts";
+import { defaultShoutout, type ChatLine, type ShoutoutSettings } from "../model.ts";
 import type { BotTokens } from "../store.ts";
 import { chatSubscription, HelixBot, parseChatFrame } from "../twitch.ts";
 import { TwitchSession } from "./twitch-session.ts";
@@ -70,7 +70,7 @@ export class TwitchChatPlatform implements BotPlatform {
       saveBotTokens: deps.saveBotTokens ?? noop,
       clearBotTokens: deps.clearBotTokens ?? noop,
       validate: deps.validate ?? (async () => ({ login: "", userId: "", scopes: [] })),
-      shoutout: deps.shoutout ?? (() => ({ template: "", helix: false })),
+      shoutout: deps.shoutout ?? (() => defaultShoutout()),
       log: deps.log,
       pushLog: deps.pushLog ?? noop,
       productName: deps.productName ?? (() => brand.displayName),
@@ -105,6 +105,10 @@ export class TwitchChatPlatform implements BotPlatform {
 
   builtinLookup(kind: "followage" | "accountage" | "shoutout", login: string, speakerName: string): Promise<string> {
     return this.session.builtinLookup(kind, login, speakerName);
+  }
+
+  speakerFollows(userId: string): Promise<"yes" | "no" | "scope" | "unknown"> {
+    return this.session.speakerFollows(userId);
   }
 
   hookSubject(): HookSubject {
@@ -271,5 +275,6 @@ function fromLine(line: ChatLine, channelId: string): NormalizedChatMessage {
     login: line.login,
     displayName: line.displayName,
     roles: line.roles,
+    ...(line.replyLogin ? { replyLogin: line.replyLogin } : {}),
   });
 }

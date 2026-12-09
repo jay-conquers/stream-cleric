@@ -539,7 +539,7 @@ describe("bot state and editing", () => {
     const extras = readJson(dir, "bot.json");
     expect(extras.thanks.raid).toEqual({ enabled: true, template: "raid {user}" });
     expect(extras.thanks.follow).toEqual({ enabled: false, template: "Thanks for the follow, {user}!" });
-    expect(extras.shoutout).toEqual({ template: "SO {target}", helix: false });
+    expect(extras.shoutout).toEqual({ template: "SO {target}", helix: false, audience: { mods: true, vips: false, subscribers: false, followers: false, everyone: false } });
   });
 
   it("imports and exports the bot config, including StreamElements JSON", async () => {

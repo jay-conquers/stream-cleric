@@ -19,6 +19,7 @@ type Desk = Pick<
   | "skip"
   | "clearQueue"
   | "setAlertVolume"
+  | "setShoutoutVolume"
 >;
 
 function signedOut(): AuthState {
@@ -38,6 +39,7 @@ function desk(patch: Partial<Desk> = {}): Desk {
     skip: () => SNAP,
     clearQueue: () => SNAP,
     setAlertVolume: async () => SNAP,
+    setShoutoutVolume: async () => 1,
     ...patch,
   };
 }

@@ -106,7 +106,8 @@ function layoutFrames(prefix: string, layout: ResolvedLayout, editor = false): s
   const chatSrc = chat && !chat.hidden ? ` src="${src}"` : "";
   const alerts = layout.widgets.find((widget) => widget.type === "builtin.alerts");
   const alertsOutline = editor ? `<div id="alerts-outline" style="${frameStyle(alerts)}"></div>` : "";
-  return `<iframe id="chat-frame" title="Chat" data-src="${src}"${chatSrc} allow="autoplay" style="${frameStyle(chat)}"></iframe><div id="speech-frame" style="${frameStyle(speech)}"></div>${alertsOutline}<div id="layout-widgets"></div>`;
+  const shoutout = layout.widgets.find((widget) => widget.type === "builtin.shoutout");
+  return `<iframe id="chat-frame" title="Chat" data-src="${src}"${chatSrc} allow="autoplay" style="${frameStyle(chat)}"></iframe><div id="speech-frame" style="${frameStyle(speech)}"></div><div id="shoutout-frame" style="${frameStyle(shoutout)}"></div>${alertsOutline}<div id="layout-widgets"></div>`;
 }
 
 function frameStyle(widget: ResolvedWidget | undefined): string {

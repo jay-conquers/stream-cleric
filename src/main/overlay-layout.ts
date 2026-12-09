@@ -277,6 +277,9 @@ export class OverlayLayouts {
     if (!resolved) throw new Error("The layout file has no active layout.");
     const problem = addWidgetProblem(type, resolved.widgets.length);
     if (problem) throw new Error(problem);
+    if (type === "builtin.shoutout" && resolved.widgets.some((item) => item.type === "builtin.shoutout")) {
+      throw new Error("This layout already has a shoutout clip.");
+    }
     if (!isLibraryWidget(type)) throw new Error("That widget is not in this library.");
     const next = structuredClone(loaded);
     const layout = next.layouts.find((item) => item.id === next.activeId);

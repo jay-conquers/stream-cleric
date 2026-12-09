@@ -383,7 +383,7 @@ function checkLayoutMap(files: ReadonlyMap<string, Buffer>, appVersion: string):
   if (packageCount > MAX_PACKAGE_WIDGETS) throw new Error(`That layout has ${packageCount} package widgets. The limit is ${MAX_PACKAGE_WIDGETS}.`);
   const singletons = new Map<string, number>();
   for (const widget of widgets) {
-    if (!BUILTINS.has(String(widget.type)) || !["builtin.chat", "builtin.alerts", "builtin.speech"].includes(String(widget.type))) continue;
+    if (!BUILTINS.has(String(widget.type)) || !["builtin.chat", "builtin.alerts", "builtin.speech", "builtin.shoutout"].includes(String(widget.type))) continue;
     singletons.set(String(widget.type), (singletons.get(String(widget.type)) ?? 0) + 1);
   }
   for (const [type, count] of singletons) {

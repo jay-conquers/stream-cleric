@@ -11,6 +11,8 @@ import type { ActionSayPlatform } from "../shared/action-say.ts";
 import type { EventSocketFrame } from "../shared/event-frame";
 import { MCP_RECENT_CAP } from "../shared/mcp";
 import { addGift, amountAllows, audienceAllows, giftLine, parseTtsChatCommand, renderEventLine, shouldSpeakEvent, triggerAllowed, type GiftBatch } from "../shared/tts-builtin";
+import type { ShoutoutClipState } from "../shared/shoutout-play";
+import { ShoutoutClips } from "./shoutout-clips";
 import { readOverlayLayout } from "./overlay-layout";
 import { ActionDeskService } from "./action-desk-service";
 import { ChatDeskService } from "./chat-desk-service";
@@ -179,6 +181,50 @@ export class RuntimeChat extends RuntimeCore {
     log: this.log,
     seam: this.askBoard,
   });
+  protected readonly shoutouts = new ShoutoutClips({
+    dir: () => path.dirname(this.settings.file),
+    files: this.host.files,
+    helix: this.helix,
+    server: this.server,
+    log: this.log,
+    fetchImpl: this.fetchImpl,
+    audience: () => this.host.bot?.snapshot()?.shoutout.audience ?? { mods: true, vips: false, subscribers: false, followers: false, everyone: false },
+    follows: async (userId: string) => {
+      const auth = this.auth.state();
+      if (!auth.scopes.includes("moderator:read:followers")) return "scope";
+      const broadcasterId = await this.twitchBroadcasterId();
+      if (!broadcasterId) return "unknown";
+      return this.helix.userFollows(broadcasterId, userId);
+    },
+    raidDelaySec: () => this.host.chat?.readTts().raidDelaySec ?? 0,
+    expectRaidSpeech: () => {
+      const settings = this.host.chat?.readTts();
+      if (!settings) return false;
+      return shouldSpeakEvent({
+        kind: "raid",
+        platform: "twitch",
+        youtubeLive: this.status.youtube.state === "live",
+        enabled: settings.events && settings.eventKinds.includes("raid"),
+        platforms: settings.triggerPlatforms.raid,
+      });
+    },
+  });
+
+  shoutoutClipState(): ShoutoutClipState {
+    return this.shoutouts.state();
+  }
+
+  saveShoutoutClips(patch: unknown): Promise<ShoutoutClipState> {
+    return this.shoutouts.save(patch);
+  }
+
+  testShoutoutClip(login: string): { ok: boolean; message: string } {
+    return this.shoutouts.test(login);
+  }
+
+  stopShoutoutClip(): void {
+    this.shoutouts.stop();
+  }
 
   async sendChat(text: string, destinations?: { twitch?: boolean; youtube?: boolean; kick?: boolean }): Promise<void> {
     return this.chatDesk.sendChat(text, destinations);
@@ -229,6 +275,7 @@ export class RuntimeChat extends RuntimeCore {
 
   protected acceptChat(message: ChatMessage): void {
     if (!isPlatformEnabled(this.settings.load().platforms, message.platform)) return;
+    this.shoutouts.offer(message);
     if (message.platform === "twitch" && message.noticeKind === "follow") this.readings().noteFollow();
     this.rememberChatter(message);
     const feed = this.settings.load().feed;

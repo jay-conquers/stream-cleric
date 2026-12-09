@@ -34,15 +34,31 @@ export interface BotCommand {
   platforms: PlatformTarget;
 }
 
+/** Who, besides the broadcaster, may use !so. Each box is independent. */
+export interface ShoutoutAudience {
+  mods: boolean;
+  vips: boolean;
+  subscribers: boolean;
+  followers: boolean;
+  everyone: boolean;
+}
+
 export interface ShoutoutSettings {
   template: string;
   /** Try Helix Send a Shoutout when the token has moderator:manage:shoutouts. */
   helix: boolean;
+  /** Checked groups may use !so. The broadcaster always can. */
+  audience: ShoutoutAudience;
 }
 
 export interface HelixLookup {
   kind: "followage" | "accountage" | "shoutout";
   login: string;
+  /**
+   * Chatter who must follow this channel before the shoutout runs.
+   * Set only when no other checked group already includes them.
+   */
+  followerId?: string;
 }
 
 /** When a timer is allowed to post. "both" uses the live schedule and the offline schedule separately. */
@@ -161,6 +177,8 @@ export interface ChatLine {
   displayName: string;
   text: string;
   roles: UserLevel[];
+  /** Login of the message this one replies to, when Twitch sent one. */
+  replyLogin?: string;
 }
 
 export interface BotDecision {
@@ -209,5 +227,6 @@ export function defaultShoutout(): ShoutoutSettings {
   return {
     template: "Go follow {target} at twitch.tv/{target}! They were last playing {game}.",
     helix: true,
+    audience: { mods: true, vips: false, subscribers: false, followers: false, everyone: false },
   };
 }

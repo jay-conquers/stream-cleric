@@ -129,7 +129,7 @@ describe("bot http api", () => {
     expect((await post("/api/timers", { name: "plug", message: "follow" })).json.timers[0]).toMatchObject({ name: "plug", messages: ["follow"] });
     expect((await post("/api/timers/delete", { id: "plug" })).json.timers).toEqual([]);
     expect((await post("/api/filters", { permitSec: 120 })).json.filters.permitSec).toBe(120);
-    expect((await post("/api/extras", { shoutout: { template: "SO {target}" } })).json.shoutout).toEqual({ template: "SO {target}", helix: true });
+    expect((await post("/api/extras", { shoutout: { template: "SO {target}" } })).json.shoutout).toEqual({ template: "SO {target}", helix: true, audience: { mods: true, vips: false, subscribers: false, followers: false, everyone: false } });
     const hooked = await post("/api/hooks", { name: "reader", trigger: "ask", url: "https://hooks.example/in", secret: "hook-SECRET", reply: "chat" });
     expect(hooked.json.hooks[0]).toMatchObject({ id: "reader", secret: "", secretSet: true });
     expect(hooked.text).not.toContain("hook-SECRET");
@@ -274,7 +274,7 @@ describe("mod portal", () => {
     expect((await call(port, { method: "POST", path: "/portal/api/hooks/test", headers: session, body: { id: "reader" } })).status).toBe(403);
     expect((await call(port, { method: "POST", path: "/portal/api/timers", headers: session, body: { name: "plug", message: "follow" } })).json.timers[0]).toMatchObject({ name: "plug" });
     expect((await call(port, { method: "POST", path: "/portal/api/filters", headers: session, body: { permitSec: 90 } })).json.filters.permitSec).toBe(90);
-    expect((await call(port, { method: "POST", path: "/portal/api/extras", headers: session, body: { shoutout: { template: "SO {target}" } } })).json.shoutout).toEqual({ template: "SO {target}", helix: true });
+    expect((await call(port, { method: "POST", path: "/portal/api/extras", headers: session, body: { shoutout: { template: "SO {target}" } } })).json.shoutout).toEqual({ template: "SO {target}", helix: true, audience: { mods: true, vips: false, subscribers: false, followers: false, everyone: false } });
     expect((await call(port, { method: "POST", path: "/portal/api/commands/delete", headers: session, body: { id: "modcmd" } })).json.commands).toEqual([]);
     expect((await call(port, { method: "POST", path: "/portal/api/timers/delete", headers: session, body: { id: "plug" } })).json.timers).toEqual([]);
     expect((await call(port, { method: "POST", path: "/portal/api/import/config", headers: session, body: {} })).status).toBe(404);

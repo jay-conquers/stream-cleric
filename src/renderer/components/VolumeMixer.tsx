@@ -18,6 +18,7 @@ export function VolumeMixer({
 }) {
   const [speech, setSpeech] = useState(100);
   const [sounds, setSounds] = useState(100);
+  const [clips, setClips] = useState(100);
   const [speechReady, setSpeechReady] = useState(false);
 
   useEffect(() => {
@@ -27,6 +28,9 @@ export function VolumeMixer({
     }).catch(() => undefined);
     void api()?.soundTimersState?.().then((state) => {
       if (state) setSounds(Math.round(state.volume * 100));
+    }).catch(() => undefined);
+    void api()?.shoutoutClipState?.().then((state) => {
+      setClips(Math.round(state.volume * 100));
     }).catch(() => undefined);
   }, []);
 
@@ -59,6 +63,16 @@ export function VolumeMixer({
           void api()?.saveSoundTimerAudio({ volume: next / 100 });
         }}
       />
+      <MixerSlider
+        label="Shoutout clips"
+        testId="mixer-shoutouts"
+        value={clips}
+        onCommit={(next) => {
+          setClips(next);
+          void api()?.saveShoutoutVolume(next / 100);
+        }}
+      />
+      <p className="form-note">The official Twitch player can't use this slider.</p>
     </div>
   );
 }
