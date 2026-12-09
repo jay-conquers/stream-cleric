@@ -2,7 +2,7 @@ import path from "node:path";
 import type { Appearance } from "../shared/appearance";
 import { brand, readBrandEnv } from "../shared/brand";
 import { defaultOptionalNotices, type OptionalCountNotices } from "../shared/optional-counts";
-import { chatFeedConnected, SessionChatters, type ChatterName } from "../shared/mentions";
+import { chatFeedConnected, SessionChatters } from "../shared/mentions";
 import { filterEnabled, isPlatformEnabled } from "../shared/platform/selection";
 import type { DeskPlatform } from "../shared/platform/desk";
 import { PlatformRegistry } from "../shared/platform/registry";
@@ -24,7 +24,7 @@ import { OverlayServer } from "./server";
 import { SettingsStore } from "./settings";
 import type { RedeemSnapshot } from "../shared/redeems";
 import { overlayEndpoint } from "../shared/overlay-address";
-import { streamLiveFlags, type StreamLiveFlags } from "../shared/app-update";
+import type { StreamLiveFlags } from "../shared/app-update";
 import { deskLiveSignals, soundTimersShouldRun } from "../shared/sound-timers";
 import { DeskHost } from "./desk-host";
 import { defaultChatOverlayFile } from "../shared/chat-overlay";
@@ -48,6 +48,7 @@ import { overlayLayoutActive } from "./overlay-layout";
 import type { LiveFact } from "../shared/live-feed";
 import { LIVE_STALE_MS } from "../shared/live-snapshot";
 import { redactError } from "../shared/redact";
+import type { LiveReadingsService } from "./live-readings-service";
 
 export class RuntimeCore {
   readonly settings: SettingsStore;
@@ -75,8 +76,8 @@ export class RuntimeCore {
   protected twitchFollowers: number | null = null;
   protected streamTimer: NodeJS.Timeout | null = null;
   protected youtubeViewersHeld: Extract<LiveFact, { type: "youtube-viewers"; ok: true }> | null = null;
-  protected youtubeSubscribersHeld: number | null = null;
-  protected viewerTimer: NodeJS.Timeout | null = null;
+  /** Set while the chat runtime is constructing, before any poll runs. */
+  protected liveReadings: LiveReadingsService | null = null;
   protected readonly modLog: ModAction[] = [];
   protected scopeNoted = false;
   /** True only while channel.cheer is subscribed. IRC cheers fill in until then. */
@@ -86,8 +87,6 @@ export class RuntimeCore {
   protected lastAlertAt: number | null = null;
   protected lastSend = 0;
   protected readonly session = new SessionChatters();
-  protected listedTwitch: ChatterName[] = [];
-  protected chatterTimer: NodeJS.Timeout | null = null;
   protected broadcasterCache: { login: string; id: string } | null = null;
   protected sender: ((event: AppEvent) => void) | null = null;
   protected hooks: { alwaysOnTop?: (value: boolean) => void; appearance?: (value: Appearance) => void; live?: () => void } = {};
@@ -332,7 +331,7 @@ export class RuntimeCore {
       chatters: () => ({
         id: "twitch",
         label: "Twitch",
-        listed: this.listedTwitch,
+        listed: this.readings().listed(),
         session: this.session.list("twitch"),
       }),
       mentionsOpen: () => this.twitchOn() && this.settings.load().sendTargets.twitch && chatFeedConnected(this.status.twitch.state),
@@ -397,30 +396,22 @@ export class RuntimeCore {
     this.hooks = hooks;
   }
 
-  private obsOutput: { streaming: boolean; recording: boolean } | null = null;
-
   /** Twitch, YouTube, Kick, and a connected OBS stream or recording. */
   desktopLiveFlags(): StreamLiveFlags {
-    return streamLiveFlags({
-      twitchLive: this.stream?.live === true,
-      youtubeState: this.status.youtube.state,
-      kickLive: this.kick.snapshot().live === true,
-      obs: this.obsOutput,
-    });
+    return this.readings().flags();
   }
 
   /** The OBS socket reported stream and record status. Null means it is not connected. */
   noteObsOutput(output: { streaming: boolean; recording: boolean } | null): void {
-    const previous = this.obsOutput;
-    this.obsOutput = output;
-    this.pushLive(output
-      ? { type: "obs-output", streaming: output.streaming, recording: output.recording }
-      : { type: "obs-clear" });
-    if (previous?.streaming === output?.streaming && previous?.recording === output?.recording) return;
-    this.hooks.live?.();
+    this.readings().noteObs(output);
   }
 
   private liveSink: ((fact: LiveFact) => void) | null = null;
+
+  protected readings(): LiveReadingsService {
+    if (!this.liveReadings) throw new Error("Live readings are not ready.");
+    return this.liveReadings;
+  }
 
   protected pushLive(fact: LiveFact): void {
     this.liveSink?.(fact);
@@ -440,12 +431,14 @@ export class RuntimeCore {
     if (this.youtubeViewersHeld && now - this.youtubeViewersHeld.now < LIVE_STALE_MS) {
       this.pushLive(this.youtubeViewersHeld);
     }
-    if (this.youtubeSubscribersHeld !== null) {
-      this.pushLive({ type: "youtube-subscribers", count: this.youtubeSubscribersHeld });
+    const subscribers = this.readings().subscribersHeldCount();
+    if (subscribers !== null) {
+      this.pushLive({ type: "youtube-subscribers", count: subscribers });
     }
     this.pushKick();
-    if (this.obsOutput) {
-      this.pushLive({ type: "obs-output", streaming: this.obsOutput.streaming, recording: this.obsOutput.recording });
+    const obs = this.readings().obs();
+    if (obs) {
+      this.pushLive({ type: "obs-output", streaming: obs.streaming, recording: obs.recording });
     }
   }
 
@@ -495,7 +488,7 @@ export class RuntimeCore {
 
   protected forgetYoutubeCounts(): void {
     this.youtubeViewersHeld = null;
-    this.youtubeSubscribersHeld = null;
+    this.readings().clearSubscribers();
   }
 
   protected pushYoutube(): void {
