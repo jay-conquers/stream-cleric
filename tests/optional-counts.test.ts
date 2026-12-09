@@ -1,8 +1,12 @@
 import fs from "node:fs";
-import { describe, expect, it } from "vitest";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createYoutubeAuthRequest, YOUTUBE_OAUTH_SCOPE } from "../src/shared/platform/youtube-oauth";
 import { missingScopes, REQUIRED_SCOPES } from "../src/shared/scopes";
 import { countEditorNote } from "../src/renderer/components/OptionalCountPrompt";
+import { ConfigGuard } from "../src/shared/config-guard";
+import type { LiveFact } from "../src/shared/live-feed";
 import {
   OPTIONAL_COUNT_MS,
   TWITCH_SUBS_ALLOW,
@@ -21,7 +25,10 @@ import {
   twitchDeviceScopes,
   youtubeAuthScopes,
   youtubeTokenAcceptable,
+  type OptionalCountSettings,
 } from "../src/shared/optional-counts";
+import type { AuthState } from "../src/shared/types";
+import { OptionalCountService, type OptionalCountDeps } from "../src/main/optional-count-service";
 
 const SUBSCRIPTION = {
   total: 4,
@@ -129,9 +136,16 @@ describe("optional counts", () => {
     expect(start).not.toContain("allowOptionalCount");
     const chat = fs.readFileSync("src/main/runtime-chat.ts", "utf8");
     const sync = chat.slice(chat.indexOf("protected syncOptionalCounts"), chat.indexOf("protected resetYoutubeMembersRefusal"));
+    expect(sync).toContain("optionalCounts.sync()");
     expect(sync).not.toContain("auth.login");
     expect(sync).not.toContain("allowMembers");
     expect(sync).not.toContain("connectDesk");
+    const service = fs.readFileSync("src/main/optional-count-service.ts", "utf8");
+    const body = service.slice(service.indexOf("sync(): void"), service.indexOf("resetYoutubeRefusal(): void"));
+    expect(body).not.toContain("auth.login");
+    expect(body).not.toContain("allowMembers");
+    expect(body).not.toContain("connectDesk");
+    expect(body).not.toContain(".login(");
     const confirm = fs.readFileSync("src/renderer/components/OverlayPackageConfirm.tsx", "utf8");
     expect(confirm).not.toContain("allowOptionalCount");
     expect(confirm).not.toContain(TWITCH_SUBS_ALLOW);
@@ -147,3 +161,161 @@ describe("optional counts", () => {
     expect(accounts.match(/allowOptionalCount/g)).toHaveLength(1);
   });
 });
+
+describe("optional count service", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("stays quiet until a count is on and the token already has the scope", async () => {
+    const box = harness();
+    box.service.sync();
+    await flush();
+    expect(box.subscriberTotal).not.toHaveBeenCalled();
+    expect(box.channelMembers).not.toHaveBeenCalled();
+    expect(box.facts).toEqual([]);
+
+    box.counts.twitchSubs = true;
+    box.service.sync();
+    await flush();
+    expect(box.subscriberTotal).not.toHaveBeenCalled();
+
+    box.auth = signedIn([TWITCH_SUBS_SCOPE]);
+    box.twitchOn = false;
+    box.service.sync();
+    await flush();
+    expect(box.subscriberTotal).not.toHaveBeenCalled();
+  });
+
+  it("reads the subscriber total once an hour and drops a result from a stopped poll", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const box = harness();
+    box.counts.twitchSubs = true;
+    box.auth = signedIn([TWITCH_SUBS_SCOPE]);
+    let release: (read: { kind: "ok"; count: number }) => void = () => undefined;
+    box.subscriberTotal.mockImplementation(() => new Promise((resolve) => {
+      release = resolve;
+    }));
+    box.service.sync();
+    await flush();
+    expect(box.subscriberTotal).toHaveBeenCalledTimes(1);
+    expect(box.subscriberTotal).toHaveBeenCalledWith("42");
+
+    box.counts.twitchSubs = false;
+    box.service.sync();
+    release({ kind: "ok", count: 9 });
+    await flush();
+    expect(box.facts).toEqual([{ type: "twitch-subs", clear: true }]);
+
+    box.counts.twitchSubs = true;
+    box.subscriberTotal.mockResolvedValue({ kind: "ok", count: 4 });
+    box.service.sync();
+    await flush();
+    expect(box.facts).toContainEqual({ type: "twitch-subs", count: 4 });
+    const calls = box.subscriberTotal.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(OPTIONAL_COUNT_MS);
+    await flush();
+    expect(box.subscriberTotal.mock.calls.length).toBe(calls + 1);
+    expect(JSON.stringify(box.logLines)).not.toContain("caster");
+    expect(JSON.stringify(box.logLines)).toContain("4");
+  });
+
+  it("stops after a YouTube refusal and tries once more after Allow clears it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const box = harness();
+    box.counts.youtubeMembers = true;
+    box.youtubeScopes = [YOUTUBE_MEMBERS_SCOPE];
+    box.channelMembers.mockResolvedValue({ status: "refused" });
+    box.service.sync();
+    await flush();
+    expect(box.channelMembers).toHaveBeenCalledTimes(1);
+    expect(box.facts).toContainEqual({ type: "youtube-members", clear: true });
+    expect(box.service.notices().youtube).toBe("error");
+
+    await vi.advanceTimersByTimeAsync(OPTIONAL_COUNT_MS);
+    await flush();
+    expect(box.channelMembers).toHaveBeenCalledTimes(1);
+
+    box.service.resetYoutubeRefusal();
+    expect(box.service.notices().youtube).toBe("error");
+    box.channelMembers.mockResolvedValue({ status: "ok", count: 6 });
+    box.service.sync();
+    await flush();
+    expect(box.channelMembers).toHaveBeenCalledTimes(2);
+    expect(box.facts).toContainEqual({ type: "youtube-members", count: 6 });
+    expect(box.service.notices().youtube).toBe("none");
+  });
+
+  it("clears a stale subscriber count on the third failed read", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const box = harness();
+    box.counts.twitchSubs = true;
+    box.auth = signedIn([TWITCH_SUBS_SCOPE]);
+    box.subscriberTotal.mockResolvedValue({ kind: "retry" });
+    box.service.sync();
+    await flush();
+    expect(box.service.notices().twitch).toBe("stale");
+    await vi.advanceTimersByTimeAsync(OPTIONAL_COUNT_MS);
+    await flush();
+    expect(box.service.notices().twitch).toBe("stale");
+    expect(box.facts.some((fact) => fact.type === "twitch-subs" && "clear" in fact)).toBe(false);
+    await vi.advanceTimersByTimeAsync(OPTIONAL_COUNT_MS);
+    await flush();
+    expect(box.subscriberTotal).toHaveBeenCalledTimes(3);
+    expect(box.facts).toContainEqual({ type: "twitch-subs", clear: true });
+    expect(box.service.notices().twitch).toBe("none");
+  });
+});
+
+function signedIn(scopes: string[]): AuthState {
+  return { loggedIn: true, login: "caster", userId: "42", scopes, missingScopes: [], clientIdSet: true };
+}
+
+async function flush(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+function harness() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-counts-"));
+  const counts: OptionalCountSettings = { twitchSubs: false, youtubeMembers: false };
+  const facts: LiveFact[] = [];
+  const logLines: unknown[] = [];
+  let auth = signedIn([]);
+  let twitchOn = true;
+  let youtubeScopes: string[] = [];
+  const subscriberTotal = vi.fn<OptionalCountDeps["subscriberTotal"]>();
+  const channelMembers = vi.fn<OptionalCountDeps["channelMembers"]>();
+  const service = new OptionalCountService({
+    counts: () => counts,
+    twitchOn: () => twitchOn,
+    youtubeOn: () => true,
+    auth: () => auth,
+    youtubeScopes: () => youtubeScopes,
+    subscriberTotal,
+    channelMembers,
+    configDir: () => dir,
+    files: new ConfigGuard(),
+    pushLive: (fact) => facts.push(fact),
+    emitNotices: () => undefined,
+    log: {
+      info: (_message, extra) => logLines.push(extra),
+      error: (_message, extra) => logLines.push(extra),
+    },
+  });
+  return {
+    service,
+    counts,
+    facts,
+    logLines,
+    subscriberTotal,
+    channelMembers,
+    get auth() { return auth; },
+    set auth(value: AuthState) { auth = value; },
+    get twitchOn() { return twitchOn; },
+    set twitchOn(value: boolean) { twitchOn = value; },
+    get youtubeScopes() { return youtubeScopes; },
+    set youtubeScopes(value: string[]) { youtubeScopes = value; },
+  };
+}
