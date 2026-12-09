@@ -17,8 +17,7 @@ describe("desk layout", () => {
     expect(css).toMatch(/\.chat-column \{[^}]*flex-direction:\s*column/s);
     expect(css).toMatch(/\.chat-column > \.feed-wrap \{[^}]*flex:\s*1 1 auto/s);
     expect(css).toMatch(/\.chat-column\.with-mod > \.mod-log \{[^}]*flex:\s*0 0 190px/s);
-    expect(css).toMatch(/\.chat-title \{[^}]*display:\s*flex/s);
-    expect(css).toMatch(/\.chat-title input \{[^}]*min-width:\s*0/s);
+    expect(css).not.toMatch(/\.chat-title/);
     expect(css).not.toMatch(/grid-template-rows:\s*minmax\(0,\s*1fr\)/);
   });
 
@@ -45,20 +44,18 @@ describe("desk layout", () => {
     const messages = [0, 1, 2, 3].map((index) => (
       `<article class="msg"><span class="platform twitch">T</span><div class="msg-main"><div class="msg-line"><span class="who">Ada</span><span class="body">Message ${index} stays in the main feed.</span></div></div><time>1:0${index} PM</time></article>`
     )).join("");
-    const title = `<form class="chat-title" data-testid="chat-title"><label>Title <input name="title" value="Evening desk — chat, raids, and a long stream title"></label><button type="submit" class="ghost">Update</button></form>`;
     const feed = `<div class="feed-wrap"><div class="feed">${messages}</div></div>`;
     const modlog = `<aside class="mod-log" data-testid="mod-log"><header><h2>Mod log</h2><span class="private-tag">Private</span></header><p class="count">No moderation actions yet.</p></aside>`;
     const toggle = `<div class="mod-toggle"><button type="button" class="text-button on">Hide mod log</button><span>Private to Stream Cleric.</span></div>`;
     const composer = `<form class="composer"><div class="composer-row"><textarea rows="2">Say something</textarea><button class="primary" type="button">Send</button></div></form>`;
-    const column = (mod: boolean, withTitle: boolean) => (
-      `<section class="stage"><div class="shell"><header class="topbar"><div class="topbar-main"><strong>Chat</strong></div></header><div class="workspace"><section class="${mod ? "chat-column with-mod" : "chat-column"}">${withTitle ? title : ""}${feed}${mod ? modlog : ""}${toggle}${composer}</section></div></div></section>`
+    const column = (mod: boolean) => (
+      `<section class="stage"><div class="shell"><header class="topbar"><div class="topbar-main"><strong>Chat</strong></div></header><div class="workspace"><section class="${mod ? "chat-column with-mod" : "chat-column"}">${feed}${mod ? modlog : ""}${toggle}${composer}</section></div></div></section>`
     );
     const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"><style>.stage{height:640px}.stage .shell{height:100%}</style></head><body>
 <header class="topbar" id="bar"><div class="topbar-main"><div class="brand"><div class="brand-copy"><strong class="brand-name">Stream Cleric</strong><span>examplechannel</span></div></div><div class="pills"><div id="twitch">${twitch}</div><div id="youtube">${youtube}</div></div><div class="top-actions"><button class="text-button on" type="button">Chat</button><button class="text-button" type="button">On stream</button><button class="text-button" type="button">Bot</button><button class="text-button" type="button">Channel</button></div></div></header>
 <div id="long-row" class="pills">${long}</div>
-<div id="with-mod">${column(true, true)}</div>
-<div id="no-mod">${column(false, true)}</div>
-<div id="no-title">${column(true, false)}</div>
+<div id="with-mod">${column(true)}</div>
+<div id="no-mod">${column(false)}</div>
 </body></html>`;
 
     const server = http.createServer((req, res) => {
@@ -112,18 +109,14 @@ describe("desk layout", () => {
           }
           const wrap = root.querySelector(".feed-wrap");
           const feed = root.querySelector(".feed");
-          const input = root.querySelector(".chat-title input");
           return {
             column: box(".chat-column"),
             title: box(".chat-title"),
             feed: box(".feed-wrap"),
             modlog: box(".mod-log"),
-            input: box(".chat-title input"),
-            update: box(".chat-title .ghost"),
             feedFillsWrap: wrap instanceof HTMLElement && feed instanceof HTMLElement
               ? Math.abs(feed.clientHeight - wrap.clientHeight) < 2
               : false,
-            titleFits: input instanceof HTMLInputElement ? input.scrollWidth <= input.clientWidth + 1 : false,
           };
         }
         function viewers(id: string) {
@@ -144,7 +137,6 @@ describe("desk layout", () => {
         return {
           withMod: region(document.querySelector("#with-mod")!),
           noMod: region(document.querySelector("#no-mod")!),
-          noTitle: region(document.querySelector("#no-title")!),
           twitch: viewers("twitch"),
           youtube: viewers("youtube"),
           long: viewers("long-row"),
@@ -152,37 +144,23 @@ describe("desk layout", () => {
       });
 
       const withMod = measured.withMod;
-      expect(withMod.title).not.toBeNull();
+      expect(withMod.title).toBeNull();
       expect(withMod.feed).not.toBeNull();
       expect(withMod.modlog).not.toBeNull();
       expect(withMod.column).not.toBeNull();
-      expect(withMod.title!.height).toBeLessThan(72);
-      expect(withMod.feed!.height).toBeGreaterThan(withMod.title!.height);
-      expect(withMod.feed!.height).toBeGreaterThan(180);
-      expect(withMod.feed!.top).toBeGreaterThanOrEqual(withMod.title!.bottom - 1);
+      expect(withMod.feed!.top).toBeLessThanOrEqual(withMod.column!.top + 2);
+      expect(withMod.feed!.height).toBeGreaterThan(220);
       expect(withMod.feed!.bottom).toBeLessThanOrEqual(withMod.modlog!.top + 1);
       expect(withMod.modlog!.height).toBeGreaterThanOrEqual(180);
       expect(withMod.modlog!.height).toBeLessThanOrEqual(200);
       expect(withMod.feedFillsWrap).toBe(true);
-      expect(withMod.titleFits).toBe(true);
-      expect(withMod.input!.width).toBeGreaterThan(400);
-      expect(withMod.input!.height).toBeLessThan(48);
-      expect(withMod.update!.left).toBeGreaterThan(withMod.input!.right - 1);
-      expect(withMod.update!.right).toBeLessThanOrEqual(withMod.column!.right + 1);
 
       const noMod = measured.noMod;
-      expect(noMod.title!.height).toBeLessThan(72);
+      expect(noMod.title).toBeNull();
       expect(noMod.feed!.height).toBeGreaterThan(300);
-      expect(noMod.feed!.top).toBeGreaterThanOrEqual(noMod.title!.bottom - 1);
+      expect(noMod.feed!.top).toBeLessThanOrEqual(noMod.column!.top + 2);
       expect(noMod.feedFillsWrap).toBe(true);
       expect(noMod.modlog).toBeNull();
-
-      const noTitle = measured.noTitle;
-      expect(noTitle.title).toBeNull();
-      expect(noTitle.feed!.top).toBeLessThanOrEqual(noTitle.column!.top + 2);
-      expect(noTitle.feed!.height).toBeGreaterThan(220);
-      expect(noTitle.modlog!.height).toBeGreaterThanOrEqual(180);
-      expect(noTitle.modlog!.height).toBeLessThanOrEqual(200);
 
       expect(measured.twitch).toMatchObject({ inside: true, word: "inline", channelEllipsis: false });
       expect(measured.twitch!.width).toBeGreaterThan(160);

@@ -609,24 +609,6 @@ export function App() {
       ) : (
         <div className="workspace">
           <section className={modOpen ? "chat-column with-mod" : "chat-column"}>
-            {stream?.title ? (
-              <form
-                className="chat-title"
-                data-testid="chat-title"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const input = event.currentTarget.elements.namedItem("title");
-                  const title = input instanceof HTMLInputElement ? input.value : stream.title;
-                  void api()?.updateStreams({ applyAll: true, title, edits: [] });
-                }}
-              >
-                <label>
-                  Title
-                  <input name="title" defaultValue={stream.title} />
-                </label>
-                <button type="submit" className="ghost">Update</button>
-              </form>
-            ) : null}
             <ChatFeed
               messages={messages}
               enabledIds={enabledIds}
