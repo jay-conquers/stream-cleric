@@ -7,26 +7,12 @@ import { isPlatformEnabled, type PlatformSelection } from "../shared/platform/se
 import { redactError } from "../shared/redact";
 import type { StreamEditRequest, StreamEditResult } from "../shared/stream-edit";
 import type { CategoryHit, ChatMessage, ModAction, StreamInfo, StreamUpdate } from "../shared/types";
-import { stoppedActionSay, type ActionSayPlatform } from "../shared/action-say.ts";
-import { actionsAreEnabled, readActionsDisk, writeActionsEnabled, writeActionsRules } from "./actions/file";
-import { ruleForTrigger } from "./actions/trigger";
-import { readAlertClip } from "./actions/alert-clip";
-import { actionSoundFrame } from "./actions/overlay-sound";
-import { readChatSoundFile } from "./chat-sound-file";
-import { overlayAlertMessage, type EventSocketFrame } from "../shared/event-frame";
+import type { ActionSayPlatform } from "../shared/action-say.ts";
+import type { EventSocketFrame } from "../shared/event-frame";
 import { MCP_RECENT_CAP } from "../shared/mcp";
-import { editorRule, planEditorTest } from "../shared/actions-form";
-import { alertClipKind } from "../shared/alert-media";
-import { placementBox, type VideoPlacement } from "../shared/redeems";
 import { addGift, amountAllows, audienceAllows, giftLine, parseTtsChatCommand, renderEventLine, shouldSpeakEvent, triggerAllowed, type GiftBatch } from "../shared/tts-builtin";
 import { readOverlayLayout } from "./overlay-layout";
-import { ActionRunner } from "./actions/runner";
-import { TipClient } from "./actions/tip-client";
-import { readBrandEnv, readBrandEnvFlag } from "../shared/brand";
-import { loadKickRelay } from "./kick/files";
-import { sendActionWebhook } from "./actions/webhook";
-import { loadBotLink } from "./bot-link";
-import { RemoteBot } from "./bot-remote";
+import { ActionDeskService } from "./action-desk-service";
 import { ChatDeskService } from "./chat-desk-service";
 import { LiveReadingsService } from "./live-readings-service";
 import type { OptionalCountNotices } from "../shared/optional-counts";
@@ -69,7 +55,6 @@ export class RuntimeChat extends RuntimeCore {
     });
   }
 
-  private actions: ActionRunner | null = null;
   private readonly optionalCounts = new OptionalCountService({
     counts: () => this.settings.load().optionalCounts,
     twitchOn: () => this.twitchOn(),
@@ -84,9 +69,6 @@ export class RuntimeChat extends RuntimeCore {
     emitNotices: (notices) => this.emit({ type: "optional-counts", notices }),
     log: this.log,
   });
-  private tips: TipClient | null = null;
-  private actionSoundRoute = false;
-  private actionCheerAt: { key: string; at: number }[] = [];
   private eventFrames: EventSocketFrame[] = [];
   protected readonly askBoard = new AskBoard();
   private readonly streamInfo = new StreamInfoService({
@@ -157,13 +139,42 @@ export class RuntimeChat extends RuntimeCore {
     unbanUser: (broadcasterId, moderatorId, userId) => this.helix.unbanUser(broadcasterId, moderatorId, userId),
     pushMod: (action) => this.pushMod(action),
   });
+  private readonly actionDesk = new ActionDeskService({
+    dir: () => path.dirname(this.settings.file),
+    files: this.host.files,
+    media: this.host.media,
+    log: this.log,
+    cheerEvents: () => this.cheerEvents,
+    channel: () => this.settings.load().twitchChannel || this.auth.state().login || "",
+    layoutActive: () => readOverlayLayout(path.dirname(this.settings.file), this.host.files).status === "ready",
+    postLocal: (text, platforms) => this.host.bot?.service.postActionChat(text, platforms) ?? null,
+    posters: () => this.host.bot?.service.alertPosters() ?? null,
+    holdClip: (bytes, mime) => this.host.clips.hold(bytes, mime),
+    registerClips: () => this.host.clips.register(this.server),
+    broadcast: (event, onlyPath) => this.server.broadcast(event, onlyPath),
+    publishFrame: (frame) => {
+      this.rememberEventFrame(frame);
+      this.server.broadcast(frame, "/ws/events");
+      this.host.chat?.ingestStreamEvent(frame);
+    },
+    injectChat: (line) => {
+      void this.host.chat?.inject(line);
+    },
+    emitActions: (screen) => this.emit({ type: "actions", screen }),
+    resyncLive: () => {
+      this.notices.resync();
+      this.kick.syncActionEvents();
+      this.youtubeLiveWatch.poke();
+    },
+    kickRelayUrl: () => this.settings.load().kickRelayUrl,
+  });
   private readonly ask = new AskDesk({
     configDir: () => path.dirname(this.settings.file),
     files: () => this.host.files,
     chat: () => this.host.chat,
     bot: () => this.host.bot,
     post: async (text, platform) => {
-      await this.postActionLine(text, [platform]);
+      await this.actionDesk.postLine(text, [platform]);
     },
     log: this.log,
     seam: this.askBoard,
@@ -222,13 +233,13 @@ export class RuntimeChat extends RuntimeCore {
     this.rememberChatter(message);
     const feed = this.settings.load().feed;
     if (message.noticeKind && !noticeEnabled(feed, message.noticeKind)) {
-      this.offerAction(message);
+      this.actionDesk.offerChat(message);
       return;
     }
     const placed = placeNotice(this.bus.messages, message);
     if (placed.action === "drop") return;
     const askOwns = this.ask.owns(placed.message);
-    if (!askOwns) this.offerAction(placed.message);
+    if (!askOwns) this.actionDesk.offerChat(placed.message);
     for (const segment of placed.message.segments) {
       if (segment.type === "emote") this.emoteImages.prefetch(segment.url);
     }
@@ -253,12 +264,7 @@ export class RuntimeChat extends RuntimeCore {
     userId: string;
     userInput: string;
   }): void {
-    try {
-      const channel = this.settings.load().twitchChannel || this.auth.state().login || "";
-      this.actionRunner().offerRedeem({ ...redemption, channel });
-    } catch (err) {
-      this.log.error("action offer failed", { message: redactError(err) });
-    }
+    this.actionDesk.offerRedeem(redemption);
   }
 
   private maybeTtsCommand(message: ChatMessage): void {
@@ -283,146 +289,6 @@ export class RuntimeChat extends RuntimeCore {
       text: parsed.text,
       exempt: kinds.includes("broadcaster") || kinds.includes("owner"),
     });
-  }
-
-  private offerAction(message: ChatMessage): void {
-    if (!this.cheerActionOpen(message)) return;
-    try {
-      this.actionRunner().offerChat(message);
-    } catch (err) {
-      this.log.error("action offer failed", { message: redactError(err) });
-    }
-  }
-
-  /** One action per cheer. EventSub wins once that subscription is up, without changing thank-yous. */
-  private cheerActionOpen(message: ChatMessage): boolean {
-    if (message.noticeKind !== "cheer") return true;
-    const at = message.timestamp;
-    this.actionCheerAt = this.actionCheerAt.filter((item) => at - item.at < CHEER_DEDUPE_MS && at - item.at >= 0);
-    const key = cheerDedupeKey(message);
-    const already = key ? this.actionCheerAt.some((item) => item.key === key) : false;
-    if (!shouldThankNotice({
-      noticeKind: message.noticeKind,
-      cheerVia: message.cheerVia,
-      cheerEvents: this.cheerEvents,
-      alreadyThanked: already,
-    })) return false;
-    if (key) this.actionCheerAt.push({ key, at });
-    return true;
-  }
-
-  private actionRunner(): ActionRunner {
-    if (!this.actions) {
-      this.actions = new ActionRunner({
-        dir: path.dirname(this.settings.file),
-        log: this.log,
-        postingIds: () => this.actionPostingIds(),
-        post: (text, platforms) => this.postActionLine(text, platforms),
-        play: (sound) => this.playActionSound(sound),
-        show: (clip) => this.showAlertClip(clip),
-        hook: (call) => sendActionWebhook(call, fetch, { allowPrivateHttp: readBrandEnvFlag("HOOK_PRIVATE_HTTP") }).then((result) => ({ code: result.code })),
-        publish: (frame) => {
-          this.rememberEventFrame(frame);
-          this.server.broadcast(frame, "/ws/events");
-          this.host.chat?.ingestStreamEvent(frame);
-        },
-        layoutActive: () => readOverlayLayout(path.dirname(this.settings.file), this.host.files).status === "ready",
-        speak: (line) => {
-          void this.host.chat?.inject({ platform: line.platform, user: line.user, text: line.text });
-        },
-        onActivity: () => this.emit({ type: "actions", screen: this.actionsState() }),
-      });
-    }
-    return this.actions;
-  }
-
-  private actionPostingIds(): string[] {
-    const posters = this.host.bot?.service.alertPosters();
-    if (!posters) return [];
-    return [...posters.botIds, ...posters.botNames, ...posters.selfIds, ...posters.selfNames];
-  }
-
-  private async playActionSound(sound: { path: string; volume: number }): Promise<void> {
-    try {
-      await this.mustPlayActionSound(sound);
-    } catch (err) {
-      this.log.info("action sound skipped", { reason: soundSkipReason(redactError(err)) });
-    }
-  }
-
-  private async mustPlayActionSound(sound: { path: string; volume: number }): Promise<void> {
-    const file = await readChatSoundFile(sound.path, this.host.media);
-    this.ensureActionClipRoute();
-    const id = this.host.clips.hold(file.bytes, file.mime);
-    this.server.broadcast(actionSoundFrame(id, sound.volume), "/ws/alerts");
-  }
-
-  private async showAlertClip(clip: {
-    path: string;
-    volume: number;
-    durationMs: number;
-    title: string;
-    user: string;
-    amount: string;
-    text: string;
-    placement?: VideoPlacement;
-  }): Promise<void> {
-    try {
-      await this.mustShowAlertClip(clip);
-    } catch (err) {
-      this.log.info("action alert skipped", { reason: alertClipSkipReason(redactError(err)) });
-    }
-  }
-
-  private async mustShowAlertClip(clip: {
-    path: string;
-    volume: number;
-    durationMs: number;
-    title: string;
-    user: string;
-    amount: string;
-    text: string;
-    placement?: VideoPlacement;
-  }): Promise<void> {
-    const file = await readAlertClip(clip.path, this.host.media);
-    this.ensureActionClipRoute();
-    const id = this.host.clips.hold(file.bytes, file.mime);
-    const box = file.kind === "video" && clip.placement ? placementBox(clip.placement) : null;
-    this.server.broadcast(overlayAlertMessage({
-      media: file.kind,
-      clip: id,
-      volume: clip.volume,
-      durationMs: clip.durationMs,
-      title: clip.title,
-      user: clip.user,
-      amount: clip.amount,
-      text: clip.text,
-      box,
-    }), "/ws/alerts");
-  }
-
-  private ensureActionClipRoute(): void {
-    if (this.actionSoundRoute) return;
-    this.actionSoundRoute = true;
-    this.host.clips.register(this.server);
-  }
-
-  private async postActionLine(text: string, platforms: ActionSayPlatform[]) {
-    const link = loadBotLink(path.dirname(this.settings.file), this.host.files);
-    if (link.mode === "server") {
-      if (!link.serverUrl || link.adminToken.length < 16) return stoppedActionSay(platforms, "bot-stopped");
-      try {
-        return await new RemoteBot(link.serverUrl, link.adminToken).postActionChat(text, platforms);
-      } catch (err) {
-        const message = redactError(err);
-        if (message === "rate") return stoppedActionSay(platforms, "rate");
-        this.log.error("action chat failed", { message });
-        return stoppedActionSay(platforms, "unreachable");
-      }
-    }
-    const bot = this.host.bot;
-    if (!bot) return stoppedActionSay(platforms, "bot-stopped");
-    return bot.service.postActionChat(text, platforms);
   }
 
   /** One thank-you per notice. A cheer thanks from EventSub once that subscription is up. */
@@ -782,84 +648,44 @@ export class RuntimeChat extends RuntimeCore {
   }
 
   actionsState() {
-    const disk = readActionsDisk(path.dirname(this.settings.file), this.host.files);
-    const activity = this.actionRunner().activity();
-    return { ...disk, paused: activity.paused, log: activity.log, allowPrivateHttp: readBrandEnvFlag("HOOK_PRIVATE_HTTP") };
+    return this.actionDesk.state();
   }
 
   actionsSetEnabled(enabled: boolean) {
-    return writeActionsEnabled(path.dirname(this.settings.file), enabled, this.host.files).then(() => {
-      if (enabled) this.actionRunner().clearBreaker();
-      this.syncTips();
-      this.syncLiveEventSources();
-      return this.actionsState();
-    });
-  }
-
-  /** Stream start, stream end, and Kick follow or subscription webhooks follow the actions switch. */
-  private syncLiveEventSources(): void {
-    this.notices.resync();
-    this.kick.syncActionEvents();
-    this.youtubeLiveWatch.poke();
+    return this.actionDesk.setEnabled(enabled);
   }
 
   actionsSave(rules: unknown) {
-    if (!Array.isArray(rules)) throw new Error("Could not save actions.");
-    return writeActionsRules(path.dirname(this.settings.file), rules, this.host.files).then(() => this.actionsState());
+    return this.actionDesk.save(rules);
   }
 
   actionsPanic() {
-    return this.actionsSetEnabled(false);
+    return this.actionDesk.panic();
   }
 
   syncTips(): void {
-    try {
-      this.tipClient().sync();
-    } catch (err) {
-      this.log.error("tip relay skipped", { message: redactError(err) });
-    }
+    this.actionDesk.syncTips();
   }
 
   stopTips(): void {
-    this.tips?.stop();
-  }
-
-  private tipClient(): TipClient {
-    if (this.tips) return this.tips;
-    const dir = path.dirname(this.settings.file);
-    this.tips = new TipClient({
-      dir,
-      relayUrl: () => readBrandEnv("KICK_RELAY_URL")?.trim() || this.settings.load().kickRelayUrl,
-      relaySecret: () => loadKickRelay(dir, this.host.files).secret,
-      actionsEnabled: () => actionsAreEnabled(dir, this.host.files),
-      files: this.host.files,
-      onTip: (event) => {
-        this.actionRunner().offerStream(event);
-        this.tips?.sync();
-      },
-      log: this.log,
-    });
-    return this.tips;
+    this.actionDesk.stopTips();
   }
 
   actionsSkip() {
-    this.server.broadcast({ type: "overlay-alert-skip" }, "/ws/alerts");
+    this.actionDesk.skip();
   }
 
   actionsClear() {
-    this.server.broadcast({ type: "overlay-alert-clear" }, "/ws/alerts");
+    this.actionDesk.clear();
   }
 
   /** Run one saved rule now. The client passes an id, not a rule body or a URL. */
-  async triggerAction(ruleId: string): Promise<string> {
-    const disk = readActionsDisk(path.dirname(this.settings.file), this.host.files);
-    const rule = ruleForTrigger(disk.rules, ruleId);
-    if (!rule) throw new Error("That action is not saved.");
-    return this.actionsTest(rule);
+  triggerAction(ruleId: string): Promise<string> {
+    return this.actionDesk.trigger(ruleId);
   }
 
   postBotChat(text: string, platforms: ActionSayPlatform[]) {
-    return this.postActionLine(text, platforms);
+    return this.actionDesk.postLine(text, platforms);
   }
 
   messageTarget(messageId: string): string {
@@ -870,60 +696,8 @@ export class RuntimeChat extends RuntimeCore {
     return `@${cleaned}`;
   }
 
-  async actionsTest(rule: unknown): Promise<string> {
-    const plan = planEditorTest(editorRule(rule));
-    if (plan.error) throw new Error(plan.error);
-    let note = "";
-    for (const step of plan.ops) {
-      if (step.type === "sound") {
-        try {
-          await this.mustPlayActionSound({ path: step.path, volume: step.volume });
-        } catch (err) {
-          throw plainFileError(err);
-        }
-      }
-      if (step.type === "alert") {
-        if (step.path) {
-          try {
-            await this.mustShowAlertClip({
-            path: step.path,
-            volume: step.volume,
-            durationMs: step.durationMs,
-            title: step.title,
-            user: "Test",
-            amount: "",
-            text: "",
-            placement: alertClipKind(step.path) === "video" ? step.placement : undefined,
-          });
-          } catch (err) {
-            throw plainFileError(err);
-          }
-        } else {
-          this.server.broadcast(overlayAlertMessage({
-            media: "",
-            clip: "",
-            volume: 0,
-            durationMs: step.durationMs,
-            title: step.title,
-            user: "Test",
-            amount: "",
-            text: "",
-          }), "/ws/alerts");
-        }
-      }
-      if (step.type === "chat") await this.postActionLine(step.text, step.platforms);
-      if (step.type === "tts") void this.host.chat?.inject({ platform: "twitch", user: "test", text: step.text });
-      if (step.type === "webhook") {
-        const result = await sendActionWebhook(
-          { url: step.url, method: step.method, body: step.text },
-          fetch,
-          { allowPrivateHttp: readBrandEnvFlag("HOOK_PRIVATE_HTTP") },
-        );
-        if (!result.ok) throw new Error(result.message);
-        note = result.message;
-      }
-    }
-    return note;
+  actionsTest(rule: unknown): Promise<string> {
+    return this.actionDesk.test(rule);
   }
 
   askScreen(): AskScreen {
@@ -968,22 +742,3 @@ export class RuntimeChat extends RuntimeCore {
 
 }
 
-function plainFileError(err: unknown): Error {
-  const message = err instanceof Error ? err.message : "";
-  if (message && !message.includes("/") && !message.includes("\\") && message.length < 160) return new Error(message);
-  return new Error("That file could not be played.");
-}
-
-function alertClipSkipReason(message: string): string {
-  if (/does not match its type/i.test(message)) return "not-media";
-  if (/local audio, image, or video/i.test(message)) return "unsafe-path";
-  if (/too large/i.test(message)) return "too-large";
-  return "missing";
-}
-
-function soundSkipReason(message: string): string {
-  if (/does not look like an audio file/i.test(message)) return "not-audio";
-  if (/local audio/i.test(message)) return "unsafe-path";
-  if (/empty or larger/i.test(message)) return "unreadable";
-  return "missing";
-}
