@@ -2,10 +2,11 @@ import path from "node:path";
 import type { Appearance } from "../shared/appearance";
 import { brand, readBrandEnv } from "../shared/brand";
 import { defaultOptionalNotices, type OptionalCountNotices } from "../shared/optional-counts";
-import { chatFeedConnected, SessionChatters } from "../shared/mentions";
+import { SessionChatters } from "../shared/mentions";
 import { filterEnabled, isPlatformEnabled } from "../shared/platform/selection";
 import type { DeskPlatform } from "../shared/platform/desk";
 import { PlatformRegistry } from "../shared/platform/registry";
+import { registerDeskPlatforms } from "./platform-registration";
 import type {
   AppEvent,
   AppSnapshot,
@@ -309,81 +310,35 @@ export class RuntimeCore {
         this.emit({ type: "chat-replace", message });
       },
     });
-    this.platforms.register({
-      id: "twitch",
-      label: "Twitch",
-      start: () => {
-        this.irc.start();
-        this.notices.start();
-      },
-      stop: () => {
-        this.irc.stop();
-        this.notices.stop();
-      },
-      deliver: async (text) => {
-        const user = this.requireUser();
-        const channel = this.settings.load().twitchChannel || user.login;
-        const broadcasterId = user.login.toLowerCase() === channel ? user.userId : await this.helix.getUserId(channel);
-        await this.helix.sendChat(broadcasterId, user.userId, text);
-        return "ok";
-      },
-      chatters: () => ({
-        id: "twitch",
-        label: "Twitch",
-        listed: this.readings().listed(),
-        session: this.session.list("twitch"),
-      }),
-      mentionsOpen: () => this.twitchOn() && this.settings.load().sendTargets.twitch && chatFeedConnected(this.status.twitch.state),
-    });
-    this.platforms.register({
-      id: "youtube",
-      label: "YouTube",
-      start: () => {
-        this.youtube.start();
-        this.youtubeLiveWatch.start();
-      },
-      stop: () => {
-        this.youtube.stop();
-        this.youtubeLiveWatch.stop();
-      },
-      deliver: async (text) => {
-        try {
-          await this.youtubeSend.send(text, this.status.youtube.videoId);
-          return "ok";
-        } catch (err) {
-          const detail = err instanceof Error ? err.message : "YouTube did not accept that message.";
-          if (/not live/i.test(detail)) return "not-live";
-          throw err;
-        }
-      },
-      chatters: () => ({
-        id: "youtube",
-        label: "YouTube",
-        listed: [],
-        session: this.session.list("youtube"),
-      }),
-      mentionsOpen: () => this.youtubeOn() && this.settings.load().sendTargets.youtube && chatFeedConnected(this.status.youtube.state),
-    });
-    this.platforms.register({
-      id: "kick",
-      label: "Kick",
-      start: () => {
-        void this.kick.open();
-      },
-      stop: () => {
-        void this.kick.close();
-      },
-      deliver: async (text) => {
-        await this.kick.send(text);
-        return "ok";
-      },
-      chatters: () => ({
-        id: "kick",
-        label: "Kick",
-        listed: [],
-        session: this.session.list("kick"),
-      }),
-      mentionsOpen: () => this.kickOn() && this.settings.load().sendTargets.kick === true && chatFeedConnected(this.status.kick.state),
+    registerDeskPlatforms(this.platforms, {
+      ircStart: () => this.irc.start(),
+      noticesStart: () => this.notices.start(),
+      ircStop: () => this.irc.stop(),
+      noticesStop: () => this.notices.stop(),
+      requireUser: () => this.requireUser(),
+      twitchChannel: () => this.settings.load().twitchChannel,
+      twitchUserId: (login) => this.helix.getUserId(login),
+      sendTwitch: (broadcasterId, senderId, text) => this.helix.sendChat(broadcasterId, senderId, text),
+      listedTwitch: () => this.readings().listed(),
+      sessionNames: (platform) => this.session.list(platform),
+      twitchOn: () => this.twitchOn(),
+      youtubeOn: () => this.youtubeOn(),
+      kickOn: () => this.kickOn(),
+      sendTwitchChat: () => this.settings.load().sendTargets.twitch,
+      sendYoutubeChat: () => this.settings.load().sendTargets.youtube,
+      sendKickChat: () => this.settings.load().sendTargets.kick === true,
+      twitchState: () => this.status.twitch.state,
+      youtubeState: () => this.status.youtube.state,
+      kickState: () => this.status.kick.state,
+      youtubeStart: () => this.youtube.start(),
+      youtubeStop: () => this.youtube.stop(),
+      youtubeWatchStart: () => this.youtubeLiveWatch.start(),
+      youtubeWatchStop: () => this.youtubeLiveWatch.stop(),
+      sendYoutube: (text, videoId) => this.youtubeSend.send(text, videoId),
+      youtubeVideoId: () => this.status.youtube.videoId,
+      kickOpen: () => this.kick.open(),
+      kickClose: () => this.kick.close(),
+      sendKick: (text) => this.kick.send(text),
     });
   }
 
