@@ -164,12 +164,12 @@ describe("desk layout", () => {
 
       expect(measured.twitch).toMatchObject({ inside: true, word: "inline", channelEllipsis: false });
       expect(measured.twitch!.width).toBeGreaterThan(160);
-      expect(measured.twitch!.width).toBeLessThanOrEqual(301);
+      expect(measured.twitch!.width).toBeLessThanOrEqual(316);
       expect(measured.youtube).toMatchObject({ inside: true, word: "inline", channelEllipsis: false });
       expect(measured.youtube!.width).toBeGreaterThan(120);
       expect(measured.youtube!.width).toBeLessThan(measured.twitch!.width);
       expect(measured.long).toMatchObject({ inside: true, word: "inline", channelEllipsis: true });
-      expect(measured.long!.width).toBeLessThanOrEqual(301);
+      expect(measured.long!.width).toBeLessThanOrEqual(316);
     } finally {
       await browser.close();
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));

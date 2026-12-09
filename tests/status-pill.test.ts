@@ -75,7 +75,7 @@ describe("status pills", () => {
     expect(css).toMatch(/\.pill \{[^}]*overflow:\s*hidden/s);
     expect(css).toMatch(/\.pill \{[^}]*width:\s*max-content/s);
     expect(css).toMatch(/\.pill \{[^}]*min-width:\s*7rem/s);
-    expect(css).toMatch(/\.pill \{[^}]*max-width:\s*20rem/s);
+    expect(css).toMatch(/\.pill \{[^}]*max-width:\s*21rem/s);
     expect(css).not.toMatch(/\.pill \{[^}]*container-type:\s*inline-size/s);
     expect(css).toMatch(/\.pill-name,\s*\.pill-detail \{[^}]*text-overflow:\s*ellipsis/s);
     expect(css).toMatch(/\.pill-channel \{[^}]*flex:\s*0 1 auto/s);
@@ -86,6 +86,19 @@ describe("status pills", () => {
     expect(css).toContain("flex: 0 0 auto");
     expect(css).toMatch(/\.pills \{[^}]*flex-wrap:\s*nowrap/s);
     expect(css).toMatch(/@media \(max-width: 1180px\) \{\s*\.topbar \{ flex-wrap: nowrap; \}/);
+    expect(css).not.toMatch(/\.pills \{[^}]*order:\s*3/s);
+  });
+
+  it("shrinks each platform pill before the header clips one off", () => {
+    const css = readFileSync(new URL("../src/renderer/styles.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.pills > \.pill \{[^}]*flex:\s*0 1 auto/s);
+    expect(css).toMatch(/\.pills > \.pill \{[^}]*min-width:\s*0/s);
+    expect(css).toMatch(/\.pills > \.pill \{[^}]*max-width:\s*min\(21rem,\s*100%\)/s);
+    expect(css).toMatch(/\.pills \{[^}]*max-width:\s*100%/s);
+    expect(css).toMatch(/grid-template-areas:\s*"brand actions" "pills pills"/);
+    expect(css).toMatch(/@media \(max-width: 1120px\) \{[^}]*:nth-child\(3\)/s);
+    expect(css).toMatch(/@media \(max-width: 1040px\) \{[^}]*:nth-child\(2\)/s);
+    expect(css).toMatch(/@media \(max-width: 860px\) \{[^}]*:has\(> \.pills > \.pill\)/s);
     expect(css).not.toMatch(/\.pills \{[^}]*order:\s*3/s);
   });
 
