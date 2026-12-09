@@ -1,10 +1,8 @@
 import type { ImportApplyResult, ImportPreview } from "../shared/import-preview";
 import { brand } from "../shared/brand";
-import { fetchAccountImport, previewImport, previewTwitchLogin } from "./import-sources";
 import { isPlatformEnabled } from "../shared/platform/selection";
 import { redactError } from "../shared/redact";
-import { jsonObject } from "../shared/record";
-import { clampVolume, normalizePlacement, type ImportedMapping, type RedeemMapping, type RedeemSnapshot, type TwitchRewardRef } from "../shared/redeems";
+import type { RedeemMapping, RedeemSnapshot } from "../shared/redeems";
 import type { ChatOverlayFile } from "../shared/chat-overlay";
 import type { ObsConnectionPublic } from "../shared/obs-connection";
 import type { LayoutWidget, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "../shared/overlay-layout";
@@ -21,9 +19,16 @@ import type { StreamEditRequest } from "../shared/stream-edit";
 import { readOverlayLayout } from "./overlay-layout";
 import { McpService } from "./mcp-service";
 import type { McpConfirmer, McpReadDesk } from "./mcp-server";
+import { RedeemImportService } from "./redeem-import-service";
 import { RuntimeBot } from "./runtime-bot";
 
 export class Runtime extends RuntimeBot {
+  private readonly redeems = new RedeemImportService({
+    engine: () => this.host.redeems,
+    auth: () => this.auth.state(),
+    listRewards: (userId) => this.helix.listCustomRewards(userId, false),
+    addImported: (payload) => this.botOps().addImported(payload),
+  });
   private mcpService: McpService | null = null;
   private mcpConfirm: McpConfirmer = async () => "deny";
 
@@ -82,103 +87,65 @@ export class Runtime extends RuntimeBot {
 
 
   refreshRedeems(): Promise<RedeemSnapshot> {
-    return this.engine().refresh();
+    return this.redeems.refresh();
   }
 
 
   saveRedeem(mapping: RedeemMapping): Promise<RedeemSnapshot> {
-    return this.engine().saveMapping(mapping);
+    return this.redeems.save(mapping);
   }
 
 
   createReward(title: string, cost: number): Promise<RedeemSnapshot> {
-    return this.engine().createReward(title, cost);
+    return this.redeems.create(title, cost);
   }
 
 
   updateReward(rewardId: string, patch: { title?: string; cost?: number; enabled?: boolean }): Promise<RedeemSnapshot> {
-    return this.engine().updateTwitchReward(rewardId, patch);
+    return this.redeems.update(rewardId, patch);
   }
 
   deleteReward(rewardId: string, title: string): Promise<RedeemSnapshot> {
-    return this.engine().deleteReward(rewardId, title);
+    return this.redeems.delete(rewardId, title);
   }
 
   restoreHiddenReward(rewardId: string): Promise<RedeemSnapshot> {
-    return this.engine().restoreHiddenReward(rewardId);
+    return this.redeems.restore(rewardId);
   }
 
 
   importTwitchPreview(): Promise<ImportPreview> {
-    return previewTwitchLogin(this.auth.state(), (userId) => this.helix.listCustomRewards(userId, false));
+    return this.redeems.importTwitch();
   }
 
 
   previewPasted(payload: unknown): ImportPreview {
-    return previewImport(payload);
+    return this.redeems.previewPasted(payload);
   }
 
 
   importAccount(secret: string): Promise<ImportPreview> {
-    return fetchAccountImport(secret);
+    return this.redeems.importAccount(secret);
   }
 
 
-  async applyImport(payload: unknown): Promise<ImportApplyResult> {
-    const row = jsonObject(payload) ?? {};
-    const commands = Array.isArray(row.commands) ? row.commands.slice(0, 200) : [];
-    const timers = Array.isArray(row.timers) ? row.timers.slice(0, 100) : [];
-    const effects = cleanEffects(row.effects);
-    const twitch = cleanTwitchRewards(row.twitchRewards);
-    const result: ImportApplyResult = {
-      commandsAdded: 0,
-      timersAdded: 0,
-      rewardsAdded: 0,
-      rewardsFilled: 0,
-      rewardsLeft: 0,
-      skipped: [],
-      error: "",
-    };
-    if (commands.length === 0 && timers.length === 0 && effects.length === 0 && twitch.length === 0) {
-      result.error = "Nothing to import.";
-      return result;
-    }
-    if (commands.length > 0 || timers.length > 0) {
-      try {
-        const added = await this.botOps().addImported({ commands, timers });
-        result.commandsAdded = added.commandsAdded;
-        result.timersAdded = added.timersAdded;
-        result.skipped = added.skipped;
-      } catch (err) {
-        result.error = redactError(err);
-      }
-    }
-    if (effects.length > 0 || twitch.length > 0) {
-      try {
-        const rewards = await this.engine().applyImported(effects, twitch);
-        result.rewardsAdded = rewards.added;
-        result.rewardsFilled = rewards.filled;
-        result.rewardsLeft = rewards.left;
-      } catch (err) {
-        result.error = [result.error, redactError(err)].filter(Boolean).join(" ");
-      }
-    }
-    return result;
+  applyImport(payload: unknown): Promise<ImportApplyResult> {
+    return this.redeems.apply(payload);
   }
 
 
   testRedeem(rewardId: string, draft?: RedeemMapping): Promise<void> {
-    return this.engine().test(rewardId, draft);
+    return this.redeems.test(rewardId, draft);
   }
 
 
   skipAlert(): RedeemSnapshot {
-    return this.engine().skip();
+    return this.redeems.skip();
   }
 
 
   clearAlerts(): RedeemSnapshot {
-    return this.engine().clearQueue();
+    return this.redeems.clear();
   }
 
 
@@ -488,7 +455,7 @@ export class Runtime extends RuntimeBot {
   }
 
   saveAlertVolume(volume: unknown): Promise<RedeemSnapshot> {
-    return this.engine().setAlertVolume(volume);
+    return this.redeems.setAlertVolume(volume);
   }
 
   saveSoundTimerAudio(patch: { volume?: unknown }): Promise<SoundTimersSnapshot> {
@@ -502,13 +469,6 @@ export class Runtime extends RuntimeBot {
     if (!engine) throw new Error("Sound timers are still starting.");
     return engine.test(id);
   }
-
-  protected engine() {
-    const engine = this.host.redeems;
-    if (!engine) throw new Error("Channel points are still starting.");
-    return engine;
-  }
-
 
   protected chat() {
     const engine = this.host.chat;
@@ -632,40 +592,4 @@ export class Runtime extends RuntimeBot {
     };
   }
 
-}
-
-function cleanEffects(value: unknown): ImportedMapping[] {
-  if (!Array.isArray(value)) return [];
-  const out: ImportedMapping[] = [];
-  for (const item of value.slice(0, 50)) {
-    const row = jsonObject(item);
-    if (!row) continue;
-    const title = typeof row.title === "string" ? row.title.trim().slice(0, 80) : "";
-    const filePath = typeof row.filePath === "string" ? row.filePath.trim() : "";
-    const action = row.action === "video" || row.action === "sound" ? row.action : null;
-    if (!title || !filePath || !action || filePath.length > 500 || /^https?:\/\//i.test(filePath)) continue;
-    out.push({
-      twitchId: typeof row.twitchId === "string" ? row.twitchId.trim().slice(0, 80) : "",
-      title,
-      action,
-      filePath,
-      volume: clampVolume(row.volume),
-      placement: action === "video" ? normalizePlacement(row.placement) : undefined,
-    });
-  }
-  return out;
-}
-
-function cleanTwitchRewards(value: unknown): TwitchRewardRef[] {
-  if (!Array.isArray(value)) return [];
-  const out: TwitchRewardRef[] = [];
-  for (const item of value.slice(0, 50)) {
-    const row = jsonObject(item);
-    if (!row || typeof row.id !== "string" || typeof row.title !== "string") continue;
-    const id = row.id.trim();
-    const title = row.title.trim().slice(0, 80);
-    if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || !title) continue;
-    out.push({ id, title });
-  }
-  return out;
 }
