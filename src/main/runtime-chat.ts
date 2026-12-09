@@ -1,18 +1,9 @@
 import path from "node:path";
-import { TWITCH_MESSAGE_MAX } from "../shared/defaults";
-import { KICK_CHAT_MAX } from "../shared/kick/events";
 import { CHEER_DEDUPE_MS, cheerDedupeKey, noticeEnabled, placeNotice, shouldThankNotice } from "../shared/feed-toggles";
 import { indexChannelEmotes } from "../shared/twitch-emotes";
 import { shouldPlayChatAlert, type AlertIdentity } from "../shared/chat-alert";
-import { mentionSuggestions, type MentionRoster } from "../shared/mentions";
+import type { MentionRoster } from "../shared/mentions";
 import { isPlatformEnabled, type PlatformSelection } from "../shared/platform/selection";
-import {
-  describeDeskMod,
-  moderationOffer,
-  parseModerationCommand,
-  type ModerationCommand,
-  type ModerationContext,
-} from "../shared/moderation";
 import { redactError } from "../shared/redact";
 import type { StreamEditRequest, StreamEditResult } from "../shared/stream-edit";
 import type { CategoryHit, ChatMessage, ModAction, StreamInfo, StreamUpdate } from "../shared/types";
@@ -36,6 +27,7 @@ import { loadKickRelay } from "./kick/files";
 import { sendActionWebhook } from "./actions/webhook";
 import { loadBotLink } from "./bot-link";
 import { RemoteBot } from "./bot-remote";
+import { ChatDeskService } from "./chat-desk-service";
 import { LiveReadingsService } from "./live-readings-service";
 import type { OptionalCountNotices } from "../shared/optional-counts";
 import { RuntimeCore } from "./runtime-core";
@@ -135,6 +127,36 @@ export class RuntimeChat extends RuntimeCore {
     youtubeVideoId: () => this.status.youtube.videoId,
     updateYoutubeTitle: (title, videoId) => this.youtubeSend.updateLiveTitle(title, videoId),
   });
+  private readonly chatDesk = new ChatDeskService({
+    now: () => Date.now(),
+    settings: () => this.settings.load(),
+    auth: () => this.auth.state(),
+    youtubeStatus: () => this.status.youtube,
+    platforms: () => this.platforms.list(),
+    deliver: (id, text) => this.platforms.get(id)?.deliver(text),
+    kickSnapshot: () => this.kick.snapshot(),
+    kickScopes: () => this.kick.scopes(),
+    kickBroadcasterUserId: () => this.kick.broadcasterUserId(),
+    kickDeleteMessage: (messageId) => this.kick.deleteMessage(messageId),
+    kickBanUser: (userId, reason) => this.kick.banUser(userId, reason),
+    kickTimeoutUser: (userId, seconds, reason) => this.kick.timeoutUser(userId, seconds, reason),
+    kickUnbanUser: (userId) => this.kick.unbanUser(userId),
+    youtubeDesk: () => this.youtubeSend.state(),
+    youtubeReady: () => this.youtubeSend.sendReadiness(),
+    youtubeDeleteMessage: (messageId) => this.youtubeSend.deleteLiveMessage(messageId),
+    youtubeBanUser: (userId, seconds, videoId) => this.youtubeSend.banLiveUser(userId, seconds, videoId),
+    youtubeUnbanUser: (userId) => this.youtubeSend.unbanLiveUser(userId),
+    requireUser: () => this.requireUser(),
+    chatChannel: () => this.chatChannel(),
+    broadcasterId: () => this.twitchBroadcasterId(),
+    roomId: () => this.roomId,
+    findMessage: (id) => this.bus.messages.find((item) => item.id === id),
+    forgetMessage: (id) => this.bus.delete(id),
+    deleteChatMessage: (broadcasterId, moderatorId, messageId) => this.helix.deleteChatMessage(broadcasterId, moderatorId, messageId),
+    banUser: (broadcasterId, moderatorId, userId, seconds, reason) => this.helix.banUser(broadcasterId, moderatorId, userId, seconds, reason),
+    unbanUser: (broadcasterId, moderatorId, userId) => this.helix.unbanUser(broadcasterId, moderatorId, userId),
+    pushMod: (action) => this.pushMod(action),
+  });
   private readonly ask = new AskDesk({
     configDir: () => path.dirname(this.settings.file),
     files: () => this.host.files,
@@ -148,47 +170,7 @@ export class RuntimeChat extends RuntimeCore {
   });
 
   async sendChat(text: string, destinations?: { twitch?: boolean; youtube?: boolean; kick?: boolean }): Promise<void> {
-    const message = text.replace(/\r/g, "").trim();
-    if (!message) throw new Error("Message is empty.");
-    const selection = this.settings.load().platforms;
-    const askedTwitch = destinations ? destinations.twitch === true : true;
-    const askedYoutube = destinations?.youtube === true;
-    const askedKick = destinations?.kick === true;
-    if (!askedTwitch && !askedYoutube && !askedKick) throw new Error("Pick a platform.");
-    const twitch = askedTwitch && isPlatformEnabled(selection, "twitch");
-    const youtube = askedYoutube && isPlatformEnabled(selection, "youtube");
-    const kick = askedKick && isPlatformEnabled(selection, "kick");
-    if (!twitch && !youtube && !kick) return;
-    const youtubeLive = this.status.youtube.state === "live" && this.status.youtube.canSend === true && Boolean(this.status.youtube.videoId);
-    const sendYoutube = youtube && youtubeLive;
-    const sendTwitch = twitch && this.auth.state().loggedIn;
-    const sendKick = kick && Boolean(this.kick.snapshot().userId);
-    if (!sendTwitch && !sendYoutube && !sendKick) return;
-    if (sendTwitch && message.length > TWITCH_MESSAGE_MAX) throw new Error("Twitch messages stop at 500 characters.");
-    if (sendKick && [...message].length > KICK_CHAT_MAX) throw new Error(`Kick messages stop at ${KICK_CHAT_MAX} characters.`);
-    if (sendYoutube && message.length > 200) throw new Error("YouTube live chat stops at 200 characters.");
-    if (Date.now() - this.lastSend < 800) throw new Error("Wait a moment before sending another message.");
-    if (sendTwitch) await this.platforms.get("twitch")?.deliver(message);
-    if (sendKick) {
-      try {
-        await this.platforms.get("kick")?.deliver(message);
-      } catch (err) {
-        const detail = err instanceof Error ? err.message : "Kick did not accept that message.";
-        if (sendTwitch || sendYoutube) throw new Error(`Sent on the other chats. ${detail}`);
-        throw err;
-      }
-    }
-    if (sendYoutube) {
-      try {
-        const result = await this.platforms.get("youtube")?.deliver(message);
-        if (result === "not-live") return;
-      } catch (err) {
-        const detail = err instanceof Error ? err.message : "YouTube did not accept that message.";
-        if (sendTwitch) throw new Error(`Sent on Twitch. ${detail}`);
-        throw err;
-      }
-    }
-    this.lastSend = Date.now();
+    return this.chatDesk.sendChat(text, destinations);
   }
 
 
@@ -226,45 +208,11 @@ export class RuntimeChat extends RuntimeCore {
 
 
   mentions(query: string): MentionRoster {
-    const directories = this.platforms.list().flatMap((platform) => {
-      if (!platform.chatters || platform.mentionsOpen?.() !== true) return [];
-      return [platform.chatters()];
-    });
-    return {
-      active: directories.map((directory) => ({ id: directory.id, label: directory.label })),
-      suggestions: mentionSuggestions(directories, query, 8),
-    };
+    return this.chatDesk.mentions(query);
   }
 
-
   async moderate(input: unknown): Promise<void> {
-    const command = parseModerationCommand(input);
-    const message = this.bus.messages.find((item) => item.id === command.messageId);
-    if (!message) throw new Error("That message is no longer in the chat.");
-    if (!isPlatformEnabled(this.settings.load().platforms, message.platform)) throw new Error("That platform is turned off.");
-    const offer = moderationOffer(message, this.moderationContext());
-    if (command.action === "delete") {
-      if (!offer.delete.enabled) throw new Error(offer.delete.reason);
-      await this.deleteMessage(message);
-      this.recordMod(message, command);
-      this.bus.delete(message.id);
-      return;
-    }
-    if (command.action === "timeout") {
-      if (!offer.timeout.enabled) throw new Error(offer.timeout.reason);
-      await this.banMessageUser(message, command.seconds ?? null);
-      this.recordMod(message, command);
-      return;
-    }
-    if (command.action === "ban") {
-      if (!offer.ban.enabled) throw new Error(offer.ban.reason);
-      await this.banMessageUser(message, null);
-      this.recordMod(message, command);
-      return;
-    }
-    if (!offer.unban.enabled) throw new Error(offer.unban.reason);
-    await this.unbanMessageUser(message);
-    this.recordMod(message, command);
+    return this.chatDesk.moderate(input);
   }
 
 
@@ -706,8 +654,6 @@ export class RuntimeChat extends RuntimeCore {
   }
 
 
-  private modSeq = 0;
-
   private rememberChatter(message: ChatMessage): void {
     if (message.kind === "system" && !message.noticeKind) return;
     const name = message.displayName.trim();
@@ -814,42 +760,6 @@ export class RuntimeChat extends RuntimeCore {
     this.optionalCounts.resetYoutubeRefusal();
   }
 
-  private moderationContext(): ModerationContext {
-    const auth = this.auth.state();
-    const settings = this.settings.load();
-    const desk = this.youtubeSend.state();
-    const ready = this.youtubeSend.sendReadiness();
-    const channel = this.chatChannel();
-    const sameLogin = Boolean(auth.login && channel && auth.login.toLowerCase() === channel);
-    const twitch = isPlatformEnabled(settings.platforms, "twitch");
-    const youtube = isPlatformEnabled(settings.platforms, "youtube");
-    const kick = isPlatformEnabled(settings.platforms, "kick");
-    const kickTokens = this.kick.snapshot();
-    return {
-      twitch: {
-        loggedIn: twitch && auth.loggedIn,
-        scopes: auth.scopes,
-        login: auth.login,
-        userId: auth.userId,
-        channelLogin: channel,
-        broadcasterId: this.roomId && /^\d+$/.test(this.roomId) ? this.roomId : sameLogin ? auth.userId : null,
-      },
-      youtube: {
-        canModerate: youtube && ready.canSend && desk.connected,
-        live: youtube && (this.status.youtube.state === "live" || Boolean(this.status.youtube.videoId)),
-        channelId: settings.youtubeChannelId.trim(),
-        accountChannelId: desk.channelId,
-      },
-      kick: {
-        loggedIn: kick && Boolean(kickTokens.userId),
-        scopes: this.kick.scopes(),
-        userId: kickTokens.userId,
-        broadcasterUserId: this.kick.broadcasterUserId() || kickTokens.userId,
-      },
-    };
-  }
-
-
   private async twitchBroadcasterId(): Promise<string> {
     if (this.roomId && /^\d+$/.test(this.roomId)) return this.roomId;
     const user = this.requireUser();
@@ -861,74 +771,6 @@ export class RuntimeChat extends RuntimeCore {
     return id;
   }
 
-
-  private async deleteMessage(message: ChatMessage): Promise<void> {
-    if (message.platform === "twitch") {
-      const user = this.requireUser();
-      await this.helix.deleteChatMessage(await this.twitchBroadcasterId(), user.userId, message.id);
-      return;
-    }
-    if (message.platform === "kick") {
-      await this.kick.deleteMessage(message.id);
-      return;
-    }
-    await this.youtubeSend.deleteLiveMessage(message.id);
-  }
-
-
-  private async banMessageUser(message: ChatMessage, seconds: number | null): Promise<void> {
-    if (!message.authorId) throw new Error("This message has no user id.");
-    if (message.platform === "twitch") {
-      const user = this.requireUser();
-      await this.helix.banUser(await this.twitchBroadcasterId(), user.userId, message.authorId, seconds, "");
-      return;
-    }
-    if (message.platform === "kick") {
-      if (seconds === null) await this.kick.banUser(message.authorId, "");
-      else await this.kick.timeoutUser(message.authorId, seconds, "");
-      return;
-    }
-    await this.youtubeSend.banLiveUser(message.authorId, seconds, this.status.youtube.videoId);
-  }
-
-
-  private async unbanMessageUser(message: ChatMessage): Promise<void> {
-    if (!message.authorId) throw new Error("This message has no user id.");
-    if (message.platform === "twitch") {
-      const user = this.requireUser();
-      await this.helix.unbanUser(await this.twitchBroadcasterId(), user.userId, message.authorId);
-      return;
-    }
-    if (message.platform === "kick") {
-      await this.kick.unbanUser(message.authorId);
-      return;
-    }
-    await this.youtubeSend.unbanLiveUser(message.authorId);
-  }
-
-
-  private recordMod(message: ChatMessage, command: ModerationCommand): void {
-    const action = command.action;
-    const durationSeconds = action === "timeout" ? command.seconds ?? null : null;
-    const actor = message.platform === "twitch"
-      ? this.auth.state().login || "A moderator"
-      : message.platform === "kick"
-        ? this.kick.snapshot().account || "A moderator"
-        : this.youtubeSend.state().account || "A moderator";
-    const target = message.displayName || message.username;
-    this.pushMod({
-      id: `desk-${action}-${message.id}-${Date.now()}-${this.modSeq++}`,
-      platform: message.platform,
-      channel: message.channel,
-      timestamp: Date.now(),
-      action,
-      actor,
-      target,
-      durationSeconds,
-      reason: "",
-      summary: describeDeskMod({ platform: message.platform, actor, target, action, durationSeconds }),
-    });
-  }
 
   rememberEventFrame(frame: EventSocketFrame): void {
     this.eventFrames.push(frame);

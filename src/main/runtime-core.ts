@@ -85,7 +85,6 @@ export class RuntimeCore {
   protected cheerThanks: { key: string; at: number }[] = [];
   protected roomId: string | null = null;
   protected lastAlertAt: number | null = null;
-  protected lastSend = 0;
   protected readonly session = new SessionChatters();
   protected broadcasterCache: { login: string; id: string } | null = null;
   protected sender: ((event: AppEvent) => void) | null = null;
