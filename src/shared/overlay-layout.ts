@@ -42,6 +42,7 @@ export const BUILTIN_WIDGET_TYPES = [
   "builtin.chat",
   "builtin.alerts",
   "builtin.speech",
+  "builtin.shoutout",
   "builtin.event-list",
   "builtin.goal",
   "builtin.label",
@@ -53,7 +54,7 @@ export const BUILTIN_WIDGET_TYPES = [
 
 export type BuiltinWidgetType = (typeof BUILTIN_WIDGET_TYPES)[number];
 
-const SINGLETONS = new Set<string>(["builtin.chat", "builtin.alerts", "builtin.speech"]);
+const SINGLETONS = new Set<string>(["builtin.chat", "builtin.alerts", "builtin.speech", "builtin.shoutout"]);
 const GOAL_KINDS = ["follow", "sub", "cheer", "tip", "custom"] as const;
 const TIMER_MODES = ["countdown", "countup", "uptime"] as const;
 const ALIGNS = ["left", "center", "right"] as const;
@@ -61,6 +62,7 @@ const WIDGET_NAMES: Record<string, string> = {
   "builtin.chat": "Chat",
   "builtin.alerts": "Alerts",
   "builtin.speech": "Speech",
+  "builtin.shoutout": "Shoutout clip",
   "builtin.event-list": "Event list",
   "builtin.goal": "Goal",
   "builtin.label": "Label",
@@ -816,6 +818,7 @@ function builtinSettings(type: BuiltinWidgetType, raw: Record<string, unknown>):
     case "builtin.alerts":
       return textFace(raw);
     case "builtin.speech":
+    case "builtin.shoutout":
       return {};
     case "builtin.event-list":
       return { kinds: eventKinds(raw.kinds), ...textFace(raw) };

@@ -38,6 +38,8 @@ export interface ShoutoutSettings {
   template: string;
   /** Try Helix Send a Shoutout when the token has moderator:manage:shoutouts. */
   helix: boolean;
+  /** VIPs may use !so. Mods and the broadcaster always can. */
+  allowVips: boolean;
 }
 
 export interface HelixLookup {
@@ -161,6 +163,8 @@ export interface ChatLine {
   displayName: string;
   text: string;
   roles: UserLevel[];
+  /** Login of the message this one replies to, when Twitch sent one. */
+  replyLogin?: string;
 }
 
 export interface BotDecision {
@@ -209,5 +213,6 @@ export function defaultShoutout(): ShoutoutSettings {
   return {
     template: "Go follow {target} at twitch.tv/{target}! They were last playing {game}.",
     helix: true,
+    allowVips: false,
   };
 }

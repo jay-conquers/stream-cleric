@@ -48,6 +48,19 @@ describe("twitch irc tags", () => {
     expect(message?.badges.map((badge) => badge.label)).toEqual(["VIP", "HOST"]);
   });
 
+  it("keeps a reply login and a raid viewer count", () => {
+    const reply =
+      "@badges=moderator/1;display-name=Mod;id=msg-4;reply-parent-user-login=Guest;tmi-sent-ts=1700000003000 :mod!mod@mod.tmi.twitch.tv PRIVMSG #examplechannel :!so";
+    expect(parseIrcLine(reply).message?.replyLogin).toBe("guest");
+    const raid =
+      "@badges=;display-name=Raider;login=raider;id=msg-5;msg-id=raid;msg-param-viewerCount=42;system-msg=42\\sraiders;tmi-sent-ts=1700000004000 :tmi.twitch.tv USERNOTICE #examplechannel :";
+    const message = parseIrcLine(raid).message;
+    expect(message?.noticeId).toBe("raid");
+    expect(message?.noticeKind).toBe("raid");
+    expect(message?.amount).toBe("42 viewers");
+    expect(message?.username).toBe("raider");
+  });
+
   it("adds a mod badge from the mod flag when the badges tag is empty", () => {
     const line =
       "@badges=;color=#FFFFFF;display-name=Mod;emotes=;id=msg-3;mod=1;tmi-sent-ts=1700000002000 :mod!mod@mod.tmi.twitch.tv PRIVMSG #examplechannel :hey";

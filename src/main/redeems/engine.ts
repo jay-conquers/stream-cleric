@@ -217,6 +217,10 @@ export class RedeemEngine {
     });
   }
 
+  setShoutoutVolume(value: unknown): Promise<number> {
+    return this.alertAudio.saveShoutouts(value);
+  }
+
   async refresh(): Promise<RedeemSnapshot> {
     await this.loadRewards();
     this.publish();

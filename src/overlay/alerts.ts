@@ -3,6 +3,7 @@
  * Paths are scToken* identifiers. The overlay server replaces them with JSON strings.
  */
 import { scLoadFaces, scPaint } from "./fonts.ts";
+import { installShoutoutPlayer } from "./shoutout.ts";
 
 declare const scTokenFontList: string;
 declare const scTokenFontPrefix: string;
@@ -13,6 +14,8 @@ declare const scTokenClipPath: string;
 declare const scTokenSoundPath: string;
 declare const scTokenTimerSoundPath: string;
 declare const scTokenSocketPath: string;
+declare const scTokenShoutoutPrefix: string;
+declare const scTokenShoutoutDone: string;
 
 interface AlertBox {
   left: number;
@@ -44,6 +47,7 @@ interface AlertMessage {
   fontId?: unknown;
   smoothing?: unknown;
   alerts?: unknown;
+  shoutouts?: unknown;
   job?: AlertJob;
   id?: unknown;
   volume?: unknown;
@@ -106,6 +110,7 @@ function hide(): void {
   image.removeAttribute("src");
   video.load();
   jobId = "";
+  window.__scAlertBusy = false;
 }
 
 function finish(): void {
@@ -154,7 +159,13 @@ function reportMissingBox(job: AlertJob): void {
 }
 
 function play(job: AlertJob): void {
+  if (window.__scClipBusy) {
+    window.__scAlertHeld = job;
+    return;
+  }
+  window.__scAlertHeld = undefined;
   hide();
+  window.__scAlertBusy = true;
   jobId = job.id as string;
   const url = scTokenMediaPath + encodeURIComponent(job.rewardId as string) + "?job=" + encodeURIComponent(job.id as string);
   const volume = Math.max(0, Math.min(1, Number(job.volume) || 0));
@@ -219,12 +230,21 @@ function captionHas(title: string, part: unknown): boolean {
 }
 
 function nextAction(): void {
+  if (window.__scClipBusy) {
+    setTimeout(nextAction, 200);
+    return;
+  }
   var job = actionQueue.shift();
   actionToken += 1;
   var token = actionToken;
   clearActionClip();
-  if (!job) { actionBusy = false; return; }
+  if (!job) {
+    actionBusy = false;
+    window.__scActionBusy = false;
+    return;
+  }
   actionBusy = true;
+  window.__scActionBusy = true;
   var title = typeof job.title === "string" ? job.title : "";
   var extras = [job.user, job.amount, job.text].filter(function (part) { return !captionHas(title, part); });
   actionCaption.textContent = [title].concat(extras as string[]).filter(function (part) { return part; }).join(" ");
@@ -281,48 +301,6 @@ function playOverlayAlert(message: AlertJob | null | undefined): void {
   enqueueAction(message);
 }
 
-function connect(): void {
-  const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + scTokenSocketPath);
-  socket.onmessage = function (event) {
-    if (reloading) return;
-    let message: AlertMessage;
-    try { message = JSON.parse(event.data) as AlertMessage; } catch { return; }
-    if (message.type === "hello") {
-      if (message.overlayHash && message.overlayHash !== OVERLAY_HASH) {
-        reloading = true;
-        location.reload();
-        return;
-      }
-      socket.send(JSON.stringify({ type: "overlay-hello", version: OVERLAY_VERSION, overlayHash: OVERLAY_HASH }));
-      return;
-    }
-    if (message.type === "alert-caption") {
-      alertFontId = typeof message.fontId === "string" ? message.fontId : "";
-      alertSmoothing = message.smoothing !== false;
-      paintAlertCaption();
-    }
-    if (message.type === "overlay-audio") {
-      var nextMaster = Number(message.alerts);
-      alertMaster = Number.isFinite(nextMaster) ? Math.max(0, Math.min(1, nextMaster)) : 1;
-      applyAlertMaster();
-    }
-    if (message.type === "alert-stop") hide();
-    if (message.type === "alert-play" && message.job) play(message.job);
-    if (message.type === "action-sound") playActionSound(message);
-    if (message.type === "overlay-alert") playOverlayAlert(message as AlertJob);
-    if (message.type === "overlay-alert-skip" && actionBusy) nextAction();
-    if (message.type === "overlay-alert-clear") {
-      actionQueue = [];
-      actionToken += 1;
-      clearActionClip();
-      actionBusy = false;
-    }
-    if (message.type === "sound-timer-stop") stopTimerAudio(message.timerId);
-    if (message.type === "sound-timer-play") playTimerAudio(message);
-  };
-  socket.onclose = function () { if (!reloading) setTimeout(connect, 1000); };
-}
-
 var timerQueue: AlertMessage[] = [];
 var timerBusy = false;
 var timerToken = 0;
@@ -377,5 +355,61 @@ function nextTimerAudio(): void {
   timerAudio.play().catch(advance);
 }
 
-connect();
+const shoutout = installShoutoutPlayer({
+  clipPrefix: scTokenShoutoutPrefix,
+  donePath: scTokenShoutoutDone,
+  onIdle: function () {
+    const held = window.__scAlertHeld;
+    window.__scAlertHeld = undefined;
+    if (held) play(held as AlertJob);
+    if (!actionBusy && actionQueue.length) nextAction();
+  },
+});
+
+function connectWithClips(): void {
+  const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + scTokenSocketPath);
+  socket.onmessage = function (event) {
+    if (reloading) return;
+    let message: AlertMessage;
+    try { message = JSON.parse(event.data) as AlertMessage; } catch { return; }
+    if (shoutout.handle(message)) return;
+    if (message.type === "hello") {
+      if (message.overlayHash && message.overlayHash !== OVERLAY_HASH) {
+        reloading = true;
+        location.reload();
+        return;
+      }
+      socket.send(JSON.stringify({ type: "overlay-hello", version: OVERLAY_VERSION, overlayHash: OVERLAY_HASH }));
+      return;
+    }
+    if (message.type === "alert-caption") {
+      alertFontId = typeof message.fontId === "string" ? message.fontId : "";
+      alertSmoothing = message.smoothing !== false;
+      paintAlertCaption();
+    }
+    if (message.type === "overlay-audio") {
+      var nextMaster = Number(message.alerts);
+      alertMaster = Number.isFinite(nextMaster) ? Math.max(0, Math.min(1, nextMaster)) : 1;
+      applyAlertMaster();
+      if (typeof message.shoutouts === "number") shoutout.setVolume(message.shoutouts);
+    }
+    if (message.type === "alert-stop") hide();
+    if (message.type === "alert-play" && message.job) play(message.job);
+    if (message.type === "action-sound") playActionSound(message);
+    if (message.type === "overlay-alert") playOverlayAlert(message as AlertJob);
+    if (message.type === "overlay-alert-skip" && actionBusy) nextAction();
+    if (message.type === "overlay-alert-clear") {
+      actionQueue = [];
+      actionToken += 1;
+      clearActionClip();
+      actionBusy = false;
+      window.__scActionBusy = false;
+    }
+    if (message.type === "sound-timer-stop") stopTimerAudio(message.timerId);
+    if (message.type === "sound-timer-play") playTimerAudio(message);
+  };
+  socket.onclose = function () { if (!reloading) setTimeout(connectWithClips, 1000); };
+}
+
+connectWithClips();
 })();

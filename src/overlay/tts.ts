@@ -12,6 +12,9 @@ declare global {
   interface Window {
     __layoutSpeechFrame?: boolean;
     __layoutSpeechHidden?: boolean;
+    __scClipBusy?: boolean;
+    __scSpeechBusy?: boolean;
+    __scSpeechHeld?: any;
   }
 }
 
@@ -311,7 +314,37 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
     ttsFill.style.width = (ratio * 100) + "%";
   };
 
+  function playSpeech(message: any): void {
+    var token = ++ttsToken;
+    if (message.card) applyTtsCard(message.card);
+    paintTtsLine(message.user || "", message.text || "", message.platform || "");
+    ttsFill.style.width = "0%";
+    ttsPlaying = true;
+    window.__scSpeechBusy = true;
+    showTtsCard(ttsCardStyle);
+    ttsAudio.volume = typeof message.volume === "number" ? Math.max(0, Math.min(1, message.volume)) : 1;
+    ttsAudio.src = message.audio || "";
+    var done = function () {
+      if (token !== ttsToken) return;
+      ttsPlaying = false;
+      window.__scSpeechBusy = false;
+      hideTtsCard(token, function () {
+        if (ttsSocket.readyState === 1) ttsSocket.send(JSON.stringify({ type: "tts-done", id: message.id || "" }));
+      });
+    };
+    ttsAudio.onended = done;
+    ttsAudio.onerror = done;
+    if (message.audio) ttsAudio.play().catch(done);
+    else done();
+  }
+
   const ttsSocket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + scTokenSocketPath);
+  setInterval(function () {
+    if (window.__scClipBusy || !window.__scSpeechHeld) return;
+    var held = window.__scSpeechHeld;
+    window.__scSpeechHeld = null;
+    playSpeech(held);
+  }, 200);
   ttsSocket.onmessage = function (event) {
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
@@ -333,25 +366,11 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
       return;
     }
     if (message.type === "tts-show") {
-      var token = ++ttsToken;
-      if (message.card) applyTtsCard(message.card);
-      paintTtsLine(message.user || "", message.text || "", message.platform || "");
-      ttsFill.style.width = "0%";
-      ttsPlaying = true;
-      showTtsCard(ttsCardStyle);
-      ttsAudio.volume = typeof message.volume === "number" ? Math.max(0, Math.min(1, message.volume)) : 1;
-      ttsAudio.src = message.audio || "";
-      var done = function () {
-        if (token !== ttsToken) return;
-        ttsPlaying = false;
-        hideTtsCard(token, function () {
-          if (ttsSocket.readyState === 1) ttsSocket.send(JSON.stringify({ type: "tts-done", id: message.id || "" }));
-        });
-      };
-      ttsAudio.onended = done;
-      ttsAudio.onerror = done;
-      if (message.audio) ttsAudio.play().catch(done);
-      else done();
+      if (window.__scClipBusy) {
+        window.__scSpeechHeld = message;
+        return;
+      }
+      playSpeech(message);
       return;
     }
     if (message.type === "clip-show" && message.url) {

@@ -26,7 +26,7 @@ describe("overlay alert volume", () => {
     const events: unknown[] = [];
     const audio = new OverlayAudio(dir, (event) => events.push(event), guard);
     expect(await audio.save(0.4)).toBe(0.4);
-    expect(events).toEqual([{ type: "overlay-audio", alerts: 0.4 }]);
+    expect(events).toEqual([{ type: "overlay-audio", alerts: 0.4, shoutouts: 1 }]);
     expect(readOverlayAudio(dir, guard).alerts).toBe(0.4);
     fs.writeFileSync(overlayAudioFile(dir), JSON.stringify({ version: 9, alerts: 0.1 }));
     const newer = new ConfigGuard();

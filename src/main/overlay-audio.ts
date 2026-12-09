@@ -42,23 +42,46 @@ export class OverlayAudio {
     if (current.kind === "blocked" || current.kind === "corrupt") throw new Error(current.notice);
     if (current.kind === "ok" && newer(current.value)) throw new Error(NEWER);
     const alerts = clampAlertVolume(value, this.config.alerts);
+    return this.write({ ...this.stored(current), alerts });
+  }
+
+  saveShoutouts(value: unknown): Promise<number> {
+    const file = overlayAudioFile(this.dir);
+    const current = this.guard.readUserJson(file, { using: "full alert volume" });
+    if (current.kind === "blocked" || current.kind === "corrupt") throw new Error(current.notice);
+    if (current.kind === "ok" && newer(current.value)) throw new Error(NEWER);
+    const shoutouts = clampAlertVolume(value, this.config.shoutouts);
+    return this.write({ ...this.stored(current), shoutouts }).then(() => shoutouts);
+  }
+
+  shoutouts(): number {
+    return this.config.shoutouts;
+  }
+
+  broadcast(): void {
+    this.emit({ type: "overlay-audio", alerts: this.config.alerts, shoutouts: this.config.shoutouts });
+  }
+
+  private stored(current: { kind: string; value?: unknown }): OverlayAudioFile {
+    if (current.kind === "ok" && !newer(current.value)) return normalizeOverlayAudio(current.value);
+    return this.config;
+  }
+
+  private write(next: OverlayAudioFile): Promise<number> {
+    const file = overlayAudioFile(this.dir);
     const previous = this.config;
-    this.config = { version: 1, alerts };
+    this.config = next;
     return writePrivateJson(file, this.config).then(
       () => {
         this.guard.markReplaced(file);
         this.broadcast();
-        return alerts;
+        return this.config.alerts;
       },
       (err: unknown) => {
-        if (this.config.alerts === alerts) this.config = previous;
+        if (this.config === next) this.config = previous;
         return Promise.reject(err);
       },
     );
-  }
-
-  broadcast(): void {
-    this.emit({ type: "overlay-audio", alerts: this.config.alerts });
   }
 }
 

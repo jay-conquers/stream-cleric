@@ -24,6 +24,8 @@ export function parseChatFrame(raw: string): { kind: "welcome"; sessionId: strin
     const messageId = text(event?.message_id);
     const bodyText = text(message?.text);
     if (!login || !userId || !messageId) return { kind: "ignore" };
+    const reply = asRecord(event?.reply);
+    const replyLogin = text(reply?.parent_user_login).replace(/^@/, "").toLowerCase();
     const badges = Array.isArray(event?.badges) ? event.badges.map((badge) => ({ set_id: text(asRecord(badge)?.set_id) })) : [];
     const roles: UserLevel[] = ["everyone"];
     for (const badge of badges) {
@@ -42,6 +44,7 @@ export function parseChatFrame(raw: string): { kind: "welcome"; sessionId: strin
         displayName: text(event?.chatter_user_name) || login,
         text: bodyText,
         roles,
+        ...(replyLogin ? { replyLogin } : {}),
       },
     };
   }

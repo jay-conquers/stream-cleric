@@ -32,7 +32,7 @@ Live OBS testing is still pending. This page matches the app. It has not been ch
 
 **Overlay speech volume**, under Card on the Speech page, is the built-in speech level on `/overlay`. The Overlay mixer slider Speech writes the same level. Gain is added on top of that slider, then the page clamps the level. Leave the output device empty and speech plays only through the overlay. If an output device is selected, that device also plays the line at full level. The overlay slider does not change the device.
 
-Redeem sounds, redeem videos that have audio, and action sounds share the **Alerts** slider on the Overlay mixer. 100% keeps each reward or action at its own level. Background sounds have their own slider on that mixer and on the Background sounds page. The message sound stays in the app and is not on the overlay. Shoutout clips are not played on the overlay.
+Redeem sounds, redeem videos that have audio, and action sounds share the **Alerts** slider on the Overlay mixer. 100% keeps each reward or action at its own level. Background sounds have their own slider on that mixer and on the Background sounds page. The message sound stays in the app and is not on the overlay. Shoutout clips have their own slider. The official Twitch player cannot use that slider.
 
 ### Text card
 
@@ -69,4 +69,4 @@ Turn on thank-you lines to read a follow, subscription, raid, cheer, channel-poi
 
 ## Shoutout clips
 
-Twitch's clip list returns a page address and a preview image. It does not return a video file. The overlay will not invent a media address from the preview image, so a shoutout clip is not played. A line is played only when a response includes an `https` address whose path ends in `.mp4` or `.webm`.
+On Twitch, `!so` and `!shoutout` still post the chat shoutout. They also play a clip from that channel on `/overlay`. An incoming raid can do the same after the raid thank-you. The clip list comes from Helix when the signed-in account can call it. The video file comes from Twitch's website player data, requested at the moment of playback. The overlay asks this app for that file and does not see the signed address. If that file cannot be played, or the setting is Official Twitch player, the page uses Twitch's clip embed instead. Kick and YouTube do not play these clips.

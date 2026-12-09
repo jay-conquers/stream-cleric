@@ -79,6 +79,10 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:sound-timers-delete",
     "app:sound-timers-audio",
     "app:alert-volume",
+    "app:shoutout-clips",
+    "app:shoutout-clips-save",
+    "app:shoutout-clips-test",
+    "app:shoutout-volume",
     "app:sound-timers-test",
   ],
   overlay: [
@@ -210,7 +214,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(151);
+    expect(seen.size).toBe(155);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

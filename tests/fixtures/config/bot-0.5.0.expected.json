@@ -128,7 +128,8 @@
   },
   "shoutout": {
     "template": "Go follow {target} at twitch.tv/{target}! They were last playing {game}.",
-    "helix": true
+    "helix": true,
+    "allowVips": false
   },
   "hooks": []
 }

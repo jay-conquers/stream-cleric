@@ -17,6 +17,15 @@ export function registerSoundIpc(deps: WindowIpc): void {
   );
   ipc.handle("app:sound-timers-audio", (_event, patch: unknown) => guard(() => runtime.saveSoundTimerAudio(asSoundTimerAudio(patch))));
   ipc.handle("app:alert-volume", (_event, volume: unknown) => guard(() => runtime.saveAlertVolume(volume)));
+  on("app:shoutout-clips", () => runtime.shoutoutClipState());
+  ipc.handle("app:shoutout-clips-save", (_event, patch: unknown) => guard(() => runtime.saveShoutoutClips(patch)));
+  ipc.handle("app:shoutout-clips-test", (_event, login: unknown) =>
+    guard(() => {
+      if (typeof login !== "string") throw new Error("Enter a channel name.");
+      return runtime.testShoutoutClip(login);
+    }),
+  );
+  ipc.handle("app:shoutout-volume", (_event, volume: unknown) => guard(() => runtime.saveShoutoutVolume(volume)));
   ipc.handle("app:sound-timers-test", (_event, id: unknown) =>
     guard(() => {
       if (typeof id !== "string") throw new Error("Missing timer.");

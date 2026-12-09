@@ -2,6 +2,7 @@ import { keywordHits } from "./keywords.ts";
 import { handleQuote } from "./quotes.ts";
 import { targetsPlatform, type PlatformTarget } from "../../../src/shared/platform/target.ts";
 import { expandTemplate } from "./template.ts";
+import { parseShoutoutCommand } from "../../../src/shared/shoutout-play.ts";
 import { clampInt, commandName, levelAllows, splitCommand } from "./values.ts";
 import {
   type BotCommand,
@@ -172,10 +173,11 @@ function builtInCommand(file: BotFile, memory: RuntimeMemory, line: ChatLine, no
     return { ...none, lookup: { kind, login }, chatLine: true };
   }
   if (parsed.name === "so" || parsed.name === "shoutout") {
-    if (platform !== "twitch" || !levelAllows("mod", line.roles)) return null;
-    const login = mentionLogin(parsed.args.split(/\s+/)[0] ?? "", "");
-    if (!login) return { ...none, say: ["Usage: !so username"], chatLine: true };
-    return { ...none, lookup: { kind: "shoutout", login }, chatLine: true, log: { action: "shoutout", user: login, text: "", by: line.login } };
+    if (platform !== "twitch" || !levelAllows(file.shoutout.allowVips ? "vip" : "mod", line.roles)) return null;
+    const target = parseShoutoutCommand(line.text, line.replyLogin ?? "");
+    if (target.kind === "usage") return { ...none, say: ["Usage: !so username"], chatLine: true };
+    if (target.kind !== "play") return null;
+    return { ...none, lookup: { kind: "shoutout", login: target.login }, chatLine: true, log: { action: "shoutout", user: target.login, text: "", by: line.login } };
   }
   if (parsed.name === "quote") {
     const result = handleQuote(file.quotes ?? [], parsed.args, line.login, levelAllows("mod", line.roles), now, rng);

@@ -26,6 +26,7 @@ type RedeemDesk = Pick<
   | "skip"
   | "clearQueue"
   | "setAlertVolume"
+  | "setShoutoutVolume"
 >;
 
 export interface RedeemImportDeps {
@@ -76,6 +77,10 @@ export class RedeemImportService {
 
   setAlertVolume(volume: unknown): Promise<RedeemSnapshot> {
     return this.engine().setAlertVolume(volume);
+  }
+
+  setShoutoutVolume(volume: unknown): Promise<number> {
+    return this.engine().setShoutoutVolume(volume);
   }
 
   importTwitch(): Promise<ImportPreview> {

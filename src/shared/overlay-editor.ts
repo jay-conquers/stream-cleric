@@ -411,7 +411,7 @@ export function reorderZ(widgets: readonly StackRow[], id: string, move: ZMove):
 export function duplicatePlan(widget: { type: string; name: string; transform: WidgetTransform; z: number }):
   | { ok: false; message: string }
   | { ok: true; name: string; transform: WidgetTransform; z: number } {
-  if (widget.type === "builtin.chat" || widget.type === "builtin.alerts" || widget.type === "builtin.speech") {
+  if (widget.type === "builtin.chat" || widget.type === "builtin.alerts" || widget.type === "builtin.speech" || widget.type === "builtin.shoutout") {
     return { ok: false, message: DUPLICATE_REFUSAL };
   }
   return {

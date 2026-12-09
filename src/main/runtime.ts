@@ -410,6 +410,10 @@ export class Runtime extends RuntimeBot {
     return this.redeems.setAlertVolume(volume);
   }
 
+  saveShoutoutVolume(volume: unknown): Promise<number> {
+    return this.redeems.setShoutoutVolume(volume);
+  }
+
   saveSoundTimerAudio(patch: { volume?: unknown }): Promise<SoundTimersSnapshot> {
     return this.overlaySpeech.saveSoundTimerAudio(patch);
   }

@@ -17,6 +17,7 @@ import type { ChatAlertSettings } from "./chat-alert";
 import type { EditorRule } from "./actions-form";
 import type { TabSettings } from "./desk-tabs";
 import type { SoundTimerInput, SoundTimersSnapshot } from "./sound-timers";
+import type { ShoutoutClipSettings, ShoutoutClipState } from "./shoutout-play";
 import type { Appearance } from "./appearance";
 import type { OptionalCountSettings } from "./optional-counts";
 import type { PlatformSelection } from "./platform/selection";
@@ -113,6 +114,10 @@ export interface StreamClericApi {
   deleteSoundTimer(id: string): Promise<SoundTimersSnapshot>;
   saveSoundTimerAudio(patch: { volume?: number }): Promise<SoundTimersSnapshot>;
   saveAlertVolume(volume: number): Promise<RedeemSnapshot>;
+  shoutoutClipState(): Promise<ShoutoutClipState>;
+  saveShoutoutClips(patch: Partial<ShoutoutClipSettings>): Promise<ShoutoutClipState>;
+  testShoutoutClip(login: string): Promise<{ ok: boolean; message: string }>;
+  saveShoutoutVolume(volume: number): Promise<number>;
   readTtsCardImage(): Promise<{ mime: string; bytes: Uint8Array } | null>;
   testSoundTimer(id: string): Promise<void>;
   skipAlert(): Promise<RedeemSnapshot>;

@@ -22,6 +22,7 @@ export const LIBRARY_WIDGET_TYPES = [
   "builtin.video",
   "builtin.timer",
   "builtin.now-playing",
+  "builtin.shoutout",
 ] as const;
 
 export type LibraryWidgetType = (typeof LIBRARY_WIDGET_TYPES)[number];
@@ -41,6 +42,7 @@ const LIBRARY_NAMES: Record<LibraryWidgetType, string> = {
   "builtin.video": "Video",
   "builtin.timer": "Timer",
   "builtin.now-playing": "Now playing",
+  "builtin.shoutout": "Shoutout clip",
 };
 
 const SUB_KINDS = new Set(["sub", "resub", "gift"]);
@@ -67,6 +69,7 @@ export function libraryWidgetName(type: string, used: readonly string[]): string
 
 export function defaultWidgetSize(type: string): { width: number; height: number } {
   if (type === "builtin.label") return { width: 480, height: 80 };
+  if (type === "builtin.shoutout") return { width: 640, height: 420 };
   return { width: 320, height: 180 };
 }
 

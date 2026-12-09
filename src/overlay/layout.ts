@@ -14,6 +14,7 @@ declare global {
   interface Window {
     __layoutSpeechFrame?: boolean;
     __layoutSpeechHidden?: boolean;
+    __layoutShoutoutHidden?: boolean;
   }
 }
 
@@ -154,7 +155,7 @@ window.__layoutSpeechFrame = true;
   var liveLabels: Record<string, any> = {};
   var streamOnlineAt = 0;
   var timerClock: any = null;
-  var hostTypes: Record<string, number> = { "builtin.chat": 1, "builtin.alerts": 1, "builtin.speech": 1 };
+  var hostTypes: Record<string, number> = { "builtin.chat": 1, "builtin.alerts": 1, "builtin.speech": 1, "builtin.shoutout": 1 };
   function mediaStart(el: any) {
     var start = el && el.play;
     if (typeof start !== "function") return;
@@ -530,6 +531,30 @@ window.__layoutSpeechFrame = true;
       if (card) card.style.display = "none";
     } else {
       fillSpeech(card);
+    }
+    var shoutout = widgetOf(layout, "builtin.shoutout");
+    var shoutFrame = document.getElementById("shoutout-frame") as HTMLElement;
+    var shoutStage = document.getElementById("shoutout-stage") as HTMLElement;
+    placeOrFade(shoutFrame, shoutout, widgetOf(previous, "builtin.shoutout"), false);
+    window.__layoutShoutoutHidden = !!(shoutout && shoutout.hidden);
+    if (shoutout && shoutFrame && shoutStage) {
+      if (shoutStage.parentNode !== shoutFrame) shoutFrame.appendChild(shoutStage);
+      shoutStage.style.position = "absolute";
+      shoutStage.style.left = "0";
+      shoutStage.style.top = "0";
+      shoutStage.style.width = "100%";
+      shoutStage.style.height = "100%";
+      shoutStage.style.transform = "none";
+      shoutStage.style.maxWidth = "none";
+    } else if (shoutStage && shoutStage.parentNode !== document.body) {
+      document.body.appendChild(shoutStage);
+      shoutStage.style.position = "";
+      shoutStage.style.left = "";
+      shoutStage.style.top = "";
+      shoutStage.style.width = "";
+      shoutStage.style.height = "";
+      shoutStage.style.transform = "";
+      shoutStage.style.maxWidth = "";
     }
     shownLayout = layout;
     paintBuiltins(layout);

@@ -222,10 +222,34 @@ export class Helix {
   }
 
   async getUserId(login: string): Promise<string> {
-    const json = await this.request("GET", `/users?login=${encodeURIComponent(login)}`);
-    const id = str(first(json)?.id);
-    if (!id) throw new Error(`Twitch user ${login} was not found.`);
-    return id;
+    const user = await this.getUser(login);
+    if (!user) throw new Error(`Twitch user ${login} was not found.`);
+    return user.id;
+  }
+
+  /** Empty when Twitch has no such login. A transport failure still throws. */
+  async getUser(login: string): Promise<{ id: string; login: string; displayName: string } | null> {
+    const name = login.trim().toLowerCase();
+    if (!/^[a-z0-9_]{1,25}$/.test(name)) return null;
+    const json = await this.request("GET", `/users?login=${encodeURIComponent(name)}`);
+    const row = first(json);
+    const id = str(row?.id);
+    if (!id) return null;
+    return { id, login: str(row?.login).toLowerCase() || name, displayName: str(row?.display_name) || str(row?.login) || name };
+  }
+
+  /**
+   * Helix Get Clips, most viewed first. `startedAt` limits the window.
+   * The rows are a page address and a preview, not a video file.
+   */
+  listClips(broadcasterId: string, first: number, startedAt?: string): Promise<unknown> {
+    if (!/^\d+$/.test(broadcasterId)) return Promise.resolve({ data: [] });
+    const query = new URLSearchParams({
+      broadcaster_id: broadcasterId,
+      first: String(Math.min(100, Math.max(1, Math.round(first)))),
+    });
+    if (startedAt) query.set("started_at", startedAt);
+    return this.request("GET", `/clips?${query.toString()}`);
   }
 
   async listCustomRewards(broadcasterId: string, onlyManageable: boolean): Promise<TwitchReward[]> {

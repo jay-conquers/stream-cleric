@@ -50,6 +50,21 @@ describe("bot commands, filters, and variables", () => {
     expect(second.say).toEqual([]);
   });
 
+  it("shouts out a link, a reply, and a VIP when that option is on", () => {
+    const data = file();
+    const memory = emptyMemory();
+    const link = decideChat(data, memory, line("!so https://twitch.tv/Other", ["everyone", "mod"]), 1_000, facts, "bot");
+    expect(link.lookup).toEqual({ kind: "shoutout", login: "other" });
+    const reply = decideChat(data, memory, { ...line("!so", ["everyone", "broadcaster"]), replyLogin: "guest" }, 1_000, facts, "bot");
+    expect(reply.lookup).toEqual({ kind: "shoutout", login: "guest" });
+    expect(decideChat(data, memory, line("!so ace", ["everyone", "vip"]), 1_000, facts, "bot").lookup).toBeNull();
+    const vips = file({ shoutout: { ...defaultBotFile().shoutout, allowVips: true } });
+    expect(decideChat(vips, emptyMemory(), line("!so ace", ["everyone", "vip"]), 1_000, facts, "bot").lookup).toEqual({
+      kind: "shoutout",
+      login: "ace",
+    });
+  });
+
   it("enforces user level, links, blacklist, and permit", () => {
     const data = file({
       filters: {

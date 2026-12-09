@@ -72,6 +72,7 @@ export class BotChat extends BotEditing {
       displayName: message.user.displayName,
       text: message.text,
       roles: message.user.roles,
+      ...(message.replyLogin ? { replyLogin: message.replyLogin } : {}),
     };
     const facts = await platform.factsFor(line.userId);
     const botUserId = platform.postingIdentity()?.userId ?? "";

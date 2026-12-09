@@ -239,6 +239,8 @@ function label(file: string): string {
       return "sound timers (sound-timers.json)";
     case "overlay-audio.json":
       return "overlay audio (overlay-audio.json)";
+    case "shoutout-clips.json":
+      return "shoutout clips (shoutout-clips.json)";
     case "tts.json":
       return "speech settings (tts.json)";
     case "redeems.json":

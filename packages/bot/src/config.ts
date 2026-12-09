@@ -85,7 +85,7 @@ export function normalizeShoutout(value: unknown): ShoutoutSettings {
   const row = asRecord(value);
   if (!row) return base;
   const template = typeof row.template === "string" && row.template.trim() ? row.template.trim().slice(0, 450) : base.template;
-  return { template, helix: row.helix !== false };
+  return { template, helix: row.helix !== false, allowVips: row.allowVips === true };
 }
 
 export function defaultBotFile(): BotFile {
