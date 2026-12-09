@@ -37,6 +37,7 @@ export function FirstRunPlatforms({
   error,
   onContinue,
   onSaveTwitch,
+  initialStep = "platforms",
 }: {
   initial: PlatformSelection;
   twitchClientId?: string;
@@ -44,16 +45,18 @@ export function FirstRunPlatforms({
   error: string | null;
   onContinue: (selection: PlatformSelection) => void;
   onSaveTwitch?: (selection: PlatformSelection, clientId: string) => void;
+  initialStep?: "platforms" | "twitch";
 }) {
   const [draft, setDraft] = useState(initial);
   const [notice, setNotice] = useState(false);
-  const [step, setStep] = useState<"platforms" | "twitch">("platforms");
+  const [step, setStep] = useState<"platforms" | "twitch">(initialStep);
   const [clientId, setClientId] = useState(twitchClientId);
   const needsTwitch = draft.enabled.includes("twitch") && !twitchClientId.trim();
   return (
     <main className="first-run">
       <section className="first-run-card" data-testid="first-run">
         <Wordmark className="boot-logo" alt="" />
+        <div className="first-run-body">
         {step === "twitch" ? (
           <>
             <h1>Set up Twitch</h1>
@@ -71,20 +74,6 @@ export function FirstRunPlatforms({
             </label>
             <p className="count">Stream Cleric never asks for a Twitch client secret.</p>
             {error ? <p className="form-error">{error}</p> : null}
-            <button
-              className="primary"
-              type="button"
-              disabled={busy || !clientId.trim()}
-              onClick={() => {
-                if (onSaveTwitch) onSaveTwitch(draft, clientId.trim());
-                else onContinue(draft);
-              }}
-            >
-              {busy ? "Saving" : "Save and log in"}
-            </button>
-            <button className="ghost" type="button" disabled={busy} onClick={() => onContinue(draft)}>
-              Skip for now
-            </button>
           </>
         ) : (
           <>
@@ -103,19 +92,42 @@ export function FirstRunPlatforms({
           }}
         />
         {error ? <p className="form-error">{error}</p> : null}
-        <button
-          className="primary"
-          type="button"
-          disabled={busy || draft.enabled.length === 0}
-          onClick={() => {
-            if (needsTwitch) setStep("twitch");
-            else onContinue(draft);
-          }}
-        >
-          {busy ? "Saving" : "Continue"}
-        </button>
           </>
         )}
+        </div>
+        <div className="first-run-actions">
+          {step === "twitch" ? (
+            <>
+              <button
+                className="primary"
+                type="button"
+                disabled={busy || !clientId.trim()}
+                onClick={() => {
+                  if (onSaveTwitch) onSaveTwitch(draft, clientId.trim());
+                  else onContinue(draft);
+                }}
+              >
+                {busy ? "Saving" : "Save and log in"}
+              </button>
+              <button className="ghost" type="button" disabled={busy} onClick={() => onContinue(draft)}>
+                Skip for now
+              </button>
+            </>
+          ) : (
+            <button
+              className="primary"
+              type="button"
+              data-testid="first-run-continue"
+              disabled={busy || draft.enabled.length === 0}
+              onClick={() => {
+                if (needsTwitch) setStep("twitch");
+                else onContinue(draft);
+              }}
+            >
+              {busy ? "Saving" : "Continue"}
+            </button>
+          )}
+        </div>
       </section>
       {notice ? (
         <KickRelayDialog

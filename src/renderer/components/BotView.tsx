@@ -8,7 +8,7 @@ import { visiblePlatforms } from "../../shared/platform/selection";
 import { checksFromTarget, targetFromChecks } from "../../shared/platform/target";
 import { BotHooks } from "./bot-hooks";
 import { BotLibrary } from "./bot-library";
-import { PlatformCard, PlatformChecks, platformLabel } from "./bot-editors";
+import { PlatformCard, PlatformChecks, botConnectionTone, platformLabel } from "./bot-editors";
 
 const EMPTY: BotSnapshot = {
   connected: false,
@@ -56,7 +56,7 @@ const EMPTY_DESK: YoutubeDeskState = {
   reconnect: null,
 };
 
-export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {}) {
+export function BotView({ enabledIds, onOpenGoogleClient }: { enabledIds?: readonly string[]; onOpenGoogleClient?: () => void } = {}) {
   const enabled = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const showTwitch = enabled.includes("twitch");
   const showYoutube = enabled.includes("youtube");
@@ -201,7 +201,9 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
         <div>
           <h2>Bot</h2>
         </div>
-        <p className={state.connected ? "tts-up" : "tts-down"}>{state.connected ? `Connected as ${state.botLogin}` : "Not connected"}. {mode === "server" ? "The bot is on your server." : "The bot is on this computer."}</p>
+        <p className={botConnectionTone(state.connected, Boolean(error), state.status)} data-testid="bot-connection">
+          {state.connected ? `Connected as ${state.botLogin}` : "Not connected"}. {mode === "server" ? "The bot is on your server." : "The bot is on this computer."}
+        </p>
       </header>
       <details className="more-disclosure">
         <summary>Connection</summary>
@@ -277,8 +279,13 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
         onMode={(channel) => void run(() => api()!.botSaveAccounts({ youtube: channel ? "channel" : "bot" }))}
       >
         <p className="form-note">
-          Channel account: {desk.account || "Not connected"}. {desk.status} Google setup is under Settings → YouTube.
+          Channel account: {desk.account || "Not connected"}. {desk.status} The Google client ID and secret are in Settings → Accounts, under YouTube.
         </p>
+        {onOpenGoogleClient ? (
+          <button type="button" className="ghost" onClick={onOpenGoogleClient}>
+            Open Google client
+          </button>
+        ) : null}
         {desk.login && desk.purpose === "desk" ? (
           <div className="banner">
             <p>Approve YouTube for the channel account in the browser.</p>
@@ -309,7 +316,7 @@ export function BotView({ enabledIds }: { enabledIds?: readonly string[] } = {})
             Log out bot account
           </button>
         </div>
-        <p className="count">Who posts is chosen above. The Google client is under Settings → YouTube.</p>
+        <p className="count">Who posts is chosen above. The Google client ID and secret are in Settings → Accounts, under YouTube.</p>
       </PlatformCard>
       ) : null}
       </details>

@@ -174,6 +174,8 @@ describe("settings screen sections", () => {
     expect(platforms).toContain('aria-label="Log in to Kick"');
     expect(platforms).toContain("Not signed in.");
     expect(platforms).not.toContain('data-testid="settings-client-id"');
+    expect(platforms).toContain("The Twitch client ID is under More, in Twitch app.");
+    expect(platforms).toContain('data-testid="open-twitch-client-id"');
     expect(platforms).toContain('data-setting="kickClient.clientId"');
     expect(platforms).toContain("1. Relay address");
     expect(platforms).toContain("3. Kick app");

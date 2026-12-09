@@ -151,11 +151,13 @@ describe("platform filtering", () => {
   });
 
   it("describes the empty feed from the platforms that are on", () => {
-    expect(emptyFeedCopy(twitchOnly)).toMatch(/when you are live/);
+    expect(emptyFeedCopy(twitchOnly)).toMatch(/does not have to be live/);
+    expect(emptyFeedCopy(twitchOnly)).not.toMatch(/when you are live/);
     expect(emptyFeedCopy(twitchOnly)).not.toMatch(/relay/);
-    expect(emptyFeedCopy({ confirmed: true, enabled: ["youtube"] })).toMatch(/when you are live/);
-    expect(emptyFeedCopy(both)).toMatch(/when you are live/);
+    expect(emptyFeedCopy({ confirmed: true, enabled: ["youtube"] })).toMatch(/does not have to be live/);
+    expect(emptyFeedCopy(both)).toMatch(/when a channel is connected/);
     expect(emptyFeedCopy({ confirmed: true, enabled: ["kick"] })).toMatch(/relay/);
+    expect(emptyFeedCopy({ confirmed: true, enabled: ["kick"] })).toMatch(/does not have to be live/);
   });
 
   it("asks for a login when a platform is turned on and nobody is signed in", () => {
@@ -287,7 +289,8 @@ describe("platform picker and filtered surfaces", () => {
     expect(feed).not.toContain('data-platform="youtube"');
 
     const empty = renderToStaticMarkup(createElement(ChatFeed, { messages: [], enabledIds: ["youtube"] }));
-    expect(empty).toContain("Chat shows up when you are live.");
+    expect(empty).toContain("It does not have to be live.");
+    expect(empty).not.toContain("when you are live");
     expect(empty).not.toContain("Twitch chat joins");
 
     const log = renderToStaticMarkup(

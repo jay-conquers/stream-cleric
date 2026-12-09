@@ -1,5 +1,5 @@
 import { readBrandEnv } from "../../shared/brand";
-import { youtubeSendStatus, type YoutubeSendStatus } from "../../shared/platform/youtube-send";
+import { YOUTUBE_CLIENT_MISSING, youtubeSendStatus, type YoutubeSendStatus } from "../../shared/platform/youtube-send";
 import { YoutubeDataApi, isChatClosedError, isYoutubeNotLive, isYoutubeScopeError, type ChannelMemberRead, type ChannelSubscriberRead, type YoutubeLiveSnapshot } from "../../shared/platform/youtube-api";
 import type { LiveStreamingViewers } from "../../shared/parsers/youtube";
 import { redactError } from "../../shared/redact";
@@ -379,7 +379,7 @@ export class YoutubeDesk {
 
   private async freshToken(): Promise<string> {
     const tokens = this.sender();
-    if (!tokens) throw new Error("Connect a YouTube account in the Bot tab before sending.");
+    if (!tokens) throw new Error("Connect a YouTube account on the Bot page before sending.");
     if (!tokens.refreshToken.trim()) {
       this.blockAuth("missing");
       throw new YoutubeAuthError("missing");
@@ -429,7 +429,7 @@ export class YoutubeDesk {
       storedClientId: stored.clientId,
       storedClientSecret: stored.clientSecret,
     });
-    if (!client.clientId) throw new Error("Add a Google client ID in the Bot tab first.");
+    if (!client.clientId) throw new Error(YOUTUBE_CLIENT_MISSING);
     return client;
   }
 
@@ -465,7 +465,7 @@ export class YoutubeDesk {
     const clientSecret = readBrandEnv("GOOGLE_CLIENT_SECRET") ?? "";
     if (clientId) return { clientId, clientSecret };
     const stored = this.store.loadGoogleClient();
-    if (!stored.clientId) throw new Error("Add a Google client ID in the Bot tab first.");
+    if (!stored.clientId) throw new Error(YOUTUBE_CLIENT_MISSING);
     return stored;
   }
 }

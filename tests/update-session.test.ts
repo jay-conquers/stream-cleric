@@ -274,6 +274,25 @@ describe("update feedback", () => {
     expect(error.message).toBe("APPIMAGE env is not defined");
     expect(logs).toContain("error updater error APPIMAGE env is not defined");
 
+    const crashed = fakeTransport(offer());
+    crashed.transport.check = async () => {
+      throw new TypeError("Cannot read properties of null (reading 'request')");
+    };
+    const raw = createUpdateSession({
+      version: CURRENT,
+      mode: { kind: "appimage" },
+      live: quietStream,
+      auto: () => false,
+      setAuto: () => undefined,
+      log: (level, message, extra) => logs.push(`${level} ${message} ${extra?.message ?? ""}`.trim()),
+    });
+    raw.use(crashed.transport);
+    const hidden = await raw.check();
+    expect(hidden.phase).toBe("error");
+    expect(hidden.message).toBe("The update check did not finish.");
+    expect(hidden.message).not.toMatch(/Cannot read properties/);
+    expect(logs).toContain("error updater error Cannot read properties of null (reading 'request')");
+
     const early = createUpdateSession({
       version: CURRENT,
       mode: { kind: "appimage" },

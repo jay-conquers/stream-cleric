@@ -11,7 +11,7 @@ import { KICK_RELAY_DOCS_URL } from "../../shared/kick/docs";
 import type { KickDeskState } from "../../shared/kick/desk-state";
 import { KickRelayDialog } from "./KickRelayNotice";
 import { playChatChime } from "../chat-sound";
-import { SETTINGS_SECTIONS, TWITCH_SCOPE_REASONS, settingsErrorField, settingsFormDirty, settingsFormPatch, settingsSectionLabel, youtubeChannelIdFromInput, type SettingsFormDraft, type SettingsSectionId } from "../settings-form";
+import { SETTINGS_SECTIONS, TWITCH_SCOPE_REASONS, settingsErrorField, settingsFormDirty, settingsFormPatch, settingsSectionLabel, youtubeChannelIdFromInput, type SettingsFocus, type SettingsFormDraft, type SettingsSectionId } from "../settings-form";
 import { plainIpcError } from "../../shared/ipc-error";
 import { AlertOutputPicker } from "./AlertOutputPicker";
 import { ImportPanel } from "./ImportPanel";
@@ -194,6 +194,7 @@ export function SettingsView({
   youtubeScopes = [],
   countNotices = defaultOptionalNotices(),
   onAllowCount,
+  focusTarget = null,
 }: {
   settings: Settings;
   auth: AuthState;
@@ -212,6 +213,7 @@ export function SettingsView({
   youtubeScopes?: readonly string[];
   countNotices?: OptionalCountNotices;
   onAllowCount?: (which: "twitch" | "youtube") => void;
+  focusTarget?: SettingsFocus | null;
 }) {
   const [clientId, setClientId] = useState(settings.twitchClientId);
   const [channel, setChannel] = useState(settings.twitchChannel);
@@ -233,8 +235,29 @@ export function SettingsView({
   const [botToken, setBotToken] = useState("");
   const [botTokenSet, setBotTokenSet] = useState(false);
   const [botNote, setBotNote] = useState<string | null>(null);
-  const [activeSection, setActiveSection] = useState<SettingsSectionId>("platforms");
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(focusTarget?.section ?? "platforms");
+  const [seenFocus, setSeenFocus] = useState(focusTarget?.token ?? 0);
+  if (focusTarget && focusTarget.token !== seenFocus) {
+    setSeenFocus(focusTarget.token);
+    setActiveSection(focusTarget.section);
+  }
   const rootRef = useRef<HTMLElement>(null);
+
+  function focusField(section: SettingsSectionId, elementId: string): void {
+    setActiveSection(section);
+    window.setTimeout(() => {
+      const el = document.getElementById(elementId);
+      el?.scrollIntoView({ block: "center" });
+      if (el instanceof HTMLElement) el.focus();
+    }, 0);
+  }
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    const el = document.getElementById(focusTarget.elementId);
+    el?.scrollIntoView({ block: "center" });
+    if (el instanceof HTMLElement) el.focus();
+  }, [focusTarget]);
   const draft: SettingsFormDraft = {
     twitchClientId: clientId,
     twitchChannel: channel,
@@ -633,7 +656,13 @@ export function SettingsView({
                     ) : (
                       <>
                         <p>Not signed in.</p>
-                        {!clientId.trim() ? <p className="count">Add your Twitch client ID to log in.</p> : null}
+                        <div className="count">
+                          The Twitch client ID is under More, in Twitch app.
+                          {!clientId.trim() ? " Log in stays off until that ID is saved." : null}{" "}
+                          <button type="button" className="text-button" data-testid="open-twitch-client-id" onClick={() => focusField("advanced", "settings-client-id")}>
+                            Open the Twitch client ID
+                          </button>
+                        </div>
                         <button type="button" className="primary" aria-label="Log in to Twitch" onClick={onLogin} disabled={!clientId.trim()}>
                           Log in
                         </button>

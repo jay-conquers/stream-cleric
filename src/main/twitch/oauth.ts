@@ -117,7 +117,7 @@ export class TwitchAuth {
   async login(options?: { subscriptions?: boolean }): Promise<void> {
     if (this.abort) throw new Error("A login is already in progress.");
     const clientId = this.deps.clientId();
-    if (!clientId) throw new Error("Add your Twitch client ID in Settings first.");
+    if (!clientId) throw new Error("Add your Twitch client ID under Settings → More, in Twitch app.");
     const controller = new AbortController();
     this.abort = controller;
     try {

@@ -7,33 +7,39 @@ import type { YoutubeBotTokens } from "../packages/bot/src/store";
 import { YOUTUBE_OAUTH_SCOPE } from "../src/shared/platform/youtube-oauth";
 import { youtubeSendStatus } from "../src/shared/platform/youtube-send";
 
-const HINT = /Settings/;
-const BOT = /Bot tab/;
+const HINT = /Settings → Accounts/;
+const BOT = /Bot page/;
 
 describe("youtube send checkbox", () => {
-  it("explains a missing client, a missing login, and a missing force-ssl scope", () => {
+  it("explains a missing client, a missing login, and a login that cannot post", () => {
     const missing = youtubeSendStatus({ clientId: "", account: null, scopes: [] });
     expect(missing.canSend).toBe(false);
+    expect(missing.gap).toBe("client");
     expect(missing.hint).toMatch(HINT);
+    expect(missing.hint).toMatch(/under YouTube/);
     expect(missing.hint).toMatch(BOT);
-    expect(missing.hint).toMatch(/youtube\.force-ssl/);
+    expect(missing.hint).not.toMatch(/youtube\.force-ssl/);
+    expect(missing.hint).not.toMatch(/Bot tab/);
     expect(missing.hint).toMatch(/Reading chat/);
 
     const clientOnly = youtubeSendStatus({ clientId: "app.apps.googleusercontent.com", account: null, scopes: [] });
     expect(clientOnly.canSend).toBe(false);
-    expect(clientOnly.hint).toMatch(/isn't authorized/);
+    expect(clientOnly.gap).toBe("account");
+    expect(clientOnly.hint).toMatch(/Connect the account on the Bot page/);
     expect(clientOnly.hint).toMatch(HINT);
 
     const wrongScope = youtubeSendStatus({ clientId: "app.apps.googleusercontent.com", account: "Example", scopes: ["openid"] });
     expect(wrongScope.canSend).toBe(false);
-    expect(wrongScope.hint).toMatch(/missing youtube\.force-ssl/);
+    expect(wrongScope.gap).toBe("permission");
+    expect(wrongScope.hint).toMatch(/can’t post yet/);
+    expect(wrongScope.hint).toMatch(BOT);
 
     const ready = youtubeSendStatus({
       clientId: "app.apps.googleusercontent.com",
       account: "Example",
       scopes: [YOUTUBE_OAUTH_SCOPE],
     });
-    expect(ready).toEqual({ canSend: true, hint: "" });
+    expect(ready).toEqual({ canSend: true, hint: "", gap: null });
     expect(youtubeSendStatus({ clientId: "app.apps.googleusercontent.com", account: "Example", scopes: [] }).canSend).toBe(true);
   });
 

@@ -90,6 +90,17 @@ describe("desk runtime snapshot", () => {
     const { runtime } = desk({ settings: { twitchChannel: "examplechannel" } });
     expect(runtime.snapshot().status.twitch).toEqual({ state: "connecting", detail: "Connecting to chat…" });
   });
+
+  it("asks for a YouTube channel ID when YouTube is turned on with none saved", async () => {
+    const on = { confirmed: true, enabled: ["twitch", "youtube"], kickAcknowledged: false };
+    const { runtime } = desk({ settings: { platforms: on, youtubeChannelId: "" } });
+    expect(runtime.snapshot().status.youtube.detail).toBe("Set a YouTube channel ID in Settings.");
+    await runtime.updateSettings({ platforms: { confirmed: true, enabled: ["twitch"], kickAcknowledged: false } });
+    expect(runtime.snapshot().status.youtube.detail).toBe("YouTube is off.");
+    await runtime.updateSettings({ platforms: on });
+    expect(runtime.snapshot().status.youtube.detail).toBe("Set a YouTube channel ID in Settings.");
+    expect(runtime.snapshot().status.youtube.detail).not.toBe("Waiting to check YouTube");
+  });
 });
 
 describe("desk chat send", () => {

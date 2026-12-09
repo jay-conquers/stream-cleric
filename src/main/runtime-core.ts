@@ -116,7 +116,14 @@ export class RuntimeCore {
         : settings.twitchChannel
           ? { state: "connecting", detail: "Connecting to chat…" }
           : { state: "idle", detail: "Set a Twitch channel in Settings." },
-      youtube: { state: "idle", detail: youtubeOn ? "Waiting to check YouTube" : "YouTube is off." },
+      youtube: {
+        state: "idle",
+        detail: !youtubeOn
+          ? "YouTube is off."
+          : settings.youtubeChannelId.trim()
+            ? "Waiting to check YouTube"
+            : "Set a YouTube channel ID in Settings.",
+      },
       kick: { state: "idle", detail: kickOn ? "No relay configured" : "Kick is off." },
       overlay: overlayEndpoint(false, "127.0.0.1", settings.overlayPort),
     };
@@ -250,6 +257,7 @@ export class RuntimeCore {
             canSend: ready.canSend,
             sendAccount: desk.account,
             sendHint: ready.hint,
+            sendGap: ready.gap,
           },
         };
         this.emit({ type: "status", status: this.status });
