@@ -20,7 +20,7 @@ import { buildCombinedOverlay, buildLayoutShell, buildTtsOverlayPage, overlayLay
 import { audioOwnerIds, publicObsConnection, type ObsConnectionPublic, type ObsSceneInfo } from "../../shared/obs-connection";
 import { applyLiveFact, emptyLiveFeed, liveEventFact, liveTextForWidgets, type LiveFeed } from "../../shared/live-feed";
 import { readLiveValues, type LivePlatform, type LiveValueKey } from "../../shared/live-snapshot";
-import { layoutMessage, resolveLayout, type LayoutWidget, type OverlayLayoutFile, type OverlayLayoutScreen, type SceneBinding, type WidgetTransform } from "../../shared/overlay-layout";
+import { layoutMessage, resolveLayout, type LayoutWidget, type OverlayCanvasPatch, type OverlayLayoutFile, type OverlayLayoutScreen, type SceneBinding, type WidgetTransform } from "../../shared/overlay-layout";
 import { rememberEvents } from "../../shared/overlay-widgets";
 import {
   isPreviewTestKind,
@@ -487,7 +487,7 @@ export class ChatOverlayEngine {
     return this.layouts.saveStack(order);
   }
 
-  setOverlayCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<OverlayLayoutScreen> {
+  setOverlayCanvas(patch: OverlayCanvasPatch): Promise<OverlayLayoutScreen> {
     return this.layouts.setCanvas(patch);
   }
 

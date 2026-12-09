@@ -364,42 +364,50 @@ export function normalizePlacement(value: unknown): VideoPlacement {
 }
 
 /**
- * Where a video sits on the 1920×1080 overlay. The box is a 16:9 slot unless
- * another aspect is passed. The player keeps the file's real aspect inside it.
+ * Where a video sits on the overlay. The legacy page is 1920×1080. A layout
+ * passes its own size so a percent placement fills that canvas. A custom
+ * pixel placement stays at those pixels. The box is a 16:9 slot unless another
+ * aspect is passed. The player keeps the file's real aspect inside it.
  * Center at 100% fills the canvas so older mappings look the same.
  */
-export function placementBox(placement: VideoPlacement, aspect = 16 / 9): PlacementBox {
+export function placementBox(
+  placement: VideoPlacement,
+  aspect = 16 / 9,
+  canvas: { width: number; height: number } = { width: OVERLAY_WIDTH, height: OVERLAY_HEIGHT },
+): PlacementBox {
+  const canvasWidth = Number.isFinite(canvas.width) && canvas.width > 0 ? canvas.width : OVERLAY_WIDTH;
+  const canvasHeight = Number.isFinite(canvas.height) && canvas.height > 0 ? canvas.height : OVERLAY_HEIGHT;
   const normalized = normalizePlacement(placement);
   const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9;
-  let width = (normalized.sizePercent / 100) * OVERLAY_WIDTH;
+  let width = (normalized.sizePercent / 100) * canvasWidth;
   let height = width / safeAspect;
   if (normalized.preset === "custom") {
-    const fitted = fit(width, height, OVERLAY_WIDTH, OVERLAY_HEIGHT);
-    const left = normalized.customUnit === "px" ? normalized.customX : (normalized.customX / 100) * OVERLAY_WIDTH;
-    const top = normalized.customUnit === "px" ? normalized.customY : (normalized.customY / 100) * OVERLAY_HEIGHT;
+    const fitted = fit(width, height, canvasWidth, canvasHeight);
+    const left = normalized.customUnit === "px" ? normalized.customX : (normalized.customX / 100) * canvasWidth;
+    const top = normalized.customUnit === "px" ? normalized.customY : (normalized.customY / 100) * canvasHeight;
     return {
-      left: clamp(Math.round(left), 0, Math.max(0, OVERLAY_WIDTH - fitted.width)),
-      top: clamp(Math.round(top), 0, Math.max(0, OVERLAY_HEIGHT - fitted.height)),
+      left: clamp(Math.round(left), 0, Math.max(0, canvasWidth - fitted.width)),
+      top: clamp(Math.round(top), 0, Math.max(0, canvasHeight - fitted.height)),
       width: fitted.width,
       height: fitted.height,
     };
   }
-  const marginX = normalized.preset === "center" ? 0 : (normalized.marginPercent / 100) * OVERLAY_WIDTH;
-  const marginY = normalized.preset === "center" ? 0 : (normalized.marginPercent / 100) * OVERLAY_HEIGHT;
-  const fitted = fit(width, height, Math.max(1, OVERLAY_WIDTH - marginX * 2), Math.max(1, OVERLAY_HEIGHT - marginY * 2));
+  const marginX = normalized.preset === "center" ? 0 : (normalized.marginPercent / 100) * canvasWidth;
+  const marginY = normalized.preset === "center" ? 0 : (normalized.marginPercent / 100) * canvasHeight;
+  const fitted = fit(width, height, Math.max(1, canvasWidth - marginX * 2), Math.max(1, canvasHeight - marginY * 2));
   width = fitted.width;
   height = fitted.height;
   let left = marginX;
   let top = marginY;
   if (normalized.preset === "center" || normalized.preset === "top" || normalized.preset === "bottom") {
-    left = (OVERLAY_WIDTH - width) / 2;
+    left = (canvasWidth - width) / 2;
   } else if (normalized.preset === "top-right" || normalized.preset === "right" || normalized.preset === "bottom-right") {
-    left = OVERLAY_WIDTH - marginX - width;
+    left = canvasWidth - marginX - width;
   }
   if (normalized.preset === "center" || normalized.preset === "left" || normalized.preset === "right") {
-    top = (OVERLAY_HEIGHT - height) / 2;
+    top = (canvasHeight - height) / 2;
   } else if (normalized.preset === "bottom-left" || normalized.preset === "bottom" || normalized.preset === "bottom-right") {
-    top = OVERLAY_HEIGHT - marginY - height;
+    top = canvasHeight - marginY - height;
   }
   return {
     left: Math.round(left),

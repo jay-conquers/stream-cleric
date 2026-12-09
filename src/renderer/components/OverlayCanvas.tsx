@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent as ReactChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { LiveValueKey } from "../../shared/live-snapshot";
-import type { ResolvedLayout, ResolvedWidget, WidgetTransform } from "../../shared/overlay-layout";
-import { MAX_WIDGETS } from "../../shared/overlay-layout";
+import type { OverlayCanvasPatch, ResolvedLayout, ResolvedWidget, WidgetTransform } from "../../shared/overlay-layout";
+import { canvasSizeProblem, MAX_WIDGETS, readCanvasSize } from "../../shared/overlay-layout";
 import { LIBRARY_WIDGET_TYPES, isLibraryWidget, libraryWidgetName } from "../../shared/overlay-widgets";
 import { PREVIEW_TEST_KINDS, previewTestLabel } from "../../shared/overlay-preview";
 import { OverlayWidgetSettings } from "./OverlayWidgetSettings";
@@ -11,11 +11,15 @@ import type { RegistryUpdate } from "../../shared/widget-registry";
 import {
   NUDGE_HINT,
   ROTATE_HINT,
+  CANVAS_RESOLUTIONS,
+  CUSTOM_RESOLUTION,
   canMoveWidget,
+  canvasSnapshot,
   clampZoom,
   commitNumber,
   emptyHistory,
   fitScale,
+  resolutionChoice,
   INSPECTOR_FIELDS,
   INSPECTOR_STEP_MS,
   inspectorFieldText,
@@ -136,7 +140,7 @@ export function OverlayCanvas({
   onSettle: () => void;
   onPresence: (widgetId: string, patch: { locked?: boolean; hidden?: boolean }) => Promise<void>;
   onStack: (order: StackRow[]) => Promise<void>;
-  onCanvas: (patch: { snap?: boolean; guides?: boolean }) => Promise<void>;
+  onCanvas: (patch: OverlayCanvasPatch) => Promise<ResolvedLayout | null | void>;
   onDuplicate: (widgetId: string) => Promise<void>;
   onUseEverywhere: (widgetId: string) => Promise<void>;
   onAdd?: (type: string) => Promise<ResolvedWidget | null>;
@@ -179,6 +183,21 @@ export function OverlayCanvas({
   const trackedSelection = useRef(initialSelectedId);
   const [packageUrl, setPackageUrl] = useState("");
   const [packageHash, setPackageHash] = useState("");
+  const [customOpen, setCustomOpen] = useState(() => resolutionChoice(layout.width, layout.height) === CUSTOM_RESOLUTION);
+  const [customWidth, setCustomWidth] = useState(() => String(layout.width));
+  const [customHeight, setCustomHeight] = useState(() => String(layout.height));
+  const [customError, setCustomError] = useState("");
+  const [pendingSize, setPendingSize] = useState<{ width: number; height: number } | null>(null);
+  const canvasKey = `${layout.id}:${layout.width}x${layout.height}`;
+  const [canvasKeySeen, setCanvasKeySeen] = useState(canvasKey);
+  if (canvasKey !== canvasKeySeen) {
+    setCanvasKeySeen(canvasKey);
+    setCustomOpen(resolutionChoice(layout.width, layout.height) === CUSTOM_RESOLUTION);
+    setCustomWidth(String(layout.width));
+    setCustomHeight(String(layout.height));
+    setCustomError("");
+    setPendingSize(null);
+  }
   const historyRef = useRef(history);
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
@@ -324,6 +343,12 @@ export function OverlayCanvas({
     if (edit.kind === "settings") {
       if (!onSettings) throw new Error("Those settings could not be saved.");
       await onSettings(edit.widgetId, side === "before" ? edit.before : edit.after);
+      return;
+    }
+    if (edit.kind === "canvas") {
+      const state = side === "before" ? edit.before : edit.after;
+      const saved = await onCanvas({ width: state.width, height: state.height, widgets: state.widgets });
+      if (!saved) throw new Error("Could not change the resolution.");
       return;
     }
     await onCommit(edit.widgetId, side === "before" ? edit.before : edit.after);
@@ -566,12 +591,130 @@ export function OverlayCanvas({
     }
   }
 
+  function chooseResolution(value: string): void {
+    setCustomError("");
+    if (value === CUSTOM_RESOLUTION) {
+      setCustomOpen(true);
+      setPendingSize(null);
+      setCustomWidth(String(layout.width));
+      setCustomHeight(String(layout.height));
+      return;
+    }
+    const match = CANVAS_RESOLUTIONS.find((item) => item.id === value);
+    if (!match) return;
+    setCustomOpen(false);
+    if (match.width === layout.width && match.height === layout.height) {
+      setPendingSize(null);
+      return;
+    }
+    setPendingSize({ width: match.width, height: match.height });
+  }
+
+  function stageCustomSize(): void {
+    const problem = canvasSizeProblem(customWidth, customHeight);
+    if (problem) {
+      setCustomError(problem);
+      setPendingSize(null);
+      return;
+    }
+    const size = readCanvasSize(customWidth, customHeight);
+    if (size.width === layout.width && size.height === layout.height) {
+      setCustomError("This layout is already that size.");
+      setPendingSize(null);
+      return;
+    }
+    setCustomError("");
+    setPendingSize(size);
+  }
+
+  async function applyResolution(fit: "scale" | "keep"): Promise<void> {
+    if (!pendingSize) return;
+    const before = canvasSnapshot(layout);
+    try {
+      const saved = await onCanvas({ width: pendingSize.width, height: pendingSize.height, fit });
+      if (!saved) return;
+      remember(recordEdit(historyRef.current, { kind: "canvas", before, after: canvasSnapshot(saved) }));
+      setPendingSize(null);
+      setCustomError("");
+    } catch {
+      // The saved layout is unchanged. The form above shows the reason.
+    }
+  }
+
   const percent = Math.round(shownScale * 100);
   const fieldLabel: Record<NumberField, string> = { x: "X", y: "Y", width: "Width", height: "Height", rotation: "Rotation" };
+  const resolutionValue = pendingSize
+    ? resolutionChoice(pendingSize.width, pendingSize.height)
+    : customOpen
+      ? CUSTOM_RESOLUTION
+      : resolutionChoice(layout.width, layout.height);
 
   return (
     <div className="layout-editor" onKeyDown={onKeyDown}>
       <div className="layout-toolbar">
+        <div className="layout-tool-group layout-resolution" data-testid="layout-resolution">
+          <label>
+            Resolution
+            <select
+              data-testid="resolution"
+              aria-label="Resolution"
+              value={resolutionValue}
+              onChange={(event) => chooseResolution(event.target.value)}
+            >
+              {CANVAS_RESOLUTIONS.map((item) => (
+                <option key={item.id} value={item.id}>{item.label}</option>
+              ))}
+              <option value={CUSTOM_RESOLUTION}>Custom…</option>
+            </select>
+          </label>
+          {customOpen ? (
+            <div className="layout-resolution-custom" data-testid="resolution-custom">
+              <label>
+                Width
+                <input
+                  data-testid="resolution-width"
+                  inputMode="numeric"
+                  value={customWidth}
+                  onChange={(event) => {
+                    setCustomWidth(event.target.value);
+                    setCustomError("");
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      stageCustomSize();
+                    }
+                  }}
+                />
+              </label>
+              <label>
+                Height
+                <input
+                  data-testid="resolution-height"
+                  inputMode="numeric"
+                  value={customHeight}
+                  onChange={(event) => {
+                    setCustomHeight(event.target.value);
+                    setCustomError("");
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      stageCustomSize();
+                    }
+                  }}
+                />
+              </label>
+              <button type="button" data-testid="resolution-apply" onClick={stageCustomSize}>Apply</button>
+            </div>
+          ) : null}
+          <p className="form-note" data-testid="resolution-obs">
+            Set the OBS browser source to {layout.width}×{layout.height}.
+          </p>
+          {customError ? (
+            <p className="form-error" data-testid="resolution-error" role="alert">{customError}</p>
+          ) : null}
+        </div>
         <div className="layout-tool-group" data-testid="layout-view">
           <span>View</span>
         <button type="button" className="ghost" onClick={() => setZoom("fit")}>Fit</button>
@@ -679,6 +822,24 @@ export function OverlayCanvas({
         <button type="button" className="ghost" disabled={history.redo.length === 0} onClick={() => void runRedo()}>Redo</button>
         </div>
       </div>
+      {pendingSize ? (
+        <div className="layout-confirm" data-testid="resolution-confirm" role="group" aria-label="Change resolution">
+          <p>Change this layout to {pendingSize.width}×{pendingSize.height}?</p>
+          <p className="form-note">
+            Scale widgets multiplies positions by the size change. Keep pixel positions leaves them, and a box bigger than twice the new canvas is limited to that.
+            Alerts fill the new canvas either way. A shared widget moves only on this layout. Other layouts keep their size.
+          </p>
+          <p className="form-note">
+            Set the OBS browser source to {pendingSize.width}×{pendingSize.height}. Percent alert placements follow this canvas.
+            A placement saved in pixels stays at those pixels.
+          </p>
+          <div className="form-actions">
+            <button type="button" className="primary" data-testid="resolution-scale" onClick={() => void applyResolution("scale")}>Scale widgets</button>
+            <button type="button" className="ghost" data-testid="resolution-keep" onClick={() => void applyResolution("keep")}>Keep pixel positions</button>
+            <button type="button" className="ghost" data-testid="resolution-cancel" onClick={() => setPendingSize(null)}>Cancel</button>
+          </div>
+        </div>
+      ) : null}
       <div className="layout-library">
         <details className="more-disclosure">
           <summary>Add</summary>

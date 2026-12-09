@@ -1,9 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { overlayLayoutPath, readOverlayLayout, saveOverlayLayout } from "../src/main/overlay-layout";
+import { activeLayoutCanvas, overlayLayoutPath, readOverlayLayout, saveOverlayLayout } from "../src/main/overlay-layout";
 import { ConfigGuard } from "../src/shared/config-guard";
 import {
+  MAX_CANVAS,
+  MIN_CANVAS,
+  canvasSizeProblem,
   layoutIdForScene,
   layoutMessage,
   normalizeOverlayLayout,
@@ -425,5 +428,54 @@ describe("overlay layout file", () => {
     const password = new ConfigGuard().readUserJson(obs);
     expect(password.kind).toBe("corrupt");
     if (password.kind === "corrupt") expect(password.notice).toContain("the OBS WebSocket password (obs-websocket.json)");
+  });
+
+  it("keeps 4K and 480p and clamps only the edges outside 360 to 3840", () => {
+    expect(MIN_CANVAS).toBe(360);
+    expect(MAX_CANVAS).toBe(3840);
+    const fourK = ready({ version: 1, layouts: [{ id: "main", name: "Main", width: 3840, height: 2160, widgets: [] }] });
+    expect(fourK.layouts[0]).toMatchObject({ width: 3840, height: 2160 });
+    const portrait = ready({ version: 1, layouts: [{ id: "main", name: "Main", width: 2160, height: 3840, widgets: [] }] });
+    expect(portrait.layouts[0]).toMatchObject({ width: 2160, height: 3840 });
+    const sd = ready({ version: 1, layouts: [{ id: "main", name: "Main", width: 854, height: 480, widgets: [] }] });
+    expect(sd.layouts[0]).toMatchObject({ width: 854, height: 480 });
+    const low = ready({ version: 1, layouts: [{ id: "main", name: "Main", width: 640, height: 360, widgets: [] }] });
+    expect(low.layouts[0]).toMatchObject({ width: 640, height: 360 });
+    const classic = ready({ version: 1, layouts: [{ id: "main", name: "Main", width: 1920, height: 1080, widgets: [] }] });
+    expect(classic.layouts[0]).toMatchObject({ width: 1920, height: 1080 });
+    expect(ready({ version: 1, layouts: [{ id: "main", width: 200, height: 100, widgets: [] }] }).layouts[0]).toMatchObject({
+      width: 360,
+      height: 360,
+    });
+    expect(ready({ version: 1, layouts: [{ id: "main", width: 8000, height: 5000, widgets: [] }] }).layouts[0]).toMatchObject({
+      width: 3840,
+      height: 3840,
+    });
+  });
+
+  it("names an invalid custom size and reads the open layout's canvas", async () => {
+    expect(canvasSizeProblem("", "")).toBe("Enter a width and a height.");
+    expect(canvasSizeProblem("12.5", "480")).toBe("Width must be a whole number.");
+    expect(canvasSizeProblem("854", "nope")).toBe("Height must be a whole number.");
+    expect(canvasSizeProblem("-1", "480")).toBe("Width must be a whole number.");
+    expect(canvasSizeProblem(100, 480)).toBe("Width must be from 360 to 3840.");
+    expect(canvasSizeProblem(854, 200)).toBe("Height must be from 360 to 3840.");
+    expect(canvasSizeProblem(4000, 2160)).toBe("Width must be from 360 to 3840.");
+    expect(canvasSizeProblem("854", "480")).toBeNull();
+    expect(canvasSizeProblem(3840, 2160)).toBeNull();
+    expect(canvasSizeProblem(640, 360)).toBeNull();
+
+    const dir = tempDir("cleric-layout-");
+    expect(activeLayoutCanvas(dir)).toBeNull();
+    const saved = await saveOverlayLayout(dir, ready({
+      version: 1,
+      activeId: "main",
+      layouts: [
+        { id: "main", name: "Main", width: 854, height: 480, widgets: [] },
+        { id: "brb", name: "Break", width: 1920, height: 1080, widgets: [] },
+      ],
+    }), new ConfigGuard());
+    expect(saved.layouts[1]).toMatchObject({ id: "brb", width: 1920, height: 1080 });
+    expect(activeLayoutCanvas(dir)).toEqual({ width: 854, height: 480 });
   });
 });

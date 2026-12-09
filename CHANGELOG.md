@@ -4,8 +4,9 @@
 
 ## 0.24.0
 
-Dec 9, 2026. Fixes from using 0.23.0, and status pills that stay readable in a narrow window.
+Dec 9, 2026. A resolution menu in the overlay editor, fixes from using 0.23.0, and status pills that stay readable in a narrow window.
 
+- The overlay layout editor has a Resolution menu. It includes common landscape and portrait sizes, from 640×360 and 854×480 up to 3840×2160, and a custom width and height from 360 to 3840. Changing the size asks whether to scale widgets or keep pixel positions. Alerts fill the new canvas. A shared widget moves only on the layout you have open, and the other layouts keep their size. Set the OBS browser source to the new width and height. The editor says so next to the menu. The page without the layout editor stays 1920×1080.
 - Check for updates no longer shows a JavaScript error. A check that cannot finish is a sentence on the page. The raw error stays in the log.
 - YouTube with no channel ID says to set one in Settings, instead of staying on "Waiting to check YouTube". That sentence is there at launch, and it stays after YouTube is turned off and on.
 - Empty chat says chat shows up when a channel is connected, and that the channel does not have to be live. Kick on its own still says a relay is needed first.

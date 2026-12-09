@@ -21,6 +21,9 @@ import {
   clampZoom,
   commitNumber,
   dragTransform,
+  CANVAS_RESOLUTIONS,
+  CUSTOM_RESOLUTION,
+  canvasSnapshot,
   duplicatePlan,
   emptyHistory,
   fitScale,
@@ -35,6 +38,7 @@ import {
   reorderZ,
   resizeTransform,
   rotateTransform,
+  resizeLayoutCanvas,
   scaledTransform,
   snapBox,
   stepNumberText,
@@ -45,7 +49,9 @@ import {
 import {
   buildAdoptedLayout,
   cardPercentsFromSpeech,
+  duplicateLayout,
   layoutFrame,
+  readCanvasSize,
   resolveLayout,
   sameOverlayScreen,
   type OverlayLayoutScreen,
@@ -290,6 +296,14 @@ describe("overlay canvas", () => {
     expect(chatHtml).toContain(">Rotation<");
     expect(chatHtml).toContain('data-testid="snap" checked=""');
     expect(chatHtml).toContain('data-testid="guides" checked=""');
+    expect(chatHtml).toContain('data-testid="resolution"');
+    expect(chatHtml).toContain("3840×2160 (4K)");
+    expect(chatHtml).toContain("854×480 (480p)");
+    expect(chatHtml).toContain("640×360 (360p)");
+    expect(chatHtml).toContain("2160×3840 (4K portrait)");
+    expect(chatHtml).toContain("Custom…");
+    expect(chatHtml).toContain("Set the OBS browser source to 1920×1080.");
+    expect(chatHtml).toContain('value="1920x1080"');
     expect(chatHtml).toContain(">Forward<");
     expect(chatHtml).toContain(">Use this position on every layout<");
     expect(chatHtml).not.toContain('disabled="">Use this position on every layout<');
@@ -417,6 +431,158 @@ describe("overlay canvas", () => {
     expect(layouts.screen().layout?.snap).toBe(false);
     expect(layouts.screen().layout?.guides).toBe(false);
     expect(() => layouts.duplicate(chatWidget.id)).toThrow(DUPLICATE_REFUSAL);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("overlay resolution", () => {
+  const adopted = buildAdoptedLayout({
+    presetId: "default",
+    chatRect: { left: 1632, top: 0, width: 288, height: 1080 },
+    cardX: 50,
+    cardY: 8,
+    cardWidth: 70,
+  });
+
+  it("offers every common size inside the canvas limits", () => {
+    expect(CANVAS_RESOLUTIONS.map((item) => item.id)).toEqual([
+      "3840x2160",
+      "2560x1440",
+      "1920x1080",
+      "1600x900",
+      "1280x720",
+      "1024x576",
+      "854x480",
+      "640x360",
+      "2160x3840",
+      "1440x2560",
+      "1080x1920",
+      "720x1280",
+    ]);
+    for (const item of CANVAS_RESOLUTIONS) {
+      expect(readCanvasSize(item.width, item.height)).toEqual({ width: item.width, height: item.height });
+    }
+    expect(CUSTOM_RESOLUTION).toBe("custom");
+  });
+
+  it("scales one layout to 4K, keeps pixels at 480p, and leaves the other layout alone", () => {
+    const copied = duplicateLayout(adopted, "main");
+    const otherId = copied.layouts.find((layout) => layout.id !== "main")?.id;
+    if (!otherId) throw new Error("missing copy");
+    const sharedChat = copied.sharedWidgets.find((widget) => widget.type === "builtin.chat");
+    if (!sharedChat) throw new Error("missing chat");
+
+    const fourK = resizeLayoutCanvas(copied, "main", { width: 3840, height: 2160 }, { fit: "scale" });
+    const main = resolveLayout(fourK, "main");
+    const other = resolveLayout(fourK, otherId);
+    const chat = main?.widgets.find((widget) => widget.type === "builtin.chat");
+    const alerts = main?.widgets.find((widget) => widget.type === "builtin.alerts");
+    expect(main).toMatchObject({ width: 3840, height: 2160 });
+    expect(chat?.transform).toMatchObject({ x: 3264, y: 0, width: 576, height: 2160, rotation: 0 });
+    expect(alerts?.transform).toEqual({ x: 0, y: 0, width: 3840, height: 2160, rotation: 0 });
+    expect(other).toMatchObject({ width: 1920, height: 1080 });
+    expect(other?.widgets.find((widget) => widget.type === "builtin.chat")?.transform).toMatchObject({
+      x: 1632, width: 288, height: 1080,
+    });
+    expect(other?.widgets.find((widget) => widget.type === "builtin.alerts")?.transform).toEqual({
+      x: 0, y: 0, width: 1920, height: 1080, rotation: 0,
+    });
+    expect(fourK.sharedWidgets.find((widget) => widget.id === sharedChat.id)?.transform).toEqual(sharedChat.transform);
+    expect(fourK.layouts.find((layout) => layout.id === "main")?.overrides.some((item) => item.id === sharedChat.id)).toBe(true);
+    expect(fourK.layouts.find((layout) => layout.id === otherId)?.overrides).toEqual([]);
+
+    const custom = resizeLayoutCanvas(fourK, otherId, readCanvasSize("1600", "900"), { fit: "keep" });
+    expect(resolveLayout(custom, otherId)).toMatchObject({ width: 1600, height: 900 });
+    expect(resolveLayout(custom, "main")).toMatchObject({ width: 3840, height: 2160 });
+    expect(resolveLayout(custom, otherId)?.widgets.find((widget) => widget.type === "builtin.chat")?.transform).toMatchObject({
+      x: 1632, width: 288, height: 1080,
+    });
+
+    const sd = resizeLayoutCanvas(copied, "main", { width: 854, height: 480 }, { fit: "scale" });
+    const sdChat = resolveLayout(sd, "main")?.widgets.find((widget) => widget.type === "builtin.chat");
+    expect(sdChat?.transform).toMatchObject({ x: 726, y: 0, width: 128, height: 480 });
+    expect(resolveLayout(sd, "main")?.widgets.find((widget) => widget.type === "builtin.alerts")?.transform).toEqual({
+      x: 0, y: 0, width: 854, height: 480, rotation: 0,
+    });
+    const kept = resizeLayoutCanvas(copied, "main", { width: 854, height: 480 }, { fit: "keep" });
+    const keptChat = resolveLayout(kept, "main")?.widgets.find((widget) => widget.type === "builtin.chat");
+    expect(keptChat?.transform).toMatchObject({ x: 1632, y: 0, width: 288 });
+    expect(keptChat?.transform.height).toBeLessThanOrEqual(960);
+    expect(resolveLayout(kept, otherId)?.widgets.find((widget) => widget.type === "builtin.chat")?.transform.height).toBe(1080);
+    expect(() => resizeLayoutCanvas(copied, "main", { width: 100, height: 100 }, { fit: "scale" })).toThrow(/360 to 3840/);
+  });
+
+  it("records a resolution change so undo restores the previous canvas", () => {
+    const before = canvasSnapshot(resolveLayout(adopted, "main")!);
+    const next = resizeLayoutCanvas(adopted, "main", { width: 1280, height: 720 }, { fit: "scale" });
+    const after = canvasSnapshot(resolveLayout(next, "main")!);
+    const history = recordEdit(emptyHistory(), { kind: "canvas", before, after });
+    const undone = undoEdit(history);
+    expect(undone.edit).toMatchObject({ kind: "canvas" });
+    if (undone.edit?.kind !== "canvas") throw new Error("missing canvas edit");
+    const restored = resizeLayoutCanvas(next, "main", { width: undone.edit.before.width, height: undone.edit.before.height }, {
+      widgets: undone.edit.before.widgets,
+    });
+    expect(resolveLayout(restored, "main")).toMatchObject({ width: 1920, height: 1080 });
+    expect(resolveLayout(restored, "main")?.widgets.find((widget) => widget.type === "builtin.chat")?.transform).toMatchObject({
+      x: 1632, width: 288, height: 1080,
+    });
+  });
+
+  it("saves a 480p layout to disk, scales chat, and does not resize the other layout", async () => {
+    const dir = tempDir("cleric-layout-resolution-");
+    const guard = new ConfigGuard();
+    let chat = normalizeChatOverlayFile(undefined);
+    let speech = normalizeBuiltinTts(null);
+    const broadcasts: unknown[] = [];
+    const layouts = new OverlayLayouts({
+      dir,
+      guard,
+      broadcast: (frame) => broadcasts.push(frame),
+      preview: () => undefined,
+      sendTo: () => undefined,
+      chatFile: () => chat,
+      writeChat: async (file) => {
+        chat = file;
+        return file;
+      },
+      speech: () => speech,
+      writeSpeech: async (patch) => {
+        speech = { ...speech, ...patch };
+      },
+      pushSpeechStyle: () => undefined,
+    });
+    await layouts.adopt("default");
+    await layouts.copyLayout();
+    const beforeSpeech = { cardX: speech.cardX, cardY: speech.cardY, cardWidth: speech.cardWidth };
+    broadcasts.length = 0;
+    const screen = await layouts.setCanvas({ width: 854, height: 480, fit: "scale" });
+    expect(screen.layout).toMatchObject({ width: 854, height: 480 });
+    const chatWidget = screen.layout?.widgets.find((widget) => widget.type === "builtin.chat");
+    const alertsWidget = screen.layout?.widgets.find((widget) => widget.type === "builtin.alerts");
+    expect(chatWidget?.transform).toMatchObject({ x: 726, width: 128, height: 480 });
+    expect(alertsWidget?.transform).toEqual({ x: 0, y: 0, width: 854, height: 480, rotation: 0 });
+    expect(chat.presets[0]?.box).toMatchObject({ preset: "custom", unit: "px", x: 726, width: 128, height: 480 });
+    const disk = JSON.parse(fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8")) as {
+      layouts: { id: string; width: number; height: number }[];
+    };
+    const copy = disk.layouts.find((layout) => layout.id !== "main");
+    expect(copy).toMatchObject({ width: 1920, height: 1080 });
+    expect(JSON.stringify(broadcasts.at(-1))).toContain('"width":854');
+    expect(JSON.stringify(broadcasts.at(-1))).toContain('"height":480');
+    const page = buildLayoutShell({
+      alertsHtml: "<p>alerts</p>",
+      message: { type: "layout", transition: "cut", layout: screen.layout! },
+    });
+    expect(page).toContain("width: 854px");
+    expect(page).toContain("height: 480px");
+    await expect(layouts.setCanvas({ width: 100, height: 480, fit: "keep" })).rejects.toThrow(/360 to 3840/);
+    expect(layouts.screen().layout).toMatchObject({ width: 854, height: 480 });
+    const kept = await layouts.setCanvas({ width: 1280, height: 720, fit: "keep" });
+    expect(kept.layout?.widgets.find((widget) => widget.type === "builtin.chat")?.transform).toMatchObject({
+      x: 726, width: 128, height: 480,
+    });
+    expect(speech.cardX === beforeSpeech.cardX && speech.cardWidth === beforeSpeech.cardWidth).toBe(false);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

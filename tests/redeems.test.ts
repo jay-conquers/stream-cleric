@@ -237,6 +237,34 @@ describe("video placement", () => {
       customUnit: "percent",
     });
     expect(custom).toEqual({ left: 192, top: 216, width: 480, height: 270 });
+    expect(placementBox(DEFAULT_VIDEO_PLACEMENT, 16 / 9, { width: 3840, height: 2160 })).toEqual({
+      left: 0, top: 0, width: 3840, height: 2160,
+    });
+    const sd = placementBox(DEFAULT_VIDEO_PLACEMENT, 16 / 9, { width: 854, height: 480 });
+    expect(sd.width).toBeLessThanOrEqual(854);
+    expect(sd.height).toBeLessThanOrEqual(480);
+    expect(sd.width).toBeGreaterThan(800);
+    expect(sd.height).toBe(480);
+    const pixels = placementBox({
+      ...DEFAULT_VIDEO_PLACEMENT,
+      preset: "custom",
+      sizePercent: 20,
+      customX: 40,
+      customY: 20,
+      customUnit: "px",
+    }, 16 / 9, { width: 854, height: 480 });
+    expect(pixels.left).toBe(40);
+    expect(pixels.top).toBe(20);
+    const clamped = placementBox({
+      ...DEFAULT_VIDEO_PLACEMENT,
+      preset: "custom",
+      sizePercent: 20,
+      customX: 2000,
+      customY: 20,
+      customUnit: "px",
+    }, 16 / 9, { width: 854, height: 480 });
+    expect(clamped.left).toBeLessThan(854);
+    expect(clamped.left).toBeGreaterThan(40);
   });
 
   it("maps Firebot positions and sizes onto the overlay", () => {
