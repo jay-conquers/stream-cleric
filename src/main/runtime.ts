@@ -13,11 +13,10 @@ import { overlayEndpoint } from "../shared/overlay-address";
 import { flushDurableWrites } from "../shared/durable-write";
 import path from "node:path";
 import type { SoundTimerInput, SoundTimersSnapshot } from "../shared/sound-timers";
-import { mcpGrantPatch, mcpOptOutPatch, type McpAuditView, type McpGrants, type McpOptOut, type McpPublicState, type McpStatus } from "../shared/mcp";
-import type { StreamEditRequest } from "../shared/stream-edit";
-import { readOverlayLayout } from "./overlay-layout";
+import { mcpGrantPatch, mcpOptOutPatch, type McpAuditView, type McpGrants, type McpOptOut, type McpPublicState } from "../shared/mcp";
+import { AssistantDesk } from "./assistant-desk";
 import { McpService } from "./mcp-service";
-import type { McpConfirmer, McpReadDesk } from "./mcp-server";
+import type { McpConfirmer } from "./mcp-server";
 import { OverlaySpeechService } from "./overlay-speech-service";
 import { RedeemImportService } from "./redeem-import-service";
 import { RuntimeBot } from "./runtime-bot";
@@ -37,6 +36,39 @@ export class Runtime extends RuntimeBot {
     auth: () => this.auth.state(),
     listRewards: (userId) => this.helix.listCustomRewards(userId, false),
     addImported: (payload) => this.botOps().addImported(payload),
+  });
+  private readonly assistant = new AssistantDesk({
+    configDir: () => path.dirname(this.settings.file),
+    files: () => this.host.files,
+    chat: () => this.host.chat,
+    events: () => this.recentEventFrames(),
+    messages: () => this.bus.messages,
+    actions: () => this.actionsState(),
+    rewards: () => this.host.redeems?.snapshot().rewards ?? [],
+    soundTimers: () => this.soundTimersState().timers,
+    ttsPanel: () => this.ttsPanel(),
+    botState: () => this.botState(),
+    soundTimerTest: (id) => this.testSoundTimer(id),
+    alertSkip: () => this.skipAlert(),
+    alertClear: () => this.clearAlerts(),
+    postBotChat: (text, platforms) => this.postBotChat(text, platforms),
+    showOverlayLayout: (layoutId) => this.showOverlayLayout(layoutId),
+    testRedeem: (rewardId) => this.testRedeem(rewardId),
+    triggerAction: (ruleId) => this.triggerAction(ruleId),
+    moderate: (command) => this.moderate(command),
+    updateStreams: (request) => this.updateStreams(request),
+    deleteReward: (rewardId, title) => this.deleteReward(rewardId, title),
+    deleteCommand: (id) => this.botDeleteCommand(id),
+    deleteTimer: (id) => this.botDeleteTimer(id),
+    messageTarget: (messageId) => this.messageTarget(messageId),
+    settings: () => this.settings.load(),
+    auth: () => this.auth.state(),
+    youtubeDesk: () => this.youtubeDeskState(),
+    kickDesk: () => this.kickDeskState(),
+    kickLive: () => this.kick.snapshot().live === true,
+    streamLive: () => this.stream?.live === true,
+    youtubeState: () => this.status.youtube.state,
+    botRemote: () => this.botLink().mode === "server",
   });
   private mcpService: McpService | null = null;
   private mcpConfirm: McpConfirmer = async () => "deny";
@@ -426,7 +458,7 @@ export class Runtime extends RuntimeBot {
         log: this.log,
         server: this.server,
         version: this.version,
-        desk: () => this.mcpDesk(),
+        desk: () => this.assistant.desk(),
         confirm: (prompt) => this.mcpConfirm(prompt),
         board: this.askBoard,
       });
@@ -434,73 +466,5 @@ export class Runtime extends RuntimeBot {
     return this.mcpService;
   }
 
-  private mcpDesk(): McpReadDesk {
-    return {
-      status: () => this.mcpStatus(),
-      liveValues: () => this.host.chat?.liveValues() ?? {},
-      events: () => this.recentEventFrames(),
-      chat: () => this.bus.messages,
-      layouts: () => readOverlayLayout(path.dirname(this.settings.file), this.host.files),
-      actions: () => this.actionsState(),
-      redeems: () => this.host.redeems?.snapshot().rewards ?? [],
-      soundTimers: () => this.soundTimersState().timers,
-      tts: () => this.host.chat ? this.ttsPanel() : { mode: "builtin", paused: false, queueLength: 0 },
-      bot: () => this.botState(),
-      audit: () => [],
-      soundTimerTest: (id) => this.testSoundTimer(id),
-      ttsSkip: async () => {
-        const chat = this.host.chat;
-        if (!chat) throw new Error("Speech is still starting.");
-        await chat.command("skip");
-      },
-      alertSkip: async () => this.skipAlert(),
-      alertClear: async () => this.clearAlerts(),
-      chatSend: (text, platforms) => this.postBotChat(text, platforms.filter((id): id is "twitch" | "youtube" | "kick" => id === "twitch" || id === "youtube" || id === "kick")),
-      layoutShow: (layoutId) => this.showOverlayLayout(layoutId),
-      redeemTest: (rewardId) => this.testRedeem(rewardId),
-      actionTrigger: (ruleId) => this.triggerAction(ruleId),
-      moderate: (command) => this.moderate(command),
-      streamUpdate: (request) => this.updateStreams(request as StreamEditRequest),
-      redeemDelete: async (rewardId) => {
-        const reward = this.host.redeems?.snapshot().rewards.find((item) => item.id === rewardId);
-        await this.deleteReward(rewardId, reward?.title ?? "");
-      },
-      commandDelete: (id) => this.botDeleteCommand(id),
-      timerDelete: (id) => this.botDeleteTimer(id),
-      messageTarget: (messageId) => this.messageTarget(messageId),
-    };
-  }
-
-  private mcpStatus(): McpStatus {
-    const settings = this.settings.load();
-    const auth = this.auth.state();
-    const youtube = this.youtubeDeskState();
-    const kickDesk = this.kickDeskState();
-    const kick = this.kick.snapshot();
-    return {
-      platforms: {
-        twitch: {
-          enabled: isPlatformEnabled(settings.platforms, "twitch"),
-          loggedIn: auth.loggedIn,
-          login: auth.login,
-          live: this.stream?.live === true,
-        },
-        youtube: {
-          enabled: isPlatformEnabled(settings.platforms, "youtube"),
-          loggedIn: youtube.connected,
-          login: youtube.account,
-          live: this.status.youtube.state === "live",
-        },
-        kick: {
-          enabled: isPlatformEnabled(settings.platforms, "kick"),
-          loggedIn: kickDesk.loggedIn,
-          login: kickDesk.account,
-          live: kick.live === true,
-        },
-      },
-      obs: { connected: this.host.chat?.obsConnection().connected === true },
-      bot: { placement: this.botLink().mode === "server" ? "remote" : "in-process" },
-    };
-  }
-
 }
+

@@ -521,7 +521,7 @@ In the repo, read 7 December 2026 at 0.19.1:
 - `src/shared/moderation.ts` — `ModerationCommand` and the timeout cap.
 - `src/shared/stream-edit.ts`, `src/shared/types.ts` — stream title updates.
 - `src/shared/actions.ts`, `src/main/actions/runner.ts` — rule ids and the step walker.
-- `src/main/redeem-import-service.ts`, `src/main/runtime.ts`, `src/main/runtime-chat.ts` — redeems, `sendChat`, `postActionChat`, `actionsTest`, moderation entry.
+- `src/main/assistant-desk.ts`, `src/main/redeem-import-service.ts`, `src/main/runtime.ts`, `src/main/runtime-chat.ts` — the assistant desk, redeems, `sendChat`, `postActionChat`, `actionsTest`, moderation entry.
 - `packages/bot/src/http.ts`, `packages/bot/src/service.ts` — local bearer, `postActionChat`, command and timer routes.
 - `src/shared/kick/signature.ts` — `secretsMatch`.
 - `tests/architecture.test.ts` — the bot cannot import the desk.
