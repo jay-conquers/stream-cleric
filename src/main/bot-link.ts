@@ -1,5 +1,5 @@
 import path from "node:path";
-import { validateBotServerUrl } from "../../packages/bot/src/model.ts";
+import { validateBotServerUrl } from "../shared/bot-server-url.ts";
 import { defaultConfigGuard, type ConfigGuard } from "../shared/config-guard";
 import { writePrivateJson } from "../shared/private-file";
 import { asRecord } from "../shared/record";

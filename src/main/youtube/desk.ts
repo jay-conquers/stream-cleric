@@ -19,7 +19,7 @@ import {
 } from "../../shared/platform/youtube-oauth";
 import { createRepeatGate, YOUTUBE_REPEAT_LOG_MS } from "../../shared/repeat-gate";
 import { sharedQuotaMeter } from "../../shared/platform/youtube-quota";
-import { BotStore, type YoutubeBotTokens } from "../../../packages/bot/src/store";
+import { BotStore, type YoutubeBotTokens } from "../../../packages/bot/src/index.ts";
 import { waitForYoutubeCallback } from "../../shared/platform/youtube-callback";
 import type { YoutubeDeskState } from "../../shared/youtube/desk-state";
 import type { Logger } from "../logger";

@@ -248,7 +248,7 @@ export type AppEvent =
   | { seq: number; type: "app-update"; screen: UpdateScreen }
   | { seq: number; type: "optional-counts"; notices: OptionalCountNotices }
   | { seq: number; type: "actions"; screen: import("./api").ActionsScreen }
-  | { seq: number; type: "bot"; snapshot: import("../../packages/bot/src/service").BotSnapshot }
+  | { seq: number; type: "bot"; snapshot: import("./bot-snapshot").BotSnapshot }
   | { seq: number; type: "youtube-desk"; desk: import("./youtube/desk-state").YoutubeDeskState }
   | { seq: number; type: "overlay-screen"; screen: import("./overlay-layout").OverlayLayoutScreen }
   | { seq: number; type: "overlay-live"; liveValues: Partial<Record<import("./live-snapshot").LiveValueKey, string>> }

@@ -6,8 +6,9 @@
  */
 
 import { createHmac } from "node:crypto";
-import { chooseHookAddress, resolveHookHost, type ResolvedAddress } from "../../packages/bot/src/hook-guard.ts";
-import { pinnedRequest, readResponseText } from "../../packages/bot/src/pinned-request.ts";
+import { chooseHookAddress, type ResolvedAddress } from "../shared/hook-host.ts";
+import { resolveHookHost } from "../shared/hook-guard.ts";
+import { pinnedRequest, readResponseText } from "../shared/pinned-request.ts";
 import { brand } from "../shared/brand";
 import { checkHookUrl } from "../shared/hook-url";
 import { WEBHOOK_RESPONSE_LIMIT } from "./actions/webhook";

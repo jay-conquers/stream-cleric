@@ -17,7 +17,7 @@ import {
 import { redactError } from "../shared/redact";
 import { applyStreamEdits, commitKickChannel, commitYoutubeTitle, planStreamEdits, type PlatformStreamDraft, type StreamEditRequest, type StreamEditResult } from "../shared/stream-edit";
 import type { CategoryHit, ChatMessage, ModAction, StreamInfo, StreamUpdate } from "../shared/types";
-import { stoppedActionSay, type ActionSayPlatform } from "../../packages/bot/src/action-say.ts";
+import { stoppedActionSay, type ActionSayPlatform } from "../shared/action-say.ts";
 import { actionsAreEnabled, readActionsDisk, writeActionsEnabled, writeActionsRules } from "./actions/file";
 import { ruleForTrigger } from "./actions/trigger";
 import { readAlertClip } from "./actions/alert-clip";

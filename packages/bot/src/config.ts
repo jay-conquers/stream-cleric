@@ -1,157 +1,49 @@
-import { normalizeHooks, type ChatHook } from "./chat-hook.ts";
+import { normalizeHooks } from "./chat-hook.ts";
 import { normalizeKeywords } from "./keywords.ts";
-import { normalizeQuotes, type Quote } from "./quotes.ts";
-import { normalizePlatformTarget, type PlatformTarget } from "../../../src/shared/platform/target.ts";
-import { defaultThanks, normalizeThanks, type ThanksSettings } from "./thanks.ts";
+import { normalizeQuotes } from "./quotes.ts";
+import { normalizePlatformTarget } from "../../../src/shared/platform/target.ts";
+import { defaultThanks, normalizeThanks } from "./thanks.ts";
 import { asRecord, clampInt, commandName, slugToken } from "./values.ts";
+import { defaultShoutout } from "../../../src/shared/bot-model.ts";
+import { validateBotServerUrl } from "../../../src/shared/bot-server-url.ts";
+import type {
+  BotAccounts,
+  BotCommand,
+  BotFile,
+  BotFilters,
+  BotTimer,
+  FilterAction,
+  FilterWord,
+  ShoutoutSettings,
+  TimerMode,
+  UserLevel,
+} from "../../../src/shared/bot-model.ts";
 
-export { commandName };
+export { commandName, defaultShoutout, validateBotServerUrl };
 
-export type { ChatHook, Quote, ThanksSettings };
-
-export type UserLevel = "everyone" | "sub" | "vip" | "mod" | "broadcaster";
-export type FilterAction = "delete" | "timeout" | "ban";
-export type { PlatformTarget };
-export type BotAccountMode = "channel" | "bot";
-
-export interface BotAccounts {
-  twitch: BotAccountMode;
-  youtube: BotAccountMode;
-}
-
-export interface BotCommand {
-  id: string;
-  name: string;
-  response: string;
-  enabled: boolean;
-  cooldownSec: number;
-  userCooldownSec: number;
-  level: UserLevel;
-  aliases: string[];
-  /**
-   * Words or phrases that fire this command inside a normal message.
-   * Matched on a word boundary, ignoring case. A missing list matches nothing.
-   */
-  keywords?: string[];
-  count: number;
-  /** Missing or unknown values stay on Twitch, which is how older files behave. */
-  platforms: PlatformTarget;
-}
-
-export interface ShoutoutSettings {
-  template: string;
-  /** Try Helix Send a Shoutout when the token has moderator:manage:shoutouts. */
-  helix: boolean;
-}
-
-export interface HelixLookup {
-  kind: "followage" | "accountage" | "shoutout";
-  login: string;
-}
-
-/** When a timer is allowed to post. "both" uses the live schedule and the offline schedule separately. */
-export type TimerMode = "live" | "offline" | "both";
-export type TimerPhase = "live" | "offline";
-
-export interface BotTimer {
-  id: string;
-  name: string;
-  enabled: boolean;
-  /** Rotating lines. `message` is the one that will be sent next. */
-  messages: string[];
-  messageIndex: number;
-  message: string;
-  mode: TimerMode;
-  intervalSec: number;
-  minChatLines: number;
-  linesSince: number;
-  lastFiredAt: number;
-  offlineIntervalSec: number;
-  offlineMinChatLines: number;
-  offlineLinesSince: number;
-  offlineLastFiredAt: number;
-  platforms: PlatformTarget;
-}
-
-export interface FilterWord {
-  word: string;
-  action: FilterAction;
-  timeoutSec: number;
-}
-
-export interface BotFilters {
-  blacklist: FilterWord[];
-  whitelist: string[];
-  links: { enabled: boolean; action: "delete" | "timeout"; timeoutSec: number };
-  caps: { enabled: boolean; minLength: number; maxPercent: number; action: "delete" | "timeout"; timeoutSec: number };
-  symbols: { enabled: boolean; minLength: number; maxPercent: number; action: "delete" | "timeout"; timeoutSec: number };
-  permitSec: number;
-  platforms: PlatformTarget;
-}
-
-export interface ModLogEntry {
-  t: number;
-  action: string;
-  user: string;
-  text: string;
-  by: string;
-}
-
-export interface BotFile {
-  channelLogin: string;
-  broadcasterId: string;
-  /** YouTube channel the bot watches when it is not the signed-in channel. */
-  youtubeChannelId: string;
-  portalPort: number;
-  bindHost: string;
-  publicUrl: string;
-  accounts: BotAccounts;
-  /** Spend Data API quota to poll live chat. Off unless the page reader keeps failing. */
-  youtubeApiPoll: boolean;
-  commands: BotCommand[];
-  timers: BotTimer[];
-  filters: BotFilters;
-  quotes: Quote[];
-  thanks: ThanksSettings;
-  shoutout: ShoutoutSettings;
-  /** External chat services. Off until a streamer turns one on. */
-  hooks: ChatHook[];
-}
-
-export interface ChatLine {
-  messageId: string;
-  userId: string;
-  login: string;
-  displayName: string;
-  text: string;
-  roles: UserLevel[];
-}
-
-export interface BotDecision {
-  say: string[];
-  deleteMessage: boolean;
-  timeoutSec: number | null;
-  ban: boolean;
-  unban: boolean;
-  targetLogin: string;
-  targetUserId: string;
-  log: { action: string; user: string; text: string; by: string } | null;
-  permitLogin: string | null;
-  permitSec: number;
-  countCommandId: string | null;
-  chatLine: boolean;
-  /** Filled in by the service with a Helix result before the line is sent. */
-  lookup: HelixLookup | null;
-  /** The quote list to save, when !quote add or !quote remove changed it. */
-  quotes: Quote[] | null;
-}
-
-export interface ChannelFacts {
-  title: string;
-  game: string;
-  uptime: string;
-  followage: string;
-}
+export type {
+  BotAccountMode,
+  BotAccounts,
+  BotCommand,
+  BotDecision,
+  BotFile,
+  BotFilters,
+  BotTimer,
+  ChannelFacts,
+  ChatHook,
+  ChatLine,
+  FilterAction,
+  FilterWord,
+  HelixLookup,
+  ModLogEntry,
+  PlatformTarget,
+  Quote,
+  ShoutoutSettings,
+  ThanksSettings,
+  TimerMode,
+  TimerPhase,
+  UserLevel,
+} from "../../../src/shared/bot-model.ts";
 
 export const BOT_SCOPES = [
   "user:read:chat",
@@ -172,22 +64,6 @@ export function portalBase(publicUrl: string, port: number): string {
   return `http://localhost:${port}`;
 }
 
-/** The desk sends the admin token to this origin. Public servers must be https. */
-export function validateBotServerUrl(value: string): string {
-  let url: URL;
-  try {
-    url = new URL(value.trim());
-  } catch {
-    throw new Error("The bot server URL must be https://bot.example.com, or http://localhost for a server on this computer.");
-  }
-  const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
-    throw new Error("The bot server URL must be https, except on localhost.");
-  }
-  if (url.username || url.password) throw new Error("Don't put a password in the bot server URL.");
-  return url.origin;
-}
-
 export function defaultFilters(): BotFilters {
   return {
     blacklist: [],
@@ -202,13 +78,6 @@ export function defaultFilters(): BotFilters {
 
 export function defaultAccounts(): BotAccounts {
   return { twitch: "bot", youtube: "bot" };
-}
-
-export function defaultShoutout(): ShoutoutSettings {
-  return {
-    template: "Go follow {target} at twitch.tv/{target}! They were last playing {game}.",
-    helix: true,
-  };
 }
 
 export function normalizeShoutout(value: unknown): ShoutoutSettings {

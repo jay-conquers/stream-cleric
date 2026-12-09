@@ -2,8 +2,6 @@ import { readBrandEnv } from "../../../src/shared/brand.ts";
 import { EMPTY_FACTS, liveFlag, type BotPlatform } from "../../../src/shared/platform/bot-platform.ts";
 import { targetsPlatform } from "../../../src/shared/platform/target.ts";
 import type { NormalizedChatMessage } from "../../../src/shared/platform/types.ts";
-import type { QuotaSnapshot } from "../../../src/shared/platform/youtube-quota.ts";
-import type { PlatformCapabilities } from "../../../src/shared/platform/types.ts";
 import {
   activePhase,
   advanceTimer,
@@ -11,12 +9,6 @@ import {
   portalBase,
   timerIsDue,
   timerMessage,
-  type BotAccountMode,
-  type BotCommand,
-  type BotFile,
-  type BotFilters,
-  type BotTimer,
-  type ModLogEntry,
   type TimerPhase,
 } from "./model.ts";
 import { safeError } from "./errors.ts";
@@ -24,51 +16,9 @@ import { actionSaySkip, type ActionSayOne, type ActionSayPlatform, type ActionSa
 import type { BotTokens, YoutubeBotTokens } from "./store.ts";
 import { portalRedirectUri, youtubePublicRedirect } from "./public-url.ts";
 import { BotChat } from "./bot-chat.ts";
+import type { BotLoginPrompt, BotSnapshot, PlatformSection } from "../../../src/shared/bot-snapshot.ts";
 
-export interface BotLoginPrompt {
-  userCode: string;
-  verificationUri: string;
-  expiresAt: number;
-}
-
-export interface PlatformSection {
-  id: string;
-  label: string;
-  connected: boolean;
-  status: string;
-  account: string | null;
-  accountMode: BotAccountMode;
-  separateAccount: string | null;
-  capabilities: PlatformCapabilities;
-  quota: QuotaSnapshot | null;
-}
-
-export interface BotSnapshot {
-  connected: boolean;
-  status: string;
-  botLogin: string | null;
-  channelLogin: string;
-  broadcasterId: string;
-  portalUrl: string;
-  redirectUri: string;
-  login: BotLoginPrompt | null;
-  commands: BotCommand[];
-  timers: BotTimer[];
-  filters: BotFilters;
-  quotes: BotFile["quotes"];
-  thanks: BotFile["thanks"];
-  shoutout: BotFile["shoutout"];
-  hooks: BotFile["hooks"];
-  log: ModLogEntry[];
-  seJwtSet: boolean;
-  platforms: PlatformSection[];
-  youtubeLogin: BotLoginPrompt | null;
-  youtubeRedirectUri: string;
-  googleClientId: string;
-  googleClientSecretSet: boolean;
-  googleClientFromEnv: boolean;
-  youtubeApiPoll: boolean;
-}
+export type { BotLoginPrompt, BotSnapshot, PlatformSection };
 
 export interface ChannelTokenBridge {
   loadTwitch(): BotTokens | null;

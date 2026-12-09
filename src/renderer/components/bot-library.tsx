@@ -2,7 +2,7 @@ import { api } from "../api";
 import { brand } from "../../shared/brand";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { BotSnapshot } from "../../shared/api";
-import type { ShoutoutSettings, ThanksSettings } from "../../../packages/bot/src/model";
+import type { ShoutoutSettings, ThanksSettings } from "../../shared/bot-model";
 import { CheckRow } from "./CheckRow";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import { PlatformChecks, TimerEditor } from "./bot-editors";

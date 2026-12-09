@@ -69,6 +69,7 @@ const api: StreamClericApi = {
   restoreHiddenReward: (rewardId) => invoke("app:redeems-restore", rewardId),
   importTwitchPreview: () => invoke("app:import-twitch"),
   importAccount: (secret) => invoke("app:import-account", secret),
+  importPreview: (payload) => invoke("app:import-preview", payload),
   importApply: (payload) => invoke("app:import-apply", payload),
   testRedeem: (rewardId, mapping) => invoke("app:redeems-test", rewardId, mapping),
   soundTimersState: () => invoke("app:sound-timers-state"),

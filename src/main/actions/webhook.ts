@@ -1,5 +1,6 @@
-import { chooseHookAddress, resolveHookHost, type ResolvedAddress } from "../../../packages/bot/src/hook-guard.ts";
-import { pinnedRequest, readResponseText } from "../../../packages/bot/src/pinned-request.ts";
+import { chooseHookAddress, type ResolvedAddress } from "../../shared/hook-host.ts";
+import { resolveHookHost } from "../../shared/hook-guard.ts";
+import { pinnedRequest, readResponseText } from "../../shared/pinned-request.ts";
 import type { ActionWebhookMethod } from "../../shared/actions.ts";
 import { brand } from "../../shared/brand.ts";
 import { checkHookUrl, webhookUrlProblem } from "../../shared/hook-url.ts";

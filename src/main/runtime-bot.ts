@@ -7,7 +7,7 @@ import { overlayEndpoint } from "../shared/overlay-address";
 import { asRecord } from "../shared/record";
 import type { SettingsPatch } from "../shared/api";
 import type { AuthState, Settings } from "../shared/types";
-import type { BotSnapshot } from "../../packages/bot/src/index.ts";
+import type { BotSnapshot } from "../shared/bot-snapshot.ts";
 import { botLinkView, loadBotLink, saveBotLink, type BotLinkView } from "./bot-link";
 import { RemoteBot } from "./bot-remote";
 import { stopEmbeddedBot, useEmbeddedBot } from "./stages/bot";

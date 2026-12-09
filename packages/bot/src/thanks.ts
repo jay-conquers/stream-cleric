@@ -1,25 +1,9 @@
 import { expandTemplate, type TemplateContext } from "./template.ts";
 import type { ChannelFacts } from "./model.ts";
+import { THANK_KINDS, defaultThanks, type ThankKind, type ThanksSettings } from "../../../src/shared/bot-model.ts";
 
-export const THANK_KINDS = ["follow", "sub", "resub", "subgift", "cheer", "raid", "redemption"] as const;
-export type ThankKind = (typeof THANK_KINDS)[number];
-
-export interface ThankTemplate {
-  enabled: boolean;
-  template: string;
-}
-
-export type ThanksSettings = Record<ThankKind, ThankTemplate>;
-
-const DEFAULT_TEMPLATES: Record<ThankKind, string> = {
-  follow: "Thanks for the follow, {user}!",
-  sub: "Thanks for subscribing, {user}!",
-  resub: "Thanks for resubscribing, {user}! {amount}",
-  subgift: "Thanks {user} for the gift!",
-  cheer: "Thanks for the cheer, {user}! {amount}",
-  raid: "Welcome raiders from {user}! {amount}",
-  redemption: "Thanks for the redeem, {user}!",
-};
+export { THANK_KINDS, defaultThanks };
+export type { ThankKind, ThankTemplate, ThanksSettings } from "../../../src/shared/bot-model.ts";
 
 export const GIFT_QUIET_MS = 4_000;
 export const GIFT_WINDOW_MS = 12_000;
@@ -30,12 +14,6 @@ export interface GiftHold {
   count: number;
   lastAt: number;
   amount: string;
-}
-
-export function defaultThanks(): ThanksSettings {
-  const thanks = {} as ThanksSettings;
-  for (const kind of THANK_KINDS) thanks[kind] = { enabled: false, template: DEFAULT_TEMPLATES[kind] };
-  return thanks;
 }
 
 export function thankKind(value: string | undefined): ThankKind | null {
