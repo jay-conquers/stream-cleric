@@ -1,0 +1,29 @@
+import { registerActionIpc } from "./action-rules";
+import { registerAccountIpc } from "./accounts";
+import { registerAskIpc } from "./ask";
+import { registerBotIpc } from "./bot";
+import { registerChatIpc } from "./chat";
+import { registerDeskIpc } from "./desk";
+import { registerMcpIpc } from "./mcp";
+import { registerOverlayIpc } from "./overlay";
+import { registerRedeemIpc } from "./redeems";
+import { registerSoundIpc } from "./sounds";
+import { registerSpeechIpc } from "./speech";
+import { registerStreamIpc } from "./stream";
+import type { WindowIpc } from "./types";
+
+/** Registers every window-to-app channel. Electron looks each one up by name. */
+export function registerWindowIpc(deps: WindowIpc): void {
+  registerDeskIpc(deps);
+  registerAccountIpc(deps);
+  registerChatIpc(deps);
+  registerStreamIpc(deps);
+  registerActionIpc(deps);
+  registerRedeemIpc(deps);
+  registerSoundIpc(deps);
+  registerOverlayIpc(deps);
+  registerSpeechIpc(deps);
+  registerBotIpc(deps);
+  registerMcpIpc(deps);
+  registerAskIpc(deps);
+}

@@ -1,0 +1,236 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+/** Window-to-app channels, in the order each area registers them. */
+const GROUPS: Record<string, readonly string[]> = {
+  desk: [
+    "app:snapshot",
+    "app:update-settings",
+    "app:flush-settings",
+    "app:update-screen",
+    "app:update-check",
+    "app:update-download",
+    "app:update-restart",
+    "app:update-auto",
+    "app:open-external",
+    "app:always-on-top",
+    "app:pick-media",
+  ],
+  accounts: [
+    "app:login",
+    "app:allow-optional-count",
+    "app:cancel-login",
+    "app:logout",
+    "app:youtube-desk",
+    "app:youtube-connect",
+    "app:youtube-cancel",
+    "app:youtube-logout",
+    "app:kick-desk",
+    "app:kick-connect",
+    "app:kick-cancel",
+    "app:kick-logout",
+    "app:kick-client",
+    "app:kick-relay",
+  ],
+  chat: [
+    "app:send-chat",
+    "app:moderate",
+    "app:mentions",
+    "app:chat-overlay-save",
+    "app:chat-overlay-create",
+    "app:chat-overlay-delete",
+    "app:chat-sound-pick",
+    "app:chat-sound-read",
+  ],
+  stream: [
+    "app:search-categories",
+    "app:update-stream",
+    "app:update-streams",
+    "app:kick-stream",
+  ],
+  "action-rules": [
+    "app:actions-state",
+    "app:actions-enabled",
+    "app:actions-save",
+    "app:actions-panic",
+    "app:actions-test",
+    "app:actions-skip",
+    "app:actions-clear",
+  ],
+  redeems: [
+    "app:redeems-refresh",
+    "app:redeems-save",
+    "app:redeems-create",
+    "app:redeems-delete",
+    "app:redeems-restore",
+    "app:redeems-update",
+    "app:import-twitch",
+    "app:import-preview",
+    "app:import-account",
+    "app:import-apply",
+    "app:redeems-test",
+    "app:redeems-skip",
+    "app:redeems-clear",
+  ],
+  sounds: [
+    "app:sound-timers-state",
+    "app:sound-timers-save",
+    "app:sound-timers-delete",
+    "app:sound-timers-audio",
+    "app:alert-volume",
+    "app:sound-timers-test",
+  ],
+  overlay: [
+    "app:overlay-layout-state",
+    "app:overlay-layout-adopt",
+    "app:overlay-layout-screen",
+    "app:overlay-layout-commit",
+    "app:overlay-layout-preview",
+    "app:overlay-layout-settle",
+    "app:overlay-layout-presence",
+    "app:overlay-layout-stack",
+    "app:overlay-layout-canvas",
+    "app:overlay-layout-duplicate",
+    "app:overlay-layout-add",
+    "app:overlay-layout-remove",
+    "app:overlay-layout-restore",
+    "app:overlay-layout-settings",
+    "app:overlay-layout-goal-reset",
+    "app:overlay-layout-timer",
+    "app:overlay-layout-preview-test",
+    "app:overlay-preview-audio",
+    "app:overlay-widget-button",
+    "app:overlay-widget-logs",
+    "app:fonts",
+    "app:font-install",
+    "app:overlay-layout-media",
+    "app:overlay-package-file",
+    "app:overlay-package-folder",
+    "app:overlay-package-url",
+    "app:overlay-registry-check",
+    "app:overlay-registry-review",
+    "app:overlay-package-accept",
+    "app:overlay-package-cancel",
+    "app:overlay-package-add",
+    "app:overlay-package-export-widget",
+    "app:overlay-package-export-fonts",
+    "app:overlay-package-export-layout",
+    "app:overlay-layout-show",
+    "app:overlay-layout-copy",
+    "app:overlay-layout-scenes",
+    "app:overlay-layout-primary",
+    "app:overlay-layout-everywhere",
+    "app:obs-connection",
+    "app:obs-connection-save",
+  ],
+  speech: [
+    "app:tts-card-image",
+    "app:tts-state",
+    "app:tts-command",
+    "app:tts-inject",
+    "app:tts-library",
+    "app:tts-settings",
+  ],
+  bot: [
+    "app:bot-state",
+    "app:bot-login",
+    "app:bot-logout",
+    "app:bot-command",
+    "app:bot-command-delete",
+    "app:bot-timer",
+    "app:bot-timer-delete",
+    "app:bot-filters",
+    "app:bot-extras",
+    "app:bot-hook",
+    "app:bot-hook-delete",
+    "app:bot-hook-test",
+    "app:bot-import-se",
+    "app:bot-import-json",
+    "app:bot-link",
+    "app:bot-link-save",
+    "app:bot-export",
+    "app:bot-youtube-login",
+    "app:bot-youtube-logout",
+    "app:bot-youtube-cancel",
+    "app:bot-accounts",
+    "app:bot-google-client",
+  ],
+  mcp: [
+    "app:mcp-state",
+    "app:mcp-enabled",
+    "app:mcp-generate",
+    "app:mcp-revoke",
+    "app:mcp-grants",
+    "app:mcp-opt-out",
+    "app:mcp-audit",
+    "app:mcp-audit-clear",
+  ],
+  ask: [
+    "app:ask-screen",
+    "app:ask-create",
+    "app:ask-save",
+    "app:ask-delete",
+    "app:ask-key",
+    "app:ask-hook",
+    "app:ask-test",
+    "app:ask-import-preview",
+    "app:ask-import-accept",
+    "app:ask-import-discard",
+    "app:ask-pick",
+  ],
+};
+
+const WINDOW_CHANNELS = [
+  "app:resolved-theme",
+  "app:mcp-confirm-read",
+  "app:mcp-confirm-answer",
+];
+
+function channelsIn(file: string): string[] {
+  const text = readFileSync(file, "utf8");
+  return [...text.matchAll(/^ {2}(?:ipc\.(?:handle|on)|on)\("([^"]+)"/gm)].map((match) => match[1]);
+}
+
+describe("window ipc", () => {
+  it("keeps each channel in its area, once", () => {
+    const files = readdirSync("src/main/ipc").filter((name) => name.endsWith(".ts"));
+    const seen = new Map<string, string>();
+    for (const name of files) {
+      const area = name.slice(0, -3);
+      if (area === "guard" || area === "types" || area === "register") {
+        expect(channelsIn(path.join("src/main/ipc", name)), name).toEqual([]);
+        continue;
+      }
+      const found = channelsIn(path.join("src/main/ipc", name));
+      expect(found, area).toEqual(GROUPS[area]);
+      for (const channel of found) {
+        expect(seen.has(channel), channel).toBe(false);
+        seen.set(channel, area);
+      }
+    }
+    expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
+    expect(seen.size).toBe(151);
+  });
+
+  it("leaves the window file with the theme read and the confirm dialog", () => {
+    const text = readFileSync("src/main/index.ts", "utf8");
+    const found = [...text.matchAll(/ipcMain\.(?:handle|on)\("([^"]+)"/g)].map((match) => match[1]);
+    expect(found).toEqual(WINDOW_CHANNELS);
+    expect(text).toContain("registerWindowIpc({ ipc: ipcMain, dialog, shell, runtime, requireUpdates })");
+  });
+
+  it("does not import Electron from a channel module", () => {
+    for (const name of readdirSync("src/main/ipc")) {
+      if (!name.endsWith(".ts")) continue;
+      const text = readFileSync(path.join("src/main/ipc", name), "utf8");
+      expect(text, name).not.toMatch(/^(import|export)(?!\s+type\b)[^;]*?from "electron"/m);
+    }
+  });
+
+  it("redacts errors from the shared handler wrapper", () => {
+    const text = readFileSync("src/main/ipc/guard.ts", "utf8");
+    expect(text).toContain("ipc.handle(channel, (_event, ...args) => guard(() => fn(...args)));");
+    expect(text).toContain("throw new Error(redactError(err));");
+  });
+});
