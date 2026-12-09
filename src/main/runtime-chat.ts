@@ -188,7 +188,14 @@ export class RuntimeChat extends RuntimeCore {
     server: this.server,
     log: this.log,
     fetchImpl: this.fetchImpl,
-    allowVips: () => this.host.bot?.snapshot()?.shoutout.allowVips === true,
+    audience: () => this.host.bot?.snapshot()?.shoutout.audience ?? { mods: true, vips: false, subscribers: false, followers: false, everyone: false },
+    follows: async (userId: string) => {
+      const auth = this.auth.state();
+      if (!auth.scopes.includes("moderator:read:followers")) return "scope";
+      const broadcasterId = await this.twitchBroadcasterId();
+      if (!broadcasterId) return "unknown";
+      return this.helix.userFollows(broadcasterId, userId);
+    },
     raidDelaySec: () => this.host.chat?.readTts().raidDelaySec ?? 0,
     expectRaidSpeech: () => {
       const settings = this.host.chat?.readTts();

@@ -107,6 +107,10 @@ export class TwitchChatPlatform implements BotPlatform {
     return this.session.builtinLookup(kind, login, speakerName);
   }
 
+  speakerFollows(userId: string): Promise<"yes" | "no" | "scope" | "unknown"> {
+    return this.session.speakerFollows(userId);
+  }
+
   hookSubject(): HookSubject {
     return this.session.hookSubject();
   }

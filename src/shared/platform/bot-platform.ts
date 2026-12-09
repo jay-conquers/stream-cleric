@@ -46,6 +46,8 @@ export interface BotPlatform extends ChatPlatform {
   /** Last facts, without another network call. Thank-you lines use the Twitch copy. */
   currentFacts(): PlatformFacts;
   builtinLookup(kind: "followage" | "accountage" | "shoutout", login: string, speakerName: string): Promise<string>;
+  /** Whether this viewer follows the channel. Only Twitch implements it. */
+  speakerFollows?(userId: string): Promise<"yes" | "no" | "scope" | "unknown">;
   hookSubject(): HookSubject;
   echoIds(): HookSubject;
   open(): Promise<void>;

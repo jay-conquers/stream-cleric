@@ -30,8 +30,11 @@ import {
   type TwitchClip,
 } from "../shared/shoutout-clip";
 import {
-  canShoutout,
   canStopClip,
+  FOLLOW_SCOPE_MESSAGE,
+  FOLLOW_UNKNOWN_MESSAGE,
+  shoutoutFollowDecision,
+  shoutoutGate,
   emptyClipQueue,
   finishPlaying,
   mergeClips,
@@ -45,9 +48,11 @@ import {
   takeNextClip,
   type ClipQueueState,
   type ClipTicket,
+  type FollowCheck,
   type ShoutoutClipSettings,
   type ShoutoutClipState,
 } from "../shared/shoutout-play";
+import type { ShoutoutAudience } from "../shared/bot-model";
 import type { OverlayServer } from "./server";
 
 const NEWER = "Shoutout clips were saved by a newer Stream Cleric. They were left unchanged.";
@@ -95,7 +100,8 @@ export class ShoutoutClips {
       server: OverlayServer;
       log: { info: (message: string, extra?: Record<string, unknown>) => void };
       fetchImpl?: typeof fetch;
-      allowVips: () => boolean;
+      audience: () => ShoutoutAudience;
+      follows: (userId: string) => Promise<FollowCheck>;
       raidDelaySec: () => number;
       expectRaidSpeech: () => boolean;
     },
@@ -147,7 +153,9 @@ export class ShoutoutClips {
         if (canStopClip(roles)) this.stop();
         return;
       }
-      if (command.kind === "play" && canShoutout(roles, this.deps.allowVips())) {
+      if (command.kind !== "play") return;
+      const gate = shoutoutGate(roles, this.deps.audience());
+      if (gate === "allow") {
         this.enqueue({
           login: command.login,
           displayName: command.login,
@@ -155,6 +163,8 @@ export class ShoutoutClips {
           viewers: 0,
           expectSpeech: false,
         });
+      } else if (gate === "follow") {
+        void this.enqueueIfFollower(message.authorId ?? "", command.login);
       }
       return;
     }
@@ -207,6 +217,19 @@ export class ShoutoutClips {
     this.doneWaiters.clear();
     this.media.clear();
     this.deps.server.broadcast({ type: "shoutout-stop" }, "/ws/alerts");
+  }
+
+  private async enqueueIfFollower(userId: string, login: string): Promise<void> {
+    const generation = this.generation;
+    const status = userId ? await this.deps.follows(userId) : "unknown";
+    if (generation !== this.generation) return;
+    const decision = shoutoutFollowDecision(status);
+    if (decision === "allow") {
+      this.enqueue({ login, displayName: login, source: "command", viewers: 0, expectSpeech: false });
+      return;
+    }
+    if (decision === "report-scope") this.deps.log.info("shoutout follow check", { message: FOLLOW_SCOPE_MESSAGE });
+    else if (decision === "report-unknown") this.deps.log.info("shoutout follow check", { message: FOLLOW_UNKNOWN_MESSAGE });
   }
 
   private enqueue(input: Omit<ClipTicket, "id" | "queuedAt">): { ok: boolean; message: string } {

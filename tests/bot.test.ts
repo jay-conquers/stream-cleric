@@ -58,11 +58,29 @@ describe("bot commands, filters, and variables", () => {
     const reply = decideChat(data, memory, { ...line("!so", ["everyone", "broadcaster"]), replyLogin: "guest" }, 1_000, facts, "bot");
     expect(reply.lookup).toEqual({ kind: "shoutout", login: "guest" });
     expect(decideChat(data, memory, line("!so ace", ["everyone", "vip"]), 1_000, facts, "bot").lookup).toBeNull();
-    const vips = file({ shoutout: { ...defaultBotFile().shoutout, allowVips: true } });
+    const vips = file({
+      shoutout: { ...defaultBotFile().shoutout, audience: { mods: true, vips: true, subscribers: false, followers: false, everyone: false } },
+    });
     expect(decideChat(vips, emptyMemory(), line("!so ace", ["everyone", "vip"]), 1_000, facts, "bot").lookup).toEqual({
       kind: "shoutout",
       login: "ace",
     });
+    const followers = file({
+      shoutout: { ...defaultBotFile().shoutout, audience: { mods: false, vips: false, subscribers: false, followers: true, everyone: false } },
+    });
+    expect(decideChat(followers, emptyMemory(), line("!so ace", ["everyone"]), 1_000, facts, "bot").lookup).toEqual({
+      kind: "shoutout",
+      login: "ace",
+      followerId: "7",
+    });
+    const subs = file({
+      shoutout: { ...defaultBotFile().shoutout, audience: { mods: false, vips: false, subscribers: true, followers: false, everyone: false } },
+    });
+    expect(decideChat(subs, emptyMemory(), line("!so ace", ["everyone", "sub"]), 1_000, facts, "bot").lookup).toEqual({
+      kind: "shoutout",
+      login: "ace",
+    });
+    expect(decideChat(subs, emptyMemory(), line("!so ace", ["everyone", "vip"]), 1_000, facts, "bot").lookup).toBeNull();
   });
 
   it("enforces user level, links, blacklist, and permit", () => {

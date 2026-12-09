@@ -263,4 +263,28 @@ describe("helix stream info", () => {
     });
     await expect(zero.getSubscriberTotal("42")).resolves.toEqual({ kind: "ok", count: 0 });
   });
+
+  it("reads one follower and does not treat a refused request as not following", async () => {
+    const followed = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl: async () => new Response(JSON.stringify({ data: [{ followed_at: "2024-01-01T00:00:00Z", user_id: "9" }] })),
+    });
+    await expect(followed.userFollows("42", "9")).resolves.toBe("yes");
+    const absent = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl: async () => new Response(JSON.stringify({ data: [] })),
+    });
+    await expect(absent.userFollows("42", "9")).resolves.toBe("no");
+    const denied = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl: async () => new Response(JSON.stringify({ message: "missing scope" }), { status: 401 }),
+    });
+    await expect(denied.userFollows("42", "9")).resolves.toBe("unknown");
+  });
 });

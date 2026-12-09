@@ -205,7 +205,7 @@ describe("saved bot config", () => {
     expect(loaded.quotes[0]).toMatchObject({ id: 4, text: "nice" });
     expect(loaded.thanks.raid).toEqual({ enabled: true, template: "Welcome {user}" });
     expect(loaded.thanks.follow.enabled).toBe(false);
-    expect(loaded.shoutout).toEqual({ template: "Follow {target}", helix: false, allowVips: false });
+    expect(loaded.shoutout).toEqual({ template: "Follow {target}", helix: false, audience: { mods: true, vips: false, subscribers: false, followers: false, everyone: false } });
     expect(loaded.commands[0]?.keywords).toEqual(["alot"]);
     expect(defaultShoutout().template).toContain("twitch.tv/{target}");
   });

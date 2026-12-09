@@ -3,7 +3,10 @@
  * Twitch's response shapes live in shoutout-clip.ts.
  */
 
+import type { ShoutoutAudience } from "./bot-model";
 import type { TwitchClip } from "./shoutout-clip";
+
+export type { ShoutoutAudience };
 
 export const CLIP_QUEUE_LIMIT = 5;
 export const CLIP_WAIT_MS = 15 * 60 * 1000;
@@ -74,9 +77,61 @@ export function parseShoutoutCommand(text: string, replyLogin = ""): ShoutoutCom
   return { kind: "play", login };
 }
 
-export function canShoutout(roles: readonly string[], allowVips: boolean): boolean {
-  if (roles.includes("broadcaster") || roles.includes("owner") || roles.includes("mod")) return true;
-  return allowVips && roles.includes("vip");
+export function defaultShoutoutAudience(): ShoutoutAudience {
+  return { mods: true, vips: false, subscribers: false, followers: false, everyone: false };
+}
+
+/**
+ * A saved file from the VIP checkbox: `allowVips: true` is Mods and VIPs.
+ * An `audience` object wins, and an unchecked box stays off.
+ */
+export function shoutoutAudienceFrom(value: unknown): ShoutoutAudience {
+  const row = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  const audience = row.audience && typeof row.audience === "object" ? (row.audience as Record<string, unknown>) : null;
+  if (audience) {
+    return {
+      mods: audience.mods === true,
+      vips: audience.vips === true,
+      subscribers: audience.subscribers === true,
+      followers: audience.followers === true,
+      everyone: audience.everyone === true,
+    };
+  }
+  if (row.allowVips === true) {
+    return { mods: true, vips: true, subscribers: false, followers: false, everyone: false };
+  }
+  return defaultShoutoutAudience();
+}
+
+export type ShoutoutGate = "allow" | "deny" | "follow";
+
+/**
+ * Allow when any checked group includes this viewer.
+ * The broadcaster is always allowed. Everyone skips the other boxes.
+ * Followers is not a badge, so the caller still has to ask Twitch.
+ */
+export function shoutoutGate(roles: readonly string[], audience: ShoutoutAudience): ShoutoutGate {
+  if (roles.includes("broadcaster") || roles.includes("owner")) return "allow";
+  if (audience.everyone) return "allow";
+  if (audience.mods && (roles.includes("mod") || roles.includes("moderator"))) return "allow";
+  if (audience.vips && roles.includes("vip")) return "allow";
+  if (audience.subscribers && (roles.includes("sub") || roles.includes("subscriber") || roles.includes("founder"))) return "allow";
+  if (audience.followers) return "follow";
+  return "deny";
+}
+
+/** Helix Get Channel Followers for one user. `no` is an empty list, not an error. */
+export type FollowCheck = "yes" | "no" | "scope" | "unknown";
+
+export const FOLLOW_SCOPE_MESSAGE = "I can't check follows yet. Log in again and grant moderator:read:followers.";
+export const FOLLOW_UNKNOWN_MESSAGE = "I couldn't check follows just now, so that shoutout was not sent.";
+
+/** A missing scope or a failed request is not the same as "does not follow". */
+export function shoutoutFollowDecision(status: FollowCheck): "allow" | "deny" | "report-scope" | "report-unknown" {
+  if (status === "yes") return "allow";
+  if (status === "no") return "deny";
+  if (status === "scope") return "report-scope";
+  return "report-unknown";
 }
 
 export function canStopClip(roles: readonly string[]): boolean {

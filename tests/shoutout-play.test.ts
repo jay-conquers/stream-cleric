@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { TwitchClip } from "../src/shared/shoutout-clip";
 import {
-  canShoutout,
   canStopClip,
+  defaultShoutoutAudience,
   emptyClipQueue,
+  FOLLOW_SCOPE_MESSAGE,
+  shoutoutAudienceFrom,
+  shoutoutFollowDecision,
+  shoutoutGate,
   finishPlaying,
   mergeClips,
   normalizeShoutoutClips,
@@ -48,14 +52,54 @@ describe("shoutout commands", () => {
     expect(parseShoutoutCommand("!so https://clips.twitch.tv/SomeSlug")).toEqual({ kind: "usage" });
   });
 
-  it("lets mods and the broadcaster shout out, and VIPs only when asked", () => {
-    expect(canShoutout(["everyone", "mod"], false)).toBe(true);
-    expect(canShoutout(["broadcaster"], false)).toBe(true);
-    expect(canShoutout(["everyone", "vip"], false)).toBe(false);
-    expect(canShoutout(["everyone", "vip"], true)).toBe(true);
-    expect(canShoutout(["everyone"], true)).toBe(false);
+  it("lets each checked group through on its own, and the broadcaster always", () => {
+    const mods = defaultShoutoutAudience();
+    expect(shoutoutGate(["mod"], mods)).toBe("allow");
+    expect(shoutoutGate(["moderator"], mods)).toBe("allow");
+    expect(shoutoutGate(["broadcaster"], mods)).toBe("allow");
+    expect(shoutoutGate(["owner"], { ...mods, mods: false })).toBe("allow");
+    expect(shoutoutGate(["vip"], mods)).toBe("deny");
+    expect(shoutoutGate(["sub"], mods)).toBe("deny");
+    expect(shoutoutGate(["everyone"], mods)).toBe("deny");
+
+    expect(shoutoutGate(["vip"], { ...mods, vips: true })).toBe("allow");
+    expect(shoutoutGate(["sub"], { ...mods, vips: true })).toBe("deny");
+
+    expect(shoutoutGate(["sub"], { ...mods, mods: false, subscribers: true })).toBe("allow");
+    expect(shoutoutGate(["founder"], { ...mods, mods: false, subscribers: true })).toBe("allow");
+    expect(shoutoutGate(["vip"], { ...mods, mods: false, subscribers: true })).toBe("deny");
+
+    expect(shoutoutGate(["everyone"], { ...mods, mods: false, followers: true })).toBe("follow");
+    expect(shoutoutGate(["mod"], { ...mods, followers: true })).toBe("allow");
+
+    expect(shoutoutGate(["everyone"], { ...mods, mods: false, everyone: true })).toBe("allow");
+    expect(shoutoutGate(["vip"], { mods: false, vips: false, subscribers: false, followers: false, everyone: false })).toBe("deny");
+    expect(shoutoutGate(["broadcaster"], { mods: false, vips: false, subscribers: false, followers: false, everyone: false })).toBe("allow");
     expect(canStopClip(["vip"])).toBe(false);
     expect(canStopClip(["mod"])).toBe(true);
+  });
+
+  it("maps a saved VIP checkbox to mods and VIPs, and does not treat a failed follow check as not following", () => {
+    expect(shoutoutAudienceFrom({ allowVips: true })).toEqual({
+      mods: true,
+      vips: true,
+      subscribers: false,
+      followers: false,
+      everyone: false,
+    });
+    expect(shoutoutAudienceFrom({ allowVips: false })).toEqual(defaultShoutoutAudience());
+    expect(shoutoutAudienceFrom({ audience: { mods: false, followers: true } })).toEqual({
+      mods: false,
+      vips: false,
+      subscribers: false,
+      followers: true,
+      everyone: false,
+    });
+    expect(shoutoutFollowDecision("yes")).toBe("allow");
+    expect(shoutoutFollowDecision("no")).toBe("deny");
+    expect(shoutoutFollowDecision("scope")).toBe("report-scope");
+    expect(shoutoutFollowDecision("unknown")).toBe("report-unknown");
+    expect(FOLLOW_SCOPE_MESSAGE).toContain("moderator:read:followers");
   });
 });
 

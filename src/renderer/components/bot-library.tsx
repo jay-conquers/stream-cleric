@@ -353,7 +353,7 @@ export function BotLibrary(props: {
       {showTwitch ? (
       <section className="bot-card" data-testid="shoutouts">
         <h3>Shoutouts</h3>
-        <p className="form-note">Mods type !so name, !so @name, a twitch.tv link, or !so as a reply. A clip from that channel plays on the overlay. Mods can type !stopclip. A custom !so still works for people who cannot use this one.</p>
+        <p className="form-note">Type !so name, !so @name, a twitch.tv link, or !so as a reply. A clip from that channel plays on the overlay. Mods can type !stopclip. A custom !so still works for people who are not allowed to use this one.</p>
         <label>
           Shoutout line
           <textarea value={shoutout.template} onChange={(event) => setShoutout({ ...shoutout, template: event.target.value })} />
@@ -361,9 +361,23 @@ export function BotLibrary(props: {
         <CheckRow checked={shoutout.helix} disabled={busy} title="The bot account needs moderator:manage:shoutouts." onChange={(helix) => setShoutout({ ...shoutout, helix })}>
           Also send Twitch's own shoutout when the bot is a moderator.
         </CheckRow>
-        <CheckRow checked={shoutout.allowVips} disabled={busy} onChange={(allowVips) => setShoutout({ ...shoutout, allowVips })}>
-          VIPs can use !so
+        <p className="form-note">Who can use !so. The broadcaster always can. If nothing here is checked, only they can.</p>
+        <CheckRow checked={shoutout.audience.mods} disabled={busy} onChange={(mods) => setShoutout({ ...shoutout, audience: { ...shoutout.audience, mods } })}>
+          Mods
         </CheckRow>
+        <CheckRow checked={shoutout.audience.vips} disabled={busy} onChange={(vips) => setShoutout({ ...shoutout, audience: { ...shoutout.audience, vips } })}>
+          VIPs
+        </CheckRow>
+        <CheckRow checked={shoutout.audience.subscribers} disabled={busy} onChange={(subscribers) => setShoutout({ ...shoutout, audience: { ...shoutout.audience, subscribers } })}>
+          Subscribers
+        </CheckRow>
+        <CheckRow checked={shoutout.audience.followers} disabled={busy} onChange={(followers) => setShoutout({ ...shoutout, audience: { ...shoutout.audience, followers } })}>
+          Followers
+        </CheckRow>
+        <CheckRow checked={shoutout.audience.everyone} disabled={busy} onChange={(everyone) => setShoutout({ ...shoutout, audience: { ...shoutout.audience, everyone } })}>
+          Everyone
+        </CheckRow>
+        <p className="form-note">A viewer can use !so when any checked group includes them. Followers asks Twitch if that viewer follows, which needs moderator:read:followers. If that permission is missing, the shoutout says so instead of assuming they do not follow.</p>
         <ShoutoutClipFields busy={busy} />
         <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.botSaveExtras({ shoutout }))}>
           Save shoutout

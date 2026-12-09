@@ -239,6 +239,21 @@ export class Helix {
   }
 
   /**
+   * Helix Get Channel Followers filtered to one user.
+   * A 200 with no row means they do not follow. Any HTTP error is unknown,
+   * including a missing moderator:read:followers scope.
+   */
+  async userFollows(broadcasterId: string, userId: string): Promise<"yes" | "no" | "unknown"> {
+    if (!/^\d+$/.test(broadcasterId) || !/^\d+$/.test(userId)) return "unknown";
+    try {
+      const json = await this.request("GET", `/channels/followers?broadcaster_id=${encodeURIComponent(broadcasterId)}&user_id=${encodeURIComponent(userId)}&first=1`);
+      return str(first(json)?.followed_at) ? "yes" : "no";
+    } catch {
+      return "unknown";
+    }
+  }
+
+  /**
    * Helix Get Clips, most viewed first. `startedAt` limits the window.
    * The rows are a page address and a preview, not a video file.
    */

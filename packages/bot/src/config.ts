@@ -5,6 +5,7 @@ import { normalizePlatformTarget } from "../../../src/shared/platform/target.ts"
 import { defaultThanks, normalizeThanks } from "./thanks.ts";
 import { asRecord, clampInt, commandName, slugToken } from "./values.ts";
 import { defaultShoutout } from "../../../src/shared/bot-model.ts";
+import { shoutoutAudienceFrom } from "../../../src/shared/shoutout-play.ts";
 import { validateBotServerUrl } from "../../../src/shared/bot-server-url.ts";
 import type {
   BotAccounts,
@@ -85,7 +86,7 @@ export function normalizeShoutout(value: unknown): ShoutoutSettings {
   const row = asRecord(value);
   if (!row) return base;
   const template = typeof row.template === "string" && row.template.trim() ? row.template.trim().slice(0, 450) : base.template;
-  return { template, helix: row.helix !== false, allowVips: row.allowVips === true };
+  return { template, helix: row.helix !== false, audience: shoutoutAudienceFrom(row) };
 }
 
 export function defaultBotFile(): BotFile {

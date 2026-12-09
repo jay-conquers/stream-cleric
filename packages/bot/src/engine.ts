@@ -2,7 +2,7 @@ import { keywordHits } from "./keywords.ts";
 import { handleQuote } from "./quotes.ts";
 import { targetsPlatform, type PlatformTarget } from "../../../src/shared/platform/target.ts";
 import { expandTemplate } from "./template.ts";
-import { parseShoutoutCommand } from "../../../src/shared/shoutout-play.ts";
+import { parseShoutoutCommand, shoutoutGate } from "../../../src/shared/shoutout-play.ts";
 import { clampInt, commandName, levelAllows, splitCommand } from "./values.ts";
 import {
   type BotCommand,
@@ -78,6 +78,8 @@ export function emptyMemory(): RuntimeMemory {
 export interface DecideExtra {
   chatters?: readonly string[];
   rng?: () => number;
+  /** Re-run after Twitch says this viewer does not follow, so a custom !so can still match. */
+  skipShoutout?: boolean;
 }
 
 export function decideChat(
@@ -92,7 +94,7 @@ export function decideChat(
 ): BotDecision {
   const none = emptyDecision(line);
   if (!line.userId || line.userId === botUserId) return { ...none, chatLine: false };
-  const builtIn = builtInCommand(file, memory, line, now, platform, extra.rng);
+  const builtIn = builtInCommand(file, memory, line, now, platform, extra.rng, extra.skipShoutout === true);
   if (builtIn) return builtIn;
   const filter = targetsPlatform(file.filters.platforms, platform) ? applyFilters(file, memory, line, now) : null;
   if (filter) return filter;
@@ -136,7 +138,7 @@ export function dueTimers(file: BotFile, now: number, live: boolean | null = nul
   });
 }
 
-function builtInCommand(file: BotFile, memory: RuntimeMemory, line: ChatLine, now: number, platform: string, rng?: () => number): BotDecision | null {
+function builtInCommand(file: BotFile, memory: RuntimeMemory, line: ChatLine, now: number, platform: string, rng?: () => number, skipShoutout = false): BotDecision | null {
   const parsed = splitCommand(line.text);
   if (!parsed) return null;
   const none = emptyDecision(line);
@@ -173,11 +175,19 @@ function builtInCommand(file: BotFile, memory: RuntimeMemory, line: ChatLine, no
     return { ...none, lookup: { kind, login }, chatLine: true };
   }
   if (parsed.name === "so" || parsed.name === "shoutout") {
-    if (platform !== "twitch" || !levelAllows(file.shoutout.allowVips ? "vip" : "mod", line.roles)) return null;
+    if (skipShoutout || platform !== "twitch") return null;
+    const gate = shoutoutGate(line.roles, file.shoutout.audience);
+    if (gate === "deny") return null;
     const target = parseShoutoutCommand(line.text, line.replyLogin ?? "");
     if (target.kind === "usage") return { ...none, say: ["Usage: !so username"], chatLine: true };
     if (target.kind !== "play") return null;
-    return { ...none, lookup: { kind: "shoutout", login: target.login }, chatLine: true, log: { action: "shoutout", user: target.login, text: "", by: line.login } };
+    const followerId = gate === "follow" ? line.userId : undefined;
+    return {
+      ...none,
+      lookup: { kind: "shoutout", login: target.login, ...(followerId ? { followerId } : {}) },
+      chatLine: true,
+      log: { action: "shoutout", user: target.login, text: "", by: line.login },
+    };
   }
   if (parsed.name === "quote") {
     const result = handleQuote(file.quotes ?? [], parsed.args, line.login, levelAllows("mod", line.roles), now, rng);
