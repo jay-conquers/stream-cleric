@@ -1,143 +1,112 @@
 import path from "node:path";
-import { isPlatformEnabled, sendTargetsForSelection } from "../shared/platform/selection";
-import { redactError } from "../shared/redact";
-import type { KickDeskState } from "../shared/kick/desk-state";
-import { loadKickClient, loadKickRelay, saveKickClient, saveKickRelay } from "./kick/files";
-import { overlayEndpoint } from "../shared/overlay-address";
-import { asRecord } from "../shared/record";
 import type { SettingsPatch } from "../shared/api";
+import type { KickDeskState } from "../shared/kick/desk-state";
 import type { AuthState, Settings } from "../shared/types";
 import type { BotSnapshot } from "../shared/bot-snapshot.ts";
-import { botLinkView, loadBotLink, saveBotLink, type BotLinkView } from "./bot-link";
-import { RemoteBot } from "./bot-remote";
+import type { BotLinkView } from "./bot-link";
+import { AccountDeskService } from "./account-desk-service";
 import { stopEmbeddedBot, useEmbeddedBot } from "./stages/bot";
 import type { YoutubeDeskState } from "./youtube/desk";
 import { RuntimeChat } from "./runtime-chat";
 
 export class RuntimeBot extends RuntimeChat {
-  async updateSettings(patch: SettingsPatch): Promise<Settings> {
-    const prev = this.settings.load();
-    const next = await this.settings.update(patch, { commit: true });
-    if (next.twitchClientId !== prev.twitchClientId) {
-      this.auth.logout();
-      this.forgetStream();
-    }
-    if (next.twitchChannel !== prev.twitchChannel) {
-      this.session.clear("twitch");
-      this.readings().clearListed();
+  private readonly accounts = new AccountDeskService({
+    dir: () => path.dirname(this.settings.file),
+    files: this.host.files,
+    load: () => this.settings.load(),
+    update: (patch, options) => this.settings.update(patch, options),
+    authState: () => this.auth.state(),
+    login: (options) => this.auth.login(options),
+    cancelLogin: () => this.auth.cancel(),
+    logout: () => this.auth.logout(),
+    forgetStream: () => this.forgetStream(),
+    clearSession: (platform) => this.session.clear(platform),
+    clearListed: () => this.readings().clearListed(),
+    clearBroadcaster: () => {
       this.broadcasterCache = null;
-      this.applyTwitchChannel();
-      if (this.readings().chatterPollOn()) void this.refreshChatters();
-      if (loadBotLink(path.dirname(this.settings.file), this.host.files).mode === "embedded") {
-        const login = this.auth.state().loggedIn ? this.auth.state().login ?? "" : "";
-        await this.host.bot?.service.setIdentity({ channelLogin: next.twitchChannel || login });
-      }
-    }
-    if (next.youtubeChannelId !== prev.youtubeChannelId) {
-      this.session.clear("youtube");
-      this.youtube.setChannel(next.youtubeChannelId);
-      if (loadBotLink(path.dirname(this.settings.file), this.host.files).mode === "embedded") {
-        await this.host.bot?.service.setIdentity({ youtubeChannelId: next.youtubeChannelId });
-      }
-    }
-    if (next.overlayPort !== prev.overlayPort) {
-      const port = await this.server.start(next.overlayPort);
-      this.status = { ...this.status, overlay: overlayEndpoint(true, this.server.host, port) };
-      this.emit({ type: "status", status: this.status });
-      const redeems = this.host.redeems?.snapshot();
-      if (redeems) this.emit({ type: "redeems", redeems });
+    },
+    chatterPollOn: () => this.readings().chatterPollOn(),
+    refreshChatters: () => this.refreshChatters(),
+    setBotIdentity: (patch) => this.host.bot?.service.setIdentity(patch),
+    reconnectBot: (platform) => this.host.bot?.service.reconnectPlatform(platform),
+    setYoutubeChannel: (channelId) => this.youtube.setChannel(channelId),
+    restartOverlay: (port) => this.server.start(port),
+    overlayHost: () => this.server.host,
+    status: () => this.status,
+    setStatus: (status) => {
+      this.status = status;
+    },
+    emit: (event) => this.emit(event),
+    redeemSnapshot: () => this.host.redeems?.snapshot(),
+    publishSoundTimers: () => {
       this.host.soundTimers?.publish();
-    }
-    if (next.alwaysOnTop !== prev.alwaysOnTop) this.hooks.alwaysOnTop?.(next.alwaysOnTop);
-    if (next.appearance !== prev.appearance) this.hooks.appearance?.(next.appearance);
-    this.emotes.setFlags(next.feed.emotes);
-    if (!next.feed.modLog && prev.feed.modLog) {
+    },
+    alwaysOnTop: (value) => this.hooks.alwaysOnTop?.(value),
+    appearance: (value) => this.hooks.appearance?.(value),
+    setEmotes: (emotes) => this.emotes.setFlags(emotes),
+    clearModLog: () => {
       this.modLog.splice(0, this.modLog.length);
-      this.emit({ type: "mod-log-clear" });
-    }
-    if (next.twitchChannel !== prev.twitchChannel && this.twitchOn()) this.notices.retarget();
-    const platformsChanged =
-      prev.platforms.confirmed !== next.platforms.confirmed ||
-      prev.platforms.enabled.length !== next.platforms.enabled.length ||
-      prev.platforms.enabled.some((id, index) => id !== next.platforms.enabled[index]);
-    if (next.kickRelayUrl !== prev.kickRelayUrl && isPlatformEnabled(next.platforms, "kick")) {
-      void this.kick.open();
-      void this.host.bot?.service.reconnectPlatform("kick");
-    }
-    this.syncTips();
-    if (platformsChanged) {
-      const sendTargets = sendTargetsForSelection(next.platforms, next.sendTargets);
-      if (
-        sendTargets.twitch !== next.sendTargets.twitch ||
-        sendTargets.youtube !== next.sendTargets.youtube ||
-        sendTargets.kick !== next.sendTargets.kick
-      ) {
-        await this.settings.update({ sendTargets });
-      }
-      this.syncEnabledPlatforms(prev.platforms);
-      await this.syncBotPlatforms();
-    }
-    this.syncOptionalCounts();
-    this.emit({ type: "auth", auth: this.auth.state() });
-    return this.settings.load();
+    },
+    twitchOn: () => this.twitchOn(),
+    youtubeOn: () => this.youtubeOn(),
+    kickOn: () => this.kickOn(),
+    retargetNotices: () => this.notices.retarget(),
+    openKick: () => this.kick.open(),
+    syncTips: () => this.syncTips(),
+    syncEnabledPlatforms: (previous) => this.syncEnabledPlatforms(previous),
+    syncOptionalCounts: () => this.syncOptionalCounts(),
+    resetYoutubeMembers: () => this.resetYoutubeMembersRefusal(),
+    refreshStream: (quiet) => this.refreshStream(quiet),
+    armStreamPoll: () => this.armStreamPoll(),
+    log: this.log,
+    bot: () => this.host.bot,
+    stopEmbedded: () => stopEmbeddedBot(this.stageContext()),
+    useEmbedded: () => useEmbeddedBot(this.stageContext()),
+    youtubeState: () => this.youtubeSend.state(),
+    youtubeReady: () => this.youtubeSend.sendReadiness(),
+    youtubeConnect: () => this.youtubeSend.connectDesk(),
+    youtubeCancel: () => this.youtubeSend.cancel(),
+    youtubeLogout: () => this.youtubeSend.logout(),
+    youtubeAllowMembers: () => this.youtubeSend.allowMembers(),
+    youtubeLoginForBot: () => this.youtubeSend.loginForBot(),
+    enabledPlatforms: () => this.settings.load().platforms.enabled,
+    ircSetChannel: (channel, options) => this.irc.setChannel(channel, options),
+    ircStop: () => this.irc.stop(),
+    noticesStop: () => this.notices.stop(),
+    refreshViewers: () => this.refreshViewers(),
+    kickSnapshot: () => this.kick.snapshot(),
+    kickScopes: () => this.kick.scopes(),
+    kickDetail: () => this.status.kick.detail,
+    kickBeginLogin: () => this.kick.beginLogin(),
+    kickCancelLogin: () => this.kick.cancelLogin(),
+    kickLogout: () => this.kick.logout(),
+    pushLive: (fact) => this.pushLive(fact),
+  });
+
+  updateSettings(patch: SettingsPatch): Promise<Settings> {
+    return this.accounts.updateSettings(patch);
   }
 
-  /**
-   * The extra-scope login. Only the Allow button reaches this.
-   * Twitch opens the browser itself. YouTube returns the consent URL for the caller to open.
-   */
-  async allowOptionalCount(which: "twitch" | "youtube"): Promise<string | null> {
-    if (which === "twitch") {
-      await this.auth.login({ subscriptions: true });
-      this.syncOptionalCounts();
-      return null;
-    }
-    this.resetYoutubeMembersRefusal();
-    await this.youtubeSend.allowMembers();
-    return this.youtubeSend.state().login?.verificationUri ?? null;
+  allowOptionalCount(which: "twitch" | "youtube"): Promise<string | null> {
+    return this.accounts.allowOptionalCount(which);
   }
 
-
-  async startLogin(): Promise<AuthState> {
-    await this.auth.login();
-    try {
-      await this.refreshStream(true);
-    } catch (err) {
-      this.log.error("stream info after login failed", { message: redactError(err) });
-    }
-    this.armStreamPoll();
-    return this.auth.state();
+  startLogin(): Promise<AuthState> {
+    return this.accounts.startLogin();
   }
-
 
   cancelLogin(): void {
-    this.auth.cancel();
+    this.accounts.cancelLogin();
   }
 
   /** Saved channel wins. Otherwise follow the signed-in login, or nobody. */
-
   protected applyTwitchChannel(): void {
-    const configured = this.settings.load().twitchChannel;
-    const login = this.auth.state().loggedIn ? this.auth.state().login ?? "" : "";
-    const channel = configured || login;
-    if (!this.twitchOn()) {
-      this.irc.setChannel(channel, { connect: false });
-      this.irc.stop();
-      this.notices.stop();
-      return;
-    }
-    this.irc.setChannel(channel);
-    this.notices.retarget();
-    void this.refreshViewers();
+    this.accounts.applyChannel();
   }
-
 
   logout(): AuthState {
-    this.auth.logout();
-    this.forgetStream();
-    return this.auth.state();
+    return this.accounts.logout();
   }
-
 
   setAlwaysOnTop(value: boolean): Promise<void> {
     return this.settings.update({ alwaysOnTop: value }).then(() => {
@@ -145,363 +114,144 @@ export class RuntimeBot extends RuntimeChat {
     });
   }
 
-
   botLink(): BotLinkView {
-    return botLinkView(loadBotLink(path.dirname(this.settings.file), this.host.files));
+    return this.accounts.botLink();
   }
 
-
-  async saveBotLink(patch: unknown): Promise<BotLinkView> {
-    const row = patch && typeof patch === "object" ? (patch as { mode?: unknown; serverUrl?: unknown; adminToken?: unknown }) : {};
-    const mode = row.mode === "server" ? "server" : "embedded";
-    const saved = await saveBotLink(
-      path.dirname(this.settings.file),
-      {
-        mode,
-        serverUrl: typeof row.serverUrl === "string" ? row.serverUrl : "",
-        adminToken: typeof row.adminToken === "string" ? row.adminToken : undefined,
-      },
-      this.host.files,
-    );
-    if (saved.mode === "server") await stopEmbeddedBot(this.stageContext());
-    else await useEmbeddedBot(this.stageContext());
-    await this.syncBotPlatforms();
-    return botLinkView(saved);
+  saveBotLink(patch: unknown): Promise<BotLinkView> {
+    return this.accounts.saveBotLink(patch);
   }
-
 
   youtubeDeskState(): YoutubeDeskState {
-    return this.youtubeSend.state();
+    return this.accounts.youtubeDeskState();
   }
 
-
-  async youtubeConnect(): Promise<YoutubeDeskState> {
-    await this.youtubeSend.connectDesk();
-    this.publishYoutubeSend();
-    return this.youtubeSend.state();
+  youtubeConnect(): Promise<YoutubeDeskState> {
+    return this.accounts.youtubeConnect();
   }
-
 
   youtubeCancel(): YoutubeDeskState {
-    this.youtubeSend.cancel();
-    this.publishYoutubeSend();
-    return this.youtubeSend.state();
+    return this.accounts.youtubeCancel();
   }
-
 
   youtubeLogout(): YoutubeDeskState {
-    this.youtubeSend.logout();
-    this.publishYoutubeSend();
-    return this.youtubeSend.state();
+    return this.accounts.youtubeLogout();
   }
-
 
   botState(): Promise<BotSnapshot> {
-    return this.botOps().state();
+    return this.accounts.botState();
   }
-
 
   botLogin(): Promise<BotSnapshot> {
-    return this.botOps().login();
+    return this.accounts.botLogin();
   }
-
 
   botLogout(): Promise<BotSnapshot> {
-    return this.botOps().logout();
+    return this.accounts.botLogout();
   }
-
 
   botSaveCommand(input: unknown): Promise<BotSnapshot> {
-    return this.botOps().saveCommand(input);
+    return this.accounts.botSaveCommand(input);
   }
-
 
   botDeleteCommand(id: string): Promise<BotSnapshot> {
-    return this.botOps().deleteCommand(id);
+    return this.accounts.botDeleteCommand(id);
   }
-
 
   botSaveTimer(input: unknown): Promise<BotSnapshot> {
-    return this.botOps().saveTimer(input);
+    return this.accounts.botSaveTimer(input);
   }
-
 
   botDeleteTimer(id: string): Promise<BotSnapshot> {
-    return this.botOps().deleteTimer(id);
+    return this.accounts.botDeleteTimer(id);
   }
-
 
   botSaveFilters(input: unknown): Promise<BotSnapshot> {
-    return this.botOps().saveFilters(input);
+    return this.accounts.botSaveFilters(input);
   }
-
 
   botSaveExtras(input: unknown): Promise<BotSnapshot> {
-    return this.botOps().saveExtras(input);
+    return this.accounts.botSaveExtras(input);
   }
-
 
   botSaveHook(input: unknown): Promise<BotSnapshot> {
-    return this.botOps().saveHook(input);
+    return this.accounts.botSaveHook(input);
   }
-
 
   botDeleteHook(id: string): Promise<BotSnapshot> {
-    return this.botOps().deleteHook(id);
+    return this.accounts.botDeleteHook(id);
   }
-
 
   botTestHook(id: string): Promise<{ ok: boolean; status: number; ms: number; detail: string }> {
-    return this.botOps().testHook(id);
+    return this.accounts.botTestHook(id);
   }
-
 
   botImportSe(jwt = ""): Promise<BotSnapshot> {
-    return this.botOps().importSe(jwt);
+    return this.accounts.botImportSe(jwt);
   }
-
 
   botImportJson(payload: unknown): Promise<BotSnapshot> {
-    return this.botOps().importJson(payload);
+    return this.accounts.botImportJson(payload);
   }
-
 
   botExport(): Promise<unknown> {
-    return this.botOps().exportConfig();
+    return this.accounts.botExport();
   }
-
 
   botYoutubeLogin(): Promise<BotSnapshot> {
-    return this.botOps().youtubeLogin();
+    return this.accounts.botYoutubeLogin();
   }
-
 
   botYoutubeLogout(): Promise<BotSnapshot> {
-    return this.botOps().youtubeLogout();
+    return this.accounts.botYoutubeLogout();
   }
-
 
   botYoutubeCancel(): Promise<BotSnapshot> {
-    return this.botOps().youtubeCancel();
+    return this.accounts.botYoutubeCancel();
   }
-
 
   botSaveAccounts(patch: unknown): Promise<BotSnapshot> {
-    return this.botOps().saveAccounts(patch);
+    return this.accounts.botSaveAccounts(patch);
   }
-
 
   botSaveGoogleClient(patch: unknown): Promise<BotSnapshot> {
-    return this.botOps().saveGoogleClient(patch);
+    return this.accounts.botSaveGoogleClient(patch);
   }
-
 
   protected botOps() {
-    const link = loadBotLink(path.dirname(this.settings.file), this.host.files);
-    if (link.mode === "server") {
-      const remote = new RemoteBot(link.serverUrl, link.adminToken);
-      return {
-        state: () => remote.state(),
-        login: () => remote.login(),
-        logout: () => remote.logout(),
-        saveCommand: (input: unknown) => remote.saveCommand(input),
-        deleteCommand: (id: string) => remote.deleteCommand(id),
-        saveTimer: (input: unknown) => remote.saveTimer(input),
-        deleteTimer: (id: string) => remote.deleteTimer(id),
-        saveFilters: (input: unknown) => remote.saveFilters(input),
-        saveExtras: (input: unknown) => remote.saveExtras(input),
-        saveHook: (input: unknown) => remote.saveHook(input),
-        deleteHook: (id: string) => remote.deleteHook(id),
-        testHook: (id: string) => remote.testHook(id),
-        importSe: (jwt: string) => remote.importSe(jwt),
-        importJson: (payload: unknown) => remote.importJson(payload),
-        addImported: (payload: unknown) => remote.addImported(payload),
-        exportConfig: () => remote.exportConfig(),
-        youtubeLogin: () => this.youtubeSend.loginForBot().then((tokens) => remote.importYoutubeTokens(tokens)),
-        youtubeLogout: () => remote.youtubeLogout(),
-        youtubeCancel: () => remote.youtubeCancel(),
-        saveAccounts: (patch: unknown) => remote.saveAccounts(patch),
-        saveGoogleClient: (patch: unknown) => remote.saveGoogleClient(patch),
-      };
-    }
-    const bot = this.host.bot;
-    if (!bot) throw new Error("The local bot is not running. Switch back to embedded mode.");
-    const snap = () => bot.snapshot();
-    return {
-      state: async () => snap(),
-      login: async () => {
-        await bot.service.startLogin();
-        return snap();
-      },
-      logout: async () => {
-        bot.service.logout();
-        return snap();
-      },
-      saveCommand: async (input: unknown) => {
-        await bot.service.saveCommand(input);
-        return snap();
-      },
-      deleteCommand: async (id: string) => {
-        await bot.service.deleteCommand(id);
-        return snap();
-      },
-      saveTimer: async (input: unknown) => {
-        await bot.service.saveTimer(input);
-        return snap();
-      },
-      deleteTimer: async (id: string) => {
-        await bot.service.deleteTimer(id);
-        return snap();
-      },
-      saveFilters: async (input: unknown) => {
-        await bot.service.saveFilters(input);
-        return snap();
-      },
-      saveExtras: async (input: unknown) => {
-        await bot.service.saveExtras(input);
-        return snap();
-      },
-      saveHook: async (input: unknown) => {
-        await bot.service.saveHook(input);
-        return snap();
-      },
-      deleteHook: async (id: string) => {
-        await bot.service.deleteHook(id);
-        return snap();
-      },
-      testHook: async (id: string) => bot.service.testHook(id),
-      importSe: async (jwt: string) => {
-        await bot.service.importSe(jwt);
-        return snap();
-      },
-      importJson: async (payload: unknown) => {
-        await bot.service.importJson(payload);
-        return snap();
-      },
-      addImported: async (payload: unknown) => bot.service.addImported(payload),
-      exportConfig: async () => bot.service.exportConfig(),
-      youtubeLogin: async () => {
-        await bot.service.startYoutubeLogin();
-        return snap();
-      },
-      youtubeLogout: async () => {
-        bot.service.logoutYoutube();
-        return snap();
-      },
-      youtubeCancel: async () => {
-        bot.service.cancelYoutubeLogin();
-        return snap();
-      },
-      saveAccounts: async (patch: unknown) => {
-        const row = patch && typeof patch === "object" ? (patch as { twitch?: unknown; youtube?: unknown }) : {};
-        await bot.service.setAccounts(row);
-        return snap();
-      },
-      saveGoogleClient: async (patch: unknown) => {
-        await bot.service.saveGoogleClient(patch);
-        return snap();
-      },
-    };
+    return this.accounts.botOps();
   }
 
-
   protected publishYoutubeSend(): void {
-    const desk = this.youtubeSend.state();
-    const ready = this.youtubeSend.sendReadiness();
-    const off = !this.youtubeOn();
-    this.status = {
-      ...this.status,
-      youtube: {
-        ...this.status.youtube,
-        ...(off ? { state: "idle" as const, detail: "YouTube is off.", viewers: null } : {}),
-        canSend: ready.canSend,
-        sendAccount: desk.account,
-        sendHint: ready.hint,
-        accountChannelId: desk.channelId,
-        reconnectMessage: desk.reconnect?.message ?? null,
-      },
-    };
-    this.emit({ type: "status", status: this.status });
-    this.emit({ type: "youtube-desk", desk });
-    this.syncOptionalCounts();
+    this.accounts.publishYoutube();
   }
 
   /** Tell the embedded bot, or the server the desk is linked to, which platforms may connect. */
   protected async syncBotPlatforms(): Promise<void> {
-    const enabled = this.settings.load().platforms.enabled;
-    const link = loadBotLink(path.dirname(this.settings.file), this.host.files);
-    if (link.mode === "server") {
-      if (!link.serverUrl || link.adminToken.length < 16) return;
-      try {
-        await new RemoteBot(link.serverUrl, link.adminToken).setEnabledPlatforms(enabled);
-      } catch (err) {
-        this.log.error("could not update server bot platforms", { message: redactError(err) });
-      }
-      return;
-    }
-    const bot = this.host.bot;
-    if (!bot) return;
-    await bot.service.setEnabledPlatforms(enabled);
+    await this.accounts.syncPlatforms();
   }
 
   kickDeskState(): KickDeskState {
-    const dir = path.dirname(this.settings.file);
-    const client = loadKickClient(dir, this.host.files);
-    const relay = loadKickRelay(dir, this.host.files);
-    const snap = this.kick.snapshot();
-    return {
-      loggedIn: Boolean(snap.userId),
-      account: snap.account,
-      userId: snap.userId,
-      clientId: client.clientId,
-      clientSecretSet: client.clientSecret.length > 0,
-      relaySecretSet: relay.secret.length >= 16,
-      scopes: this.kick.scopes(),
-      status: this.kickOn() ? this.status.kick.detail || snap.detail : "Kick is off.",
-    };
+    return this.accounts.kickDeskState();
   }
 
-  async kickConnect(): Promise<KickDeskState> {
-    if (!this.kickOn()) throw new Error("Turn Kick on before logging in.");
-    await this.kick.beginLogin();
-    await this.host.bot?.service.reconnectPlatform("kick");
-    return this.kickDeskState();
+  kickConnect(): Promise<KickDeskState> {
+    return this.accounts.kickConnect();
   }
 
   kickCancel(): void {
-    this.kick.cancelLogin();
+    this.accounts.kickCancel();
   }
 
-  async kickLogout(): Promise<KickDeskState> {
-    this.kick.logout();
-    this.pushLive({ type: "kick-logout" });
-    await this.host.bot?.service.reconnectPlatform("kick");
-    return this.kickDeskState();
+  kickLogout(): Promise<KickDeskState> {
+    return this.accounts.kickLogout();
   }
 
-  async kickSaveClient(patch: unknown): Promise<KickDeskState> {
-    const row = asRecord(patch);
-    await saveKickClient(
-      path.dirname(this.settings.file),
-      {
-        clientId: typeof row?.clientId === "string" ? row.clientId : "",
-        clientSecret: typeof row?.clientSecret === "string" ? row.clientSecret : "",
-      },
-      this.host.files,
-    );
-    return this.kickDeskState();
+  kickSaveClient(patch: unknown): Promise<KickDeskState> {
+    return this.accounts.kickSaveClient(patch);
   }
 
-  async kickSaveRelay(patch: unknown): Promise<KickDeskState> {
-    const row = asRecord(patch);
-    const dir = path.dirname(this.settings.file);
-    if (typeof row?.secret === "string" && row.secret.trim()) await saveKickRelay(dir, row.secret, this.host.files);
-    if (this.kickOn()) {
-      void this.kick.open();
-      void this.host.bot?.service.reconnectPlatform("kick");
-    }
-    this.syncTips();
-    return this.kickDeskState();
+  kickSaveRelay(patch: unknown): Promise<KickDeskState> {
+    return this.accounts.kickSaveRelay(patch);
   }
-
 }
