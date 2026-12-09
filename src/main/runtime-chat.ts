@@ -559,12 +559,9 @@ export class RuntimeChat extends RuntimeCore {
       this.pushLive({ type: "twitch-logout" });
     }
     if (youtube) {
-      const wasOff = this.status.youtube.detail === "YouTube is off.";
+      // start() sets the status itself, including the missing-channel sentence.
+      // Writing "Waiting" afterwards used to replace that sentence for the rest of the session.
       this.platforms.get("youtube")?.start();
-      if (wasOff) {
-        this.status = { ...this.status, youtube: { ...this.status.youtube, state: "idle", detail: "Waiting to check YouTube" } };
-        this.emit({ type: "status", status: this.status });
-      }
       this.armSubscriberPoll();
     } else {
       this.disarmSubscriberPoll();

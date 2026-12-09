@@ -266,6 +266,10 @@ img { max-width: 100%; }
   white-space: nowrap;
 }
 .pill-detail {
+  flex: 1 1 auto;
+  color: var(--muted);
+}
+.pill-detail.sr {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -802,7 +806,7 @@ code {
 .redeem-bar { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
 .redeem-bar h2, .reward-editor h3, .create-reward h3 { margin: 0; }
 /* Status chips set their own text color. A plain rule here would paint them light on light green. */
-.redeem-bar p:not(.tts-up):not(.tts-down) { margin: 4px 0 0; color: var(--muted); }
+.redeem-bar p:not(.tts-up):not(.tts-down):not(.bot-idle) { margin: 4px 0 0; color: var(--muted); }
 .queue-line { margin: 0; color: var(--ink); }
 .redeem-grid {
   flex: 1 1 auto;
@@ -1087,9 +1091,14 @@ label.check-row {
 .overlay-row { display: flex; flex: 0 0 auto; flex-wrap: nowrap; gap: calc(6px * var(--preview-scale)); align-items: center; margin: calc(3px * var(--preview-scale)) 0; padding: calc(3px * var(--preview-scale)) calc(8px * var(--preview-scale)); border-radius: calc(10px * var(--preview-scale)); white-space: nowrap; }
 .overlay-row .name { font-weight: 700; margin-right: calc(6px * var(--preview-scale)); }
 .overlay-empty { margin: 0; color: var(--muted); }
-.tts-up, .tts-down { margin: 0; font-weight: 700; border-radius: 999px; padding: 4px 10px; }
+.tts-up, .tts-down, .bot-idle { margin: 0; font-weight: 700; border-radius: 999px; padding: 4px 10px; }
 .tts-up, .redeem-bar p.tts-up { background: var(--ok); color: var(--on-ok); }
 .tts-down, .redeem-bar p.tts-down { background: var(--danger); color: var(--on-danger); }
+.bot-idle, .redeem-bar p.bot-idle {
+  background: var(--pill);
+  color: var(--text);
+  border: 1px solid var(--line);
+}
 .tts-wait { color: var(--muted); margin: 8px 0; }
 .tts-status, .tts-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 0; }
 .tts-status div, .tts-stats div { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
@@ -1146,17 +1155,34 @@ label.check-row {
   position: fixed;
   inset: 0;
   background: var(--scrim);
-  display: grid;
-  place-items: center;
-  padding: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  overflow: hidden;
 }
 .modal {
   width: min(440px, 100%);
+  max-height: calc(100% - 8px);
+  box-sizing: border-box;
   background: var(--modal);
   border: 1px solid var(--line);
   border-radius: 16px;
   padding: 18px;
   box-shadow: var(--shadow);
+  overflow: auto;
+}
+.modal.modal-pin {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+.modal-body {
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  gap: 8px;
 }
 .modal h2 { margin: 0 0 8px; }
 .modal p { color: var(--muted); }
@@ -1262,23 +1288,40 @@ label.check-row {
 
 .first-run {
   height: 100%;
-  display: grid;
-  place-items: center;
-  padding: 28px 16px;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 16px;
+  overflow: hidden;
 }
 .first-run-card {
   width: min(440px, 100%);
-  display: grid;
-  gap: 14px;
-  padding: 22px;
+  max-height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px 14px;
+  overflow: hidden;
   background: var(--bg-raise);
   border: 1px solid var(--line);
   border-radius: 16px;
   box-shadow: var(--shadow);
 }
+.first-run-card .boot-logo { width: min(168px, 56%); aspect-ratio: 1; height: auto; flex: none; margin: 0 auto; object-fit: contain; }
+.first-run-body {
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+.first-run-actions { flex: none; display: flex; flex-wrap: wrap; gap: 8px; }
 .first-run-card h1 { margin: 0; font-size: 1.35rem; }
 .first-run-card p { margin: 0; color: var(--muted); }
-.first-run-card .primary { justify-self: start; }
 .first-run-card label { display: grid; gap: 4px; }
 .first-run-card input {
   width: 100%;

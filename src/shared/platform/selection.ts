@@ -231,8 +231,9 @@ export function sendTargetsForSelection(
 export function emptyFeedCopy(selection: PlatformSelection | undefined): string {
   const enabled = (selection ?? defaultPlatformSelection()).enabled;
   const names = visiblePlatforms().filter((entry) => enabled.includes(entry.id)).map((entry) => entry.label);
-  if (names.includes("Kick") && names.length === 1) return "Chat shows up when you are live. Kick needs a relay first.";
-  return "Chat shows up when you are live.";
+  const when = "Chat shows up when a channel is connected. It does not have to be live.";
+  if (names.includes("Kick") && names.length === 1) return `${when} Kick needs a relay first.`;
+  return when;
 }
 
 /** Platforms that just became active and still need a login. */

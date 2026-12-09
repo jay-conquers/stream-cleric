@@ -579,6 +579,12 @@ describe("electron-updater", () => {
     expect(shipped.updater?.allowDowngrade).toBe(false);
     expect(shipped.updater?.allowPrerelease).toBe(false);
     expect(shipped.feed).toEqual(pinnedUpdateFeed());
+    const live = shipped.updater as NonNullable<typeof shipped.updater> & {
+      httpExecutor: { constructor: { name: string } } | null;
+      clientPromise: Promise<{ executor: unknown }>;
+    };
+    expect(live.httpExecutor?.constructor.name).toBe("ElectronHttpExecutor");
+    await expect(live.clientPromise).resolves.toMatchObject({ executor: live.httpExecutor });
   });
 
   it("logs every updater event and the missing APPIMAGE warning", async () => {

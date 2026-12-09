@@ -186,6 +186,31 @@ const THANK_ROWS: { key: keyof ThanksSettings; label: string }[] = [
 
 type Run = (work: () => Promise<BotSnapshot>) => Promise<boolean>;
 
+function QuoteDraft({ busy, onAdd }: { busy: boolean; onAdd: (text: string) => Promise<boolean> }) {
+  const [text, setText] = useState("");
+  return (
+    <label>
+      New quote
+      <textarea data-testid="quote-text" value={text} rows={2} onChange={(event) => setText(event.target.value)} placeholder="Type one quote" />
+      <button
+        type="button"
+        className="ghost"
+        data-testid="quote-add"
+        disabled={busy || !text.trim()}
+        onClick={() => {
+          const next = text.trim();
+          if (!next) return;
+          void onAdd(next).then((saved) => {
+            if (saved) setText("");
+          });
+        }}
+      >
+        Add quote
+      </button>
+    </label>
+  );
+}
+
 export function BotLibrary(props: {
   state: BotSnapshot;
   busy: boolean;
@@ -245,32 +270,45 @@ export function BotLibrary(props: {
                 <span>{quote.by}</span>
               </p>
               <p>{quote.text}</p>
+              <button
+                type="button"
+                className="ghost"
+                data-testid={`quote-remove-${quote.id}`}
+                disabled={busy}
+                onClick={() => void run(() => api()!.botSaveExtras({ quotes: state.quotes.filter((item) => item.id !== quote.id), replaceQuotes: true }))}
+              >
+                Remove
+              </button>
             </li>
           ))}
         </ul>
-        <label>
-          Import quotes, one JSON list
-          <textarea value={quoteImport} onChange={(event) => setQuoteImport(event.target.value)} placeholder='["first quote", {"text": "second"}]' />
-        </label>
-        <button
-          type="button"
-          className="ghost"
-          disabled={busy}
-          onClick={() => {
-            try {
-              const quotes = JSON.parse(quoteImport) as unknown;
-              if (!Array.isArray(quotes)) {
-                setError("Paste a JSON list of quotes.");
-                return;
+        <QuoteDraft busy={busy} onAdd={(text) => run(() => api()!.botSaveExtras({ quotes: [text] }))} />
+        <details className="more-disclosure">
+          <summary>Import a saved list</summary>
+          <label>
+            Import quotes, one JSON list
+            <textarea value={quoteImport} onChange={(event) => setQuoteImport(event.target.value)} placeholder='["first quote", {"text": "second"}]' />
+          </label>
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy}
+            onClick={() => {
+              try {
+                const quotes = JSON.parse(quoteImport) as unknown;
+                if (!Array.isArray(quotes)) {
+                  setError("Paste a JSON list of quotes.");
+                  return;
+                }
+                void run(() => api()!.botSaveExtras({ quotes })).then(() => setQuoteImport(""));
+              } catch {
+                setError("That quote list could not be read.");
               }
-              void run(() => api()!.botSaveExtras({ quotes })).then(() => setQuoteImport(""));
-            } catch {
-              setError("That quote list could not be read.");
-            }
-          }}
-        >
-          Import quotes
-        </button>
+            }}
+          >
+            Import quotes
+          </button>
+        </details>
       </section>
 
       <section className="bot-card">

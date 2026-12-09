@@ -183,6 +183,8 @@ export interface ConnectionStatus {
     canSend?: boolean;
     sendAccount?: string | null;
     sendHint?: string;
+    /** Which YouTube setup step is still missing. Null when sending can run. */
+    sendGap?: "client" | "account" | "permission" | null;
     /** Signed-in YouTube channel. Used to refuse moderating that channel's own account. */
     accountChannelId?: string | null;
     /** Set only when the saved YouTube login has to be renewed. Absent while the channel is simply offline. */

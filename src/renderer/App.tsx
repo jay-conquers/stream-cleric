@@ -38,6 +38,7 @@ import { BrandMark, Wordmark, GearIcon, PinIcon } from "./components/icons";
 import { StatusPill } from "./components/StatusPill";
 import { DeskTabs } from "./components/DeskTabs";
 import { FirstRunPlatforms } from "./components/PlatformPicker";
+import type { SettingsFocus } from "./settings-form";
 
 function brandTitle(name: string) {
   const space = name.lastIndexOf(" ");
@@ -81,6 +82,7 @@ export function App() {
   const [setupError, setSetupError] = useState<string | null>(null);
   const [version, setVersion] = useState("");
   const [updateScreen, setUpdateScreen] = useState<UpdateScreen | null>(null);
+  const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | null>(null);
   const [fileNotices, setFileNotices] = useState<string[]>([]);
   const [actions, setActions] = useState<ActionsScreen | null>(null);
   const [soundTimers, setSoundTimers] = useState<SoundTimersSnapshot | null>(null);
@@ -299,6 +301,17 @@ export function App() {
     }
   }
 
+  function openSettingsField(section: SettingsFocus["section"], elementId: string): void {
+    setSettingsFocus({ section, elementId, token: Date.now() });
+    setView("settings");
+  }
+
+  function noteYoutubeConnectError(err: unknown): void {
+    const message = err instanceof Error ? err.message : "YouTube login did not start.";
+    setToast({ tone: "error", text: message });
+    if (/Google client ID/i.test(message)) openSettingsField("platforms", "settings-google-client-id");
+  }
+
   async function reconnectYoutube(): Promise<void> {
     const bridge = api();
     if (!bridge) return;
@@ -307,7 +320,7 @@ export function App() {
       setYoutubeDesk(desk);
       if (desk.login?.verificationUri) await bridge.openExternal(desk.login.verificationUri);
     } catch (err) {
-      setToast({ tone: "error", text: err instanceof Error ? err.message : "YouTube login did not start." });
+      noteYoutubeConnectError(err);
     }
   }
 
@@ -420,7 +433,15 @@ export function App() {
                 </div>
               </div>
               <div className="pills">
-                {twitchOn ? <StatusPill label="Twitch" state={status.twitch.state} detail={status.twitch.detail} viewers={status.twitch.viewers} /> : null}
+                {twitchOn ? (
+                  <StatusPill
+                    label="Twitch"
+                    state={status.twitch.state}
+                    detail={status.twitch.detail}
+                    viewers={status.twitch.viewers}
+                    channel={shownChannel ? `#${shownChannel}` : ""}
+                  />
+                ) : null}
                 {youtubeOn ? (
                   <StatusPill label="YouTube" state={status.youtube.state} detail={`${status.youtube.detail}${youtubeTitle}`} viewers={status.youtube.viewers} />
                 ) : null}
@@ -450,7 +471,14 @@ export function App() {
               className={shownView === "settings" ? "icon-button on" : "icon-button"}
               aria-pressed={shownView === "settings"}
               title="Settings"
-              onClick={() => setView(shownView === "settings" ? "desk" : "settings")}
+              onClick={() => {
+                if (shownView === "settings") {
+                  setView("desk");
+                  return;
+                }
+                setSettingsFocus(null);
+                setView("settings");
+              }}
             >
               <GearIcon />
               <span className="sr">Settings</span>
@@ -503,7 +531,7 @@ export function App() {
       ) : shownView === "sound-timers" ? (
         <SoundTimersView state={soundTimers} onChange={setSoundTimers} />
       ) : shownView === "bot" ? (
-        <BotView enabledIds={enabledIds} />
+        <BotView enabledIds={enabledIds} onOpenGoogleClient={() => openSettingsField("platforms", "settings-google-client-id")} />
       ) : shownView === "stream" ? (
         <StreamInfoView
           auth={auth}
@@ -535,13 +563,17 @@ export function App() {
             return result;
           }}
           onLogin={() => void loginFlow()}
-          onOpenSettings={() => setView("settings")}
+          onOpenSettings={() => openSettingsField("advanced", "settings-client-id")}
           onOpenExternal={(url) => void api()?.openExternal(url)}
           onYoutubeLogin={() => {
             void (async () => {
-              const desk = await api()!.youtubeConnect();
-              setYoutubeDesk(desk);
-              if (desk.login?.verificationUri) await api()!.openExternal(desk.login.verificationUri);
+              try {
+                const desk = await api()!.youtubeConnect();
+                setYoutubeDesk(desk);
+                if (desk.login?.verificationUri) await api()!.openExternal(desk.login.verificationUri);
+              } catch (err) {
+                noteYoutubeConnectError(err);
+              }
             })();
           }}
           onKickLogin={() => {
@@ -605,6 +637,7 @@ export function App() {
           youtubeScopes={youtubeDesk?.scopes ?? []}
           countNotices={countNotices}
           onAllowCount={(which) => void allowOptionalCount(which)}
+          focusTarget={settingsFocus}
         />
       ) : (
         <div className="workspace">
@@ -660,7 +693,9 @@ export function App() {
               canSendYoutube={status.youtube.canSend === true}
               youtubeAccount={status.youtube.sendAccount ?? null}
               sendHint={status.youtube.sendHint}
-              onOpenSettings={() => setView("settings")}
+              sendGap={status.youtube.sendGap ?? null}
+              onOpenSettings={() => openSettingsField("platforms", "settings-youtube-channel")}
+              onOpenGoogleClient={() => openSettingsField("platforms", "settings-google-client-id")}
               onOpenBot={() => setView("bot")}
               onSend={(text, destinations) => api()!.sendChat(text, destinations)}
               loadMentions={(query) => api()!.mentions(query)}

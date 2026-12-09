@@ -483,8 +483,24 @@ function percentExtra(progress: unknown): Record<string, unknown> | undefined {
 }
 
 async function openElectronUpdater(kind: "appimage" | "nsis", app: UpdaterApp, feed: UpdateFeed): Promise<DesktopUpdaterHandle> {
-  const { AppImageUpdater, NoOpLogger, NsisUpdater } = await import("electron-updater");
-  const updater = kind === "appimage" ? new AppImageUpdater(feed, app) : new NsisUpdater(feed, app);
+  const [{ AppImageUpdater, NoOpLogger, NsisUpdater }, http] = await Promise.all([
+    import("electron-updater"),
+    import("electron-updater/out/electronHttpExecutor"),
+  ]);
+  // Passing an app adapter makes electron-updater skip ElectronHttpExecutor and
+  // store null. setFeedURL copies that null onto GitHubProvider, and the next
+  // check throws "Cannot read properties of null (reading 'request')".
+  // The feed is applied after the executor exists, so the provider keeps it.
+  const updater = kind === "appimage" ? new AppImageUpdater(null, app) : new NsisUpdater(null, app);
+  const hosted = updater as unknown as DesktopUpdaterHandle & {
+    httpExecutor: InstanceType<typeof http.ElectronHttpExecutor> | null;
+    setFeedURL: (options: UpdateFeed) => void;
+    emit: (event: "login", authInfo: unknown, callback: (username: string, password: string) => void) => boolean;
+  };
+  hosted.httpExecutor = new http.ElectronHttpExecutor((authInfo, callback) => {
+    hosted.emit("login", authInfo, callback);
+  });
+  hosted.setFeedURL(feed);
   updater.logger = new NoOpLogger();
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;

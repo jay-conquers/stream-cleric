@@ -88,9 +88,9 @@ export function createUpdateSession(input: {
     input.log?.(level, text, extra);
   }
 
-  function failureText(err: unknown, fallback: string): string {
-    const text = redactError(err).trim();
-    return text || fallback;
+  function failureText(err: unknown, fallback: string): { shown: string; raw: string } {
+    const raw = redactError(err).trim();
+    return { shown: plainUpdateFailure(raw, fallback), raw: raw || fallback };
   }
 
   function look(): Promise<UpdateScreen> {
@@ -138,8 +138,8 @@ export function createUpdateSession(input: {
       return view();
     } catch (err) {
       const text = failureText(err, "The update check did not finish.");
-      note("error", "updater error", { message: text });
-      return refuse(text, "error");
+      note("error", "updater error", { message: text.raw });
+      return refuse(text.shown, "error");
     }
   }
 
@@ -194,7 +194,7 @@ export function createUpdateSession(input: {
           download = null;
           const text = problem ?? "That download does not match the published file.";
           note("error", "updater error", { message: text });
-          return refuse(text, "error");
+          return refuse(plainUpdateFailure(text, "The download did not finish."), "error");
         }
         download = got;
         phase = "ready";
@@ -207,10 +207,10 @@ export function createUpdateSession(input: {
         const live = updateBlockedReason(input.live());
         if (live) return refuse(`${live} The download was cancelled.`, "available");
         const text = failureText(err, "The download did not finish.");
-        note("error", "updater error", { message: text });
+        note("error", "updater error", { message: text.raw });
         current.discard(download?.file ?? null);
         download = null;
-        return refuse(text, "available");
+        return refuse(text.shown, "available");
       }
     },
     async restart() {
@@ -230,8 +230,8 @@ export function createUpdateSession(input: {
         return view();
       } catch (err) {
         const text = failureText(err, "The update was not installed. This copy is unchanged.");
-        note("error", "updater error", { message: text });
-        return refuse(text, "ready");
+        note("error", "updater error", { message: text.raw });
+        return refuse(text.shown, "ready");
       }
     },
     async setAutoCheck(on) {
@@ -259,4 +259,23 @@ export function createUpdateSession(input: {
 
 function installable(mode: UpdateMode): boolean {
   return mode.kind === "appimage" || mode.kind === "nsis";
+}
+
+/**
+ * A programmer exception is not a status line. Known sentences, including
+ * electron-updater's "APPIMAGE env is not defined", stay as written.
+ */
+export function plainUpdateFailure(message: string, fallback: string): string {
+  const text = message.trim();
+  if (!text) return fallback;
+  if (isRawJavaScriptError(text)) return fallback;
+  return text;
+}
+
+function isRawJavaScriptError(text: string): boolean {
+  if (/^(?:TypeError|ReferenceError|SyntaxError|RangeError|URIError):/.test(text)) return true;
+  if (/Cannot read propert(?:y|ies) of /.test(text)) return true;
+  if (/\bis not a function\b/.test(text)) return true;
+  if (/\bundefined is not\b/.test(text)) return true;
+  return text.includes("\n    at ");
 }

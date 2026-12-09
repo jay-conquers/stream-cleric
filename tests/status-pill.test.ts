@@ -44,6 +44,31 @@ describe("status pills", () => {
     expect(zero).toContain(" watching");
   });
 
+  it("shows a disconnect on the pill and keeps the channel when the sentence no longer names it", () => {
+    const joined = renderToStaticMarkup(
+      createElement(StatusPill, { label: "Twitch", state: "connected", detail: "Joined #qalocal", channel: "#qalocal", viewers: null }),
+    );
+    expect(joined).toContain('class="pill-channel"');
+    expect(joined).toContain("#qalocal");
+    expect(joined).toContain('class="pill-detail sr"');
+
+    const dropped = renderToStaticMarkup(
+      createElement(StatusPill, { label: "Twitch", state: "reconnecting", detail: "Disconnected. Retrying in 4s.", channel: "#qalocal", viewers: null }),
+    );
+    expect(dropped).toContain("#qalocal");
+    expect(dropped).toContain("Disconnected. Retrying in 4s.");
+    expect(dropped).toContain('class="pill-detail"');
+    expect(dropped).not.toContain('class="pill-detail sr"');
+    expect(dropped).toContain('aria-label="Disconnected. Retrying in 4s."');
+
+    const waiting = renderToStaticMarkup(
+      createElement(StatusPill, { label: "YouTube", state: "idle", detail: "Set a YouTube channel ID in Settings.", viewers: null }),
+    );
+    expect(waiting).toContain("Set a YouTube channel ID in Settings.");
+    expect(waiting).toContain('class="pill-detail"');
+    expect(waiting).not.toContain("pill-channel");
+  });
+
   it("stays on one line and keeps the viewer count by shrinking the channel", () => {
     const css = readFileSync(new URL("../src/renderer/styles.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.pill \{[^}]*white-space:\s*nowrap/s);
@@ -67,6 +92,8 @@ describe("status pills", () => {
   it("keeps dark text on the light green connected chips", () => {
     const css = readFileSync(new URL("../src/renderer/styles.css", import.meta.url), "utf8");
     expect(css).toContain(".redeem-bar p:not(.tts-up):not(.tts-down)");
+    expect(css).toMatch(/\.pill-detail\.sr \{[^}]*position:\s*absolute/s);
+    expect(css).not.toMatch(/\.pill-detail \{\s*position:\s*absolute/s);
     expect(css).toContain("--on-ok: #04210f");
     expect(css).toContain("--ok: #3dd68c");
     expect(css).toContain("--on-danger: #2a0a0e");

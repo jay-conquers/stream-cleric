@@ -3,6 +3,13 @@ import type { BotSnapshot } from "../../shared/api";
 import { checksFromTarget, targetFromChecks, type PlatformTarget } from "../../shared/platform/target";
 import { CheckRow } from "./CheckRow";
 
+/** Idle before login is not a failure. Red is only for a real problem. */
+export function botConnectionTone(connected: boolean, failed: boolean, status: string): string {
+  if (connected) return "tts-up";
+  if (failed || /fail|error|refused|rejected/i.test(status)) return "tts-down";
+  return "bot-idle";
+}
+
 type SavedTimer = BotSnapshot["timers"][number];
 
 interface TimerDraft {
@@ -233,7 +240,7 @@ export function PlatformCard({
   return (
     <section className="bot-card">
       <h3>{title}</h3>
-      {quiet ? null : <p className={connected ? "tts-up" : "tts-down"}>{connected ? "Connected" : "Not connected"}</p>}
+      {quiet ? null : <p className={connected ? "tts-up" : botConnectionTone(false, false, status)}>{connected ? "Connected" : "Not connected"}</p>}
       {quiet ? null : <p>{status}</p>}
       <p>Posts as {account || "nobody yet"}.</p>
       <fieldset className="composer-targets">

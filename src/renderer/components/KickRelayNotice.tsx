@@ -24,7 +24,8 @@ export function KickRelayNotice({
 }) {
   return (
     <div className="modal-back" role="presentation">
-      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="kick-relay-title" data-testid="kick-relay-notice">
+      <section className="modal modal-pin" role="dialog" aria-modal="true" aria-labelledby="kick-relay-title" data-testid="kick-relay-notice">
+        <div className="modal-body">
         <h2 id="kick-relay-title">Kick needs a relay</h2>
         <p>
           Kick sends chat and events only as webhooks, and a webhook needs a public address. Kick works with {brand.displayName} hosting, or with a relay you run yourself. {brand.displayName} hosting is not available yet. It is coming later.
@@ -47,6 +48,7 @@ export function KickRelayNotice({
         <CheckRow id="kick-understand" checked={understood} onChange={onUnderstand}>
           I understand
         </CheckRow>
+        </div>
         <div className="tts-actions">
           <button type="button" className="ghost" onClick={onCancel}>
             Cancel

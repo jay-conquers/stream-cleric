@@ -66,7 +66,7 @@ export interface AccountDeskDeps {
   stopEmbedded: () => Promise<void>;
   useEmbedded: () => Promise<void>;
   youtubeState: () => YoutubeDeskState;
-  youtubeReady: () => { canSend: boolean; hint: string };
+  youtubeReady: () => { canSend: boolean; hint: string; gap?: "client" | "account" | "permission" | null };
   youtubeConnect: () => Promise<void>;
   youtubeCancel: () => void;
   youtubeLogout: () => void;
@@ -453,6 +453,7 @@ export class AccountDeskService {
         canSend: ready.canSend,
         sendAccount: desk.account,
         sendHint: ready.hint,
+        sendGap: ready.gap,
         accountChannelId: desk.channelId,
         reconnectMessage: desk.reconnect?.message ?? null,
       },

@@ -47,6 +47,13 @@ export const SETTINGS_SECTIONS = [
 
 export type SettingsSectionId = keyof typeof SETTINGS_SECTION_LABELS;
 
+/** A click that should open Settings on one field. `token` changes on every click. */
+export interface SettingsFocus {
+  section: SettingsSectionId;
+  elementId: string;
+  token: number;
+}
+
 export function settingsSectionLabel(id: string): string {
   if (id in SETTINGS_SECTION_LABELS) return SETTINGS_SECTION_LABELS[id as SettingsSectionId];
   return id;

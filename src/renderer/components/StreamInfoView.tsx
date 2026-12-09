@@ -473,7 +473,7 @@ function PlatformStreamCard({
 function YoutubeNotes() {
   return (
     <p className="form-note" data-testid="youtube-game-note">
-      YouTube has no game field for a live stream. Set the game in YouTube Studio. Saving the title costs 50 quota units.
+      YouTube has no game field for a live stream. Set the game in YouTube Studio. Saving the title counts against YouTube’s daily limit.
     </p>
   );
 }

@@ -17,7 +17,7 @@ import { asRecord } from "../record";
  */
 
 export const YOUTUBE_TITLE_RELOGIN =
-  "Re-login needed. This YouTube login cannot change the stream title. Connect the channel account again on the Bot tab. Reading chat keeps working.";
+  "Re-login needed. This YouTube login cannot change the stream title. Connect the channel account again on the Bot page. Reading chat keeps working.";
 
 const YOUTUBE_BROADCAST_SCOPE = "https://www.googleapis.com/auth/youtube";
 const YOUTUBE_FORCE_SSL_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl";
@@ -194,7 +194,7 @@ export function youtubeBroadcastScopeMissing(scopes: readonly string[]): boolean
 
 export function youtubeTitleBlock(input: { loggedIn: boolean; scopes: readonly string[] }): string | null {
   if (!input.loggedIn) {
-    return "Connect a YouTube account on the Bot tab to change the title. Reading chat does not need that login.";
+    return "Connect a YouTube account to change the title. Reading chat does not need that login.";
   }
   if (youtubeBroadcastScopeMissing(input.scopes)) return YOUTUBE_TITLE_RELOGIN;
   return null;
