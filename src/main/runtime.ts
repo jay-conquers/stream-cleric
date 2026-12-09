@@ -5,7 +5,7 @@ import { redactError } from "../shared/redact";
 import type { RedeemMapping, RedeemSnapshot } from "../shared/redeems";
 import type { ChatOverlayFile } from "../shared/chat-overlay";
 import type { ObsConnectionPublic } from "../shared/obs-connection";
-import type { LayoutWidget, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "../shared/overlay-layout";
+import type { LayoutWidget, OverlayCanvasPatch, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "../shared/overlay-layout";
 import type { TtsPanel } from "../shared/tts";
 import type { ShortcutHooks } from "./stages/chat";
 import { startStages, stopStages } from "./stages";
@@ -242,7 +242,7 @@ export class Runtime extends RuntimeBot {
     return this.overlaySpeech.saveOverlayStack(order);
   }
 
-  setOverlayCanvas(patch: { snap?: boolean; guides?: boolean }): Promise<OverlayLayoutScreen> {
+  setOverlayCanvas(patch: OverlayCanvasPatch): Promise<OverlayLayoutScreen> {
     return this.overlaySpeech.setOverlayCanvas(patch);
   }
 

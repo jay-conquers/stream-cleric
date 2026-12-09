@@ -16,7 +16,7 @@ The Overlay page can turn on a layout editor for that same URL. **Move things ar
 
 Moving the speech widget writes the card's x percent, y percent, and width. Those are the same fields the Speech page saves. Card art, the font, colors, the badge, the progress bar, and **Overlay speech volume** stay under Card on the Speech page. Changing them still updates an open `/overlay` source.
 
-Set the browser source to the layout's width and height. A new layout is 1920×1080. Transparency stays on, and custom CSS stays empty.
+Set the browser source to the layout's width and height. A new layout is 1920×1080. Transparency stays on, and custom CSS stays empty. **Resolution** on the editor toolbar changes the open layout. It includes 3840×2160 and 854×480, portrait sizes, and a custom width and height from 360 to 3840. Choose scale widgets or keep pixel positions. Alerts fill the new canvas. A shared widget, including the speech card, moves only on the layout you have open. Set the OBS browser source to that width and height. The page without the layout editor stays 1920×1080.
 
 `?layout=main` pins a second source to the Main layout. That source does not follow OBS scene changes. It stays quiet while the unpinned `/overlay` source is open, because the unpinned source owns speech, alerts, and background sounds. The editor preview never owns that sound. A duplicated layout's id is in `overlay-layout.json`. Put that id after `?layout=`.
 

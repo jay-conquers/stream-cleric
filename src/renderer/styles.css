@@ -1403,6 +1403,17 @@ label.check-row {
 .layout-kinds label { display: flex; gap: 6px; align-items: center; }
 .layout-settings .form-note, .layout-settings button { grid-column: 1 / -1; justify-self: start; }
 .layout-toolbar, .layout-fields, .layout-layers { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.layout-resolution { flex: 1 1 100%; }
+.layout-resolution label, .layout-resolution-custom { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.layout-resolution select, .layout-resolution input {
+  border: 1px solid var(--line);
+  background: var(--input);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.layout-resolution select { min-width: 14rem; }
+.layout-resolution input { width: 6.5rem; }
+.layout-resolution .form-note, .layout-resolution .form-error { flex: 1 1 100%; margin: 0; }
 .layout-zoom, .layout-live { display: flex; gap: 8px; align-items: center; }
 .layout-zoom input[type="range"] { width: 120px; }
 .layout-fields { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }

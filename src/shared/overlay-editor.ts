@@ -4,7 +4,14 @@
  * This file does not read the layout file and does not import Node.
  */
 
-import type { ResolvedWidget, WidgetTransform } from "./overlay-layout";
+import {
+  canvasSizeProblem,
+  normalizeOverlayLayout,
+  resolveLayout,
+  type OverlayLayoutFile,
+  type ResolvedWidget,
+  type WidgetTransform,
+} from "./overlay-layout";
 
 export const LIVE_DRAG_DEFAULT = false;
 export const UNDO_LIMIT = 20;
@@ -43,13 +50,57 @@ export interface StackRow {
   z: number;
 }
 
+export interface CanvasSnapshot {
+  width: number;
+  height: number;
+  widgets: { id: string; transform: WidgetTransform }[];
+}
+
 export type EditorEdit =
   | { kind: "transform"; widgetId: string; before: WidgetTransform; after: WidgetTransform }
   | { kind: "presence"; widgetId: string; before: WidgetPresence; after: WidgetPresence }
   | { kind: "stack"; before: StackRow[]; after: StackRow[] }
   | { kind: "add"; widget: ResolvedWidget }
   | { kind: "delete"; widget: ResolvedWidget }
-  | { kind: "settings"; widgetId: string; before: Record<string, unknown>; after: Record<string, unknown> };
+  | { kind: "settings"; widgetId: string; before: Record<string, unknown>; after: Record<string, unknown> }
+  | { kind: "canvas"; before: CanvasSnapshot; after: CanvasSnapshot };
+
+/** Landscape first, then portrait. 4K and 480p are both in range. */
+export const CANVAS_RESOLUTIONS = [
+  { id: "3840x2160", width: 3840, height: 2160, label: "3840×2160 (4K)" },
+  { id: "2560x1440", width: 2560, height: 1440, label: "2560×1440 (1440p)" },
+  { id: "1920x1080", width: 1920, height: 1080, label: "1920×1080 (1080p)" },
+  { id: "1600x900", width: 1600, height: 900, label: "1600×900" },
+  { id: "1280x720", width: 1280, height: 720, label: "1280×720 (720p)" },
+  { id: "1024x576", width: 1024, height: 576, label: "1024×576" },
+  { id: "854x480", width: 854, height: 480, label: "854×480 (480p)" },
+  { id: "640x360", width: 640, height: 360, label: "640×360 (360p)" },
+  { id: "2160x3840", width: 2160, height: 3840, label: "2160×3840 (4K portrait)" },
+  { id: "1440x2560", width: 1440, height: 2560, label: "1440×2560 (portrait)" },
+  { id: "1080x1920", width: 1080, height: 1920, label: "1080×1920 (portrait)" },
+  { id: "720x1280", width: 720, height: 1280, label: "720×1280 (portrait)" },
+] as const;
+
+export const CUSTOM_RESOLUTION = "custom";
+
+export function resolutionChoice(width: number, height: number): string {
+  return CANVAS_RESOLUTIONS.find((item) => item.width === width && item.height === height)?.id ?? CUSTOM_RESOLUTION;
+}
+
+/** Positions to restore. Alerts are left out because each layout fills them to its own canvas. */
+export function canvasSnapshot(layout: {
+  width: number;
+  height: number;
+  widgets: readonly { id: string; type: string; transform: WidgetTransform }[];
+}): CanvasSnapshot {
+  return {
+    width: layout.width,
+    height: layout.height,
+    widgets: layout.widgets
+      .filter((widget) => widget.type !== "builtin.alerts")
+      .map((widget) => ({ id: widget.id, transform: { ...widget.transform } })),
+  };
+}
 
 export interface GuideLine {
   axis: "x" | "y";
@@ -403,6 +454,69 @@ export function keptPixels(
   return { ...widget.transform };
 }
 
+/**
+ * Change one layout's canvas. Shared widgets get an override on this layout
+ * only, so the other layouts keep the shared position. Alerts are not stored:
+ * every layout resolves them to its own full canvas.
+ */
+export function resizeLayoutCanvas(
+  file: OverlayLayoutFile,
+  layoutId: string,
+  size: { width: number; height: number },
+  mode: { fit: "scale" | "keep" } | { widgets: readonly { id: string; transform: WidgetTransform }[] },
+): OverlayLayoutFile {
+  const problem = canvasSizeProblem(size.width, size.height);
+  if (problem) throw new Error(problem);
+  const resolved = resolveLayout(file, layoutId);
+  if (!resolved) throw new Error("That layout is not in this file.");
+  const next = structuredClone(file);
+  const layout = next.layouts.find((item) => item.id === layoutId);
+  if (!layout) throw new Error("That layout is not in this file.");
+  const from = { width: layout.width, height: layout.height };
+  layout.width = size.width;
+  layout.height = size.height;
+  const explicit = "widgets" in mode ? new Map(mode.widgets.map((item) => [item.id, item.transform])) : null;
+  const fit = "widgets" in mode ? "scale" : mode.fit;
+  for (const widget of resolved.widgets) {
+    if (widget.type === "builtin.alerts") continue;
+    let transform: WidgetTransform | null = null;
+    if (explicit) {
+      const given = explicit.get(widget.id);
+      if (!given) continue;
+      transform = { ...given };
+    } else if (fit === "keep") {
+      transform = keptPixels(widget, size);
+    } else {
+      transform = scaledTransform(widget, from, size);
+    }
+    writeLayoutTransform(next, layout, widget.id, widget.shared, transform);
+  }
+  const normalized = normalizeOverlayLayout(next);
+  if (!normalized.ok) throw new Error(normalized.message);
+  return normalized.file;
+}
+
+function writeLayoutTransform(
+  file: OverlayLayoutFile,
+  layout: OverlayLayoutFile["layouts"][number],
+  widgetId: string,
+  shared: boolean,
+  transform: WidgetTransform,
+): void {
+  if (shared) {
+    const widget = file.sharedWidgets.find((item) => item.id === widgetId);
+    if (!widget || widget.type === "builtin.alerts" || !layout.sharedIds.includes(widgetId)) return;
+    const entry = { id: widgetId, transform };
+    const index = layout.overrides.findIndex((item) => item.id === widgetId);
+    if (index >= 0) layout.overrides[index] = entry;
+    else layout.overrides.push(entry);
+    return;
+  }
+  const local = layout.widgets.find((item) => item.id === widgetId);
+  if (!local || local.type === "builtin.alerts") return;
+  local.transform = transform;
+}
+
 export interface SnapTarget {
   transform: WidgetTransform;
   hidden: boolean;
@@ -452,9 +566,18 @@ export function snapBox(input: {
   return { transform: box, guides };
 }
 
+function sameCanvas(left: CanvasSnapshot, right: CanvasSnapshot): boolean {
+  if (left.width !== right.width || left.height !== right.height || left.widgets.length !== right.widgets.length) return false;
+  return left.widgets.every((widget, index) => {
+    const other = right.widgets[index];
+    return !!other && widget.id === other.id && sameTransform(widget.transform, other.transform);
+  });
+}
+
 function editChanged(edit: EditorEdit): boolean {
   if (edit.kind === "add" || edit.kind === "delete") return true;
   if (edit.kind === "settings") return JSON.stringify(edit.before) !== JSON.stringify(edit.after);
+  if (edit.kind === "canvas") return !sameCanvas(edit.before, edit.after);
   if (edit.kind === "presence") return edit.before.locked !== edit.after.locked || edit.before.hidden !== edit.after.hidden;
   if (edit.kind === "stack") {
     if (edit.before.length !== edit.after.length) return true;

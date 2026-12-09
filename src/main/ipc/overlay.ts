@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { asRecord } from "../../shared/record";
 import { isPreviewTestKind } from "../../shared/overlay-preview";
-import type { LayoutWidget, WidgetTransform } from "../../shared/overlay-layout";
+import { MAX_WIDGETS, type LayoutWidget, type OverlayCanvasPatch, type WidgetTransform } from "../../shared/overlay-layout";
 import type { WindowIpc } from "./types";
 import { guard, handled } from "./guard";
 
@@ -46,13 +46,7 @@ export function registerOverlayIpc(deps: WindowIpc): void {
     guard(() => runtime.saveOverlayStack(asStack(order))),
   );
   ipc.handle("app:overlay-layout-canvas", (_event, patch: unknown) =>
-    guard(() => {
-      const row = asRecord(patch) ?? {};
-      return runtime.setOverlayCanvas({
-        snap: typeof row.snap === "boolean" ? row.snap : undefined,
-        guides: typeof row.guides === "boolean" ? row.guides : undefined,
-      });
-    }),
+    guard(() => runtime.setOverlayCanvas(asCanvasPatch(patch))),
   );
   ipc.handle("app:overlay-layout-duplicate", (_event, widgetId: unknown) =>
     guard(() => {
@@ -322,6 +316,31 @@ function asLayoutWidget(value: unknown): LayoutWidget {
     settings: asRecord(row.settings) ?? {},
     packageId: typeof row.packageId === "string" ? row.packageId : null,
   };
+}
+
+function asCanvasPatch(value: unknown): OverlayCanvasPatch {
+  const row = asRecord(value) ?? {};
+  const width = typeof row.width === "number" && Number.isFinite(row.width) ? row.width : undefined;
+  const height = typeof row.height === "number" && Number.isFinite(row.height) ? row.height : undefined;
+  const fit = row.fit === "scale" || row.fit === "keep" ? row.fit : undefined;
+  return {
+    snap: typeof row.snap === "boolean" ? row.snap : undefined,
+    guides: typeof row.guides === "boolean" ? row.guides : undefined,
+    width,
+    height,
+    fit,
+    widgets: asCanvasWidgets(row.widgets),
+  };
+}
+
+function asCanvasWidgets(value: unknown): { id: string; transform: WidgetTransform }[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > MAX_WIDGETS) throw new Error("Those widget positions could not be saved.");
+  return value.map((item) => {
+    const row = asRecord(item);
+    if (!row || typeof row.id !== "string" || !row.id.trim()) throw new Error("Those widget positions could not be saved.");
+    return { id: row.id, transform: asWidgetTransform(row.transform) };
+  });
 }
 
 function asWidgetTransform(value: unknown): WidgetTransform {
