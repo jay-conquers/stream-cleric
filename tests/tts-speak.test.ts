@@ -1,11 +1,16 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { Logger } from "../src/main/logger";
 import { BuiltinSpeech } from "../src/main/tts/builtin";
 import { setSpeechProcessRunner, sweepLeftoverSpeechWavs, synthesizeLine, type ProcessRun } from "../src/main/tts/speak";
+import { TtsView } from "../src/renderer/components/TtsView";
+import { explainSpeechFailure } from "../src/shared/speech-failure";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
+import type { TtsPanel, TtsState } from "../src/shared/tts";
 
 const piperWav = Buffer.alloc(64, 1);
 piperWav.write("RIFF", 0);
@@ -137,6 +142,45 @@ describe("piper playback", () => {
     expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(speech.lastFailure()).toBe("No Piper voice is ready, and espeak is not installed.");
+    const recent = speech.state().recent.at(-1);
+    expect(recent?.result).toBe("failed");
+    expect(recent?.reason).toBe("No Piper voice is ready, and espeak is not installed.");
+    expect(speech.state().stats.failed).toBe(1);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("shows a failed test's reason next to the test, in plain language", () => {
+    const reason = "No Piper voice is ready, and espeak is not installed.";
+    const state: TtsState = {
+      paused: false,
+      hold: false,
+      status: { twitch: "", youtube: "", youtube_subs: "" },
+      overlays_connected: 0,
+      current: null,
+      queue: [],
+      pending: [],
+      stats: { accepted: 1, blocked: 0, cooldown: 0, played: 0, skipped: 0, expired: 0, failed: 1 },
+      recent: [{ t: "12:00", result: "failed", platform: "test", user: "viewer", text: "This is a test line.", reason }],
+    };
+    const panel: TtsPanel = {
+      baseUrl: "http://127.0.0.1:17761",
+      ok: true,
+      error: reason,
+      state,
+      shortcuts: { enabled: false, supported: true, detail: "" },
+      mode: "builtin",
+      builtin: DEFAULT_BUILTIN_TTS,
+      speakers: [],
+      library: { phase: "idle", received: 0, total: 0, message: "", installed: [] },
+      catalog: [],
+    };
+    const html = renderToStaticMarkup(createElement(TtsView, { panel }));
+    const note = explainSpeechFailure(reason);
+    expect(note).toMatch(/Choose a voice or download one/);
+    expect(note).not.toMatch(/espeak/i);
+    expect(html).toContain('data-testid="tts-test-failure"');
+    expect(html).toContain(note);
+    expect(html).toContain(">failed<");
+    expect(html).not.toContain(reason);
   });
 });

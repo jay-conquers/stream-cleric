@@ -44,8 +44,11 @@ describe("resolution menu", () => {
     });
     expect(host?.textContent).toContain("Change this layout to 3840×2160?");
     expect(host?.textContent).toContain("Scale widgets");
+    expect(host?.textContent).toContain("keeps each widget's shape");
+    expect(host?.textContent).toContain("ends up on the canvas");
     expect(host?.textContent).toContain("Keep pixel positions");
     expect(host?.textContent).toContain("A shared widget moves only on this layout.");
+    expect(host?.textContent).not.toContain("twice the new canvas");
 
     await act(async () => {
       requiredButton(host, "resolution-cancel").click();

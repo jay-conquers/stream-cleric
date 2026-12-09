@@ -826,7 +826,8 @@ export function OverlayCanvas({
         <div className="layout-confirm" data-testid="resolution-confirm" role="group" aria-label="Change resolution">
           <p>Change this layout to {pendingSize.width}×{pendingSize.height}?</p>
           <p className="form-note">
-            Scale widgets multiplies positions by the size change. Keep pixel positions leaves them, and a box bigger than twice the new canvas is limited to that.
+            Scale widgets multiplies positions by the size change. A switch between landscape and portrait keeps each widget's shape.
+            Keep pixel positions leaves a box that already fits. Either way, every widget ends up on the canvas.
             Alerts fill the new canvas either way. A shared widget moves only on this layout. Other layouts keep their size.
           </p>
           <p className="form-note">

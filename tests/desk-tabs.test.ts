@@ -213,6 +213,14 @@ describe("desk tab window", () => {
     expect(elsewhere).toMatch(/data-testid="desk-tab-chat"[^>]*class="text-button"/);
     expect(elsewhere).toMatch(/data-testid="desk-tab-tts"[^>]*class="text-button on"/);
     expect(elsewhere).not.toMatch(/data-testid="desk-tab-chat"[^>]*class="text-button on"/);
+
+    const settings = renderToStaticMarkup(
+      createElement(DeskTabs, { view: "settings", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
+    );
+    expect(settings).toMatch(/data-testid="desk-tab-chat"[^>]*class="text-button"/);
+    expect(settings).not.toMatch(/data-testid="desk-tab-chat"[^>]*class="text-button on"/);
+    expect(settings).not.toMatch(/data-testid="desk-tab-bot"[^>]*class="text-button on"/);
+    expect(settings).not.toMatch(/data-testid="desk-tab-stream"[^>]*class="text-button on"/);
   });
 
   it("drops a hidden panel, and drops Redeems while Twitch is off without forgetting the checkbox", () => {
@@ -312,6 +320,9 @@ describe("desk tab window", () => {
     );
     expect(shown).toContain('id="tab-actions"');
     expect(shown).toContain("Hiding this does not stop them.");
+    expect(shown).toContain("Turn them off with Run actions under Settings, Chat.");
+    expect(shown).not.toContain("under Alerts");
+    expect(shown).not.toContain("Alerts tab");
   });
 });
 

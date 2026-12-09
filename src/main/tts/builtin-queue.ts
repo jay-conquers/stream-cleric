@@ -174,11 +174,11 @@ export class BuiltinQueue {
     return this.approve(next.id);
   }
 
-  finished(id: string, ok: boolean): void {
+  finished(id: string, ok: boolean, failure = ""): void {
     if (this.current?.id !== id) return;
     if (ok) this.stats.played += 1;
     else this.stats.failed += 1;
-    this.note(ok ? "played" : "failed", this.current.platform, this.current.user, this.current.text);
+    this.note(ok ? "played" : "failed", this.current.platform, this.current.user, this.current.text, ok ? "" : failure);
     this.current = null;
     this.pump();
   }
@@ -214,8 +214,9 @@ export class BuiltinQueue {
     this.current = this.queue.shift() ?? null;
   }
 
-  private note(result: string, platform: string, user: string, text: string): void {
-    this.recent.push({ t: new Date().toISOString(), result, platform, user, text, reason: result });
+  private note(result: string, platform: string, user: string, text: string, detail = ""): void {
+    const reason = detail.trim() || result;
+    this.recent.push({ t: new Date().toISOString(), result, platform, user, text, reason });
     if (this.recent.length > 80) this.recent.shift();
   }
 }

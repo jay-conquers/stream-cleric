@@ -260,7 +260,7 @@ export function Composer({
             }
           }}
         />
-        <button className="primary" type="submit" disabled={sending || !text.trim() || remaining < 0 || !canDeliver}>
+        <button className="primary" type="submit" data-testid="composer-send" disabled={sending || !text.trim() || remaining < 0 || !canDeliver} title={canDeliver ? undefined : placeholder}>
           {sending ? "Sending" : "Send"}
         </button>
       </div>

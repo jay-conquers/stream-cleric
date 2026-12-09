@@ -6,6 +6,7 @@ import { FontPicker, useFontChoices, type FontChoice } from "./FontPicker";
 import { CheckRow } from "./CheckRow";
 import { ColorField } from "./ColorField";
 import { brand } from "../../shared/brand";
+import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
 import { DEFAULT_BUILTIN_TTS, DEFAULT_TEMPLATES, ttsSavePatch, type TtsTemplateKey } from "../../shared/tts-builtin";
 import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
 
@@ -93,6 +94,7 @@ export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: rea
   const state = panel.state;
   const down = !panel.ok;
   const desktop = allows(api()?.capabilities, "localTts");
+  const testFailure = panel.mode === "builtin" ? speechTestFailure({ error: panel.error, recent: state?.recent }) : "";
 
   return (
     <section className="tts-page">
@@ -116,8 +118,8 @@ export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: rea
         </div>
       ) : null}
       {panel.error ? (
-        <div className="banner">
-          <p>{panel.error}</p>
+        <div className="banner" data-testid="tts-error">
+          <p>{panel.mode === "builtin" ? explainSpeechFailure(panel.error) || panel.error : panel.error}</p>
         </div>
       ) : null}
 
@@ -263,7 +265,9 @@ export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: rea
                     <strong>{item.result || "line"}</strong>
                     <em>{[item.platform, item.user].filter(Boolean).join(" · ")}</em>
                     <p>{item.text}</p>
-                    {item.reason ? <small>{item.reason}</small> : null}
+                    {item.result === "failed" && item.reason && item.reason !== "failed" ? (
+                      <small>{explainSpeechFailure(item.reason) || item.reason}</small>
+                    ) : item.reason ? <small>{item.reason}</small> : null}
                   </li>
                 ))}
               </ul>
@@ -318,6 +322,7 @@ export function TtsView({ enabledIds, fonts, panel: seeded }: { enabledIds?: rea
           <button type="submit" className="ghost" disabled={busy}>
             Queue test line
           </button>
+          {testFailure ? <p className="form-error" role="alert" data-testid="tts-test-failure">{testFailure}</p> : null}
         </form>
       ) : null}
     </section>
