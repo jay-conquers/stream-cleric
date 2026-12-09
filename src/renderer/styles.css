@@ -220,7 +220,7 @@ img { max-width: 100%; }
 .pills > .pill {
   flex: 0 0 auto;
   min-width: 7rem;
-  max-width: 16rem;
+  max-width: 20rem;
 }
 .studio-link { flex: 0 0 auto; white-space: nowrap; padding: 5px 10px; font-size: 12px; max-width: 100%; }
 .pill {
@@ -230,7 +230,8 @@ img { max-width: 100%; }
   flex: 0 0 auto;
   width: max-content;
   min-width: 7rem;
-  max-width: 16rem;
+  /* 20rem fits the platform, a normal channel, and the count. A longer name ellipsizes. */
+  max-width: 20rem;
   margin: 0;
   padding: 5px 10px;
   border-radius: 999px;
@@ -239,7 +240,6 @@ img { max-width: 100%; }
   font-size: 12px;
   overflow: hidden;
   white-space: nowrap;
-  container-type: inline-size;
 }
 .pill i {
   width: 8px;
@@ -254,11 +254,14 @@ img { max-width: 100%; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.pill-name, .pill-channel { flex: none; }
+.pill-name { flex: none; }
+/* The channel ellipsizes so a long Twitch name cannot push the viewer count out of the cap. */
 .pill-channel {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .pill-detail {
   position: absolute;
@@ -324,12 +327,40 @@ img { max-width: 100%; }
 .chat-column {
   min-width: 0;
   min-height: 0;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto auto;
+  display: flex;
+  flex-direction: column;
 }
-.chat-column.with-mod {
-  grid-template-rows: minmax(0, 1fr) 190px auto auto;
+.chat-column > .chat-title,
+.chat-column > .mod-toggle,
+.chat-column > .composer {
+  flex: 0 0 auto;
 }
+.chat-column > .feed-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.chat-column.with-mod > .mod-log {
+  flex: 0 0 190px;
+  height: 190px;
+}
+.chat-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 14px 0;
+}
+.chat-title label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.chat-title .ghost { flex: none; }
 .mod-toggle {
   display: flex;
   align-items: center;
@@ -370,16 +401,6 @@ img { max-width: 100%; }
   color: var(--ink);
   font-size: 12px;
   white-space: nowrap;
-}
-/* The pill is the container. Narrow chips drop the status line, then the word "watching", then the name. */
-@container (max-width: 160px) {
-  .pill-detail { display: none; }
-}
-@container (max-width: 120px) {
-  .viewer-word { display: none; }
-}
-@container (max-width: 72px) {
-  .pill-name { display: none; }
 }
 .toggle-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px 12px; }
 .feed-wrap { position: relative; min-height: 0; }
@@ -549,7 +570,8 @@ img { max-width: 100%; }
   background: var(--panel);
 }
 .composer-row { position: relative; display: flex; gap: 8px; align-items: flex-end; }
-.composer textarea, .stream-page textarea, .settings input, .stream-page input, .settings textarea, .settings select {
+.composer textarea, .stream-page textarea, .settings input, .stream-page input, .settings textarea, .settings select,
+.chat-title input {
   width: 100%;
   border: 1px solid var(--line);
   background: var(--input);
@@ -558,7 +580,13 @@ img { max-width: 100%; }
   outline: none;
   resize: none;
 }
+.chat-title input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
 .composer textarea:focus, .stream-page textarea:focus, .stream-page input:focus, .settings input:focus,
+.chat-title input:focus,
 .overlay-form input:focus, .overlay-form textarea:focus, .overlay-form select:focus,
 .bot-page input:focus, .bot-page textarea:focus, .bot-page select:focus,
 .tts-page input:focus, .tts-page select:focus, .reward-editor input:focus, .reward-editor select:focus,
