@@ -5,6 +5,9 @@
 - Polls is a page under On stream. Type a question and two or more options, pick 30 seconds, 1 minute, 2 minutes, 5 minutes, or a custom time, and start. Viewers vote with !a, !b, and so on in Twitch, YouTube, and Kick chat. One person gets one vote and can change it. The page shows the counts, the percentages, and a countdown, and it can end the poll early or cancel it. A tie names every option that landed on the top count. Recent polls can be run again.
 - Announce in chat starts on. The bot account posts one message when a poll starts and one when it ends, when a bot account is connected.
 - Add Poll in the overlay editor to place the card. Each layout keeps its own spot. Until then the card sits at the bottom center of the one overlay, then shows the winner for a few seconds and hides.
+- Shoutout and raid clips are leveled to one loudness while they play. Level clip loudness starts on. The Shoutout clips slider on Overlay still sets how loud that is, and the same switch is under Bot, Shoutouts. If leveling cannot run, the clip plays at the slider. The official Twitch player cannot use it.
+- Shoutout clip size and position are under Bot, Shoutouts: Default spot, Large centered, Corner, and Full screen, plus X, Y, Width, and Height. With the layout editor on, those controls move the Shoutout clip widget on the open layout, so each OBS scene can keep its own spot. Drag that widget on the overlay canvas to place it by hand. Until a spot is chosen, the clip stays at the top center.
+- A link from the broadcaster or a moderator in Twitch chat is clickable in Stream Cleric's chat and opens in the browser. Links from everyone else stay plain text. The OBS chat overlay does not make links clickable.
 
 ## 0.25.0
 

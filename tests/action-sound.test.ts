@@ -24,7 +24,7 @@ describe("overlay action sound", () => {
     expect(page.html).toContain('if (message.type === "overlay-audio")');
     expect(page.html).toContain('if (message.type === "alert-caption") {');
     expect(page.html).toContain("paintAlertCaption();");
-    expect(page.html.match(/if \(message\.type ===/g)).toHaveLength(12);
+    expect(page.html.match(/if \(message\.type ===/g)).toHaveLength(13);
   });
 
   it("serves only a held clip on loopback and sends no file path", async () => {

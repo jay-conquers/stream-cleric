@@ -594,13 +594,16 @@ window.__layoutSpeechFrame = true;
       shoutStage.style.maxWidth = "none";
     } else if (shoutStage && shoutStage.parentNode !== document.body) {
       document.body.appendChild(shoutStage);
-      shoutStage.style.position = "";
-      shoutStage.style.left = "";
-      shoutStage.style.top = "";
-      shoutStage.style.width = "";
-      shoutStage.style.height = "";
-      shoutStage.style.transform = "";
-      shoutStage.style.maxWidth = "";
+      if (typeof window.__scPlaceShoutoutStage === "function") window.__scPlaceShoutoutStage();
+      else {
+        shoutStage.style.position = "";
+        shoutStage.style.left = "";
+        shoutStage.style.top = "";
+        shoutStage.style.width = "";
+        shoutStage.style.height = "";
+        shoutStage.style.transform = "";
+        shoutStage.style.maxWidth = "";
+      }
     }
     shownLayout = layout;
     paintBuiltins(layout);
