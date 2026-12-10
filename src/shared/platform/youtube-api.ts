@@ -125,6 +125,33 @@ export type ChannelMemberRead =
   | { status: "skipped" }
   | { status: "refused" };
 
+/**
+ * One filter for `liveBroadcasts.list`. YouTube rejects a request that sets more than one of
+ * `broadcastStatus`, `id`, and `mine`.
+ * https://developers.google.com/youtube/v3/live/docs/liveBroadcasts/list
+ *
+ * An authorized `broadcastStatus` call is already limited to the signed-in channel, so `mine`
+ * is not sent with it. `mine` on its own would also return completed broadcasts and can hide
+ * the live one behind pagination.
+ */
+export type YoutubeBroadcastListFilter =
+  | { readonly id: string }
+  | { readonly broadcastStatus: "active" | "upcoming" | "completed" | "all" };
+
+export function youtubeBroadcastListQuery(filter: YoutubeBroadcastListFilter): Record<string, string> {
+  const id = "id" in filter ? filter.id.trim() : "";
+  const broadcastStatus = "broadcastStatus" in filter ? filter.broadcastStatus : "";
+  if (id && broadcastStatus) throw new Error("liveBroadcasts.list accepts exactly one of broadcastStatus, id, or mine.");
+  if (id) return { id };
+  if (broadcastStatus) return { broadcastStatus };
+  throw new Error("liveBroadcasts.list accepts exactly one of broadcastStatus, id, or mine.");
+}
+
+function assertOneBroadcastFilter(query: Record<string, string>): void {
+  const chosen = ["broadcastStatus", "id", "mine"].filter((key) => query[key]);
+  if (chosen.length !== 1) throw new Error("liveBroadcasts.list accepts exactly one of broadcastStatus, id, or mine.");
+}
+
 export class YoutubeDataApi {
   constructor(
     private readonly deps: {
@@ -137,17 +164,18 @@ export class YoutubeDataApi {
   /**
    * One list for a known video, then the active list, then upcoming.
    * Called when the streamer saves a title. Nothing polls this.
+   * Each list sends exactly one filter.
    */
   async findEditableBroadcast(preferredVideoId?: string): Promise<YoutubeEditableBroadcast | null> {
     const preferred = youtubeResourceId(preferredVideoId);
     if (preferred) {
-      const rows = await this.listBroadcastResources({ id: preferred });
+      const rows = await this.listBroadcastItems("snippet,status,contentDetails", { id: preferred });
       const picked = pickEditableBroadcast(rows, preferred);
       if (picked?.id === preferred) return picked;
     }
-    const active = pickEditableBroadcast(await this.listBroadcastResources({ mine: "true", broadcastStatus: "active" }));
+    const active = pickEditableBroadcast(await this.listBroadcastItems("snippet,status,contentDetails", { broadcastStatus: "active" }));
     if (active) return active;
-    return pickEditableBroadcast(await this.listBroadcastResources({ mine: "true", broadcastStatus: "upcoming" }));
+    return pickEditableBroadcast(await this.listBroadcastItems("snippet,status,contentDetails", { broadcastStatus: "upcoming" }));
   }
 
   /**
@@ -168,18 +196,13 @@ export class YoutubeDataApi {
   }
 
   /**
-   * Broadcasts YouTube currently marks active. One list call, 1 quota unit.
+   * Broadcasts the signed-in channel has in progress. One list call, 1 quota unit.
+   * An empty list means nothing is live. That is not an error.
    * Callers decide which lifeCycleStatus counts as on air.
    */
   async listOwnLiveBroadcasts(): Promise<YoutubeLiveSnapshot[]> {
-    const json = await this.request("GET", "/liveBroadcasts", YOUTUBE_QUOTA_COSTS.liveBroadcastsList, {
-      part: "snippet,status",
-      mine: "true",
-      broadcastStatus: "active",
-      maxResults: "10",
-    });
     const rows: YoutubeLiveSnapshot[] = [];
-    for (const item of arrayOf(json.items)) {
+    for (const item of await this.listBroadcastItems("snippet,status", { broadcastStatus: "active" })) {
       const parsed = parseYoutubeLiveBroadcast(item);
       if (parsed) rows.push(parsed);
     }
@@ -187,13 +210,8 @@ export class YoutubeDataApi {
   }
 
   async listActiveBroadcast(preferredVideoId?: string): Promise<YoutubeBroadcast | null> {
-    const json = await this.request("GET", "/liveBroadcasts", YOUTUBE_QUOTA_COSTS.liveBroadcastsList, {
-      part: "snippet,status",
-      mine: "true",
-      broadcastStatus: "active",
-      maxResults: "10",
-    });
-    return pickLiveBroadcast(arrayOf(json.items), preferredVideoId);
+    const items = await this.listBroadcastItems("snippet,status", { broadcastStatus: "active" });
+    return pickLiveBroadcast(items, preferredVideoId);
   }
 
   /**
@@ -350,12 +368,14 @@ export class YoutubeDataApi {
     return { channelId, title: title || channelId };
   }
 
-  private async listBroadcastResources(query: Record<string, string>): Promise<unknown[]> {
-    const json = await this.request("GET", "/liveBroadcasts", YOUTUBE_QUOTA_COSTS.liveBroadcastsList, {
-      part: "snippet,status,contentDetails",
+  private async listBroadcastItems(part: string, filter: YoutubeBroadcastListFilter): Promise<unknown[]> {
+    const query: Record<string, string> = {
+      part,
       maxResults: "10",
-      ...query,
-    });
+      ...youtubeBroadcastListQuery(filter),
+    };
+    assertOneBroadcastFilter(query);
+    const json = await this.request("GET", "/liveBroadcasts", YOUTUBE_QUOTA_COSTS.liveBroadcastsList, query);
     return arrayOf(json.items);
   }
 
@@ -395,7 +415,10 @@ export class YoutubeDataApi {
   }
 }
 
-/** `liveBroadcasts.list` uses these when the channel is simply not on air. They are not a failed login. */
+/**
+ * Error-shaped "nothing is on air" from `liveBroadcasts.list`. An empty `items` list is the usual
+ * not-live result and does not come through here. These are not a failed login.
+ */
 export function isYoutubeNotLive(err: unknown): boolean {
   if (!(err instanceof YoutubeApiError)) return false;
   if (err.reason === "liveStreamingNotEnabled" || err.reason === "liveBroadcastNotFound") return true;
