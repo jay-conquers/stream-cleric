@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+## 0.27.0
+
+Dec 10, 2026. Alerts share one queue with speech, and YouTube going live is noticed again.
+
 - YouTube going live is noticed again while Stream Cleric is already open. The live check was rejected by YouTube on every try, so a stream that started later was missed, and the log filled with that rejection. With nobody live, the log stays quiet. The next check, about every three minutes, picks up a stream that has started. Changing the YouTube title uses the same lookup.
 - Alerts is a page under On stream. Each follow, sub, resub, gifted sub, raid, cheer, Super Chat, Super Sticker, YouTube membership, gifted membership, Hype Train, goal, and charity donation can show text, a picture or video, a separate sound, and an optional spoken line. Alerts and other speech take turns. Existing thank-you lines for those events were copied onto the matching alert. Channel-point redeems stay on Channel points. The app does not ship art, fonts, or sounds. Hype Train, goals, and charity ask you to log in again if the Twitch permission is missing.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.27.0`. An Intel Mac build is not produced.
 
 ## 0.26.0
 
