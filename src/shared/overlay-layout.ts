@@ -50,6 +50,7 @@ export const BUILTIN_WIDGET_TYPES = [
   "builtin.video",
   "builtin.timer",
   "builtin.now-playing",
+  "builtin.poll",
 ] as const;
 
 export type BuiltinWidgetType = (typeof BUILTIN_WIDGET_TYPES)[number];
@@ -70,6 +71,7 @@ const WIDGET_NAMES: Record<string, string> = {
   "builtin.video": "Video",
   "builtin.timer": "Timer",
   "builtin.now-playing": "Now playing",
+  "builtin.poll": "Poll",
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -856,6 +858,8 @@ function builtinSettings(type: BuiltinWidgetType, raw: Record<string, unknown>):
       };
     case "builtin.now-playing":
       return { timerId: textSetting(raw.timerId, 64, "").trim(), ...textFace(raw) };
+    case "builtin.poll":
+      return {};
   }
 }
 

@@ -51,6 +51,9 @@ export function OverlayWidgetSettings({
   const settings = widget.settings;
   return (
     <div className="layout-settings">
+      {widget.type === "builtin.poll" ? (
+        <p className="form-note">Shows the poll from the Polls page. Drag this box to place it. Each layout keeps its own spot, so each OBS scene can put the poll somewhere else. If this widget is not on a layout, the poll sits at the bottom center.</p>
+      ) : null}
       {widget.type === "builtin.event-list" ? (
         <fieldset className="layout-kinds">
           <legend>Events</legend>

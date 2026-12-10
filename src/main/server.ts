@@ -252,7 +252,8 @@ export class OverlayServer {
       url.pathname !== "/ws/overlay-chat" &&
       url.pathname !== "/ws/tts" &&
       url.pathname !== "/ws/events" &&
-      url.pathname !== "/ws/layout"
+      url.pathname !== "/ws/layout" &&
+      url.pathname !== "/ws/polls"
     ) {
       socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
       socket.destroy();
@@ -272,7 +273,7 @@ export class OverlayServer {
         `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
     );
     const client = new WsClient(socket, (text) => {
-      if (url.pathname === "/ws/events") return;
+      if (url.pathname === "/ws/events" || url.pathname === "/ws/polls") return;
       if (url.pathname === "/ws/layout") {
         for (const listener of this.layoutTextListeners) listener(client.id, text);
         return;
@@ -302,7 +303,7 @@ export class OverlayServer {
     });
     socket.on("data", (chunk: Buffer) => client.push(chunk));
     if (head.length > 0) client.push(head);
-    if (url.pathname === "/ws/alerts" || url.pathname === "/ws/overlay-chat" || url.pathname === "/ws/tts" || url.pathname === "/ws/events" || url.pathname === "/ws/layout") {
+    if (url.pathname === "/ws/alerts" || url.pathname === "/ws/overlay-chat" || url.pathname === "/ws/tts" || url.pathname === "/ws/events" || url.pathname === "/ws/layout" || url.pathname === "/ws/polls") {
       // The owning stage sends hello with that page's build hash.
     } else {
       client.send(JSON.stringify({ type: "hello", service: brand.healthService, stage: 1 }));

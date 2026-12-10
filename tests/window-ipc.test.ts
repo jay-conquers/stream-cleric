@@ -183,6 +183,14 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:ask-import-discard",
     "app:ask-pick",
   ],
+  polls: [
+    "app:polls-state",
+    "app:polls-start",
+    "app:polls-end",
+    "app:polls-cancel",
+    "app:polls-announce",
+    "app:polls-rerun",
+  ],
 };
 
 const WINDOW_CHANNELS = [
@@ -214,7 +222,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(155);
+    expect(seen.size).toBe(161);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

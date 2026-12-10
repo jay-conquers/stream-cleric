@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Polls is a page under On stream. Type a question and two or more options, pick 30 seconds, 1 minute, 2 minutes, 5 minutes, or a custom time, and start. Viewers vote with !a, !b, and so on in Twitch, YouTube, and Kick chat. One person gets one vote and can change it. The page shows the counts, the percentages, and a countdown, and it can end the poll early or cancel it. A tie names every option that landed on the top count. Recent polls can be run again.
+- Announce in chat starts on. The bot account posts one message when a poll starts and one when it ends, when a bot account is connected.
+- Add Poll in the overlay editor to place the card. Each layout keeps its own spot. Until then the card sits at the bottom center of the one overlay, then shows the winner for a few seconds and hides.
+
 ## 0.25.0
 
 Dec 9, 2026. Shoutouts and raids can play a Twitch clip, and fixes from using 0.24.0.

@@ -3,6 +3,7 @@
  * It moves frames. It does not start alert audio or reload the page.
  */
 import { scLoadFaces, scPaint } from "./fonts.ts";
+import { paintPollCard, pollCardVisible, type PollCard } from "./poll-card.ts";
 
 declare const scTokenFontList: string;
 declare const scTokenFontPrefix: string;
@@ -155,6 +156,8 @@ window.__layoutSpeechFrame = true;
   var liveLabels: Record<string, any> = {};
   var streamOnlineAt = 0;
   var timerClock: any = null;
+  var pollCard: PollCard | null = null;
+  var pollClock = 0;
   var hostTypes: Record<string, number> = { "builtin.chat": 1, "builtin.alerts": 1, "builtin.speech": 1, "builtin.shoutout": 1 };
   function mediaStart(el: any) {
     var start = el && el.play;
@@ -273,6 +276,11 @@ window.__layoutSpeechFrame = true;
       var name = nowPlaying.name && (!want || want === nowPlaying.timerId) ? nowPlaying.name : "";
       fillText(el, name, 36);
       scPaint(el, s.fontId, 36, s.smoothing !== false, 36);
+      return;
+    }
+    if (widget.type === "builtin.poll") {
+      el.setAttribute("data-poll-card", "1");
+      paintPollCard(el, pollCard, Date.now());
       return;
     }
     if (widget.type === "builtin.event-list") {
@@ -394,7 +402,45 @@ window.__layoutSpeechFrame = true;
       mediaStop(child.querySelector("video"));
       root.removeChild(child);
     }
+    syncPoll();
     armTimerClock();
+  }
+  function syncPoll() {
+    var now = Date.now();
+    var nodes = document.querySelectorAll("[data-poll-card]");
+    for (var i = 0; i < nodes.length; i++) paintPollCard(nodes[i] as HTMLElement, pollCard, now);
+    var hasWidget = false;
+    var list = shownLayout && shownLayout.widgets ? shownLayout.widgets : [];
+    for (var w = 0; w < list.length; w++) {
+      if (list[w] && list[w].type === "builtin.poll") hasWidget = true;
+    }
+    var fallback = document.getElementById("poll-fallback") as HTMLElement | null;
+    if (!fallback && document.body) {
+      fallback = document.createElement("div");
+      fallback.id = "poll-fallback";
+      fallback.style.position = "absolute";
+      fallback.style.left = "50%";
+      fallback.style.bottom = "8%";
+      fallback.style.transform = "translateX(-50%)";
+      fallback.style.width = "680px";
+      fallback.style.maxWidth = "86%";
+      fallback.style.zIndex = "6";
+      fallback.style.pointerEvents = "none";
+      fallback.style.display = "none";
+      document.body.appendChild(fallback);
+    }
+    var show = !!fallback && !hasWidget && pollCardVisible(pollCard, now);
+    if (fallback) {
+      fallback.style.display = show ? "block" : "none";
+      if (show) paintPollCard(fallback, pollCard, now);
+      else fallback.textContent = "";
+    }
+    var live = pollCardVisible(pollCard, now);
+    if (live && !pollClock) pollClock = setInterval(syncPoll, 250) as unknown as number;
+    if (!live && pollClock) {
+      clearInterval(pollClock);
+      pollClock = 0;
+    }
   }
   function noteStream(ev: any) {
     if (!ev || !ev.kind) return;
@@ -792,6 +838,12 @@ window.__layoutSpeechFrame = true;
     if (payload && payload.type === "live-text" && payload.labels && typeof payload.labels === "object") {
       liveLabels = payload.labels;
       paintBuiltins(shownLayout);
+      return;
+    }
+    if (payload && payload.type === "poll") {
+      pollCard = payload.poll && payload.poll.question ? payload.poll : null;
+      if (shownLayout) paintBuiltins(shownLayout);
+      else syncPoll();
       return;
     }
     if (payload && payload.type === "now-playing") {

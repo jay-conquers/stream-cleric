@@ -4,6 +4,7 @@ import { indexChannelEmotes } from "../shared/twitch-emotes";
 import { shouldPlayChatAlert, type AlertIdentity } from "../shared/chat-alert";
 import type { MentionRoster } from "../shared/mentions";
 import { isPlatformEnabled, type PlatformSelection } from "../shared/platform/selection";
+import { PollService } from "./polls";
 import { redactError } from "../shared/redact";
 import type { StreamEditRequest, StreamEditResult } from "../shared/stream-edit";
 import type { CategoryHit, ChatMessage, ModAction, StreamInfo, StreamUpdate } from "../shared/types";
@@ -209,6 +210,22 @@ export class RuntimeChat extends RuntimeCore {
       });
     },
   });
+  private readonly polls = new PollService({
+    dir: () => path.dirname(this.settings.file),
+    files: this.host.files,
+    now: () => Date.now(),
+    sendLayout: (event) => this.server.sendLayout(event, "all"),
+    broadcast: (event, onlyPath) => this.server.broadcast(event, onlyPath),
+    sendTo: (id, event) => this.server.sendTo(id, event),
+    onOpen: (listener) => this.server.onSocketOpen(listener),
+    emit: (screen) => this.emit({ type: "polls", screen }),
+    announce: (text, platforms) => this.actionDesk.postLine(text, platforms),
+    platforms: () => {
+      const selected = this.settings.load().platforms;
+      return (["twitch", "youtube", "kick"] as const).filter((id) => isPlatformEnabled(selected, id));
+    },
+    log: this.log,
+  });
 
   shoutoutClipState(): ShoutoutClipState {
     return this.shoutouts.state();
@@ -285,6 +302,7 @@ export class RuntimeChat extends RuntimeCore {
     }
     const placed = placeNotice(this.bus.messages, message);
     if (placed.action === "drop") return;
+    this.polls.offer(placed.message);
     const askOwns = this.ask.owns(placed.message);
     if (!askOwns) this.actionDesk.offerChat(placed.message);
     for (const segment of placed.message.segments) {
@@ -782,6 +800,30 @@ export class RuntimeChat extends RuntimeCore {
 
   askImportDiscard(): AskScreen {
     return this.ask.importDiscard();
+  }
+
+  pollsScreen() {
+    return this.polls.screen();
+  }
+
+  pollsStart(draft: unknown) {
+    return this.polls.start(draft);
+  }
+
+  pollsEnd() {
+    return this.polls.end();
+  }
+
+  pollsCancel() {
+    return this.polls.cancel();
+  }
+
+  pollsAnnounce(on: boolean) {
+    return this.polls.setAnnounce(on);
+  }
+
+  pollsRerun(id: string) {
+    return this.polls.rerun(id);
   }
 
 }

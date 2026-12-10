@@ -1614,3 +1614,16 @@ label.check-row {
 }
 .mcp-confirm p { margin: 0; }
 .mcp-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.polls { display: grid; gap: 14px; max-width: 760px; }
+.polls h2, .polls h3, .polls p { margin: 0; }
+.poll-options { display: grid; gap: 8px; }
+.poll-option { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; }
+.poll-letter { font-weight: 700; width: 1.4em; }
+.poll-presets, .poll-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.poll-live { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.poll-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(80px, 1.4fr) auto; gap: 8px; align-items: center; }
+.poll-track { height: 10px; background: var(--line); border-radius: 99px; overflow: hidden; }
+.poll-track > span { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.poll-track.leading > span { background: var(--gold); }
+.poll-history { display: grid; gap: 8px; }
+.poll-history-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding-top: 8px; border-top: 1px solid var(--line); }
