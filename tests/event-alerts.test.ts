@@ -79,7 +79,46 @@ describe("alert templates and conditions", () => {
     expect(migrated.alerts.find((alert) => alert.kind === "cheer")?.minAmount).toBe(50);
     expect(thankYouMovedToAlerts("follow")).toBe(true);
     expect(thankYouMovedToAlerts("membership")).toBe(false);
+    expect(migrated.alerts.find((alert) => alert.kind === "cheer")?.enabled).toBe(false);
     expect(migrateThankYous(migrated, tts).alerts.find((alert) => alert.kind === "raid")?.enabled).toBe(false);
+  });
+
+  it("copies saved thank-you wording but leaves every alert off when speech events are off", () => {
+    const templates = {
+      ...DEFAULT_BUILTIN_TTS.templates,
+      follow: "Thanks for the follow, {name}.",
+      sub: "Thanks for the sub, {name}.",
+      cheer: "Thanks for the bits, {name}.",
+    };
+    const switchedOff = migrateThankYous(defaultAlertsFile(), {
+      ...DEFAULT_BUILTIN_TTS,
+      events: false,
+      eventKinds: ["follow", "sub", "cheer"],
+      templates,
+    });
+    const noneSelected = migrateThankYous(defaultAlertsFile(), {
+      ...DEFAULT_BUILTIN_TTS,
+      events: true,
+      eventKinds: [],
+      templates,
+    });
+    for (const migrated of [switchedOff, noneSelected]) {
+      for (const alert of migrated.alerts) {
+        expect(alert.enabled, alert.kind).toBe(false);
+        expect(alert.speak, alert.kind).toBe(false);
+      }
+      expect(migrated.alerts.find((alert) => alert.kind === "follow")?.speakTemplate).toBe("Thanks for the follow, {name}.");
+      expect(migrated.alerts.find((alert) => alert.kind === "sub")?.speakTemplate).toBe("Thanks for the sub, {name}.");
+      expect(migrated.alerts.find((alert) => alert.kind === "cheer")?.speakTemplate).toBe("Thanks for the bits, {name}.");
+    }
+    const followOnly = migrateThankYous(defaultAlertsFile(), {
+      ...DEFAULT_BUILTIN_TTS,
+      events: true,
+      eventKinds: ["follow"],
+      templates,
+    });
+    expect(followOnly.alerts.find((alert) => alert.kind === "follow")).toMatchObject({ enabled: true, speak: true });
+    expect(followOnly.alerts.find((alert) => alert.kind === "sub")).toMatchObject({ enabled: false, speak: false, speakTemplate: "Thanks for the sub, {name}." });
   });
 });
 
