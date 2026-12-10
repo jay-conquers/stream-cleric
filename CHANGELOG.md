@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- YouTube going live is noticed again while Stream Cleric is already open. The live check was rejected by YouTube on every try, so a stream that started later was missed, and the log filled with that rejection. With nobody live, the log stays quiet. The next check, about every three minutes, picks up a stream that has started. Changing the YouTube title uses the same lookup.
+
 ## 0.26.0
 
 Dec 9, 2026. Chat polls, shoutout clips at one loudness, and clickable links from the broadcaster and mods.

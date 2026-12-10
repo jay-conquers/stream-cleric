@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { chatFromStreamStatus } from "../src/shared/parsers/eventsub-events";
 import { mapKickFollowEvent, mapKickGiftEvent, mapKickSubscriptionEvent } from "../src/shared/kick/events";
 import { kickNoticeMessage } from "../src/shared/kick/chat";
-import { parseYoutubeLiveBroadcast, YoutubeDataApi } from "../src/shared/platform/youtube-api";
+import { parseYoutubeLiveBroadcast, YoutubeApiError, YoutubeDataApi } from "../src/shared/platform/youtube-api";
 import { YOUTUBE_QUOTA_COSTS, YoutubeQuotaMeter } from "../src/shared/platform/youtube-quota";
 import { chatFromYoutubeBroadcast, emptyYoutubeLiveMemory, stepYoutubeLive, YoutubeLiveWatch, youtubeLivePollDelay, YOUTUBE_LIVE_BACKOFF_MS, YOUTUBE_LIVE_POLL_MS } from "../src/shared/platform/youtube-live";
 import { eventFromDeskLine } from "../src/shared/stream-event";
@@ -148,8 +148,9 @@ describe("live event fixtures", () => {
     const listedUrl = new URL(calls[0] ?? "https://www.googleapis.com/youtube/v3/liveBroadcasts");
     expect(listedUrl.pathname).toBe("/youtube/v3/liveBroadcasts");
     expect(listedUrl.searchParams.get("part")).toBe("snippet,status");
-    expect(listedUrl.searchParams.get("mine")).toBe("true");
     expect(listedUrl.searchParams.get("broadcastStatus")).toBe("active");
+    expect(listedUrl.searchParams.get("mine")).toBeNull();
+    expect(listedUrl.searchParams.get("id")).toBeNull();
     expect(listedUrl.searchParams.get("maxResults")).toBe("10");
     expect(listed.map((row) => row.id)).toEqual(["broadcast-live-1", "broadcast-testing-1"]);
     expect(meter.usedUnits).toBe(YOUTUBE_QUOTA_COSTS.liveBroadcastsList);
@@ -201,6 +202,152 @@ describe("YouTube live watch", () => {
     watch.poke();
     await vi.advanceTimersByTimeAsync(0);
     expect(messages.filter((message) => message.noticeKind === "stream-online")).toEqual([]);
+    watch.stop();
+  });
+
+  it("stays quiet with no broadcast, then notices a stream that starts later", async () => {
+    vi.useFakeTimers();
+    const messages: { noticeKind?: string; plainText: string }[] = [];
+    const errors: string[] = [];
+    const urls: string[] = [];
+    let phase: "empty" | "disabled" | "live" = "empty";
+    const meter = new YoutubeQuotaMeter();
+    const fetchImpl: typeof fetch = async (url) => {
+      urls.push(String(url));
+      if (phase === "disabled") {
+        return Response.json({
+          error: {
+            errors: [{ reason: "liveStreamingNotEnabled", message: "The user is not enabled for live streaming." }],
+            message: "The user is not enabled for live streaming.",
+          },
+        }, { status: 403 });
+      }
+      if (phase === "live") return Response.json({ items: [fixture("youtube-live-broadcast.json")] });
+      return Response.json({ items: [] });
+    };
+    const watch = new YoutubeLiveWatch({
+      active: () => true,
+      list: () => new YoutubeDataApi({ token: async () => "token", fetchImpl, meter }).listOwnLiveBroadcasts(),
+      onMessages: (next) => messages.push(...next),
+      remaining: () => 10_000,
+      channelName: () => "Example channel",
+      log: { info() {}, error(_message, fields) { errors.push(String(fields?.message ?? "")); } },
+      now: () => now,
+    });
+    watch.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(errors).toEqual([]);
+    expect(messages).toEqual([]);
+    expect(new URL(urls[0] ?? "https://www.googleapis.com").searchParams.get("broadcastStatus")).toBe("active");
+    expect(new URL(urls[0] ?? "https://www.googleapis.com").searchParams.has("mine")).toBe(false);
+    phase = "disabled";
+    await vi.advanceTimersByTimeAsync(YOUTUBE_LIVE_POLL_MS);
+    expect(urls).toHaveLength(2);
+    expect(errors).toEqual([]);
+    expect(messages).toEqual([]);
+    phase = "live";
+    await vi.advanceTimersByTimeAsync(YOUTUBE_LIVE_POLL_MS);
+    expect(urls).toHaveLength(3);
+    expect(errors).toEqual([]);
+    expect(messages.map((message) => message.noticeKind)).toEqual(["stream-online"]);
+    expect(messages[0]?.plainText).toBe("Evening stream");
+    expect(meter.usedUnits).toBe(3 * YOUTUBE_QUOTA_COSTS.liveBroadcastsList);
+    watch.stop();
+  });
+
+  it("uses a not-live error as the baseline, so the next live broadcast is noticed", async () => {
+    vi.useFakeTimers();
+    const messages: { noticeKind?: string }[] = [];
+    const errors: string[] = [];
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      if (calls === 1) {
+        return Response.json({
+          error: { errors: [{ reason: "liveBroadcastNotFound", message: "Live broadcast not found." }], message: "Live broadcast not found." },
+        }, { status: 404 });
+      }
+      return Response.json({ items: [fixture("youtube-live-broadcast.json")] });
+    };
+    const watch = new YoutubeLiveWatch({
+      active: () => true,
+      list: () => new YoutubeDataApi({ token: async () => "token", fetchImpl }).listOwnLiveBroadcasts(),
+      onMessages: (next) => messages.push(...next),
+      remaining: () => 10_000,
+      channelName: () => "Example channel",
+      log: { info() {}, error(_message, fields) { errors.push(String(fields?.message ?? "")); } },
+      now: () => now,
+    });
+    watch.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    expect(messages).toEqual([]);
+    expect(errors).toEqual([]);
+    await vi.advanceTimersByTimeAsync(YOUTUBE_LIVE_POLL_MS);
+    expect(calls).toBe(2);
+    expect(errors).toEqual([]);
+    expect(messages.map((message) => message.noticeKind)).toEqual(["stream-online"]);
+    watch.stop();
+  });
+
+  it("does not announce an ending when a not-live error follows a live baseline", async () => {
+    vi.useFakeTimers();
+    const messages: { noticeKind?: string }[] = [];
+    let phase: "live" | "missing" | "ended" = "live";
+    const fetchImpl: typeof fetch = async () => {
+      if (phase === "missing") {
+        return Response.json({
+          error: { errors: [{ reason: "liveBroadcastNotFound", message: "Live broadcast not found." }], message: "Live broadcast not found." },
+        }, { status: 404 });
+      }
+      if (phase === "ended") return Response.json({ items: [] });
+      return Response.json({ items: [fixture("youtube-live-broadcast.json")] });
+    };
+    const watch = new YoutubeLiveWatch({
+      active: () => true,
+      list: () => new YoutubeDataApi({ token: async () => "token", fetchImpl }).listOwnLiveBroadcasts(),
+      onMessages: (next) => messages.push(...next),
+      remaining: () => 10_000,
+      channelName: () => "Example channel",
+      log: { info() {}, error() {} },
+      now: () => now,
+    });
+    watch.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(messages).toEqual([]);
+    phase = "missing";
+    await vi.advanceTimersByTimeAsync(YOUTUBE_LIVE_POLL_MS);
+    expect(messages).toEqual([]);
+    phase = "ended";
+    await vi.advanceTimersByTimeAsync(YOUTUBE_LIVE_POLL_MS);
+    expect(messages.map((message) => message.noticeKind)).toEqual(["stream-offline"]);
+    watch.stop();
+  });
+
+  it("backs off after a rejected live list", async () => {
+    vi.useFakeTimers();
+    const errors: string[] = [];
+    let calls = 0;
+    const watch = new YoutubeLiveWatch({
+      active: () => true,
+      list: async () => {
+        calls += 1;
+        throw new YoutubeApiError(500, "backendError", "Backend Error");
+      },
+      onMessages: () => undefined,
+      remaining: () => 10_000,
+      channelName: () => "Example channel",
+      log: { info() {}, error(_message, fields) { errors.push(String(fields?.message ?? "")); } },
+      now: () => now,
+    });
+    watch.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    expect(errors).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(YOUTUBE_LIVE_POLL_MS);
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(YOUTUBE_LIVE_POLL_MS);
+    expect(calls).toBe(2);
     watch.stop();
   });
 });
