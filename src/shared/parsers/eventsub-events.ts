@@ -308,7 +308,15 @@ function describeNotice(event: Record<string, unknown>, noticeType: string): Not
     noticeType === "shared_chat_community_sub_gift" ||
     noticeType === "shared_chat_gift_paid_upgrade"
   ) {
-    return { ...base, kind: "subgift", notice: system || `${user} gifted a sub` };
+    const total = positiveInt(
+      asRecord(event.community_sub_gift)?.total ?? asRecord(event.shared_chat_community_sub_gift)?.total,
+    );
+    return {
+      ...base,
+      kind: "subgift",
+      notice: system || `${user} gifted a sub`,
+      ...(total && total > 1 ? { amount: String(total) } : {}),
+    };
   }
   if (noticeType === "prime_paid_upgrade" || noticeType === "shared_chat_prime_paid_upgrade") {
     return { ...base, kind: "sub", notice: system || `${user} upgraded a Prime sub` };

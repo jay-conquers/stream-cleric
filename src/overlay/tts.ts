@@ -14,6 +14,7 @@ declare global {
     __layoutSpeechHidden?: boolean;
     __scClipBusy?: boolean;
     __scSpeechBusy?: boolean;
+    __scStreamAlertBusy?: boolean;
     __scSpeechHeld?: any;
   }
 }
@@ -340,7 +341,8 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
 
   const ttsSocket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + scTokenSocketPath);
   setInterval(function () {
-    if (window.__scClipBusy || !window.__scSpeechHeld) return;
+    if (!window.__scSpeechHeld || window.__scClipBusy) return;
+    if (window.__scStreamAlertBusy && window.__scSpeechHeld.withAlert !== true) return;
     var held = window.__scSpeechHeld;
     window.__scSpeechHeld = null;
     playSpeech(held);
@@ -366,7 +368,7 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
       return;
     }
     if (message.type === "tts-show") {
-      if (window.__scClipBusy) {
+      if (window.__scClipBusy || (window.__scStreamAlertBusy && message.withAlert !== true)) {
         window.__scSpeechHeld = message;
         return;
       }

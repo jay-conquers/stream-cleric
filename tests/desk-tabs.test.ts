@@ -42,7 +42,7 @@ function sourceFiles(dir: string): string[] {
 
 describe("desk tab rules", () => {
   it("lists Chat first and locks it, then the panels that can be hidden", () => {
-    expect(DESK_TABS.map((tab) => tab.id)).toEqual(["chat", "redeems", "sound-timers", "polls", "stream", "overlay", "tts", "ask", "bot", "actions"]);
+    expect(DESK_TABS.map((tab) => tab.id)).toEqual(["chat", "redeems", "event-alerts", "sound-timers", "polls", "stream", "overlay", "tts", "ask", "bot", "actions"]);
     expect(tabInBar(defaultTabs(), BOTH, "actions")).toBe(false);
     expect(tabInBar(defaultTabs(), BOTH, "actions", { actions: true })).toBe(true);
     expect(DESK_TABS[0]).toMatchObject({ label: "Chat", view: "desk", locked: true });

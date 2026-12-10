@@ -146,7 +146,7 @@ export class RuntimeCore {
       },
       onIdentityFailed: () => this.pushLive({ type: "kick-poll", ok: false, now: Date.now() }),
       onNotice: (line) => this.acceptChat(kickNoticeMessage(line)),
-      actionEvents: () => this.actionsAreOn(),
+      actionEvents: () => this.actionsAreOn() || this.host.chat?.eventAlerts.subscriptions().kick === true,
       onStatus: (state, detail) => this.publishKick(state, detail),
       onLoginUrl: (url) => {
         if (deps.openExternal) void deps.openExternal(url);
@@ -290,6 +290,8 @@ export class RuntimeCore {
       },
       actionsEnabled: () => this.actionsAreOn(),
       layoutActive: () => overlayLayoutActive(path.dirname(this.settings.file), this.host.files),
+      alertSubs: () => this.host.chat?.eventAlerts.subscriptions() ?? { hype: false, goals: false, charity: false },
+      onStreamEvent: (event) => this.onAlertStreamEvent(event),
       onChannelUpdate: (update) => this.pushLive({ type: "channel-update", title: update.title, category: update.category }),
       log: this.log,
     });
@@ -674,6 +676,10 @@ export class RuntimeCore {
 
   protected youtubeOn(): boolean {
     return isPlatformEnabled(this.settings.load().platforms, "youtube");
+  }
+
+  protected onAlertStreamEvent(event: import("../shared/stream-event").StreamEvent): void {
+    this.host.chat?.eventAlerts.offer(event);
   }
 
   protected actionsAreOn(): boolean {

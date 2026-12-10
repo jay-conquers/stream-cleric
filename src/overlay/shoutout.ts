@@ -13,6 +13,7 @@ declare global {
     __scAlertBusy?: boolean;
     __scActionBusy?: boolean;
     __scSpeechBusy?: boolean;
+    __scStreamAlertBusy?: boolean;
     __scClipBusy?: boolean;
     __scAlertHeld?: unknown;
     __layoutShoutoutHidden?: boolean;
@@ -96,7 +97,7 @@ export function installShoutoutPlayer(options: {
   }
 
   function stageBusy(): boolean {
-    return window.__scAlertBusy === true || window.__scActionBusy === true || window.__scSpeechBusy === true;
+    return window.__scAlertBusy === true || window.__scActionBusy === true || window.__scSpeechBusy === true || window.__scStreamAlertBusy === true;
   }
 
   function framed(): boolean {

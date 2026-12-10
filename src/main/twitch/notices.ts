@@ -4,7 +4,9 @@ import { applyWordEmotes, type WordEmote } from "../../shared/word-emotes";
 import { filterWordEmotes, type EmoteFlags, type FeedToggles } from "../../shared/feed-toggles";
 import { readChannelUpdate } from "../../shared/live-feed";
 import { chatFromCheer, chatFromFollow, chatFromNotification, chatFromStreamStatus, modActionFromModerate } from "../../shared/parsers/eventsub-events";
-import { BITS_READ_SCOPE, MODERATE_READ_SCOPES } from "../../shared/scopes";
+import { BITS_READ_SCOPE, CHARITY_SCOPE, GOALS_SCOPE, HYPE_TRAIN_SCOPE, MODERATE_READ_SCOPES } from "../../shared/scopes";
+import { eventFromCharity, eventFromGoalBegin, eventFromGoalEnd, eventFromHypeBegin, hypeProgress, type StreamEvent } from "../../shared/stream-event";
+import { noteHypeBegin, noteHypeProgress, type HypeTrainState } from "../../shared/hype-train";
 import { redactError } from "../../shared/redact";
 import type { ChatMessage, ModAction } from "../../shared/types";
 import { EventSubSocket } from "./eventsub-socket";
@@ -16,6 +18,7 @@ import { EventSubSocket } from "./eventsub-socket";
 export class NoticeSocket {
   private readonly socket: EventSubSocket;
   private channelKey = "";
+  private hypeTrains: HypeTrainState[] = [];
 
   constructor(
     private readonly deps: {
@@ -34,6 +37,9 @@ export class NoticeSocket {
       actionsEnabled?: () => boolean;
       /** channel.update is subscribed only while a layout file is on. It needs no new scope. */
       layoutActive?: () => boolean;
+      /** Hype Train, goals, and charity. Subscribed while an alert for them is on, even if actions are off. */
+      alertSubs?: () => { hype: boolean; goals: boolean; charity: boolean };
+      onStreamEvent?: (event: StreamEvent) => void;
       onChannelUpdate?: (update: { title: string; category: string }) => void;
       log: { info: (message: string, extra?: Record<string, unknown>) => void; error: (message: string, extra?: Record<string, unknown>) => void };
     },
@@ -127,6 +133,38 @@ export class NoticeSocket {
       if (update) this.deps.onChannelUpdate?.(update);
       return;
     }
+    if (type === "channel.hype_train.begin") {
+      const event = eventFromHypeBegin(body);
+      if (!event) return;
+      this.deps.onStreamEvent?.(event);
+      const noted = noteHypeBegin(this.hypeTrains, event);
+      this.hypeTrains = noted.trains;
+      if (noted.record) this.deps.onStreamEvent?.(noted.record);
+      return;
+    }
+    if (type === "channel.hype_train.progress") {
+      const progress = hypeProgress(body);
+      if (!progress) return;
+      const noted = noteHypeProgress(this.hypeTrains, progress.id, progress.level);
+      this.hypeTrains = noted.trains;
+      if (noted.record) this.deps.onStreamEvent?.(noted.record);
+      return;
+    }
+    if (type === "channel.goal.begin") {
+      const event = eventFromGoalBegin(body);
+      if (event) this.deps.onStreamEvent?.(event);
+      return;
+    }
+    if (type === "channel.goal.end") {
+      const event = eventFromGoalEnd(body);
+      if (event) this.deps.onStreamEvent?.(event);
+      return;
+    }
+    if (type === "channel.charity_campaign.donate") {
+      const event = eventFromCharity(body);
+      if (event) this.deps.onStreamEvent?.(event);
+      return;
+    }
     if (type === "channel.chat.notification") {
       const message = chatFromNotification(body, channel);
       if (!message) return;
@@ -207,6 +245,30 @@ export class NoticeSocket {
         sessionId,
         "Twitch did not subscribe to channel updates. The category still refreshes on the minute poll.",
       );
+    }
+    const alerts = this.deps.alertSubs?.() ?? { hype: false, goals: false, charity: false };
+    if (alerts.hype) {
+      if (granted.has(HYPE_TRAIN_SCOPE)) {
+        await this.trySubscribe("channel.hype_train.begin", "2", { broadcaster_user_id: broadcasterId }, sessionId, "Log in again to grant channel:read:hype_train so Hype Train alerts can arrive.");
+        await this.trySubscribe("channel.hype_train.progress", "2", { broadcaster_user_id: broadcasterId }, sessionId, "Log in again to grant channel:read:hype_train so Hype Train alerts can arrive.");
+      } else {
+        this.deps.onScopeProblem("Log in again to grant channel:read:hype_train so Hype Train alerts can arrive.");
+      }
+    }
+    if (alerts.goals) {
+      if (granted.has(GOALS_SCOPE)) {
+        await this.trySubscribe("channel.goal.begin", "1", { broadcaster_user_id: broadcasterId }, sessionId, "Log in again to grant channel:read:goals so goal alerts can arrive.");
+        await this.trySubscribe("channel.goal.end", "1", { broadcaster_user_id: broadcasterId }, sessionId, "Log in again to grant channel:read:goals so goal alerts can arrive.");
+      } else {
+        this.deps.onScopeProblem("Log in again to grant channel:read:goals so goal alerts can arrive.");
+      }
+    }
+    if (alerts.charity) {
+      if (granted.has(CHARITY_SCOPE)) {
+        await this.trySubscribe("channel.charity_campaign.donate", "1", { broadcaster_user_id: broadcasterId }, sessionId, "Log in again to grant channel:read:charity so charity alerts can arrive.");
+      } else {
+        this.deps.onScopeProblem("Log in again to grant channel:read:charity so charity alerts can arrive.");
+      }
     }
     if (this.deps.actionsEnabled?.() === true) {
       await this.trySubscribe(

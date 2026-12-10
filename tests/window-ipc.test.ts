@@ -50,6 +50,11 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:update-streams",
     "app:kick-stream",
   ],
+  "event-alerts": [
+    "app:event-alerts",
+    "app:event-alerts-save",
+    "app:event-alerts-test",
+  ],
   "action-rules": [
     "app:actions-state",
     "app:actions-enabled",
@@ -223,7 +228,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(162);
+    expect(seen.size).toBe(165);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

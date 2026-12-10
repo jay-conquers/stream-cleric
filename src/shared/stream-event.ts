@@ -3,6 +3,9 @@
  * A missing or disabled actions.json still means nothing is posted.
  */
 
+import { cheerBits } from "./feed-toggles";
+import type { ChatMessage } from "./types";
+
 export const STREAM_EVENT_VERSION = 1 as const;
 
 export const STREAM_EVENT_KINDS = [
@@ -23,6 +26,11 @@ export const STREAM_EVENT_KINDS = [
   "stream.offline",
   "chat.command",
   "tip",
+  "hype-train-begin",
+  "hype-train-record",
+  "goal-begin",
+  "goal-end",
+  "charity",
 ] as const;
 
 export type StreamEventKind = (typeof STREAM_EVENT_KINDS)[number];
@@ -57,6 +65,8 @@ export interface StreamEvent {
   text: string;
   /** Reward title for a redeem. Empty for every other kind. */
   title: string;
+  /** Extra template values such as months, goal type, or a hype-train level. Omitted when empty. */
+  fields?: Record<string, string>;
   count: number;
   test: boolean;
   origin: "live" | "shared" | "replay";
@@ -112,11 +122,23 @@ function countFrom(value: unknown): number {
   return Math.min(value, 10_000);
 }
 
+function fieldsFrom(value: Record<string, string> | undefined): Record<string, string> {
+  const fields: Record<string, string> = {};
+  if (!value) return fields;
+  for (const [key, raw] of Object.entries(value)) {
+    const name = sanitizeEventText(key, 40);
+    if (!/^[a-z0-9_]+$/.test(name)) continue;
+    const text = sanitizeEventText(raw, 80);
+    if (name && text) fields[name] = text;
+  }
+  return fields;
+}
+
 function build(
   kind: StreamEventKind,
   platform: StreamPlatform,
   input: BaseInput,
-  extra: { amount?: StreamAmount | null; anonymous?: boolean; now?: number } = {},
+  extra: { amount?: StreamAmount | null; anonymous?: boolean; now?: number; fields?: Record<string, string> } = {},
 ): StreamEvent | null {
   const sourceId = sanitizeEventText(input.sourceId, 120);
   if (!sourceId) return null;
@@ -135,6 +157,7 @@ function build(
     amount: extra.amount ?? null,
     text: sanitizeEventText(input.text, TEXT_MAX),
     title: sanitizeEventText(input.title, 80),
+    fields: fieldsFrom(extra.fields),
     count: countFrom(input.count),
     test: input.test === true,
     origin: "live",
@@ -233,7 +256,9 @@ const DESK_KIND: Record<string, StreamEventKind> = {
 };
 
 /** A chat-column line. Redeems are omitted here; the redeem socket fills those. */
-export function eventFromDeskLine(input: BaseInput & { noticeKind?: unknown; platform?: unknown }): StreamEvent | null {
+export function eventFromDeskLine(input: BaseInput & { noticeKind?: unknown; platform?: unknown; noticeType?: unknown }): StreamEvent | null {
+  const noticeType = sanitizeEventText(input.noticeType, 80);
+  if (noticeType === "unraid" || noticeType.startsWith("shared_chat_")) return null;
   const platform = input.platform === "youtube" || input.platform === "kick" || input.platform === "twitch" ? input.platform : null;
   if (!platform) return null;
   const noticeKind = sanitizeEventText(input.noticeKind, 40);
@@ -249,4 +274,188 @@ function commandToken(text: string): string {
   const token = text.trim().split(/\s+/)[0] ?? "";
   if (!token.startsWith("!")) return "";
   return token.slice(1).replace(/[^A-Za-z0-9_].*$/, "");
+}
+
+const GOAL_TYPE_LABEL: Record<string, string> = {
+  follow: "followers",
+  subscription: "subscriptions",
+  subscription_count: "subscribers",
+  new_subscription: "new subscriptions",
+  new_subscription_count: "new subscribers",
+  new_bit: "bits",
+  new_cheerer: "cheers",
+};
+
+function goalTypeLabel(value: unknown): string {
+  const raw = sanitizeEventText(value, 40);
+  return GOAL_TYPE_LABEL[raw] || raw.replaceAll("_", " ");
+}
+
+function moneyAmount(amount: unknown): StreamAmount | null {
+  const row = amount && typeof amount === "object" ? (amount as Record<string, unknown>) : null;
+  if (!row) return null;
+  const value = typeof row.value === "number" ? row.value : Number(row.value);
+  const places = typeof row.decimal_places === "number" ? row.decimal_places : Number(row.decimal_places);
+  const currency = sanitizeEventText(row.currency, 8).toUpperCase();
+  if (!Number.isInteger(value) || value < 1 || !Number.isInteger(places) || places < 0 || places > 4 || !/^[A-Z]{3}$/.test(currency)) return null;
+  const scale = 10 ** places;
+  const major = value / scale;
+  const display = sanitizeEventText(`${major.toFixed(places)} ${currency}`, DISPLAY_MAX);
+  return { minor: value, currency, display };
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function eventBody(body: unknown): Record<string, unknown> | null {
+  const root = asRecord(body);
+  return asRecord(asRecord(root?.payload)?.event) ?? asRecord(root?.event) ?? asRecord(root);
+}
+
+/** channel.hype_train.begin version 2. `all_time_high_level` is the previous record. */
+export function eventFromHypeBegin(body: unknown, now = Date.now()): StreamEvent | null {
+  const event = eventBody(body);
+  if (!event) return null;
+  const id = sanitizeEventText(event.id, 80);
+  const level = positive(event.level);
+  if (!id || level == null || level < 1) return null;
+  const high = positive(event.all_time_high_level) ?? 1;
+  return build("hype-train-begin", "twitch", {
+    sourceId: id,
+    channel: event.broadcaster_user_login,
+    at: now,
+    actor: { displayName: "Hype Train", login: "hype-train" },
+    count: level,
+  }, {
+    now,
+    fields: { level: String(level), all_time_high_level: String(high) },
+  });
+}
+
+/** Facts from channel.hype_train.progress version 2. A record alert is decided by the caller. */
+export function hypeProgress(body: unknown): { id: string; level: number } | null {
+  const event = eventBody(body);
+  if (!event) return null;
+  const id = sanitizeEventText(event.id, 80);
+  const level = positive(event.level);
+  if (!id || level == null || level < 1) return null;
+  return { id, level };
+}
+
+/** One new all-time-high level. `all_time_high_level` is the level that set the record. */
+export function eventFromHypeRecord(id: string, level: number, now = Date.now()): StreamEvent | null {
+  return build("hype-train-record", "twitch", {
+    sourceId: `${id}:${level}`,
+    at: now,
+    actor: { displayName: "Hype Train", login: "hype-train" },
+    count: level,
+  }, {
+    now,
+    fields: { level: String(level), all_time_high_level: String(level) },
+  });
+}
+
+/** channel.goal.begin version 1. */
+export function eventFromGoalBegin(body: unknown, now = Date.now()): StreamEvent | null {
+  const event = eventBody(body);
+  if (!event) return null;
+  const id = sanitizeEventText(event.id, 80);
+  const goalType = goalTypeLabel(event.type);
+  const target = positive(event.target_amount);
+  if (!id || !goalType || target == null || target < 1) return null;
+  return build("goal-begin", "twitch", {
+    sourceId: id,
+    channel: event.broadcaster_user_login,
+    at: now,
+    actor: { displayName: "Goal", login: "goal" },
+    text: event.description,
+    count: target,
+  }, {
+    now,
+    fields: { goal_type: goalType, target_amount: String(target) },
+  });
+}
+
+/** channel.goal.end version 1. A goal that ended short produces nothing. */
+export function eventFromGoalEnd(body: unknown, now = Date.now()): StreamEvent | null {
+  const event = eventBody(body);
+  if (!event || event.is_achieved !== true) return null;
+  const id = sanitizeEventText(event.id, 80);
+  const goalType = goalTypeLabel(event.type);
+  const target = positive(event.target_amount);
+  if (!id || !goalType || target == null || target < 1) return null;
+  return build("goal-end", "twitch", {
+    sourceId: `${id}:achieved`,
+    channel: event.broadcaster_user_login,
+    at: now,
+    actor: { displayName: "Goal", login: "goal" },
+    text: event.description,
+    count: target,
+  }, {
+    now,
+    fields: { goal_type: goalType, target_amount: String(target) },
+  });
+}
+
+/** channel.charity_campaign.donate version 1. The amount is major units in `display`. */
+export function eventFromCharity(body: unknown, now = Date.now()): StreamEvent | null {
+  const event = eventBody(body);
+  if (!event) return null;
+  const id = sanitizeEventText(event.id, 120);
+  const amount = moneyAmount(event.amount);
+  const charity = sanitizeEventText(event.charity_name, 80);
+  if (!id || !amount || !charity) return null;
+  const name = sanitizeEventText(event.user_name, NAME_MAX) || sanitizeEventText(event.user_login, NAME_MAX) || "someone";
+  return build("charity", "twitch", {
+    sourceId: id,
+    channel: event.broadcaster_user_login,
+    at: now,
+    actor: { id: event.user_id, login: event.user_login, displayName: name },
+    text: "",
+  }, {
+    now,
+    amount,
+    fields: { charity_name: charity, username: name },
+  });
+}
+
+function positive(value: unknown): number | null {
+  const number = typeof value === "number" ? value : Number(value);
+  if (!Number.isInteger(number) || number < 0 || number > 1_000_000_000) return null;
+  return number;
+}
+
+/** One chat-column line, with raid and shared-chat guards applied. */
+export function eventFromChatMessage(message: ChatMessage): StreamEvent | null {
+  const noticeType = message.noticeId ?? "";
+  if (noticeType === "unraid" || noticeType.startsWith("shared_chat_")) return null;
+  const base = {
+    sourceId: message.id,
+    channel: message.channel,
+    text: message.plainText,
+    at: message.timestamp,
+    actor: { id: message.authorId, login: message.username, displayName: message.displayName },
+    noticeKind: message.noticeKind,
+    noticeType,
+    platform: message.platform,
+  };
+  if (message.noticeKind === "cheer" && message.platform === "twitch") {
+    const bits = cheerBits(message);
+    if (bits) return eventFromIrcCheer({ ...base, bits, anonymous: !message.authorId });
+  }
+  let count: number | undefined;
+  if (message.noticeKind === "raid") {
+    const viewers = /^(\d+) viewers$/.exec(message.amount ?? "");
+    if (viewers) count = Number(viewers[1]);
+  }
+  if (message.noticeKind === "subgift") {
+    const gifts = /^(\d+)/.exec(message.amount ?? "") ?? /gifted\s+(\d+)/i.exec(message.plainText);
+    if (gifts?.[1]) count = Number(gifts[1]);
+  }
+  const event = eventFromDeskLine({ ...base, count });
+  if (!event || event.kind !== "resub") return event;
+  const months = /(\d+)\s+months?/i.exec(message.plainText);
+  if (!months?.[1]) return event;
+  return { ...event, fields: { ...event.fields, months: months[1] } };
 }

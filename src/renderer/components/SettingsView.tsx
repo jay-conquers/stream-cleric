@@ -641,12 +641,17 @@ export function SettingsView({
                             Log in again to show cheers. Chat still works.
                           </p>
                         )}
+                        {auth.missingScopes.some((scope) => scope === "channel:read:hype_train" || scope === "channel:read:goals" || scope === "channel:read:charity") && (
+                          <p className="form-error" data-testid="twitch-alert-scope">
+                            Log in again to show Hype Train, goal, and charity alerts. Chat still works.
+                          </p>
+                        )}
                         {auth.missingScopes.includes("channel:read:redemptions") && (
                           <p className="form-error" data-testid="twitch-redeem-scope">
                             Log in again to read channel points. Chat still works.
                           </p>
                         )}
-                        {auth.missingScopes.some((scope) => scope !== "bits:read" && scope !== "channel:read:redemptions") && (
+                        {auth.missingScopes.some((scope) => scope !== "bits:read" && scope !== "channel:read:redemptions" && scope !== "channel:read:hype_train" && scope !== "channel:read:goals" && scope !== "channel:read:charity") && (
                           <p className="form-error">Log in again to allow the missing permission.</p>
                         )}
                         <button type="button" className="ghost" aria-label="Log out of Twitch" onClick={onLogout}>

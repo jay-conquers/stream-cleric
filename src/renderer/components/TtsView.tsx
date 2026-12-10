@@ -7,7 +7,7 @@ import { CheckRow } from "./CheckRow";
 import { ColorField } from "./ColorField";
 import { brand } from "../../shared/brand";
 import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
-import { DEFAULT_BUILTIN_TTS, DEFAULT_TEMPLATES, ttsSavePatch, type TtsTemplateKey } from "../../shared/tts-builtin";
+import { DEFAULT_BUILTIN_TTS, DEFAULT_TEMPLATES, ttsSavePatch } from "../../shared/tts-builtin";
 import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
 
 const EMPTY: TtsPanel = {
@@ -806,14 +806,15 @@ function BuiltinFields({
       </label>
       <details className="more-disclosure">
         <summary>Thank-yous</summary>
+      <p className="form-note">Follows, subscriptions, gifted subs, raids, cheers, and Super Chats are read from the Alerts page, with the on-screen alert. Lines you already saved were copied there. A YouTube membership is not a new subscriber.</p>
       <CheckRow
         checked={saved.events}
         disabled={busy}
         onChange={(events) => void run(() => api()!.saveTtsSettings({ events }))}
       >
-        Read thank-yous out loud
+        Read stream start, stream end, and channel-point lines out loud
       </CheckRow>
-      {(["follow", "sub", "resub", "subgift", "raid", "cheer", "redemption", "superchat", "stream-online", "stream-offline"] as const).map((kind) => (
+      {(["redemption", "stream-online", "stream-offline"] as const).map((kind) => (
         <div key={kind}>
           <CheckRow
             checked={saved.eventKinds.includes(kind)}
@@ -852,15 +853,9 @@ function BuiltinFields({
         disabled={busy}
         onChange={(flags) => void run(() => api()!.saveTtsSettings({ triggerPlatforms: { ...saved.triggerPlatforms, command: flags } }))}
       />
-      <div className="custom-offset">
-        <label>Bits minimum<input value={bitsMin} onChange={(event) => { touch("bitsMin"); setBitsMin(event.target.value); }} /></label>
-        <label>Super Chat minimum<input value={superChatMin} onChange={(event) => { touch("superChatMin"); setSuperChatMin(event.target.value); }} /></label>
-        <label>Group gifts within seconds<input value={giftWindowSec} onChange={(event) => { touch("giftWindowSec"); setGiftWindowSec(event.target.value); }} /></label>
-        <label>Raid delay seconds<input value={raidDelaySec} onChange={(event) => { touch("raidDelaySec"); setRaidDelaySec(event.target.value); }} /></label>
-      </div>
-      {(Object.keys(DEFAULT_TEMPLATES) as TtsTemplateKey[]).map((key) => (
+      {( ["redemption", "stream-online", "stream-offline"] as const).map((key) => (
         <label key={key}>
-          {key === "subgiftGroup" ? "Grouped gifts" : key}
+          {key === "stream-online" ? "Stream started" : key === "stream-offline" ? "Stream ended" : "Channel points"}
           <input
             value={templates[key]}
             onChange={(event) => { touch("templates"); setTemplates({ ...templates, [key]: event.target.value }); }}
@@ -879,14 +874,6 @@ function BuiltinFields({
           </button>
         </label>
       ))}
-      <CheckRow
-        checked={saved.readSubMessage}
-        disabled={busy}
-        onChange={(readSubMessage) => void run(() => api()!.saveTtsSettings({ readSubMessage }))}
-      >
-        Read the subscriber's message
-      </CheckRow>
-      <p className="form-note">Gifted subs from the same person inside the window are one line. A minimum of 0 reads every cheer or Super Chat. A YouTube membership is not a new subscriber and is not read.</p>
       <p className="form-note">Mods can type !tts skip, !tts clear, or !tts followed by a line. The combined /overlay page plays the audio and shows the card. /overlay/tts is an extra page, not required. Save keeps a Piper path, voice file, speaker, or font you did not clear.</p>
       </details>
       <button type="submit" className="primary" disabled={busy}>Save voice</button>

@@ -1,0 +1,173 @@
+import { useEffect, useState } from "react";
+import {
+  ALERT_KIND_LABELS,
+  ALERT_PLACEHOLDERS,
+  alertUsesMinimum,
+  type AlertDefinition,
+  type AlertsFile,
+} from "../../shared/alerts";
+import { plainIpcError } from "../../shared/actions-form";
+import { api } from "../api";
+import { CheckRow } from "./CheckRow";
+
+/** One place to set an event's on-screen alert and its spoken line. */
+export function EventAlertsView({
+  screen,
+  missingScopes,
+  onChange,
+}: {
+  screen: AlertsFile;
+  missingScopes: readonly string[];
+  onChange: (screen: AlertsFile) => void;
+}) {
+  const [drafts, setDrafts] = useState(screen.alerts);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setDrafts(screen.alerts);
+  }, [screen]);
+
+  const needsLogin = missingScopes.some((scope) => scope === "channel:read:hype_train" || scope === "channel:read:goals" || scope === "channel:read:charity");
+
+  async function save(next: AlertDefinition[]): Promise<void> {
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await api()!.saveEventAlerts({ ...screen, migratedThankYous: true, alerts: next });
+      onChange(saved);
+      setDrafts(saved.alerts);
+    } catch (err) {
+      setError(plainIpcError(err, "Could not save alerts."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function patch(kind: string, update: Partial<AlertDefinition>, persist = false): void {
+    const next = drafts.map((alert) => (alert.kind === kind ? { ...alert, ...update } : alert));
+    setDrafts(next);
+    if (persist) void save(next);
+  }
+
+  return (
+    <section className="panel">
+      <h2>Alerts</h2>
+      <p className="form-note">
+        Each event can show a picture or video, play a sound, and optionally be read aloud. Alerts and other speech take turns, so they do not talk over each other. The spoken line starts with the alert. The next alert waits until both are finished. Channel-point redeems stay on Channel points. The on-screen words use the Alerts font from the Overlay page. Nothing here ships with art or a sound.
+      </p>
+      {needsLogin ? <p className="form-error">Log in again under Settings so Hype Train, goal, and charity alerts can arrive. Chat still works.</p> : null}
+      {error ? <p className="form-error">{error}</p> : null}
+      {drafts.map((alert) => (
+        <details key={alert.kind} className="more-disclosure">
+          <summary>{ALERT_KIND_LABELS[alert.kind]}{alert.enabled ? "" : " (off)"}</summary>
+          <CheckRow checked={alert.enabled} disabled={busy} onChange={(enabled) => patch(alert.kind, { enabled }, true)}>
+            Enabled
+          </CheckRow>
+          <label>
+            On-screen text
+            <input value={alert.template} onChange={(event) => patch(alert.kind, { template: event.target.value })} />
+          </label>
+          <p className="form-note">{ALERT_PLACEHOLDERS}</p>
+          <label>
+            Seconds
+            <input
+              value={String(Math.round(alert.durationMs / 1000))}
+              inputMode="numeric"
+              onChange={(event) => patch(alert.kind, { durationMs: Math.min(30, Math.max(1, Number(event.target.value.replace(/[^\d]/g, "")) || 1)) * 1000 })}
+            />
+          </label>
+          <label>
+            Volume {Math.round(alert.volume * 100)}
+            <input type="range" min={0} max={100} value={Math.round(alert.volume * 100)} onChange={(event) => patch(alert.kind, { volume: Number(event.target.value) / 100 })} />
+          </label>
+          <label>
+            Picture or video
+            <span className="file-row">
+              <input value={alert.visualPath} placeholder="Image, gif, or webm" onChange={(event) => patch(alert.kind, { visualPath: event.target.value })} />
+              <button type="button" className="ghost" onClick={() => void pick("clip", (visualPath) => patch(alert.kind, { visualPath }))}>Browse</button>
+            </span>
+          </label>
+          <label>
+            Sound
+            <span className="file-row">
+              <input value={alert.soundPath} placeholder="Played with the picture" onChange={(event) => patch(alert.kind, { soundPath: event.target.value })} />
+              <button type="button" className="ghost" onClick={() => void pick("sound", (soundPath) => patch(alert.kind, { soundPath }))}>Browse</button>
+            </span>
+          </label>
+          <CheckRow checked={alert.fade} disabled={busy} onChange={(fade) => patch(alert.kind, { fade })}>
+            Fade in and out
+          </CheckRow>
+          {alertUsesMinimum(alert.kind) ? (
+            <label>
+              Minimum {alert.kind === "cheer" ? "bits" : "amount"}
+              <input
+                value={alert.minAmount == null ? "" : String(alert.minAmount)}
+                placeholder="Blank matches any amount"
+                inputMode="numeric"
+                onChange={(event) => {
+                  const digits = event.target.value.replace(/[^\d]/g, "");
+                  patch(alert.kind, { minAmount: digits ? Number(digits) : null });
+                }}
+              />
+            </label>
+          ) : null}
+          {alert.kind === "gift" ? (
+            <label>
+              Group gifts within seconds
+              <input value={String(alert.giftWindowSec)} inputMode="numeric" onChange={(event) => patch(alert.kind, { giftWindowSec: Number(event.target.value.replace(/[^\d]/g, "")) || 1 })} />
+            </label>
+          ) : null}
+          {alert.kind === "raid" ? (
+            <label>
+              Wait seconds before the raid alert
+              <input value={String(alert.raidDelaySec)} inputMode="numeric" onChange={(event) => patch(alert.kind, { raidDelaySec: Number(event.target.value.replace(/[^\d]/g, "")) || 0 })} />
+            </label>
+          ) : null}
+          <fieldset>
+            <legend>Platforms</legend>
+            {(["twitch", "youtube", "kick"] as const).map((id) => (
+              <CheckRow key={id} checked={alert.platforms[id]} disabled={busy} onChange={(checked) => patch(alert.kind, { platforms: { ...alert.platforms, [id]: checked } })}>
+                {id === "twitch" ? "Twitch" : id === "youtube" ? "YouTube" : "Kick"}
+              </CheckRow>
+            ))}
+          </fieldset>
+          <CheckRow checked={alert.speak} disabled={busy} onChange={(speak) => patch(alert.kind, { speak })}>
+            Speak with the alert
+          </CheckRow>
+          <label>
+            Spoken line
+            <input value={alert.speakTemplate} onChange={(event) => patch(alert.kind, { speakTemplate: event.target.value })} />
+          </label>
+          <p className="form-note">A YouTube membership is not a subscription. Raid alerts ignore a raid that is ending and a raid shared from another channel.</p>
+          <div className="form-actions">
+            <button type="button" className="primary" disabled={busy} onClick={() => void save(drafts)}>Save</button>
+            <button
+              type="button"
+              className="ghost"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                setError("");
+                void api()!.testEventAlert(alert).then(
+                  () => setBusy(false),
+                  (err: unknown) => {
+                    setError(plainIpcError(err, "Could not play the test alert."));
+                    setBusy(false);
+                  },
+                );
+              }}
+            >
+              Send test alert
+            </button>
+          </div>
+        </details>
+      ))}
+    </section>
+  );
+
+  function pick(kind: "clip" | "sound", apply: (path: string) => void): void {
+    void api()?.pickMediaFile(kind).then((file) => {
+      if (file) apply(file);
+    }).catch((err: unknown) => setError(plainIpcError(err, "Could not open a file.")));
+  }
+}

@@ -89,8 +89,8 @@ function layoutShellStyle(width: number, height: number, editor: boolean): strin
     : "";
   return `<style id="layout-shell">
     html, body { width: ${w}px; height: ${h}px; pointer-events: none; }
-    body > video:not(#tts-clip), body > img, body > .action-caption { z-index: var(--alerts-z, 2); }
-    body.alerts-hidden > video:not(#tts-clip), body.alerts-hidden > img, body.alerts-hidden > .action-caption { visibility: hidden; }
+    body > video:not(#tts-clip), body > img, body > .action-caption, body > .stream-alert { z-index: var(--alerts-z, 2); }
+    body.alerts-hidden > video:not(#tts-clip), body.alerts-hidden > img, body.alerts-hidden > .action-caption, body.alerts-hidden > .stream-alert { visibility: hidden; }
     #chat-frame, #speech-frame, #layout-widgets { pointer-events: none; overflow: hidden; background: transparent; border: 0; }
     #layout-widgets { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
     #tts-clip { z-index: 4; }

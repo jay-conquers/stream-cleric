@@ -60,6 +60,10 @@ export class ActionDeskService {
 
   constructor(private readonly deps: ActionDeskDeps) {}
 
+  offerEvent(event: import("../shared/stream-event").StreamEvent): void {
+    this.actionRunner().offerStream(event);
+  }
+
   offerChat(message: ChatMessage): void {
     if (!this.cheerActionOpen(message)) return;
     try {

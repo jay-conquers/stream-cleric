@@ -32,6 +32,15 @@ export const CHATTER_SCOPE = "moderator:read:chatters";
  */
 export const BITS_READ_SCOPE = "bits:read";
 
+/** EventSub channel.hype_train.begin and channel.hype_train.progress, version 2. */
+export const HYPE_TRAIN_SCOPE = "channel:read:hype_train";
+
+/** EventSub channel.goal.begin and channel.goal.end, version 1. */
+export const GOALS_SCOPE = "channel:read:goals";
+
+/** EventSub channel.charity_campaign.donate, version 1. */
+export const CHARITY_SCOPE = "channel:read:charity";
+
 export const REQUIRED_SCOPES = [
   "chat:read",
   "chat:edit",
@@ -42,6 +51,9 @@ export const REQUIRED_SCOPES = [
   "channel:manage:redemptions",
   "moderator:read:followers",
   BITS_READ_SCOPE,
+  HYPE_TRAIN_SCOPE,
+  GOALS_SCOPE,
+  CHARITY_SCOPE,
   CHATTER_SCOPE,
   ...MODERATE_MANAGE_SCOPES,
   ...MODERATE_READ_SCOPES,

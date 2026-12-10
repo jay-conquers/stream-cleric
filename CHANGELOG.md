@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Alerts is a page under On stream. Each follow, sub, resub, gifted sub, raid, cheer, Super Chat, Super Sticker, YouTube membership, gifted membership, Hype Train, goal, and charity donation can show text, a picture or video, a separate sound, and an optional spoken line. Alerts and other speech take turns. Existing thank-you lines for those events were copied onto the matching alert. Channel-point redeems stay on Channel points. The app does not ship art, fonts, or sounds. Hype Train, goals, and charity ask you to log in again if the Twitch permission is missing.
+
 ## 0.26.0
 
 Dec 9, 2026. Chat polls, shoutout clips at one loudness, and clickable links from the broadcaster and mods.

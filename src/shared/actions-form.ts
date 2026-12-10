@@ -30,6 +30,11 @@ export const ACTION_KIND_LABELS: Record<StreamEventKind, string> = {
   "stream.offline": "Stream ended",
   "chat.command": "Chat command",
   tip: "Tip",
+  "hype-train-begin": "Hype Train started",
+  "hype-train-record": "Hype Train record",
+  "goal-begin": "Goal started",
+  "goal-end": "Goal reached",
+  charity: "Charity donation",
 };
 
 export interface EditorStep {
