@@ -2,12 +2,17 @@
 
 ## Unreleased
 
-- Polls is a page under On stream. Type a question and two or more options, pick 30 seconds, 1 minute, 2 minutes, 5 minutes, or a custom time, and start. Viewers vote with !a, !b, and so on in Twitch, YouTube, and Kick chat. One person gets one vote and can change it. The page shows the counts, the percentages, and a countdown, and it can end the poll early or cancel it. A tie names every option that landed on the top count. Recent polls can be run again.
-- Announce in chat starts on. The bot account posts one message when a poll starts and one when it ends, when a bot account is connected.
+## 0.26.0
+
+Dec 9, 2026. Chat polls, shoutout clips at one loudness, and clickable links from the broadcaster and mods.
+
+- Polls is a page under On stream. Type a question and two or more options, up to eight, lettered A through H. Pick 30 seconds, 1 minute, 2 minutes, 5 minutes, or a custom time from 5 seconds to 60 minutes, and press Start. Viewers vote with `!a`, `!b`, and so on through `!h` in Twitch, YouTube, and Kick chat. The command is the whole message. One person gets one vote and can change it. A letter this poll does not have, and any vote after the poll ends, is ignored. The page shows the counts, the percentages, and a countdown. End poll closes voting and shows the winner. Cancel discards the poll. A tie names every option that landed on the top count. Recent polls can be run again. Only one poll runs at a time.
+- Announce in chat starts on. The bot account posts one message when a poll starts and one when it ends, when a bot account is connected. Cancel does not announce. A missing bot account does not stop the poll.
 - Add Poll in the overlay editor to place the card. Each layout keeps its own spot. Until then the card sits at the bottom center of the one overlay, then shows the winner for a few seconds and hides.
-- Shoutout and raid clips are leveled to one loudness while they play. Level clip loudness starts on. The Shoutout clips slider on Overlay still sets how loud that is, and the same switch is under Bot, Shoutouts. If leveling cannot run, the clip plays at the slider. The official Twitch player cannot use it.
-- Shoutout clip size and position are under Bot, Shoutouts: Default spot, Large centered, Corner, and Full screen, plus X, Y, Width, and Height. With the layout editor on, those controls move the Shoutout clip widget on the open layout, so each OBS scene can keep its own spot. Drag that widget on the overlay canvas to place it by hand. Until a spot is chosen, the clip stays at the top center.
-- A link from the broadcaster or a moderator in Twitch chat is clickable in Stream Cleric's chat and opens in the browser. Links from everyone else stay plain text. The OBS chat overlay does not make links clickable.
+- Shoutout and raid clips played as clean video are leveled to one loudness while they play. Level clip loudness starts on. The Shoutout clips slider on Overlay still sets how loud that is, and the same switch is under Bot, Shoutouts. If leveling cannot run, the clip plays at the slider. The official Twitch player cannot use it.
+- Clip size and position is under Bot, Shoutouts: Default spot, Large centered, Corner, and Full screen, plus X, Y, Width, and Height. With the layout editor on, those controls move the Shoutout clip widget on the open layout, so each OBS scene can keep its own spot. Drag that widget on the overlay canvas to place it by hand. Until a spot is chosen, the clip stays at the top center.
+- A link from the broadcaster or a moderator in Twitch chat is clickable in Stream Cleric's chat and opens in the browser. Only http and https are opened. Links from everyone else stay plain text. The OBS chat overlay does not make links clickable.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.26.0`. An Intel Mac build is not produced.
 
 ## 0.25.0
 

@@ -231,7 +231,7 @@ npm run build:win
 npm run build:mac
 ```
 
-`npm run lint` checks the TypeScript, React, and Electron sources for problems typecheck does not catch. `npm run build:appimage` writes `release/StreamCleric-0.25.0.AppImage` on Linux. `npm run build:win` packages the unsigned x64 NSIS installer on Windows. `npm run build:mac` packages the unsigned Apple Silicon DMG on macOS. `npm run dev` starts Vite and Electron from source. Tests do not contact Twitch, YouTube, or Kick.
+`npm run lint` checks the TypeScript, React, and Electron sources for problems typecheck does not catch. `npm run build:appimage` writes `release/StreamCleric-0.26.0.AppImage` on Linux. `npm run build:win` packages the unsigned x64 NSIS installer on Windows. `npm run build:mac` packages the unsigned Apple Silicon DMG on macOS. `npm run dev` starts Vite and Electron from source. Tests do not contact Twitch, YouTube, or Kick.
 
 After an AppImage build, `./scripts/install-local.sh` copies it to `~/Applications/StreamCleric.AppImage` and writes `stream-cleric.desktop`.
 
