@@ -28,6 +28,10 @@ interface AlertJob {
   id?: string;
   rewardId?: string;
   media?: string;
+  visual?: string;
+  visualClip?: string;
+  soundClip?: string;
+  fade?: boolean;
   volume?: unknown;
   box?: AlertBox | null;
   maxDurationMs?: number;
@@ -76,13 +80,50 @@ const actionCaption = document.createElement("div");
 actionCaption.className = "action-caption";
 var alertFontId = "";
 var alertSmoothing = true;
+var streamCaption: HTMLElement | null = null;
 function paintAlertCaption(): void {
   scPaint(actionCaption, alertFontId, 42, alertSmoothing, 42);
   actionCaption.style.fontWeight = "600";
   actionCaption.style.textAlign = "center";
+  if (!streamCaption) return;
+  scPaint(streamCaption, alertFontId, 42, alertSmoothing, 42);
+  streamCaption.style.fontWeight = "600";
+  streamCaption.style.textAlign = "center";
 }
 const timerAudio = document.createElement("audio");
-document.body.append(video, image, audio, actionAudio, actionImage, actionVideo, actionCaption, timerAudio);
+const streamAlert = document.createElement("div");
+streamAlert.className = "stream-alert";
+streamAlert.style.position = "absolute";
+streamAlert.style.left = "50%";
+streamAlert.style.top = "12%";
+streamAlert.style.width = "640px";
+streamAlert.style.maxWidth = "80%";
+streamAlert.style.transform = "translateX(-50%)";
+streamAlert.style.textAlign = "center";
+streamAlert.style.opacity = "0";
+streamAlert.style.zIndex = "3";
+streamAlert.style.display = "none";
+const streamVisual = document.createElement("img");
+streamVisual.alt = "";
+streamVisual.style.width = "100%";
+streamVisual.style.maxHeight = "480px";
+streamVisual.style.objectFit = "contain";
+const streamVideo = document.createElement("video");
+streamVideo.playsInline = true;
+streamVideo.style.width = "100%";
+streamVideo.style.maxHeight = "480px";
+streamVideo.style.objectFit = "contain";
+const streamAudio = document.createElement("audio");
+const streamText = document.createElement("div");
+streamCaption = streamText;
+streamText.className = "stream-alert-text";
+streamText.style.color = "#fff";
+streamText.style.fontWeight = "600";
+streamText.style.marginTop = "12px";
+streamText.style.textShadow = "0 2px 6px #000";
+streamAlert.append(streamVisual, streamVideo, streamText, streamAudio);
+document.body.append(video, image, audio, actionAudio, actionImage, actionVideo, actionCaption, timerAudio, streamAlert);
+paintAlertCaption();
 let jobId = "";
 let cutoff = 0;
 let reloading = false;
@@ -296,6 +337,65 @@ function playActionSound(message: AlertMessage | null | undefined): void {
   enqueueAction({ type: "action-sound", media: "audio", id: message.id, volume: message.volume, durationMs: 30000 });
 }
 
+var streamToken = 0;
+var streamTimer = 0;
+
+function hideStreamAlert(): void {
+  clearTimeout(streamTimer);
+  streamVisual.removeAttribute("src");
+  streamVideo.pause();
+  streamVideo.removeAttribute("src");
+  streamAudio.pause();
+  streamAudio.removeAttribute("src");
+  streamText.textContent = "";
+  streamAlert.style.display = "none";
+  streamAlert.style.opacity = "0";
+  window.__scStreamAlertBusy = false;
+}
+
+function showStreamAlert(message: AlertJob | null | undefined): void {
+  if (!message) return;
+  streamToken += 1;
+  var token = streamToken;
+  hideStreamAlert();
+  window.__scStreamAlertBusy = true;
+  streamAlert.style.display = "block";
+  streamText.textContent = typeof message.text === "string" ? message.text : (typeof message.title === "string" ? message.title : "");
+  var fade = message.fade !== false;
+  streamAlert.style.transition = fade ? "opacity 0.25s ease" : "none";
+  streamAlert.style.opacity = "0";
+  var clip = typeof message.visualClip === "string" ? message.visualClip : "";
+  var sound = typeof message.soundClip === "string" ? message.soundClip : "";
+  if (/^[a-f0-9]{32}$/.test(clip)) {
+    var el = message.visual === "video" ? streamVideo : streamVisual;
+    el.src = scTokenClipPath + clip;
+    if (message.visual === "video") {
+      setMixedVolume(streamVideo, message.volume);
+      streamVideo.play().catch(function () {});
+    }
+  }
+  if (/^[a-f0-9]{32}$/.test(sound)) {
+    setMixedVolume(streamAudio, message.volume);
+    streamAudio.src = scTokenClipPath + sound;
+    streamAudio.play().catch(function () {});
+  }
+  if (fade) {
+    requestAnimationFrame(function () {
+      if (token === streamToken) streamAlert.style.opacity = "1";
+    });
+  } else {
+    streamAlert.style.opacity = "1";
+  }
+  var duration = Math.max(1000, Math.min(30000, Number(message.durationMs) || 6000));
+  streamTimer = setTimeout(function () {
+    if (token !== streamToken) return;
+    streamAlert.style.opacity = "0";
+    setTimeout(function () {
+      if (token === streamToken) hideStreamAlert();
+    }, fade ? 250 : 0);
+  }, duration) as unknown as number;
+}
+
 function playOverlayAlert(message: AlertJob | null | undefined): void {
   if (!message) return;
   enqueueAction(message);
@@ -397,6 +497,7 @@ function connectWithClips(): void {
     if (message.type === "alert-play" && message.job) play(message.job);
     if (message.type === "action-sound") playActionSound(message);
     if (message.type === "overlay-alert") playOverlayAlert(message as AlertJob);
+    if (message.type === "stream-alert") showStreamAlert(message as AlertJob);
     if (message.type === "overlay-alert-skip" && actionBusy) nextAction();
     if (message.type === "overlay-alert-clear") {
       actionQueue = [];

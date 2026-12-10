@@ -43,6 +43,8 @@ import { buildChatOverlayPage } from "../chat/page";
 import type { AppContext, StageModule } from "./types";
 import { TtsClient } from "../tts/client";
 import { BuiltinSpeech } from "../tts/builtin";
+import { EventAlerts } from "../event-alerts";
+import { PresentationLock } from "../../shared/presentation-lock";
 import type { AskClip } from "../ask-service";
 import { fontCatalogBody, FontLibrary, serveInstalledFont } from "../font-library";
 import { ttsSettingsPath } from "../tts/settings-file";
@@ -75,6 +77,8 @@ export class ChatOverlayEngine {
   private shortcutSupported = true;
   private readonly tts: TtsClient;
   private readonly speech: BuiltinSpeech;
+  private readonly presentation = new PresentationLock();
+  readonly eventAlerts: EventAlerts;
   private readonly fonts: FontLibrary;
   private readonly library: TtsLibrary;
   private readonly clips = new Map<string, Buffer>();
@@ -118,7 +122,17 @@ export class ChatOverlayEngine {
       },
       playLocal: (deviceId, wav) => this.ctx.emit({ type: "tts-play-local", deviceId, wavBase64: wav.toString("base64") }),
       audioPath: (id) => overlayAsset("", `/overlay/tts-audio/${id}`),
-    }, () => Date.now(), ctx.log);
+    }, () => Date.now(), ctx.log, undefined, this.presentation);
+    this.eventAlerts = new EventAlerts({
+      dir: path.dirname(ctx.settings.file),
+      media: ctx.host.media,
+      lock: this.presentation,
+      speech: this.speech,
+      holdClip: (bytes, mime) => ctx.host.clips.hold(bytes, mime),
+      registerClips: () => ctx.host.clips.register(ctx.server),
+      broadcast: (event) => ctx.server.broadcast(event, "/ws/alerts"),
+      log: ctx.log,
+    });
     this.layouts = new OverlayLayouts({
       dir: path.dirname(ctx.settings.file),
       guard: ctx.host.files,

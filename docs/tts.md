@@ -61,11 +61,11 @@ The first time built-in speech is turned on, the app downloads the official Pipe
 
 New installs use built-in speech. If an external service was already chosen, the Speech page offers a one-time switch.
 
-Thank-you lines are each off until selected. Each line has its own wording and Twitch, YouTube, and Kick switches. A YouTube membership is not a new subscriber. The live chat feed does not include a free new-subscriber event, so that line is not read. A channel-point reward can be set to Read with TTS so the viewer's text input is spoken. The same step is available on an action.
+Follows, subscriptions, gifted subs, raids, cheers, and Super Chats are spoken from the Alerts page, together with the on-screen alert. See [alerts.md](alerts.md). A YouTube membership is not a new subscriber. The live chat feed does not include a free new-subscriber event. A channel-point reward can be set to Read with TTS so the viewer's text input is spoken. The same step is available on an action.
 
 ## Thank-you lines
 
-Turn on thank-you lines to read a follow, subscription, raid, cheer, channel-point redeem, or Super Chat. A minimum of 0 reads every cheer or Super Chat. Gifted subs from the same person within a few seconds are one line. A YouTube membership is not read. The subscriber's message is optional.
+Stream start, stream end, and channel-point lines stay on the Speech page. Each is off until selected. Follows, subscriptions, gifted subs, raids, cheers, and Super Chats moved to Alerts. Lines that were already turned on were copied there, including the minimum, the gift window, and the raid delay.
 
 ## Shoutout clips
 

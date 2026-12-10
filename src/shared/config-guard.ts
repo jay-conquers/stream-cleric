@@ -235,6 +235,8 @@ function label(file: string): string {
       return "the YouTube login (youtube-tokens.json)";
     case "actions.json":
       return "actions (actions.json)";
+    case "alerts.json":
+      return "alerts (alerts.json)";
     case "sound-timers.json":
       return "sound timers (sound-timers.json)";
     case "overlay-audio.json":

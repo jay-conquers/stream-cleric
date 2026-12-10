@@ -7,6 +7,7 @@ import type { RedeemSnapshot } from "../shared/redeems";
 import type { KickDeskState } from "../shared/kick/desk-state";
 import type { YoutubeDeskState } from "../shared/youtube/desk-state";
 import type { ActionsScreen } from "../shared/api";
+import type { AlertsFile } from "../shared/alerts";
 import type { SoundTimersSnapshot } from "../shared/sound-timers";
 import type { PollScreen } from "../shared/polls";
 import type { UpdateScreen } from "../shared/app-update";
@@ -18,6 +19,7 @@ import { ChatOverlayView } from "./components/ChatOverlayView";
 import { Composer } from "./components/Composer";
 import { LoginDialog } from "./components/LoginDialog";
 import { ActionsView } from "./components/ActionsView";
+import { EventAlertsView } from "./components/EventAlertsView";
 import { plainIpcError } from "../shared/actions-form";
 import { RedeemsView } from "./components/RedeemsView";
 import { SettingsView } from "./components/SettingsView";
@@ -88,6 +90,7 @@ export function App() {
   const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | null>(null);
   const [fileNotices, setFileNotices] = useState<string[]>([]);
   const [actions, setActions] = useState<ActionsScreen | null>(null);
+  const [eventAlerts, setEventAlerts] = useState<AlertsFile | null>(null);
   const [soundTimers, setSoundTimers] = useState<SoundTimersSnapshot | null>(null);
   const [polls, setPolls] = useState<PollScreen | null>(null);
   const [modLog, setModLog] = useState<ModAction[]>([]);
@@ -146,6 +149,7 @@ export function App() {
       else if (event.type === "tts-play-local") void playLocalWav(event.wavBase64, event.deviceId);
       else if (event.type === "sound-timers") setSoundTimers(event.soundTimers);
       else if (event.type === "polls") setPolls(event.screen);
+      else if (event.type === "event-alerts") setEventAlerts(event.screen);
       else if (event.type === "sound-timer-play") void playSoundTimerClip(event);
       else if (event.type === "sound-timer-stop") stopSoundTimerClip();
       else if (event.type === "app-update") setUpdateScreen(event.screen);
@@ -175,6 +179,7 @@ export function App() {
         setFileNotices(snap.fileNotices ?? []);
         setReady(true);
         void bridge.actionsState?.().then(setActions).catch(() => undefined);
+        void bridge.eventAlerts?.().then((screen) => { if (screen) setEventAlerts(screen); }).catch(() => undefined);
         void bridge.pollsState().then(setPolls).catch(() => undefined);
         void bridge.updateScreen().then(setUpdateScreen).catch(() => undefined);
         live = true;
@@ -609,6 +614,8 @@ export function App() {
             })();
           }}
         />
+      ) : shownView === "event-alerts" && eventAlerts ? (
+        <EventAlertsView screen={eventAlerts} missingScopes={auth.missingScopes} onChange={setEventAlerts} />
       ) : shownView === "actions" && actions ? (
         <ActionsView state={actions} overlayCount={redeems?.overlayCount ?? 0} overlayUrl={redeems?.overlayUrl || status.overlay.urls.alerts} alertVolume={redeems?.alertVolume ?? 1} onChange={setActions} onOpenAlerts={setView} />
       ) : shownView === "redeems" && redeems ? (

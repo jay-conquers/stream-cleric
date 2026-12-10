@@ -1,4 +1,5 @@
 import { registerActionIpc } from "./action-rules";
+import { registerEventAlertIpc } from "./event-alerts";
 import { registerAccountIpc } from "./accounts";
 import { registerAskIpc } from "./ask";
 import { registerBotIpc } from "./bot";
@@ -20,6 +21,7 @@ export function registerWindowIpc(deps: WindowIpc): void {
   registerChatIpc(deps);
   registerStreamIpc(deps);
   registerActionIpc(deps);
+  registerEventAlertIpc(deps);
   registerRedeemIpc(deps);
   registerSoundIpc(deps);
   registerOverlayIpc(deps);

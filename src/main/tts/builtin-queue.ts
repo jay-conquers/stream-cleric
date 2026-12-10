@@ -19,6 +19,9 @@ export interface SpokenLine {
     cardY: number;
     onDone?: () => void;
   };
+  /** Spoken with the alert that already holds the playback lock. The speech card stays hidden. */
+  withAlert?: boolean;
+  onDone?: () => void;
 }
 
 /**
@@ -40,7 +43,7 @@ export class BuiltinQueue {
 
   constructor(private readonly settings: () => BuiltinTtsSettings) {}
 
-  offer(input: { platform: string; user: string; text: string; exempt?: boolean; alert?: boolean }, nowMs: number): { ok: true; id: string } | { ok: false; reason: string } {
+  offer(input: { platform: string; user: string; text: string; exempt?: boolean; alert?: boolean; withAlert?: boolean; onDone?: () => void }, nowMs: number): { ok: true; id: string } | { ok: false; reason: string } {
     this.dropOld(nowMs);
     const settings = this.settings();
     const userKey = input.user.trim().toLowerCase();
@@ -73,6 +76,8 @@ export class BuiltinQueue {
       text: screened.text,
       display: screened.display,
       at: nowMs,
+      withAlert: input.withAlert === true,
+      onDone: input.onDone,
     };
     if (userKey) this.lastUserAt.set(userKey, nowMs);
     this.stats.accepted += 1;
@@ -98,6 +103,18 @@ export class BuiltinQueue {
     this.queue.push(line);
     this.pump();
     return line.id;
+  }
+
+  /** Pull alert-speech callbacks before the queue is wiped, so a clear still frees the alert. */
+  claimLineDones(): Array<() => void> {
+    const lines = [this.current, ...this.queue, ...this.pending];
+    const dones: Array<() => void> = [];
+    for (const line of lines) {
+      if (!line?.onDone) continue;
+      dones.push(line.onDone);
+      line.onDone = undefined;
+    }
+    return dones;
   }
 
   /** Pull Ask completion callbacks before the queue is wiped, so a clear still frees the next answer. */

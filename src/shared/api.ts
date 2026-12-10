@@ -15,6 +15,7 @@ import type { FeedToggles } from "./feed-toggles";
 import type { SendTargets } from "./send-targets";
 import type { ChatAlertSettings } from "./chat-alert";
 import type { EditorRule } from "./actions-form";
+import type { AlertDefinition, AlertsFile } from "./alerts";
 import type { TabSettings } from "./desk-tabs";
 import type { SoundTimerInput, SoundTimersSnapshot } from "./sound-timers";
 import type { ShoutoutClipSettings, ShoutoutClipState } from "./shoutout-play";
@@ -127,6 +128,9 @@ export interface StreamClericApi {
   clearAlerts(): Promise<RedeemSnapshot>;
   pickMediaFile(kind: "video" | "sound" | "image" | "clip" | "piper" | "voice" | "font"): Promise<string | null>;
   actionsState(): Promise<ActionsScreen>;
+  eventAlerts(): Promise<AlertsFile | null>;
+  saveEventAlerts(file: AlertsFile): Promise<AlertsFile>;
+  testEventAlert(draft: AlertDefinition): Promise<void>;
   actionsSetEnabled(enabled: boolean): Promise<ActionsScreen>;
   actionsSave(rules: EditorRule[]): Promise<ActionsScreen>;
   actionsPanic(): Promise<ActionsScreen>;

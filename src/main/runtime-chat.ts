@@ -1,6 +1,7 @@
 import path from "node:path";
 import { CHEER_DEDUPE_MS, cheerDedupeKey, noticeEnabled, placeNotice, shouldThankNotice } from "../shared/feed-toggles";
 import { indexChannelEmotes } from "../shared/twitch-emotes";
+import { thankYouMovedToAlerts } from "../shared/alerts";
 import { shouldPlayChatAlert, type AlertIdentity } from "../shared/chat-alert";
 import type { MentionRoster } from "../shared/mentions";
 import { isPlatformEnabled, type PlatformSelection } from "../shared/platform/selection";
@@ -298,13 +299,17 @@ export class RuntimeChat extends RuntimeCore {
     const feed = this.settings.load().feed;
     if (message.noticeKind && !noticeEnabled(feed, message.noticeKind)) {
       this.actionDesk.offerChat(message);
+      this.host.chat?.eventAlerts.offerChat(message);
       return;
     }
     const placed = placeNotice(this.bus.messages, message);
     if (placed.action === "drop") return;
     this.polls.offer(placed.message);
     const askOwns = this.ask.owns(placed.message);
-    if (!askOwns) this.actionDesk.offerChat(placed.message);
+    if (!askOwns) {
+      this.actionDesk.offerChat(placed.message);
+      this.host.chat?.eventAlerts.offerChat(placed.message);
+    }
     for (const segment of placed.message.segments) {
       if (segment.type === "emote") this.emoteImages.prefetch(segment.url);
     }
@@ -387,6 +392,7 @@ export class RuntimeChat extends RuntimeCore {
 
   /** Thank-you lines for the built-in voice. Gifted subs from one person are grouped. */
   private speakNotice(message: ChatMessage): void {
+    if (message.noticeKind && thankYouMovedToAlerts(message.noticeKind)) return;
     const chat = this.host.chat;
     if (!chat || !message.noticeKind) return;
     const settings = chat.readTts();
@@ -824,6 +830,32 @@ export class RuntimeChat extends RuntimeCore {
 
   pollsRerun(id: string) {
     return this.polls.rerun(id);
+  }
+
+  protected override onAlertStreamEvent(event: import("../shared/stream-event").StreamEvent): void {
+    super.onAlertStreamEvent(event);
+    this.actionDesk.offerEvent(event);
+  }
+
+  eventAlertsScreen() {
+    return this.host.chat?.eventAlerts.screen() ?? null;
+  }
+
+  saveEventAlerts(value: unknown) {
+    const alerts = this.host.chat?.eventAlerts;
+    if (!alerts) return Promise.reject(new Error("Alerts are not ready yet."));
+    return alerts.save(value).then((screen) => {
+      this.notices.resync();
+      this.kick.syncActionEvents();
+      this.emit({ type: "event-alerts", screen });
+      return screen;
+    });
+  }
+
+  testEventAlert(draft: unknown): Promise<void> {
+    const alerts = this.host.chat?.eventAlerts;
+    if (!alerts) return Promise.reject(new Error("Alerts are not ready yet."));
+    return alerts.test(draft);
   }
 
 }

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import type { PresentationLock } from "../../shared/presentation-lock";
 import { readSpeakerMap, ttsOverlayVolume, type BuiltinTtsSettings } from "../../shared/tts-builtin";
 import { layoutFor } from "./card";
 import type { TtsState } from "../../shared/tts";
@@ -18,16 +19,20 @@ export interface TtsPlayback {
 export class BuiltinSpeech {
   readonly queue: BuiltinQueue;
   private settings: BuiltinTtsSettings;
+  private readonly synthesize: typeof synthesizeLine;
   private speakingId = "";
   private speakError = "";
+  private speechLockHeld = false;
 
   constructor(
     private readonly dir: string,
     private readonly playback: TtsPlayback,
     private readonly now: () => number = () => Date.now(),
     private readonly log: { info(message: string, extra?: Record<string, unknown>): void; error(message: string, extra?: Record<string, unknown>): void } | null = null,
-    private readonly synthesize: typeof synthesizeLine = synthesizeLine,
+    synthesize?: typeof synthesizeLine,
+    private readonly lock: PresentationLock | null = null,
   ) {
+    this.synthesize = synthesize ?? synthesizeLine;
     this.settings = loadTtsSettings(ttsSettingsPath(dir));
     this.queue = new BuiltinQueue(() => this.settings);
   }
@@ -70,7 +75,7 @@ export class BuiltinSpeech {
     return this.speakError;
   }
 
-  offer(input: { platform: string; user: string; text: string; exempt?: boolean; alert?: boolean }): { ok: true } | { ok: false; error: string } {
+  offer(input: { platform: string; user: string; text: string; exempt?: boolean; alert?: boolean; withAlert?: boolean; onDone?: () => void }): { ok: true } | { ok: false; error: string } {
     const result = this.queue.offer(input, this.now());
     if (!result.ok) return { ok: false, error: result.reason };
     this.kick();
@@ -85,18 +90,26 @@ export class BuiltinSpeech {
   }
 
   skip(): void {
-    const notify = this.queue.speaking()?.ask?.onDone;
+    const current = this.queue.speaking();
+    const notify = current?.ask?.onDone;
+    const done = current?.onDone;
+    if (current) current.onDone = undefined;
     this.speakingId = "";
+    this.releaseSpeechLock();
     this.queue.skip();
     notify?.();
+    done?.();
     this.kick();
   }
 
   clear(): void {
     const dones = this.queue.claimAskDones();
+    const lineDones = this.queue.claimLineDones();
     this.speakingId = "";
+    this.releaseSpeechLock();
     this.queue.clear();
     for (const done of dones) done();
+    for (const done of lineDones) done();
   }
 
   pause(): void {
@@ -155,13 +168,30 @@ export class BuiltinSpeech {
 
   private release(line: SpokenLine, ok: boolean, failure = ""): void {
     const notify = line.ask?.onDone;
+    const done = line.onDone;
     this.speakingId = "";
     this.queue.finished(line.id, ok, failure);
+    this.releaseSpeechLock();
     notify?.();
+    done?.();
     this.kick();
   }
 
+  private releaseSpeechLock(): void {
+    if (!this.speechLockHeld) return;
+    this.speechLockHeld = false;
+    this.lock?.release();
+  }
+
   private async speak(line: SpokenLine): Promise<void> {
+    if (!line.withAlert && this.lock) {
+      await this.lock.acquire("speech");
+      if (this.speakingId !== line.id) {
+        this.lock.release();
+        return;
+      }
+      this.speechLockHeld = true;
+    }
     const settings = this.clipSettings(line);
     let result: Awaited<ReturnType<typeof this.synthesize>>;
     try {
@@ -184,6 +214,7 @@ export class BuiltinSpeech {
     this.playback.holdWav(line.id, result.wav);
     const rev = Date.now();
     this.playback.broadcast({ type: "tts-font", id: settings.cardFontId, rev });
+    const card = { ...layoutFor(settings), rev };
     this.playback.broadcast({
       type: "tts-show",
       id: line.id,
@@ -192,7 +223,8 @@ export class BuiltinSpeech {
       text: line.display,
       audio: this.playback.audioPath(line.id),
       volume: ttsOverlayVolume(settings),
-      card: { ...layoutFor(settings), rev },
+      withAlert: line.withAlert === true,
+      card: line.withAlert ? { ...card, show: false } : card,
     });
     if (settings.outputDeviceId) this.playback.playLocal(settings.outputDeviceId, result.wav);
     const timer = setTimeout(() => this.done(line.id), settings.maxPlaySec * 1000);

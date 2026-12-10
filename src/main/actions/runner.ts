@@ -11,11 +11,10 @@ import {
   type ActionMemory,
   type ActionQueue,
 } from "../../shared/actions";
-import { cheerBits } from "../../shared/feed-toggles";
 import { readJson, writePrivateJson } from "../../shared/private-file";
 import { redactError } from "../../shared/redact";
 import { alertEventFrame, streamEventFrame, type EventSocketFrame } from "../../shared/event-frame";
-import { eventFromDeskLine, eventFromIrcCheer, eventFromRedeem, type StreamEvent } from "../../shared/stream-event";
+import { eventFromChatMessage, eventFromRedeem, type StreamEvent } from "../../shared/stream-event";
 import type { ChatMessage } from "../../shared/types";
 
 export interface RedeemOffer {
@@ -105,36 +104,7 @@ export class ActionRunner {
   }
 
   private eventFromChat(message: ChatMessage): StreamEvent | null {
-    const base = {
-      sourceId: message.id,
-      channel: message.channel,
-      text: message.plainText,
-      at: message.timestamp,
-      actor: { id: message.authorId, login: message.username, displayName: message.displayName },
-    };
-    if (message.noticeKind === "cheer" && message.platform === "twitch") {
-      const bits = cheerBits(message);
-      if (bits) return eventFromIrcCheer({ ...base, bits, anonymous: !message.authorId });
-    }
-    if (message.noticeKind === "raid") {
-      const viewers = /^(\d+) viewers$/.exec(message.amount ?? "");
-      return eventFromDeskLine({
-        ...base,
-        platform: message.platform,
-        noticeKind: "raid",
-        count: viewers ? Number(viewers[1]) : undefined,
-      });
-    }
-    if (message.noticeKind === "subgift") {
-      const gifts = /^(\d+)/.exec(message.amount ?? "");
-      return eventFromDeskLine({
-        ...base,
-        platform: message.platform,
-        noticeKind: "subgift",
-        count: gifts ? Number(gifts[1]) : undefined,
-      });
-    }
-    return eventFromDeskLine({ ...base, platform: message.platform, noticeKind: message.noticeKind });
+    return eventFromChatMessage(message);
   }
 
   private now(): number {

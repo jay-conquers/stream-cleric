@@ -254,6 +254,7 @@ export type AppEvent =
   | { seq: number; type: "app-update"; screen: UpdateScreen }
   | { seq: number; type: "optional-counts"; notices: OptionalCountNotices }
   | { seq: number; type: "actions"; screen: import("./api").ActionsScreen }
+  | { seq: number; type: "event-alerts"; screen: import("./alerts").AlertsFile }
   | { seq: number; type: "bot"; snapshot: import("./bot-snapshot").BotSnapshot }
   | { seq: number; type: "youtube-desk"; desk: import("./youtube/desk-state").YoutubeDeskState }
   | { seq: number; type: "overlay-screen"; screen: import("./overlay-layout").OverlayLayoutScreen }
