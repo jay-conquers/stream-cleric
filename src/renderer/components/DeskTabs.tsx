@@ -37,9 +37,10 @@ export function HideTabMenu({ x, y, onHide }: { x: number; y: number; onHide: ()
   );
 }
 
-const GROUPS: { id: string; label: string; ids: string[] }[] = [
+/** Top-bar groups, in bar order. A hideable tab missing from every group never gets a button. */
+export const GROUPS: { id: string; label: string; ids: string[] }[] = [
   { id: "chat", label: "Chat", ids: ["chat"] },
-  { id: "on-stream", label: "On stream", ids: ["redeems", "sound-timers", "polls", "overlay", "tts", "ask", "actions"] },
+  { id: "on-stream", label: "On stream", ids: ["redeems", "event-alerts", "sound-timers", "polls", "overlay", "tts", "ask", "actions"] },
   { id: "bot", label: "Bot", ids: ["bot"] },
   { id: "channel", label: "Channel", ids: ["stream"] },
 ];

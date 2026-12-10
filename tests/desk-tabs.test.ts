@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { SettingsStore } from "../src/main/settings";
-import { DeskTabs, HideTabMenu, TabPicker } from "../src/renderer/components/DeskTabs";
+import { DeskTabs, GROUPS, HideTabMenu, TabPicker } from "../src/renderer/components/DeskTabs";
 import { SettingsView } from "../src/renderer/components/SettingsView";
 import { overlayEndpoint } from "../src/shared/overlay-address";
 import type { AuthState, ConnectionStatus } from "../src/shared/types";
@@ -202,10 +202,12 @@ describe("desk tab window", () => {
     expect(open.indexOf('data-testid="desk-sub"')).toBeLessThan(open.indexOf('data-testid="desk-tab-redeems"'));
     expect(open).toContain('data-testid="desk-tab-redeems"');
     expect(open).toContain("Channel points");
+    expect(open).toContain("Alerts");
     expect(open).toContain("Background sounds");
     expect(open).toContain("Overlay");
     expect(open).toContain("Speech");
-    expect(open.indexOf('data-testid="desk-tab-redeems"')).toBeLessThan(open.indexOf('data-testid="desk-tab-sound-timers"'));
+    expect(open.indexOf('data-testid="desk-tab-redeems"')).toBeLessThan(open.indexOf('data-testid="desk-tab-event-alerts"'));
+    expect(open.indexOf('data-testid="desk-tab-event-alerts"')).toBeLessThan(open.indexOf('data-testid="desk-tab-sound-timers"'));
 
     const elsewhere = renderToStaticMarkup(
       createElement(DeskTabs, { view: "tts", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
@@ -283,6 +285,11 @@ describe("desk tab window", () => {
     expect(html).toMatch(/id="tab-chat"[^>]*checked/);
     expect(html).toMatch(/id="tab-chat"[^>]*disabled/);
     expect(html).toContain('id="tab-redeems"');
+    expect(html).toContain('id="tab-event-alerts"');
+    expect(html).toContain(">Alerts<");
+    const alerts = html.match(/id="tab-event-alerts"[^>]*/)?.[0] ?? "";
+    expect(alerts).toContain("checked");
+    expect(alerts).not.toContain("disabled");
     expect(html).toContain('id="tab-sound-timers"');
     expect(html).toContain("Background sounds");
     expect(html).toContain('id="tab-stream"');
@@ -323,6 +330,17 @@ describe("desk tab window", () => {
     expect(shown).toContain("Turn them off with Run actions under Settings, Chat.");
     expect(shown).not.toContain("under Alerts");
     expect(shown).not.toContain("Alerts tab");
+    expect(shown).toContain('id="tab-event-alerts"');
+    expect(shown).toContain(">Alerts<");
+  });
+
+  it("puts every hideable tab in a group, with Alerts after Channel points", () => {
+    const placed = GROUPS.flatMap((group) => group.ids);
+    for (const tab of DESK_TABS.filter((entry) => !entry.locked)) {
+      expect(placed, tab.id).toContain(tab.id);
+    }
+    const onStream = GROUPS.find((group) => group.id === "on-stream");
+    expect(onStream?.ids.slice(0, 3)).toEqual(["redeems", "event-alerts", "sound-timers"]);
   });
 });
 
