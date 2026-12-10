@@ -189,15 +189,16 @@ img { max-width: 100%; }
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  /* Same 14px inset as .topbar-main, packed to the end so this row meets the settings button. */
+  /* Same 14px inset as .topbar-main, packed to the end so this row meets the settings button.
+     Gap and padding stay tight so Alerts and the other On stream pages fit on one line at 760px. */
   justify-content: flex-end;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   padding: 0 14px 10px;
 }
 .desk-sub .text-button,
 .top-actions .text-button { white-space: nowrap; }
-.desk-sub .text-button { padding: 6px 6px; }
+.desk-sub .text-button { padding: 6px 4px; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; grid-area: brand; }
 .brand svg, .brand img { width: 26px; height: 26px; display: block; flex: none; object-fit: contain; }
 .brand-copy { min-width: 0; }
