@@ -55,7 +55,10 @@ function stampOf(file: string): string {
   const extras = ["fonts.ts", "shoutout.ts"]
     .map((name) => path.join(dir, name))
     .filter((item) => item !== file && fs.existsSync(item));
-  return [file, ...extras].map((item) => `${item}:${fs.statSync(item).mtimeMs}`).join("|");
+  const shared = ["clip-loudness.ts", "shoutout-box.ts"]
+    .map((name) => path.resolve(dir, "../shared", name))
+    .filter((item) => fs.existsSync(item));
+  return [file, ...extras, ...shared].map((item) => `${item}:${fs.statSync(item).mtimeMs}`).join("|");
 }
 
 function stripSourceComments(code: string): string {

@@ -198,7 +198,14 @@ describe("raid clips", () => {
       cooldownSec: 60,
       raidEnabled: false,
       raidMinViewers: 0,
+      normalizeLoudness: true,
+      placement: { kind: "default" },
     });
+    expect(normalizeShoutoutClips({ normalizeLoudness: false, placement: { kind: "box", x: 8, y: 12, width: 900, height: 500 } })).toMatchObject({
+      normalizeLoudness: false,
+      placement: { kind: "box", x: 8, y: 12, width: 900, height: 500 },
+    });
+    expect(normalizeShoutoutClips({ placement: { kind: "box", x: 1 } }).placement).toEqual({ kind: "default" });
     expect(normalizeShoutoutClips({ player: "official", choice: "latest", maxSeconds: 1, raidEnabled: true, raidMinViewers: 25 }).player).toBe("official");
     expect(normalizeShoutoutClips({ maxSeconds: 1 }).maxSeconds).toBe(5);
   });

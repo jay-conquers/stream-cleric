@@ -14,6 +14,7 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:update-restart",
     "app:update-auto",
     "app:open-external",
+    "app:open-chat-link",
     "app:always-on-top",
     "app:pick-media",
   ],
@@ -214,7 +215,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(155);
+    expect(seen.size).toBe(156);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

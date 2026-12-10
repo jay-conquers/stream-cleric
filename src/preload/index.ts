@@ -60,6 +60,7 @@ const api: StreamClericApi = {
   cancelLogin: () => invoke("app:cancel-login"),
   logout: () => invoke("app:logout"),
   openExternal: (url) => invoke("app:open-external", url),
+  openChatLink: (url) => invoke("app:open-chat-link", url),
   setAlwaysOnTop: (value) => invoke("app:always-on-top", value),
   refreshRedeems: () => invoke("app:redeems-refresh"),
   saveRedeem: (mapping) => invoke("app:redeems-save", mapping),

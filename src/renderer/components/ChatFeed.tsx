@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { showsAuthorName } from "../../shared/chat-author";
+import { chatLinksOpenable, splitChatLinks } from "../../shared/chat-link";
+import { api } from "../api";
 import { emptyFeedCopy, platformLabel, type PlatformSelection } from "../../shared/platform/selection";
 import type { DeskModerationAction, ModerationOffer } from "../../shared/moderation";
 import type { ChatMessage, EmoteSegment, Segment } from "../../shared/types";
@@ -191,7 +193,7 @@ function MessageRow({
           {message.amount && <span className="amount">{message.amount}</span>}
           <span className={`body${message.kind === "action" ? " action" : ""}`}>
             {message.segments.map((segment, index) => (
-              <SegmentView key={`${message.id}-${index}`} segment={segment} />
+              <SegmentView key={`${message.id}-${index}`} segment={segment} linkify={chatLinksOpenable(message)} />
             ))}
           </span>
         </div>
@@ -201,9 +203,33 @@ function MessageRow({
   );
 }
 
-function SegmentView({ segment }: { segment: Segment }) {
-  if (segment.type === "text") return <span>{segment.text}</span>;
-  return <EmoteImage segment={segment} />;
+function SegmentView({ segment, linkify }: { segment: Segment; linkify: boolean }) {
+  if (segment.type !== "text") return <EmoteImage segment={segment} />;
+  if (!linkify) return <span>{segment.text}</span>;
+  return (
+    <span>
+      {splitChatLinks(segment.text).map((piece, index) =>
+        piece.type === "link" ? <ChatLink key={index} href={piece.href} text={piece.text} /> : <span key={index}>{piece.text}</span>,
+      )}
+    </span>
+  );
+}
+
+function ChatLink({ href, text }: { href: string; text: string }) {
+  return (
+    <a
+      href={href}
+      className="chat-link"
+      data-testid="chat-link"
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        void api()?.openChatLink(href).catch(() => undefined);
+      }}
+    >
+      {text}
+    </a>
+  );
 }
 
 function EmoteImage({ segment }: { segment: EmoteSegment }) {
