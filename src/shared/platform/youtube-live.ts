@@ -9,7 +9,11 @@ import { createRepeatGate, YOUTUBE_REPEAT_LOG_MS } from "../repeat-gate";
  * liveBroadcasts.list costs 1 unit. This watch calls it only while actions are on,
  * at most once every 3 minutes, and stops while the session quota estimate is low
  * so chat, bans, and title edits keep their units.
- * The first successful list is a baseline. A stream that is already live does not fire.
+ * The first successful list is a baseline, including an empty list when nothing is live.
+ * A stream that is already live does not fire. A broadcast that appears on a later list does.
+ * A not-live error is that same quiet state: it is not logged, it does not back off, and the
+ * first one records that nothing is live so a later broadcast is noticed. After a baseline,
+ * that error keeps the last successful snapshot so one rejection does not announce an ending.
  */
 
 export const YOUTUBE_LIVE_POLL_MS = 180_000;
@@ -216,7 +220,7 @@ export class YoutubeLiveWatch {
         return;
       }
       this.paused = false;
-      const rows = await this.deps.list();
+      const rows = await this.readBroadcasts();
       if (this.stopped || generation !== this.generation) return;
       if (!this.deps.active()) {
         this.memory = emptyYoutubeLiveMemory();
@@ -239,10 +243,6 @@ export class YoutubeLiveWatch {
       delay = youtubeLivePollDelay({ remaining: safeRemaining(this.deps.remaining), paused: false, errors: 0 });
     } catch (err) {
       if (this.stopped || generation !== this.generation) return;
-      if (isYoutubeNotLive(err)) {
-        delay = youtubeLivePollDelay({ remaining: safeRemaining(this.deps.remaining), paused: false, errors: 0 });
-        return;
-      }
       const quota = isQuotaFailure(err);
       this.errors += 1;
       if (quota) this.paused = true;
@@ -265,6 +265,27 @@ export class YoutubeLiveWatch {
           this.arm(delay);
         }
       }
+    }
+  }
+
+  /**
+   * `null` means no YouTube account is connected. A not-live error becomes an empty list
+   * until the first baseline exists, then the last snapshot, so the poll stays on its normal timer.
+   */
+  private async readBroadcasts(): Promise<YoutubeLiveSnapshot[] | null> {
+    try {
+      return await this.deps.list();
+    } catch (err) {
+      if (!isYoutubeNotLive(err)) throw err;
+      if (!this.memory.seeded) return [];
+      return Object.entries(this.memory.live).map(([id, row]) => ({
+        id,
+        title: row.title,
+        channelId: row.channelId,
+        life: "live",
+        actualStartTime: row.startedAt,
+        actualEndTime: "",
+      }));
     }
   }
 

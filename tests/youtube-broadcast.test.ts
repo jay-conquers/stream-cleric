@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { YoutubeDataApi } from "../src/shared/platform/youtube-api";
+import { isYoutubeNotLive, YoutubeApiError, YoutubeDataApi, youtubeBroadcastListQuery } from "../src/shared/platform/youtube-api";
 import {
   buildYoutubeBroadcastTitleUpdate,
   pickEditableBroadcast,
@@ -69,7 +69,7 @@ describe("YouTube broadcast title", () => {
     expect(calls.map((call) => call.method)).toEqual(["GET", "PUT"]);
     expect(calls[0]?.url).toContain("id=abcdefghijk");
     expect(calls[0]?.url).toContain("part=snippet%2Cstatus%2CcontentDetails");
-    expect(calls[0]?.url).not.toContain("broadcastStatus");
+    expect(broadcastFilters(calls[0]?.url ?? "")).toEqual(["id"]);
     const sent = JSON.parse(calls[1]?.body ?? "{}") as { snippet: { title: string; description: string; scheduledStartTime: string } };
     expect(sent.snippet.title).toBe("New title");
     expect(sent.snippet.description).toBe("Keep this description.");
@@ -100,6 +100,7 @@ describe("YouTube broadcast title", () => {
     await api.updateLiveTitle("Renamed", "abcdefghijk");
     expect(calls.some((url) => url.includes("broadcastStatus=upcoming"))).toBe(false);
     expect(calls.filter((url) => url.includes("broadcastStatus=active") || url.includes("id=abcdefghijk")).length).toBe(2);
+    for (const url of calls) expect(broadcastFilters(url).length).toBeLessThanOrEqual(1);
   });
 
   it("falls through to upcoming when nothing is active", async () => {
@@ -120,6 +121,55 @@ describe("YouTube broadcast title", () => {
     expect(statuses).toEqual(["active", "upcoming", "id"]);
   });
 
+  it("lists active, upcoming, and one id with a single filter each", async () => {
+    expect(youtubeBroadcastListQuery({ broadcastStatus: "active" })).toEqual({ broadcastStatus: "active" });
+    expect(youtubeBroadcastListQuery({ broadcastStatus: "upcoming" })).toEqual({ broadcastStatus: "upcoming" });
+    expect(youtubeBroadcastListQuery({ id: "abcdefghijk" })).toEqual({ id: "abcdefghijk" });
+    const both = { id: "abcdefghijk", broadcastStatus: "active" } as unknown as Parameters<typeof youtubeBroadcastListQuery>[0];
+    expect(() => youtubeBroadcastListQuery(both)).toThrow(/exactly one/);
+    expect(() => youtubeBroadcastListQuery({ id: "   " })).toThrow(/exactly one/);
+    expect(isYoutubeNotLive(new YoutubeApiError(400, "invalidParameter", "Incompatible parameters specified in the request: broadcastStatus, mine"))).toBe(false);
+
+    const calls: { url: string; method: string }[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({ url, method });
+      if (method === "PUT") return json({ id: "upcomingid01" });
+      const params = new URL(url).searchParams;
+      expect(broadcastFilters(url)).toHaveLength(1);
+      if (params.get("id") === "abcdefghijk") return json({ items: [FETCHED] });
+      if (params.get("broadcastStatus") === "active") return json({ items: [] });
+      if (params.get("broadcastStatus") === "upcoming") {
+        return json({
+          items: [{ id: "upcomingid01", snippet: { title: "Later", description: "", scheduledStartTime: "2026-12-01T00:00:00Z" }, status: { lifeCycleStatus: "ready" } }],
+        });
+      }
+      return json({ error: { errors: [{ reason: "badRequest", message: "unexpected list" }] } }, 400);
+    };
+    const meter = new YoutubeQuotaMeter();
+    const api = new YoutubeDataApi({ token: async () => "token", fetchImpl, meter });
+    await expect(api.listOwnLiveBroadcasts()).resolves.toEqual([]);
+    await expect(api.listActiveBroadcast()).resolves.toBeNull();
+    await api.updateLiveTitle("Later renamed");
+    await api.updateLiveTitle("Known title", "abcdefghijk");
+    const gets = calls.filter((call) => call.method === "GET");
+    expect(gets.map((call) => broadcastFilters(call.url))).toEqual([
+      ["broadcastStatus"],
+      ["broadcastStatus"],
+      ["broadcastStatus"],
+      ["broadcastStatus"],
+      ["id"],
+    ]);
+    expect(gets.map((call) => new URL(call.url).searchParams.get("broadcastStatus"))).toEqual(["active", "active", "active", "upcoming", null]);
+    expect(gets.every((call) => new URL(call.url).searchParams.get("maxResults") === "10")).toBe(true);
+    expect(gets.every((call) => !new URL(call.url).searchParams.has("mine"))).toBe(true);
+    expect(new URL(gets[0]?.url ?? "https://www.googleapis.com").searchParams.get("part")).toBe("snippet,status");
+    expect(new URL(gets[2]?.url ?? "https://www.googleapis.com").searchParams.get("part")).toBe("snippet,status,contentDetails");
+    expect(calls.filter((call) => call.method === "PUT")).toHaveLength(2);
+    expect(meter.usedUnits).toBe(5 * YOUTUBE_QUOTA_COSTS.liveBroadcastsList + 2 * YOUTUBE_QUOTA_COSTS.liveBroadcastsUpdate);
+  });
+
   it("turns a missing broadcast scope into a re-login message and leaves a force-ssl login alone", () => {
     expect(youtubeBroadcastScopeMissing(["https://www.googleapis.com/auth/youtube.readonly"])).toBe(true);
     expect(youtubeTitleBlock({ loggedIn: true, scopes: ["https://www.googleapis.com/auth/youtube.readonly"] })).toBe(YOUTUBE_TITLE_RELOGIN);
@@ -138,6 +188,11 @@ describe("YouTube broadcast title", () => {
     await expect(api.updateLiveTitle("New title", "abcdefghijk")).rejects.toThrow(YOUTUBE_TITLE_RELOGIN);
   });
 });
+
+function broadcastFilters(url: string): string[] {
+  const params = new URL(url).searchParams;
+  return ["broadcastStatus", "id", "mine"].filter((key) => params.has(key));
+}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
