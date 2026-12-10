@@ -101,7 +101,7 @@ export class RuntimeCore {
     openExternal?: (url: string) => Promise<void>;
     fetchImpl?: typeof fetch;
   }) {
-    this.version = deps.version ?? "0.27.0";
+    this.version = deps.version ?? "0.27.1";
     this.fetchImpl = deps.fetchImpl ?? fetch;
     this.log = new Logger(path.join(deps.dir, "logs", brand.logFile));
     this.youtubeSend = youtubeDesk(deps.dir, { log: this.log, fetchImpl: deps.fetchImpl });

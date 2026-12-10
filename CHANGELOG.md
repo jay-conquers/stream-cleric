@@ -2,7 +2,12 @@
 
 ## Unreleased
 
+## 0.27.1
+
+Dec 10, 2026. Alerts shows on the On stream row.
+
 - Alerts shows on the On stream row, after Channel points. In 0.27.0 that button was missing, so the page could not be opened. The page buttons sit closer together so that row still fits on one line in the smallest window. Settings → More → Panels lists Alerts with the other pages.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.27.1`. An Intel Mac build is not produced.
 
 ## 0.27.0
 
