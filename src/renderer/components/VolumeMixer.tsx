@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { AlertVolumeControl } from "./AlertVolumeControl";
+import { CheckRow } from "./CheckRow";
 
 /**
  * One place for the four levels. Each slider still writes the setting it always wrote.
@@ -19,6 +20,7 @@ export function VolumeMixer({
   const [speech, setSpeech] = useState(100);
   const [sounds, setSounds] = useState(100);
   const [clips, setClips] = useState(100);
+  const [normalize, setNormalize] = useState(true);
   const [speechReady, setSpeechReady] = useState(false);
 
   useEffect(() => {
@@ -31,6 +33,7 @@ export function VolumeMixer({
     }).catch(() => undefined);
     void api()?.shoutoutClipState?.().then((state) => {
       setClips(Math.round(state.volume * 100));
+      setNormalize(state.normalizeLoudness !== false);
     }).catch(() => undefined);
   }, []);
 
@@ -72,7 +75,17 @@ export function VolumeMixer({
           void api()?.saveShoutoutVolume(next / 100);
         }}
       />
-      <p className="form-note">The official Twitch player can't use this slider.</p>
+      <CheckRow
+        id="mixer-shoutout-normalize"
+        checked={normalize}
+        onChange={(on) => {
+          setNormalize(on);
+          void api()?.saveShoutoutClips({ normalizeLoudness: on });
+        }}
+      >
+        Level clip loudness
+      </CheckRow>
+      <p className="form-note">On by default for clean video. The clip is brought to one loudness, then this slider sets how loud that is. If leveling cannot run, the clip plays at the slider. The official Twitch player can't use either.</p>
     </div>
   );
 }

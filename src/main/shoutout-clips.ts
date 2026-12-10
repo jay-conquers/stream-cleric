@@ -49,6 +49,7 @@ import {
   type ClipQueueState,
   type ClipTicket,
   type FollowCheck,
+  type ClipPlacement,
   type ShoutoutClipSettings,
   type ShoutoutClipState,
 } from "../shared/shoutout-play";
@@ -118,6 +119,10 @@ export class ShoutoutClips {
       res.writeHead(204, { "Cache-Control": "no-store" });
       res.end();
     });
+    server.onSocketOpen((pathname, info) => {
+      if (pathname !== "/ws/alerts") return;
+      server.sendTo(info.id, { type: "shoutout-look", ...this.look() });
+    });
   }
 
   state(): ShoutoutClipState {
@@ -139,6 +144,7 @@ export class ShoutoutClips {
       return Promise.reject(err);
     });
     guard.markReplaced(file);
+    this.deps.server.broadcast({ type: "shoutout-look", ...this.look() }, "/ws/alerts");
     return this.state();
   }
 
@@ -291,7 +297,7 @@ export class ShoutoutClips {
         this.media.set(mediaId, { url: signed, expiresAt: Date.now() + chosen.durationSec * 1000 + 120_000 });
       }
       const durationMs = Math.min(600_000, Math.max(1_000, Math.round(chosen.durationSec * 1000)));
-      const guard = this.deps.files ?? defaultConfigGuard;
+      const look = this.look();
       this.deps.server.broadcast({
         type: "shoutout-play",
         id: mediaId,
@@ -301,7 +307,9 @@ export class ShoutoutClips {
         displayName: scrubPublicText(catalog.displayName || ticket.displayName, 40),
         login: scrubPublicText(catalog.login || ticket.login, 25),
         title: scrubPublicText(chosen.title, 140),
-        volume: readOverlayAudio(this.deps.dir(), guard).shoutouts,
+        volume: look.volume,
+        normalize: look.normalize,
+        placement: look.placement,
         expectSpeech: ticket.expectSpeech,
       }, "/ws/alerts");
       this.lastPlayed.set(ticket.login, chosen.id);
@@ -427,6 +435,15 @@ export class ShoutoutClips {
     if (contentRange) headers["Content-Range"] = contentRange;
     res.writeHead(upstream.status, headers);
     Readable.fromWeb(upstream.body as import("node:stream/web").ReadableStream).pipe(res);
+  }
+
+  private look(): { volume: number; normalize: boolean; placement: ClipPlacement } {
+    const guard = this.deps.files ?? defaultConfigGuard;
+    return {
+      volume: readOverlayAudio(this.deps.dir(), guard).shoutouts,
+      normalize: this.settings.normalizeLoudness,
+      placement: this.settings.placement,
+    };
   }
 
   private read(): ShoutoutClipSettings {

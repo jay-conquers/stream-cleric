@@ -96,6 +96,8 @@ export interface StreamClericApi {
   cancelLogin(): Promise<void>;
   logout(): Promise<AuthState>;
   openExternal(url: string): Promise<void>;
+  /** Open an http or https chat link in the system browser. */
+  openChatLink(url: string): Promise<void>;
   setAlwaysOnTop(value: boolean): Promise<void>;
   refreshRedeems(): Promise<RedeemSnapshot>;
   saveRedeem(mapping: RedeemMapping): Promise<RedeemSnapshot>;

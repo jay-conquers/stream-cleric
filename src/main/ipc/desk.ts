@@ -1,4 +1,5 @@
 import { assertAllowedExternal } from "../browser";
+import { assertPublicHttpUrl } from "../../shared/chat-link";
 import { asSettingsPatch } from "../ipc-args";
 import type { WindowIpc } from "./types";
 import { guard } from "./guard";
@@ -28,6 +29,12 @@ export function registerDeskIpc(deps: WindowIpc): void {
     guard(async () => {
       if (typeof url !== "string") throw new Error("That link cannot be opened.");
       await shell.openExternal(assertAllowedExternal(url));
+    }),
+  );
+  ipc.handle("app:open-chat-link", (_event, url: unknown) =>
+    guard(async () => {
+      if (typeof url !== "string") throw new Error("That link cannot be opened.");
+      await shell.openExternal(assertPublicHttpUrl(url));
     }),
   );
   ipc.handle("app:always-on-top", (_event, value: unknown) =>

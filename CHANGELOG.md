@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Shoutout and raid clips are leveled to one loudness while they play. Level clip loudness starts on. The Shoutout clips slider on Overlay still sets how loud that is, and the same switch is under Bot, Shoutouts. If leveling cannot run, the clip plays at the slider. The official Twitch player cannot use it.
+- Shoutout clip size and position are under Bot, Shoutouts: Default spot, Large centered, Corner, and Full screen, plus X, Y, Width, and Height. With the layout editor on, those controls move the Shoutout clip widget on the open layout, so each OBS scene can keep its own spot. Drag that widget on the overlay canvas to place it by hand. Until a spot is chosen, the clip stays at the top center.
+- A link from the broadcaster or a moderator in Twitch chat is clickable in Stream Cleric's chat and opens in the browser. Links from everyone else stay plain text. The OBS chat overlay does not make links clickable.
+
 ## 0.25.0
 
 Dec 9, 2026. Shoutouts and raids can play a Twitch clip, and fixes from using 0.24.0.

@@ -5,6 +5,9 @@
 
 import type { ShoutoutAudience } from "./bot-model";
 import type { TwitchClip } from "./shoutout-clip";
+import { readClipPlacement, type ClipPlacement } from "./shoutout-box";
+
+export type { ClipPlacement };
 
 export type { ShoutoutAudience };
 
@@ -27,6 +30,13 @@ export interface ShoutoutClipSettings {
   cooldownSec: number;
   raidEnabled: boolean;
   raidMinViewers: number;
+  /** Clean video is leveled while it plays. Missing means on. */
+  normalizeLoudness: boolean;
+  /**
+   * `default` keeps the built-in top-center spot.
+   * A box is used when the layout has no Shoutout clip widget.
+   */
+  placement: ClipPlacement;
 }
 
 export function defaultShoutoutClips(): ShoutoutClipSettings {
@@ -38,6 +48,8 @@ export function defaultShoutoutClips(): ShoutoutClipSettings {
     cooldownSec: 60,
     raidEnabled: false,
     raidMinViewers: 0,
+    normalizeLoudness: true,
+    placement: { kind: "default" },
   };
 }
 
@@ -52,6 +64,8 @@ export function normalizeShoutoutClips(value: unknown): ShoutoutClipSettings {
     cooldownSec: clamp(row.cooldownSec, 0, 3600, base.cooldownSec),
     raidEnabled: row.raidEnabled === true,
     raidMinViewers: clamp(row.raidMinViewers, 0, 1_000_000, base.raidMinViewers),
+    normalizeLoudness: row.normalizeLoudness !== false,
+    placement: readClipPlacement(row.placement),
   };
 }
 
