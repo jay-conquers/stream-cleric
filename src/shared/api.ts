@@ -28,6 +28,7 @@ import type { UpdateScreen } from "./app-update";
 import type { McpAuditView, McpGrants, McpOptOut, McpPublicState } from "./mcp";
 import type { AskProfile } from "./ask-ai";
 import type { AskImportView, AskScreen } from "./ask-desk";
+import type { PollDraft, PollScreen } from "./polls";
 import type {
   AppEvent,
   AppSnapshot,
@@ -308,4 +309,10 @@ export interface StreamClericApi {
   askImportDiscard(): Promise<AskScreen>;
   /** File text, or null when the dialog is cancelled. The caller drops the text after preview. */
   askPick(): Promise<string | null>;
+  pollsState(): Promise<PollScreen>;
+  pollsStart(draft: PollDraft): Promise<PollScreen>;
+  pollsEnd(): Promise<PollScreen>;
+  pollsCancel(): Promise<PollScreen>;
+  pollsAnnounce(on: boolean): Promise<PollScreen>;
+  pollsRerun(id: string): Promise<PollScreen>;
 }

@@ -257,6 +257,7 @@ export type AppEvent =
   | { seq: number; type: "bot"; snapshot: import("./bot-snapshot").BotSnapshot }
   | { seq: number; type: "youtube-desk"; desk: import("./youtube/desk-state").YoutubeDeskState }
   | { seq: number; type: "overlay-screen"; screen: import("./overlay-layout").OverlayLayoutScreen }
+  | { seq: number; type: "polls"; screen: import("./polls").PollScreen }
   | { seq: number; type: "overlay-live"; liveValues: Partial<Record<import("./live-snapshot").LiveValueKey, string>> }
   | { seq: number; type: "obs-connection"; obs: import("./obs-connection").ObsConnectionPublic }
   | { seq: number; type: "widget-logs"; logs: { id: string; level: "info" | "warn" | "error"; message: string }[] };

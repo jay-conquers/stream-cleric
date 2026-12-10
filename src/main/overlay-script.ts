@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const OVERLAY_ENTRIES = ["alerts", "chat", "layout", "tts", "widget-bootstrap"] as const;
+export const OVERLAY_ENTRIES = ["alerts", "chat", "layout", "poll", "tts", "widget-bootstrap"] as const;
 export type OverlayEntry = (typeof OVERLAY_ENTRIES)[number];
 
 const cache = new Map<string, { stamp: string; code: string }>();

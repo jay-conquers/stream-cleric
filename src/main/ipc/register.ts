@@ -6,6 +6,7 @@ import { registerChatIpc } from "./chat";
 import { registerDeskIpc } from "./desk";
 import { registerMcpIpc } from "./mcp";
 import { registerOverlayIpc } from "./overlay";
+import { registerPollIpc } from "./polls";
 import { registerRedeemIpc } from "./redeems";
 import { registerSoundIpc } from "./sounds";
 import { registerSpeechIpc } from "./speech";
@@ -26,4 +27,5 @@ export function registerWindowIpc(deps: WindowIpc): void {
   registerBotIpc(deps);
   registerMcpIpc(deps);
   registerAskIpc(deps);
+  registerPollIpc(deps);
 }

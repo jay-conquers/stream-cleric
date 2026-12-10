@@ -32,9 +32,10 @@ export function buildCombinedOverlay(input: {
   const withChat = input.alertsHtml.includes("<body>")
     ? input.alertsHtml.replace("<body>", `<body>${frame}`)
     : `${frame}${input.alertsHtml}`;
+  const tail = `${ttsLayerMarkup(prefix)}${pollLayerMarkup(prefix)}`;
   return withChat.includes("</body>")
-    ? withChat.replace("</body>", `${ttsLayerMarkup(prefix)}</body>`)
-    : `${withChat}${ttsLayerMarkup(prefix)}`;
+    ? withChat.replace("</body>", `${tail}</body>`)
+    : `${withChat}${tail}`;
 }
 
 export function overlayLayer(value: string | null): OverlayLayer {
@@ -127,6 +128,14 @@ export function buildTtsOverlayPage(prefix = ""): string {
 </head>
 <body style="margin:0;background:transparent">${ttsLayerMarkup(prefix)}</body>
 </html>`;
+}
+
+/** Shown on the one overlay page when the layout editor is off. The layout shell paints a Poll widget instead. */
+function pollLayerMarkup(prefix: string): string {
+  const script = renderOverlay("poll", {
+    scTokenSocketPath: JSON.stringify(overlayAsset(prefix, "/ws/polls")),
+  });
+  return `<script>\n${script}\n</script>`;
 }
 
 function ttsLayerMarkup(prefix: string): string {

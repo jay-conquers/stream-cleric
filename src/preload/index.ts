@@ -198,6 +198,12 @@ const api: StreamClericApi = {
   askImportAccept: () => invoke("app:ask-import-accept"),
   askImportDiscard: () => invoke("app:ask-import-discard"),
   askPick: () => invoke("app:ask-pick"),
+  pollsState: () => invoke("app:polls-state"),
+  pollsStart: (draft) => invoke("app:polls-start", draft),
+  pollsEnd: () => invoke("app:polls-end"),
+  pollsCancel: () => invoke("app:polls-cancel"),
+  pollsAnnounce: (on) => invoke("app:polls-announce", on),
+  pollsRerun: (id) => invoke("app:polls-rerun", id),
 };
 
 contextBridge.exposeInMainWorld(brand.bridgeGlobal, api);

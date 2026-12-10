@@ -265,6 +265,8 @@ function label(file: string): string {
       return "the relay secret (kick-relay.json)";
     case "overlay-layout.json":
       return "the overlay layout (overlay-layout.json)";
+    case "polls.json":
+      return "polls (polls.json)";
     case "widget-store.json":
       return "the widget store (widget-store.json)";
     case "registries.json":

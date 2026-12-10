@@ -8,6 +8,7 @@ import type { KickDeskState } from "../shared/kick/desk-state";
 import type { YoutubeDeskState } from "../shared/youtube/desk-state";
 import type { ActionsScreen } from "../shared/api";
 import type { SoundTimersSnapshot } from "../shared/sound-timers";
+import type { PollScreen } from "../shared/polls";
 import type { UpdateScreen } from "../shared/app-update";
 import type { AppEvent, AuthState, ChatMessage, ConnectionStatus, LoginPrompt, ModAction, Settings, StreamInfo } from "../shared/types";
 import { defaultOptionalNotices, type OptionalCountNotices } from "../shared/optional-counts";
@@ -35,6 +36,7 @@ import { defaultChatAlert } from "../shared/chat-alert";
 import { playChatChime } from "./chat-sound";
 import { playSoundTimerClip, stopSoundTimerClip } from "./sound-timer-audio";
 import { SoundTimersView } from "./components/SoundTimersView";
+import { PollsView } from "./components/PollsView";
 import { BrandMark, Wordmark, GearIcon, PinIcon } from "./components/icons";
 import { StatusPill } from "./components/StatusPill";
 import { DeskTabs } from "./components/DeskTabs";
@@ -87,6 +89,7 @@ export function App() {
   const [fileNotices, setFileNotices] = useState<string[]>([]);
   const [actions, setActions] = useState<ActionsScreen | null>(null);
   const [soundTimers, setSoundTimers] = useState<SoundTimersSnapshot | null>(null);
+  const [polls, setPolls] = useState<PollScreen | null>(null);
   const [modLog, setModLog] = useState<ModAction[]>([]);
   const [modOpen, setModOpen] = useState(false);
   const sendSeq = useRef(0);
@@ -142,6 +145,7 @@ export function App() {
       else if (event.type === "toast") setToast({ tone: event.tone, text: event.text });
       else if (event.type === "tts-play-local") void playLocalWav(event.wavBase64, event.deviceId);
       else if (event.type === "sound-timers") setSoundTimers(event.soundTimers);
+      else if (event.type === "polls") setPolls(event.screen);
       else if (event.type === "sound-timer-play") void playSoundTimerClip(event);
       else if (event.type === "sound-timer-stop") stopSoundTimerClip();
       else if (event.type === "app-update") setUpdateScreen(event.screen);
@@ -171,6 +175,7 @@ export function App() {
         setFileNotices(snap.fileNotices ?? []);
         setReady(true);
         void bridge.actionsState?.().then(setActions).catch(() => undefined);
+        void bridge.pollsState().then(setPolls).catch(() => undefined);
         void bridge.updateScreen().then(setUpdateScreen).catch(() => undefined);
         live = true;
         for (const event of queued) {
@@ -531,6 +536,25 @@ export function App() {
         <AskView />
       ) : shownView === "sound-timers" ? (
         <SoundTimersView state={soundTimers} onChange={setSoundTimers} />
+      ) : shownView === "polls" ? (
+        <PollsView
+          screen={polls}
+          onStart={async (draft) => {
+            setPolls(await api()!.pollsStart(draft));
+          }}
+          onEnd={async () => {
+            setPolls(await api()!.pollsEnd());
+          }}
+          onCancel={async () => {
+            setPolls(await api()!.pollsCancel());
+          }}
+          onAnnounce={async (on) => {
+            setPolls(await api()!.pollsAnnounce(on));
+          }}
+          onRerun={async (id) => {
+            setPolls(await api()!.pollsRerun(id));
+          }}
+        />
       ) : shownView === "bot" ? (
         <BotView enabledIds={enabledIds} onOpenGoogleClient={() => openSettingsField("platforms", "settings-google-client-id")} />
       ) : shownView === "stream" ? (
