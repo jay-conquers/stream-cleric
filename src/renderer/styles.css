@@ -197,6 +197,7 @@ img { max-width: 100%; }
 }
 .desk-sub .text-button,
 .top-actions .text-button { white-space: nowrap; }
+.desk-sub .text-button { padding: 6px 6px; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; grid-area: brand; }
 .brand svg, .brand img { width: 26px; height: 26px; display: block; flex: none; object-fit: contain; }
 .brand-copy { min-width: 0; }
