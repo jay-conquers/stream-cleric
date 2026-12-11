@@ -1,6 +1,7 @@
 /**
  * Browser script for the speech card on /overlay and /overlay/tts.
  */
+import { applySpeechFrame, ttsBoxShadow, ttsCardBoxSize, ttsFillBackground, ttsMotionTransition, ttsOutline, ttsTextShadow, TTS_WIDTH_FIT } from "../shared/tts-card-style.ts";
 import { SC_DEFAULT_FONT, scFontFaces, scFontIdOk, scFamily, scInstallFaces, scLoadFaces, scSmoothing } from "./fonts.ts";
 
 declare const scTokenFontList: string;
@@ -94,14 +95,7 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
   }
 
   function pinSpeechCard() {
-    ttsCard.style.position = "absolute";
-    ttsCard.style.left = "0";
-    ttsCard.style.top = "0";
-    ttsCard.style.width = "100%";
-    ttsCard.style.maxWidth = "100%";
-    ttsCard.style.height = "100%";
-    ttsCard.style.margin = "0";
-    ttsCard.style.transform = "none";
+    applySpeechFrame(ttsCard);
   }
 
   function ttsBadgeLabel(platform: any) {
@@ -123,6 +117,22 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
 
   function ttsNameLayout(card: any) {
     return card && (card.nameLayout === "name-above" || card.nameLayout === "message") ? card.nameLayout : "name-message";
+  }
+
+  function ttsWidthMode(card: any) {
+    return card && card.widthMode === "fit" ? "fit" : "fixed";
+  }
+
+  function ttsShadowStyle(card: any) {
+    return card && (card.shadow === "hard" || card.shadow === "none") ? card.shadow : "soft";
+  }
+
+  function ttsMotionStyle(card: any) {
+    return card && card.motionStyle === "stepped" ? "stepped" : "smooth";
+  }
+
+  function ttsFitsLine(card: any) {
+    return !card.image && ttsWidthMode(card) === "fit";
   }
 
   function mountTtsBody(card: any) {
@@ -177,11 +187,17 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
       ttsMessage.style.marginTop = "4px";
     }
     var bodySize = ttsNum(card.fontSize, 42, 12, 160);
+    var fit = ttsFitsLine(card);
+    ttsText.style.width = card.image ? ttsText.style.width : (fit ? "auto" : "100%");
+    ttsHeader.style.width = fit ? "auto" : "100%";
+    if (layout === "name-message") ttsMessage.style.flex = fit ? "0 1 auto" : "1 1 12em";
     ttsName.style.flex = "0 1 auto";
+    ttsName.style.maxWidth = fit ? "none" : "100%";
     ttsName.style.fontSize = ttsNum(card.nameSize, bodySize, 12, 160) + "px";
     ttsName.style.color = ttsColor(card.nameColor, ttsColor(card.color));
     ttsMessage.style.fontSize = bodySize + "px";
     ttsMessage.style.color = ttsColor(card.color);
+    ttsMessage.style.lineHeight = String(ttsNum(card.lineHeight, 1.25, 1, 2));
     ttsTrack.style.display = card.progress ? "block" : "none";
     ttsTrack.style.height = ttsNum(card.progressHeight, 6, 2, 24) + "px";
     ttsTrack.style.background = ttsColor(card.progressTrack, "#4a4a52");
@@ -196,6 +212,7 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
       ttsMount = "";
       ttsCard.textContent = "";
       ttsArt.removeAttribute("src");
+      ttsCard.setAttribute("data-width-mode", "fixed");
       ttsCard.setAttribute("style", ttsLegacyStyle);
       if (layoutOwnsSpeech()) pinSpeechCard();
       if (window.__layoutSpeechHidden || (card && card.show === false)) ttsCard.style.display = "none";
@@ -207,10 +224,17 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
     var x = ttsNum(card.x, 50, 0, 100);
     var y = ttsNum(card.y, 8, 0, 90);
     ttsCard.style.position = "absolute";
+    var box = ttsCardBoxSize({
+      image: !!card.image,
+      widthMode: ttsWidthMode(card),
+      widthPercent: ttsNum(card.width, 70, 10, 100),
+      maxWidthPx: ttsNum(card.plateMaxWidth, 560, 160, 1600),
+    });
     ttsCard.style.left = x + "%";
     ttsCard.style.top = y + "%";
-    ttsCard.style.width = ttsNum(card.width, 70, 10, 100) + "%";
-    ttsCard.style.maxWidth = card.image ? "none" : (ttsNum(card.plateMaxWidth, 560, 160, 1600) + "px");
+    ttsCard.style.width = box.width;
+    ttsCard.style.maxWidth = box.maxWidth;
+    ttsCard.setAttribute("data-width-mode", ttsFitsLine(card) ? TTS_WIDTH_FIT : "fixed");
     ttsCard.style.margin = "0";
     ttsCard.style.boxSizing = "border-box";
     ttsCard.style.fontFamily = "var(--tts-font, " + SC_DEFAULT_FONT + ")";
@@ -218,18 +242,27 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
     ttsCard.style.fontSize = Math.round(ttsNum(card.fontSize, 42, 12, 160)) + "px";
     scSmoothing(ttsCard, card.smoothing !== false);
     ttsCard.style.textAlign = ttsAlign(card.align);
-    ttsCard.style.textShadow = "0 2px 6px #000";
-    ttsCard.style.lineHeight = "1.25";
+    ttsCard.style.textShadow = ttsTextShadow(ttsShadowStyle(card));
+    ttsCard.style.lineHeight = String(ttsNum(card.lineHeight, 1.25, 1, 2));
+    ttsCard.style.borderRadius = ttsNum(card.plateRadius, 8, 0, 64) + "px";
+    ttsCard.style.outline = ttsOutline(!!card.outline, ttsNum(card.outlineWidth, 2, 0, 24), ttsColor(card.outlineColor, "#000000"));
+    ttsCard.style.outlineOffset = "0px";
+    ttsCard.style.boxShadow = ttsBoxShadow({
+      inset: !!card.inset,
+      insetWidth: ttsNum(card.insetWidth, 2, 0, 24),
+      insetColor: ttsColor(card.insetColor, "#ffffff"),
+      shadow: ttsShadowStyle(card),
+      shadowOffset: ttsNum(card.shadowOffset, 4, 0, 48),
+      shadowColor: ttsColor(card.shadowColor, "#000000"),
+    });
     if (card.plate) {
-      ttsCard.style.background = ttsColor(card.plateFill, "#1c1c1f");
+      ttsCard.style.background = ttsFillBackground(ttsColor(card.plateFill, "#1c1c1f"), ttsNum(card.plateOpacity, 1, 0, 1));
       ttsCard.style.border = ttsNum(card.plateBorderWidth, 2, 0, 24) + "px solid " + ttsColor(card.plateBorder, "#3a3a40");
       ttsCard.style.padding = ttsNum(card.platePadding, 16, 0, 80) + "px";
-      ttsCard.style.borderRadius = "8px";
     } else {
       ttsCard.style.background = "transparent";
       ttsCard.style.border = "0";
       ttsCard.style.padding = "0";
-      ttsCard.style.borderRadius = "0";
     }
     if (!ttsPlaying || ttsCard.style.opacity !== "0") ttsCard.style.transform = ttsShift(card);
     if (layoutOwnsSpeech()) pinSpeechCard();
@@ -252,6 +285,8 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
     ttsBadge.textContent = label;
     ttsBadge.style.display = showBadge ? "inline-block" : "none";
     ttsBadge.style.background = ttsBadgeColor(card, ttsLine.platform);
+    ttsBadge.style.color = ttsColor(card.badgeColor, "#111111");
+    ttsBadge.style.fontSize = ttsNum(card.badgeSize, 12, 10, 28) + "px";
     var name = layout === "message" ? "" : ttsLine.user;
     ttsName.textContent = name;
     ttsName.style.display = name ? "block" : "none";
@@ -277,7 +312,7 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
       ttsCard.style.transform = shift + " translateY(-10px)";
       requestAnimationFrame(function () {
         requestAnimationFrame(function () {
-          ttsCard.style.transition = "opacity 0.25s ease, transform 0.25s ease";
+          ttsCard.style.transition = ttsMotionTransition(ttsMotionStyle(card));
           ttsCard.style.opacity = "1";
           ttsCard.style.transform = shift + " translateY(0px)";
         });
@@ -302,7 +337,7 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
       finish();
       return;
     }
-    ttsCard.style.transition = "opacity 0.25s ease, transform 0.25s ease";
+    ttsCard.style.transition = ttsMotionTransition(ttsMotionStyle(card));
     ttsCard.style.opacity = "0";
     ttsCard.style.transform = ttsShift(card) + " translateY(-10px)";
     setTimeout(finish, 250);

@@ -1,6 +1,7 @@
 /** Built-in speech. An external TTS service over HTTP stays available as the other mode. */
 
 import { fontIdOf } from "./font-file";
+import type { TtsMotionStyle, TtsShadowStyle, TtsWidthMode } from "./tts-card-style";
 
 export interface Pronunciation {
   from: string;
@@ -8,6 +9,7 @@ export interface Pronunciation {
 }
 
 export type TtsNameLayout = "name-above" | "name-message" | "message";
+export type { TtsMotionStyle, TtsShadowStyle, TtsWidthMode };
 
 export interface BuiltinTtsSettings {
   mode: "builtin" | "external";
@@ -57,17 +59,43 @@ export interface BuiltinTtsSettings {
   cardPlatePadding: number;
   /** Max width of the plate, in pixels. About 560 matches a compact top card. */
   cardPlateMaxWidth: number;
+  /** 1 keeps the fill solid. Lower values leave the border and the words solid. */
+  cardPlateOpacity: number;
+  /** Corner radius in pixels. 0 is a sharp corner. 8 is the rounded plate. */
+  cardPlateRadius: number;
+  /** fixed stays at full width. fit shrinks to the line, up to that width. */
+  cardWidthMode: TtsWidthMode;
+  /** Outer line around the border. Off leaves the card unchanged. */
+  cardOutline: boolean;
+  cardOutlineColor: string;
+  cardOutlineWidth: number;
+  /** Line inside the border. Off leaves the card unchanged. */
+  cardInset: boolean;
+  cardInsetColor: string;
+  cardInsetWidth: number;
+  /** soft is the blurred text shadow. hard is a flat offset. none removes it. */
+  cardShadow: TtsShadowStyle;
+  cardShadowColor: string;
+  cardShadowOffset: number;
   cardBadge: boolean;
   cardBadgeTwitch: string;
   cardBadgeYoutube: string;
   cardBadgeKick: string;
   cardBadgeTest: string;
+  /** Badge text size in pixels. */
+  cardBadgeSize: number;
+  /** Badge text color. */
+  cardBadgeColor: string;
   cardProgress: boolean;
   cardProgressFill: string;
   cardProgressTrack: string;
   cardProgressHeight: number;
+  /** Message line height. */
+  cardLineHeight: number;
   /** Short fade and slide when the card appears and hides. */
   cardMotion: boolean;
+  /** smooth eases the fade and slide. stepped jumps that same move. */
+  cardMotionStyle: TtsMotionStyle;
   /** Desktop playback device. Empty plays only through the overlay browser source. */
   outputDeviceId: string;
   pronunciations: Pronunciation[];
@@ -180,16 +208,32 @@ export const DEFAULT_BUILTIN_TTS: BuiltinTtsSettings = {
   cardPlateBorderWidth: 2,
   cardPlatePadding: 16,
   cardPlateMaxWidth: 560,
+  cardPlateOpacity: 1,
+  cardPlateRadius: 8,
+  cardWidthMode: "fixed",
+  cardOutline: false,
+  cardOutlineColor: "#000000",
+  cardOutlineWidth: 2,
+  cardInset: false,
+  cardInsetColor: "#ffffff",
+  cardInsetWidth: 2,
+  cardShadow: "soft",
+  cardShadowColor: "#000000",
+  cardShadowOffset: 4,
   cardBadge: true,
   cardBadgeTwitch: "#9146ff",
   cardBadgeYoutube: "#ff0000",
   cardBadgeKick: "#53fc18",
   cardBadgeTest: "#7a7a80",
+  cardBadgeSize: 12,
+  cardBadgeColor: "#111111",
   cardProgress: true,
   cardProgressFill: "#e6e6e6",
   cardProgressTrack: "#4a4a52",
   cardProgressHeight: 6,
+  cardLineHeight: 1.25,
   cardMotion: true,
+  cardMotionStyle: "smooth",
   outputDeviceId: "",
   pronunciations: [],
   maxChars: 200,
@@ -253,16 +297,32 @@ export function normalizeBuiltinTts(value: unknown): BuiltinTtsSettings {
     cardPlateBorderWidth: clampInt(row.cardPlateBorderWidth, 0, 24, DEFAULT_BUILTIN_TTS.cardPlateBorderWidth),
     cardPlatePadding: clampInt(row.cardPlatePadding, 0, 80, DEFAULT_BUILTIN_TTS.cardPlatePadding),
     cardPlateMaxWidth: clampInt(row.cardPlateMaxWidth, 160, 1600, DEFAULT_BUILTIN_TTS.cardPlateMaxWidth),
+    cardPlateOpacity: clampNum(row.cardPlateOpacity, 0, 1, DEFAULT_BUILTIN_TTS.cardPlateOpacity),
+    cardPlateRadius: clampInt(row.cardPlateRadius, 0, 64, DEFAULT_BUILTIN_TTS.cardPlateRadius),
+    cardWidthMode: row.cardWidthMode === "fit" ? "fit" : "fixed",
+    cardOutline: row.cardOutline === true,
+    cardOutlineColor: cleanColor(row.cardOutlineColor, DEFAULT_BUILTIN_TTS.cardOutlineColor),
+    cardOutlineWidth: clampInt(row.cardOutlineWidth, 0, 24, DEFAULT_BUILTIN_TTS.cardOutlineWidth),
+    cardInset: row.cardInset === true,
+    cardInsetColor: cleanColor(row.cardInsetColor, DEFAULT_BUILTIN_TTS.cardInsetColor),
+    cardInsetWidth: clampInt(row.cardInsetWidth, 0, 24, DEFAULT_BUILTIN_TTS.cardInsetWidth),
+    cardShadow: row.cardShadow === "hard" || row.cardShadow === "none" ? row.cardShadow : "soft",
+    cardShadowColor: cleanColor(row.cardShadowColor, DEFAULT_BUILTIN_TTS.cardShadowColor),
+    cardShadowOffset: clampInt(row.cardShadowOffset, 0, 48, DEFAULT_BUILTIN_TTS.cardShadowOffset),
     cardBadge: row.cardBadge !== false,
     cardBadgeTwitch: cleanColor(row.cardBadgeTwitch, DEFAULT_BUILTIN_TTS.cardBadgeTwitch),
     cardBadgeYoutube: cleanColor(row.cardBadgeYoutube, DEFAULT_BUILTIN_TTS.cardBadgeYoutube),
     cardBadgeKick: cleanColor(row.cardBadgeKick, DEFAULT_BUILTIN_TTS.cardBadgeKick),
     cardBadgeTest: cleanColor(row.cardBadgeTest, DEFAULT_BUILTIN_TTS.cardBadgeTest),
+    cardBadgeSize: clampInt(row.cardBadgeSize, 10, 28, DEFAULT_BUILTIN_TTS.cardBadgeSize),
+    cardBadgeColor: cleanColor(row.cardBadgeColor, DEFAULT_BUILTIN_TTS.cardBadgeColor),
     cardProgress: row.cardProgress !== false,
     cardProgressFill: cleanColor(row.cardProgressFill, DEFAULT_BUILTIN_TTS.cardProgressFill),
     cardProgressTrack: cleanColor(row.cardProgressTrack, DEFAULT_BUILTIN_TTS.cardProgressTrack),
     cardProgressHeight: clampInt(row.cardProgressHeight, 2, 24, DEFAULT_BUILTIN_TTS.cardProgressHeight),
+    cardLineHeight: clampNum(row.cardLineHeight, 1, 2, DEFAULT_BUILTIN_TTS.cardLineHeight),
     cardMotion: row.cardMotion !== false,
+    cardMotionStyle: row.cardMotionStyle === "stepped" ? "stepped" : "smooth",
     outputDeviceId: cleanLabel(row.outputDeviceId, 200),
     pronunciations: readPronunciations(row.pronunciations),
     maxChars: clampInt(row.maxChars, 20, 1000, DEFAULT_BUILTIN_TTS.maxChars),
@@ -602,16 +662,32 @@ export interface TtsCardLayout {
   plateBorderWidth: number;
   platePadding: number;
   plateMaxWidth: number;
+  plateOpacity: number;
+  plateRadius: number;
+  widthMode: TtsWidthMode;
+  outline: boolean;
+  outlineColor: string;
+  outlineWidth: number;
+  inset: boolean;
+  insetColor: string;
+  insetWidth: number;
+  shadow: TtsShadowStyle;
+  shadowColor: string;
+  shadowOffset: number;
   badge: boolean;
   badgeTwitch: string;
   badgeYoutube: string;
   badgeKick: string;
   badgeTest: string;
+  badgeSize: number;
+  badgeColor: string;
   progress: boolean;
   progressFill: string;
   progressTrack: string;
   progressHeight: number;
+  lineHeight: number;
   motion: boolean;
+  motionStyle: TtsMotionStyle;
 }
 
 /** `imageReady` is true only when a card file is on disk and safe to serve. */
@@ -641,16 +717,32 @@ export function ttsCardLayout(settings: BuiltinTtsSettings, imageReady: boolean)
     plateBorderWidth: settings.cardPlateBorderWidth,
     platePadding: settings.cardPlatePadding,
     plateMaxWidth: settings.cardPlateMaxWidth,
+    plateOpacity: settings.cardPlateOpacity,
+    plateRadius: settings.cardPlateRadius,
+    widthMode: settings.cardWidthMode,
+    outline: settings.cardOutline,
+    outlineColor: settings.cardOutlineColor,
+    outlineWidth: settings.cardOutlineWidth,
+    inset: settings.cardInset,
+    insetColor: settings.cardInsetColor,
+    insetWidth: settings.cardInsetWidth,
+    shadow: settings.cardShadow,
+    shadowColor: settings.cardShadowColor,
+    shadowOffset: settings.cardShadowOffset,
     badge: settings.cardBadge,
     badgeTwitch: settings.cardBadgeTwitch,
     badgeYoutube: settings.cardBadgeYoutube,
     badgeKick: settings.cardBadgeKick,
     badgeTest: settings.cardBadgeTest,
+    badgeSize: settings.cardBadgeSize,
+    badgeColor: settings.cardBadgeColor,
     progress: settings.cardProgress,
     progressFill: settings.cardProgressFill,
     progressTrack: settings.cardProgressTrack,
     progressHeight: settings.cardProgressHeight,
+    lineHeight: settings.cardLineHeight,
     motion: settings.cardMotion,
+    motionStyle: settings.cardMotionStyle,
   };
   layout.legacy =
     !image &&
@@ -667,7 +759,12 @@ export function ttsCardLayout(settings: BuiltinTtsSettings, imageReady: boolean)
     layout.width === DEFAULT_BUILTIN_TTS.cardWidth &&
     layout.fontSize === DEFAULT_BUILTIN_TTS.cardFontSize &&
     layout.color === DEFAULT_BUILTIN_TTS.cardColor &&
-    layout.align === DEFAULT_BUILTIN_TTS.cardAlign;
+    layout.align === DEFAULT_BUILTIN_TTS.cardAlign &&
+    layout.widthMode === "fixed" &&
+    !layout.outline &&
+    !layout.inset &&
+    layout.shadow === "soft" &&
+    layout.lineHeight === DEFAULT_BUILTIN_TTS.cardLineHeight;
   return layout;
 }
 
@@ -731,16 +828,32 @@ const TTS_TOUCH_KEYS = new Set<string>([
   "cardPlateBorderWidth",
   "cardPlatePadding",
   "cardPlateMaxWidth",
+  "cardPlateOpacity",
+  "cardPlateRadius",
+  "cardWidthMode",
+  "cardOutline",
+  "cardOutlineColor",
+  "cardOutlineWidth",
+  "cardInset",
+  "cardInsetColor",
+  "cardInsetWidth",
+  "cardShadow",
+  "cardShadowColor",
+  "cardShadowOffset",
   "cardBadge",
   "cardBadgeTwitch",
   "cardBadgeYoutube",
   "cardBadgeKick",
   "cardBadgeTest",
+  "cardBadgeSize",
+  "cardBadgeColor",
   "cardProgress",
   "cardProgressFill",
   "cardProgressTrack",
   "cardProgressHeight",
+  "cardLineHeight",
   "cardMotion",
+  "cardMotionStyle",
   "pronunciations",
   "blockedWords",
   "templates",
