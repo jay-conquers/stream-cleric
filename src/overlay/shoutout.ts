@@ -6,6 +6,7 @@
  */
 
 import { initialLoudness, stepLoudness, type LoudnessState } from "../shared/clip-loudness.ts";
+import { CLIP_SPEECH_WAIT_MS } from "../shared/presentation-lock.ts";
 import { readClipPlacement, type ClipPlacement } from "../shared/shoutout-box.ts";
 
 declare global {
@@ -22,8 +23,8 @@ declare global {
 }
 
 interface QueuedPlay extends PlayMessage {
+  /** -1 until the clip is waiting on speech or an alert. */
   begunAt: number;
-  sawSpeech: boolean;
 }
 
 interface PlayMessage {
@@ -419,21 +420,14 @@ export function installShoutoutPlayer(options: {
     showEmbed(message, mine, id);
   }
 
-  function speechSettled(message: QueuedPlay): boolean {
-    if (message.expectSpeech !== true) return true;
-    if (window.__scSpeechBusy === true) {
-      message.sawSpeech = true;
-      return false;
-    }
-    return message.sawSpeech || Date.now() - message.begunAt > 2000;
-  }
-
   function pump(): void {
     if (playing) return;
     const message = waiting[0];
     if (!message) return;
-    if (message.begunAt === 0) message.begunAt = Date.now();
-    if (stageBusy() || !speechSettled(message)) {
+    if (message.begunAt < 0) message.begunAt = Date.now();
+    // The desk already waits on the speech lock. This is the backstop for audio
+    // that is still marked busy, and it gives up so a stuck flag cannot pin the clip.
+    if (stageBusy() && Date.now() - message.begunAt < CLIP_SPEECH_WAIT_MS) {
       setTimeout(pump, 100);
       return;
     }
@@ -473,7 +467,7 @@ export function installShoutoutPlayer(options: {
       }
       if (message.type !== "shoutout-play") return false;
       if (waiting.length >= 5) waiting.shift();
-      waiting.push({ ...message, begunAt: 0, sawSpeech: false });
+      waiting.push({ ...message, begunAt: -1 });
       pump();
       return true;
     },

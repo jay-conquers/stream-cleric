@@ -200,6 +200,7 @@ export class RuntimeChat extends RuntimeCore {
       return this.helix.userFollows(broadcasterId, userId);
     },
     raidDelaySec: () => this.host.chat?.readTts().raidDelaySec ?? 0,
+    speechLock: () => this.host.chat?.speechLock() ?? null,
     expectRaidSpeech: () => {
       const settings = this.host.chat?.readTts();
       if (!settings) return false;

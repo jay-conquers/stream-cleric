@@ -69,7 +69,7 @@ Stream start, stream end, and channel-point lines stay on the Speech page. Each 
 
 ## Shoutout clips
 
-On Twitch, `!so` and `!shoutout` still post the chat shoutout. They also play a clip from that channel on `/overlay`. An incoming raid can do the same after the raid thank-you. The clip list comes from Helix when the signed-in account can call it. The video file comes from Twitch's website player data, requested at the moment of playback. The overlay asks this app for that file and does not see the signed address. If that file cannot be played, or the setting is Official Twitch player, the page uses Twitch's clip embed instead. Kick and YouTube do not play these clips.
+On Twitch, `!so` and `!shoutout` still post the chat shoutout. They also play a clip from that channel on `/overlay`. The clip waits if speech or an alert is already playing. An incoming raid does the same after the raid alert and its spoken thank-you. If that speech fails, is turned off, or never finishes, the clip still plays. The clip list comes from Helix when the signed-in account can call it. The video file comes from Twitch's website player data, requested at the moment of playback. The overlay asks this app for that file and does not see the signed address. If that file cannot be played, or the setting is Official Twitch player, the page uses Twitch's clip embed instead. Kick and YouTube do not play these clips.
 
 Clean video starts at once. While it plays, the page measures loudness and rides the level toward one target, then applies the Shoutout clips slider. A limiter catches peaks while the level is still catching up. Level clip loudness can be turned off under Bot → Shoutouts or under the slider. The embed player is unchanged.
 

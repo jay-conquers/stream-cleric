@@ -54,6 +54,7 @@ import {
   type ShoutoutClipState,
 } from "../shared/shoutout-play";
 import type { ShoutoutAudience } from "../shared/bot-model";
+import type { PresentationLock } from "../shared/presentation-lock";
 import type { OverlayServer } from "./server";
 
 const NEWER = "Shoutout clips were saved by a newer Stream Cleric. They were left unchanged.";
@@ -92,6 +93,7 @@ export class ShoutoutClips {
   private raidTimers: ReturnType<typeof setTimeout>[] = [];
   private pumping = false;
   private generation = 0;
+  private clipLockHeld = false;
 
   constructor(
     private readonly deps: {
@@ -105,6 +107,7 @@ export class ShoutoutClips {
       follows: (userId: string) => Promise<FollowCheck>;
       raidDelaySec: () => number;
       expectRaidSpeech: () => boolean;
+      speechLock: () => PresentationLock | null;
     },
   ) {
     this.settings = this.read();
@@ -219,6 +222,8 @@ export class ShoutoutClips {
     for (const timer of this.raidTimers) clearTimeout(timer);
     this.raidTimers = [];
     this.queue = stopQueue(this.queue);
+    this.deps.speechLock()?.cancelClipWaits();
+    this.releaseSpeechHold();
     for (const done of this.doneWaiters.values()) done();
     this.doneWaiters.clear();
     this.media.clear();
@@ -292,6 +297,8 @@ export class ShoutoutClips {
       if (generation !== this.generation) return;
       const choice = chooseClipPlayer({ preference: this.settings.player, slug: chosen.id, signedUrl: signed });
       if (choice.mode === "none") return;
+      const gate = await this.waitForSpeech(ticket.source === "raid", generation);
+      if (gate === "stop" || generation !== this.generation) return;
       const mediaId = randomBytes(16).toString("hex");
       if (choice.mode === "video" && signed) {
         this.media.set(mediaId, { url: signed, expiresAt: Date.now() + chosen.durationSec * 1000 + 120_000 });
@@ -319,8 +326,33 @@ export class ShoutoutClips {
     } catch (err) {
       this.deps.log.info("shoutout clip failed", { login: ticket.login, message: redactError(err) });
     } finally {
+      this.releaseSpeechHold();
       if (generation === this.generation) this.queue = finishPlaying(this.queue);
     }
+  }
+
+  /**
+   * Stay off /overlay while speech or an alert is using the shared lock.
+   * A raid clip also waits for the raid alert queued with this raid.
+   * A stall, a stop, or no lock still returns so the clip is not pinned.
+   */
+  private async waitForSpeech(raid: boolean, generation: number): Promise<"clear" | "timeout" | "stop"> {
+    const lock = this.deps.speechLock();
+    if (!lock) return "timeout";
+    const result = await lock.waitForClip({ raid });
+    if (generation !== this.generation || result === "cancelled") {
+      if (result === "clear" && lock.holder() === "clip") lock.release();
+      return "stop";
+    }
+    this.clipLockHeld = result === "clear";
+    return result;
+  }
+
+  private releaseSpeechHold(): void {
+    if (!this.clipLockHeld) return;
+    this.clipLockHeld = false;
+    const lock = this.deps.speechLock();
+    if (lock?.holder() === "clip") lock.release();
   }
 
   private async catalog(login: string): Promise<Catalog | null> {

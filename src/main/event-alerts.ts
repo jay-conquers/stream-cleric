@@ -29,6 +29,8 @@ import type { AlertMedia } from "./alert-media";
 import { loadTtsSettings, ttsSettingsPath } from "./tts/settings-file";
 import type { BuiltinSpeech } from "./tts/builtin";
 
+type AlertSpeech = Pick<BuiltinSpeech, "offer">;
+
 export interface StreamAlertFrame {
   type: "stream-alert";
   id: string;
@@ -52,7 +54,7 @@ export class EventAlerts {
       dir: string;
       media: AlertMedia;
       lock: PresentationLock;
-      speech: BuiltinSpeech;
+      speech: AlertSpeech;
       holdClip: (bytes: Uint8Array, mime: string) => string;
       registerClips: () => void;
       broadcast: (event: unknown) => void;
@@ -150,10 +152,15 @@ export class EventAlerts {
   }
 
   private enqueue(alert: AlertDefinition, event: StreamEvent, delayMs: number): void {
+    const releaseRaid = alert.kind === "raid" ? this.deps.lock.reserveRaid() : () => undefined;
     this.chain = this.chain
       .then(async () => {
-        if (delayMs > 0) await wait(delayMs);
-        await this.play(alert, event);
+        try {
+          if (delayMs > 0) await wait(delayMs);
+          await this.play(alert, event);
+        } finally {
+          releaseRaid();
+        }
       })
       .catch((err: unknown) => {
         this.deps.log.error("alert failed", { message: err instanceof Error ? err.message : "alert failed" });
