@@ -89,6 +89,7 @@ const api: StreamClericApi = {
   pickMediaFile: (kind) => invoke("app:pick-media", kind),
   actionsState: () => invoke("app:actions-state"),
   eventAlerts: () => invoke("app:event-alerts"),
+  alertOverlayStatus: () => invoke("app:alert-overlay"),
   saveEventAlerts: (file) => invoke("app:event-alerts-save", file),
   testEventAlert: (draft) => invoke("app:event-alerts-test", draft),
   actionsSetEnabled: (enabled) => invoke("app:actions-enabled", enabled),

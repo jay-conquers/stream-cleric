@@ -663,6 +663,8 @@ img { max-width: 100%; }
   padding: 3px 8px;
 }
 .live-pill.on { color: var(--on-ok); background: var(--ok); border-color: transparent; font-weight: 700; }
+.live-pill.off { color: var(--danger-ink); border-color: var(--danger-ink); }
+.alert-overlay-status { display: inline-flex; margin-top: 4px; }
 .panel-lock { color: var(--muted); }
 .stream-form, .settings form, .settings section { display: grid; gap: 10px; }
 .stream-page label, .settings label, .sound-timers label, .tag-field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }

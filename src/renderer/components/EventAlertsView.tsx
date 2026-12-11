@@ -1,4 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { plainIpcError } from "../../shared/actions-form";
+import {
+  alertOverlayLabel,
+  type AlertOverlayStatus,
+} from "../../shared/alert-overlay";
 import {
   ALERT_KIND_LABELS,
   ALERT_PLACEHOLDERS,
@@ -6,7 +11,6 @@ import {
   type AlertDefinition,
   type AlertsFile,
 } from "../../shared/alerts";
-import { plainIpcError } from "../../shared/actions-form";
 import { api } from "../api";
 import { CheckRow } from "./CheckRow";
 
@@ -15,19 +19,55 @@ export function EventAlertsView({
   screen,
   missingScopes,
   onChange,
+  overlay,
 }: {
   screen: AlertsFile;
   missingScopes: readonly string[];
   onChange: (screen: AlertsFile) => void;
+  /** Passed by tests. The desk leaves this out and reads the live socket count. */
+  overlay?: AlertOverlayStatus | null;
 }) {
   const [drafts, setDrafts] = useState(screen.alerts);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [fetched, setFetched] = useState<AlertOverlayStatus | null>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  const controlled = overlay !== undefined;
+  const live = controlled ? overlay : fetched;
   useEffect(() => {
     setDrafts(screen.alerts);
   }, [screen]);
+  useEffect(() => {
+    if (!error) return;
+    const node = errorRef.current;
+    if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ block: "nearest" });
+  }, [error]);
+  useEffect(() => {
+    if (controlled) return;
+    const bridge = api();
+    if (!bridge) return;
+    let cancel = false;
+    let sawEvent = false;
+    void bridge.alertOverlayStatus().then((status) => {
+      if (!cancel && !sawEvent) setFetched(status);
+    }).catch(() => undefined);
+    const stop = bridge.onEvent((event) => {
+      if (event.type !== "alert-overlay") return;
+      sawEvent = true;
+      setFetched({ connected: event.connected, count: event.count });
+    });
+    return () => {
+      cancel = true;
+      stop();
+    };
+  }, [controlled]);
 
   const needsLogin = missingScopes.some((scope) => scope === "channel:read:hype_train" || scope === "channel:read:goals" || scope === "channel:read:charity");
+  const statusClass = live?.connected
+    ? "live-pill on alert-overlay-status"
+    : live
+      ? "live-pill off alert-overlay-status"
+      : "live-pill alert-overlay-status";
 
   async function save(next: AlertDefinition[]): Promise<void> {
     setBusy(true);
@@ -55,8 +95,12 @@ export function EventAlertsView({
       <p className="form-note">
         Each event can show a picture or video, play a sound, and optionally be read aloud. Alerts and other speech take turns, so they do not talk over each other. The spoken line starts with the alert. The next alert waits until both are finished. Channel-point redeems stay on Channel points. The on-screen words use the Alerts font from the Overlay page. Nothing here ships with art or a sound.
       </p>
+      <p className={statusClass} data-testid="alert-overlay-status" role="status">{alertOverlayLabel(live)}</p>
+      {live && !live.connected ? (
+        <p className="form-note" data-testid="alert-overlay-help">The OBS browser source is not connected. Refresh that source, then send a test alert.</p>
+      ) : null}
       {needsLogin ? <p className="form-error">Log in again under Settings so Hype Train, goal, and charity alerts can arrive. Chat still works.</p> : null}
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <p ref={errorRef} className="form-error" role="alert" data-testid="alert-test-error">{error}</p> : null}
       {drafts.map((alert) => (
         <details key={alert.kind} className="more-disclosure">
           <summary>{ALERT_KIND_LABELS[alert.kind]}{alert.enabled ? "" : " (off)"}</summary>

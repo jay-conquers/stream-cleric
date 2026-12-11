@@ -1,6 +1,7 @@
 import path from "node:path";
 import { CHEER_DEDUPE_MS, cheerDedupeKey, noticeEnabled, placeNotice, shouldThankNotice } from "../shared/feed-toggles";
 import { indexChannelEmotes } from "../shared/twitch-emotes";
+import { describeAlertOverlay, type AlertOverlayStatus } from "../shared/alert-overlay";
 import { thankYouMovedToAlerts } from "../shared/alerts";
 import { shouldPlayChatAlert, type AlertIdentity } from "../shared/chat-alert";
 import type { MentionRoster } from "../shared/mentions";
@@ -856,6 +857,10 @@ export class RuntimeChat extends RuntimeCore {
     const alerts = this.host.chat?.eventAlerts;
     if (!alerts) return Promise.reject(new Error("Alerts are not ready yet."));
     return alerts.test(draft);
+  }
+
+  alertOverlayStatus(): AlertOverlayStatus {
+    return describeAlertOverlay(this.server.clientCount("/ws/alerts"));
   }
 
 }

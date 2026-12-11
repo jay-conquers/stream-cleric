@@ -52,6 +52,7 @@ const GROUPS: Record<string, readonly string[]> = {
   ],
   "event-alerts": [
     "app:event-alerts",
+    "app:alert-overlay",
     "app:event-alerts-save",
     "app:event-alerts-test",
   ],
@@ -228,7 +229,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(165);
+    expect(seen.size).toBe(166);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

@@ -43,6 +43,7 @@ import { buildChatOverlayPage } from "../chat/page";
 import type { AppContext, StageModule } from "./types";
 import { TtsClient } from "../tts/client";
 import { BuiltinSpeech } from "../tts/builtin";
+import { describeAlertOverlay } from "../../shared/alert-overlay";
 import { EventAlerts } from "../event-alerts";
 import { PresentationLock } from "../../shared/presentation-lock";
 import type { AskClip } from "../ask-service";
@@ -131,6 +132,7 @@ export class ChatOverlayEngine {
       holdClip: (bytes, mime) => ctx.host.clips.hold(bytes, mime),
       registerClips: () => ctx.host.clips.register(ctx.server),
       broadcast: (event) => ctx.server.broadcast(event, "/ws/alerts"),
+      overlayCount: () => ctx.server.clientCount("/ws/alerts"),
       log: ctx.log,
     });
     this.layouts = new OverlayLayouts({
@@ -276,6 +278,7 @@ export class ChatOverlayEngine {
       }
       if (pathname === "/ws/alerts") {
         this.pushAlertCaption();
+        this.publishAlertOverlay();
         return;
       }
       if (pathname !== "/ws/overlay-chat") return;
@@ -285,6 +288,10 @@ export class ChatOverlayEngine {
       this.ensureTick();
     });
     this.removeClose = server.onSocketClose((pathname, info) => {
+      if (pathname === "/ws/alerts") {
+        this.publishAlertOverlay();
+        return;
+      }
       if (pathname === "/ws/layout") {
         this.layoutSockets.delete(info.id);
         this.widgets.drop(info.id);
@@ -1135,6 +1142,11 @@ export class ChatOverlayEngine {
     const primary = this.layouts.screen().layout?.primaryPlatform;
     if (!primary || this.feed.snapshot.primaryPlatform === primary) return;
     this.feed = applyLiveFact(this.feed, { type: "primary", platform: primary });
+  }
+
+  private publishAlertOverlay(): void {
+    const status = describeAlertOverlay(this.ctx.server.clientCount("/ws/alerts"));
+    this.ctx.emit({ type: "alert-overlay", connected: status.connected, count: status.count });
   }
 
   private publishOverlayScreen(): void {

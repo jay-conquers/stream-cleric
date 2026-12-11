@@ -17,8 +17,8 @@ describe("served pages", () => {
   it("serves the same alerts and chat overlay pages for this version", () => {
     const alerts = buildAlertsPage("0.8.1");
     const chat = buildChatOverlayPage("0.8.1");
-    expect(alerts.hash).toBe("590e2ba9910e");
-    expect(sha256(alerts.html)).toBe("21649091f451aa85ad2b42073050428074bc6f9808e3f266bfd11311cc864d9e");
+    expect(alerts.hash).toBe("fa79c2151650");
+    expect(sha256(alerts.html)).toBe("198ae800883cdc10f0a1bd187afc9899f239e3c8a1c50cda6b407ca661c229ad");
     expect(chat.hash).toBe("eac5226cfe2e");
     expect(sha256(chat.html)).toBe("ccfc29e9e4ca2cd54444871059c63a2a1cc19f69b66bf277dab2c96d84c5e1a1");
     for (const host of ALLOWED_HOSTS) expect(chat.html).toContain(`"${host}": 1`);
@@ -41,6 +41,7 @@ describe("served pages", () => {
     expect(alerts).toContain('"/desk/ws/alerts"');
     expect(alerts).toContain('"/desk/overlay/alerts/done"');
     expect(alerts).toContain('"/desk/overlay/alerts/log"');
+    expect(alerts).toContain('"/desk/overlay/alerts/connection"');
     expect(alerts).toContain('"/desk/overlay/media/"');
     expect(alerts).toContain('"/desk/overlay/action-clip/"');
     expect(alerts).toContain('"/desk/overlay/action-sound/"');

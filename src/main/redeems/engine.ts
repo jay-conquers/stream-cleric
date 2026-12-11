@@ -23,6 +23,7 @@ import type { TwitchReward } from "../twitch/helix";
 import { chatFromRedemption } from "../../shared/parsers/eventsub-events";
 import { redeemSpeechText } from "../../shared/tts-builtin";
 import { EventSubClient, type EventSubRedemption } from "./eventsub";
+import { registerAlertOverlayConnection } from "../alert-overlay-log";
 import { buildAlertsPage, overlayHelloMessage } from "./overlay-page";
 import { AlertQueue, type AlertJob } from "./queue";
 import { defaultSoundFolder, loadRedeemFile, normalizeMapping, saveRedeemFile, type RedeemFile } from "./store";
@@ -98,6 +99,7 @@ export class RedeemEngine {
       });
       res.end(html);
     });
+    registerAlertOverlayConnection(server, this.ctx.log);
     server.registerRoute("POST", "/overlay/alerts/log", async (req, res) => {
       const body = await readJsonBody(req);
       const overlayHash = typeof body.overlayHash === "string" ? body.overlayHash : "";
