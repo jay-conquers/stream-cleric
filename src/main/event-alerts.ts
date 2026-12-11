@@ -23,6 +23,7 @@ import {
 import { readJson, writePrivateJson } from "../shared/private-file";
 import type { PresentationLock } from "../shared/presentation-lock";
 import { eventFromChatMessage, type StreamEvent } from "../shared/stream-event";
+import { ALERT_OVERLAY_OFFLINE } from "../shared/alert-overlay";
 import { readAlertClip } from "./actions/alert-clip";
 import type { AlertMedia } from "./alert-media";
 import { loadTtsSettings, ttsSettingsPath } from "./tts/settings-file";
@@ -55,6 +56,8 @@ export class EventAlerts {
       holdClip: (bytes: Uint8Array, mime: string) => string;
       registerClips: () => void;
       broadcast: (event: unknown) => void;
+      /** Pages currently connected to `/ws/alerts`. A test with zero pages would play nowhere. */
+      overlayCount: () => number;
       log: { info: (message: string, extra?: Record<string, unknown>) => void; error: (message: string, extra?: Record<string, unknown>) => void };
       onSaved?: () => void;
     },
@@ -108,6 +111,10 @@ export class EventAlerts {
     const body = draft && typeof draft === "object" ? (draft as Record<string, unknown>) : {};
     const alert = normalizeAlerts({ version: 1, migratedThankYous: true, alerts: [{ ...body, kind, enabled: true }] }).alerts.find((item) => item.kind === kind);
     if (!alert) return Promise.reject(new Error("Choose an alert first."));
+    if (this.deps.overlayCount() <= 0) {
+      this.deps.log.info("test alert skipped", { message: ALERT_OVERLAY_OFFLINE });
+      return Promise.reject(new Error(ALERT_OVERLAY_OFFLINE));
+    }
     const event = sampleAlertEvent(kind);
     return this.play(alert, event);
   }

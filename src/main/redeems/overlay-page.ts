@@ -33,6 +33,7 @@ export function buildAlertsPage(version: string, prefix = ""): { html: string; h
 function pageTemplate(prefix: string): string {
   const donePath = overlayAsset(prefix, "/overlay/alerts/done");
   const logPath = overlayAsset(prefix, "/overlay/alerts/log");
+  const connectionPath = overlayAsset(prefix, "/overlay/alerts/connection");
   const mediaPath = overlayAsset(prefix, "/overlay/media/");
   const clipPath = overlayAsset(prefix, "/overlay/action-clip/");
   const soundPath = overlayAsset(prefix, "/overlay/action-sound/");
@@ -49,6 +50,7 @@ function pageTemplate(prefix: string): string {
     scTokenFontPrefix: JSON.stringify(fontPrefix),
     scTokenDonePath: JSON.stringify(donePath),
     scTokenLogPath: JSON.stringify(logPath),
+    scTokenConnectionPath: JSON.stringify(connectionPath),
     scTokenMediaPath: JSON.stringify(mediaPath),
     scTokenClipPath: JSON.stringify(clipPath),
     scTokenSoundPath: JSON.stringify(soundPath),

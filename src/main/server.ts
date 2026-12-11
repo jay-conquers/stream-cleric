@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
+import { isAlertPing } from "../shared/alert-overlay";
 import { brand } from "../shared/brand";
 import type { ChatMessage } from "../shared/types";
 import type { Logger } from "./logger";
@@ -278,6 +279,11 @@ export class OverlayServer {
         for (const listener of this.layoutTextListeners) listener(client.id, text);
         return;
       }
+      // The page cannot send a protocol ping. Answer its application ping so silence means the server is gone.
+      if (url.pathname === "/ws/alerts" && isAlertPing(text)) {
+        client.send(JSON.stringify({ type: "alert-pong" }));
+        return;
+      }
       for (const listener of this.textListeners) listener(text);
     });
     client.id = crypto.randomUUID();
@@ -287,6 +293,9 @@ export class OverlayServer {
     client.layoutId = (url.searchParams.get("layout") ?? "").trim();
     client.openedAt = Date.now();
     this.clients.add(client);
+    if (url.pathname === "/ws/alerts") {
+      this.log.info("alert overlay connected", { clients: this.clientCount("/ws/alerts") });
+    }
     const info: SocketOpenInfo = {
       id: client.id,
       preset: client.preset,
@@ -296,6 +305,9 @@ export class OverlayServer {
     };
     socket.on("close", () => {
       if (!this.clients.delete(client)) return;
+      if (client.path === "/ws/alerts") {
+        this.log.info("alert overlay disconnected", { clients: this.clientCount("/ws/alerts") });
+      }
       for (const listener of this.closeListeners) listener(client.path, info);
     });
     socket.on("error", () => {

@@ -2,6 +2,12 @@
  * Browser script for /overlay/alerts and the alerts layer of /overlay.
  * Paths are scToken* identifiers. The overlay server replaces them with JSON strings.
  */
+import {
+  ALERT_SOCKET_PING_MS,
+  alertSocketRetryDelay,
+  alertSocketShouldDrop,
+  type AlertSocketPhase,
+} from "./alert-socket.ts";
 import { scLoadFaces, scPaint } from "./fonts.ts";
 import { installShoutoutPlayer } from "./shoutout.ts";
 
@@ -9,6 +15,7 @@ declare const scTokenFontList: string;
 declare const scTokenFontPrefix: string;
 declare const scTokenDonePath: string;
 declare const scTokenLogPath: string;
+declare const scTokenConnectionPath: string;
 declare const scTokenMediaPath: string;
 declare const scTokenClipPath: string;
 declare const scTokenSoundPath: string;
@@ -466,20 +473,115 @@ const shoutout = installShoutoutPlayer({
   },
 });
 
+let socket: WebSocket | null = null;
+let generation = 0;
+let phase: AlertSocketPhase = "idle";
+let retryAttempt = 0;
+let retryTimer = 0;
+let openedAt = 0;
+let lastRx = 0;
+let lastPing = 0;
+let reloadArmed = false;
+
+function reportSocket(event: string, extra: { code?: number; reason?: string }): void {
+  fetch(scTokenConnectionPath, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      event: event,
+      attempt: retryAttempt,
+      code: typeof extra.code === "number" ? extra.code : 0,
+      reason: typeof extra.reason === "string" ? extra.reason : "",
+    }),
+  }).catch(function () {});
+}
+
+function retireSocket(): void {
+  generation += 1;
+  const current = socket;
+  socket = null;
+  phase = "idle";
+  if (!current) return;
+  current.onopen = null;
+  current.onmessage = null;
+  current.onerror = null;
+  current.onclose = null;
+  try { current.close(); } catch { /* already gone */ }
+}
+
+function scheduleReconnect(reason: string): void {
+  if (reloading || retryTimer) return;
+  retryAttempt += 1;
+  const wait = alertSocketRetryDelay(retryAttempt);
+  reportSocket("reconnect", { reason: reason });
+  retryTimer = setTimeout(function () {
+    retryTimer = 0;
+    connectWithClips();
+  }, wait) as unknown as number;
+}
+
+function hardReload(): void {
+  // location.reload() often serves OBS's cached page and then stops reconnecting.
+  // A new query misses that cache. If the page is still here, keep the socket alive.
+  reloadArmed = true;
+  let next = "";
+  try {
+    const url = new URL(location.href);
+    url.searchParams.set("sc-reload", String(Date.now()));
+    next = url.toString();
+  } catch {
+    next = "";
+  }
+  setTimeout(function () {
+    reloadArmed = false;
+    reloading = false;
+    if (!socket || socket.readyState !== 1) scheduleReconnect("reload-stayed");
+  }, 2500);
+  if (next) location.replace(next);
+  else location.reload();
+}
+
+window.addEventListener("pagehide", function () {
+  if (reloadArmed) reloading = true;
+});
+
 function connectWithClips(): void {
-  const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + scTokenSocketPath);
-  socket.onmessage = function (event) {
-    if (reloading) return;
+  if (reloading) return;
+  if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) return;
+  generation += 1;
+  const mine = generation;
+  let next: WebSocket;
+  try {
+    next = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + scTokenSocketPath);
+  } catch {
+    scheduleReconnect("error");
+    return;
+  }
+  socket = next;
+  phase = "connecting";
+  openedAt = Date.now();
+  lastRx = openedAt;
+  next.onopen = function () {
+    if (mine !== generation) return;
+    phase = "open";
+    retryAttempt = 0;
+    lastRx = Date.now();
+    lastPing = lastRx;
+    reportSocket("open", {});
+  };
+  next.onmessage = function (event) {
+    if (mine !== generation || reloading) return;
     let message: AlertMessage;
     try { message = JSON.parse(event.data) as AlertMessage; } catch { return; }
+    lastRx = Date.now();
+    if (message.type === "alert-pong") return;
     if (shoutout.handle(message)) return;
     if (message.type === "hello") {
       if (message.overlayHash && message.overlayHash !== OVERLAY_HASH) {
-        reloading = true;
-        location.reload();
+        hardReload();
         return;
       }
-      socket.send(JSON.stringify({ type: "overlay-hello", version: OVERLAY_VERSION, overlayHash: OVERLAY_HASH }));
+      next.send(JSON.stringify({ type: "overlay-hello", version: OVERLAY_VERSION, overlayHash: OVERLAY_HASH }));
       return;
     }
     if (message.type === "alert-caption") {
@@ -509,8 +611,51 @@ function connectWithClips(): void {
     if (message.type === "sound-timer-stop") stopTimerAudio(message.timerId);
     if (message.type === "sound-timer-play") playTimerAudio(message);
   };
-  socket.onclose = function () { if (!reloading) setTimeout(connectWithClips, 1000); };
+  next.onerror = function () {
+    if (mine !== generation) return;
+    reportSocket("error", { reason: "error" });
+    // Some OBS builds fire error and never close. Drop the socket if it is still not open.
+    setTimeout(function () {
+      if (mine !== generation || phase !== "connecting") return;
+      if (next.readyState === WebSocket.OPEN) return;
+      retireSocket();
+      scheduleReconnect("error");
+    }, 400);
+  };
+  next.onclose = function (event) {
+    if (mine !== generation) return;
+    phase = "idle";
+    if (socket === next) socket = null;
+    reportSocket("close", { code: typeof event.code === "number" ? event.code : 0, reason: "closed" });
+    scheduleReconnect("closed");
+  };
 }
+
+setInterval(function () {
+  if (reloading || !socket) return;
+  const now = Date.now();
+  const reason = alertSocketShouldDrop({
+    phase: phase,
+    ageMs: phase === "connecting" ? now - openedAt : 0,
+    silentMs: phase === "open" ? now - lastRx : 0,
+  });
+  if (reason) {
+    reportSocket("close", { reason: reason });
+    retireSocket();
+    scheduleReconnect(reason);
+    return;
+  }
+  if (phase !== "open" || socket.readyState !== WebSocket.OPEN) return;
+  if (now - lastRx < ALERT_SOCKET_PING_MS || now - lastPing < ALERT_SOCKET_PING_MS) return;
+  lastPing = now;
+  try {
+    socket.send(JSON.stringify({ type: "alert-ping" }));
+  } catch {
+    reportSocket("error", { reason: "error" });
+    retireSocket();
+    scheduleReconnect("error");
+  }
+}, 1000);
 
 connectWithClips();
 })();
