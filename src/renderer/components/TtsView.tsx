@@ -7,6 +7,7 @@ import { CheckRow } from "./CheckRow";
 import { ColorField } from "./ColorField";
 import { brand } from "../../shared/brand";
 import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
+import { ttsBoxShadow, ttsFillBackground, ttsOutline, ttsTextShadow } from "../../shared/tts-card-style";
 import { DEFAULT_BUILTIN_TTS, DEFAULT_TEMPLATES, ttsSavePatch } from "../../shared/tts-builtin";
 import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
 
@@ -365,6 +366,13 @@ function BuiltinFields({
   const [cardPlateBorderWidth, setCardPlateBorderWidth] = useState(String(saved.cardPlateBorderWidth));
   const [cardPlatePadding, setCardPlatePadding] = useState(String(saved.cardPlatePadding));
   const [cardPlateMaxWidth, setCardPlateMaxWidth] = useState(String(saved.cardPlateMaxWidth));
+  const [cardPlateOpacity, setCardPlateOpacity] = useState(String(Math.round(saved.cardPlateOpacity * 100)));
+  const [cardPlateRadius, setCardPlateRadius] = useState(String(saved.cardPlateRadius));
+  const [cardOutlineWidth, setCardOutlineWidth] = useState(String(saved.cardOutlineWidth));
+  const [cardInsetWidth, setCardInsetWidth] = useState(String(saved.cardInsetWidth));
+  const [cardShadowOffset, setCardShadowOffset] = useState(String(saved.cardShadowOffset));
+  const [cardBadgeSize, setCardBadgeSize] = useState(String(saved.cardBadgeSize));
+  const [cardLineHeight, setCardLineHeight] = useState(String(saved.cardLineHeight));
   const [cardProgressHeight, setCardProgressHeight] = useState(String(saved.cardProgressHeight));
   const [cardPreview, setCardPreview] = useState("");
   const [outputDeviceId, setOutputDeviceId] = useState(saved.outputDeviceId);
@@ -414,6 +422,13 @@ function BuiltinFields({
     if (!skip.has("cardPlateBorderWidth")) setCardPlateBorderWidth(String(saved.cardPlateBorderWidth));
     if (!skip.has("cardPlatePadding")) setCardPlatePadding(String(saved.cardPlatePadding));
     if (!skip.has("cardPlateMaxWidth")) setCardPlateMaxWidth(String(saved.cardPlateMaxWidth));
+    if (!skip.has("cardPlateOpacity")) setCardPlateOpacity(String(Math.round(saved.cardPlateOpacity * 100)));
+    if (!skip.has("cardPlateRadius")) setCardPlateRadius(String(saved.cardPlateRadius));
+    if (!skip.has("cardOutlineWidth")) setCardOutlineWidth(String(saved.cardOutlineWidth));
+    if (!skip.has("cardInsetWidth")) setCardInsetWidth(String(saved.cardInsetWidth));
+    if (!skip.has("cardShadowOffset")) setCardShadowOffset(String(saved.cardShadowOffset));
+    if (!skip.has("cardBadgeSize")) setCardBadgeSize(String(saved.cardBadgeSize));
+    if (!skip.has("cardLineHeight")) setCardLineHeight(String(saved.cardLineHeight));
     if (!skip.has("cardProgressHeight")) setCardProgressHeight(String(saved.cardProgressHeight));
     if (!skip.has("outputDeviceId")) setOutputDeviceId(saved.outputDeviceId);
     if (!skip.has("volume")) setVolume(String(saved.volume));
@@ -492,6 +507,13 @@ function BuiltinFields({
           cardPlateBorderWidth: Number(cardPlateBorderWidth),
           cardPlatePadding: Number(cardPlatePadding),
           cardPlateMaxWidth: Number(cardPlateMaxWidth),
+          cardPlateOpacity: Number(cardPlateOpacity) / 100,
+          cardPlateRadius: Number(cardPlateRadius),
+          cardOutlineWidth: Number(cardOutlineWidth),
+          cardInsetWidth: Number(cardInsetWidth),
+          cardShadowOffset: Number(cardShadowOffset),
+          cardBadgeSize: Number(cardBadgeSize),
+          cardLineHeight: Number(cardLineHeight),
           cardProgressHeight: Number(cardProgressHeight),
           outputDeviceId,
           pronunciations,
@@ -635,8 +657,15 @@ function BuiltinFields({
               setCardPlateBorderWidth(String(DEFAULT_BUILTIN_TTS.cardPlateBorderWidth));
               setCardPlatePadding(String(DEFAULT_BUILTIN_TTS.cardPlatePadding));
               setCardPlateMaxWidth(String(DEFAULT_BUILTIN_TTS.cardPlateMaxWidth));
+              setCardPlateOpacity(String(Math.round(DEFAULT_BUILTIN_TTS.cardPlateOpacity * 100)));
+              setCardPlateRadius(String(DEFAULT_BUILTIN_TTS.cardPlateRadius));
+              setCardOutlineWidth(String(DEFAULT_BUILTIN_TTS.cardOutlineWidth));
+              setCardInsetWidth(String(DEFAULT_BUILTIN_TTS.cardInsetWidth));
+              setCardShadowOffset(String(DEFAULT_BUILTIN_TTS.cardShadowOffset));
+              setCardBadgeSize(String(DEFAULT_BUILTIN_TTS.cardBadgeSize));
+              setCardLineHeight(String(DEFAULT_BUILTIN_TTS.cardLineHeight));
               setCardProgressHeight(String(DEFAULT_BUILTIN_TTS.cardProgressHeight));
-              for (const key of ["cardImagePath", "cardX", "cardY", "cardWidth", "cardFontSize", "cardColor", "cardAlign", "cardTextX", "cardTextY", "cardTextWidth", "cardNameSize", "cardPlateBorderWidth", "cardPlatePadding", "cardPlateMaxWidth", "cardProgressHeight"]) touch(key);
+              for (const key of ["cardImagePath", "cardX", "cardY", "cardWidth", "cardFontSize", "cardColor", "cardAlign", "cardTextX", "cardTextY", "cardTextWidth", "cardNameSize", "cardPlateBorderWidth", "cardPlatePadding", "cardPlateMaxWidth", "cardPlateOpacity", "cardPlateRadius", "cardOutlineWidth", "cardInsetWidth", "cardShadowOffset", "cardBadgeSize", "cardLineHeight", "cardProgressHeight"]) touch(key);
               void run(() => api()!.saveTtsSettings({
                 cardImagePath: "",
                 cardX: DEFAULT_BUILTIN_TTS.cardX,
@@ -658,16 +687,32 @@ function BuiltinFields({
                 cardPlateBorderWidth: DEFAULT_BUILTIN_TTS.cardPlateBorderWidth,
                 cardPlatePadding: DEFAULT_BUILTIN_TTS.cardPlatePadding,
                 cardPlateMaxWidth: DEFAULT_BUILTIN_TTS.cardPlateMaxWidth,
+                cardPlateOpacity: DEFAULT_BUILTIN_TTS.cardPlateOpacity,
+                cardPlateRadius: DEFAULT_BUILTIN_TTS.cardPlateRadius,
+                cardWidthMode: DEFAULT_BUILTIN_TTS.cardWidthMode,
+                cardOutline: DEFAULT_BUILTIN_TTS.cardOutline,
+                cardOutlineColor: DEFAULT_BUILTIN_TTS.cardOutlineColor,
+                cardOutlineWidth: DEFAULT_BUILTIN_TTS.cardOutlineWidth,
+                cardInset: DEFAULT_BUILTIN_TTS.cardInset,
+                cardInsetColor: DEFAULT_BUILTIN_TTS.cardInsetColor,
+                cardInsetWidth: DEFAULT_BUILTIN_TTS.cardInsetWidth,
+                cardShadow: DEFAULT_BUILTIN_TTS.cardShadow,
+                cardShadowColor: DEFAULT_BUILTIN_TTS.cardShadowColor,
+                cardShadowOffset: DEFAULT_BUILTIN_TTS.cardShadowOffset,
                 cardBadge: DEFAULT_BUILTIN_TTS.cardBadge,
                 cardBadgeTwitch: DEFAULT_BUILTIN_TTS.cardBadgeTwitch,
                 cardBadgeYoutube: DEFAULT_BUILTIN_TTS.cardBadgeYoutube,
                 cardBadgeKick: DEFAULT_BUILTIN_TTS.cardBadgeKick,
                 cardBadgeTest: DEFAULT_BUILTIN_TTS.cardBadgeTest,
+                cardBadgeSize: DEFAULT_BUILTIN_TTS.cardBadgeSize,
+                cardBadgeColor: DEFAULT_BUILTIN_TTS.cardBadgeColor,
                 cardProgress: DEFAULT_BUILTIN_TTS.cardProgress,
                 cardProgressFill: DEFAULT_BUILTIN_TTS.cardProgressFill,
                 cardProgressTrack: DEFAULT_BUILTIN_TTS.cardProgressTrack,
                 cardProgressHeight: DEFAULT_BUILTIN_TTS.cardProgressHeight,
+                cardLineHeight: DEFAULT_BUILTIN_TTS.cardLineHeight,
                 cardMotion: DEFAULT_BUILTIN_TTS.cardMotion,
+                cardMotionStyle: DEFAULT_BUILTIN_TTS.cardMotionStyle,
               }));
             }}
           >
@@ -683,6 +728,7 @@ function BuiltinFields({
         />
         <div className="custom-offset">
           <label>Text size<input type="range" min="12" max="160" step="1" value={cardFontSize} onChange={(event) => { touch("cardFontSize"); setCardFontSize(event.target.value); }} onPointerUp={(event) => commit({ cardFontSize: Number(event.currentTarget.value) }, "cardFontSize")} onKeyUp={(event) => commit({ cardFontSize: Number(event.currentTarget.value) }, "cardFontSize")} />{cardFontSize}</label>
+          <label>Line spacing<input type="range" min="1" max="2" step="0.05" data-testid="tts-line-height" value={cardLineHeight} onChange={(event) => { touch("cardLineHeight"); setCardLineHeight(event.target.value); }} onPointerUp={(event) => commit({ cardLineHeight: Number(event.currentTarget.value) }, "cardLineHeight")} onKeyUp={(event) => commit({ cardLineHeight: Number(event.currentTarget.value) }, "cardLineHeight")} />{cardLineHeight}</label>
           <ColorField label="Text color" value={cardColor} onChange={(value) => { setCardColor(value); commit({ cardColor: value }, "cardColor"); }} />
           <label>
             Align
@@ -731,23 +777,73 @@ function BuiltinFields({
         <CheckRow checked={saved.cardPlate} disabled={busy} onChange={(cardPlate) => void run(() => api()!.saveTtsSettings({ cardPlate }))}>
           Colored plate
         </CheckRow>
-        <p className="form-note">The plate is the card when there is no image. It also sits behind a transparent image. Padding is inside the border. Use 0 if the frame should meet the edge.</p>
+        <p className="form-note">The plate is the card when there is no image. It also sits behind a transparent image. Padding is inside the border. Use 0 if the frame should meet the edge. Fill opacity at 100% is solid. A lower value lets the stream show through the fill. The border and the words stay solid.</p>
         <div className="custom-offset">
           <ColorField label="Fill" value={saved.cardPlateFill} onChange={(cardPlateFill) => void run(() => api()!.saveTtsSettings({ cardPlateFill }))} />
+          <label>Fill opacity<input type="range" min="0" max="100" step="1" data-testid="tts-fill-opacity" value={cardPlateOpacity} onChange={(event) => { touch("cardPlateOpacity"); setCardPlateOpacity(event.target.value); }} onPointerUp={(event) => commit({ cardPlateOpacity: Number(event.currentTarget.value) / 100 }, "cardPlateOpacity")} onKeyUp={(event) => commit({ cardPlateOpacity: Number(event.currentTarget.value) / 100 }, "cardPlateOpacity")} />{cardPlateOpacity}%</label>
           <ColorField label="Border" value={saved.cardPlateBorder} onChange={(cardPlateBorder) => void run(() => api()!.saveTtsSettings({ cardPlateBorder }))} />
           <label>Border width<input type="range" min="0" max="24" step="1" value={cardPlateBorderWidth} onChange={(event) => { touch("cardPlateBorderWidth"); setCardPlateBorderWidth(event.target.value); }} onPointerUp={(event) => commit({ cardPlateBorderWidth: Number(event.currentTarget.value) }, "cardPlateBorderWidth")} onKeyUp={(event) => commit({ cardPlateBorderWidth: Number(event.currentTarget.value) }, "cardPlateBorderWidth")} />{cardPlateBorderWidth}</label>
+          <label>Corner radius<input type="range" min="0" max="64" step="1" data-testid="tts-plate-radius" value={cardPlateRadius} onChange={(event) => { touch("cardPlateRadius"); setCardPlateRadius(event.target.value); }} onPointerUp={(event) => commit({ cardPlateRadius: Number(event.currentTarget.value) }, "cardPlateRadius")} onKeyUp={(event) => commit({ cardPlateRadius: Number(event.currentTarget.value) }, "cardPlateRadius")} />{cardPlateRadius}</label>
           <label>Padding<input type="range" min="0" max="80" step="1" value={cardPlatePadding} onChange={(event) => { touch("cardPlatePadding"); setCardPlatePadding(event.target.value); }} onPointerUp={(event) => commit({ cardPlatePadding: Number(event.currentTarget.value) }, "cardPlatePadding")} onKeyUp={(event) => commit({ cardPlatePadding: Number(event.currentTarget.value) }, "cardPlatePadding")} />{cardPlatePadding}</label>
           <label>Plate max width<input type="range" min="160" max="1600" step="1" value={cardPlateMaxWidth} onChange={(event) => { touch("cardPlateMaxWidth"); setCardPlateMaxWidth(event.target.value); }} onPointerUp={(event) => commit({ cardPlateMaxWidth: Number(event.currentTarget.value) }, "cardPlateMaxWidth")} onKeyUp={(event) => commit({ cardPlateMaxWidth: Number(event.currentTarget.value) }, "cardPlateMaxWidth")} />{cardPlateMaxWidth}</label>
         </div>
+        <p className="form-note">0 on corner radius is a sharp corner. 8 is the rounded plate. Shrink to the line hugs a short line. Off, the card stays at its full width, up to the plate max width.</p>
+        <CheckRow id="tts-width-fit" checked={saved.cardWidthMode === "fit"} disabled={busy} onChange={(on) => void run(() => api()!.saveTtsSettings({ cardWidthMode: on ? "fit" : "fixed" }))}>
+          Shrink to the line
+        </CheckRow>
+        <CheckRow id="tts-outline" checked={saved.cardOutline} disabled={busy} onChange={(cardOutline) => void run(() => api()!.saveTtsSettings({ cardOutline }))}>
+          Outer outline
+        </CheckRow>
+        <p className="form-note">A line outside the border. Off leaves the card as it is.</p>
+        {saved.cardOutline ? (
+          <div className="custom-offset">
+            <ColorField label="Outline" value={saved.cardOutlineColor} onChange={(cardOutlineColor) => void run(() => api()!.saveTtsSettings({ cardOutlineColor }))} />
+            <label>Outline width<input type="range" min="0" max="24" step="1" data-testid="tts-outline-width" value={cardOutlineWidth} onChange={(event) => { touch("cardOutlineWidth"); setCardOutlineWidth(event.target.value); }} onPointerUp={(event) => commit({ cardOutlineWidth: Number(event.currentTarget.value) }, "cardOutlineWidth")} onKeyUp={(event) => commit({ cardOutlineWidth: Number(event.currentTarget.value) }, "cardOutlineWidth")} />{cardOutlineWidth}</label>
+          </div>
+        ) : null}
+        <CheckRow id="tts-inset" checked={saved.cardInset} disabled={busy} onChange={(cardInset) => void run(() => api()!.saveTtsSettings({ cardInset }))}>
+          Inner line
+        </CheckRow>
+        <p className="form-note">A line inside the border. Off leaves the card as it is.</p>
+        {saved.cardInset ? (
+          <div className="custom-offset">
+            <ColorField label="Inner line" value={saved.cardInsetColor} onChange={(cardInsetColor) => void run(() => api()!.saveTtsSettings({ cardInsetColor }))} />
+            <label>Inner width<input type="range" min="0" max="24" step="1" data-testid="tts-inset-width" value={cardInsetWidth} onChange={(event) => { touch("cardInsetWidth"); setCardInsetWidth(event.target.value); }} onPointerUp={(event) => commit({ cardInsetWidth: Number(event.currentTarget.value) }, "cardInsetWidth")} onKeyUp={(event) => commit({ cardInsetWidth: Number(event.currentTarget.value) }, "cardInsetWidth")} />{cardInsetWidth}</label>
+          </div>
+        ) : null}
+        <label>
+          Shadow
+          <select
+            data-testid="tts-shadow"
+            value={saved.cardShadow}
+            onChange={(event) => {
+              const cardShadow = event.target.value === "hard" || event.target.value === "none" ? event.target.value : "soft";
+              void run(() => api()!.saveTtsSettings({ cardShadow }));
+            }}
+          >
+            <option value="soft">Soft</option>
+            <option value="hard">Hard</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+        <p className="form-note">Soft is the blurred shadow. Hard is a flat offset, 4px down and to the right in black until you change it. None removes the shadow.</p>
+        {saved.cardShadow === "hard" ? (
+          <div className="custom-offset">
+            <ColorField label="Shadow" value={saved.cardShadowColor} onChange={(cardShadowColor) => void run(() => api()!.saveTtsSettings({ cardShadowColor }))} />
+            <label>Shadow offset<input type="range" min="0" max="48" step="1" data-testid="tts-shadow-offset" value={cardShadowOffset} onChange={(event) => { touch("cardShadowOffset"); setCardShadowOffset(event.target.value); }} onPointerUp={(event) => commit({ cardShadowOffset: Number(event.currentTarget.value) }, "cardShadowOffset")} onKeyUp={(event) => commit({ cardShadowOffset: Number(event.currentTarget.value) }, "cardShadowOffset")} />{cardShadowOffset}</label>
+          </div>
+        ) : null}
         <CheckRow checked={saved.cardBadge} disabled={busy} onChange={(cardBadge) => void run(() => api()!.saveTtsSettings({ cardBadge }))}>
           Platform badge
         </CheckRow>
-        <p className="form-note">A text chip to the left of the name. Twitch is TW, YouTube is YT, Kick is Kick, and a test line is TEST.</p>
+        <p className="form-note">A text chip to the left of the name. Twitch is TW, YouTube is YT, Kick is Kick, and a test line is TEST. Badge text starts at 12px in near-black.</p>
         <div className="custom-offset">
           <ColorField label="Twitch" value={saved.cardBadgeTwitch} onChange={(cardBadgeTwitch) => void run(() => api()!.saveTtsSettings({ cardBadgeTwitch }))} />
           <ColorField label="YouTube" value={saved.cardBadgeYoutube} onChange={(cardBadgeYoutube) => void run(() => api()!.saveTtsSettings({ cardBadgeYoutube }))} />
           <ColorField label="Kick" value={saved.cardBadgeKick} onChange={(cardBadgeKick) => void run(() => api()!.saveTtsSettings({ cardBadgeKick }))} />
           <ColorField label="Test" value={saved.cardBadgeTest} onChange={(cardBadgeTest) => void run(() => api()!.saveTtsSettings({ cardBadgeTest }))} />
+          <label>Badge size<input type="range" min="10" max="28" step="1" data-testid="tts-badge-size" value={cardBadgeSize} onChange={(event) => { touch("cardBadgeSize"); setCardBadgeSize(event.target.value); }} onPointerUp={(event) => commit({ cardBadgeSize: Number(event.currentTarget.value) }, "cardBadgeSize")} onKeyUp={(event) => commit({ cardBadgeSize: Number(event.currentTarget.value) }, "cardBadgeSize")} />{cardBadgeSize}</label>
+          <ColorField label="Badge text" value={saved.cardBadgeColor} onChange={(cardBadgeColor) => void run(() => api()!.saveTtsSettings({ cardBadgeColor }))} />
         </div>
         <CheckRow checked={saved.cardProgress} disabled={busy} onChange={(cardProgress) => void run(() => api()!.saveTtsSettings({ cardProgress }))}>
           Progress bar
@@ -761,7 +857,21 @@ function BuiltinFields({
         <CheckRow checked={saved.cardMotion} disabled={busy} onChange={(cardMotion) => void run(() => api()!.saveTtsSettings({ cardMotion }))}>
           Fade and slide
         </CheckRow>
-        <p className="form-note">The card fades and slides a short way, about a quarter of a second, when it appears and when it hides.</p>
+        <label>
+          Animation
+          <select
+            data-testid="tts-motion-style"
+            value={saved.cardMotionStyle}
+            onChange={(event) => {
+              const cardMotionStyle = event.target.value === "stepped" ? "stepped" : "smooth";
+              void run(() => api()!.saveTtsSettings({ cardMotionStyle }));
+            }}
+          >
+            <option value="smooth">Smooth</option>
+            <option value="stepped">Stepped</option>
+          </select>
+        </label>
+        <p className="form-note">The card fades and slides a short way, about a quarter of a second, when it appears and when it hides. Smooth eases that move. Stepped jumps it in four steps. Turning fade and slide off stops both.</p>
         <label>
           Overlay speech volume
           <input type="range" min="0" max="100" step="1" data-testid="tts-overlay-volume" value={volume} onChange={(event) => { touch("volume"); setVolume(event.target.value); }} onPointerUp={(event) => commit({ volume: Number(event.currentTarget.value) }, "volume")} onKeyUp={(event) => commit({ volume: Number(event.currentTarget.value) }, "volume")} />{volume}
@@ -787,12 +897,29 @@ function BuiltinFields({
           plateBorderWidth={Number(cardPlateBorderWidth)}
           platePadding={Number(cardPlatePadding)}
           plateMaxWidth={Number(cardPlateMaxWidth)}
+          plateOpacity={Number(cardPlateOpacity) / 100}
+          plateRadius={Number(cardPlateRadius)}
+          widthMode={saved.cardWidthMode}
+          outline={saved.cardOutline}
+          outlineColor={saved.cardOutlineColor}
+          outlineWidth={Number(cardOutlineWidth)}
+          inset={saved.cardInset}
+          insetColor={saved.cardInsetColor}
+          insetWidth={Number(cardInsetWidth)}
+          shadow={saved.cardShadow}
+          shadowColor={saved.cardShadowColor}
+          shadowOffset={Number(cardShadowOffset)}
           badge={saved.cardBadge}
           badgeColor={saved.cardBadgeTest}
+          badgeSize={Number(cardBadgeSize)}
+          badgeTextColor={saved.cardBadgeColor}
           progress={saved.cardProgress}
           progressFill={saved.cardProgressFill}
           progressTrack={saved.cardProgressTrack}
           progressHeight={Number(cardProgressHeight)}
+          lineHeight={Number(cardLineHeight)}
+          motion={saved.cardMotion}
+          motionStyle={saved.cardMotionStyle}
         />
       </details>
       </section>
@@ -1047,12 +1174,29 @@ function TtsCardPreview({
   plateBorderWidth,
   platePadding,
   plateMaxWidth,
+  plateOpacity,
+  plateRadius,
+  widthMode,
+  outline,
+  outlineColor,
+  outlineWidth,
+  inset,
+  insetColor,
+  insetWidth,
+  shadow,
+  shadowColor,
+  shadowOffset,
   badge,
   badgeColor,
+  badgeSize,
+  badgeTextColor,
   progress,
   progressFill,
   progressTrack,
   progressHeight,
+  lineHeight,
+  motion,
+  motionStyle,
 }: {
   x: number;
   y: number;
@@ -1073,42 +1217,63 @@ function TtsCardPreview({
   plateBorderWidth: number;
   platePadding: number;
   plateMaxWidth: number;
+  plateOpacity: number;
+  plateRadius: number;
+  widthMode: "fixed" | "fit";
+  outline: boolean;
+  outlineColor: string;
+  outlineWidth: number;
+  inset: boolean;
+  insetColor: string;
+  insetWidth: number;
+  shadow: "soft" | "hard" | "none";
+  shadowColor: string;
+  shadowOffset: number;
   badge: boolean;
   badgeColor: string;
+  badgeSize: number;
+  badgeTextColor: string;
   progress: boolean;
   progressFill: string;
   progressTrack: string;
   progressHeight: number;
+  lineHeight: number;
+  motion: boolean;
+  motionStyle: "smooth" | "stepped";
 }) {
   const scale = 0.28;
   const bodyPx = Math.max(8, Math.round((Number.isFinite(fontSize) ? fontSize : 42) * scale));
   const namePx = Math.max(8, Math.round((Number.isFinite(nameSize) ? nameSize : bodyPx / scale) * scale));
   const anchor = Number.isFinite(x) ? x : 50;
+  const spacing = Number.isFinite(lineHeight) ? lineHeight : 1.25;
+  const shadowStyle = shadow === "hard" || shadow === "none" ? shadow : "soft";
   const type = {
     fontWeight: 600,
     textAlign: align,
-    textShadow: "0 2px 6px #000",
-    lineHeight: 1.25,
+    textShadow: ttsTextShadow(shadowStyle),
+    lineHeight: spacing,
   } as const;
   const justify = align === "right" ? "flex-end" : align === "center" ? "center" : "flex-start";
   const sampleName = nameLayout === "message" ? "" : "Viewer";
   const sampleMessage = nameLayout === "name-message" && sampleName ? ": hello from the overlay" : "hello from the overlay";
+  const fit = widthMode === "fit" && !imageUrl;
+  const badgePx = Math.max(8, Math.round((Number.isFinite(badgeSize) ? badgeSize : 12) * (8 / 12)));
   const words = (
-    <div style={{ ...type, width: "100%" }}>
+    <div style={{ ...type, width: fit ? "max-content" : "100%", maxWidth: "100%" }}>
       {badge || sampleName ? (
-        <div style={{ display: "flex", alignItems: "center", gap: 4, width: "100%", maxWidth: "100%", flexWrap: nameLayout === "name-message" ? "wrap" : "nowrap", justifyContent: justify }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 4, width: fit ? "auto" : "100%", maxWidth: "100%", flexWrap: nameLayout === "name-message" ? "wrap" : "nowrap", justifyContent: justify }}>
           {badge ? (
-            <span data-testid="tts-preview-badge" style={{ flex: "0 0 auto", color: "#111", background: badgeColor, fontWeight: 700, fontSize: Math.max(8, Math.round(12 * scale)), lineHeight: 1.2, padding: "1px 4px", borderRadius: 3 }}>
+            <span data-testid="tts-preview-badge" style={{ flex: "0 0 auto", color: badgeTextColor || "#111111", background: badgeColor, fontWeight: 700, fontSize: badgePx, lineHeight: 1.2, padding: "1px 4px", borderRadius: 3 }}>
               TEST
             </span>
           ) : null}
           {sampleName ? (
-            <span style={{ ...type, color: nameColor, fontSize: namePx, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, maxWidth: "100%" }}>
+            <span style={{ ...type, color: nameColor, fontSize: namePx, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, maxWidth: fit ? "none" : "100%" }}>
               {sampleName}
             </span>
           ) : null}
           {nameLayout === "name-message" ? (
-            <span style={{ ...type, color, fontSize: bodyPx, whiteSpace: "normal", overflowWrap: "anywhere" }}>{sampleMessage}</span>
+            <span style={{ ...type, color, fontSize: bodyPx, flex: fit ? "0 1 auto" : "1 1 12em", whiteSpace: "normal", overflowWrap: "anywhere" }}>{sampleMessage}</span>
           ) : null}
         </div>
       ) : null}
@@ -1122,53 +1287,81 @@ function TtsCardPreview({
       ) : null}
     </div>
   );
+  const radius = Math.round((Number.isFinite(plateRadius) ? plateRadius : 8) / 2);
   const plateStyle = plate
     ? {
-        background: plateFill,
+        background: ttsFillBackground(plateFill, Number.isFinite(plateOpacity) ? plateOpacity : 1),
         border: `${Number.isFinite(plateBorderWidth) ? plateBorderWidth : 2}px solid ${plateBorder}`,
         padding: Math.max(0, Math.round((Number.isFinite(platePadding) ? platePadding : 16) * scale)),
-        borderRadius: 4,
+        borderRadius: radius,
         boxSizing: "border-box" as const,
       }
-    : { background: "transparent" };
+    : { background: "transparent", borderRadius: radius };
+  const widthPercent = Number.isFinite(width) ? width : 70;
+  const maxPercent = ((Number.isFinite(plateMaxWidth) ? plateMaxWidth : 560) / 1920) * 100;
+  const box = fit
+    ? { width: "fit-content", maxWidth: `min(${widthPercent}%, ${maxPercent}%)` }
+    : { width: `${widthPercent}%`, maxWidth: imageUrl ? "none" : `${maxPercent}%` };
+  const chrome = {
+    outline: ttsOutline(outline, Math.max(0, Math.round((Number.isFinite(outlineWidth) ? outlineWidth : 0) * scale)), outlineColor),
+    outlineOffset: 0,
+    boxShadow: ttsBoxShadow({
+      inset,
+      insetWidth: Math.max(0, Math.round((Number.isFinite(insetWidth) ? insetWidth : 0) * scale)),
+      insetColor,
+      shadow: shadowStyle,
+      shadowOffset: Number.isFinite(shadowOffset) && shadowOffset > 0 ? Math.max(1, Math.round(shadowOffset * scale)) : 0,
+      shadowColor,
+    }),
+  };
   return (
     <div>
       <div className="tts-card-preview" data-testid="tts-card-preview" aria-hidden="true">
         <div
+          data-testid="tts-preview-box"
           style={{
             position: "absolute",
             left: `${anchor}%`,
             top: `${Number.isFinite(y) ? y : 8}%`,
-            width: `${Number.isFinite(width) ? width : 70}%`,
-            maxWidth: imageUrl ? "none" : `${((Number.isFinite(plateMaxWidth) ? plateMaxWidth : 560) / 1920) * 100}%`,
             transform: `translateX(-${anchor}%)`,
-            ...plateStyle,
-            ...type,
-            color,
+            ...box,
           }}
         >
-          {imageUrl ? (
-            <div style={{ position: "relative" }}>
-              <img src={imageUrl} alt="" />
-              <div
-                style={{
-                  position: "absolute",
-                  left: `${textX}%`,
-                  top: `${textY}%`,
-                  width: `${textWidth}%`,
-                  transform: `translate(-${textX}%, -${textY}%)`,
-                  ...type,
-                }}
-              >
-                {words}
+          <div
+            data-testid="tts-preview-card"
+            data-motion={motion ? motionStyle : "off"}
+            className={motion ? "tts-preview-motion" : undefined}
+            style={{
+              ...plateStyle,
+              ...chrome,
+              ...type,
+              color,
+              width: fit ? "auto" : "100%",
+            }}
+          >
+            {imageUrl ? (
+              <div style={{ position: "relative" }}>
+                <img src={imageUrl} alt="" />
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${textX}%`,
+                    top: `${textY}%`,
+                    width: `${textWidth}%`,
+                    transform: `translate(-${textX}%, -${textY}%)`,
+                    ...type,
+                  }}
+                >
+                  {words}
+                </div>
               </div>
-            </div>
-          ) : (
-            words
-          )}
+            ) : (
+              words
+            )}
+          </div>
         </div>
       </div>
-      <p className="form-note">Preview of the 1920×1080 overlay. The stream uses the font file. This box shows size, color, and placement. The TEST badge and the half-full bar are samples so you can place them on the art.</p>
+      <p className="form-note">Preview of the 1920×1080 overlay. The stream uses the font file. This box shows size, color, and placement. The TEST badge and the half-full bar are samples so you can place them on the art. Smooth and Stepped play on this sample while fade and slide is on.</p>
     </div>
   );
 }

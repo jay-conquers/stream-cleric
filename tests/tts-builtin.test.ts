@@ -106,6 +106,16 @@ describe("speech card and save", () => {
     expect(loaded.cardPlate).toBe(true);
     expect(loaded.cardPlateFill).toBe("#1c1c1f");
     expect(loaded.cardPlateMaxWidth).toBe(560);
+    expect(loaded.cardPlateOpacity).toBe(1);
+    expect(loaded.cardPlateRadius).toBe(8);
+    expect(loaded.cardWidthMode).toBe("fixed");
+    expect(loaded.cardOutline).toBe(false);
+    expect(loaded.cardInset).toBe(false);
+    expect(loaded.cardShadow).toBe("soft");
+    expect(loaded.cardBadgeSize).toBe(12);
+    expect(loaded.cardBadgeColor).toBe("#111111");
+    expect(loaded.cardLineHeight).toBe(1.25);
+    expect(loaded.cardMotionStyle).toBe("smooth");
     expect(loaded.cardBadge).toBe(true);
     expect(loaded.cardBadgeTwitch).toBe("#9146ff");
     expect(loaded.cardBadgeYoutube).toBe("#ff0000");
@@ -152,6 +162,19 @@ describe("speech card and save", () => {
     expect(ttsSavePatch({ mode: "builtin", cardPlateFill: "#222222", piperBin: "", cardFontId: "" }, ["cardPlateFill"])).toEqual({
       mode: "builtin",
       cardPlateFill: "#222222",
+    });
+    expect(ttsSavePatch({
+      mode: "builtin",
+      piperBin: "",
+      modelPath: "",
+      cardFontId: "",
+      cardImagePath: "",
+      cardPlateOpacity: 0.4,
+      cardLineHeight: 1.5,
+      cardMotionStyle: "stepped",
+    }, ["cardPlateOpacity"])).toEqual({
+      mode: "builtin",
+      cardPlateOpacity: 0.4,
     });
     expect(ttsSavePatch({ mode: "builtin", volume: 40, lengthScale: 1.2 }, ["volume", "lengthScale"])).toMatchObject({
       mode: "builtin",

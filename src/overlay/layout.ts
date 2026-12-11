@@ -2,6 +2,7 @@
  * Browser script for the layout shell on /overlay.
  * It moves frames. It does not start alert audio or reload the page.
  */
+import { applySpeechFrame } from "../shared/tts-card-style.ts";
 import { scLoadFaces, scPaint } from "./fonts.ts";
 import { paintPollCard, pollCardVisible, type PollCard } from "./poll-card.ts";
 
@@ -130,14 +131,7 @@ window.__layoutSpeechFrame = true;
   }
   function fillSpeech(card: any) {
     if (!card) return;
-    card.style.position = "absolute";
-    card.style.left = "0";
-    card.style.top = "0";
-    card.style.width = "100%";
-    card.style.maxWidth = "100%";
-    card.style.height = "100%";
-    card.style.margin = "0";
-    card.style.transform = "none";
+    applySpeechFrame(card);
   }
   var shownLayout: any = null;
   function shownWidget(widget: any) {
