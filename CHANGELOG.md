@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.28.0
+
+Dec 11, 2026. The alert overlay shows whether it is connected, shoutout clips wait for speech, and the speech card has more styling controls.
+
+- The Alerts page shows Overlay connected or Overlay not connected, with a count when more than one browser source is connected. Send test alert with no overlay connected says to refresh the Stream Cleric browser source in OBS, instead of playing to nobody. Live alerts are unchanged.
+- The `/overlay` page checks its alerts connection and reconnects on its own, waiting from half a second up to 15 seconds between tries. After Stream Cleric restarts, the OBS browser source no longer needs Refresh cache. Connects, disconnects, and reconnects are written to the app log.
+- A shoutout clip, from a raid or from `!so`, waits while speech or an alert is playing and keeps its turn until the clip ends, so a raid thank-you no longer talks over the clip. If speech is off, fails, or runs past 90 seconds, the clip still plays.
+- Speech → Card has fill opacity, corner radius down to 0px, Shrink to the line, an outer outline, an inner line, a Soft, Hard, or no shadow, badge text size and color, line spacing, and Smooth or Stepped animation. The defaults match the card from 0.27.1. The preview and `/overlay` follow these settings.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.28.0`. An Intel Mac build is not produced.
+
 ## 0.27.1
 
 Dec 10, 2026. Alerts shows on the On stream row.

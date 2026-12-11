@@ -19,6 +19,6 @@ body:
     id: version
     attributes:
       label: Stream Cleric version
-      placeholder: 0.27.1
+      placeholder: 0.28.0
     validations:
       required: true
