@@ -428,6 +428,11 @@ export class ChatOverlayEngine {
     return this.speech.read();
   }
 
+  /** Shared by speech, stream alerts, and shoutout clips. */
+  speechLock(): PresentationLock {
+    return this.presentation;
+  }
+
   ttsSpeakers(): string[] {
     return this.speech.speakers();
   }
