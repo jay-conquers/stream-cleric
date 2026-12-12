@@ -268,6 +268,32 @@ function YoutubeAccounts({
   );
 }
 
+function WhoPosts({
+  name,
+  mode,
+  busy,
+  onMode,
+}: {
+  name: string;
+  mode: "channel" | "bot";
+  busy: boolean;
+  onMode: (mode: "channel" | "bot") => void;
+}) {
+  return (
+    <fieldset className="composer-targets" data-testid={`${name}-who-posts`}>
+      <legend>Who posts</legend>
+      <label>
+        <input type="radio" name={`${name}-who-posts`} checked={mode === "bot"} disabled={busy} onChange={() => onMode("bot")} />
+        Separate bot account
+      </label>
+      <label>
+        <input type="radio" name={`${name}-who-posts`} checked={mode === "channel"} disabled={busy} onChange={() => onMode("channel")} />
+        Post as me
+      </label>
+    </fieldset>
+  );
+}
+
 function SettingsSection({ id, children }: { id: SettingsSectionId; children: ReactNode }) {
   const headingId = `settings-${id}-title`;
   return (
@@ -914,6 +940,16 @@ export function SettingsView({
                     onConnect={() => void connectTwitchBot()}
                     onLogout={() => void logoutTwitchBot()}
                   />
+                  <WhoPosts
+                    name="twitch"
+                    mode={botSnap?.platforms.find((item) => item.id === "twitch")?.accountMode ?? "bot"}
+                    busy={busy}
+                    onMode={(mode) => {
+                      void api()?.botSaveAccounts({ twitch: mode }).then((next) => setBotSnap(next)).catch((err: unknown) => {
+                        setError(err instanceof Error ? err.message : "Could not choose who posts.");
+                      });
+                    }}
+                  />
                   <div className="register">
                     <h4>Twitch app</h4>
                     <Field id="settings-client-id" label="Twitch client ID" error={fieldError("twitchClientId")}>
@@ -1013,6 +1049,16 @@ export function SettingsView({
                     onLogout={() => void logoutYoutubeChannel()}
                     onConnectBot={() => void connectYoutubeBot()}
                     onLogoutBot={() => void logoutYoutubeBot()}
+                  />
+                  <WhoPosts
+                    name="youtube"
+                    mode={botSnap?.platforms.find((item) => item.id === "youtube")?.accountMode ?? "bot"}
+                    busy={busy}
+                    onMode={(mode) => {
+                      void api()?.botSaveAccounts({ youtube: mode }).then((next) => setBotSnap(next)).catch((err: unknown) => {
+                        setError(err instanceof Error ? err.message : "Could not choose who posts.");
+                      });
+                    }}
                   />
                   <YoutubeGoogleClient />
                 </div>

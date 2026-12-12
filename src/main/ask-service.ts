@@ -184,6 +184,18 @@ export class AskService {
     return this.persist([...this.file().profiles, newAskProfile(id)]).then(() => this.screen());
   }
 
+  /** Every profile uses this list. An empty list clears the old per-profile copies. */
+  replaceBlockedWords(words: readonly string[]): Promise<void> {
+    if (this.read.status !== "ready") return Promise.resolve();
+    const profiles = this.file().profiles.map((profile) => ({ ...profile, blockedWords: [...words] }));
+    const same = this.file().profiles.every((profile, index) => {
+      const next = profiles[index]?.blockedWords ?? [];
+      return profile.blockedWords.length === next.length && profile.blockedWords.every((word, wordIndex) => word === next[wordIndex]);
+    });
+    if (same) return Promise.resolve();
+    return this.persist(profiles).then(() => undefined);
+  }
+
   save(raw: unknown): Promise<AskScreen> {
     const normalized = normalizeAskFile({ v: ASK_FILE_VERSION, profiles: [raw] });
     if (normalized.status !== "ready") return Promise.reject(new Error(normalized.message));

@@ -175,6 +175,9 @@ export class RuntimeChat extends RuntimeCore {
     onAlert: (event) => this.host.chat?.eventAlerts.offer(event),
     tipAlerts: () => this.host.chat?.eventAlerts.subscriptions().tip === true,
   });
+  /** Replaced once the bot runtime can fold the three blocked-word lists together. */
+  protected resyncBlockedWords: () => Promise<void> = async () => undefined;
+
   private readonly ask = new AskDesk({
     configDir: () => path.dirname(this.settings.file),
     files: () => this.host.files,
@@ -185,6 +188,7 @@ export class RuntimeChat extends RuntimeCore {
     },
     log: this.log,
     seam: this.askBoard,
+    resync: () => this.resyncBlockedWords(),
   });
   protected readonly shoutouts = new ShoutoutClips({
     dir: () => path.dirname(this.settings.file),
@@ -784,6 +788,11 @@ export class RuntimeChat extends RuntimeCore {
 
   askSave(profile: unknown): Promise<AskScreen> {
     return this.ask.save(profile);
+  }
+
+  /** Copy the Ask half of the shared blocked-word list onto every profile. */
+  applyAskBlockedWords(words: readonly string[]): Promise<void> {
+    return this.ask.projectBlockedWords(words);
   }
 
   askDelete(id: string): Promise<AskScreen> {

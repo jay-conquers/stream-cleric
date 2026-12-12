@@ -2,14 +2,17 @@ import { api } from "../api";
 import { useEffect, useRef, useState } from "react";
 import { brand } from "../../shared/brand";
 import type { BotSnapshot } from "../../shared/api";
-import type { YoutubeDeskState } from "../../shared/youtube/desk-state";
 import { defaultShoutout, defaultThanks, type ShoutoutSettings } from "../../shared/bot-model";
+import type { SharedBlockedWords } from "../../shared/blocked-words";
+import { BOT_PANES, type BotPane, type EventsPane } from "../../shared/desk-tabs";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import { checksFromTarget, targetFromChecks } from "../../shared/platform/target";
+import type { ModAction } from "../../shared/types";
 import { BotHooks } from "./bot-hooks";
 import { BotLibrary } from "./bot-library";
+import { ModLogPanel } from "./ModLogPanel";
 import type { OverlayFocus } from "./OverlayJump";
-import { PlatformCard, PlatformChecks, botConnectionTone, platformLabel } from "./bot-editors";
+import { PlatformChecks, botConnectionTone, platformLabel } from "./bot-editors";
 
 const EMPTY: BotSnapshot = {
   connected: false,
@@ -46,30 +49,36 @@ const EMPTY: BotSnapshot = {
   shoutout: defaultShoutout(),
 };
 
-const EMPTY_DESK: YoutubeDeskState = {
-  connected: false,
-  account: null,
-  channelId: null,
-  scopes: [],
-  status: "",
-  login: null,
-  purpose: null,
-  reconnect: null,
-};
-
 export function BotView({
   enabledIds,
-  onOpenGoogleClient,
-  onOpenAccounts,
+  pane = "commands",
+  anchor = null,
+  onPane,
   onOpenOverlay,
   onOpenEvents,
+  onOpenSpeech,
+  onOpenAsk,
+  modLog,
+  initialShared = null,
 }: {
   enabledIds?: readonly string[];
-  onOpenGoogleClient?: () => void;
-  onOpenAccounts?: () => void;
+  pane?: BotPane;
+  anchor?: string | null;
+  onPane?: (pane: BotPane, anchor?: string) => void;
   onOpenOverlay?: (focus: OverlayFocus) => void;
-  onOpenEvents?: () => void;
-} = {}) {
+  onOpenEvents?: (pane: EventsPane) => void;
+  onOpenSpeech?: () => void;
+  onOpenAsk?: () => void;
+  modLog?: {
+    actions: ModAction[];
+    enabled: boolean;
+    enabledIds?: readonly string[];
+    twitchMissingReadScopes: boolean;
+    youtubeConnected: boolean;
+  };
+  /** Skips the first load in tests. */
+  initialShared?: SharedBlockedWords | null;
+}) {
   const enabled = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const showTwitch = enabled.includes("twitch");
   const showYoutube = enabled.includes("youtube");
@@ -83,7 +92,7 @@ export function BotView({
   const [cooldown, setCooldown] = useState("5");
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<"embedded" | "server">("embedded");
-  const [desk, setDesk] = useState<YoutubeDeskState>(EMPTY_DESK);
+  const [shared, setShared] = useState<SharedBlockedWords | null>(initialShared);
   const showKick = enabled.includes("kick");
   const [commandTwitch, setCommandTwitch] = useState(showTwitch || (!showYoutube && !showKick));
   const [commandYoutube, setCommandYoutube] = useState(showYoutube && !showTwitch && !showKick);
@@ -108,7 +117,6 @@ export function BotView({
   const extrasReady = useRef(false);
 
   const botToken = useRef(0);
-  const deskToken = useRef(0);
 
   function takeBot(next: BotSnapshot): void {
     setState(next);
@@ -122,10 +130,22 @@ export function BotView({
     const bridge = api();
     if (!bridge) return;
     const bot = botToken.current;
-    const desk = deskToken.current;
-    const [next, youtube] = await Promise.all([bridge.botState(), bridge.youtubeDeskState()]);
+    const next = await bridge.botState();
     if (bot === botToken.current) takeBot(next);
-    if (desk === deskToken.current) setDesk(youtube);
+  }
+
+  async function saveShared(next: SharedBlockedWords): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setShared(await bridge.saveBlockedWords({ ...next, migrated: true }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Blocked words were not saved.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   useEffect(() => {
@@ -136,11 +156,12 @@ export function BotView({
       if (event.type === "bot") {
         botToken.current += 1;
         takeBot(event.snapshot);
-      } else if (event.type === "youtube-desk") {
-        deskToken.current += 1;
-        setDesk(event.desk);
       }
     });
+    const loadBlocked = api()?.blockedWords;
+    if (loadBlocked) void loadBlocked().then((next) => {
+      if (!stop) setShared(next);
+    }).catch(() => undefined);
     void api()?.botLink().then((link) => {
       if (stop) return;
       setMode(link.mode);
@@ -160,6 +181,12 @@ export function BotView({
       if (timer) window.clearInterval(timer);
     };
   }, []);
+
+  useEffect(() => {
+    if (!anchor) return;
+    const node = document.querySelector(`[data-bot-anchor="${anchor}"]`);
+    if (node && "scrollIntoView" in node) node.scrollIntoView({ block: "start" });
+  }, [anchor, pane]);
 
   async function run(work: () => Promise<BotSnapshot>): Promise<boolean> {
     setBusy(true);
@@ -202,8 +229,9 @@ export function BotView({
     setAdding(true);
   }
 
-  const twitch = state.platforms.find((platform) => platform.id === "twitch");
-  const youtube = state.platforms.find((platform) => platform.id === "youtube");
+  function openPane(next: BotPane, nextAnchor?: string): void {
+    onPane?.(next, nextAnchor);
+  }
 
   return (
     <section className="bot-page">
@@ -215,82 +243,44 @@ export function BotView({
           {state.connected ? `Connected as ${state.botLogin}` : "Not connected"}. {mode === "server" ? "The bot is on your server." : "The bot is on this computer."}
         </p>
       </header>
-      <details className="more-disclosure">
-        <summary>Connection</summary>
-      <p>{state.status}</p>
+      <p className="form-note" data-testid="bot-status">{state.status}</p>
       {error ? <p className="form-error">{error}</p> : null}
-      <p className="count">Channel and bot sign-in is in Settings → Accounts & connections.</p>
-      {onOpenAccounts ? (
-        <button type="button" className="ghost" data-testid="bot-open-accounts" onClick={onOpenAccounts}>
-          Open Accounts & connections
-        </button>
-      ) : null}
-      <div className="tts-actions">
-        <button
-          type="button"
-          className="ghost"
-          disabled={busy}
-          onClick={() => {
-            void api()?.botExport().then((config) => {
-              const blob = new Blob([JSON.stringify(config, null, 2)], { type: "application/json" });
-              const link = document.createElement("a");
-              link.href = URL.createObjectURL(blob);
-              link.download = brand.exportFile;
-              link.click();
-            });
-          }}
-        >
-          Download config
-        </button>
-        {showTwitch ? (
-          <a href={state.portalUrl || "#"} onClick={(event) => event.preventDefault()}>
-            <button type="button" className="ghost" disabled={!state.portalUrl} onClick={() => void api()?.openExternal(state.portalUrl)}>
-              Open mod portal
-            </button>
-          </a>
-        ) : null}
-      </div>
-      {showTwitch ? (
-        <p className="form-note">Mod the bot in your channel. The bot redirect is with the Twitch card in Settings → Accounts & connections.</p>
-      ) : null}
-
-      {showTwitch ? (
-      <PlatformCard
-        title="Twitch"
-        status={twitch?.status || state.status}
-        connected={twitch?.connected ?? state.connected}
-        account={twitch?.account ?? state.botLogin}
-        accountMode={twitch?.accountMode ?? "bot"}
-        busy={busy}
-        quiet
-        onMode={(channel) => void run(() => api()!.botSaveAccounts({ twitch: channel ? "channel" : "bot" }))}
-      />
-      ) : null}
-
-      {showYoutube ? (
-      <PlatformCard
-        title="YouTube"
-        status={youtube?.status || "YouTube bot is idle."}
-        connected={youtube?.connected ?? false}
-        account={youtube?.account ?? null}
-        accountMode={youtube?.accountMode ?? "bot"}
-        busy={busy}
-        onMode={(channel) => void run(() => api()!.botSaveAccounts({ youtube: channel ? "channel" : "bot" }))}
-      >
-        <p className="form-note">
-          Channel account: {desk.account || "Not connected"}. {desk.status} Sign-in and the Google client are in Settings → Accounts & connections, under YouTube.
-        </p>
-        {onOpenGoogleClient ? (
-          <button type="button" className="ghost" onClick={onOpenGoogleClient}>
-            Open Google client
+      <nav className="bot-sub" aria-label="Bot" data-testid="bot-sub">
+        {BOT_PANES.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            data-testid={`bot-pane-${item.id}`}
+            className={pane === item.id ? "text-button on" : "text-button"}
+            aria-current={pane === item.id ? "page" : undefined}
+            onClick={() => openPane(item.id)}
+          >
+            {item.label}
           </button>
-        ) : null}
-        <p className="count">Who posts is chosen above. Sign in on Settings → Accounts & connections.</p>
-      </PlatformCard>
-      ) : null}
-      </details>
+        ))}
+      </nav>
 
-      <section className="bot-card">
+      {pane === "commands" ? (
+      <>
+      <section className="bot-card" data-testid="other-chat-commands">
+        <h3>Other chat commands</h3>
+        <p className="form-note">Custom commands, !quote, and chat hooks are on this page. These are set somewhere else.</p>
+        <div className="tts-actions">
+          <button type="button" className="text-button" data-testid="jump-shoutout" onClick={() => openPane("automation", "shoutouts")}>
+            !so · Shoutouts
+          </button>
+          <button type="button" className="text-button" data-testid="jump-tts" onClick={() => onOpenSpeech?.()}>
+            !tts · Who can use !tts
+          </button>
+          <button type="button" className="text-button" data-testid="jump-ask" onClick={() => onOpenAsk?.()}>
+            Ask
+          </button>
+          <button type="button" className="text-button" data-testid="jump-actions" onClick={() => onOpenEvents?.("actions")}>
+            Custom action commands
+          </button>
+        </div>
+      </section>
+      <section className="bot-card" data-testid="bot-commands">
         <h3>Commands</h3>
         <ul className="tts-list">
           {state.commands.length === 0 ? <li>No commands yet.</li> : null}
@@ -419,6 +409,7 @@ export function BotView({
         hookNote={hookNote} setHookNote={setHookNote}
       />
       <BotLibrary
+        part="quotes"
         state={state}
         busy={busy}
         run={run}
@@ -428,11 +419,82 @@ export function BotView({
         quoteImport={quoteImport}
         setQuoteImport={setQuoteImport}
         blockedWords={state.filters.blacklist}
-        onOpenEvents={onOpenEvents}
+        filtersReady={state.status !== "Starting the bot…"}
+        enabledIds={enabled}
+      />
+      <div className="tts-actions">
+        <button
+          type="button"
+          className="ghost"
+          data-testid="bot-download-config"
+          disabled={busy}
+          onClick={() => {
+            void api()?.botExport().then((config) => {
+              const blob = new Blob([JSON.stringify(config, null, 2)], { type: "application/json" });
+              const link = document.createElement("a");
+              link.href = URL.createObjectURL(blob);
+              link.download = brand.exportFile;
+              link.click();
+            });
+          }}
+        >
+          Download config
+        </button>
+        {showTwitch ? (
+          <button type="button" className="ghost" data-testid="bot-mod-portal" disabled={!state.portalUrl} onClick={() => void api()?.openExternal(state.portalUrl)}>
+            Open mod portal
+          </button>
+        ) : null}
+      </div>
+      </>
+      ) : null}
+
+      {pane === "automation" ? (
+      <BotLibrary
+        part="automation"
+        state={state}
+        busy={busy}
+        run={run}
+        setError={setError}
+        shoutout={shoutout}
+        setShoutout={setShoutout}
+        quoteImport={quoteImport}
+        setQuoteImport={setQuoteImport}
+        blockedWords={state.filters.blacklist}
+        onOpenEvents={() => onOpenEvents?.("alerts")}
         filtersReady={state.status !== "Starting the bot…"}
         enabledIds={enabled}
         onOpenOverlay={onOpenOverlay}
       />
+      ) : null}
+
+      {pane === "moderation" ? (
+      <>
+      <BotLibrary
+        part="moderation"
+        state={state}
+        busy={busy}
+        run={run}
+        setError={setError}
+        shoutout={shoutout}
+        setShoutout={setShoutout}
+        quoteImport={quoteImport}
+        setQuoteImport={setQuoteImport}
+        blockedWords={state.filters.blacklist}
+        filtersReady={state.status !== "Starting the bot…"}
+        enabledIds={enabled}
+        shared={shared}
+        onShared={(next) => void saveShared({ ...next, migrated: true })}
+      />
+      <ModLogPanel
+        actions={modLog?.actions ?? []}
+        enabled={modLog?.enabled ?? true}
+        enabledIds={modLog?.enabledIds ?? enabled}
+        twitchMissingReadScopes={modLog?.twitchMissingReadScopes ?? false}
+        youtubeConnected={modLog?.youtubeConnected ?? false}
+      />
+      </>
+      ) : null}
     </section>
   );
 }

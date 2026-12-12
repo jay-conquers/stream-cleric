@@ -65,11 +65,16 @@ export function BlockedWords({
   ready,
   busy,
   onSave,
+  features,
+  onFeatures,
 }: {
   blacklist: readonly BlockedWord[];
   ready: boolean;
   busy: boolean;
   onSave: (blacklist: BlockedWord[]) => void;
+  /** Which features use this one list. Omitted on the older editor. */
+  features?: { bot: boolean; speech: boolean; ask: boolean };
+  onFeatures?: (features: { bot: boolean; speech: boolean; ask: boolean }) => void;
 }) {
   const seeded = useRef(false);
   const [text, setText] = useState("");
@@ -101,6 +106,20 @@ export function BlockedWords({
 
   return (
     <>
+      {features && onFeatures ? (
+        <>
+          <p className="form-note">One list. Each switch chooses who uses it. A word keeps the action it already had.</p>
+          <CheckRow id="blocked-toggle-bot" checked={features.bot} disabled={busy} onChange={(bot) => onFeatures({ ...features, bot })}>
+            Bot chat filters
+          </CheckRow>
+          <CheckRow id="blocked-toggle-speech" checked={features.speech} disabled={busy} onChange={(speech) => onFeatures({ ...features, speech })}>
+            Speech skips lines containing these words
+          </CheckRow>
+          <CheckRow id="blocked-toggle-ask" checked={features.ask} disabled={busy} onChange={(ask) => onFeatures({ ...features, ask })}>
+            Ask filters
+          </CheckRow>
+        </>
+      ) : null}
       <label>
         Block these words
         <textarea
@@ -343,14 +362,17 @@ export function BotLibrary(props: {
   filtersReady: boolean;
   enabledIds?: readonly string[];
   onOpenOverlay?: (focus: OverlayFocus) => void;
+  part: "quotes" | "automation" | "moderation";
+  shared?: { words: readonly BlockedWord[]; bot: boolean; speech: boolean; ask: boolean } | null;
+  onShared?: (next: { words: BlockedWord[]; bot: boolean; speech: boolean; ask: boolean }) => void;
 }) {
   const { state, busy, run, setError, shoutout, setShoutout, quoteImport, setQuoteImport, blockedWords, filtersReady, onOpenOverlay } = props;
   const enabled = props.enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const showTwitch = enabled.includes("twitch");
   return (
 <>
-      {showTwitch ? (
-      <section className="bot-card" data-testid="shoutouts">
+      {props.part === "automation" && showTwitch ? (
+      <section className="bot-card" data-testid="shoutouts" data-bot-anchor="shoutouts">
         <h3>Shoutouts</h3>
         <p className="form-note">Type !so name, !so @name, a twitch.tv link, or !so as a reply. A clip from that channel plays on the overlay. Mods can type !stopclip. A custom !so still works for people who are not allowed to use this one.</p>
         <label>
@@ -384,7 +406,8 @@ export function BotLibrary(props: {
       </section>
       ) : null}
 
-      <section className="bot-card">
+      {props.part === "quotes" ? (
+      <section className="bot-card" data-testid="bot-quotes">
         <h3>Quotes</h3>
         <p className="form-note">Viewers type !quote. Mods can add and remove. Numbers do not shuffle.</p>
         <ul className="tts-list">
@@ -436,7 +459,10 @@ export function BotLibrary(props: {
           </button>
         </details>
       </section>
+      ) : null}
 
+      {props.part === "automation" ? (
+      <>
       <section className="bot-card" data-testid="thank-viewers-link">
         <h3>Thank viewers in chat</h3>
         <p className="form-note">
@@ -464,8 +490,12 @@ export function BotLibrary(props: {
         <h3>New timer</h3>
         <TimerEditor busy={busy} timer={null} enabledIds={enabled} onSave={(input) => run(() => api()!.botSaveTimer(input))} />
       </section>
+      </>
+      ) : null}
 
-      <section className="bot-card">
+      {props.part === "moderation" ? (
+      <>
+      <section className="bot-card" data-testid="bot-filters" data-bot-anchor="filters">
         <h3>Filters</h3>
         <PlatformChecks
           target={state.filters.platforms}
@@ -492,14 +522,25 @@ export function BotLibrary(props: {
           Symbol spam limit
         </CheckRow>
         <BlockedWords
-          blacklist={blockedWords}
-          ready={filtersReady}
+          blacklist={props.shared ? props.shared.words : blockedWords}
+          ready={props.onShared ? props.shared != null : filtersReady}
           busy={busy}
-          onSave={(blacklist) => void run(() => api()!.botSaveFilters({ blacklist }))}
+          features={props.shared ? { bot: props.shared.bot, speech: props.shared.speech, ask: props.shared.ask } : undefined}
+          onFeatures={(features) => {
+            if (!props.shared || !props.onShared) return;
+            props.onShared({ ...props.shared, words: [...props.shared.words], ...features });
+          }}
+          onSave={(blacklist) => {
+            if (props.onShared && props.shared) {
+              props.onShared({ ...props.shared, words: blacklist });
+              return;
+            }
+            void run(() => api()!.botSaveFilters({ blacklist }));
+          }}
         />
       </section>
 
-      <section className="bot-card">
+      <section className="bot-card" data-testid="bot-activity">
         <h3>Bot activity</h3>
         <ul className="tts-recent">
           {state.log.length === 0 ? <li>No bot activity yet.</li> : null}
@@ -511,6 +552,8 @@ export function BotLibrary(props: {
           ))}
         </ul>
       </section>
+      </>
+      ) : null}
 </>
   );
 }

@@ -186,6 +186,10 @@ describe("settings screen sections", () => {
     expect(platforms).toContain('aria-label="Log out of YouTube"');
     expect(platforms).toContain('aria-label="Connect YouTube bot account"');
     expect(platforms).toContain('aria-label="Connect Twitch bot account"');
+    expect(platforms).toContain('data-testid="twitch-who-posts"');
+    expect(platforms).toContain('data-testid="youtube-who-posts"');
+    expect(platforms).toContain("Post as me");
+    expect(platforms).toContain("Separate bot account");
     expect(platforms).toContain("Channel account: not connected.");
     expect(platforms).toContain("Save OBS connection");
     expect(platforms).toContain('data-testid="obs-connection"');

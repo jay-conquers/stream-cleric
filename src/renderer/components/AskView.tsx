@@ -14,6 +14,7 @@ import {
   type AskRegular,
   type AskVariable,
 } from "../../shared/ask-ai";
+import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
 import { LIVE_VALUE_KEYS, type LiveValueKey } from "../../shared/live-snapshot";
 import type { AskProfileView, AskScreen } from "../../shared/ask-desk";
 
@@ -23,15 +24,39 @@ const EMPTY: AskScreen = { profiles: [], voices: [], message: "" };
  * Ask is configured here. The API key is typed once and is not shown again.
  * An old answer config is imported from Settings → Integrations.
  */
-export function AskView() {
-  const [screen, setScreen] = useState<AskScreen>(EMPTY);
-  const [selected, setSelected] = useState("");
-  const [draft, setDraft] = useState<AskProfile | null>(null);
+export function AskView({
+  initial,
+  onOpenBot,
+  sharedBlocked,
+}: {
+  initial?: AskScreen;
+  onOpenBot?: () => void;
+  sharedBlocked?: SharedBlockedWords | null;
+}) {
+  const first = initial?.profiles[0];
+  const [screen, setScreen] = useState<AskScreen>(initial ?? EMPTY);
+  const [selected, setSelected] = useState(first?.profile.id ?? "");
+  const [draft, setDraft] = useState<AskProfile | null>(first?.profile ?? null);
+  const [fetchedShared, setFetchedShared] = useState<SharedBlockedWords | null>(null);
+  const shared = sharedBlocked !== undefined ? sharedBlocked : fetchedShared;
   const [key, setKey] = useState("");
   const [hookSecret, setHookSecret] = useState("");
   const [question, setQuestion] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (sharedBlocked !== undefined) return;
+    let gone = false;
+    const load = api()?.blockedWords;
+    if (!load) return;
+    void load().then((next) => {
+      if (!gone) setFetchedShared(next);
+    }).catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [sharedBlocked]);
 
   useEffect(() => {
     const bridge = api();
@@ -338,7 +363,14 @@ export function AskView() {
           <h3>Filters</h3>
           <Lines label="Pre-filter" value={draft.prefilter} onChange={(prefilter) => patch({ prefilter })} />
           <Lines label="Canned lines" value={draft.cannedLines} onChange={(cannedLines) => patch({ cannedLines })} />
-          <Lines label="Blocked words" value={draft.blockedWords} onChange={(blockedWords) => patch({ blockedWords })} />
+          <section data-testid="ask-blocked-note">
+            <p className="form-note">
+              {shared ? blockedWordsNote("ask", shared.ask, shared.words.length) : "Blocked words are listed on Bot → Moderation."}
+            </p>
+            <button type="button" className="text-button" data-testid="ask-open-moderation" onClick={() => onOpenBot?.()}>
+              Open Bot → Moderation
+            </button>
+          </section>
 
           <h3>Spend</h3>
           {view.status && <p data-testid="ask-status">{view.status}</p>}
