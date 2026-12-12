@@ -7,8 +7,8 @@ import type { YoutubeBotTokens } from "../packages/bot/src/store";
 import { YOUTUBE_OAUTH_SCOPE } from "../src/shared/platform/youtube-oauth";
 import { youtubeSendStatus } from "../src/shared/platform/youtube-send";
 
-const HINT = /Settings → Accounts/;
-const BOT = /Bot page/;
+const HINT = /Settings → Accounts & connections/;
+const CARD = /YouTube card/;
 
 describe("youtube send checkbox", () => {
   it("explains a missing client, a missing login, and a login that cannot post", () => {
@@ -17,22 +17,23 @@ describe("youtube send checkbox", () => {
     expect(missing.gap).toBe("client");
     expect(missing.hint).toMatch(HINT);
     expect(missing.hint).toMatch(/under YouTube/);
-    expect(missing.hint).toMatch(BOT);
+    expect(missing.hint).toMatch(CARD);
     expect(missing.hint).not.toMatch(/youtube\.force-ssl/);
-    expect(missing.hint).not.toMatch(/Bot tab/);
+    expect(missing.hint).not.toMatch(/Bot page/);
     expect(missing.hint).toMatch(/Reading chat/);
 
     const clientOnly = youtubeSendStatus({ clientId: "app.apps.googleusercontent.com", account: null, scopes: [] });
     expect(clientOnly.canSend).toBe(false);
     expect(clientOnly.gap).toBe("account");
-    expect(clientOnly.hint).toMatch(/Connect the account on the Bot page/);
+    expect(clientOnly.hint).toMatch(/Connect the channel account under Settings → Accounts & connections, on the YouTube card/);
     expect(clientOnly.hint).toMatch(HINT);
 
     const wrongScope = youtubeSendStatus({ clientId: "app.apps.googleusercontent.com", account: "Example", scopes: ["openid"] });
     expect(wrongScope.canSend).toBe(false);
     expect(wrongScope.gap).toBe("permission");
     expect(wrongScope.hint).toMatch(/can’t post yet/);
-    expect(wrongScope.hint).toMatch(BOT);
+    expect(wrongScope.hint).toMatch(CARD);
+    expect(wrongScope.hint).not.toMatch(/Bot page/);
 
     const ready = youtubeSendStatus({
       clientId: "app.apps.googleusercontent.com",

@@ -137,7 +137,7 @@ describe("settings autosave", () => {
     field("settings-twitch-channel").focus();
     await act(async () => {
       typeInto(field("settings-twitch-channel"), "looksection");
-      [...(host?.querySelectorAll("a") ?? [])].find((link) => link.textContent === "Look")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      [...(host?.querySelectorAll("a") ?? [])].find((link) => link.textContent === "App")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     await settle();
     expect(saved.at(-1)?.twitchChannel).toBe("looksection");

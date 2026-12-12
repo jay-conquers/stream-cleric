@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Settings is Accounts & connections, Chat, App, and Integrations. Twitch, YouTube, Kick, OBS, the tips relay, and where the bot runs are each one card. YouTube channel Connect and Log out are on the YouTube card. The relay address and secret stay available when Kick is off, and Kick uses that same card instead of a second copy. Import answers sits with the other import. The overlay address stays on the Overlay tab. A saved `autoImportFirebot` value in `settings.json` is left as it is.
+
 ## 0.29.0
 
 Dec 11, 2026. The overlay layout preview runs again, a chat overlay can hide your own messages, Polls is its own tab with an optional graph, and shoutout clips are leveled once.

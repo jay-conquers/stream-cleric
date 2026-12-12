@@ -116,6 +116,7 @@ export function ChatOverlayView({
   chatVolume = 0.7,
   alertVolume = 1,
   onChatVolume,
+  onOpenObsSettings,
   authorIdentity,
 }: {
   file: ChatOverlayFile;
@@ -131,6 +132,8 @@ export function ChatOverlayView({
   chatVolume?: number;
   alertVolume?: number;
   onChatVolume?: (volume: number) => void;
+  /** Opens Settings → Accounts & connections on the OBS card. */
+  onOpenObsSettings?: () => void;
   /** Connected Twitch and YouTube account ids. Badges still match when this is empty. */
   authorIdentity?: OverlayAuthorIdentity;
 }) {
@@ -392,17 +395,6 @@ export function ChatOverlayView({
     }
   }
 
-  async function saveObs(patch: { host?: string; port?: number; password?: string; connect?: boolean; allowRemote?: boolean }): Promise<void> {
-    const bridge = api();
-    if (!bridge) return;
-    try {
-      setObs(await bridge.saveObsConnection(patch));
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save the OBS connection.");
-    }
-  }
-
   async function duplicateWidget(widgetId: string): Promise<void> {
     const bridge = api();
     if (!bridge) return;
@@ -654,7 +646,7 @@ export function ChatOverlayView({
           onPrimary={savePrimary}
           onCopyLayout={copyLayout}
           onScenes={saveScenes}
-          onSaveObs={saveObs}
+          onOpenObsSettings={onOpenObsSettings}
         />
       ) : null}
 

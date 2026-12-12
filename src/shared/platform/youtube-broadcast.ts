@@ -17,7 +17,7 @@ import { asRecord } from "../record";
  */
 
 export const YOUTUBE_TITLE_RELOGIN =
-  "Re-login needed. This YouTube login cannot change the stream title. Connect the channel account again on the Bot page. Reading chat keeps working.";
+  "Re-login needed. This YouTube login cannot change the stream title. Connect the channel account again under Settings → Accounts & connections, on the YouTube card. Reading chat keeps working.";
 
 const YOUTUBE_BROADCAST_SCOPE = "https://www.googleapis.com/auth/youtube";
 const YOUTUBE_FORCE_SSL_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl";

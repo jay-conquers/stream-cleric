@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { allows, api } from "../api";
+import { useEffect, useState } from "react";
+import { api } from "../api";
 import { CheckRow } from "./CheckRow";
 import {
   SAMPLE_PERSONA,
@@ -15,13 +15,13 @@ import {
   type AskVariable,
 } from "../../shared/ask-ai";
 import { LIVE_VALUE_KEYS, type LiveValueKey } from "../../shared/live-snapshot";
-import type { AskImportView, AskProfileView, AskScreen } from "../../shared/ask-desk";
+import type { AskProfileView, AskScreen } from "../../shared/ask-desk";
 
 const EMPTY: AskScreen = { profiles: [], voices: [], message: "" };
 
 /**
  * Ask is configured here. The API key is typed once and is not shown again.
- * The import preview names hooks to turn off and never includes the old key.
+ * An old answer config is imported from Settings → Integrations.
  */
 export function AskView() {
   const [screen, setScreen] = useState<AskScreen>(EMPTY);
@@ -30,11 +30,8 @@ export function AskView() {
   const [key, setKey] = useState("");
   const [hookSecret, setHookSecret] = useState("");
   const [question, setQuestion] = useState("");
-  const [imported, setImported] = useState<AskImportView | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const configFile = useRef("");
-  const personaFile = useRef("");
 
   useEffect(() => {
     const bridge = api();
@@ -417,85 +414,9 @@ export function AskView() {
         </div>
       )}
 
-      <div>
-        <h3>Import answers</h3>
-        <p className="count">
-          Open the old config once. Accept copies the profile into Ask and leaves the other program alone. Turn off the chat hook it names.
-        </p>
-        {allows(api()?.capabilities, "filePicker") && (
-          <div className="row">
-            <button type="button" className="ghost" data-testid="ask-import-persona" disabled={busy} onClick={() => {
-              void run(async () => {
-                const bridge = api();
-                if (!bridge) return;
-                const text = await bridge.askPick();
-                if (text === null) return;
-                personaFile.current = text;
-                if (!configFile.current) return;
-                setImported(await bridge.askImportPreview(configFile.current, text));
-              });
-            }}>
-              Open persona file
-            </button>
-            <button type="button" className="ghost" data-testid="ask-import-config" disabled={busy} onClick={() => {
-              void run(async () => {
-                const bridge = api();
-                if (!bridge) return;
-                const text = await bridge.askPick();
-                if (!text) return;
-                configFile.current = text;
-                setImported(await bridge.askImportPreview(text, personaFile.current));
-              });
-            }}>
-              Open config file
-            </button>
-          </div>
-        )}
-        {imported && (
-          <div data-testid="ask-import-preview">
-            {imported.found ? <p>Command !{imported.command}</p> : <p>That file has no askjeeves section.</p>}
-            {imported.unknownKeys.length > 0 && <p>Unrecognized keys: {imported.unknownKeys.join(", ")}</p>}
-            {imported.optInWasOn && <p>The old file had logs or chat capture on. They stay off until you turn them on here.</p>}
-            {imported.secretPresent && <p>A key was found. Accept stores it privately.</p>}
-            {imported.personaFile && <p>Persona file named in the config: {imported.personaFile}</p>}
-            {imported.hooks.map((name) => (
-              <p key={name} data-testid="ask-import-hooks">
-                Turn off the chat hook "{name}" for !{imported.hookCommand}. This page leaves that hook and the other program as they are.
-              </p>
-            ))}
-            {imported.actions.map((name) => (
-              <p key={name}>An action rule named {name} uses this command too.</p>
-            ))}
-            <button type="button" data-testid="ask-import-accept" disabled={busy || !imported.found} onClick={() => {
-              void run(async () => {
-                const bridge = api();
-                if (!bridge) return;
-                const next = await bridge.askImportAccept();
-                configFile.current = "";
-                personaFile.current = "";
-                setImported(null);
-                setScreen(next);
-                const created = next.profiles.at(-1);
-                if (created) choose(created.profile.id, next);
-              });
-            }}>
-              Accept
-            </button>
-            <button type="button" className="ghost" data-testid="ask-import-discard" disabled={busy} onClick={() => {
-              void run(async () => {
-                const bridge = api();
-                if (!bridge) return;
-                configFile.current = "";
-                personaFile.current = "";
-                setImported(null);
-                setScreen(await bridge.askImportDiscard());
-              });
-            }}>
-              Discard
-            </button>
-          </div>
-        )}
-      </div>
+      <p className="count">
+        An old answer config is imported from Settings → Integrations.
+      </p>
       {draft && draft.persona === "" && <p>{SAMPLE_PERSONA}</p>}
     </section>
   );
