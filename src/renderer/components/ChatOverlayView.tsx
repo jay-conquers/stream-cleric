@@ -117,6 +117,7 @@ export function ChatOverlayView({
   alertVolume = 1,
   onChatVolume,
   authorIdentity,
+  onEditAlerts,
 }: {
   file: ChatOverlayFile;
   messages: ChatMessage[];
@@ -133,6 +134,7 @@ export function ChatOverlayView({
   onChatVolume?: (volume: number) => void;
   /** Connected Twitch and YouTube account ids. Badges still match when this is empty. */
   authorIdentity?: OverlayAuthorIdentity;
+  onEditAlerts?: () => void;
 }) {
   const installed = useFontChoices(fonts);
   const initial = file.presets[0] ?? defaultPreset();
@@ -865,6 +867,7 @@ export function ChatOverlayView({
             onGoalReset={resetGoal}
             onTimer={commandTimer}
             onPickMedia={pickMedia}
+            onEditAlerts={onEditAlerts}
             onPreviewTest={previewTest}
             onPreviewAudio={(on) => {
               const bridge = api();

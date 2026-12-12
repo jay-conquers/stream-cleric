@@ -18,10 +18,8 @@ import { ModLogPanel } from "./components/ModLogPanel";
 import { ChatOverlayView } from "./components/ChatOverlayView";
 import { Composer } from "./components/Composer";
 import { LoginDialog } from "./components/LoginDialog";
-import { ActionsView } from "./components/ActionsView";
-import { EventAlertsView } from "./components/EventAlertsView";
+import { EventsView } from "./components/EventsView";
 import { plainIpcError } from "../shared/actions-form";
-import { RedeemsView } from "./components/RedeemsView";
 import { SettingsView } from "./components/SettingsView";
 import { StreamInfoView } from "./components/StreamInfoView";
 import { TtsView } from "./components/TtsView";
@@ -29,7 +27,7 @@ import { AskView } from "./components/AskView";
 import { BotView } from "./components/BotView";
 import { brand } from "../shared/brand";
 import { moderationOffer, youtubeModLogConnected } from "../shared/moderation";
-import { resolveDeskView, setTabShown, type DeskView, type TabSettings } from "../shared/desk-tabs";
+import { eventsPaneFromView, resolveDeskView, setTabShown, type DeskView, type EventsPane, type TabSettings } from "../shared/desk-tabs";
 import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, type PlatformSelection } from "../shared/platform/selection";
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
 import { kickLink, twitchLink, youtubeLink, type SendTargets } from "../shared/send-targets";
@@ -81,6 +79,7 @@ export function App() {
   const [stream, setStream] = useState<StreamInfo | null>(null);
   const [login, setLogin] = useState<LoginPrompt | null>(null);
   const [view, setView] = useState<DeskView>("desk");
+  const [eventsPane, setEventsPane] = useState<EventsPane>("alerts");
   const [redeems, setRedeems] = useState<RedeemSnapshot | null>(null);
   const [chatOverlay, setChatOverlay] = useState<ChatOverlayFile>(defaultChatOverlayFile());
   const [toast, setToast] = useState<{ tone: "error" | "ok"; text: string } | null>(null);
@@ -215,9 +214,15 @@ export function App() {
 
   useEffect(() => {
     if (!settings) return;
-    const next = resolveDeskView(view, settings.tabs, settings.platforms, { actions: actions?.enabled === true });
+    const legacy = eventsPaneFromView(view);
+    if (legacy) {
+      setEventsPane(legacy);
+      setView("events");
+      return;
+    }
+    const next = resolveDeskView(view, settings.tabs, settings.platforms);
     if (next !== view) setView(next);
-  }, [view, settings, actions?.enabled]);
+  }, [view, settings]);
 
   useEffect(() => {
     if (!toast) return;
@@ -376,7 +381,12 @@ export function App() {
     );
   }
 
-  const shownView = resolveDeskView(view, settings.tabs, settings.platforms, { actions: actions?.enabled === true });
+  const shownView = resolveDeskView(view, settings.tabs, settings.platforms);
+
+  function openEvents(pane: EventsPane): void {
+    setEventsPane(pane);
+    setView("events");
+  }
   const twitchOn = isPlatformEnabled(settings.platforms, "twitch");
   const youtubeOn = isPlatformEnabled(settings.platforms, "youtube");
   const kickOn = isPlatformEnabled(settings.platforms, "kick");
@@ -431,7 +441,6 @@ export function App() {
           view={shownView}
           tabs={settings.tabs}
           platforms={settings.platforms}
-          actionsEnabled={actions?.enabled === true}
           onOpen={setView}
           onHide={(id) => void saveTabs(setTabShown(settings.tabs, id, false))}
           leading={(
@@ -539,9 +548,10 @@ export function App() {
             youtubeChannelId: settings.youtubeChannelId,
             youtubeAccountChannelId: status.youtube.accountChannelId || youtubeDesk?.channelId,
           })}
+          onEditAlerts={() => openEvents("alerts")}
         />
       ) : shownView === "tts" ? (
-        <TtsView enabledIds={enabledIds} />
+        <TtsView enabledIds={enabledIds} onOpenEvents={() => openEvents("alerts")} />
       ) : shownView === "ask" ? (
         <AskView />
       ) : shownView === "sound-timers" ? (
@@ -572,7 +582,7 @@ export function App() {
           }}
         />
       ) : shownView === "bot" ? (
-        <BotView enabledIds={enabledIds} onOpenGoogleClient={() => openSettingsField("platforms", "settings-google-client-id")} />
+        <BotView enabledIds={enabledIds} onOpenGoogleClient={() => openSettingsField("platforms", "settings-google-client-id")} onOpenEvents={() => openEvents("alerts")} />
       ) : shownView === "stream" ? (
         <StreamInfoView
           auth={auth}
@@ -625,12 +635,28 @@ export function App() {
             })();
           }}
         />
-      ) : shownView === "event-alerts" && eventAlerts ? (
-        <EventAlertsView screen={eventAlerts} missingScopes={auth.missingScopes} onChange={setEventAlerts} />
-      ) : shownView === "actions" && actions ? (
-        <ActionsView state={actions} overlayCount={redeems?.overlayCount ?? 0} overlayUrl={redeems?.overlayUrl || status.overlay.urls.alerts} alertVolume={redeems?.alertVolume ?? 1} onChange={setActions} onOpenAlerts={setView} />
-      ) : shownView === "redeems" && redeems ? (
-        <RedeemsView state={redeems} alertsUrl={status.overlay.urls.alerts} onLogin={() => void loginFlow()} actionsEnabled={actions?.enabled === true} onOpenAlerts={setView} />
+      ) : shownView === "events" ? (
+        <EventsView
+          pane={eventsPane}
+          twitchOn={twitchOn}
+          actionsEnabled={actions?.enabled === true}
+          actionsPaused={actions?.paused === true && actions.enabled !== true}
+          onPane={setEventsPane}
+          onActions={(enabled) => {
+            void api()?.actionsSetEnabled(enabled).then(setActions).catch((err: unknown) => {
+              setToast({ tone: "error", text: plainIpcError(err, "Could not change actions.") });
+            });
+          }}
+          alerts={eventAlerts}
+          missingScopes={auth.missingScopes}
+          onAlerts={setEventAlerts}
+          redeems={redeems}
+          onLogin={() => void loginFlow()}
+          actions={actions}
+          onActionsChange={setActions}
+          overlayCount={redeems?.overlayCount ?? 0}
+          overlayUrl={redeems?.overlayUrl || status.overlay.urls.alerts}
+        />
       ) : shownView === "settings" ? (
         <SettingsView
           settings={settings}
@@ -648,16 +674,6 @@ export function App() {
             void api()?.logout().then(setAuth);
           }}
           onOpenConsole={() => void api()?.openExternal("https://dev.twitch.tv/console/apps")}
-          actionsEnabled={actions?.enabled === true}
-          actionsPaused={actions?.paused === true && actions.enabled !== true}
-          onActions={(enabled) => {
-            void api()?.actionsSetEnabled(enabled).then((next) => {
-              setActions(next);
-              if (!enabled) setView("desk");
-            }).catch((err: unknown) => {
-              setToast({ tone: "error", text: plainIpcError(err, "Could not change actions.") });
-            });
-          }}
           updateScreen={updateScreen}
           onUpdateAction={(action, on) => {
             const bridge = api();

@@ -14,6 +14,7 @@ import {
   DESK_TABS,
   TABS_SUMMARY,
   defaultTabs,
+  eventsPaneFromView,
   parseTabs,
   platformGateNote,
   resolveDeskView,
@@ -42,19 +43,23 @@ function sourceFiles(dir: string): string[] {
 
 describe("desk tab rules", () => {
   it("lists Chat first and locks it, then the panels that can be hidden", () => {
-    expect(DESK_TABS.map((tab) => tab.id)).toEqual(["chat", "redeems", "event-alerts", "sound-timers", "polls", "stream", "overlay", "tts", "ask", "bot", "actions"]);
-    expect(tabInBar(defaultTabs(), BOTH, "actions")).toBe(false);
-    expect(tabInBar(defaultTabs(), BOTH, "actions", { actions: true })).toBe(true);
+    expect(DESK_TABS.map((tab) => tab.id)).toEqual(["chat", "events", "sound-timers", "polls", "stream", "overlay", "tts", "ask", "bot"]);
+    expect(tabInBar(defaultTabs(), BOTH, "events")).toBe(true);
     expect(DESK_TABS[0]).toMatchObject({ label: "Chat", view: "desk", locked: true });
-    expect(DESK_TABS.find((tab) => tab.id === "redeems")).toMatchObject({ label: "Channel points", view: "redeems", platform: "twitch" });
+    expect(DESK_TABS.find((tab) => tab.id === "events")).toMatchObject({ label: "Events", view: "events" });
     expect(DESK_TABS.find((tab) => tab.id === "sound-timers")).toMatchObject({ label: "Background sounds", view: "sound-timers", locked: false });
     expect(DESK_TABS.find((tab) => tab.id === "overlay")).toMatchObject({ label: "Overlay", view: "chat" });
     expect(defaultTabs()).toEqual({ hidden: [] });
     expect(TABS_SUMMARY).toMatch(/Chat and Settings stay/);
     expect(TABS_SUMMARY).toMatch(/does not turn the feature off/);
-    expect(tabsPlatformSummary()).toMatch(/Channel points stays hidden while Twitch is off/);
-    expect(tabsPlatformSummary()).toMatch(/unless you also hide it here/);
+    expect(tabsPlatformSummary()).toBe("");
     expect(CHAT_ALWAYS_NOTE).toBe("Chat always shows.");
+    expect(eventsPaneFromView("event-alerts")).toBe("alerts");
+    expect(eventsPaneFromView("redeems")).toBe("channel-points");
+    expect(eventsPaneFromView("actions")).toBe("actions");
+    expect(eventsPaneFromView("channel-points")).toBe("channel-points");
+    expect(eventsPaneFromView("alerts")).toBe("alerts");
+    expect(eventsPaneFromView("events")).toBeNull();
   });
 
   it("refuses to hide Chat and drops unknown ids", () => {
@@ -64,6 +69,11 @@ describe("desk tab rules", () => {
     expect(tabChosen({ hidden: ["chat", "bot"] }, "chat")).toBe(true);
     expect(tabInBar({ hidden: ["chat"] }, BOTH, "chat")).toBe(true);
     expect(parseTabs({ hidden: ["chat", "bot", "nope", "bot"] })).toEqual({ hidden: ["bot"] });
+    expect(parseTabs({ hidden: ["alerts", "channel-points", "actions"] })).toEqual({ hidden: ["events"] });
+    expect(parseTabs({ hidden: ["redeems", "event-alerts", "actions", "bot"] })).toEqual({ hidden: ["events", "bot"] });
+    expect(parseTabs({ hidden: ["actions", "bot"] })).toEqual({ hidden: ["bot"] });
+    expect(parseTabs({ hidden: ["event-alerts"] })).toEqual({ hidden: [] });
+    expect(parseTabs({ redeems: false, "event-alerts": false, actions: false, bot: false })).toEqual({ hidden: ["events", "bot"] });
     expect(parseTabs({ chat: false, bot: false, kick: false })).toEqual({ hidden: ["bot"] });
     expect(parseTabs({ hidden: [], bot: false })).toEqual({ hidden: [] });
     expect(setTabShown(shown, "not-a-tab", false)).toEqual({ hidden: [] });
@@ -82,31 +92,31 @@ describe("desk tab rules", () => {
     expect(tabsFromPatch({ hidden: ["bot"] }, { hidden: ["overlay"] })).toEqual({ hidden: ["overlay"] });
   });
 
-  it("keeps a user-hidden tab hidden across the platform picker, and leaves the saved list alone", () => {
+  it("keeps a user-hidden tab hidden, and still shows Events while Twitch is off", () => {
     const chosen: TabSettings = { hidden: [] };
-    expect(tabInBar(chosen, BOTH, "redeems")).toBe(true);
-    expect(tabInBar(chosen, YOUTUBE_ONLY, "redeems")).toBe(false);
-    expect(tabChosen(chosen, "redeems")).toBe(true);
+    expect(tabInBar(chosen, BOTH, "events")).toBe(true);
+    expect(tabInBar(chosen, YOUTUBE_ONLY, "events")).toBe(true);
+    expect(tabChosen(chosen, "events")).toBe(true);
     expect(chosen.hidden).toEqual([]);
-    expect(platformGateNote(DESK_TABS.find((tab) => tab.id === "redeems")!, chosen, YOUTUBE_ONLY)).toBe("Hidden while Twitch is off.");
-    expect(platformGateNote(DESK_TABS.find((tab) => tab.id === "redeems")!, chosen, BOTH)).toBe("");
+    expect(platformGateNote(DESK_TABS.find((tab) => tab.id === "events")!, chosen, YOUTUBE_ONLY)).toBe("");
 
-    const hidden: TabSettings = { hidden: ["redeems"] };
-    expect(tabInBar(hidden, YOUTUBE_ONLY, "redeems")).toBe(false);
-    expect(tabInBar(hidden, TWITCH_ONLY, "redeems")).toBe(false);
-    expect(tabInBar(hidden, BOTH, "redeems")).toBe(false);
-    expect(platformGateNote(DESK_TABS.find((tab) => tab.id === "redeems")!, hidden, YOUTUBE_ONLY)).toBe("Stays hidden after Twitch is turned back on.");
+    const hidden: TabSettings = { hidden: ["events"] };
+    expect(tabInBar(hidden, YOUTUBE_ONLY, "events")).toBe(false);
+    expect(tabInBar(hidden, TWITCH_ONLY, "events")).toBe(false);
+    expect(tabInBar(hidden, BOTH, "events")).toBe(false);
     expect(tabInBar(hidden, YOUTUBE_ONLY, "bot")).toBe(true);
     expect(tabInBar(hidden, YOUTUBE_ONLY, "stream")).toBe(true);
   });
 
-  it("falls back to Chat when the open tab is hidden or its platform is off", () => {
+  it("falls back to Chat when the open tab is hidden", () => {
     expect(resolveDeskView("bot", { hidden: ["bot"] }, BOTH)).toBe("desk");
     expect(resolveDeskView("tts", { hidden: [] }, BOTH)).toBe("tts");
     expect(resolveDeskView("chat", { hidden: ["overlay"] }, BOTH)).toBe("desk");
-    expect(resolveDeskView("redeems", { hidden: [] }, YOUTUBE_ONLY)).toBe("desk");
-    expect(resolveDeskView("redeems", { hidden: ["redeems"] }, BOTH)).toBe("desk");
-    expect(resolveDeskView("redeems", { hidden: [] }, BOTH)).toBe("redeems");
+    expect(resolveDeskView("events", { hidden: [] }, YOUTUBE_ONLY)).toBe("events");
+    expect(resolveDeskView("redeems", { hidden: [] }, YOUTUBE_ONLY)).toBe("events");
+    expect(resolveDeskView("event-alerts", { hidden: ["events"] }, BOTH)).toBe("desk");
+    expect(resolveDeskView("events", { hidden: [] }, BOTH)).toBe("events");
+    expect(resolveDeskView("actions", { hidden: ["redeems", "event-alerts", "actions"] }, BOTH)).toBe("desk");
     expect(resolveDeskView("desk", { hidden: ["chat", "bot"] }, BOTH)).toBe("desk");
     expect(resolveDeskView("settings", { hidden: ["bot", "tts", "stream", "overlay", "redeems"] }, YOUTUBE_ONLY)).toBe("settings");
     expect(resolveDeskView("nope", { hidden: [] }, BOTH)).toBe("desk");
@@ -199,21 +209,22 @@ describe("desk tab window", () => {
     expect(html).not.toContain("Hide tab");
     expect(html.toLowerCase()).not.toContain("jeeves");
     const open = renderToStaticMarkup(
-      createElement(DeskTabs, { view: "redeems", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
+      createElement(DeskTabs, { view: "events", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
     );
     expect(open).toContain('data-testid="desk-sub"');
     expect(open.indexOf('data-testid="desk-group-on-stream"')).toBeLessThan(open.indexOf('data-testid="desk-sub"'));
-    expect(open.indexOf('data-testid="desk-sub"')).toBeLessThan(open.indexOf('data-testid="desk-tab-redeems"'));
-    expect(open).toContain('data-testid="desk-tab-redeems"');
-    expect(open).toContain("Channel points");
-    expect(open).toContain("Alerts");
+    expect(open.indexOf('data-testid="desk-sub"')).toBeLessThan(open.indexOf('data-testid="desk-tab-events"'));
+    expect(open).toContain('data-testid="desk-tab-events"');
+    expect(open).toContain("Events");
+    expect(open).not.toContain('data-testid="desk-tab-redeems"');
+    expect(open).not.toContain('data-testid="desk-tab-event-alerts"');
+    expect(open).not.toContain('data-testid="desk-tab-actions"');
     expect(open).toContain("Background sounds");
     expect(open).not.toContain('data-testid="desk-tab-polls" class="text-button on"');
     expect(open.slice(open.indexOf('data-testid="desk-sub"'))).not.toContain(">Polls<");
     expect(open).toContain("Overlay");
     expect(open).toContain("Speech");
-    expect(open.indexOf('data-testid="desk-tab-redeems"')).toBeLessThan(open.indexOf('data-testid="desk-tab-event-alerts"'));
-    expect(open.indexOf('data-testid="desk-tab-event-alerts"')).toBeLessThan(open.indexOf('data-testid="desk-tab-sound-timers"'));
+    expect(open.indexOf('data-testid="desk-tab-events"')).toBeLessThan(open.indexOf('data-testid="desk-tab-sound-timers"'));
 
     const elsewhere = renderToStaticMarkup(
       createElement(DeskTabs, { view: "tts", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
@@ -240,7 +251,7 @@ describe("desk tab window", () => {
   it("drops a hidden panel, and drops Redeems while Twitch is off without forgetting the checkbox", () => {
     const hidden = renderToStaticMarkup(
       createElement(DeskTabs, {
-        view: "redeems",
+        view: "events",
         tabs: { hidden: ["tts", "bot", "sound-timers"] },
         platforms: BOTH,
         onOpen: () => undefined,
@@ -250,7 +261,7 @@ describe("desk tab window", () => {
     expect(hidden).not.toContain('data-testid="desk-tab-tts"');
     expect(hidden).not.toContain('data-testid="desk-tab-bot"');
     expect(hidden).not.toContain('data-testid="desk-tab-sound-timers"');
-    expect(hidden).toContain('data-testid="desk-tab-redeems"');
+    expect(hidden).toContain('data-testid="desk-tab-events"');
     expect(hidden).toContain('data-testid="desk-tab-stream"');
     expect(hidden).toContain('data-testid="desk-tab-chat"');
     expect(hidden).toContain('data-testid="desk-tab-overlay"');
@@ -259,7 +270,7 @@ describe("desk tab window", () => {
     const youtube = renderToStaticMarkup(
       createElement(DeskTabs, { view: "desk", tabs: defaultTabs(), platforms: YOUTUBE_ONLY, onOpen: () => undefined, onHide: () => undefined }),
     );
-    expect(youtube).not.toContain('data-testid="desk-tab-redeems"');
+    expect(youtube).not.toContain('data-testid="desk-tab-events"');
     expect(youtube).toContain('data-testid="desk-tab-chat"');
     expect(youtube).toContain('data-testid="desk-tab-bot"');
 
@@ -292,16 +303,18 @@ describe("desk tab window", () => {
     expect(more).toContain(">Panels</h4>");
     expect(html).not.toContain('id="settings-tabs-title"');
     expect(html).toContain(TABS_SUMMARY);
-    expect(html).not.toContain(tabsPlatformSummary());
+    if (tabsPlatformSummary()) expect(html).not.toContain(tabsPlatformSummary());
     expect(html).toContain(CHAT_ALWAYS_NOTE);
     expect(html).toMatch(/id="tab-chat"[^>]*checked/);
     expect(html).toMatch(/id="tab-chat"[^>]*disabled/);
-    expect(html).toContain('id="tab-redeems"');
-    expect(html).toContain('id="tab-event-alerts"');
-    expect(html).toContain(">Alerts<");
-    const alerts = html.match(/id="tab-event-alerts"[^>]*/)?.[0] ?? "";
-    expect(alerts).toContain("checked");
-    expect(alerts).not.toContain("disabled");
+    expect(html).toContain('id="tab-events"');
+    expect(html).not.toContain('id="tab-redeems"');
+    expect(html).not.toContain('id="tab-event-alerts"');
+    expect(html).toContain(">Events<");
+    const events = html.match(/id="tab-events"[^>]*/)?.[0] ?? "";
+    expect(events).toContain("checked");
+    expect(events).not.toContain("disabled");
+    expect(html).toContain("Channel points inside Events stays hidden while Twitch is off.");
     expect(html).toContain('id="tab-sound-timers"');
     expect(html).toContain("Background sounds");
     expect(html).toContain('id="tab-stream"');
@@ -323,36 +336,25 @@ describe("desk tab window", () => {
         onToggle: () => undefined,
       }),
     );
-    expect(gated).toContain("Hidden while Twitch is off.");
-    const redeems = gated.match(/id="tab-redeems"[^>]*/)?.[0] ?? "";
-    expect(redeems).toContain("checked");
-    expect(redeems).not.toContain("disabled");
+    expect(gated).toContain("Channel points inside Events stays hidden while Twitch is off.");
+    const eventsTab = gated.match(/id="tab-events"[^>]*/)?.[0] ?? "";
+    expect(eventsTab).toContain("checked");
+    expect(eventsTab).not.toContain("disabled");
     expect(gated).not.toContain('id="tab-actions"');
-
-    const shown = renderToStaticMarkup(
-      createElement(TabPicker, {
-        tabs: defaultTabs(),
-        platforms: BOTH,
-        actionsEnabled: true,
-        onToggle: () => undefined,
-      }),
-    );
-    expect(shown).toContain('id="tab-actions"');
-    expect(shown).toContain("Hiding this does not stop them.");
-    expect(shown).toContain("Turn them off with Run actions under Settings, Chat.");
-    expect(shown).not.toContain("under Alerts");
-    expect(shown).not.toContain("Alerts tab");
-    expect(shown).toContain('id="tab-event-alerts"');
-    expect(shown).toContain(">Alerts<");
+    expect(gated).not.toContain("Turn them off with Run actions under Settings, Chat.");
+    expect(gated).toContain("does not turn Run actions off");
   });
 
-  it("puts every hideable tab in a group, with Alerts after Channel points", () => {
+  it("puts every hideable tab in a group, with Events before Background sounds", () => {
     const placed = GROUPS.flatMap((group) => group.ids);
     for (const tab of DESK_TABS.filter((entry) => !entry.locked)) {
       expect(placed, tab.id).toContain(tab.id);
     }
     const onStream = GROUPS.find((group) => group.id === "on-stream");
-    expect(onStream?.ids.slice(0, 3)).toEqual(["redeems", "event-alerts", "sound-timers"]);
+    expect(onStream?.ids.slice(0, 2)).toEqual(["events", "sound-timers"]);
+    expect(onStream?.ids).not.toContain("redeems");
+    expect(onStream?.ids).not.toContain("event-alerts");
+    expect(onStream?.ids).not.toContain("actions");
     expect(onStream?.ids).not.toContain("polls");
     expect(GROUPS.find((group) => group.id === "polls")?.ids).toEqual(["polls"]);
     expect(GROUPS.map((group) => group.id)).toEqual(["chat", "polls", "on-stream", "bot", "channel"]);

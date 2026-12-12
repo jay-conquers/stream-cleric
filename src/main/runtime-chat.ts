@@ -2,7 +2,7 @@ import path from "node:path";
 import { CHEER_DEDUPE_MS, cheerDedupeKey, noticeEnabled, placeNotice, shouldThankNotice } from "../shared/feed-toggles";
 import { indexChannelEmotes } from "../shared/twitch-emotes";
 import { describeAlertOverlay, type AlertOverlayStatus } from "../shared/alert-overlay";
-import { thankYouMovedToAlerts } from "../shared/alerts";
+import { chatThankMovedToAlerts, thankYouMovedToAlerts } from "../shared/alerts";
 import { shouldPlayChatAlert, type AlertIdentity } from "../shared/chat-alert";
 import type { MentionRoster } from "../shared/mentions";
 import { isPlatformEnabled, type PlatformSelection } from "../shared/platform/selection";
@@ -172,6 +172,8 @@ export class RuntimeChat extends RuntimeCore {
       this.youtubeLiveWatch.poke();
     },
     kickRelayUrl: () => this.settings.load().kickRelayUrl,
+    onAlert: (event) => this.host.chat?.eventAlerts.offer(event),
+    tipAlerts: () => this.host.chat?.eventAlerts.subscriptions().tip === true,
   });
   private readonly ask = new AskDesk({
     configDir: () => path.dirname(this.settings.file),
@@ -379,13 +381,15 @@ export class RuntimeChat extends RuntimeCore {
       alreadyThanked,
     })) return;
     if (key) this.markCheerThanked(key, message.timestamp);
-    this.host.bot?.service.noteNotice({
-      platform: message.platform,
-      kind: message.noticeKind,
-      user: message.displayName || message.username,
-      amount: message.amount,
-      text: message.plainText,
-    });
+    if (!chatThankMovedToAlerts(message.noticeKind)) {
+      this.host.bot?.service.noteNotice({
+        platform: message.platform,
+        kind: message.noticeKind,
+        user: message.displayName || message.username,
+        amount: message.amount,
+        text: message.plainText,
+      });
+    }
     this.speakNotice(message);
   }
 
@@ -857,6 +861,8 @@ export class RuntimeChat extends RuntimeCore {
     return alerts.save(value).then((screen) => {
       this.notices.resync();
       this.kick.syncActionEvents();
+      this.youtubeLiveWatch.poke();
+      this.actionDesk.syncTips();
       this.emit({ type: "event-alerts", screen });
       return screen;
     });

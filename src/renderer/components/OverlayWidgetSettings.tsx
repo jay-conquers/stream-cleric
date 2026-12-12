@@ -37,6 +37,7 @@ export function OverlayWidgetSettings({
   onTimer,
   onPickMedia,
   fonts,
+  onEditAlerts,
 }: {
   widget: ResolvedWidget;
   liveValues?: Partial<Record<LiveValueKey, string>>;
@@ -45,6 +46,8 @@ export function OverlayWidgetSettings({
   onTimer: (command: "start" | "pause" | "reset") => Promise<void>;
   onPickMedia: (kind: "image" | "video") => Promise<string | null>;
   fonts?: readonly FontChoice[];
+  /** Opens Events → Alerts, where the on-screen line and sound are set. */
+  onEditAlerts?: () => void;
 }) {
   const installed = useFontChoices(fonts);
   if (!isLibraryWidget(widget.type) && widget.type !== "builtin.alerts") return null;
@@ -252,6 +255,11 @@ export function OverlayWidgetSettings({
           </label>
           <p className="form-note">Shows which sound is playing. It does not start or stop it.</p>
         </>
+      ) : null}
+      {widget.type === "builtin.alerts" && onEditAlerts ? (
+        <button type="button" className="ghost" data-testid="edit-alert-text" onClick={onEditAlerts}>
+          Edit text & sounds
+        </button>
       ) : null}
       {TEXT_WIDGETS.has(widget.type) && text(settings.missingFont, "") ? (
         <p className="form-note" data-testid="missing-font">Missing font: {text(settings.missingFont, "")}. Using the system font.</p>

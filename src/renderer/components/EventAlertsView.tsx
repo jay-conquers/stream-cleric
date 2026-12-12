@@ -73,7 +73,7 @@ export function EventAlertsView({
     setBusy(true);
     setError("");
     try {
-      const saved = await api()!.saveEventAlerts({ ...screen, migratedThankYous: true, alerts: next });
+      const saved = await api()!.saveEventAlerts({ ...screen, migratedThankYous: true, migratedReactions: true, alerts: next });
       onChange(saved);
       setDrafts(saved.alerts);
     } catch (err) {
@@ -93,7 +93,7 @@ export function EventAlertsView({
     <section className="panel">
       <h2>Alerts</h2>
       <p className="form-note">
-        Each event can show a picture or video, play a sound, and optionally be read aloud. Alerts and other speech take turns, so they do not talk over each other. The spoken line starts with the alert. The next alert waits until both are finished. Channel-point redeems stay on Channel points. The on-screen words use the Alerts font from the Overlay page. Nothing here ships with art or a sound.
+        Each event can show a picture or video, play a sound, be read aloud, and post a chat reply. Alerts and other speech take turns, so they do not talk over each other. The spoken line starts with the alert. The next alert waits until both are finished. Channel-point reward videos stay on Channel points. The on-screen words use the Alerts font from the Overlay page. Nothing here ships with art or a sound.
       </p>
       <p className={statusClass} data-testid="alert-overlay-status" role="status">{alertOverlayLabel(live)}</p>
       {live && !live.connected ? (
@@ -141,9 +141,12 @@ export function EventAlertsView({
           <CheckRow checked={alert.fade} disabled={busy} onChange={(fade) => patch(alert.kind, { fade })}>
             Fade in and out
           </CheckRow>
+          {alert.kind === "kicks" ? (
+            <p className="form-note">Kicks gifted on Kick. Follows, subscriptions, and gifted subs from Kick use those rows, with Kick checked.</p>
+          ) : null}
           {alertUsesMinimum(alert.kind) ? (
             <label>
-              Minimum {alert.kind === "cheer" ? "bits" : "amount"}
+              Minimum {alert.kind === "cheer" ? "bits" : alert.kind === "kicks" ? "Kicks" : "amount"}
               <input
                 value={alert.minAmount == null ? "" : String(alert.minAmount)}
                 placeholder="Blank matches any amount"
@@ -181,6 +184,13 @@ export function EventAlertsView({
           <label>
             Spoken line
             <input value={alert.speakTemplate} onChange={(event) => patch(alert.kind, { speakTemplate: event.target.value })} />
+          </label>
+          <CheckRow checked={alert.chat} disabled={busy} onChange={(chat) => patch(alert.kind, { chat })}>
+            Thank viewers in chat
+          </CheckRow>
+          <label>
+            Chat reply
+            <input value={alert.chatTemplate} onChange={(event) => patch(alert.kind, { chatTemplate: event.target.value })} />
           </label>
           <p className="form-note">A YouTube membership is not a subscription. Raid alerts ignore a raid that is ending and a raid shared from another channel.</p>
           <div className="form-actions">

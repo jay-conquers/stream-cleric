@@ -18,7 +18,6 @@ import {
   type EditorStep,
 } from "../../shared/actions-form";
 import type { ActionsScreen, BotSnapshot } from "../../shared/api";
-import { AlertsSwitch } from "./AlertsSwitch";
 import { CheckRow } from "./CheckRow";
 import { PlacementControls } from "./RedeemsView";
 
@@ -27,7 +26,6 @@ export function ActionsView({
   overlayCount,
   onChange,
   alertVolume: _alertVolume = 1,
-  onOpenAlerts,
 }: {
   state: ActionsScreen;
   overlayCount: number;
@@ -35,7 +33,6 @@ export function ActionsView({
   onChange: (next: ActionsScreen) => void;
   /** Redeem and action audio on the overlay. The mixer on Overlay owns the slider. */
   alertVolume?: number;
-  onOpenAlerts?: (view: "redeems" | "actions") => void;
 }) {
   void _alertVolume;
   const [rules, setRules] = useState(state.rules);
@@ -110,12 +107,11 @@ export function ActionsView({
 
   return (
     <section className="redeems" data-testid="actions">
-      {onOpenAlerts ? <AlertsSwitch current="actions" actionsEnabled onOpen={onOpenAlerts} /> : null}
       <header className="redeem-bar">
         <div>
-          <h2>Actions</h2>
+          <h2>Custom actions</h2>
           <p>{status}</p>
-          <p className="count">Chat, sound, and alerts run only while this is on. Turning it off stops them at once. Hiding this tab does not stop them.</p>
+          <p className="count">Chat, sound, and alerts run only while Run actions is on. Turning it off stops them at once.</p>
         </div>
         <div className="form-actions">
           <button type="button" className="ghost" disabled={busy} onClick={() => void api()?.actionsSkip()}>

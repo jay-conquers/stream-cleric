@@ -185,9 +185,6 @@ export function SettingsView({
   onLogin,
   onLogout,
   onOpenConsole,
-  actionsEnabled = false,
-  actionsPaused = false,
-  onActions,
   updateScreen = null,
   onUpdateAction,
   onOpenRelease,
@@ -204,9 +201,6 @@ export function SettingsView({
   onLogin: () => void;
   onLogout: () => void;
   onOpenConsole: () => void;
-  actionsEnabled?: boolean;
-  actionsPaused?: boolean;
-  onActions?: (enabled: boolean) => void;
   updateScreen?: UpdateScreen | null;
   onUpdateAction?: (action: "check" | "download" | "restart" | "auto", on?: boolean) => void;
   onOpenRelease?: (url: string) => void;
@@ -1009,14 +1003,6 @@ export function SettingsView({
               </div>
               </>
               ) : null}
-              <h4>Actions</h4>
-              <p className="count">
-                Follows, cheers, channel points, and commands can talk or play on stream. Off until you turn it on.
-              </p>
-              <CheckRow id="settings-actions-enabled" checked={actionsEnabled} onChange={(checked) => onActions?.(checked)}>
-                Run actions
-              </CheckRow>
-              {actionsPaused ? <p className="count">Paused after too many in one minute.</p> : null}
               </div>
               <div data-testid="settings-block-moderation">
                 <h4>Mod log</h4>
@@ -1063,7 +1049,7 @@ export function SettingsView({
                 <h4>Panels</h4>
               <p className="count">{TABS_SUMMARY}</p>
               <div data-setting="tabs">
-                <TabPicker tabs={settings.tabs} platforms={settings.platforms} actionsEnabled={actionsEnabled} onToggle={(id, shown) => void changeTab(id, shown)} />
+                <TabPicker tabs={settings.tabs} platforms={settings.platforms} onToggle={(id, shown) => void changeTab(id, shown)} />
               </div>
               </div>
               <div data-testid="settings-block-tips">

@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { brand } from "../../shared/brand";
 import { plainIpcError } from "../../shared/ipc-error";
 import { allows, api } from "../api";
-import { AlertsSwitch } from "./AlertsSwitch";
 import { CheckRow } from "./CheckRow";
 import { overlayLinks } from "../../shared/overlay-address";
 import {
@@ -32,15 +31,11 @@ function redeemQuietEmpty(state: RedeemSnapshot): boolean {
 export function RedeemsView({
   state,
   onLogin,
-  actionsEnabled = false,
-  onOpenAlerts,
 }: {
   state: RedeemSnapshot;
   onLogin: () => void;
   /** Kept so callers can still pass the alerts page. The address itself is on Overlay. */
   alertsUrl?: string;
-  actionsEnabled?: boolean;
-  onOpenAlerts?: (view: "redeems" | "actions") => void;
 }) {
   const [selected, setSelected] = useState<string | null>(state.rewards[0] ? rowKey(state.rewards[0]) : null);
   const [actionError, setActionError] = useState("");
@@ -59,7 +54,6 @@ export function RedeemsView({
 
   return (
     <section className="redeems" data-testid="redeems">
-      {onOpenAlerts ? <AlertsSwitch current="redeems" actionsEnabled={actionsEnabled} onOpen={onOpenAlerts} /> : null}
       <header className="redeem-bar">
         <div>
           <h2>Channel points</h2>

@@ -5,6 +5,7 @@
  */
 
 import { alertClipKind } from "./alert-media";
+import type { ThanksSettings, ThankKind } from "./bot-model";
 import { amountAllows, type BuiltinTtsSettings } from "./tts-builtin";
 import { sanitizeEventText, type StreamEvent, type StreamEventKind, type StreamPlatform } from "./stream-event";
 
@@ -26,15 +27,39 @@ export const ALERT_KINDS = [
   "goal-begin",
   "goal-end",
   "charity",
+  "tip",
+  "kicks",
+  "milestone",
+  "stream.online",
+  "stream.offline",
+  "redeem",
 ] as const;
 
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
 /** Thank-you lines that moved onto the matching alert. Speech no longer reads these. */
-export const ALERT_SPEECH_NOTICE_KINDS = ["follow", "sub", "resub", "subgift", "raid", "cheer", "superchat"] as const;
+export const ALERT_SPEECH_NOTICE_KINDS = [
+  "follow",
+  "sub",
+  "resub",
+  "subgift",
+  "raid",
+  "cheer",
+  "superchat",
+  "redemption",
+  "stream-online",
+  "stream-offline",
+] as const;
+
+/** Bot chat thank-yous that moved onto the matching alert. The bot no longer posts these. */
+export const ALERT_CHAT_NOTICE_KINDS = ["follow", "sub", "resub", "subgift", "cheer", "raid", "redemption"] as const;
 
 export function thankYouMovedToAlerts(kind: string): boolean {
   return (ALERT_SPEECH_NOTICE_KINDS as readonly string[]).includes(kind);
+}
+
+export function chatThankMovedToAlerts(kind: string): boolean {
+  return (ALERT_CHAT_NOTICE_KINDS as readonly string[]).includes(kind);
 }
 
 export const ALERT_KIND_LABELS: Record<AlertKind, string> = {
@@ -53,6 +78,12 @@ export const ALERT_KIND_LABELS: Record<AlertKind, string> = {
   "goal-begin": "Goal started",
   "goal-end": "Goal reached",
   charity: "Charity donation",
+  tip: "Tip",
+  kicks: "Kick",
+  milestone: "Milestone",
+  "stream.online": "Stream started",
+  "stream.offline": "Stream ended",
+  redeem: "Channel points",
 };
 
 const PLACEHOLDERS = [
@@ -98,6 +129,9 @@ export interface AlertDefinition {
   minAmount: number | null;
   speak: boolean;
   speakTemplate: string;
+  /** Post a chat reply through the bot when this event happens. */
+  chat: boolean;
+  chatTemplate: string;
   platforms: AlertPlatforms;
   giftWindowSec: number;
   raidDelaySec: number;
@@ -107,88 +141,141 @@ export interface AlertsFile {
   version: typeof ALERTS_VERSION;
   /** True after tts.json thank-yous were copied once. */
   migratedThankYous: boolean;
+  /** True after remaining speech lines and bot chat thank-yous were copied once. */
+  migratedReactions: boolean;
   alerts: AlertDefinition[];
 }
 
-const DEFAULT_COPY: Record<AlertKind, { template: string; speak: string; platforms: AlertPlatforms }> = {
+const DEFAULT_COPY: Record<AlertKind, { template: string; speak: string; chat: string; platforms: AlertPlatforms }> = {
   follow: {
     template: "{user} followed.",
     speak: "{user} followed.",
+    chat: "Thanks for the follow, {user}!",
     platforms: { twitch: true, youtube: false, kick: true },
   },
   sub: {
     template: "{user} subscribed.",
     speak: "{user} subscribed. {message}",
+    chat: "Thanks for subscribing, {user}!",
     platforms: { twitch: true, youtube: false, kick: true },
   },
   resub: {
     template: "{user} subscribed for {months} months.",
     speak: "{user} subscribed for {months} months. {message}",
+    chat: "Thanks for resubscribing, {user}! {amount}",
     platforms: { twitch: true, youtube: false, kick: true },
   },
   gift: {
     template: "{user} gifted {count}.",
     speak: "{user} gifted {count}.",
+    chat: "Thanks {user} for the gift!",
     platforms: { twitch: true, youtube: false, kick: true },
   },
   raid: {
     template: "{user} is raiding with {count} viewers.",
     speak: "{user} is raiding with {count} viewers.",
+    chat: "Welcome raiders from {user}! {amount}",
     platforms: { twitch: true, youtube: false, kick: false },
   },
   cheer: {
     template: "{user} cheered {count} bits.",
     speak: "{user} cheered {count}.",
+    chat: "Thanks for the cheer, {user}! {amount}",
     platforms: { twitch: true, youtube: false, kick: false },
   },
   superchat: {
     template: "{user} sent a Super Chat of {amount}.",
     speak: "{user} sent a Super Chat. {message}",
+    chat: "Thanks for the Super Chat, {user}!",
     platforms: { twitch: false, youtube: true, kick: false },
   },
   supersticker: {
     template: "{user} sent a Super Sticker.",
     speak: "{user} sent a Super Sticker.",
+    chat: "Thanks for the Super Sticker, {user}!",
     platforms: { twitch: false, youtube: true, kick: false },
   },
   membership: {
     template: "{user} became a member.",
     speak: "{user} became a member.",
+    chat: "Thanks for becoming a member, {user}!",
     platforms: { twitch: false, youtube: true, kick: false },
   },
   "gift-membership": {
     template: "{user} gifted a membership.",
     speak: "{user} gifted a membership.",
+    chat: "Thanks for the gifted membership, {user}!",
     platforms: { twitch: false, youtube: true, kick: false },
   },
   "hype-train-begin": {
     template: "A Hype Train started at level {level}.",
     speak: "A Hype Train started at level {level}.",
+    chat: "A Hype Train started at level {level}.",
     platforms: { twitch: true, youtube: false, kick: false },
   },
   "hype-train-record": {
     template: "New Hype Train record: level {all_time_high_level}.",
     speak: "New Hype Train record: level {all_time_high_level}.",
+    chat: "New Hype Train record: level {all_time_high_level}.",
     platforms: { twitch: true, youtube: false, kick: false },
   },
   "goal-begin": {
     template: "Goal started: {goal_type} to {target_amount}.",
     speak: "Goal started: {goal_type} to {target_amount}.",
+    chat: "Goal started: {goal_type} to {target_amount}.",
     platforms: { twitch: true, youtube: false, kick: false },
   },
   "goal-end": {
     template: "Goal reached: {goal_type} {target_amount}.",
     speak: "Goal reached: {goal_type} {target_amount}.",
+    chat: "Goal reached: {goal_type} {target_amount}.",
     platforms: { twitch: true, youtube: false, kick: false },
   },
   charity: {
     template: "{username} donated {amount} {currency} to {charity_name}.",
     speak: "{username} donated {amount} {currency} to {charity_name}.",
+    chat: "Thanks for donating to {charity_name}, {username}!",
+    platforms: { twitch: true, youtube: false, kick: false },
+  },
+  tip: {
+    template: "{user} tipped {amount}.",
+    speak: "{user} tipped {amount}.",
+    chat: "Thanks for the tip, {user}! {amount}",
+    platforms: { twitch: false, youtube: false, kick: false },
+  },
+  kicks: {
+    template: "{user} sent {count} Kicks.",
+    speak: "{user} sent {count} Kicks.",
+    chat: "Thanks for the Kicks, {user}!",
+    platforms: { twitch: false, youtube: false, kick: true },
+  },
+  milestone: {
+    template: "{user} hit a milestone.",
+    speak: "{user} hit a milestone. {message}",
+    chat: "Congratulations, {user}!",
+    platforms: { twitch: false, youtube: true, kick: false },
+  },
+  "stream.online": {
+    template: "Stream started.",
+    speak: "Stream started.",
+    chat: "Stream started.",
+    platforms: { twitch: true, youtube: true, kick: false },
+  },
+  "stream.offline": {
+    template: "Stream ended.",
+    speak: "Stream ended.",
+    chat: "Stream ended.",
+    platforms: { twitch: true, youtube: true, kick: false },
+  },
+  redeem: {
+    template: "{user} redeemed {message}.",
+    speak: "{name} redeemed {message}.",
+    chat: "Thanks for the redeem, {user}!",
     platforms: { twitch: true, youtube: false, kick: false },
   },
 };
 
-const MIN_KINDS = new Set<AlertKind>(["cheer", "superchat", "supersticker", "charity"]);
+const MIN_KINDS = new Set<AlertKind>(["cheer", "superchat", "supersticker", "charity", "tip", "kicks"]);
 
 export function alertUsesMinimum(kind: AlertKind): boolean {
   return MIN_KINDS.has(kind);
@@ -209,6 +296,8 @@ export function defaultAlert(kind: AlertKind): AlertDefinition {
     minAmount: null,
     speak: false,
     speakTemplate: copy.speak,
+    chat: false,
+    chatTemplate: copy.chat,
     platforms: { ...copy.platforms },
     giftWindowSec: 4,
     raidDelaySec: 0,
@@ -219,6 +308,7 @@ export function defaultAlertsFile(): AlertsFile {
   return {
     version: ALERTS_VERSION,
     migratedThankYous: false,
+    migratedReactions: false,
     alerts: ALERT_KINDS.map((kind) => defaultAlert(kind)),
   };
 }
@@ -267,6 +357,8 @@ function normalizeAlert(value: unknown, kind: AlertKind): AlertDefinition {
     minAmount: alertUsesMinimum(kind) ? min : null,
     speak: row.speak === true,
     speakTemplate: sanitizeEventText(row.speakTemplate, 400) || base.speakTemplate,
+    chat: row.chat === true,
+    chatTemplate: sanitizeEventText(row.chatTemplate, 400) || base.chatTemplate,
     platforms: platformsOf(row.platforms, base.platforms),
     giftWindowSec: kind === "gift" ? clampInt(row.giftWindowSec, 1, 60, base.giftWindowSec) : base.giftWindowSec,
     raidDelaySec: kind === "raid" ? clampInt(row.raidDelaySec, 0, 120, base.raidDelaySec) : 0,
@@ -289,6 +381,7 @@ export function normalizeAlerts(value: unknown): AlertsFile {
   return {
     version: ALERTS_VERSION,
     migratedThankYous: row.migratedThankYous === true,
+    migratedReactions: row.migratedReactions === true,
     alerts,
   };
 }
@@ -332,26 +425,102 @@ export function migrateThankYous(file: AlertsFile, tts: BuiltinTtsSettings): Ale
   return { ...file, migratedThankYous: true, alerts };
 }
 
+const SPEECH_REMAINDER: Record<string, AlertKind> = {
+  "stream-online": "stream.online",
+  "stream-offline": "stream.offline",
+  redemption: "redeem",
+};
+
+const CHAT_TO_ALERT: Record<ThankKind, AlertKind> = {
+  follow: "follow",
+  sub: "sub",
+  resub: "resub",
+  subgift: "gift",
+  cheer: "cheer",
+  raid: "raid",
+  redemption: "redeem",
+};
+
+/**
+ * Copy stream start, stream end, and channel-point speech, plus bot chat
+ * thank-yous, once. A later edit on the alert is left alone.
+ * Chat thank-yous do not turn the on-screen alert on by themselves.
+ */
+export function migrateReactions(file: AlertsFile, tts: BuiltinTtsSettings, thanks: ThanksSettings): AlertsFile {
+  if (file.migratedReactions) return file;
+  const alerts = file.alerts.map((alert) => {
+    const spoken = applySpeechRemainder(alert, tts);
+    return applyChatThanks(spoken, thanks);
+  });
+  return { ...file, migratedReactions: true, alerts };
+}
+
+function applySpeechRemainder(alert: AlertDefinition, tts: BuiltinTtsSettings): AlertDefinition {
+  const from = Object.entries(SPEECH_REMAINDER).find(([, kind]) => kind === alert.kind)?.[0];
+  if (!from) return alert;
+  const key = from as keyof BuiltinTtsSettings["templates"];
+  const flags = tts.triggerPlatforms[from as keyof typeof tts.triggerPlatforms];
+  const template = tts.templates[key] || alert.speakTemplate;
+  const enabled = tts.events === true && tts.eventKinds.includes(from);
+  return {
+    ...alert,
+    enabled: enabled || alert.enabled,
+    speak: enabled || alert.speak,
+    speakTemplate: sanitizeEventText(template, 400) || alert.speakTemplate,
+    template: enabled ? sanitizeEventText(template, 200) || alert.template : alert.template,
+    platforms: flags ? { twitch: flags.twitch, youtube: flags.youtube, kick: flags.kick } : alert.platforms,
+  };
+}
+
+function applyChatThanks(alert: AlertDefinition, thanks: ThanksSettings): AlertDefinition {
+  const from = (Object.entries(CHAT_TO_ALERT) as [ThankKind, AlertKind][]).find(([, kind]) => kind === alert.kind)?.[0];
+  if (!from) return alert;
+  const row = thanks[from];
+  if (!row) return alert;
+  return {
+    ...alert,
+    chat: row.enabled === true,
+    chatTemplate: sanitizeEventText(row.template, 400) || alert.chatTemplate,
+  };
+}
+
+/** Drop speech kinds that now live on an alert. Other speech settings stay. */
+export function retireMovedSpeechKinds(tts: BuiltinTtsSettings): BuiltinTtsSettings {
+  const eventKinds = tts.eventKinds.filter((kind) => !thankYouMovedToAlerts(kind));
+  if (eventKinds.length === tts.eventKinds.length) return tts;
+  return { ...tts, eventKinds, events: eventKinds.length > 0 && tts.events };
+}
+
 export interface AlertSubscriptions {
   hype: boolean;
   goals: boolean;
   charity: boolean;
   kick: boolean;
+  /** stream.online and stream.offline. */
+  stream: boolean;
+  tip: boolean;
+}
+
+function alertArmed(alert: AlertDefinition): boolean {
+  return alert.enabled || alert.chat;
 }
 
 const KICK_KINDS = new Set<AlertKind>(["follow", "sub", "resub", "gift"]);
 
 export function alertSubscriptions(file: AlertsFile): AlertSubscriptions {
-  const enabled = file.alerts.filter((alert) => alert.enabled);
+  const armed = file.alerts.filter(alertArmed);
   return {
-    hype: enabled.some((alert) => alert.kind === "hype-train-begin" || alert.kind === "hype-train-record"),
-    goals: enabled.some((alert) => alert.kind === "goal-begin" || alert.kind === "goal-end"),
-    charity: enabled.some((alert) => alert.kind === "charity"),
-    kick: enabled.some((alert) => alert.platforms.kick && KICK_KINDS.has(alert.kind)),
+    hype: armed.some((alert) => alert.kind === "hype-train-begin" || alert.kind === "hype-train-record"),
+    goals: armed.some((alert) => alert.kind === "goal-begin" || alert.kind === "goal-end"),
+    charity: armed.some((alert) => alert.kind === "charity"),
+    kick: armed.some((alert) => alert.platforms.kick && KICK_KINDS.has(alert.kind)),
+    stream: armed.some((alert) => alert.kind === "stream.online" || alert.kind === "stream.offline"),
+    tip: armed.some((alert) => alert.kind === "tip"),
   };
 }
 
 function platformOn(alert: AlertDefinition, event: StreamEvent): boolean {
+  if (event.platform === "donation") return alert.kind === "tip";
   if (event.platform === "twitch") return alert.platforms.twitch;
   if (event.platform === "youtube") return alert.platforms.youtube;
   if (event.platform === "kick") return alert.platforms.kick;
@@ -360,14 +529,14 @@ function platformOn(alert: AlertDefinition, event: StreamEvent): boolean {
 
 function amountOk(alert: AlertDefinition, event: StreamEvent): boolean {
   if (!alertUsesMinimum(alert.kind) || alert.minAmount == null || alert.minAmount <= 0) return true;
-  if (alert.kind === "cheer") return (event.amount?.minor ?? 0) >= alert.minAmount;
+  if (alert.kind === "cheer" || alert.kind === "kicks") return (event.amount?.minor ?? 0) >= alert.minAmount;
   return amountAllows(alert.minAmount, event.amount?.display ?? "");
 }
 
 /** True when this definition should play for the event. A membership is not a subscription. */
 export function alertMatches(alert: AlertDefinition, event: StreamEvent, allowTest = false): boolean {
   if (event.test && !allowTest) return false;
-  if (!allowTest && !alert.enabled) return false;
+  if (!allowTest && !alertArmed(alert)) return false;
   if (alert.kind !== event.kind) return false;
   if (!platformOn(alert, event)) return false;
   return amountOk(alert, event);
@@ -491,5 +660,11 @@ export function sampleAlertEvent(kind: AlertKind, now = Date.now()): StreamEvent
   if (kind === "hype-train-begin") return { ...base, count: 2, fields: { level: "2", all_time_high_level: "4" } };
   if (kind === "hype-train-record") return { ...base, count: 5, fields: { level: "5", all_time_high_level: "5" } };
   if (kind === "goal-begin" || kind === "goal-end") return { ...base, count: 10, fields: { goal_type: "followers", target_amount: "10" } };
+  if (kind === "tip") {
+    return { ...base, platform: "donation", provider: "kofi", amount: { minor: 500, currency: "USD", display: "5.00 USD" } };
+  }
+  if (kind === "kicks") return { ...base, platform: "kick", amount: { minor: 100, currency: "KICKS", display: "100 kicks" }, count: 100 };
+  if (kind === "milestone") return { ...base, platform: "youtube", text: "12 months", count: 12 };
+  if (kind === "redeem") return { ...base, title: "Hydrate", text: "50 pts" };
   return base;
 }

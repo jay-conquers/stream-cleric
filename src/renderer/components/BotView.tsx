@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { brand } from "../../shared/brand";
 import type { BotSnapshot } from "../../shared/api";
 import type { YoutubeDeskState } from "../../shared/youtube/desk-state";
-import { defaultShoutout, defaultThanks, type ShoutoutSettings, type ThanksSettings } from "../../shared/bot-model";
+import { defaultShoutout, defaultThanks, type ShoutoutSettings } from "../../shared/bot-model";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import { checksFromTarget, targetFromChecks } from "../../shared/platform/target";
 import { BotHooks } from "./bot-hooks";
@@ -56,7 +56,15 @@ const EMPTY_DESK: YoutubeDeskState = {
   reconnect: null,
 };
 
-export function BotView({ enabledIds, onOpenGoogleClient }: { enabledIds?: readonly string[]; onOpenGoogleClient?: () => void } = {}) {
+export function BotView({
+  enabledIds,
+  onOpenGoogleClient,
+  onOpenEvents,
+}: {
+  enabledIds?: readonly string[];
+  onOpenGoogleClient?: () => void;
+  onOpenEvents?: () => void;
+} = {}) {
   const enabled = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const showTwitch = enabled.includes("twitch");
   const showYoutube = enabled.includes("youtube");
@@ -76,7 +84,6 @@ export function BotView({ enabledIds, onOpenGoogleClient }: { enabledIds?: reado
   const [commandYoutube, setCommandYoutube] = useState(showYoutube && !showTwitch && !showKick);
   const [commandKick, setCommandKick] = useState(showKick && !showTwitch && !showYoutube);
   const [keywords, setKeywords] = useState("");
-  const [thanks, setThanks] = useState<ThanksSettings>(defaultThanks());
   const [shoutout, setShoutout] = useState<ShoutoutSettings>(defaultShoutout());
   const [quoteImport, setQuoteImport] = useState("");
   const [hookName, setHookName] = useState("");
@@ -102,7 +109,6 @@ export function BotView({ enabledIds, onOpenGoogleClient }: { enabledIds?: reado
     setState(next);
     if (!extrasReady.current) {
       extrasReady.current = true;
-      setThanks(next.thanks);
       setShoutout(next.shoutout);
     }
   }
@@ -458,9 +464,8 @@ export function BotView({ enabledIds, onOpenGoogleClient }: { enabledIds?: reado
         setShoutout={setShoutout}
         quoteImport={quoteImport}
         setQuoteImport={setQuoteImport}
-        thanks={thanks}
-        setThanks={setThanks}
         blockedWords={state.filters.blacklist}
+        onOpenEvents={onOpenEvents}
         filtersReady={state.status !== "Starting the bot…"}
         enabledIds={enabled}
       />

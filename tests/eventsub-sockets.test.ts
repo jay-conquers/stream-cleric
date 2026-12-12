@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import type { AlertSubscriptions } from "../src/shared/alerts";
 import { NoticeSocket } from "../src/main/twitch/notices";
 import { EventSubClient } from "../src/main/redeems/eventsub";
 import { defaultFeed } from "../src/shared/feed-toggles";
@@ -36,6 +37,7 @@ describe("desk notice socket", () => {
     subscribe: Mock<Subscribe> = vi.fn<Subscribe>(async () => undefined),
     actionsEnabled?: () => boolean,
     layoutActive?: () => boolean,
+    alertSubs?: () => AlertSubscriptions,
   ) {
     const chats: ChatMessage[] = [];
     const actions: ModAction[] = [];
@@ -55,6 +57,7 @@ describe("desk notice socket", () => {
       onScopeProblem: (text) => problems.push(text),
       actionsEnabled,
       layoutActive,
+      alertSubs,
       onChannelUpdate: (update) => updates.push(update),
       log,
     });
@@ -146,6 +149,23 @@ describe("desk notice socket", () => {
     expect(on.chats.map((message) => message.noticeKind)).toEqual(["stream-online", "stream-offline"]);
     expect(on.problems.some((text) => /log in again/i.test(text) && /stream/i.test(text))).toBe(false);
     on.socket.stop();
+  });
+
+  it("adds stream start and end while a stream alert is on, even if actions are off", async () => {
+    const scopes = [...MODERATE_READ_SCOPES, "user:read:chat", "moderator:read:followers"];
+    const quiet: AlertSubscriptions = { hype: false, goals: false, charity: false, kick: false, stream: true, tip: false };
+    const { socket, subscribe } = notices(scopes, vi.fn<Subscribe>(async () => undefined), () => false, undefined, () => quiet);
+    socket.start();
+    FakeSocket.latest().receive(welcomeFrame("sess-alert"));
+    for (let i = 0; i < 4; i += 1) await flush();
+    expect(subscribe.mock.calls.map((call) => call[0])).toEqual([
+      "channel.moderate",
+      "channel.chat.notification",
+      "channel.follow",
+      "stream.online",
+      "stream.offline",
+    ]);
+    socket.stop();
   });
 
   it("names missing scopes and skips the subscriptions that need them", async () => {

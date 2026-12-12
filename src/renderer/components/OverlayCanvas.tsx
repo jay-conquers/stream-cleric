@@ -129,6 +129,7 @@ export function OverlayCanvas({
   registryNotice = "",
   onCheckRegistries,
   onReviewUpdate,
+  onEditAlerts,
 }: {
   layout: ResolvedLayout;
   previewUrl: string;
@@ -166,6 +167,7 @@ export function OverlayCanvas({
   registryNotice?: string;
   onCheckRegistries?: () => Promise<void>;
   onReviewUpdate?: (packageId: string) => Promise<void>;
+  onEditAlerts?: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
   const [previewOnStream, setPreviewOnStream] = useState(false);
@@ -1019,6 +1021,7 @@ export function OverlayCanvas({
             if (onTimer) await onTimer(selected.id, command);
           }}
           onPickMedia={(kind) => onPickMedia ? onPickMedia(kind) : Promise.resolve(null)}
+          onEditAlerts={onEditAlerts}
         />
       ) : null}
       {selected?.packageId ? (

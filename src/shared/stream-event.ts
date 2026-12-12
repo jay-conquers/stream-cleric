@@ -430,6 +430,16 @@ function positive(value: unknown): number | null {
 export function eventFromChatMessage(message: ChatMessage): StreamEvent | null {
   const noticeType = message.noticeId ?? "";
   if (noticeType === "unraid" || noticeType.startsWith("shared_chat_")) return null;
+  if (message.noticeKind === "redemption") {
+    return eventFromRedeem({
+      sourceId: message.id,
+      channel: message.channel,
+      title: message.notice ?? "",
+      text: message.amount || message.plainText,
+      at: message.timestamp,
+      actor: { id: message.authorId, login: message.username, displayName: message.displayName },
+    });
+  }
   const base = {
     sourceId: message.id,
     channel: message.channel,

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- On stream has one Events tab. Alerts, Channel points, and Custom actions are pages inside it. Alerts opens first. Old links to those pages open the matching page. A saved panel list that hid all three hides Events. A list that hid only some of them still shows Events. Channel points stays off that page while Twitch is off.
+- Run actions sits at the top of Events. The checkbox under Settings → Chat is gone. The saved on or off value is the same one.
+- Alerts can now cover a tip, Kicks, a milestone, stream start, and stream end, with the same picture, sound, spoken line, and chat reply as the other rows. Kick follows, subscriptions, and gifted subs stay on those rows, with Kick checked.
+- Spoken thank-yous and chat thank-yous for an event are set on that event's row. Lines and switches already saved are copied once. The old Speech thank-you list and the Bot "Thank viewers in chat" card are gone. An event does not thank twice.
+
 ## 0.29.0
 
 Dec 11, 2026. The overlay layout preview runs again, a chat overlay can hide your own messages, Polls is its own tab with an optional graph, and shoutout clips are leveled once.

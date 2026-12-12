@@ -10,14 +10,51 @@
  * to Chat. The bot, platform connections, overlays, and a headless bot keep
  * running. None of them read this setting.
  *
- * Redeems is also absent while Twitch is off in the platform picker. That
- * rule is separate: turning Twitch off does not add Redeems to `hidden`, and
- * turning Twitch back on shows Redeems again unless the user hid it here.
+ * Channel points, Alerts, and Actions used to be separate panels. They are
+ * one Events panel now. A saved hidden list that names all three of those
+ * old ids hides Events. A list that names only some of them still shows Events.
+ * Channel points inside Events stays off while Twitch is off. That does not
+ * change the saved hidden list.
  */
 
 import { isPlatformEnabled, platformLabel, type PlatformSelection } from "./platform/selection";
 
-export type DeskView = "desk" | "settings" | "redeems" | "event-alerts" | "sound-timers" | "polls" | "stream" | "chat" | "tts" | "ask" | "bot" | "actions";
+export type DeskView = "desk" | "settings" | "events" | "sound-timers" | "polls" | "stream" | "chat" | "tts" | "ask" | "bot";
+
+/** Pages inside the Events panel. Alerts is the one that opens first. */
+export type EventsPane = "alerts" | "channel-points" | "actions";
+
+export const EVENTS_PANES: readonly { id: EventsPane; label: string }[] = [
+  { id: "alerts", label: "Alerts" },
+  { id: "channel-points", label: "Channel points" },
+  { id: "actions", label: "Custom actions" },
+];
+
+/**
+ * Older links and saved view names. `alerts` and `channel-points` are the
+ * ids a hand-written panel list may use. `redeems` and `event-alerts` are
+ * the ids this app saved before Events.
+ */
+const LEGACY_EVENT_PANES: Record<string, EventsPane> = {
+  alerts: "alerts",
+  "event-alerts": "alerts",
+  "channel-points": "channel-points",
+  channelpoints: "channel-points",
+  redeems: "channel-points",
+  actions: "actions",
+};
+
+/** A deep link to one Events page. Null when `view` is not one of those old names. */
+export function eventsPaneFromView(view: string): EventsPane | null {
+  return LEGACY_EVENT_PANES[view] ?? null;
+}
+
+/** Old panel ids, grouped. Events is hidden only when every group was hidden. */
+const EVENT_PREDECESSORS: readonly (readonly string[])[] = [
+  ["alerts", "event-alerts"],
+  ["channel-points", "channelpoints", "redeems"],
+  ["actions"],
+];
 
 export interface DeskTab {
   id: string;
@@ -35,8 +72,7 @@ export interface DeskTab {
 
 export const DESK_TABS: readonly DeskTab[] = [
   { id: "chat", label: "Chat", view: "desk", locked: true },
-  { id: "redeems", label: "Channel points", view: "redeems", locked: false, platform: "twitch" },
-  { id: "event-alerts", label: "Alerts", view: "event-alerts", locked: false },
+  { id: "events", label: "Events", view: "events", locked: false },
   { id: "sound-timers", label: "Background sounds", view: "sound-timers", locked: false },
   { id: "polls", label: "Polls", view: "polls", locked: false },
   { id: "stream", label: "Channel", view: "stream", locked: false },
@@ -44,7 +80,6 @@ export const DESK_TABS: readonly DeskTab[] = [
   { id: "tts", label: "Speech", view: "tts", locked: false },
   { id: "ask", label: "Ask", view: "ask", locked: false },
   { id: "bot", label: "Bot", view: "bot", locked: false },
-  { id: "actions", label: "Actions", view: "actions", locked: false },
 ];
 
 /** Tab ids the user hid, in bar order. Chat is never included. Empty shows every tab. */
@@ -74,8 +109,17 @@ export function tabsPlatformSummary(catalog: readonly DeskTab[] = DESK_TABS): st
 
 const HIDEABLE_IDS = DESK_TABS.filter((tab) => !tab.locked).map((tab) => tab.id);
 
+function migrateHiddenIds(ids: readonly string[]): string[] {
+  const present = new Set(ids);
+  const groups = EVENT_PREDECESSORS.map((group) => group.some((id) => present.has(id)));
+  const stripped = ids.filter((id) => !EVENT_PREDECESSORS.some((group) => group.includes(id)));
+  if (groups.every(Boolean)) stripped.push("events");
+  return stripped;
+}
+
 function normalizeHidden(ids: readonly string[]): TabSettings {
-  const wanted = new Set(ids.filter((id) => HIDEABLE_IDS.includes(id)));
+  const migrated = migrateHiddenIds(ids);
+  const wanted = new Set(migrated.filter((id) => HIDEABLE_IDS.includes(id)));
   return { hidden: HIDEABLE_IDS.filter((id) => wanted.has(id)) };
 }
 
@@ -91,7 +135,8 @@ export function parseTabs(saved: unknown): TabSettings {
     return normalizeHidden(row.hidden.filter((id): id is string => typeof id === "string"));
   }
   const hidden = DESK_TABS.filter((tab) => !tab.locked && row[tab.id] === false).map((tab) => tab.id);
-  return { hidden };
+  const legacy = EVENT_PREDECESSORS.flat().filter((id) => row[id] === false);
+  return normalizeHidden([...hidden, ...legacy]);
 }
 
 /** Omit the field to keep the current list. A provided value replaces it. */
@@ -119,22 +164,15 @@ export function tabChosen(tabs: TabSettings | undefined, id: string): boolean {
   return !parseTabs(tabs ?? defaultTabs()).hidden.includes(id);
 }
 
-export interface TabGate {
-  /** Actions stays out of the bar until the Settings checkbox is on. */
-  actions?: boolean;
-}
-
 /** True when the button belongs in the bar: the user left it on, and its platform is on. */
 export function tabInBar(
   tabs: TabSettings | undefined,
   platforms: PlatformSelection | undefined,
   id: string,
-  gate?: TabGate,
 ): boolean {
   if (!tabChosen(tabs, id)) return false;
   const tab = DESK_TABS.find((entry) => entry.id === id);
   if (!tab) return false;
-  if (tab.id === "actions" && gate?.actions !== true) return false;
   if (tab.platform && !isPlatformEnabled(platforms, tab.platform)) return false;
   return true;
 }
@@ -155,10 +193,10 @@ export function resolveDeskView(
   view: string,
   tabs: TabSettings | undefined,
   platforms: PlatformSelection | undefined,
-  gate?: TabGate,
 ): DeskView {
   if (view === "settings") return "settings";
-  const tab = DESK_TABS.find((entry) => entry.view === view);
-  if (tab && tabInBar(tabs, platforms, tab.id, gate)) return tab.view;
+  const pane = eventsPaneFromView(view);
+  const tab = DESK_TABS.find((entry) => entry.view === (pane ? "events" : view));
+  if (tab && tabInBar(tabs, platforms, tab.id)) return tab.view;
   return "desk";
 }

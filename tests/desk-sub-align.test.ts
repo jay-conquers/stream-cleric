@@ -36,10 +36,9 @@ const QUIET: RedeemSnapshot = {
 
 function deskHtml(): string {
   const tabs = renderToStaticMarkup(createElement(DeskTabs, {
-    view: "redeems",
+    view: "events",
     tabs: defaultTabs(),
     platforms: BOTH,
-    actionsEnabled: true,
     onOpen: () => undefined,
     onHide: () => undefined,
     leading: createElement(Fragment, null,
@@ -71,8 +70,6 @@ function deskHtml(): string {
   const panel = renderToStaticMarkup(createElement(RedeemsView, {
     state: QUIET,
     onLogin: () => undefined,
-    actionsEnabled: true,
-    onOpenAlerts: () => undefined,
   }));
   return `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"></head><body><div class="shell"><header class="topbar">${tabs}</header><div class="workspace">${panel}</div></div></body></html>`;
 }
@@ -91,7 +88,7 @@ describe("on stream sub row", () => {
     const icon = fs.readFileSync(iconPath);
     const html = deskHtml();
     expect(html).toContain('data-testid="desk-sub"');
-    expect(html).toContain(">Actions<");
+    expect(html).toContain(">Events<");
     const server = http.createServer((req, res) => {
       if (req.url === "/styles.css") {
         res.writeHead(200, { "Content-Type": "text/css; charset=utf-8" });
@@ -193,7 +190,7 @@ describe("on stream sub row", () => {
       const first = normal!.sub[0]!;
       const last = normal!.sub[normal!.sub.length - 1]!;
       const wrapWidth = Math.floor(last.right - first.left + 28) - 24;
-      expect(wrapWidth).toBeGreaterThan(480);
+      expect(wrapWidth).toBeGreaterThan(320);
       expect(wrapWidth).toBeLessThan(760);
       await page.setViewport({ width: wrapWidth, height: 560, deviceScaleFactor: 1 });
       const wrapped = await measure();
