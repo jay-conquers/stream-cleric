@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Settings is Accounts & connections, Chat, App, and Integrations. Twitch, YouTube, Kick, OBS, the tips relay, and where the bot runs are each one card. YouTube channel Connect and Log out are on the YouTube card. The relay address and secret stay available when Kick is off, and Kick uses that same card instead of a second copy. Import answers sits with the other import. The overlay address stays on the Overlay tab. A saved `autoImportFirebot` value in `settings.json` is left as it is.
+- Overlay is the home for what appears or plays on stream. It has Layout, Chat look, and Audio. Audio is the only volume mixer. Speech card styling is on the Speech widget, poll graph style is on the Poll widget, and shoutout clip placement is on the Shoutout widget. Those controls still write the same saved settings. Speech keeps the live controls, and Who can use !tts is its own section.
 
 ## 0.29.0
 

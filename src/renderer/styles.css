@@ -1009,6 +1009,9 @@ label.check-row {
 }
 .placement-video { position: absolute; background: var(--accent); border-radius: 2px; }
 
+.overlay-nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.overlay-pane { display: grid; gap: 12px; align-content: start; }
+.overlay-pane[hidden] { display: none; }
 .overlay-page, .tts-page, .bot-page {
   min-height: 0;
   min-width: 0;

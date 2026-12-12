@@ -232,7 +232,9 @@ describe("settings screen sections", () => {
     expect(alerts).toContain("Also play for follows, subs, and raids");
     expect(alerts).toContain('data-setting="chatAlert.enabled"');
     expect(alerts).toContain('data-setting="chatAlert.notices"');
-    expect(alerts).toContain('data-setting="chatAlert.volume"');
+    expect(alerts).toContain('data-testid="open-overlay-audio"');
+    expect(alerts).toContain("Open Overlay → Audio");
+    expect(alerts).not.toContain('data-setting="chatAlert.volume"');
     expect(alerts).toContain('data-setting="chatAlert.cooldownMs"');
     expect(alerts).toContain('data-setting="chatAlert.outputDeviceId"');
     expect(alerts).toContain("Output device");

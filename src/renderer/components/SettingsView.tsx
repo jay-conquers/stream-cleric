@@ -28,6 +28,7 @@ import {
   type OptionalCountNotices,
 } from "../../shared/optional-counts";
 import { TabPicker } from "./DeskTabs";
+import { OverlayJump, type OverlayFocus } from "./OverlayJump";
 import { PlatformPicker } from "./PlatformPicker";
 import { applyDocumentTheme } from "../appearance";
 import type { Appearance } from "../../shared/appearance";
@@ -302,6 +303,7 @@ export function SettingsView({
   countNotices = defaultOptionalNotices(),
   onAllowCount,
   focusTarget = null,
+  onOpenOverlay,
 }: {
   settings: Settings;
   auth: AuthState;
@@ -321,6 +323,7 @@ export function SettingsView({
   countNotices?: OptionalCountNotices;
   onAllowCount?: (which: "twitch" | "youtube") => void;
   focusTarget?: SettingsFocus | null;
+  onOpenOverlay?: (focus: OverlayFocus) => void;
 }) {
   const [clientId, setClientId] = useState(settings.twitchClientId);
   const [channel, setChannel] = useState(settings.twitchChannel);
@@ -1307,17 +1310,10 @@ export function SettingsView({
               >
                 Also play for follows, subs, and raids
               </CheckRow>
-              <Field id="settings-alert-volume" label="Volume" hint={`${Math.round(alert.volume * 100)}%`}>
-                <input
-                  id="settings-alert-volume"
-                  data-setting="chatAlert.volume"
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(alert.volume * 100)}
-                  onChange={(event) => stageAlert({ volume: Number(event.target.value) / 100 })}
-                />
-              </Field>
+              <p className="form-note">Chat beep volume is on Overlay → Audio.</p>
+              <OverlayJump pane="audio" testId="open-overlay-audio" onOpen={onOpenOverlay}>
+                Open Overlay → Audio
+              </OverlayJump>
               <Field id="settings-alert-cooldown" label="Cooldown (seconds)">
                 <input
                   id="settings-alert-cooldown"
