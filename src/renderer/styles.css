@@ -198,6 +198,8 @@ img { max-width: 100%; }
 }
 .desk-sub .text-button,
 .top-actions .text-button { white-space: nowrap; }
+/* Polls sits on this row. The tighter padding keeps a status sentence readable beside it at 900px. */
+.top-actions .text-button { padding: 6px 8px; }
 .desk-sub .text-button { padding: 6px 4px; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; grid-area: brand; }
 .brand svg, .brand img { width: 26px; height: 26px; display: block; flex: none; object-fit: contain; }
@@ -289,7 +291,7 @@ img { max-width: 100%; }
 .pill.state-offline i { background: var(--faint); }
 .pill.state-connecting i, .pill.state-reconnecting i { background: var(--gold-dot); }
 .pill.state-error i { background: var(--danger-dot); }
-.top-actions { display: flex; gap: 6px; flex: 0 0 auto; flex-wrap: nowrap; justify-content: flex-end; grid-area: actions; }
+.top-actions { display: flex; gap: 4px; flex: 0 0 auto; flex-wrap: nowrap; justify-content: flex-end; grid-area: actions; }
 .icon-button {
   width: 34px;
   height: 34px;
