@@ -57,6 +57,7 @@ export function VolumeMixer({
           void api()?.saveTtsSettings({ volume: next });
         }}
       />
+      <p className="form-note">This is how loud built-in speech is on the overlay. Gain on the Speech page is added on top, then the page clamps the level. Leave the speech output device empty to play only through the overlay. A chosen device also plays that line at full level and does not use this slider. OBS keeps the one source's fader.</p>
       <MixerSlider
         label="Background sounds"
         testId="mixer-sounds"

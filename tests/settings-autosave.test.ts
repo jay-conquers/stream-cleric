@@ -102,7 +102,6 @@ describe("settings autosave", () => {
       typeInto(field("settings-youtube-channel"), "UCotherchannel000000001");
       typeInto(field("settings-kick-relay-url"), "wss://relay.example.com/v2/events");
       typeInto(field("settings-overlay-port"), "4801");
-      typeInto(field("settings-alert-volume"), "40");
       typeInto(field("settings-alert-cooldown"), "3");
       field("settings-overlay-port").blur();
     });
@@ -113,7 +112,7 @@ describe("settings autosave", () => {
     expect(patch?.youtubeChannelId).toBe("UCotherchannel000000001");
     expect(patch?.kickRelayUrl).toBe("wss://relay.example.com/v2/events");
     expect(patch?.overlayPort).toBe(4801);
-    expect(patch?.chatAlert?.volume).toBeCloseTo(0.4);
+    expect(patch?.chatAlert?.volume).toBeCloseTo(0.7);
     expect(patch?.chatAlert?.cooldownMs).toBe(3000);
 
     saved.length = 0;
@@ -137,7 +136,7 @@ describe("settings autosave", () => {
     field("settings-twitch-channel").focus();
     await act(async () => {
       typeInto(field("settings-twitch-channel"), "looksection");
-      [...(host?.querySelectorAll("a") ?? [])].find((link) => link.textContent === "Look")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      [...(host?.querySelectorAll("a") ?? [])].find((link) => link.textContent === "App")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     await settle();
     expect(saved.at(-1)?.twitchChannel).toBe("looksection");

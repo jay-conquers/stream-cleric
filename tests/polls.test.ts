@@ -242,7 +242,6 @@ describe("poll page", () => {
       onCancel: async () => undefined,
       onAnnounce: async () => undefined,
       onShowGraph: async () => undefined,
-      onGraphStyle: async () => undefined,
       onRerun: async () => undefined,
     }));
     expect(html).toContain('data-testid="polls"');
@@ -255,10 +254,9 @@ describe("poll page", () => {
     expect(html).toContain("Announce in chat");
     expect(html).toContain('data-testid="poll-graph"');
     expect(html).toContain("Show real-time graph");
-    expect(html).toContain('data-testid="poll-style-horizontal"');
-    expect(html).toContain("Horizontal bars");
-    expect(html).toContain("Vertical bars");
-    expect(html).toContain("Pie chart");
+    expect(html).toContain('data-testid="poll-graph-link"');
+    expect(html).toContain("Customize graph look");
+    expect(html).not.toContain('data-testid="poll-style-horizontal"');
     expect(html.indexOf('data-testid="poll-show-graph"')).toBeLessThan(html.indexOf('data-testid="poll-end"'));
   });
 

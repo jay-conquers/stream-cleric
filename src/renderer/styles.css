@@ -716,7 +716,7 @@ img { max-width: 100%; }
 
 .settings { min-height: 0; overflow: auto; container-type: size; }
 .settings-inner { max-width: 980px; margin: 0 auto; padding: 22px 18px 48px; display: grid; gap: 18px; }
-.settings-layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 28px; align-items: start; }
+.settings-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 28px; align-items: start; }
 .settings-nav { position: sticky; top: 0; padding: 4px 0; display: grid; gap: 12px; align-content: start; }
 .settings-nav ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .settings-nav a {
@@ -1027,6 +1027,9 @@ label.check-row {
 }
 .placement-video { position: absolute; background: var(--accent); border-radius: 2px; }
 
+.overlay-nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.overlay-pane { display: grid; gap: 12px; align-content: start; }
+.overlay-pane[hidden] { display: none; }
 .overlay-page, .tts-page, .bot-page {
   min-height: 0;
   min-width: 0;

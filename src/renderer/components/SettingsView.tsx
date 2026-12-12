@@ -1,6 +1,8 @@
 import { allows, api } from "../api";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { SettingsPatch } from "../../shared/api";
+import type { BotSnapshot, SettingsPatch } from "../../shared/api";
+import type { ObsConnectionPublic } from "../../shared/obs-connection";
+import type { YoutubeDeskState } from "../../shared/youtube/desk-state";
 import { brand } from "../../shared/brand";
 import { NOTICE_LABELS, type FeedToggles, type NoticeKind } from "../../shared/feed-toggles";
 import { defaultChatAlert, type ChatAlertSettings } from "../../shared/chat-alert";
@@ -26,6 +28,7 @@ import {
   type OptionalCountNotices,
 } from "../../shared/optional-counts";
 import { TabPicker } from "./DeskTabs";
+import { OverlayJump, type OverlayFocus } from "./OverlayJump";
 import { PlatformPicker } from "./PlatformPicker";
 import { applyDocumentTheme } from "../appearance";
 import type { Appearance } from "../../shared/appearance";
@@ -33,6 +36,7 @@ import type { UpdateScreen } from "../../shared/app-update";
 import type { AuthState, ConnectionStatus, Settings } from "../../shared/types";
 import { UpdateSettings } from "./UpdateSettings";
 import { McpSettings } from "./McpSettings";
+import { ObsConnectionForm } from "./ObsConnectionForm";
 
 function blockEnter(event: KeyboardEvent<HTMLInputElement | HTMLSelectElement>): void {
   if (event.key === "Enter") event.preventDefault();
@@ -160,6 +164,110 @@ function TipsSetup({ relayUrl }: { relayUrl: string }) {
   );
 }
 
+function TwitchBotAccount({
+  login,
+  botLogin,
+  busy,
+  onConnect,
+  onLogout,
+}: {
+  login: { userCode: string; verificationUri: string } | null;
+  botLogin: string | null;
+  busy: boolean;
+  onConnect: () => void;
+  onLogout: () => void;
+}) {
+  return (
+    <div data-testid="twitch-bot-account">
+      <h4>Bot account</h4>
+      <p className="count" data-testid="twitch-bot-status">
+        {botLogin ? `Bot account: ${botLogin}` : "Bot account: not connected."}
+      </p>
+      {login ? (
+        <div className="banner">
+          <p>
+            Approve <strong>{login.userCode}</strong>. Use the bot account, not your channel account.
+          </p>
+          <button type="button" className="primary" onClick={() => void api()?.openExternal(login.verificationUri)}>
+            Open Twitch
+          </button>
+        </div>
+      ) : null}
+      <div className="tts-actions">
+        <button type="button" className="primary" disabled={busy} aria-label="Connect Twitch bot account" onClick={onConnect}>
+          Connect bot account
+        </button>
+        <button type="button" className="ghost" disabled={busy || !botLogin} aria-label="Log out of the Twitch bot" onClick={onLogout}>
+          Log out bot
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function YoutubeAccounts({
+  desk,
+  botAccount,
+  botLogin,
+  busy,
+  onConnect,
+  onLogout,
+  onConnectBot,
+  onLogoutBot,
+}: {
+  desk: YoutubeDeskState | null;
+  botAccount: string | null;
+  botLogin: { verificationUri: string } | null;
+  busy: boolean;
+  onConnect: () => void;
+  onLogout: () => void;
+  onConnectBot: () => void;
+  onLogoutBot: () => void;
+}) {
+  return (
+    <div data-testid="youtube-accounts">
+      <h4>Channel account</h4>
+      <p className="count" data-testid="youtube-channel-status">
+        {desk?.connected ? `Channel account: ${desk.account || "connected"}.` : "Channel account: not connected."}
+        {desk?.status ? ` ${desk.status}` : ""}
+      </p>
+      {desk?.login && desk.purpose === "desk" ? (
+        <div className="banner">
+          <p>Approve YouTube for the channel account in the browser.</p>
+          <button type="button" className="primary" onClick={() => void api()?.openExternal(desk.login!.verificationUri)}>
+            Open Google
+          </button>
+        </div>
+      ) : null}
+      {botLogin ? (
+        <div className="banner">
+          <p>Approve YouTube for the bot account in the browser.</p>
+          <button type="button" className="primary" onClick={() => void api()?.openExternal(botLogin.verificationUri)}>
+            Open Google
+          </button>
+        </div>
+      ) : null}
+      <div className="tts-actions">
+        <button type="button" className="primary" disabled={busy} aria-label="Connect YouTube channel account" onClick={onConnect}>
+          {desk?.reconnect ? "Reconnect" : "Connect channel account"}
+        </button>
+        <button type="button" className="ghost" disabled={busy || !desk?.connected} aria-label="Log out of YouTube" onClick={onLogout}>
+          Log out channel
+        </button>
+        <button type="button" className="primary" disabled={busy} aria-label="Connect YouTube bot account" onClick={onConnectBot}>
+          Connect bot account
+        </button>
+        <button type="button" className="ghost" disabled={busy || !botAccount} aria-label="Log out of the YouTube bot" onClick={onLogoutBot}>
+          Log out bot account
+        </button>
+      </div>
+      <p className="count" data-testid="youtube-bot-status">
+        {botAccount ? `Bot account: ${botAccount}` : "Bot account: not connected."}
+      </p>
+    </div>
+  );
+}
+
 function SettingsSection({ id, children }: { id: SettingsSectionId; children: ReactNode }) {
   const headingId = `settings-${id}-title`;
   return (
@@ -192,6 +300,7 @@ export function SettingsView({
   countNotices = defaultOptionalNotices(),
   onAllowCount,
   focusTarget = null,
+  onOpenOverlay,
 }: {
   settings: Settings;
   auth: AuthState;
@@ -208,6 +317,7 @@ export function SettingsView({
   countNotices?: OptionalCountNotices;
   onAllowCount?: (which: "twitch" | "youtube") => void;
   focusTarget?: SettingsFocus | null;
+  onOpenOverlay?: (focus: OverlayFocus) => void;
 }) {
   const [clientId, setClientId] = useState(settings.twitchClientId);
   const [channel, setChannel] = useState(settings.twitchChannel);
@@ -229,6 +339,9 @@ export function SettingsView({
   const [botToken, setBotToken] = useState("");
   const [botTokenSet, setBotTokenSet] = useState(false);
   const [botNote, setBotNote] = useState<string | null>(null);
+  const [botSnap, setBotSnap] = useState<BotSnapshot | null>(null);
+  const [youtubeDesk, setYoutubeDesk] = useState<YoutubeDeskState | null>(null);
+  const [obs, setObs] = useState<ObsConnectionPublic | null>(null);
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(focusTarget?.section ?? "platforms");
   const [seenFocus, setSeenFocus] = useState(focusTarget?.token ?? 0);
   if (focusTarget && focusTarget.token !== seenFocus) {
@@ -258,7 +371,6 @@ export function SettingsView({
     youtubeChannelId: youtube,
     kickRelayUrl: kickUrl,
     overlayPort: port,
-    autoImportFirebot: settings.autoImportFirebot !== false,
     feed,
     chatAlert: alert,
   };
@@ -372,6 +484,29 @@ export function SettingsView({
   }, []);
 
   useEffect(() => {
+    let stop = false;
+    const unsubscribe = api()?.onEvent((event) => {
+      if (stop) return;
+      if (event.type === "bot") setBotSnap(event.snapshot);
+      else if (event.type === "youtube-desk") setYoutubeDesk(event.desk);
+      else if (event.type === "obs-connection") setObs(event.obs);
+    });
+    void api()?.botState().then((next) => {
+      if (!stop) setBotSnap(next);
+    }).catch(() => undefined);
+    void api()?.youtubeDeskState().then((next) => {
+      if (!stop) setYoutubeDesk(next);
+    }).catch(() => undefined);
+    void api()?.obsConnection().then((next) => {
+      if (!stop) setObs(next);
+    }).catch(() => undefined);
+    return () => {
+      stop = true;
+      unsubscribe?.();
+    };
+  }, []);
+
+  useEffect(() => {
     alive.current = true;
     const onPointerDown = (event: PointerEvent): void => {
       const active = document.activeElement;
@@ -415,6 +550,105 @@ export function SettingsView({
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the bot connection.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveObs(patch: { host?: string; port?: number; password?: string; connect?: boolean; allowRemote?: boolean }): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    setError(null);
+    try {
+      setObs(await bridge.saveObsConnection(patch));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the OBS connection.");
+    }
+  }
+
+  async function connectTwitchBot(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setBotSnap(await bridge.botLogin());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Bot login did not start.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logoutTwitchBot(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setBotSnap(await bridge.botLogout());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not log out the bot.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function connectYoutubeChannel(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setYoutubeDesk(await bridge.youtubeConnect());
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "YouTube login did not start.";
+      setError(message);
+      if (/Google client ID/i.test(message)) focusField("platforms", "settings-google-client-id");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logoutYoutubeChannel(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setYoutubeDesk(await bridge.youtubeLogout());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not log out of YouTube.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function connectYoutubeBot(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setBotSnap(await bridge.botYoutubeLogin());
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "YouTube bot login did not start.";
+      setError(message);
+      if (/Google client ID/i.test(message)) focusField("platforms", "settings-google-client-id");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logoutYoutubeBot(): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setBotSnap(await bridge.botYoutubeLogout());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not log out the YouTube bot.");
     } finally {
       setBusy(false);
     }
@@ -479,9 +713,9 @@ export function SettingsView({
 
   useEffect(() => {
     const bridge = api();
-    if (!kickOn || !bridge) return;
+    if (!bridge) return;
     void bridge.kickDeskState().then(setKickDesk).catch(() => setKickDesk(null));
-  }, [kickOn, settings.kickRelayUrl]);
+  }, [settings.kickRelayUrl]);
 
   async function changePlatform(id: string, on: boolean): Promise<void> {
     setError(null);
@@ -655,13 +889,7 @@ export function SettingsView({
                     ) : (
                       <>
                         <p>Not signed in.</p>
-                        <div className="count">
-                          The Twitch client ID is under More, in Twitch app.
-                          {!clientId.trim() ? " Log in stays off until that ID is saved." : null}{" "}
-                          <button type="button" className="text-button" data-testid="open-twitch-client-id" onClick={() => focusField("advanced", "settings-client-id")}>
-                            Open the Twitch client ID
-                          </button>
-                        </div>
+                        {!clientId.trim() ? <p className="count">Log in stays off until the client ID below is saved.</p> : null}
                         <button type="button" className="primary" aria-label="Log in to Twitch" onClick={onLogin} disabled={!clientId.trim()}>
                           Log in
                         </button>
@@ -679,6 +907,63 @@ export function SettingsView({
                     Show subscriber count
                   </CheckRow>
                   {twitchCountNote ? <OptionalCountPrompt note={twitchCountNote} onAllow={onAllowCount} /> : null}
+                  <TwitchBotAccount
+                    login={botSnap?.login ?? null}
+                    botLogin={botSnap?.botLogin ?? null}
+                    busy={busy}
+                    onConnect={() => void connectTwitchBot()}
+                    onLogout={() => void logoutTwitchBot()}
+                  />
+                  <div className="register">
+                    <h4>Twitch app</h4>
+                    <Field id="settings-client-id" label="Twitch client ID" error={fieldError("twitchClientId")}>
+                      <input
+                        id="settings-client-id"
+                        data-testid="settings-client-id"
+                        data-setting="twitchClientId"
+                        value={clientId}
+                        spellCheck={false}
+                        autoCapitalize="off"
+                        placeholder="From the Twitch developer console"
+                        onChange={(event) => {
+                          setClientId(event.target.value);
+                          stageDraft({ twitchClientId: event.target.value });
+                        }}
+                      />
+                    </Field>
+                    <h4>Register the Twitch app</h4>
+                    <p>Do this once, as the channel account, at the Twitch developer console. Create a new app. Do not reuse a Firebot client.</p>
+                    <ol>
+                      <li>Name: {brand.displayName} (optional if this app is already registered; the client ID stays the same)</li>
+                      <li>
+                        OAuth Redirect URLs: <code>http://localhost</code>
+                      </li>
+                      <li>
+                        Bot account redirect: <code>http://localhost:{brand.portalPort}/portal/callback</code>
+                      </li>
+                      <li>Category: Application Integration</li>
+                      <li>Client type: Public</li>
+                      <li>Create, then copy the Client ID into the field above</li>
+                    </ol>
+                    <button type="button" className="ghost" onClick={onOpenConsole}>
+                      Open Twitch developer console
+                    </button>
+                    <p className="count">{brand.displayName} never asks for a Twitch client secret.</p>
+                    <details className="more-disclosure">
+                      <summary>What Twitch will ask you to allow</summary>
+                      <ul className="scope-list">
+                        {TWITCH_SCOPE_REASONS.map(([scope, reason]) => (
+                          <li key={scope}>
+                            <code>{scope}</code>
+                            <span>{reason}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                    <p className="count">
+                      An older login can be missing the moderator read scopes, user:read:chat, moderator:read:followers, bits:read, or channel:read:redemptions. Log in again and approve the new prompt. Chat and moderation keep working before you do. Redeems wait until channel:read:redemptions is granted. Twitch only lets an app manage rewards it created. Listing rewards also accepts channel:manage:redemptions.
+                    </p>
+                  </div>
                 </div>
               ) : null}
 
@@ -719,6 +1004,16 @@ export function SettingsView({
                     Show member count
                   </CheckRow>
                   {youtubeCountNote ? <OptionalCountPrompt note={youtubeCountNote} onAllow={onAllowCount} /> : null}
+                  <YoutubeAccounts
+                    desk={youtubeDesk}
+                    botAccount={botSnap?.platforms.find((item) => item.id === "youtube")?.separateAccount ?? null}
+                    botLogin={botSnap?.youtubeLogin ?? (youtubeDesk?.purpose === "bot" ? youtubeDesk.login : null)}
+                    busy={busy}
+                    onConnect={() => void connectYoutubeChannel()}
+                    onLogout={() => void logoutYoutubeChannel()}
+                    onConnectBot={() => void connectYoutubeBot()}
+                    onLogoutBot={() => void logoutYoutubeBot()}
+                  />
                   <YoutubeGoogleClient />
                 </div>
               ) : null}
@@ -726,68 +1021,13 @@ export function SettingsView({
               {kickOn ? (
                 <div className="settings-block kick-settings" data-testid="kick-settings">
                   <h4>Kick</h4>
-                  <p className="count" data-testid="kick-relay-status">
-                    {kickRelayStatus({
-                      relayUrl: settings.kickRelayUrl,
-                      secretSet: kickDesk?.relaySecretSet === true,
-                      detail: status.kick.detail,
-                    })}
-                  </p>
                   <p className="count">
-                    You run the relay yourself for now.{" "}
-                    <a
-                      href={KICK_RELAY_DOCS_URL}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        void api()?.openExternal(KICK_RELAY_DOCS_URL);
-                      }}
-                    >
-                      Self-hosting instructions
-                    </a>
+                    Kick chat uses the relay on the Tips relay card. Donations use that same address and secret.
                   </p>
-                  <Field id="settings-kick-relay-url" label="1. Relay address" error={fieldError("kickRelayUrl")}>
-                    <input
-                      id="settings-kick-relay-url"
-                      data-setting="kickRelayUrl"
-                      value={kickUrl}
-                      spellCheck={false}
-                      placeholder="wss://relay.example.com/v1/events"
-                      onChange={(event) => {
-                        setKickUrl(event.target.value);
-                        stageDraft({ kickRelayUrl: event.target.value });
-                      }}
-                    />
-                  </Field>
-                  <Field id="settings-kick-relay-secret" label="2. Relay secret">
-                    <input
-                      id="settings-kick-relay-secret"
-                      data-setting="kickRelay.secret"
-                      type="password"
-                      value={kickSecret}
-                      spellCheck={false}
-                      autoComplete="off"
-                      placeholder={kickDesk?.relaySecretSet ? "Saved. Leave blank to keep it." : "At least 16 characters"}
-                      onKeyDown={blockEnter}
-                      onChange={(event) => setKickSecret(event.target.value)}
-                    />
-                  </Field>
-                  <button
-                    type="button"
-                    className="ghost"
-                    disabled={busy}
-                    onClick={() => {
-                      void api()
-                        ?.kickSaveRelay({ secret: kickSecret })
-                        .then((next) => {
-                          setKickDesk(next);
-                          setKickSecret("");
-                        })
-                        .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not save the relay secret."));
-                    }}
-                  >
-                    Save relay secret
+                  <button type="button" className="text-button" data-testid="open-tips-relay" onClick={() => focusField("platforms", "settings-kick-relay-url")}>
+                    Open the relay address
                   </button>
-                  <h4>3. Kick app</h4>
+                  <h4>Kick app</h4>
                   <Field id="settings-kick-client-id" label="Kick client ID">
                     <input
                       id="settings-kick-client-id"
@@ -869,6 +1109,132 @@ export function SettingsView({
                   ) : null}
                 </div>
               ) : null}
+
+              <div className="settings-block" data-testid="tips-relay">
+                <h4>Tips relay</h4>
+                <p className="count">
+                  Ko-fi, Fourthwall, and Kick chat share this relay. Kick can stay off.
+                </p>
+                <p className="count" data-testid="kick-relay-status">
+                  {kickRelayStatus({
+                    relayUrl: settings.kickRelayUrl,
+                    secretSet: kickDesk?.relaySecretSet === true,
+                    detail: kickOn ? status.kick.detail : "",
+                  })}
+                </p>
+                <p className="count">
+                  You run the relay yourself for now.{" "}
+                  <a
+                    href={KICK_RELAY_DOCS_URL}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      void api()?.openExternal(KICK_RELAY_DOCS_URL);
+                    }}
+                  >
+                    Self-hosting instructions
+                  </a>
+                </p>
+                <Field id="settings-kick-relay-url" label="Relay address" error={fieldError("kickRelayUrl")}>
+                  <input
+                    id="settings-kick-relay-url"
+                    data-setting="kickRelayUrl"
+                    value={kickUrl}
+                    spellCheck={false}
+                    placeholder="wss://relay.example.com/v1/events"
+                    onChange={(event) => {
+                      setKickUrl(event.target.value);
+                      stageDraft({ kickRelayUrl: event.target.value });
+                    }}
+                  />
+                </Field>
+                <Field id="settings-kick-relay-secret" label="Relay secret">
+                  <input
+                    id="settings-kick-relay-secret"
+                    data-setting="kickRelay.secret"
+                    type="password"
+                    value={kickSecret}
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder={kickDesk?.relaySecretSet ? "Saved. Leave blank to keep it." : "At least 16 characters"}
+                    onKeyDown={blockEnter}
+                    onChange={(event) => setKickSecret(event.target.value)}
+                  />
+                </Field>
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    void api()
+                      ?.kickSaveRelay({ secret: kickSecret })
+                      .then((next) => {
+                        setKickDesk(next);
+                        setKickSecret("");
+                      })
+                      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not save the relay secret."));
+                  }}
+                >
+                  Save relay secret
+                </button>
+              </div>
+
+              <div className="settings-block" data-testid="obs-connection">
+                <h4>OBS</h4>
+                <p className="count">OBS WebSocket. Scene changes stay on the Overlay tab.</p>
+                <ObsConnectionForm obs={obs} onSave={saveObs} />
+              </div>
+
+              <div className="settings-block" data-testid="settings-block-bot">
+                <h4>Bot</h4>
+                {allows(api()?.capabilities, "botLink") ? (
+                  <>
+                    <p className="count">
+                      On a server I run uses a bot you host. It does not start a second bot here.
+                    </p>
+                    <Field id="settings-bot-mode" label="Mode">
+                      <select
+                        id="settings-bot-mode"
+                        data-setting="botLink.mode"
+                        value={botMode}
+                        onKeyDown={blockEnter}
+                        onChange={(event) => setBotMode(event.target.value === "server" ? "server" : "embedded")}
+                      >
+                        <option value="embedded">On this computer</option>
+                        <option value="server">On a server I run</option>
+                      </select>
+                    </Field>
+                    <Field id="settings-bot-url" label="Server URL">
+                      <input
+                        id="settings-bot-url"
+                        data-setting="botLink.serverUrl"
+                        value={botUrl}
+                        onKeyDown={blockEnter}
+                        onChange={(event) => setBotUrl(event.target.value)}
+                        placeholder="https://bot.example.com"
+                        spellCheck={false}
+                      />
+                    </Field>
+                    <Field id="settings-bot-token" label="Admin token">
+                      <input
+                        id="settings-bot-token"
+                        data-setting="botLink.adminToken"
+                        type="password"
+                        value={botToken}
+                        autoComplete="off"
+                        onKeyDown={blockEnter}
+                        onChange={(event) => setBotToken(event.target.value)}
+                        placeholder={botTokenSet ? "Saved. Type a new one to replace it." : "Admin token"}
+                        spellCheck={false}
+                      />
+                    </Field>
+                    <button type="button" className="primary" disabled={busy} onClick={() => void saveBotConnection()}>
+                      Save bot connection
+                    </button>
+                    {botNote ? <p className="saved">{botNote}</p> : null}
+                  </>
+                ) : null}
+                <p className="count">If you run the bot on a server, the admin token is the same value as {brand.envPrefix}_BOT_API_KEY.</p>
+              </div>
             </SettingsSection>
 
             <SettingsSection id="chat">
@@ -917,6 +1283,9 @@ export function SettingsView({
 
               <div data-testid="settings-block-alerts">
               <h4>Message sound</h4>
+              <p className="count" data-setting="chatAlert.soundPath" data-testid="settings-sound-path">
+                {alert.soundPath ? alert.soundPath : "Using the built-in chime."}
+              </p>
               <CheckRow
                 id="settings-alert-enabled"
                 setting="chatAlert.enabled"
@@ -935,17 +1304,10 @@ export function SettingsView({
               >
                 Also play for follows, subs, and raids
               </CheckRow>
-              <Field id="settings-alert-volume" label="Volume" hint={`${Math.round(alert.volume * 100)}%`}>
-                <input
-                  id="settings-alert-volume"
-                  data-setting="chatAlert.volume"
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(alert.volume * 100)}
-                  onChange={(event) => stageAlert({ volume: Number(event.target.value) / 100 })}
-                />
-              </Field>
+              <p className="form-note">Chat beep volume is on Overlay → Audio.</p>
+              <OverlayJump pane="audio" testId="open-overlay-audio" onOpen={onOpenOverlay}>
+                Open Overlay → Audio
+              </OverlayJump>
               <Field id="settings-alert-cooldown" label="Cooldown (seconds)">
                 <input
                   id="settings-alert-cooldown"
@@ -1038,152 +1400,29 @@ export function SettingsView({
                   </label>
                 ))}
               </fieldset>
-            </SettingsSection>
-
-            <SettingsSection id="updates">
+              <h4>Updates</h4>
               <UpdateSettings version={version} screen={updateScreen} onAction={onUpdateAction} onOpenRelease={onOpenRelease} />
-            </SettingsSection>
-
-            <SettingsSection id="advanced">
               <div data-testid="settings-block-tabs">
                 <h4>Panels</h4>
-              <p className="count">{TABS_SUMMARY}</p>
-              <div data-setting="tabs">
-                <TabPicker tabs={settings.tabs} platforms={settings.platforms} onToggle={(id, shown) => void changeTab(id, shown)} />
+                <p className="count">{TABS_SUMMARY}</p>
+                <div data-setting="tabs">
+                  <TabPicker tabs={settings.tabs} platforms={settings.platforms} onToggle={(id, shown) => void changeTab(id, shown)} />
+                </div>
               </div>
-              </div>
-              <div data-testid="settings-block-tips">
-              <TipsSetup relayUrl={settings.kickRelayUrl} />
-              </div>
+            </SettingsSection>
+
+            <SettingsSection id="integrations">
               <div data-testid="settings-block-assistants">
                 <h4>Assistants</h4>
-              <McpSettings overlayPort={status.overlay.listening ? status.overlay.port : Number(port) || settings.overlayPort} />
+                <McpSettings overlayPort={status.overlay.listening ? status.overlay.port : Number(port) || settings.overlayPort} />
               </div>
               <div data-testid="settings-block-import">
                 <ImportPanel twitchOn={twitchOn} onLogin={onLogin} />
               </div>
-              <div data-testid="settings-block-bot">
-              {allows(api()?.capabilities, "botLink") ? (
-              <>
-              <h4>Bot connection</h4>
-              <p className="count">
-                On a server I run uses a bot you host. It does not start a second bot here.
-              </p>
-              <Field id="settings-bot-mode" label="Mode">
-                <select
-                  id="settings-bot-mode"
-                  data-setting="botLink.mode"
-                  value={botMode}
-                  onKeyDown={blockEnter}
-                  onChange={(event) => setBotMode(event.target.value === "server" ? "server" : "embedded")}
-                >
-                  <option value="embedded">On this computer</option>
-                  <option value="server">On a server I run</option>
-                </select>
-              </Field>
-              <Field id="settings-bot-url" label="Server URL">
-                <input
-                  id="settings-bot-url"
-                  data-setting="botLink.serverUrl"
-                  value={botUrl}
-                  onKeyDown={blockEnter}
-                  onChange={(event) => setBotUrl(event.target.value)}
-                  placeholder="https://bot.example.com"
-                  spellCheck={false}
-                />
-              </Field>
-              <Field id="settings-bot-token" label="Admin token">
-                <input
-                  id="settings-bot-token"
-                  data-setting="botLink.adminToken"
-                  type="password"
-                  value={botToken}
-                  autoComplete="off"
-                  onKeyDown={blockEnter}
-                  onChange={(event) => setBotToken(event.target.value)}
-                  placeholder={botTokenSet ? "Saved. Type a new one to replace it." : "Admin token"}
-                  spellCheck={false}
-                />
-              </Field>
-              <button type="button" className="primary" disabled={busy} onClick={() => void saveBotConnection()}>
-                Save bot connection
-              </button>
-              {botNote ? <p className="saved">{botNote}</p> : null}
-              </>
-              ) : null}
-                <p className="count">If you run the bot on a server, the admin token is the same value as {brand.envPrefix}_BOT_API_KEY.</p>
+              <div data-testid="settings-block-tips">
+                <TipsSetup relayUrl={settings.kickRelayUrl} />
               </div>
-              {twitchOn ? (
-                <div className="settings-block register">
-                  <h4>Twitch app</h4>
-                  <Field id="settings-client-id" label="Twitch client ID" error={fieldError("twitchClientId")}>
-                    <input
-                      id="settings-client-id"
-                      data-testid="settings-client-id"
-                      data-setting="twitchClientId"
-                      value={clientId}
-                      spellCheck={false}
-                      autoCapitalize="off"
-                      placeholder="From the Twitch developer console"
-                      onChange={(event) => {
-                        setClientId(event.target.value);
-                        stageDraft({ twitchClientId: event.target.value });
-                      }}
-                    />
-                  </Field>
-                  <h4>Register the Twitch app</h4>
-                  <p>Do this once, as the channel account, at the Twitch developer console. Create a new app. Do not reuse a Firebot client.</p>
-                  <ol>
-                    <li>Name: {brand.displayName} (optional if this app is already registered; the client ID stays the same)</li>
-                    <li>
-                      OAuth Redirect URLs: <code>http://localhost</code>
-                    </li>
-                    <li>
-                      Bot account redirect: <code>http://localhost:{brand.portalPort}/portal/callback</code>
-                    </li>
-                    <li>Category: Application Integration</li>
-                    <li>Client type: Public</li>
-                    <li>Create, then copy the Client ID into the field above</li>
-                  </ol>
-                  <button type="button" className="ghost" onClick={onOpenConsole}>
-                    Open Twitch developer console
-                  </button>
-                  <p className="count">{brand.displayName} never asks for a Twitch client secret.</p>
-                  <details className="more-disclosure">
-                    <summary>What Twitch will ask you to allow</summary>
-                  <ul className="scope-list">
-                    {TWITCH_SCOPE_REASONS.map(([scope, reason]) => (
-                      <li key={scope}>
-                        <code>{scope}</code>
-                        <span>{reason}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  </details>
-                  <p className="count">
-                    An older login can be missing the moderator read scopes, user:read:chat, moderator:read:followers, bits:read, or channel:read:redemptions. Log in again and approve the new prompt. Chat and moderation keep working before you do. Redeems wait until channel:read:redemptions is granted. Twitch only lets an app manage rewards it created. Listing rewards also accepts channel:manage:redemptions.
-                  </p>
-                </div>
-              ) : null}
-
-              <div className="settings-block">
-                <h4>Overlay</h4>
-                <p className="count">
-                  OBS browser source: http://127.0.0.1:{port || "4777"}/overlay
-                </p>
-                <details className="more-disclosure">
-                  <summary>Other addresses</summary>
-                  <p>http://127.0.0.1:{port || "4777"}/overlay/chat</p>
-                  <p>http://127.0.0.1:{port || "4777"}/overlay/alerts</p>
-                  <p>http://127.0.0.1:{port || "4777"}/overlay/tts</p>
-                  <p>Add ?layer=chat or ?layer=alerts, or ?preset=vertical, on /overlay.</p>
-                </details>
-                <details className="more-disclosure">
-                  <summary>Sound file</summary>
-                  <p className="count" data-setting="chatAlert.soundPath" data-testid="settings-sound-path">
-                    {alert.soundPath ? alert.soundPath : "Using the built-in chime."}
-                  </p>
-                </details>
+              <div className="settings-block" data-testid="settings-block-overlay">
                 <Field
                   id="settings-overlay-port"
                   label="Overlay port"
@@ -1203,7 +1442,6 @@ export function SettingsView({
                   />
                 </Field>
               </div>
-
             </SettingsSection>
 
           </form>

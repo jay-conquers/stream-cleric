@@ -4,7 +4,12 @@ import { insertLivePlaceholder, LIVE_INSERT_GROUPS, previewLiveLine } from "../.
 import type { LiveValueKey } from "../../shared/live-snapshot";
 import type { ResolvedWidget } from "../../shared/overlay-layout";
 import { isLibraryWidget } from "../../shared/overlay-widgets";
+import type { BuiltinTtsSettings } from "../../shared/tts-builtin";
+import type { TtsPanel } from "../../shared/tts";
 import { FontPicker, useFontChoices, type FontChoice } from "./FontPicker";
+import { PollGraphStyleEditor } from "./PollGraphStyle";
+import { ShoutoutPlacement } from "./ShoutoutPlacement";
+import { SpeechCardHost, SpeechCardSettings } from "./SpeechCardSettings";
 
 const TEXT_WIDGETS = new Set([
   "builtin.label",
@@ -37,7 +42,9 @@ export function OverlayWidgetSettings({
   onTimer,
   onPickMedia,
   fonts,
-  onEditAlerts,
+  speech,
+  onSpeech,
+  onOpenAlerts,
 }: {
   widget: ResolvedWidget;
   liveValues?: Partial<Record<LiveValueKey, string>>;
@@ -46,16 +53,37 @@ export function OverlayWidgetSettings({
   onTimer: (command: "start" | "pause" | "reset") => Promise<void>;
   onPickMedia: (kind: "image" | "video") => Promise<string | null>;
   fonts?: readonly FontChoice[];
-  /** Opens Events → Alerts, where the on-screen line and sound are set. */
-  onEditAlerts?: () => void;
+  /** Saved speech card, when the caller already has it. Otherwise the inspector loads it. */
+  speech?: BuiltinTtsSettings;
+  onSpeech?: (work: () => Promise<TtsPanel>) => Promise<void>;
+  onOpenAlerts?: () => void;
 }) {
   const installed = useFontChoices(fonts);
-  if (!isLibraryWidget(widget.type) && widget.type !== "builtin.alerts") return null;
+  if (!isLibraryWidget(widget.type) && widget.type !== "builtin.alerts" && widget.type !== "builtin.speech") return null;
   const settings = widget.settings;
   return (
     <div className="layout-settings">
+      {widget.type === "builtin.alerts" ? (
+        <p className="form-note">
+          Alert text and sounds are on the Alerts page.{" "}
+          <button type="button" className="text-button" data-testid="alerts-edit-link" onClick={() => onOpenAlerts?.()}>
+            Edit text & sounds
+          </button>
+        </p>
+      ) : null}
+      {widget.type === "builtin.speech" ? (
+        speech ? (
+          <SpeechCardSettings saved={speech} fonts={installed} run={onSpeech ?? (async (work) => { await work(); })} />
+        ) : (
+          <SpeechCardHost fonts={installed} />
+        )
+      ) : null}
+      {widget.type === "builtin.shoutout" ? <ShoutoutPlacement /> : null}
       {widget.type === "builtin.poll" ? (
-        <p className="form-note">Shows the poll graph from the Polls tab. Drag this box to place it, and drag a corner to resize it. A new Poll widget starts in the bottom-left corner. Each layout keeps its own spot, so each OBS scene can put the graph somewhere else. A saved spot stays where you left it. If this widget is not on a layout, the graph uses that same corner. Horizontal bars, vertical bars, and the pie chart are chosen on the Polls tab.</p>
+        <>
+          <p className="form-note">Shows the poll graph from the Polls tab. Drag this box to place it, and drag a corner to resize it. A new Poll widget starts in the bottom-left corner. Each layout keeps its own spot, so each OBS scene can put the graph somewhere else. A saved spot stays where you left it. If this widget is not on a layout, the graph uses that same corner.</p>
+          <PollGraphStyleEditor />
+        </>
       ) : null}
       {widget.type === "builtin.event-list" ? (
         <fieldset className="layout-kinds">
@@ -255,11 +283,6 @@ export function OverlayWidgetSettings({
           </label>
           <p className="form-note">Shows which sound is playing. It does not start or stop it.</p>
         </>
-      ) : null}
-      {widget.type === "builtin.alerts" && onEditAlerts ? (
-        <button type="button" className="ghost" data-testid="edit-alert-text" onClick={onEditAlerts}>
-          Edit text & sounds
-        </button>
       ) : null}
       {TEXT_WIDGETS.has(widget.type) && text(settings.missingFont, "") ? (
         <p className="form-note" data-testid="missing-font">Missing font: {text(settings.missingFont, "")}. Using the system font.</p>

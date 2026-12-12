@@ -16,6 +16,7 @@ import { defaultOptionalNotices, type OptionalCountNotices } from "../shared/opt
 import { ChatFeed } from "./components/ChatFeed";
 import { ModLogPanel } from "./components/ModLogPanel";
 import { ChatOverlayView } from "./components/ChatOverlayView";
+import { type OverlayFocus } from "./components/OverlayJump";
 import { Composer } from "./components/Composer";
 import { LoginDialog } from "./components/LoginDialog";
 import { EventsView } from "./components/EventsView";
@@ -87,6 +88,7 @@ export function App() {
   const [version, setVersion] = useState("");
   const [updateScreen, setUpdateScreen] = useState<UpdateScreen | null>(null);
   const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | null>(null);
+  const [overlayFocus, setOverlayFocus] = useState<OverlayFocus | null>(null);
   const [fileNotices, setFileNotices] = useState<string[]>([]);
   const [actions, setActions] = useState<ActionsScreen | null>(null);
   const [eventAlerts, setEventAlerts] = useState<AlertsFile | null>(null);
@@ -322,6 +324,11 @@ export function App() {
     setView("settings");
   }
 
+  function openOverlay(focus: OverlayFocus): void {
+    setOverlayFocus(focus);
+    setView("chat");
+  }
+
   function noteYoutubeConnectError(err: unknown): void {
     const message = err instanceof Error ? err.message : "YouTube login did not start.";
     setToast({ tone: "error", text: message });
@@ -543,15 +550,17 @@ export function App() {
             setSettings({ ...settings, chatAlert });
             void api()?.updateSettings({ chatAlert });
           }}
+          onOpenObsSettings={() => openSettingsField("platforms", "settings-obs-host")}
           authorIdentity={overlayAuthorIdentity({
             twitchUserId: auth.userId,
             youtubeChannelId: settings.youtubeChannelId,
             youtubeAccountChannelId: status.youtube.accountChannelId || youtubeDesk?.channelId,
           })}
-          onEditAlerts={() => openEvents("alerts")}
+          focus={overlayFocus}
+          onOpenAlerts={() => openEvents("alerts")}
         />
       ) : shownView === "tts" ? (
-        <TtsView enabledIds={enabledIds} onOpenEvents={() => openEvents("alerts")} />
+        <TtsView enabledIds={enabledIds} onOpenOverlay={openOverlay} onOpenEvents={() => openEvents("alerts")} />
       ) : shownView === "ask" ? (
         <AskView />
       ) : shownView === "sound-timers" ? (
@@ -574,15 +583,19 @@ export function App() {
           onShowGraph={async (on) => {
             setPolls(await api()!.pollsShowGraph(on));
           }}
-          onGraphStyle={async (style) => {
-            setPolls(await api()!.pollsGraphStyle(style));
-          }}
+          onOpenOverlay={openOverlay}
           onRerun={async (id) => {
             setPolls(await api()!.pollsRerun(id));
           }}
         />
       ) : shownView === "bot" ? (
-        <BotView enabledIds={enabledIds} onOpenGoogleClient={() => openSettingsField("platforms", "settings-google-client-id")} onOpenEvents={() => openEvents("alerts")} />
+        <BotView
+          enabledIds={enabledIds}
+          onOpenGoogleClient={() => openSettingsField("platforms", "settings-google-client-id")}
+          onOpenAccounts={() => openSettingsField("platforms", "settings-platforms-title")}
+          onOpenOverlay={openOverlay}
+          onOpenEvents={() => openEvents("alerts")}
+        />
       ) : shownView === "stream" ? (
         <StreamInfoView
           auth={auth}
@@ -614,7 +627,7 @@ export function App() {
             return result;
           }}
           onLogin={() => void loginFlow()}
-          onOpenSettings={() => openSettingsField("advanced", "settings-client-id")}
+          onOpenSettings={() => openSettingsField("platforms", "settings-client-id")}
           onOpenExternal={(url) => void api()?.openExternal(url)}
           onYoutubeLogin={() => {
             void (async () => {
@@ -697,6 +710,7 @@ export function App() {
           countNotices={countNotices}
           onAllowCount={(which) => void allowOptionalCount(which)}
           focusTarget={settingsFocus}
+          onOpenOverlay={openOverlay}
         />
       ) : (
         <div className="workspace">

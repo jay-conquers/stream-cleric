@@ -36,6 +36,7 @@ import {
   resolveLayout,
   type LayoutWidget,
 } from "../src/shared/overlay-layout";
+import { ObsConnectionForm } from "../src/renderer/components/ObsConnectionForm";
 import { OverlayScenePanel } from "../src/renderer/components/OverlayScenePanel";
 import { normalizeBuiltinTts } from "../src/shared/tts-builtin";
 import { expectPrivateMode } from "./expect-mode";
@@ -496,13 +497,14 @@ describe("scene panel", () => {
       onPrimary: async () => undefined,
       onCopyLayout: async () => undefined,
       onScenes: async () => undefined,
-      onSaveObs: async () => undefined,
     }));
     expect(html).toContain("Duplicate layout");
     expect(html).toContain("Primary platform");
-    expect(html).toContain("Allow a host that is not this computer");
-    expect(html).toContain("Password saved");
-    expect(html).toContain("Save OBS connection");
+    expect(html).toContain('data-testid="open-obs-connection"');
+    expect(html).toContain("Open OBS connection");
+    expect(html).not.toContain("Allow a host that is not this computer");
+    expect(html).not.toContain("Password saved");
+    expect(html).not.toContain("Save OBS connection");
     expect(html).toContain("Add one source at");
     expect(html).toContain("Studio mode is on. The layout follows the program scene.");
     expect(html).toContain("OBS is not connected. The overlay stays on the last layout.");
@@ -522,11 +524,33 @@ describe("scene panel", () => {
       onPrimary: async () => undefined,
       onCopyLayout: async () => undefined,
       onScenes: async () => undefined,
-      onSaveObs: async () => undefined,
     }));
     expect(offline).toContain("No scenes fetched");
     expect(offline).toContain("Fade milliseconds");
     expect(offline).toContain('disabled=""');
+  });
+
+  it("keeps the OBS password field empty when a password is already saved", () => {
+    const html = renderToStaticMarkup(createElement(ObsConnectionForm, {
+      obs: {
+        host: "127.0.0.1",
+        port: 4455,
+        connect: false,
+        allowRemote: false,
+        hasPassword: true,
+        connected: false,
+        studioMode: false,
+        scenes: [],
+        notice: "",
+      },
+      onSave: async () => undefined,
+    }));
+    expect(html).toContain("Save OBS connection");
+    expect(html).toContain("Password saved");
+    expect(html).toContain("Allow a host that is not this computer");
+    expect(html).toContain('data-testid="obs-allow-remote"');
+    expect(html).not.toContain("secret");
+    expect(html).not.toContain('value="secret"');
   });
 });
 

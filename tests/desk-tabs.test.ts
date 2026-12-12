@@ -298,7 +298,7 @@ describe("desk tab window", () => {
         onOpenConsole: () => undefined,
       }),
     );
-    const more = html.slice(html.indexOf('data-testid="settings-section-advanced"'));
+    const more = html.slice(html.indexOf('data-testid="settings-section-app"'));
     expect(more).toContain('data-testid="settings-block-tabs"');
     expect(more).toContain(">Panels</h4>");
     expect(html).not.toContain('id="settings-tabs-title"');

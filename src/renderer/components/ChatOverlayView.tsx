@@ -36,6 +36,7 @@ import { defaultOptionalNotices, type OptionalCountNotices } from "../../shared/
 import { ColorField } from "./ColorField";
 import { OverlayAddress } from "./OverlayAddress";
 import { VolumeMixer } from "./VolumeMixer";
+import { OVERLAY_PANES, type OverlayFocus, type OverlayPane } from "./OverlayJump";
 import { TwitchMark, YouTubeMark } from "./icons";
 
 const SAMPLES: ChatMessage[] = [
@@ -116,8 +117,10 @@ export function ChatOverlayView({
   chatVolume = 0.7,
   alertVolume = 1,
   onChatVolume,
+  onOpenObsSettings,
   authorIdentity,
-  onEditAlerts,
+  focus = null,
+  onOpenAlerts,
 }: {
   file: ChatOverlayFile;
   messages: ChatMessage[];
@@ -132,9 +135,12 @@ export function ChatOverlayView({
   chatVolume?: number;
   alertVolume?: number;
   onChatVolume?: (volume: number) => void;
+  /** Opens Settings → Accounts & connections on the OBS card. */
+  onOpenObsSettings?: () => void;
   /** Connected Twitch and YouTube account ids. Badges still match when this is empty. */
   authorIdentity?: OverlayAuthorIdentity;
-  onEditAlerts?: () => void;
+  focus?: OverlayFocus | null;
+  onOpenAlerts?: () => void;
 }) {
   const installed = useFontChoices(fonts);
   const initial = file.presets[0] ?? defaultPreset();
@@ -153,6 +159,12 @@ export function ChatOverlayView({
   const [fontExport, setFontExport] = useState<string[] | null>(null);
   const [registryUpdates, setRegistryUpdates] = useState<RegistryUpdate[]>([]);
   const [registryNotice, setRegistryNotice] = useState("");
+  const [pane, setPane] = useState<OverlayPane>(focus?.pane ?? "layout");
+  const [seenFocus, setSeenFocus] = useState(focus?.token ?? 0);
+  if (focus && focus.token !== seenFocus) {
+    setSeenFocus(focus.token);
+    setPane(focus.pane);
+  }
   const [widgetLogs, setWidgetLogs] = useState<{ id: string; level: string; message: string }[]>([]);
   const draftRef = useRef(draft);
   const timer = useRef<number | null>(null);
@@ -394,17 +406,6 @@ export function ChatOverlayView({
     }
   }
 
-  async function saveObs(patch: { host?: string; port?: number; password?: string; connect?: boolean; allowRemote?: boolean }): Promise<void> {
-    const bridge = api();
-    if (!bridge) return;
-    try {
-      setObs(await bridge.saveObsConnection(patch));
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save the OBS connection.");
-    }
-  }
-
   async function duplicateWidget(widgetId: string): Promise<void> {
     const bridge = api();
     if (!bridge) return;
@@ -639,11 +640,26 @@ export function ChatOverlayView({
       <header className="redeem-bar">
         <div>
           <h2>Overlay</h2>
-          <OverlayAddress url={links.combined} />
         </div>
       </header>
-      <VolumeMixer chatVolume={chatVolume} alertVolume={alertVolume} onChatVolume={(volume) => onChatVolume?.(volume)} />
+      <nav className="overlay-nav" aria-label="Overlay sections" data-testid="overlay-nav">
+        {OVERLAY_PANES.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={pane === item.id ? "text-button on" : "text-button"}
+            aria-current={pane === item.id ? "page" : undefined}
+            data-testid={`overlay-tab-${item.id}`}
+            onClick={() => setPane(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
+      {error ? <p className="form-error">{error}</p> : null}
 
+      <div className="overlay-pane" hidden={pane !== "layout"} data-testid="overlay-pane-layout">
+        <OverlayAddress url={links.combined} />
       {layoutOn && layoutScreen?.scenes ? (
         <OverlayScenePanel
           url={links.combined}
@@ -656,11 +672,174 @@ export function ChatOverlayView({
           onPrimary={savePrimary}
           onCopyLayout={copyLayout}
           onScenes={saveScenes}
-          onSaveObs={saveObs}
+          onOpenObsSettings={onOpenObsSettings}
         />
       ) : null}
+          {layoutOn ? (
+            <p>Layout editor is on. Refresh the browser source once in OBS.</p>
+          ) : layoutAsk ? (
+            <div className="layout-adopt" data-testid="layout-adopt">
+              <label>
+                Preset
+                <select value={layoutPreset} onChange={(event) => setLayoutPreset(event.target.value)}>
+                  {file.presets.map((preset) => (
+                    <option key={preset.id} value={preset.id}>{preset.name}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="form-actions">
+                <button type="button" onClick={() => void confirmAdopt()}>Move things around</button>
+                <button type="button" className="ghost" onClick={() => setLayoutAsk(false)}>Cancel</button>
+              </div>
+              <AdoptConfirm url={links.combined} />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                setLayoutPreset(draft.id);
+                setLayoutAsk(true);
+              }}
+            >
+              Move things around
+            </button>
+          )}
 
-      <div className="overlay-layout">
+
+        {layoutOn && layoutScreen?.layout ? (
+          <>
+          {packageConfirm ? null : (
+            <OptionalCountLayoutNotes
+              widgets={layoutScreen.layout.widgets}
+              packagePermissions={(layoutScreen.packages ?? []).map((item) => item.permissions)}
+              twitchScopes={twitchScopes}
+              youtubeScopes={youtubeScopes}
+              notices={countNotices}
+              onAllow={onAllowCount}
+            />
+          )}
+          <OverlayCanvas
+            fonts={installed}
+            onOpenAlerts={onOpenAlerts}
+            selectType={focus?.pane === "layout" ? focus.widgetType ?? null : null}
+            selectToken={focus?.token ?? 0}
+            layout={layoutScreen.layout}
+            previewUrl={`${links.combined}?editor=1`}
+            liveDrag={liveDrag}
+            onLiveDrag={setLiveDrag}
+            onCommit={commitWidget}
+            onPreview={previewWidget}
+            onSettle={() => {
+              const bridge = api();
+              if (bridge) void bridge.settleOverlayDrag();
+            }}
+            onPresence={patchWidget}
+            onStack={saveStack}
+            onCanvas={saveCanvas}
+            onDuplicate={duplicateWidget}
+            onUseEverywhere={useEverywhere}
+            onAdd={addWidget}
+            onRemove={removeWidget}
+            onRestore={restoreWidget}
+            liveValues={layoutScreen.liveValues}
+            onSettings={saveWidgetSettings}
+            onGoalReset={resetGoal}
+            onTimer={commandTimer}
+            onPickMedia={pickMedia}
+            onPreviewTest={previewTest}
+            onPreviewAudio={(on) => {
+              const bridge = api();
+              if (!bridge) return;
+              void bridge.previewOverlayAudio(on).catch((err: unknown) => {
+                setError(err instanceof Error ? err.message : "Could not change preview audio.");
+              });
+            }}
+            onWidgetButton={(widgetId, fieldId) => {
+              const bridge = api();
+              if (!bridge) return;
+              void bridge.pressOverlayWidgetButton(widgetId, fieldId).catch((err: unknown) => {
+                setError(err instanceof Error ? err.message : "Could not press that button.");
+              });
+            }}
+            widgetLogs={widgetLogs}
+            packages={layoutScreen.packages ?? []}
+            onAddPackage={addPackage}
+            onImportFile={() => {
+              const bridge = api();
+              return bridge ? inspectPackage(() => bridge.inspectOverlayPackageFile()) : Promise.resolve();
+            }}
+            onImportFolder={() => {
+              const bridge = api();
+              return bridge ? inspectPackage(() => bridge.inspectOverlayPackageFolder()) : Promise.resolve();
+            }}
+            onImportUrl={(url, digest) => {
+              const bridge = api();
+              return bridge ? inspectPackage(async () => bridge.inspectOverlayPackageUrl(url, digest)) : Promise.resolve();
+            }}
+            registryUpdates={registryUpdates}
+            registryNotice={registryNotice}
+            onCheckRegistries={checkRegistries}
+            onReviewUpdate={(packageId) => {
+              const bridge = api();
+              return bridge ? inspectPackage(async () => bridge.reviewOverlayRegistryPackage(packageId)) : Promise.resolve();
+            }}
+            onExportLayout={async () => {
+              const bridge = api();
+              if (!bridge) return;
+              try {
+                const fonts = await bridge.layoutExportFonts();
+                if (fonts.length === 0) {
+                  await bridge.exportOverlayLayoutPackage(false);
+                  setFontExport(null);
+                } else {
+                  setFontExport(fonts.map((font) => font.family));
+                }
+                setError(null);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Could not export that layout.");
+              }
+            }}
+            onExportWidget={async (widgetId) => {
+              const bridge = api();
+              if (!bridge) return;
+              try {
+                await bridge.exportOverlayWidgetPackage(widgetId);
+                setError(null);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Could not export that widget.");
+              }
+            }}
+          />
+          </>
+        ) : (
+          <p className="form-note">Move things around to place widgets on the canvas. Chat look still edits the preset.</p>
+        )}
+        {packageConfirm ? (
+          <OverlayPackageConfirm view={packageConfirm} onAccept={acceptPackage} onCancel={() => void cancelPackage()} />
+        ) : null}
+        {fontExport ? (
+          <LayoutFontExport
+            families={fontExport}
+            onExport={(includeFonts) => {
+              const families = fontExport;
+              setFontExport(null);
+              const bridge = api();
+              if (!bridge) return;
+              void bridge.exportOverlayLayoutPackage(includeFonts).then(() => {
+                setError(null);
+              }).catch((err: unknown) => {
+                setFontExport(families);
+                setError(err instanceof Error ? err.message : "Could not export that layout.");
+              });
+            }}
+            onCancel={() => setFontExport(null)}
+          />
+        ) : null}
+      </div>
+
+      <div className="overlay-pane" hidden={pane !== "look"} data-testid="overlay-pane-look">
+        <div className="overlay-layout">
         <form
           className="overlay-form"
           onSubmit={(event) => {
@@ -798,142 +977,10 @@ export function ChatOverlayView({
             />
           </label>
           <p className="form-note">Nightbot and StreamElements are already hidden. Add a speech bot’s name if it posts in chat.</p>
-          {error && <p className="form-error">{error}</p>}
-          {layoutOn ? (
-            <p>Layout editor is on. Refresh the browser source once in OBS.</p>
-          ) : layoutAsk ? (
-            <div className="layout-adopt" data-testid="layout-adopt">
-              <label>
-                Preset
-                <select value={layoutPreset} onChange={(event) => setLayoutPreset(event.target.value)}>
-                  {file.presets.map((preset) => (
-                    <option key={preset.id} value={preset.id}>{preset.name}</option>
-                  ))}
-                </select>
-              </label>
-              <div className="form-actions">
-                <button type="button" onClick={() => void confirmAdopt()}>Move things around</button>
-                <button type="button" className="ghost" onClick={() => setLayoutAsk(false)}>Cancel</button>
-              </div>
-              <AdoptConfirm url={links.combined} />
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => {
-                setLayoutPreset(draft.id);
-                setLayoutAsk(true);
-              }}
-            >
-              Move things around
-            </button>
-          )}
         </form>
-
-        {layoutOn && layoutScreen?.layout ? (
-          <>
-          {packageConfirm ? null : (
-            <OptionalCountLayoutNotes
-              widgets={layoutScreen.layout.widgets}
-              packagePermissions={(layoutScreen.packages ?? []).map((item) => item.permissions)}
-              twitchScopes={twitchScopes}
-              youtubeScopes={youtubeScopes}
-              notices={countNotices}
-              onAllow={onAllowCount}
-            />
-          )}
-          <OverlayCanvas
-            layout={layoutScreen.layout}
-            previewUrl={`${links.combined}?editor=1`}
-            liveDrag={liveDrag}
-            onLiveDrag={setLiveDrag}
-            onCommit={commitWidget}
-            onPreview={previewWidget}
-            onSettle={() => {
-              const bridge = api();
-              if (bridge) void bridge.settleOverlayDrag();
-            }}
-            onPresence={patchWidget}
-            onStack={saveStack}
-            onCanvas={saveCanvas}
-            onDuplicate={duplicateWidget}
-            onUseEverywhere={useEverywhere}
-            onAdd={addWidget}
-            onRemove={removeWidget}
-            onRestore={restoreWidget}
-            liveValues={layoutScreen.liveValues}
-            onSettings={saveWidgetSettings}
-            onGoalReset={resetGoal}
-            onTimer={commandTimer}
-            onPickMedia={pickMedia}
-            onEditAlerts={onEditAlerts}
-            onPreviewTest={previewTest}
-            onPreviewAudio={(on) => {
-              const bridge = api();
-              if (!bridge) return;
-              void bridge.previewOverlayAudio(on).catch((err: unknown) => {
-                setError(err instanceof Error ? err.message : "Could not change preview audio.");
-              });
-            }}
-            onWidgetButton={(widgetId, fieldId) => {
-              const bridge = api();
-              if (!bridge) return;
-              void bridge.pressOverlayWidgetButton(widgetId, fieldId).catch((err: unknown) => {
-                setError(err instanceof Error ? err.message : "Could not press that button.");
-              });
-            }}
-            widgetLogs={widgetLogs}
-            packages={layoutScreen.packages ?? []}
-            onAddPackage={addPackage}
-            onImportFile={() => {
-              const bridge = api();
-              return bridge ? inspectPackage(() => bridge.inspectOverlayPackageFile()) : Promise.resolve();
-            }}
-            onImportFolder={() => {
-              const bridge = api();
-              return bridge ? inspectPackage(() => bridge.inspectOverlayPackageFolder()) : Promise.resolve();
-            }}
-            onImportUrl={(url, digest) => {
-              const bridge = api();
-              return bridge ? inspectPackage(async () => bridge.inspectOverlayPackageUrl(url, digest)) : Promise.resolve();
-            }}
-            registryUpdates={registryUpdates}
-            registryNotice={registryNotice}
-            onCheckRegistries={checkRegistries}
-            onReviewUpdate={(packageId) => {
-              const bridge = api();
-              return bridge ? inspectPackage(async () => bridge.reviewOverlayRegistryPackage(packageId)) : Promise.resolve();
-            }}
-            onExportLayout={async () => {
-              const bridge = api();
-              if (!bridge) return;
-              try {
-                const fonts = await bridge.layoutExportFonts();
-                if (fonts.length === 0) {
-                  await bridge.exportOverlayLayoutPackage(false);
-                  setFontExport(null);
-                } else {
-                  setFontExport(fonts.map((font) => font.family));
-                }
-                setError(null);
-              } catch (err) {
-                setError(err instanceof Error ? err.message : "Could not export that layout.");
-              }
-            }}
-            onExportWidget={async (widgetId) => {
-              const bridge = api();
-              if (!bridge) return;
-              try {
-                await bridge.exportOverlayWidgetPackage(widgetId);
-                setError(null);
-              } catch (err) {
-                setError(err instanceof Error ? err.message : "Could not export that widget.");
-              }
-            }}
-          />
-          </>
-        ) : (
+          {layoutOn ? (
+            <p className="form-note">The canvas on Layout sets this preset's box.</p>
+          ) : (
         <div className="overlay-preview-wrap">
           <p className="form-note" title={messages.length > 0 ? undefined : "Nightbot and !play are in the sample so you can see them drop out."}>{messages.length > 0 ? "Live chat, with this preset's filters." : "Sample lines until chat arrives."}</p>
           <div
@@ -1015,28 +1062,12 @@ export function ChatOverlayView({
             </div>
           </div>
         </div>
-        )}
-        {packageConfirm ? (
-          <OverlayPackageConfirm view={packageConfirm} onAccept={acceptPackage} onCancel={() => void cancelPackage()} />
-        ) : null}
-        {fontExport ? (
-          <LayoutFontExport
-            families={fontExport}
-            onExport={(includeFonts) => {
-              const families = fontExport;
-              setFontExport(null);
-              const bridge = api();
-              if (!bridge) return;
-              void bridge.exportOverlayLayoutPackage(includeFonts).then(() => {
-                setError(null);
-              }).catch((err: unknown) => {
-                setFontExport(families);
-                setError(err instanceof Error ? err.message : "Could not export that layout.");
-              });
-            }}
-            onCancel={() => setFontExport(null)}
-          />
-        ) : null}
+          )}
+        </div>
+      </div>
+
+      <div className="overlay-pane" hidden={pane !== "audio"} data-testid="overlay-pane-audio">
+        <VolumeMixer chatVolume={chatVolume} alertVolume={alertVolume} onChatVolume={(volume) => onChatVolume?.(volume)} />
       </div>
     </section>
   );

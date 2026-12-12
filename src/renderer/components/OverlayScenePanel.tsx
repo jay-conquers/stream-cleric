@@ -4,8 +4,8 @@ import type { LivePlatform } from "../../shared/live-snapshot";
 import type { SceneMap } from "../../shared/overlay-layout";
 
 /**
- * OBS connection, scene map, and layout list.
- * The password field never receives the saved password. An empty save keeps it.
+ * Scene map and layout list.
+ * The OBS WebSocket form lives on Settings → Accounts & connections.
  */
 export function OverlayScenePanel({
   url,
@@ -18,7 +18,7 @@ export function OverlayScenePanel({
   onPrimary,
   onCopyLayout,
   onScenes,
-  onSaveObs,
+  onOpenObsSettings,
 }: {
   url: string;
   layouts: { id: string; name: string }[];
@@ -30,23 +30,9 @@ export function OverlayScenePanel({
   onPrimary: (platform: LivePlatform) => Promise<void>;
   onCopyLayout: () => Promise<void>;
   onScenes: (patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneMap["map"] }) => Promise<void>;
-  onSaveObs: (patch: { host?: string; port?: number; password?: string; connect?: boolean; allowRemote?: boolean }) => Promise<void>;
+  onOpenObsSettings?: () => void;
 }) {
-  const [host, setHost] = useState("127.0.0.1");
-  const [port, setPort] = useState("4455");
-  const [password, setPassword] = useState("");
-  const [allowRemote, setAllowRemote] = useState(false);
-  const [connect, setConnect] = useState(false);
   const [fadeMs, setFadeMs] = useState(String(scenes.fadeMs));
-
-  useEffect(() => {
-    if (!obs) return;
-    setHost(obs.host);
-    setPort(String(obs.port));
-    setAllowRemote(obs.allowRemote);
-    setConnect(obs.connect);
-    setPassword("");
-  }, [obs?.host, obs?.port, obs?.allowRemote, obs?.connect, obs?.hasPassword]);
 
   useEffect(() => {
     setFadeMs(String(scenes.fadeMs));
@@ -58,61 +44,14 @@ export function OverlayScenePanel({
   return (
     <section className="layout-scenes" aria-label="Layouts and OBS scenes">
       <h3>Connect OBS</h3>
-      <form
-        className="file-row"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const parsed = Number(port);
-          const typed = password;
-          setPassword("");
-          void onSaveObs({
-            host,
-            port: Number.isInteger(parsed) ? parsed : undefined,
-            password: typed,
-            connect,
-            allowRemote,
-          });
-        }}
-      >
-        <label>
-          OBS host
-          <input aria-label="OBS host" value={host} onChange={(event) => setHost(event.target.value)} />
-        </label>
-        <label>
-          OBS port
-          <input aria-label="OBS port" value={port} onChange={(event) => setPort(event.target.value)} />
-        </label>
-        <label>
-          OBS password
-          <input
-            aria-label="OBS password"
-            type="password"
-            value={password}
-            placeholder={obs?.hasPassword ? "Password saved" : ""}
-            autoComplete="new-password"
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </label>
-        <label className="layout-live">
-          <input type="checkbox" checked={connect} onChange={(event) => setConnect(event.target.checked)} />
-          Connect
-        </label>
-        <label className="layout-live">
-          <input
-            type="checkbox"
-            data-testid="obs-allow-remote"
-            checked={allowRemote}
-            onChange={(event) => setAllowRemote(event.target.checked)}
-          />
-          Allow a host that is not this computer
-        </label>
-        <button type="submit">Save OBS connection</button>
-      </form>
-      <p className="form-note">
+      <p className="form-note" data-testid="overlay-obs-status">
         {obs?.connected ? "Connected to OBS." : "OBS is not connected. The overlay stays on the last layout."}
         {obs?.studioMode ? " Studio mode is on. The layout follows the program scene." : ""}
         {obs?.notice ? ` ${obs.notice}` : ""}
       </p>
+      <button type="button" className="ghost" data-testid="open-obs-connection" onClick={() => onOpenObsSettings?.()}>
+        Open OBS connection
+      </button>
       <p className="form-note">
         Add one source at <code>{url}</code> for sound. A <code>?layout=</code> source is a picture of that layout and stays quiet while the main source is open.
       </p>

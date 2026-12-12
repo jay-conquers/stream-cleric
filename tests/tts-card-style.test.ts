@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { launchBrowser, prepareBrowserTest, skipBrowserTest } from "./helpers/browser";
 import { loadTtsSettings, saveTtsSettings } from "../src/main/tts/settings-file";
 import { buildTtsOverlayPage } from "../src/main/redeems/combined-overlay";
-import { TtsView } from "../src/renderer/components/TtsView";
+import { SpeechCardSettings } from "../src/renderer/components/SpeechCardSettings";
 import {
   applySpeechFrame,
   ttsBoxShadow,
@@ -19,7 +19,6 @@ import {
   ttsTextShadow,
 } from "../src/shared/tts-card-style";
 import { DEFAULT_BUILTIN_TTS, normalizeBuiltinTts, ttsCardLayout, type BuiltinTtsSettings } from "../src/shared/tts-builtin";
-import type { TtsPanel } from "../src/shared/tts";
 
 describe("speech card style defaults", () => {
   it("keeps an older tts.json on the plain line and writes only the fields that changed", async () => {
@@ -189,7 +188,10 @@ describe("speech card style defaults", () => {
 
 describe("speech card controls", () => {
   it("shows the neutral controls and paints a custom sample", () => {
-    const plain = renderToStaticMarkup(createElement(TtsView, { panel: panel(DEFAULT_BUILTIN_TTS) }));
+    const plain = renderToStaticMarkup(createElement(SpeechCardSettings, {
+      saved: DEFAULT_BUILTIN_TTS,
+      run: async (work) => { await work(); },
+    }));
     expect(inputValue(plain, "tts-fill-opacity")).toBe("100");
     expect(inputValue(plain, "tts-plate-radius")).toBe("8");
     expect(inputValue(plain, "tts-badge-size")).toBe("12");
@@ -211,8 +213,8 @@ describe("speech card controls", () => {
     expect(plain).not.toContain("maroon");
     expect(plain).not.toContain("cream");
 
-    const custom = renderToStaticMarkup(createElement(TtsView, {
-      panel: panel({
+    const custom = renderToStaticMarkup(createElement(SpeechCardSettings, {
+      saved: {
         ...DEFAULT_BUILTIN_TTS,
         cardPlateOpacity: 0.4,
         cardPlateRadius: 0,
@@ -231,7 +233,8 @@ describe("speech card controls", () => {
         cardLineHeight: 1.5,
         cardMotion: true,
         cardMotionStyle: "stepped",
-      }),
+      },
+      run: async (work) => { await work(); },
     }));
     expect(inputValue(custom, "tts-fill-opacity")).toBe("40");
     expect(inputValue(custom, "tts-plate-radius")).toBe("0");
@@ -352,21 +355,6 @@ describe("overlay speech card", () => {
     expect(card.getAttribute("data-width-mode")).toBe("fixed");
   });
 });
-
-function panel(builtin: BuiltinTtsSettings): TtsPanel {
-  return {
-    baseUrl: "http://127.0.0.1:17761",
-    ok: true,
-    error: "",
-    state: null,
-    shortcuts: { enabled: false, supported: true, detail: "" },
-    mode: "builtin",
-    builtin,
-    speakers: [],
-    library: { phase: "idle", received: 0, total: 0, message: "", installed: [] },
-    catalog: [],
-  };
-}
 
 function inputValue(html: string, testId: string): string {
   const tag = html.match(new RegExp(`<input\\b[^>]*data-testid="${testId}"[^>]*>`))?.[0];

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { POLL_GRAPH_LABELS, POLL_GRAPH_STYLES, type PollGraphStyle } from "../../shared/poll-graph";
+import { OverlayJump, type OverlayFocus } from "./OverlayJump";
 import {
   POLL_MAX_OPTIONS,
   POLL_PRESETS,
@@ -26,8 +26,8 @@ export function PollsView({
   onCancel,
   onAnnounce,
   onShowGraph,
-  onGraphStyle,
   onRerun,
+  onOpenOverlay,
 }: {
   screen: PollScreen | null;
   /** Fixed clock for a test. The page ticks on its own when this is omitted. */
@@ -37,8 +37,8 @@ export function PollsView({
   onCancel: () => Promise<void>;
   onAnnounce: (on: boolean) => Promise<void>;
   onShowGraph: (on: boolean) => Promise<void>;
-  onGraphStyle: (style: PollGraphStyle) => Promise<void>;
   onRerun: (id: string) => Promise<void>;
+  onOpenOverlay?: (focus: OverlayFocus) => void;
 }) {
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", ""]);
@@ -105,7 +105,7 @@ export function PollsView({
           onEnd={() => void run(onEnd)}
           onCancel={() => void run(onCancel)}
           onShowGraph={(on) => void run(() => onShowGraph(on))}
-          onGraphStyle={(style) => void run(() => onGraphStyle(style))}
+          onOpenOverlay={onOpenOverlay}
         />
       ) : null}
 
@@ -202,7 +202,7 @@ export function PollsView({
           </button>
         </div>
       ) : (
-        <GraphControls screen={screen} busy={busy} onShowGraph={(on) => void run(() => onShowGraph(on))} onGraphStyle={(style) => void run(() => onGraphStyle(style))}>
+        <GraphControls screen={screen} busy={busy} onShowGraph={(on) => void run(() => onShowGraph(on))} onOpenOverlay={onOpenOverlay}>
           <button type="button" className="primary" data-testid="poll-start" disabled={busy || running || !screen} onClick={start}>
             Start
           </button>
@@ -237,7 +237,7 @@ function LivePoll({
   onEnd,
   onCancel,
   onShowGraph,
-  onGraphStyle,
+  onOpenOverlay,
 }: {
   poll: PollView;
   now: number;
@@ -246,7 +246,7 @@ function LivePoll({
   onEnd: () => void;
   onCancel: () => void;
   onShowGraph: (on: boolean) => void;
-  onGraphStyle: (style: PollGraphStyle) => void;
+  onOpenOverlay?: (focus: OverlayFocus) => void;
 }) {
   return (
     <div className="poll-live" data-testid="poll-live">
@@ -267,7 +267,7 @@ function LivePoll({
         </div>
       ))}
       <p className="form-note">{poll.total === 1 ? "1 vote" : `${poll.total} votes`}</p>
-      <GraphControls screen={screen} busy={busy} onShowGraph={onShowGraph} onGraphStyle={onGraphStyle}>
+      <GraphControls screen={screen} busy={busy} onShowGraph={onShowGraph} onOpenOverlay={onOpenOverlay}>
         {poll.status === "running" ? (
           <>
             <button type="button" className="primary" data-testid="poll-end" disabled={busy} onClick={onEnd}>End poll</button>
@@ -288,16 +288,15 @@ function GraphControls({
   screen,
   busy,
   onShowGraph,
-  onGraphStyle,
+  onOpenOverlay,
   children,
 }: {
   screen: PollScreen | null;
   busy: boolean;
   onShowGraph: (on: boolean) => void;
-  onGraphStyle: (style: PollGraphStyle) => void;
+  onOpenOverlay?: (focus: OverlayFocus) => void;
   children?: ReactNode;
 }) {
-  const style = screen?.graphStyle ?? "horizontal";
   const shown = screen?.showGraph !== false;
   return (
     <div className="poll-graph" data-testid="poll-graph">
@@ -310,24 +309,12 @@ function GraphControls({
         >
           Show real-time graph
         </CheckRow>
-        <div className="poll-presets" role="group" aria-label="Graph style" data-testid="poll-graph-style">
-          {POLL_GRAPH_STYLES.map((item) => (
-            <button
-              key={item}
-              type="button"
-              className={style === item ? "primary" : "ghost"}
-              data-testid={`poll-style-${item}`}
-              aria-pressed={style === item}
-              disabled={busy || !screen || !shown}
-              onClick={() => onGraphStyle(item)}
-            >
-              {POLL_GRAPH_LABELS[item]}
-            </button>
-          ))}
-        </div>
+        <OverlayJump pane="layout" widgetType="builtin.poll" testId="poll-graph-link" onOpen={onOpenOverlay}>
+          Customize graph look
+        </OverlayJump>
         {children}
       </div>
-      <p className="form-note">Starts on. Horizontal bars, vertical bars, or a pie chart. The overlay follows the votes, keeps the winner up for a few seconds, then hides. Uncheck it to hide the graph, including while a poll is running.</p>
+      <p className="form-note">Starts on. The overlay follows the votes, keeps the winner up for a few seconds, then hides. Uncheck it to hide the graph, including while a poll is running. Horizontal bars, vertical bars, and the pie chart are on the Poll widget.</p>
     </div>
   );
 }

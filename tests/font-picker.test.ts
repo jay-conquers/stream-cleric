@@ -3,11 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ChatOverlayView } from "../src/renderer/components/ChatOverlayView";
 import { OverlayWidgetSettings } from "../src/renderer/components/OverlayWidgetSettings";
-import { TtsView } from "../src/renderer/components/TtsView";
+import { SpeechCardSettings } from "../src/renderer/components/SpeechCardSettings";
 import { defaultChatOverlayFile } from "../src/shared/chat-overlay";
 import type { ResolvedWidget } from "../src/shared/overlay-layout";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
-import type { TtsPanel } from "../src/shared/tts";
 
 const face = { id: "a".repeat(32), family: "Test Face" };
 
@@ -28,9 +27,10 @@ describe("font picker", () => {
       onFile: () => undefined,
       fonts: [face],
     }));
-    const speech = renderToStaticMarkup(createElement(TtsView, {
+    const speech = renderToStaticMarkup(createElement(SpeechCardSettings, {
       fonts: [face],
-      panel: speechPanel(),
+      saved: DEFAULT_BUILTIN_TTS,
+      run: async (work) => { await work(); },
     }));
     for (const html of [label, chat, speech]) {
       expect(html.indexOf(">System font</option>")).toBeGreaterThan(-1);
@@ -68,20 +68,5 @@ function widget(type: string): ResolvedWidget {
     packageId: null,
     placeholder: false,
     shared: false,
-  };
-}
-
-function speechPanel(): TtsPanel {
-  return {
-    baseUrl: "http://127.0.0.1:17761",
-    ok: true,
-    error: "",
-    state: null,
-    shortcuts: { enabled: false, supported: true, detail: "" },
-    mode: "builtin",
-    builtin: DEFAULT_BUILTIN_TTS,
-    speakers: [],
-    library: { phase: "idle", received: 0, total: 0, message: "", installed: [] },
-    catalog: [],
   };
 }

@@ -12,7 +12,7 @@ The library row and the settings panel show the package name, author, license, a
 
 The Overlay page, under On stream, holds the layout editor, which is where a streamer places the widget. The OBS browser source stays `http://127.0.0.1:4777/overlay`. That one source plays chat, alerts, speech, background sounds, and a package's sound. A `?layout=` URL, such as `?layout=main`, pins one saved layout. It does not follow an OBS program-scene change, and it stays quiet while the unpinned source is open.
 
-Chat, alerts, and speech are built in, along with Event list, Goal, Label, Image, Video, Timer, Now playing, and Poll. Those are not packages. The Poll widget draws the live poll from the Polls tab. A new one starts in the bottom-left corner. The graph style is chosen on that tab. **Preview test** can send a follow, subscription, cheer, raid, tip, or the other preview kinds. **Also show on the stream** stays off, so the test stays in the editor.
+Chat, alerts, and speech are built in, along with Event list, Goal, Label, Image, Video, Timer, Now playing, and Poll. Those are not packages. The Poll widget draws the live poll from the Polls tab. A new one starts in the bottom-left corner. The graph style is chosen on the Poll widget. **Preview test** can send a follow, subscription, cheer, raid, tip, or the other preview kinds. **Also show on the stream** stays off, so the test stays in the editor.
 
 Import and export use the confirm screen. Nothing installs because a registry listed it. The app ships no registry and no default URL.
 
@@ -68,7 +68,7 @@ The keys a built-in template can name:
 
 ## Optional counts
 
-`twitch.subs` and `youtube.members` need a scope the ordinary login does not request. Settings → Accounts shows **Show subscriber count** and **Show member count**. Both start off. **Allow** is the only control that starts the extra login. The Twitch line is "Twitch will ask to see your subscriber list. Chat keeps working if you say no." The YouTube line is "YouTube will ask to see your members. Chat keeps working if you say no." Closing or denying that prompt leaves the saved token in place. A replacement token is kept only when it still contains every scope the saved token had. Each count is read at most once an hour, one page, and only the total is kept. Turning the switch off stops the read and clears the number.
+`twitch.subs` and `youtube.members` need a scope the ordinary login does not request. Settings → Accounts & connections shows **Show subscriber count** and **Show member count**. Both start off. **Allow** is the only control that starts the extra login. The Twitch line is "Twitch will ask to see your subscriber list. Chat keeps working if you say no." The YouTube line is "YouTube will ask to see your members. Chat keeps working if you say no." Closing or denying that prompt leaves the saved token in place. A replacement token is kept only when it still contains every scope the saved token had. Each count is read at most once an hour, one page, and only the total is kept. Turning the switch off stops the read and clears the number.
 
 A package that lists `live:twitch.subs` or `live:youtube.members` does not open Allow. The confirm screen adds its own sentence: "Reads the subscriber count" or "Reads the member count. The count stays unknown until you allow it in Settings." The widget receives the key only after the streamer has allowed it and a read has succeeded.
 
