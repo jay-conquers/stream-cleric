@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Shoutout and raid clips are leveled once per clip, to about -16 LUFS, instead of turning the volume up and down while the clip plays. A quiet line followed by loud laughter keeps its own dynamics. The same clip uses that level immediately the next time. A limiter still catches peaks. If the clip cannot be measured, it plays at the slider.
+
 ## 0.28.0
 
 Dec 11, 2026. The alert overlay shows whether it is connected, shoutout clips wait for speech, and the speech card has more styling controls.
