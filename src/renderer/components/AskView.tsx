@@ -44,6 +44,7 @@ export function AskView({
   const [question, setQuestion] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [askPane, setAskPane] = useState<"says" | "runs">("says");
 
   useEffect(() => {
     if (sharedBlocked !== undefined) return;
@@ -227,13 +228,80 @@ export function AskView({
             </select>
           </label>
           {view.voiceNote && <p>{view.voiceNote}</p>}
+          <nav className="ask-sub" aria-label="Ask" data-testid="ask-sub">
+            <button
+              type="button"
+              data-testid="ask-tab-says"
+              className={askPane === "says" ? "text-button on" : "text-button"}
+              aria-current={askPane === "says" ? "page" : undefined}
+              onClick={() => setAskPane("says")}
+            >
+              What it says
+            </button>
+            <button
+              type="button"
+              data-testid="ask-tab-runs"
+              className={askPane === "runs" ? "text-button on" : "text-button"}
+              aria-current={askPane === "runs" ? "page" : undefined}
+              onClick={() => setAskPane("runs")}
+            >
+              How it runs
+            </button>
+          </nav>
+          <div className="ask-pane" hidden={askPane !== "says"} data-testid="ask-pane-says">
           <label>
             Persona
             <textarea data-testid="ask-persona" rows={6} value={draft.persona} onChange={(event) => patch({ persona: event.target.value })} />
           </label>
-          <p data-testid="ask-spend">{spendLine(view)}</p>
-          <details className="more-disclosure">
-            <summary>More</summary>
+          <p className="count">The sample is a generic co-host. Turn on the game value if the persona should say what you are playing.</p>
+          <NumberInput label="Answer words" value={draft.answerWords} onChange={(answerWords) => patch({ answerWords })} />
+          <h3>Variety</h3>
+          <NumberInput label="Recent answers to avoid" value={draft.varietyCount} onChange={(varietyCount) => patch({ varietyCount })} />
+          <Lines label="Phrases to avoid" value={draft.avoidPhrases} onChange={(avoidPhrases) => patch({ avoidPhrases })} />
+          <Variables rows={draft.variables} onChange={(variables) => patch({ variables })} />
+          <h3>Live values</h3>
+          <fieldset>
+            <legend>Send with the question</legend>
+            {LIVE_VALUE_KEYS.map((key) => (
+              <CheckRow
+                key={key}
+                checked={draft.liveContext.includes(key)}
+                onChange={(checked) => patch({ liveContext: toggleKey(draft.liveContext, key, checked) })}
+              >
+                {key}
+              </CheckRow>
+            ))}
+          </fieldset>
+          <label>
+            Game fallback
+            <input value={draft.gameFallback} onChange={(event) => patch({ gameFallback: event.target.value })} />
+          </label>
+          <NameRows
+            rows={draft.gameNames}
+            onChange={(gameNames) => patch({ gameNames })}
+          />
+          <Regulars rows={draft.regulars} onChange={(regulars) => patch({ regulars })} />
+          <h3>Filters</h3>
+          <Lines label="Pre-filter" value={draft.prefilter} onChange={(prefilter) => patch({ prefilter })} />
+          <Lines label="Canned lines" value={draft.cannedLines} onChange={(cannedLines) => patch({ cannedLines })} />
+          <label>
+            Error answer
+            <input value={draft.errorAnswer} onChange={(event) => patch({ errorAnswer: event.target.value })} />
+          </label>
+          <label>
+            Blocked answer
+            <input value={draft.blockedAnswer} onChange={(event) => patch({ blockedAnswer: event.target.value })} />
+          </label>
+          <section data-testid="ask-blocked-note">
+            <p className="form-note">
+              {shared ? blockedWordsNote("ask", shared.ask, shared.words.length) : "Blocked words are listed on Bot → Moderation."}
+            </p>
+            <button type="button" className="text-button" data-testid="ask-open-moderation" onClick={() => onOpenBot?.()}>
+              Open Bot → Moderation
+            </button>
+          </section>
+          </div>
+          <div className="ask-pane" hidden={askPane !== "runs"} data-testid="ask-pane-runs">
           <h3>Who answers</h3>
           <label>
             Answerer
@@ -319,60 +387,11 @@ export function AskView({
               Send max_completion_tokens
             </CheckRow>
           )}
-          <NumberInput label="Answer words" value={draft.answerWords} onChange={(answerWords) => patch({ answerWords })} />
           <NumberInput label="Timeout (seconds)" value={Math.round(draft.timeoutMs / 1000)} onChange={(seconds) => patch({ timeoutMs: seconds * 1000 })} />
           <NumberInput label="Retries" value={draft.retries} onChange={(retries) => patch({ retries })} />
-          <label>
-            Error answer
-            <input value={draft.errorAnswer} onChange={(event) => patch({ errorAnswer: event.target.value })} />
-          </label>
-          <label>
-            Blocked answer
-            <input value={draft.blockedAnswer} onChange={(event) => patch({ blockedAnswer: event.target.value })} />
-          </label>
-          <p className="count">The sample is a generic co-host. Turn on the game value if the persona should say what you are playing.</p>
-
-          <h3>Live values</h3>
-          <fieldset>
-            <legend>Send with the question</legend>
-            {LIVE_VALUE_KEYS.map((key) => (
-              <CheckRow
-                key={key}
-                checked={draft.liveContext.includes(key)}
-                onChange={(checked) => patch({ liveContext: toggleKey(draft.liveContext, key, checked) })}
-              >
-                {key}
-              </CheckRow>
-            ))}
-          </fieldset>
-          <label>
-            Game fallback
-            <input value={draft.gameFallback} onChange={(event) => patch({ gameFallback: event.target.value })} />
-          </label>
-          <NameRows
-            rows={draft.gameNames}
-            onChange={(gameNames) => patch({ gameNames })}
-          />
-          <Regulars rows={draft.regulars} onChange={(regulars) => patch({ regulars })} />
-
-          <h3>Variety</h3>
-          <NumberInput label="Recent answers to avoid" value={draft.varietyCount} onChange={(varietyCount) => patch({ varietyCount })} />
-          <Lines label="Phrases to avoid" value={draft.avoidPhrases} onChange={(avoidPhrases) => patch({ avoidPhrases })} />
-          <Variables rows={draft.variables} onChange={(variables) => patch({ variables })} />
-
-          <h3>Filters</h3>
-          <Lines label="Pre-filter" value={draft.prefilter} onChange={(prefilter) => patch({ prefilter })} />
-          <Lines label="Canned lines" value={draft.cannedLines} onChange={(cannedLines) => patch({ cannedLines })} />
-          <section data-testid="ask-blocked-note">
-            <p className="form-note">
-              {shared ? blockedWordsNote("ask", shared.ask, shared.words.length) : "Blocked words are listed on Bot → Moderation."}
-            </p>
-            <button type="button" className="text-button" data-testid="ask-open-moderation" onClick={() => onOpenBot?.()}>
-              Open Bot → Moderation
-            </button>
-          </section>
 
           <h3>Spend</h3>
+          <p data-testid="ask-spend">{spendLine(view)}</p>
           {view.status && <p data-testid="ask-status">{view.status}</p>}
           <OptionalNumber label="Credit (dollars)" value={draft.credit} onChange={(credit) => patch({ credit })} />
           <OptionalNumber label="Warn at (dollars)" value={draft.warnAt} onChange={(warnAt) => patch({ warnAt })} />
@@ -397,14 +416,14 @@ export function AskView({
           <NumberInput label="Per-person cooldown (seconds)" value={Math.round(draft.userCooldownMs / 1000)} onChange={(seconds) => patch({ userCooldownMs: seconds * 1000 })} />
           <NumberInput label="Waiting answers" value={draft.pendingCap} onChange={(pendingCap) => patch({ pendingCap })} />
           <NumberInput label="Max question length" value={draft.maxQuestionChars} onChange={(maxQuestionChars) => patch({ maxQuestionChars })} />
-          </details>
+          </div>
 
           <button type="submit" data-testid="ask-save" disabled={busy}>Save profile</button>
         </form>
       )}
 
       {draft && view && (
-        <div>
+        <div className="ask-pane" hidden={askPane !== "runs"} data-testid="ask-pane-runs-key">
           <h3>API key</h3>
           <p data-testid="ask-key-status">{view.keySaved ? "A key is saved." : "No key yet."}</p>
           <label>
@@ -449,7 +468,7 @@ export function AskView({
       <p className="count">
         An old answer config is imported from Settings → Integrations.
       </p>
-      {draft && draft.persona === "" && <p>{SAMPLE_PERSONA}</p>}
+      {draft && draft.persona === "" && askPane === "says" && <p>{SAMPLE_PERSONA}</p>}
     </section>
   );
 }

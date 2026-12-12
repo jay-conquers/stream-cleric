@@ -35,6 +35,8 @@ describe("overlay home", () => {
     expect(audio).toContain('data-testid="volume-mixer"');
     expect(audio).toContain("Chat beep");
     expect(audio).toContain('data-testid="mixer-speech"');
+    expect(audio).toContain("Sound timers");
+    expect(audio).not.toContain("Background sounds");
     expect(layout.indexOf('data-testid="overlay-tab-')).toBe(-1);
   });
 

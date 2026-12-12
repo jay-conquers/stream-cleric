@@ -52,7 +52,7 @@ describe("desk layout", () => {
       `<section class="stage"><div class="shell"><header class="topbar"><div class="topbar-main"><strong>Chat</strong></div></header><div class="workspace"><section class="${mod ? "chat-column with-mod" : "chat-column"}">${feed}${mod ? modlog : ""}${toggle}${composer}</section></div></div></section>`
     );
     const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"><style>.stage{height:640px}.stage .shell{height:100%}</style></head><body>
-<header class="topbar" id="bar"><div class="topbar-main"><div class="brand"><div class="brand-copy"><strong class="brand-name">Stream Cleric</strong><span>examplechannel</span></div></div><div class="pills"><div id="twitch">${twitch}</div><div id="youtube">${youtube}</div></div><div class="top-actions"><button class="text-button on" type="button">Chat</button><button class="text-button" type="button">On stream</button><button class="text-button" type="button">Bot</button><button class="text-button" type="button">Channel</button></div></div></header>
+<header class="topbar" id="bar"><div class="topbar-main"><div class="brand"><div class="brand-copy"><strong class="brand-name">Stream Cleric</strong><span>examplechannel</span></div></div><div class="pills"><div id="twitch">${twitch}</div><div id="youtube">${youtube}</div></div><div class="top-actions"><button class="text-button on" type="button">Chat</button><button class="text-button" type="button">On stream</button><button class="text-button" type="button">Bot</button><button class="text-button" type="button">Stream info</button></div></div></header>
 <div id="long-row" class="pills">${long}</div>
 <div id="with-mod">${column(true)}</div>
 <div id="no-mod">${column(false)}</div>

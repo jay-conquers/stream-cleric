@@ -35,7 +35,11 @@ export interface EmoteFlags {
 export interface FeedToggles {
   emotes: EmoteFlags;
   notices: Record<NoticeKind, boolean>;
-  /** Private mod log. Off stops recording. It is never sent to chat or an overlay. */
+  /**
+   * Private mod log. Off stops recording. It is never sent to chat or an overlay.
+   * Settings no longer shows a switch. The Chat button and Bot → Moderation still open the log.
+   * An older file can still set this, and a save leaves the key in place.
+   */
   modLog: boolean;
 }
 

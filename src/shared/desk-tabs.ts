@@ -82,14 +82,97 @@ export interface DeskTab {
 export const DESK_TABS: readonly DeskTab[] = [
   { id: "chat", label: "Chat", view: "desk", locked: true },
   { id: "events", label: "Events", view: "events", locked: false },
-  { id: "sound-timers", label: "Background sounds", view: "sound-timers", locked: false },
+  { id: "sound-timers", label: "Sound timers", view: "sound-timers", locked: false },
   { id: "polls", label: "Polls", view: "polls", locked: false },
-  { id: "stream", label: "Channel", view: "stream", locked: false },
+  { id: "stream", label: "Stream info", view: "stream", locked: false },
   { id: "overlay", label: "Overlay", view: "chat", locked: false },
   { id: "tts", label: "Speech", view: "tts", locked: false },
   { id: "ask", label: "Ask", view: "ask", locked: false },
   { id: "bot", label: "Bot", view: "bot", locked: false },
 ];
+
+/**
+ * Top-bar groups, in bar order. A hideable tab missing from every group never gets a button.
+ * On stream opens the last page used there. With none saved, it opens Overlay.
+ * That group used to open its first page, which was Channel points.
+ * Group ids and tab ids stay as they are so a saved hidden list still matches.
+ */
+export const GROUPS: { id: string; label: string; ids: string[] }[] = [
+  { id: "chat", label: "Chat", ids: ["chat"] },
+  { id: "polls", label: "Polls", ids: ["polls"] },
+  { id: "on-stream", label: "On stream", ids: ["events", "sound-timers", "overlay", "tts", "ask"] },
+  { id: "bot", label: "Bot", ids: ["bot"] },
+  { id: "channel", label: "Stream info", ids: ["stream"] },
+];
+
+/** Last On stream page. Missing opens Overlay. Stored as `nav` in settings.json. */
+export interface DeskNav {
+  onStream?: DeskView;
+}
+
+const ON_STREAM_VIEWS = new Set<DeskView>(["events", "sound-timers", "chat", "tts", "ask"]);
+
+/** Older page names for the On stream row. Channel points and the other event pages are Events now. */
+const LEGACY_ON_STREAM: Record<string, DeskView> = {
+  events: "events",
+  alerts: "events",
+  "event-alerts": "events",
+  "channel-points": "events",
+  channelpoints: "events",
+  redeems: "events",
+  actions: "events",
+  "sound-timers": "sound-timers",
+  "background-sounds": "sound-timers",
+  overlay: "chat",
+  chat: "chat",
+  tts: "tts",
+  speech: "tts",
+  ask: "ask",
+};
+
+export function parseNav(saved: unknown): DeskNav | undefined {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return undefined;
+  const raw = (saved as Record<string, unknown>).onStream;
+  if (typeof raw !== "string") return undefined;
+  const view = LEGACY_ON_STREAM[raw];
+  if (!view || !ON_STREAM_VIEWS.has(view)) return undefined;
+  return { onStream: view };
+}
+
+/** Keep the saved page when a settings patch does not mention it. A broken value is dropped. */
+export function navFromPatch(current: DeskNav | undefined, patch: unknown): DeskNav | undefined {
+  if (patch === undefined) return parseNav(current);
+  return parseNav(patch);
+}
+
+/** Remember an On stream page. Chat, Polls, Bot, Stream info, and Settings are left as they were. */
+export function rememberOnStream(current: DeskNav | undefined, view: DeskView): DeskNav | undefined {
+  if (!ON_STREAM_VIEWS.has(view)) return current;
+  if (current?.onStream === view) return current;
+  return { onStream: view };
+}
+
+function tabView(id: string): DeskView | undefined {
+  return DESK_TABS.find((tab) => tab.id === id)?.view;
+}
+
+/**
+ * Page a top-bar group opens. On stream uses the last page when that page is still in the bar.
+ * Otherwise it opens Overlay. A hidden Overlay falls through to the first page still showing.
+ */
+export function viewForGroup(groupId: string, visibleIds: readonly string[], nav: DeskNav | undefined): DeskView | null {
+  const group = GROUPS.find((item) => item.id === groupId);
+  if (!group) return null;
+  const visible = group.ids.filter((id) => visibleIds.includes(id));
+  const first = visible[0];
+  if (!first) return null;
+  if (group.id === "on-stream") {
+    const remembered = visible.find((id) => tabView(id) === nav?.onStream);
+    if (remembered) return tabView(remembered) ?? null;
+    if (visible.includes("overlay")) return "chat";
+  }
+  return tabView(first) ?? null;
+}
 
 /** Tab ids the user hid, in bar order. Chat is never included. Empty shows every tab. */
 export interface TabSettings {

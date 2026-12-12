@@ -213,12 +213,13 @@ img { max-width: 100%; }
   align-items: center;
   gap: 8px 16px;
 }
-.events-sub, .bot-sub {
+.events-sub, .bot-sub, .ask-sub {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   margin: 4px 0 12px;
 }
+.ask-pane[hidden] { display: none; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; grid-area: brand; }
 .brand svg, .brand img { width: 26px; height: 26px; display: block; flex: none; object-fit: contain; }
 .brand-copy { min-width: 0; }

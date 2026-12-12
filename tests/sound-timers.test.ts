@@ -549,7 +549,8 @@ describe("sound timer playback", () => {
 describe("sound timer tab", () => {
   it("shows the pool, the waits, a missing-file warning, and the alerts source", () => {
     const html = renderToStaticMarkup(createElement(SoundTimersView, { state: sample(), onChange: () => undefined }));
-    expect(html).toContain("Background sounds");
+    expect(html).toContain("Sound timers");
+    expect(html).not.toContain("Background sounds");
     expect(html).toContain('data-testid="sound-timer-live"');
     expect(html).toContain("Not live");
     expect(html).toContain("Farts");
@@ -568,7 +569,7 @@ describe("sound timer tab", () => {
     expect(html).not.toContain("/overlay/sound-timers");
     expect(html).not.toContain("browser source, separate");
     expect(html).not.toContain("one OBS browser source");
-    expect(html).toContain("Background sounds only.");
+    expect(html).toContain("Sound timers only.");
     expect(html).toContain('data-testid="sound-timer-volume"');
     expect(html).not.toContain("Output device");
     expect(html).toContain("On");

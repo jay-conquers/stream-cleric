@@ -6,7 +6,7 @@ The Speech page, under On stream, has two modes.
 
 ## One overlay
 
-Add one OBS browser source: `http://127.0.0.1:4777/overlay`. That page plays chat, alerts, speech audio, and the speech text card. OBS keeps that source's fader. Do not add a second browser source for speech, redeem alerts, or background sounds. Set Chat beep, Alerts, Speech, and Background sounds on the Overlay mixer.
+Add one OBS browser source: `http://127.0.0.1:4777/overlay`. That page plays chat, alerts, speech audio, and the speech text card. OBS keeps that source's fader. Do not add a second browser source for speech, redeem alerts, or sound timers. Set Chat beep, Alerts, Speech, and Sound timers on the Overlay mixer.
 
 `/overlay/chat` and `/overlay/alerts` still work if a source already uses them. `/overlay/tts` is an optional extra page. It is not required.
 
@@ -18,7 +18,7 @@ Moving the speech widget writes the card's x percent, y percent, and width. Thos
 
 Set the browser source to the layout's width and height. A new layout is 1920×1080. Transparency stays on, and custom CSS stays empty. **Resolution** on the editor toolbar changes the open layout. It includes 3840×2160 and 854×480, portrait sizes, and a custom width and height from 360 to 3840. Choose scale widgets or keep pixel positions. Alerts fill the new canvas. A shared widget, including the speech card, moves only on the layout you have open. Set the OBS browser source to that width and height. The page without the layout editor stays 1920×1080.
 
-`?layout=main` pins a second source to the Main layout. That source does not follow OBS scene changes. It stays quiet while the unpinned `/overlay` source is open, because the unpinned source owns speech, alerts, and background sounds. The editor preview never owns that sound. A duplicated layout's id is in `overlay-layout.json`. Put that id after `?layout=`.
+`?layout=main` pins a second source to the Main layout. That source does not follow OBS scene changes. It stays quiet while the unpinned `/overlay` source is open, because the unpinned source owns speech, alerts, and sound timers. The editor preview never owns that sound. A duplicated layout's id is in `overlay-layout.json`. Put that id after `?layout=`.
 
 From the Overlay page you can connect OBS and map a program scene to a layout. The switch can cut or fade. Studio mode follows the program scene, not the preview. If OBS disconnects, the overlay stays on the last layout. The password is stored in `obs-websocket.json`, not in the layout file.
 
@@ -32,7 +32,7 @@ Live OBS testing is still pending. This page matches the app. It has not been ch
 
 **Speech** on Overlay → Audio is the built-in speech level on `/overlay`. It is the only speech volume slider. Gain is added on top of that slider, then the page clamps the level. Leave the output device empty and speech plays only through the overlay. If an output device is selected, that device also plays the line at full level. The overlay slider does not change the device.
 
-Redeem sounds, redeem videos that have audio, and action sounds share the **Alerts** slider on the Overlay mixer. 100% keeps each reward or action at its own level. Background sounds have their own slider on that mixer and on the Background sounds page. The message sound stays in the app and is not on the overlay. Shoutout clips have their own slider. Level clip loudness starts on and brings clean video to one loudness before that slider. If leveling cannot run, the clip plays at the slider. The official Twitch player cannot use either.
+Redeem sounds, redeem videos that have audio, and action sounds share the **Alerts** slider on the Overlay mixer. 100% keeps each reward or action at its own level. Sound timers have their own slider on that mixer and on the Sound timers page. The message sound stays in the app and is not on the overlay. Shoutout clips have their own slider. Level clip loudness starts on and brings clean video to one loudness before that slider. If leveling cannot run, the clip plays at the slider. The official Twitch player cannot use either.
 
 ### Text card
 

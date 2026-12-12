@@ -6,7 +6,7 @@ import { CheckRow } from "./CheckRow";
 /**
  * One place for the four levels. Each slider still writes the setting it always wrote.
  * Chat beep is the message chime. Alerts cover redeems and actions. Speech is the overlay voice.
- * Background sounds are the live timers.
+ * Sound timers are the live timers.
  */
 export function VolumeMixer({
   chatVolume,
@@ -59,7 +59,7 @@ export function VolumeMixer({
       />
       <p className="form-note">This is how loud built-in speech is on the overlay. Gain on the Speech page is added on top, then the page clamps the level. Leave the speech output device empty to play only through the overlay. A chosen device also plays that line at full level and does not use this slider. OBS keeps the one source's fader.</p>
       <MixerSlider
-        label="Background sounds"
+        label="Sound timers"
         testId="mixer-sounds"
         value={sounds}
         onCommit={(next) => {
