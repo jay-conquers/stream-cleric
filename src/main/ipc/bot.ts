@@ -23,6 +23,8 @@ export function registerBotIpc(deps: WindowIpc): void {
     }),
   );
   on("app:bot-filters", (filters) => runtime.botSaveFilters(filters));
+  on("app:blocked-words", () => runtime.syncBlockedWords());
+  on("app:blocked-words-save", (input) => runtime.saveBlockedWords(input));
   on("app:bot-extras", (patch) => runtime.botSaveExtras(patch));
   on("app:bot-hook", (hook) => runtime.botSaveHook(hook));
   ipc.handle("app:bot-hook-delete", (_event, id: unknown) =>

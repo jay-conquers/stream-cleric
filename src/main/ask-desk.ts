@@ -38,23 +38,41 @@ export interface AskDeskDeps {
   post: (text: string, platform: ActionSayPlatform) => Promise<void>;
   log: Pick<Logger, "error">;
   seam: AskSeam;
+  /** Fold a just-saved Ask list into the shared blocked words. */
+  resync?: () => Promise<void>;
 }
 
 export class AskDesk {
   private service: AskService | null = null;
+  /** After the shared list is loaded, Ask uses that list instead of the old union. */
+  private migrated = false;
+  private projectedAsk: readonly string[] = [];
 
   constructor(private readonly deps: AskDeskDeps) {}
+
+  /** Remember the Ask switch and copy the list onto every profile. */
+  projectBlockedWords(words: readonly string[]): Promise<void> {
+    this.migrated = true;
+    this.projectedAsk = [...words];
+    return this.ask().replaceBlockedWords(words);
+  }
 
   screen(): AskScreen {
     return this.ask().screen();
   }
 
   create(): Promise<AskScreen> {
-    return this.ask().create();
+    return this.ask().create().then((screen) => {
+      if (!this.migrated) return screen;
+      return this.ask().replaceBlockedWords(this.projectedAsk).then(() => this.ask().screen());
+    });
   }
 
   save(profile: unknown): Promise<AskScreen> {
-    return this.ask().save(profile);
+    const next = this.migrated && profile && typeof profile === "object"
+      ? { ...(profile as Record<string, unknown>), blockedWords: [...this.projectedAsk] }
+      : profile;
+    return this.ask().save(next);
   }
 
   delete(id: string): Promise<AskScreen> {
@@ -78,7 +96,10 @@ export class AskDesk {
   }
 
   importAccept(): Promise<AskScreen> {
-    return this.ask().importAccept();
+    return this.ask().importAccept().then(async (screen) => {
+      await this.deps.resync?.();
+      return this.migrated ? this.ask().screen() : screen;
+    });
   }
 
   importDiscard(): AskScreen {
@@ -120,6 +141,7 @@ export class AskDesk {
       random: () => Math.random(),
       live: () => liveRecord(this.deps.chat()?.liveValues() ?? {}),
       blockedWords: () => {
+        if (this.migrated) return this.projectedAsk;
         const speech = this.deps.chat()?.readTts().blockedWords ?? [];
         const bot = this.deps.bot()?.snapshot().filters.blacklist.map((item) => item.word) ?? [];
         return [...speech, ...bot];

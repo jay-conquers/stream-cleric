@@ -28,7 +28,7 @@ import { AskView } from "./components/AskView";
 import { BotView } from "./components/BotView";
 import { brand } from "../shared/brand";
 import { moderationOffer, youtubeModLogConnected } from "../shared/moderation";
-import { eventsPaneFromView, resolveDeskView, setTabShown, type DeskView, type EventsPane, type TabSettings } from "../shared/desk-tabs";
+import { eventsPaneFromView, resolveDeskView, setTabShown, type BotPane, type DeskView, type EventsPane, type TabSettings } from "../shared/desk-tabs";
 import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, type PlatformSelection } from "../shared/platform/selection";
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
 import { kickLink, twitchLink, youtubeLink, type SendTargets } from "../shared/send-targets";
@@ -81,6 +81,9 @@ export function App() {
   const [login, setLogin] = useState<LoginPrompt | null>(null);
   const [view, setView] = useState<DeskView>("desk");
   const [eventsPane, setEventsPane] = useState<EventsPane>("alerts");
+  const [botPane, setBotPane] = useState<BotPane>("commands");
+  const [botAnchor, setBotAnchor] = useState<string | null>(null);
+  const [speechAudience, setSpeechAudience] = useState(0);
   const [redeems, setRedeems] = useState<RedeemSnapshot | null>(null);
   const [chatOverlay, setChatOverlay] = useState<ChatOverlayFile>(defaultChatOverlayFile());
   const [toast, setToast] = useState<{ tone: "error" | "ok"; text: string } | null>(null);
@@ -394,6 +397,17 @@ export function App() {
     setEventsPane(pane);
     setView("events");
   }
+
+  function openBot(pane: BotPane, anchor?: string): void {
+    setBotPane(pane);
+    setBotAnchor(anchor ?? null);
+    setView("bot");
+  }
+
+  function openSpeechAudience(): void {
+    setSpeechAudience((current) => current + 1);
+    setView("tts");
+  }
   const twitchOn = isPlatformEnabled(settings.platforms, "twitch");
   const youtubeOn = isPlatformEnabled(settings.platforms, "youtube");
   const kickOn = isPlatformEnabled(settings.platforms, "kick");
@@ -560,9 +574,15 @@ export function App() {
           onOpenAlerts={() => openEvents("alerts")}
         />
       ) : shownView === "tts" ? (
-        <TtsView enabledIds={enabledIds} onOpenOverlay={openOverlay} onOpenEvents={() => openEvents("alerts")} />
+        <TtsView
+          enabledIds={enabledIds}
+          onOpenOverlay={openOverlay}
+          onOpenEvents={() => openEvents("alerts")}
+          onOpenBot={() => openBot("moderation", "filters")}
+          audienceToken={speechAudience}
+        />
       ) : shownView === "ask" ? (
-        <AskView />
+        <AskView onOpenBot={() => openBot("moderation", "filters")} />
       ) : shownView === "sound-timers" ? (
         <SoundTimersView state={soundTimers} onChange={setSoundTimers} />
       ) : shownView === "polls" ? (
@@ -591,10 +611,20 @@ export function App() {
       ) : shownView === "bot" ? (
         <BotView
           enabledIds={enabledIds}
-          onOpenGoogleClient={() => openSettingsField("platforms", "settings-google-client-id")}
-          onOpenAccounts={() => openSettingsField("platforms", "settings-platforms-title")}
+          pane={botPane}
+          anchor={botAnchor}
+          onPane={openBot}
           onOpenOverlay={openOverlay}
-          onOpenEvents={() => openEvents("alerts")}
+          onOpenEvents={openEvents}
+          onOpenSpeech={openSpeechAudience}
+          onOpenAsk={() => setView("ask")}
+          modLog={{
+            actions: modLog,
+            enabled: settings.feed.modLog,
+            enabledIds,
+            twitchMissingReadScopes: twitchOn && twitchLoginMissesReadScopes(auth),
+            youtubeConnected: youtubeOn && youtubeModLogConnected(status.youtube.state),
+          }}
         />
       ) : shownView === "stream" ? (
         <StreamInfoView
@@ -769,7 +799,6 @@ export function App() {
               sendGap={status.youtube.sendGap ?? null}
               onOpenSettings={() => openSettingsField("platforms", "settings-youtube-channel")}
               onOpenGoogleClient={() => openSettingsField("platforms", "settings-google-client-id")}
-              onOpenBot={() => setView("bot")}
               onSend={(text, destinations) => api()!.sendChat(text, destinations)}
               loadMentions={(query) => api()!.mentions(query)}
             />

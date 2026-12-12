@@ -24,6 +24,15 @@ export type DeskView = "desk" | "settings" | "events" | "sound-timers" | "polls"
 /** Pages inside the Events panel. Alerts is the one that opens first. */
 export type EventsPane = "alerts" | "channel-points" | "actions";
 
+/** Pages inside the Bot panel. Commands is the one that opens first. */
+export type BotPane = "commands" | "automation" | "moderation";
+
+export const BOT_PANES: readonly { id: BotPane; label: string }[] = [
+  { id: "commands", label: "Commands" },
+  { id: "automation", label: "Automation" },
+  { id: "moderation", label: "Moderation" },
+];
+
 export const EVENTS_PANES: readonly { id: EventsPane; label: string }[] = [
   { id: "alerts", label: "Alerts" },
   { id: "channel-points", label: "Channel points" },

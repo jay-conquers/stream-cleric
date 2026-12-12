@@ -856,6 +856,11 @@ export class ChatOverlayEngine {
     return buildLayoutShell({ alertsHtml, message, editor: url.searchParams.get("editor") === "1" });
   }
 
+  /** The shared blocked-word list. This does not rewrite the overlay file. */
+  saveSpeechBlockedWords(words: readonly string[]): Promise<void> {
+    return this.speech.save({ blockedWords: [...words] }).then(() => undefined);
+  }
+
   async saveTts(patch: { baseUrl?: string; shortcuts?: boolean; cardFontPath?: string } & Partial<BuiltinTtsSettings>): Promise<ChatOverlayFile> {
     const next = { ...this.data };
     if (typeof patch.baseUrl === "string") next.ttsBaseUrl = parseTtsBaseUrl(patch.baseUrl);

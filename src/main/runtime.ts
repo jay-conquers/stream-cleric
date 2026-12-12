@@ -86,6 +86,11 @@ export class Runtime extends RuntimeBot {
       overlay: overlayEndpoint(true, this.server.host, port),
     };
     await startStages(this.stageContext());
+    try {
+      await this.syncBlockedWords();
+    } catch (err) {
+      this.log.error("blocked words were not migrated", { message: redactError(err) });
+    }
     this.registerEmoteRoute();
     void this.emotes.loadGlobals();
     if (isPlatformEnabled(settings.platforms, "twitch")) void this.badges.loadGlobal();

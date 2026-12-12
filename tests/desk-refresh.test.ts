@@ -119,9 +119,10 @@ describe("renderer screens follow pushed updates", () => {
     });
     expect(page.textContent).toContain("Connected as modbot");
     expect(page.textContent).toContain("4 uses");
-    expect(page.textContent).toContain("Waiting for Google to approve YouTube.");
-    expect(page.textContent).toContain("Settings → Accounts & connections");
+    expect(page.textContent).toContain("Listening as modbot.");
+    expect(page.textContent).not.toContain("Waiting for Google to approve YouTube.");
     expect(page.textContent).not.toContain("Connect channel account");
+    expect(page.textContent).not.toContain("Open Accounts & connections");
     await act(async () => {
       releaseState(botSnapshot({ status: "stale", botLogin: null, connected: false }));
     });

@@ -222,13 +222,14 @@ describe("saved bot config", () => {
 
 describe("bot settings screen", () => {
   it("shows keyword, quote, shoutout, and thank-you controls", () => {
-    const html = renderToStaticMarkup(createElement(BotView));
-    expect(html).toContain("No commands yet");
-    expect(html).toContain("Add command");
-    expect(html).not.toContain(">Keywords<");
-    expect(html).toContain("Thank viewers in chat");
-    expect(html).toContain("Shoutout line");
-    expect(html).toContain("Import quotes");
-    expect(html).toContain("own shoutout when the bot is a moderator.");
+    const commands = renderToStaticMarkup(createElement(BotView));
+    expect(commands).toContain("No commands yet");
+    expect(commands).toContain("Add command");
+    expect(commands).not.toContain(">Keywords<");
+    expect(commands).toContain("Import quotes");
+    const automation = renderToStaticMarkup(createElement(BotView, { pane: "automation" }));
+    expect(automation).toContain("Thank viewers in chat");
+    expect(automation).toContain("Shoutout line");
+    expect(automation).toContain("own shoutout when the bot is a moderator.");
   });
 });

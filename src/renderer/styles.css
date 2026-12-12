@@ -213,7 +213,7 @@ img { max-width: 100%; }
   align-items: center;
   gap: 8px 16px;
 }
-.events-sub {
+.events-sub, .bot-sub {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;

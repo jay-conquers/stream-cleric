@@ -35,7 +35,7 @@ Kick is wired that way. Rumble and TikTok can follow the same steps. Nothing in 
 
 ## Bot config and engine
 
-`packages/bot/src/config.ts` loads and normalizes `bot.json`: commands, timers, filters, quotes, hooks, thanks, and shoutouts. `packages/bot/src/engine.ts` decides what one chat line does and when a timer is due. `packages/bot/src/model.ts` re-exports both, so either import path works. The golden files in `tests/fixtures/config/` are that contract.
+`packages/bot/src/config.ts` loads and normalizes `bot.json`: commands, timers, filters, quotes, hooks, thanks, and shoutouts. `packages/bot/src/engine.ts` decides what one chat line does and when a timer is due. `packages/bot/src/model.ts` re-exports both, so either import path works. The golden files in `tests/fixtures/config/` are that contract. Blocked words for Bot, Speech, and Ask are one list in `blocked-words.json`. Each feature has a switch. On load, words still stored in `bot.json`, `tts.json`, and `ask.json` are copied into that list once. The switch for a feature stays on when that file already had words. The list is then written back into the file of each feature whose switch is on, which is what that feature already reads.
 
 ## Saved files
 

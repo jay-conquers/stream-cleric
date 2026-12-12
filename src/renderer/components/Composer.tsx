@@ -20,7 +20,6 @@ export function Composer({
   sendHint,
   sendGap = null,
   onOpenSettings,
-  onOpenBot,
   onOpenGoogleClient,
   onSend,
   loadMentions,
@@ -38,7 +37,6 @@ export function Composer({
   sendHint?: string;
   sendGap?: "client" | "account" | "permission" | null;
   onOpenSettings?: () => void;
-  onOpenBot?: () => void;
   onOpenGoogleClient?: () => void;
   onSend: (text: string, destinations: { twitch: boolean; youtube: boolean; kick?: boolean }) => Promise<void>;
   loadMentions?: (query: string) => Promise<MentionRoster>;
@@ -174,8 +172,8 @@ export function Composer({
           </p>
           <div className="tts-actions">
             {sendGap === "account" || sendGap === "permission" ? (
-              onOpenBot ? (
-                <button type="button" className="ghost" onClick={onOpenBot}>
+              onOpenSettings ? (
+                <button type="button" className="ghost" data-testid="composer-youtube-accounts" onClick={onOpenSettings}>
                   Connect YouTube
                 </button>
               ) : null

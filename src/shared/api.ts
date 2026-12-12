@@ -6,6 +6,7 @@ import type { RegistryUpdate } from "./widget-registry";
 import type { RedeemMapping, RedeemSnapshot } from "./redeems";
 export type { BotSnapshot } from "./bot-snapshot";
 import type { BotSnapshot } from "./bot-snapshot";
+import type { SharedBlockedWords } from "./blocked-words";
 import type { ImportApplyResult, ImportPreview } from "./import-preview";
 import type { KickDeskState } from "./kick/desk-state";
 import type { YoutubeDeskState } from "./youtube/desk-state";
@@ -280,6 +281,9 @@ export interface StreamClericApi {
   botSaveTimer(timer: unknown): Promise<BotSnapshot>;
   botDeleteTimer(id: string): Promise<BotSnapshot>;
   botSaveFilters(filters: unknown): Promise<BotSnapshot>;
+  /** The shared blocked-word list. Loading folds in any older Bot, Speech, and Ask lists. */
+  blockedWords(): Promise<SharedBlockedWords>;
+  saveBlockedWords(shared: SharedBlockedWords): Promise<SharedBlockedWords>;
   botSaveExtras(patch: unknown): Promise<BotSnapshot>;
   botSaveHook(hook: unknown): Promise<BotSnapshot>;
   botDeleteHook(id: string): Promise<BotSnapshot>;

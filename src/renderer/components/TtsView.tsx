@@ -5,6 +5,7 @@ import { AlertOutputPicker } from "./AlertOutputPicker";
 import { CheckRow } from "./CheckRow";
 import { brand } from "../../shared/brand";
 import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
+import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
 import { DEFAULT_BUILTIN_TTS, ttsSavePatch } from "../../shared/tts-builtin";
 import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
 import { OverlayJump, type OverlayFocus } from "./OverlayJump";
@@ -34,11 +35,18 @@ export function TtsView({
   panel: seeded,
   onOpenOverlay,
   onOpenEvents,
+  onOpenBot,
+  sharedBlocked,
+  audienceToken = 0,
 }: {
   enabledIds?: readonly string[];
   panel?: TtsPanel;
   onOpenOverlay?: (focus: OverlayFocus) => void;
   onOpenEvents?: () => void;
+  onOpenBot?: () => void;
+  sharedBlocked?: SharedBlockedWords | null;
+  /** Changes when a jump should scroll to Who can use !tts. */
+  audienceToken?: number;
 }) {
   const enabled = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const selection = { confirmed: true, enabled: [...enabled] } satisfies PlatformSelection;
@@ -48,6 +56,26 @@ export function TtsView({
   const [testText, setTestText] = useState(`This is a test line from ${brand.displayName}.`);
   const [platform, setPlatform] = useState<"twitch" | "youtube" | "kick" | "test">("twitch");
   const [busy, setBusy] = useState(false);
+  const [fetchedShared, setFetchedShared] = useState<SharedBlockedWords | null>(null);
+  const shared = sharedBlocked !== undefined ? sharedBlocked : fetchedShared;
+
+  useEffect(() => {
+    if (sharedBlocked !== undefined) return;
+    let gone = false;
+    const load = api()?.blockedWords;
+    if (!load) return;
+    void load().then((next) => {
+      if (!gone) setFetchedShared(next);
+    }).catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [sharedBlocked]);
+
+  useEffect(() => {
+    if (!audienceToken) return;
+    document.querySelector('[data-testid="tts-audience"]')?.scrollIntoView?.({ block: "start" });
+  }, [audienceToken]);
 
   useEffect(() => {
     if (platform === "test" || enabled.includes(platform)) return;
@@ -149,7 +177,7 @@ export function TtsView({
           External service
         </button>
       </div> : null}
-      {panel.mode === "builtin" ? <BuiltinFields panel={panel} busy={busy} run={run} onOpenOverlay={onOpenOverlay} onOpenEvents={onOpenEvents} /> : null}
+      {panel.mode === "builtin" ? <BuiltinFields panel={panel} busy={busy} run={run} onOpenOverlay={onOpenOverlay} onOpenEvents={onOpenEvents} onOpenBot={onOpenBot} shared={shared} /> : null}
       {desktop && panel.mode === "external" ? (
       <form
         className="tts-address"
@@ -345,12 +373,16 @@ function BuiltinFields({
   run,
   onOpenOverlay,
   onOpenEvents,
+  onOpenBot,
+  shared,
 }: {
   panel: TtsPanel;
   busy: boolean;
   run: (work: () => Promise<TtsPanel>) => Promise<void>;
   onOpenOverlay?: (focus: OverlayFocus) => void;
   onOpenEvents?: () => void;
+  onOpenBot?: () => void;
+  shared: SharedBlockedWords | null;
 }) {
   const saved = panel.builtin;
   const [piperBin, setPiperBin] = useState(saved.piperBin);
@@ -363,7 +395,6 @@ function BuiltinFields({
   const [outputDeviceId, setOutputDeviceId] = useState(saved.outputDeviceId);
   const edited = useRef(new Set<string>());
   const [words, setWords] = useState(saved.pronunciations.map((item) => `${item.from}=${item.to}`).join("\n"));
-  const [blocked, setBlocked] = useState(saved.blockedWords.join(", "));
   const [gainDb, setGainDb] = useState(String(saved.gainDb));
   const [bitsMin, setBitsMin] = useState(String(saved.bitsMin));
   const [superChatMin, setSuperChatMin] = useState(String(saved.superChatMin));
@@ -397,7 +428,6 @@ function BuiltinFields({
     if (!skip.has("giftWindowSec")) setGiftWindowSec(String(saved.giftWindowSec));
     if (!skip.has("raidDelaySec")) setRaidDelaySec(String(saved.raidDelaySec));
     if (!skip.has("pronunciations")) setWords(saved.pronunciations.map((item) => `${item.from}=${item.to}`).join("\n"));
-    if (!skip.has("blockedWords")) setBlocked(saved.blockedWords.join(", "));
     if (!skip.has("templates")) setTemplates(saved.templates);
   }, [saved]);
 
@@ -430,7 +460,6 @@ function BuiltinFields({
           sentenceSilence: Number(sentenceSilence),
           outputDeviceId,
           pronunciations,
-          blockedWords: blocked.split(",").map((item) => item.trim()).filter(Boolean),
           gainDb: Number(gainDb),
           bitsMin: Number(bitsMin),
           superChatMin: Number(superChatMin),
@@ -548,10 +577,15 @@ function BuiltinFields({
         Pronunciations
         <textarea value={words} onChange={(event) => { touch("pronunciations"); setWords(event.target.value); }} placeholder={"word=spoken"} rows={4} />
       </label>
-      <label>
-        Skip lines containing
-        <input value={blocked} onChange={(event) => { touch("blockedWords"); setBlocked(event.target.value); }} placeholder="comma separated" />
-      </label>
+      <section data-testid="speech-blocked-words">
+        <h3>Skip lines containing</h3>
+        <p className="form-note">
+          {shared ? blockedWordsNote("speech", shared.speech, shared.words.length) : "Blocked words are listed on Bot → Moderation."}
+        </p>
+        <button type="button" className="text-button" data-testid="open-bot-moderation" onClick={() => onOpenBot?.()}>
+          Open Bot → Moderation
+        </button>
+      </section>
       <p className="form-note">Spoken lines and chat replies for follows, subs, tips, and stream start are on Events → Alerts. Lines you already saved were copied there.</p>
       {onOpenEvents ? (
         <button type="button" className="ghost" data-testid="open-events-alerts" onClick={onOpenEvents}>

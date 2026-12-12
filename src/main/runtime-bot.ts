@@ -3,13 +3,21 @@ import type { SettingsPatch } from "../shared/api";
 import type { KickDeskState } from "../shared/kick/desk-state";
 import type { AuthState, Settings } from "../shared/types";
 import type { BotSnapshot } from "../shared/bot-snapshot.ts";
+import { projectBlockedWords, sameFilterWords, sharedBlockedFromInput, type SharedBlockedWords } from "../shared/blocked-words.ts";
+import { redactError } from "../shared/redact.ts";
 import type { BotLinkView } from "./bot-link";
+import { saveSharedBlockedWords, syncBlockedWords } from "./blocked-words";
 import { AccountDeskService } from "./account-desk-service";
 import { stopEmbeddedBot, useEmbeddedBot } from "./stages/bot";
 import type { YoutubeDeskState } from "./youtube/desk";
 import { RuntimeChat } from "./runtime-chat";
 
 export class RuntimeBot extends RuntimeChat {
+  constructor(deps: ConstructorParameters<typeof RuntimeChat>[0]) {
+    super(deps);
+    this.resyncBlockedWords = () => this.syncBlockedWords().then(() => undefined);
+  }
+
   private readonly accounts = new AccountDeskService({
     dir: () => path.dirname(this.settings.file),
     files: this.host.files,
@@ -168,6 +176,52 @@ export class RuntimeBot extends RuntimeChat {
 
   botSaveFilters(input: unknown): Promise<BotSnapshot> {
     return this.accounts.botSaveFilters(input);
+  }
+
+  /** Fold Bot, Speech, and Ask word lists into one, then copy it back to each switch that is on. */
+  syncBlockedWords(): Promise<SharedBlockedWords> {
+    return this.withBlockedWords((dir, apply) => syncBlockedWords(dir, apply));
+  }
+
+  saveBlockedWords(input: unknown): Promise<SharedBlockedWords> {
+    return this.withBlockedWords(async (dir, apply) => {
+      const current = await syncBlockedWords(dir, apply);
+      const next = sharedBlockedFromInput(input, current);
+      return saveSharedBlockedWords(dir, next, apply);
+    });
+  }
+
+  private async withBlockedWords(
+    run: (dir: string, apply: Parameters<typeof syncBlockedWords>[1]) => Promise<SharedBlockedWords>,
+  ): Promise<SharedBlockedWords> {
+    const dir = path.dirname(this.settings.file);
+    let botWords: SharedBlockedWords["words"] | undefined;
+    try {
+      botWords = (await this.botState()).filters.blacklist;
+    } catch {
+      botWords = undefined;
+    }
+    const projected = { current: projectBlockedWords({ words: botWords ?? [], bot: true, speech: true, ask: true, migrated: true }) };
+    const apply = {
+      botWords,
+      bot: async (blacklist: SharedBlockedWords["words"]) => {
+        if (sameFilterWords(projected.current.bot, blacklist)) return;
+        await this.botSaveFilters({ blacklist });
+        projected.current = { ...projected.current, bot: blacklist };
+      },
+      speech: async (words: string[]) => {
+        const chat = this.host.chat;
+        if (!chat) throw new Error("Speech is not running.");
+        await chat.saveSpeechBlockedWords(words);
+      },
+      ask: (words: string[]) => this.applyAskBlockedWords(words),
+    };
+    try {
+      return await run(dir, apply);
+    } catch (err) {
+      this.log.error("blocked words were not saved", { message: redactError(err) });
+      throw err;
+    }
   }
 
   botSaveExtras(input: unknown): Promise<BotSnapshot> {
