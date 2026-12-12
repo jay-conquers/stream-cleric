@@ -268,8 +268,8 @@ export const LIVE_INSERT_GROUPS: { label: string; rows: LiveInsertRow[] }[] = [
     ],
   },
   {
-    label: "Background sounds",
-    rows: [{ key: "soundtimers.track", label: "Background sound", insert: true }],
+    label: "Sound timers",
+    rows: [{ key: "soundtimers.track", label: "Sound timer", insert: true }],
   },
   {
     label: "Combined",

@@ -213,12 +213,13 @@ img { max-width: 100%; }
   align-items: center;
   gap: 8px 16px;
 }
-.events-sub, .bot-sub {
+.events-sub, .bot-sub, .ask-sub {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   margin: 4px 0 12px;
 }
+.ask-pane[hidden] { display: none; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; grid-area: brand; }
 .brand svg, .brand img { width: 26px; height: 26px; display: block; flex: none; object-fit: contain; }
 .brand-copy { min-width: 0; }
@@ -1345,6 +1346,16 @@ label.check-row {
     grid-template-areas: "brand actions" "pills pills";
     gap: 8px 16px;
   }
+}
+/*
+  Stream info is wider than the old Channel label. A single status pill still
+  shares the main row at 900px, so the tabs give that sentence the room back.
+  The 14px window inset stays, so the settings button and the sub row still meet.
+*/
+@media (max-width: 1040px) {
+  .topbar-main { gap: 8px; }
+  .top-actions { gap: 2px; }
+  .top-actions .text-button { padding: 6px 4px; }
 }
 @media (max-width: 920px) {
   .scope-list li { grid-template-columns: 1fr; }

@@ -28,7 +28,7 @@ import { AskView } from "./components/AskView";
 import { BotView } from "./components/BotView";
 import { brand } from "../shared/brand";
 import { moderationOffer, youtubeModLogConnected } from "../shared/moderation";
-import { eventsPaneFromView, resolveDeskView, setTabShown, type BotPane, type DeskView, type EventsPane, type TabSettings } from "../shared/desk-tabs";
+import { eventsPaneFromView, rememberOnStream, resolveDeskView, setTabShown, type BotPane, type DeskNav, type DeskView, type EventsPane, type TabSettings } from "../shared/desk-tabs";
 import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, type PlatformSelection } from "../shared/platform/selection";
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
 import { kickLink, twitchLink, youtubeLink, type SendTargets } from "../shared/send-targets";
@@ -80,6 +80,8 @@ export function App() {
   const [stream, setStream] = useState<StreamInfo | null>(null);
   const [login, setLogin] = useState<LoginPrompt | null>(null);
   const [view, setView] = useState<DeskView>("desk");
+  const [nav, setNav] = useState<DeskNav | undefined>(undefined);
+  const navRef = useRef<DeskNav | undefined>(undefined);
   const [eventsPane, setEventsPane] = useState<EventsPane>("alerts");
   const [botPane, setBotPane] = useState<BotPane>("commands");
   const [botAnchor, setBotAnchor] = useState<string | null>(null);
@@ -322,6 +324,18 @@ export function App() {
     }
   }
 
+  function openView(next: DeskView): void {
+    setView(next);
+    if (!settings) return;
+    const base = navRef.current ?? settings.nav;
+    const remembered = rememberOnStream(base, next);
+    if (remembered === base) return;
+    navRef.current = remembered;
+    setNav(remembered);
+    setSettings((current) => (current ? { ...current, nav: remembered } : current));
+    void api()?.updateSettings({ nav: remembered }).catch(() => undefined);
+  }
+
   function openSettingsField(section: SettingsFocus["section"], elementId: string): void {
     setSettingsFocus({ section, elementId, token: Date.now() });
     setView("settings");
@@ -329,7 +343,7 @@ export function App() {
 
   function openOverlay(focus: OverlayFocus): void {
     setOverlayFocus(focus);
-    setView("chat");
+    openView("chat");
   }
 
   function noteYoutubeConnectError(err: unknown): void {
@@ -395,7 +409,7 @@ export function App() {
 
   function openEvents(pane: EventsPane): void {
     setEventsPane(pane);
-    setView("events");
+    openView("events");
   }
 
   function openBot(pane: BotPane, anchor?: string): void {
@@ -406,7 +420,7 @@ export function App() {
 
   function openSpeechAudience(): void {
     setSpeechAudience((current) => current + 1);
-    setView("tts");
+    openView("tts");
   }
   const twitchOn = isPlatformEnabled(settings.platforms, "twitch");
   const youtubeOn = isPlatformEnabled(settings.platforms, "youtube");
@@ -462,7 +476,8 @@ export function App() {
           view={shownView}
           tabs={settings.tabs}
           platforms={settings.platforms}
-          onOpen={setView}
+          nav={nav ?? settings.nav}
+          onOpen={openView}
           onHide={(id) => void saveTabs(setTabShown(settings.tabs, id, false))}
           leading={(
             <>
@@ -617,7 +632,7 @@ export function App() {
           onOpenOverlay={openOverlay}
           onOpenEvents={openEvents}
           onOpenSpeech={openSpeechAudience}
-          onOpenAsk={() => setView("ask")}
+          onOpenAsk={() => openView("ask")}
           modLog={{
             actions: modLog,
             enabled: settings.feed.modLog,

@@ -208,4 +208,50 @@ describe("Ask page", () => {
     expect(page.textContent).not.toContain(secret);
     expect(page.textContent).toContain("A webhook secret is saved.");
   });
+
+  it("splits More into What it says and How it runs", async () => {
+    let screen: AskScreen = { profiles: [], voices: [], message: "" };
+    window.streamCleric = {
+      askScreen: async () => screen,
+      askCreate: async () => {
+        screen = viewOf(newAskProfile("ask"));
+        return screen;
+      },
+      askSave: async (profile: AskProfile) => {
+        screen = viewOf(profile);
+        return screen;
+      },
+      askDelete: async () => screen,
+      askSetKey: async () => screen,
+      askTest: async () => screen,
+    } as unknown as StreamClericApi;
+    const page = await render();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-create']")?.click();
+    });
+    expect(page.querySelector("summary")).toBeNull();
+    const says = page.querySelector<HTMLElement>("[data-testid='ask-pane-says']");
+    const runs = page.querySelector<HTMLElement>("[data-testid='ask-pane-runs']");
+    const key = page.querySelector<HTMLElement>("[data-testid='ask-pane-runs-key']");
+    expect(says?.hasAttribute("hidden")).toBe(false);
+    expect(runs?.hasAttribute("hidden")).toBe(true);
+    expect(key?.hasAttribute("hidden")).toBe(true);
+    expect(says?.textContent).toContain("Persona");
+    expect(says?.textContent).toContain("Variety");
+    expect(says?.textContent).toContain("Open Bot → Moderation");
+    expect(runs?.textContent).toContain("Provider");
+    expect(runs?.textContent).toContain("Spend");
+    expect(runs?.textContent).toContain("Limits");
+    expect(runs?.textContent).toContain("Keep a private daily log");
+    expect(says?.textContent).not.toContain("Provider");
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-tab-runs']")?.click();
+    });
+    expect(page.querySelector("[data-testid='ask-pane-says']")?.hasAttribute("hidden")).toBe(true);
+    expect(page.querySelector("[data-testid='ask-pane-runs']")?.hasAttribute("hidden")).toBe(false);
+    expect(page.querySelector("[data-testid='ask-pane-runs-key']")?.hasAttribute("hidden")).toBe(false);
+    expect(page.querySelector("[data-testid='ask-pane-runs-key']")?.textContent).toContain("API key");
+    expect(page.querySelector("[data-testid='ask-tab-runs']")?.getAttribute("aria-current")).toBe("page");
+    expect(page.querySelector("[data-testid='ask-tab-says']")?.getAttribute("aria-current")).toBeNull();
+  });
 });

@@ -15,7 +15,11 @@ import {
   TABS_SUMMARY,
   defaultTabs,
   eventsPaneFromView,
+  navFromPatch,
+  parseNav,
   parseTabs,
+  rememberOnStream,
+  viewForGroup,
   platformGateNote,
   resolveDeskView,
   setTabShown,
@@ -47,7 +51,8 @@ describe("desk tab rules", () => {
     expect(tabInBar(defaultTabs(), BOTH, "events")).toBe(true);
     expect(DESK_TABS[0]).toMatchObject({ label: "Chat", view: "desk", locked: true });
     expect(DESK_TABS.find((tab) => tab.id === "events")).toMatchObject({ label: "Events", view: "events" });
-    expect(DESK_TABS.find((tab) => tab.id === "sound-timers")).toMatchObject({ label: "Background sounds", view: "sound-timers", locked: false });
+    expect(DESK_TABS.find((tab) => tab.id === "sound-timers")).toMatchObject({ label: "Sound timers", view: "sound-timers", locked: false });
+    expect(DESK_TABS.find((tab) => tab.id === "stream")).toMatchObject({ label: "Stream info", view: "stream", locked: false });
     expect(DESK_TABS.find((tab) => tab.id === "overlay")).toMatchObject({ label: "Overlay", view: "chat" });
     expect(defaultTabs()).toEqual({ hidden: [] });
     expect(TABS_SUMMARY).toMatch(/Chat and Settings stay/);
@@ -200,7 +205,8 @@ describe("desk tab window", () => {
     expect(html).toContain(">Polls<");
     expect(html).toContain(">On stream<");
     expect(html).toContain(">Bot<");
-    expect(html).toContain(">Channel<");
+    expect(html).toContain(">Stream info<");
+    expect(html).not.toContain(">Channel<");
     expect(html).toContain('data-testid="desk-tab-bot"');
     expect(html).toContain('data-testid="desk-tab-stream"');
     expect(html).not.toContain('data-testid="desk-tab-redeems"');
@@ -219,7 +225,8 @@ describe("desk tab window", () => {
     expect(open).not.toContain('data-testid="desk-tab-redeems"');
     expect(open).not.toContain('data-testid="desk-tab-event-alerts"');
     expect(open).not.toContain('data-testid="desk-tab-actions"');
-    expect(open).toContain("Background sounds");
+    expect(open).toContain("Sound timers");
+    expect(open).not.toContain("Background sounds");
     expect(open).not.toContain('data-testid="desk-tab-polls" class="text-button on"');
     expect(open.slice(open.indexOf('data-testid="desk-sub"'))).not.toContain(">Polls<");
     expect(open).toContain("Overlay");
@@ -316,10 +323,11 @@ describe("desk tab window", () => {
     expect(events).not.toContain("disabled");
     expect(html).toContain("Channel points inside Events stays hidden while Twitch is off.");
     expect(html).toContain('id="tab-sound-timers"');
-    expect(html).toContain("Background sounds");
+    expect(html).toContain("Sound timers");
+    expect(html).not.toContain("Background sounds");
     expect(html).toContain('id="tab-stream"');
-    expect(html).toContain(">Channel<");
-    expect(html).not.toContain("Stream info");
+    expect(html).toContain(">Stream info<");
+    expect(html).not.toContain(">Channel<");
     expect(html).toContain('id="tab-overlay"');
     expect(html).toContain('id="tab-tts"');
     expect(html).toContain('id="tab-bot"');
@@ -345,7 +353,7 @@ describe("desk tab window", () => {
     expect(gated).toContain("does not turn Run actions off");
   });
 
-  it("puts every hideable tab in a group, with Events before Background sounds", () => {
+  it("puts every hideable tab in a group, with Events before Sound timers", () => {
     const placed = GROUPS.flatMap((group) => group.ids);
     for (const tab of DESK_TABS.filter((entry) => !entry.locked)) {
       expect(placed, tab.id).toContain(tab.id);
@@ -358,6 +366,71 @@ describe("desk tab window", () => {
     expect(onStream?.ids).not.toContain("polls");
     expect(GROUPS.find((group) => group.id === "polls")?.ids).toEqual(["polls"]);
     expect(GROUPS.map((group) => group.id)).toEqual(["chat", "polls", "on-stream", "bot", "channel"]);
+  });
+});
+
+describe("on stream landing", () => {
+  const visible = ["events", "sound-timers", "overlay", "tts", "ask"];
+
+  it("opens Overlay when nothing is saved, and not the old Channel points page", () => {
+    expect(parseNav(undefined)).toBeUndefined();
+    expect(parseNav({})).toBeUndefined();
+    expect(parseNav({ onStream: "nope" })).toBeUndefined();
+    expect(viewForGroup("on-stream", visible, undefined)).toBe("chat");
+    expect(viewForGroup("on-stream", visible, {})).toBe("chat");
+    expect(viewForGroup("on-stream", visible, undefined)).not.toBe("events");
+  });
+
+  it("restores the last On stream page and reads an old Channel points name as Events", () => {
+    expect(parseNav({ onStream: "tts" })).toEqual({ onStream: "tts" });
+    expect(parseNav({ onStream: "redeems" })).toEqual({ onStream: "events" });
+    expect(parseNav({ onStream: "channel-points" })).toEqual({ onStream: "events" });
+    expect(parseNav({ onStream: "background-sounds" })).toEqual({ onStream: "sound-timers" });
+    expect(parseNav({ onStream: "overlay" })).toEqual({ onStream: "chat" });
+    expect(viewForGroup("on-stream", visible, { onStream: "tts" })).toBe("tts");
+    expect(viewForGroup("on-stream", visible, { onStream: "ask" })).toBe("ask");
+    expect(viewForGroup("on-stream", visible, { onStream: "events" })).toBe("events");
+    expect(rememberOnStream(undefined, "tts")).toEqual({ onStream: "tts" });
+    expect(rememberOnStream({ onStream: "tts" }, "desk")).toEqual({ onStream: "tts" });
+    expect(rememberOnStream({ onStream: "tts" }, "tts")).toEqual({ onStream: "tts" });
+    expect(navFromPatch({ onStream: "ask" }, undefined)).toEqual({ onStream: "ask" });
+    expect(navFromPatch({ onStream: "ask" }, { onStream: "speech" })).toEqual({ onStream: "tts" });
+    expect(viewForGroup("on-stream", ["events", "sound-timers", "tts", "ask"], undefined)).toBe("events");
+    expect(viewForGroup("on-stream", ["events", "overlay", "tts"], { onStream: "ask" })).toBe("chat");
+    expect(viewForGroup("on-stream", ["events", "tts"], { onStream: "ask" })).toBe("events");
+    expect(viewForGroup("bot", ["bot"], { onStream: "tts" })).toBe("bot");
+    expect(viewForGroup("channel", ["stream"], undefined)).toBe("stream");
+  });
+
+  it("keeps a saved page across another settings write and leaves a file without one unchanged", async () => {
+    const dir = tempDir();
+    writeJson(dir, "settings.json", {
+      twitchChannel: "examplechannel",
+      platforms: { confirmed: true, enabled: ["twitch"] },
+      nav: { onStream: "channel-points" },
+      feed: { modLog: false },
+    });
+    const store = new SettingsStore(dir);
+    const loaded = store.load();
+    expect(loaded.nav).toEqual({ onStream: "events" });
+    expect(loaded.feed.modLog).toBe(false);
+    expect(loaded.twitchChannel).toBe("examplechannel");
+    const saved = await store.update({ alwaysOnTop: true });
+    expect(saved.nav).toEqual({ onStream: "events" });
+    expect(saved.alwaysOnTop).toBe(true);
+    expect(saved.feed.modLog).toBe(false);
+    const file = JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")) as { nav?: { onStream?: string }; feed?: { modLog?: boolean } };
+    expect(file.nav).toEqual({ onStream: "events" });
+    expect(file.feed?.modLog).toBe(false);
+
+    const fresh = tempDir();
+    writeJson(fresh, "settings.json", {
+      twitchChannel: "examplechannel",
+      platforms: { confirmed: true, enabled: ["twitch"] },
+    });
+    const before = fs.readFileSync(path.join(fresh, "settings.json"), "utf8");
+    expect(new SettingsStore(fresh).load().nav).toBeUndefined();
+    expect(fs.readFileSync(path.join(fresh, "settings.json"), "utf8")).toBe(before);
   });
 });
 

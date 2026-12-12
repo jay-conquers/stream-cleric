@@ -7,7 +7,7 @@ import {
 import { defaultFeed, mergeFeed } from "../shared/feed-toggles";
 import { defaultSendTargets, mergeSendTargets } from "../shared/send-targets";
 import { defaultChatAlert, mergeChatAlert } from "../shared/chat-alert";
-import { defaultTabs, tabsFromPatch } from "../shared/desk-tabs";
+import { defaultTabs, navFromPatch, tabsFromPatch } from "../shared/desk-tabs";
 import { normalizeRelayUrl } from "../shared/kick/protocol";
 import {
   defaultPlatformSelection,
@@ -167,6 +167,8 @@ export function mergeSettings(current: Settings, patch: Partial<Settings>): Sett
     optionalCounts: optionalCountsFrom(patch.optionalCounts, current.optionalCounts ?? defaultOptionalCounts()),
     windowBounds: patch.windowBounds !== undefined ? patch.windowBounds : current.windowBounds,
   };
+  const nav = navFromPatch(current.nav, patch.nav);
+  if (nav) next.nav = nav;
   if (next.twitchClientId && !/^[a-zA-Z0-9]{10,80}$/.test(next.twitchClientId)) {
     throw new Error("That client ID does not look like a Twitch client ID.");
   }

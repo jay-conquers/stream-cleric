@@ -16,7 +16,7 @@ export function SoundTimersView({
   if (!state) {
     return (
       <section className="sound-timers" data-testid="sound-timers">
-        <h2>Background sounds</h2>
+        <h2>Sound timers</h2>
         <p className="count">Loading sound timers…</p>
       </section>
     );
@@ -27,7 +27,7 @@ export function SoundTimersView({
     <section className="sound-timers" data-testid="sound-timers">
       <header className="redeem-bar">
         <div>
-          <h2>Background sounds</h2>
+          <h2>Sound timers</h2>
           <p className={state.live ? "live-pill on" : "live-pill"} data-testid="sound-timer-live">
             {state.live ? "Live" : "Not live"}
           </p>
@@ -167,7 +167,7 @@ function AudioControls({
           onBlur={(event) => saveVolume(Number(event.currentTarget.value))}
         />
       </label>
-      <p className="form-note">Background sounds only. The other volumes are on Overlay.</p>
+      <p className="form-note">Sound timers only. The other volumes are on Overlay.</p>
     </div>
   );
 }

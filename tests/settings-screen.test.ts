@@ -142,7 +142,6 @@ describe("settings screen sections", () => {
     const chat = section(html, "chat");
     const tabs = block(html, "tabs");
     const alerts = block(html, "alerts");
-    const moderation = block(html, "moderation");
     const app = section(html, "app");
     const bot = block(html, "bot");
 
@@ -210,7 +209,9 @@ describe("settings screen sections", () => {
       expect(chat).toContain(item.label);
       expect(chat).toContain(`data-setting="feed.notices.${item.key}"`);
     }
-    expect(chat).toContain("Mod log");
+    expect(chat).not.toContain("Mod log");
+    expect(chat).not.toContain('id="settings-mod-log"');
+    expect(chat).not.toContain('data-setting="feed.modLog"');
     expect(chat).not.toContain("Save bot connection");
     expect(chat).not.toContain('data-setting="botLink.mode"');
     expect(bot).toContain(">Bot</h4>");
@@ -269,10 +270,9 @@ describe("settings screen sections", () => {
     expect(tabs).not.toContain('id="tab-actions"');
     expect(tabs).toContain("does not turn Run actions off");
 
-    expect(moderation).toContain('data-setting="feed.modLog"');
-    expect(moderation).toContain("Mod log");
-    expect(moderation).toContain("Never posted to chat");
-    expect(chat).toContain('data-setting="feed.modLog"');
+    expect(html).not.toContain('data-testid="settings-block-moderation"');
+    expect(html).not.toContain('id="settings-mod-log"');
+    expect(html).not.toContain('data-setting="feed.modLog"');
     expect(chat).toContain('data-setting="chatAlert.enabled"');
 
     expect(app).toContain('data-testid="settings-version"');

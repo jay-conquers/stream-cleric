@@ -83,7 +83,7 @@ export function StreamInfoView({
       <div className="stream-page-inner">
         <header className="panel-head">
           <div>
-            <h2>Channel</h2>
+            <h2>Stream info</h2>
           </div>
         </header>
         {ids.length > 1 ? (

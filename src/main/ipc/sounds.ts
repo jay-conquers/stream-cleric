@@ -3,7 +3,7 @@ import type { SoundTimerInput } from "../../shared/sound-timers";
 import type { WindowIpc } from "./types";
 import { guard, handled } from "./guard";
 
-/** Background sounds and the alert volume. */
+/** Sound timers and the alert volume. */
 export function registerSoundIpc(deps: WindowIpc): void {
   const { ipc, runtime } = deps;
   const on = handled(ipc);

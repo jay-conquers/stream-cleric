@@ -680,14 +680,6 @@ export function SettingsView({
     }
   }
 
-  function patchFeed(patch: Partial<FeedToggles>): void {
-    const next = { ...feedRef.current, ...patch };
-    feedRef.current = next;
-    setFeed(next);
-    draftRef.current = { ...draftRef.current, feed: next };
-    scheduleSave();
-  }
-
   function setEmote(key: keyof FeedToggles["emotes"], checked: boolean): void {
     const next = { ...feedRef.current, emotes: { ...feedRef.current.emotes, [key]: checked } };
     feedRef.current = next;
@@ -1411,13 +1403,6 @@ export function SettingsView({
               </div>
               </>
               ) : null}
-              </div>
-              <div data-testid="settings-block-moderation">
-                <h4>Mod log</h4>
-              <p className="count">Saved on this computer only. Never posted to chat or shown on stream.</p>
-              <CheckRow id="settings-mod-log" setting="feed.modLog" checked={feed.modLog} onChange={(checked) => patchFeed({ modLog: checked })}>
-                Mod log
-              </CheckRow>
               </div>
             </SettingsSection>
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- On stream remembers the last page you opened there. Clicking On stream again returns to that page. A new install, and a settings file with no saved page, opens Overlay. That group used to open Channel points. The choice is `nav.onStream` in `settings.json`. An older name such as redeems is read as Events.
+- The stream title page is named Stream info. The timer page is named Sound timers. Saved tab ids, `sound-timers.json`, and old links stay the same.
+- Ask splits the old More section into What it says and How it runs. What it says holds the persona, variety, and the link to blocked words on Bot → Moderation. How it runs holds the provider, spend, limits, and the private log.
+- The Mod log switch is gone from Settings. The button at the bottom of Chat and the log on Bot → Moderation stay. A saved `feed.modLog` value is left as it is.
 - Bot has three pages: Commands, Automation, and Moderation. Commands opens first and lists every chat command, with links to !so, !tts, Ask, and custom action commands. Automation keeps timers and shoutouts. Moderation keeps chat filters, bot activity, and the private mod log. The mod log button on Chat stays.
 - Blocked words are one list on Bot → Moderation, with a switch for Bot, Speech, and Ask. Words already saved in those three places are copied in together, once, without dropping or repeating a word. Each switch stays on when that place already had words. Ask's switch also starts on when it was already using the Speech or Bot words. Speech and Ask link here instead of editing a second list.
 - The old Bot → Connection section is gone. Sign-in stays on Settings → Accounts & connections. Who posts, for Twitch and YouTube, is on those cards. A YouTube connect link that used to open Bot opens that Settings page.

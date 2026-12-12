@@ -2,14 +2,19 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CHAT_ALWAYS_NOTE,
   DESK_TABS,
+  GROUPS,
   platformGateNote,
   tabChosen,
   tabInBar,
+  viewForGroup,
+  type DeskNav,
   type DeskView,
   type TabSettings,
 } from "../../shared/desk-tabs";
 import type { PlatformSelection } from "../../shared/platform/selection";
 import { CheckRow } from "./CheckRow";
+
+export { GROUPS };
 
 function place(x: number, y: number): { x: number; y: number } {
   const maxX = Math.max(8, window.innerWidth - 180);
@@ -37,20 +42,12 @@ export function HideTabMenu({ x, y, onHide }: { x: number; y: number; onHide: ()
   );
 }
 
-/** Top-bar groups, in bar order. A hideable tab missing from every group never gets a button. */
-export const GROUPS: { id: string; label: string; ids: string[] }[] = [
-  { id: "chat", label: "Chat", ids: ["chat"] },
-  { id: "polls", label: "Polls", ids: ["polls"] },
-  { id: "on-stream", label: "On stream", ids: ["events", "sound-timers", "overlay", "tts", "ask"] },
-  { id: "bot", label: "Bot", ids: ["bot"] },
-  { id: "channel", label: "Channel", ids: ["stream"] },
-];
-
 /** Top bar jobs. Polls is its own button. Panels inside On stream stay on the row under it. */
 export function DeskTabs({
   view,
   tabs,
   platforms,
+  nav,
   onOpen,
   onHide,
   leading,
@@ -60,6 +57,8 @@ export function DeskTabs({
   view: DeskView;
   tabs: TabSettings;
   platforms: PlatformSelection;
+  /** Last page in a group. On stream opens Overlay when this is missing. */
+  nav?: DeskNav;
   onOpen: (view: DeskView) => void;
   onHide: (id: string) => void;
   /** Brand and status, on the main row. */
@@ -103,7 +102,7 @@ export function DeskTabs({
     ? visible.filter((tab) => activeGroup.ids.includes(tab.id))
     : [];
   const groups = GROUPS.filter((group) => visible.some((tab) => group.ids.includes(tab.id))).map((group) => {
-        const first = visible.find((tab) => group.ids.includes(tab.id));
+        const landing = viewForGroup(group.id, visible.map((tab) => tab.id), nav);
         return (
           <button
             key={group.id}
@@ -111,8 +110,8 @@ export function DeskTabs({
             data-testid={group.ids.length === 1 ? `desk-tab-${group.ids[0]}` : `desk-group-${group.id}`}
             className={activeGroup && group.id === activeGroup.id ? "text-button on" : "text-button"}
             onClick={() => {
-              if (!first || (activeGroup && group.id === activeGroup.id)) return;
-              onOpen(first.view);
+              if (!landing || (activeGroup && group.id === activeGroup.id)) return;
+              onOpen(landing);
             }}
           >
             {group.label}
