@@ -105,7 +105,7 @@ describe("packaged page policy", () => {
     expect(sound).toContain("new Audio()");
     expect(sound).toContain("createObjectURL");
     const main = readFileSync(path.join(root, "src/main/index.ts"), "utf8");
-    expect(main).toContain('"Content-Security-Policy": [PAGE_CSP]');
+    expect(main).toContain("pageCspResponse(details.url, details.responseHeaders)");
   });
 });
 
