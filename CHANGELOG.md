@@ -2,10 +2,17 @@
 
 ## Unreleased
 
-- Shoutout and raid clips are leveled once per clip, to about -16 LUFS, instead of turning the volume up and down while the clip plays. A quiet line followed by loud laughter keeps its own dynamics. The same clip uses that level immediately the next time. A limiter still catches peaks. If the clip cannot be measured, it plays at the slider.
+## 0.29.0
+
+Dec 11, 2026. The overlay layout preview runs again, a chat overlay can hide your own messages, Polls is its own tab with an optional graph, and shoutout clips are leveled once.
+
+- The overlay layout preview shows chat, alerts, speech, and package widgets again. The desk page policy was also applied to that preview, so its scripts were refused and the refusal was written to the app log. The policy now applies only to the desk and the confirm window.
+- Hidden users on a chat overlay preset match with or without a leading `@`, and letter case does not matter. Each preset has Hide my own messages, off on a preset you already saved. When it is on, `/overlay` drops messages from the connected Twitch account and YouTube channel, including bot posts sent as those accounts. A handle change still hides them. The in-app chat keeps every message.
 - Polls is a top-level tab, next to Chat, so a poll can be started, watched, and ended without opening On stream.
 - Show real-time graph starts on, next to Start, and can be changed while a poll is running. Horizontal bars, vertical bars, or a pie chart. The overlay follows the votes, keeps the winner up for a few seconds, then hides. Uncheck the graph to hide it immediately. The choice is saved in `polls.json`. An older file still loads, with the graph on and horizontal bars.
 - A new Poll widget starts as a compact box in the bottom-left corner of the overlay. A layout that already placed one keeps that spot. With no Poll widget, the graph uses the same corner.
+- Shoutout and raid clips are leveled once per clip, to about -16 LUFS, instead of turning the volume up and down while the clip plays. A quiet line followed by loud laughter keeps its own dynamics. The same clip uses that level immediately the next time. A limiter still catches peaks. If the clip cannot be measured, it plays at the slider.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.29.0`. An Intel Mac build is not produced.
 
 ## 0.28.0
 
