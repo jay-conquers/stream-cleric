@@ -2,11 +2,13 @@
 import { describe, expect, it } from "vitest";
 import { buildAlertsPage } from "../src/main/redeems/overlay-page";
 import { installShoutoutPlayer } from "../src/overlay/shoutout";
+import { CLIP_LIMITER_CEILING_DB, forgetClipGains, integratedClipGain } from "../src/shared/clip-loudness";
 
 describe("shoutout name card", () => {
   it("stays under a silent clean video", async () => {
     const page = buildAlertsPage("test").html;
-    expect(page).toContain("highshelf");
+    expect(page).toContain("decodeAudioData");
+    expect(page).not.toContain("getFloatTimeDomainData");
     expect(page).toContain("__scPlaceShoutoutStage");
     document.documentElement.innerHTML = page.replace(/<script[\s\S]*?<\/script>/gi, "");
     const rule = page.match(/#shoutout-stage video, #shoutout-stage iframe \{[^}]+\}/)?.[0] ?? "";
@@ -117,49 +119,86 @@ describe("shoutout name card", () => {
     }
   });
 
-  it("levels a running audio context without delaying playback", async () => {
+  it("sets one gain for the whole clip and reuses it for the same clip", async () => {
     document.body.innerHTML = "";
+    forgetClipGains();
     const previous = window.AudioContext;
+    const previousFetch = globalThis.fetch;
+    const previousFrame = window.requestAnimationFrame;
+    const frames: FrameRequestCallback[] = [];
+    const levelWrites: number[] = [];
     const gains: { value: number }[] = [];
+    const links: string[] = [];
+    let fetches = 0;
+    const sampleRate = 48000;
+    const loud = new Float32Array(sampleRate);
+    for (let index = 0; index < loud.length; index += 1) {
+      loud[index] = 0.5 * Math.sin((2 * Math.PI * 1000 * index) / sampleRate);
+    }
+    const expected = integratedClipGain([loud], sampleRate);
     function param(value = 0): { value: number } {
       return { value };
     }
-    function node(): { connect: () => unknown; disconnect: () => void } {
-      return { connect() { return this; }, disconnect() {} };
+    function node(name: string): { name: string; connect: (to?: { name?: string }) => unknown; disconnect: () => void } {
+      return {
+        name,
+        connect(to) {
+          links.push(`${name}->${to?.name ?? "?"}`);
+          return this;
+        },
+        disconnect() {},
+      };
     }
+    const limiter = {
+      ...node("limiter"),
+      threshold: param(),
+      knee: param(),
+      ratio: param(1),
+      attack: param(),
+      release: param(),
+    };
     class RunningContext {
       state = "running";
-      destination = node();
-      createMediaElementSource(): ReturnType<typeof node> { return node(); }
-      createBiquadFilter(): ReturnType<typeof node> & { type: string; frequency: { value: number }; gain: { value: number }; Q: { value: number } } {
-        return { ...node(), type: "highpass", frequency: param(), gain: param(), Q: param() };
-      }
-      createAnalyser(): ReturnType<typeof node> & { fftSize: number; smoothingTimeConstant: number; getFloatTimeDomainData: (buffer: Float32Array) => void } {
-        return {
-          ...node(),
-          fftSize: 2048,
-          smoothingTimeConstant: 0,
-          getFloatTimeDomainData(buffer: Float32Array) { buffer.fill(0.5); },
-        };
+      destination = node("destination");
+      sampleRate = 48000;
+      createMediaElementSource(): ReturnType<typeof node> { return node("source"); }
+      decodeAudioData(): Promise<AudioBuffer> {
+        return Promise.resolve({
+          sampleRate,
+          numberOfChannels: 1,
+          length: loud.length,
+          duration: 1,
+          getChannelData: () => loud,
+          copyFromChannel() {},
+          copyToChannel() {},
+        } as unknown as AudioBuffer);
       }
       createGain(): ReturnType<typeof node> & { gain: { value: number } } {
-        const gain = param(1);
+        const writes = levelWrites.length === 0 ? levelWrites : null;
+        let current = 1;
+        const gain = {
+          get value() { return current; },
+          set value(next: number) {
+            current = next;
+            writes?.push(next);
+          },
+        };
         gains.push(gain);
-        return { ...node(), gain };
+        return { ...node(gains.length === 1 ? "level" : "user"), gain };
       }
-      createDynamicsCompressor(): ReturnType<typeof node> & { threshold: { value: number }; knee: { value: number }; ratio: { value: number }; attack: { value: number }; release: { value: number } } {
-        return { ...node(), threshold: param(), knee: param(), ratio: param(1), attack: param(), release: param() };
-      }
+      createDynamicsCompressor(): typeof limiter { return limiter; }
       resume(): Promise<void> { return Promise.resolve(); }
       close(): Promise<void> { return Promise.resolve(); }
     }
     window.AudioContext = RunningContext as unknown as typeof AudioContext;
-    const frames: FrameRequestCallback[] = [];
-    const previousFrame = window.requestAnimationFrame;
     window.requestAnimationFrame = (callback: FrameRequestCallback) => {
       frames.push(callback);
       return frames.length;
     };
+    globalThis.fetch = (async () => {
+      fetches += 1;
+      return new Response(new Uint8Array([1, 2, 3, 4]));
+    }) as typeof fetch;
     let played = false;
     HTMLMediaElement.prototype.play = () => {
       played = true;
@@ -174,6 +213,7 @@ describe("shoutout name card", () => {
       player.handle({
         type: "shoutout-play",
         id: "c".repeat(32),
+        slug: "FunnyMoment",
         mode: "video",
         normalize: true,
         volume: 0.4,
@@ -183,18 +223,114 @@ describe("shoutout name card", () => {
       if (!(video instanceof HTMLVideoElement)) throw new Error("missing video");
       expect(played).toBe(true);
       expect(video.volume).toBe(1);
-      expect(gains.some((gain) => gain.value === 0.4)).toBe(true);
-      const level = gains.find((gain) => gain.value === 1);
-      let now = 0;
-      for (let step = 0; step < 25 && frames.length > 0; step += 1) {
-        const callback = frames.shift();
-        now += 50;
-        callback?.(now);
-      }
-      expect(level?.value).toBeLessThan(1);
+      expect(gains[1]?.value).toBeCloseTo(0.4, 5);
+      expect(frames).toHaveLength(0);
+      expect(limiter.threshold.value).toBe(CLIP_LIMITER_CEILING_DB);
+      expect(links).toContain("user->limiter");
+      expect(links).toContain("limiter->destination");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetches).toBe(1);
+      expect(levelWrites.at(-1)).toBeCloseTo(expected, 5);
+      expect(levelWrites.filter((value) => value !== 1)).toEqual([expected]);
+      const settled = levelWrites.length;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(levelWrites).toHaveLength(settled);
+      expect(frames).toHaveLength(0);
+
+      player.handle({ type: "shoutout-stop" });
+      player.handle({
+        type: "shoutout-play",
+        id: "e".repeat(32),
+        slug: "FunnyMoment",
+        mode: "video",
+        normalize: true,
+        volume: 0.4,
+        durationMs: 8000,
+      });
+      expect(fetches).toBe(1);
+      expect(levelWrites.at(-1)).toBeCloseTo(expected, 5);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetches).toBe(1);
+      expect(levelWrites.at(-1)).toBeCloseTo(expected, 5);
     } finally {
       window.AudioContext = previous;
+      globalThis.fetch = previousFetch;
       window.requestAnimationFrame = previousFrame;
+      forgetClipGains();
+    }
+  });
+
+  it("plays at unity gain with the limiter when the clip cannot be decoded", async () => {
+    document.body.innerHTML = "";
+    forgetClipGains();
+    const previous = window.AudioContext;
+    const previousFetch = globalThis.fetch;
+    const levelWrites: number[] = [];
+    function param(value = 0): { value: number } {
+      return { value };
+    }
+    function node(): { connect: () => unknown; disconnect: () => void } {
+      return { connect() { return this; }, disconnect() {} };
+    }
+    class RunningContext {
+      state = "running";
+      destination = node();
+      createMediaElementSource(): ReturnType<typeof node> { return node(); }
+      decodeAudioData(): Promise<AudioBuffer> {
+        return Promise.reject(new DOMException("Unable to decode audio data"));
+      }
+      createGain(): ReturnType<typeof node> & { gain: { value: number } } {
+        const record = levelWrites.length === 0;
+        let current = 1;
+        const gain = {
+          get value() { return current; },
+          set value(next: number) {
+            current = next;
+            if (record) levelWrites.push(next);
+          },
+        };
+        return { ...node(), gain };
+      }
+      createDynamicsCompressor(): ReturnType<typeof node> & { threshold: { value: number }; knee: { value: number }; ratio: { value: number }; attack: { value: number }; release: { value: number } } {
+        return { ...node(), threshold: param(), knee: param(), ratio: param(1), attack: param(), release: param() };
+      }
+      resume(): Promise<void> { return Promise.resolve(); }
+      close(): Promise<void> { return Promise.resolve(); }
+    }
+    window.AudioContext = RunningContext as unknown as typeof AudioContext;
+    globalThis.fetch = (() => Promise.reject(new TypeError("Failed to fetch"))) as typeof fetch;
+    let played = false;
+    HTMLMediaElement.prototype.play = () => {
+      played = true;
+      return Promise.resolve();
+    };
+    try {
+      const player = installShoutoutPlayer({
+        clipPrefix: "/overlay/shoutout-clip/",
+        donePath: "/overlay/shoutout-done",
+        onIdle: () => undefined,
+      });
+      player.handle({
+        type: "shoutout-play",
+        id: "f".repeat(32),
+        slug: "BrokenClip",
+        mode: "video",
+        normalize: true,
+        volume: 0.4,
+        durationMs: 8000,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const video = document.querySelector("#shoutout-stage video");
+      if (!(video instanceof HTMLVideoElement)) throw new Error("missing video");
+      expect(played).toBe(true);
+      expect(video.volume).toBe(1);
+      expect(video.style.display).not.toBe("none");
+      expect(levelWrites.every((value) => value === 1)).toBe(true);
+      expect(levelWrites.at(-1)).toBe(1);
+    } finally {
+      window.AudioContext = previous;
+      globalThis.fetch = previousFetch;
+      forgetClipGains();
     }
   });
 

@@ -17,8 +17,8 @@ describe("served pages", () => {
   it("serves the same alerts and chat overlay pages for this version", () => {
     const alerts = buildAlertsPage("0.8.1");
     const chat = buildChatOverlayPage("0.8.1");
-    expect(alerts.hash).toBe("ee2101ac5f35");
-    expect(sha256(alerts.html)).toBe("da78bb960150b282f75870c592b549f62c1f91d701b60264ec672e773082cc93");
+    expect(alerts.hash).toBe("87b93a367c57");
+    expect(sha256(alerts.html)).toBe("278affb815919dc91281694f26b7c2502e12c6348138aed01bf40d1e9bee423b");
     expect(chat.hash).toBe("eac5226cfe2e");
     expect(sha256(chat.html)).toBe("ccfc29e9e4ca2cd54444871059c63a2a1cc19f69b66bf277dab2c96d84c5e1a1");
     for (const host of ALLOWED_HOSTS) expect(chat.html).toContain(`"${host}": 1`);

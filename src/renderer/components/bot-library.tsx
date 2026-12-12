@@ -433,7 +433,7 @@ function ShoutoutClipFields({ busy }: { busy: boolean }) {
       >
         Level clip loudness
       </CheckRow>
-      <p className="form-note">On by default. Clean video is brought to one loudness, then the Shoutout clips slider on Overlay sets how loud that is. If leveling cannot run, the clip plays at that slider. The official Twitch player cannot use it.</p>
+      <p className="form-note">On by default. Each clean clip is measured once and held at one loudness for the whole clip, then the Shoutout clips slider on Overlay sets how loud that is. If leveling cannot run, the clip plays at that slider. The official Twitch player cannot use it.</p>
       <p><strong>Clip size and position</strong></p>
       <div className="shoutout-presets" data-testid="shoutout-placement">
         {([
