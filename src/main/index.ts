@@ -14,7 +14,7 @@ import { grantRendererPermission } from "./session-permissions";
 import type { Appearance } from "../shared/appearance";
 import { applyDesktopShell } from "./desktop-shell";
 import { themeSourceFor, windowBackground } from "./appearance";
-import { PAGE_CSP } from "./page-csp";
+import { pageCspResponse } from "./page-csp";
 import { updateAutoOn, updateMode } from "../shared/app-update";
 import { configureDesktopUpdater, readPreviousReleaseVersion, rememberPreviousRelease, updateTransport } from "./app-updater";
 import { nodeAppImageLookup, pinAppImage } from "./app-image-path";
@@ -115,12 +115,7 @@ async function boot(): Promise<void> {
   registerAppProtocol();
   if (!readBrandEnv("RENDERER_URL")) {
     session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-      callback({
-        responseHeaders: {
-          ...details.responseHeaders,
-          "Content-Security-Policy": [PAGE_CSP],
-        },
-      });
+      callback(pageCspResponse(details.url, details.responseHeaders));
     });
   }
   const host = electronPathHost();
