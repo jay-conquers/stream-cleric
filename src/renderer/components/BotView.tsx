@@ -8,6 +8,7 @@ import { visiblePlatforms } from "../../shared/platform/selection";
 import { checksFromTarget, targetFromChecks } from "../../shared/platform/target";
 import { BotHooks } from "./bot-hooks";
 import { BotLibrary } from "./bot-library";
+import type { OverlayFocus } from "./OverlayJump";
 import { PlatformCard, PlatformChecks, botConnectionTone, platformLabel } from "./bot-editors";
 
 const EMPTY: BotSnapshot = {
@@ -60,10 +61,12 @@ export function BotView({
   enabledIds,
   onOpenGoogleClient,
   onOpenAccounts,
+  onOpenOverlay,
 }: {
   enabledIds?: readonly string[];
   onOpenGoogleClient?: () => void;
   onOpenAccounts?: () => void;
+  onOpenOverlay?: (focus: OverlayFocus) => void;
 } = {}) {
   const enabled = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const showTwitch = enabled.includes("twitch");
@@ -429,6 +432,7 @@ export function BotView({
         blockedWords={state.filters.blacklist}
         filtersReady={state.status !== "Starting the bot…"}
         enabledIds={enabled}
+        onOpenOverlay={onOpenOverlay}
       />
     </section>
   );

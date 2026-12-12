@@ -12,7 +12,7 @@ The library row and the settings panel show the package name, author, license, a
 
 The Overlay page, under On stream, holds the layout editor, which is where a streamer places the widget. The OBS browser source stays `http://127.0.0.1:4777/overlay`. That one source plays chat, alerts, speech, background sounds, and a package's sound. A `?layout=` URL, such as `?layout=main`, pins one saved layout. It does not follow an OBS program-scene change, and it stays quiet while the unpinned source is open.
 
-Chat, alerts, and speech are built in, along with Event list, Goal, Label, Image, Video, Timer, Now playing, and Poll. Those are not packages. The Poll widget draws the live poll from the Polls tab. A new one starts in the bottom-left corner. The graph style is chosen on that tab. **Preview test** can send a follow, subscription, cheer, raid, tip, or the other preview kinds. **Also show on the stream** stays off, so the test stays in the editor.
+Chat, alerts, and speech are built in, along with Event list, Goal, Label, Image, Video, Timer, Now playing, and Poll. Those are not packages. The Poll widget draws the live poll from the Polls tab. A new one starts in the bottom-left corner. The graph style is chosen on the Poll widget. **Preview test** can send a follow, subscription, cheer, raid, tip, or the other preview kinds. **Also show on the stream** stays off, so the test stays in the editor.
 
 Import and export use the confirm screen. Nothing installs because a registry listed it. The app ships no registry and no default URL.
 

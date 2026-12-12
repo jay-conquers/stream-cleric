@@ -3,6 +3,7 @@ import type { LiveValueKey } from "../../shared/live-snapshot";
 import type { OverlayCanvasPatch, ResolvedLayout, ResolvedWidget, WidgetTransform } from "../../shared/overlay-layout";
 import { canvasSizeProblem, MAX_WIDGETS, readCanvasSize } from "../../shared/overlay-layout";
 import { LIBRARY_WIDGET_TYPES, isLibraryWidget, libraryWidgetName } from "../../shared/overlay-widgets";
+import type { FontChoice } from "./FontPicker";
 import { PREVIEW_TEST_KINDS, previewTestLabel } from "../../shared/overlay-preview";
 import { OverlayWidgetSettings } from "./OverlayWidgetSettings";
 import { OverlayPackageSettings } from "./OverlayPackageSettings";
@@ -129,6 +130,10 @@ export function OverlayCanvas({
   registryNotice = "",
   onCheckRegistries,
   onReviewUpdate,
+  fonts,
+  onOpenAlerts,
+  selectType = null,
+  selectToken = 0,
 }: {
   layout: ResolvedLayout;
   previewUrl: string;
@@ -166,8 +171,19 @@ export function OverlayCanvas({
   registryNotice?: string;
   onCheckRegistries?: () => Promise<void>;
   onReviewUpdate?: (packageId: string) => Promise<void>;
+  fonts?: readonly FontChoice[];
+  onOpenAlerts?: () => void;
+  /** Select the first widget of this type when `selectToken` changes. */
+  selectType?: string | null;
+  selectToken?: number;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
+  const [seenSelect, setSeenSelect] = useState(0);
+  if (selectType && selectToken !== seenSelect) {
+    setSeenSelect(selectToken);
+    const match = layout.widgets.find((widget) => widget.type === selectType);
+    if (match) setSelectedId(match.id);
+  }
   const [previewOnStream, setPreviewOnStream] = useState(false);
   const [previewSounds, setPreviewSounds] = useState(false);
   const [draft, setDraft] = useState<WidgetTransform | null>(null);
@@ -999,10 +1015,12 @@ export function OverlayCanvas({
       ) : (
         <p className="form-note">Select a widget on the canvas or in the layer list.</p>
       )}
-      {selected && (isLibraryWidget(selected.type) || selected.type === "builtin.alerts") ? (
+      {selected && (isLibraryWidget(selected.type) || selected.type === "builtin.alerts" || selected.type === "builtin.speech") ? (
         <OverlayWidgetSettings
           widget={selected}
           liveValues={liveValues}
+          fonts={fonts}
+          onOpenAlerts={onOpenAlerts}
           onSettings={(patch) => commitSettings(selected, patch)}
           onGoalReset={async () => {
             if (!onGoalReset) return;
