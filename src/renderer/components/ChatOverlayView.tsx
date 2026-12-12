@@ -13,6 +13,7 @@ import {
   type ChatBoxPreset,
   type ChatOverlayFile,
   type ChatOverlayStyle,
+  type OverlayAuthorIdentity,
 } from "../../shared/chat-overlay";
 import { cssFamily } from "../../shared/font-file";
 import { overlayLinks } from "../../shared/overlay-address";
@@ -115,6 +116,7 @@ export function ChatOverlayView({
   chatVolume = 0.7,
   alertVolume = 1,
   onChatVolume,
+  authorIdentity,
 }: {
   file: ChatOverlayFile;
   messages: ChatMessage[];
@@ -129,6 +131,8 @@ export function ChatOverlayView({
   chatVolume?: number;
   alertVolume?: number;
   onChatVolume?: (volume: number) => void;
+  /** Connected Twitch and YouTube account ids. Badges still match when this is empty. */
+  authorIdentity?: OverlayAuthorIdentity;
 }) {
   const installed = useFontChoices(fonts);
   const initial = file.presets[0] ?? defaultPreset();
@@ -226,7 +230,7 @@ export function ChatOverlayView({
   const visibleMessages = messages.filter((message) => allowed.includes(message.platform));
   const samples = SAMPLES.filter((message) => allowed.includes(message.platform)).map((message) => ({ ...message, timestamp: Date.now() }));
   const source = visibleMessages.length > 0 ? visibleMessages : samples;
-  const lines = projectChatOverlay(source, draft);
+  const lines = projectChatOverlay(source, draft, Date.now(), undefined, undefined, authorIdentity);
   const flow = chatFlow(draft.direction);
 
   useLayoutEffect(() => {
@@ -771,6 +775,12 @@ export function ChatOverlayView({
           <CheckRow checked={draft.hideCommands} onChange={(hideCommands) => edit({ hideCommands })}>
             Hide messages starting with !
           </CheckRow>
+          <CheckRow id="overlay-hide-own" checked={draft.hideOwnMessages === true} onChange={(hideOwnMessages) => edit({ hideOwnMessages })}>
+            Hide my own messages
+          </CheckRow>
+          <p className="form-note">
+            Hides your Twitch and YouTube messages on this overlay, including bot posts from those channel accounts. The match uses the account and the broadcaster or owner badge, so a handle change still hides them. The chat boxes in the app keep showing them.
+          </p>
           <label>
             Hidden users, one per line
             <textarea

@@ -7,12 +7,15 @@ import {
   chatBoxRect,
   normalizeChatOverlayFile,
   normalizePreset,
+  overlayAuthorIdentity,
   parseTtsBaseUrl,
   projectChatOverlay,
   resolvePreset,
   slugPreset,
   uniquePresetId,
+  type OverlayAuthorIdentity,
 } from "../../shared/chat-overlay";
+import { existingYoutubeDesk } from "../youtube/desk";
 import type { TtsPanel } from "../../shared/tts";
 import { writePrivateJson } from "../../shared/private-file";
 import { overlayHelloMessage } from "../redeems/overlay-page";
@@ -1139,6 +1142,7 @@ export class ChatOverlayEngine {
       Date.now(),
       this.ctx.badgeImage,
       this.ctx.emoteForOverlay,
+      overlayIdentity(this.ctx),
     );
   }
 
@@ -1245,9 +1249,23 @@ export class ChatOverlayEngine {
         Date.now(),
         this.ctx.badgeImage,
         this.ctx.emoteForOverlay,
+        overlayIdentity(this.ctx),
       ),
     });
   }
+}
+
+/** Twitch user id, YouTube channel ids, and the broadcaster badge. Names are left out on purpose. */
+function overlayIdentity(ctx: AppContext): OverlayAuthorIdentity {
+  const auth = typeof ctx.auth?.state === "function" ? ctx.auth.state() : null;
+  const settings = ctx.settings.load();
+  const account = existingYoutubeDesk(path.dirname(ctx.settings.file))?.state().channelId;
+  return overlayAuthorIdentity({
+    twitchUserId: auth?.userId,
+    youtubeChannelId: settings.youtubeChannelId,
+    youtubeAccountChannelId: account,
+    extraIds: ctx.host.bot?.service.alertPosters().selfIds,
+  });
 }
 
 function readJsonFile(file: string): unknown {
