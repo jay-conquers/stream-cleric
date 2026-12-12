@@ -1,22 +1,17 @@
 /**
- * Poll card for /overlay when the layout editor is off.
- * The layout shell paints the same card inside a Poll widget instead.
+ * Poll graph for /overlay when the layout editor is off.
+ * The layout shell paints the same graph inside a Poll widget instead.
+ * With no widget, the graph sits in the bottom-left corner.
  */
 
+import { applyPollFallbackBox } from "../shared/poll-graph.ts";
 import { paintPollCard, pollCardVisible, type PollCard } from "./poll-card.ts";
 
 declare const scTokenSocketPath: string;
 
 const root = document.createElement("div");
 root.id = "poll-fallback";
-root.style.position = "absolute";
-root.style.left = "50%";
-root.style.bottom = "8%";
-root.style.transform = "translateX(-50%)";
-root.style.width = "680px";
-root.style.maxWidth = "86%";
-root.style.zIndex = "6";
-root.style.pointerEvents = "none";
+applyPollFallbackBox(root);
 root.style.display = "none";
 document.body.append(root);
 

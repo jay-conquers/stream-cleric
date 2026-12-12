@@ -40,12 +40,13 @@ export function HideTabMenu({ x, y, onHide }: { x: number; y: number; onHide: ()
 /** Top-bar groups, in bar order. A hideable tab missing from every group never gets a button. */
 export const GROUPS: { id: string; label: string; ids: string[] }[] = [
   { id: "chat", label: "Chat", ids: ["chat"] },
-  { id: "on-stream", label: "On stream", ids: ["redeems", "event-alerts", "sound-timers", "polls", "overlay", "tts", "ask", "actions"] },
+  { id: "polls", label: "Polls", ids: ["polls"] },
+  { id: "on-stream", label: "On stream", ids: ["redeems", "event-alerts", "sound-timers", "overlay", "tts", "ask", "actions"] },
   { id: "bot", label: "Bot", ids: ["bot"] },
   { id: "channel", label: "Channel", ids: ["stream"] },
 ];
 
-/** Top bar jobs. Panels inside On stream stay reachable from the row under it. */
+/** Top bar jobs. Polls is its own button. Panels inside On stream stay on the row under it. */
 export function DeskTabs({
   view,
   tabs,

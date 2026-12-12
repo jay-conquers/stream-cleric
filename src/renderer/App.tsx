@@ -561,6 +561,12 @@ export function App() {
           onAnnounce={async (on) => {
             setPolls(await api()!.pollsAnnounce(on));
           }}
+          onShowGraph={async (on) => {
+            setPolls(await api()!.pollsShowGraph(on));
+          }}
+          onGraphStyle={async (style) => {
+            setPolls(await api()!.pollsGraphStyle(style));
+          }}
           onRerun={async (id) => {
             setPolls(await api()!.pollsRerun(id));
           }}

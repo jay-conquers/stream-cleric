@@ -37,6 +37,7 @@ import {
   freshLibrarySettings,
   isLibraryWidget,
   libraryWidgetName,
+  placePollWidget,
   placeWidgetBox,
   type GoalEventInput,
 } from "../shared/overlay-widgets";
@@ -285,7 +286,8 @@ export class OverlayLayouts {
     const layout = next.layouts.find((item) => item.id === next.activeId);
     if (!layout) throw new Error("The layout file has no active layout.");
     const id = crypto.randomUUID();
-    const size = defaultWidgetSize(type);
+    const canvas = { width: resolved.width, height: resolved.height };
+    const existing = resolved.widgets.map((item) => item.transform);
     layout.widgets.push({
       id,
       type,
@@ -294,11 +296,9 @@ export class OverlayLayouts {
       locked: false,
       hidden: false,
       opacity: 1,
-      transform: placeWidgetBox(
-        { width: resolved.width, height: resolved.height },
-        size,
-        resolved.widgets.map((item) => item.transform),
-      ),
+      transform: type === "builtin.poll"
+        ? placePollWidget(canvas, existing)
+        : placeWidgetBox(canvas, defaultWidgetSize(type), existing),
       settings: freshLibrarySettings(type),
       packageId: null,
     });

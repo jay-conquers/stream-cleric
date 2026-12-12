@@ -110,6 +110,8 @@ describe("desk tab rules", () => {
     expect(resolveDeskView("desk", { hidden: ["chat", "bot"] }, BOTH)).toBe("desk");
     expect(resolveDeskView("settings", { hidden: ["bot", "tts", "stream", "overlay", "redeems"] }, YOUTUBE_ONLY)).toBe("settings");
     expect(resolveDeskView("nope", { hidden: [] }, BOTH)).toBe("desk");
+    expect(resolveDeskView("polls", { hidden: [] }, BOTH)).toBe("polls");
+    expect(resolveDeskView("polls", { hidden: ["polls"] }, BOTH)).toBe("desk");
   });
 });
 
@@ -181,9 +183,11 @@ describe("desk tab window", () => {
       createElement(DeskTabs, { view: "desk", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
     );
     expect(html.indexOf('data-testid="desk-tab-chat"')).toBeGreaterThan(-1);
-    expect(html.indexOf('data-testid="desk-tab-chat"')).toBeLessThan(html.indexOf('data-testid="desk-group-on-stream"'));
+    expect(html.indexOf('data-testid="desk-tab-chat"')).toBeLessThan(html.indexOf('data-testid="desk-tab-polls"'));
+    expect(html.indexOf('data-testid="desk-tab-polls"')).toBeLessThan(html.indexOf('data-testid="desk-group-on-stream"'));
     expect(html).toMatch(/data-testid="desk-tab-chat"[^>]*class="text-button on"/);
     expect(html).toContain(">Chat<");
+    expect(html).toContain(">Polls<");
     expect(html).toContain(">On stream<");
     expect(html).toContain(">Bot<");
     expect(html).toContain(">Channel<");
@@ -204,6 +208,8 @@ describe("desk tab window", () => {
     expect(open).toContain("Channel points");
     expect(open).toContain("Alerts");
     expect(open).toContain("Background sounds");
+    expect(open).not.toContain('data-testid="desk-tab-polls" class="text-button on"');
+    expect(open.slice(open.indexOf('data-testid="desk-sub"'))).not.toContain(">Polls<");
     expect(open).toContain("Overlay");
     expect(open).toContain("Speech");
     expect(open.indexOf('data-testid="desk-tab-redeems"')).toBeLessThan(open.indexOf('data-testid="desk-tab-event-alerts"'));
@@ -223,6 +229,12 @@ describe("desk tab window", () => {
     expect(settings).not.toMatch(/data-testid="desk-tab-chat"[^>]*class="text-button on"/);
     expect(settings).not.toMatch(/data-testid="desk-tab-bot"[^>]*class="text-button on"/);
     expect(settings).not.toMatch(/data-testid="desk-tab-stream"[^>]*class="text-button on"/);
+
+    const polls = renderToStaticMarkup(
+      createElement(DeskTabs, { view: "polls", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
+    );
+    expect(polls).toMatch(/data-testid="desk-tab-polls"[^>]*class="text-button on"/);
+    expect(polls).not.toContain('data-testid="desk-sub"');
   });
 
   it("drops a hidden panel, and drops Redeems while Twitch is off without forgetting the checkbox", () => {
@@ -341,6 +353,9 @@ describe("desk tab window", () => {
     }
     const onStream = GROUPS.find((group) => group.id === "on-stream");
     expect(onStream?.ids.slice(0, 3)).toEqual(["redeems", "event-alerts", "sound-timers"]);
+    expect(onStream?.ids).not.toContain("polls");
+    expect(GROUPS.find((group) => group.id === "polls")?.ids).toEqual(["polls"]);
+    expect(GROUPS.map((group) => group.id)).toEqual(["chat", "polls", "on-stream", "bot", "channel"]);
   });
 });
 

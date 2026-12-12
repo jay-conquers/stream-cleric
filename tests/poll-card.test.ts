@@ -42,4 +42,42 @@ describe("poll card", () => {
     paintPollCard(root, null, 0);
     expect(root.childElementCount).toBe(0);
   });
+
+  it("draws vertical bars and a pie with a legend, and keeps option text as text", () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const marked = card({
+      question: "<img src=x onerror=alert(1)>",
+      options: [
+        { letter: "A", text: "<b>Dust</b>", votes: 1, percent: 33, leading: false },
+        { letter: "B", text: "Mirage", votes: 2, percent: 67, leading: true },
+      ],
+    });
+    paintPollCard(root, { ...marked, style: "vertical" }, 10_000);
+    const column = root.querySelectorAll(".poll-bar")[1];
+    if (!(column instanceof HTMLElement)) throw new Error("missing column");
+    expect(column.style.height).toBe("67%");
+    expect(column.style.transition).toContain("height");
+    expect(root.textContent).toContain("<b>Dust</b>");
+    expect(root.querySelector("b")).toBeNull();
+    expect(root.querySelector("img")).toBeNull();
+
+    paintPollCard(root, { ...marked, style: "pie" }, 10_000);
+    const slices = root.querySelectorAll(".poll-slice");
+    expect(slices).toHaveLength(2);
+    expect(slices[1]?.getAttribute("stroke-dasharray")?.startsWith("66.7")).toBe(true);
+    expect(slices[0]?.getAttribute("stroke")).toBe("#7eb6ff");
+    expect(slices[1]?.getAttribute("stroke")).toBe("#e2b15a");
+    expect(root.querySelector(".poll-legend")?.textContent).toContain("Mirage");
+    expect(root.querySelector(".poll-legend")?.textContent).toContain("2 · 67%");
+    expect(root.querySelector("b")).toBeNull();
+    expect(root.querySelector("img")).toBeNull();
+
+    paintPollCard(root, { ...marked, style: "horizontal" }, 10_000);
+    const bar = root.querySelectorAll(".poll-bar")[1];
+    if (!(bar instanceof HTMLElement)) throw new Error("missing bar");
+    expect(bar.style.width).toBe("67%");
+    expect(bar.style.transition).toContain("width");
+    expect(root.querySelector(".poll-slice")).toBeNull();
+  });
 });

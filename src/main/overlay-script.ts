@@ -52,10 +52,10 @@ function overlayDistFile(entry: OverlayEntry): string | null {
 
 function stampOf(file: string): string {
   const dir = path.dirname(file);
-  const extras = ["fonts.ts", "shoutout.ts", "alert-socket.ts"]
+  const extras = ["fonts.ts", "shoutout.ts", "alert-socket.ts", "poll-card.ts"]
     .map((name) => path.join(dir, name))
     .filter((item) => item !== file && fs.existsSync(item));
-  const shared = ["clip-loudness.ts", "shoutout-box.ts", "presentation-lock.ts", "tts-card-style.ts"]
+  const shared = ["clip-loudness.ts", "shoutout-box.ts", "presentation-lock.ts", "tts-card-style.ts", "poll-graph.ts"]
     .map((name) => path.resolve(dir, "../shared", name))
     .filter((item) => fs.existsSync(item));
   return [file, ...extras, ...shared].map((item) => `${item}:${fs.statSync(item).mtimeMs}`).join("|");

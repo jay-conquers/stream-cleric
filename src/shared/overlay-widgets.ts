@@ -12,6 +12,7 @@ import {
   type OverlayLayoutFile,
   type WidgetTransform,
 } from "./overlay-layout";
+import { POLL_GRAPH_HEIGHT, POLL_GRAPH_MARGIN, POLL_GRAPH_WIDTH } from "./poll-graph";
 import type { StreamEventKind } from "./stream-event";
 
 export const LIBRARY_WIDGET_TYPES = [
@@ -71,9 +72,31 @@ export function libraryWidgetName(type: string, used: readonly string[]): string
 
 export function defaultWidgetSize(type: string): { width: number; height: number } {
   if (type === "builtin.label") return { width: 480, height: 80 };
-  if (type === "builtin.poll") return { width: 680, height: 360 };
+  if (type === "builtin.poll") return { width: POLL_GRAPH_WIDTH, height: POLL_GRAPH_HEIGHT };
   if (type === "builtin.shoutout") return { width: 640, height: 420 };
   return { width: 320, height: 180 };
+}
+
+/**
+ * Bottom-left corner, inset from the edges. A saved poll keeps its own box.
+ * This is only the spot a newly added Poll widget starts in.
+ * If that corner already holds another widget's center, step up and to the right twice.
+ */
+export function placePollWidget(
+  canvas: { width: number; height: number },
+  existing: readonly WidgetTransform[],
+): WidgetTransform {
+  const width = Math.min(POLL_GRAPH_WIDTH, Math.max(160, canvas.width - POLL_GRAPH_MARGIN * 2));
+  const height = Math.min(POLL_GRAPH_HEIGHT, Math.max(120, canvas.height - POLL_GRAPH_MARGIN * 2));
+  let x = POLL_GRAPH_MARGIN;
+  let y = Math.max(0, canvas.height - height - POLL_GRAPH_MARGIN);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const spot = { x, y, width, height };
+    if (!existing.some((box) => coversCenter(spot, box))) break;
+    x += 24;
+    y = Math.max(0, y - 24);
+  }
+  return { x, y, width, height, rotation: 0 };
 }
 
 export function freshLibrarySettings(type: LibraryWidgetType): Record<string, unknown> {

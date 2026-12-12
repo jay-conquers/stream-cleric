@@ -336,5 +336,7 @@ export interface StreamClericApi {
   pollsEnd(): Promise<PollScreen>;
   pollsCancel(): Promise<PollScreen>;
   pollsAnnounce(on: boolean): Promise<PollScreen>;
+  pollsShowGraph(on: boolean): Promise<PollScreen>;
+  pollsGraphStyle(style: string): Promise<PollScreen>;
   pollsRerun(id: string): Promise<PollScreen>;
 }

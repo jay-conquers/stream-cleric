@@ -198,6 +198,8 @@ img { max-width: 100%; }
 }
 .desk-sub .text-button,
 .top-actions .text-button { white-space: nowrap; }
+/* Polls sits on this row. The tighter padding keeps a status sentence readable beside it at 900px. */
+.top-actions .text-button { padding: 6px 8px; }
 .desk-sub .text-button { padding: 6px 4px; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; grid-area: brand; }
 .brand svg, .brand img { width: 26px; height: 26px; display: block; flex: none; object-fit: contain; }
@@ -289,7 +291,7 @@ img { max-width: 100%; }
 .pill.state-offline i { background: var(--faint); }
 .pill.state-connecting i, .pill.state-reconnecting i { background: var(--gold-dot); }
 .pill.state-error i { background: var(--danger-dot); }
-.top-actions { display: flex; gap: 6px; flex: 0 0 auto; flex-wrap: nowrap; justify-content: flex-end; grid-area: actions; }
+.top-actions { display: flex; gap: 4px; flex: 0 0 auto; flex-wrap: nowrap; justify-content: flex-end; grid-area: actions; }
 .icon-button {
   width: 34px;
   height: 34px;
@@ -1636,7 +1638,8 @@ label.check-row {
 .poll-options { display: grid; gap: 8px; }
 .poll-option { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; }
 .poll-letter { font-weight: 700; width: 1.4em; }
-.poll-presets, .poll-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.poll-presets, .poll-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.poll-graph { display: grid; gap: 8px; }
 .poll-live { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
 .poll-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(80px, 1.4fr) auto; gap: 8px; align-items: center; }
 .poll-track { height: 10px; background: var(--line); border-radius: 99px; overflow: hidden; }

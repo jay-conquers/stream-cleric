@@ -196,6 +196,8 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:polls-end",
     "app:polls-cancel",
     "app:polls-announce",
+    "app:polls-show-graph",
+    "app:polls-graph-style",
     "app:polls-rerun",
   ],
 };
@@ -229,7 +231,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(166);
+    expect(seen.size).toBe(168);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {
