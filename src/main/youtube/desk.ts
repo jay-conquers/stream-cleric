@@ -384,7 +384,7 @@ export class YoutubeDesk {
 
   private async freshToken(): Promise<string> {
     const tokens = this.sender();
-    if (!tokens) throw new Error("Connect a YouTube account on the Bot page before sending.");
+    if (!tokens) throw new Error("Connect a YouTube account under Settings → Accounts & connections, on the YouTube card, before sending.");
     if (!tokens.refreshToken.trim()) {
       this.blockAuth("missing");
       throw new YoutubeAuthError("missing");

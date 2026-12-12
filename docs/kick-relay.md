@@ -73,9 +73,9 @@ Turn Kick on in the platform list. The notice explains that Kick needs hosting o
 
 In Settings, with Kick on:
 
-1. Relay address: `wss://<your-host>/v1/events`, under Settings → Accounts → Kick. Leaving the field saves it. **Save relay secret** does not store the address.
+1. Relay address: `wss://<your-host>/v1/events`, under Settings → Accounts & connections → Tips relay. Kick can stay off. Leaving the field saves it. **Save relay secret** does not store the address. Ko-fi and Fourthwall use this same relay.
 2. Relay secret: the same string as `RELAY_SECRET`, at least 16 characters. Choose **Save relay secret**.
-3. On that same Kick block, Kick client ID and client secret. Choose **Save Kick app**.
+3. With Kick on, the Kick card links to that relay and does not repeat the fields. On the Kick card, Kick client ID and client secret. Choose **Save Kick app**.
 4. Choose **Log in** and approve the app.
 
 The login asks for `user:read`, `channel:read`, `channel:write`, `chat:write`, `events:subscribe`, `moderation:ban`, and `moderation:chat_message:manage`. After that, Stream Cleric subscribes to `chat.message.sent`, `livestream.status.updated`, and `moderation.banned`. Kick posts those to the webhook URL on the app. The relay checks the signature and forwards the event to Stream Cleric.

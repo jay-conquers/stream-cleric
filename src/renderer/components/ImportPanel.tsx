@@ -1,6 +1,7 @@
 import { api } from "../api";
 import { useState } from "react";
 import type { ImportApplyResult, ImportPreview } from "../../shared/import-preview";
+import { AskImportPanel } from "./AskImportPanel";
 
 export function ImportPanel({ twitchOn, onLogin }: { twitchOn: boolean; onLogin: () => void }) {
   const [jsonText, setJsonText] = useState("");
@@ -132,6 +133,7 @@ export function ImportPanel({ twitchOn, onLogin }: { twitchOn: boolean; onLogin:
       ) : null}
       {error ? <p className="form-error">{error}</p> : null}
       {result ? <p className="count">{result}</p> : null}
+      <AskImportPanel />
     </div>
   );
 }

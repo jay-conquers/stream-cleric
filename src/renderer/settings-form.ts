@@ -5,7 +5,7 @@ import { normalizeRelayUrl } from "../shared/kick/protocol";
 import { BITS_READ_SCOPE, CHATTER_SCOPE, MODERATE_MANAGE_SCOPES, MODERATE_READ_SCOPES } from "../shared/scopes";
 import type { Settings } from "../shared/types";
 
-/** Shown under Advanced. A normal login does not need this list on screen. */
+/** Shown on the Twitch card. A normal login does not need this list open. */
 export const TWITCH_SCOPE_REASONS = [
   ["chat:read", "Read chat while logged in"],
   ["chat:edit", "Send chat if the normal path fails"],
@@ -22,18 +22,12 @@ export const TWITCH_SCOPE_REASONS = [
   ...MODERATE_READ_SCOPES.map((scope) => [scope, "Mod log"] as const),
 ] as const;
 
-/** Every settings block. The nav only lists the five jobs. */
+/** Left-nav sections. Older ids such as tabs, alerts, and advanced are not sections. */
 export const SETTINGS_SECTION_LABELS = {
-  platforms: "Accounts",
+  platforms: "Accounts & connections",
   chat: "Chat",
-  tabs: "Tabs",
-  alerts: "Alerts",
-  tips: "Tips",
-  moderation: "Moderation",
-  app: "Look",
-  updates: "Updates",
-  assistants: "Assistants",
-  advanced: "More",
+  app: "App",
+  integrations: "Integrations",
 } as const;
 
 /** Left-nav order on the Settings screen. */
@@ -41,8 +35,7 @@ export const SETTINGS_SECTIONS = [
   { id: "platforms", label: SETTINGS_SECTION_LABELS.platforms },
   { id: "chat", label: SETTINGS_SECTION_LABELS.chat },
   { id: "app", label: SETTINGS_SECTION_LABELS.app },
-  { id: "updates", label: SETTINGS_SECTION_LABELS.updates },
-  { id: "advanced", label: SETTINGS_SECTION_LABELS.advanced },
+  { id: "integrations", label: SETTINGS_SECTION_LABELS.integrations },
 ] as const;
 
 export type SettingsSectionId = keyof typeof SETTINGS_SECTION_LABELS;
@@ -66,7 +59,6 @@ export interface SettingsFormDraft {
   youtubeChannelId: string;
   kickRelayUrl: string;
   overlayPort: string;
-  autoImportFirebot: boolean;
   feed: FeedToggles;
   chatAlert: ChatAlertSettings;
 }
@@ -78,7 +70,6 @@ export function settingsFormFromSettings(settings: Settings): SettingsFormDraft 
     youtubeChannelId: settings.youtubeChannelId,
     kickRelayUrl: settings.kickRelayUrl,
     overlayPort: String(settings.overlayPort),
-    autoImportFirebot: settings.autoImportFirebot !== false,
     feed: settings.feed,
     chatAlert: settings.chatAlert ?? defaultChatAlert(),
   };
@@ -106,17 +97,11 @@ function canonicalSettingsForm(input: SettingsFormDraft): string {
     youtubeChannelId: youtubeChannelIdFromInput(input.youtubeChannelId),
     kickRelayUrl: relay,
     overlayPort: Number.isFinite(port) ? port : input.overlayPort.trim(),
-    autoImportFirebot: input.autoImportFirebot === true,
     feed: mergeFeed(defaultFeed(), input.feed),
     chatAlert: mergeChatAlert(defaultChatAlert(), input.chatAlert),
   });
 }
 
-/**
- * Payload for the Settings form's Save button.
- * Keys match settings.json. Trimming matches the form that shipped before 0.14.0.
- * Platforms, tabs, the Kick secret, the Kick app, and the bot link save on their own.
- */
 /** A Studio or channel URL stores the UC id. Anything else is kept as typed. */
 export function youtubeChannelIdFromInput(value: string): string {
   const text = value.trim();
@@ -142,6 +127,12 @@ export function settingsErrorField(message: string | null | undefined): string |
   return SETTINGS_FIELD_BY_ERROR[message] ?? null;
 }
 
+/**
+ * Payload for the Settings form's Save button.
+ * Keys match settings.json. Trimming matches the form that shipped before 0.14.0.
+ * Platforms, tabs, the Kick secret, the Kick app, and the bot link save on their own.
+ * autoImportFirebot stays in settings.json. This form does not write it.
+ */
 export function settingsFormPatch(input: SettingsFormDraft): SettingsPatch {
   return {
     twitchClientId: input.twitchClientId.trim(),
@@ -149,7 +140,6 @@ export function settingsFormPatch(input: SettingsFormDraft): SettingsPatch {
     youtubeChannelId: youtubeChannelIdFromInput(input.youtubeChannelId),
     kickRelayUrl: input.kickRelayUrl.trim(),
     overlayPort: Number(input.overlayPort),
-    autoImportFirebot: input.autoImportFirebot,
     feed: input.feed,
     chatAlert: input.chatAlert,
   };

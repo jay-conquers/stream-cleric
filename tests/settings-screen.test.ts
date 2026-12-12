@@ -91,7 +91,6 @@ function block(html: string, id: string): string {
 }
 
 const FORM_KEYS = [
-  "autoImportFirebot",
   "chatAlert",
   "feed",
   "kickRelayUrl",
@@ -138,14 +137,13 @@ describe("settings screen sections", () => {
     expect(assistants).toContain("No tokens yet.");
   });
 
-  it("keeps every existing control and puts developer fields under Advanced", () => {
+  it("keeps every existing control in Accounts, Chat, App, and Integrations", () => {
     const platforms = section(html, "platforms");
     const chat = section(html, "chat");
     const tabs = block(html, "tabs");
     const alerts = block(html, "alerts");
     const moderation = block(html, "moderation");
     const app = section(html, "app");
-    const advanced = section(html, "advanced");
     const bot = block(html, "bot");
 
     expect(platforms).toContain('data-setting="platforms"');
@@ -163,25 +161,38 @@ describe("settings screen sections", () => {
     expect(platforms).toContain("Reading chat works before you connect Google.");
     expect(platforms).not.toContain("youtube.force-ssl");
     expect(platforms).toContain('data-testid="kick-settings"');
+    expect(platforms).toContain('data-testid="tips-relay"');
     expect(platforms).toContain('data-testid="kick-relay-status"');
     expect(platforms).toContain("No relay configured");
+    expect(platforms).toContain("Kick can stay off.");
     expect(platforms).toContain("You run the relay yourself for now.");
     expect(platforms).toContain("What Kick can do");
     expect(platforms).toContain(KICK_RELAY_DOCS_URL);
     expect(platforms).toContain('data-setting="kickRelayUrl"');
     expect(platforms).toContain('data-setting="kickRelay.secret"');
+    expect((platforms.match(/data-setting="kickRelayUrl"/g) ?? []).length).toBe(1);
     expect(platforms).toContain("Save relay secret");
     expect(platforms).toContain('aria-label="Log in to Kick"');
     expect(platforms).toContain("Not signed in.");
-    expect(platforms).not.toContain('data-testid="settings-client-id"');
-    expect(platforms).toContain("The Twitch client ID is under More, in Twitch app.");
-    expect(platforms).toContain('data-testid="open-twitch-client-id"');
+    expect(platforms).toContain('data-testid="settings-client-id"');
+    expect(platforms).toContain("Register the Twitch app");
+    expect(platforms).not.toContain("The Twitch client ID is under More");
+    expect(platforms).not.toContain('data-testid="open-twitch-client-id"');
     expect(platforms).toContain('data-setting="kickClient.clientId"');
-    expect(platforms).toContain("1. Relay address");
-    expect(platforms).toContain("3. Kick app");
+    expect(platforms).toContain("Relay address");
+    expect(platforms).not.toContain("1. Relay address");
+    expect(platforms).toContain("Kick app");
+    expect(platforms).toContain('aria-label="Connect YouTube channel account"');
+    expect(platforms).toContain('aria-label="Log out of YouTube"');
+    expect(platforms).toContain('aria-label="Connect YouTube bot account"');
+    expect(platforms).toContain('aria-label="Connect Twitch bot account"');
+    expect(platforms).toContain("Channel account: not connected.");
+    expect(platforms).toContain("Save OBS connection");
+    expect(platforms).toContain('data-testid="obs-connection"');
     expect(platforms).toContain("Save Google client");
     expect(platforms).toContain("Copy this redirect into Google");
     expect(platforms).not.toContain('data-setting="overlayPort"');
+    expect(platforms).not.toContain("/overlay");
 
     expect(chat).toContain("Extra emotes");
     expect(chat).toContain("BetterTTV");
@@ -196,9 +207,10 @@ describe("settings screen sections", () => {
       expect(chat).toContain(`data-setting="feed.notices.${item.key}"`);
     }
     expect(chat).toContain("Mod log");
-    expect(chat).not.toContain("Bot connection");
+    expect(chat).not.toContain("Save bot connection");
     expect(chat).not.toContain('data-setting="botLink.mode"');
-    expect(bot).toContain("Bot connection");
+    expect(bot).toContain(">Bot</h4>");
+    expect(bot).toContain("Save bot connection");
     expect(bot).toContain("On this computer");
     expect(bot).toContain("On a server I run");
     expect(bot).toContain('data-setting="botLink.mode"');
@@ -231,7 +243,8 @@ describe("settings screen sections", () => {
     expect(alerts).toContain("Choose sound");
     expect(alerts).toContain("Use built-in chime");
     expect(alerts).toContain("Custom sound selected.");
-    expect(alerts).not.toContain("/tmp/cleric-chime.wav");
+    expect(alerts).toContain('data-setting="chatAlert.soundPath"');
+    expect(alerts).toContain("/tmp/cleric-chime.wav");
 
     const tips = block(html, "tips");
     expect(tips).toContain("KOFI_VERIFICATION_TOKEN");
@@ -256,11 +269,10 @@ describe("settings screen sections", () => {
     expect(chat).toContain('data-setting="feed.modLog"');
     expect(chat).toContain('data-setting="chatAlert.enabled"');
 
-    expect(app).not.toContain('data-testid="settings-version"');
-    const updates = section(html, "updates");
-    expect(updates).toContain('data-testid="settings-version"');
-    expect(updates).toContain("0.14.2");
-    expect(app).not.toContain('data-setting="autoImportFirebot"');
+    expect(app).toContain('data-testid="settings-version"');
+    expect(app).toContain("0.14.2");
+    expect(app).toContain('data-testid="settings-block-tabs"');
+    expect(html).not.toContain('data-setting="autoImportFirebot"');
     expect(app).not.toContain("Import Firebot reward files on startup");
     expect(app).not.toContain('data-testid="import-panel"');
     const imported = block(html, "import");
@@ -271,18 +283,17 @@ describe("settings screen sections", () => {
     expect(imported).toContain("YouTube memberships and Super Chat");
     expect(imported).not.toContain("The JWT is stored");
 
-    expect(advanced).not.toContain("Tokens stay in the config folder");
-    expect(advanced).toContain("STREAMCLERIC_BOT_API_KEY");
-    expect(advanced).toContain('data-testid="settings-client-id"');
-    expect(advanced).toContain('data-setting="twitchClientId"');
-    expect(advanced).toContain("Twitch client ID");
-    expect(advanced).toContain("Register the Twitch app");
-    expect(advanced).toContain("Open Twitch developer console");
-    expect(advanced).toContain("What Twitch will ask you to allow");
-    expect(advanced).toContain("never asks for a Twitch client secret");
-    expect(advanced).toContain("An older login can be missing the moderator read scopes");
-    expect(advanced).not.toMatch(/before 0\.\d+/);
-    expect(advanced).not.toContain("0.8.0");
+    const integrations = section(html, "integrations");
+    expect(integrations).not.toContain("Tokens stay in the config folder");
+    expect(platforms).toContain("STREAMCLERIC_BOT_API_KEY");
+    expect(platforms).toContain('data-setting="twitchClientId"');
+    expect(platforms).toContain("Twitch client ID");
+    expect(platforms).toContain("Open Twitch developer console");
+    expect(platforms).toContain("What Twitch will ask you to allow");
+    expect(platforms).toContain("never asks for a Twitch client secret");
+    expect(platforms).toContain("An older login can be missing the moderator read scopes");
+    expect(integrations).not.toMatch(/before 0\.\d+/);
+    expect(integrations).not.toContain("0.8.0");
     expect(app).toContain("Match system");
     expect(app).toContain('data-setting="appearance"');
     expect(app).toContain('value="light"');
@@ -296,20 +307,24 @@ describe("settings screen sections", () => {
     expect(lightChoice).not.toContain("checked");
     expect(systemChoice).not.toContain("checked");
     for (const [scope, reason] of TWITCH_SCOPE_REASONS) {
-      expect(advanced).toContain(scope);
-      expect(advanced).toContain(reason);
+      expect(platforms).toContain(scope);
+      expect(platforms).toContain(reason);
     }
-    expect(advanced).not.toContain('data-setting="kickClient.clientId"');
-    expect(advanced).not.toContain('data-setting="kickClient.clientSecret"');
-    expect(advanced).not.toContain("Kick client ID");
-    expect(advanced).not.toContain("Kick client secret");
-    expect(advanced).not.toContain("Save Kick app");
-    expect(advanced).toContain('data-setting="overlayPort"');
-    expect(advanced).toContain("Overlay port");
-    expect(advanced).toContain("Listening on 127.0.0.1:4777");
-    expect(advanced).toContain('data-setting="chatAlert.soundPath"');
-    expect(advanced).toContain("/tmp/cleric-chime.wav");
-    expect(advanced).not.toContain('data-setting="twitchChannel"');
+    expect(integrations).not.toContain('data-setting="kickClient.clientId"');
+    expect(integrations).not.toContain('data-setting="kickClient.clientSecret"');
+    expect(integrations).not.toContain("Kick client ID");
+    expect(integrations).not.toContain("Kick client secret");
+    expect(integrations).not.toContain("Save Kick app");
+    expect(integrations).toContain('data-setting="overlayPort"');
+    expect(integrations).toContain("Overlay port");
+    expect(integrations).toContain("Listening on 127.0.0.1:4777");
+    expect(integrations).not.toContain('data-setting="chatAlert.soundPath"');
+    expect(integrations).not.toContain("/tmp/cleric-chime.wav");
+    expect(integrations).not.toContain("OBS browser source");
+    expect(integrations).not.toContain("/overlay/chat");
+    expect(integrations).not.toContain('data-setting="twitchChannel"');
+    expect(integrations).toContain('data-testid="ask-import"');
+    expect(integrations).toContain("Import answers");
 
     expect(html).toContain('data-testid="settings-status"');
     expect(html).not.toContain('data-testid="settings-save"');
@@ -334,7 +349,9 @@ describe("settings screen sections", () => {
     expect(platforms).toContain("Log in again to allow the missing permission.");
     expect(platforms).not.toContain("Reconnect Twitch to enable cheer events.");
     expect(platforms).not.toContain("Reconnect Twitch to read channel point rewards.");
-    expect(platforms).not.toContain("moderator:read:followers");
+    const account = platforms.slice(platforms.indexOf('class="account"'), platforms.indexOf('data-testid="twitch-bot-account"'));
+    expect(account).toContain("Log in again to allow the missing permission.");
+    expect(account).not.toContain("moderator:read:followers");
     expect(platforms).toContain('aria-label="Log out of Twitch"');
     expect(platforms).toContain(">Log out<");
     expect(platforms).not.toContain('aria-label="Log in to Twitch"');
@@ -384,12 +401,44 @@ describe("settings screen sections", () => {
     expect(youtubeOnly).not.toContain('aria-label="Log in to Twitch"');
     expect(youtubeOnly).not.toContain("Kick client ID");
     expect(youtubeOnly).toContain('data-setting="youtubeChannelId"');
+    expect(youtubeOnly).toContain('aria-label="Connect YouTube channel account"');
+    expect(youtubeOnly).toContain('aria-label="Log out of YouTube"');
+    expect(youtubeOnly).toContain('data-setting="kickRelayUrl"');
+    expect(youtubeOnly).toContain("Save relay secret");
+    expect(youtubeOnly).toContain('data-testid="tips-relay"');
     expect(youtubeOnly).toContain('id="tab-chat"');
     expect(youtubeOnly).toMatch(/id="tab-chat"[^>]*disabled/);
-    expect(section(youtubeOnly, "advanced")).toContain("Overlay port");
-    expect(section(youtubeOnly, "chat")).not.toContain("Bot connection");
-    expect(block(youtubeOnly, "bot")).toContain("Bot connection");
+    expect(section(youtubeOnly, "integrations")).toContain("Overlay port");
+    expect(section(youtubeOnly, "chat")).not.toContain("Save bot connection");
+    expect(block(youtubeOnly, "bot")).toContain("Save bot connection");
     expect(block(youtubeOnly, "import")).toContain('data-testid="import-panel"');
+    expect(block(youtubeOnly, "import")).toContain("Import answers");
+  });
+
+  it("keeps the tips relay when Kick is off and shows YouTube login on the YouTube card", async () => {
+    const twitchOnly = htmlFor(
+      await loadSettings({
+        platforms: { confirmed: true, enabled: ["twitch"], kickAcknowledged: false },
+      }),
+    );
+    const accounts = section(twitchOnly, "platforms");
+    expect(accounts).toContain('data-testid="tips-relay"');
+    expect(accounts).toContain('data-setting="kickRelayUrl"');
+    expect(accounts).toContain('data-setting="kickRelay.secret"');
+    expect(accounts).toContain("Save relay secret");
+    expect(accounts).toContain("Kick can stay off.");
+    expect(accounts).not.toContain('data-testid="kick-settings"');
+    expect(accounts).not.toContain("Kick client ID");
+    expect(accounts).not.toContain('aria-label="Log in to Kick"');
+    expect(accounts).toContain('aria-label="Connect Twitch bot account"');
+    expect(accounts).not.toContain('aria-label="Connect YouTube channel account"');
+    expect((accounts.match(/data-setting="kickRelayUrl"/g) ?? []).length).toBe(1);
+
+    const both = section(html, "platforms");
+    const kick = both.slice(both.indexOf('data-testid="kick-settings"'), both.indexOf('data-testid="tips-relay"'));
+    expect(kick).not.toContain('data-setting="kickRelayUrl"');
+    expect(kick).toContain('data-testid="open-tips-relay"');
+    expect(both).toContain('aria-label="Connect YouTube channel account"');
   });
 
   it("keeps both optional counts off until the streamer turns one on", async () => {
@@ -450,7 +499,6 @@ describe("settings form keys", () => {
       youtubeChannelId: " UCexamplechannel00000001 ",
       kickRelayUrl: " wss://relay.example.com/v1/events ",
       overlayPort: "4777",
-      autoImportFirebot: false,
       feed,
       chatAlert: alert,
     });
@@ -461,7 +509,7 @@ describe("settings form keys", () => {
     expect(youtubeChannelIdFromInput("https://www.youtube.com/channel/UCexamplechannel00000001/live")).toBe("UCexamplechannel00000001");
     expect(patch.kickRelayUrl).toBe("wss://relay.example.com/v1/events");
     expect(patch.overlayPort).toBe(4777);
-    expect(patch.autoImportFirebot).toBe(false);
+    expect(patch).not.toHaveProperty("autoImportFirebot");
     expect(Object.keys(patch.chatAlert ?? {}).sort()).toEqual(["cooldownMs", "enabled", "notices", "outputDeviceId", "soundPath", "volume"]);
     expect(Object.keys(patch.feed ?? {}).sort()).toEqual(["emotes", "modLog", "notices"]);
     expect(NOTICE_KINDS.every((kind) => patch.feed?.notices[kind] !== undefined)).toBe(true);
@@ -474,7 +522,13 @@ describe("settings form keys", () => {
     expect(file.youtubeChannelId).toBe("UCexamplechannel00000001");
     expect(file.kickRelayUrl).toBe(saved.kickRelayUrl);
     expect(file.overlayPort).toBe(4777);
-    expect(file.autoImportFirebot).toBe(false);
+    expect(file.autoImportFirebot).toBe(true);
+    const keptDir = tempDir();
+    await new SettingsStore(keptDir).update({ autoImportFirebot: false, twitchChannel: "keptchannel" });
+    const kept = await new SettingsStore(keptDir).update({ twitchChannel: "otherchannel" });
+    const keptFile = JSON.parse(fs.readFileSync(path.join(keptDir, "settings.json"), "utf8")) as Record<string, unknown>;
+    expect(kept.autoImportFirebot).toBe(false);
+    expect(keptFile.autoImportFirebot).toBe(false);
     expect(file.feed).toMatchObject({ emotes: { bttv: false }, notices: { sub: false }, modLog: false });
     expect(file.chatAlert).toMatchObject({ enabled: true, volume: 0.4, cooldownMs: 3000, notices: true, soundPath: "/tmp/cleric-chime.wav" });
     expect(file).not.toHaveProperty("twitch_client_id");
@@ -505,7 +559,6 @@ describe("settings form keys", () => {
     expect(settingsFormDirty(settings, { ...draft, twitchChannel: "  ExampleChannel  " })).toBe(false);
     expect(settingsFormDirty(settings, { ...draft, twitchChannel: "#otherchannel" })).toBe(true);
     expect(settingsFormDirty(settings, { ...draft, overlayPort: "4778" })).toBe(true);
-    expect(settingsFormDirty(settings, { ...draft, autoImportFirebot: false })).toBe(true);
     expect(settingsFormDirty(settings, { ...draft, youtubeChannelId: "UCexamplechannel00000002" })).toBe(true);
     expect(settingsFormDirty(settings, { ...draft, feed: { ...draft.feed, modLog: !draft.feed.modLog } })).toBe(true);
     const quieter = { ...draft.chatAlert, volume: draft.chatAlert.volume === 0.2 ? 0.3 : 0.2 };

@@ -534,6 +534,7 @@ export function App() {
             setSettings({ ...settings, chatAlert });
             void api()?.updateSettings({ chatAlert });
           }}
+          onOpenObsSettings={() => openSettingsField("platforms", "settings-obs-host")}
           authorIdentity={overlayAuthorIdentity({
             twitchUserId: auth.userId,
             youtubeChannelId: settings.youtubeChannelId,
@@ -572,7 +573,11 @@ export function App() {
           }}
         />
       ) : shownView === "bot" ? (
-        <BotView enabledIds={enabledIds} onOpenGoogleClient={() => openSettingsField("platforms", "settings-google-client-id")} />
+        <BotView
+          enabledIds={enabledIds}
+          onOpenGoogleClient={() => openSettingsField("platforms", "settings-google-client-id")}
+          onOpenAccounts={() => openSettingsField("platforms", "settings-platforms-title")}
+        />
       ) : shownView === "stream" ? (
         <StreamInfoView
           auth={auth}
@@ -604,7 +609,7 @@ export function App() {
             return result;
           }}
           onLogin={() => void loginFlow()}
-          onOpenSettings={() => openSettingsField("advanced", "settings-client-id")}
+          onOpenSettings={() => openSettingsField("platforms", "settings-client-id")}
           onOpenExternal={(url) => void api()?.openExternal(url)}
           onYoutubeLogin={() => {
             void (async () => {

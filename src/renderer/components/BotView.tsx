@@ -56,7 +56,15 @@ const EMPTY_DESK: YoutubeDeskState = {
   reconnect: null,
 };
 
-export function BotView({ enabledIds, onOpenGoogleClient }: { enabledIds?: readonly string[]; onOpenGoogleClient?: () => void } = {}) {
+export function BotView({
+  enabledIds,
+  onOpenGoogleClient,
+  onOpenAccounts,
+}: {
+  enabledIds?: readonly string[];
+  onOpenGoogleClient?: () => void;
+  onOpenAccounts?: () => void;
+} = {}) {
   const enabled = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const showTwitch = enabled.includes("twitch");
   const showYoutube = enabled.includes("youtube");
@@ -193,7 +201,6 @@ export function BotView({ enabledIds, onOpenGoogleClient }: { enabledIds?: reado
 
   const twitch = state.platforms.find((platform) => platform.id === "twitch");
   const youtube = state.platforms.find((platform) => platform.id === "youtube");
-  const youtubeLogin = state.youtubeLogin ?? (desk.purpose === "bot" ? desk.login : null);
 
   return (
     <section className="bot-page">
@@ -209,24 +216,13 @@ export function BotView({ enabledIds, onOpenGoogleClient }: { enabledIds?: reado
         <summary>Connection</summary>
       <p>{state.status}</p>
       {error ? <p className="form-error">{error}</p> : null}
-      {showTwitch && state.login ? (
-        <div className="banner">
-          <p>
-            Approve <strong>{state.login.userCode}</strong>. Use the bot account, not your channel account.
-          </p>
-        </div>
+      <p className="count">Channel and bot sign-in is in Settings → Accounts & connections.</p>
+      {onOpenAccounts ? (
+        <button type="button" className="ghost" data-testid="bot-open-accounts" onClick={onOpenAccounts}>
+          Open Accounts & connections
+        </button>
       ) : null}
       <div className="tts-actions">
-        {showTwitch ? (
-          <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api()!.botLogin())}>
-            Connect bot account
-          </button>
-        ) : null}
-        {showTwitch ? (
-          <button type="button" className="ghost" disabled={busy || !state.botLogin} onClick={() => void run(() => api()!.botLogout())}>
-            Log out bot
-          </button>
-        ) : null}
         <button
           type="button"
           className="ghost"
@@ -252,7 +248,7 @@ export function BotView({ enabledIds, onOpenGoogleClient }: { enabledIds?: reado
         ) : null}
       </div>
       {showTwitch ? (
-        <p className="form-note">Mod the bot in your channel. The bot redirect is with the Twitch app steps in Settings.</p>
+        <p className="form-note">Mod the bot in your channel. The bot redirect is with the Twitch card in Settings → Accounts & connections.</p>
       ) : null}
 
       {showTwitch ? (
@@ -279,44 +275,14 @@ export function BotView({ enabledIds, onOpenGoogleClient }: { enabledIds?: reado
         onMode={(channel) => void run(() => api()!.botSaveAccounts({ youtube: channel ? "channel" : "bot" }))}
       >
         <p className="form-note">
-          Channel account: {desk.account || "Not connected"}. {desk.status} The Google client ID and secret are in Settings → Accounts, under YouTube.
+          Channel account: {desk.account || "Not connected"}. {desk.status} Sign-in and the Google client are in Settings → Accounts & connections, under YouTube.
         </p>
         {onOpenGoogleClient ? (
           <button type="button" className="ghost" onClick={onOpenGoogleClient}>
             Open Google client
           </button>
         ) : null}
-        {desk.login && desk.purpose === "desk" ? (
-          <div className="banner">
-            <p>Approve YouTube for the channel account in the browser.</p>
-            <button type="button" className="primary" onClick={() => void api()?.openExternal(desk.login!.verificationUri)}>
-              Open Google
-            </button>
-          </div>
-        ) : null}
-        {youtubeLogin ? (
-          <div className="banner">
-            <p>Approve YouTube for the bot account in the browser.</p>
-            <button type="button" className="primary" onClick={() => void api()?.openExternal(youtubeLogin.verificationUri)}>
-              Open Google
-            </button>
-          </div>
-        ) : null}
-        <div className="tts-actions">
-          <button type="button" className="primary" disabled={busy} onClick={() => void run(async () => { await api()!.youtubeConnect(); return api()!.botState(); })}>
-            {desk.reconnect ? "Reconnect" : "Connect channel account"}
-          </button>
-          <button type="button" className="ghost" disabled={busy || !desk.connected} onClick={() => void run(async () => { await api()!.youtubeLogout(); return api()!.botState(); })}>
-            Log out channel
-          </button>
-          <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api()!.botYoutubeLogin())}>
-            Connect bot account
-          </button>
-          <button type="button" className="ghost" disabled={busy || !youtube?.separateAccount} onClick={() => void run(() => api()!.botYoutubeLogout())}>
-            Log out bot account
-          </button>
-        </div>
-        <p className="count">Who posts is chosen above. The Google client ID and secret are in Settings → Accounts, under YouTube.</p>
+        <p className="count">Who posts is chosen above. Sign in on Settings → Accounts & connections.</p>
       </PlatformCard>
       ) : null}
       </details>
