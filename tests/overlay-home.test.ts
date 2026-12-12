@@ -70,12 +70,10 @@ describe("overlay home", () => {
     expect(html).toContain("Open the Speech widget");
     expect(html).toContain('data-testid="tts-open-audio"');
     expect(html).toContain("Open Overlay → Audio");
-    const thanks = html.indexOf(">Thank-yous<");
-    const thanksEnd = html.indexOf("</details>", thanks);
+    expect(html).not.toContain(">Thank-yous<");
+    expect(html).toContain("Events → Alerts");
     const audience = html.indexOf('data-testid="tts-audience"');
-    expect(thanks).toBeGreaterThan(-1);
-    expect(audience).toBeGreaterThan(thanksEnd);
-    expect(html.slice(thanks, thanksEnd)).not.toContain("Who can use !tts");
+    expect(audience).toBeGreaterThan(-1);
     expect(html.slice(audience)).toContain("Who can use !tts");
     expect(html.slice(audience)).toContain('data-testid="tts-command-audience"');
     expect(html.slice(audience)).toContain(">Twitch<");

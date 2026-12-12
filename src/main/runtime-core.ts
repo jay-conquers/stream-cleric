@@ -290,13 +290,13 @@ export class RuntimeCore {
       },
       actionsEnabled: () => this.actionsAreOn(),
       layoutActive: () => overlayLayoutActive(path.dirname(this.settings.file), this.host.files),
-      alertSubs: () => this.host.chat?.eventAlerts.subscriptions() ?? { hype: false, goals: false, charity: false },
+      alertSubs: () => this.host.chat?.eventAlerts.subscriptions() ?? { hype: false, goals: false, charity: false, kick: false, stream: false, tip: false },
       onStreamEvent: (event) => this.onAlertStreamEvent(event),
       onChannelUpdate: (update) => this.pushLive({ type: "channel-update", title: update.title, category: update.category }),
       log: this.log,
     });
     this.youtubeLiveWatch = new YoutubeLiveWatch({
-      active: () => this.youtubeOn() && this.actionsAreOn(),
+      active: () => this.youtubeOn() && (this.actionsAreOn() || this.host.chat?.eventAlerts.subscriptions().stream === true),
       list: () => this.youtubeSend.listOwnLiveBroadcasts(),
       onMessages: (messages) => {
         for (const message of messages) this.acceptChat(message);

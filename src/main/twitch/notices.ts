@@ -5,6 +5,7 @@ import { filterWordEmotes, type EmoteFlags, type FeedToggles } from "../../share
 import { readChannelUpdate } from "../../shared/live-feed";
 import { chatFromCheer, chatFromFollow, chatFromNotification, chatFromStreamStatus, modActionFromModerate } from "../../shared/parsers/eventsub-events";
 import { BITS_READ_SCOPE, CHARITY_SCOPE, GOALS_SCOPE, HYPE_TRAIN_SCOPE, MODERATE_READ_SCOPES } from "../../shared/scopes";
+import type { AlertSubscriptions } from "../../shared/alerts";
 import { eventFromCharity, eventFromGoalBegin, eventFromGoalEnd, eventFromHypeBegin, hypeProgress, type StreamEvent } from "../../shared/stream-event";
 import { noteHypeBegin, noteHypeProgress, type HypeTrainState } from "../../shared/hype-train";
 import { redactError } from "../../shared/redact";
@@ -33,12 +34,12 @@ export class NoticeSocket {
       onScopeProblem: (text: string) => void;
       /** True only after channel.cheer version 1 is subscribed. IRC cheers are the source until then. */
       onCheerActive?: (active: boolean) => void;
-      /** stream.online and stream.offline are subscribed only while actions are on. */
+      /** stream.online and stream.offline are subscribed while actions are on, or a stream alert is on. */
       actionsEnabled?: () => boolean;
       /** channel.update is subscribed only while a layout file is on. It needs no new scope. */
       layoutActive?: () => boolean;
       /** Hype Train, goals, and charity. Subscribed while an alert for them is on, even if actions are off. */
-      alertSubs?: () => { hype: boolean; goals: boolean; charity: boolean };
+      alertSubs?: () => AlertSubscriptions;
       onStreamEvent?: (event: StreamEvent) => void;
       onChannelUpdate?: (update: { title: string; category: string }) => void;
       log: { info: (message: string, extra?: Record<string, unknown>) => void; error: (message: string, extra?: Record<string, unknown>) => void };
@@ -246,7 +247,7 @@ export class NoticeSocket {
         "Twitch did not subscribe to channel updates. The category still refreshes on the minute poll.",
       );
     }
-    const alerts = this.deps.alertSubs?.() ?? { hype: false, goals: false, charity: false };
+    const alerts = this.deps.alertSubs?.() ?? { hype: false, goals: false, charity: false, kick: false, stream: false, tip: false };
     if (alerts.hype) {
       if (granted.has(HYPE_TRAIN_SCOPE)) {
         await this.trySubscribe("channel.hype_train.begin", "2", { broadcaster_user_id: broadcasterId }, sessionId, "Log in again to grant channel:read:hype_train so Hype Train alerts can arrive.");
@@ -270,7 +271,7 @@ export class NoticeSocket {
         this.deps.onScopeProblem("Log in again to grant channel:read:charity so charity alerts can arrive.");
       }
     }
-    if (this.deps.actionsEnabled?.() === true) {
+    if (this.deps.actionsEnabled?.() === true || alerts.stream) {
       await this.trySubscribe(
         "stream.online",
         "1",

@@ -4,6 +4,7 @@
  */
 
 import path from "node:path";
+import { defaultThanks, THANK_KINDS, type ThanksSettings } from "../shared/bot-model";
 import type { ChatMessage } from "../shared/types";
 import {
   ALERT_KINDS,
@@ -13,8 +14,10 @@ import {
   defaultAlertsFile,
   fillAlertTemplate,
   flushAlertGifts,
+  migrateReactions,
   migrateThankYous,
   normalizeAlerts,
+  retireMovedSpeechKinds,
   sampleAlertEvent,
   type AlertDefinition,
   type AlertsFile,
@@ -26,7 +29,7 @@ import { eventFromChatMessage, type StreamEvent } from "../shared/stream-event";
 import { ALERT_OVERLAY_OFFLINE } from "../shared/alert-overlay";
 import { readAlertClip } from "./actions/alert-clip";
 import type { AlertMedia } from "./alert-media";
-import { loadTtsSettings, ttsSettingsPath } from "./tts/settings-file";
+import { loadTtsSettings, saveTtsSettings, ttsSettingsPath } from "./tts/settings-file";
 import type { BuiltinSpeech } from "./tts/builtin";
 
 type AlertSpeech = Pick<BuiltinSpeech, "offer">;
@@ -45,6 +48,7 @@ export interface StreamAlertFrame {
 
 export class EventAlerts {
   private file: AlertsFile;
+  private migrationPending = false;
   private chain: Promise<void> = Promise.resolve();
   private gifts: GiftHold[] = [];
   private giftTimer: ReturnType<typeof setTimeout> | null = null;
@@ -60,6 +64,8 @@ export class EventAlerts {
       broadcast: (event: unknown) => void;
       /** Pages currently connected to `/ws/alerts`. A test with zero pages would play nowhere. */
       overlayCount: () => number;
+      /** Chat reply for an event. Twitch, YouTube, or Kick. Tips post on Twitch. */
+      say?: (platform: "twitch" | "youtube" | "kick", text: string) => void;
       log: { info: (message: string, extra?: Record<string, unknown>) => void; error: (message: string, extra?: Record<string, unknown>) => void };
       onSaved?: () => void;
     },
@@ -68,6 +74,7 @@ export class EventAlerts {
   }
 
   screen(): AlertsFile {
+    this.flushMigration();
     return this.file;
   }
 
@@ -91,11 +98,17 @@ export class EventAlerts {
   }
 
   save(value: unknown): Promise<AlertsFile> {
-    const next = normalizeAlerts({ ...(value && typeof value === "object" ? value : {}), version: 1, migratedThankYous: true });
+    const next = normalizeAlerts({
+      ...(value && typeof value === "object" ? value : {}),
+      version: 1,
+      migratedThankYous: true,
+      migratedReactions: true,
+    });
     const previous = this.file;
     this.file = next;
     return writePrivateJson(this.filePath(), next).then(
       () => {
+        this.retireCopiedThanks();
         this.deps.onSaved?.();
         return this.file;
       },
@@ -124,10 +137,60 @@ export class EventAlerts {
   private read(): AlertsFile {
     const raw = readJson(this.filePath());
     let file = raw == null ? defaultAlertsFile() : normalizeAlerts(raw);
-    if (!file.migratedThankYous) {
-      file = migrateThankYous(file, loadTtsSettings(ttsSettingsPath(this.deps.dir)));
-    }
+    const tts = loadTtsSettings(ttsSettingsPath(this.deps.dir));
+    const thanks = this.readThanks();
+    const pending = !file.migratedThankYous || !file.migratedReactions;
+    if (!file.migratedThankYous) file = migrateThankYous(file, tts);
+    if (!file.migratedReactions) file = migrateReactions(file, tts, thanks);
+    this.migrationPending = pending;
     return file;
+  }
+
+  /** Write a migration once the alerts screen is read, after the constructor has returned. */
+  private flushMigration(): void {
+    if (!this.migrationPending) return;
+    this.migrationPending = false;
+    const file = this.file;
+    void writePrivateJson(this.filePath(), file).then(() => {
+      this.retireCopiedThanks();
+    }).catch((err: unknown) => {
+      this.migrationPending = true;
+      this.deps.log.error("alert migration was not saved", { message: err instanceof Error ? err.message : "save failed" });
+    });
+  }
+
+  private readThanks(): ThanksSettings {
+    const raw = readJson(path.join(this.deps.dir, "bot.json"));
+    const row = raw && typeof raw === "object" ? (raw as { thanks?: unknown }).thanks : undefined;
+    return thanksFrom(row);
+  }
+
+  private retireSpeech(file: string, tts: ReturnType<typeof loadTtsSettings>): void {
+    if (readJson(file) == null) return;
+    const next = retireMovedSpeechKinds(tts);
+    if (next === tts) return;
+    void saveTtsSettings(file, next).catch((err: unknown) => {
+      this.deps.log.error("speech thank-yous were not retired", { message: err instanceof Error ? err.message : "save failed" });
+    });
+  }
+
+  /** Turn off the old speech and chat thank-yous after the alert file has been saved. */
+  private retireCopiedThanks(): void {
+    this.retireSpeech(ttsSettingsPath(this.deps.dir), loadTtsSettings(ttsSettingsPath(this.deps.dir)));
+    this.retireChatThanks(this.readThanks());
+  }
+
+  /** Turn off bot chat thank-yous after they have been copied. Templates stay. */
+  private retireChatThanks(thanks: ThanksSettings): void {
+    if (!THANK_KINDS.some((kind) => thanks[kind].enabled)) return;
+    const file = path.join(this.deps.dir, "bot.json");
+    const raw = readJson(file);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    const next = { ...thanks };
+    for (const kind of THANK_KINDS) next[kind] = { ...next[kind], enabled: false };
+    void writePrivateJson(file, { ...raw, thanks: next }).catch((err: unknown) => {
+      this.deps.log.error("chat thank-yous were not retired", { message: err instanceof Error ? err.message : "save failed" });
+    });
   }
 
   private filePath(): string {
@@ -144,7 +207,7 @@ export class EventAlerts {
       const pending = flushAlertGifts(this.gifts);
       this.gifts = [];
       this.giftTimer = null;
-      const current = this.file.alerts.find((item) => item.kind === "gift" && item.enabled);
+      const current = this.file.alerts.find((item) => item.kind === "gift" && (item.enabled || item.chat));
       if (!current) return;
       for (const item of pending) this.enqueue(current, item, 0);
     }, alert.giftWindowSec * 1000);
@@ -168,12 +231,19 @@ export class EventAlerts {
   }
 
   private async play(alert: AlertDefinition, event: StreamEvent): Promise<void> {
+    const text = fillAlertTemplate(alert.template, event);
+    const spoken = alert.enabled && alert.speak ? fillAlertTemplate(alert.speakTemplate, event) : "";
+    const chatLine = alert.chat ? fillAlertTemplate(alert.chatTemplate, event) : "";
+    if (!alert.enabled && !spoken) {
+      this.say(event, chatLine);
+      return;
+    }
     await this.deps.lock.acquire("alert");
     try {
-      const text = fillAlertTemplate(alert.template, event);
-      const spoken = alert.speak ? fillAlertTemplate(alert.speakTemplate, event) : "";
-      const frame = await this.frame(alert, text);
-      this.deps.broadcast(frame);
+      if (alert.enabled) {
+        const frame = await this.frame(alert, text);
+        this.deps.broadcast(frame);
+      }
       const speech = spoken
         ? new Promise<void>((resolve) => {
             const result = this.deps.speech.offer({
@@ -188,9 +258,20 @@ export class EventAlerts {
             if (!result.ok) resolve();
           })
         : Promise.resolve();
-      await Promise.all([wait(alert.durationMs + (alert.fade ? 250 : 0)), speech]);
+      this.say(event, chatLine);
+      await Promise.all([wait(alert.enabled ? alert.durationMs + (alert.fade ? 250 : 0) : 0), speech]);
     } finally {
       this.deps.lock.release();
+    }
+  }
+
+  private say(event: StreamEvent, line: string): void {
+    if (!line) return;
+    const platform: "twitch" | "youtube" | "kick" = event.platform === "youtube" ? "youtube" : event.platform === "kick" ? "kick" : "twitch";
+    try {
+      this.deps.say?.(platform, line);
+    } catch (err) {
+      this.deps.log.error("alert chat failed", { message: err instanceof Error ? err.message : "chat failed" });
     }
   }
 
@@ -229,6 +310,18 @@ export class EventAlerts {
       soundClip,
     };
   }
+}
+
+function thanksFrom(value: unknown): ThanksSettings {
+  const base = defaultThanks();
+  const row = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  for (const kind of THANK_KINDS) {
+    const item = row[kind] && typeof row[kind] === "object" ? (row[kind] as Record<string, unknown>) : null;
+    if (!item) continue;
+    const template = typeof item.template === "string" && item.template.trim() ? item.template.trim().slice(0, 450) : base[kind].template;
+    base[kind] = { enabled: item.enabled === true, template };
+  }
+  return base;
 }
 
 function wait(ms: number): Promise<void> {

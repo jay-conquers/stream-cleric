@@ -136,6 +136,9 @@ export class ChatOverlayEngine {
       registerClips: () => ctx.host.clips.register(ctx.server),
       broadcast: (event) => ctx.server.broadcast(event, "/ws/alerts"),
       overlayCount: () => ctx.server.clientCount("/ws/alerts"),
+      say: (platform, text) => {
+        ctx.host.bot?.service.postEventThank(platform, text);
+      },
       log: ctx.log,
     });
     this.layouts = new OverlayLayouts({

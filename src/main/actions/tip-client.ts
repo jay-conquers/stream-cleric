@@ -10,7 +10,7 @@ const RETRY_MAX_MS = 30_000;
 
 /**
  * A second relay socket for Ko-fi and Fourthwall tips.
- * It stays closed until actions are on and the relay address and secret are set.
+ * It stays closed until actions or a tip alert is on, and the relay address and secret are set.
  * Kick events on this socket are ignored. The Kick connection is not used.
  */
 export class TipClient {

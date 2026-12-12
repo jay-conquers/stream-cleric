@@ -263,6 +263,12 @@ export class BotService extends BotChat {
 
 
 
+  /** Chat thank-you for one stream event. The alert row owns the wording. */
+  postEventThank(platform: string, text: string): void {
+    const id = platform === "youtube" ? "youtube" : platform === "kick" ? "kick" : "twitch";
+    void this.postBot(id, text);
+  }
+
   /** Posts one action line through the bot account. Never uses the desk's signed-in chat. */
   async postActionChat(text: string, platforms: readonly ActionSayPlatform[]): Promise<ActionSayResult> {
     const results: ActionSayOne[] = [];

@@ -259,11 +259,11 @@ describe("settings screen sections", () => {
     expect(tips).not.toContain("does not turn those payments into actions yet");
     expect(tips).not.toContain("data-setting");
     expect(tips).not.toContain('type="password"');
-    expect(alerts).toContain('id="settings-actions-enabled"');
-    expect(alerts).toContain("Run actions");
-    const actionsToggle = alerts.match(/id="settings-actions-enabled"[^>]*/)?.[0] ?? "";
-    expect(actionsToggle).not.toContain("data-setting");
+    expect(alerts).not.toContain('id="settings-actions-enabled"');
+    expect(alerts).not.toContain("Run actions");
+    expect(tabs).toContain('id="tab-events"');
     expect(tabs).not.toContain('id="tab-actions"');
+    expect(tabs).toContain("does not turn Run actions off");
 
     expect(moderation).toContain('data-setting="feed.modLog"');
     expect(moderation).toContain("Mod log");

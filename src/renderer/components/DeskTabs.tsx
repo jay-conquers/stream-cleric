@@ -41,7 +41,7 @@ export function HideTabMenu({ x, y, onHide }: { x: number; y: number; onHide: ()
 export const GROUPS: { id: string; label: string; ids: string[] }[] = [
   { id: "chat", label: "Chat", ids: ["chat"] },
   { id: "polls", label: "Polls", ids: ["polls"] },
-  { id: "on-stream", label: "On stream", ids: ["redeems", "event-alerts", "sound-timers", "overlay", "tts", "ask", "actions"] },
+  { id: "on-stream", label: "On stream", ids: ["events", "sound-timers", "overlay", "tts", "ask"] },
   { id: "bot", label: "Bot", ids: ["bot"] },
   { id: "channel", label: "Channel", ids: ["stream"] },
 ];
@@ -51,7 +51,6 @@ export function DeskTabs({
   view,
   tabs,
   platforms,
-  actionsEnabled = false,
   onOpen,
   onHide,
   leading,
@@ -61,7 +60,6 @@ export function DeskTabs({
   view: DeskView;
   tabs: TabSettings;
   platforms: PlatformSelection;
-  actionsEnabled?: boolean;
   onOpen: (view: DeskView) => void;
   onHide: (id: string) => void;
   /** Brand and status, on the main row. */
@@ -94,8 +92,7 @@ export function DeskTabs({
     };
   }, [menu]);
 
-  const gate = { actions: actionsEnabled };
-  const visible = DESK_TABS.filter((tab) => tabInBar(tabs, platforms, tab.id, gate));
+  const visible = DESK_TABS.filter((tab) => tabInBar(tabs, platforms, tab.id));
   const activeTab = DESK_TABS.find((tab) => tab.view === view);
   // Settings is not a tab in these groups. Falling back to Chat made that
   // button look selected and ignored the click that should leave Settings.
@@ -173,23 +170,21 @@ export function DeskTabs({
 export function TabPicker({
   tabs,
   platforms,
-  actionsEnabled = false,
   onToggle,
 }: {
   tabs: TabSettings;
   platforms: PlatformSelection;
-  actionsEnabled?: boolean;
   onToggle: (id: string, shown: boolean) => void;
 }) {
   return (
     <div className="tab-picker" data-testid="tab-picker">
-      {DESK_TABS.filter((tab) => tab.id !== "actions" || actionsEnabled).map((tab) => {
+      {DESK_TABS.map((tab) => {
         const note = platformGateNote(tab, tabs, platforms);
         return (
           <CheckRow key={tab.id} id={`tab-${tab.id}`} checked={tabChosen(tabs, tab.id)} disabled={tab.locked} onChange={(checked) => onToggle(tab.id, checked)}>
             {tab.label}
             {tab.locked ? <span className="count"> {CHAT_ALWAYS_NOTE}</span> : null}
-            {tab.id === "actions" ? <span className="count"> Hiding this does not stop them. Turn them off with Run actions under Settings, Chat.</span> : null}
+            {tab.id === "events" ? <span className="count"> Channel points inside Events stays hidden while Twitch is off. Hiding Events does not turn Run actions off.</span> : null}
             {note ? <span className="count"> {note}</span> : null}
           </CheckRow>
         );

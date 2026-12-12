@@ -5,7 +5,7 @@ import { AlertOutputPicker } from "./AlertOutputPicker";
 import { CheckRow } from "./CheckRow";
 import { brand } from "../../shared/brand";
 import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
-import { DEFAULT_BUILTIN_TTS, DEFAULT_TEMPLATES, ttsSavePatch } from "../../shared/tts-builtin";
+import { DEFAULT_BUILTIN_TTS, ttsSavePatch } from "../../shared/tts-builtin";
 import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
 import { OverlayJump, type OverlayFocus } from "./OverlayJump";
 import { PathField } from "./SpeechCardSettings";
@@ -33,10 +33,12 @@ export function TtsView({
   enabledIds,
   panel: seeded,
   onOpenOverlay,
+  onOpenEvents,
 }: {
   enabledIds?: readonly string[];
   panel?: TtsPanel;
   onOpenOverlay?: (focus: OverlayFocus) => void;
+  onOpenEvents?: () => void;
 }) {
   const enabled = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const selection = { confirmed: true, enabled: [...enabled] } satisfies PlatformSelection;
@@ -147,7 +149,7 @@ export function TtsView({
           External service
         </button>
       </div> : null}
-      {panel.mode === "builtin" ? <BuiltinFields panel={panel} busy={busy} run={run} onOpenOverlay={onOpenOverlay} /> : null}
+      {panel.mode === "builtin" ? <BuiltinFields panel={panel} busy={busy} run={run} onOpenOverlay={onOpenOverlay} onOpenEvents={onOpenEvents} /> : null}
       {desktop && panel.mode === "external" ? (
       <form
         className="tts-address"
@@ -342,11 +344,13 @@ function BuiltinFields({
   busy,
   run,
   onOpenOverlay,
+  onOpenEvents,
 }: {
   panel: TtsPanel;
   busy: boolean;
   run: (work: () => Promise<TtsPanel>) => Promise<void>;
   onOpenOverlay?: (focus: OverlayFocus) => void;
+  onOpenEvents?: () => void;
 }) {
   const saved = panel.builtin;
   const [piperBin, setPiperBin] = useState(saved.piperBin);
@@ -548,58 +552,12 @@ function BuiltinFields({
         Skip lines containing
         <input value={blocked} onChange={(event) => { touch("blockedWords"); setBlocked(event.target.value); }} placeholder="comma separated" />
       </label>
-      <details className="more-disclosure">
-        <summary>Thank-yous</summary>
-      <p className="form-note">Follows, subscriptions, gifted subs, raids, cheers, and Super Chats are read from the Alerts page, with the on-screen alert. Lines you already saved were copied there. A YouTube membership is not a new subscriber.</p>
-      <CheckRow
-        checked={saved.events}
-        disabled={busy}
-        onChange={(events) => void run(() => api()!.saveTtsSettings({ events }))}
-      >
-        Read stream start, stream end, and channel-point lines out loud
-      </CheckRow>
-      {(["redemption", "stream-online", "stream-offline"] as const).map((kind) => (
-        <div key={kind}>
-          <CheckRow
-            checked={saved.eventKinds.includes(kind)}
-            disabled={busy}
-            onChange={(on) => {
-              const eventKinds = on ? [...saved.eventKinds, kind] : saved.eventKinds.filter((item) => item !== kind);
-              void run(() => api()!.saveTtsSettings({ events: eventKinds.length > 0, eventKinds }));
-            }}
-          >
-            {kind === "stream-online" ? "Stream started" : kind === "stream-offline" ? "Stream ended" : kind}
-          </CheckRow>
-          <PlatformToggles
-            flags={saved.triggerPlatforms[kind]}
-            disabled={busy}
-            onChange={(flags) => void run(() => api()!.saveTtsSettings({ triggerPlatforms: { ...saved.triggerPlatforms, [kind]: flags } }))}
-          />
-        </div>
-      ))}
-      {( ["redemption", "stream-online", "stream-offline"] as const).map((key) => (
-        <label key={key}>
-          {key === "stream-online" ? "Stream started" : key === "stream-offline" ? "Stream ended" : "Channel points"}
-          <input
-            value={templates[key]}
-            onChange={(event) => { touch("templates"); setTemplates({ ...templates, [key]: event.target.value }); }}
-          />
-          <button
-            type="button"
-            className="ghost"
-            disabled={busy}
-            onClick={() => {
-              const next = { ...templates, [key]: DEFAULT_TEMPLATES[key] };
-              setTemplates(next);
-              void run(() => api()!.saveTtsSettings({ templates: next }));
-            }}
-          >
-            Reset
-          </button>
-        </label>
-      ))}
-      <p className="form-note">Save keeps a Piper path, voice file, speaker, or font you did not clear.</p>
-      </details>
+      <p className="form-note">Spoken lines and chat replies for follows, subs, tips, and stream start are on Events → Alerts. Lines you already saved were copied there.</p>
+      {onOpenEvents ? (
+        <button type="button" className="ghost" data-testid="open-events-alerts" onClick={onOpenEvents}>
+          Open Events → Alerts
+        </button>
+      ) : null}
       <section data-testid="tts-audience">
         <h3>Who can use !tts</h3>
         <label>
@@ -623,7 +581,7 @@ function BuiltinFields({
           disabled={busy}
           onChange={(flags) => void run(() => api()!.saveTtsSettings({ triggerPlatforms: { ...saved.triggerPlatforms, command: flags } }))}
         />
-        <p className="form-note">Mods can type !tts skip, !tts clear, or !tts followed by a line. The combined /overlay page plays the audio and shows the card. /overlay/tts is an extra page, not required.</p>
+        <p className="form-note">Mods can type !tts skip, !tts clear, or !tts followed by a line. The combined /overlay page plays the audio and shows the card. /overlay/tts is an extra page, not required. Save keeps a Piper path, voice file, speaker, or font you did not clear.</p>
       </section>
       <button type="submit" className="primary" disabled={busy}>Save voice</button>
     </form>

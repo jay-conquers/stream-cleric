@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
+import { EventAlerts } from "../src/main/event-alerts";
+import type { AlertMedia } from "../src/main/alert-media";
+import { tempDir } from "./helpers/tmp";
 import {
   alertMatches,
+  alertSubscriptions,
+  chatThankMovedToAlerts,
   defaultAlertsFile,
   fillAlertTemplate,
+  migrateReactions,
   migrateThankYous,
+  retireMovedSpeechKinds,
   sampleAlertEvent,
   thankYouMovedToAlerts,
 } from "../src/shared/alerts";
+import { defaultThanks } from "../src/shared/bot-model";
 import { noteHypeBegin, noteHypeProgress } from "../src/shared/hype-train";
 import { PresentationLock } from "../src/shared/presentation-lock";
 import {
@@ -120,6 +128,100 @@ describe("alert templates and conditions", () => {
     expect(followOnly.alerts.find((alert) => alert.kind === "follow")).toMatchObject({ enabled: true, speak: true });
     expect(followOnly.alerts.find((alert) => alert.kind === "sub")).toMatchObject({ enabled: false, speak: false, speakTemplate: "Thanks for the sub, {name}." });
   });
+
+  it("copies bot chat thank-yous and the remaining speech lines once, without turning chat into an on-screen alert", () => {
+    const thanks = defaultThanks();
+    thanks.follow = { enabled: true, template: "Hey {user}" };
+    thanks.raid = { enabled: false, template: "Welcome {user} raiders" };
+    thanks.redemption = { enabled: true, template: "Thanks for spending points, {user}!" };
+    const tts = {
+      ...DEFAULT_BUILTIN_TTS,
+      events: true,
+      eventKinds: ["stream-online", "redemption", "follow"],
+      templates: {
+        ...DEFAULT_BUILTIN_TTS.templates,
+        "stream-online": "We are live.",
+        redemption: "{name} redeemed {message}.",
+      },
+      triggerPlatforms: {
+        ...DEFAULT_BUILTIN_TTS.triggerPlatforms,
+        "stream-online": { twitch: true, youtube: false, kick: false },
+      },
+    };
+    const once = migrateReactions(defaultAlertsFile(), tts, thanks);
+    expect(once.migratedReactions).toBe(true);
+    expect(once.alerts.find((alert) => alert.kind === "follow")).toMatchObject({
+      enabled: false,
+      chat: true,
+      chatTemplate: "Hey {user}",
+    });
+    expect(once.alerts.find((alert) => alert.kind === "raid")).toMatchObject({
+      chat: false,
+      chatTemplate: "Welcome {user} raiders",
+    });
+    expect(once.alerts.find((alert) => alert.kind === "stream.online")).toMatchObject({
+      enabled: true,
+      speak: true,
+      speakTemplate: "We are live.",
+      platforms: { twitch: true, youtube: false, kick: false },
+    });
+    expect(once.alerts.find((alert) => alert.kind === "redeem")).toMatchObject({
+      enabled: true,
+      speak: true,
+      speakTemplate: "{name} redeemed {message}.",
+      chat: true,
+      chatTemplate: "Thanks for spending points, {user}!",
+    });
+    expect(once.alerts.find((alert) => alert.kind === "stream.offline")?.enabled).toBe(false);
+    const changed = {
+      ...tts,
+      templates: { ...tts.templates, "stream-online": "CHANGED" },
+    };
+    const again = migrateReactions(once, changed, { ...thanks, follow: { enabled: false, template: "nope" } });
+    expect(again).toBe(once);
+    expect(thankYouMovedToAlerts("stream-online")).toBe(true);
+    expect(thankYouMovedToAlerts("redemption")).toBe(true);
+    expect(thankYouMovedToAlerts("follow")).toBe(true);
+    expect(chatThankMovedToAlerts("follow")).toBe(true);
+    expect(chatThankMovedToAlerts("redemption")).toBe(true);
+    expect(chatThankMovedToAlerts("superchat")).toBe(false);
+    const retired = retireMovedSpeechKinds(tts);
+    expect(retired.eventKinds).toEqual([]);
+    expect(retired.events).toBe(false);
+    expect(retireMovedSpeechKinds(retired)).toBe(retired);
+  });
+
+  it("matches tip, kick, milestone, and stream start and end alerts", () => {
+    const file = defaultAlertsFile();
+    const arm = (kind: string) => ({ ...file.alerts.find((alert) => alert.kind === kind)!, enabled: true });
+    const tip = { ...sampleAlertEvent("tip"), test: false };
+    expect(tip.kind).toBe("tip");
+    expect(tip.platform).toBe("donation");
+    expect(alertMatches(arm("tip"), tip)).toBe(true);
+    expect(alertMatches({ ...arm("tip"), minAmount: 10 }, { ...tip, amount: { minor: 100, currency: "USD", display: "1.00 USD" } })).toBe(false);
+    const kicks = { ...sampleAlertEvent("kicks"), test: false };
+    expect(alertMatches(arm("kicks"), kicks)).toBe(true);
+    expect(alertMatches(arm("kicks"), { ...kicks, platform: "twitch" })).toBe(false);
+    const milestone = { ...sampleAlertEvent("milestone"), test: false };
+    expect(alertMatches(arm("milestone"), milestone)).toBe(true);
+    expect(alertMatches(arm("milestone"), { ...milestone, platform: "twitch" })).toBe(false);
+    expect(alertMatches(arm("stream.online"), { ...sampleAlertEvent("stream.online"), test: false })).toBe(true);
+    expect(alertMatches(arm("stream.offline"), { ...sampleAlertEvent("stream.offline"), test: false })).toBe(true);
+    const chatOnly = { ...arm("follow"), enabled: false, chat: true };
+    expect(alertMatches(chatOnly, { ...sampleAlertEvent("follow"), test: false })).toBe(true);
+    const subs = alertSubscriptions({
+      ...file,
+      alerts: file.alerts.map((alert) => alert.kind === "tip" || alert.kind === "stream.online" ? { ...alert, enabled: true } : alert),
+    });
+    expect(subs.tip).toBe(true);
+    expect(subs.stream).toBe(true);
+    expect(eventFromChatMessage(line({ platform: "youtube", noticeKind: "milestone", plainText: "12 months" }))?.kind).toBe("milestone");
+    expect(eventFromChatMessage(line({ noticeKind: "stream-online", plainText: "Evening stream" }))?.kind).toBe("stream.online");
+    expect(eventFromChatMessage(line({ noticeKind: "stream-offline", plainText: "Stream ended" }))?.kind).toBe("stream.offline");
+    const redeem = eventFromChatMessage(line({ noticeKind: "redemption", notice: "Hydrate", amount: "50 pts", plainText: "Ace redeemed Hydrate" }));
+    expect(redeem?.kind).toBe("redeem");
+    expect(redeem?.text).toBe("50 pts");
+  });
 });
 
 describe("raid and shared-chat guards", () => {
@@ -193,5 +295,38 @@ describe("playback lock", () => {
     })();
     await Promise.all([speech, alert]);
     expect(order).toEqual(["speech", "alert", "alert-speech"]);
+  });
+});
+
+describe("event reaction playback", () => {
+  it("posts a chat thank once and does not also speak when only the chat reply is on", async () => {
+    const said: string[] = [];
+    let spoken = 0;
+    let frames = 0;
+    const alerts = new EventAlerts({
+      dir: tempDir("cleric-alert-chat-"),
+      media: {} as AlertMedia,
+      lock: new PresentationLock(),
+      speech: { offer: () => { spoken += 1; return { ok: true }; } },
+      holdClip: () => "",
+      registerClips: () => undefined,
+      broadcast: () => { frames += 1; },
+      overlayCount: () => 1,
+      say: (_platform, text) => said.push(text),
+      log: { info() {}, error() {} },
+    });
+    const file = defaultAlertsFile();
+    await alerts.save({
+      ...file,
+      migratedReactions: true,
+      alerts: file.alerts.map((alert) => alert.kind === "follow" ? { ...alert, enabled: false, chat: true, chatTemplate: "Hey {user}" } : alert),
+    });
+    expect(chatThankMovedToAlerts("follow")).toBe(true);
+    expect(thankYouMovedToAlerts("follow")).toBe(true);
+    alerts.offer({ ...sampleAlertEvent("follow"), test: false });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(said).toEqual(["Hey Test"]);
+    expect(spoken).toBe(0);
+    expect(frames).toBe(0);
   });
 });

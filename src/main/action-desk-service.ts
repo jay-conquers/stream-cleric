@@ -28,6 +28,7 @@ import { loadBotLink } from "./bot-link";
 import { RemoteBot } from "./bot-remote";
 import { readChatSoundFile } from "./chat-sound-file";
 import { loadKickRelay } from "./kick/files";
+import type { StreamEvent } from "../shared/stream-event";
 
 export interface ActionDeskDeps {
   dir: () => string;
@@ -50,6 +51,9 @@ export interface ActionDeskDeps {
   emitActions: (screen: ActionsScreen) => void;
   resyncLive: () => void;
   kickRelayUrl: () => string;
+  /** Tip alerts play even when custom actions are off. */
+  onAlert?: (event: StreamEvent) => void;
+  tipAlerts?: () => boolean;
 }
 
 export class ActionDeskService {
@@ -336,9 +340,14 @@ export class ActionDeskService {
       dir,
       relayUrl: () => readBrandEnv("KICK_RELAY_URL")?.trim() || this.deps.kickRelayUrl(),
       relaySecret: () => loadKickRelay(dir, this.deps.files).secret,
-      actionsEnabled: () => actionsAreEnabled(dir, this.deps.files),
+      actionsEnabled: () => actionsAreEnabled(dir, this.deps.files) || this.deps.tipAlerts?.() === true,
       files: this.deps.files,
       onTip: (event) => {
+        try {
+          this.deps.onAlert?.(event);
+        } catch (err) {
+          this.deps.log.error("tip alert failed", { message: redactError(err) });
+        }
         this.actionRunner().offerStream(event);
         this.tips?.sync();
       },

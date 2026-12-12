@@ -1,8 +1,7 @@
 import { api } from "../api";
-import { brand } from "../../shared/brand";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { BotSnapshot } from "../../shared/api";
-import type { ShoutoutSettings, ThanksSettings } from "../../shared/bot-model";
+import type { ShoutoutSettings } from "../../shared/bot-model";
 import { defaultShoutoutClips, type ClipChoice, type ClipPlayerPreference, type ShoutoutClipSettings } from "../../shared/shoutout-play";
 import { CheckRow } from "./CheckRow";
 import { OverlayJump, type OverlayFocus } from "./OverlayJump";
@@ -176,16 +175,6 @@ export function BlockedWords({
   );
 }
 
-const THANK_ROWS: { key: keyof ThanksSettings; label: string }[] = [
-  { key: "follow", label: "Follow" },
-  { key: "sub", label: "Subscription" },
-  { key: "resub", label: "Resubscription" },
-  { key: "subgift", label: "Gifted sub" },
-  { key: "cheer", label: "Cheer" },
-  { key: "raid", label: "Raid" },
-  { key: "redemption", label: "Channel point redeem" },
-];
-
 type Run = (work: () => Promise<BotSnapshot>) => Promise<boolean>;
 
 function QuoteDraft({ busy, onAdd }: { busy: boolean; onAdd: (text: string) => Promise<boolean> }) {
@@ -349,24 +338,13 @@ export function BotLibrary(props: {
   setShoutout: Dispatch<SetStateAction<ShoutoutSettings>>;
   quoteImport: string;
   setQuoteImport: Dispatch<SetStateAction<string>>;
-  thanks: ThanksSettings;
-  setThanks: Dispatch<SetStateAction<ThanksSettings>>;
   blockedWords: readonly BlockedWord[];
+  onOpenEvents?: () => void;
   filtersReady: boolean;
   enabledIds?: readonly string[];
   onOpenOverlay?: (focus: OverlayFocus) => void;
 }) {
-  const { state, busy, run, setError, shoutout, setShoutout, quoteImport, setQuoteImport, thanks, setThanks, blockedWords, filtersReady, onOpenOverlay } = props;
-  const thankFocus = useRef<HTMLInputElement | null>(null);
-  function insertThank(token: string): void {
-    const input = thankFocus.current;
-    const key = (input?.dataset.thank as keyof ThanksSettings | undefined) ?? "follow";
-    const current = thanks[key].template;
-    const start = input?.dataset.thank === key ? input.selectionStart ?? current.length : current.length;
-    const end = input?.dataset.thank === key ? input.selectionEnd ?? start : start;
-    const template = `${current.slice(0, start)}${token}${current.slice(end)}`;
-    setThanks({ ...thanks, [key]: { ...thanks[key], template } });
-  }
+  const { state, busy, run, setError, shoutout, setShoutout, quoteImport, setQuoteImport, blockedWords, filtersReady, onOpenOverlay } = props;
   const enabled = props.enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const showTwitch = enabled.includes("twitch");
   return (
@@ -459,42 +437,16 @@ export function BotLibrary(props: {
         </details>
       </section>
 
-      <section className="bot-card">
+      <section className="bot-card" data-testid="thank-viewers-link">
         <h3>Thank viewers in chat</h3>
         <p className="form-note">
-          Off until you turn one on. The bot account posts the line when that notice is shown in chat. A hidden notice, or a duplicate {brand.displayName} already dropped, does not get a thank-you. Gifted subs from the same person a few seconds apart become one line.
+          Each event's chat reply is set with its alert, under Events → Alerts. Lines you already saved were copied there. A hidden notice still does not get a thank-you.
         </p>
-        {THANK_ROWS.map((row) => (
-          <div key={row.key}>
-            <CheckRow
-              checked={thanks[row.key].enabled}
-              disabled={busy}
-              onChange={(enabled) => setThanks({ ...thanks, [row.key]: { ...thanks[row.key], enabled } })}
-            >
-              {row.label}
-            </CheckRow>
-            <label>
-              {row.label} line
-              <input
-                data-thank={row.key}
-                value={thanks[row.key].template}
-                onFocus={(event) => {
-                  thankFocus.current = event.currentTarget;
-                }}
-                onChange={(event) => setThanks({ ...thanks, [row.key]: { ...thanks[row.key], template: event.target.value } })}
-              />
-            </label>
-          </div>
-        ))}
-        <div className="tts-actions">
-          <span>Insert</span>
-          <button type="button" className="ghost" onMouseDown={(event) => event.preventDefault()} onClick={() => insertThank("{user}")}>name</button>
-          <button type="button" className="ghost" onMouseDown={(event) => event.preventDefault()} onClick={() => insertThank("{amount}")}>amount</button>
-          <button type="button" className="ghost" onMouseDown={(event) => event.preventDefault()} onClick={() => insertThank("{count}")}>count</button>
-        </div>
-        <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.botSaveExtras({ thanks }))}>
-          Save thank-yous
-        </button>
+        {props.onOpenEvents ? (
+          <button type="button" className="ghost" onClick={props.onOpenEvents}>
+            Open Events → Alerts
+          </button>
+        ) : null}
       </section>
 
       <section className="bot-card">

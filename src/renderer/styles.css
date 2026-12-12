@@ -201,6 +201,24 @@ img { max-width: 100%; }
 /* Polls sits on this row. The tighter padding keeps a status sentence readable beside it at 900px. */
 .top-actions .text-button { padding: 6px 8px; }
 .desk-sub .text-button { padding: 6px 4px; }
+.events-page {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 14px 16px 12px;
+}
+.events-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.events-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 12px;
+}
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; grid-area: brand; }
 .brand svg, .brand img { width: 26px; height: 26px; display: block; flex: none; object-fit: contain; }
 .brand-copy { min-width: 0; }

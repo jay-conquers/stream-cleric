@@ -1,6 +1,6 @@
 # Alerts
 
-Alerts is a page under On stream. Each stream event has one alert. It stays off until you turn it on. The page is the only place that sets the on-screen line and the spoken line for that event.
+Alerts is a page under On stream → Events. Each stream event has one alert. It stays off until you turn it on. The page is the only place that sets the on-screen line, the spoken line, and the chat reply for that event.
 
 A follow, subscription, resubscription, gifted sub, raid, cheer, Super Chat, Super Sticker, YouTube membership, gifted membership, Kick follow or sub, Hype Train start, Hype Train record, goal start, goal reached, or charity donation can show text, a picture or video, and a separate sound. Gif and webm are pictures and video. Fade in and out starts on. The words use the Alerts font on the Overlay page. The app does not ship art, a font, or a sound.
 
@@ -12,6 +12,6 @@ Hype Train, goals, and charity need a Twitch login that includes those permissio
 
 **Send test alert** plays the alert you are editing. Save writes it.
 
-If you already had thank-you lines for a follow, sub, resub, gift, raid, cheer, or Super Chat, those lines were copied onto the matching alert and that alert was turned on. Later edits stay on the Alerts page. Stream start, stream end, and a channel-point redeem that is set to Read with TTS stay on the Speech page.
+If you already had thank-you lines for a follow, sub, resub, gift, raid, cheer, or Super Chat, those lines were copied onto the matching alert and that alert was turned on. Stream start, stream end, and a channel-point redeem that was read aloud were copied the same way. A chat thank-you that was already on was copied onto that event's chat reply and turned off in the bot, so it is not posted twice. Later edits stay on Events → Alerts.
 
 The OBS browser source stays `http://127.0.0.1:4777/overlay`. Alerts play on that page, full canvas, with chat and speech.
