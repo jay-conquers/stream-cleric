@@ -1347,6 +1347,16 @@ label.check-row {
     gap: 8px 16px;
   }
 }
+/*
+  Stream info is wider than the old Channel label. A single status pill still
+  shares the main row at 900px, so the tabs give that sentence the room back.
+  The 14px window inset stays, so the settings button and the sub row still meet.
+*/
+@media (max-width: 1040px) {
+  .topbar-main { gap: 8px; }
+  .top-actions { gap: 2px; }
+  .top-actions .text-button { padding: 6px 4px; }
+}
 @media (max-width: 920px) {
   .scope-list li { grid-template-columns: 1fr; }
   .scope-list code { white-space: normal; }
