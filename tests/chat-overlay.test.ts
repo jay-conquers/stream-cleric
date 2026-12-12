@@ -15,6 +15,9 @@ import {
   chatFlow,
   defaultChatOverlayFile,
   legacyChatBox,
+  normalizeChatOverlayFile,
+  normalizePreset,
+  overlayAuthorIdentity,
   projectChatOverlay,
   resolvePreset,
   type ChatOverlayStyle,
@@ -160,6 +163,92 @@ describe("chat overlay renderer", () => {
     const noBadges = projectChatOverlay([message({ id: "n", plainText: "hi" })], { ...style, showBadges: false }, now);
     expect(noBadges[0]?.badges).toEqual([]);
   });
+
+  it("matches hidden users with or without a leading @, in any case", () => {
+    const hidden = { ...style, hideCommands: false, hiddenUsers: ["@JayConquers250"] };
+    const lines = [
+      message({ id: "at-name", platform: "youtube", username: "@JayConquers250", displayName: "@JayConquers250", plainText: "from the handle" }),
+      message({ id: "bare-name", platform: "youtube", username: "jayconquers250", displayName: "Jay Conquers", plainText: "stored without the sign" }),
+      message({ id: "display-at", platform: "youtube", username: "channel", displayName: "@@JayConquers250", plainText: "display handle" }),
+      message({ id: "viewer", platform: "youtube", username: "ada", displayName: "Ada", plainText: "still here" }),
+    ];
+    const projected = projectChatOverlay(lines, hidden, now);
+    expect(projected.map((line) => line.id)).toEqual(["viewer"]);
+    expect(lines.map((line) => line.id)).toEqual(["at-name", "bare-name", "display-at", "viewer"]);
+
+    const saved = normalizePreset({ id: "default", hiddenUsers: ["@JayConquers250", "jayconquers250", "  @NightBot  "] });
+    expect(saved?.hiddenUsers).toEqual(["jayconquers250", "nightbot"]);
+  });
+
+  it("hides the broadcaster on the overlay and leaves older presets off", () => {
+    const channelId = "UC1234567890123456789012";
+    const identity = overlayAuthorIdentity({
+      twitchUserId: "4242",
+      youtubeChannelId: channelId,
+      youtubeAccountChannelId: ` ${channelId} `,
+      extraIds: ["4242"],
+    });
+    expect(identity.ids).toEqual(["4242", channelId]);
+    expect(normalizeChatOverlayFile({ presets: [{ id: "default", name: "Main" }] }).presets[0]?.hideOwnMessages).toBe(false);
+    expect(defaultChatOverlayFile().presets.every((preset) => preset.hideOwnMessages === false)).toBe(true);
+
+    const own = [
+      message({
+        id: "twitch-badge",
+        username: "brandnew",
+        displayName: "Brand New",
+        authorId: "9999",
+        plainText: "renamed host",
+        badges: [{ kind: "broadcaster", label: "HOST", set: "broadcaster", version: "1" }],
+      }),
+      message({
+        id: "twitch-account",
+        username: "brandnew",
+        displayName: "Brand New",
+        authorId: "4242",
+        plainText: "bot post as the channel",
+        badges: [],
+      }),
+      message({
+        id: "youtube-badge",
+        platform: "youtube",
+        username: "New Handle",
+        displayName: "New Handle",
+        authorId: "UCsomeoneelse000000000000",
+        plainText: "owner after a rename",
+        badges: [{ kind: "owner", label: "OWNER" }],
+      }),
+      message({
+        id: "youtube-account",
+        platform: "youtube",
+        username: "New Handle",
+        displayName: "New Handle",
+        authorId: channelId,
+        plainText: "posted as the channel",
+        badges: [],
+      }),
+      message({
+        id: "old-name",
+        username: "oldhandle",
+        displayName: "Old Handle",
+        authorId: "77",
+        plainText: "someone else took the old name",
+        badges: [],
+      }),
+    ];
+    const open = projectChatOverlay(own, { ...style, hideCommands: false, hiddenUsers: [] }, now, undefined, undefined, identity);
+    expect(open.map((line) => line.id)).toEqual(["twitch-badge", "twitch-account", "youtube-badge", "youtube-account", "old-name"]);
+
+    const hidden = projectChatOverlay(own, { ...style, hideCommands: false, hiddenUsers: [], hideOwnMessages: true }, now, undefined, undefined, identity);
+    expect(hidden.map((line) => line.id)).toEqual(["old-name"]);
+    expect(own.map((line) => line.plainText)).toEqual([
+      "renamed host",
+      "bot post as the channel",
+      "owner after a rename",
+      "posted as the channel",
+      "someone else took the old name",
+    ]);
+  });
 });
 
 describe("chat overlay page handshake", () => {
@@ -224,6 +313,101 @@ describe("chat overlay socket", () => {
       ws.addEventListener("error", () => reject(new Error("overlay socket failed")));
     });
     expect(frames.some((frame) => frame.type === "hello" && frame.overlayHash === engine.overlayHash)).toBe(true);
+    ws.close();
+  });
+
+  it("drops @ handles and the broadcaster from the overlay socket while the chat bus keeps them", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-hide-"));
+    dirs.push(dir);
+    const bus = new ChatBus();
+    const server = new OverlayServer(() => bus.messages, new Logger(null));
+    servers.push(server);
+    const port = await server.start(0);
+    const ctx = fakeContext(dir, bus, server);
+    const channelId = "UC1234567890123456789012";
+    ctx.auth = {
+      state: () => ({
+        loggedIn: true,
+        login: "brandnew",
+        userId: "4242",
+        scopes: [],
+        missingScopes: [],
+        clientIdSet: true,
+      }),
+    } as unknown as AppContext["auth"];
+    await ctx.settings.update({
+      youtubeChannelId: channelId,
+      platforms: { confirmed: true, enabled: ["twitch", "youtube"], kickAcknowledged: false },
+    });
+    const engine = new ChatOverlayEngine(ctx);
+    engines.push(engine);
+    await engine.start();
+    await engine.savePreset({ id: "default", hideCommands: false, hideOwnMessages: true, hiddenUsers: ["@JayConquers250"] });
+
+    bus.push(message({ id: "viewer", plainText: "hello", timestamp: Date.now() }));
+    bus.push(message({
+      id: "handle",
+      platform: "youtube",
+      username: "@JayConquers250",
+      displayName: "@JayConquers250",
+      plainText: "hidden handle",
+      timestamp: Date.now(),
+    }));
+    bus.push(message({
+      id: "host",
+      username: "brandnew",
+      displayName: "Brand New",
+      authorId: "9999",
+      plainText: "renamed host",
+      badges: [{ kind: "broadcaster", label: "HOST", set: "broadcaster", version: "1" }],
+      timestamp: Date.now(),
+    }));
+    bus.push(message({
+      id: "bot",
+      username: "brandnew",
+      displayName: "Brand New",
+      authorId: "4242",
+      plainText: "channel bot",
+      badges: [],
+      timestamp: Date.now(),
+    }));
+    bus.push(message({
+      id: "owner",
+      platform: "youtube",
+      username: "New Handle",
+      displayName: "New Handle",
+      authorId: "UCsomeoneelse000000000000",
+      plainText: "owner line",
+      badges: [{ kind: "owner", label: "OWNER" }],
+      timestamp: Date.now(),
+    }));
+    bus.push(message({
+      id: "channel",
+      platform: "youtube",
+      username: "New Handle",
+      displayName: "New Handle",
+      authorId: channelId,
+      plainText: "channel line",
+      badges: [],
+      timestamp: Date.now(),
+    }));
+
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/overlay-chat?preset=default`);
+    const frames: { type?: string; lines?: { id: string }[] }[] = [];
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("overlay socket timed out")), 4000);
+      ws.addEventListener("message", (event) => {
+        frames.push(JSON.parse(String(event.data)) as { type?: string; lines?: { id: string }[] });
+        const frame = frames.find((item) => item.type === "chat-frame" && item.lines?.some((line) => line.id === "viewer"));
+        if (!frame) return;
+        clearTimeout(timer);
+        resolve();
+      });
+      ws.addEventListener("error", () => reject(new Error("overlay socket failed")));
+    });
+    const frame = frames.find((item) => item.type === "chat-frame" && item.lines?.some((line) => line.id === "viewer"));
+    expect(frame?.lines?.map((line) => line.id)).toEqual(["viewer"]);
+    expect(bus.messages.map((item) => item.id)).toEqual(["viewer", "handle", "host", "bot", "owner", "channel"]);
     ws.close();
   });
 

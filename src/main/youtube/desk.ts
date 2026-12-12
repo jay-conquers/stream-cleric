@@ -28,6 +28,11 @@ export type { YoutubeDeskState };
 
 const desks = new Map<string, YoutubeDesk>();
 
+/** The desk already opened for this folder, without creating one. */
+export function existingYoutubeDesk(dir: string): YoutubeDesk | null {
+  return desks.get(dir) ?? null;
+}
+
 export function youtubeDesk(dir: string, deps?: { log?: Logger; fetchImpl?: typeof fetch }): YoutubeDesk {
   const existing = desks.get(dir);
   if (existing) {

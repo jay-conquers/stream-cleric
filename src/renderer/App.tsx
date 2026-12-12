@@ -2,7 +2,7 @@ import { allows, api } from "./api";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applyDocumentTheme } from "./appearance";
 import type { ChatOverlayFile } from "../shared/chat-overlay";
-import { defaultChatOverlayFile } from "../shared/chat-overlay";
+import { defaultChatOverlayFile, overlayAuthorIdentity } from "../shared/chat-overlay";
 import type { RedeemSnapshot } from "../shared/redeems";
 import type { KickDeskState } from "../shared/kick/desk-state";
 import type { YoutubeDeskState } from "../shared/youtube/desk-state";
@@ -534,6 +534,11 @@ export function App() {
             setSettings({ ...settings, chatAlert });
             void api()?.updateSettings({ chatAlert });
           }}
+          authorIdentity={overlayAuthorIdentity({
+            twitchUserId: auth.userId,
+            youtubeChannelId: settings.youtubeChannelId,
+            youtubeAccountChannelId: status.youtube.accountChannelId || youtubeDesk?.channelId,
+          })}
         />
       ) : shownView === "tts" ? (
         <TtsView enabledIds={enabledIds} />

@@ -47,6 +47,11 @@ export interface ChatOverlayStyle {
   showBadges: boolean;
   hiddenUsers: string[];
   hideCommands: boolean;
+  /**
+   * Drop the connected broadcaster's lines from this overlay only.
+   * Missing on older presets, which stay off.
+   */
+  hideOwnMessages: boolean;
   box: ChatBox;
 }
 
@@ -125,6 +130,7 @@ export function defaultPreset(id = "default"): ChatOverlayStyle {
     showBadges: true,
     hiddenUsers: [...DEFAULT_HIDDEN_USERS],
     hideCommands: true,
+    hideOwnMessages: false,
     box: vertical
       ? { preset: "left-column", sizePercent: 78, marginPercent: 0, x: 0, y: 0, width: 78, height: 100, unit: "percent" }
       : { preset: "right-column", sizePercent: 15, marginPercent: 0, x: 85, y: 0, width: 15, height: 100, unit: "percent" },
@@ -215,6 +221,7 @@ export function normalizePreset(value: unknown, base?: ChatOverlayStyle): ChatOv
     showBadges: typeof row.showBadges === "boolean" ? row.showBadges : seed.showBadges,
     hiddenUsers: normalizeUsers(row.hiddenUsers, seed.hiddenUsers),
     hideCommands: typeof row.hideCommands === "boolean" ? row.hideCommands : seed.hideCommands,
+    hideOwnMessages: typeof row.hideOwnMessages === "boolean" ? row.hideOwnMessages : seed.hideOwnMessages,
     box: normalizeChatBox(
       row.box,
       row.box
@@ -321,22 +328,66 @@ export function overlayTextShadow(style: ChatOverlayStyle): string {
   return parts.join(", ") || "none";
 }
 
-/** Lines the overlay should paint. Deleted, hidden, expired, and command lines are already gone. */
+/**
+ * Connected Twitch user ids and YouTube channel ids.
+ * Handles are not included: a rename must not bring the broadcaster back.
+ */
+export interface OverlayAuthorIdentity {
+  ids: readonly string[];
+}
+
+/** Ids the overlay can use without reading a chat name. */
+export interface OverlayAuthorSources {
+  /** Signed-in Twitch account. Stays the same when the login changes. */
+  twitchUserId?: string | null;
+  /** Saved YouTube channel id, shaped like UC…. */
+  youtubeChannelId?: string | null;
+  /** YouTube account that posts and moderates. */
+  youtubeAccountChannelId?: string | null;
+  /** Broadcaster id and channel id remembered by the bot. */
+  extraIds?: readonly (string | null | undefined)[];
+}
+
+export function overlayAuthorIdentity(sources: OverlayAuthorSources = {}): OverlayAuthorIdentity {
+  const ids: string[] = [];
+  const add = (value: string | null | undefined) => {
+    const id = value?.trim() ?? "";
+    if (!id || ids.includes(id)) return;
+    ids.push(id);
+  };
+  add(sources.twitchUserId);
+  add(sources.youtubeChannelId);
+  add(sources.youtubeAccountChannelId);
+  for (const id of sources.extraIds ?? []) add(id);
+  return { ids };
+}
+
+/**
+ * Handle key for the hidden-user list.
+ * Leading @ signs are ignored and the rest is lowercased, so `@Jay` and `jay` are the same person.
+ */
+export function overlayUserKey(name: string): string {
+  return name.trim().toLowerCase().replace(/^@+/, "");
+}
+
+/** Lines the overlay should paint. The in-app chat list is separate and is not filtered here. */
 export function projectChatOverlay(
   messages: readonly ChatMessage[],
   style: ChatOverlayStyle,
   now = Date.now(),
   badgeUrl?: (badge: ChatBadge) => string | null,
   emoteUrl?: (url: string) => string | null,
+  identity?: OverlayAuthorIdentity,
 ): OverlayLine[] {
-  const hidden = new Set(style.hiddenUsers.map((name) => name.trim().toLowerCase()).filter(Boolean));
+  const hidden = new Set(style.hiddenUsers.map((name) => overlayUserKey(name)).filter(Boolean));
   const life = style.lifetimeSeconds > 0 ? style.lifetimeSeconds * 1000 : 0;
   const fadeMs = 700;
   const kept: { message: ChatMessage; opacity: number }[] = [];
   for (const message of messages) {
     if (message.deleted || message.deskOnly) continue;
-    const names = [message.username, message.displayName].map((name) => name.trim().toLowerCase()).filter(Boolean);
+    const names = [message.username, message.displayName].map((name) => overlayUserKey(name)).filter(Boolean);
     if (names.some((name) => hidden.has(name))) continue;
+    if (style.hideOwnMessages && isOwnOverlayAuthor(message, identity)) continue;
     if (style.hideCommands && message.plainText.trim().startsWith("!")) continue;
     let opacity = 1;
     if (life > 0) {
@@ -470,12 +521,21 @@ function readTtsBase(value: unknown): string {
   }
 }
 
+function isOwnOverlayAuthor(message: ChatMessage, identity: OverlayAuthorIdentity | undefined): boolean {
+  if (message.badges.some((badge) => badge.kind === "broadcaster" || badge.kind === "owner" || badge.set === "broadcaster")) {
+    return true;
+  }
+  const authorId = message.authorId?.trim() ?? "";
+  if (!authorId) return false;
+  return (identity?.ids ?? []).some((id) => id.trim() === authorId);
+}
+
 function normalizeUsers(value: unknown, fallback: string[]): string[] {
   if (!Array.isArray(value)) return [...fallback];
   const out: string[] = [];
   for (const item of value) {
     if (typeof item !== "string") continue;
-    const name = item.trim().toLowerCase().replace(/^@/, "").slice(0, 40);
+    const name = overlayUserKey(item).slice(0, 40);
     if (name.length < 2 || !/^[\p{L}\p{N}_ .-]+$/u.test(name)) continue;
     if (!out.includes(name)) out.push(name);
     if (out.length >= 80) break;

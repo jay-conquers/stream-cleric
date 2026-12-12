@@ -1,11 +1,13 @@
 /**
  * Clip player for the alerts page. The page receives a local id, never a signed URL.
  * Clean video falls back to Twitch's embed when the file will not play.
- * Loudness is measured while the clip plays. If that graph cannot be built, the
- * clip still starts at the shoutout slider.
+ * Each clip is measured once. That gain stays for the whole clip.
+ * If the file cannot be read, the clip still plays at unity gain, then the slider,
+ * with the limiter left in place. If the audio graph cannot be built, the clip
+ * plays at the slider on the element.
  */
 
-import { initialLoudness, stepLoudness, type LoudnessState } from "../shared/clip-loudness.ts";
+import { CLIP_LIMITER_CEILING_DB, cachedClipGain, loadClipGain, type ClipPcm } from "../shared/clip-loudness.ts";
 import { CLIP_SPEECH_WAIT_MS } from "../shared/presentation-lock.ts";
 import { readClipPlacement, type ClipPlacement } from "../shared/shoutout-box.ts";
 
@@ -47,8 +49,6 @@ interface ClipGraph {
   level: GainNode;
   user: GainNode;
   limiter: DynamicsCompressorNode;
-  analyser: AnalyserNode;
-  samples: Float32Array<ArrayBuffer>;
 }
 
 export function installShoutoutPlayer(options: {
@@ -86,9 +86,9 @@ export function installShoutoutPlayer(options: {
   let graph: ClipGraph | null = null;
   let graphFailed = false;
   let graphPending = false;
-  let loudness: LoudnessState = initialLoudness();
-  let tickHandle = 0;
-  let lastTick = 0;
+  let levelToken = 0;
+  let clipUrl = "";
+  let clipSlug = "";
   const waiting: QueuedPlay[] = [];
 
   function setVolume(next: number): void {
@@ -132,30 +132,50 @@ export function installShoutoutPlayer(options: {
     stage.style.display = window.__layoutShoutoutHidden ? "none" : "block";
   }
 
-  function stopTick(): void {
-    cancelAnimationFrame(tickHandle);
-    tickHandle = 0;
-    lastTick = 0;
+  function clipKeys(): string[] {
+    const keys: string[] = [];
+    if (clipSlug) keys.push(`slug:${clipSlug}`);
+    if (clipUrl) keys.push(`url:${clipUrl}`);
+    return keys;
   }
 
-  function startTick(): void {
-    if (tickHandle || !graph) return;
-    const loop = (now: number) => {
-      tickHandle = requestAnimationFrame(loop);
-      const current = graph;
-      if (!current || !normalize || !playing) return;
-      const dt = lastTick ? Math.min(0.25, (now - lastTick) / 1000) : 0.05;
-      lastTick = now;
-      try {
-        current.analyser.getFloatTimeDomainData(current.samples);
-        loudness = stepLoudness(loudness, current.samples, dt);
-        current.level.gain.value = loudness.gain;
-      } catch {
-        current.level.gain.value = 1;
-        stopTick();
-      }
-    };
-    tickHandle = requestAnimationFrame(loop);
+  function applyGain(gain: number, request: number): void {
+    if (request !== levelToken || !graph || !normalize) return;
+    try {
+      graph.level.gain.value = Number.isFinite(gain) && gain > 0 ? gain : 1;
+    } catch {
+      // The graph was closed while the clip was being measured.
+    }
+  }
+
+  async function readClipPcm(url: string, context: AudioContext): Promise<ClipPcm> {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Clip audio could not be read.");
+    const bytes = await response.arrayBuffer();
+    const audio = await context.decodeAudioData(bytes.slice(0));
+    const channels: Float32Array[] = [];
+    for (let index = 0; index < audio.numberOfChannels; index += 1) {
+      channels.push(Float32Array.from(audio.getChannelData(index)));
+    }
+    if (channels.length === 0 || !(audio.sampleRate > 0)) throw new Error("Clip audio was empty.");
+    return { sampleRate: audio.sampleRate, channels };
+  }
+
+  function measureClip(): void {
+    const url = clipUrl;
+    const keys = clipKeys();
+    if (!url || !graph || !normalize || keys.length === 0) return;
+    const request = ++levelToken;
+    const known = cachedClipGain(keys);
+    if (known !== undefined) {
+      graph.level.gain.value = known;
+      return;
+    }
+    graph.level.gain.value = 1;
+    const context = graph.context;
+    void loadClipGain(keys, () => readClipPcm(url, context)).then((gain) => {
+      applyGain(gain, request);
+    });
   }
 
   function routeOutput(): void {
@@ -183,37 +203,19 @@ export function installShoutoutPlayer(options: {
     let source: MediaElementAudioSourceNode | null = null;
     try {
       source = context.createMediaElementSource(video);
-      const shelf = context.createBiquadFilter();
-      shelf.type = "highshelf";
-      shelf.frequency.value = 1500;
-      shelf.gain.value = 4;
-      const highpass = context.createBiquadFilter();
-      highpass.type = "highpass";
-      highpass.frequency.value = 60;
-      highpass.Q.value = 0.5;
-      const analyser = context.createAnalyser();
-      analyser.fftSize = 2048;
-      analyser.smoothingTimeConstant = 0;
-      const mute = context.createGain();
-      mute.gain.value = 0;
-      source.connect(shelf);
-      shelf.connect(highpass);
-      highpass.connect(analyser);
-      analyser.connect(mute);
-      mute.connect(context.destination);
       const level = context.createGain();
       level.gain.value = 1;
       const user = context.createGain();
       user.gain.value = volume;
       const limiter = context.createDynamicsCompressor();
-      limiter.threshold.value = -1.5;
+      limiter.threshold.value = CLIP_LIMITER_CEILING_DB;
       limiter.knee.value = 0;
       limiter.ratio.value = 20;
       limiter.attack.value = 0.003;
       limiter.release.value = 0.2;
       source.connect(level);
       level.connect(user);
-      graph = { context, level, user, limiter, analyser, samples: new Float32Array(analyser.fftSize) };
+      graph = { context, level, user, limiter };
       routeOutput();
       video.volume = 1;
       return graph;
@@ -270,10 +272,9 @@ export function installShoutoutPlayer(options: {
       }
       const built = finishGraph(context);
       if (built && playing && normalize && video.style.display !== "none") {
-        loudness = initialLoudness();
         built.level.gain.value = 1;
         built.user.gain.value = volume;
-        startTick();
+        measureClip();
       }
     }).catch(() => {
       graphPending = false;
@@ -285,8 +286,8 @@ export function installShoutoutPlayer(options: {
   }
 
   function armAudio(): void {
-    loudness = initialLoudness();
     if (!normalize) {
+      levelToken += 1;
       if (graph) {
         graph.level.gain.value = 1;
         graph.user.gain.value = volume;
@@ -295,7 +296,6 @@ export function installShoutoutPlayer(options: {
       } else {
         video.volume = volume;
       }
-      stopTick();
       return;
     }
     const current = ensureGraph();
@@ -307,12 +307,14 @@ export function installShoutoutPlayer(options: {
     current.user.gain.value = volume;
     video.volume = 1;
     routeOutput();
-    startTick();
+    measureClip();
   }
 
   function conceal(): void {
     clearTimeout(endTimer);
-    stopTick();
+    levelToken += 1;
+    clipUrl = "";
+    clipSlug = "";
     video.onended = null;
     video.onerror = null;
     video.pause();
@@ -343,7 +345,7 @@ export function installShoutoutPlayer(options: {
   }
 
   function showEmbed(message: PlayMessage, mine: number, id: string): void {
-    stopTick();
+    levelToken += 1;
     const slug = typeof message.slug === "string" ? message.slug : "";
     if (!slug) {
       postDone(id);
@@ -380,7 +382,7 @@ export function installShoutoutPlayer(options: {
     const mine = ++token;
     const id = typeof message.id === "string" ? message.id : "";
     clearTimeout(endTimer);
-    stopTick();
+    levelToken += 1;
     video.onended = null;
     video.onerror = null;
     video.pause();
@@ -399,9 +401,10 @@ export function installShoutoutPlayer(options: {
       release();
     };
     if (message.mode === "video" && /^[a-f0-9]{32}$/.test(id)) {
+      clipSlug = typeof message.slug === "string" ? message.slug.trim() : "";
+      clipUrl = options.clipPrefix + id;
       frame.style.display = "none";
       video.style.display = "block";
-      armAudio();
       video.onended = finish;
       video.onerror = function () {
         video.onerror = null;
@@ -409,7 +412,8 @@ export function installShoutoutPlayer(options: {
         if (mine !== token) return;
         showEmbed(message, mine, id);
       };
-      video.src = options.clipPrefix + id;
+      video.src = clipUrl;
+      armAudio();
       reveal();
       video.play().catch(function () {
         if (mine !== token) return;
@@ -417,6 +421,8 @@ export function installShoutoutPlayer(options: {
       });
       return;
     }
+    clipUrl = "";
+    clipSlug = "";
     showEmbed(message, mine, id);
   }
 
@@ -457,11 +463,11 @@ export function installShoutoutPlayer(options: {
         const showing = playing && video.style.display !== "none";
         if (typeof message.normalize === "boolean" && message.normalize !== was && showing) armAudio();
         else if (normalize === false) {
+          levelToken += 1;
           if (graph) {
             graph.level.gain.value = 1;
             routeOutput();
           }
-          stopTick();
         }
         return true;
       }

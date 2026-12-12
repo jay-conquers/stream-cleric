@@ -85,7 +85,7 @@ export function VolumeMixer({
       >
         Level clip loudness
       </CheckRow>
-      <p className="form-note">On by default for clean video. The clip is brought to one loudness, then this slider sets how loud that is. If leveling cannot run, the clip plays at the slider. The official Twitch player can't use either.</p>
+      <p className="form-note">On by default for clean video. Each clip is measured once and held at one loudness for the whole clip, then this slider sets how loud that is. If leveling cannot run, the clip plays at the slider. The official Twitch player can't use either.</p>
     </div>
   );
 }
