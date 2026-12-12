@@ -2,6 +2,7 @@
  * Browser script for the layout shell on /overlay.
  * It moves frames. It does not start alert audio or reload the page.
  */
+import { applyPollFallbackBox } from "../shared/poll-graph.ts";
 import { applySpeechFrame } from "../shared/tts-card-style.ts";
 import { scLoadFaces, scPaint } from "./fonts.ts";
 import { paintPollCard, pollCardVisible, type PollCard } from "./poll-card.ts";
@@ -412,14 +413,7 @@ window.__layoutSpeechFrame = true;
     if (!fallback && document.body) {
       fallback = document.createElement("div");
       fallback.id = "poll-fallback";
-      fallback.style.position = "absolute";
-      fallback.style.left = "50%";
-      fallback.style.bottom = "8%";
-      fallback.style.transform = "translateX(-50%)";
-      fallback.style.width = "680px";
-      fallback.style.maxWidth = "86%";
-      fallback.style.zIndex = "6";
-      fallback.style.pointerEvents = "none";
+      applyPollFallbackBox(fallback);
       fallback.style.display = "none";
       document.body.appendChild(fallback);
     }

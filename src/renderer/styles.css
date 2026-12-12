@@ -1636,7 +1636,8 @@ label.check-row {
 .poll-options { display: grid; gap: 8px; }
 .poll-option { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; }
 .poll-letter { font-weight: 700; width: 1.4em; }
-.poll-presets, .poll-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.poll-presets, .poll-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.poll-graph { display: grid; gap: 8px; }
 .poll-live { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
 .poll-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(80px, 1.4fr) auto; gap: 8px; align-items: center; }
 .poll-track { height: 10px; background: var(--line); border-radius: 99px; overflow: hidden; }

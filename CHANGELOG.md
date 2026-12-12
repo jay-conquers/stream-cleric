@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Polls is a top-level tab, next to Chat, so a poll can be started, watched, and ended without opening On stream.
+- Show real-time graph starts on, next to Start, and can be changed while a poll is running. Horizontal bars, vertical bars, or a pie chart. The overlay follows the votes, keeps the winner up for a few seconds, then hides. Uncheck the graph to hide it immediately. The choice is saved in `polls.json`. An older file still loads, with the graph on and horizontal bars.
+- A new Poll widget starts as a compact box in the bottom-left corner of the overlay. A layout that already placed one keeps that spot. With no Poll widget, the graph uses the same corner.
+
 ## 0.28.0
 
 Dec 11, 2026. The alert overlay shows whether it is connected, shoutout clips wait for speech, and the speech card has more styling controls.

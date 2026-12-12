@@ -830,6 +830,14 @@ export class RuntimeChat extends RuntimeCore {
     return this.polls.setAnnounce(on);
   }
 
+  pollsShowGraph(on: boolean) {
+    return this.polls.setShowGraph(on);
+  }
+
+  pollsGraphStyle(style: unknown) {
+    return this.polls.setGraphStyle(style);
+  }
+
   pollsRerun(id: string) {
     return this.polls.rerun(id);
   }

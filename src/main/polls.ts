@@ -94,6 +94,22 @@ export class PollService {
     return screen;
   }
 
+  setShowGraph(on: boolean): PollScreen {
+    this.session.setShowGraph(on);
+    this.catchUp();
+    this.persist();
+    this.push();
+    return this.session.screen();
+  }
+
+  setGraphStyle(style: unknown): PollScreen {
+    this.session.setGraphStyle(style);
+    this.catchUp();
+    this.persist();
+    this.push();
+    return this.session.screen();
+  }
+
   async rerun(id: string): Promise<PollScreen> {
     this.catchUp();
     const began = this.session.rerun(id, this.deps.now(), crypto.randomUUID());

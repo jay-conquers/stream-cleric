@@ -3,7 +3,15 @@
  * Twitch, YouTube, and Kick share one tally. One person, one vote, and a
  * later option replaces the earlier one. The overlay and the desk both read
  * the same result. Voter ids stay in memory and are not written down.
+ *
+ * Show real-time graph and the graph style are saved with the announce
+ * switch. A file from before those fields still loads: the graph stays on
+ * and the style stays horizontal bars, which is how the overlay already drew.
  */
+
+import { parsePollGraphStyle, type PollGraphStyle } from "./poll-graph";
+
+export type { PollGraphStyle };
 
 export const POLL_MIN_OPTIONS = 2;
 export const POLL_MAX_OPTIONS = 8;
@@ -62,6 +70,9 @@ export interface PollHistoryEntry {
 export interface PollScreen {
   announce: boolean;
   announceNote: string;
+  /** When false, /overlay draws nothing for this poll. Starts on. */
+  showGraph: boolean;
+  graphStyle: PollGraphStyle;
   active: PollView | null;
   history: PollHistoryEntry[];
 }
@@ -75,6 +86,8 @@ export interface PollCard {
   options: PollOptionView[];
   headline: string;
   total: number;
+  /** Missing means horizontal bars, so an older payload still draws. */
+  style?: PollGraphStyle;
 }
 
 interface ActivePoll {
@@ -204,6 +217,8 @@ export function resultSentence(view: Pick<PollView, "status" | "options" | "winn
 export class PollSession {
   announce = true;
   announceNote = "";
+  showGraph = true;
+  graphStyle: PollGraphStyle = "horizontal";
   history: PollHistoryEntry[] = [];
   active: ActivePoll | null = null;
   lastEndText = "";
@@ -285,10 +300,20 @@ export class PollSession {
     this.announce = on;
   }
 
+  setShowGraph(on: boolean): void {
+    this.showGraph = on;
+  }
+
+  setGraphStyle(value: unknown): void {
+    this.graphStyle = parsePollGraphStyle(value);
+  }
+
   screen(): PollScreen {
     return {
       announce: this.announce,
       announceNote: this.announceNote,
+      showGraph: this.showGraph,
+      graphStyle: this.graphStyle,
       active: this.active ? this.viewOf(this.active) : null,
       history: this.history.map((item) => ({
         ...item,
@@ -300,6 +325,7 @@ export class PollSession {
   }
 
   overlay(now: number): PollCard | null {
+    if (!this.showGraph) return null;
     if (!this.overlayOpen || !this.active || this.active.status === "cancelled") return null;
     if (this.active.status === "ended" && now >= this.active.holdUntil) return null;
     const view = this.viewOf(this.active);
@@ -311,6 +337,7 @@ export class PollSession {
       options: view.options.map((option) => ({ ...option })),
       headline: this.active.status === "ended" ? resultSentence(view) : "",
       total: view.total,
+      style: this.graphStyle,
     };
   }
 
@@ -318,11 +345,19 @@ export class PollSession {
     const row = objectOf(value);
     if (!row) return;
     if (typeof row.announce === "boolean") this.announce = row.announce;
+    if (typeof row.showGraph === "boolean") this.showGraph = row.showGraph;
+    if ("graphStyle" in row) this.graphStyle = parsePollGraphStyle(row.graphStyle);
     this.history = readHistory(row.history);
   }
 
-  file(): { version: 1; announce: boolean; history: PollHistoryEntry[] } {
-    return { version: 1, announce: this.announce, history: this.history.slice(0, POLL_HISTORY_LIMIT) };
+  file(): { version: 1; announce: boolean; showGraph: boolean; graphStyle: PollGraphStyle; history: PollHistoryEntry[] } {
+    return {
+      version: 1,
+      announce: this.announce,
+      showGraph: this.showGraph,
+      graphStyle: this.graphStyle,
+      history: this.history.slice(0, POLL_HISTORY_LIMIT),
+    };
   }
 
   private finish(now: number, status: "ended" | "cancelled"): string {

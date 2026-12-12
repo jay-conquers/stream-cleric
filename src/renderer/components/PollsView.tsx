@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { POLL_GRAPH_LABELS, POLL_GRAPH_STYLES, type PollGraphStyle } from "../../shared/poll-graph";
 import {
   POLL_MAX_OPTIONS,
   POLL_PRESETS,
@@ -24,6 +25,8 @@ export function PollsView({
   onEnd,
   onCancel,
   onAnnounce,
+  onShowGraph,
+  onGraphStyle,
   onRerun,
 }: {
   screen: PollScreen | null;
@@ -33,6 +36,8 @@ export function PollsView({
   onEnd: () => Promise<void>;
   onCancel: () => Promise<void>;
   onAnnounce: (on: boolean) => Promise<void>;
+  onShowGraph: (on: boolean) => Promise<void>;
+  onGraphStyle: (style: PollGraphStyle) => Promise<void>;
   onRerun: (id: string) => Promise<void>;
 }) {
   const [question, setQuestion] = useState("");
@@ -91,7 +96,18 @@ export function PollsView({
       {error ? <p className="banner" data-testid="poll-error">{error}</p> : null}
       {screen?.announceNote ? <p className="form-note" data-testid="poll-announce-note">{screen.announceNote}</p> : null}
 
-      {active ? <LivePoll poll={active} now={shownNow} busy={busy} onEnd={() => void run(onEnd)} onCancel={() => void run(onCancel)} /> : null}
+      {active ? (
+        <LivePoll
+          poll={active}
+          now={shownNow}
+          busy={busy}
+          screen={screen}
+          onEnd={() => void run(onEnd)}
+          onCancel={() => void run(onCancel)}
+          onShowGraph={(on) => void run(() => onShowGraph(on))}
+          onGraphStyle={(style) => void run(() => onGraphStyle(style))}
+        />
+      ) : null}
 
       <label>
         Question
@@ -179,11 +195,19 @@ export function PollsView({
         Announce in chat
       </CheckRow>
       <p className="form-note">On by default. The bot account posts one message when the poll starts and one when it ends, when a bot account is connected.</p>
-      <div className="poll-actions">
-        <button type="button" className="primary" data-testid="poll-start" disabled={busy || running || !screen} onClick={start}>
-          Start
-        </button>
-      </div>
+      {active ? (
+        <div className="poll-actions">
+          <button type="button" className="primary" data-testid="poll-start" disabled={busy || running || !screen} onClick={start}>
+            Start
+          </button>
+        </div>
+      ) : (
+        <GraphControls screen={screen} busy={busy} onShowGraph={(on) => void run(() => onShowGraph(on))} onGraphStyle={(style) => void run(() => onGraphStyle(style))}>
+          <button type="button" className="primary" data-testid="poll-start" disabled={busy || running || !screen} onClick={start}>
+            Start
+          </button>
+        </GraphControls>
+      )}
 
       {screen && screen.history.length > 0 ? (
         <div className="poll-history" data-testid="poll-history">
@@ -209,14 +233,20 @@ function LivePoll({
   poll,
   now,
   busy,
+  screen,
   onEnd,
   onCancel,
+  onShowGraph,
+  onGraphStyle,
 }: {
   poll: PollView;
   now: number;
   busy: boolean;
+  screen: PollScreen | null;
   onEnd: () => void;
   onCancel: () => void;
+  onShowGraph: (on: boolean) => void;
+  onGraphStyle: (style: PollGraphStyle) => void;
 }) {
   return (
     <div className="poll-live" data-testid="poll-live">
@@ -237,17 +267,67 @@ function LivePoll({
         </div>
       ))}
       <p className="form-note">{poll.total === 1 ? "1 vote" : `${poll.total} votes`}</p>
-      {poll.status === "running" ? (
-        <div className="poll-actions">
-          <button type="button" className="primary" data-testid="poll-end" disabled={busy} onClick={onEnd}>End poll</button>
-          <button type="button" className="ghost" data-testid="poll-cancel" disabled={busy} onClick={onCancel}>Cancel</button>
-        </div>
-      ) : null}
+      <GraphControls screen={screen} busy={busy} onShowGraph={onShowGraph} onGraphStyle={onGraphStyle}>
+        {poll.status === "running" ? (
+          <>
+            <button type="button" className="primary" data-testid="poll-end" disabled={busy} onClick={onEnd}>End poll</button>
+            <button type="button" className="ghost" data-testid="poll-cancel" disabled={busy} onClick={onCancel}>Cancel</button>
+          </>
+        ) : null}
+      </GraphControls>
       {poll.status === "running" ? (
         <p className="form-note">End poll closes voting and shows the winner. Cancel discards it and does not announce a winner.</p>
       ) : poll.status === "ended" ? (
-        <p className="form-note">The overlay keeps the winner up for a few seconds, then hides it.</p>
+        <p className="form-note">With the graph on, the overlay keeps the winner up for a few seconds, then hides it.</p>
       ) : null}
+    </div>
+  );
+}
+
+function GraphControls({
+  screen,
+  busy,
+  onShowGraph,
+  onGraphStyle,
+  children,
+}: {
+  screen: PollScreen | null;
+  busy: boolean;
+  onShowGraph: (on: boolean) => void;
+  onGraphStyle: (style: PollGraphStyle) => void;
+  children?: ReactNode;
+}) {
+  const style = screen?.graphStyle ?? "horizontal";
+  const shown = screen?.showGraph !== false;
+  return (
+    <div className="poll-graph" data-testid="poll-graph">
+      <div className="poll-actions">
+        <CheckRow
+          id="poll-show-graph"
+          checked={shown}
+          disabled={busy || !screen}
+          onChange={onShowGraph}
+        >
+          Show real-time graph
+        </CheckRow>
+        <div className="poll-presets" role="group" aria-label="Graph style" data-testid="poll-graph-style">
+          {POLL_GRAPH_STYLES.map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={style === item ? "primary" : "ghost"}
+              data-testid={`poll-style-${item}`}
+              aria-pressed={style === item}
+              disabled={busy || !screen || !shown}
+              onClick={() => onGraphStyle(item)}
+            >
+              {POLL_GRAPH_LABELS[item]}
+            </button>
+          ))}
+        </div>
+        {children}
+      </div>
+      <p className="form-note">Starts on. Horizontal bars, vertical bars, or a pie chart. The overlay follows the votes, keeps the winner up for a few seconds, then hides. Uncheck it to hide the graph, including while a poll is running.</p>
     </div>
   );
 }

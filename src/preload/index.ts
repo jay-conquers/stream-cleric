@@ -207,6 +207,8 @@ const api: StreamClericApi = {
   pollsEnd: () => invoke("app:polls-end"),
   pollsCancel: () => invoke("app:polls-cancel"),
   pollsAnnounce: (on) => invoke("app:polls-announce", on),
+  pollsShowGraph: (on) => invoke("app:polls-show-graph", on),
+  pollsGraphStyle: (style) => invoke("app:polls-graph-style", style),
   pollsRerun: (id) => invoke("app:polls-rerun", id),
 };
 

@@ -27,9 +27,11 @@ import {
   nextGoalCurrent,
   nowPlayingName,
   parsedAmount,
+  placePollWidget,
   placeWidgetBox,
   timerDisplayMs,
 } from "../src/shared/overlay-widgets";
+import { POLL_GRAPH_HEIGHT, POLL_GRAPH_MARGIN, POLL_GRAPH_WIDTH } from "../src/shared/poll-graph";
 import { OverlayCanvas } from "../src/renderer/components/OverlayCanvas";
 import type { StreamEvent } from "../src/shared/stream-event";
 import { normalizeBuiltinTts } from "../src/shared/tts-builtin";
@@ -57,6 +59,13 @@ describe("overlay widget math", () => {
     expect(addWidgetProblem("builtin.chat", 1)).toMatch(/library/);
     expect(addWidgetProblem("builtin.label", 32)).toMatch(/32/);
     expect(addWidgetProblem("builtin.label", 31)).toBeNull();
+    expect(placePollWidget({ width: 1920, height: 1080 }, [])).toEqual({
+      x: POLL_GRAPH_MARGIN,
+      y: 1080 - POLL_GRAPH_HEIGHT - POLL_GRAPH_MARGIN,
+      width: POLL_GRAPH_WIDTH,
+      height: POLL_GRAPH_HEIGHT,
+      rotation: 0,
+    });
   });
 
   it("counts goals from scrubbed amounts and resets only when the stream starts", () => {
@@ -174,6 +183,14 @@ describe("overlay library widgets", () => {
     const video = await layouts.addWidget("builtin.video");
     expect(video.layout?.widgets.find((widget) => widget.type === "builtin.video")?.settings).toEqual({
       mediaId: "", loop: true, muted: true, volume: 1,
+    });
+    const poll = await layouts.addWidget("builtin.poll");
+    expect(poll.layout?.widgets.find((widget) => widget.type === "builtin.poll")?.transform).toEqual({
+      x: POLL_GRAPH_MARGIN,
+      y: 1080 - POLL_GRAPH_HEIGHT - POLL_GRAPH_MARGIN,
+      width: POLL_GRAPH_WIDTH,
+      height: POLL_GRAPH_HEIGHT,
+      rotation: 0,
     });
     const list = await layouts.addWidget("builtin.event-list");
     expect(list.layout?.widgets.find((widget) => widget.type === "builtin.event-list")?.settings.kinds).toEqual([

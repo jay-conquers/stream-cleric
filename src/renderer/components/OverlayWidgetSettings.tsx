@@ -52,7 +52,7 @@ export function OverlayWidgetSettings({
   return (
     <div className="layout-settings">
       {widget.type === "builtin.poll" ? (
-        <p className="form-note">Shows the poll from the Polls page. Drag this box to place it. Each layout keeps its own spot, so each OBS scene can put the poll somewhere else. If this widget is not on a layout, the poll sits at the bottom center.</p>
+        <p className="form-note">Shows the poll graph from the Polls tab. Drag this box to place it, and drag a corner to resize it. A new Poll widget starts in the bottom-left corner. Each layout keeps its own spot, so each OBS scene can put the graph somewhere else. A saved spot stays where you left it. If this widget is not on a layout, the graph uses that same corner. Horizontal bars, vertical bars, and the pie chart are chosen on the Polls tab.</p>
       ) : null}
       {widget.type === "builtin.event-list" ? (
         <fieldset className="layout-kinds">

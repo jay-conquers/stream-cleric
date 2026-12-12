@@ -136,9 +136,43 @@ describe("poll votes", () => {
     const saved = new PollSession();
     saved.load({ announce: false, history: [{ ...draft, id: "h1", startedAt: 1, endedAt: 2, status: "ended", counts: [2, 0], total: 2, winnerLetters: ["A"] }] });
     expect(saved.announce).toBe(false);
+    expect(saved.showGraph).toBe(true);
+    expect(saved.graphStyle).toBe("horizontal");
     expect(saved.file().history).toHaveLength(1);
-    saved.load({ announce: false, history: [{ id: "bad" }] });
+    saved.load({ announce: false, showGraph: false, graphStyle: "pie", history: [{ id: "bad" }] });
     expect(saved.history).toEqual([]);
+    expect(saved.showGraph).toBe(false);
+    expect(saved.graphStyle).toBe("pie");
+    saved.load({ announce: true, graphStyle: "columns" });
+    expect(saved.graphStyle).toBe("horizontal");
+    expect(saved.showGraph).toBe(false);
+  });
+
+  it("hides the overlay graph when it is off, and keeps the chosen style on the card", () => {
+    const poll = new PollSession();
+    expect(poll.screen()).toMatchObject({ showGraph: true, graphStyle: "horizontal" });
+    poll.start(draft, 1_000, "graph");
+    expect(poll.overlay(1_000)).toMatchObject({ style: "horizontal", question: "Which map?", status: "running" });
+    poll.setShowGraph(false);
+    expect(poll.overlay(2_000)).toBeNull();
+    poll.cast({ platform: "twitch", userId: "1", text: "!a" });
+    expect(poll.screen().active?.total).toBe(1);
+    poll.setGraphStyle("pie");
+    expect(poll.overlay(2_000)).toBeNull();
+    poll.setShowGraph(true);
+    expect(poll.overlay(2_000)?.style).toBe("pie");
+    poll.setGraphStyle("nope");
+    expect(poll.graphStyle).toBe("horizontal");
+    poll.setGraphStyle("vertical");
+    poll.end(3_000);
+    expect(poll.overlay(3_000)?.style).toBe("vertical");
+    expect(poll.overlay(3_000)?.status).toBe("ended");
+    poll.setShowGraph(false);
+    expect(poll.overlay(3_000)).toBeNull();
+    poll.setShowGraph(true);
+    expect(poll.overlay(3_000)?.headline).toMatch(/wins|No votes/);
+    expect(poll.overlay(3_000 + POLL_RESULT_HOLD_MS)).toBeNull();
+    expect(poll.file()).toMatchObject({ version: 1, showGraph: true, graphStyle: "vertical" });
   });
 });
 
@@ -179,8 +213,15 @@ describe("poll service", () => {
     expect(ended.active?.tie).toBe(true);
     expect(posts).toHaveLength(1);
     await flushDurableWrites();
-    const saved = JSON.parse(fs.readFileSync(path.join(dir, "polls.json"), "utf8")) as { announce: boolean; history: { id: string }[] };
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, "polls.json"), "utf8")) as {
+      announce: boolean;
+      showGraph: boolean;
+      graphStyle: string;
+      history: { id: string }[];
+    };
     expect(saved.announce).toBe(false);
+    expect(saved.showGraph).toBe(true);
+    expect(saved.graphStyle).toBe("horizontal");
     expect(saved.history).toHaveLength(1);
     const again = await service.rerun(saved.history[0]!.id);
     expect(again.active?.question).toBe("Which map?");
@@ -200,6 +241,8 @@ describe("poll page", () => {
       onEnd: async () => undefined,
       onCancel: async () => undefined,
       onAnnounce: async () => undefined,
+      onShowGraph: async () => undefined,
+      onGraphStyle: async () => undefined,
       onRerun: async () => undefined,
     }));
     expect(html).toContain('data-testid="polls"');
@@ -210,6 +253,13 @@ describe("poll page", () => {
     expect(html).toContain('data-testid="poll-end"');
     expect(html).toContain('data-testid="poll-cancel"');
     expect(html).toContain("Announce in chat");
+    expect(html).toContain('data-testid="poll-graph"');
+    expect(html).toContain("Show real-time graph");
+    expect(html).toContain('data-testid="poll-style-horizontal"');
+    expect(html).toContain("Horizontal bars");
+    expect(html).toContain("Vertical bars");
+    expect(html).toContain("Pie chart");
+    expect(html.indexOf('data-testid="poll-show-graph"')).toBeLessThan(html.indexOf('data-testid="poll-end"'));
   });
 
   it("puts the card on the single overlay and in the layout widget list", () => {
@@ -231,5 +281,37 @@ describe("poll page", () => {
     const layout = readFileSync("src/overlay/layout.ts", "utf8");
     expect(layout).toContain('widget.type === "builtin.poll"');
     expect(layout).toContain('payload.type === "poll"');
+    expect(layout).toContain("applyPollFallbackBox");
+    expect(readFileSync("src/overlay/poll.ts", "utf8")).toContain("applyPollFallbackBox");
+  });
+
+  it("sends the graph to the overlay as soon as the switch or the style changes", async () => {
+    const dir = tempDir("cleric-polls-graph-");
+    fs.writeFileSync(path.join(dir, "polls.json"), JSON.stringify({ version: 1, announce: true, history: [] }));
+    const sent: { type?: string; poll?: { style?: string; question?: string } | null }[] = [];
+    const service = new PollService({
+      dir: () => dir,
+      files: new ConfigGuard(),
+      now: () => 1_000,
+      sendLayout: (event) => sent.push(event as { type?: string; poll?: { style?: string } | null }),
+      broadcast: () => undefined,
+      sendTo: () => undefined,
+      onOpen: () => undefined,
+      emit: () => undefined,
+      announce: async () => stoppedActionSay(["twitch"], "bot-stopped"),
+      platforms: () => [],
+      log: { error: () => undefined },
+      schedule: () => ({ cancel() {} }),
+    });
+    expect(service.screen()).toMatchObject({ showGraph: true, graphStyle: "horizontal" });
+    await service.start(draft);
+    service.setGraphStyle("pie");
+    expect(sent.at(-1)?.poll).toMatchObject({ style: "pie", question: "Which map?" });
+    service.setShowGraph(false);
+    expect(sent.at(-1)?.poll).toBeNull();
+    await flushDurableWrites();
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, "polls.json"), "utf8")) as { showGraph: boolean; graphStyle: string };
+    expect(saved.showGraph).toBe(false);
+    expect(saved.graphStyle).toBe("pie");
   });
 });
