@@ -257,6 +257,13 @@ describe("overlay library widgets", () => {
     const huge = path.join(started.dir, "big.png");
     fs.writeFileSync(huge, Buffer.alloc(4 * 1024 * 1024 + 1, 0x89));
     await expect(importLayoutMedia(started.dir, huge, "image")).rejects.toThrow(/4194305 bytes/);
+    // A sparse file is refused from its stat size alone, and a folder is not media.
+    const sparse = path.join(started.dir, "sparse.mp4");
+    const sparseHandle = fs.openSync(sparse, "w");
+    fs.ftruncateSync(sparseHandle, 12 * 1024 * 1024 + 1);
+    fs.closeSync(sparseHandle);
+    await expect(importLayoutMedia(started.dir, sparse, "video")).rejects.toThrow(/12582913 bytes/);
+    await expect(importLayoutMedia(started.dir, started.dir, "image")).rejects.toThrow(/Choose a PNG/);
     const res = await fetch(`http://127.0.0.1:${started.port}/overlay/layout-media/${id}`);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("image/png");

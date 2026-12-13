@@ -466,6 +466,36 @@ describe("update transport", () => {
     expect(fs.existsSync(path.join(dir, "cached.AppImage"))).toBe(false);
   });
 
+  it("refuses a download whose size is not the published size, before reading it", async () => {
+    const dir = tempDir("cleric-update-size-");
+    const appImage = path.join(dir, "StreamCleric.AppImage");
+    fs.writeFileSync(appImage, Buffer.from("current-app"));
+    const next = Buffer.from("next-app-bytes");
+    const sha512 = createHash("sha512").update(next).digest("base64");
+    const transport = updateTransport({
+      kind: "appimage",
+      version: CURRENT,
+      appImage,
+      quit: () => undefined,
+      spawnApp: () => undefined,
+      updater: updaterStub({
+        check: async () => ({
+          isUpdateAvailable: true,
+          updateInfo: { version: "0.19.0", files: [{ sha512, size: next.length }] },
+        }),
+        download: async () => {
+          const file = path.join(dir, "cached.AppImage");
+          // One byte short of the published size: the stat alone condemns it.
+          fs.writeFileSync(file, next.subarray(0, next.length - 1));
+          return [file];
+        },
+        install: () => undefined,
+      }),
+    });
+    await expect(transport.check()).resolves.toMatchObject({ version: "0.19.0", size: next.length });
+    await expect(transport.download(() => undefined)).rejects.toThrow("That download does not match the published size.");
+  });
+
   it("asks Windows to quit and install only after the hash matches", async () => {
     const dir = tempDir("cleric-update-win-");
     const next = Buffer.from("windows-installer");
