@@ -180,8 +180,9 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       sendJson(res, 403, { error: "Only the channel owner can do that." });
       return true;
     };
-    // Commands, timers, and filters author what the bot says in chat, so a
-    // moderator session may write them only when the owner turned that on.
+    // Commands, timers, filters, and the thanks/shoutout/quotes extras
+    // author what the bot says in chat, so a moderator session may write
+    // them only when the owner turned that on.
     // Reads and the local desk are never gated here.
     const authorOnly = (): boolean => {
       if (local || portalSession?.role === "owner" || service.portalWritesAllowed()) return false;
@@ -309,6 +310,7 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       return;
     }
     if (method === "POST" && apiPath(url, "extras")) {
+      if (authorOnly()) return;
       await service.saveExtras(body);
       sendJson(res, 200, service.snapshot(port));
       return;

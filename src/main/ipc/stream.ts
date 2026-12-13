@@ -2,24 +2,18 @@ import { asRecord } from "../../shared/record";
 import type { PlatformStreamDraft, StreamEditRequest } from "../../shared/stream-edit";
 import type { StreamUpdate } from "../../shared/types";
 import type { WindowIpc } from "./types";
-import { guard, handled } from "./guard";
+import { handled } from "./guard";
 
 /** Stream title, category, and tags. */
 export function registerStreamIpc(deps: WindowIpc): void {
   const { ipc, runtime } = deps;
   const on = handled(ipc);
-  ipc.handle("app:search-categories", (_event, query: unknown, platform: unknown) =>
-    guard(() => {
-      if (typeof query !== "string") return [];
-      return runtime.searchCategories(query, platform === "kick" ? "kick" : "twitch");
-    }),
-  );
-  ipc.handle("app:update-stream", (_event, update: unknown) =>
-    guard(() => runtime.updateStream(asStreamUpdate(update))),
-  );
-  ipc.handle("app:update-streams", (_event, request: unknown) =>
-    guard(() => runtime.updateStreams(asStreamEditRequest(request))),
-  );
+  on("app:search-categories", (query, platform) => {
+    if (typeof query !== "string") return [];
+    return runtime.searchCategories(query, platform === "kick" ? "kick" : "twitch");
+  });
+  on("app:update-stream", (update) => runtime.updateStream(asStreamUpdate(update)));
+  on("app:update-streams", (request) => runtime.updateStreams(asStreamEditRequest(request)));
   on("app:kick-stream", () => runtime.kickStream());
 }
 

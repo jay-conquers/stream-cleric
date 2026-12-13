@@ -1,60 +1,46 @@
 import { asRecord } from "../../shared/record";
 import { normalizePlacement, type RedeemMapping } from "../../shared/redeems";
 import type { WindowIpc } from "./types";
-import { guard, handled } from "./guard";
+import { handled } from "./guard";
 
 /** Channel points, reward alerts, and account import. */
 export function registerRedeemIpc(deps: WindowIpc): void {
   const { ipc, runtime } = deps;
   const on = handled(ipc);
   on("app:redeems-refresh", () => runtime.refreshRedeems());
-  ipc.handle("app:redeems-save", (_event, mapping: unknown) =>
-    guard(() => runtime.saveRedeem(asMapping(mapping))),
-  );
-  ipc.handle("app:redeems-create", (_event, title: unknown, cost: unknown) =>
-    guard(() => {
-      if (typeof title !== "string" || typeof cost !== "number") throw new Error("Reward name and cost are required.");
-      return runtime.createReward(title, cost);
-    }),
-  );
-  ipc.handle("app:redeems-delete", (_event, rewardId: unknown, title: unknown) =>
-    guard(() => {
-      if (typeof rewardId !== "string" || typeof title !== "string") throw new Error("Missing reward.");
-      return runtime.deleteReward(rewardId, title);
-    }),
-  );
-  ipc.handle("app:redeems-restore", (_event, rewardId: unknown) =>
-    guard(() => {
-      if (typeof rewardId !== "string") throw new Error("Missing reward.");
-      return runtime.restoreHiddenReward(rewardId);
-    }),
-  );
-  ipc.handle("app:redeems-update", (_event, rewardId: unknown, patch: unknown) =>
-    guard(() => {
-      if (typeof rewardId !== "string") throw new Error("Missing reward.");
-      const row = asRecord(patch) ?? {};
-      return runtime.updateReward(rewardId, {
-        title: typeof row.title === "string" ? row.title : undefined,
-        cost: typeof row.cost === "number" ? row.cost : undefined,
-        enabled: typeof row.enabled === "boolean" ? row.enabled : undefined,
-      });
-    }),
-  );
+  on("app:redeems-save", (mapping) => runtime.saveRedeem(asMapping(mapping)));
+  on("app:redeems-create", (title, cost) => {
+    if (typeof title !== "string" || typeof cost !== "number") throw new Error("Reward name and cost are required.");
+    return runtime.createReward(title, cost);
+  });
+  on("app:redeems-delete", (rewardId, title) => {
+    if (typeof rewardId !== "string" || typeof title !== "string") throw new Error("Missing reward.");
+    return runtime.deleteReward(rewardId, title);
+  });
+  on("app:redeems-restore", (rewardId) => {
+    if (typeof rewardId !== "string") throw new Error("Missing reward.");
+    return runtime.restoreHiddenReward(rewardId);
+  });
+  on("app:redeems-update", (rewardId, patch) => {
+    if (typeof rewardId !== "string") throw new Error("Missing reward.");
+    const row = asRecord(patch) ?? {};
+    return runtime.updateReward(rewardId, {
+      title: typeof row.title === "string" ? row.title : undefined,
+      cost: typeof row.cost === "number" ? row.cost : undefined,
+      enabled: typeof row.enabled === "boolean" ? row.enabled : undefined,
+    });
+  });
   on("app:import-twitch", () => runtime.importTwitchPreview());
   on("app:import-preview", (payload) => runtime.previewPasted(payload));
-  ipc.handle("app:import-account", (_event, secret: unknown) =>
-    guard(() => {
-      if (typeof secret !== "string") throw new Error("Paste a StreamElements JWT or a Nightbot token.");
-      return runtime.importAccount(secret);
-    }),
-  );
+  on("app:import-account", (secret) => {
+    if (typeof secret !== "string") throw new Error("Paste a StreamElements JWT or a Nightbot token.");
+    return runtime.importAccount(secret);
+  });
   on("app:import-apply", (payload) => runtime.applyImport(payload));
-  ipc.handle("app:redeems-test", (_event, rewardId: unknown, mapping: unknown) =>
-    guard(() => {
-      if (typeof rewardId !== "string") throw new Error("Missing reward.");
-      return runtime.testRedeem(rewardId, mapping ? asMapping(mapping) : undefined);
-    }),
-  );
+  on("app:redeems-test", (rewardId, mapping) => {
+    if (typeof rewardId !== "string") throw new Error("Missing reward.");
+    return runtime.testRedeem(rewardId, mapping ? asMapping(mapping) : undefined);
+  });
   on("app:redeems-skip", () => runtime.skipAlert());
   on("app:redeems-clear", () => runtime.clearAlerts());
 }

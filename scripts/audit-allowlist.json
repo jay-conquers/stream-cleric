@@ -1,0 +1,237 @@
+{
+  "comment": "Reviewed exceptions for scripts/audit-gate.mjs. An entry excuses exactly one advisory (GHSA id) in exactly one package until its reviewBy date; anything else at high or critical fails the release gate. Keep this list shrinking: the goal is an empty file.",
+  "allow": [
+    {
+      "id": "GHSA-ghv9-86vm-4v8m",
+      "package": "cross-spawn",
+      "severity": "critical",
+      "summary": "cross-spawn: Command injection on Windows when spawning batch files",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-m6qr-m48x-3xhh",
+      "package": "cross-spawn",
+      "severity": "high",
+      "summary": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-w3gc-668g-rf8f",
+      "package": "cross-spawn",
+      "severity": "high",
+      "summary": "cross-spawn: Command injection on Windows when the command is not a plain progra",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-c6wh-w8c3-cv3g",
+      "package": "glob",
+      "severity": "moderate",
+      "summary": "Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contain",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-c859-jr93-m5j4",
+      "package": "minimatch",
+      "severity": "moderate",
+      "summary": "minimatch: minimatch.escape() output matches more or less than the literal input",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-g3hv-75wg-m249",
+      "package": "minimatch",
+      "severity": "moderate",
+      "summary": "minimatch has potential denial of service via globparts amplification",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-25mm-r35j-6hgm",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar UnpackSync never completes sync-stream extraction after any failing ent",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-343g-5v7x-x325",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: Uncapped linkpath drives quadratic getDirs in async path reservation c",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-3wwj-8j6r-q339",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: Symlink containment bypass via chained symlinks lets tar.x() create li",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-4pf9-5fpx-xmr6",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: Symlink target escapes the extraction directory through an in-archive ",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-5qxq-cgm8-6j7r",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar async extract: deep symlink linkpath reaches quadratic getDirs, causing",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-6wwr-g865-f46r",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: Nested symlink target can escape node-tar extraction root",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-72fp-85cc-g945",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar crashes the process with an uncaught exception on a 4-byte zstd magic h",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-7c32-79xj-j3jp",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: A small archive exhausts memory or CPU through path-reservation bookke",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-9239-v992-p74f",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: Denial of service via unbounded memory allocation bypassing maxDecompr",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-98v3-7xjr-fg83",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar async extraction deadlocks permanently when an entry's linkpath is a hi",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-9hmx-4f52-v64x",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: Decompression within the ratio limit is buffered in memory without bac",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-ffhw-4r4q-5cwv",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: Global PAX extended header injects attacker-controlled linkpath into t",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-gvrf-jx37-rjv5",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: Symlink linkpath escape check is lexical: '..' after an in-archive sym",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-hqgx-p3r3-2cfg",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: SymbolicLink extraction escapes the extraction directory on non-Window",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-jmj2-9c5q-vw73",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: Symlink linkpath containment bypass via entry paths ending in '/.'",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-mhqm-9wj8-w7r4",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: Symlink containment bypass via nested symlink + '..' (lexical linkpath",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-mpg7-vg3p-wc3m",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: Newline injection in PAX extended-header records enables entry-attribu",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-p96f-8xj2-g85p",
+      "package": "tar",
+      "severity": "moderate",
+      "summary": "node-tar: ReadEntry pending PAX size reapplication permits metadata-body file sm",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-ph3c-p786-j4rp",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: Non-finite PAX size (Infinity) bypasses validation, causing extraction",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-qv2w-fc3h-pm27",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: Archive framing differential from PAX size still being applied to GNU/",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-rgjp-p5j7-w36x",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar parses PAX extended headers by newline-splitting instead of length-deli",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-wpwg-r92p-fjjh",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar: Incomplete NUL-byte truncation in ustar, GNU, and PAX names causes nam",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    },
+    {
+      "id": "GHSA-xm6h-2993-3ch9",
+      "package": "tar",
+      "severity": "high",
+      "summary": "node-tar PathReservations.getDirs() quadratic memory amplification via unbounded",
+      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
+      "reviewBy": "2027-03-13"
+    }
+  ]
+}

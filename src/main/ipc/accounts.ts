@@ -1,17 +1,15 @@
 import type { WindowIpc } from "./types";
-import { guard, handled } from "./guard";
+import { handled } from "./guard";
 
 /** Twitch, YouTube, and Kick sign-in, and the optional viewer-count permission. */
 export function registerAccountIpc(deps: WindowIpc): void {
   const { ipc, runtime } = deps;
   const on = handled(ipc);
   on("app:login", () => runtime.startLogin());
-  ipc.handle("app:allow-optional-count", (_event, which: unknown) =>
-    guard(async () => {
-      if (which !== "twitch" && which !== "youtube") throw new Error("That count cannot be allowed.");
-      return runtime.allowOptionalCount(which);
-    }),
-  );
+  on("app:allow-optional-count", async (which) => {
+    if (which !== "twitch" && which !== "youtube") throw new Error("That count cannot be allowed.");
+    return runtime.allowOptionalCount(which);
+  });
   on("app:cancel-login", () => runtime.cancelLogin());
   on("app:logout", () => runtime.logout());
   on("app:youtube-desk", () => runtime.youtubeDeskState());
