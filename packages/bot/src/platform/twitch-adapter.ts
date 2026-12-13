@@ -21,6 +21,11 @@ export class TwitchChatPlatform implements BotPlatform {
   readonly capabilities = CAPABILITIES;
   private socket: WebSocket | null = null;
   private stopped = false;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+  private keepaliveSeconds = 10;
+  /** The socket is open but Twitch stopped sending keepalive frames. */
+  private socketDead = false;
   private status = "Bot is idle.";
   /** Null until Helix `/streams` has answered. Chat connected does not mean the channel is live. */
   private streamLive: boolean | null = null;
@@ -121,6 +126,10 @@ export class TwitchChatPlatform implements BotPlatform {
 
   async open(): Promise<void> {
     if (!this.deps.session?.() || this.deps.serviceStopped?.()) return;
+    // An explicit start is the one place that clears the stopped flag. The
+    // reconnect timer calls connect() directly and must not revive a bot
+    // the user stopped.
+    this.stopped = false;
     this.deps.setStatus?.(null);
     await this.connect();
   }
@@ -159,7 +168,7 @@ export class TwitchChatPlatform implements BotPlatform {
 
   liveStatus(): PlatformLiveStatus {
     return {
-      connected: this.socket !== null,
+      connected: this.socket !== null && !this.socketDead,
       live: this.streamLive === true,
       liveKnown: this.streamLive !== null,
       detail: this.status,
@@ -167,11 +176,13 @@ export class TwitchChatPlatform implements BotPlatform {
   }
 
   async connect(): Promise<void> {
-    this.stopped = false;
+    if (this.stopped) return;
     const url = "wss://eventsub.wss.twitch.tv/ws";
     const socket = new WebSocket(url);
     const previous = this.socket;
     this.socket = socket;
+    this.socketDead = false;
+    this.clearWatchdog();
     previous?.close();
     this.mark("Connecting to Twitch chat…");
     socket.addEventListener("message", (event) => {
@@ -180,16 +191,56 @@ export class TwitchChatPlatform implements BotPlatform {
     socket.addEventListener("close", () => {
       if (this.socket !== socket || this.stopped) return;
       this.socket = null;
+      this.clearWatchdog();
       this.mark("Chat disconnected. Reconnecting…");
-      setTimeout(() => void this.connect(), 3000);
+      this.scheduleReconnect();
     });
   }
 
   async disconnect(): Promise<void> {
     this.stopped = true;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.clearWatchdog();
     this.socket?.close();
     this.socket = null;
     this.mark();
+  }
+
+  private scheduleReconnect(): void {
+    if (this.stopped) return;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.stopped) return;
+      void this.connect();
+    }, 3000);
+  }
+
+  /**
+   * Mirrors the desk's EventSubSocket.arm(): every frame re-arms the
+   * watchdog, and a lapse past the negotiated keepalive plus grace means
+   * the connection died without closing, so drop it and reconnect.
+   */
+  private armWatchdog(): void {
+    this.clearWatchdog();
+    if (this.stopped) return;
+    this.watchdogTimer = setTimeout(() => {
+      this.watchdogTimer = null;
+      if (this.stopped || !this.socket) return;
+      this.deps.log("error", "bot chat keepalive missed", {});
+      this.socketDead = true;
+      const dead = this.socket;
+      this.socket = null;
+      dead.close();
+      this.mark("Chat disconnected. Reconnecting…");
+      this.scheduleReconnect();
+    }, (this.keepaliveSeconds + 5) * 1000);
+  }
+
+  private clearWatchdog(): void {
+    if (this.watchdogTimer) clearTimeout(this.watchdogTimer);
+    this.watchdogTimer = null;
   }
 
   async sendMessage(text: string): Promise<void> {
@@ -229,6 +280,8 @@ export class TwitchChatPlatform implements BotPlatform {
   private async onFrame(raw: string): Promise<void> {
     const frame = parseChatFrame(raw);
     if (frame.kind === "welcome") {
+      this.keepaliveSeconds = frame.keepaliveSeconds;
+      this.armWatchdog();
       await this.subscribe(frame.sessionId);
       return;
     }
@@ -236,6 +289,7 @@ export class TwitchChatPlatform implements BotPlatform {
       this.socket?.close();
       return;
     }
+    if (frame.kind === "keepalive" || frame.kind === "chat") this.armWatchdog();
     if (frame.kind !== "chat") return;
     if (frame.broadcasterId) this.deps.onBroadcasterId(frame.broadcasterId);
     const message = fromLine(frame.line, frame.broadcasterId);
