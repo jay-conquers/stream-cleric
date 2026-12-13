@@ -26,6 +26,8 @@ jobs:
         run: npm ci
       - name: Typecheck
         run: npm run typecheck
+      - name: Typecheck packages
+        run: npm run typecheck:packages
       # macOS runners have been staying queued and getting cancelled before
       # this step can run. Ubuntu and Windows still lint.
       - name: Lint
@@ -110,10 +112,17 @@ jobs:
           cache: npm
       - name: Install
         run: npm ci
-      - name: Package unsigned DMG
+      - name: Build
+        run: npm run build
+      # Same command as release.yml, still --publish never. This job's token
+      # is contents: read, and the artifact upload below is the dmg only.
+      - name: Package the DMG without uploading
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npm run build:mac
+        run: npx electron-builder --mac dmg --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric
+      - name: Require the DMG and refuse latest-mac.yml
+        shell: bash
+        run: RELEASE_VERSION="$(node -e 'process.stdout.write(require("./package.json").version)')" node scripts/prepare-release.mjs --require-channel mac
       - uses: actions/upload-artifact@v4
         with:
           name: StreamCleric-macOS-DMG

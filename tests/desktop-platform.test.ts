@@ -122,10 +122,16 @@ describe("desk font", () => {
 describe("packaging scripts", () => {
   it("keeps the check matrix and AppImage artifact, and adds Windows and macOS packages", () => {
     const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
-    expect(pkg.scripts["build:appimage"]).toBe("npm run build && electron-builder --linux AppImage --publish never");
-    expect(pkg.scripts["build:win"]).toBe("npm run build && electron-builder --win nsis --publish never");
-    expect(pkg.scripts["build:mac"]).toBe("npm run build && electron-builder --mac dmg --publish never");
+    expect(pkg.scripts["build:appimage"]).toBe("./scripts/build-appimage.sh");
+    expect(pkg.scripts["build:win"]).toBe(
+      "npm run build && electron-builder --win nsis --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric",
+    );
+    expect(pkg.scripts["build:mac"]).toBe(
+      "npm run build && electron-builder --mac dmg --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric",
+    );
     const workflow = readFileSync(path.join(root, ".github/workflows/appimage.yml"), "utf8");
+    expect(pkg.scripts["typecheck:packages"]).toBe("tsc --noEmit -p tsconfig.packages.json");
+    expect(workflow).toContain("npm run typecheck:packages");
     expect(workflow).toContain("os: [ubuntu-latest, windows-latest, macos-latest]");
     expect(workflow).toContain("name: StreamCleric-AppImage");
     expect(workflow).toContain("./scripts/build-appimage.sh");
@@ -136,7 +142,10 @@ describe("packaging scripts", () => {
     );
     expect(workflow).toContain("name: StreamCleric-Windows-NSIS");
     expect(workflow).toContain("runs-on: macos-latest");
-    expect(workflow).toContain("npm run build:mac");
+    expect(workflow).toContain(
+      "npx electron-builder --mac dmg --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric",
+    );
+    expect(workflow).toContain("--require-channel mac");
     expect(workflow).toContain("name: StreamCleric-macOS-DMG");
     const builder = readFileSync(path.join(root, "electron-builder.yml"), "utf8");
     expect(builder).toMatch(/win:[\s\S]*arch:\s*\n\s*- x64/);
@@ -147,6 +156,7 @@ describe("packaging scripts", () => {
   it("leaves source maps and the bundled libraries out of the installer", () => {
     const build = readFileSync(path.join(root, "scripts/build.mjs"), "utf8");
     expect(build).toContain("sourcemap: true");
+    expect(build).toContain("tsconfig.packages.json");
     const patterns = filePatterns(readFileSync(path.join(root, "electron-builder.yml"), "utf8"));
     expect(patterns).toContain("dist/**/*");
     expect(patterns).toContain("!dist/**/*.map");
