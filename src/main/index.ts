@@ -16,7 +16,7 @@ import { applyDesktopShell } from "./desktop-shell";
 import { themeSourceFor, windowBackground } from "./appearance";
 import { pageCspResponse } from "./page-csp";
 import { updateAutoOn, updateMode } from "../shared/app-update";
-import { configureDesktopUpdater, readPreviousReleaseVersion, rememberPreviousRelease, updateTransport } from "./app-updater";
+import { configureDesktopUpdater, packagedUpdaterPaths, readPreviousReleaseVersion, rememberPreviousRelease, updateTransport } from "./app-updater";
 import { nodeAppImageLookup, pinAppImage } from "./app-image-path";
 import { createUpdateSession } from "./update-session";
 import { installSecretCipher, migrateSecretDirectory, osKeyStoreAvailable, type SecretCipher } from "../shared/secret-vault";
@@ -197,6 +197,7 @@ function startUpdates(runtime: Runtime): void {
     packaged: true,
     platform: process.platform,
     appImage,
+    paths: packagedUpdaterPaths({ resourcesPath: process.resourcesPath, userData: app.getPath("userData") }),
     relaunch: () => app.relaunch(),
     quit: () => app.quit(),
     log,

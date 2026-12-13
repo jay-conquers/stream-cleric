@@ -8,6 +8,7 @@ import {
   applyDownloadedUpdate,
   configureDesktopUpdater,
   keepOnePreviousAppImage,
+  packagedUpdaterPaths,
   nodeUpdateFiles,
   readLocalUpdateManifest,
   readPreviousReleaseVersion,
@@ -612,6 +613,7 @@ describe("electron-updater", () => {
       packaged: true,
       platform: "linux",
       appImage: "/opt/StreamCleric.AppImage",
+      paths: tempPaths(),
       open: () => updater,
       log: (level, message, extra) => lines.push({ level, message, extra }),
     });
@@ -635,6 +637,30 @@ describe("electron-updater", () => {
     ]);
     expect(checked).toBe(0);
     expect(JSON.stringify(lines)).not.toContain("releases/download");
+  });
+
+  it("builds packaged paths from the resources and userData directories, never the working directory", () => {
+    const paths = packagedUpdaterPaths({ resourcesPath: "/opt/StreamCleric/resources", userData: "/home/jay/.config/Stream Cleric" });
+    expect(paths.updateConfig).toBe(path.join("/opt/StreamCleric/resources", "app-update.yml"));
+    expect(paths.userData).toBe("/home/jay/.config/Stream Cleric");
+    expect(paths.cache.startsWith(paths.userData)).toBe(true);
+    for (const value of Object.values(paths)) {
+      expect(value.startsWith(process.cwd())).toBe(false);
+    }
+  });
+
+  it("refuses to configure a packaged updater without paths", async () => {
+    await expect(
+      configureDesktopUpdater({
+        version: CURRENT,
+        packaged: true,
+        platform: "linux",
+        appImage: "/opt/StreamCleric.AppImage",
+        open: () => {
+          throw new Error("an updater without paths must not be constructed");
+        },
+      }),
+    ).rejects.toThrow("packaged paths");
   });
 });
 

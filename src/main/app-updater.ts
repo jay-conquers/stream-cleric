@@ -270,6 +270,26 @@ export function applyDownloadedUpdate(input: {
   return { ok: true, installed: true, version: parsed.manifest.version, previous: kept.previous };
 }
 
+/**
+ * The paths a packaged app hands electron-updater. electron-builder writes
+ * app-update.yml into the app's resources directory, so the config path is
+ * built from resourcesPath, never from the working directory. A desktop
+ * launch makes the working directory the user's home folder, and a config
+ * path under it fails every check with ENOENT. The cache sits under the
+ * app's own userData directory for the same reason.
+ */
+export function packagedUpdaterPaths(input: { resourcesPath: string; userData: string }): {
+  userData: string;
+  cache: string;
+  updateConfig: string;
+} {
+  return {
+    userData: input.userData,
+    cache: path.join(input.userData, "updater-cache"),
+    updateConfig: path.join(input.resourcesPath, "app-update.yml"),
+  };
+}
+
 export async function configureDesktopUpdater(input: {
   version: string;
   packaged: boolean;
@@ -290,11 +310,10 @@ export async function configureDesktopUpdater(input: {
   if (mode.kind !== "appimage" && mode.kind !== "nsis") {
     return { mode, feed, updater: null, onQuit: finishQuit };
   }
-  const paths = input.paths ?? {
-    userData: path.join(process.cwd(), "user-data"),
-    cache: path.join(process.cwd(), "cache"),
-    updateConfig: path.join(process.cwd(), "app-update.yml"),
-  };
+  // No working-directory fallback. Callers pass packagedUpdaterPaths, and a
+  // missing paths object is a wiring error, not a reason to guess.
+  if (!input.paths) throw new Error("The updater was not given its packaged paths.");
+  const paths = input.paths;
   const app: UpdaterApp = {
     version: input.version,
     name: "Stream Cleric",

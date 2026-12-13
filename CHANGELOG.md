@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.30.1
+
+Dec 12, 2026. The in-app updater finds its update file again.
+
+- Check for updates no longer fails with an error naming app-update.yml in your home folder. The updater was handed a path under the folder the app was launched from, instead of the resources folder inside the install where electron-builder writes app-update.yml. It now reads that file from the install, and the updater cache sits in the app's own data folder. Installs on 0.29.0 and 0.30.0 cannot update themselves to this fix, because their updater is the part that was broken. Download 0.30.1 once from the release page. Updates work in the app from 0.30.1 on.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.30.1`. An Intel Mac build is not produced.
+
 ## 0.30.0
 
 Dec 12, 2026. Settings gathers account setup on one page, Overlay is the home for what appears or plays on stream, alerts, channel points, and actions share one Events tab, and Bot splits into Commands, Automation, and Moderation.
