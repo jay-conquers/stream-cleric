@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { asRecord } from "../../shared/record";
 import { isPreviewTestKind } from "../../shared/overlay-preview";
 import { MAX_WIDGETS, type LayoutWidget, type OverlayCanvasPatch, type WidgetTransform } from "../../shared/overlay-layout";
+import { LAYOUT_ZIP_BYTES, WIDGET_ZIP_BYTES } from "../../shared/widget-package";
 import type { WindowIpc } from "./types";
 import { guard, handled } from "./guard";
 
@@ -155,6 +156,12 @@ export function registerOverlayIpc(deps: WindowIpc): void {
       const file = result.filePaths[0];
       if (!file) return null;
       const kind = file.toLowerCase().endsWith(".sc-layout") ? "layout" : "widget";
+      // The size is judged from the stat, so an oversized package is refused
+      // before its bytes are read into memory.
+      const limit = kind === "layout" ? LAYOUT_ZIP_BYTES : WIDGET_ZIP_BYTES;
+      const stat = await fs.promises.stat(file);
+      if (!stat.isFile()) throw new Error("That package could not be read.");
+      if (stat.size > limit) throw new Error(`That package is ${stat.size} bytes. The limit is ${limit} bytes.`);
       const bytes = await fs.promises.readFile(file);
       return runtime.inspectOverlayPackageBytes(bytes, kind);
     }),

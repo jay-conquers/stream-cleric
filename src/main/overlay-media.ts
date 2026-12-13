@@ -26,14 +26,23 @@ export function layoutMediaDir(dir: string): string {
 export async function importLayoutMedia(dir: string, source: string, kind: "image" | "video" | "sound"): Promise<string> {
   const file = path.resolve(source);
   if (!file || file.includes("\0")) throw new Error(mediaPrompt(kind));
+  const limit = kind === "image" ? LAYOUT_IMAGE_BYTES : kind === "video" ? LAYOUT_VIDEO_BYTES : LAYOUT_AUDIO_BYTES;
+  // The size is judged from the stat, so an oversized file is refused
+  // before its bytes are read into memory.
+  let stat: Awaited<ReturnType<typeof fs.promises.stat>>;
+  try {
+    stat = await fs.promises.stat(file);
+  } catch {
+    throw new Error(mediaPrompt(kind));
+  }
+  if (!stat.isFile()) throw new Error(mediaPrompt(kind));
+  if (stat.size > limit) throw new Error(mediaLimitMessage(kind === "sound" ? "audio" : kind, stat.size));
   let bytes: Buffer;
   try {
     bytes = await fs.promises.readFile(file);
   } catch {
     throw new Error(mediaPrompt(kind));
   }
-  const limit = kind === "image" ? LAYOUT_IMAGE_BYTES : kind === "video" ? LAYOUT_VIDEO_BYTES : LAYOUT_AUDIO_BYTES;
-  if (bytes.length > limit) throw new Error(mediaLimitMessage(kind === "sound" ? "audio" : kind, bytes.length));
   const mime = kind === "image" ? sniffImage(bytes) : kind === "video" ? sniffVideo(bytes) : sniffAudio(bytes);
   if (!mime) throw new Error(mediaPrompt(kind));
   const id = randomBytes(16).toString("hex");

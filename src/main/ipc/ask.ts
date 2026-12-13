@@ -47,7 +47,15 @@ export function registerAskIpc(deps: WindowIpc): void {
       if (result.canceled) return null;
       const file = result.filePaths[0];
       if (!file) return null;
-      return (await fs.promises.readFile(file, "utf8")).slice(0, 200_000);
+      // Only the head of the file is ever used, so only the head is read.
+      const handle = await fs.promises.open(file, "r");
+      try {
+        const buffer = Buffer.alloc(200_000);
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+        return buffer.subarray(0, bytesRead).toString("utf8").slice(0, 200_000);
+      } finally {
+        await handle.close();
+      }
     }),
   );
 }

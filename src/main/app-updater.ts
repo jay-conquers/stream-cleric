@@ -402,6 +402,10 @@ export function updateTransport(input: {
       const file = paths.find((item) => item.length > 0);
       if (!file || !offer) throw new Error("The download did not finish.");
       onFile?.(file);
+      // The size is judged from the stat, so a wrong-sized download is
+      // refused before its bytes are read into memory.
+      const stat = await fs.promises.stat(file);
+      if (stat.size !== offer.size) throw new Error("That download does not match the published size.");
       return { bytes: await fs.promises.readFile(file), file, sha512: offer.sha512, size: offer.size };
     },
     discard(file) {
