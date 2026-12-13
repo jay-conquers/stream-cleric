@@ -31,7 +31,9 @@ const ACTIONS: ActionsScreen = {
   log: [],
 };
 
-function page(patch: { pane?: "alerts" | "channel-points" | "actions"; twitchOn?: boolean; actionsEnabled?: boolean; actionsPaused?: boolean } = {}): string {
+function page(patch: { pane?: "alerts" | "channel-points" | "actions"; twitchOn?: boolean; actionsEnabled?: boolean; actionsPaused?: boolean; alertsOn?: boolean } = {}): string {
+  const alertsFile = defaultAlertsFile();
+  if (patch.alertsOn) alertsFile.alerts = alertsFile.alerts.map((alert, index) => (index === 0 ? { ...alert, enabled: true } : alert));
   return renderToStaticMarkup(createElement(EventsView, {
     pane: patch.pane ?? "alerts",
     twitchOn: patch.twitchOn ?? true,
@@ -39,7 +41,7 @@ function page(patch: { pane?: "alerts" | "channel-points" | "actions"; twitchOn?
     actionsPaused: patch.actionsPaused ?? false,
     onPane: () => undefined,
     onActions: () => undefined,
-    alerts: defaultAlertsFile(),
+    alerts: alertsFile,
     missingScopes: [],
     onAlerts: () => undefined,
     redeems: REDEEMS,
@@ -63,6 +65,19 @@ describe("Events tab", () => {
     expect(html).toContain('data-testid="events-pane-actions"');
     expect(html).toMatch(/data-testid="events-pane-alerts"[^>]*class="text-button on"/);
     expect(html).toContain(">Alerts<");
+    // Every alert starts off, so the page opens on the compact empty state
+    // instead of the full list of collapsed "(off)" rows.
+    expect(html).toContain('data-testid="alerts-empty"');
+    expect(html).toContain("Alerts are off. Turn one on to show it on stream.");
+    expect(html).toContain('data-testid="alerts-show-all"');
+    expect(html).not.toContain("Tip (off)");
+    expect(html).not.toContain('data-testid="actions"');
+    expect(html).not.toContain('data-testid="redeems"');
+  });
+
+  it("shows the alert rows once any alert is on", () => {
+    const html = page({ alertsOn: true });
+    expect(html).not.toContain('data-testid="alerts-empty"');
     expect(html).toContain("Tip (off)");
     expect(html).toContain("Kick (off)");
     expect(html).toContain("Milestone (off)");
@@ -70,8 +85,6 @@ describe("Events tab", () => {
     expect(html).toContain("Stream ended (off)");
     expect(html).toContain("Channel points (off)");
     expect(html).toContain("Thank viewers in chat");
-    expect(html).not.toContain('data-testid="actions"');
-    expect(html).not.toContain('data-testid="redeems"');
   });
 
   it("shows Channel points or Custom actions, and hides Channel points while Twitch is off", () => {

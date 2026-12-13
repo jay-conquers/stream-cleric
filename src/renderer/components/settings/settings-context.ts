@@ -57,6 +57,8 @@ export interface SettingsViewModel {
   feed: FeedToggles;
   alert: ChatAlertSettings;
   error: string | null;
+  twitchBotError: string | null;
+  youtubeError: string | null;
   setError: Dispatch<SetStateAction<string | null>>;
   saved: boolean;
   busy: boolean;

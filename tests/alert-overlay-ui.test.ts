@@ -87,6 +87,11 @@ describe("Alerts page test error", () => {
     });
     expect(host.querySelector("[data-testid='alert-overlay-status']")?.textContent).toBe("Overlay not connected");
 
+    // All alerts are off, so the rows sit behind the empty state's Show all.
+    const showAll = [...host.querySelectorAll("button")].find((node) => node.textContent === "Show all alerts");
+    await act(async () => {
+      (showAll as HTMLButtonElement | undefined)?.click();
+    });
     const button = [...host.querySelectorAll("button")].find((node) => node.textContent === "Send test alert");
     await act(async () => {
       (button as HTMLButtonElement | undefined)?.click();
@@ -118,6 +123,10 @@ describe("Alerts page test error", () => {
       }));
     });
     expect(host.querySelector("[data-testid='alert-overlay-status']")?.textContent).toBe("Overlay connected");
+    const showAll = [...host.querySelectorAll("button")].find((node) => node.textContent === "Show all alerts");
+    await act(async () => {
+      (showAll as HTMLButtonElement | undefined)?.click();
+    });
     const button = [...host.querySelectorAll("button")].find((node) => node.textContent === "Send test alert");
     await act(async () => {
       (button as HTMLButtonElement | undefined)?.click();

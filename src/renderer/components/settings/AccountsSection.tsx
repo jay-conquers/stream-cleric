@@ -16,7 +16,7 @@ import { SettingsSection } from "./fields";
 
 export function AccountsSection() {
   const vm = useSettingsView();
-  const { auth, botMode, botNote, botSnap, botToken, botTokenSet, botUrl, busy, changePlatform, channel, cipherAvailable, clientId, connectTwitchBot, connectYoutubeBot, connectYoutubeChannel, fieldError, focusField, kickClientId, kickClientSecret, kickDesk, kickOn, kickSecret, kickUrl, logoutTwitchBot, logoutYoutubeBot, logoutYoutubeChannel, obs, onAllowCount, onKickDeskChange, onLogin, onLogout, onOpenConsole, onSave, saveBotConnection, saveObs, setBotMode, setBotSnap, setBotToken, setBotUrl, setChannel, setClientId, setError, setKickClientId, setKickClientSecret, setKickSecret, setKickUrl, setYoutube, settings, stageDraft, status, twitchCountNote, twitchOn, youtube, youtubeCountNote, youtubeDesk, youtubeOn } = vm;
+  const { auth, botMode, botNote, botSnap, botToken, botTokenSet, botUrl, busy, changePlatform, channel, cipherAvailable, clientId, connectTwitchBot, connectYoutubeBot, connectYoutubeChannel, fieldError, focusField, kickClientId, kickClientSecret, kickDesk, kickOn, kickSecret, kickUrl, logoutTwitchBot, logoutYoutubeBot, logoutYoutubeChannel, obs, onAllowCount, onKickDeskChange, onLogin, onLogout, onOpenConsole, onSave, saveBotConnection, saveObs, setBotMode, setBotSnap, setBotToken, setBotUrl, setChannel, setClientId, setError, setKickClientId, setKickClientSecret, setKickSecret, setKickUrl, setYoutube, settings, stageDraft, status, twitchBotError, twitchCountNote, twitchOn, youtube, youtubeCountNote, youtubeDesk, youtubeError, youtubeOn } = vm;
   return (
     <SettingsSection id="platforms">
               <p className="count">
@@ -101,6 +101,8 @@ export function AccountsSection() {
                     login={botSnap?.login ?? null}
                     botLogin={botSnap?.botLogin ?? null}
                     busy={busy}
+                    canConnect={Boolean(clientId.trim())}
+                    error={twitchBotError}
                     onConnect={() => void connectTwitchBot()}
                     onLogout={() => void logoutTwitchBot()}
                   />
@@ -209,6 +211,7 @@ export function AccountsSection() {
                     botAccount={botSnap?.platforms.find((item) => item.id === "youtube")?.separateAccount ?? null}
                     botLogin={botSnap?.youtubeLogin ?? (youtubeDesk?.purpose === "bot" ? youtubeDesk.login : null)}
                     busy={busy}
+                    error={youtubeError}
                     onConnect={() => void connectYoutubeChannel()}
                     onLogout={() => void logoutYoutubeChannel()}
                     onConnectBot={() => void connectYoutubeBot()}
@@ -524,12 +527,16 @@ function TwitchBotAccount({
   login,
   botLogin,
   busy,
+  canConnect,
+  error,
   onConnect,
   onLogout,
 }: {
   login: { userCode: string; verificationUri: string } | null;
   botLogin: string | null;
   busy: boolean;
+  canConnect: boolean;
+  error: string | null;
   onConnect: () => void;
   onLogout: () => void;
 }) {
@@ -549,14 +556,16 @@ function TwitchBotAccount({
           </button>
         </div>
       ) : null}
+      {!canConnect ? <p className="count">Connect stays off until the client ID below is saved.</p> : null}
       <div className="tts-actions">
-        <button type="button" className="primary" disabled={busy} aria-label="Connect Twitch bot account" onClick={onConnect}>
+        <button type="button" className="primary" disabled={busy || !canConnect} aria-label="Connect Twitch bot account" onClick={onConnect}>
           Connect bot account
         </button>
         <button type="button" className="ghost" disabled={busy || !botLogin} aria-label="Log out of the Twitch bot" onClick={onLogout}>
           Log out bot
         </button>
       </div>
+      {error ? <p className="form-error" data-testid="twitch-bot-error">{error}</p> : null}
     </div>
   );
 }
@@ -566,6 +575,7 @@ function YoutubeAccounts({
   botAccount,
   botLogin,
   busy,
+  error,
   onConnect,
   onLogout,
   onConnectBot,
@@ -575,6 +585,7 @@ function YoutubeAccounts({
   botAccount: string | null;
   botLogin: { verificationUri: string } | null;
   busy: boolean;
+  error: string | null;
   onConnect: () => void;
   onLogout: () => void;
   onConnectBot: () => void;
@@ -620,6 +631,7 @@ function YoutubeAccounts({
       <p className="count" data-testid="youtube-bot-status">
         {botAccount ? `Bot account: ${botAccount}` : "Bot account: not connected."}
       </p>
+      {error ? <p className="form-error" data-testid="youtube-accounts-error">{error}</p> : null}
     </div>
   );
 }

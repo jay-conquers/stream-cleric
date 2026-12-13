@@ -96,6 +96,10 @@ export function SettingsView({
   const [feed, setFeed] = useState<FeedToggles>(settings.feed);
   const [alert, setAlert] = useState<ChatAlertSettings>(settings.chatAlert ?? defaultChatAlert());
   const [error, setError] = useState<string | null>(null);
+  // Connect failures render at the account card that owns the button, not in
+  // the sidebar status block far from the click.
+  const [twitchBotError, setTwitchBotError] = useState<string | null>(null);
+  const [youtubeError, setYoutubeError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [botMode, setBotMode] = useState<"embedded" | "server">("embedded");
@@ -330,11 +334,11 @@ export function SettingsView({
     const bridge = api();
     if (!bridge) return;
     setBusy(true);
-    setError(null);
+    setTwitchBotError(null);
     try {
       setBotSnap(await bridge.botLogin());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Bot login did not start.");
+      setTwitchBotError(err instanceof Error ? err.message : "Bot login did not start.");
     } finally {
       setBusy(false);
     }
@@ -358,12 +362,12 @@ export function SettingsView({
     const bridge = api();
     if (!bridge) return;
     setBusy(true);
-    setError(null);
+    setYoutubeError(null);
     try {
       onYoutubeDeskChange?.(await bridge.youtubeConnect());
     } catch (err) {
       const message = err instanceof Error ? err.message : "YouTube login did not start.";
-      setError(message);
+      setYoutubeError(message);
       if (/Google client ID/i.test(message)) focusField("platforms", "settings-google-client-id");
     } finally {
       setBusy(false);
@@ -388,12 +392,12 @@ export function SettingsView({
     const bridge = api();
     if (!bridge) return;
     setBusy(true);
-    setError(null);
+    setYoutubeError(null);
     try {
       setBotSnap(await bridge.botYoutubeLogin());
     } catch (err) {
       const message = err instanceof Error ? err.message : "YouTube bot login did not start.";
-      setError(message);
+      setYoutubeError(message);
       if (/Google client ID/i.test(message)) focusField("platforms", "settings-google-client-id");
     } finally {
       setBusy(false);
@@ -539,7 +543,7 @@ export function SettingsView({
     youtubeDesk, kickDesk, onKickDeskChange, clientId, setClientId, channel, setChannel,
     youtube, setYoutube, kickUrl, setKickUrl, kickSecret, setKickSecret, kickClientId,
     setKickClientId, kickClientSecret, setKickClientSecret, port, setPort, feed, alert,
-    error, setError, saved, busy, botMode, setBotMode, botUrl, setBotUrl, botToken, setBotToken,
+    error, setError, twitchBotError, youtubeError, saved, busy, botMode, setBotMode, botUrl, setBotUrl, botToken, setBotToken,
     botTokenSet, botNote, botSnap, setBotSnap, obs, twitchOn, youtubeOn, kickOn,
     twitchCountNote, youtubeCountNote, fieldError, focusField, stageDraft, stageAlert,
     updateAlert, setEmote, setNotice, changePlatform, changeTab, chooseAppearance,

@@ -207,6 +207,19 @@ img { max-width: 100%; }
   overflow: auto;
   padding: 14px 16px 12px;
 }
+/* Alert rows share the Polls label pattern: stacked label over a bordered
+   field, not label text running into an unstyled input. */
+.panel details label:not(.check-row) { display: grid; gap: 4px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.panel details input:not([type="checkbox"]):not([type="range"]) {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--input);
+  border-radius: 10px;
+  padding: 9px 10px;
+  outline: none;
+}
+.alerts-empty { display: grid; gap: 10px; justify-items: start; padding: 18px 0; }
+.alerts-empty p { margin: 0; }
 .events-bar {
   display: flex;
   flex-wrap: wrap;
@@ -220,6 +233,9 @@ img { max-width: 100%; }
   margin: 4px 0 12px;
 }
 .ask-pane[hidden] { display: none; }
+/* Ask reuses the Settings shell but not .settings-inner, so it needs its own
+   page padding and centered column or its content sits flush to the edge. */
+.ask-page { max-width: 980px; width: 100%; margin: 0 auto; padding: 22px 18px 48px; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; grid-area: brand; }
 .brand svg, .brand img { width: 26px; height: 26px; display: block; flex: none; object-fit: contain; }
 .brand-copy { min-width: 0; }
@@ -1042,6 +1058,9 @@ label.check-row {
   gap: 12px;
   align-content: start;
 }
+/* Speech is a form page: its content sits in the same centered column as
+   Settings instead of stretching the full window width. */
+.tts-page > * { max-width: 980px; width: 100%; margin-inline: auto; }
 .composer-targets { display: flex; flex-wrap: wrap; gap: 12px; }
 .offline-note { margin-left: 6px; color: var(--muted); font-style: normal; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: lowercase; }
 .settings input[type="range"] { padding: 0; accent-color: var(--accent); }
@@ -1665,8 +1684,21 @@ label.check-row {
 }
 .mcp-confirm p { margin: 0; }
 .mcp-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.polls { display: grid; gap: 14px; max-width: 760px; }
+.polls { display: grid; gap: 14px; max-width: 760px; width: 100%; margin: 0 auto; padding: 16px 18px 32px; min-height: 0; overflow: auto; }
 .polls h2, .polls h3, .polls p { margin: 0; }
+/* Same bordered field treatment as Settings/Speech: without it the poll
+   inputs render as borderless slabs that read as disabled. */
+.polls label:not(.check-row) { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.polls input {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--input);
+  border-radius: 10px;
+  padding: 9px 10px;
+  outline: none;
+}
+.polls .poll-seconds-field { justify-self: start; }
+.polls .poll-seconds-field input { width: 6.5rem; }
 .poll-options { display: grid; gap: 8px; }
 .poll-option { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; }
 .poll-letter { font-weight: 700; width: 1.4em; }

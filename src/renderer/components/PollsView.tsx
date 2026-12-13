@@ -93,6 +93,7 @@ export function PollsView({
         <input
           data-testid="poll-question"
           value={question}
+          placeholder="Ask a question…"
           maxLength={140}
           disabled={busy || running}
           onChange={(event) => setQuestion(event.target.value)}
@@ -105,6 +106,7 @@ export function PollsView({
             <input
               data-testid={`poll-option-${index}`}
               aria-label={`Option ${letterOf(index)}`}
+              placeholder={`Option ${letterOf(index)}`}
               value={option}
               maxLength={80}
               disabled={busy || running}
@@ -154,7 +156,7 @@ export function PollsView({
           </button>
         ))}
       </div>
-      <label>
+      <label className="poll-seconds-field">
         Seconds
         <input
           data-testid="poll-seconds"
