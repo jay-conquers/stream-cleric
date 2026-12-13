@@ -132,7 +132,7 @@ describe("moderation offer", () => {
       id: "LCC.Emessage01",
       username: "Viewer",
       displayName: "Viewer",
-      authorId: "UCviewer00000000000000001",
+      authorId: "UCviewer0000000000000001",
       badges: [],
     };
     const offline = moderationOffer(message, ctx({ youtube: { canModerate: true, live: false, channelId: "UCbroadcaster000000000001", accountChannelId: "UCbroadcaster000000000001" } }));

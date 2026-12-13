@@ -1,4 +1,5 @@
 import { readBrandEnv } from "../../../src/shared/brand.ts";
+import { isYoutubeChannelId } from "../../../src/shared/values.ts";
 import { EMPTY_FACTS, liveFlag, type BotPlatform } from "../../../src/shared/platform/bot-platform.ts";
 import { targetsPlatform } from "../../../src/shared/platform/target.ts";
 import type { NormalizedChatMessage } from "../../../src/shared/platform/types.ts";
@@ -97,7 +98,7 @@ export class BotService extends BotChat {
     if (typeof patch.publicUrl === "string") this.file.publicUrl = patch.publicUrl.trim().replace(/\/$/, "").slice(0, 200);
     if (typeof patch.youtubeChannelId === "string") {
       const value = patch.youtubeChannelId.trim();
-      this.file.youtubeChannelId = /^UC[\w-]{22}$/.test(value) || value === "" ? value : this.file.youtubeChannelId;
+      this.file.youtubeChannelId = isYoutubeChannelId(value) || value === "" ? value : this.file.youtubeChannelId;
     }
     const pending = this.rememberConfig(this.file);
     if (this.platformAllowed("twitch") && this.registry.get("twitch")?.postingIdentity()) void this.connect();
