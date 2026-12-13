@@ -143,7 +143,35 @@ describe("bot http api", () => {
     });
     expect(readJson(dir, "google-client.json").clientSecret).toBe("google-SECRET");
     expect(await post("/api/commands", {})).toMatchObject({ status: 500, json: { error: "That command needs a name and a response." } });
-    expect(await call(port, { method: "POST", path: "/api/commands", headers: auth, body: "not json" })).toMatchObject({ status: 500 });
+    expect(await call(port, { method: "POST", path: "/api/commands", headers: auth, body: "not json" })).toMatchObject({
+      status: 400,
+      json: { error: "invalid JSON" },
+    });
+  });
+
+  it("rejects malformed and wrong-shape JSON with 400 before any handler runs", async () => {
+    const { port, auth } = await serve();
+    const post = (pathname: string, body: unknown) => call(port, { method: "POST", path: pathname, headers: auth, body });
+    expect((await post("/api/import/config", { commands: [{ name: "one", response: "1" }] })).status).toBe(200);
+    const truncated = await post("/api/import/config", "{\"commands\": [{\"name\": \"two\"");
+    expect(truncated).toMatchObject({ status: 400, json: { error: "invalid JSON" } });
+    // The failed import changed nothing.
+    const state = await call(port, { path: "/api/state", headers: auth });
+    expect(state.json.commands.map((item: { name: string }) => item.name)).toEqual(["one"]);
+    for (const body of ["[1, 2]", "42", "\"hello\"", "null", "true"]) {
+      expect(await post("/api/commands", body)).toMatchObject({ status: 400, json: { error: "invalid JSON" } });
+    }
+    expect((await call(port, { path: "/api/state", headers: auth })).json.commands).toHaveLength(1);
+  });
+
+  it("still treats an empty body as an empty object", async () => {
+    const { port, auth } = await serve();
+    expect((await call(port, { method: "POST", path: "/api/logout", headers: auth })).status).toBe(200);
+    // The command handler still runs and reports its own problem, as before.
+    expect(await call(port, { method: "POST", path: "/api/commands", headers: auth })).toMatchObject({
+      status: 500,
+      json: { error: "That command needs a name and a response." },
+    });
   });
 
   it("exports and imports config, JSON, StreamElements, and sessions", async () => {
