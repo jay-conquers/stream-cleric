@@ -643,7 +643,7 @@ describe("electron-updater", () => {
     const paths = packagedUpdaterPaths({ resourcesPath: "/opt/StreamCleric/resources", userData: "/home/jay/.config/Stream Cleric" });
     expect(paths.updateConfig).toBe(path.join("/opt/StreamCleric/resources", "app-update.yml"));
     expect(paths.userData).toBe("/home/jay/.config/Stream Cleric");
-    expect(paths.cache.startsWith(paths.userData)).toBe(true);
+    expect(paths.cache).toBe(path.join("/home/jay/.config/Stream Cleric", "updater-cache"));
     for (const value of Object.values(paths)) {
       expect(value.startsWith(process.cwd())).toBe(false);
     }
