@@ -330,12 +330,20 @@ export class OverlayServer {
       layoutId: client.layoutId,
       openedAt: client.openedAt,
     };
-    socket.on("close", () => {
+    const cleanup = () => {
       if (!this.clients.delete(client)) return;
       if (client.path === "/ws/alerts") {
         this.log.info("alert overlay disconnected", { clients: this.clientCount("/ws/alerts") });
       }
       for (const listener of this.closeListeners) listener(client.path, info);
+    };
+    socket.on("close", cleanup);
+    // A client that vanishes at the TCP level (killed OBS, no close frame)
+    // half-closes the socket: "end" fires but "close" may never follow, so
+    // clean up on "end" too and finish the socket off.
+    socket.on("end", () => {
+      cleanup();
+      socket.destroy();
     });
     socket.on("error", () => {
       socket.destroy();
