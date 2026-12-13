@@ -258,18 +258,32 @@ describe("release workflow", () => {
     expect(pullWin).toContain("--require-channel win");
     expect(pullWin).not.toMatch(/path:\s*[|>]?\s*\n(?:\s+.*\n)*?\s+release\/.*latest\.yml/);
     expect(pullWin).toContain("path: release/StreamCleric-*-win-*.exe");
-    expect(jobBody(pull, "appimage")).not.toContain("-c.publish");
-    expect(jobBody(pull, "macos")).not.toContain("-c.publish");
     expect(pull).toContain("docker build");
     expect(pull).not.toContain("docker push");
-    expect(appimage).toContain("--publish never");
-    expect(appimage).not.toContain("-c.publish");
+    // The AppImage script, the PR workflow, and the tag workflow all package
+    // with the same electron-builder invocation, so a main build and a
+    // release build write identical update metadata.
+    const linuxPackage =
+      "npx electron-builder --linux AppImage --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric";
+    const macPackage =
+      "npx electron-builder --mac dmg --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric";
+    expect(appimage).toContain(linuxPackage);
+    expect(appimage).not.toContain("npm test");
+    expect(jobBody(release, "appimage")).toContain(linuxPackage);
+    const pullMac = jobBody(pull, "macos");
+    expect(pullMac).toContain(macPackage);
+    expect(pullMac).toContain("--require-channel mac");
+    expect(jobBody(release, "macos")).toContain(macPackage);
+    expect(jobBody(release, "macos")).toContain("--require-channel mac");
     expect(builder).toMatch(/^publish: null$/m);
     expect(builder).toMatch(/writeUpdateInfo:\s*false/);
     const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
-    for (const name of ["build:appimage", "build:win", "build:mac"]) {
+    expect(pkg.scripts["build:appimage"]).toBe("./scripts/build-appimage.sh");
+    for (const name of ["build:win", "build:mac"]) {
       expect(pkg.scripts[name]).toContain("--publish never");
-      expect(pkg.scripts[name]).not.toContain("-c.publish");
+      expect(pkg.scripts[name]).toContain(
+        "-c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric",
+      );
     }
   });
 

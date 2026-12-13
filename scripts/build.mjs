@@ -19,6 +19,9 @@ const tsc = path.join(root, "..", "node_modules", "typescript", "bin", "tsc");
 const typecheck = spawnSync(process.execPath, [tsc, "--noEmit"], { stdio: "inherit" });
 if (typecheck.status !== 0) process.exit(typecheck.status ?? 1);
 
+const packageTypecheck = spawnSync(process.execPath, [tsc, "--noEmit", "-p", "tsconfig.packages.json"], { stdio: "inherit" });
+if (packageTypecheck.status !== 0) process.exit(packageTypecheck.status ?? 1);
+
 const shared = {
   bundle: true,
   platform: "node",

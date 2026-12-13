@@ -169,7 +169,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.gate.outputs.version }}
         run: |
-          node scripts/prepare-release.mjs --dir collected --expect-version
           tag="v${RELEASE_VERSION}"
           gh release create "$tag" \
             --verify-tag \
