@@ -237,7 +237,9 @@ describe("sound timer playback", () => {
     const frame = JSON.parse(body) as { type: string; volume: number; id: string };
     expect(frame.type).toBe("sound-timer-play");
     expect(frame.volume).toBe(0.4);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await until(() =>
+      layoutMessages.some((line) => (JSON.parse(line) as { type?: string }).type === "now-playing"),
+    );
     const cue = layoutMessages.map((line) => JSON.parse(line) as { type?: string; name?: string; timerId?: string }).find((item) => item.type === "now-playing");
     expect(cue).toMatchObject({ type: "now-playing", name: "Farts" });
     expect(layoutMessages.join("\n")).not.toContain(wav);
@@ -278,9 +280,10 @@ describe("sound timer playback", () => {
     const timerId = saved.timers[0]?.id;
     if (!timerId) throw new Error("missing timer");
     await started.engine.test(timerId);
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    // Wait for the play itself to land on the desk side; the layout cue is
+    // sent (or not) with that same play, so it has had its chance by then.
+    await until(() => started.events.some((event) => event.type === "sound-timer-play"));
     expect(layoutMessages.some((line) => line.includes("now-playing"))).toBe(false);
-    expect(started.events.some((event) => event.type === "sound-timer-play")).toBe(true);
     layoutSocket.close();
   });
 
@@ -698,4 +701,12 @@ function nextFrame(frames: string[], wait: (done: (value: string) => void) => vo
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function until(ready: () => boolean): Promise<void> {
+  const start = Date.now();
+  while (!ready()) {
+    if (Date.now() - start > 4_000) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
 }

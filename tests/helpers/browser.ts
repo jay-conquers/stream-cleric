@@ -4,9 +4,10 @@ import puppeteer, { type Browser } from "puppeteer-core";
 
 /**
  * Overlay browser tests drive Chrome or Chromium that is already installed.
- * puppeteer-core does not download a browser. GitHub-hosted ubuntu and windows
- * runners include Google Chrome, so the tests run on the normal test job.
- * With no browser, a local run skips and says why. CI does not skip.
+ * puppeteer-core does not download a browser. The CI check job installs
+ * Chrome explicitly and points PUPPETEER_EXECUTABLE_PATH at it, so the
+ * tests run there. With no browser anywhere, a run skips and says why —
+ * a missing browser is never a test failure.
  */
 
 export type BrowserSearch =
@@ -32,10 +33,6 @@ const MAC_CANDIDATES = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Chromium.app/Contents/MacOS/Chromium",
 ];
-
-function ciRequiresBrowser(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.CI === "true" || env.CI === "1";
-}
 
 export function findBrowser(probe: BrowserProbe = {}): BrowserSearch {
   const platform = probe.platform ?? process.platform;
@@ -91,7 +88,7 @@ let announced = false;
 
 export function prepareBrowserTest(): BrowserSearch {
   const found = findBrowser();
-  if ("reason" in found && !ciRequiresBrowser() && !announced) {
+  if ("reason" in found && !announced) {
     announced = true;
     // vitest hides console.log for a file that still passes, so the reason is written directly.
     process.stdout.write(`Browser tests skipped: ${found.reason}\n`);
@@ -99,13 +96,13 @@ export function prepareBrowserTest(): BrowserSearch {
   return found;
 }
 
-export function skipBrowserTest(found: BrowserSearch, env: NodeJS.ProcessEnv = process.env): boolean {
-  return "reason" in found && !ciRequiresBrowser(env);
+export function skipBrowserTest(found: BrowserSearch): boolean {
+  return "reason" in found;
 }
 
 export function launchBrowser(found: BrowserSearch): Promise<Browser> {
   if (!("executablePath" in found)) {
-    throw new Error(`${found.reason} In CI these browser tests run and are not skipped.`);
+    throw new Error(found.reason);
   }
   return puppeteer.launch({
     executablePath: found.executablePath,

@@ -139,18 +139,17 @@ describe("events socket", () => {
     await opened(events);
     await opened(alerts);
     events.send(JSON.stringify({ type: "overlay-hello", overlayHash: "nope" }));
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(texts).toEqual([]);
-    expect(eventMessages).toEqual([]);
-
     alerts.send(JSON.stringify({ type: "overlay-hello", overlayHash: "page" }));
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    // The accepted hello arrives; the refused one was sent first, so by the
+    // time the accepted one lands the refused one has had its chance.
+    await until(() => texts.length === 1);
     expect(texts).toEqual([JSON.stringify({ type: "overlay-hello", overlayHash: "page" })]);
+    expect(eventMessages).toEqual([]);
 
     const frame = streamEventFrame(event({ text: "https://secret.example/path ada@example.com" }));
     server.broadcast(frame, "/ws/events");
     server.broadcast({ type: "alert-play", job: { id: "redeem-1", rewardId: "reward-1", title: "Hydrate", media: "audio", volume: 0.5, maxDurationMs: null, box: null } }, "/ws/alerts");
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await until(() => eventMessages.length === 1 && alertMessages.length === 1);
     expect(eventMessages).toHaveLength(1);
     expect(JSON.parse(eventMessages[0] ?? "{}").type).toBe("stream-event");
     expect(eventMessages[0]).not.toContain("secret.example");
@@ -161,6 +160,14 @@ describe("events socket", () => {
     await server.stop();
   });
 });
+
+async function until(ready: () => boolean): Promise<void> {
+  const start = Date.now();
+  while (!ready()) {
+    if (Date.now() - start > 4_000) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+}
 
 function opened(socket: WebSocket): Promise<void> {
   return new Promise((resolve, reject) => {

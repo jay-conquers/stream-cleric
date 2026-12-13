@@ -30,7 +30,7 @@ describe("ask speech clips", () => {
       display: "where is it",
       ask: { volume: 0.5, gainDb: 0, voice: "", cardX: 12, cardY: 20, onDone: () => { done += 1; } },
     }]);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await until(() => done === 1);
     const shown = events.find((event) => event.type === "tts-show");
     expect(shown?.text).toBe("where is it");
     expect(shown?.volume).toBeCloseTo(0.5);
@@ -39,3 +39,11 @@ describe("ask speech clips", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
+
+async function until(ready: () => boolean): Promise<void> {
+  const start = Date.now();
+  while (!ready()) {
+    if (Date.now() - start > 4_000) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+}

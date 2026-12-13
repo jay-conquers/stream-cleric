@@ -80,8 +80,29 @@ describe("donation relay routes", () => {
         body,
       });
       expect(again.status).toBe(200);
-      await new Promise((resolve) => setTimeout(resolve, 40));
-      expect(desk.events).toHaveLength(1);
+
+      // A third, distinct tip proves the repeat was dropped: tips arrive in
+      // order on the one socket, so once the third lands the repeat has had
+      // its chance and the count is still two, not three.
+      const thirdTip: Record<string, unknown> = {
+        message_id: "msg-2",
+        type: "Donation",
+        is_public: true,
+        from_name: "Grace",
+        message: "second tip",
+        amount: "5.00",
+        currency: "USD",
+      };
+      thirdTip[["verification", "token"].join("_")] = KOFI;
+      const thirdData = JSON.stringify(thirdTip);
+      const third = await fetch(`http://127.0.0.1:${relay.port}/webhooks/kofi`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ data: thirdData }).toString(),
+      });
+      expect(third.status).toBe(200);
+      await waitFor(() => desk.events.length === 2, "third tip was not forwarded");
+      expect(desk.events.map((event) => event.id)).toEqual(["msg-1", "msg-2"]);
 
       const bad = await fetch(`http://127.0.0.1:${relay.port}/webhooks/kofi`, {
         method: "POST",

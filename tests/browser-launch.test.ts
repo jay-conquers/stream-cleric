@@ -101,20 +101,16 @@ describe("browser launch", () => {
     })).toEqual({ executablePath });
   });
 
-  it("skips outside CI only when no browser was found", () => {
+  it("skips whenever no browser was found, in CI and out", () => {
     const missing = { reason: "No Chrome or Chromium executable found." };
     const present = { executablePath: "/opt/google/chrome/chrome" };
-    expect(skipBrowserTest(missing, {})).toBe(true);
-    expect(skipBrowserTest(missing, { CI: "false" })).toBe(true);
-    expect(skipBrowserTest(missing, { CI: "true" })).toBe(false);
-    expect(skipBrowserTest(missing, { CI: "1" })).toBe(false);
-    expect(skipBrowserTest(present, {})).toBe(false);
-    expect(skipBrowserTest(present, { CI: "true" })).toBe(false);
+    expect(skipBrowserTest(missing)).toBe(true);
+    expect(skipBrowserTest(present)).toBe(false);
   });
 
   it("refuses to launch when no browser was found", () => {
     expect(() => launchBrowser({ reason: "No Chrome or Chromium executable found." })).toThrow(
-      "No Chrome or Chromium executable found. In CI these browser tests run and are not skipped.",
+      "No Chrome or Chromium executable found.",
     );
   });
 

@@ -324,9 +324,17 @@ describe("event reaction playback", () => {
     expect(chatThankMovedToAlerts("follow")).toBe(true);
     expect(thankYouMovedToAlerts("follow")).toBe(true);
     alerts.offer({ ...sampleAlertEvent("follow"), test: false });
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await until(() => said.length === 1);
     expect(said).toEqual(["Hey Test"]);
     expect(spoken).toBe(0);
     expect(frames).toBe(0);
   });
 });
+
+async function until(ready: () => boolean): Promise<void> {
+  const start = Date.now();
+  while (!ready()) {
+    if (Date.now() - start > 4_000) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+}

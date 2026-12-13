@@ -31,7 +31,16 @@ jobs:
       - name: Lint
         if: matrix.os != 'macos-latest'
         run: npm run lint
+      # The browser tests skip when no Chrome or Chromium is found, so CI
+      # installs one explicitly and points the tests at it.
+      - name: Install Chrome for the browser tests
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v1
+        with:
+          chrome-version: stable
       - name: Test
+        env:
+          PUPPETEER_EXECUTABLE_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: npm test
       - name: Build
         run: npm run build

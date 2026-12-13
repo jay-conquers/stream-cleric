@@ -11,7 +11,6 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { OverlayCanvas } from "../src/renderer/components/OverlayCanvas";
-import { INSPECTOR_STEP_MS } from "../src/shared/overlay-editor";
 import type { ResolvedLayout, ResolvedWidget, WidgetTransform } from "../src/shared/overlay-layout";
 
 const BOX: WidgetTransform = { x: 10, y: 20, width: 100, height: 80, rotation: 0 };
@@ -84,8 +83,14 @@ describe("inspector number fields", () => {
       setValue(input, "21");
     });
     expect(commits).toEqual([]);
+    // The commit lands after the step debounce (INSPECTOR_STEP_MS); poll
+    // for it instead of sleeping a fixed span past the debounce.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, INSPECTOR_STEP_MS + 40));
+      const start = Date.now();
+      while (commits.length === 0) {
+        if (Date.now() - start > 4_000) throw new Error("timed out waiting for the spinner commit");
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
     });
     expect(commits).toHaveLength(1);
     expect(commits[0]?.y).toBe(21);
