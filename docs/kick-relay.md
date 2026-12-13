@@ -10,7 +10,7 @@ Without a relay, Kick chat and events do not arrive. Settings says **No relay co
 
 - A machine with a public HTTPS name. Docker is enough.
 - A Kick developer app that you create. Stream Cleric does not ship a client id or secret.
-- A long random string used only between Stream Cleric and the relay. `openssl rand -hex 32` is a good one.
+- A long random string used only between Stream Cleric and the relay. Generate it, do not invent it: `openssl rand -hex 24` is a good one.
 
 Do not commit the secret, the client secret, or a token. Do not put the secret in the relay address.
 
@@ -46,8 +46,10 @@ The image can also be built on its own:
 
 ```bash
 docker build --file packages/relay/Dockerfile --tag stream-cleric-relay .
-docker run --rm -p 8790:8790 -e RELAY_SECRET='your-long-random-string' stream-cleric-relay
+docker run --rm -p 8790:8790 -e RELAY_SECRET="$(openssl rand -hex 24)" stream-cleric-relay
 ```
+
+The secret is the only thing that authenticates Stream Cleric to the relay, and the relay drops a wrong guess and waits for the next connection — there is no lockout to slow a guesser down. The 16-character minimum is a floor for a *generated* string, not an invitation to type a memorable one: a password a person made up is far weaker at the same length. Generate it (as above, or in the shell that writes `.env`) and keep it in a password manager.
 
 Put TLS in front of that port before anything but your own computer connects. Stream Cleric sends the secret on the socket. It allows `ws://` only for `localhost` and `127.0.0.1`. Any other host must be `wss://`.
 
@@ -74,7 +76,7 @@ Turn Kick on in the platform list. The notice explains that Kick needs hosting o
 In Settings, with Kick on:
 
 1. Relay address: `wss://<your-host>/v1/events`, under Settings → Accounts & connections → Tips relay. Kick can stay off. Leaving the field saves it. **Save relay secret** does not store the address. Ko-fi and Fourthwall use this same relay.
-2. Relay secret: the same string as `RELAY_SECRET`, at least 16 characters. Choose **Save relay secret**.
+2. Relay secret: the same string as `RELAY_SECRET`. The relay asks for at least 16 characters, but use the generated string from step 1, not a password you invented. Choose **Save relay secret**.
 3. With Kick on, the Kick card links to that relay and does not repeat the fields. On the Kick card, Kick client ID and client secret. Choose **Save Kick app**.
 4. Choose **Log in** and approve the app.
 
