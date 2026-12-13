@@ -8,6 +8,66 @@ import { ttsBoxShadow, ttsFillBackground, ttsOutline, ttsTextShadow } from "../.
 import { DEFAULT_BUILTIN_TTS, type BuiltinTtsSettings } from "../../shared/tts-builtin";
 import type { TtsPanel } from "../../shared/tts";
 
+
+/** The card editor's draft: every editable field in one object. Numeric
+ * fields ride as strings, exactly as the inputs keep them; the plate
+ * opacity rides as a whole percent. */
+interface CardDraft {
+  cardFontId: string;
+  cardSmoothing: boolean;
+  cardImagePath: string;
+  cardX: string;
+  cardY: string;
+  cardWidth: string;
+  cardFontSize: string;
+  cardColor: string;
+  cardAlign: "left" | "center" | "right";
+  cardTextX: string;
+  cardTextY: string;
+  cardTextWidth: string;
+  cardNameSize: string;
+  cardPlateBorderWidth: string;
+  cardPlatePadding: string;
+  cardPlateMaxWidth: string;
+  cardPlateOpacity: string;
+  cardPlateRadius: string;
+  cardOutlineWidth: string;
+  cardInsetWidth: string;
+  cardShadowOffset: string;
+  cardBadgeSize: string;
+  cardLineHeight: string;
+  cardProgressHeight: string;
+}
+
+function cardDraftFrom(saved: BuiltinTtsSettings): CardDraft {
+  return {
+    cardFontId: saved.cardFontId,
+    cardSmoothing: saved.cardSmoothing,
+    cardImagePath: saved.cardImagePath,
+    cardX: String(saved.cardX),
+    cardY: String(saved.cardY),
+    cardWidth: String(saved.cardWidth),
+    cardFontSize: String(saved.cardFontSize),
+    cardColor: saved.cardColor,
+    cardAlign: saved.cardAlign,
+    cardTextX: String(saved.cardTextX),
+    cardTextY: String(saved.cardTextY),
+    cardTextWidth: String(saved.cardTextWidth),
+    cardNameSize: String(saved.cardNameSize),
+    cardPlateBorderWidth: String(saved.cardPlateBorderWidth),
+    cardPlatePadding: String(saved.cardPlatePadding),
+    cardPlateMaxWidth: String(saved.cardPlateMaxWidth),
+    cardPlateOpacity: String(Math.round(saved.cardPlateOpacity * 100)),
+    cardPlateRadius: String(saved.cardPlateRadius),
+    cardOutlineWidth: String(saved.cardOutlineWidth),
+    cardInsetWidth: String(saved.cardInsetWidth),
+    cardShadowOffset: String(saved.cardShadowOffset),
+    cardBadgeSize: String(saved.cardBadgeSize),
+    cardLineHeight: String(saved.cardLineHeight),
+    cardProgressHeight: String(saved.cardProgressHeight),
+  };
+}
+
 /**
  * Speech overlay card appearance. Writes the same `tts.json` card keys the Speech page used.
  */
@@ -23,60 +83,20 @@ export function SpeechCardSettings({
   run: (work: () => Promise<TtsPanel>) => Promise<void>;
 }) {
   const installed = useFontChoices(fonts);
-  const [cardFontId, setCardFontId] = useState(saved.cardFontId);
-  const [cardSmoothing, setCardSmoothing] = useState(saved.cardSmoothing);
-  const [cardImagePath, setCardImagePath] = useState(saved.cardImagePath);
-  const [cardX, setCardX] = useState(String(saved.cardX));
-  const [cardY, setCardY] = useState(String(saved.cardY));
-  const [cardWidth, setCardWidth] = useState(String(saved.cardWidth));
-  const [cardFontSize, setCardFontSize] = useState(String(saved.cardFontSize));
-  const [cardColor, setCardColor] = useState(saved.cardColor);
-  const [cardAlign, setCardAlign] = useState(saved.cardAlign);
-  const [cardTextX, setCardTextX] = useState(String(saved.cardTextX));
-  const [cardTextY, setCardTextY] = useState(String(saved.cardTextY));
-  const [cardTextWidth, setCardTextWidth] = useState(String(saved.cardTextWidth));
-  const [cardNameSize, setCardNameSize] = useState(String(saved.cardNameSize));
-  const [cardPlateBorderWidth, setCardPlateBorderWidth] = useState(String(saved.cardPlateBorderWidth));
-  const [cardPlatePadding, setCardPlatePadding] = useState(String(saved.cardPlatePadding));
-  const [cardPlateMaxWidth, setCardPlateMaxWidth] = useState(String(saved.cardPlateMaxWidth));
-  const [cardPlateOpacity, setCardPlateOpacity] = useState(String(Math.round(saved.cardPlateOpacity * 100)));
-  const [cardPlateRadius, setCardPlateRadius] = useState(String(saved.cardPlateRadius));
-  const [cardOutlineWidth, setCardOutlineWidth] = useState(String(saved.cardOutlineWidth));
-  const [cardInsetWidth, setCardInsetWidth] = useState(String(saved.cardInsetWidth));
-  const [cardShadowOffset, setCardShadowOffset] = useState(String(saved.cardShadowOffset));
-  const [cardBadgeSize, setCardBadgeSize] = useState(String(saved.cardBadgeSize));
-  const [cardLineHeight, setCardLineHeight] = useState(String(saved.cardLineHeight));
-  const [cardProgressHeight, setCardProgressHeight] = useState(String(saved.cardProgressHeight));
+  const [draft, setDraft] = useState<CardDraft>(() => cardDraftFrom(saved));
   const [cardPreview, setCardPreview] = useState("");
-  const edited = useRef(new Set<string>());
+  const edited = useRef<Partial<CardDraft>>({});
 
+  // One draft object for every card field. Fields the user has touched keep
+  // their draft value when a new saved panel arrives; the rest resync.
   useEffect(() => {
-    const skip = edited.current;
-    if (!skip.has("cardFontId")) setCardFontId(saved.cardFontId);
-    if (!skip.has("cardSmoothing")) setCardSmoothing(saved.cardSmoothing);
-    if (!skip.has("cardImagePath")) setCardImagePath(saved.cardImagePath);
-    if (!skip.has("cardX")) setCardX(String(saved.cardX));
-    if (!skip.has("cardY")) setCardY(String(saved.cardY));
-    if (!skip.has("cardWidth")) setCardWidth(String(saved.cardWidth));
-    if (!skip.has("cardFontSize")) setCardFontSize(String(saved.cardFontSize));
-    if (!skip.has("cardColor")) setCardColor(saved.cardColor);
-    if (!skip.has("cardAlign")) setCardAlign(saved.cardAlign);
-    if (!skip.has("cardTextX")) setCardTextX(String(saved.cardTextX));
-    if (!skip.has("cardTextY")) setCardTextY(String(saved.cardTextY));
-    if (!skip.has("cardTextWidth")) setCardTextWidth(String(saved.cardTextWidth));
-    if (!skip.has("cardNameSize")) setCardNameSize(String(saved.cardNameSize));
-    if (!skip.has("cardPlateBorderWidth")) setCardPlateBorderWidth(String(saved.cardPlateBorderWidth));
-    if (!skip.has("cardPlatePadding")) setCardPlatePadding(String(saved.cardPlatePadding));
-    if (!skip.has("cardPlateMaxWidth")) setCardPlateMaxWidth(String(saved.cardPlateMaxWidth));
-    if (!skip.has("cardPlateOpacity")) setCardPlateOpacity(String(Math.round(saved.cardPlateOpacity * 100)));
-    if (!skip.has("cardPlateRadius")) setCardPlateRadius(String(saved.cardPlateRadius));
-    if (!skip.has("cardOutlineWidth")) setCardOutlineWidth(String(saved.cardOutlineWidth));
-    if (!skip.has("cardInsetWidth")) setCardInsetWidth(String(saved.cardInsetWidth));
-    if (!skip.has("cardShadowOffset")) setCardShadowOffset(String(saved.cardShadowOffset));
-    if (!skip.has("cardBadgeSize")) setCardBadgeSize(String(saved.cardBadgeSize));
-    if (!skip.has("cardLineHeight")) setCardLineHeight(String(saved.cardLineHeight));
-    if (!skip.has("cardProgressHeight")) setCardProgressHeight(String(saved.cardProgressHeight));
+    setDraft({ ...cardDraftFrom(saved), ...edited.current });
   }, [saved]);
+
+  function edit<K extends keyof CardDraft>(key: K, value: CardDraft[K]): void {
+    edited.current = { ...edited.current, [key]: value };
+    setDraft((current) => ({ ...current, [key]: value }));
+  }
 
   useEffect(() => {
     if (!saved.cardImagePath) {
@@ -100,12 +120,7 @@ export function SpeechCardSettings({
     };
   }, [saved.cardImagePath]);
 
-  function touch(key: string): void {
-    edited.current.add(key);
-  }
-
-  function commit(patch: Parameters<NonNullable<ReturnType<typeof api>>["saveTtsSettings"]>[0], key: string): void {
-    touch(key);
+  function commit(patch: Parameters<NonNullable<ReturnType<typeof api>>["saveTtsSettings"]>[0]): void {
     void run(() => api()!.saveTtsSettings(patch));
   }
 
@@ -118,11 +133,11 @@ export function SpeechCardSettings({
         </CheckRow>
         <PathField
           label="Card image"
-          value={cardImagePath}
-          onChange={(value) => { touch("cardImagePath"); setCardImagePath(value); }}
-          onPicked={(file) => commit({ cardImagePath: file }, "cardImagePath")}
+          value={draft.cardImagePath}
+          onChange={(value) => { edit("cardImagePath", value); }}
+          onPicked={(file) => commit({ cardImagePath: file })}
           kind="image"
-          onClear={cardImagePath ? () => { setCardImagePath(""); commit({ cardImagePath: "" }, "cardImagePath"); } : undefined}
+          onClear={draft.cardImagePath ? () => { edit("cardImagePath", ""); commit({ cardImagePath: "" }); } : undefined}
           clearLabel="Remove image"
         />
         <div className="form-actions">
@@ -130,29 +145,32 @@ export function SpeechCardSettings({
             type="button"
             className="ghost"
             onClick={() => {
-              setCardImagePath("");
-              setCardX("50");
-              setCardY("8");
-              setCardWidth("70");
-              setCardFontSize("42");
-              setCardColor("#ffffff");
-              setCardAlign("center");
-              setCardTextX("50");
-              setCardTextY("50");
-              setCardTextWidth("90");
-              setCardNameSize(String(DEFAULT_BUILTIN_TTS.cardNameSize));
-              setCardPlateBorderWidth(String(DEFAULT_BUILTIN_TTS.cardPlateBorderWidth));
-              setCardPlatePadding(String(DEFAULT_BUILTIN_TTS.cardPlatePadding));
-              setCardPlateMaxWidth(String(DEFAULT_BUILTIN_TTS.cardPlateMaxWidth));
-              setCardPlateOpacity(String(Math.round(DEFAULT_BUILTIN_TTS.cardPlateOpacity * 100)));
-              setCardPlateRadius(String(DEFAULT_BUILTIN_TTS.cardPlateRadius));
-              setCardOutlineWidth(String(DEFAULT_BUILTIN_TTS.cardOutlineWidth));
-              setCardInsetWidth(String(DEFAULT_BUILTIN_TTS.cardInsetWidth));
-              setCardShadowOffset(String(DEFAULT_BUILTIN_TTS.cardShadowOffset));
-              setCardBadgeSize(String(DEFAULT_BUILTIN_TTS.cardBadgeSize));
-              setCardLineHeight(String(DEFAULT_BUILTIN_TTS.cardLineHeight));
-              setCardProgressHeight(String(DEFAULT_BUILTIN_TTS.cardProgressHeight));
-              for (const key of ["cardImagePath", "cardX", "cardY", "cardWidth", "cardFontSize", "cardColor", "cardAlign", "cardTextX", "cardTextY", "cardTextWidth", "cardNameSize", "cardPlateBorderWidth", "cardPlatePadding", "cardPlateMaxWidth", "cardPlateOpacity", "cardPlateRadius", "cardOutlineWidth", "cardInsetWidth", "cardShadowOffset", "cardBadgeSize", "cardLineHeight", "cardProgressHeight"]) touch(key);
+              const resetDraft: Partial<CardDraft> = {
+                cardImagePath: "",
+                cardX: "50",
+                cardY: "8",
+                cardWidth: "70",
+                cardFontSize: "42",
+                cardColor: "#ffffff",
+                cardAlign: "center",
+                cardTextX: "50",
+                cardTextY: "50",
+                cardTextWidth: "90",
+                cardNameSize: String(DEFAULT_BUILTIN_TTS.cardNameSize),
+                cardPlateBorderWidth: String(DEFAULT_BUILTIN_TTS.cardPlateBorderWidth),
+                cardPlatePadding: String(DEFAULT_BUILTIN_TTS.cardPlatePadding),
+                cardPlateMaxWidth: String(DEFAULT_BUILTIN_TTS.cardPlateMaxWidth),
+                cardPlateOpacity: String(Math.round(DEFAULT_BUILTIN_TTS.cardPlateOpacity * 100)),
+                cardPlateRadius: String(DEFAULT_BUILTIN_TTS.cardPlateRadius),
+                cardOutlineWidth: String(DEFAULT_BUILTIN_TTS.cardOutlineWidth),
+                cardInsetWidth: String(DEFAULT_BUILTIN_TTS.cardInsetWidth),
+                cardShadowOffset: String(DEFAULT_BUILTIN_TTS.cardShadowOffset),
+                cardBadgeSize: String(DEFAULT_BUILTIN_TTS.cardBadgeSize),
+                cardLineHeight: String(DEFAULT_BUILTIN_TTS.cardLineHeight),
+                cardProgressHeight: String(DEFAULT_BUILTIN_TTS.cardProgressHeight),
+              };
+              edited.current = { ...edited.current, ...resetDraft };
+              setDraft((current) => ({ ...current, ...resetDraft }));
               void run(() => api()!.saveTtsSettings({
                 cardImagePath: "",
                 cardX: DEFAULT_BUILTIN_TTS.cardX,
@@ -208,21 +226,21 @@ export function SpeechCardSettings({
         </div>
         <FontPicker
           fonts={installed}
-          value={cardFontId}
-          smoothing={cardSmoothing}
-          onFont={(fontId) => { setCardFontId(fontId); commit({ cardFontId: fontId }, "cardFontId"); }}
-          onSmoothing={(smoothing) => { setCardSmoothing(smoothing); commit({ cardSmoothing: smoothing }, "cardSmoothing"); }}
+          value={draft.cardFontId}
+          smoothing={draft.cardSmoothing}
+          onFont={(fontId) => { edit("cardFontId", fontId); commit({ cardFontId: fontId }); }}
+          onSmoothing={(smoothing) => { edit("cardSmoothing", smoothing); commit({ cardSmoothing: smoothing }); }}
         />
         <div className="custom-offset">
-          <SliderField label="Text size" min={12} max={160} step={1} value={cardFontSize} onDraft={(next) => { touch("cardFontSize"); setCardFontSize(next); }} onCommit={(value) => commit({ cardFontSize: value }, "cardFontSize")} />
-          <SliderField label="Line spacing" testId="tts-line-height" min={1} max={2} step={0.05} value={cardLineHeight} onDraft={(next) => { touch("cardLineHeight"); setCardLineHeight(next); }} onCommit={(value) => commit({ cardLineHeight: value }, "cardLineHeight")} />
-          <ColorField label="Text color" value={cardColor} onChange={(value) => { setCardColor(value); commit({ cardColor: value }, "cardColor"); }} />
+          <SliderField label="Text size" min={12} max={160} step={1} value={draft.cardFontSize} onDraft={(next) => { edit("cardFontSize", next); }} onCommit={(value) => commit({ cardFontSize: value })} />
+          <SliderField label="Line spacing" testId="tts-line-height" min={1} max={2} step={0.05} value={draft.cardLineHeight} onDraft={(next) => { edit("cardLineHeight", next); }} onCommit={(value) => commit({ cardLineHeight: value })} />
+          <ColorField label="Text color" value={draft.cardColor} onChange={(value) => { edit("cardColor", value); commit({ cardColor: value }); }} />
           <label>
             Align
-            <select value={cardAlign} onChange={(event) => {
+            <select value={draft.cardAlign} onChange={(event) => {
               const align = event.target.value === "left" || event.target.value === "right" ? event.target.value : "center";
-              setCardAlign(align);
-              commit({ cardAlign: align }, "cardAlign");
+              edit("cardAlign", align);
+              commit({ cardAlign: align });
             }}>
               <option value="left">Left</option>
               <option value="center">Center</option>
@@ -232,15 +250,15 @@ export function SpeechCardSettings({
         </div>
         <p className="form-note">Card on the overlay. Horizontal 50 is the center. Vertical is the distance from the top.</p>
         <div className="custom-offset">
-          <SliderField label="Horizontal" testId="tts-card-x" min={0} max={100} step={1} value={cardX} onDraft={(next) => { touch("cardX"); setCardX(next); }} onCommit={(value) => commit({ cardX: value }, "cardX")} />
-          <SliderField label="From top" testId="tts-card-y" min={0} max={90} step={1} value={cardY} onDraft={(next) => { touch("cardY"); setCardY(next); }} onCommit={(value) => commit({ cardY: value }, "cardY")} />
-          <SliderField label="Width" min={10} max={100} step={1} value={cardWidth} onDraft={(next) => { touch("cardWidth"); setCardWidth(next); }} onCommit={(value) => commit({ cardWidth: value }, "cardWidth")} />
+          <SliderField label="Horizontal" testId="tts-card-x" min={0} max={100} step={1} value={draft.cardX} onDraft={(next) => { edit("cardX", next); }} onCommit={(value) => commit({ cardX: value })} />
+          <SliderField label="From top" testId="tts-card-y" min={0} max={90} step={1} value={draft.cardY} onDraft={(next) => { edit("cardY", next); }} onCommit={(value) => commit({ cardY: value })} />
+          <SliderField label="Width" min={10} max={100} step={1} value={draft.cardWidth} onDraft={(next) => { edit("cardWidth", next); }} onCommit={(value) => commit({ cardWidth: value })} />
         </div>
         <p className="form-note">Text on the card image. These sit the words on the art. Without an image, the words are the card.</p>
         <div className="custom-offset">
-          <SliderField label="Text horizontal" min={0} max={100} step={1} value={cardTextX} onDraft={(next) => { touch("cardTextX"); setCardTextX(next); }} onCommit={(value) => commit({ cardTextX: value }, "cardTextX")} />
-          <SliderField label="Text vertical" min={0} max={100} step={1} value={cardTextY} onDraft={(next) => { touch("cardTextY"); setCardTextY(next); }} onCommit={(value) => commit({ cardTextY: value }, "cardTextY")} />
-          <SliderField label="Text width" min={10} max={100} step={1} value={cardTextWidth} onDraft={(next) => { touch("cardTextWidth"); setCardTextWidth(next); }} onCommit={(value) => commit({ cardTextWidth: value }, "cardTextWidth")} />
+          <SliderField label="Text horizontal" min={0} max={100} step={1} value={draft.cardTextX} onDraft={(next) => { edit("cardTextX", next); }} onCommit={(value) => commit({ cardTextX: value })} />
+          <SliderField label="Text vertical" min={0} max={100} step={1} value={draft.cardTextY} onDraft={(next) => { edit("cardTextY", next); }} onCommit={(value) => commit({ cardTextY: value })} />
+          <SliderField label="Text width" min={10} max={100} step={1} value={draft.cardTextWidth} onDraft={(next) => { edit("cardTextWidth", next); }} onCommit={(value) => commit({ cardTextWidth: value })} />
         </div>
         <label>
           Name and message
@@ -258,7 +276,7 @@ export function SpeechCardSettings({
         </label>
         <div className="custom-offset">
           <ColorField label="Name color" value={saved.cardNameColor} onChange={(cardNameColor) => void run(() => api()!.saveTtsSettings({ cardNameColor }))} />
-          <SliderField label="Name size" min={12} max={160} step={1} value={cardNameSize} onDraft={(next) => { touch("cardNameSize"); setCardNameSize(next); }} onCommit={(value) => commit({ cardNameSize: value }, "cardNameSize")} />
+          <SliderField label="Name size" min={12} max={160} step={1} value={draft.cardNameSize} onDraft={(next) => { edit("cardNameSize", next); }} onCommit={(value) => commit({ cardNameSize: value })} />
         </div>
         <p className="form-note">The name stays on one line and shortens with an ellipsis. The message wraps. Name color and size start from the body color and size.</p>
         <CheckRow checked={saved.cardPlate} disabled={busy} onChange={(cardPlate) => void run(() => api()!.saveTtsSettings({ cardPlate }))}>
@@ -267,12 +285,12 @@ export function SpeechCardSettings({
         <p className="form-note">The plate is the card when there is no image. It also sits behind a transparent image. Padding is inside the border. Use 0 if the frame should meet the edge. Fill opacity at 100% is solid. A lower value lets the stream show through the fill. The border and the words stay solid.</p>
         <div className="custom-offset">
           <ColorField label="Fill" value={saved.cardPlateFill} onChange={(cardPlateFill) => void run(() => api()!.saveTtsSettings({ cardPlateFill }))} />
-          <SliderField label="Fill opacity" testId="tts-fill-opacity" min={0} max={100} step={1} value={cardPlateOpacity} suffix="%" onDraft={(next) => { touch("cardPlateOpacity"); setCardPlateOpacity(next); }} onCommit={(value) => commit({ cardPlateOpacity: value / 100 }, "cardPlateOpacity")} />
+          <SliderField label="Fill opacity" testId="tts-fill-opacity" min={0} max={100} step={1} value={draft.cardPlateOpacity} suffix="%" onDraft={(next) => { edit("cardPlateOpacity", next); }} onCommit={(value) => commit({ cardPlateOpacity: value / 100 })} />
           <ColorField label="Border" value={saved.cardPlateBorder} onChange={(cardPlateBorder) => void run(() => api()!.saveTtsSettings({ cardPlateBorder }))} />
-          <SliderField label="Border width" min={0} max={24} step={1} value={cardPlateBorderWidth} onDraft={(next) => { touch("cardPlateBorderWidth"); setCardPlateBorderWidth(next); }} onCommit={(value) => commit({ cardPlateBorderWidth: value }, "cardPlateBorderWidth")} />
-          <SliderField label="Corner radius" testId="tts-plate-radius" min={0} max={64} step={1} value={cardPlateRadius} onDraft={(next) => { touch("cardPlateRadius"); setCardPlateRadius(next); }} onCommit={(value) => commit({ cardPlateRadius: value }, "cardPlateRadius")} />
-          <SliderField label="Padding" min={0} max={80} step={1} value={cardPlatePadding} onDraft={(next) => { touch("cardPlatePadding"); setCardPlatePadding(next); }} onCommit={(value) => commit({ cardPlatePadding: value }, "cardPlatePadding")} />
-          <SliderField label="Plate max width" min={160} max={1600} step={1} value={cardPlateMaxWidth} onDraft={(next) => { touch("cardPlateMaxWidth"); setCardPlateMaxWidth(next); }} onCommit={(value) => commit({ cardPlateMaxWidth: value }, "cardPlateMaxWidth")} />
+          <SliderField label="Border width" min={0} max={24} step={1} value={draft.cardPlateBorderWidth} onDraft={(next) => { edit("cardPlateBorderWidth", next); }} onCommit={(value) => commit({ cardPlateBorderWidth: value })} />
+          <SliderField label="Corner radius" testId="tts-plate-radius" min={0} max={64} step={1} value={draft.cardPlateRadius} onDraft={(next) => { edit("cardPlateRadius", next); }} onCommit={(value) => commit({ cardPlateRadius: value })} />
+          <SliderField label="Padding" min={0} max={80} step={1} value={draft.cardPlatePadding} onDraft={(next) => { edit("cardPlatePadding", next); }} onCommit={(value) => commit({ cardPlatePadding: value })} />
+          <SliderField label="Plate max width" min={160} max={1600} step={1} value={draft.cardPlateMaxWidth} onDraft={(next) => { edit("cardPlateMaxWidth", next); }} onCommit={(value) => commit({ cardPlateMaxWidth: value })} />
         </div>
         <p className="form-note">0 on corner radius is a sharp corner. 8 is the rounded plate. Shrink to the line hugs a short line. Off, the card stays at its full width, up to the plate max width.</p>
         <CheckRow id="tts-width-fit" checked={saved.cardWidthMode === "fit"} disabled={busy} onChange={(on) => void run(() => api()!.saveTtsSettings({ cardWidthMode: on ? "fit" : "fixed" }))}>
@@ -285,7 +303,7 @@ export function SpeechCardSettings({
         {saved.cardOutline ? (
           <div className="custom-offset">
             <ColorField label="Outline" value={saved.cardOutlineColor} onChange={(cardOutlineColor) => void run(() => api()!.saveTtsSettings({ cardOutlineColor }))} />
-            <SliderField label="Outline width" testId="tts-outline-width" min={0} max={24} step={1} value={cardOutlineWidth} onDraft={(next) => { touch("cardOutlineWidth"); setCardOutlineWidth(next); }} onCommit={(value) => commit({ cardOutlineWidth: value }, "cardOutlineWidth")} />
+            <SliderField label="Outline width" testId="tts-outline-width" min={0} max={24} step={1} value={draft.cardOutlineWidth} onDraft={(next) => { edit("cardOutlineWidth", next); }} onCommit={(value) => commit({ cardOutlineWidth: value })} />
           </div>
         ) : null}
         <CheckRow id="tts-inset" checked={saved.cardInset} disabled={busy} onChange={(cardInset) => void run(() => api()!.saveTtsSettings({ cardInset }))}>
@@ -295,7 +313,7 @@ export function SpeechCardSettings({
         {saved.cardInset ? (
           <div className="custom-offset">
             <ColorField label="Inner line" value={saved.cardInsetColor} onChange={(cardInsetColor) => void run(() => api()!.saveTtsSettings({ cardInsetColor }))} />
-            <SliderField label="Inner width" testId="tts-inset-width" min={0} max={24} step={1} value={cardInsetWidth} onDraft={(next) => { touch("cardInsetWidth"); setCardInsetWidth(next); }} onCommit={(value) => commit({ cardInsetWidth: value }, "cardInsetWidth")} />
+            <SliderField label="Inner width" testId="tts-inset-width" min={0} max={24} step={1} value={draft.cardInsetWidth} onDraft={(next) => { edit("cardInsetWidth", next); }} onCommit={(value) => commit({ cardInsetWidth: value })} />
           </div>
         ) : null}
         <label>
@@ -317,7 +335,7 @@ export function SpeechCardSettings({
         {saved.cardShadow === "hard" ? (
           <div className="custom-offset">
             <ColorField label="Shadow" value={saved.cardShadowColor} onChange={(cardShadowColor) => void run(() => api()!.saveTtsSettings({ cardShadowColor }))} />
-            <SliderField label="Shadow offset" testId="tts-shadow-offset" min={0} max={48} step={1} value={cardShadowOffset} onDraft={(next) => { touch("cardShadowOffset"); setCardShadowOffset(next); }} onCommit={(value) => commit({ cardShadowOffset: value }, "cardShadowOffset")} />
+            <SliderField label="Shadow offset" testId="tts-shadow-offset" min={0} max={48} step={1} value={draft.cardShadowOffset} onDraft={(next) => { edit("cardShadowOffset", next); }} onCommit={(value) => commit({ cardShadowOffset: value })} />
           </div>
         ) : null}
         <CheckRow checked={saved.cardBadge} disabled={busy} onChange={(cardBadge) => void run(() => api()!.saveTtsSettings({ cardBadge }))}>
@@ -329,7 +347,7 @@ export function SpeechCardSettings({
           <ColorField label="YouTube" value={saved.cardBadgeYoutube} onChange={(cardBadgeYoutube) => void run(() => api()!.saveTtsSettings({ cardBadgeYoutube }))} />
           <ColorField label="Kick" value={saved.cardBadgeKick} onChange={(cardBadgeKick) => void run(() => api()!.saveTtsSettings({ cardBadgeKick }))} />
           <ColorField label="Test" value={saved.cardBadgeTest} onChange={(cardBadgeTest) => void run(() => api()!.saveTtsSettings({ cardBadgeTest }))} />
-          <SliderField label="Badge size" testId="tts-badge-size" min={10} max={28} step={1} value={cardBadgeSize} onDraft={(next) => { touch("cardBadgeSize"); setCardBadgeSize(next); }} onCommit={(value) => commit({ cardBadgeSize: value }, "cardBadgeSize")} />
+          <SliderField label="Badge size" testId="tts-badge-size" min={10} max={28} step={1} value={draft.cardBadgeSize} onDraft={(next) => { edit("cardBadgeSize", next); }} onCommit={(value) => commit({ cardBadgeSize: value })} />
           <ColorField label="Badge text" value={saved.cardBadgeColor} onChange={(cardBadgeColor) => void run(() => api()!.saveTtsSettings({ cardBadgeColor }))} />
         </div>
         <CheckRow checked={saved.cardProgress} disabled={busy} onChange={(cardProgress) => void run(() => api()!.saveTtsSettings({ cardProgress }))}>
@@ -339,7 +357,7 @@ export function SpeechCardSettings({
         <div className="custom-offset">
           <ColorField label="Bar fill" value={saved.cardProgressFill} onChange={(cardProgressFill) => void run(() => api()!.saveTtsSettings({ cardProgressFill }))} />
           <ColorField label="Bar track" value={saved.cardProgressTrack} onChange={(cardProgressTrack) => void run(() => api()!.saveTtsSettings({ cardProgressTrack }))} />
-          <SliderField label="Thickness" min={2} max={24} step={1} value={cardProgressHeight} onDraft={(next) => { touch("cardProgressHeight"); setCardProgressHeight(next); }} onCommit={(value) => commit({ cardProgressHeight: value }, "cardProgressHeight")} />
+          <SliderField label="Thickness" min={2} max={24} step={1} value={draft.cardProgressHeight} onDraft={(next) => { edit("cardProgressHeight", next); }} onCommit={(value) => commit({ cardProgressHeight: value })} />
         </div>
         <CheckRow checked={saved.cardMotion} disabled={busy} onChange={(cardMotion) => void run(() => api()!.saveTtsSettings({ cardMotion }))}>
           Fade and slide
@@ -360,46 +378,46 @@ export function SpeechCardSettings({
         </label>
         <p className="form-note">The card fades and slides a short way, about a quarter of a second, when it appears and when it hides. Smooth eases that move. Stepped jumps it in four steps. Turning fade and slide off stops both.</p>
         <TtsCardPreview
-          x={Number(cardX)}
-          y={Number(cardY)}
-          width={Number(cardWidth)}
-          fontSize={Number(cardFontSize)}
-          color={cardColor}
-          align={cardAlign}
-          textX={Number(cardTextX)}
-          textY={Number(cardTextY)}
-          textWidth={Number(cardTextWidth)}
+          x={Number(draft.cardX)}
+          y={Number(draft.cardY)}
+          width={Number(draft.cardWidth)}
+          fontSize={Number(draft.cardFontSize)}
+          color={draft.cardColor}
+          align={draft.cardAlign}
+          textX={Number(draft.cardTextX)}
+          textY={Number(draft.cardTextY)}
+          textWidth={Number(draft.cardTextWidth)}
           imageUrl={cardPreview}
           nameLayout={saved.cardNameLayout}
           nameColor={saved.cardNameColor}
-          nameSize={Number(cardNameSize)}
+          nameSize={Number(draft.cardNameSize)}
           plate={saved.cardPlate}
           plateFill={saved.cardPlateFill}
           plateBorder={saved.cardPlateBorder}
-          plateBorderWidth={Number(cardPlateBorderWidth)}
-          platePadding={Number(cardPlatePadding)}
-          plateMaxWidth={Number(cardPlateMaxWidth)}
-          plateOpacity={Number(cardPlateOpacity) / 100}
-          plateRadius={Number(cardPlateRadius)}
+          plateBorderWidth={Number(draft.cardPlateBorderWidth)}
+          platePadding={Number(draft.cardPlatePadding)}
+          plateMaxWidth={Number(draft.cardPlateMaxWidth)}
+          plateOpacity={Number(draft.cardPlateOpacity) / 100}
+          plateRadius={Number(draft.cardPlateRadius)}
           widthMode={saved.cardWidthMode}
           outline={saved.cardOutline}
           outlineColor={saved.cardOutlineColor}
-          outlineWidth={Number(cardOutlineWidth)}
+          outlineWidth={Number(draft.cardOutlineWidth)}
           inset={saved.cardInset}
           insetColor={saved.cardInsetColor}
-          insetWidth={Number(cardInsetWidth)}
+          insetWidth={Number(draft.cardInsetWidth)}
           shadow={saved.cardShadow}
           shadowColor={saved.cardShadowColor}
-          shadowOffset={Number(cardShadowOffset)}
+          shadowOffset={Number(draft.cardShadowOffset)}
           badge={saved.cardBadge}
           badgeColor={saved.cardBadgeTest}
-          badgeSize={Number(cardBadgeSize)}
+          badgeSize={Number(draft.cardBadgeSize)}
           badgeTextColor={saved.cardBadgeColor}
           progress={saved.cardProgress}
           progressFill={saved.cardProgressFill}
           progressTrack={saved.cardProgressTrack}
-          progressHeight={Number(cardProgressHeight)}
-          lineHeight={Number(cardLineHeight)}
+          progressHeight={Number(draft.cardProgressHeight)}
+          lineHeight={Number(draft.cardLineHeight)}
           motion={saved.cardMotion}
           motionStyle={saved.cardMotionStyle}
         />

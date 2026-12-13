@@ -1,25 +1,19 @@
-import { allows, api } from "../api";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { api } from "../api";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { BotSnapshot, SettingsPatch } from "../../shared/api";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
 import type { YoutubeDeskState } from "../../shared/youtube/desk-state";
 import { brand } from "../../shared/brand";
-import { NOTICE_LABELS, type FeedToggles, type NoticeKind } from "../../shared/feed-toggles";
+import type { FeedToggles, NoticeKind } from "../../shared/feed-toggles";
 import { defaultChatAlert, type ChatAlertSettings } from "../../shared/chat-alert";
-import { TABS_SUMMARY, setTabShown } from "../../shared/desk-tabs";
+import { setTabShown } from "../../shared/desk-tabs";
 import { isPlatformEnabled, enableKick, requestPlatformToggle } from "../../shared/platform/selection";
-import { donationWebhookUrls, kickRelayStatus } from "../../shared/kick/protocol";
-import { KICK_RELAY_DOCS_URL } from "../../shared/kick/docs";
 import type { KickDeskState } from "../../shared/kick/desk-state";
 import { KickRelayDialog } from "./KickRelayNotice";
-import { playChatChime } from "../chat-sound";
-import { SETTINGS_SECTIONS, TWITCH_SCOPE_REASONS, settingsErrorField, settingsFormDirty, settingsFormPatch, settingsSectionLabel, youtubeChannelIdFromInput, type SettingsFocus, type SettingsFormDraft, type SettingsSectionId } from "../settings-form";
+import { useDesk } from "./DeskContext";
+import { countEditorNote } from "./OptionalCountPrompt";
+import { SETTINGS_SECTIONS, settingsErrorField, settingsFormDirty, settingsFormPatch, type SettingsFocus, type SettingsFormDraft, type SettingsSectionId } from "../settings-form";
 import { plainIpcError } from "../../shared/ipc-error";
-import { AlertOutputPicker } from "./AlertOutputPicker";
-import { ImportPanel } from "./ImportPanel";
-import { CheckRow } from "./CheckRow";
-import { QuotaMeter } from "./bot-editors";
-import { OptionalCountPrompt, countEditorNote } from "./OptionalCountPrompt";
 import {
   TWITCH_SUBS_SCOPE,
   YOUTUBE_MEMBERS_SCOPE,
@@ -27,293 +21,22 @@ import {
   scopeGranted,
   type OptionalCountNotices,
 } from "../../shared/optional-counts";
-import { TabPicker } from "./DeskTabs";
-import { OverlayJump, type OverlayFocus } from "./OverlayJump";
-import { PlatformPicker } from "./PlatformPicker";
+import type { OverlayFocus } from "./OverlayJump";
 import { applyDocumentTheme } from "../appearance";
 import type { Appearance } from "../../shared/appearance";
 import type { UpdateScreen } from "../../shared/app-update";
 import type { AuthState, ConnectionStatus, Settings } from "../../shared/types";
-import { UpdateSettings } from "./UpdateSettings";
-import { McpSettings } from "./McpSettings";
-import { ObsConnectionForm } from "./ObsConnectionForm";
+import { SettingsProvider, type SettingsViewModel } from "./settings/settings-context";
+import { AccountsSection } from "./settings/AccountsSection";
+import { AppSection } from "./settings/AppSection";
+import { ChatSection } from "./settings/ChatSection";
+import { IntegrationsSection } from "./settings/IntegrationsSection";
 
-function blockEnter(event: KeyboardEvent<HTMLInputElement | HTMLSelectElement>): void {
-  if (event.key === "Enter") event.preventDefault();
-}
-
-function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: ReactNode; error?: string | null; children: ReactNode }) {
-  return (
-    <label htmlFor={id}>
-      {label}
-      {children}
-      {error ? <span className="form-error" role="alert">{error}</span> : null}
-      {hint ? <span className="count">{hint}</span> : null}
-    </label>
-  );
-}
-
-const TWITCH_NOTICES = ["sub", "resub", "subgift", "raid", "cheer", "follow", "watch-streak", "mod-anniversary", "redemption"] as const;
-const YOUTUBE_NOTICES = ["superchat", "supersticker", "membership", "gifted-membership", "milestone"] as const;
-const EITHER_NOTICES = ["stream-online", "stream-offline"] as const;
-
-function noticeGroups(twitchOn: boolean, youtubeOn: boolean): { label: string; items: { key: NoticeKind; label: string }[] }[] {
-  const byKey = new Map(NOTICE_LABELS.map((item) => [item.key, item]));
-  const take = (keys: readonly NoticeKind[]) => keys.flatMap((key) => {
-    const item = byKey.get(key);
-    return item ? [item] : [];
-  });
-  const groups = [
-    twitchOn ? { label: "Twitch", items: take(TWITCH_NOTICES) } : null,
-    youtubeOn ? { label: "YouTube", items: take(YOUTUBE_NOTICES) } : null,
-    { label: "Either", items: take(EITHER_NOTICES) },
-  ];
-  return groups.filter((group): group is { label: string; items: { key: NoticeKind; label: string }[] } => group !== null && group.items.length > 0);
-}
-
-function YoutubeGoogleClient() {
-  const [clientId, setClientId] = useState("");
-  const [secret, setSecret] = useState("");
-  const [secretSet, setSecretSet] = useState(false);
-  const [fromEnv, setFromEnv] = useState(false);
-  const [poll, setPoll] = useState(false);
-  const [quota, setQuota] = useState<{ usedUnits: number; dailyLimit: number; state: string; detail: string } | null>(null);
-  const [note, setNote] = useState("");
-  useEffect(() => {
-    void api()?.botState().then((state) => {
-      setClientId(state.googleClientId);
-      setSecretSet(state.googleClientSecretSet);
-      setFromEnv(state.googleClientFromEnv);
-      setPoll(state.youtubeApiPoll);
-      setQuota(state.platforms.find((item) => item.id === "youtube")?.quota ?? null);
-    }).catch(() => undefined);
-  }, []);
-  return (
-    <div data-testid="youtube-google-client">
-      <h4>Google</h4>
-      <p className="count">Copy this redirect into Google: http://127.0.0.1:4799/youtube/callback</p>
-      <Field id="settings-google-client-id" label="Google client ID">
-        <input
-          id="settings-google-client-id"
-          value={clientId}
-          spellCheck={false}
-          autoComplete="off"
-          placeholder={fromEnv ? "Using the client ID from the environment." : "apps.googleusercontent.com"}
-          onChange={(event) => setClientId(event.target.value)}
-        />
-      </Field>
-      <Field id="settings-google-client-secret" label="Google client secret">
-        <input
-          id="settings-google-client-secret"
-          type="password"
-          value={secret}
-          autoComplete="off"
-          placeholder={secretSet ? "A secret is already stored" : "Paste the client secret"}
-          onChange={(event) => setSecret(event.target.value)}
-        />
-      </Field>
-      <button
-        type="button"
-        className="ghost"
-        onClick={() => {
-          void api()?.botSaveGoogleClient({ clientId, clientSecret: secret }).then(() => {
-            setSecret("");
-            setSecretSet(true);
-            setNote("Saved");
-          }).catch((err: unknown) => setNote(err instanceof Error ? err.message : "Could not save the Google client."));
-        }}
-      >
-        Save Google client
-      </button>
-      {note ? <p className="count">{note}</p> : null}
-      <details className="more-disclosure">
-        <summary>More</summary>
-        <CheckRow id="settings-youtube-api-poll" checked={poll} onChange={(checked) => {
-          setPoll(checked);
-          void api()?.botSaveAccounts({ youtubeApiPoll: checked });
-        }}>
-          Also read chat through the YouTube API
-        </CheckRow>
-        <p className="count">Leave this off. It can use up YouTube’s daily limit. It turns on by itself only if normal reading fails three times.</p>
-        <QuotaMeter quota={quota} />
-      </details>
-    </div>
-  );
-}
-
-function TipsSetup({ relayUrl }: { relayUrl: string }) {
-  const urls = donationWebhookUrls(relayUrl);
-  return (
-    <>
-      <h4>Donations</h4>
-      <p className="count">Ko-fi and Fourthwall can trigger actions. Their secrets stay on the relay.</p>
-      <details className="more-disclosure">
-        <summary>Ko-fi</summary>
-        <p>1. Put Ko-fi’s token on the relay, not here. The relay setting is KOFI_VERIFICATION_TOKEN.</p>
-        <p>2. In Ko-fi, set the webhook URL to {urls.kofi || "https://<your relay host>/webhooks/kofi"}.</p>
-        <p>3. Donations are kept. A first subscription payment is kept. Shop orders and commissions are ignored.</p>
-      </details>
-      <details className="more-disclosure">
-        <summary>Fourthwall</summary>
-        <p>1. Put the shop secret on the relay, not here. The relay setting is FOURTHWALL_WEBHOOK_SECRET.</p>
-        <p>2. In Fourthwall, add a donation webhook to {urls.fourthwall || "https://<your relay host>/webhooks/fourthwall"}.</p>
-        <p>3. Only a completed donation is kept. The email is not kept.</p>
-      </details>
-      <p className="count">Repeats within two days are ignored.</p>
-    </>
-  );
-}
-
-function TwitchBotAccount({
-  login,
-  botLogin,
-  busy,
-  onConnect,
-  onLogout,
-}: {
-  login: { userCode: string; verificationUri: string } | null;
-  botLogin: string | null;
-  busy: boolean;
-  onConnect: () => void;
-  onLogout: () => void;
-}) {
-  return (
-    <div data-testid="twitch-bot-account">
-      <h4>Bot account</h4>
-      <p className="count" data-testid="twitch-bot-status">
-        {botLogin ? `Bot account: ${botLogin}` : "Bot account: not connected."}
-      </p>
-      {login ? (
-        <div className="banner">
-          <p>
-            Approve <strong>{login.userCode}</strong>. Use the bot account, not your channel account.
-          </p>
-          <button type="button" className="primary" onClick={() => void api()?.openExternal(login.verificationUri)}>
-            Open Twitch
-          </button>
-        </div>
-      ) : null}
-      <div className="tts-actions">
-        <button type="button" className="primary" disabled={busy} aria-label="Connect Twitch bot account" onClick={onConnect}>
-          Connect bot account
-        </button>
-        <button type="button" className="ghost" disabled={busy || !botLogin} aria-label="Log out of the Twitch bot" onClick={onLogout}>
-          Log out bot
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function YoutubeAccounts({
-  desk,
-  botAccount,
-  botLogin,
-  busy,
-  onConnect,
-  onLogout,
-  onConnectBot,
-  onLogoutBot,
-}: {
-  desk: YoutubeDeskState | null;
-  botAccount: string | null;
-  botLogin: { verificationUri: string } | null;
-  busy: boolean;
-  onConnect: () => void;
-  onLogout: () => void;
-  onConnectBot: () => void;
-  onLogoutBot: () => void;
-}) {
-  return (
-    <div data-testid="youtube-accounts">
-      <h4>Channel account</h4>
-      <p className="count" data-testid="youtube-channel-status">
-        {desk?.connected ? `Channel account: ${desk.account || "connected"}.` : "Channel account: not connected."}
-        {desk?.status ? ` ${desk.status}` : ""}
-      </p>
-      {desk?.login && desk.purpose === "desk" ? (
-        <div className="banner">
-          <p>Approve YouTube for the channel account in the browser.</p>
-          <button type="button" className="primary" onClick={() => void api()?.openExternal(desk.login!.verificationUri)}>
-            Open Google
-          </button>
-        </div>
-      ) : null}
-      {botLogin ? (
-        <div className="banner">
-          <p>Approve YouTube for the bot account in the browser.</p>
-          <button type="button" className="primary" onClick={() => void api()?.openExternal(botLogin.verificationUri)}>
-            Open Google
-          </button>
-        </div>
-      ) : null}
-      <div className="tts-actions">
-        <button type="button" className="primary" disabled={busy} aria-label="Connect YouTube channel account" onClick={onConnect}>
-          {desk?.reconnect ? "Reconnect" : "Connect channel account"}
-        </button>
-        <button type="button" className="ghost" disabled={busy || !desk?.connected} aria-label="Log out of YouTube" onClick={onLogout}>
-          Log out channel
-        </button>
-        <button type="button" className="primary" disabled={busy} aria-label="Connect YouTube bot account" onClick={onConnectBot}>
-          Connect bot account
-        </button>
-        <button type="button" className="ghost" disabled={busy || !botAccount} aria-label="Log out of the YouTube bot" onClick={onLogoutBot}>
-          Log out bot account
-        </button>
-      </div>
-      <p className="count" data-testid="youtube-bot-status">
-        {botAccount ? `Bot account: ${botAccount}` : "Bot account: not connected."}
-      </p>
-    </div>
-  );
-}
-
-function WhoPosts({
-  name,
-  mode,
-  busy,
-  onMode,
-}: {
-  name: string;
-  mode: "channel" | "bot";
-  busy: boolean;
-  onMode: (mode: "channel" | "bot") => void;
-}) {
-  return (
-    <fieldset className="composer-targets" data-testid={`${name}-who-posts`}>
-      <legend>Who posts</legend>
-      <label>
-        <input type="radio" name={`${name}-who-posts`} checked={mode === "bot"} disabled={busy} onChange={() => onMode("bot")} />
-        Separate bot account
-      </label>
-      <label>
-        <input type="radio" name={`${name}-who-posts`} checked={mode === "channel"} disabled={busy} onChange={() => onMode("channel")} />
-        Post as me
-      </label>
-    </fieldset>
-  );
-}
-
-function SettingsSection({ id, children }: { id: SettingsSectionId; children: ReactNode }) {
-  const headingId = `settings-${id}-title`;
-  return (
-    <section
-      id={`settings-section-${id}`}
-      className="settings-section"
-      aria-labelledby={headingId}
-      tabIndex={-1}
-      data-testid={`settings-section-${id}`}
-    >
-      <h3 id={headingId}>{settingsSectionLabel(id)}</h3>
-      {children}
-    </section>
-  );
-}
 
 export function SettingsView({
-  settings,
-  auth,
-  status,
+  settings: settingsProp,
+  auth: authProp,
+  status: statusProp,
   version,
   onSave,
   onLogin,
@@ -323,15 +46,20 @@ export function SettingsView({
   onUpdateAction,
   onOpenRelease,
   youtubeScopes = [],
+  youtubeDesk = null,
+  kickDesk = null,
+  onYoutubeDeskChange,
+  onKickDeskChange,
   cipherAvailable = true,
   countNotices = defaultOptionalNotices(),
   onAllowCount,
   focusTarget = null,
   onOpenOverlay,
 }: {
-  settings: Settings;
-  auth: AuthState;
-  status: ConnectionStatus;
+  /** Settings/auth/status normally arrive through DeskContext (see DeskContext.tsx); props remain for direct renders and win when both are present. */
+  settings?: Settings;
+  auth?: AuthState;
+  status?: ConnectionStatus;
   version: string;
   onSave: (patch: SettingsPatch) => Promise<void>;
   onLogin: () => void;
@@ -341,12 +69,21 @@ export function SettingsView({
   onUpdateAction?: (action: "check" | "download" | "restart" | "auto", on?: boolean) => void;
   onOpenRelease?: (url: string) => void;
   youtubeScopes?: readonly string[];
+  /** Desk state lives in App and is passed down; Settings no longer fetches its own copies. */
+  youtubeDesk?: YoutubeDeskState | null;
+  kickDesk?: KickDeskState | null;
+  onYoutubeDeskChange?: (desk: YoutubeDeskState) => void;
+  onKickDeskChange?: (desk: KickDeskState) => void;
   cipherAvailable?: boolean;
   countNotices?: OptionalCountNotices;
   onAllowCount?: (which: "twitch" | "youtube") => void;
   focusTarget?: SettingsFocus | null;
   onOpenOverlay?: (focus: OverlayFocus) => void;
 }) {
+  const desk = useDesk();
+  const settings = (settingsProp ?? desk?.settings) as Settings;
+  const auth = (authProp ?? desk?.auth) as AuthState;
+  const status = (statusProp ?? desk?.status) as ConnectionStatus;
   const [clientId, setClientId] = useState(settings.twitchClientId);
   const [channel, setChannel] = useState(settings.twitchChannel);
   const [youtube, setYoutube] = useState(settings.youtubeChannelId);
@@ -354,7 +91,6 @@ export function SettingsView({
   const [kickSecret, setKickSecret] = useState("");
   const [kickClientId, setKickClientId] = useState("");
   const [kickClientSecret, setKickClientSecret] = useState("");
-  const [kickDesk, setKickDesk] = useState<KickDeskState | null>(null);
   const [kickNotice, setKickNotice] = useState(false);
   const [port, setPort] = useState(String(settings.overlayPort));
   const [feed, setFeed] = useState<FeedToggles>(settings.feed);
@@ -368,7 +104,6 @@ export function SettingsView({
   const [botTokenSet, setBotTokenSet] = useState(false);
   const [botNote, setBotNote] = useState<string | null>(null);
   const [botSnap, setBotSnap] = useState<BotSnapshot | null>(null);
-  const [youtubeDesk, setYoutubeDesk] = useState<YoutubeDeskState | null>(null);
   const [obs, setObs] = useState<ObsConnectionPublic | null>(null);
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(focusTarget?.section ?? "platforms");
   const [seenFocus, setSeenFocus] = useState(focusTarget?.token ?? 0);
@@ -516,14 +251,11 @@ export function SettingsView({
     const unsubscribe = api()?.onEvent((event) => {
       if (stop) return;
       if (event.type === "bot") setBotSnap(event.snapshot);
-      else if (event.type === "youtube-desk") setYoutubeDesk(event.desk);
+      else if (event.type === "youtube-desk") onYoutubeDeskChange?.(event.desk);
       else if (event.type === "obs-connection") setObs(event.obs);
     });
     void api()?.botState().then((next) => {
       if (!stop) setBotSnap(next);
-    }).catch(() => undefined);
-    void api()?.youtubeDeskState().then((next) => {
-      if (!stop) setYoutubeDesk(next);
     }).catch(() => undefined);
     void api()?.obsConnection().then((next) => {
       if (!stop) setObs(next);
@@ -628,7 +360,7 @@ export function SettingsView({
     setBusy(true);
     setError(null);
     try {
-      setYoutubeDesk(await bridge.youtubeConnect());
+      onYoutubeDeskChange?.(await bridge.youtubeConnect());
     } catch (err) {
       const message = err instanceof Error ? err.message : "YouTube login did not start.";
       setError(message);
@@ -644,7 +376,7 @@ export function SettingsView({
     setBusy(true);
     setError(null);
     try {
-      setYoutubeDesk(await bridge.youtubeLogout());
+      onYoutubeDeskChange?.(await bridge.youtubeLogout());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not log out of YouTube.");
     } finally {
@@ -731,12 +463,6 @@ export function SettingsView({
   const youtubeOn = isPlatformEnabled(settings.platforms, "youtube");
   const kickOn = isPlatformEnabled(settings.platforms, "kick");
 
-  useEffect(() => {
-    const bridge = api();
-    if (!bridge) return;
-    void bridge.kickDeskState().then(setKickDesk).catch(() => setKickDesk(null));
-  }, [settings.kickRelayUrl]);
-
   async function changePlatform(id: string, on: boolean): Promise<void> {
     setError(null);
     setSaved(false);
@@ -807,6 +533,20 @@ export function SettingsView({
     notice: countNotices.youtube,
   });
 
+  const viewModel: SettingsViewModel = {
+    settings, auth, status, version, updateScreen, onSave, onLogin, onLogout, onOpenConsole,
+    onUpdateAction, onOpenRelease, onAllowCount, onOpenOverlay, countNotices, cipherAvailable,
+    youtubeDesk, kickDesk, onKickDeskChange, clientId, setClientId, channel, setChannel,
+    youtube, setYoutube, kickUrl, setKickUrl, kickSecret, setKickSecret, kickClientId,
+    setKickClientId, kickClientSecret, setKickClientSecret, port, setPort, feed, alert,
+    error, setError, saved, busy, botMode, setBotMode, botUrl, setBotUrl, botToken, setBotToken,
+    botTokenSet, botNote, botSnap, setBotSnap, obs, twitchOn, youtubeOn, kickOn,
+    twitchCountNote, youtubeCountNote, fieldError, focusField, stageDraft, stageAlert,
+    updateAlert, setEmote, setNotice, changePlatform, changeTab, chooseAppearance,
+    saveBotConnection, saveObs, connectTwitchBot, logoutTwitchBot, connectYoutubeChannel,
+    logoutYoutubeChannel, connectYoutubeBot, logoutYoutubeBot,
+  };
+
   return (
     <section ref={rootRef} className="settings" data-testid="settings">
       <div className="settings-inner">
@@ -853,635 +593,15 @@ export function SettingsView({
               scheduleSave();
             }}
           >
-            <SettingsSection id="platforms">
-              <p className="count">
-                At least one stays on. Turning one off stops its connection. Logins stay saved.
-              </p>
-              {cipherAvailable ? null : (
-                <p className="count" data-testid="secret-storage-notice">
-                  No system key store found — logins are stored as private files only
-                </p>
-              )}
-              <div data-setting="platforms">
-                <PlatformPicker selection={settings.platforms} onToggle={(id, on) => void changePlatform(id, on)} />
-              </div>
+            <SettingsProvider value={viewModel}>
+              <AccountsSection />
 
-              {twitchOn ? (
-                <div className="settings-block">
-                  <h4>Twitch</h4>
-                  <Field id="settings-twitch-channel" label="Chat channel" error={fieldError("twitchChannel")}>
-                    <input
-                      id="settings-twitch-channel"
-                      data-setting="twitchChannel"
-                      value={channel}
-                      spellCheck={false}
-                      placeholder="Blank uses the account you logged in with"
-                      onChange={(event) => {
-                        setChannel(event.target.value);
-                        stageDraft({ twitchChannel: event.target.value });
-                      }}
-                    />
-                  </Field>
-                  <div className="account">
-                    <h4>Account</h4>
-                    {auth.loggedIn ? (
-                      <>
-                        <p>
-                          Logged in as <strong>{auth.login}</strong>
-                        </p>
-                        {auth.missingScopes.includes("bits:read") && (
-                          <p className="form-error" data-testid="twitch-cheer-scope">
-                            Log in again to show cheers. Chat still works.
-                          </p>
-                        )}
-                        {auth.missingScopes.some((scope) => scope === "channel:read:hype_train" || scope === "channel:read:goals" || scope === "channel:read:charity") && (
-                          <p className="form-error" data-testid="twitch-alert-scope">
-                            Log in again to show Hype Train, goal, and charity alerts. Chat still works.
-                          </p>
-                        )}
-                        {auth.missingScopes.includes("channel:read:redemptions") && (
-                          <p className="form-error" data-testid="twitch-redeem-scope">
-                            Log in again to read channel points. Chat still works.
-                          </p>
-                        )}
-                        {auth.missingScopes.some((scope) => scope !== "bits:read" && scope !== "channel:read:redemptions" && scope !== "channel:read:hype_train" && scope !== "channel:read:goals" && scope !== "channel:read:charity") && (
-                          <p className="form-error">Log in again to allow the missing permission.</p>
-                        )}
-                        <button type="button" className="ghost" aria-label="Log out of Twitch" onClick={onLogout}>
-                          Log out
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <p>Not signed in.</p>
-                        {!clientId.trim() ? <p className="count">Log in stays off until the client ID below is saved.</p> : null}
-                        <button type="button" className="primary" aria-label="Log in to Twitch" onClick={onLogin} disabled={!clientId.trim()}>
-                          Log in
-                        </button>
-                      </>
-                    )}
-                  </div>
-                  <CheckRow
-                    id="settings-twitch-subs"
-                    setting="optionalCounts.twitchSubs"
-                    checked={settings.optionalCounts.twitchSubs}
-                    onChange={(on) => {
-                      void onSave({ optionalCounts: { ...settings.optionalCounts, twitchSubs: on } });
-                    }}
-                  >
-                    Show subscriber count
-                  </CheckRow>
-                  {twitchCountNote ? <OptionalCountPrompt note={twitchCountNote} onAllow={onAllowCount} /> : null}
-                  <TwitchBotAccount
-                    login={botSnap?.login ?? null}
-                    botLogin={botSnap?.botLogin ?? null}
-                    busy={busy}
-                    onConnect={() => void connectTwitchBot()}
-                    onLogout={() => void logoutTwitchBot()}
-                  />
-                  <WhoPosts
-                    name="twitch"
-                    mode={botSnap?.platforms.find((item) => item.id === "twitch")?.accountMode ?? "bot"}
-                    busy={busy}
-                    onMode={(mode) => {
-                      void api()?.botSaveAccounts({ twitch: mode }).then((next) => setBotSnap(next)).catch((err: unknown) => {
-                        setError(err instanceof Error ? err.message : "Could not choose who posts.");
-                      });
-                    }}
-                  />
-                  <div className="register">
-                    <h4>Twitch app</h4>
-                    <Field id="settings-client-id" label="Twitch client ID" error={fieldError("twitchClientId")}>
-                      <input
-                        id="settings-client-id"
-                        data-testid="settings-client-id"
-                        data-setting="twitchClientId"
-                        value={clientId}
-                        spellCheck={false}
-                        autoCapitalize="off"
-                        placeholder="From the Twitch developer console"
-                        onChange={(event) => {
-                          setClientId(event.target.value);
-                          stageDraft({ twitchClientId: event.target.value });
-                        }}
-                      />
-                    </Field>
-                    <h4>Register the Twitch app</h4>
-                    <p>Do this once, as the channel account, at the Twitch developer console. Create a new app. Do not reuse a Firebot client.</p>
-                    <ol>
-                      <li>Name: {brand.displayName} (optional if this app is already registered; the client ID stays the same)</li>
-                      <li>
-                        OAuth Redirect URLs: <code>http://localhost</code>
-                      </li>
-                      <li>
-                        Bot account redirect: <code>http://localhost:{brand.portalPort}/portal/callback</code>
-                      </li>
-                      <li>Category: Application Integration</li>
-                      <li>Client type: Public</li>
-                      <li>Create, then copy the Client ID into the field above</li>
-                    </ol>
-                    <button type="button" className="ghost" onClick={onOpenConsole}>
-                      Open Twitch developer console
-                    </button>
-                    <p className="count">{brand.displayName} never asks for a Twitch client secret.</p>
-                    <details className="more-disclosure">
-                      <summary>What Twitch will ask you to allow</summary>
-                      <ul className="scope-list">
-                        {TWITCH_SCOPE_REASONS.map(([scope, reason]) => (
-                          <li key={scope}>
-                            <code>{scope}</code>
-                            <span>{reason}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                    <p className="count">
-                      An older login can be missing the moderator read scopes, user:read:chat, moderator:read:followers, bits:read, or channel:read:redemptions. Log in again and approve the new prompt. Chat and moderation keep working before you do. Redeems wait until channel:read:redemptions is granted. Twitch only lets an app manage rewards it created. Listing rewards also accepts channel:manage:redemptions.
-                    </p>
-                  </div>
-                </div>
-              ) : null}
+              <ChatSection />
 
-              {youtubeOn ? (
-                <div className="settings-block">
-                  <h4>YouTube</h4>
-                  <Field
-                    id="settings-youtube-channel"
-                    label="YouTube channel ID"
-                    hint="Paste a channel link or ID. Reading chat works before you connect Google."
-                    error={fieldError("youtubeChannelId")}
-                  >
-                    <input
-                      id="settings-youtube-channel"
-                      data-setting="youtubeChannelId"
-                      value={youtube}
-                      spellCheck={false}
-                      placeholder="Channel link or ID"
-                      onBlur={(event) => {
-                        const id = youtubeChannelIdFromInput(event.currentTarget.value);
-                        setYoutube(id);
-                        stageDraft({ youtubeChannelId: id });
-                      }}
-                      onChange={(event) => {
-                        setYoutube(event.target.value);
-                        stageDraft({ youtubeChannelId: event.target.value });
-                      }}
-                    />
-                  </Field>
-                  <CheckRow
-                    id="settings-youtube-members"
-                    setting="optionalCounts.youtubeMembers"
-                    checked={settings.optionalCounts.youtubeMembers}
-                    onChange={(on) => {
-                      void onSave({ optionalCounts: { ...settings.optionalCounts, youtubeMembers: on } });
-                    }}
-                  >
-                    Show member count
-                  </CheckRow>
-                  {youtubeCountNote ? <OptionalCountPrompt note={youtubeCountNote} onAllow={onAllowCount} /> : null}
-                  <YoutubeAccounts
-                    desk={youtubeDesk}
-                    botAccount={botSnap?.platforms.find((item) => item.id === "youtube")?.separateAccount ?? null}
-                    botLogin={botSnap?.youtubeLogin ?? (youtubeDesk?.purpose === "bot" ? youtubeDesk.login : null)}
-                    busy={busy}
-                    onConnect={() => void connectYoutubeChannel()}
-                    onLogout={() => void logoutYoutubeChannel()}
-                    onConnectBot={() => void connectYoutubeBot()}
-                    onLogoutBot={() => void logoutYoutubeBot()}
-                  />
-                  <WhoPosts
-                    name="youtube"
-                    mode={botSnap?.platforms.find((item) => item.id === "youtube")?.accountMode ?? "bot"}
-                    busy={busy}
-                    onMode={(mode) => {
-                      void api()?.botSaveAccounts({ youtube: mode }).then((next) => setBotSnap(next)).catch((err: unknown) => {
-                        setError(err instanceof Error ? err.message : "Could not choose who posts.");
-                      });
-                    }}
-                  />
-                  <YoutubeGoogleClient />
-                </div>
-              ) : null}
+              <AppSection />
 
-              {kickOn ? (
-                <div className="settings-block kick-settings" data-testid="kick-settings">
-                  <h4>Kick</h4>
-                  <p className="count">
-                    Kick chat uses the relay on the Tips relay card. Donations use that same address and secret.
-                  </p>
-                  <button type="button" className="text-button" data-testid="open-tips-relay" onClick={() => focusField("platforms", "settings-kick-relay-url")}>
-                    Open the relay address
-                  </button>
-                  <h4>Kick app</h4>
-                  <Field id="settings-kick-client-id" label="Kick client ID">
-                    <input
-                      id="settings-kick-client-id"
-                      data-setting="kickClient.clientId"
-                      value={kickClientId || kickDesk?.clientId || ""}
-                      spellCheck={false}
-                      placeholder="From your Kick developer app"
-                      onKeyDown={blockEnter}
-                      onChange={(event) => setKickClientId(event.target.value)}
-                    />
-                  </Field>
-                  <Field id="settings-kick-client-secret" label="Kick client secret">
-                    <input
-                      id="settings-kick-client-secret"
-                      data-setting="kickClient.clientSecret"
-                      type="password"
-                      value={kickClientSecret}
-                      spellCheck={false}
-                      autoComplete="off"
-                      placeholder={kickDesk?.clientSecretSet ? "Saved. Leave blank to keep it." : "From your Kick developer app"}
-                      onKeyDown={blockEnter}
-                      onChange={(event) => setKickClientSecret(event.target.value)}
-                    />
-                  </Field>
-                  <button
-                    type="button"
-                    className="ghost"
-                    disabled={busy}
-                    onClick={() => {
-                      void api()
-                        ?.kickSaveClient({ clientId: kickClientId || kickDesk?.clientId || "", clientSecret: kickClientSecret })
-                        .then((next) => {
-                          setKickDesk(next);
-                          setKickClientId(next.clientId);
-                          setKickClientSecret("");
-                        })
-                        .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not save the Kick app."));
-                    }}
-                  >
-                    Save Kick app
-                  </button>
-                  <div className="tts-actions">
-                    {kickDesk?.loggedIn ? (
-                      <button
-                        type="button"
-                        className="ghost"
-                        disabled={busy}
-                        aria-label="Log out of Kick"
-                        onClick={() => void api()?.kickLogout().then(setKickDesk)}
-                      >
-                        Log out
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="primary"
-                        disabled={busy}
-                        aria-label="Log in to Kick"
-                        onClick={() =>
-                          void api()
-                            ?.kickConnect()
-                            .then(setKickDesk)
-                            .catch((err: unknown) => setError(err instanceof Error ? err.message : "Kick login failed."))
-                        }
-                      >
-                        Log in
-                      </button>
-                    )}
-                  </div>
-                  <div className="count">
-                    {kickDesk?.loggedIn ? `Signed in as ${kickDesk.account || "your Kick account"}.` : "Not signed in."}{" "}
-                    <details className="more-disclosure">
-                      <summary>What Kick can do</summary>
-                      <p>Kick posts as this account. A separate bot account, channel points, follow age, and shoutouts are not available on Kick.</p>
-                    </details>
-                  </div>
-                  {kickDesk?.loggedIn && !kickDesk.scopes.includes("channel:write") ? (
-                    <p className="form-error">Log in again to edit the Kick title. Chat still works.</p>
-                  ) : null}
-                </div>
-              ) : null}
-
-              <div className="settings-block" data-testid="tips-relay">
-                <h4>Tips relay</h4>
-                <p className="count">
-                  Ko-fi, Fourthwall, and Kick chat share this relay. Kick can stay off.
-                </p>
-                <p className="count" data-testid="kick-relay-status">
-                  {kickRelayStatus({
-                    relayUrl: settings.kickRelayUrl,
-                    secretSet: kickDesk?.relaySecretSet === true,
-                    detail: kickOn ? status.kick.detail : "",
-                  })}
-                </p>
-                <p className="count">
-                  You run the relay yourself for now.{" "}
-                  <a
-                    href={KICK_RELAY_DOCS_URL}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      void api()?.openExternal(KICK_RELAY_DOCS_URL);
-                    }}
-                  >
-                    Self-hosting instructions
-                  </a>
-                </p>
-                <Field id="settings-kick-relay-url" label="Relay address" error={fieldError("kickRelayUrl")}>
-                  <input
-                    id="settings-kick-relay-url"
-                    data-setting="kickRelayUrl"
-                    value={kickUrl}
-                    spellCheck={false}
-                    placeholder="wss://relay.example.com/v1/events"
-                    onChange={(event) => {
-                      setKickUrl(event.target.value);
-                      stageDraft({ kickRelayUrl: event.target.value });
-                    }}
-                  />
-                </Field>
-                <Field id="settings-kick-relay-secret" label="Relay secret">
-                  <input
-                    id="settings-kick-relay-secret"
-                    data-setting="kickRelay.secret"
-                    type="password"
-                    value={kickSecret}
-                    spellCheck={false}
-                    autoComplete="off"
-                    placeholder={kickDesk?.relaySecretSet ? "Saved. Leave blank to keep it." : "At least 16 characters"}
-                    onKeyDown={blockEnter}
-                    onChange={(event) => setKickSecret(event.target.value)}
-                  />
-                </Field>
-                <button
-                  type="button"
-                  className="ghost"
-                  disabled={busy}
-                  onClick={() => {
-                    void api()
-                      ?.kickSaveRelay({ secret: kickSecret })
-                      .then((next) => {
-                        setKickDesk(next);
-                        setKickSecret("");
-                      })
-                      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not save the relay secret."));
-                  }}
-                >
-                  Save relay secret
-                </button>
-              </div>
-
-              <div className="settings-block" data-testid="obs-connection">
-                <h4>OBS</h4>
-                <p className="count">OBS WebSocket. Scene changes stay on the Overlay tab.</p>
-                <ObsConnectionForm obs={obs} onSave={saveObs} />
-              </div>
-
-              <div className="settings-block" data-testid="settings-block-bot">
-                <h4>Bot</h4>
-                {allows(api()?.capabilities, "botLink") ? (
-                  <>
-                    <p className="count">
-                      On a server I run uses a bot you host. It does not start a second bot here.
-                    </p>
-                    <Field id="settings-bot-mode" label="Mode">
-                      <select
-                        id="settings-bot-mode"
-                        data-setting="botLink.mode"
-                        value={botMode}
-                        onKeyDown={blockEnter}
-                        onChange={(event) => setBotMode(event.target.value === "server" ? "server" : "embedded")}
-                      >
-                        <option value="embedded">On this computer</option>
-                        <option value="server">On a server I run</option>
-                      </select>
-                    </Field>
-                    <Field id="settings-bot-url" label="Server URL">
-                      <input
-                        id="settings-bot-url"
-                        data-setting="botLink.serverUrl"
-                        value={botUrl}
-                        onKeyDown={blockEnter}
-                        onChange={(event) => setBotUrl(event.target.value)}
-                        placeholder="https://bot.example.com"
-                        spellCheck={false}
-                      />
-                    </Field>
-                    <Field id="settings-bot-token" label="Admin token">
-                      <input
-                        id="settings-bot-token"
-                        data-setting="botLink.adminToken"
-                        type="password"
-                        value={botToken}
-                        autoComplete="off"
-                        onKeyDown={blockEnter}
-                        onChange={(event) => setBotToken(event.target.value)}
-                        placeholder={botTokenSet ? "Saved. Type a new one to replace it." : "Admin token"}
-                        spellCheck={false}
-                      />
-                    </Field>
-                    <button type="button" className="primary" disabled={busy} onClick={() => void saveBotConnection()}>
-                      Save bot connection
-                    </button>
-                    {botNote ? <p className="saved">{botNote}</p> : null}
-                  </>
-                ) : null}
-                <p className="count">If you run the bot on a server, the admin token is the same value as {brand.envPrefix}_BOT_API_KEY.</p>
-              </div>
-            </SettingsSection>
-
-            <SettingsSection id="chat">
-              <h4>Emotes</h4>
-              <CheckRow
-                id="settings-emote-extra"
-                checked={feed.emotes.bttv && feed.emotes.ffz && feed.emotes.seventv}
-                onChange={(checked) => {
-                  setEmote("bttv", checked);
-                  setEmote("ffz", checked);
-                  setEmote("seventv", checked);
-                }}
-              >
-                Extra emotes
-              </CheckRow>
-              <details className="more-disclosure">
-                <summary>Choose which</summary>
-                <CheckRow id="settings-emote-bttv" setting="feed.emotes.bttv" checked={feed.emotes.bttv} onChange={(checked) => setEmote("bttv", checked)}>
-                  BetterTTV
-                </CheckRow>
-                <CheckRow id="settings-emote-ffz" setting="feed.emotes.ffz" checked={feed.emotes.ffz} onChange={(checked) => setEmote("ffz", checked)}>
-                  FrankerFaceZ
-                </CheckRow>
-                <CheckRow id="settings-emote-seventv" setting="feed.emotes.seventv" checked={feed.emotes.seventv} onChange={(checked) => setEmote("seventv", checked)}>
-                  7TV
-                </CheckRow>
-              </details>
-
-              <h4>Notices</h4>
-              {noticeGroups(twitchOn, youtubeOn).map((group) => (
-                <div key={group.label} className="toggle-grid" data-notice-group={group.label}>
-                  <h4>{group.label}</h4>
-                  {group.items.map((item) => (
-                    <CheckRow
-                      key={item.key}
-                      id={`settings-notice-${item.key}`}
-                      setting={`feed.notices.${item.key}`}
-                      checked={feed.notices[item.key]}
-                      onChange={(checked) => setNotice(item.key, checked)}
-                    >
-                      {item.label}
-                    </CheckRow>
-                  ))}
-                </div>
-              ))}
-
-              <div data-testid="settings-block-alerts">
-              <h4>Message sound</h4>
-              <p className="count" data-setting="chatAlert.soundPath" data-testid="settings-sound-path">
-                {alert.soundPath ? alert.soundPath : "Using the built-in chime."}
-              </p>
-              <CheckRow
-                id="settings-alert-enabled"
-                setting="chatAlert.enabled"
-                checked={alert.enabled}
-                onChange={(checked) => updateAlert({ enabled: checked })}
-              >
-                Play a sound for new messages
-              </CheckRow>
-              {alert.enabled ? (
-              <>
-              <CheckRow
-                id="settings-alert-notices"
-                setting="chatAlert.notices"
-                checked={alert.notices}
-                onChange={(checked) => updateAlert({ notices: checked })}
-              >
-                Also play for follows, subs, and raids
-              </CheckRow>
-              <p className="form-note">Chat beep volume is on Overlay → Audio.</p>
-              <OverlayJump pane="audio" testId="open-overlay-audio" onOpen={onOpenOverlay}>
-                Open Overlay → Audio
-              </OverlayJump>
-              <Field id="settings-alert-cooldown" label="Cooldown (seconds)">
-                <input
-                  id="settings-alert-cooldown"
-                  data-setting="chatAlert.cooldownMs"
-                  inputMode="decimal"
-                  value={String(alert.cooldownMs / 1000)}
-                  onChange={(event) => {
-                    const seconds = Number(event.target.value);
-                    if (!Number.isFinite(seconds)) return;
-                    stageAlert({ cooldownMs: Math.round(seconds * 1000) });
-                  }}
-                />
-              </Field>
-              <AlertOutputPicker
-                deviceId={alert.outputDeviceId}
-                onDeviceId={(outputDeviceId) => updateAlert({ outputDeviceId })}
-                onTest={(outputDeviceId) => {
-                  void playChatChime({
-                    volume: alert.volume,
-                    soundPath: alert.soundPath,
-                    outputDeviceId,
-                    readFile: (filePath) => api()?.readChatSound(filePath) ?? Promise.resolve(null),
-                  });
-                }}
-              />
-              <p className="count">{alert.soundPath ? "Custom sound selected." : "Using the built-in chime."}</p>
-              <div className="form-actions">
-                {allows(api()?.capabilities, "filePicker") ? (
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => {
-                      void api()
-                        ?.pickChatSound()
-                        .then((file) => {
-                          if (file) updateAlert({ soundPath: file });
-                        })
-                        .catch((err: unknown) => {
-                          setError(err instanceof Error ? err.message : "That sound could not be used.");
-                        });
-                    }}
-                  >
-                    Choose sound
-                  </button>
-                ) : null}
-                {alert.soundPath ? (
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => updateAlert({ soundPath: "" })}
-                  >
-                    Use built-in chime
-                  </button>
-                ) : null}
-              </div>
-              </>
-              ) : null}
-              </div>
-            </SettingsSection>
-
-            <SettingsSection id="app">
-              <fieldset className="appearance-picker">
-                <legend>Appearance</legend>
-                {(
-                  [
-                    ["dark", "Dark"],
-                    ["light", "Light"],
-                    ["system", "Match system"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <label key={value} className="check-row">
-                    <input
-                      type="radio"
-                      name="appearance"
-                      value={value}
-                      data-setting="appearance"
-                      checked={(settings.appearance ?? "dark") === value}
-                      onChange={() => {
-                        void chooseAppearance(value);
-                      }}
-                    />
-                    <span>{label}</span>
-                  </label>
-                ))}
-              </fieldset>
-              <h4>Updates</h4>
-              <UpdateSettings version={version} screen={updateScreen} onAction={onUpdateAction} onOpenRelease={onOpenRelease} />
-              <div data-testid="settings-block-tabs">
-                <h4>Panels</h4>
-                <p className="count">{TABS_SUMMARY}</p>
-                <div data-setting="tabs">
-                  <TabPicker tabs={settings.tabs} platforms={settings.platforms} onToggle={(id, shown) => void changeTab(id, shown)} />
-                </div>
-              </div>
-            </SettingsSection>
-
-            <SettingsSection id="integrations">
-              <div data-testid="settings-block-assistants">
-                <h4>Assistants</h4>
-                <McpSettings overlayPort={status.overlay.listening ? status.overlay.port : Number(port) || settings.overlayPort} />
-              </div>
-              <div data-testid="settings-block-import">
-                <ImportPanel twitchOn={twitchOn} onLogin={onLogin} />
-              </div>
-              <div data-testid="settings-block-tips">
-                <TipsSetup relayUrl={settings.kickRelayUrl} />
-              </div>
-              <div className="settings-block" data-testid="settings-block-overlay">
-                <Field
-                  id="settings-overlay-port"
-                  label="Overlay port"
-                  hint={status.overlay.listening ? `Listening on ${status.overlay.host}:${status.overlay.port}` : "Overlay server is not listening"}
-                  error={fieldError("overlayPort")}
-                >
-                  <input
-                    id="settings-overlay-port"
-                    data-setting="overlayPort"
-                    value={port}
-                    inputMode="numeric"
-                    onChange={(event) => {
-                      const next = event.target.value.replace(/[^\d]/g, "");
-                      setPort(next);
-                      stageDraft({ overlayPort: next });
-                    }}
-                  />
-                </Field>
-              </div>
-            </SettingsSection>
-
+              <IntegrationsSection />
+            </SettingsProvider>
           </form>
         </div>
       </div>

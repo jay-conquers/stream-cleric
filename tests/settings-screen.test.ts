@@ -48,6 +48,18 @@ async function loadSettings(patch: Record<string, unknown> = {}): Promise<Settin
   });
 }
 
+/** The Settings screen's source: the shell plus its per-section components. */
+function readSettingsSource(): string {
+  const files = [
+    "src/renderer/components/SettingsView.tsx",
+    "src/renderer/components/settings/AccountsSection.tsx",
+    "src/renderer/components/settings/ChatSection.tsx",
+    "src/renderer/components/settings/AppSection.tsx",
+    "src/renderer/components/settings/IntegrationsSection.tsx",
+  ];
+  return files.map((file) => fs.readFileSync(file, "utf8")).join("\n");
+}
+
 function htmlFor(settings: Settings, auth: AuthState = AUTH, notices: OptionalCountNotices = defaultOptionalNotices()): string {
   return renderToStaticMarkup(
     createElement(SettingsView, {
@@ -338,7 +350,7 @@ describe("settings screen sections", () => {
     expect(html).toContain("Save relay secret");
     expect(html).toContain("Save bot connection");
     expect(html).not.toContain("Log in with Twitch");
-    const settingsSource = fs.readFileSync("src/renderer/components/SettingsView.tsx", "utf8");
+    const settingsSource = readSettingsSource();
     const appSource = fs.readFileSync("src/renderer/App.tsx", "utf8");
     expect(settingsSource).not.toMatch(/before 0\.\d+/);
     expect(settingsSource).not.toMatch(/\b0\.8\.0\b/);
@@ -542,7 +554,7 @@ describe("settings form keys", () => {
   });
 
   it("still saves platforms, tabs, the Kick relay, the Kick app, and the bot link through the same calls", () => {
-    const source = fs.readFileSync("src/renderer/components/SettingsView.tsx", "utf8");
+    const source = readSettingsSource();
     expect(source).toContain("settingsFormPatch");
     expect(source).toContain("onSave({ platforms: result.next })");
     expect(source).toContain("onSave({ tabs: setTabShown(settings.tabs, id, shown) })");
