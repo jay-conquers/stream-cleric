@@ -160,6 +160,8 @@ export interface BotFile {
   accounts: BotAccounts;
   /** Spend Data API quota to poll live chat. Off unless the page reader keeps failing. */
   youtubeApiPoll: boolean;
+  /** Portal moderators may author commands, timers, and filters. Off unless the owner turns it on. */
+  portalModeratorWrites: boolean;
   commands: BotCommand[];
   timers: BotTimer[];
   filters: BotFilters;

@@ -180,6 +180,14 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       sendJson(res, 403, { error: "Only the channel owner can do that." });
       return true;
     };
+    // Commands, timers, and filters author what the bot says in chat, so a
+    // moderator session may write them only when the owner turned that on.
+    // Reads and the local desk are never gated here.
+    const authorOnly = (): boolean => {
+      if (local || portalSession?.role === "owner" || service.portalWritesAllowed()) return false;
+      sendJson(res, 403, { error: "Only the channel owner can do that." });
+      return true;
+    };
     if (url.pathname.startsWith("/portal/api/")) {
       if (!portalSession) {
         sendJson(res, 401, { error: "Log in with Twitch." });
@@ -221,26 +229,31 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       return;
     }
     if (method === "POST" && apiPath(url, "commands")) {
+      if (authorOnly()) return;
       await service.saveCommand(body);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "commands/delete")) {
+      if (authorOnly()) return;
       await service.deleteCommand(text(body.id));
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "timers")) {
+      if (authorOnly()) return;
       await service.saveTimer(body);
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "timers/delete")) {
+      if (authorOnly()) return;
       await service.deleteTimer(text(body.id));
       sendJson(res, 200, service.snapshot(port));
       return;
     }
     if (method === "POST" && apiPath(url, "filters")) {
+      if (authorOnly()) return;
       await service.saveFilters(body);
       sendJson(res, 200, service.snapshot(port));
       return;

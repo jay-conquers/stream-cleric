@@ -284,6 +284,7 @@ function botSnapshot(patch: Partial<BotSnapshot> = {}): BotSnapshot {
     googleClientSecretSet: false,
     googleClientFromEnv: false,
     youtubeApiPoll: false,
+    portalModeratorWrites: false,
     quotes: [],
     hooks: [],
     thanks: defaultThanks(),
