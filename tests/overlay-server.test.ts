@@ -49,6 +49,19 @@ describe("overlay server broadcasts", () => {
     survivor.destroy();
     await server.stop();
   });
+
+  it("forgets a client that half-closes its socket without a close frame", async () => {
+    const server = new OverlayServer(() => [], new Logger(null));
+    const port = await server.start(0);
+    const ws = await RawWs.connect(port, "/ws");
+    expect(server.clientCount("/ws")).toBe(1);
+    // A killed OBS can leave the TCP connection half-open: FIN arrives
+    // ("end") but the socket never fully closes, so "close" never fires.
+    ws.end();
+    await until(() => server.clientCount("/ws") === 0);
+    expect(server.clientCount("/ws")).toBe(0);
+    await server.stop();
+  });
 });
 
 describe("overlay server frame handling", () => {

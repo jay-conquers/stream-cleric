@@ -134,6 +134,11 @@ export class RawWs {
   destroy(): void {
     this.socket.destroy();
   }
+
+  /** Half-close the TCP connection (sends FIN) without a WebSocket close frame. */
+  end(): void {
+    this.socket.end();
+  }
 }
 
 /** Send one raw HTTP request and collect everything until the socket closes. */
