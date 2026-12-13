@@ -11,6 +11,10 @@ import { widgetNavigationAllowed } from "../shared/widget-sandbox";
 
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_CLIENTS = 40;
+/** One WebSocket message, whole or reassembled from fragments, may not pass this. */
+const MAX_MESSAGE_BYTES = 1_000_000;
+/** A client that lets more than this pile up unsent in its socket buffer is closed. */
+const MAX_SOCKET_BUFFER_BYTES = 4_000_000;
 
 export type RouteHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean | void> | boolean | void;
 
@@ -39,6 +43,7 @@ export class OverlayServer {
   port = 0;
   readonly host = "127.0.0.1";
   private httpServer: http.Server | null = null;
+  private closing = false;
   private clients = new Set<WsClient>();
   private routes: OverlayRoute[] = [];
   private prefixes: OverlayRoute[] = [];
@@ -114,6 +119,7 @@ export class OverlayServer {
         const address = server.address();
         const actual = typeof address === "object" && address ? address.port : port;
         this.httpServer = server;
+        this.closing = false;
         this.port = actual;
         this.log.info("overlay server listening", { host: this.host, port: actual });
         return actual;
@@ -126,6 +132,7 @@ export class OverlayServer {
   }
 
   async stop(): Promise<void> {
+    this.closing = true;
     const server = this.httpServer;
     this.httpServer = null;
     for (const client of this.clients) client.close();
@@ -237,6 +244,22 @@ export class OverlayServer {
   }
 
   private upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+    try {
+      this.acceptUpgrade(req, socket, head);
+    } catch (err) {
+      // A malformed upgrade request must never escape the listener: the
+      // socket is destroyed and the HTTP server keeps serving.
+      this.log.error("overlay upgrade failed", { message: err instanceof Error ? err.message : String(err) });
+      socket.destroy();
+    }
+  }
+
+  private acceptUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+    if (this.closing) {
+      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      socket.destroy();
+      return;
+    }
     const host = typeof req.headers.host === "string" ? req.headers.host : undefined;
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
     if (!isLoopbackHost(host) || !isAllowedOverlayOrigin(origin, this.port)) {
@@ -344,6 +367,7 @@ class WsClient {
   openedAt = 0;
   private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
   private fragments: Buffer[] = [];
+  private fragmentBytes = 0;
   private closed = false;
 
   constructor(
@@ -353,6 +377,12 @@ class WsClient {
 
   send(text: string): void {
     if (this.closed || this.socket.destroyed) return;
+    if (this.socket.writableLength > MAX_SOCKET_BUFFER_BYTES) {
+      // The page stopped reading. Buffering for it without bound would grow
+      // the main process, so the socket is closed as if it had gone away.
+      this.fail(1009);
+      return;
+    }
     try {
       this.socket.write(encodeFrame(0x1, Buffer.from(text)));
     } catch {
@@ -369,6 +399,33 @@ class WsClient {
       // Already gone.
     }
     this.socket.destroy();
+  }
+
+  /** Close with a status code, for a client that broke a size cap. */
+  private fail(code: number): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.fragments = [];
+    this.fragmentBytes = 0;
+    const payload = Buffer.alloc(2);
+    payload.writeUInt16BE(code, 0);
+    try {
+      // End rather than write-then-destroy. On Windows the write completes
+      // asynchronously, so an immediate destroy() can discard the close
+      // frame before it ever leaves the process; and destroying while the
+      // client's remaining fragments sit unread turns the close into a RST
+      // that can take the frame down with it. end() flushes the frame and
+      // follows it with FIN, and incoming data keeps being drained (push
+      // ignores it once closed) until the peer finishes the handshake.
+      this.socket.end(encodeFrame(0x8, payload));
+    } catch {
+      // Already gone.
+      this.socket.destroy();
+      return;
+    }
+    // A peer that never completes the close handshake must not pin the
+    // socket, or a later server stop waiting on it, forever.
+    setTimeout(() => this.socket.destroy(), 1000).unref();
   }
 
   push(chunk: Buffer): void {
@@ -389,15 +446,15 @@ class WsClient {
       } else if (length === 127) {
         if (this.buffer.length < 10) return;
         const wide = this.buffer.readBigUInt64BE(2);
-        if (wide > BigInt(1_000_000)) {
-          this.close();
+        if (wide > BigInt(MAX_MESSAGE_BYTES)) {
+          this.fail(1009);
           return;
         }
         length = Number(wide);
         offset = 10;
       }
-      if (length > 1_000_000) {
-        this.close();
+      if (length > MAX_MESSAGE_BYTES) {
+        this.fail(1009);
         return;
       }
       const maskLength = masked ? 4 : 0;
@@ -427,14 +484,23 @@ class WsClient {
     }
     if (opcode === 0xa) return;
     if (opcode === 0x1 || opcode === 0x0) {
+      this.fragmentBytes += payload.length;
+      if (this.fragmentBytes > MAX_MESSAGE_BYTES) {
+        // Fragments are capped as one message, not per frame: twenty small
+        // continuation frames must not assemble into an unbounded string.
+        this.fail(1009);
+        return;
+      }
       this.fragments.push(payload);
       if (!fin) return;
       const text = Buffer.concat(this.fragments).toString("utf8");
       this.fragments = [];
+      this.fragmentBytes = 0;
       if (opcode === 0x1 || text) this.onText(text);
       return;
     }
     this.fragments = [];
+    this.fragmentBytes = 0;
   }
 }
 

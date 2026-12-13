@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { Logger } from "../src/main/logger";
 import { OverlayServer } from "../src/main/server";
 import type { ChatMessage } from "../src/shared/types";
+import { RawWs, clientFrame, rawExchange } from "./helpers/raw-ws";
 
 const sample: ChatMessage = {
   id: "m1",
@@ -50,6 +51,61 @@ describe("overlay server", () => {
     expect(received.some((line) => line.includes("\"stage\":1"))).toBe(true);
     expect(received.some((line) => line.includes("\"type\":\"snapshot\""))).toBe(true);
     ws.close();
+    await server.stop();
+  });
+
+  it("delivers a fragmented message that stays under the size cap", async () => {
+    const server = new OverlayServer(() => [], new Logger(null));
+    const texts: string[] = [];
+    server.onClientText((text) => texts.push(text));
+    const port = await server.start(0);
+    const ws = await RawWs.connect(port, "/ws");
+    ws.send(clientFrame(false, 0x1, Buffer.from("fra")));
+    ws.send(clientFrame(false, 0x0, Buffer.from("gmen")));
+    ws.send(clientFrame(true, 0x0, Buffer.from("ted")));
+    await ws.until(() => texts.length > 0);
+    expect(texts).toEqual(["fragmented"]);
+    ws.destroy();
+    await server.stop();
+  });
+
+  it("closes a client whose fragments pass the size cap and keeps serving", async () => {
+    const server = new OverlayServer(() => [], new Logger(null));
+    const port = await server.start(0);
+    const ws = await RawWs.connect(port, "/ws");
+    // Twenty 60 KB fragments assemble to 1.2 MB. No single frame is too big,
+    // so only the per-message cap can stop it.
+    const fragment = Buffer.alloc(60_000, 0x61);
+    for (let i = 0; i < 20; i++) {
+      ws.send(clientFrame(i === 19, i === 0 ? 0x1 : 0x0, fragment));
+    }
+    await ws.until(() => ws.frames().some((frame) => frame.opcode === 0x8));
+    const close = ws.frames().find((frame) => frame.opcode === 0x8);
+    expect(close?.payload.readUInt16BE(0)).toBe(1009);
+    await ws.closed;
+    const health = await fetch(`http://127.0.0.1:${port}/health`).then((res) => res.status);
+    expect(health).toBe(200);
+    ws.destroy();
+    await server.stop();
+  });
+
+  it("destroys a malformed upgrade request and keeps serving", async () => {
+    const log = new Logger(null);
+    const server = new OverlayServer(() => [], log);
+    const port = await server.start(0);
+    const { data, closed } = await rawExchange(
+      port,
+      "GET //[::1 HTTP/1.1\r\n" +
+        `Host: 127.0.0.1:${port}\r\n` +
+        "Upgrade: websocket\r\n" +
+        "Connection: Upgrade\r\n" +
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+    );
+    expect(closed).toBe(true);
+    expect(data.toString("utf8")).not.toContain("101");
+    expect(log.lines.some((line) => line.includes("overlay upgrade failed"))).toBe(true);
+    const health = await fetch(`http://127.0.0.1:${port}/health`).then((res) => res.status);
+    expect(health).toBe(200);
     await server.stop();
   });
 
