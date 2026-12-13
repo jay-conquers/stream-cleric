@@ -2,6 +2,7 @@ import { brand } from "../../../../src/shared/brand.ts";
 import type { BotPlatform, HookSubject, LoginPromptView, PlatformAccountCard, PlatformFacts } from "../../../../src/shared/platform/bot-platform.ts";
 import { normalizeTwitchChatFields } from "../../../../src/shared/platform/normalize.ts";
 import type { NormalizedChatMessage, PlatformCapabilities, PlatformLiveStatus } from "../../../../src/shared/platform/types.ts";
+import { safeError } from "../errors.ts";
 import { defaultShoutout, type ChatLine, type ShoutoutSettings } from "../model.ts";
 import type { BotTokens } from "../store.ts";
 import { chatSubscription, HelixBot, parseChatFrame } from "../twitch.ts";
@@ -186,7 +187,9 @@ export class TwitchChatPlatform implements BotPlatform {
     previous?.close();
     this.mark("Connecting to Twitch chat…");
     socket.addEventListener("message", (event) => {
-      void this.onFrame(String(event.data));
+      void this.onFrame(String(event.data)).catch((err: unknown) => {
+        this.deps.log("error", "bot chat frame failed", { detail: safeError(err) });
+      });
     });
     socket.addEventListener("close", () => {
       if (this.socket !== socket || this.stopped) return;
@@ -303,12 +306,23 @@ export class TwitchChatPlatform implements BotPlatform {
       this.mark("Set the channel, then connect the bot.");
       return;
     }
-    const token = await this.deps.accessToken();
-    const response = await this.deps.fetchImpl("https://api.twitch.tv/helix/eventsub/subscriptions", {
-      method: "POST",
-      headers: { "Client-Id": this.deps.clientId(), Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(chatSubscription(sessionId, broadcaster, botUser)),
-    });
+    let response: Response;
+    try {
+      const token = await this.deps.accessToken();
+      response = await this.deps.fetchImpl("https://api.twitch.tv/helix/eventsub/subscriptions", {
+        method: "POST",
+        headers: { "Client-Id": this.deps.clientId(), Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(chatSubscription(sessionId, broadcaster, botUser)),
+      });
+    } catch (err) {
+      // Without a subscription this socket will never deliver chat. Close
+      // it so the reconnect path retries the subscription instead of
+      // sitting open and silent.
+      this.deps.log("error", "bot chat subscription failed", { detail: safeError(err) });
+      this.socket?.close();
+      this.mark("Twitch did not subscribe the bot to chat.");
+      return;
+    }
     const login = this.deps.botLogin();
     this.mark(response.ok ? `Listening as ${login || "the bot"}.` : "Twitch did not subscribe the bot to chat.");
     if (!response.ok) this.deps.log("error", "bot chat subscription failed", { status: String(response.status) });

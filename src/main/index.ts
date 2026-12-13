@@ -136,6 +136,10 @@ async function boot(): Promise<void> {
       await shell.openExternal(assertAllowedExternal(url));
     },
   });
+  // Safety net: a rejected promise nobody caught is logged, not fatal.
+  process.on("unhandledRejection", (err) => {
+    runtime.log.error("unhandled rejection", { message: redactError(err) });
+  });
   runtime.attachSender((event) => {
     if (win && !win.isDestroyed()) win.webContents.send("app:event", event);
   });
