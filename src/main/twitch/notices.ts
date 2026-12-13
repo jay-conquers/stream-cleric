@@ -50,6 +50,7 @@ export class NoticeSocket {
       log: deps.log,
       socketError: "notice eventsub socket error",
       keepaliveMissed: "notice eventsub keepalive missed",
+      welcomeMissed: "notice eventsub welcome never arrived",
     });
   }
 

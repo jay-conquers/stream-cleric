@@ -68,6 +68,7 @@ export class EventSubClient {
       log: deps.log,
       socketError: "eventsub socket error",
       keepaliveMissed: "eventsub keepalive missed",
+      welcomeMissed: "eventsub welcome never arrived",
       onRetry: (wait) => deps.onStatus(`Channel points disconnected. Retrying in ${Math.round(wait / 1000)}s.`),
     });
   }
