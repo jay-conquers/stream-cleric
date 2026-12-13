@@ -1,14 +1,15 @@
 import type { WindowIpc } from "./types";
-import { guard } from "./guard";
+import { handled } from "./guard";
 
 export function registerPollIpc(deps: WindowIpc): void {
   const { ipc, runtime } = deps;
-  ipc.handle("app:polls-state", () => runtime.pollsScreen());
-  ipc.handle("app:polls-start", (_event, draft: unknown) => guard(() => runtime.pollsStart(draft)));
-  ipc.handle("app:polls-end", () => guard(() => runtime.pollsEnd()));
-  ipc.handle("app:polls-cancel", () => guard(() => runtime.pollsCancel()));
-  ipc.handle("app:polls-announce", (_event, on: unknown) => guard(() => runtime.pollsAnnounce(on === true)));
-  ipc.handle("app:polls-show-graph", (_event, on: unknown) => guard(() => runtime.pollsShowGraph(on === true)));
-  ipc.handle("app:polls-graph-style", (_event, style: unknown) => guard(() => runtime.pollsGraphStyle(style)));
-  ipc.handle("app:polls-rerun", (_event, id: unknown) => guard(() => runtime.pollsRerun(typeof id === "string" ? id : "")));
+  const on = handled(ipc);
+  on("app:polls-state", () => runtime.pollsScreen());
+  on("app:polls-start", (draft) => runtime.pollsStart(draft));
+  on("app:polls-end", () => runtime.pollsEnd());
+  on("app:polls-cancel", () => runtime.pollsCancel());
+  on("app:polls-announce", (value) => runtime.pollsAnnounce(value === true));
+  on("app:polls-show-graph", (value) => runtime.pollsShowGraph(value === true));
+  on("app:polls-graph-style", (style) => runtime.pollsGraphStyle(style));
+  on("app:polls-rerun", (id) => runtime.pollsRerun(typeof id === "string" ? id : ""));
 }

@@ -106,6 +106,27 @@ describe("package boundaries", () => {
     expect(text).not.toMatch(/from "electron"/);
   });
 
+  it("registers invoke handlers only through the desk sender guard", () => {
+    // handled() in guard.ts is the one place ipc.handle may appear; the MCP
+    // confirm dialog's two handlers check their own window's sender inline.
+    // Any other ipc.handle/ipcMain.handle registration would answer windows
+    // the desk never vetted (the polls channels did exactly this).
+    const allowed: Record<string, readonly string[]> = {
+      "src/main/index.ts": ["app:mcp-confirm-read", "app:mcp-confirm-answer"],
+    };
+    const offenders: string[] = [];
+    for (const file of sourceFiles("src/main")) {
+      const rel = path.relative(process.cwd(), file).split(path.sep).join("/");
+      if (rel === "src/main/ipc/guard.ts") continue;
+      const text = readFileSync(file, "utf8");
+      for (const match of text.matchAll(/\bipc(?:Main)?\.handle\(\s*"([^"]+)"/g)) {
+        if (!(allowed[rel] ?? []).includes(match[1])) offenders.push(`${rel}: ${match[1]}`);
+      }
+      if (/\bipc(?:Main)?\.handle\(\s*(?!")/.test(text)) offenders.push(`${rel}: non-literal channel`);
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it("only the window file in src/main imports Electron", () => {
     const importers: string[] = [];
     for (const file of sourceFiles("src/main")) {

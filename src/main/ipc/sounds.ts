@@ -1,37 +1,31 @@
 import { asRecord } from "../../shared/record";
 import type { SoundTimerInput } from "../../shared/sound-timers";
 import type { WindowIpc } from "./types";
-import { guard, handled } from "./guard";
+import { handled } from "./guard";
 
 /** Sound timers and the alert volume. */
 export function registerSoundIpc(deps: WindowIpc): void {
   const { ipc, runtime } = deps;
   const on = handled(ipc);
   on("app:sound-timers-state", () => runtime.soundTimersState());
-  ipc.handle("app:sound-timers-save", (_event, input: unknown) => guard(() => runtime.saveSoundTimer(asSoundTimerInput(input))));
-  ipc.handle("app:sound-timers-delete", (_event, id: unknown) =>
-    guard(() => {
-      if (typeof id !== "string") throw new Error("Missing timer.");
-      return runtime.deleteSoundTimer(id);
-    }),
-  );
-  ipc.handle("app:sound-timers-audio", (_event, patch: unknown) => guard(() => runtime.saveSoundTimerAudio(asSoundTimerAudio(patch))));
-  ipc.handle("app:alert-volume", (_event, volume: unknown) => guard(() => runtime.saveAlertVolume(volume)));
+  on("app:sound-timers-save", (input) => runtime.saveSoundTimer(asSoundTimerInput(input)));
+  on("app:sound-timers-delete", (id) => {
+    if (typeof id !== "string") throw new Error("Missing timer.");
+    return runtime.deleteSoundTimer(id);
+  });
+  on("app:sound-timers-audio", (patch) => runtime.saveSoundTimerAudio(asSoundTimerAudio(patch)));
+  on("app:alert-volume", (volume) => runtime.saveAlertVolume(volume));
   on("app:shoutout-clips", () => runtime.shoutoutClipState());
-  ipc.handle("app:shoutout-clips-save", (_event, patch: unknown) => guard(() => runtime.saveShoutoutClips(patch)));
-  ipc.handle("app:shoutout-clips-test", (_event, login: unknown) =>
-    guard(() => {
-      if (typeof login !== "string") throw new Error("Enter a channel name.");
-      return runtime.testShoutoutClip(login);
-    }),
-  );
-  ipc.handle("app:shoutout-volume", (_event, volume: unknown) => guard(() => runtime.saveShoutoutVolume(volume)));
-  ipc.handle("app:sound-timers-test", (_event, id: unknown) =>
-    guard(() => {
-      if (typeof id !== "string") throw new Error("Missing timer.");
-      return runtime.testSoundTimer(id);
-    }),
-  );
+  on("app:shoutout-clips-save", (patch) => runtime.saveShoutoutClips(patch));
+  on("app:shoutout-clips-test", (login) => {
+    if (typeof login !== "string") throw new Error("Enter a channel name.");
+    return runtime.testShoutoutClip(login);
+  });
+  on("app:shoutout-volume", (volume) => runtime.saveShoutoutVolume(volume));
+  on("app:sound-timers-test", (id) => {
+    if (typeof id !== "string") throw new Error("Missing timer.");
+    return runtime.testSoundTimer(id);
+  });
 }
 
 function asSoundTimerInput(value: unknown): SoundTimerInput {

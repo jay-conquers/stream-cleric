@@ -1,6 +1,7 @@
 import type { IpcMain, WebContents } from "electron";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerDeskIpc } from "../src/main/ipc/desk";
+import { registerPollIpc } from "../src/main/ipc/polls";
 import { handled, installDeskSender, NOT_DESK_MESSAGE } from "../src/main/ipc/guard";
 import type { WindowIpc } from "../src/main/ipc/types";
 
@@ -72,6 +73,40 @@ describe("desk sender validation", () => {
     await expect(handler({ sender: otherSender })).rejects.toThrow(NOT_DESK_MESSAGE);
     expect(snapshot).not.toHaveBeenCalled();
     await expect(handler({ sender: deskSender })).resolves.toEqual({ ok: true });
+  });
+
+  it("gates the polls channels, which once registered without the check", async () => {
+    installDeskSender((event) => event.sender === deskSender);
+    const { ipc, handlers } = fakeIpc();
+    const pollsStart = vi.fn(() => ({}));
+    const deps = {
+      ipc,
+      dialog: {},
+      shell: {},
+      runtime: {
+        pollsScreen: () => ({}),
+        pollsStart,
+        pollsEnd: () => ({}),
+        pollsCancel: () => ({}),
+        pollsAnnounce: () => ({}),
+        pollsShowGraph: () => ({}),
+        pollsGraphStyle: () => ({}),
+        pollsRerun: () => ({}),
+      },
+      requireUpdates: () => {
+        throw new Error("no updates in this harness");
+      },
+    } as unknown as WindowIpc;
+    registerPollIpc(deps);
+    expect(handlers.size).toBe(8);
+    for (const [channel, handler] of handlers) {
+      await expect(handler({ sender: otherSender }), channel).rejects.toThrow(NOT_DESK_MESSAGE);
+    }
+    expect(pollsStart).not.toHaveBeenCalled();
+    const start = handlers.get("app:polls-start");
+    if (!start) throw new Error("handler missing");
+    await expect(start({ sender: deskSender }, { question: "Tea?" })).resolves.toEqual({});
+    expect(pollsStart).toHaveBeenCalledTimes(1);
   });
 });
 
