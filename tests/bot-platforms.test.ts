@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TwitchChatPlatform } from "../packages/bot/src/platform/twitch-adapter";
 import { YoutubeChatPlatform } from "../packages/bot/src/platform/youtube-adapter";
 import type { BotTokens } from "../packages/bot/src/store";
-import { FakeSocket, welcomeFrame } from "./helpers/fake-socket";
+import { FakeSocket, notificationFrame, welcomeFrame } from "./helpers/fake-socket";
 
 const tokens: BotTokens = {
   clientId: "client",
@@ -73,7 +73,10 @@ describe("Twitch adapter socket lifecycle", () => {
     vi.useRealTimers();
   });
 
-  function platform(): TwitchChatPlatform {
+  function platform(overrides: {
+    fetchImpl?: typeof fetch;
+    log?: (level: "info" | "error", message: string, extra?: Record<string, string>) => void;
+  } = {}): TwitchChatPlatform {
     return new TwitchChatPlatform({
       helix: {} as never,
       clientId: () => "client",
@@ -81,8 +84,8 @@ describe("Twitch adapter socket lifecycle", () => {
       broadcasterId: () => "42",
       botUserId: () => "7",
       botLogin: () => "clericbot",
-      fetchImpl: async () => new Response("{}", { status: 201 }),
-      log: () => undefined,
+      fetchImpl: overrides.fetchImpl ?? (async () => new Response("{}", { status: 201 })),
+      log: overrides.log ?? (() => undefined),
       onBroadcasterId: () => undefined,
       session: () => tokens,
       channelLogin: () => "examplechannel",
@@ -127,6 +130,57 @@ describe("Twitch adapter socket lifecycle", () => {
     expect(bot.liveStatus().connected).toBe(false);
     await vi.advanceTimersByTimeAsync(3_000);
     expect(FakeSocket.instances).toHaveLength(2);
+    await bot.disconnect();
+  });
+
+  it("closes the socket and shows the failure when subscribing throws", async () => {
+    const logs: { level: string; message: string }[] = [];
+    const bot = platform({
+      fetchImpl: async () => {
+        throw new Error("network down");
+      },
+      log: (level, message) => logs.push({ level, message }),
+    });
+    await bot.open();
+    const socket = FakeSocket.latest();
+    socket.receive(welcomeFrame("sess-1", 10));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(socket.closed).toBe(true);
+    expect(bot.liveStatus().detail).toBe("Twitch did not subscribe the bot to chat.");
+    expect(logs).toContainEqual({ level: "error", message: "bot chat subscription failed" });
+    await bot.disconnect();
+  });
+
+  it("logs a throwing chat listener and keeps the socket alive", async () => {
+    const logs: { level: string; message: string }[] = [];
+    const bot = platform({ log: (level, message) => logs.push({ level, message }) });
+    const seen: string[] = [];
+    const removeBad = bot.onMessage(() => {
+      throw new Error("listener boom");
+    });
+    bot.onMessage((message) => seen.push(message.text));
+    await bot.open();
+    const socket = FakeSocket.latest();
+    socket.receive(welcomeFrame("sess-1", 10));
+    await vi.advanceTimersByTimeAsync(1);
+    const chat = notificationFrame("channel.chat.message", {
+      broadcaster_user_id: "42",
+      chatter_user_id: "9",
+      chatter_user_login: "ada",
+      chatter_user_name: "Ada",
+      message_id: "m1",
+      message: { text: "hello" },
+      badges: [],
+    });
+    socket.receive(chat);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(logs).toContainEqual({ level: "error", message: "bot chat frame failed" });
+    expect(socket.closed).toBe(false);
+    expect(bot.liveStatus().connected).toBe(true);
+    removeBad();
+    socket.receive(chat);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(seen).toEqual(["hello"]);
     await bot.disconnect();
   });
 

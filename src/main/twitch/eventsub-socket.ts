@@ -56,7 +56,15 @@ export class EventSubSocket {
     this.socket = socket;
     socket.addEventListener("message", (event) => {
       if (this.socket !== socket || this.stopped) return;
-      void this.deps.onMessage(String(event.data));
+      // A throwing consumer must not take the socket down with it: log the
+      // failure (never the frame, which can carry chat text) and keep going.
+      try {
+        Promise.resolve(this.deps.onMessage(String(event.data))).catch(() => {
+          this.deps.log.error("eventsub message handler failed");
+        });
+      } catch {
+        this.deps.log.error("eventsub message handler failed");
+      }
     });
     socket.addEventListener("close", () => {
       if (this.socket !== socket || this.stopped) return;
