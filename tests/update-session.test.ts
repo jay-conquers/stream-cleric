@@ -503,13 +503,19 @@ describe("update transport", () => {
     expect(remembered).toEqual([CURRENT]);
   });
 
-  it("logs a replacement AppImage that fails to start instead of throwing", async () => {
+  // The AppImage self-swap is a Linux-only path: on Windows there is no
+  // AppImage to replace and no POSIX spawn failure to observe.
+  it.skipIf(process.platform === "win32")("logs a replacement AppImage that fails to start instead of throwing", async () => {
     const dir = tempDir("cleric-update-spawn-");
     const appImage = path.join(dir, "StreamCleric.AppImage");
     fs.writeFileSync(appImage, Buffer.from("current-app"));
-    // A shebang pointing at an interpreter that does not exist: starting the
-    // replacement fails outright instead of falling back to a shell.
-    const next = Buffer.from("#!/missing-interpreter-for-this-test\nnot a real AppImage\n");
+    // A shebang naming a path that exists but is not a program: starting the
+    // replacement fails outright instead of falling back to a shell. A
+    // missing interpreter is not used on purpose: on macOS that failure
+    // surfaces as the child exiting rather than as a spawn error, so nothing
+    // would be logged there. A non-executable interpreter is refused with a
+    // spawn error (EACCES) on Linux and macOS alike.
+    const next = Buffer.from("#!/dev/null\nnot a real AppImage\n");
     const sha512 = createHash("sha512").update(next).digest("base64");
     const logs: string[] = [];
     let quit = 0;
