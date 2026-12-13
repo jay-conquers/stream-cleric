@@ -3,6 +3,7 @@ import { allows, api } from "../api";
 import { CheckRow } from "./CheckRow";
 import { ColorField } from "./ColorField";
 import { FontPicker, useFontChoices, type FontChoice } from "./FontPicker";
+import { SliderField } from "./SliderField";
 import { ttsBoxShadow, ttsFillBackground, ttsOutline, ttsTextShadow } from "../../shared/tts-card-style";
 import { DEFAULT_BUILTIN_TTS, type BuiltinTtsSettings } from "../../shared/tts-builtin";
 import type { TtsPanel } from "../../shared/tts";
@@ -213,8 +214,8 @@ export function SpeechCardSettings({
           onSmoothing={(smoothing) => { setCardSmoothing(smoothing); commit({ cardSmoothing: smoothing }, "cardSmoothing"); }}
         />
         <div className="custom-offset">
-          <label>Text size<input type="range" min="12" max="160" step="1" value={cardFontSize} onChange={(event) => { touch("cardFontSize"); setCardFontSize(event.target.value); }} onPointerUp={(event) => commit({ cardFontSize: Number(event.currentTarget.value) }, "cardFontSize")} onKeyUp={(event) => commit({ cardFontSize: Number(event.currentTarget.value) }, "cardFontSize")} />{cardFontSize}</label>
-          <label>Line spacing<input type="range" min="1" max="2" step="0.05" data-testid="tts-line-height" value={cardLineHeight} onChange={(event) => { touch("cardLineHeight"); setCardLineHeight(event.target.value); }} onPointerUp={(event) => commit({ cardLineHeight: Number(event.currentTarget.value) }, "cardLineHeight")} onKeyUp={(event) => commit({ cardLineHeight: Number(event.currentTarget.value) }, "cardLineHeight")} />{cardLineHeight}</label>
+          <SliderField label="Text size" min={12} max={160} step={1} value={cardFontSize} onDraft={(next) => { touch("cardFontSize"); setCardFontSize(next); }} onCommit={(value) => commit({ cardFontSize: value }, "cardFontSize")} />
+          <SliderField label="Line spacing" testId="tts-line-height" min={1} max={2} step={0.05} value={cardLineHeight} onDraft={(next) => { touch("cardLineHeight"); setCardLineHeight(next); }} onCommit={(value) => commit({ cardLineHeight: value }, "cardLineHeight")} />
           <ColorField label="Text color" value={cardColor} onChange={(value) => { setCardColor(value); commit({ cardColor: value }, "cardColor"); }} />
           <label>
             Align
@@ -231,15 +232,15 @@ export function SpeechCardSettings({
         </div>
         <p className="form-note">Card on the overlay. Horizontal 50 is the center. Vertical is the distance from the top.</p>
         <div className="custom-offset">
-          <label>Horizontal<input type="range" min="0" max="100" step="1" data-testid="tts-card-x" value={cardX} onChange={(event) => { touch("cardX"); setCardX(event.target.value); }} onPointerUp={(event) => commit({ cardX: Number(event.currentTarget.value) }, "cardX")} onKeyUp={(event) => commit({ cardX: Number(event.currentTarget.value) }, "cardX")} />{cardX}</label>
-          <label>From top<input type="range" min="0" max="90" step="1" data-testid="tts-card-y" value={cardY} onChange={(event) => { touch("cardY"); setCardY(event.target.value); }} onPointerUp={(event) => commit({ cardY: Number(event.currentTarget.value) }, "cardY")} onKeyUp={(event) => commit({ cardY: Number(event.currentTarget.value) }, "cardY")} />{cardY}</label>
-          <label>Width<input type="range" min="10" max="100" step="1" value={cardWidth} onChange={(event) => { touch("cardWidth"); setCardWidth(event.target.value); }} onPointerUp={(event) => commit({ cardWidth: Number(event.currentTarget.value) }, "cardWidth")} onKeyUp={(event) => commit({ cardWidth: Number(event.currentTarget.value) }, "cardWidth")} />{cardWidth}</label>
+          <SliderField label="Horizontal" testId="tts-card-x" min={0} max={100} step={1} value={cardX} onDraft={(next) => { touch("cardX"); setCardX(next); }} onCommit={(value) => commit({ cardX: value }, "cardX")} />
+          <SliderField label="From top" testId="tts-card-y" min={0} max={90} step={1} value={cardY} onDraft={(next) => { touch("cardY"); setCardY(next); }} onCommit={(value) => commit({ cardY: value }, "cardY")} />
+          <SliderField label="Width" min={10} max={100} step={1} value={cardWidth} onDraft={(next) => { touch("cardWidth"); setCardWidth(next); }} onCommit={(value) => commit({ cardWidth: value }, "cardWidth")} />
         </div>
         <p className="form-note">Text on the card image. These sit the words on the art. Without an image, the words are the card.</p>
         <div className="custom-offset">
-          <label>Text horizontal<input type="range" min="0" max="100" step="1" value={cardTextX} onChange={(event) => { touch("cardTextX"); setCardTextX(event.target.value); }} onPointerUp={(event) => commit({ cardTextX: Number(event.currentTarget.value) }, "cardTextX")} onKeyUp={(event) => commit({ cardTextX: Number(event.currentTarget.value) }, "cardTextX")} />{cardTextX}</label>
-          <label>Text vertical<input type="range" min="0" max="100" step="1" value={cardTextY} onChange={(event) => { touch("cardTextY"); setCardTextY(event.target.value); }} onPointerUp={(event) => commit({ cardTextY: Number(event.currentTarget.value) }, "cardTextY")} onKeyUp={(event) => commit({ cardTextY: Number(event.currentTarget.value) }, "cardTextY")} />{cardTextY}</label>
-          <label>Text width<input type="range" min="10" max="100" step="1" value={cardTextWidth} onChange={(event) => { touch("cardTextWidth"); setCardTextWidth(event.target.value); }} onPointerUp={(event) => commit({ cardTextWidth: Number(event.currentTarget.value) }, "cardTextWidth")} onKeyUp={(event) => commit({ cardTextWidth: Number(event.currentTarget.value) }, "cardTextWidth")} />{cardTextWidth}</label>
+          <SliderField label="Text horizontal" min={0} max={100} step={1} value={cardTextX} onDraft={(next) => { touch("cardTextX"); setCardTextX(next); }} onCommit={(value) => commit({ cardTextX: value }, "cardTextX")} />
+          <SliderField label="Text vertical" min={0} max={100} step={1} value={cardTextY} onDraft={(next) => { touch("cardTextY"); setCardTextY(next); }} onCommit={(value) => commit({ cardTextY: value }, "cardTextY")} />
+          <SliderField label="Text width" min={10} max={100} step={1} value={cardTextWidth} onDraft={(next) => { touch("cardTextWidth"); setCardTextWidth(next); }} onCommit={(value) => commit({ cardTextWidth: value }, "cardTextWidth")} />
         </div>
         <label>
           Name and message
@@ -257,7 +258,7 @@ export function SpeechCardSettings({
         </label>
         <div className="custom-offset">
           <ColorField label="Name color" value={saved.cardNameColor} onChange={(cardNameColor) => void run(() => api()!.saveTtsSettings({ cardNameColor }))} />
-          <label>Name size<input type="range" min="12" max="160" step="1" value={cardNameSize} onChange={(event) => { touch("cardNameSize"); setCardNameSize(event.target.value); }} onPointerUp={(event) => commit({ cardNameSize: Number(event.currentTarget.value) }, "cardNameSize")} onKeyUp={(event) => commit({ cardNameSize: Number(event.currentTarget.value) }, "cardNameSize")} />{cardNameSize}</label>
+          <SliderField label="Name size" min={12} max={160} step={1} value={cardNameSize} onDraft={(next) => { touch("cardNameSize"); setCardNameSize(next); }} onCommit={(value) => commit({ cardNameSize: value }, "cardNameSize")} />
         </div>
         <p className="form-note">The name stays on one line and shortens with an ellipsis. The message wraps. Name color and size start from the body color and size.</p>
         <CheckRow checked={saved.cardPlate} disabled={busy} onChange={(cardPlate) => void run(() => api()!.saveTtsSettings({ cardPlate }))}>
@@ -266,12 +267,12 @@ export function SpeechCardSettings({
         <p className="form-note">The plate is the card when there is no image. It also sits behind a transparent image. Padding is inside the border. Use 0 if the frame should meet the edge. Fill opacity at 100% is solid. A lower value lets the stream show through the fill. The border and the words stay solid.</p>
         <div className="custom-offset">
           <ColorField label="Fill" value={saved.cardPlateFill} onChange={(cardPlateFill) => void run(() => api()!.saveTtsSettings({ cardPlateFill }))} />
-          <label>Fill opacity<input type="range" min="0" max="100" step="1" data-testid="tts-fill-opacity" value={cardPlateOpacity} onChange={(event) => { touch("cardPlateOpacity"); setCardPlateOpacity(event.target.value); }} onPointerUp={(event) => commit({ cardPlateOpacity: Number(event.currentTarget.value) / 100 }, "cardPlateOpacity")} onKeyUp={(event) => commit({ cardPlateOpacity: Number(event.currentTarget.value) / 100 }, "cardPlateOpacity")} />{cardPlateOpacity}%</label>
+          <SliderField label="Fill opacity" testId="tts-fill-opacity" min={0} max={100} step={1} value={cardPlateOpacity} suffix="%" onDraft={(next) => { touch("cardPlateOpacity"); setCardPlateOpacity(next); }} onCommit={(value) => commit({ cardPlateOpacity: value / 100 }, "cardPlateOpacity")} />
           <ColorField label="Border" value={saved.cardPlateBorder} onChange={(cardPlateBorder) => void run(() => api()!.saveTtsSettings({ cardPlateBorder }))} />
-          <label>Border width<input type="range" min="0" max="24" step="1" value={cardPlateBorderWidth} onChange={(event) => { touch("cardPlateBorderWidth"); setCardPlateBorderWidth(event.target.value); }} onPointerUp={(event) => commit({ cardPlateBorderWidth: Number(event.currentTarget.value) }, "cardPlateBorderWidth")} onKeyUp={(event) => commit({ cardPlateBorderWidth: Number(event.currentTarget.value) }, "cardPlateBorderWidth")} />{cardPlateBorderWidth}</label>
-          <label>Corner radius<input type="range" min="0" max="64" step="1" data-testid="tts-plate-radius" value={cardPlateRadius} onChange={(event) => { touch("cardPlateRadius"); setCardPlateRadius(event.target.value); }} onPointerUp={(event) => commit({ cardPlateRadius: Number(event.currentTarget.value) }, "cardPlateRadius")} onKeyUp={(event) => commit({ cardPlateRadius: Number(event.currentTarget.value) }, "cardPlateRadius")} />{cardPlateRadius}</label>
-          <label>Padding<input type="range" min="0" max="80" step="1" value={cardPlatePadding} onChange={(event) => { touch("cardPlatePadding"); setCardPlatePadding(event.target.value); }} onPointerUp={(event) => commit({ cardPlatePadding: Number(event.currentTarget.value) }, "cardPlatePadding")} onKeyUp={(event) => commit({ cardPlatePadding: Number(event.currentTarget.value) }, "cardPlatePadding")} />{cardPlatePadding}</label>
-          <label>Plate max width<input type="range" min="160" max="1600" step="1" value={cardPlateMaxWidth} onChange={(event) => { touch("cardPlateMaxWidth"); setCardPlateMaxWidth(event.target.value); }} onPointerUp={(event) => commit({ cardPlateMaxWidth: Number(event.currentTarget.value) }, "cardPlateMaxWidth")} onKeyUp={(event) => commit({ cardPlateMaxWidth: Number(event.currentTarget.value) }, "cardPlateMaxWidth")} />{cardPlateMaxWidth}</label>
+          <SliderField label="Border width" min={0} max={24} step={1} value={cardPlateBorderWidth} onDraft={(next) => { touch("cardPlateBorderWidth"); setCardPlateBorderWidth(next); }} onCommit={(value) => commit({ cardPlateBorderWidth: value }, "cardPlateBorderWidth")} />
+          <SliderField label="Corner radius" testId="tts-plate-radius" min={0} max={64} step={1} value={cardPlateRadius} onDraft={(next) => { touch("cardPlateRadius"); setCardPlateRadius(next); }} onCommit={(value) => commit({ cardPlateRadius: value }, "cardPlateRadius")} />
+          <SliderField label="Padding" min={0} max={80} step={1} value={cardPlatePadding} onDraft={(next) => { touch("cardPlatePadding"); setCardPlatePadding(next); }} onCommit={(value) => commit({ cardPlatePadding: value }, "cardPlatePadding")} />
+          <SliderField label="Plate max width" min={160} max={1600} step={1} value={cardPlateMaxWidth} onDraft={(next) => { touch("cardPlateMaxWidth"); setCardPlateMaxWidth(next); }} onCommit={(value) => commit({ cardPlateMaxWidth: value }, "cardPlateMaxWidth")} />
         </div>
         <p className="form-note">0 on corner radius is a sharp corner. 8 is the rounded plate. Shrink to the line hugs a short line. Off, the card stays at its full width, up to the plate max width.</p>
         <CheckRow id="tts-width-fit" checked={saved.cardWidthMode === "fit"} disabled={busy} onChange={(on) => void run(() => api()!.saveTtsSettings({ cardWidthMode: on ? "fit" : "fixed" }))}>
@@ -284,7 +285,7 @@ export function SpeechCardSettings({
         {saved.cardOutline ? (
           <div className="custom-offset">
             <ColorField label="Outline" value={saved.cardOutlineColor} onChange={(cardOutlineColor) => void run(() => api()!.saveTtsSettings({ cardOutlineColor }))} />
-            <label>Outline width<input type="range" min="0" max="24" step="1" data-testid="tts-outline-width" value={cardOutlineWidth} onChange={(event) => { touch("cardOutlineWidth"); setCardOutlineWidth(event.target.value); }} onPointerUp={(event) => commit({ cardOutlineWidth: Number(event.currentTarget.value) }, "cardOutlineWidth")} onKeyUp={(event) => commit({ cardOutlineWidth: Number(event.currentTarget.value) }, "cardOutlineWidth")} />{cardOutlineWidth}</label>
+            <SliderField label="Outline width" testId="tts-outline-width" min={0} max={24} step={1} value={cardOutlineWidth} onDraft={(next) => { touch("cardOutlineWidth"); setCardOutlineWidth(next); }} onCommit={(value) => commit({ cardOutlineWidth: value }, "cardOutlineWidth")} />
           </div>
         ) : null}
         <CheckRow id="tts-inset" checked={saved.cardInset} disabled={busy} onChange={(cardInset) => void run(() => api()!.saveTtsSettings({ cardInset }))}>
@@ -294,7 +295,7 @@ export function SpeechCardSettings({
         {saved.cardInset ? (
           <div className="custom-offset">
             <ColorField label="Inner line" value={saved.cardInsetColor} onChange={(cardInsetColor) => void run(() => api()!.saveTtsSettings({ cardInsetColor }))} />
-            <label>Inner width<input type="range" min="0" max="24" step="1" data-testid="tts-inset-width" value={cardInsetWidth} onChange={(event) => { touch("cardInsetWidth"); setCardInsetWidth(event.target.value); }} onPointerUp={(event) => commit({ cardInsetWidth: Number(event.currentTarget.value) }, "cardInsetWidth")} onKeyUp={(event) => commit({ cardInsetWidth: Number(event.currentTarget.value) }, "cardInsetWidth")} />{cardInsetWidth}</label>
+            <SliderField label="Inner width" testId="tts-inset-width" min={0} max={24} step={1} value={cardInsetWidth} onDraft={(next) => { touch("cardInsetWidth"); setCardInsetWidth(next); }} onCommit={(value) => commit({ cardInsetWidth: value }, "cardInsetWidth")} />
           </div>
         ) : null}
         <label>
@@ -316,7 +317,7 @@ export function SpeechCardSettings({
         {saved.cardShadow === "hard" ? (
           <div className="custom-offset">
             <ColorField label="Shadow" value={saved.cardShadowColor} onChange={(cardShadowColor) => void run(() => api()!.saveTtsSettings({ cardShadowColor }))} />
-            <label>Shadow offset<input type="range" min="0" max="48" step="1" data-testid="tts-shadow-offset" value={cardShadowOffset} onChange={(event) => { touch("cardShadowOffset"); setCardShadowOffset(event.target.value); }} onPointerUp={(event) => commit({ cardShadowOffset: Number(event.currentTarget.value) }, "cardShadowOffset")} onKeyUp={(event) => commit({ cardShadowOffset: Number(event.currentTarget.value) }, "cardShadowOffset")} />{cardShadowOffset}</label>
+            <SliderField label="Shadow offset" testId="tts-shadow-offset" min={0} max={48} step={1} value={cardShadowOffset} onDraft={(next) => { touch("cardShadowOffset"); setCardShadowOffset(next); }} onCommit={(value) => commit({ cardShadowOffset: value }, "cardShadowOffset")} />
           </div>
         ) : null}
         <CheckRow checked={saved.cardBadge} disabled={busy} onChange={(cardBadge) => void run(() => api()!.saveTtsSettings({ cardBadge }))}>
@@ -328,7 +329,7 @@ export function SpeechCardSettings({
           <ColorField label="YouTube" value={saved.cardBadgeYoutube} onChange={(cardBadgeYoutube) => void run(() => api()!.saveTtsSettings({ cardBadgeYoutube }))} />
           <ColorField label="Kick" value={saved.cardBadgeKick} onChange={(cardBadgeKick) => void run(() => api()!.saveTtsSettings({ cardBadgeKick }))} />
           <ColorField label="Test" value={saved.cardBadgeTest} onChange={(cardBadgeTest) => void run(() => api()!.saveTtsSettings({ cardBadgeTest }))} />
-          <label>Badge size<input type="range" min="10" max="28" step="1" data-testid="tts-badge-size" value={cardBadgeSize} onChange={(event) => { touch("cardBadgeSize"); setCardBadgeSize(event.target.value); }} onPointerUp={(event) => commit({ cardBadgeSize: Number(event.currentTarget.value) }, "cardBadgeSize")} onKeyUp={(event) => commit({ cardBadgeSize: Number(event.currentTarget.value) }, "cardBadgeSize")} />{cardBadgeSize}</label>
+          <SliderField label="Badge size" testId="tts-badge-size" min={10} max={28} step={1} value={cardBadgeSize} onDraft={(next) => { touch("cardBadgeSize"); setCardBadgeSize(next); }} onCommit={(value) => commit({ cardBadgeSize: value }, "cardBadgeSize")} />
           <ColorField label="Badge text" value={saved.cardBadgeColor} onChange={(cardBadgeColor) => void run(() => api()!.saveTtsSettings({ cardBadgeColor }))} />
         </div>
         <CheckRow checked={saved.cardProgress} disabled={busy} onChange={(cardProgress) => void run(() => api()!.saveTtsSettings({ cardProgress }))}>
@@ -338,7 +339,7 @@ export function SpeechCardSettings({
         <div className="custom-offset">
           <ColorField label="Bar fill" value={saved.cardProgressFill} onChange={(cardProgressFill) => void run(() => api()!.saveTtsSettings({ cardProgressFill }))} />
           <ColorField label="Bar track" value={saved.cardProgressTrack} onChange={(cardProgressTrack) => void run(() => api()!.saveTtsSettings({ cardProgressTrack }))} />
-          <label>Thickness<input type="range" min="2" max="24" step="1" value={cardProgressHeight} onChange={(event) => { touch("cardProgressHeight"); setCardProgressHeight(event.target.value); }} onPointerUp={(event) => commit({ cardProgressHeight: Number(event.currentTarget.value) }, "cardProgressHeight")} onKeyUp={(event) => commit({ cardProgressHeight: Number(event.currentTarget.value) }, "cardProgressHeight")} />{cardProgressHeight}</label>
+          <SliderField label="Thickness" min={2} max={24} step={1} value={cardProgressHeight} onDraft={(next) => { touch("cardProgressHeight"); setCardProgressHeight(next); }} onCommit={(value) => commit({ cardProgressHeight: value }, "cardProgressHeight")} />
         </div>
         <CheckRow checked={saved.cardMotion} disabled={busy} onChange={(cardMotion) => void run(() => api()!.saveTtsSettings({ cardMotion }))}>
           Fade and slide
