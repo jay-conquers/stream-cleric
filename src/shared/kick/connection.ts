@@ -51,6 +51,8 @@ export class KickConnection {
   private actionEventsOn = false;
   /** The one in-flight token refresh. Concurrent callers share it, like the desktop Twitch OAuth. */
   private refreshing: Promise<string> | null = null;
+  /** Consecutive failed connects. Drives the reconnect backoff; a ready relay resets it. */
+  private attempt = 0;
 
   constructor(private readonly deps: KickConnectionDeps) {}
 
@@ -299,6 +301,7 @@ export class KickConnection {
       secret: relaySecret,
       onReady: () => {
         if (generation !== this.generation) return;
+        this.attempt = 0;
         this.setStatus("connected", "Relay connected");
         this.armPoll(generation);
       },
@@ -413,9 +416,14 @@ export class KickConnection {
 
   private schedule(generation: number): void {
     this.clearRetry();
+    // Capped exponential backoff, the Twitch IRC client's shape: a relay
+    // or API that stays down is retried at 1s, 2s, 4s … up to 30s, not
+    // hammered every 3 seconds for a whole stream.
+    const wait = Math.min(30_000, 1000 * 2 ** Math.min(this.attempt, 5));
+    this.attempt += 1;
     this.retry = setTimeout(() => {
       if (!this.stopped && generation === this.generation) void this.connect(generation);
-    }, 3000);
+    }, wait);
     this.retry.unref?.();
   }
 
