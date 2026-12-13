@@ -124,7 +124,11 @@ describe("piper playback", () => {
       audioPath: () => "/overlay/tts-audio/1",
     }, () => 1, log, async () => ({ wav: Buffer.alloc(44), engine: "piper" }));
     expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await until(
+      () =>
+        events.some((event) => event.type === "tts-show") &&
+        log.lines.some((line) => line.includes("info speech line")),
+    );
     expect(log.lines.some((line) => line.includes("info speech line") && line.includes("\"engine\":\"piper\""))).toBe(true);
     expect(events.some((event) => event.type === "tts-show" && event.platform === "test")).toBe(true);
     fs.rmSync(dir, { recursive: true, force: true });
@@ -140,7 +144,7 @@ describe("piper playback", () => {
       audioPath: () => "",
     }, () => 1, null, async () => ({ error: "No Piper voice is ready, and espeak is not installed." }));
     expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await until(() => speech.lastFailure() !== "");
     expect(speech.lastFailure()).toBe("No Piper voice is ready, and espeak is not installed.");
     const recent = speech.state().recent.at(-1);
     expect(recent?.result).toBe("failed");
@@ -184,3 +188,11 @@ describe("piper playback", () => {
     expect(html).not.toContain(reason);
   });
 });
+
+async function until(ready: () => boolean): Promise<void> {
+  const start = Date.now();
+  while (!ready()) {
+    if (Date.now() - start > 4_000) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+}

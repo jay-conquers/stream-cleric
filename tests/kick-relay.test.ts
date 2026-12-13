@@ -78,8 +78,25 @@ describe("Kick relay", () => {
         body: raw,
       });
       expect(again.status).toBe(204);
-      await new Promise((resolve) => setTimeout(resolve, 40));
-      expect(events).toHaveLength(1);
+
+      // A third, distinct event proves the duplicate was dropped: events
+      // arrive in order on the one socket, so once the third lands the
+      // duplicate has had its chance and the count is still two, not three.
+      const thirdId = "01ARZ3NDEKTSV4RRFFQ69G5FAZ";
+      const thirdRaw = JSON.stringify({ ...body, message_id: "msg124", content: "hello again" });
+      const third = await fetch(`http://127.0.0.1:${relay.port}/webhooks/kick`, {
+        method: "POST",
+        headers: {
+          ...headers,
+          "Kick-Event-Message-Id": thirdId,
+          "Kick-Event-Signature": sign(privateKey, thirdId, timestamp, thirdRaw),
+        },
+        body: thirdRaw,
+      });
+      expect(third.status).toBe(204);
+      await waitFor(() => events.length === 2, "third event was not forwarded");
+      expect(events.map((event) => event.id)).toEqual(["01ARZ3NDEKTSV4RRFFQ69G5FAV", thirdId]);
+      expect(mapKickChatEvent(events[1]?.body)?.text).toBe("hello again");
 
       const tampered = await fetch(`http://127.0.0.1:${relay.port}/webhooks/kick`, {
         method: "POST",
@@ -106,7 +123,7 @@ describe("Kick relay", () => {
       expect(old.status).toBe(401);
       const missing = await fetch(`http://127.0.0.1:${relay.port}/webhooks/kick`, { method: "POST", body: raw });
       expect(missing.status).toBe(400);
-      expect(events).toHaveLength(1);
+      expect(events).toHaveLength(2);
 
       const health = await fetch(`http://127.0.0.1:${relay.port}/healthz`);
       expect(await health.json()).toEqual({ ok: true, service: "relay" });
@@ -174,7 +191,13 @@ describe("Kick relay", () => {
     });
     try {
       await waitFor(() => ready, "short-timeout relay did not authenticate");
-      await new Promise((resolve) => setTimeout(resolve, 180));
+      // Watch for a close across several request timeouts instead of
+      // sleeping once: a close at any point in the window fails the test.
+      const start = Date.now();
+      while (Date.now() - start < 180) {
+        if (closed) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
       expect(closed).toBe(false);
     } finally {
       client.close();

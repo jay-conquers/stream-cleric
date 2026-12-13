@@ -152,7 +152,13 @@ describe("chat overlay hide controls", () => {
 
     await act(async () => {
       box?.click();
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      // Poll for the re-render instead of sleeping a fixed span: the click
+      // saves the preset and re-renders the preview without the hidden lines.
+      const start = Date.now();
+      while (preview().includes("host-line") || recorded.preset?.hideOwnMessages !== true) {
+        if (Date.now() - start > 4_000) throw new Error("timed out waiting for the preview to hide the own lines");
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
     });
 
     expect(box?.checked).toBe(true);

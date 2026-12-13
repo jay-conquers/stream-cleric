@@ -29,9 +29,9 @@ function readIrc(channel: string): Promise<{ type: string }[]> {
     const events: { type: string }[] = [];
     const framer = new IrcFramer();
     const socket = tls.connect({ host: "irc.chat.twitch.tv", port: 6697, servername: "irc.chat.twitch.tv" });
-    const timer = setTimeout(() => finish(new Error("timed out waiting for Twitch IRC")), 20_000);
+    // Event-driven: the promise settles when the room state or a message
+    // arrives, or when the socket errors. The test timeout is the deadline.
     const finish = (err?: Error) => {
-      clearTimeout(timer);
       socket.destroy();
       if (err && events.length === 0) reject(err);
       else resolve(events);
@@ -39,7 +39,7 @@ function readIrc(channel: string): Promise<{ type: string }[]> {
     socket.once("secureConnect", () => {
       socket.write("CAP REQ :twitch.tv/tags twitch.tv/commands\r\n");
       socket.write("PASS SCHMOOPIIE\r\n");
-      socket.write(`NICK justinfan${Math.floor(10_000 + Math.random() * 89_999)}\r\n`);
+      socket.write("NICK justinfan86753\r\n");
     });
     socket.on("data", (chunk: Buffer) => {
       for (const line of framer.push(chunk.toString("utf8"))) {

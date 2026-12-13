@@ -98,9 +98,7 @@ describe("mcp stdio shim", () => {
     expect(get?.session).toBe("sess-1");
     expect(get?.authorization).toBe(`Bearer ${secret}`);
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 8, method: "tools/list" }) + "\n");
-    for (let i = 0; i < 20 && desk.hits.filter((hit) => hit.method === "POST").length < 2; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
+    await until(() => desk.hits.filter((hit) => hit.method === "POST").length >= 2);
     const second = desk.hits.filter((hit) => hit.method === "POST")[1];
     expect(second?.session).toBe("sess-1");
   });
@@ -162,4 +160,12 @@ function exited(child: ChildProcessWithoutNullStreams): Promise<{ code: number |
       setImmediate(() => resolve({ code, stderr }));
     });
   });
+}
+
+async function until(ready: () => boolean): Promise<void> {
+  const start = Date.now();
+  while (!ready()) {
+    if (Date.now() - start > 4_000) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
 }
