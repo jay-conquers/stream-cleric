@@ -48,6 +48,13 @@ jobs:
         env:
           PUPPETEER_EXECUTABLE_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: npm test
+      # Coverage gates live in vitest.config.ts and cover the critical paths
+      # only. Ubuntu only: platform-skipped tests move the numbers elsewhere.
+      - name: Coverage gates
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          PUPPETEER_EXECUTABLE_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+        run: npm run test:coverage
       - name: Build
         run: npm run build
 
