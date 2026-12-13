@@ -15,11 +15,17 @@ import {
   type AskVariable,
 } from "../../shared/ask-ai";
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
+import { SubNav } from "./SubNav";
 import { useAsyncAction } from "./useAsyncAction";
 import { LIVE_VALUE_KEYS, type LiveValueKey } from "../../shared/live-snapshot";
 import type { AskProfileView, AskScreen } from "../../shared/ask-desk";
 
 const EMPTY: AskScreen = { profiles: [], voices: [], message: "" };
+
+const ASK_PANES = [
+  { id: "says", label: "What it says" },
+  { id: "runs", label: "How it runs" },
+] as const;
 
 /**
  * Ask is configured here. The API key is typed once and is not shown again.
@@ -216,26 +222,15 @@ export function AskView({
             </select>
           </label>
           {view.voiceNote && <p>{view.voiceNote}</p>}
-          <nav className="ask-sub" aria-label="Ask" data-testid="ask-sub">
-            <button
-              type="button"
-              data-testid="ask-tab-says"
-              className={askPane === "says" ? "text-button on" : "text-button"}
-              aria-current={askPane === "says" ? "page" : undefined}
-              onClick={() => setAskPane("says")}
-            >
-              What it says
-            </button>
-            <button
-              type="button"
-              data-testid="ask-tab-runs"
-              className={askPane === "runs" ? "text-button on" : "text-button"}
-              aria-current={askPane === "runs" ? "page" : undefined}
-              onClick={() => setAskPane("runs")}
-            >
-              How it runs
-            </button>
-          </nav>
+          <SubNav
+            label="Ask"
+            className="ask-sub"
+            testId="ask-sub"
+            items={ASK_PANES}
+            value={askPane}
+            itemTestId={(id) => `ask-tab-${id}`}
+            onChange={setAskPane}
+          />
           <div className="ask-pane" hidden={askPane !== "says"} data-testid="ask-pane-says">
           <label>
             Persona

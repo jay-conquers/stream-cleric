@@ -13,6 +13,7 @@ import {
 } from "../../shared/desk-tabs";
 import type { PlatformSelection } from "../../shared/platform/selection";
 import { CheckRow } from "./CheckRow";
+import { SubNav } from "./SubNav";
 
 export { GROUPS };
 
@@ -129,25 +130,22 @@ export function DeskTabs({
         </div>
       </div>
       {activeGroup && sub.length > 0 ? (
-        <nav className="desk-sub" aria-label={activeGroup.label} data-testid="desk-sub">
-          {sub.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              data-testid={`desk-tab-${tab.id}`}
-              className={view === tab.view ? "text-button on" : "text-button"}
-              aria-current={view === tab.view ? "page" : undefined}
-              onClick={() => onOpen(tab.view)}
-              onContextMenu={tab.locked ? undefined : (event) => {
-                event.preventDefault();
-                const next = place(event.clientX, event.clientY);
-                setMenu({ id: tab.id, x: next.x, y: next.y });
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </nav>
+        <SubNav
+          label={activeGroup.label}
+          className="desk-sub"
+          testId="desk-sub"
+          items={sub.map((tab) => ({ id: tab.view, label: tab.label }))}
+          value={view}
+          itemTestId={(itemView) => `desk-tab-${sub.find((tab) => tab.view === itemView)?.id ?? itemView}`}
+          onChange={onOpen}
+          onItemContextMenu={(itemView, event) => {
+            const tab = sub.find((item) => item.view === itemView);
+            if (!tab || tab.locked) return;
+            event.preventDefault();
+            const next = place(event.clientX, event.clientY);
+            setMenu({ id: tab.id, x: next.x, y: next.y });
+          }}
+        />
       ) : null}
       {menu ? (
         <div ref={menuRef} className="tab-menu-host">

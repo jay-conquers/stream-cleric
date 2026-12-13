@@ -11,6 +11,7 @@ import {
   type PollView,
 } from "../../shared/polls";
 import { CheckRow } from "./CheckRow";
+import { useAsyncAction } from "./useAsyncAction";
 
 export interface PollDraftInput {
   question: string;
@@ -43,31 +44,9 @@ export function PollsView({
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", ""]);
   const [seconds, setSeconds] = useState("60");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [clock, setClock] = useState(() => Date.now());
+  const { busy, error, run } = useAsyncAction("That did not work.");
   const active = screen?.active ?? null;
   const running = active?.status === "running";
-
-  useEffect(() => {
-    if (now !== undefined || !running) return;
-    const timer = window.setInterval(() => setClock(Date.now()), 250);
-    return () => window.clearInterval(timer);
-  }, [now, running, active?.id]);
-
-  const shownNow = now ?? clock;
-
-  async function run(task: () => Promise<void>): Promise<void> {
-    setError("");
-    setBusy(true);
-    try {
-      await task();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "That did not work.");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   function start(): void {
     const durationSec = Number(seconds);
@@ -99,7 +78,7 @@ export function PollsView({
       {active ? (
         <LivePoll
           poll={active}
-          now={shownNow}
+          now={now}
           busy={busy}
           screen={screen}
           onEnd={() => void run(onEnd)}
@@ -240,7 +219,8 @@ function LivePoll({
   onOpenOverlay,
 }: {
   poll: PollView;
-  now: number;
+  /** Fixed clock for a test. The live poll ticks on its own when this is omitted. */
+  now?: number;
   busy: boolean;
   screen: PollScreen | null;
   onEnd: () => void;
@@ -248,11 +228,20 @@ function LivePoll({
   onShowGraph: (on: boolean) => void;
   onOpenOverlay?: (focus: OverlayFocus) => void;
 }) {
+  // The countdown clock lives here, not in PollsView, so a running poll
+  // re-renders only this card every 250 ms instead of the whole page.
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    if (now !== undefined || poll.status !== "running") return;
+    const timer = window.setInterval(() => setClock(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [now, poll.status, poll.id]);
+  const shownNow = now ?? clock;
   return (
     <div className="poll-live" data-testid="poll-live">
       <p data-testid="poll-live-question">{poll.question}</p>
       {poll.status === "running" ? (
-        <p data-testid="poll-countdown">{countdownLabel(poll.endsAt, now)} left</p>
+        <p data-testid="poll-countdown">{countdownLabel(poll.endsAt, shownNow)} left</p>
       ) : (
         <p data-testid="poll-result">{resultSentence(poll)}</p>
       )}

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { AlertVolumeControl } from "./AlertVolumeControl";
 import { CheckRow } from "./CheckRow";
+import { SliderField } from "./SliderField";
 
 /**
  * One place for the four levels. Each slider still writes the setting it always wrote.
@@ -107,20 +108,6 @@ function MixerSlider({
   const [level, setLevel] = useState(value);
   useEffect(() => setLevel(value), [value]);
   return (
-    <label>
-      {label} {level}
-      <input
-        type="range"
-        min={0}
-        max={100}
-        data-testid={testId}
-        value={level}
-        disabled={disabled}
-        onChange={(event) => setLevel(Number(event.target.value))}
-        onPointerUp={(event) => onCommit(Number(event.currentTarget.value))}
-        onKeyUp={(event) => onCommit(Number(event.currentTarget.value))}
-        onBlur={(event) => onCommit(Number(event.currentTarget.value))}
-      />
-    </label>
+    <SliderField label={`${label} ${level}`} min={0} max={100} testId={testId} value={String(level)} disabled={disabled} showValue={false} onDraft={(next) => setLevel(Number(next))} onCommit={onCommit} commitOnBlur />
   );
 }

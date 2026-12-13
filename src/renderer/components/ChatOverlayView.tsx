@@ -30,6 +30,7 @@ import type { RegistryUpdate } from "../../shared/widget-registry";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import type { ChatMessage } from "../../shared/types";
 import { CheckRow } from "./CheckRow";
+import { SliderField } from "./SliderField";
 import { FontPicker, useFontChoices, type FontChoice } from "./FontPicker";
 import { OptionalCountLayoutNotes } from "./OptionalCountPrompt";
 import { defaultOptionalNotices, type OptionalCountNotices } from "../../shared/optional-counts";
@@ -881,10 +882,7 @@ export function ChatOverlayView({
             onFont={(fontId) => edit({ fontId })}
             onSmoothing={(smoothing) => edit({ smoothing })}
           />
-          <label>
-            Font size ({draft.fontSize}px)
-            <input type="range" min={12} max={72} value={draft.fontSize} onChange={(event) => edit({ fontSize: Number(event.target.value) })} />
-          </label>
+          <SliderField label={`Font size (${draft.fontSize}px)`} min={12} max={72} value={String(draft.fontSize)} showValue={false} onDraft={(next) => edit({ fontSize: Number(next) })} />
           <div className="color-row">
             <ColorField label="Text" value={draft.textColor} onChange={(textColor) => edit({ textColor })} />
             <ColorField label="Name" value={draft.nameColor} onChange={(nameColor) => edit({ nameColor })} />
@@ -900,16 +898,7 @@ export function ChatOverlayView({
               <option value="pill">Per-message pill</option>
             </select>
           </label>
-          <label>
-            Pill opacity ({Math.round(draft.backgroundOpacity * 100)}%)
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={Math.round(draft.backgroundOpacity * 100)}
-              onChange={(event) => edit({ backgroundOpacity: Number(event.target.value) / 100 })}
-            />
-          </label>
+          <SliderField label={`Pill opacity (${Math.round(draft.backgroundOpacity * 100)}%)`} min={0} max={100} value={String(Math.round(draft.backgroundOpacity * 100))} showValue={false} onDraft={(next) => edit({ backgroundOpacity: Number(next) / 100 })} />
           <CheckRow checked={draft.outline} onChange={(outline) => edit({ outline })}>
             Text outline
           </CheckRow>
@@ -1139,29 +1128,10 @@ function ChatBoxControls({ box, onChange }: { box: ChatBox; onChange: (box: Chat
         </select>
       </label>
       {box.preset !== "custom" && box.preset !== "full" && (
-        <label>
-          Size {box.sizePercent}%
-          <input
-            type="range"
-            min={5}
-            max={100}
-            value={box.sizePercent}
-            onChange={(event) => onChange({ ...box, sizePercent: Number(event.target.value) })}
-          />
-        </label>
+        <SliderField label={`Size ${box.sizePercent}%`} min={5} max={100} value={String(box.sizePercent)} showValue={false} onDraft={(next) => onChange({ ...box, sizePercent: Number(next) })} />
       )}
       {box.preset !== "custom" && (
-        <label>
-          Edge margin {box.marginPercent}%
-          <input
-            type="range"
-            min={0}
-            max={20}
-            step={0.5}
-            value={box.marginPercent}
-            onChange={(event) => onChange({ ...box, marginPercent: Number(event.target.value) })}
-          />
-        </label>
+        <SliderField label={`Edge margin ${box.marginPercent}%`} min={0} max={20} step={0.5} value={String(box.marginPercent)} showValue={false} onDraft={(next) => onChange({ ...box, marginPercent: Number(next) })} />
       )}
       {box.preset === "custom" && (
         <div className="custom-offset">
