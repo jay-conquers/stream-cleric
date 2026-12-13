@@ -131,7 +131,11 @@ export class OverlayServer {
     for (const client of this.clients) client.close();
     this.clients.clear();
     if (!server) return;
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    // close() alone waits for keep-alive sockets, and an OBS browser source
+    // can hold one open indefinitely. Destroy what is left so stop() returns.
+    server.closeAllConnections();
+    await closed;
   }
 
   broadcast(event: unknown, onlyPath?: string): void {
