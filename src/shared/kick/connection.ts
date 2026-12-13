@@ -49,6 +49,8 @@ export class KickConnection {
   private identity: { userId: string; login: string; slug: string; title: string; category: string; categoryId: string; live: boolean; viewers: number | null; startedAt: string } | null = null;
   private subscribed = false;
   private actionEventsOn = false;
+  /** The one in-flight token refresh. Concurrent callers share it, like the desktop Twitch OAuth. */
+  private refreshing: Promise<string> | null = null;
 
   constructor(private readonly deps: KickConnectionDeps) {}
 
@@ -384,6 +386,17 @@ export class KickConnection {
     const tokens = this.deps.tokens();
     if (!tokens) throw new Error("Log in with Kick.");
     if (tokens.expiresAt - Date.now() > 60_000) return tokens.accessToken;
+    // Kick rotates the refresh token, so parallel refreshes race: one wins
+    // and the others fail or save a stale set. Share one in-flight refresh.
+    if (!this.refreshing) {
+      this.refreshing = this.refresh(tokens).finally(() => {
+        this.refreshing = null;
+      });
+    }
+    return this.refreshing;
+  }
+
+  private async refresh(tokens: KickTokens): Promise<string> {
     const client = this.deps.client();
     const next = await refreshKickAccessToken(client, tokens.refreshToken, this.fetchImpl());
     const saved: KickTokens = {
