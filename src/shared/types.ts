@@ -284,6 +284,8 @@ export interface AppSnapshot {
   version: string;
   /** Plain-language notes when a saved file could not be read. Empty when every file loaded. */
   fileNotices: string[];
+  /** False when no OS key store was available at startup, so logins are kept as private files only. */
+  cipherAvailable: boolean;
   /** Editor notes for the optional counts. Absent values stay on the fallback. */
   optionalCountNotices: OptionalCountNotices;
 }

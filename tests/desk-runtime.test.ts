@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildChimeWav } from "../src/shared/chat-alert";
 import { Runtime } from "../src/main/runtime";
+import { installSecretCipher } from "../src/shared/secret-vault";
 import type { AppEvent, ChatMessage, ModAction } from "../src/shared/types";
 import { bodyOf, fetchRouter, json, until, type FetchHandler } from "./helpers/fetch-router";
 import { tempDir, writeJson } from "./helpers/bot";
@@ -61,7 +62,7 @@ describe("desk runtime snapshot", () => {
   it("starts with idle platforms, default settings, and an empty feed", () => {
     const { runtime } = desk();
     const snap = runtime.snapshot();
-    expect(Object.keys(snap).sort()).toEqual(["auth", "chatOverlay", "fileNotices", "login", "messages", "modLog", "optionalCountNotices", "redeems", "seq", "settings", "status", "stream", "version"]);
+    expect(Object.keys(snap).sort()).toEqual(["auth", "chatOverlay", "cipherAvailable", "fileNotices", "login", "messages", "modLog", "optionalCountNotices", "redeems", "seq", "settings", "status", "stream", "version"]);
     expect(snap).toMatchObject({
       seq: 0,
       messages: [],
@@ -440,6 +441,25 @@ describe("desk actions push", () => {
       expect(last?.screen.paused).toBe(true);
       expect(last?.screen.enabled).toBe(false);
     });
+  });
+});
+
+describe("desk snapshot secret storage", () => {
+  it("says whether logins get the system key store", () => {
+    const { runtime } = desk();
+    // No cipher is installed under test, so the snapshot says so plainly.
+    expect(runtime.snapshot().cipherAvailable).toBe(false);
+    installSecretCipher({
+      available: () => true,
+      encrypt: (plain) => new TextEncoder().encode(plain),
+      decrypt: (blob) => new TextDecoder().decode(blob),
+    });
+    try {
+      expect(runtime.snapshot().cipherAvailable).toBe(true);
+    } finally {
+      installSecretCipher(null);
+    }
+    expect(runtime.snapshot().cipherAvailable).toBe(false);
   });
 });
 

@@ -323,6 +323,7 @@ export function SettingsView({
   onUpdateAction,
   onOpenRelease,
   youtubeScopes = [],
+  cipherAvailable = true,
   countNotices = defaultOptionalNotices(),
   onAllowCount,
   focusTarget = null,
@@ -340,6 +341,7 @@ export function SettingsView({
   onUpdateAction?: (action: "check" | "download" | "restart" | "auto", on?: boolean) => void;
   onOpenRelease?: (url: string) => void;
   youtubeScopes?: readonly string[];
+  cipherAvailable?: boolean;
   countNotices?: OptionalCountNotices;
   onAllowCount?: (which: "twitch" | "youtube") => void;
   focusTarget?: SettingsFocus | null;
@@ -855,6 +857,11 @@ export function SettingsView({
               <p className="count">
                 At least one stays on. Turning one off stops its connection. Logins stay saved.
               </p>
+              {cipherAvailable ? null : (
+                <p className="count" data-testid="secret-storage-notice">
+                  No system key store found — logins are stored as private files only
+                </p>
+              )}
               <div data-setting="platforms">
                 <PlatformPicker selection={settings.platforms} onToggle={(id, on) => void changePlatform(id, on)} />
               </div>
