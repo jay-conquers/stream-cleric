@@ -253,7 +253,8 @@ describe("window ipc", () => {
 
   it("redacts errors from the shared handler wrapper", () => {
     const text = readFileSync("src/main/ipc/guard.ts", "utf8");
-    expect(text).toContain("ipc.handle(channel, (_event, ...args) => guard(() => fn(...args)));");
+    expect(text).toContain("ipc.handle(channel, (event, ...args) =>");
+    expect(text).toContain("if (!isDeskSender(event)) throw new Error(NOT_DESK_MESSAGE);");
     expect(text).toContain("throw new Error(redactError(err));");
   });
 });

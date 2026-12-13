@@ -1,47 +1,48 @@
 import { assertAllowedExternal } from "../browser";
 import { assertPublicHttpUrl } from "../../shared/chat-link";
+import { redactError } from "../../shared/redact";
 import { asSettingsPatch } from "../ipc-args";
 import type { WindowIpc } from "./types";
-import { guard } from "./guard";
+import { handled, isDeskSender, NOT_DESK_MESSAGE } from "./guard";
 
 /** Window snapshot, settings, update checks, and the shared file dialog. */
 export function registerDeskIpc(deps: WindowIpc): void {
   const { ipc, dialog, shell, runtime, requireUpdates } = deps;
-  ipc.handle("app:snapshot", () => runtime.snapshot());
-  ipc.handle("app:update-settings", (_event, patch: unknown) =>
-    guard(() => runtime.updateSettings(asSettingsPatch(patch))),
-  );
+  const on = handled(ipc);
+  on("app:snapshot", () => runtime.snapshot());
+  on("app:update-settings", (patch) => runtime.updateSettings(asSettingsPatch(patch)));
   ipc.on("app:flush-settings", (event, patch: unknown) => {
+    if (!isDeskSender(event)) {
+      event.returnValue = NOT_DESK_MESSAGE;
+      return;
+    }
     try {
       const pending = runtime.updateSettings(asSettingsPatch(patch));
-      void pending.catch(() => undefined);
+      // The window cannot wait on this write, but a failure is not silent:
+      // it lands in the log the support bundle reads.
+      void pending.catch((err: unknown) => {
+        runtime.log.error("settings flush at close failed", { message: redactError(err) });
+      });
       event.returnValue = null;
     } catch (err) {
       event.returnValue = err instanceof Error ? err.message : "Could not save settings.";
     }
   });
-  ipc.handle("app:update-screen", () => guard(() => requireUpdates().screen()));
-  ipc.handle("app:update-check", () => guard(() => requireUpdates().check()));
-  ipc.handle("app:update-download", () => guard(() => requireUpdates().download()));
-  ipc.handle("app:update-restart", () => guard(() => requireUpdates().restart()));
-  ipc.handle("app:update-auto", (_event, on: unknown) => guard(() => requireUpdates().setAutoCheck(on === true)));
-  ipc.handle("app:open-external", (_event, url: unknown) =>
-    guard(async () => {
-      if (typeof url !== "string") throw new Error("That link cannot be opened.");
-      await shell.openExternal(assertAllowedExternal(url));
-    }),
-  );
-  ipc.handle("app:open-chat-link", (_event, url: unknown) =>
-    guard(async () => {
-      if (typeof url !== "string") throw new Error("That link cannot be opened.");
-      await shell.openExternal(assertPublicHttpUrl(url));
-    }),
-  );
-  ipc.handle("app:always-on-top", (_event, value: unknown) =>
-    guard(async () => runtime.setAlwaysOnTop(Boolean(value))),
-  );
-  ipc.handle("app:pick-media", (_event, kind: unknown) =>
-    guard(async () => {
+  on("app:update-screen", () => requireUpdates().screen());
+  on("app:update-check", () => requireUpdates().check());
+  on("app:update-download", () => requireUpdates().download());
+  on("app:update-restart", () => requireUpdates().restart());
+  on("app:update-auto", (auto) => requireUpdates().setAutoCheck(auto === true));
+  on("app:open-external", async (url) => {
+    if (typeof url !== "string") throw new Error("That link cannot be opened.");
+    await shell.openExternal(assertAllowedExternal(url));
+  });
+  on("app:open-chat-link", async (url) => {
+    if (typeof url !== "string") throw new Error("That link cannot be opened.");
+    await shell.openExternal(assertPublicHttpUrl(url));
+  });
+  on("app:always-on-top", async (value) => runtime.setAlwaysOnTop(Boolean(value)));
+  on("app:pick-media", async (kind) => {
       const clip = kind === "clip";
       const video = kind === "video";
       const image = kind === "image";
@@ -77,8 +78,7 @@ export function registerDeskIpc(deps: WindowIpc): void {
                 { name: "All files", extensions: ["*"] },
               ],
       });
-      if (result.canceled) return null;
-      return result.filePaths[0] ?? null;
-    }),
-  );
+    if (result.canceled) return null;
+    return result.filePaths[0] ?? null;
+  });
 }

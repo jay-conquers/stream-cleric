@@ -10,6 +10,7 @@ import { bindQuitFlush } from "./quit-saves";
 import { RendererCrashBreaker } from "./renderer-crash-breaker";
 import { Runtime } from "./runtime";
 import { registerWindowIpc } from "./ipc/register";
+import { installDeskSender } from "./ipc/guard";
 import { redactError } from "../shared/redact";
 import { grantRendererPermission } from "./session-permissions";
 import type { Appearance } from "../shared/appearance";
@@ -432,6 +433,9 @@ function createWindow(runtime: Runtime): void {
       backgroundThrottling: false,
     },
   });
+  // Desk IPC answers only this window. The confirm dialog keeps its own
+  // sender checks on its two channels.
+  installDeskSender((event) => win !== null && !win.isDestroyed() && event.sender === win.webContents);
   win.setAlwaysOnTop(settings.alwaysOnTop, "floating");
   win.once("ready-to-show", () => {
     win?.show();
