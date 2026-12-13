@@ -379,6 +379,7 @@ export class YoutubeChatPlatform implements BotPlatform {
       try {
         if (!this.liveChatId) {
           const found = await this.findChat(signal);
+          if (!this.apiRunning || generation !== this.generation || signal.aborted) return;
           if (!found) {
             this.noteStatus(YOUTUBE_NOT_LIVE);
             this.live = false;
@@ -395,6 +396,9 @@ export class YoutubeChatPlatform implements BotPlatform {
           this.liveKnown = true;
         }
         const page = await this.api.listMessages(this.liveChatId, this.pageToken);
+        // A disconnect or reconnect during the request makes this page
+        // stale: do not deliver its messages or flip the live state.
+        if (!this.apiRunning || generation !== this.generation || signal.aborted) return;
         this.meter.success(page.pollingIntervalMillis);
         if (this.primed) {
           for (const message of page.messages) this.ingest(message);

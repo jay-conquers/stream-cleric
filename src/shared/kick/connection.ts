@@ -423,17 +423,21 @@ export class KickConnection {
     this.clearPoll();
     this.poll = setInterval(() => {
       if (this.stopped || generation !== this.generation) return;
-      void this.refreshIdentity();
+      void this.refreshIdentity(generation);
     }, 60_000);
     this.poll.unref?.();
   }
 
-  private async refreshIdentity(): Promise<void> {
+  private async refreshIdentity(generation: number): Promise<void> {
     try {
       const who = await (await this.api()).identity();
+      // A close or logout during the read makes this result stale: the
+      // channel it describes is no longer the connected one.
+      if (this.stopped || generation !== this.generation) return;
       this.remember(who);
       this.deps.onLive?.({ live: who.live, title: who.title, broadcasterId: who.userId, channelSlug: who.slug });
     } catch {
+      if (this.stopped || generation !== this.generation) return;
       this.deps.onIdentityFailed?.();
     }
   }

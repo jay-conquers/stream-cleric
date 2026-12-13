@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { KickTokens } from "../src/shared/kick/account";
 import { KickConnection } from "../src/shared/kick/connection";
 import { until } from "./helpers/fetch-router";
@@ -112,5 +112,125 @@ describe("Kick token refresh", () => {
     expect(who.userId).toBe("7");
     expect(tokenCalls()).toBe(2);
     expect(h.stored()?.refreshToken).toBe("kick-refresh-2");
+  });
+});
+
+/** Minimal stand-in for the relay WebSocket: tests fire open and frames. */
+class FakeRelaySocket {
+  static instances: FakeRelaySocket[] = [];
+
+  closed = false;
+  private readonly listeners = new Map<string, Set<(event: { data?: unknown }) => void>>();
+
+  constructor(readonly url: string) {
+    FakeRelaySocket.instances.push(this);
+  }
+
+  addEventListener(type: string, listener: (event: { data?: unknown }) => void): void {
+    const set = this.listeners.get(type) ?? new Set();
+    set.add(listener);
+    this.listeners.set(type, set);
+  }
+
+  removeEventListener(type: string, listener: (event: { data?: unknown }) => void): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  send(): void {}
+
+  close(): void {
+    this.closed = true;
+  }
+
+  open(): void {
+    for (const listener of this.listeners.get("open") ?? []) listener({});
+  }
+
+  receive(frame: unknown): void {
+    const data = JSON.stringify(frame);
+    for (const listener of this.listeners.get("message") ?? []) listener({ data });
+  }
+}
+
+describe("Kick identity poll", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("drops an identity read that lands after close instead of marking the channel live", async () => {
+    vi.useFakeTimers();
+    FakeRelaySocket.instances = [];
+    vi.stubGlobal("WebSocket", FakeRelaySocket);
+
+    let releaseIdentity: () => void = () => undefined;
+    let userCalls = 0;
+    const fetchImpl: typeof fetch = async (input) => {
+      const where = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (where.includes("/public/v1/users")) {
+        userCalls += 1;
+        if (userCalls === 2) {
+          await new Promise<void>((resolve) => {
+            releaseIdentity = resolve;
+          });
+        }
+        return json({ data: [{ user_id: 7, name: "Cleric" }] });
+      }
+      if (where.includes("/public/v1/channels")) {
+        const live = userCalls >= 2;
+        return json({
+          data: [
+            {
+              broadcaster_user_id: 7,
+              slug: "cleric",
+              stream_title: live ? "After" : "Before",
+              category: { id: 1, name: "Games" },
+              stream: { is_live: live, viewer_count: live ? 9 : 0, start_time: "" },
+            },
+          ],
+        });
+      }
+      if (where.includes("/events/subscriptions")) {
+        return json({
+          data: [
+            { id: "sub-chat", event: "chat.message.sent" },
+            { id: "sub-live", event: "livestream.status.updated" },
+            { id: "sub-mod", event: "moderation.banned" },
+          ],
+        });
+      }
+      return json({}, 500);
+    };
+
+    const liveLines: { live: boolean; title: string }[] = [];
+    const connection = new KickConnection({
+      fetchImpl,
+      client: () => ({ clientId: "client12345", clientSecret: "secret-value" }),
+      tokens: () => ({ ...staleTokens, accessToken: "kick-access-fresh", expiresAt: Date.now() + 3_600_000 }),
+      saveTokens: () => undefined,
+      clearTokens: () => undefined,
+      relayUrl: () => "wss://relay.example.test",
+      relaySecret: () => "relay-secret-123456",
+      onLive: (line) => liveLines.push({ live: line.live, title: line.title }),
+    });
+
+    await connection.open();
+    const socket = FakeRelaySocket.instances[0];
+    expect(socket).toBeDefined();
+    socket?.open();
+    socket?.receive({ type: "ready" });
+    expect(connection.snapshot()).toMatchObject({ state: "connected", live: false, title: "Before" });
+    expect(liveLines).toEqual([{ live: false, title: "Before" }]);
+
+    // The 60-second poll starts an identity read that stays in flight.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(userCalls).toBe(2);
+
+    await connection.close();
+    releaseIdentity();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(liveLines).toEqual([{ live: false, title: "Before" }]);
+    expect(connection.snapshot()).toMatchObject({ state: "idle", live: false, title: "Before" });
   });
 });

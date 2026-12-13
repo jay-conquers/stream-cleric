@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TwitchChatPlatform } from "../packages/bot/src/platform/twitch-adapter";
 import { YoutubeChatPlatform } from "../packages/bot/src/platform/youtube-adapter";
 import type { BotTokens } from "../packages/bot/src/store";
+import { YoutubeQuotaMeter } from "../src/shared/platform/youtube-quota";
 import { FakeSocket, notificationFrame, welcomeFrame } from "./helpers/fake-socket";
+import { json, settle, until } from "./helpers/fetch-router";
 
 const tokens: BotTokens = {
   clientId: "client",
@@ -184,6 +186,7 @@ describe("Twitch adapter socket lifecycle", () => {
     await bot.disconnect();
   });
 
+
   it("keeps the socket while keepalive frames keep arriving", async () => {
     const bot = platform();
     await bot.open();
@@ -199,5 +202,72 @@ describe("Twitch adapter socket lifecycle", () => {
     expect(bot.liveStatus().connected).toBe(true);
     expect(FakeSocket.instances).toHaveLength(1);
     await bot.disconnect();
+  });
+});
+
+describe("YouTube adapter API poll lifecycle", () => {
+  function chatItem(id: string, authorId: string, name: string, text: string): unknown {
+    return {
+      id,
+      snippet: {
+        type: "textMessageEvent",
+        liveChatId: "chat-1",
+        authorChannelId: authorId,
+        displayMessage: text,
+        publishedAt: "2026-01-01T00:00:00Z",
+      },
+      authorDetails: { channelId: authorId, displayName: name },
+    };
+  }
+
+  it("drops a chat page that lands after disconnect instead of delivering it", async () => {
+    let releasePage: () => void = () => undefined;
+    let listCalls = 0;
+    const fetchImpl: typeof fetch = async (input) => {
+      const where = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (where.includes("/liveBroadcasts")) return json({ items: [] });
+      if (where.includes("/videos")) {
+        return json({ items: [{ id: "vid-1", snippet: { title: "Live title" }, liveStreamingDetails: { activeLiveChatId: "chat-1" } }] });
+      }
+      if (where.includes("/liveChat/messages")) {
+        listCalls += 1;
+        if (listCalls === 1) {
+          return json({ items: [chatItem("m1", "UCada", "Ada", "first")], nextPageToken: "t2", pollingIntervalMillis: 100 });
+        }
+        await new Promise<void>((resolve) => {
+          releasePage = resolve;
+        });
+        return json({ items: [chatItem("m2", "UCbob", "Bob", "stale hello")], nextPageToken: "t3", pollingIntervalMillis: 100 });
+      }
+      return json({}, 500);
+    };
+    const platform = new YoutubeChatPlatform({
+      ownReader: false,
+      hasToken: () => true,
+      optIn: () => true,
+      accessToken: async () => "token",
+      channelId: () => "UCexamplechannel00000001",
+      fetchImpl,
+      discoverVideo: async () => ({ videoId: "vid-1", title: "Live title" }),
+      log: () => undefined,
+      session: () => null,
+      meter: new YoutubeQuotaMeter(),
+    });
+    const seen: string[] = [];
+    platform.onMessage((message) => seen.push(message.text));
+
+    await platform.connect();
+    // The first page primes the poll; the second request is in flight.
+    await until(() => listCalls === 2);
+    expect(platform.liveStatus().live).toBe(true);
+
+    await platform.disconnect();
+    releasePage();
+    await settle(50);
+
+    expect(seen).toEqual([]);
+    expect(await platform.lookupUser("bob")).toBeNull();
+    expect(platform.liveStatus().live).toBe(false);
+    expect(platform.liveStatus().detail).toBe("YouTube bot is idle.");
   });
 });
