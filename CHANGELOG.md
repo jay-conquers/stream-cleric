@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.31.0
+
+Dec 13, 2026. A reliability release: dropped connections come back on their own, quitting never hangs, and the desk pages read cleaner.
+
+- Twitch, YouTube, and Kick connections recover by themselves. A Twitch connection that silently dies is noticed and rebuilt, Kick reconnects with a growing wait instead of hammering, and a login you cancel stops at once instead of finishing behind your back. A result that arrives after you disconnect is dropped instead of applied.
+- Quitting the app no longer hangs. Settings and state are saved with a three-second limit, then the app exits, and the overlay server closes its connections instead of waiting on them.
+- The overlay server refuses messages past the size limit and lets go of a client that stops reading, so one stuck overlay cannot take the others down. A client that vanishes without closing, the way a killed OBS does, is forgotten at once.
+- If the app window crashes again and again, the app stops reloading it in a loop and writes one plain line to the log instead.
+- Updating shows an installing step while the new version is put in place, so a slow swap no longer looks stuck.
+- Settings says when no system key store is available on this computer. Logins are then stored as private files only, and the app log says the same at startup.
+- Settings errors appear at the card and button that caused them. The Twitch Connect bot account button stays off until a client ID is entered, with the same hint the Log in button shows.
+- Polls fields look like fields, with labels and examples. The Ask page has the same padding as the other pages. Events, then Alerts, opens on a short note that alerts are off, with a Show all alerts button, instead of the full list of off rows.
+- The app no longer pops up system alert boxes. Warnings and delete confirmations appear inside the app, in the page where you are working.
+- For bot hosts, a moderator portal session can no longer change commands, timers, or filters unless the new `portalModeratorWrites` setting is turned on in the bot file. Reading the portal is unchanged, and the desk and the owner's own session are never limited.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.31.0`. An Intel Mac build is not produced.
+
 ## 0.30.1
 
 Dec 12, 2026. The in-app updater finds its update file again.
