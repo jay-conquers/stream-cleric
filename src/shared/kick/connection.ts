@@ -130,6 +130,7 @@ export class KickConnection {
     this.prompt = request;
     const controller = new AbortController();
     this.abort = controller;
+    let savedTokens = false;
     try {
       const callback = await waitForKickCallback({
         signal: controller.signal,
@@ -142,6 +143,7 @@ export class KickConnection {
       if (controller.signal.aborted) return;
       if (callback.state !== request.state || !callback.code) throw new Error("That Kick login did not match. Start again.");
       const exchanged = await exchangeKickCode(client, request, callback.code, this.fetchImpl());
+      if (controller.signal.aborted) return;
       if (!exchanged.refreshToken) throw new Error("Kick did not return a refresh token. Approve the prompt again.");
       const tokens: KickTokens = {
         clientId: client.clientId.trim(),
@@ -154,9 +156,22 @@ export class KickConnection {
         slug: "",
       };
       await this.deps.saveTokens(tokens);
+      savedTokens = true;
+      if (controller.signal.aborted) {
+        this.deps.clearTokens();
+        return;
+      }
       const api = new KickApi({ token: async () => tokens.accessToken, fetchImpl: this.fetchImpl() });
       const who = await api.identity();
+      if (controller.signal.aborted) {
+        this.deps.clearTokens();
+        return;
+      }
       await this.deps.saveTokens({ ...tokens, userId: who.userId, login: who.name || who.slug, slug: who.slug });
+      if (controller.signal.aborted) {
+        this.deps.clearTokens();
+        return;
+      }
       this.remember(who);
       this.prompt = null;
       this.deps.log?.("info", "kick login succeeded");
@@ -164,7 +179,11 @@ export class KickConnection {
       this.stopped = false;
       await this.open();
     } catch (err) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        // A failure that lands after a cancel still leaves no login behind.
+        if (savedTokens) this.deps.clearTokens();
+        return;
+      }
       this.prompt = null;
       const message = err instanceof Error ? err.message : "Kick login failed.";
       this.deps.log?.("error", "kick login failed");
