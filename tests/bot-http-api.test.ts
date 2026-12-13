@@ -142,7 +142,7 @@ describe("bot http api", () => {
       googleClientSecretSet: true,
     });
     expect(readJson(dir, "google-client.json").clientSecret).toBe("google-SECRET");
-    expect(await post("/api/commands", {})).toMatchObject({ status: 500, json: { error: "That command needs a name and a response." } });
+    expect(await post("/api/commands", {})).toMatchObject({ status: 400, json: { error: "That command needs a name and a response." } });
     expect(await call(port, { method: "POST", path: "/api/commands", headers: auth, body: "not json" })).toMatchObject({
       status: 400,
       json: { error: "invalid JSON" },
@@ -169,9 +169,45 @@ describe("bot http api", () => {
     expect((await call(port, { method: "POST", path: "/api/logout", headers: auth })).status).toBe(200);
     // The command handler still runs and reports its own problem, as before.
     expect(await call(port, { method: "POST", path: "/api/commands", headers: auth })).toMatchObject({
-      status: 500,
+      status: 400,
       json: { error: "That command needs a name and a response." },
     });
+  });
+
+  it("answers an unexpected failure generically and logs the redacted detail", async () => {
+    const logged: string[] = [];
+    const fixture = createBot({
+      twitch: false,
+      extra: (request) => {
+        if (request.where === "api.streamelements.com/kappa/v2/channels/me") {
+          throw new Error("connect ECONNREFUSED 10.0.0.8:443 while opening /data/bot.json with Bearer abcSECRET");
+        }
+        return portalApis(request);
+      },
+    });
+    fixtures.push(fixture);
+    const server = await startHttp(fixture.service, {
+      host: "127.0.0.1",
+      port: 0,
+      clientId: () => CLIENT_ID,
+      fetchImpl: fixture.fetchImpl,
+      logError: (message) => logged.push(message),
+    });
+    servers.push(server);
+    const auth = { Authorization: `Bearer ${fixture.service.apiKey()}` };
+    const jwt = `header.${Buffer.from("not a channel").toString("base64url")}.sig`;
+    const reply = await call(server.port, { method: "POST", path: "/api/import/streamelements", headers: auth, body: { jwt } });
+    expect(reply.status).toBe(500);
+    expect(reply.json).toEqual({ error: "Bot request failed." });
+    expect(reply.text).not.toContain("10.0.0.8");
+    expect(reply.text).not.toContain("/data/bot.json");
+    expect(reply.text).not.toContain("abcSECRET");
+    // The operator's log keeps the detail, with the credential redacted.
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("bot request failed:");
+    expect(logged[0]).toContain("ECONNREFUSED");
+    expect(logged[0]).toContain("Bearer [redacted]");
+    expect(logged[0]).not.toContain("abcSECRET");
   });
 
   it("exports and imports config, JSON, StreamElements, and sessions", async () => {
@@ -417,7 +453,7 @@ describe("mod portal", () => {
     const login = await call(port, { path: "/portal/login" });
     const state = new URL(String(login.headers.location)).searchParams.get("state") ?? "";
     const oauth = String(login.headers["set-cookie"]?.[0] ?? "").split(";")[0] ?? "";
-    expect(await call(port, { path: `/portal/callback?code=c&state=${state}`, headers: { Cookie: oauth } })).toMatchObject({ status: 500, json: { error: "That Twitch account is not a moderator of this channel." } });
+    expect(await call(port, { path: `/portal/callback?code=c&state=${state}`, headers: { Cookie: oauth } })).toMatchObject({ status: 403, json: { error: "That Twitch account is not a moderator of this channel." } });
     const noClient = await serve({}, "");
     expect(await call(noClient.port, { path: "/portal/login" })).toMatchObject({ status: 400, json: { error: "Set the Twitch client ID before using the portal." } });
   });

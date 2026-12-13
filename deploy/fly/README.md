@@ -162,6 +162,8 @@ Paste the contents of `~/.config/stream-cleric/bot-tokens.json`, press Ctrl-D, t
 fly machines restart --app stream-cleric
 ```
 
+**What protects the tokens on the volume.** The token files are plain JSON. The desktop seals its copies with the system key store; the headless bot has no key store, so it writes its copies unsealed, with owner-only permissions (0600). Anyone who can read the volume — through `fly ssh`, a Fly API token, or the Fly account itself — has live, refreshable Twitch, YouTube, and Kick tokens. What stands in front of the volume is the Fly account and Fly's storage: Fly encrypts volumes at rest, and the files are reachable only through the running machine or through the bot's own API with the admin token. Guard the Fly account accordingly (a strong password and two-factor authentication). If that account is ever compromised, sign the bot out on Twitch, YouTube, and Kick as well as changing the Fly credentials — a copied refresh token keeps working until the platform revokes it.
+
 ## 9. Point Stream Cleric at the server
 
 Open Stream Cleric, then Settings, then Chat & Bot, then **Bot connection**.
@@ -172,7 +174,7 @@ Open Stream Cleric, then Settings, then Chat & Bot, then **Bot connection**.
 
 Save. Stream Cleric stops the bot on this computer and uses the Fly bot for the Bot tab. Connect the bot account from that tab if step 8 did not copy `bot-tokens.json`. In Twitch chat, `/mod` that bot account if it is not already a mod.
 
-Download a backup from the Bot tab (**Download config**) or from the portal (**Download config**). The file has commands, timers, and filters. It does not contain Twitch tokens or the admin token.
+Download a backup from the Bot tab (**Download config**) or from the portal (**Download config**). The file has commands, timers, filters, and the chat hooks — **including each hook's secret**, because a backup that could not restore the hooks would not be a backup. It does not contain Twitch tokens or the admin token, but a hook secret is a working webhook credential: keep the downloaded file where you would keep a password, and do not share it as though it were a plain config.
 
 ```bash
 curl -fsS -H "Authorization: Bearer $STREAMCLERIC_BOT_API_KEY" \

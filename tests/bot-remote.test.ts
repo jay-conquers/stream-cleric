@@ -102,4 +102,50 @@ describe("remote bot boundary", () => {
     expect(isBotSnapshot(missing)).toBe(false);
     expect(isBotSnapshot(snapshot({ seJwtSet: "yes" }))).toBe(false);
   });
+
+  it("accepts well-formed elements and rejects type-confused ones", async () => {
+    const full = snapshot({
+      commands: [{ id: "hi", name: "hi", response: "hello", enabled: true, count: 3 }],
+      timers: [{ id: "plug", name: "plug", message: "follow", enabled: true, messages: ["follow", "again"] }],
+      hooks: [{ id: "reader", name: "reader", trigger: "ask", url: "https://hooks.example/in", enabled: true }],
+      log: [{ t: 1, action: "delete", user: "someone", text: "a line", by: "bot" }],
+    });
+    expect(isBotSnapshot(full)).toBe(true);
+    await expect(botResponding(jsonResponse(full)).state()).resolves.toMatchObject({ channelLogin: "examplechannel" });
+    const confused: Record<string, unknown>[] = [
+      snapshot({ commands: [{ id: 7, name: "hi", response: "hello", enabled: true, count: 3 }] }),
+      snapshot({ commands: ["hi"] }),
+      snapshot({ commands: [{ id: "hi", name: "hi", response: "hello", enabled: "yes", count: 3 }] }),
+      snapshot({ timers: [{ id: "plug", name: "plug", message: "follow", enabled: true, messages: "follow" }] }),
+      snapshot({ timers: [{ id: "plug", name: "plug", message: "follow", enabled: true, messages: [42] }] }),
+      snapshot({ hooks: [{ id: "reader", name: "reader", trigger: "ask", url: 42, enabled: true }] }),
+      snapshot({ hooks: [null] }),
+      snapshot({ log: [{ t: "now", action: "delete", user: "someone", text: "a line", by: "bot" }] }),
+      snapshot({ log: [{ t: 1, action: "delete", user: "someone", text: "a line" }] }),
+    ];
+    for (const body of confused) {
+      expect(isBotSnapshot(body)).toBe(false);
+      await expect(botResponding(jsonResponse(body)).state()).rejects.toThrow("The bot sent back something this desk could not read.");
+    }
+  });
+
+  it("refuses a response body past the read cap before parsing it", async () => {
+    const overCap = " ".repeat(4 * 1024 * 1024 + 1);
+    const declared = botResponding(new Response(overCap, { status: 200, headers: { "Content-Type": "application/json", "Content-Length": String(overCap.length) } }));
+    await expect(declared.state()).rejects.toThrow("The bot sent back more than this desk will read.");
+    // No declared length: two chunks that only pass the cap together.
+    const chunk = new Uint8Array(3 * 1024 * 1024).fill(32);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(chunk);
+        controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    const streamed = botResponding(new Response(stream, { status: 200, headers: { "Content-Type": "application/json" } }));
+    await expect(streamed.state()).rejects.toThrow("The bot sent back more than this desk will read.");
+    // Under the cap still parses, padding and all.
+    const padded = botResponding(jsonResponse(snapshot({ status: `Bot is idle.${" ".repeat(1024)}` })));
+    await expect(padded.state()).resolves.toMatchObject({ channelLogin: "examplechannel" });
+  });
 });
