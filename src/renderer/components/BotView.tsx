@@ -43,6 +43,7 @@ const EMPTY: BotSnapshot = {
   googleClientSecretSet: false,
   googleClientFromEnv: false,
   youtubeApiPoll: false,
+  portalModeratorWrites: false,
   quotes: [],
   hooks: [],
   thanks: defaultThanks(),

@@ -60,7 +60,13 @@ export class BotService extends BotChat {
       googleClientSecretSet: client.clientSecret.length > 0,
       googleClientFromEnv: Boolean(readBrandEnv("GOOGLE_CLIENT_ID")),
       youtubeApiPoll: this.file.youtubeApiPoll,
+      portalModeratorWrites: this.file.portalModeratorWrites,
     };
+  }
+
+  /** Portal moderators may author commands, timers, and filters only when the owner turned it on. */
+  portalWritesAllowed(): boolean {
+    return this.file.portalModeratorWrites;
   }
 
   /** Names and ids Stream Cleric posts as, so a message chime can ignore them. */

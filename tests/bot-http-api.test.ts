@@ -294,17 +294,25 @@ describe("mod portal", () => {
     const session = { Cookie: cookie.split(";")[0] ?? "" };
     expect(await call(port, { path: "/portal/api/state" })).toMatchObject({ status: 401, json: { error: "Log in with Twitch." } });
     expect((await call(port, { path: "/portal/api/state", headers: session })).json).toMatchObject({ channelLogin: CHANNEL });
-    expect((await call(port, { method: "POST", path: "/portal/api/commands", headers: session, body: { name: "modcmd", response: "x" } })).json.commands[0].name).toBe("modcmd");
+    // A moderator reads state, but authoring what the bot says in chat is the
+    // owner's call until the owner allows portal writes (next test).
+    const ownerError = { status: 403, json: { error: "Only the channel owner can do that." } };
+    expect(await call(port, { method: "POST", path: "/portal/api/commands", headers: session, body: { name: "modcmd", response: "x" } })).toMatchObject(ownerError);
+    expect(await call(port, { method: "POST", path: "/portal/api/commands/delete", headers: session, body: { id: "modcmd" } })).toMatchObject(ownerError);
+    expect(await call(port, { method: "POST", path: "/portal/api/timers", headers: session, body: { name: "plug", message: "follow" } })).toMatchObject(ownerError);
+    expect(await call(port, { method: "POST", path: "/portal/api/timers/delete", headers: session, body: { id: "plug" } })).toMatchObject(ownerError);
+    expect(await call(port, { method: "POST", path: "/portal/api/filters", headers: session, body: { permitSec: 90 } })).toMatchObject(ownerError);
     expect(await call(port, { path: "/portal/api/export", headers: session })).toMatchObject({ status: 403, json: { error: "Only the channel owner can do that." } });
     expect((await call(port, { method: "POST", path: "/portal/api/login", headers: session })).status).toBe(403);
     expect((await call(port, { method: "POST", path: "/portal/api/hooks", headers: session, body: { name: "reader", trigger: "ask", url: "https://hooks.example/in" } })).status).toBe(403);
     expect((await call(port, { method: "POST", path: "/portal/api/hooks/delete", headers: session, body: { id: "reader" } })).status).toBe(403);
     expect((await call(port, { method: "POST", path: "/portal/api/hooks/test", headers: session, body: { id: "reader" } })).status).toBe(403);
-    expect((await call(port, { method: "POST", path: "/portal/api/timers", headers: session, body: { name: "plug", message: "follow" } })).json.timers[0]).toMatchObject({ name: "plug" });
-    expect((await call(port, { method: "POST", path: "/portal/api/filters", headers: session, body: { permitSec: 90 } })).json.filters.permitSec).toBe(90);
     expect((await call(port, { method: "POST", path: "/portal/api/extras", headers: session, body: { shoutout: { template: "SO {target}" } } })).json.shoutout).toEqual({ template: "SO {target}", helix: true, audience: { mods: true, vips: false, subscribers: false, followers: false, everyone: false } });
-    expect((await call(port, { method: "POST", path: "/portal/api/commands/delete", headers: session, body: { id: "modcmd" } })).json.commands).toEqual([]);
-    expect((await call(port, { method: "POST", path: "/portal/api/timers/delete", headers: session, body: { id: "plug" } })).json.timers).toEqual([]);
+    // The gated writes changed nothing.
+    const after = await call(port, { path: "/portal/api/state", headers: session });
+    expect(after.json.commands).toEqual([]);
+    expect(after.json.timers).toEqual([]);
+    expect(after.json.filters.permitSec).toBe(60);
     expect((await call(port, { method: "POST", path: "/portal/api/import/config", headers: session, body: {} })).status).toBe(404);
     expect((await call(port, { method: "POST", path: "/portal/api/action-say", headers: session, body: { text: "hi", platforms: ["twitch"] } })).status).toBe(404);
     expect((await call(port, { path: "/api/state", headers: session })).status).toBe(401);
@@ -312,6 +320,20 @@ describe("mod portal", () => {
     const out = await call(port, { method: "POST", path: "/portal/logout", headers: session });
     expect(out.status).toBe(302);
     expect(String(out.headers["set-cookie"]?.[0])).toBe("stream_cleric_portal=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+  });
+
+  it("lets a moderator author commands, timers, and filters when the owner allows portal writes", async () => {
+    const { port } = await serve({ config: { portalModeratorWrites: true } });
+    const session = { Cookie: await portalCookie(port) };
+    expect((await call(port, { path: "/portal/api/state", headers: session })).json.portalModeratorWrites).toBe(true);
+    expect((await call(port, { method: "POST", path: "/portal/api/commands", headers: session, body: { name: "modcmd", response: "x" } })).json.commands[0].name).toBe("modcmd");
+    expect((await call(port, { method: "POST", path: "/portal/api/timers", headers: session, body: { name: "plug", message: "follow" } })).json.timers[0]).toMatchObject({ name: "plug" });
+    expect((await call(port, { method: "POST", path: "/portal/api/filters", headers: session, body: { permitSec: 90 } })).json.filters.permitSec).toBe(90);
+    expect((await call(port, { method: "POST", path: "/portal/api/commands/delete", headers: session, body: { id: "modcmd" } })).json.commands).toEqual([]);
+    expect((await call(port, { method: "POST", path: "/portal/api/timers/delete", headers: session, body: { id: "plug" } })).json.timers).toEqual([]);
+    // Owner-only routes stay owner-only even with portal writes on.
+    expect((await call(port, { path: "/portal/api/export", headers: session })).status).toBe(403);
+    expect((await call(port, { method: "POST", path: "/portal/api/hooks", headers: session, body: { name: "reader", trigger: "ask", url: "https://hooks.example/in" } })).status).toBe(403);
   });
 
   it("lets the channel owner and the admin token use owner routes", async () => {

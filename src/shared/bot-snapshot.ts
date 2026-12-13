@@ -46,4 +46,5 @@ export interface BotSnapshot {
   googleClientSecretSet: boolean;
   googleClientFromEnv: boolean;
   youtubeApiPoll: boolean;
+  portalModeratorWrites: boolean;
 }

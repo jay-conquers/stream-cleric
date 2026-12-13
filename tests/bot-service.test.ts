@@ -412,6 +412,7 @@ describe("bot state and editing", () => {
         "log",
         "login",
         "platforms",
+        "portalModeratorWrites",
         "portalUrl",
         "quotes",
         "redirectUri",

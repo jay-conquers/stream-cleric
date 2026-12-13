@@ -7,6 +7,7 @@
     "youtube": "channel"
   },
   "youtubeApiPoll": false,
+  "portalModeratorWrites": false,
   "portalPort": 4788,
   "bindHost": "127.0.0.1",
   "publicUrl": "https://bot.example.com",
