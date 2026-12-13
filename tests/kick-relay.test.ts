@@ -302,7 +302,86 @@ describe("Kick relay", () => {
       }),
     ).toBe(false);
   });
+
+  it("drops a client that stops reading while other clients keep receiving", async () => {
+    const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const pem = publicKey.export({ type: "spki", format: "pem" }).toString();
+    const relay = await startRelay({ secret: SECRET, publicKeyPem: pem, maxBufferedBytes: 100_000, bufferGraceMs: 100 });
+    const received: RelayEvent[] = [];
+    let markReady: () => void = () => undefined;
+    const readySeen = new Promise<void>((resolve) => {
+      markReady = resolve;
+    });
+    const healthy = openRelaySocket({
+      url: `ws://127.0.0.1:${relay.port}/v1/events`,
+      secret: SECRET,
+      onReady: markReady,
+      onEvent: (event) => received.push(event),
+    });
+    const stalled = await openRawSocket(relay.port);
+    stalled.pause();
+    stalled.write(maskedClientFrame(JSON.stringify({ type: "auth", secret: SECRET })));
+    await readySeen;
+
+    const post = async (index: number, content: string): Promise<void> => {
+      const id = `EVICT${String(index).padStart(4, "0")}XXXXXXXXXXXXXXXX`.slice(0, 26);
+      const raw = JSON.stringify({ message_id: `evict-${index}`, content });
+      const timestamp = new Date().toISOString();
+      const res = await fetch(`http://127.0.0.1:${relay.port}/webhooks/kick`, {
+        method: "POST",
+        headers: {
+          "Kick-Event-Message-Id": id,
+          "Kick-Event-Message-Timestamp": timestamp,
+          "Kick-Event-Type": "chat.message.sent",
+          "Kick-Event-Version": "1",
+          "Kick-Event-Signature": sign(privateKey, id, timestamp, raw),
+        },
+        body: raw,
+      });
+      expect(res.status).toBe(204);
+    };
+
+    let stalledBytes = 0;
+    let stalledText = "";
+    let stalledClosed = false;
+    stalled.on("data", (chunk: Buffer) => {
+      stalledBytes += chunk.length;
+      if (stalledText.length < 200_000) stalledText += chunk.toString("utf8");
+    });
+    stalled.once("close", () => {
+      stalledClosed = true;
+    });
+
+    const blastCount = 20;
+    const blastSize = 400_000;
+    for (let index = 0; index < blastCount; index += 1) await post(index, "x".repeat(blastSize));
+    await waitFor(() => received.length === blastCount, "healthy client receives the blast");
+    // Past the grace, the next broadcast drops the stalled client.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await post(blastCount, "the final straw");
+    await waitFor(() => received.length === blastCount + 1, "healthy client receives the final event");
+
+    stalled.resume();
+    await waitFor(() => stalledClosed, "stalled client is dropped");
+    // What the stalled client can ever receive is bounded by the buffers, not
+    // by how much was broadcast, and the last event never reached it.
+    expect(stalledBytes).toBeLessThan(blastCount * blastSize);
+    expect(stalledText.includes("the final straw")).toBe(false);
+    stalled.destroy();
+    healthy.close();
+    await relay.close();
+  }, 20_000);
 });
+
+function maskedClientFrame(payload: string): Buffer {
+  const data = Buffer.from(payload);
+  const mask = Buffer.from([1, 2, 3, 4]);
+  const header = Buffer.alloc(2);
+  header[0] = 0x81;
+  header[1] = 0x80 | data.length;
+  const masked = Buffer.from(data.map((byte, index) => byte ^ (mask[index % 4] ?? 0)));
+  return Buffer.concat([header, mask, masked]);
+}
 
 function openRawSocket(port: number): Promise<net.Socket> {
   return new Promise((resolve, reject) => {

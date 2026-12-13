@@ -7,6 +7,10 @@ import { acceptKey, encodeServerFrame, MAX_FRAME, readFrames } from "./ws.ts";
 
 const MAX_BODY = 1_000_000;
 const MAX_KEY_BYTES = 16_384;
+/** A client that lets more than this sit unsent is not reading; its frames are skipped. */
+const BUFFER_CAP_BYTES = 1_000_000;
+/** How long a client may stay over the buffer cap before it is dropped. */
+const BUFFER_GRACE_MS = 5_000;
 const AUTH_WAIT_MS = 5_000;
 const DEDUP_MS = 10 * 60_000;
 const SPOOL_MS = 10 * 60_000;
@@ -28,6 +32,10 @@ export interface RelayOptions {
   maxClients?: number;
   /** Tests use a short value. An upgraded socket must stay open past it. */
   requestTimeoutMs?: number;
+  /** Tests use small values. A client past this many unsent bytes stops receiving frames. */
+  maxBufferedBytes?: number;
+  /** Tests use a short value. How long a client may stay over the buffer cap before it is dropped. */
+  bufferGraceMs?: number;
   /** Ko-fi verification token. Empty means POST /webhooks/kofi answers 404. */
   kofiToken?: string;
   /** Fourthwall shop webhook secret. Empty means POST /webhooks/fourthwall answers 404. */
@@ -45,6 +53,8 @@ interface Client {
   buffer: Buffer;
   timer: NodeJS.Timeout | null;
   closed: boolean;
+  /** When the client's unsent bytes first passed the cap, or null while it drains. */
+  overSince: number | null;
 }
 
 /**
@@ -98,16 +108,39 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
     return true;
   }
 
+  const bufferCap = options.maxBufferedBytes && options.maxBufferedBytes > 0 ? Math.floor(options.maxBufferedBytes) : BUFFER_CAP_BYTES;
+  const bufferGrace = options.bufferGraceMs !== undefined && options.bufferGraceMs >= 0 ? Math.floor(options.bufferGraceMs) : BUFFER_GRACE_MS;
+
+  /**
+   * One frame to one client. A client that is not reading lets its send
+   * buffer grow without bound, so past the cap its frames are skipped, and
+   * if it still has not drained after the grace it is dropped. Returns false
+   * when the frame was skipped or the client is gone.
+   */
+  function writeFrame(client: Client, frame: Buffer): boolean {
+    if (client.closed) return false;
+    if (client.socket.writableLength > bufferCap) {
+      const since = client.overSince ?? now();
+      client.overSince = since;
+      if (now() - since >= bufferGrace) drop(client);
+      return false;
+    }
+    client.overSince = null;
+    try {
+      client.socket.write(frame);
+      return true;
+    } catch {
+      drop(client);
+      return false;
+    }
+  }
+
   function broadcast(event: RelayEvent): void {
     const text = JSON.stringify(event);
     const frame = encodeServerFrame(1, Buffer.from(text));
     for (const client of clients) {
       if (!client.authed || client.closed) continue;
-      try {
-        client.socket.write(frame);
-      } catch {
-        drop(client);
-      }
+      writeFrame(client, frame);
     }
   }
 
@@ -119,9 +152,8 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
     client.socket.destroy();
   }
 
-  function sendJson(client: Client, value: unknown): void {
-    if (client.closed) return;
-    client.socket.write(encodeServerFrame(1, Buffer.from(JSON.stringify(value))));
+  function sendJson(client: Client, value: unknown): boolean {
+    return writeFrame(client, encodeServerFrame(1, Buffer.from(JSON.stringify(value))));
   }
 
   function onFrame(client: Client, opcode: number, payload: Buffer): void {
@@ -131,7 +163,7 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
       return;
     }
     if (opcode === 0x9) {
-      client.socket.write(encodeServerFrame(0xa, payload));
+      writeFrame(client, encodeServerFrame(0xa, payload));
       return;
     }
     if (opcode !== 0x1) return;
@@ -182,7 +214,7 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
     socket.write(
       `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acceptKey(key)}\r\n\r\n`,
     );
-    const client: Client = { socket, authed, buffer: Buffer.from(head), timer: null, closed: false };
+    const client: Client = { socket, authed, buffer: Buffer.from(head), timer: null, closed: false, overSince: null };
     clients.add(client);
     if (!authed) {
       client.timer = setTimeout(() => drop(client), AUTH_WAIT_MS);
@@ -287,7 +319,9 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
   function replayTips(client: Client): void {
     const at = now();
     for (const item of spool) {
-      if (at - item.at <= SPOOL_MS) sendJson(client, item.event);
+      if (at - item.at > SPOOL_MS) continue;
+      // A client that stops draining does not get the rest of the burst.
+      if (!sendJson(client, item.event)) break;
     }
   }
 
