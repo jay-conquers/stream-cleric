@@ -49,6 +49,8 @@ export class KickConnection {
   private identity: { userId: string; login: string; slug: string; title: string; category: string; categoryId: string; live: boolean; viewers: number | null; startedAt: string } | null = null;
   private subscribed = false;
   private actionEventsOn = false;
+  /** The one in-flight token refresh. Concurrent callers share it, like the desktop Twitch OAuth. */
+  private refreshing: Promise<string> | null = null;
 
   constructor(private readonly deps: KickConnectionDeps) {}
 
@@ -384,6 +386,17 @@ export class KickConnection {
     const tokens = this.deps.tokens();
     if (!tokens) throw new Error("Log in with Kick.");
     if (tokens.expiresAt - Date.now() > 60_000) return tokens.accessToken;
+    // Kick rotates the refresh token, so parallel refreshes race: one wins
+    // and the others fail or save a stale set. Share one in-flight refresh.
+    if (!this.refreshing) {
+      this.refreshing = this.refresh(tokens).finally(() => {
+        this.refreshing = null;
+      });
+    }
+    return this.refreshing;
+  }
+
+  private async refresh(tokens: KickTokens): Promise<string> {
     const client = this.deps.client();
     const next = await refreshKickAccessToken(client, tokens.refreshToken, this.fetchImpl());
     const saved: KickTokens = {
@@ -410,17 +423,21 @@ export class KickConnection {
     this.clearPoll();
     this.poll = setInterval(() => {
       if (this.stopped || generation !== this.generation) return;
-      void this.refreshIdentity();
+      void this.refreshIdentity(generation);
     }, 60_000);
     this.poll.unref?.();
   }
 
-  private async refreshIdentity(): Promise<void> {
+  private async refreshIdentity(generation: number): Promise<void> {
     try {
       const who = await (await this.api()).identity();
+      // A close or logout during the read makes this result stale: the
+      // channel it describes is no longer the connected one.
+      if (this.stopped || generation !== this.generation) return;
       this.remember(who);
       this.deps.onLive?.({ live: who.live, title: who.title, broadcasterId: who.userId, channelSlug: who.slug });
     } catch {
+      if (this.stopped || generation !== this.generation) return;
       this.deps.onIdentityFailed?.();
     }
   }
