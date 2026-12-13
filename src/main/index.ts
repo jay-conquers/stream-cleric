@@ -7,6 +7,7 @@ import { configDir, currentPathHost, electronUserDataDir, fileUrl, usePathHost, 
 import { assertAllowedExternal } from "./browser";
 import { flushDurableWrites } from "../shared/durable-write";
 import { bindQuitFlush } from "./quit-saves";
+import { RendererCrashBreaker } from "./renderer-crash-breaker";
 import { Runtime } from "./runtime";
 import { registerWindowIpc } from "./ipc/register";
 import { redactError } from "../shared/redact";
@@ -446,8 +447,19 @@ function createWindow(runtime: Runtime): void {
   };
   win.webContents.on("will-navigate", blockNavigation);
   win.webContents.on("will-redirect", blockNavigation);
+  const crashBreaker = new RendererCrashBreaker();
   win.webContents.on("render-process-gone", () => {
-    if (win && !win.isDestroyed()) void win.loadURL(`${brand.protocol}://app/index.html`);
+    if (!win || win.isDestroyed()) return;
+    const wasStopped = crashBreaker.stopped;
+    if (crashBreaker.recordCrash()) {
+      void win.loadURL(`${brand.protocol}://app/index.html`);
+      return;
+    }
+    if (!wasStopped) {
+      runtime.log.error(
+        "the app window crashed several times in a row, so it was not reloaded again; restart Stream Cleric to try again",
+      );
+    }
   });
   win.webContents.on("console-message", (event) => {
     const level = "level" in event ? String(event.level) : "";
