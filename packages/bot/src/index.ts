@@ -65,6 +65,7 @@ export async function startBot(options: {
         clientId: options.clientId,
         fetchImpl: options.fetchImpl,
         sessionFile: path.join(options.dir, "portal-sessions.json"),
+        logError: (message) => (options.log ?? (() => {}))("error", message),
       });
       break;
     } catch (err) {

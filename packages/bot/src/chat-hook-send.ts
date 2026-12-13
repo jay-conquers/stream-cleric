@@ -9,6 +9,7 @@ import {
   type HookPayload,
 } from "./chat-hook.ts";
 import { chooseHookAddress, resolveHookHost, type ResolvedAddress } from "./hook-guard.ts";
+import { DomainError } from "./errors.ts";
 import { pinnedRequest, readResponseText } from "./pinned-request.ts";
 
 export interface HookCallResult {
@@ -33,7 +34,7 @@ export async function callChatHook(
   options?: HookCallOptions,
 ): Promise<HookCallResult> {
   const url = checkHookUrl(hook.url);
-  if (!url) throw new Error("That address is not allowed.");
+  if (!url) throw new DomainError("That address is not allowed.");
   const target = new URL(url);
   const allowPrivateHttp = readBrandEnvFlag("HOOK_PRIVATE_HTTP");
   // Real fetches resolve DNS and connect to that address. A test double is used as-is
@@ -45,10 +46,10 @@ export async function callChatHook(
     try {
       records = await resolveHookHost(target.hostname, options?.resolve);
     } catch {
-      throw new Error("The hook address could not be resolved.");
+      throw new DomainError("The hook address could not be resolved.", 502);
     }
     pin = chooseHookAddress(target.hostname, target.protocol, records, allowPrivateHttp);
-    if (!pin) throw new Error("That address is not allowed.");
+    if (!pin) throw new DomainError("That address is not allowed.");
   }
   const body = JSON.stringify(payload);
   const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "application/json, text/plain" };
@@ -77,14 +78,14 @@ export async function callChatHook(
         : await fetchImpl(url, { method: "POST", headers, body, redirect: "manual", signal });
   } catch (err) {
     if (signal.aborted || (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError"))) {
-      throw new Error("The hook timed out.");
+      throw new DomainError("The hook timed out.", 502);
     }
-    throw new Error("The hook did not answer.");
+    throw new DomainError("The hook did not answer.", 502);
   }
-  if (response.status >= 300 && response.status < 400) throw new Error("The hook refused a redirect.");
+  if (response.status >= 300 && response.status < 400) throw new DomainError("The hook refused a redirect.", 502);
   const text = await readResponseText(response, HOOK_BODY_LIMIT, "The hook response was too large.");
   const ms = Date.now() - started;
-  if (!response.ok) throw new Error(`The hook returned HTTP ${response.status}.`);
+  if (!response.ok) throw new DomainError(`The hook returned HTTP ${response.status}.`, 502);
   const reply = hook.reply === "chat" ? parseHookReply(text, response.headers.get("content-type") ?? "") : "";
   return { status: response.status, ms, reply };
 }
