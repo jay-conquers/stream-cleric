@@ -22,6 +22,7 @@ import { LoginDialog } from "./components/LoginDialog";
 import { EventsView } from "./components/EventsView";
 import { plainIpcError } from "../shared/ipc-error";
 import { SettingsView } from "./components/SettingsView";
+import { DeskProvider } from "./components/DeskContext";
 import { StreamInfoView } from "./components/StreamInfoView";
 import { TtsView } from "./components/TtsView";
 import { AskView } from "./components/AskView";
@@ -205,7 +206,14 @@ export function App() {
   useEffect(() => {
     if (view !== "settings") return;
     void api()?.actionsState?.().then(setActions).catch(() => undefined);
+    void api()?.youtubeDeskState().then(setYoutubeDesk).catch(() => undefined);
+    void api()?.kickDeskState().then(setKickDesk).catch(() => undefined);
   }, [view]);
+
+  useEffect(() => {
+    if (!settings) return;
+    void api()?.kickDeskState().then(setKickDesk).catch(() => setKickDesk(null));
+  }, [settings?.kickRelayUrl]);
 
   useEffect(() => {
     if (view !== "sound-timers") return;
@@ -471,6 +479,7 @@ export function App() {
   }
 
   return (
+    <DeskProvider value={{ settings, auth, status }}>
     <div className="shell">
       {fileNotice}
       <header className="topbar">
@@ -719,9 +728,6 @@ export function App() {
         />
       ) : shownView === "settings" ? (
         <SettingsView
-          settings={settings}
-          auth={auth}
-          status={status}
           version={version}
           onSave={async (patch) => {
             const previous = settings.platforms;
@@ -734,6 +740,10 @@ export function App() {
             void api()?.logout().then(setAuth);
           }}
           onOpenConsole={() => void api()?.openExternal("https://dev.twitch.tv/console/apps")}
+          youtubeDesk={youtubeDesk}
+          kickDesk={kickDesk}
+          onYoutubeDeskChange={setYoutubeDesk}
+          onKickDeskChange={setKickDesk}
           updateScreen={updateScreen}
           onUpdateAction={(action, on) => {
             const bridge = api();
@@ -833,6 +843,7 @@ export function App() {
         />
       )}
     </div>
+    </DeskProvider>
   );
 }
 
