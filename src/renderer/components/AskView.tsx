@@ -15,6 +15,7 @@ import {
   type AskVariable,
 } from "../../shared/ask-ai";
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
+import { useAsyncAction } from "./useAsyncAction";
 import { LIVE_VALUE_KEYS, type LiveValueKey } from "../../shared/live-snapshot";
 import type { AskProfileView, AskScreen } from "../../shared/ask-desk";
 
@@ -42,8 +43,7 @@ export function AskView({
   const [key, setKey] = useState("");
   const [hookSecret, setHookSecret] = useState("");
   const [question, setQuestion] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run } = useAsyncAction("Ask could not save that.");
   const [askPane, setAskPane] = useState<"says" | "runs">("says");
 
   useEffect(() => {
@@ -78,18 +78,6 @@ export function AskView({
   }, []);
 
   const view = screen.profiles.find((item) => item.profile.id === selected) ?? null;
-
-  async function run(task: () => Promise<void>): Promise<void> {
-    setBusy(true);
-    setError("");
-    try {
-      await task();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Ask could not save that.");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   function choose(id: string, source: AskScreen = screen): void {
     const next = source.profiles.find((item) => item.profile.id === id);

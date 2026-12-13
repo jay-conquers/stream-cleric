@@ -20,7 +20,7 @@ import { type OverlayFocus } from "./components/OverlayJump";
 import { Composer } from "./components/Composer";
 import { LoginDialog } from "./components/LoginDialog";
 import { EventsView } from "./components/EventsView";
-import { plainIpcError } from "../shared/actions-form";
+import { plainIpcError } from "../shared/ipc-error";
 import { SettingsView } from "./components/SettingsView";
 import { StreamInfoView } from "./components/StreamInfoView";
 import { TtsView } from "./components/TtsView";

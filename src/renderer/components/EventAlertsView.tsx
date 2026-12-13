@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { plainIpcError } from "../../shared/actions-form";
+import { plainIpcError } from "../../shared/ipc-error";
 import {
   alertOverlayLabel,
   type AlertOverlayStatus,

@@ -7,7 +7,6 @@ import {
   ACTION_KINDS,
   ACTION_PLACEHOLDERS,
   actionNotices,
-  plainIpcError,
   clipKindOf,
   emptyRule,
   emptyStep,
@@ -18,6 +17,7 @@ import {
   type EditorStep,
 } from "../../shared/actions-form";
 import type { ActionsScreen, BotSnapshot } from "../../shared/api";
+import { plainIpcError } from "../../shared/ipc-error";
 import { CheckRow } from "./CheckRow";
 import { PlacementControls } from "./RedeemsView";
 

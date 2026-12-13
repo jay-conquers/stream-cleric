@@ -7,6 +7,7 @@ import { ActionsView } from "./ActionsView";
 import { CheckRow } from "./CheckRow";
 import { EventAlertsView } from "./EventAlertsView";
 import { RedeemsView } from "./RedeemsView";
+import { SubNav } from "./SubNav";
 
 /** One Events page: alerts, channel points, and custom actions, with Run actions at the top. */
 export function EventsView({
@@ -57,20 +58,15 @@ export function EventsView({
         {actionsPaused ? <p className="count">Paused after too many in one minute.</p> : null}
       </div>
       <p className="form-note">Turns custom actions on or off. Hiding Events does not change this.</p>
-      <nav className="events-sub" aria-label="Events" data-testid="events-sub">
-        {panes.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            data-testid={`events-pane-${item.id}`}
-            className={shown === item.id ? "text-button on" : "text-button"}
-            aria-current={shown === item.id ? "page" : undefined}
-            onClick={() => onPane(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </nav>
+      <SubNav
+        label="Events"
+        className="events-sub"
+        testId="events-sub"
+        items={panes}
+        value={shown}
+        itemTestId={(id) => `events-pane-${id}`}
+        onChange={onPane}
+      />
       {shown === "alerts" && alerts ? (
         <EventAlertsView screen={alerts} missingScopes={missingScopes} onChange={onAlerts} />
       ) : null}
