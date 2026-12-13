@@ -21,6 +21,7 @@ import {
 } from "../src/shared/app-update";
 import type { AuthState, ConnectionStatus, Settings } from "../src/shared/types";
 import { overlayEndpoint } from "../src/shared/overlay-address";
+import { until } from "./helpers/fetch-router";
 import { tempDir } from "./helpers/tmp";
 
 const CURRENT = "0.18.0";
@@ -211,6 +212,77 @@ describe("update session", () => {
     expect(extractedScreen.canRestart).toBe(false);
     await extracted.restart();
     expect(extractedScreen.canRestart).toBe(false);
+  });
+
+  it("does not check or discard while a download waits or an install is running", async () => {
+    const found = offer();
+    const calls = { check: 0, download: 0, discard: 0, install: 0 };
+    let releaseInstall: () => void = () => undefined;
+    const installGate = new Promise<void>((resolve) => {
+      releaseInstall = resolve;
+    });
+    const transport: UpdateTransport = {
+      async check() {
+        calls.check += 1;
+        return { version: found.version, sha512: found.sha512, size: found.size };
+      },
+      async download() {
+        calls.download += 1;
+        return { bytes: found.bytes, file: "cached.bin", sha512: found.sha512, size: found.size };
+      },
+      discard() {
+        calls.discard += 1;
+      },
+      async install() {
+        calls.install += 1;
+        await installGate;
+      },
+    };
+    const session = sessionFor(quietStream(), transport);
+    await session.check();
+    expect((await session.download()).phase).toBe("ready");
+    // The downloaded file waits for its restart; a check must not throw it away.
+    const held = await session.check();
+    expect(held.phase).toBe("ready");
+    expect(held.canCheck).toBe(false);
+    expect(calls.check).toBe(1);
+    expect(calls.discard).toBe(0);
+
+    const restarting = session.restart();
+    expect(session.screen().phase).toBe("installing");
+    const during = await session.check();
+    expect(during.phase).toBe("installing");
+    expect(during.canCheck).toBe(false);
+    expect(calls.check).toBe(1);
+    expect(calls.discard).toBe(0);
+    releaseInstall();
+    await restarting;
+    expect(calls.install).toBe(1);
+  });
+
+  it("discards exactly the partial file a failed download reported", async () => {
+    const found = offer();
+    const discarded: Array<string | null> = [];
+    const transport: UpdateTransport = {
+      async check() {
+        return { version: found.version, sha512: found.sha512, size: found.size };
+      },
+      async download(_cancel, onFile) {
+        onFile?.("partial-download.bin");
+        throw new Error("The connection dropped.");
+      },
+      discard(file) {
+        discarded.push(file);
+      },
+      async install() {
+        throw new Error("install must not run");
+      },
+    };
+    const session = sessionFor(quietStream(), transport);
+    await session.check();
+    const failed = await session.download();
+    expect(failed.phase).toBe("available");
+    expect(discarded).toEqual(["partial-download.bin"]);
   });
 });
 
@@ -429,6 +501,47 @@ describe("update transport", () => {
     await transport.install(got, quietStream());
     expect(installed).toBe(1);
     expect(remembered).toEqual([CURRENT]);
+  });
+
+  it("logs a replacement AppImage that fails to start instead of throwing", async () => {
+    const dir = tempDir("cleric-update-spawn-");
+    const appImage = path.join(dir, "StreamCleric.AppImage");
+    fs.writeFileSync(appImage, Buffer.from("current-app"));
+    // A shebang pointing at an interpreter that does not exist: starting the
+    // replacement fails outright instead of falling back to a shell.
+    const next = Buffer.from("#!/missing-interpreter-for-this-test\nnot a real AppImage\n");
+    const sha512 = createHash("sha512").update(next).digest("base64");
+    const logs: string[] = [];
+    let quit = 0;
+    const transport = updateTransport({
+      kind: "appimage",
+      version: CURRENT,
+      appImage,
+      quit: () => {
+        quit += 1;
+      },
+      log: (level, message, extra) => logs.push(`${level} ${message} ${typeof extra?.message === "string" ? extra.message : ""}`.trim()),
+      updater: updaterStub({
+        check: async () => ({
+          isUpdateAvailable: true,
+          updateInfo: { version: "0.19.0", files: [{ sha512, size: next.length }] },
+        }),
+        download: async () => {
+          const file = path.join(dir, "cached.AppImage");
+          fs.writeFileSync(file, next);
+          return [file];
+        },
+        install: () => undefined,
+      }),
+    });
+    await transport.check();
+    const got = await transport.download(() => undefined);
+    await transport.install(got, quietStream());
+    expect(quit).toBe(1);
+    // The swap already happened; the replacement cannot start. The failure
+    // lands in the log instead of throwing after the swap.
+    expect(fs.readFileSync(appImage)).toEqual(next);
+    await until(() => logs.some((line) => line.startsWith("error updater error")), "spawn failure logged");
   });
 
   it("does not treat a disabled AppImage check as up to date", async () => {

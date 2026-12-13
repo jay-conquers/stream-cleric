@@ -78,7 +78,8 @@ export interface UpdateDownload {
 
 export interface UpdateTransport {
   check(): Promise<{ version: string; sha512: string; size: number } | null>;
-  download(cancel: (stop: () => void) => void): Promise<UpdateDownload>;
+  /** `onFile` reports the downloaded file's path as soon as the transport knows it, so the caller can discard exactly that file after a failure. */
+  download(cancel: (stop: () => void) => void, onFile?: (file: string) => void): Promise<UpdateDownload>;
   discard(file: string | null): void;
   install(download: UpdateDownload, live: StreamLiveFlags): Promise<void>;
 }
@@ -365,9 +366,10 @@ export function updateTransport(input: {
   spawnApp?: (file: string) => void;
   /** Writes the running version before Windows quits into the installer. It does not download that release. */
   rememberPrevious?: (version: string) => Promise<void> | void;
+  /** App log. A replacement AppImage that fails to start is written here. */
+  log?: UpdaterLog;
 }): UpdateTransport {
   let offer: { version: string; sha512: string; size: number } | null = null;
-  let lastFile: string | null = null;
   return {
     async check() {
       const result = (await input.updater.checkForUpdates()) as {
@@ -393,20 +395,20 @@ export function updateTransport(input: {
       offer = { version, sha512: file.sha512, size };
       return offer;
     },
-    async download(cancel) {
+    async download(cancel, onFile) {
       const token = new CancellationToken();
       cancel(() => token.cancel());
       const paths = await downloadWith(input.updater, token);
       const file = paths.find((item) => item.length > 0);
       if (!file || !offer) throw new Error("The download did not finish.");
-      lastFile = file;
+      onFile?.(file);
       return { bytes: await fs.promises.readFile(file), file, sha512: offer.sha512, size: offer.size };
     },
     discard(file) {
-      const target = file ?? lastFile;
-      if (!target) return;
-      fs.rmSync(target, { force: true });
-      if (target === lastFile) lastFile = null;
+      // Only the file the caller names. Guessing at the last download here
+      // could delete a file a newer flow is relying on.
+      if (!file) return;
+      fs.rmSync(file, { force: true });
     },
     async install(download, live) {
       const problem = verifyUpdateBytes(download.bytes, { url: "update", sha512: download.sha512, size: download.size });
@@ -431,7 +433,7 @@ export function updateTransport(input: {
       });
       if (!applied.ok) throw new Error(applied.reason);
       if (download.file !== input.appImage) fs.rmSync(download.file, { force: true });
-      (input.spawnApp ?? spawnAppImage)(input.appImage);
+      (input.spawnApp ?? ((file: string) => spawnAppImage(file, input.log)))(input.appImage);
       input.quit();
     },
   };
@@ -453,8 +455,13 @@ function downloadWith(updater: DesktopUpdaterHandle, token: CancellationToken): 
   return download.call(updater, token);
 }
 
-function spawnAppImage(file: string): void {
+function spawnAppImage(file: string, log?: UpdaterLog): void {
   const child = spawn(file, [], { detached: true, stdio: "ignore" });
+  // Without a listener, a failed start throws as an uncaught exception after
+  // the file swap. Logged, it is a report the streamer can act on.
+  child.on("error", (err) => {
+    log?.("error", "updater error", { message: redactError(err) });
+  });
   child.unref();
 }
 

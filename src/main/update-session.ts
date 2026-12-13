@@ -49,6 +49,12 @@ export function createUpdateSession(input: {
   let message = installable(input.mode) ? IDLE : "";
   let offer: { sha512: string; size: number } | null = null;
   let download: UpdateDownload | null = null;
+  /**
+   * The file the current download wrote, or is still writing. The session
+   * tracks it itself and discards exactly it — never a null the transport
+   * would have to guess at from its own bookkeeping.
+   */
+  let flightFile: string | null = null;
   let stopDownload: (() => void) | null = null;
   let published = "";
   let flight: Promise<UpdateScreen> | null = null;
@@ -94,7 +100,10 @@ export function createUpdateSession(input: {
   }
 
   function look(): Promise<UpdateScreen> {
-    if (phase === "downloading") return Promise.resolve(view());
+    if (phase === "downloading" || phase === "installing") return Promise.resolve(view());
+    // A finished download waits for its restart. Checking now would discard
+    // the file — and during an install that file is the one being installed.
+    if (phase === "ready" && download) return Promise.resolve(view());
     if (flight) return flight;
     flight = run().finally(() => {
       flight = null;
@@ -111,8 +120,9 @@ export function createUpdateSession(input: {
       note("error", "updater error", { message: text });
       return refuse(text, "error");
     }
-    if (download) {
-      transport.discard(download.file);
+    if (flightFile) {
+      transport.discard(flightFile);
+      flightFile = null;
       download = null;
     }
     phase = "checking";
@@ -179,18 +189,26 @@ export function createUpdateSession(input: {
       message = "Downloading…";
       publish();
       try {
-        const got = await current.download((stop) => {
-          stopDownload = stop;
-        });
+        const got = await current.download(
+          (stop) => {
+            stopDownload = stop;
+          },
+          (file) => {
+            flightFile = file;
+          },
+        );
         stopDownload = null;
+        flightFile = got.file;
         if (updateBlockedReason(input.live())) {
           current.discard(got.file);
+          flightFile = null;
           download = null;
           return refuse(`${updateBlockedReason(input.live())} The download was cancelled.`, "available");
         }
         const problem = verifyUpdateBytes(got.bytes, { url: "update", sha512: expected.sha512, size: expected.size });
         if (problem || got.sha512 !== expected.sha512 || got.size !== expected.size) {
           current.discard(got.file);
+          flightFile = null;
           download = null;
           const text = problem ?? "That download does not match the published file.";
           note("error", "updater error", { message: text });
@@ -208,7 +226,8 @@ export function createUpdateSession(input: {
         if (live) return refuse(`${live} The download was cancelled.`, "available");
         const text = failureText(err, "The download did not finish.");
         note("error", "updater error", { message: text.raw });
-        current.discard(download?.file ?? null);
+        current.discard(flightFile);
+        flightFile = null;
         download = null;
         return refuse(text.shown, "available");
       }
@@ -223,6 +242,10 @@ export function createUpdateSession(input: {
         return refuse(text);
       }
       const file = download;
+      // From here the downloaded file is being installed. The phase says so
+      // until the install settles, so a check in this window cannot discard
+      // the file out from under it.
+      phase = "installing";
       message = "Restarting to update.";
       publish();
       try {
@@ -244,7 +267,8 @@ export function createUpdateSession(input: {
       if (phase === "downloading" && blocked) {
         stopDownload?.();
         stopDownload = null;
-        transport?.discard(download?.file ?? null);
+        transport?.discard(flightFile);
+        flightFile = null;
         download = null;
         phase = "available";
         message = `${blocked} The download was cancelled.`;

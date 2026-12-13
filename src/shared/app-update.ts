@@ -175,7 +175,7 @@ export function streamLiveFlags(input: {
   };
 }
 
-export type UpdatePhase = "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "error";
+export type UpdatePhase = "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "installing" | "error";
 
 export interface UpdateScreen {
   version: string;
@@ -210,7 +210,9 @@ export function presentUpdate(input: {
 }): UpdateScreen {
   const installable = input.mode.kind === "appimage" || input.mode.kind === "nsis";
   const blocked = installable ? updateBlockedReason(input.live) : null;
-  const busy = input.phase === "checking" || input.phase === "downloading";
+  // A downloaded file waits for its restart, and an install is already
+  // running: a fresh check would throw the file away, so Check stays off.
+  const busy = input.phase === "checking" || input.phase === "downloading" || input.phase === "ready" || input.phase === "installing";
   const message = !installable
     ? modeReason(input.mode)
     : input.message.includes("cancelled")
