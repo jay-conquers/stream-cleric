@@ -20,7 +20,7 @@ import { updateAutoOn, updateMode } from "../shared/app-update";
 import { configureDesktopUpdater, packagedUpdaterPaths, readPreviousReleaseVersion, rememberPreviousRelease, updateTransport } from "./app-updater";
 import { nodeAppImageLookup, pinAppImage } from "./app-image-path";
 import { createUpdateSession } from "./update-session";
-import { installSecretCipher, migrateSecretDirectory, osKeyStoreAvailable, type SecretCipher } from "../shared/secret-vault";
+import { installSecretCipher, migrateSecretDirectory, osKeyStoreAvailable, secretStorageAvailable, type SecretCipher } from "../shared/secret-vault";
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -137,6 +137,9 @@ async function boot(): Promise<void> {
       await shell.openExternal(assertAllowedExternal(url));
     },
   });
+  if (!secretStorageAvailable()) {
+    runtime.log.error("no system key store found; logins are stored as private files only");
+  }
   // Safety net: a rejected promise nobody caught is logged, not fatal.
   process.on("unhandledRejection", (err) => {
     runtime.log.error("unhandled rejection", { message: redactError(err) });

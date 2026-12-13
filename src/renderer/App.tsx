@@ -95,6 +95,7 @@ export function App() {
   const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | null>(null);
   const [overlayFocus, setOverlayFocus] = useState<OverlayFocus | null>(null);
   const [fileNotices, setFileNotices] = useState<string[]>([]);
+  const [cipherAvailable, setCipherAvailable] = useState(true);
   const [actions, setActions] = useState<ActionsScreen | null>(null);
   const [eventAlerts, setEventAlerts] = useState<AlertsFile | null>(null);
   const [soundTimers, setSoundTimers] = useState<SoundTimersSnapshot | null>(null);
@@ -183,6 +184,7 @@ export function App() {
         setChatOverlay(snap.chatOverlay);
         setVersion(snap.version);
         setFileNotices(snap.fileNotices ?? []);
+        setCipherAvailable(snap.cipherAvailable ?? true);
         setReady(true);
         void bridge.actionsState?.().then(setActions).catch(() => undefined);
         void bridge.eventAlerts?.().then((screen) => { if (screen) setEventAlerts(screen); }).catch(() => undefined);
@@ -752,6 +754,7 @@ export function App() {
             void api()?.openExternal(url);
           }}
           youtubeScopes={youtubeDesk?.scopes ?? []}
+          cipherAvailable={cipherAvailable}
           countNotices={countNotices}
           onAllowCount={(which) => void allowOptionalCount(which)}
           focusTarget={settingsFocus}

@@ -3,6 +3,7 @@ import type { Appearance } from "../shared/appearance";
 import { brand, readBrandEnv } from "../shared/brand";
 import { defaultOptionalNotices, type OptionalCountNotices } from "../shared/optional-counts";
 import { SessionChatters } from "../shared/mentions";
+import { secretStorageAvailable } from "../shared/secret-vault";
 import { filterEnabled, isPlatformEnabled } from "../shared/platform/selection";
 import type { DeskPlatform } from "../shared/platform/desk";
 import { PlatformRegistry } from "../shared/platform/registry";
@@ -508,6 +509,7 @@ export class RuntimeCore {
       chatOverlay: this.host.chat?.file() ?? defaultChatOverlayFile(),
       version: this.version,
       fileNotices,
+      cipherAvailable: secretStorageAvailable(),
       optionalCountNotices: this.optionalCountNotices(),
     };
   }
