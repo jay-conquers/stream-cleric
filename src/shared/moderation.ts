@@ -1,5 +1,6 @@
 import { formatDuration } from "./parsers/eventsub-events";
 import { asRecord } from "./record";
+import { isYoutubeChannelId } from "./values";
 import { CHATTER_SCOPE, MODERATE_MANAGE_SCOPES } from "./scopes";
 import type { Platform } from "./types";
 
@@ -247,7 +248,7 @@ function youtubeOffer(message: ModerationSubject, ctx: ModerationContext): Moder
     : deletableMessageId("youtube", message.id)
       ? allow()
       : deny("This line has no YouTube message id to delete.");
-  const userAction = youtubeChannelId(message.authorId) ? allow() : deny("This message has no YouTube channel id.");
+  const userAction = isYoutubeChannelId(message.authorId) ? allow() : deny("This message has no YouTube channel id.");
   return { delete: deleteAction, timeout: userAction, ban: userAction, unban: userAction };
 }
 
@@ -260,10 +261,6 @@ export function deletableMessageId(platform: Platform, id: string): boolean {
 
 function twitchUserId(value: string | undefined): boolean {
   return typeof value === "string" && /^\d{1,20}$/.test(value);
-}
-
-function youtubeChannelId(value: string | undefined): boolean {
-  return typeof value === "string" && /^UC[\w-]{16,}$/.test(value);
 }
 
 function allow(): ActionAvailability {

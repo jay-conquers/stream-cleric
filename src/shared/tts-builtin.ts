@@ -1,6 +1,7 @@
 /** Built-in speech. An external TTS service over HTTP stays available as the other mode. */
 
 import { fontIdOf } from "./font-file";
+import { clampInt } from "./values";
 import type { TtsMotionStyle, TtsShadowStyle, TtsWidthMode } from "./tts-card-style";
 
 export interface Pronunciation {
@@ -623,11 +624,6 @@ function clampNum(value: unknown, min: number, max: number, fallback: number): n
   return Math.max(min, Math.min(max, Math.round(numeric * 100) / 100));
 }
 
-function clampInt(value: unknown, min: number, max: number, fallback: number): number {
-  const numeric = typeof value === "number" ? value : Number(value);
-  if (!Number.isInteger(numeric)) return fallback;
-  return Math.max(min, Math.min(max, numeric));
-}
 
 /** Level written onto the overlay speech element. Gain is applied, then clamped to the element range. */
 export function ttsOverlayVolume(settings: Pick<BuiltinTtsSettings, "volume" | "gainDb">): number {

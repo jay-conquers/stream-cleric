@@ -3,6 +3,10 @@ import crypto from "node:crypto";
 import type { UserLevel } from "./config.ts";
 
 export { asRecord } from "../../../src/shared/record.ts";
+export { clampInt } from "../../../src/shared/values.ts";
+import { commandName } from "../../../src/shared/values.ts";
+
+export { commandName };
 
 export function numberOr(value: unknown, fallback: number): number {
   const number = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : Number.NaN;
@@ -13,17 +17,6 @@ export function numberOr(value: unknown, fallback: number): number {
 export function slugToken(value: string, emptyPrefix: string): string {
   const clean = value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 40);
   return clean || `${emptyPrefix}${crypto.randomBytes(4).toString("hex")}`;
-}
-
-export function clampInt(value: unknown, min: number, max: number, fallback: number): number {
-  const number = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
-  if (!Number.isFinite(number)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(number)));
-}
-
-/** Command and hook names: no leading !, lower case, letters, digits, and underscores. */
-export function commandName(value: string): string {
-  return value.trim().replace(/^!+/, "").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 40);
 }
 
 export function splitCommand(text: string): { name: string; args: string } | null {

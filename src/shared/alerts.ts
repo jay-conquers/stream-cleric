@@ -5,6 +5,7 @@
  */
 
 import { alertClipKind } from "./alert-media";
+import { clampInt } from "./values";
 import type { ThanksSettings, ThankKind } from "./bot-model";
 import { amountAllows, type BuiltinTtsSettings } from "./tts-builtin";
 import { sanitizeEventText, type StreamEvent, type StreamEventKind, type StreamPlatform } from "./stream-event";
@@ -313,11 +314,6 @@ export function defaultAlertsFile(): AlertsFile {
   };
 }
 
-function clampInt(value: unknown, min: number, max: number, fallback: number): number {
-  const number = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(number)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(number)));
-}
 
 function platformsOf(value: unknown, fallback: AlertPlatforms): AlertPlatforms {
   const row = value && typeof value === "object" ? (value as Partial<AlertPlatforms>) : {};

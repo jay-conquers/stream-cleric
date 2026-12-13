@@ -7,13 +7,14 @@ import { asRecord, clampInt, commandName, slugToken } from "./values.ts";
 import { defaultShoutout } from "../../../src/shared/bot-model.ts";
 import { shoutoutAudienceFrom } from "../../../src/shared/shoutout-play.ts";
 import { validateBotServerUrl } from "../../../src/shared/bot-server-url.ts";
+import { parseBlockedWord } from "../../../src/shared/blocked-words.ts";
+import { isYoutubeChannelId } from "../../../src/shared/values.ts";
 import type {
   BotAccounts,
   BotCommand,
   BotFile,
   BotFilters,
   BotTimer,
-  FilterAction,
   FilterWord,
   ShoutoutSettings,
   TimerMode,
@@ -212,7 +213,7 @@ export function normalizeFilters(value: unknown): BotFilters {
   const caps = asRecord(row.caps);
   const symbols = asRecord(row.symbols);
   return {
-    blacklist: Array.isArray(row.blacklist) ? row.blacklist.map(normalizeWord).filter((item): item is FilterWord => item !== null).slice(0, 200) : [],
+    blacklist: Array.isArray(row.blacklist) ? row.blacklist.map(parseBlockedWord).filter((item): item is FilterWord => item !== null).slice(0, 200) : [],
     whitelist: stringList(row.whitelist),
     links: {
       enabled: links?.enabled === true,
@@ -224,15 +225,6 @@ export function normalizeFilters(value: unknown): BotFilters {
     permitSec: clampInt(row.permitSec, 5, 3600, 60),
     platforms: normalizePlatformTarget(row.platforms),
   };
-}
-
-function normalizeWord(value: unknown): FilterWord | null {
-  const row = asRecord(value);
-  if (!row || typeof row.word !== "string") return null;
-  const word = row.word.trim().toLowerCase().slice(0, 60);
-  if (word.length < 2) return null;
-  const action: FilterAction = row.action === "timeout" || row.action === "ban" ? row.action : "delete";
-  return { word, action, timeoutSec: clampInt(row.timeoutSec, 1, 1209600, 60) };
 }
 
 function ratioRule(
@@ -298,7 +290,7 @@ function digits(value: unknown): string {
 }
 
 function youtubeChannelId(value: unknown): string {
-  return typeof value === "string" && /^UC[\w-]{22}$/.test(value.trim()) ? value.trim() : "";
+  return isYoutubeChannelId(value) ? value.trim() : "";
 }
 
 function normalizeAccounts(value: unknown): BotAccounts {

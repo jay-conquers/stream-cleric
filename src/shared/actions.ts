@@ -10,6 +10,7 @@ import { alertClipKind } from "./alert-media";
 import { isSafeSoundPath } from "./chat-alert";
 import { normalizePlacement, type VideoPlacement } from "./redeems";
 import { jsonObject } from "./record";
+import { clampInt, commandName } from "./values";
 import { sanitizeEventText, STREAM_EVENT_KINDS, type StreamEvent, type StreamEventKind } from "./stream-event";
 
 export const ACTIONS_VERSION = 1;
@@ -211,7 +212,7 @@ function normalizeRule(value: unknown): ActionRule | null {
     kinds,
     platforms: arrayOf(row.platforms).filter((item): item is (typeof PLATFORMS)[number] => PLATFORMS.includes(item as (typeof PLATFORMS)[number])),
     providers: arrayOf(row.providers).filter((item): item is ActionProvider => PROVIDERS.includes(item as ActionProvider)),
-    command: commandName(row.command),
+    command: commandName(typeof row.command === "string" ? row.command : ""),
     rewardTitle: sanitizeEventText(row.rewardTitle, NAME_MAX),
     minMinor: minMinor !== null && currencyOk ? minMinor : null,
     currency: minMinor !== null && currencyOk ? currency : "",
@@ -589,12 +590,6 @@ function commandToken(text: string): string {
   return commandName(token);
 }
 
-function commandName(value: unknown): string {
-  const text = sanitizeEventText(value, 40).replace(/^!+/, "").toLowerCase();
-  const match = /^[a-z0-9_]{1,40}/.exec(text);
-  return match?.[0] ?? "";
-}
-
 function arrayOf(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === "string");
@@ -613,7 +608,3 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function clampInt(value: unknown, min: number, max: number, fallback: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(value)));
-}

@@ -9,6 +9,7 @@ import { scrubPublicText } from "./event-frame";
 import { LIVE_VALUE_KEYS, type LiveValueKey } from "./live-snapshot";
 import { redact } from "./redact";
 import { sanitizeEventText } from "./stream-event";
+import { clampInt, commandName } from "./values";
 
 export const ASK_FILE_VERSION = 1;
 export const ASK_NEWER_MESSAGE = `This Ask file was written by a newer ${brand.displayName}.`;
@@ -755,12 +756,6 @@ function userKey(chat: AskChatLine): string {
   return (chat.displayName.trim().toLowerCase() || "someone").slice(0, 40);
 }
 
-function commandName(value: string): string {
-  const text = value.trim().replace(/^!+/, "").toLowerCase();
-  const match = /^[a-z0-9_]{1,40}/.exec(text);
-  return match?.[0] ?? "";
-}
-
 function normalizeProfile(raw: unknown): AskProfile | null {
   const row = asRecord(stripSecrets(raw));
   if (!row) return null;
@@ -914,10 +909,6 @@ function nonNegative(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : fallback;
 }
 
-function clampInt(value: unknown, min: number, max: number, fallback: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(value)));
-}
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;

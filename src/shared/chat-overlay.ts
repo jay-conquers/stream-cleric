@@ -2,6 +2,7 @@ import { overlayEmoteAllowed, safeEmoteUrl } from "./emote-url";
 import { storedFontId } from "./font-file";
 import type { ChatBadge, ChatMessage, Platform } from "./types";
 import { asRecord } from "./record";
+import { clampInt } from "./values";
 
 export const DEFAULT_TTS_BASE = "http://127.0.0.1:17761";
 export const DEFAULT_FONT = "Noto Sans, Liberation Sans, DejaVu Sans, sans-serif";
@@ -547,11 +548,6 @@ function colorOr(value: unknown, fallback: string): string {
   return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : fallback;
 }
 
-function clampInt(value: unknown, min: number, max: number, fallback: number): number {
-  const number = typeof value === "number" ? value : Number.NaN;
-  if (!Number.isFinite(number)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(number)));
-}
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   const number = typeof value === "number" ? value : Number.NaN;
