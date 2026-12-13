@@ -408,6 +408,41 @@ describe("mod portal", () => {
     expect((await call(second.port, { path: "/portal/api/export", headers: { Cookie: cookie } })).status).toBe(403);
   });
 
+  it("lets the owner sign out everywhere, and nobody else", async () => {
+    const fixture = createBot({ twitch: false, extra: portalApis });
+    fixtures.push(fixture);
+    const sessionFile = path.join(fixture.dir, "portal-sessions.json");
+    const first = await startHttp(fixture.service, { host: "127.0.0.1", port: 0, clientId: () => CLIENT_ID, fetchImpl: fixture.fetchImpl, sessionFile });
+    servers.push(first);
+    const mod = { Cookie: await portalCookie(first.port) };
+    expect((await call(first.port, { path: "/portal/api/state", headers: mod })).status).toBe(200);
+    // A moderator cannot drop everyone's logins, and the attempt drops none.
+    expect((await call(first.port, { method: "POST", path: "/portal/api/sessions/revoke-all", headers: mod, body: {} })).status).toBe(403);
+    expect((await call(first.port, { path: "/portal/api/state", headers: mod })).status).toBe(200);
+    // The admin token can, and the moderator's login dies with the rest.
+    const auth = { Authorization: `Bearer ${fixture.service.apiKey()}` };
+    expect((await call(first.port, { method: "POST", path: "/api/sessions/revoke-all", headers: auth, body: {} })).status).toBe(200);
+    expect((await call(first.port, { path: "/portal/api/state", headers: mod })).status).toBe(401);
+    await first.close();
+    servers.splice(servers.indexOf(first), 1);
+    // The empty list is what a restart reloads: the login stays dropped.
+    const second = await startHttp(fixture.service, { host: "127.0.0.1", port: 0, clientId: () => CLIENT_ID, fetchImpl: fixture.fetchImpl, sessionFile });
+    servers.push(second);
+    expect((await call(second.port, { path: "/portal/api/state", headers: mod })).status).toBe(401);
+  });
+
+  it("lets an owner portal session sign out everywhere, itself included", async () => {
+    const { port } = await serve({
+      extra: (request) => {
+        if (request.where === "api.twitch.tv/helix/users" && !request.query.get("login")) return json({ data: [{ id: BROADCASTER_ID, login: CHANNEL }] });
+        return portalApis(request);
+      },
+    });
+    const session = { Cookie: await portalCookie(port) };
+    expect((await call(port, { method: "POST", path: "/portal/api/sessions/revoke-all", headers: session, body: {} })).status).toBe(200);
+    expect((await call(port, { path: "/portal/api/state", headers: session })).status).toBe(401);
+  });
+
   it("refuses a Twitch account that does not moderate the channel and a missing client id", async () => {
     const { port } = await serve({
       extra: (request) => {
@@ -441,6 +476,7 @@ describe("portal route gates", () => {
     hooks: "owner",
     "hooks/delete": "owner",
     "hooks/test": "owner",
+    "sessions/revoke-all": "owner",
   };
 
   it("finds every portal write route in the table above", () => {

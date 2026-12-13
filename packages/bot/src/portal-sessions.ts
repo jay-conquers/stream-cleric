@@ -76,6 +76,13 @@ export class PortalSessions {
     this.remember();
   }
 
+  /** Drops every login at once, the caller's included, and saves the empty list. */
+  clear(): void {
+    if (this.sessions.size === 0) return;
+    this.sessions.clear();
+    this.remember();
+  }
+
   sweep(nowMs: number): void {
     let dropped = false;
     for (const [key, session] of this.sessions) {

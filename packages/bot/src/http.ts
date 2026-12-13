@@ -330,6 +330,17 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       sendJson(res, 200, service.snapshot(port));
       return;
     }
+    if (method === "POST" && apiPath(url, "sessions/revoke-all")) {
+      if (ownerOnly()) return;
+      // The answer to a leaked moderator cookie: every portal login dies,
+      // including the owner's own, and the empty list is what a restart
+      // reloads. Sessions surviving restarts is deliberate (see the Fly
+      // runbook); this is the eviction that matches it.
+      sessions.clear();
+      await sessions.whenSaved();
+      sendJson(res, 200, service.snapshot(port));
+      return;
+    }
     if (method === "POST" && apiPath(url, "hooks")) {
       if (ownerOnly()) return;
       await service.saveHook(body);
