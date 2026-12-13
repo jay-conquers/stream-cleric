@@ -126,6 +126,8 @@ describe("packaging scripts", () => {
     expect(pkg.scripts["build:win"]).toBe("npm run build && electron-builder --win nsis --publish never");
     expect(pkg.scripts["build:mac"]).toBe("npm run build && electron-builder --mac dmg --publish never");
     const workflow = readFileSync(path.join(root, ".github/workflows/appimage.yml"), "utf8");
+    expect(pkg.scripts["typecheck:packages"]).toBe("tsc --noEmit -p tsconfig.packages.json");
+    expect(workflow).toContain("npm run typecheck:packages");
     expect(workflow).toContain("os: [ubuntu-latest, windows-latest, macos-latest]");
     expect(workflow).toContain("name: StreamCleric-AppImage");
     expect(workflow).toContain("./scripts/build-appimage.sh");
@@ -147,6 +149,7 @@ describe("packaging scripts", () => {
   it("leaves source maps and the bundled libraries out of the installer", () => {
     const build = readFileSync(path.join(root, "scripts/build.mjs"), "utf8");
     expect(build).toContain("sourcemap: true");
+    expect(build).toContain("tsconfig.packages.json");
     const patterns = filePatterns(readFileSync(path.join(root, "electron-builder.yml"), "utf8"));
     expect(patterns).toContain("dist/**/*");
     expect(patterns).toContain("!dist/**/*.map");

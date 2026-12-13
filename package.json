@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "typecheck": "tsc --noEmit",
+    "typecheck:packages": "tsc --noEmit -p tsconfig.packages.json",
     "lint": "oxlint",
     "test": "vitest run",
     "build": "node scripts/build.mjs",
