@@ -232,6 +232,7 @@ describe("durable saves", () => {
     let prevented = 0;
     let quitCount = 0;
     let drains = 0;
+    let exits = 0;
     const app: QuitApp = {
       on(_event, listener) {
         listeners.push(listener);
@@ -244,6 +245,9 @@ describe("durable saves", () => {
           },
         };
         for (const listener of listeners) listener(event);
+      },
+      exit() {
+        exits += 1;
       },
     };
     bindQuitFlush(app, async () => {
@@ -262,6 +266,7 @@ describe("durable saves", () => {
     expect(quitCount).toBe(3);
     expect(prevented).toBe(2);
     expect(drains).toBe(1);
+    expect(exits).toBe(0);
     expect(fs.readFileSync(file, "utf8")).toBe("saved\n");
   });
 });

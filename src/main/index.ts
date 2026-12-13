@@ -160,19 +160,33 @@ async function boot(): Promise<void> {
   createWindow(runtime);
   registerIpc(runtime);
   wireChatShortcuts(runtime);
-  bindQuitFlush(app, async () => {
-    try {
-      await runtime.stop();
-    } catch (err) {
-      runtime.log.error("shutdown failed", { message: redactError(err) });
-    }
-    try {
-      await flushDurableWrites();
-    } catch (err) {
-      runtime.log.error("could not finish saving", { message: redactError(err) });
-    }
-    await runtime.log.flush();
-  });
+  const quitPending = new Set(["runtime shutdown", "final saves", "log flush"]);
+  bindQuitFlush(
+    app,
+    async () => {
+      try {
+        await runtime.stop();
+      } catch (err) {
+        runtime.log.error("shutdown failed", { message: redactError(err) });
+      } finally {
+        quitPending.delete("runtime shutdown");
+      }
+      try {
+        await flushDurableWrites();
+      } catch (err) {
+        runtime.log.error("could not finish saving", { message: redactError(err) });
+      } finally {
+        quitPending.delete("final saves");
+      }
+      await runtime.log.flush();
+      quitPending.delete("log flush");
+    },
+    {
+      onTimeout: () => {
+        runtime.log.error("quit waited too long; exiting anyway", { pending: [...quitPending] });
+      },
+    },
+  );
   app.on("window-all-closed", () => app.quit());
 }
 
