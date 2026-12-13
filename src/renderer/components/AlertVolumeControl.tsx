@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SliderField } from "./SliderField";
 import { api } from "../api";
 
 /** Master for redeem sounds, redeem video audio, and action audio on the overlay. */
@@ -24,20 +25,7 @@ export function AlertVolumeControl({ volume }: { volume: number }) {
 
   return (
     <div className="reward-editor" data-testid="alert-volume-control">
-      <label>
-        Alerts {level}
-        <input
-          type="range"
-          min={0}
-          max={100}
-          data-testid="alert-volume"
-          value={level}
-          onChange={(event) => setLevel(Number(event.target.value))}
-          onPointerUp={(event) => commit(Number(event.currentTarget.value))}
-          onKeyUp={(event) => commit(Number(event.currentTarget.value))}
-          onBlur={(event) => commit(Number(event.currentTarget.value))}
-        />
-      </label>
+      <SliderField label={`Alerts ${level}`} min={0} max={100} testId="alert-volume" value={String(level)} showValue={false} onDraft={(next) => setLevel(Number(next))} onCommit={commit} commitOnBlur />
       <p className="form-note">Redeem and action sounds. 100% keeps each item’s own level.</p>
       {error ? <p className="form-error">{error}</p> : null}
     </div>

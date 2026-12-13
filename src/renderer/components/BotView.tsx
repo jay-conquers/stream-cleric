@@ -13,6 +13,7 @@ import { BotLibrary } from "./bot-library";
 import { ModLogPanel } from "./ModLogPanel";
 import type { OverlayFocus } from "./OverlayJump";
 import { PlatformChecks, botConnectionTone, platformLabel } from "./bot-editors";
+import { SubNav } from "./SubNav";
 
 const EMPTY: BotSnapshot = {
   connected: false,
@@ -246,20 +247,15 @@ export function BotView({
       </header>
       <p className="form-note" data-testid="bot-status">{state.status}</p>
       {error ? <p className="form-error">{error}</p> : null}
-      <nav className="bot-sub" aria-label="Bot" data-testid="bot-sub">
-        {BOT_PANES.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            data-testid={`bot-pane-${item.id}`}
-            className={pane === item.id ? "text-button on" : "text-button"}
-            aria-current={pane === item.id ? "page" : undefined}
-            onClick={() => openPane(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </nav>
+      <SubNav
+        label="Bot"
+        className="bot-sub"
+        testId="bot-sub"
+        items={BOT_PANES}
+        value={pane}
+        itemTestId={(id) => `bot-pane-${id}`}
+        onChange={openPane}
+      />
 
       {pane === "commands" ? (
       <>

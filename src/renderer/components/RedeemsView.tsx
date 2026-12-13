@@ -3,6 +3,8 @@ import { brand } from "../../shared/brand";
 import { plainIpcError } from "../../shared/ipc-error";
 import { allows, api } from "../api";
 import { CheckRow } from "./CheckRow";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { SliderField } from "./SliderField";
 import { overlayLinks } from "../../shared/overlay-address";
 import {
   DEFAULT_VIDEO_PLACEMENT,
@@ -177,6 +179,7 @@ function RewardEditor({
   const [cost, setCost] = useState(String(reward.cost || ""));
   const [twitchEnabled, setTwitchEnabled] = useState(reward.enabledOnTwitch);
   const [error, setError] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   useEffect(() => {
     setMapping(reward.mapping);
@@ -259,16 +262,7 @@ function RewardEditor({
           onChange={(placement) => setMapping({ ...mapping, placement })}
         />
       )}
-      <label>
-        Volume {mapping.volume}
-        <input
-          type="range"
-          min={0}
-          max={100}
-          value={mapping.volume}
-          onChange={(event) => setMapping({ ...mapping, volume: Number(event.target.value) })}
-        />
-      </label>
+      <SliderField label={`Volume ${mapping.volume}`} min={0} max={100} value={String(mapping.volume)} showValue={false} onDraft={(next) => setMapping({ ...mapping, volume: Number(next) })} />
       <label>
         Max seconds
         <input
@@ -346,13 +340,22 @@ function RewardEditor({
         type="button"
         className="danger"
         disabled={reward.manageable && !canManage}
-        onClick={() => {
-          if (!window.confirm(deleteConfirm(reward))) return;
-          void run(() => api()!.deleteReward(reward.id, reward.title));
-        }}
+        onClick={() => setConfirmingDelete(true)}
       >
         Delete
       </button>
+      {confirmingDelete ? (
+        <ConfirmDialog
+          title={deleteConfirm(reward)}
+          confirmLabel="Delete"
+          danger
+          onConfirm={() => {
+            setConfirmingDelete(false);
+            void run(() => api()!.deleteReward(reward.id, reward.title));
+          }}
+          onCancel={() => setConfirmingDelete(false)}
+        />
+      ) : null}
     </form>
   );
 }
@@ -501,28 +504,9 @@ export function PlacementControls({
           ))}
         </select>
       </label>
-      <label>
-        Size {placement.sizePercent}% of overlay width
-        <input
-          type="range"
-          min={10}
-          max={100}
-          value={placement.sizePercent}
-          onChange={(event) => onChange({ ...placement, sizePercent: Number(event.target.value) })}
-        />
-      </label>
+      <SliderField label={`Size ${placement.sizePercent}% of overlay width`} min={10} max={100} value={String(placement.sizePercent)} showValue={false} onDraft={(next) => onChange({ ...placement, sizePercent: Number(next) })} />
       {placement.preset !== "custom" && placement.preset !== "center" && (
-        <label>
-          Edge margin {placement.marginPercent}%
-          <input
-            type="range"
-            min={0}
-            max={20}
-            step={0.5}
-            value={placement.marginPercent}
-            onChange={(event) => onChange({ ...placement, marginPercent: Number(event.target.value) })}
-          />
-        </label>
+        <SliderField label={`Edge margin ${placement.marginPercent}%`} min={0} max={20} step={0.5} value={String(placement.marginPercent)} showValue={false} onDraft={(next) => onChange({ ...placement, marginPercent: Number(next) })} />
       )}
       {placement.preset === "custom" && (
         <div className="custom-offset">

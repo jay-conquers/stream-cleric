@@ -3,6 +3,7 @@ import { platformVisible, visiblePlatforms, type PlatformSelection } from "../..
 import { useEffect, useRef, useState } from "react";
 import { AlertOutputPicker } from "./AlertOutputPicker";
 import { CheckRow } from "./CheckRow";
+import { SliderField } from "./SliderField";
 import { brand } from "../../shared/brand";
 import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
@@ -520,12 +521,12 @@ function BuiltinFields({
             )}
           </label>
           <div className="custom-offset">
-            <label>Speed<input type="range" min="0.5" max="2" step="0.05" value={lengthScale} onChange={(event) => { touch("lengthScale"); setLengthScale(event.target.value); }} />{lengthScale}</label>
+            <SliderField label="Speed" min={0.5} max={2} step={0.05} value={lengthScale} onDraft={(next) => { touch("lengthScale"); setLengthScale(next); }} />
             <details className="more-disclosure voice-more"><summary>More voice</summary>
-            <label>Variation<input type="range" min="0" max="1" step="0.05" value={noiseScale} onChange={(event) => { touch("noiseScale"); setNoiseScale(event.target.value); }} /><span className="voice-value">{noiseScale}</span></label>
-            <label>Noise<input type="range" min="0" max="1" step="0.05" value={noiseW} onChange={(event) => { touch("noiseW"); setNoiseW(event.target.value); }} /><span className="voice-value">{noiseW}</span></label>
-            <label>Pause between sentences<input type="range" min="0" max="2" step="0.05" value={sentenceSilence} onChange={(event) => { touch("sentenceSilence"); setSentenceSilence(event.target.value); }} /><span className="voice-value">{sentenceSilence}</span></label>
-            <label>Loudness<input type="range" min="-20" max="20" step="1" value={gainDb} onChange={(event) => { touch("gainDb"); setGainDb(event.target.value); }} onPointerUp={(event) => commit({ gainDb: Number(event.currentTarget.value) }, "gainDb")} onKeyUp={(event) => commit({ gainDb: Number(event.currentTarget.value) }, "gainDb")} /><span className="voice-value">{gainDb}</span></label>
+            <SliderField label="Variation" min={0} max={1} step={0.05} value={noiseScale} valueClassName="voice-value" onDraft={(next) => { touch("noiseScale"); setNoiseScale(next); }} />
+            <SliderField label="Noise" min={0} max={1} step={0.05} value={noiseW} valueClassName="voice-value" onDraft={(next) => { touch("noiseW"); setNoiseW(next); }} />
+            <SliderField label="Pause between sentences" min={0} max={2} step={0.05} value={sentenceSilence} valueClassName="voice-value" onDraft={(next) => { touch("sentenceSilence"); setSentenceSilence(next); }} />
+            <SliderField label="Loudness" min={-20} max={20} step={1} value={gainDb} valueClassName="voice-value" onDraft={(next) => { touch("gainDb"); setGainDb(next); }} onCommit={(value) => commit({ gainDb: value }, "gainDb")} />
             </details>
           </div>
           <button

@@ -2,27 +2,23 @@ import { api } from "../api";
 import { useState } from "react";
 import type { ImportApplyResult, ImportPreview } from "../../shared/import-preview";
 import { AskImportPanel } from "./AskImportPanel";
+import { useAsyncAction } from "./useAsyncAction";
 
 export function ImportPanel({ twitchOn, onLogin }: { twitchOn: boolean; onLogin: () => void }) {
   const [jsonText, setJsonText] = useState("");
   const [token, setToken] = useState("");
   const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, error, setError, run: runAction } = useAsyncAction("Import failed.");
   const ready = preview ? preview.commands.length + preview.timers.length + preview.effects.length + preview.twitchRewards.length : 0;
 
+  // The shared busy/error wrapper, plus this panel's own rule that a new
+  // run clears the previous run's result line.
   async function run(work: () => Promise<void>): Promise<void> {
-    setBusy(true);
-    setError(null);
-    setResult(null);
-    try {
+    await runAction(async () => {
+      setResult(null);
       await work();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Import failed.");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (

@@ -19,6 +19,7 @@ import {
 import type { ActionsScreen, BotSnapshot } from "../../shared/api";
 import { plainIpcError } from "../../shared/ipc-error";
 import { CheckRow } from "./CheckRow";
+import { SliderField } from "./SliderField";
 import { PlacementControls } from "./RedeemsView";
 
 export function ActionsView({
@@ -35,6 +36,13 @@ export function ActionsView({
   alertVolume?: number;
 }) {
   void _alertVolume;
+  // The screen from the parent is the source of truth for the saved rules
+  // and the enabled flag. `rules` below is the local editing draft: it
+  // resyncs from the screen whenever the user has no unsaved edits, so an
+  // external change lands without clobbering an edit in progress. The log
+  // and the paused flag mirror the screen locally (and follow "actions"
+  // events directly) so a busy stream does not churn the parent's state on
+  // every action run; only an enabled/refused change is forwarded up.
   const [rules, setRules] = useState(state.rules);
   const [selected, setSelected] = useState(state.rules[0]?.id ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -43,12 +51,13 @@ export function ActionsView({
   const [log, setLog] = useState(state.log);
   const [paused, setPaused] = useState(state.paused);
   const [bot, setBot] = useState<ActionBotFacts | null>(null);
+  const editedRef = useRef(false);
   const rule = rules.find((item) => item.id === selected) ?? rules[0] ?? null;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
   useEffect(() => {
-    setRules(state.rules);
+    if (!editedRef.current) setRules(state.rules);
     setLog(state.log);
     setPaused(state.paused);
     setSelected((current) => (state.rules.some((item) => item.id === current) ? current : state.rules[0]?.id ?? ""));
@@ -80,7 +89,9 @@ export function ActionsView({
     setBusy(true);
     setError(null);
     try {
-      onChange(await api()!.actionsSave(next));
+      const saved = await api()!.actionsSave(next);
+      editedRef.current = false;
+      onChange(saved);
       setNotice("Saved.");
     } catch (err) {
       if (rollback) setRules(rollback);
@@ -92,6 +103,7 @@ export function ActionsView({
   }
 
   function update(next: EditorRule): void {
+    editedRef.current = true;
     setNotice(null);
     setError(null);
     setRules((current) => current.map((item) => (item.id === next.id ? next : item)));
@@ -154,6 +166,7 @@ export function ActionsView({
             disabled={state.refused}
             onClick={() => {
               const created = emptyRule();
+              editedRef.current = true;
               setNotice(null);
               setRules((current) => [...current, created]);
               setSelected(created.id);
@@ -170,8 +183,8 @@ export function ActionsView({
                   <span>{item.enabled ? "On" : "Off"} · {item.kinds.map((kind) => ACTION_KIND_LABELS[kind as keyof typeof ACTION_KIND_LABELS] ?? kind).join(", ") || "No event"}</span>
                 </button>
                 <div className="form-actions">
-                  <button type="button" className="ghost" disabled={index === 0} onClick={() => { setNotice(null); setRules(move(rules, index, -1)); }}>Up</button>
-                  <button type="button" className="ghost" disabled={index === rules.length - 1} onClick={() => { setNotice(null); setRules(move(rules, index, 1)); }}>Down</button>
+                  <button type="button" className="ghost" disabled={index === 0} onClick={() => { editedRef.current = true; setNotice(null); setRules(move(rules, index, -1)); }}>Up</button>
+                  <button type="button" className="ghost" disabled={index === rules.length - 1} onClick={() => { editedRef.current = true; setNotice(null); setRules(move(rules, index, 1)); }}>Down</button>
                 </div>
               </li>
             ))}
@@ -187,6 +200,10 @@ export function ActionsView({
             notices={actionNotices(rule, bot)}
             notice={notice}
             onChange={update}
+            onError={(message) => {
+              setNotice(null);
+              setError(message);
+            }}
             onSave={() => void save(rules.map((item) => (item.id === rule.id ? rule : item)))}
             onDelete={() => {
               const next = rules.filter((item) => item.id !== rule.id);
@@ -207,14 +224,13 @@ export function ActionsView({
                 setError(plan.error);
                 return;
               }
-              if (overlayCount === 0 && rule.steps.some((step) => step.type === "sound" || (step.type === "alert" && step.path))) {
-                window.alert("Not on stream yet. This test is not saved.");
-              }
+              const notOnStream = overlayCount === 0 && rule.steps.some((step) => step.type === "sound" || (step.type === "alert" && step.path));
               setError(null);
               setNotice(null);
               void api()?.actionsTest(rule).then((note) => {
                 if (note) setNotice(note);
                 else if (overlayCount > 0) setNotice("Test sent to the overlay.");
+                else if (notOnStream) setNotice("Not on stream yet. This test is not saved.");
               }).catch((err: unknown) => {
                 setNotice(null);
                 setError(plainIpcError(err, "The test could not run."));
@@ -236,6 +252,7 @@ function RuleEditor({
   notices,
   notice,
   onChange,
+  onError,
   onSave,
   onDelete,
   onTest,
@@ -246,6 +263,7 @@ function RuleEditor({
   notices: string[];
   notice: string | null;
   onChange: (rule: EditorRule) => void;
+  onError: (message: string) => void;
   onSave: () => void;
   onDelete: () => void;
   onTest: () => void;
@@ -339,6 +357,7 @@ function RuleEditor({
         <StepEditor
           key={step.id}
           step={step}
+          onError={onError}
           onChange={(next) => onChange({ ...rule, steps: rule.steps.map((item) => (item.id === step.id ? next : item)) })}
           onDelete={() => onChange({ ...rule, steps: rule.steps.filter((item) => item.id !== step.id) })}
           onUp={() => onChange({ ...rule, steps: move(rule.steps, index, -1) })}
@@ -386,6 +405,7 @@ function RuleEditor({
 function StepEditor({
   step,
   onChange,
+  onError,
   onDelete,
   onUp,
   onDown,
@@ -394,6 +414,7 @@ function StepEditor({
 }: {
   step: EditorStep;
   onChange: (step: EditorStep) => void;
+  onError: (message: string) => void;
   onDelete: () => void;
   onUp: () => void;
   onDown: () => void;
@@ -463,7 +484,7 @@ function StepEditor({
                   void api()?.pickMediaFile(step.type === "sound" ? "sound" : "clip").then((file) => {
                     if (file) onChange({ ...step, path: file });
                   }).catch((err: unknown) => {
-                    window.alert(plainIpcError(err, "Could not open a file."));
+                    onError(plainIpcError(err, "Could not open a file."));
                   });
                 }}
               >
@@ -479,10 +500,7 @@ function StepEditor({
         </label>
       )}
       {(step.type === "sound" || (step.type === "alert" && kind !== "image" && Boolean(step.path))) && (
-        <label>
-          Volume {step.volume}
-          <input type="range" min={0} max={100} value={step.volume} onChange={(event) => onChange({ ...step, volume: Number(event.target.value) })} />
-        </label>
+        <SliderField label={`Volume ${step.volume}`} min={0} max={100} value={String(step.volume)} showValue={false} onDraft={(next) => onChange({ ...step, volume: Number(next) })} />
       )}
       {step.type === "alert" && (
         <label>

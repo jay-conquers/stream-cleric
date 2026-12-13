@@ -6,6 +6,7 @@ import { LIBRARY_WIDGET_TYPES, isLibraryWidget, libraryWidgetName } from "../../
 import type { FontChoice } from "./FontPicker";
 import { PREVIEW_TEST_KINDS, previewTestLabel } from "../../shared/overlay-preview";
 import { OverlayWidgetSettings } from "./OverlayWidgetSettings";
+import { SliderField } from "./SliderField";
 import { OverlayPackageSettings } from "./OverlayPackageSettings";
 import { compareSemver, type InstalledPackageSummary } from "../../shared/widget-package";
 import type { RegistryUpdate } from "../../shared/widget-registry";
@@ -735,18 +736,7 @@ export function OverlayCanvas({
           <span>View</span>
         <button type="button" className="ghost" onClick={() => setZoom("fit")}>Fit</button>
         <button type="button" className="ghost" onClick={() => setZoom(1)}>100%</button>
-        <label className="layout-zoom">
-          Zoom
-          <input
-            type="range"
-            min={25}
-            max={200}
-            step={1}
-            value={Math.min(200, Math.max(25, percent))}
-            aria-valuetext={`${percent}%`}
-            onChange={(event) => setZoom(clampZoom(Number(event.target.value) / 100))}
-          />
-        </label>
+        <SliderField className="layout-zoom" label="Zoom" min={25} max={200} step={1} value={String(Math.min(200, Math.max(25, percent)))} ariaValueText={`${percent}%`} showValue={false} onDraft={(next) => setZoom(clampZoom(Number(next) / 100))} />
         <label className="layout-live">
           <input
             type="checkbox"

@@ -13,6 +13,7 @@ import {
 } from "../../shared/alerts";
 import { api } from "../api";
 import { CheckRow } from "./CheckRow";
+import { SliderField } from "./SliderField";
 
 /** One place to set an event's on-screen alert and its spoken line. */
 export function EventAlertsView({
@@ -120,10 +121,7 @@ export function EventAlertsView({
               onChange={(event) => patch(alert.kind, { durationMs: Math.min(30, Math.max(1, Number(event.target.value.replace(/[^\d]/g, "")) || 1)) * 1000 })}
             />
           </label>
-          <label>
-            Volume {Math.round(alert.volume * 100)}
-            <input type="range" min={0} max={100} value={Math.round(alert.volume * 100)} onChange={(event) => patch(alert.kind, { volume: Number(event.target.value) / 100 })} />
-          </label>
+          <SliderField label={`Volume ${Math.round(alert.volume * 100)}`} min={0} max={100} value={String(Math.round(alert.volume * 100))} showValue={false} onDraft={(next) => patch(alert.kind, { volume: Number(next) / 100 })} />
           <label>
             Picture or video
             <span className="file-row">

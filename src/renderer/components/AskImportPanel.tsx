@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { allows, api } from "../api";
 import type { AskImportView } from "../../shared/ask-desk";
+import { useAsyncAction } from "./useAsyncAction";
 
 /**
  * One-time copy of an old answer config into Ask.
@@ -9,22 +10,9 @@ import type { AskImportView } from "../../shared/ask-desk";
 export function AskImportPanel() {
   const [imported, setImported] = useState<AskImportView | null>(null);
   const [note, setNote] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run } = useAsyncAction("That import did not finish.");
   const configFile = useRef("");
   const personaFile = useRef("");
-
-  async function run(task: () => Promise<void>): Promise<void> {
-    setBusy(true);
-    setError("");
-    try {
-      await task();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "That import did not finish.");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <details className="more-disclosure" data-testid="ask-import">

@@ -3,6 +3,8 @@ import { MAX_SOUND_FILES } from "../../shared/redeems";
 import { formatMinutes, gapText, parseMinutes, type SoundTimerInput, type SoundTimersSnapshot, type SoundTimerView } from "../../shared/sound-timers";
 import { allows, api } from "../api";
 import { CheckRow } from "./CheckRow";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { SliderField } from "./SliderField";
 
 export function SoundTimersView({
   state,
@@ -152,21 +154,7 @@ function AudioControls({
   };
   return (
     <div className="reward-editor" data-testid="sound-timer-audio">
-      <label>
-        Volume {volume}
-        <input
-          type="range"
-          min={0}
-          max={100}
-          data-testid="sound-timer-volume"
-          value={volume}
-          disabled={state.refused}
-          onChange={(event) => setVolume(Number(event.target.value))}
-          onPointerUp={(event) => saveVolume(Number(event.currentTarget.value))}
-          onKeyUp={(event) => saveVolume(Number(event.currentTarget.value))}
-          onBlur={(event) => saveVolume(Number(event.currentTarget.value))}
-        />
-      </label>
+      <SliderField label={`Volume ${volume}`} min={0} max={100} testId="sound-timer-volume" value={String(volume)} disabled={state.refused} showValue={false} onDraft={(next) => setVolume(Number(next))} onCommit={saveVolume} commitOnBlur />
       <p className="form-note">Sound timers only. The other volumes are on Overlay.</p>
     </div>
   );
@@ -190,6 +178,7 @@ function TimerEditor({
   onError: (message: string) => void;
   onRemove: () => void;
 }) {
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [name, setName] = useState(timer.name);
   const [enabled, setEnabled] = useState(timer.enabled);
   const [paths, setPaths] = useState(timer.files.length > 0 ? timer.files.map((file) => file.path) : [""]);
@@ -346,17 +335,26 @@ function TimerEditor({
         <button
           className="danger"
           type="button"
-          onClick={() => {
-            if (!window.confirm(`Remove “${timer.name}”?`)) return;
+          onClick={() => setConfirmingRemove(true)}
+        >
+          Remove
+        </button>
+      </div>
+      {confirmingRemove ? (
+        <ConfirmDialog
+          title={`Remove “${timer.name}”?`}
+          confirmLabel="Remove"
+          danger
+          onConfirm={() => {
+            setConfirmingRemove(false);
             void run(onError, async () => {
               onChange(await api()!.deleteSoundTimer(timer.id));
               onRemove();
             });
           }}
-        >
-          Remove
-        </button>
-      </div>
+          onCancel={() => setConfirmingRemove(false)}
+        />
+      ) : null}
     </form>
   );
 }

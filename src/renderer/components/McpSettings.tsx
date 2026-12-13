@@ -9,6 +9,7 @@ import {
   type McpPublicState,
 } from "../../shared/mcp";
 import { CheckRow } from "./CheckRow";
+import { useAsyncAction } from "./useAsyncAction";
 
 const EMPTY: McpPublicState = { enabled: false, tokens: [] };
 
@@ -21,8 +22,7 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
   const [audit, setAudit] = useState<McpAuditView[]>([]);
   const [label, setLabel] = useState("");
   const [secret, setSecret] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run } = useAsyncAction("Could not update the assistant token.");
   const [tokenFilter, setTokenFilter] = useState("");
   const [toolFilter, setToolFilter] = useState("");
   const [outcomeFilter, setOutcomeFilter] = useState("");
@@ -42,20 +42,6 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
       gone = true;
     };
   }, []);
-
-  async function run(task: () => Promise<void>): Promise<void> {
-    const bridge = api();
-    if (!bridge) return;
-    setBusy(true);
-    setError("");
-    try {
-      await task();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update the assistant token.");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   const shown = filterMcpAudit(audit, { label: tokenFilter, tool: toolFilter, result: outcomeFilter });
   const tokenNames = unique(audit.map((entry) => entry.label));
