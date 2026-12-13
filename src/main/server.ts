@@ -403,14 +403,25 @@ class WsClient {
     this.closed = true;
     this.fragments = [];
     this.fragmentBytes = 0;
+    const payload = Buffer.alloc(2);
+    payload.writeUInt16BE(code, 0);
     try {
-      const payload = Buffer.alloc(2);
-      payload.writeUInt16BE(code, 0);
-      this.socket.write(encodeFrame(0x8, payload));
+      // End rather than write-then-destroy. On Windows the write completes
+      // asynchronously, so an immediate destroy() can discard the close
+      // frame before it ever leaves the process; and destroying while the
+      // client's remaining fragments sit unread turns the close into a RST
+      // that can take the frame down with it. end() flushes the frame and
+      // follows it with FIN, and incoming data keeps being drained (push
+      // ignores it once closed) until the peer finishes the handshake.
+      this.socket.end(encodeFrame(0x8, payload));
     } catch {
       // Already gone.
+      this.socket.destroy();
+      return;
     }
-    this.socket.destroy();
+    // A peer that never completes the close handshake must not pin the
+    // socket, or a later server stop waiting on it, forever.
+    setTimeout(() => this.socket.destroy(), 1000).unref();
   }
 
   push(chunk: Buffer): void {
