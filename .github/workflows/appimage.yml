@@ -26,6 +26,8 @@ jobs:
         run: npm ci
       - name: Typecheck
         run: npm run typecheck
+      - name: Typecheck packages
+        run: npm run typecheck:packages
       # macOS runners have been staying queued and getting cancelled before
       # this step can run. Ubuntu and Windows still lint.
       - name: Lint
