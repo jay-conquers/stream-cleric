@@ -7,6 +7,7 @@ import { configDir, currentPathHost, electronUserDataDir, fileUrl, usePathHost, 
 import { assertAllowedExternal } from "./browser";
 import { flushDurableWrites } from "../shared/durable-write";
 import { bindQuitFlush } from "./quit-saves";
+import { RendererCrashBreaker } from "./renderer-crash-breaker";
 import { Runtime } from "./runtime";
 import { registerWindowIpc } from "./ipc/register";
 import { redactError } from "../shared/redact";
@@ -160,19 +161,33 @@ async function boot(): Promise<void> {
   createWindow(runtime);
   registerIpc(runtime);
   wireChatShortcuts(runtime);
-  bindQuitFlush(app, async () => {
-    try {
-      await runtime.stop();
-    } catch (err) {
-      runtime.log.error("shutdown failed", { message: redactError(err) });
-    }
-    try {
-      await flushDurableWrites();
-    } catch (err) {
-      runtime.log.error("could not finish saving", { message: redactError(err) });
-    }
-    await runtime.log.flush();
-  });
+  const quitPending = new Set(["runtime shutdown", "final saves", "log flush"]);
+  bindQuitFlush(
+    app,
+    async () => {
+      try {
+        await runtime.stop();
+      } catch (err) {
+        runtime.log.error("shutdown failed", { message: redactError(err) });
+      } finally {
+        quitPending.delete("runtime shutdown");
+      }
+      try {
+        await flushDurableWrites();
+      } catch (err) {
+        runtime.log.error("could not finish saving", { message: redactError(err) });
+      } finally {
+        quitPending.delete("final saves");
+      }
+      await runtime.log.flush();
+      quitPending.delete("log flush");
+    },
+    {
+      onTimeout: () => {
+        runtime.log.error("quit waited too long; exiting anyway", { pending: [...quitPending] });
+      },
+    },
+  );
   app.on("window-all-closed", () => app.quit());
 }
 
@@ -215,6 +230,7 @@ function startUpdates(runtime: Runtime): void {
         appImage,
         quit: () => app.quit(),
         rememberPrevious: (current) => rememberPreviousRelease(path.dirname(runtime.settings.file), current),
+        log,
       }));
     })
     .catch((err: unknown) => {
@@ -431,8 +447,19 @@ function createWindow(runtime: Runtime): void {
   };
   win.webContents.on("will-navigate", blockNavigation);
   win.webContents.on("will-redirect", blockNavigation);
+  const crashBreaker = new RendererCrashBreaker();
   win.webContents.on("render-process-gone", () => {
-    if (win && !win.isDestroyed()) void win.loadURL(`${brand.protocol}://app/index.html`);
+    if (!win || win.isDestroyed()) return;
+    const wasStopped = crashBreaker.stopped;
+    if (crashBreaker.recordCrash()) {
+      void win.loadURL(`${brand.protocol}://app/index.html`);
+      return;
+    }
+    if (!wasStopped) {
+      runtime.log.error(
+        "the app window crashed several times in a row, so it was not reloaded again; restart Stream Cleric to try again",
+      );
+    }
   });
   win.webContents.on("console-message", (event) => {
     const level = "level" in event ? String(event.level) : "";
