@@ -11,9 +11,9 @@ export interface DevicePrompt {
   interval: number;
 }
 
-export function parseChatFrame(raw: string): { kind: "welcome"; sessionId: string } | { kind: "keepalive" } | { kind: "reconnect"; url: string } | { kind: "chat"; line: ChatLine; broadcasterId: string } | { kind: "ignore" } {
+export function parseChatFrame(raw: string): { kind: "welcome"; sessionId: string; keepaliveSeconds: number } | { kind: "keepalive" } | { kind: "reconnect"; url: string } | { kind: "chat"; line: ChatLine; broadcasterId: string } | { kind: "ignore" } {
   const frame = parseEventSubEnvelope(raw);
-  if (frame.type === "welcome") return frame.sessionId ? { kind: "welcome", sessionId: frame.sessionId } : { kind: "ignore" };
+  if (frame.type === "welcome") return frame.sessionId ? { kind: "welcome", sessionId: frame.sessionId, keepaliveSeconds: frame.keepaliveSeconds } : { kind: "ignore" };
   if (frame.type === "keepalive") return { kind: "keepalive" };
   if (frame.type === "reconnect") return { kind: "reconnect", url: frame.url };
   if (frame.type === "notification" && frame.subscriptionType === "channel.chat.message") {
