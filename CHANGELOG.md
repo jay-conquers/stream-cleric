@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.30.0
+
+Dec 12, 2026. Settings gathers account setup on one page, Overlay is the home for what appears or plays on stream, alerts, channel points, and actions share one Events tab, and Bot splits into Commands, Automation, and Moderation.
+
 - On stream remembers the last page you opened there. Clicking On stream again returns to that page. A new install, and a settings file with no saved page, opens Overlay. That group used to open Channel points. The choice is `nav.onStream` in `settings.json`. An older name such as redeems is read as Events.
 - The stream title page is named Stream info. The timer page is named Sound timers. Saved tab ids, `sound-timers.json`, and old links stay the same.
 - Ask splits the old More section into What it says and How it runs. What it says holds the persona, variety, and the link to blocked words on Bot → Moderation. How it runs holds the provider, spend, limits, and the private log.
@@ -15,6 +19,7 @@
 - Run actions sits at the top of Events. The checkbox under Settings → Chat is gone. The saved on or off value is the same one.
 - Alerts can now cover a tip, Kicks, a milestone, stream start, and stream end, with the same picture, sound, spoken line, and chat reply as the other rows. Kick follows, subscriptions, and gifted subs stay on those rows, with Kick checked.
 - Spoken thank-yous and chat thank-yous for an event are set on that event's row. Lines and switches already saved are copied once. The old Speech thank-you list and the Bot "Thank viewers in chat" card are gone. An event does not thank twice.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.30.0`. An Intel Mac build is not produced.
 
 ## 0.29.0
 
