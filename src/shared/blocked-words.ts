@@ -33,10 +33,6 @@ export interface BlockedWordProjection {
 const WORD_MAX = 40;
 const LIST_MAX = 200;
 
-export function defaultSharedBlockedWords(): SharedBlockedWords {
-  return { words: [], bot: true, speech: true, ask: true, migrated: false };
-}
-
 export function blockedWordKey(word: string): string {
   return word.trim().toLowerCase().replace(/\s+/g, " ").slice(0, WORD_MAX);
 }

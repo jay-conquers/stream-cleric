@@ -5,6 +5,7 @@
 
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { readBodyBuffer } from "./http-body";
 import { Readable } from "node:stream";
 import path from "node:path";
 import { scrubPublicText } from "../shared/event-frame";
@@ -508,16 +509,10 @@ function newer(raw: unknown): boolean {
 }
 
 async function readBody(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size += buf.length;
-    if (size > 4096) return null;
-    chunks.push(buf);
-  }
+  const body = await readBodyBuffer(req, 4096);
+  if (!body) return null;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    return JSON.parse(body.toString("utf8")) as unknown;
   } catch {
     return null;
   }

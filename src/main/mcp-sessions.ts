@@ -6,6 +6,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { jsonObject } from "../shared/record";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import type { JSONRPCMessage, McpServer } from "@modelcontextprotocol/server";
@@ -246,19 +247,14 @@ function sessionHeader(req: IncomingMessage): string {
 
 function isInitialize(body: unknown): boolean {
   if (Array.isArray(body)) return body.some((item) => isInitialize(item));
-  const row = asRecord(body);
+  const row = jsonObject(body);
   return row?.method === "initialize";
 }
 
 function requestId(body: unknown): number | string | null {
-  const row = asRecord(body);
+  const row = jsonObject(body);
   if (!row) return null;
   return typeof row.id === "string" || typeof row.id === "number" ? row.id : null;
-}
-
-function asRecord(input: unknown): Record<string, unknown> | null {
-  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-  return input as Record<string, unknown>;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

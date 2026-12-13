@@ -1,4 +1,5 @@
 import { buildChimeWav, sniffAudio } from "../shared/chat-alert";
+import { routeAudioElement } from "./audio-route";
 import { chooseSinkRoute, sanitizeOutputDeviceId, type SinkRoute } from "../shared/audio-output";
 
 let context: AudioContext | null = null;
@@ -7,7 +8,6 @@ let custom: { path: string; buffer: AudioBuffer } | null = null;
 let chain: Promise<void> = Promise.resolve();
 
 type SinkContext = AudioContext & { setSinkId?: (sinkId: string) => Promise<void> };
-type SinkElement = HTMLAudioElement & { setSinkId?: (sinkId: string) => Promise<void> };
 
 /**
  * Plays the message chime only.
@@ -94,27 +94,12 @@ async function playElement(bytes: Uint8Array, volume: number, deviceId: string):
   audio.src = url;
   audio.volume = volume;
   try {
-    await routeElement(audio, deviceId);
+    await routeAudioElement(audio, deviceId);
     await audio.play();
     audio.addEventListener("ended", () => URL.revokeObjectURL(url), { once: true });
   } catch (err) {
     URL.revokeObjectURL(url);
     throw err;
-  }
-}
-
-async function routeElement(audio: HTMLAudioElement, deviceId: string): Promise<void> {
-  const setSinkId = (audio as SinkElement).setSinkId;
-  if (typeof setSinkId !== "function") return;
-  try {
-    await setSinkId.call(audio, deviceId);
-  } catch {
-    if (!deviceId) return;
-    try {
-      await setSinkId.call(audio, "");
-    } catch {
-      // Playback continues on the default output.
-    }
   }
 }
 

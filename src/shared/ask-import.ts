@@ -12,6 +12,7 @@ import {
   type AskRegular,
   type AskVariable,
 } from "./ask-ai";
+import { jsonObject } from "./record";
 
 export interface AskImportPreview {
   found: boolean;
@@ -276,11 +277,11 @@ function parseJson(text: string): { entries: Array<[string, unknown]>; found: bo
   } catch {
     return { entries: [], found: false, broken: true, extraUnknown: [] };
   }
-  const row = asRecord(parsed);
+  const row = jsonObject(parsed);
   if (!row) return { entries: [], found: false, broken: false, extraUnknown: [] };
   const wrapper = Object.keys(row).find((key) => key.toLowerCase() === "askjeeves");
   if (wrapper) {
-    const body = asRecord(row[wrapper]);
+    const body = jsonObject(row[wrapper]);
     if (!body) return { entries: [], found: false, broken: false, extraUnknown: [] };
     const extraUnknown = Object.keys(row).filter((key) => key !== wrapper);
     return { entries: Object.entries(body), found: true, broken: false, extraUnknown };
@@ -327,7 +328,7 @@ function regulars(value: unknown): AskRegular[] {
   const parsed = asJson(value);
   if (Array.isArray(parsed)) {
     return parsed.flatMap((item) => {
-      const row = asRecord(item);
+      const row = jsonObject(item);
       const name = scalar(row?.name);
       if (!name) return [];
       const aliases = Array.isArray(row?.aliases) ? tokens(row.aliases) : tokens(row?.aliases);
@@ -353,13 +354,13 @@ function gameNames(value: unknown): AskNameRow[] {
   const parsed = asJson(value);
   if (Array.isArray(parsed)) {
     return parsed.flatMap((item) => {
-      const row = asRecord(item);
+      const row = jsonObject(item);
       const from = scalar(row?.from);
       const to = scalar(row?.to);
       return from && to ? [{ from, to }] : [];
     });
   }
-  const record = asRecord(parsed);
+  const record = jsonObject(parsed);
   if (record) {
     return Object.entries(record).flatMap(([from, to]) => {
       const name = scalar(to);
@@ -450,7 +451,3 @@ function unquote(value: string): string {
   return value;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  return value as Record<string, unknown>;
-}

@@ -201,28 +201,16 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
       socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;
     }
-    const authorization = req.headers.authorization;
-    let authed = false;
-    if (typeof authorization === "string") {
-      const match = /^Bearer (.+)$/.exec(authorization);
-      if (!match || !secretsMatch(match[1] ?? "", secret)) {
-        socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
-        return;
-      }
-      authed = true;
-    }
     socket.write(
       `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acceptKey(key)}\r\n\r\n`,
     );
-    const client: Client = { socket, authed, buffer: Buffer.from(head), timer: null, closed: false, overSince: null };
+    // Authentication is in-band only: the client sends its auth frame after
+    // the upgrade and is dropped if it does not arrive in time. There is no
+    // Bearer-at-upgrade path; the desk's relay client never sent one.
+    const client: Client = { socket, authed: false, buffer: Buffer.from(head), timer: null, closed: false, overSince: null };
     clients.add(client);
-    if (!authed) {
-      client.timer = setTimeout(() => drop(client), AUTH_WAIT_MS);
-      client.timer.unref?.();
-    } else {
-      sendJson(client, { type: "ready" });
-      replayTips(client);
-    }
+    client.timer = setTimeout(() => drop(client), AUTH_WAIT_MS);
+    client.timer.unref?.();
     const consume = () => {
       if (client.closed) return;
       try {
@@ -416,7 +404,13 @@ function header(req: http.IncomingMessage, name: string): string {
 }
 
 function send(res: http.ServerResponse, status: number): void {
-  res.writeHead(status, { "Cache-Control": "no-store" });
+  // The bot's API sends these on every response; the relay's acks match it.
+  res.writeHead(status, {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+  });
   res.end();
 }
 

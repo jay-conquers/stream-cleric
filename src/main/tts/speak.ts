@@ -7,10 +7,6 @@ import { espeakArgs, piperArgs, readSpeakerMap, speakerIdForName, type BuiltinTt
 /** Which program wrote the wav that the overlay plays. `fallback` is espeak after Piper or the system voice failed. */
 export type SpeechProducer = "piper" | "system" | "espeak" | "fallback";
 
-export interface SpeechEngine {
-  speak(text: string, settings: BuiltinTtsSettings): Promise<{ wav: Buffer; engine: SpeechProducer } | { error: string }>;
-}
-
 /** A finished process. Success is an empty `error`. A missing key is not how success is reported. */
 export interface ProcessRun {
   error: string;

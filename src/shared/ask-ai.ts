@@ -8,6 +8,7 @@ import { brand } from "./brand";
 import { scrubPublicText } from "./event-frame";
 import { LIVE_VALUE_KEYS, type LiveValueKey } from "./live-snapshot";
 import { redact } from "./redact";
+import { jsonObject } from "./record";
 import { sanitizeEventText } from "./stream-event";
 import { clampInt, commandName } from "./values";
 
@@ -304,7 +305,7 @@ export function newAskProfile(id: string): AskProfile {
 /** A newer file is refused whole. Callers keep the bytes on disk. */
 export function normalizeAskFile(raw: unknown): AskFileRead {
   if (raw == null || raw === "") return { status: "ready", file: { v: ASK_FILE_VERSION, profiles: [] } };
-  const row = asRecord(raw);
+  const row = jsonObject(raw);
   if (!row) return { status: "ready", file: { v: ASK_FILE_VERSION, profiles: [] } };
   if ("v" in row && (typeof row.v !== "number" || !Number.isInteger(row.v) || row.v > ASK_FILE_VERSION)) {
     return { status: "newer", message: ASK_NEWER_MESSAGE };
@@ -471,12 +472,12 @@ export function limitAnswerWords(text: string, words: number): string {
 }
 
 export function readChatCompletion(body: unknown, answerWords: number): { text: string; usage: ProviderUsage; refusal: boolean } {
-  const row = asRecord(body);
-  const choice = asRecord(Array.isArray(row?.choices) ? row.choices[0] : null);
-  const message = asRecord(choice?.message);
+  const row = jsonObject(body);
+  const choice = jsonObject(Array.isArray(row?.choices) ? row.choices[0] : null);
+  const message = jsonObject(choice?.message);
   const content = typeof message?.content === "string" ? message.content : "";
-  const usageRow = asRecord(row?.usage);
-  const details = asRecord(usageRow?.completion_tokens_details);
+  const usageRow = jsonObject(row?.usage);
+  const details = jsonObject(usageRow?.completion_tokens_details);
   const usage: ProviderUsage = {
     promptTokens: count(usageRow?.prompt_tokens),
     completionTokens: count(usageRow?.completion_tokens),
@@ -680,7 +681,7 @@ function remember(memory: AskMemory, profileId: string, answer: string, count: n
 function isRefusal(body: Record<string, unknown> | null, choice: Record<string, unknown> | null): boolean {
   const finish = typeof choice?.finish_reason === "string" ? choice.finish_reason : "";
   if (finish === "refusal" || finish === "content_filter") return true;
-  const error = asRecord(body?.error);
+  const error = jsonObject(body?.error);
   const code = `${error?.code ?? ""} ${error?.type ?? ""}`;
   return /moderation|content_policy|content_filter/i.test(code);
 }
@@ -757,7 +758,7 @@ function userKey(chat: AskChatLine): string {
 }
 
 function normalizeProfile(raw: unknown): AskProfile | null {
-  const row = asRecord(stripSecrets(raw));
+  const row = jsonObject(stripSecrets(raw));
   if (!row) return null;
   const id = commandName(typeof row.id === "string" ? row.id : "");
   if (!id) return null;
@@ -819,7 +820,7 @@ function normalizeProfile(raw: unknown): AskProfile | null {
 }
 
 function stripSecrets(raw: unknown): unknown {
-  const row = asRecord(raw);
+  const row = jsonObject(raw);
   if (!row) return raw;
   const copy: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(row)) {
@@ -845,7 +846,7 @@ function nameRows(value: unknown): AskNameRow[] {
   if (!Array.isArray(value)) return [];
   const rows: AskNameRow[] = [];
   for (const item of value) {
-    const row = asRecord(item);
+    const row = jsonObject(item);
     const from = textOf(row?.from, 80);
     const to = textOf(row?.to, 80);
     if (from && to) rows.push({ from, to });
@@ -858,7 +859,7 @@ function regularsOf(value: unknown): AskRegular[] {
   if (!Array.isArray(value)) return [];
   const people: AskRegular[] = [];
   for (const item of value) {
-    const row = asRecord(item);
+    const row = jsonObject(item);
     const name = textOf(row?.name, 40);
     if (!name) continue;
     people.push({ name, aliases: stringList(row?.aliases, 10, 40) });
@@ -871,7 +872,7 @@ function variablesOf(value: unknown): AskVariable[] {
   if (!Array.isArray(value)) return [];
   const variables: AskVariable[] = [];
   for (const item of value) {
-    const row = asRecord(item);
+    const row = jsonObject(item);
     const key = textOf(row?.key, 40);
     if (!key) continue;
     const weight = typeof row?.weight === "number" && Number.isFinite(row.weight) ? Math.min(1, Math.max(0, row.weight)) : 0;
@@ -882,7 +883,7 @@ function variablesOf(value: unknown): AskVariable[] {
 }
 
 function pricesOf(value: unknown): AskPrices {
-  const row = asRecord(value);
+  const row = jsonObject(value);
   return {
     promptPerMillion: optionalNumber(row?.promptPerMillion),
     completionPerMillion: optionalNumber(row?.completionPerMillion),
@@ -928,7 +929,4 @@ function count(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  return value as Record<string, unknown>;
-}
+

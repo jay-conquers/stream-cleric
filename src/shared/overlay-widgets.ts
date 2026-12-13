@@ -30,7 +30,6 @@ export const LIBRARY_WIDGET_TYPES = [
 export type LibraryWidgetType = (typeof LIBRARY_WIDGET_TYPES)[number];
 
 export const EVENT_LIST_LIMIT = 25;
-export const DECORATIVE_VIDEO_CAP = 2;
 export const LAYOUT_IMAGE_BYTES = 4 * 1024 * 1024;
 export const LAYOUT_VIDEO_BYTES = 12 * 1024 * 1024;
 export const LAYOUT_AUDIO_BYTES = 5 * 1024 * 1024;

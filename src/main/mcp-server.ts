@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { readBodyBuffer } from "./http-body";
+import { jsonObject } from "../shared/record";
 import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -196,8 +198,8 @@ export function createMcpRouteHandler(options: {
     }
     let parsed: unknown;
     if (method !== "GET" && method !== "HEAD") {
-      const body = await readBody(req);
-      if (body === "too-big") {
+      const body = await readBodyBuffer(req, MCP_BODY_MAX);
+      if (body === null) {
         sendJson(res, 413, {});
         return;
       }
@@ -432,10 +434,10 @@ async function dispatch(desk: McpReadDesk, call: McpCall): Promise<unknown> {
 
 function publicResult(call: McpCall, value: unknown): unknown {
   if (call.tool === "chat_send") {
-    const results = Array.isArray(asRecord(value)?.results) ? asRecord(value)?.results as unknown[] : [];
+    const results = Array.isArray(jsonObject(value)?.results) ? jsonObject(value)?.results as unknown[] : [];
     return {
       results: results.map((item) => {
-        const row = asRecord(item);
+        const row = jsonObject(item);
         return {
           platform: typeof row?.platform === "string" ? row.platform : "",
           posted: row?.posted === true,
@@ -445,15 +447,15 @@ function publicResult(call: McpCall, value: unknown): unknown {
     };
   }
   if (call.tool === "layout_show") {
-    const row = asRecord(value);
+    const row = jsonObject(value);
     const showing = typeof row?.showingId === "string" ? row.showingId : typeof row?.activeId === "string" ? row.activeId : "";
     return { showingId: showing };
   }
   if (call.tool === "stream_update") {
-    const results = Array.isArray(asRecord(value)?.results) ? asRecord(value)?.results as unknown[] : [];
+    const results = Array.isArray(jsonObject(value)?.results) ? jsonObject(value)?.results as unknown[] : [];
     return {
       results: results.map((item) => {
-        const row = asRecord(item);
+        const row = jsonObject(item);
         return {
           platform: typeof row?.platform === "string" ? row.platform : "",
           ok: row?.ok === true,
@@ -510,12 +512,12 @@ function countedBucket(token: McpTokenRecord, method: string, name: string): "re
 }
 
 function rpcCall(body: unknown): { id: number | string | null; method: string; name: string; args: unknown } | null {
-  const row = asRecord(body);
+  const row = jsonObject(body);
   if (!row || typeof row.method !== "string") return null;
   const id = typeof row.id === "string" || typeof row.id === "number" ? row.id : null;
   if (row.method === "resources/read") return { id, method: row.method, name: "read", args: {} };
   if (row.method !== "tools/call") return null;
-  const params = asRecord(row.params);
+  const params = jsonObject(row.params);
   const name = typeof params?.name === "string" ? params.name : "";
   return { id, method: row.method, name, args: params?.arguments ?? {} };
 }
@@ -553,20 +555,6 @@ function fail(message: string): ToolResult {
   return { content: [{ type: "text", text: message }], isError: true };
 }
 
-async function readBody(req: IncomingMessage): Promise<Buffer | "too-big"> {
-  const declared = Number(req.headers["content-length"]);
-  if (Number.isFinite(declared) && declared > MCP_BODY_MAX) return "too-big";
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size += buf.length;
-    if (size > MCP_BODY_MAX) return "too-big";
-    chunks.push(buf);
-  }
-  return Buffer.concat(chunks);
-}
-
 function bearer(header: string): string {
   const match = /^Bearer\s+(\S+)\s*$/i.exec(header);
   return match?.[1] ?? "";
@@ -602,12 +590,11 @@ function sendJson(res: ServerResponse, status: number, body: unknown, extra: Rec
     "Content-Length": Buffer.byteLength(payload),
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
+    // The bot's API sends these on every response; the desk's APIs match it.
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
     ...extra,
   });
   res.end(payload);
 }
 
-function asRecord(input: unknown): Record<string, unknown> | null {
-  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-  return input as Record<string, unknown>;
-}

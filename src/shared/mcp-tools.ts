@@ -4,6 +4,7 @@
  */
 
 import { scrubPublicText } from "./event-frame";
+import { jsonObject } from "./record";
 import { isLiveValueKey, type LiveValueKey } from "./live-snapshot";
 import { MCP_RECENT_CAP, type McpStatus, type McpStatusPlatform } from "./mcp";
 
@@ -150,21 +151,21 @@ export interface McpBotState {
 }
 
 export function redactStatus(input: unknown): McpStatus {
-  const row = asRecord(input);
-  const platforms = asRecord(row?.platforms);
+  const row = jsonObject(input);
+  const platforms = jsonObject(row?.platforms);
   return {
     platforms: {
       twitch: platformOf(platforms?.twitch),
       youtube: platformOf(platforms?.youtube),
       kick: platformOf(platforms?.kick),
     },
-    obs: { connected: asRecord(row?.obs)?.connected === true },
-    bot: { placement: asRecord(row?.bot)?.placement === "remote" ? "remote" : "in-process" },
+    obs: { connected: jsonObject(row?.obs)?.connected === true },
+    bot: { placement: jsonObject(row?.bot)?.placement === "remote" ? "remote" : "in-process" },
   };
 }
 
 export function redactLiveValues(input: unknown): Partial<Record<LiveValueKey, string>> {
-  const row = asRecord(input);
+  const row = jsonObject(input);
   if (!row) return {};
   const out: Partial<Record<LiveValueKey, string>> = {};
   for (const [key, value] of Object.entries(row)) {
@@ -184,7 +185,7 @@ export function redactChat(input: unknown): McpChatLine[] {
   const rows = Array.isArray(input) ? input : [];
   const kept: McpChatLine[] = [];
   for (const item of rows) {
-    const row = asRecord(item);
+    const row = jsonObject(item);
     if (!row || row.deskOnly === true) continue;
     kept.push({
       id: text(row.id, 180),
@@ -201,14 +202,14 @@ export function redactLayouts(input: unknown): McpLayouts {
   const file = layoutFile(input);
   const activeId = text(file?.activeId, 80);
   const layouts = arrayOf(file?.layouts).flatMap((item) => {
-    const row = asRecord(item);
+    const row = jsonObject(item);
     if (!row) return [];
     const id = text(row.id, 80);
     if (!id) return [];
     return [{ id, name: scrubPublicText(text(row.name, 80), 80), showing: id === activeId }];
   });
-  const scenes = arrayOf(asRecord(file?.scenes)?.map).flatMap((item) => {
-    const row = asRecord(item);
+  const scenes = arrayOf(jsonObject(file?.scenes)?.map).flatMap((item) => {
+    const row = jsonObject(item);
     if (!row) return [];
     const sceneName = scrubPublicText(text(row.sceneName, 80), 80);
     const layoutId = text(row.layoutId, 80);
@@ -219,13 +220,13 @@ export function redactLayouts(input: unknown): McpLayouts {
 }
 
 export function redactActions(input: unknown): McpActionRow[] {
-  return arrayOf(asRecord(input)?.rules).flatMap((item) => {
-    const row = asRecord(item);
+  return arrayOf(jsonObject(input)?.rules).flatMap((item) => {
+    const row = jsonObject(item);
     if (!row) return [];
     const id = text(row.id, 80);
     if (!id) return [];
     const steps = arrayOf(row.steps).flatMap((step) => {
-      const kind = text(asRecord(step)?.type, 40);
+      const kind = text(jsonObject(step)?.type, 40);
       return kind ? [kind] : [];
     });
     return [{
@@ -243,11 +244,11 @@ export function redactActions(input: unknown): McpActionRow[] {
 
 export function redactRedeems(input: unknown): McpRedeemRow[] {
   return arrayOf(input).flatMap((item) => {
-    const row = asRecord(item);
+    const row = jsonObject(item);
     if (!row) return [];
     const id = text(row.id, 80);
     if (!id) return [];
-    const mapping = asRecord(row.mapping);
+    const mapping = jsonObject(row.mapping);
     const action = text(mapping?.action, 20);
     return [{
       id,
@@ -261,7 +262,7 @@ export function redactRedeems(input: unknown): McpRedeemRow[] {
 
 export function redactSoundTimers(input: unknown): McpSoundTimerRow[] {
   return arrayOf(input).flatMap((item) => {
-    const row = asRecord(item);
+    const row = jsonObject(item);
     if (!row) return [];
     const id = text(row.id, 80);
     if (!id) return [];
@@ -276,8 +277,8 @@ export function redactSoundTimers(input: unknown): McpSoundTimerRow[] {
 }
 
 export function redactTts(input: unknown): McpTtsStatus {
-  const row = asRecord(input);
-  const state = asRecord(row?.state);
+  const row = jsonObject(input);
+  const state = jsonObject(row?.state);
   const mode = row?.mode === "external" ? "external" : "builtin";
   const paused = row?.paused === true || state?.paused === true;
   let queueLength = numberOf(row?.queueLength);
@@ -290,9 +291,9 @@ export function redactTts(input: unknown): McpTtsStatus {
 }
 
 export function redactBot(input: unknown): McpBotState {
-  const row = asRecord(input);
+  const row = jsonObject(input);
   const commands = arrayOf(row?.commands).flatMap((item) => {
-    const command = asRecord(item);
+    const command = jsonObject(item);
     if (!command) return [];
     const name = scrubPublicText(text(command.name, 80), 80);
     if (!name) return [];
@@ -304,7 +305,7 @@ export function redactBot(input: unknown): McpBotState {
     }];
   });
   const timers = arrayOf(row?.timers).flatMap((item) => {
-    const timer = asRecord(item);
+    const timer = jsonObject(item);
     if (!timer) return [];
     const name = scrubPublicText(text(timer.name, 80), 80);
     if (!name) return [];
@@ -314,7 +315,7 @@ export function redactBot(input: unknown): McpBotState {
 }
 
 function platformOf(input: unknown): McpStatusPlatform {
-  const row = asRecord(input);
+  const row = jsonObject(input);
   const login = row?.login;
   return {
     enabled: row?.enabled === true,
@@ -325,16 +326,11 @@ function platformOf(input: unknown): McpStatusPlatform {
 }
 
 function layoutFile(input: unknown): Record<string, unknown> | null {
-  const row = asRecord(input);
+  const row = jsonObject(input);
   if (!row) return null;
   if (row.status === "missing" || row.status === "refused") return null;
-  if (row.status === "ready") return asRecord(row.file);
+  if (row.status === "ready") return jsonObject(row.file);
   return row;
-}
-
-function asRecord(input: unknown): Record<string, unknown> | null {
-  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-  return input as Record<string, unknown>;
 }
 
 function arrayOf(input: unknown): unknown[] {

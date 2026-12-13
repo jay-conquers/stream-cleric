@@ -13,7 +13,7 @@
     "dev": "node scripts/dev.mjs",
     "typecheck": "tsc --noEmit",
     "typecheck:packages": "tsc --noEmit -p tsconfig.packages.json",
-    "lint": "oxlint",
+    "lint": "oxlint --max-warnings 136",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "build": "node scripts/build.mjs",

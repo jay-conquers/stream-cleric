@@ -5,6 +5,7 @@
  */
 
 import { alertClipKind } from "./alert-media";
+import { expandPlaceholders } from "./placeholders";
 import { clampInt } from "./values";
 import type { ThanksSettings, ThankKind } from "./bot-model";
 import { amountAllows, type BuiltinTtsSettings } from "./tts-builtin";
@@ -566,29 +567,7 @@ function valuesFor(event: StreamEvent): Record<(typeof PLACEHOLDERS)[number], st
 
 /** Insert placeholders once. Viewer text is not scanned again. */
 export function fillAlertTemplate(template: string, event: StreamEvent): string {
-  const values = valuesFor(event);
-  let out = "";
-  for (let i = 0; i < template.length && [...out].length < 400; ) {
-    if (template[i] !== "{") {
-      out += template[i];
-      i += 1;
-      continue;
-    }
-    const end = template.indexOf("}", i + 1);
-    if (end === -1) {
-      out += template[i];
-      i += 1;
-      continue;
-    }
-    const name = template.slice(i + 1, end);
-    if (PLACEHOLDERS.includes(name as (typeof PLACEHOLDERS)[number])) {
-      out += values[name as (typeof PLACEHOLDERS)[number]];
-      i = end + 1;
-      continue;
-    }
-    out += template.slice(i, end + 1);
-    i = end + 1;
-  }
+  const out = expandPlaceholders(template, PLACEHOLDERS, valuesFor(event), 400);
   return sanitizeEventText(out, 400).replace(/\s+/g, " ").trim();
 }
 

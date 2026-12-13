@@ -16,8 +16,8 @@ import {
   type RegistryUpdate,
   type WidgetRegistry,
 } from "../shared/widget-registry";
-import { WIDGET_ZIP_BYTES, httpsUrlProblem } from "../shared/widget-package";
-import { downloadPackage, fetchPackage, type PackageFetcher } from "./widget-packages";
+import { WIDGET_ZIP_BYTES } from "../shared/widget-package";
+import { downloadBytes, downloadPackage, fetchPackage, type PackageFetcher } from "./widget-packages";
 
 export const REGISTRY_INDEX_BYTES = 256 * 1024;
 
@@ -100,25 +100,5 @@ export function defaultRegistryFetcher(): PackageFetcher {
 }
 
 export async function downloadHttps(url: string, limit: number, fetcher: PackageFetcher): Promise<Uint8Array> {
-  const problem = httpsUrlProblem(url);
-  if (problem) throw new Error(problem);
-  let current = url;
-  let redirects = 0;
-  for (;;) {
-    const response = await fetcher(current);
-    if (response.status >= 300 && response.status < 400) {
-      redirects += 1;
-      if (redirects > 1) throw new Error("That download redirected more than once.");
-      const next = response.location ? new URL(response.location, current).href : "";
-      const nextProblem = httpsUrlProblem(next);
-      if (nextProblem) throw new Error(nextProblem);
-      current = next;
-      continue;
-    }
-    if (response.status !== 200) throw new Error(`That download returned ${response.status}.`);
-    if (response.body.byteLength > limit) {
-      throw new Error(`That download is ${response.body.byteLength} bytes. The limit is ${limit} bytes.`);
-    }
-    return response.body;
-  }
+  return downloadBytes(url, limit, fetcher);
 }
