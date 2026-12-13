@@ -198,12 +198,17 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       req.destroy();
       return;
     }
-    const body = method === "GET" ? {} : await readBody(req, bodyLimit);
-    if (body === "too-big") {
+    const parsedBody: BodyResult = method === "GET" ? { ok: true, value: {} } : await readBody(req, bodyLimit);
+    if (!parsedBody.ok && parsedBody.reason === "too-big") {
       if (!res.writableEnded) sendJson(res, 413, { error: "Request body is too large." });
       req.destroy();
       return;
     }
+    if (!parsedBody.ok) {
+      sendJson(res, 400, { error: "invalid JSON" });
+      return;
+    }
+    const body = parsedBody.value;
     if (method === "POST" && apiPath(url, "login")) {
       if (ownerOnly()) return;
       await service.startLogin();
@@ -482,7 +487,14 @@ function overLimit(req: http.IncomingMessage, limit: number): boolean {
   return !Number.isFinite(length) || length < 0 || length > limit;
 }
 
-function readBody(req: http.IncomingMessage, limit: number): Promise<Record<string, unknown> | "too-big"> {
+type BodyResult = { ok: true; value: Record<string, unknown> } | { ok: false; reason: "too-big" | "invalid" };
+
+/**
+ * An empty body is a valid `{}`. A body that is not a JSON object is not:
+ * the route answers 400 instead of running the handler on an empty object,
+ * so a truncated import fails loudly instead of importing nothing with a 200.
+ */
+function readBody(req: http.IncomingMessage, limit: number): Promise<BodyResult> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -492,7 +504,7 @@ function readBody(req: http.IncomingMessage, limit: number): Promise<Record<stri
       size += chunk.length;
       if (size > limit) {
         failed = true;
-        resolve("too-big");
+        resolve({ ok: false, reason: "too-big" });
         req.pause();
         return;
       }
@@ -501,18 +513,22 @@ function readBody(req: http.IncomingMessage, limit: number): Promise<Record<stri
     req.on("end", () => {
       if (failed) return;
       if (chunks.length === 0) {
-        resolve({});
+        resolve({ ok: true, value: {} });
         return;
       }
       try {
         const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
-        resolve(parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {});
+        resolve(
+          parsed && typeof parsed === "object" && !Array.isArray(parsed)
+            ? { ok: true, value: parsed as Record<string, unknown> }
+            : { ok: false, reason: "invalid" },
+        );
       } catch {
-        resolve({});
+        resolve({ ok: false, reason: "invalid" });
       }
     });
     req.on("error", () => {
-      if (!failed) resolve({});
+      if (!failed) resolve({ ok: true, value: {} });
     });
   });
 }
