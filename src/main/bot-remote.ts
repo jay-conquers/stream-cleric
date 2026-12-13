@@ -138,12 +138,50 @@ export class RemoteBot {
     } catch {
       throw new Error(`Can't reach the bot server at ${this.origin}.`);
     }
-    const json = (await response.json().catch(() => ({}))) as { error?: string };
+    const text = await readCapped(response);
+    let json: unknown = {};
+    try {
+      json = JSON.parse(text) as unknown;
+    } catch {
+      json = {};
+    }
+    const errorField = json && typeof json === "object" ? (json as { error?: unknown }).error : undefined;
     if (response.status === 401) throw new Error("The bot server rejected the admin token.");
     if (response.status === 429 && pathname === "/api/action-say") throw new Error("rate");
-    if (!response.ok) throw new Error(typeof json.error === "string" ? json.error : `The bot server returned HTTP ${response.status}.`);
+    if (!response.ok) throw new Error(typeof errorField === "string" ? errorField : `The bot server returned HTTP ${response.status}.`);
     return json;
   }
+}
+
+/** A snapshot is small. Anything past this is a broken or hostile server, not a bot. */
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Reads a response body with a hard cap, so a server cannot make the desk
+ * buffer and parse an unbounded body. The declared length is refused up
+ * front; a streamed body is cut off the moment it passes the cap.
+ */
+async function readCapped(response: Response): Promise<string> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
+    throw new Error("The bot sent back more than this desk will read.");
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_RESPONSE_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error("The bot sent back more than this desk will read.");
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
 }
 
 /**
@@ -156,6 +194,38 @@ export function isBotSnapshot(value: unknown): value is BotSnapshot {
   const row = value as Record<string, unknown>;
   const record = (item: unknown): boolean => Boolean(item) && typeof item === "object" && !Array.isArray(item);
   const prompt = (item: unknown): boolean => item === null || record(item);
+  const fields = (item: unknown): Record<string, unknown> => item as Record<string, unknown>;
+  // The elements are checked too: the renderer dereferences these fields,
+  // so a type-confused element must fail here rather than arrive as a cast.
+  const command = (item: unknown): boolean =>
+    record(item) &&
+    typeof fields(item).id === "string" &&
+    typeof fields(item).name === "string" &&
+    typeof fields(item).response === "string" &&
+    typeof fields(item).enabled === "boolean" &&
+    typeof fields(item).count === "number";
+  const timer = (item: unknown): boolean =>
+    record(item) &&
+    typeof fields(item).id === "string" &&
+    typeof fields(item).name === "string" &&
+    typeof fields(item).message === "string" &&
+    typeof fields(item).enabled === "boolean" &&
+    Array.isArray(fields(item).messages) &&
+    (fields(item).messages as unknown[]).every((line) => typeof line === "string");
+  const hook = (item: unknown): boolean =>
+    record(item) &&
+    typeof fields(item).id === "string" &&
+    typeof fields(item).name === "string" &&
+    typeof fields(item).trigger === "string" &&
+    typeof fields(item).url === "string" &&
+    typeof fields(item).enabled === "boolean";
+  const logEntry = (item: unknown): boolean =>
+    record(item) &&
+    typeof fields(item).t === "number" &&
+    typeof fields(item).action === "string" &&
+    typeof fields(item).user === "string" &&
+    typeof fields(item).text === "string" &&
+    typeof fields(item).by === "string";
   return (
     typeof row.connected === "boolean" &&
     typeof row.status === "string" &&
@@ -166,13 +236,17 @@ export function isBotSnapshot(value: unknown): value is BotSnapshot {
     typeof row.redirectUri === "string" &&
     prompt(row.login) &&
     Array.isArray(row.commands) &&
+    row.commands.every(command) &&
     Array.isArray(row.timers) &&
+    row.timers.every(timer) &&
     record(row.filters) &&
     Array.isArray(row.quotes) &&
     record(row.thanks) &&
     record(row.shoutout) &&
     Array.isArray(row.hooks) &&
+    row.hooks.every(hook) &&
     Array.isArray(row.log) &&
+    row.log.every(logEntry) &&
     typeof row.seJwtSet === "boolean" &&
     Array.isArray(row.platforms) &&
     prompt(row.youtubeLogin) &&
