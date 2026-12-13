@@ -146,6 +146,12 @@ class FakeRelaySocket {
     for (const listener of this.listeners.get("open") ?? []) listener({});
   }
 
+  /** The relay or the network dropped the socket. */
+  drop(): void {
+    this.closed = true;
+    for (const listener of this.listeners.get("close") ?? []) listener({});
+  }
+
   receive(frame: unknown): void {
     const data = JSON.stringify(frame);
     for (const listener of this.listeners.get("message") ?? []) listener({ data });
@@ -232,5 +238,92 @@ describe("Kick identity poll", () => {
 
     expect(liveLines).toEqual([{ live: false, title: "Before" }]);
     expect(connection.snapshot()).toMatchObject({ state: "idle", live: false, title: "Before" });
+  });
+});
+
+describe("Kick reconnect backoff", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("retries a failing connect at 1s, 2s, 4s … capped at 30s, and restarts at 1s after a ready relay", async () => {
+    vi.useFakeTimers();
+    FakeRelaySocket.instances = [];
+    vi.stubGlobal("WebSocket", FakeRelaySocket);
+
+    let failIdentity = true;
+    let userCalls = 0;
+    const fetchImpl: typeof fetch = async (input) => {
+      const where = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (where.includes("/public/v1/users")) {
+        userCalls += 1;
+        if (failIdentity) return json({ message: "down" }, 500);
+        return json({ data: [{ user_id: 7, name: "Cleric" }] });
+      }
+      if (where.includes("/public/v1/channels")) {
+        return json({
+          data: [
+            {
+              broadcaster_user_id: 7,
+              slug: "cleric",
+              stream_title: "Live",
+              category: { id: 1, name: "Games" },
+              stream: { is_live: false, viewer_count: 0, start_time: "" },
+            },
+          ],
+        });
+      }
+      if (where.includes("/events/subscriptions")) {
+        return json({
+          data: [
+            { id: "sub-chat", event: "chat.message.sent" },
+            { id: "sub-live", event: "livestream.status.updated" },
+            { id: "sub-mod", event: "moderation.banned" },
+          ],
+        });
+      }
+      return json({}, 500);
+    };
+    const connection = new KickConnection({
+      fetchImpl,
+      client: () => ({ clientId: "client12345", clientSecret: "secret-value" }),
+      tokens: () => ({ ...staleTokens, accessToken: "kick-access-fresh", expiresAt: Date.now() + 3_600_000 }),
+      saveTokens: () => undefined,
+      clearTokens: () => undefined,
+      relayUrl: () => "wss://relay.example.test",
+      relaySecret: () => "relay-secret-123456",
+    });
+
+    await connection.open();
+    expect(userCalls).toBe(1);
+
+    // Each failed connect schedules the next at twice the previous wait.
+    const waits = [1000, 2000, 4000, 8000, 16000, 30000, 30000];
+    for (const wait of waits) {
+      const before = userCalls;
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(userCalls).toBe(before);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(userCalls).toBe(before + 1);
+    }
+
+    // A connect that reaches a ready relay resets the backoff.
+    failIdentity = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    const socket = FakeRelaySocket.instances[FakeRelaySocket.instances.length - 1];
+    expect(socket).toBeDefined();
+    socket?.open();
+    socket?.receive({ type: "ready" });
+    expect(connection.snapshot().state).toBe("connected");
+
+    socket?.drop();
+    const socketsBefore = FakeRelaySocket.instances.length;
+    await vi.advanceTimersByTimeAsync(999);
+    expect(FakeRelaySocket.instances.length).toBe(socketsBefore);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeRelaySocket.instances.length).toBe(socketsBefore + 1);
+
+    await connection.close();
   });
 });
