@@ -29,6 +29,7 @@ export function EventAlertsView({
   overlay?: AlertOverlayStatus | null;
 }) {
   const [drafts, setDrafts] = useState(screen.alerts);
+  const [showAll, setShowAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [fetched, setFetched] = useState<AlertOverlayStatus | null>(null);
@@ -90,19 +91,35 @@ export function EventAlertsView({
     if (persist) void save(next);
   }
 
+  // First run: every alert off. A wall of collapsed "(off)" rows buries the
+  // one fact that matters, so show a compact empty state until the user
+  // turns an alert on or asks for the full list.
+  const anyEnabled = drafts.some((alert) => alert.enabled);
+  const listShown = anyEnabled || showAll;
+
   return (
     <section className="panel">
       <h2>Alerts</h2>
-      <p className="form-note">
-        Each event can show a picture or video, play a sound, be read aloud, and post a chat reply. Alerts and other speech take turns, so they do not talk over each other. The spoken line starts with the alert. The next alert waits until both are finished. Channel-point reward videos stay on Channel points. The on-screen words use the Alerts font from the Overlay page. Nothing here ships with art or a sound.
-      </p>
+      {listShown ? (
+        <p className="form-note">
+          Each event can show a picture or video, play a sound, be read aloud, and post a chat reply. Alerts and other speech take turns, so they do not talk over each other. The spoken line starts with the alert. The next alert waits until both are finished. Channel-point reward videos stay on Channel points. The on-screen words use the Alerts font from the Overlay page. Nothing here ships with art or a sound.
+        </p>
+      ) : null}
       <p className={statusClass} data-testid="alert-overlay-status" role="status">{alertOverlayLabel(live)}</p>
       {live && !live.connected ? (
         <p className="form-note" data-testid="alert-overlay-help">The OBS browser source is not connected. Refresh that source, then send a test alert.</p>
       ) : null}
       {needsLogin ? <p className="form-error">Log in again under Settings so Hype Train, goal, and charity alerts can arrive. Chat still works.</p> : null}
       {error ? <p ref={errorRef} className="form-error" role="alert" data-testid="alert-test-error">{error}</p> : null}
-      {drafts.map((alert) => (
+      {!listShown ? (
+        <div className="alerts-empty" data-testid="alerts-empty">
+          <p>Alerts are off. Turn one on to show it on stream.</p>
+          <button type="button" className="ghost" data-testid="alerts-show-all" onClick={() => setShowAll(true)}>
+            Show all alerts
+          </button>
+        </div>
+      ) : null}
+      {listShown ? drafts.map((alert) => (
         <details key={alert.kind} className="more-disclosure">
           <summary>{ALERT_KIND_LABELS[alert.kind]}{alert.enabled ? "" : " (off)"}</summary>
           <CheckRow checked={alert.enabled} disabled={busy} onChange={(enabled) => patch(alert.kind, { enabled }, true)}>
@@ -213,7 +230,7 @@ export function EventAlertsView({
             </button>
           </div>
         </details>
-      ))}
+      )) : null}
     </section>
   );
 
