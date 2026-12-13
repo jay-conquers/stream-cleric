@@ -16,9 +16,9 @@
     "lint": "oxlint",
     "test": "vitest run",
     "build": "node scripts/build.mjs",
-    "build:appimage": "npm run build && electron-builder --linux AppImage --publish never",
-    "build:win": "npm run build && electron-builder --win nsis --publish never",
-    "build:mac": "npm run build && electron-builder --mac dmg --publish never",
+    "build:appimage": "./scripts/build-appimage.sh",
+    "build:win": "npm run build && electron-builder --win nsis --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric",
+    "build:mac": "npm run build && electron-builder --mac dmg --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric",
     "start": "electron ."
   },
   "dependencies": {

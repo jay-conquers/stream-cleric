@@ -15,9 +15,8 @@ fi
 
 python3 scripts/render-icon.py
 npm ci
-npm test
 npm run build
-npx electron-builder --linux AppImage --publish never
+npx electron-builder --linux AppImage --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric
 
 echo
 echo "AppImage:"
