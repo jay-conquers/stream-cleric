@@ -2,7 +2,8 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { brand, readBrandEnv } from "../../../src/shared/brand.ts";
 import { secretsMatch } from "../../../src/shared/kick/signature.ts";
-import { redact } from "../../../src/shared/redact.ts";
+import { redact, redactError } from "../../../src/shared/redact.ts";
+import { DomainError } from "./errors.ts";
 import { classifyIp } from "./hook-guard.ts";
 import { PORTAL_SCOPES } from "./model.ts";
 import { portalPage } from "./portal-page.ts";
@@ -31,6 +32,8 @@ export interface HttpOptions {
   now?: () => number;
   /** When set, portal logins survive a restart. The file stores hashes, not cookie ids. */
   sessionFile?: string;
+  /** Receives the redacted detail of an unexpected failure, which the caller never sees. */
+  logError?: (message: string) => void;
 }
 
 
@@ -50,8 +53,20 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
   const server = http.createServer((req, res) => {
     void handle(req, res).catch((err) => {
       if (res.writableEnded) return;
-      const status = errorStatus(err);
-      sendJson(res, status, { error: status === 413 ? "Request body is too large." : publicError(err) });
+      if (err instanceof DomainError) {
+        // A sentence the bot wrote for its caller, with its status.
+        sendJson(res, err.statusCode, { error: redact(err.message) });
+        return;
+      }
+      if (errorStatus(err) === 413) {
+        sendJson(res, 413, { error: "Request body is too large." });
+        return;
+      }
+      // Anything else is internal — a path, an upstream body, a host name.
+      // The caller gets the generic sentence; the redacted detail goes to
+      // the server log, where the operator can still find it.
+      options.logError?.(`bot request failed: ${redactError(err)}`);
+      sendJson(res, 500, { error: "Bot request failed." });
     });
   });
   server.requestTimeout = 30_000;
@@ -392,17 +407,17 @@ async function finishPortalLogin(service: BotService, clientId: string, verifier
       ...(twitchClientSecret() ? { client_secret: twitchClientSecret() } : {}),
     }),
   });
-  if (!tokenRes.ok) throw new Error("Twitch did not finish the portal login.");
+  if (!tokenRes.ok) throw new DomainError("Twitch did not finish the portal login.", 502);
   const tokenJson = (await tokenRes.json()) as { access_token?: string };
-  if (!tokenJson.access_token) throw new Error("Twitch did not finish the portal login.");
+  if (!tokenJson.access_token) throw new DomainError("Twitch did not finish the portal login.", 502);
   const headers = { "Client-Id": clientId, Authorization: `Bearer ${tokenJson.access_token}` };
   const userRes = await fetchImpl("https://api.twitch.tv/helix/users", { headers });
-  if (!userRes.ok) throw new Error("Twitch did not identify that login.");
+  if (!userRes.ok) throw new DomainError("Twitch did not identify that login.", 502);
   const user = ((await userRes.json()) as { data?: { id?: string; login?: string }[] }).data?.[0];
-  if (!user?.id || !user.login) throw new Error("Twitch did not identify that login.");
+  if (!user?.id || !user.login) throw new DomainError("Twitch did not identify that login.", 502);
   const identified = { id: user.id, login: user.login };
   const allowed = identified.id === snap.broadcasterId || identified.login.toLowerCase() === snap.channelLogin.toLowerCase() || (await moderates(fetchImpl, headers, identified.id, snap));
-  if (!allowed) throw new Error("That Twitch account is not a moderator of this channel.");
+  if (!allowed) throw new DomainError("That Twitch account is not a moderator of this channel.", 403);
   return { userId: identified.id, login: identified.login, role: portalRole(identified, snap), expiresAt: 0 };
 }
 
@@ -592,11 +607,6 @@ function text(value: unknown): string {
 function errorStatus(err: unknown): number {
   if (err && typeof err === "object" && "statusCode" in err && (err as { statusCode?: number }).statusCode === 413) return 413;
   return 500;
-}
-
-function publicError(err: unknown): string {
-  if (!(err instanceof Error) || !err.message) return "Bot request failed.";
-  return redact(err.message);
 }
 
 function portalCsp(): string {

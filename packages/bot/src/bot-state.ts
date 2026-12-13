@@ -5,6 +5,7 @@ import { PlatformRegistry } from "../../../src/shared/platform/registry.ts";
 import { refreshYoutubeAccessToken, youtubeRefreshClient, type YoutubeOAuthClient } from "../../../src/shared/platform/youtube-oauth.ts";
 import type { NormalizedChatMessage } from "../../../src/shared/platform/types.ts";
 import { detectLive } from "../../../src/shared/youtube/page-reader.ts";
+import { DomainError } from "./errors.ts";
 import type { SentLine } from "./chat-hook.ts";
 import { emptyMemory, type BotFile, type ModLogEntry } from "./model.ts";
 import type { GiftHold } from "./thanks.ts";
@@ -164,7 +165,7 @@ export class BotState {
   /** Remember the desk's choice before the first connect, without opening sockets yet. */
   rememberEnabledPlatforms(ids: readonly string[]): Promise<void> {
     const enabled = normalizeEnabledIds(ids);
-    if (enabled.length === 0) throw new Error("Choose at least one platform.");
+    if (enabled.length === 0) throw new DomainError("Choose at least one platform.");
     this.enabledPlatforms = enabled;
     return this.store.saveEnabledPlatforms(enabled);
   }
@@ -175,7 +176,7 @@ export class BotState {
    */
   async setEnabledPlatforms(ids: readonly string[]): Promise<void> {
     const enabled = normalizeEnabledIds(ids);
-    if (enabled.length === 0) throw new Error("Choose at least one platform.");
+    if (enabled.length === 0) throw new DomainError("Choose at least one platform.");
     const previous = this.enabledPlatforms;
     const same =
       previous !== null && previous.length === enabled.length && previous.every((id, index) => id === enabled[index]);
@@ -193,7 +194,7 @@ export class BotState {
 
   protected async accessToken(): Promise<string> {
     const tokens = this.activeTwitch();
-    if (!tokens) throw new Error("Log in the bot account first.");
+    if (!tokens) throw new DomainError("Log in the bot account first.");
     if (tokens.expiresAt - Date.now() > 30 * 60 * 1000) return tokens.accessToken;
     const response = await this.fetchImpl()("https://id.twitch.tv/oauth2/token", {
       method: "POST",
@@ -202,10 +203,10 @@ export class BotState {
     });
     if (!response.ok) {
       if (this.file.accounts.twitch !== "channel") this.logout();
-      throw new Error("Bot session expired. Log in again.");
+      throw new DomainError("Bot session expired. Log in again.", 502);
     }
     const json = (await response.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
-    if (!json.access_token || !json.refresh_token) throw new Error("Twitch did not refresh the bot session.");
+    if (!json.access_token || !json.refresh_token) throw new DomainError("Twitch did not refresh the bot session.", 502);
     const next = { ...tokens, accessToken: json.access_token, refreshToken: json.refresh_token, expiresAt: Date.now() + (json.expires_in ?? 3600) * 1000 };
     await this.saveActiveTwitch(next);
     return next.accessToken;
@@ -214,7 +215,7 @@ export class BotState {
 
   protected async youtubeAccessToken(): Promise<string> {
     const tokens = this.youtubeSession();
-    if (!tokens) throw new Error("Connect a YouTube account first.");
+    if (!tokens) throw new DomainError("Connect a YouTube account first.");
     if (tokens.expiresAt - Date.now() > 60_000) return tokens.accessToken;
     const next = await refreshYoutubeAccessToken(this.youtubeRefreshClient(tokens.clientId), tokens.refreshToken, this.fetchImpl());
     const saved: YoutubeBotTokens = {
@@ -230,9 +231,9 @@ export class BotState {
 
   protected async validate(accessToken: string): Promise<{ login: string; userId: string; scopes: string[] }> {
     const response = await this.fetchImpl()("https://id.twitch.tv/oauth2/validate", { headers: { Authorization: `OAuth ${accessToken}` } });
-    if (!response.ok) throw new Error("Twitch did not accept the bot token.");
+    if (!response.ok) throw new DomainError("Twitch did not accept the bot token.", 502);
     const json = (await response.json()) as { login?: string; user_id?: string; scopes?: string[] };
-    if (!json.login || !json.user_id) throw new Error("Twitch did not identify the bot account.");
+    if (!json.login || !json.user_id) throw new DomainError("Twitch did not identify the bot account.", 502);
     return { login: json.login, userId: json.user_id, scopes: json.scopes ?? [] };
   }
 
@@ -306,7 +307,7 @@ export class BotState {
       storedClientId: stored.clientId,
       storedClientSecret: stored.clientSecret,
     });
-    if (!client.clientId) throw new Error("Add a Google client ID before connecting YouTube.");
+    if (!client.clientId) throw new DomainError("Add a Google client ID before connecting YouTube.");
     return client;
   }
 

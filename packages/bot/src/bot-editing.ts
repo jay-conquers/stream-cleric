@@ -5,7 +5,7 @@ import { callChatHook } from "./chat-hook-send.ts";
 import { channelIdFromJwt, importStreamElements } from "./se.ts";
 import { normalizeThanks } from "./thanks.ts";
 import { readYoutubeTokens } from "./store.ts";
-import { hookError } from "./errors.ts";
+import { DomainError, hookError } from "./errors.ts";
 import { asRecord } from "./values.ts";
 import { BotState } from "./bot-state.ts";
 import type { ChannelTokenBridge } from "./service.ts";
@@ -62,7 +62,7 @@ export class BotEditing extends BotState {
   importTokens(payload: unknown): Promise<void> {
     const row = asRecord(payload) ?? {};
     if (typeof row.accessToken !== "string" || typeof row.refreshToken !== "string" || typeof row.userId !== "string" || typeof row.login !== "string") {
-      throw new Error("That token file is missing the bot session.");
+      throw new DomainError("That token file is missing the bot session.");
     }
     this.tokens = {
       clientId: typeof row.clientId === "string" ? row.clientId : this.deps.clientId(),
@@ -82,7 +82,7 @@ export class BotEditing extends BotState {
 
   importYoutubeTokens(payload: unknown): Promise<void> {
     const tokens = readYoutubeTokens(payload);
-    if (!tokens) throw new Error("That token file is missing the YouTube session.");
+    if (!tokens) throw new DomainError("That token file is missing the YouTube session.");
     this.youtubeTokens = tokens;
     const pending = this.store.saveYoutubeTokens(tokens);
     this.deps.onAccountsChanged?.();
@@ -96,14 +96,14 @@ export class BotEditing extends BotState {
     const current = this.store.loadGoogleClient();
     const clientId = typeof row.clientId === "string" ? row.clientId.trim() : current.clientId;
     const clientSecret = typeof row.clientSecret === "string" ? row.clientSecret : "";
-    if (!clientId) throw new Error("Add a Google client ID.");
+    if (!clientId) throw new DomainError("Add a Google client ID.");
     return this.store.saveGoogleClient({ clientId, clientSecret });
   }
 
 
   saveCommand(input: unknown): Promise<void> {
     const command = normalizeCommand(input);
-    if (!command) throw new Error("That command needs a name and a response.");
+    if (!command) throw new DomainError("That command needs a name and a response.");
     const index = this.file.commands.findIndex((item) => item.id === command.id || item.name === command.name);
     const commands = [...this.file.commands];
     const row = asRecord(input);
@@ -129,7 +129,7 @@ export class BotEditing extends BotState {
 
   saveHook(input: unknown): Promise<void> {
     const hook = normalizeHook(input);
-    if (!hook) throw new Error("A hook needs a name, a command such as !ask, and an https address. http is only allowed for localhost.");
+    if (!hook) throw new DomainError("A hook needs a name, a command such as !ask, and an https address. http is only allowed for localhost.");
     const row = asRecord(input);
     const index = this.file.hooks.findIndex((item) => item.id === hook.id || item.name.toLowerCase() === hook.name.toLowerCase());
     const hooks = [...this.file.hooks];
@@ -154,7 +154,7 @@ export class BotEditing extends BotState {
 
   async testHook(id: string): Promise<{ ok: boolean; status: number; ms: number; detail: string }> {
     const hook = this.file.hooks.find((item) => item.id === id);
-    if (!hook) throw new Error("That hook is not saved.");
+    if (!hook) throw new DomainError("That hook is not saved.");
     const started = Date.now();
     try {
       const result = await callChatHook(hook, sampleHookPayload(hook), this.fetchImpl());
@@ -183,7 +183,7 @@ export class BotEditing extends BotState {
 
   saveTimer(input: unknown, now = Date.now()): Promise<void> {
     const timer = normalizeTimer(input);
-    if (!timer) throw new Error("That timer needs a name and at least one message.");
+    if (!timer) throw new DomainError("That timer needs a name and at least one message.");
     const row = asRecord(input);
     const explicitId = typeof row?.id === "string" && row.id.trim() ? timer.id : "";
     const timers = [...this.file.timers];
@@ -238,23 +238,23 @@ export class BotEditing extends BotState {
 
   async importSe(jwt?: string): Promise<void> {
     const token = typeof jwt === "string" ? jwt.trim() : "";
-    if (!token) throw new Error("Paste a StreamElements JWT. It is used for this read and is not saved.");
-    if (token.split(".").length < 3) throw new Error("That does not look like a StreamElements JWT.");
+    if (!token) throw new DomainError("Paste a StreamElements JWT. It is used for this read and is not saved.");
+    if (token.split(".").length < 3) throw new DomainError("That does not look like a StreamElements JWT.");
     const fetchImpl = this.fetchImpl();
     let channel = channelIdFromJwt(token);
     if (!channel) {
       const me = await fetchImpl("https://api.streamelements.com/kappa/v2/channels/me", { headers: { Authorization: `Bearer ${token}` } });
-      if (!me.ok) throw new Error("StreamElements rejected that JWT.");
+      if (!me.ok) throw new DomainError("StreamElements rejected that JWT.", 502);
       const body = (await me.json()) as { _id?: string };
       channel = typeof body._id === "string" ? body._id : "";
     }
-    if (!/^[a-f0-9]{24}$/i.test(channel)) throw new Error("StreamElements did not say which channel this JWT belongs to.");
+    if (!/^[a-f0-9]{24}$/i.test(channel)) throw new DomainError("StreamElements did not say which channel this JWT belongs to.", 502);
     const headers = { Authorization: `Bearer ${token}` };
     const [commandsRes, timersRes] = await Promise.all([
       fetchImpl(`https://api.streamelements.com/kappa/v2/bot/commands/${channel}`, { headers }),
       fetchImpl(`https://api.streamelements.com/kappa/v2/bot/timers/${channel}`, { headers }),
     ]);
-    if (!commandsRes.ok) throw new Error("StreamElements did not return commands.");
+    if (!commandsRes.ok) throw new DomainError("StreamElements did not return commands.", 502);
     const imported = importStreamElements(await commandsRes.json(), timersRes.ok ? await timersRes.json() : []);
     await this.mergeImport(imported.commands, imported.timers);
     this.deps.log("info", "imported streamelements bot data", { commands: String(imported.commands.length), timers: String(imported.timers.length) });
@@ -266,7 +266,7 @@ export class BotEditing extends BotState {
     const row = asRecord(payload) ?? {};
     const commands = imported.commands.length ? imported.commands : (Array.isArray(row.commands) ? row.commands.map(normalizeCommand).filter((item): item is BotCommand => item !== null) : []);
     const timers = imported.timers.length ? imported.timers : (Array.isArray(row.timers) ? row.timers.map(normalizeTimer).filter((item): item is BotTimer => item !== null) : []);
-    if (commands.length === 0 && timers.length === 0) throw new Error("That JSON did not contain commands or timers.");
+    if (commands.length === 0 && timers.length === 0) throw new DomainError("That JSON did not contain commands or timers.");
     return this.mergeImport(commands, timers);
   }
 

@@ -1,6 +1,7 @@
 import { brand } from "../../../src/shared/brand.ts";
 import { eventSubNotificationEvent, parseEventSubEnvelope } from "../../../src/shared/eventsub.ts";
 import { BOT_SCOPES, type ChatLine, type UserLevel } from "./model.ts";
+import { DomainError } from "./errors.ts";
 import { asRecord } from "../../../src/shared/record.ts";
 
 export interface DevicePrompt {
@@ -66,9 +67,9 @@ export async function startDevice(clientId: string, fetchImpl: typeof fetch): Pr
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: clientId, scopes: BOT_SCOPES.join(" ") }),
   });
-  if (!response.ok) throw new Error("Twitch did not start a bot login.");
+  if (!response.ok) throw new DomainError("Twitch did not start a bot login.", 502);
   const json = (await response.json()) as { device_code?: string; user_code?: string; verification_uri?: string; expires_in?: number; interval?: number };
-  if (!json.device_code || !json.user_code || !json.verification_uri) throw new Error("Twitch did not start a bot login.");
+  if (!json.device_code || !json.user_code || !json.verification_uri) throw new DomainError("Twitch did not start a bot login.", 502);
   return {
     deviceCode: json.device_code,
     userCode: json.user_code,
@@ -94,7 +95,7 @@ export async function pollDevice(clientId: string, deviceCode: string, fetchImpl
   }
   if (/authorization_pending|slow_down/i.test(json.message ?? "")) return "pending";
   if (response.status === 400) return "denied";
-  throw new Error("Twitch bot login failed.");
+  throw new DomainError("Twitch bot login failed.", 502);
 }
 
 export class HelixBot {
@@ -174,7 +175,7 @@ export class HelixBot {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (response.status === 204) return { data: [] };
-    if (!response.ok) throw new Error(`Twitch returned HTTP ${response.status}.`);
+    if (!response.ok) throw new DomainError(`Twitch returned HTTP ${response.status}.`, 502);
     return (await response.json().catch(() => ({}))) as { data?: Record<string, unknown>[] };
   }
 }
