@@ -54,7 +54,7 @@ export class RemoteBot {
   }
 
   async testHook(id: string): Promise<{ ok: boolean; status: number; ms: number; detail: string }> {
-    const json: unknown = await this.send("POST", "/api/hooks/test", { id });
+    const json: unknown = await this.request("POST", "/api/hooks/test", { id });
     const row = json && typeof json === "object" ? (json as { ok?: unknown; status?: unknown; ms?: unknown; detail?: unknown }) : {};
     return {
       ok: row.ok === true,
@@ -73,7 +73,7 @@ export class RemoteBot {
   }
 
   async addImported(body: unknown): Promise<{ commandsAdded: number; timersAdded: number; skipped: string[] }> {
-    const json: unknown = await this.send("POST", "/api/import/add", body);
+    const json: unknown = await this.request("POST", "/api/import/add", body);
     const row = json && typeof json === "object" ? (json as { commandsAdded?: unknown; timersAdded?: unknown; skipped?: unknown }) : {};
     return {
       commandsAdded: typeof row.commandsAdded === "number" ? row.commandsAdded : 0,
@@ -83,7 +83,7 @@ export class RemoteBot {
   }
 
   exportConfig(): Promise<unknown> {
-    return this.send("GET", "/api/export");
+    return this.request("GET", "/api/export");
   }
 
   youtubeLogin(): Promise<BotSnapshot> {
@@ -115,12 +115,19 @@ export class RemoteBot {
   }
 
   async postActionChat(text: string, platforms: readonly ActionSayPlatform[]): Promise<ActionSayResult> {
-    const json: unknown = await this.send("POST", "/api/action-say", { text, platforms: [...platforms] });
+    const json: unknown = await this.request("POST", "/api/action-say", { text, platforms: [...platforms] });
     if (!isActionSayResult(json)) throw new Error("The bot did not say whether the line posted.");
     return json;
   }
 
+  /** A snapshot call. The answer is shape-checked before the renderer sees it. */
   private async send(method: string, pathname: string, body?: unknown): Promise<BotSnapshot> {
+    const json: unknown = await this.request(method, pathname, body);
+    if (!isBotSnapshot(json)) throw new Error("The bot sent back something this desk could not read.");
+    return json;
+  }
+
+  private async request(method: string, pathname: string, body?: unknown): Promise<unknown> {
     let response: Response;
     try {
       response = await this.fetchImpl(`${this.origin}${pathname}`, {
@@ -135,8 +142,46 @@ export class RemoteBot {
     if (response.status === 401) throw new Error("The bot server rejected the admin token.");
     if (response.status === 429 && pathname === "/api/action-say") throw new Error("rate");
     if (!response.ok) throw new Error(typeof json.error === "string" ? json.error : `The bot server returned HTTP ${response.status}.`);
-    return json as BotSnapshot;
+    return json;
   }
+}
+
+/**
+ * The fields the bot page reads, with their types. A version-skewed bot or a
+ * proxy error page answering 200 fails here instead of reaching the renderer
+ * as a cast. Fields a newer bot adds are ignored, not rejected.
+ */
+export function isBotSnapshot(value: unknown): value is BotSnapshot {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  const record = (item: unknown): boolean => Boolean(item) && typeof item === "object" && !Array.isArray(item);
+  const prompt = (item: unknown): boolean => item === null || record(item);
+  return (
+    typeof row.connected === "boolean" &&
+    typeof row.status === "string" &&
+    (typeof row.botLogin === "string" || row.botLogin === null) &&
+    typeof row.channelLogin === "string" &&
+    typeof row.broadcasterId === "string" &&
+    typeof row.portalUrl === "string" &&
+    typeof row.redirectUri === "string" &&
+    prompt(row.login) &&
+    Array.isArray(row.commands) &&
+    Array.isArray(row.timers) &&
+    record(row.filters) &&
+    Array.isArray(row.quotes) &&
+    record(row.thanks) &&
+    record(row.shoutout) &&
+    Array.isArray(row.hooks) &&
+    Array.isArray(row.log) &&
+    typeof row.seJwtSet === "boolean" &&
+    Array.isArray(row.platforms) &&
+    prompt(row.youtubeLogin) &&
+    typeof row.youtubeRedirectUri === "string" &&
+    typeof row.googleClientId === "string" &&
+    typeof row.googleClientSecretSet === "boolean" &&
+    typeof row.googleClientFromEnv === "boolean" &&
+    typeof row.youtubeApiPoll === "boolean"
+  );
 }
 
 function isActionSayResult(value: unknown): value is ActionSayResult {

@@ -467,7 +467,41 @@ describe("desk settings and bot link", () => {
     expect(saved).toEqual({ mode: "server", serverUrl: "https://bot.example.com", tokenSet: true });
     const remote = fetchRouter((request) => {
       if (request.headers.authorization !== `Bearer ${"t".repeat(20)}`) return json({ error: "Missing bot API key." }, 401);
-      if (request.where === "bot.example.com/api/state") return json({ connected: true, botLogin: "clericbot" });
+      if (request.where === "bot.example.com/api/state")
+        return json({
+          connected: true,
+          status: "Connecting to Twitch chat…",
+          botLogin: "clericbot",
+          channelLogin: "examplechannel",
+          broadcasterId: "42",
+          portalUrl: "https://bot.example.com/portal",
+          redirectUri: "https://bot.example.com/portal/callback",
+          login: null,
+          commands: [],
+          timers: [],
+          filters: {
+            blacklist: [],
+            whitelist: [],
+            links: { enabled: false, action: "delete", timeoutSec: 30 },
+            caps: { enabled: false, minLength: 20, maxPercent: 80, action: "delete", timeoutSec: 30 },
+            symbols: { enabled: false, minLength: 20, maxPercent: 70, action: "delete", timeoutSec: 30 },
+            permitSec: 60,
+            platforms: "twitch",
+          },
+          quotes: [],
+          thanks: {},
+          shoutout: {},
+          hooks: [],
+          log: [],
+          seJwtSet: false,
+          platforms: [],
+          youtubeLogin: null,
+          youtubeRedirectUri: "https://bot.example.com/youtube/callback",
+          googleClientId: "",
+          googleClientSecretSet: false,
+          googleClientFromEnv: false,
+          youtubeApiPoll: false,
+        });
       if (request.where === "bot.example.com/api/commands") return json({ error: "That command needs a name and a response." }, 500);
       return undefined;
     });
