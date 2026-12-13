@@ -229,6 +229,7 @@ function startUpdates(runtime: Runtime): void {
         appImage,
         quit: () => app.quit(),
         rememberPrevious: (current) => rememberPreviousRelease(path.dirname(runtime.settings.file), current),
+        log,
       }));
     })
     .catch((err: unknown) => {
