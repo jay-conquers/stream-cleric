@@ -307,12 +307,13 @@ describe("mod portal", () => {
     expect((await call(port, { method: "POST", path: "/portal/api/hooks", headers: session, body: { name: "reader", trigger: "ask", url: "https://hooks.example/in" } })).status).toBe(403);
     expect((await call(port, { method: "POST", path: "/portal/api/hooks/delete", headers: session, body: { id: "reader" } })).status).toBe(403);
     expect((await call(port, { method: "POST", path: "/portal/api/hooks/test", headers: session, body: { id: "reader" } })).status).toBe(403);
-    expect((await call(port, { method: "POST", path: "/portal/api/extras", headers: session, body: { shoutout: { template: "SO {target}" } } })).json.shoutout).toEqual({ template: "SO {target}", helix: true, audience: { mods: true, vips: false, subscribers: false, followers: false, everyone: false } });
+    expect((await call(port, { method: "POST", path: "/portal/api/extras", headers: session, body: { shoutout: { template: "SO {target}" } } })).status).toBe(403);
     // The gated writes changed nothing.
     const after = await call(port, { path: "/portal/api/state", headers: session });
     expect(after.json.commands).toEqual([]);
     expect(after.json.timers).toEqual([]);
     expect(after.json.filters.permitSec).toBe(60);
+    expect(after.json.shoutout.template).toBe("Go follow {target} at twitch.tv/{target}! They were last playing {game}.");
     expect((await call(port, { method: "POST", path: "/portal/api/import/config", headers: session, body: {} })).status).toBe(404);
     expect((await call(port, { method: "POST", path: "/portal/api/action-say", headers: session, body: { text: "hi", platforms: ["twitch"] } })).status).toBe(404);
     expect((await call(port, { path: "/api/state", headers: session })).status).toBe(401);
@@ -329,6 +330,7 @@ describe("mod portal", () => {
     expect((await call(port, { method: "POST", path: "/portal/api/commands", headers: session, body: { name: "modcmd", response: "x" } })).json.commands[0].name).toBe("modcmd");
     expect((await call(port, { method: "POST", path: "/portal/api/timers", headers: session, body: { name: "plug", message: "follow" } })).json.timers[0]).toMatchObject({ name: "plug" });
     expect((await call(port, { method: "POST", path: "/portal/api/filters", headers: session, body: { permitSec: 90 } })).json.filters.permitSec).toBe(90);
+    expect((await call(port, { method: "POST", path: "/portal/api/extras", headers: session, body: { shoutout: { template: "SO {target}" } } })).json.shoutout.template).toBe("SO {target}");
     expect((await call(port, { method: "POST", path: "/portal/api/commands/delete", headers: session, body: { id: "modcmd" } })).json.commands).toEqual([]);
     expect((await call(port, { method: "POST", path: "/portal/api/timers/delete", headers: session, body: { id: "plug" } })).json.timers).toEqual([]);
     // Owner-only routes stay owner-only even with portal writes on.
@@ -383,5 +385,58 @@ describe("mod portal", () => {
     expect(await call(port, { path: `/portal/callback?code=c&state=${state}`, headers: { Cookie: oauth } })).toMatchObject({ status: 500, json: { error: "That Twitch account is not a moderator of this channel." } });
     const noClient = await serve({}, "");
     expect(await call(noClient.port, { path: "/portal/login" })).toMatchObject({ status: 400, json: { error: "Set the Twitch client ID before using the portal." } });
+  });
+});
+
+describe("portal route gates", () => {
+  // Every POST route a portal session can reach, and the gate it must
+  // carry. "author": the owner, the API key, or a moderator when the owner
+  // allows portal writes. "owner": the owner or the API key only. The scan
+  // below fails when a route is added to http.ts without a row here, so a
+  // new write route cannot ship ungated or under-gated by accident.
+  const PORTAL_WRITE_GATES: Record<string, "author" | "owner"> = {
+    login: "owner",
+    commands: "author",
+    "commands/delete": "author",
+    timers: "author",
+    "timers/delete": "author",
+    filters: "author",
+    extras: "author",
+    hooks: "owner",
+    "hooks/delete": "owner",
+    "hooks/test": "owner",
+  };
+
+  it("finds every portal write route in the table above", () => {
+    const source = fs.readFileSync(path.resolve("packages/bot/src/http.ts"), "utf8");
+    const found = [...source.matchAll(/method === "POST" && apiPath\(url, "([^"]+)"\)/g)].map((match) => match[1] ?? "");
+    expect(new Set(found).size, "a portal write route is registered twice").toBe(found.length);
+    expect(Object.keys(PORTAL_WRITE_GATES).sort()).toEqual([...new Set(found)].sort());
+  });
+
+  it("enforces the table for moderator, anonymous, and API-key callers", async () => {
+    const off = await serve();
+    const modOff = { Cookie: await portalCookie(off.port) };
+    for (const route of Object.keys(PORTAL_WRITE_GATES)) {
+      // With portal writes off (the default), a moderator passes no write gate.
+      expect((await call(off.port, { method: "POST", path: `/portal/api/${route}`, headers: modOff, body: {} })).status, `moderator, writes off: ${route}`).toBe(403);
+      // No session at all is refused before any gate is consulted.
+      expect((await call(off.port, { method: "POST", path: `/portal/api/${route}`, body: {} })).status, `no session: ${route}`).toBe(401);
+      // The API key is the owner's own credential and passes every gate
+      // (the handler may still reject the empty body, but never with 401/403).
+      const keyed = await call(off.port, { method: "POST", path: `/api/${route}`, headers: off.auth, body: {} });
+      expect(keyed.status, `api key: ${route}`).not.toBe(401);
+      expect(keyed.status, `api key: ${route}`).not.toBe(403);
+    }
+    const on = await serve({ config: { portalModeratorWrites: true } });
+    const modOn = { Cookie: await portalCookie(on.port) };
+    for (const [route, gate] of Object.entries(PORTAL_WRITE_GATES)) {
+      const reply = await call(on.port, { method: "POST", path: `/portal/api/${route}`, headers: modOn, body: {} });
+      // With portal writes on, author routes open to moderators (an empty
+      // body may still fail validation, but not the gate); owner routes
+      // stay owner-only.
+      if (gate === "owner") expect(reply.status, `moderator, writes on: ${route}`).toBe(403);
+      else expect(reply.status, `moderator, writes on: ${route}`).not.toBe(403);
+    }
   });
 });
