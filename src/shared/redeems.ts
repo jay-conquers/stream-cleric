@@ -1,3 +1,5 @@
+import { jsonObject } from "./record";
+
 export type RedeemAction = "none" | "video" | "sound" | "tts";
 
 export const PLACEMENT_PRESETS = [
@@ -351,7 +353,7 @@ export function mergeImported(
 }
 
 export function normalizePlacement(value: unknown): VideoPlacement {
-  const row = asRecord(value);
+  const row = jsonObject(value);
   const preset = PLACEMENT_PRESETS.find((item) => item === row?.preset) ?? "center";
   return {
     preset,
@@ -430,7 +432,7 @@ function firebotPlacement(effect: Record<string, unknown>): VideoPlacement {
     sizePercent: firebotSizePercent(effect),
   };
   if (preset !== "custom") return placement;
-  const coords = asRecord(effect.customCoords) ?? {};
+  const coords = jsonObject(effect.customCoords) ?? {};
   const x = readCoord(coords.left ?? effect.x ?? effect.left, OVERLAY_WIDTH);
   const y = readCoord(coords.top ?? effect.y ?? effect.top, OVERLAY_HEIGHT);
   const unit = x.unit === "px" || y.unit === "px" ? "px" : "percent";
@@ -546,7 +548,7 @@ function placementUntouched(placement: VideoPlacement | undefined): boolean {
 
 function rewardRecords(payload: unknown): Record<string, unknown>[] {
   if (Array.isArray(payload)) return payload.filter(isRecord);
-  const root = asRecord(payload);
+  const root = jsonObject(payload);
   if (!root) return [];
   for (const key of ["rewards", "customRewards", "channelRewards"]) {
     const value = root[key];
@@ -561,12 +563,12 @@ function rewardRecords(payload: unknown): Record<string, unknown>[] {
 }
 
 function rewardTwitchId(reward: Record<string, unknown>): string {
-  const twitch = asRecord(reward.twitchData) ?? asRecord(reward.twitch);
+  const twitch = jsonObject(reward.twitchData) ?? jsonObject(reward.twitch);
   return (asString(twitch?.id) || asString(reward.id) || "").trim();
 }
 
 function rewardTitle(reward: Record<string, unknown>): string {
-  const twitch = asRecord(reward.twitchData) ?? asRecord(reward.twitch);
+  const twitch = jsonObject(reward.twitchData) ?? jsonObject(reward.twitch);
   return (
     asString(reward.name) ||
     asString(reward.title) ||
@@ -586,7 +588,7 @@ function pickEffect(reward: Record<string, unknown>): Record<string, unknown> | 
 
 function effectList(value: unknown): Record<string, unknown>[] {
   if (Array.isArray(value)) return value.filter(isRecord);
-  const root = asRecord(value);
+  const root = jsonObject(value);
   if (!root) return [];
   if (Array.isArray(root.list)) return root.list.filter(isRecord);
   return [];
@@ -605,10 +607,6 @@ function effectPath(effect: Record<string, unknown>): string {
     if (value && !/^https?:\/\//i.test(value)) return value;
   }
   return "";
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return isRecord(value) ? value : null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

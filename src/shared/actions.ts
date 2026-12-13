@@ -10,6 +10,7 @@ import { alertClipKind } from "./alert-media";
 import { isSafeSoundPath } from "./chat-alert";
 import { normalizePlacement, type VideoPlacement } from "./redeems";
 import { jsonObject } from "./record";
+import { expandPlaceholders } from "./placeholders";
 import { clampInt, commandName } from "./values";
 import { sanitizeEventText, STREAM_EVENT_KINDS, type StreamEvent, type StreamEventKind } from "./stream-event";
 
@@ -163,7 +164,7 @@ export function migrateActions(value: unknown, from: number, to: number): unknow
  */
 export function normalizeActions(value: unknown): ActionsRead {
   if (value == null || value === "") return { status: "ready", config: defaultActions(), rewrite: false };
-  const row = asRecord(value);
+  const row = jsonObject(value);
   if (!row) return { status: "ready", config: defaultActions(), rewrite: false };
   if (!("version" in row)) return { status: "ready", config: normalizeVersion1({ ...row, version: ACTIONS_VERSION }), rewrite: false };
   if (typeof row.version !== "number" || !Number.isInteger(row.version)) {
@@ -171,12 +172,12 @@ export function normalizeActions(value: unknown): ActionsRead {
   }
   if (row.version > ACTIONS_VERSION) return { status: "refused", message: ACTIONS_NEWER_MESSAGE, rewrite: false };
   const migrated = row.version < ACTIONS_VERSION ? migrateActions(row, row.version, ACTIONS_VERSION) : row;
-  return { status: "ready", config: normalizeVersion1(asRecord(migrated) ?? {}), rewrite: false };
+  return { status: "ready", config: normalizeVersion1(jsonObject(migrated) ?? {}), rewrite: false };
 }
 
 function normalizeVersion1(row: Record<string, unknown>): ActionsFile {
-  const sound = asRecord(row.sound) ?? {};
-  const limits = asRecord(row.limits) ?? {};
+  const sound = jsonObject(row.sound) ?? {};
+  const limits = jsonObject(row.limits) ?? {};
   const volume = typeof sound.volume === "number" && Number.isFinite(sound.volume) ? sound.volume : 0.7;
   const rules = Array.isArray(row.rules) ? row.rules : [];
   return {
@@ -196,7 +197,7 @@ function normalizeVersion1(row: Record<string, unknown>): ActionsFile {
 }
 
 function normalizeRule(value: unknown): ActionRule | null {
-  const row = asRecord(value);
+  const row = jsonObject(value);
   if (!row) return null;
   const name = sanitizeEventText(row.name, NAME_MAX);
   const id = slug(typeof row.id === "string" ? row.id : name);
@@ -224,7 +225,7 @@ function normalizeRule(value: unknown): ActionRule | null {
 }
 
 function normalizeStep(value: unknown): ActionStep | null {
-  const row = asRecord(value);
+  const row = jsonObject(value);
   if (!row || typeof row.type !== "string") return null;
   const id = slug(typeof row.id === "string" ? row.id : row.type);
   if (!id) return null;
@@ -277,7 +278,7 @@ export type ChatInterpolation = { ok: true; text: string } | { ok: false; reason
 
 /** Insert the fixed placeholders once. Viewer text is not scanned again. */
 export function interpolateActionChat(template: string, event: StreamEvent): ChatInterpolation {
-  const text = sanitizeEventText(expandPlaceholders(template, placeholderValues(event)), TEMPLATE_MAX).trim();
+  const text = sanitizeEventText(expandPlaceholders(template, PLACEHOLDERS, placeholderValues(event)), TEMPLATE_MAX).trim();
   if (!text) return { ok: false, reason: "empty" };
   const first = [...text][0];
   if (first === "!" || first === "/" || first === ".") return { ok: false, reason: "refused" };
@@ -286,37 +287,7 @@ export function interpolateActionChat(template: string, event: StreamEvent): Cha
 
 /** Expand the fixed placeholders. Unknown braces stay as written. An empty template stays empty. */
 export function fillActionPlaceholders(template: string, event: StreamEvent): string {
-  return expandPlaceholders(template, placeholderValues(event), ACTION_WEBHOOK_BODY_MAX);
-}
-
-function expandPlaceholders(
-  template: string,
-  values: Record<(typeof PLACEHOLDERS)[number], string>,
-  maxCodePoints?: number,
-): string {
-  let out = "";
-  for (let i = 0; i < template.length && (maxCodePoints === undefined || [...out].length < maxCodePoints); ) {
-    if (template[i] !== "{") {
-      out += template[i];
-      i += 1;
-      continue;
-    }
-    const end = template.indexOf("}", i + 1);
-    if (end === -1) {
-      out += template[i];
-      i += 1;
-      continue;
-    }
-    const name = template.slice(i + 1, end);
-    if (PLACEHOLDERS.includes(name as (typeof PLACEHOLDERS)[number])) {
-      out += values[name as (typeof PLACEHOLDERS)[number]];
-      i = end + 1;
-      continue;
-    }
-    out += template.slice(i, end + 1);
-    i = end + 1;
-  }
-  return maxCodePoints === undefined ? out : [...out].slice(0, maxCodePoints).join("");
+  return expandPlaceholders(template, PLACEHOLDERS, placeholderValues(event), ACTION_WEBHOOK_BODY_MAX);
 }
 
 export function unknownActionPlaceholder(template: string): string {
@@ -593,10 +564,6 @@ function commandToken(text: string): string {
 function arrayOf(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === "string");
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return jsonObject(value);
 }
 
 function slug(value: string): string {

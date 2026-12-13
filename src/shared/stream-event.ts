@@ -4,6 +4,7 @@
  */
 
 import { cheerBits } from "./feed-toggles";
+import { jsonObject } from "./record";
 import type { ChatMessage } from "./types";
 
 export const STREAM_EVENT_VERSION = 1 as const;
@@ -304,13 +305,9 @@ function moneyAmount(amount: unknown): StreamAmount | null {
   return { minor: value, currency, display };
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
-
 function eventBody(body: unknown): Record<string, unknown> | null {
-  const root = asRecord(body);
-  return asRecord(asRecord(root?.payload)?.event) ?? asRecord(root?.event) ?? asRecord(root);
+  const root = jsonObject(body);
+  return jsonObject(jsonObject(root?.payload)?.event) ?? jsonObject(root?.event) ?? jsonObject(root);
 }
 
 /** channel.hype_train.begin version 2. `all_time_high_level` is the previous record. */

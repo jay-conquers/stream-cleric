@@ -6,14 +6,8 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { build as viteBuild } from "vite";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const pythonCandidates = process.platform === "win32" ? ["python", "py", "python3"] : ["python3", "python"];
-const python = pythonCandidates.find((cmd) => spawnSync(cmd, ["--version"], { stdio: "ignore" }).status === 0);
-if (!python) {
-  console.error("Python is required to resize the icons in build/brand.");
-  process.exit(1);
-}
-const icons = spawnSync(python, ["scripts/render-icon.py"], { stdio: "inherit" });
-if (icons.status !== 0) process.exit(icons.status ?? 1);
+// Icons are not rendered here: electron-builder's beforePack hook
+// (scripts/generate-icons.cjs) is the single place that renders them.
 
 const tsc = path.join(root, "..", "node_modules", "typescript", "bin", "tsc");
 const typecheck = spawnSync(process.execPath, [tsc, "--noEmit"], { stdio: "inherit" });

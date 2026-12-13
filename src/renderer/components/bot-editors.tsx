@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { BotSnapshot } from "../../shared/api";
 import { checksFromTarget, targetFromChecks, type PlatformTarget } from "../../shared/platform/target";
 import { CheckRow } from "./CheckRow";
@@ -212,49 +212,6 @@ export function TimerEditor({
         ) : null}
       </div>
     </div>
-  );
-}
-
-export function PlatformCard({
-  title,
-  status,
-  connected,
-  account,
-  accountMode,
-  busy,
-  quiet = false,
-  onMode,
-  children,
-}: {
-  title: string;
-  status: string;
-  connected: boolean;
-  account: string | null;
-  accountMode: "channel" | "bot";
-  busy: boolean;
-  /** Skip the status bar when the page heading already says it. */
-  quiet?: boolean;
-  onMode: (channel: boolean) => void;
-  children?: ReactNode;
-}) {
-  return (
-    <section className="bot-card">
-      <h3>{title}</h3>
-      {quiet ? null : <p className={connected ? "tts-up" : botConnectionTone(false, false, status)}>{connected ? "Connected" : "Not connected"}</p>}
-      {quiet ? null : <p>{status}</p>}
-      <p>Posts as {account || "nobody yet"}.</p>
-      <fieldset className="composer-targets">
-        <label>
-          <input type="radio" name={`${title}-account`} checked={accountMode === "bot"} disabled={busy} onChange={() => onMode(false)} />
-          Separate bot account
-        </label>
-        <label>
-          <input type="radio" name={`${title}-account`} checked={accountMode === "channel"} disabled={busy} onChange={() => onMode(true)} />
-          Post as me
-        </label>
-      </fieldset>
-      {children}
-    </section>
   );
 }
 

@@ -1,7 +1,7 @@
 import { sniffAudio } from "../shared/chat-alert";
+import { routeAudioElement } from "./audio-route";
 import { sanitizeOutputDeviceId } from "../shared/audio-output";
 
-type SinkElement = HTMLAudioElement & { setSinkId?: (sinkId: string) => Promise<void> };
 
 let current: HTMLAudioElement | null = null;
 let releaseCurrent: (() => void) | null = null;
@@ -34,7 +34,7 @@ export async function playSoundTimerClip(input: { audioBase64: string; mime: str
   audio.volume = Math.min(1, Math.max(0, input.volume));
   audio.addEventListener("ended", release, { once: true });
   try {
-    await routeElement(audio, sanitizeOutputDeviceId(input.deviceId ?? ""));
+    await routeAudioElement(audio, sanitizeOutputDeviceId(input.deviceId ?? ""));
     if (mine !== generation) {
       release();
       return;
@@ -62,19 +62,4 @@ function stopElement(): void {
     audio.load();
   }
   release?.();
-}
-
-async function routeElement(audio: HTMLAudioElement, deviceId: string): Promise<void> {
-  const setSinkId = (audio as SinkElement).setSinkId;
-  if (typeof setSinkId !== "function") return;
-  try {
-    await setSinkId.call(audio, deviceId);
-  } catch {
-    if (!deviceId) return;
-    try {
-      await setSinkId.call(audio, "");
-    } catch {
-      // Playback continues on the default output.
-    }
-  }
 }

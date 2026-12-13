@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { sniffImage, sniffVideo } from "../shared/alert-media";
 import { FONT_ID } from "../shared/font-file";
-import { jsonObject } from "../shared/record";
+import { jsonObject, parseJsonOrNull } from "../shared/record";
 import {
   MAX_LAYOUTS,
   normalizeOverlayLayout,
@@ -99,10 +99,11 @@ export function listInstalledPackages(dir: string): InstalledPackageSummary[] {
       if (!isRealFile(manifestPath, 1024 * 1024)) continue;
       let parsed: unknown;
       try {
-        parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+        parsed = parseJsonOrNull(fs.readFileSync(manifestPath, "utf8"));
       } catch {
         continue;
       }
+      if (parsed === null) continue;
       const summary = summarizeManifest(parsed, "999.0.0");
       if (summary && summary.id === id && summary.version === version) found.push(summary);
     }
@@ -114,11 +115,10 @@ export function readInstalledPackageIds(dir: string): string[] {
   return [...new Set(listInstalledPackages(dir).map((item) => item.id))];
 }
 
-export async function downloadPackage(url: string, expected: string, limit: number, fetcher: PackageFetcher): Promise<Buffer> {
+/** The one download loop: https only, at most one redirect, a hard byte limit. */
+export async function downloadBytes(url: string, limit: number, fetcher: PackageFetcher): Promise<Buffer> {
   const problem = httpsUrlProblem(url);
   if (problem) throw new Error(problem);
-  const hashProblem = sha256Problem(expected);
-  if (hashProblem) throw new Error(hashProblem);
   let current = url;
   let redirects = 0;
   for (;;) {
@@ -136,12 +136,18 @@ export async function downloadPackage(url: string, expected: string, limit: numb
     if (response.body.byteLength > limit) {
       throw new Error(`That download is ${response.body.byteLength} bytes. The limit is ${limit} bytes.`);
     }
-    const bytes = Buffer.from(response.body);
-    const got = sha256(bytes);
-    const want = expected.trim().toLowerCase();
-    if (got !== want) throw new Error(`That sha256 does not match. Expected ${want}, got ${got}.`);
-    return bytes;
+    return Buffer.from(response.body);
   }
+}
+
+export async function downloadPackage(url: string, expected: string, limit: number, fetcher: PackageFetcher): Promise<Buffer> {
+  const hashProblem = sha256Problem(expected);
+  if (hashProblem) throw new Error(hashProblem);
+  const bytes = await downloadBytes(url, limit, fetcher);
+  const got = sha256(bytes);
+  const want = expected.trim().toLowerCase();
+  if (got !== want) throw new Error(`That sha256 does not match. Expected ${want}, got ${got}.`);
+  return bytes;
 }
 
 export class PackageDesk {

@@ -1,3 +1,12 @@
+/** JSON text parsed, or null when the text is not valid JSON. Never throws. */
+export function parseJsonOrNull(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
 /** A plain JSON object. Arrays are objects too; callers that need to reject them use jsonObject. */
 export function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : null;

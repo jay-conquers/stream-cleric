@@ -5,6 +5,7 @@ import { piperReleaseAsset } from "../../shared/tts-builtin";
 import { bytesMatch, parseVoiceCatalog, voiceFileUrl, type CatalogVoice } from "../../shared/piper-voices";
 import { extractArchive } from "../../shared/safe-archive";
 import { writePrivateBytes } from "../../shared/private-file";
+import { jsonObject, parseJsonOrNull } from "../../shared/record";
 import type { TtsLibraryView, TtsVoiceChoice } from "../../shared/tts";
 
 const ATTEMPTS = 3;
@@ -171,8 +172,8 @@ export class TtsLibrary {
 
   private existingBin(archive: string): string | null {
     try {
-      const marker = JSON.parse(fs.readFileSync(path.join(this.piperDir(), "installed.json"), "utf8")) as { archive?: string };
-      if (marker.archive !== archive) return null;
+      const marker = jsonObject(parseJsonOrNull(fs.readFileSync(path.join(this.piperDir(), "installed.json"), "utf8")));
+      if (marker?.archive !== archive) return null;
     } catch {
       return null;
     }

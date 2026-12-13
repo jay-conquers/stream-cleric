@@ -1,7 +1,6 @@
 "use strict";
 
 const { spawnSync } = require("node:child_process");
-const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
@@ -15,17 +14,10 @@ function pythonCommand() {
   return null;
 }
 
-function iconsReady() {
-  const source = path.join(root, "build", "brand", "icon-1024.png");
-  const ico = path.join(root, "build", "icon.ico");
-  const icns = path.join(root, "build", "icon.icns");
-  if (!fs.existsSync(source) || !fs.existsSync(ico) || !fs.existsSync(icns)) return false;
-  const sourceTime = fs.statSync(source).mtimeMs;
-  return fs.statSync(ico).mtimeMs >= sourceTime && fs.statSync(icns).mtimeMs >= sourceTime;
-}
-
-function generateIcons(force) {
-  if (!force && iconsReady()) return;
+// Icon generation has one home: this beforePack hook. Every packaging run
+// renders fresh icons from build/brand, so a stale .ico/.icns can never ship
+// just because its timestamp looked new enough.
+function generateIcons() {
   const py = pythonCommand();
   if (!py) {
     throw new Error("python3 is required to generate build/icon.ico and build/icon.icns from build/brand");
@@ -37,11 +29,11 @@ function generateIcons(force) {
 }
 
 async function beforePack() {
-  generateIcons(false);
+  generateIcons();
 }
 
 module.exports = beforePack;
 
 if (require.main === module) {
-  generateIcons(!process.argv.includes("--if-missing"));
+  generateIcons();
 }

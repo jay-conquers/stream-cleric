@@ -2,6 +2,17 @@
  * The relay is a small forwarder. Kick posts webhooks to it.
  * Stream Cleric connects out over a WebSocket and authenticates with a shared secret.
  * A future hosted tier runs this same process. The desktop app is just another client.
+ *
+ * Event classes differ in delivery:
+ * - Kick events are live-only. The relay broadcasts each one to the clients
+ *   connected at that moment; a client that was away never sees it.
+ * - Donation tips (Ko-fi and Fourthwall webhooks) are spooled. The relay
+ *   keeps the recent ones and replays them to each client as it
+ *   authenticates, so a tip that lands while the desk is closed still shows.
+ *
+ * Authentication is in-band only: after the WebSocket upgrade the client
+ * sends an auth frame carrying the shared secret. There is no
+ * Bearer-at-upgrade variant.
  */
 
 export const KICK_WEBHOOK_PATH = "/webhooks/kick";

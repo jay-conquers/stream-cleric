@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { readBodyBuffer } from "../http-body";
 import {
   alertStallMs,
   chooseSoundFile,
@@ -111,10 +112,11 @@ export class RedeemEngine {
       res.end();
     });
     server.registerRoute("POST", "/overlay/alerts/done", async (req, res) => {
-      const body = await readBody(req);
+      const body = await readBodyBuffer(req, 20_000);
+      if (!body) throw new Error("body too large");
       let id = "";
       try {
-        const parsed = JSON.parse(body) as { id?: unknown };
+        const parsed = JSON.parse(body.toString("utf8")) as { id?: unknown };
         if (typeof parsed.id === "string") id = parsed.id;
       } catch {
         id = "";
@@ -793,26 +795,10 @@ function mime(filePath: string): string {
 
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   try {
-    return JSON.parse(await readBody(req)) as Record<string, unknown>;
+    const body = await readBodyBuffer(req, 20_000);
+    if (!body) return {};
+    return JSON.parse(body.toString("utf8")) as Record<string, unknown>;
   } catch {
     return {};
   }
-}
-
-function readBody(req: IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    req.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > 20_000) {
-        reject(new Error("body too large"));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
-  });
 }
