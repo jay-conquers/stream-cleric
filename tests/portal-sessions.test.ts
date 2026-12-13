@@ -26,4 +26,21 @@ describe("portal session file", () => {
     fs.writeFileSync(file, "{");
     expect(new PortalSessions(file, 1_000).read(id, 1_000)).toBeNull();
   });
+
+  it("clears every login at once and saves the empty list", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-sessions-"));
+    const file = path.join(dir, "portal-sessions.json");
+    const secret = "session-secret-test";
+    const saved = new PortalSessions(file, 1_000);
+    const owner = saved.issue({ userId: "42", login: "examplechannel", role: "owner" }, 1_000, secret);
+    const mod = saved.issue({ userId: "8", login: "coolmod", role: "moderator" }, 1_000, secret);
+    await flushDurableWrites();
+    saved.clear();
+    await flushDurableWrites();
+    expect(saved.read(owner.split(".")[0] ?? "", 1_000)).toBeNull();
+    expect(saved.read(mod.split(".")[0] ?? "", 1_000)).toBeNull();
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual([]);
+    // A restart reloads the empty list, not the cleared logins.
+    expect(new PortalSessions(file, 1_000).read(owner.split(".")[0] ?? "", 1_000)).toBeNull();
+  });
 });
