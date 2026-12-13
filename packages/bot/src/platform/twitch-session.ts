@@ -198,7 +198,11 @@ export class TwitchSession {
         const result = await pollDevice(clientId, prompt.deviceCode, this.deps.fetchImpl());
         if (result === "pending") continue;
         if (result === "denied") throw new Error("The bot login was denied.");
+        // A cancel that landed while polling or validating must not save
+        // tokens or open the socket: the user already walked away.
+        if (controller.signal.aborted) return;
         const identity = await this.deps.validate(result.accessToken);
+        if (controller.signal.aborted) return;
         await this.deps.saveBotTokens({
           clientId,
           accessToken: result.accessToken,
@@ -221,7 +225,9 @@ export class TwitchSession {
       this.deps.setStatus(err instanceof Error ? err.message : "Bot login failed.");
       this.deps.log("error", "bot login failed", { message: safeError(err) });
     } finally {
-      this.loginAbort = null;
+      // Only the flow that still owns the slot may clear it. A cancelled
+      // flow finishing late must not disarm a newer login's controller.
+      if (this.loginAbort === controller) this.loginAbort = null;
     }
   }
 
