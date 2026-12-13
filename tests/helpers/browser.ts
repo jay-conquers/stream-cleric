@@ -6,8 +6,11 @@ import puppeteer, { type Browser } from "puppeteer-core";
  * Overlay browser tests drive Chrome or Chromium that is already installed.
  * puppeteer-core does not download a browser. The CI check job installs
  * Chrome explicitly and points PUPPETEER_EXECUTABLE_PATH at it, so the
- * tests run there. With no browser anywhere, a run skips and says why —
- * a missing browser is never a test failure.
+ * tests run there — except on macOS, where that installed Chromium
+ * hangs under Puppeteer, so the job leaves the path blank and the
+ * runner's preinstalled Google Chrome is found below instead. With no
+ * browser anywhere, a run skips and says why — a missing browser is
+ * never a test failure.
  */
 
 export type BrowserSearch =

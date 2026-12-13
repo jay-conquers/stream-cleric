@@ -34,8 +34,12 @@ jobs:
         if: matrix.os != 'macos-latest'
         run: npm run lint
       # The browser tests skip when no Chrome or Chromium is found, so CI
-      # installs one explicitly and points the tests at it.
+      # installs one explicitly and points the tests at it. macOS is the
+      # exception: the Chromium that setup-chrome installs there hangs
+      # under Puppeteer, so the macOS job leaves the path empty and the
+      # tests use the runner's preinstalled Google Chrome instead.
       - name: Install Chrome for the browser tests
+        if: runner.os != 'macOS'
         id: setup-chrome
         uses: browser-actions/setup-chrome@v1
         with:
