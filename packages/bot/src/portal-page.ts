@@ -38,7 +38,7 @@ export function portalPage(): string {
   <main>
     <header class="row" style="justify-content: space-between">
       <div><h1>${brand.displayName} mods</h1><p id="who">Checking your Twitch login…</p></div>
-      <div class="row"><a id="login" href="/portal/login">Log in with Twitch</a><button class="ghost" id="export" type="button" hidden>Download config</button><button class="ghost" id="logout" type="button" hidden>Log out</button></div>
+      <div class="row"><a id="login" href="/portal/login">Log in with Twitch</a><button class="ghost" id="export" type="button" hidden>Download config</button><button class="ghost" id="revoke" type="button" hidden>Sign out everywhere</button><button class="ghost" id="logout" type="button" hidden>Log out</button></div>
     </header>
     <p id="error" class="err"></p>
     <div id="app" hidden>
@@ -104,6 +104,7 @@ export function portalPage(): string {
       document.getElementById("app").hidden = false;
       document.getElementById("login").hidden = true;
       document.getElementById("logout").hidden = false;
+      document.getElementById("revoke").hidden = false;
       document.getElementById("export").hidden = false;
       document.getElementById("commands").innerHTML = state.commands.map((command) => "<li><strong>!" + escapeHtml(command.name) + "</strong> <span>" + escapeHtml(command.level) + " · " + command.count + "</span><p>" + escapeHtml(command.response) + "</p>" + (command.keywords && command.keywords.length ? "<p>Keywords: " + escapeHtml(command.keywords.join(", ")) + "</p>" : "") + "</li>").join("") || "<li>No commands yet.</li>";
       document.getElementById("timers").innerHTML = state.timers.map((timer) => {
@@ -128,6 +129,12 @@ export function portalPage(): string {
       return String(value || "").replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[char]));
     }
     document.getElementById("logout").onclick = () => fetch("/portal/logout", { method: "POST" }).then(() => location.reload());
+    document.getElementById("revoke").onclick = async () => {
+      try {
+        const state = await api("/portal/api/sessions/revoke-all", { method: "POST", body: "{}" });
+        if (state) location.reload();
+      } catch (err) { error.textContent = err.message; }
+    };
     document.getElementById("export").onclick = async () => {
       const body = await api("/portal/api/export");
       if (!body) return;

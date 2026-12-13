@@ -65,7 +65,7 @@ openssl rand -hex 24
 openssl rand -hex 24
 ```
 
-The first value is the admin token. The same string is pasted into Stream Cleric later. The second signs portal cookies. A cookie also has to match a login the process still remembers, so the secret alone cannot mint a session. Logins last 12 hours, logout drops them, and a restart drops them too.
+The first value is the admin token. The same string is pasted into Stream Cleric later. The second signs portal cookies. A cookie also has to match a login the process still remembers, so the secret alone cannot mint a session. Logins last 12 hours and logout drops them. Logins are kept across restarts (the file on the volume stores a hash of each login, never the cookie itself), so restarting the machine does **not** sign anyone out. To drop every login at once — the answer to a leaked moderator cookie — the channel owner uses **Sign out everywhere** in the portal, or the same call with the admin token.
 
 ```bash
 fly secrets set --app stream-cleric --config deploy/fly/fly.toml \
