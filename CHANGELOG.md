@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.31.1
+
+Dec 14, 2026. A security and hardening release: the portal's extras belong to the owner, every portal session can be signed out at once, and failures say less about the inside of the app.
+
+- In the web portal, the thanks, shoutout, and quotes extras can now only be changed by the channel owner. Before this release any signed-in moderator could rewrite them, even with moderator writes turned off.
+- The portal owner can sign out everywhere, ending all portal sessions at once instead of one at a time.
+- Every internal channel in the desktop app now checks which window sent a message before acting on it.
+- A bot API failure that is not the caller's fault returns a plain internal-error message instead of the exception text, and the app reads at most 4 MB from a bot response.
+- Release builds are pinned and gated: build steps are fixed to exact commits, the publish step installs nothing, and a version tag must pass the full test suite and the dependency audit before anything is published.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.31.1`. An Intel Mac build is not produced.
+
 ## 0.31.0
 
 Dec 13, 2026. A reliability release: dropped connections come back on their own, quitting never hangs, and the desk pages read cleaner.
