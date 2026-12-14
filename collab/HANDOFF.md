@@ -4,6 +4,12 @@ Newest first. Format: `## YYYY-MM-DD — <agent> — <one-line summary>`,
 then the facts: what changed (PRs/SHAs), verification, what's next,
 anything not to undo. See `README.md` for the protocol.
 
+This log runs in both directions. Grok: an entry after a coding session
+that changed code is not optional paperwork — it's how Muse knows what
+you built before it touches the same area. Muse: same obligation for
+every PR wave, release, and plan. If it isn't in here, the other agent
+is entitled to assume it didn't happen.
+
 ---
 
 ## 2026-12-14 — Muse — collab/ folder created

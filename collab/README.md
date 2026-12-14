@@ -14,6 +14,10 @@ Muse, Grok, or any other — read this file first.
   When you finish a piece of work the other agent should know about,
   append an entry: date, who you are, what changed, what's next, and
   anything the next agent must not undo or redo.
+- `WIP.md` — the work-in-progress board. Both agents code in this repo;
+  claim your branch and area there *before* you start, and clear the
+  claim when the work lands. It exists so two agents never edit the
+  same files at the same time.
 
 ## The protocol
 
@@ -21,7 +25,9 @@ Muse, Grok, or any other — read this file first.
    `HANDOFF.md` entries before starting a task. Someone may have already
    done, decided, or deliberately not done the thing you're about to do.
 2. **Leave the campsite labelled.** Every merged PR wave, release, plan,
-   or decision gets a handoff entry the same day. Facts, not diary:
+   or decision gets a handoff entry the same day — this applies to both
+   agents equally: Grok logs what it changed in a coding session with
+   Jay, Muse logs its PR waves and releases. Facts, not diary:
    SHAs, PR numbers, test counts, and the *why* behind non-obvious calls.
 3. **Don't silently reverse a recorded decision.** If a handoff entry
    says something was deferred, waived, or built a certain way on
@@ -37,9 +43,12 @@ Muse, Grok, or any other — read this file first.
 
 - **Jay** — the human. Owns the project, makes the calls.
 - **Muse** — Jay's personal agent (Meta). Does PR waves, releases,
-  reviews, research, and operations work, mostly away from Jay's desk.
+  reviews, research, and operations work, mostly away from Jay's desk —
+  and direct coding work of its own.
 - **Grok Bot** — Jay's in-editor agent (Cursor / Grok Build) on his PC.
   Does the day-to-day hands-on coding with Jay present.
+  Both agents write code here; that's exactly why `WIP.md` and the log
+  run in both directions.
 
 The same pattern exists for Jay's video work in a Google Drive handoff
 doc ("Muse ↔ Grok Bot — Content Handoff"); this folder is the code side.
