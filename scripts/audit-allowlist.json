@@ -2,30 +2,6 @@
   "comment": "Reviewed exceptions for scripts/audit-gate.mjs. An entry excuses exactly one advisory (GHSA id) in exactly one package until its reviewBy date; anything else at high or critical fails the release gate. Keep this list shrinking: the goal is an empty file.",
   "allow": [
     {
-      "id": "GHSA-ghv9-86vm-4v8m",
-      "package": "cross-spawn",
-      "severity": "critical",
-      "summary": "cross-spawn: Command injection on Windows when spawning batch files",
-      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
-      "reviewBy": "2027-03-13"
-    },
-    {
-      "id": "GHSA-m6qr-m48x-3xhh",
-      "package": "cross-spawn",
-      "severity": "high",
-      "summary": "cross-spawn: Argument injection on Windows via backslashes before a double quote",
-      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
-      "reviewBy": "2027-03-13"
-    },
-    {
-      "id": "GHSA-w3gc-668g-rf8f",
-      "package": "cross-spawn",
-      "severity": "high",
-      "summary": "cross-spawn: Command injection on Windows when the command is not a plain progra",
-      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
-      "reviewBy": "2027-03-13"
-    },
-    {
       "id": "GHSA-c6wh-w8c3-cv3g",
       "package": "glob",
       "severity": "moderate",
@@ -190,14 +166,6 @@
       "package": "tar",
       "severity": "moderate",
       "summary": "node-tar: ReadEntry pending PAX size reapplication permits metadata-body file sm",
-      "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
-      "reviewBy": "2027-03-13"
-    },
-    {
-      "id": "GHSA-ph3c-p786-j4rp",
-      "package": "tar",
-      "severity": "high",
-      "summary": "node-tar: Non-finite PAX size (Infinity) bypasses validation, causing extraction",
       "reason": "Dev-only electron-builder toolchain dependency; not reachable in shipped code (security pass 2026-12-13, section 3). The builder toolchain refresh clears it; remove this entry once the advisory no longer appears.",
       "reviewBy": "2027-03-13"
     },
