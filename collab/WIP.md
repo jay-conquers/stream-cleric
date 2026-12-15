@@ -16,3 +16,4 @@ Rules:
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
 | Grok | cursor/rvc-helper-protocol-c961 | Character voices PR 2: `helper/rvc`, `src/main/tts/rvc-helper.ts`, `src/main/tts/character-voice-service.ts`, `electron-builder.yml` extraResources, `docs/design/character-voices.md` | Helper process and JSON-lines protocol. Not wired to the UI or to `BuiltinSpeech.speak()`. | 2026-12-15 |
+| Muse | `claude/character-voice-review-fixes` | `src/main/tts/rvc-helper.ts`, `src/main/tts/character-voice-service.ts`, `src/main/tts/character-voices.ts`, `tests/rvc-helper.test.ts`, `tests/character-voices.test.ts` | Fix the three findings from Muse's post-merge review of #296/#298: cached helper inspection (per-kind breaker misses), non-destructive zip unpack, bounded helper protocol buffers and queue. #298 is merged, so this builds on it, not beside it. | 2026-12-15 |

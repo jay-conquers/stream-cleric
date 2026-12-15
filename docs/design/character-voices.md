@@ -162,7 +162,7 @@ New seam in `BuiltinSpeech`: a constructor dependency `convertVoice?` (injectabl
 - `characterVoicesDir` overrides the voices folder (empty = default), with a folder picker in a later PR.
 - The multi-GB runtime and base models live in the app data folder, not the visible voices folder.
 - Layout: `Name.pth` plus optional `Name.index` in the folder root, paired by stem. A subfolder holds one or more `.pth` files and indexes. Pairing is same stem, otherwise the only `.index` in that folder when exactly one model is still unpaired, otherwise none.
-- `Name.zip` bundles unpack once into a folder of the same name. The zip is left in place. A marker file (`.stream-cleric-unpacked.json`, size and mtime) prevents re-unpacking. A folder that already exists without that marker is left alone.
+- `Name.zip` bundles unpack once into a folder of the same name. The zip is left in place. A marker file (`.stream-cleric-unpacked.json`, size and mtime) prevents re-unpacking. The marker also lists the files the unpack wrote; when a changed zip is unpacked again, only those recorded files are removed — anything else in the folder is the user's and stays, and a marker with no file list (written before the list existed) removes nothing. A folder that already exists without that marker is left alone.
 - Voice id = relative path without extension, for example `Name` or `Folder/Name`. If the file later vanishes, the list shows `Name (missing)` and the line falls back to the plain voice.
 
 ### 5.3 Scan, validation, watching
