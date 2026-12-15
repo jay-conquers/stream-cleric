@@ -12,6 +12,49 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-14 — Muse — dashboard wave 2: modular layout + panels #254–#256 (PRs #257, #258, #260, #261)
+
+- All four PRs merged; main @ `a6df6a6`. The dashboard is now modular:
+  a panel registry in `src/shared/dashboard.ts` (`DASHBOARD_PANELS`) with
+  a pure layout model persisted as `settings.dashboardLayout` `{order,
+  hidden}` (same precedent as `settings.tabs`). DashboardView has an
+  Edit layout mode (move up/down, Shown toggles, reset to default). The
+  resolver slots panels new to the registry into their default position
+  for existing users and drops saved ids that no longer exist. The chat
+  column stays fixed and the setup guide stays state-driven — neither
+  is a panel. Default order: tonight, stream-health, readiness, mod-log,
+  stream-info, events, quick-poll.
+- #254 mod attention (PR #258): window-only panel over the existing
+  `modLog` state (newest 5 + count + "Open mod log"). Investigation
+  finding, also on the issue: warning/unban-request EventSub events are
+  NOT delivered today — the scopes are requested only because
+  `channel.moderate` v2 requires them; nothing subscribes to
+  `channel.warning.*` / `channel.unban_request.*`. Follow-up filed as
+  #259. Mod data still never goes to any overlay.
+- #255 OBS stream health (PR #260): the OBS client stays READ-ONLY
+  (never SetCurrentProgramScene) but now keeps the full GetStreamStatus
+  counters and re-polls every 5 s while connected; bitrate is derived in
+  LiveReadingsService from byte deltas with smoothing. Panel shows
+  bitrate + plain-language read, dropped frames (OBS counts), duration;
+  renders nothing while OBS is disconnected.
+- #256 Hype Train (PR #261): subscription gate WIDENED per Jay's
+  decision — begin/progress subscribe whenever Twitch is connected and
+  `channel:read:hype_train` is granted, alert on or off; alerts still
+  fire only for enabled definitions (engine-side, unchanged). New
+  `channel.hype_train.end` subscription clears state. `HypeTrainView`
+  rides snapshot + `hype-train` event; tonight's strip shows the level
+  plus a "New all-time record!" callout past the previous high.
+- Verification per PR (local): typecheck ×2 clean, lint 136/0 every
+  time; tests grew 1,251 → 1,276 passed / 8 skipped. CI on every PR:
+  ubuntu + windows typecheck/test, docker, AppImage, Windows NSIS all
+  passed; macOS jobs stuck queued on all four PRs — each merge used
+  Jay's standing macOS waiver. The wave-1 note stands: a macOS build
+  check of both dashboard waves is still outstanding.
+- Not to undo: the OBS status poll deliberately uses a plain interval
+  inside the client, not the injected backoff scheduler (keeps the
+  backoff-timing tests exact); hype subscriptions stay silent when the
+  scope is missing (accounts screen owns the re-login flag).
+
 ## 2026-12-14 — Muse — main dashboard built (issue #247, PRs #248–#253)
 
 - All six dashboard PRs are merged; main @ `2735fae`. The app now lands

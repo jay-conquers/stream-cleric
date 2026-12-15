@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse | feat/dashboard-layout, feat/dashboard-mod-panel, feat/dashboard-obs-health, feat/dashboard-hype-train | Dashboard wave 2: `src/shared/dashboard.ts`, `DashboardView` + panel components, settings plumbing (`types.ts`, `api.ts`, `main/settings.ts`, `main/ipc-args.ts`), `src/main/obs/*`, `src/main/live-readings-service.ts`, `src/main/twitch/notices.ts`, `src/shared/hype-train.ts` / `stream-event.ts` | Modular dashboard framework (PR A), then the three filed panels: mod attention (#254), OBS stream health (#255), Hype Train indicator with the gate widened per Jay's decision (#256) | 2026-12-14 |
