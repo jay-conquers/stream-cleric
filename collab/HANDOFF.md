@@ -12,6 +12,64 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Rumble read-only platform: #269 (PRs #270, #271, #273)
+
+- All three PRs merged; main @ `cac8dc5`. Jay's decision on #269:
+  official Live Stream API only, read-only, identical on desktop and
+  hosted; the unofficial routes (internal SSE stream, internal service
+  endpoints, browser automation) were considered and rejected — feature
+  parity (hosted could never ship them) and Rumble's terms. The
+  official-only policy from #267 stands unamended.
+- Foundation (PR #270): Rumble in `PLATFORM_CATALOG`, the `Platform` /
+  `StreamPlatform` unions, a new `rant` event + alert kind (paid
+  messages with dollar amounts; min-amount gating works), alert
+  platform flags (rumble on by default only for follow/sub/gift/rant),
+  an all-denied moderation offer carrying the read-only reason, and
+  the dashboard readiness / tonight / stream-info surfaces — the
+  stream-info card shows Rumble title/category and blocks editing
+  with the read-only note.
+- Poller (PR #271): `src/shared/rumble/` — a field-by-field payload
+  parser (the payload carries the account's stream key; the parser
+  never reads it, and a test proves it cannot surface), `RumblePoller`
+  (10 s while live, 60 s offline, error backoff to 5 min; the first
+  poll seeds the seen-sets so nothing refires at launch; dedupe on
+  identity + timestamp; gifted subs have NO timestamp in the payload
+  — their key is buyer + video + gift count, and the one
+  indistinguishable repeat-purchase case is documented in the code),
+  and `rumble-api.json` sealed with the platform secrets
+  (`SECRET_FILE_NAMES`), validated to https on rumble.com.
+- Wiring (PR #273): the poller lives in RuntimeCore beside
+  KickConnection; chat goes to the unified feed, events go through
+  the one alert funnel (ActionDesk sees them too);
+  `syncEnabledPlatforms` starts/stops it with the platform toggle.
+  Settings → Accounts gains a Rumble block: a password field for the
+  API URL — the renderer only ever learns whether one is saved — and
+  saving/clearing restarts the poller. `rumble.*` live values join
+  the snapshot with a placeholder group, and Rumble is selectable
+  as an overlay primary platform. Sound Timers count a
+  confirmed-live Rumble stream.
+- Read-only honesty catch: `EventAlerts.say()` mapped any
+  non-YouTube/Kick platform to Twitch, so a Rumble alert with chat
+  replies enabled would have posted its thank-you into Twitch chat.
+  It now returns early for Rumble, pinned by a test. (Default alert
+  chat replies are off; this only bit anyone who enabled them.)
+- Deferred deliberately: no `packages/bot` adapter yet — the hosted
+  tier has not launched, and the shared poller is built to be
+  consumed by one later. The full Stream Info page stays
+  Twitch/YouTube/Kick; Rumble's display surface is the dashboard
+  card, which is also where the read-only note lives.
+- Verification per PR (local): typecheck ×2 clean, lint 136/0 every
+  time; tests grew 1,309 → 1,315 → 1,323 → 1,326 passed / 8 skipped
+  across the wave. CI: PR #271 passed all 7 jobs, macOS included;
+  PRs #270 and #273 merged under Jay's standing macOS waiver (the
+  macOS jobs never left the queue while ubuntu + windows
+  typecheck/test, docker, AppImage, and Windows NSIS all passed).
+  A Mac-side build check of this wave is still worth doing in Jay's
+  test pass.
+- Jay's test: enable Rumble in the platform picker, paste the API
+  URL from rumble.com/account/livestream-api into Settings →
+  Accounts → Rumble, go live. No re-login, no scopes.
+
 ## 2026-12-15 — Muse — moderation completion wave: #259 + #262 (PRs #263–#266)
 
 - All four PRs merged; main @ `71aa377`. Jay's bar was "handle all
