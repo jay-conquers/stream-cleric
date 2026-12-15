@@ -23,10 +23,16 @@ export function registerAskIpc(deps: WindowIpc): void {
     if (typeof secret !== "string") throw new Error("Type the webhook secret in the box.");
     return runtime.askSetHook(id, secret);
   });
-  on("app:ask-test", (id, question) => {
+  on("app:ask-test", (id, question, personaId) => {
     if (typeof id !== "string" || !id.trim()) throw new Error("Choose a profile first.");
     if (typeof question !== "string") throw new Error("Type a question first.");
-    return runtime.askTest(id, question);
+    return runtime.askTest(id, question, typeof personaId === "string" ? personaId : "");
+  });
+  on("app:ask-memory", (id, action, facts) => {
+    if (typeof id !== "string" || !id.trim()) throw new Error("Choose a profile first.");
+    if (action === "clear") return runtime.askClearMemory(id);
+    if (action === "facts") return runtime.askSaveFacts(id, facts);
+    throw new Error("Choose clear or facts.");
   });
   on("app:ask-import-preview", (config, persona) => {
     if (typeof config !== "string") throw new Error("Choose the config file first.");

@@ -288,6 +288,56 @@ describe("ask desk", () => {
     expect(box.calls).toHaveLength(before);
   });
 
+  it("remembers one line per exchange and speaks the persona that was asked", async () => {
+    const dir = tmp();
+    const spoken: { user: string; voice: string; modelPath: string }[] = [];
+    const calls: { body: Record<string, unknown> }[] = [];
+    const box = await profile(dir, { memoryEnabled: true, memoryChars: 800, cooldownMs: 0, userCooldownMs: 0 }, {
+      speech: {
+        speak(clips, onDone) {
+          spoken.push(...clips.map((clip) => ({ user: clip.user, voice: clip.voice, modelPath: clip.modelPath })));
+          onDone();
+        },
+      },
+      fetchCompletion: async (input) => {
+        calls.push({ body: input.body });
+        return {
+          status: 200,
+          json: answerBody("The dragon keeps a very specific joke that must not be quoted back UNIQUEPUNCHLINE."),
+          timedOut: false,
+        };
+      },
+    });
+    const created = box.service.screen().profiles[0]?.profile;
+    if (!created) throw new Error("missing profile");
+    const jeeves = created.personas[0];
+    if (!jeeves) throw new Error("missing persona");
+    await box.service.save({
+      ...created,
+      memoryEnabled: true,
+      personas: [
+        { ...jeeves, voice: "obadiah", voiceModel: "/voices/obadiah.onnx" },
+        { ...jeeves, id: "jeff", name: "Jeff", prompt: "JEFF-ONLY-PROMPT", voice: "alan", voiceModel: "/voices/alan.onnx" },
+      ],
+    });
+    await box.service.offer(line("ada", "!ask jeeves where"));
+    await box.service.flush();
+    await box.service.offer(line("bea", "!ask jeff where next"));
+    await box.service.flush();
+    const second = calls[1]?.body.messages as { content: string }[] | undefined;
+    const system = second?.[0]?.content ?? "";
+    expect(system).toContain("JEFF-ONLY-PROMPT");
+    expect(system).not.toContain("UNIQUEPUNCHLINE");
+    expect(system).not.toContain(jeeves.prompt);
+    expect(spoken.some((clip) => clip.user === "Jeeves" && clip.voice === "obadiah" && clip.modelPath === "/voices/obadiah.onnx")).toBe(true);
+    expect(spoken.some((clip) => clip.user === "Jeff" && clip.voice === "alan" && clip.modelPath === "/voices/alan.onnx")).toBe(true);
+    const memory = fs.readFileSync(path.join(dir, "ask-memory.json"), "utf8");
+    expect(memory).toContain("UNIQUEPUNCHLINE");
+    await box.service.clearMemory(created.id);
+    const cleared = fs.readFileSync(path.join(dir, "ask-memory.json"), "utf8");
+    expect(cleared).not.toContain("UNIQUEPUNCHLINE");
+  });
+
   it("does not treat a disabled profile's command as its own", async () => {
     const box = await profile(tmp(), { enabled: false });
     expect(box.service.owns("!ask hello", "twitch")).toBe(false);

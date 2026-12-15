@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { PiperPool } from "./piper-pool";
 import { espeakArgs, piperArgs, readSpeakerMap, speakerIdForName, type BuiltinTtsSettings } from "../../shared/tts-builtin";
 
 /** Which program wrote the wav that the overlay plays. `fallback` is espeak after Piper or the system voice failed. */
@@ -47,7 +48,11 @@ export async function sweepLeftoverSpeechWavs(dir = os.tmpdir(), olderThanMs = 6
   }
 }
 
-export async function synthesizeLine(text: string, settings: BuiltinTtsSettings): Promise<{ wav: Buffer; engine: SpeechProducer } | { error: string }> {
+export async function synthesizeLine(
+  text: string,
+  settings: BuiltinTtsSettings,
+  pool?: PiperPool | null,
+): Promise<{ wav: Buffer; engine: SpeechProducer } | { error: string }> {
   await sweepLeftoverSpeechWavs();
   if (settings.engine === "espeak") {
     const spoken = await speakEspeak(text);
@@ -58,6 +63,20 @@ export async function synthesizeLine(text: string, settings: BuiltinTtsSettings)
     if ("wav" in system) return { wav: system.wav, engine: "system" };
   }
   if (settings.piperBin && settings.modelPath) {
+    if (pool) {
+      const warmed = await pool.speak({
+        bin: settings.piperBin,
+        modelPath: settings.modelPath,
+        text,
+        speaker: settings.speakerName,
+        lengthScale: settings.lengthScale,
+        noiseScale: settings.noiseScale,
+        noiseW: settings.noiseW,
+        sentenceSilence: settings.sentenceSilence,
+      });
+      if ("wav" in warmed) return { wav: warmed.wav, engine: "piper" };
+      if (warmed.error !== "unavailable") return warmed;
+    }
     const spoken = await speakPiper(text, settings);
     if ("wav" in spoken) return { wav: spoken.wav, engine: "piper" };
   }

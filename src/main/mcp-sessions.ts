@@ -217,6 +217,7 @@ export class AskSessions {
         displayName: card.displayName,
         platform: card.platform,
         question: card.question,
+        persona: card.persona?.trim() ?? "",
       },
     } as JSONRPCMessage;
     for (const held of this.held.values()) {

@@ -15,6 +15,8 @@ export interface SpokenLine {
     volume: number | null;
     gainDb: number | null;
     voice: string;
+    /** Empty uses the Speech page model. A set path is this clip's own .onnx file. */
+    modelPath?: string;
     cardX: number;
     cardY: number;
     onDone?: () => void;

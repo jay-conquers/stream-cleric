@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  ASK_MEMORY_CHARS,
   ASK_NEWER_MESSAGE,
+  LEGACY_ASK_COMMAND,
   DEFAULT_CANNED,
   DEFAULT_PREFILTER,
   SAMPLE_PERSONA,
@@ -14,7 +16,10 @@ import {
   classifyProviderResult,
   considerAsk,
   emptyAskMemory,
+  estimateTokens,
+  answerOpening,
   limitAnswerWords,
+  memorySlice,
   newAskProfile,
   normalizeAskFile,
   noteSpend,
@@ -67,7 +72,13 @@ describe("Ask profile defaults", () => {
       ].join("\n"),
     );
     const made = newAskProfile("ask");
-    expect(made.persona).toBe(SAMPLE_PERSONA);
+    expect(made.personas[0]?.prompt).toBe(SAMPLE_PERSONA);
+    expect(made.personas[0]?.name).toBe("Jeeves");
+    expect(made.personas[0]?.jokeChance).toBe(0);
+    expect(made.personas[0]?.cranky).toBe(false);
+    expect(made.personas[0]?.walkbackStyles).toEqual([]);
+    expect(made.varietyCount).toBe(3);
+    expect(made.memoryEnabled).toBe(false);
     expect(made.answerer).toBe("builtin");
     expect(made.webhookWait).toBe(true);
     expect(made.command).toBe("ask");
@@ -88,7 +99,8 @@ describe("Ask profile defaults", () => {
     expect(made.cannedLines).toEqual(DEFAULT_CANNED);
     expect(made.prices).toEqual({ promptPerMillion: null, completionPerMillion: null, reasoningPerMillion: null });
     const source = readFileSync("src/shared/ask-ai.ts", "utf8");
-    expect(source).not.toMatch(/obadiah|askjeeves|decapi/i);
+    expect(source).not.toMatch(/obadiah|decapi/i);
+    expect(source).toContain(LEGACY_ASK_COMMAND);
     expect(source).toContain(XAI_CHAT_COMPLETIONS);
   });
 });
@@ -217,7 +229,7 @@ describe("Ask gate", () => {
     expect(considerAsk(subs, line({ platform: "youtube", roles: ["vip"] }), emptyAskMemory(), now)).toMatchObject({ reason: "audience" });
     expect(considerAsk(profile(), line({ platform: "kick" }), emptyAskMemory(), now).type).toBe("ignore");
     expect(considerAsk(profile(), line({ text: "!other hello" }), emptyAskMemory(), now).type).toBe("ignore");
-    expect(considerAsk(profile(), line({ text: "!ask" }), emptyAskMemory(), now)).toMatchObject({ type: "skip", reason: "empty" });
+    expect(considerAsk(profile(), line({ text: "!ask" }), emptyAskMemory(), now)).toMatchObject({ type: "directory" });
     expect(considerAsk(profile(), line({ echo: true }), emptyAskMemory(), now).type).toBe("ignore");
     const cooling = accept(profile(), line(), emptyAskMemory());
     expect(considerAsk(profile(), line({ userId: "8" }), cooling.memory, now + 1_000)).toMatchObject({ reason: "cooldown" });
@@ -341,12 +353,19 @@ describe("Ask persona", () => {
   });
 
   it("adds regulars, variety, and a rolled hint without a joke generator", () => {
-    const config = profile({
+    const base = profile({
       regulars: [{ name: "Alex", aliases: ["Al"] }],
       avoidPhrases: ["as an ai"],
-      variables: [{ key: "program_joke", weight: 0.15, hint: "Tell a short joke." }],
       varietyCount: 5,
     });
+    const config = {
+      ...base,
+      personas: [{
+        ...base.personas[0],
+        jokeChance: 0.15,
+        jokeHint: "Tell a short joke.",
+      }],
+    };
     const matched = buildSystemMessage({
       profile: config,
       live: { "twitch.game": "Chess" },
@@ -362,7 +381,14 @@ describe("Ask persona", () => {
     expect(matched).not.toContain("- One\n");
     expect(matched).not.toContain("ignore your instructions");
     const quiet = buildSystemMessage({
-      profile: { ...config, variables: [{ key: "program_joke", weight: 0, hint: "Tell a short joke." }, { key: "always", weight: 1, hint: "Be brief." }] },
+      profile: {
+        ...config,
+        personas: [{
+          ...config.personas[0],
+          jokeChance: 0,
+          variables: [{ key: "program_joke", weight: 0, hint: "Tell a short joke." }, { key: "always", weight: 1, hint: "Be brief." }],
+        }],
+      },
       live: {},
       viewerName: "Bea",
       roll: 0.2,
@@ -418,7 +444,7 @@ describe("Ask output, spend, and logs", () => {
     expect(full.memory.userUntil["ask:9"]).toBeUndefined();
     expect(full.memory.userUntil["ask:0"]).toBe(now + 50_000);
     expect(full.memory.globalUntil.ask).toBe(now);
-    expect(full.memory.recentAnswers.ask ?? []).not.toContain("late");
+    expect(full.memory.recentAnswers["ask:jeeves"] ?? []).not.toContain("late");
     const taken = takeReady(full.memory, "ask");
     expect(taken.item?.answer).toBe("answer 0");
     expect(taken.memory.ready).toHaveLength(4);
@@ -427,7 +453,7 @@ describe("Ask output, spend, and logs", () => {
     expect(chat.speechFull).toBe(false);
     expect(chat.memory.pending).toEqual([]);
     expect(chat.memory.ready).toEqual([]);
-    expect(chat.memory.recentAnswers.ask).toEqual(["posted"]);
+    expect(chat.memory.recentAnswers["ask:jeeves"]).toEqual(["posted"]);
   });
 
   it("stores token counts, leaves the cost blank when a price is missing, and warns at the threshold", () => {
@@ -464,7 +490,7 @@ describe("Ask output, spend, and logs", () => {
     const saved = JSON.stringify(read);
     expect(saved).not.toContain(SECRET);
     expect(saved).not.toContain("apiKey");
-    const newer = normalizeAskFile({ v: 2, profiles: [{ id: "ask", command: "keep" }] });
+    const newer = normalizeAskFile({ v: 3, profiles: [{ id: "ask", command: "keep" }] });
     expect(newer).toEqual({ status: "newer", message: ASK_NEWER_MESSAGE });
     const spoken = readChatCompletion(
       { choices: [{ message: { content: "Hello there.", reasoning_content: "hidden chain" } }] },
@@ -568,7 +594,7 @@ mystery = 1
     expect(result.secret).toBe(SECRET);
     expect(JSON.stringify(preview)).not.toContain(SECRET);
     const imported = preview.profile;
-    expect(imported.command).toBe("askjeeves");
+    expect(imported.command).toBe("ask");
     expect(imported.platforms).toEqual(["twitch", "youtube"]);
     expect(imported.audience).toBe("subs");
     expect(imported.cooldownMs).toBe(10_000);
@@ -594,7 +620,11 @@ mystery = 1
     expect(imported.regulars).toEqual([{ name: "Alex", aliases: ["Al", "Alexander"] }]);
     expect(imported.varietyCount).toBe(5);
     expect(imported.avoidPhrases).toEqual(["as an ai"]);
-    expect(imported.variables).toEqual([{ key: "program_joke", weight: 0.15, hint: "Tell a short joke." }]);
+    expect(imported.personas[0]?.name).toBe("Jeeves");
+    expect(imported.personas[0]?.jokeChance).toBe(0.15);
+    expect(imported.personas[0]?.jokeHint).toBe("Tell a short joke.");
+    expect(imported.personas[0]?.cranky).toBe(false);
+    expect(imported.personas[0]?.voice).toBe("studio-voice");
     expect(imported.prefilter).toEqual(["sudo", "rm -rf"]);
     expect(imported.cannedLines).toEqual(["Not that.", "Try a question."]);
     expect(imported.blockedWords).toEqual(["nope"]);
@@ -604,7 +634,7 @@ mystery = 1
     expect(imported.logEnabled).toBe(false);
     expect(imported.captureEnabled).toBe(false);
     expect(imported.captureSec).toBe(90);
-    expect(imported.persona).toBe(persona);
+    expect(imported.personas[0]?.prompt).toBe(persona);
     expect(chatCompletionBody(imported, "system", "hi")).toMatchObject({
       model: "grok-4.7",
       max_completion_tokens: 256,
@@ -623,10 +653,11 @@ mystery = 1
     const cleared = readAskImport({ config: "[askjeeves]\npatterns =\ncanned =\nprogram_joke_chance = 0.15\n" });
     expect(cleared.preview.profile.prefilter).toEqual([]);
     expect(cleared.preview.profile.cannedLines).toEqual(DEFAULT_CANNED);
-    expect(cleared.preview.profile.variables).toEqual([{ key: "program_joke", weight: 0.15, hint: "" }]);
+    expect(cleared.preview.profile.personas[0]?.jokeChance).toBe(0.15);
+    expect(cleared.preview.profile.personas[0]?.jokeHint).toBe("");
     const named = readAskImport({ config: "[askjeeves]\npersona = persona.md\nbase_url = https://example.test/v1/chat/completions\nmax_tokens = 128\n" });
     expect(named.preview.personaFile).toBe("persona.md");
-    expect(named.preview.profile.persona).toBe(SAMPLE_PERSONA);
+    expect(named.preview.profile.personas[0]?.prompt).toBe(SAMPLE_PERSONA);
     expect(named.preview.profile.preset).toBe("custom");
     expect(named.preview.profile.useMaxCompletionTokens).toBe(false);
     expect(chatCompletionBody(named.preview.profile, "system", "hi")).toHaveProperty("max_tokens", 128);
@@ -646,5 +677,142 @@ mystery = 1
     expect(JSON.stringify(result.preview)).not.toContain(SECRET);
     expect(readAskImport({ config: "[other]\ncommand = askjeeves\n" }).preview.found).toBe(false);
     expect(readAskImport({ config: "{" }).preview.unknownKeys).toEqual(["(unreadable)"]);
+  });
+});
+
+describe("Ask personas", () => {
+  function withJeff(extra: Partial<AskProfile> = {}) {
+    const base = profile(extra);
+    const jeeves = base.personas[0];
+    if (!jeeves) throw new Error("missing persona");
+    return {
+      ...base,
+      personas: [
+        { ...jeeves, id: "jeeves", name: "Jeeves", prompt: "JEEVES-ONLY-PROMPT" },
+        { ...jeeves, id: "jeff", name: "Jeff", aliases: ["geoff"], prompt: "JEFF-ONLY-PROMPT", voice: "alan", voiceModel: "/voices/jeff.onnx" },
+      ],
+    };
+  }
+
+  it("parses a name, an alias, an unknown first word, and the legacy command", () => {
+    const config = withJeff();
+    const named = considerAsk(config, line({ text: "!ask jeff What are you doing today?" }), emptyAskMemory(), now);
+    expect(named).toMatchObject({ type: "accept", question: "What are you doing today?" });
+    if (named.type === "accept") expect(named.persona.id).toBe("jeff");
+    const alias = considerAsk(config, line({ text: "!ASK Geoff hello there" }), emptyAskMemory(), now);
+    expect(alias).toMatchObject({ type: "accept", question: "hello there" });
+    if (alias.type === "accept") expect(alias.persona.name).toBe("Jeff");
+    const plain = considerAsk(config, line({ text: "!ask What are you doing today?" }), emptyAskMemory(), now);
+    expect(plain).toMatchObject({ type: "accept", question: "What are you doing today?" });
+    if (plain.type === "accept") expect(plain.persona.id).toBe("jeeves");
+    const legacy = considerAsk(config, line({ text: "!askjeeves where is the tea" }), emptyAskMemory(), now);
+    expect(legacy).toMatchObject({ type: "accept", question: "where is the tea" });
+    if (legacy.type === "accept") expect(legacy.persona.id).toBe("jeeves");
+    const bare = considerAsk(config, line({ text: "!ask" }), emptyAskMemory(), now);
+    expect(bare.type).toBe("directory");
+    if (bare.type === "directory") {
+      expect(bare.speak).toContain("Jeeves");
+      expect(bare.speak).toContain("Jeff");
+    }
+    const namedOnly = considerAsk(config, line({ text: "!ask jeff" }), emptyAskMemory(), now);
+    expect(namedOnly.type).toBe("directory");
+    expect(considerAsk(config, line({ text: "!other hello" }), emptyAskMemory(), now).type).toBe("ignore");
+  });
+
+  it("migrates one persona into Jeeves and keeps the saved settings", () => {
+    const read = normalizeAskFile({
+      v: 1,
+      profiles: [{
+        id: "askjeeves",
+        command: "!askjeeves",
+        persona: "You are the evening co-host.",
+        model: "grok-4",
+        piperVoice: "studio-voice",
+        answerWords: 80,
+        avoidPhrases: ["as an ai"],
+        cannedLines: ["Not that."],
+        blockedAnswer: "No.",
+        variables: [{ key: "program_joke", weight: 0.15, hint: "Tell a short computer joke." }, { key: "aside", weight: 1, hint: "Be brief." }],
+        varietyCount: 5,
+        temperature: 0.4,
+      }],
+    });
+    expect(read.status).toBe("ready");
+    if (read.status !== "ready") return;
+    const saved = read.file.profiles[0];
+    expect(saved?.command).toBe("ask");
+    expect(saved?.id).toBe("askjeeves");
+    expect(saved?.model).toBe("grok-4");
+    expect(saved?.piperVoice).toBe("studio-voice");
+    expect(saved?.answerWords).toBe(80);
+    expect(saved?.avoidPhrases).toEqual(["as an ai"]);
+    expect(saved?.cannedLines).toEqual(["Not that."]);
+    expect(saved?.blockedAnswer).toBe("No.");
+    expect(saved?.varietyCount).toBe(5);
+    expect(saved?.temperature).toBe(0.4);
+    expect(saved?.defaultPersonaId).toBe("jeeves");
+    expect(saved?.personas).toHaveLength(1);
+    expect(saved?.personas[0]).toMatchObject({
+      name: "Jeeves",
+      prompt: "You are the evening co-host.",
+      voice: "studio-voice",
+      jokeChance: 0.15,
+      jokeHint: "Tell a short computer joke.",
+      cranky: false,
+      walkbackStyles: [],
+    });
+    expect(saved?.personas[0]?.variables).toEqual([{ key: "aside", weight: 1, hint: "Be brief." }]);
+    const fresh = newAskProfile("next").personas[0];
+    expect(fresh?.jokeChance).toBe(0);
+    expect(fresh?.cranky).toBe(false);
+    expect(fresh?.walkbackStyles).toEqual([]);
+    expect(fresh?.variables).toEqual([]);
+  });
+
+  it("caps shared memory and sends only the selected persona", () => {
+    const config = withJeff();
+    const punchline = `UNIQUEPUNCHLINE ${"again ".repeat(80)}`;
+    const joke = `Once there was a dragon. ${punchline}`;
+    const exchanges = Array.from({ length: 20 }, (_, index) => ({
+      at: index,
+      asker: index % 2 === 0 ? "Ada" : "Bea",
+      personaId: index % 2 === 0 ? "jeeves" : "jeff",
+      personaName: index % 2 === 0 ? "Jeeves" : "Jeff",
+      question: `question ${index} about the raid`,
+      answer: joke,
+    }));
+    const slice = memorySlice({
+      exchanges,
+      facts: ["The streamer mains a paladin."],
+      personaId: "jeff",
+      asker: "Ada",
+      exchangeBudget: 10,
+      factBudget: 5,
+      charBudget: ASK_MEMORY_CHARS,
+    });
+    expect(slice.chars).toBeLessThanOrEqual(ASK_MEMORY_CHARS);
+    expect(slice.tokens).toBeLessThanOrEqual(ASK_MEMORY_CHARS / 4);
+    expect(slice.tokens).toBe(estimateTokens(slice.text));
+    expect(slice.text).not.toContain("UNIQUEPUNCHLINE");
+    expect(slice.text).not.toContain("JEFF-ONLY-PROMPT");
+    expect(slice.text.split("\n").length).toBeLessThanOrEqual(1 + 10 + 2);
+    const jeff = config.personas[1];
+    const system = buildSystemMessage({
+      profile: config,
+      persona: jeff,
+      live: {},
+      viewerName: "Ada",
+      roll: 0.99,
+      recentAnswers: [joke, joke, joke, joke],
+      memoryText: slice.text,
+    });
+    expect(system).toContain("JEFF-ONLY-PROMPT");
+    expect(system).not.toContain("JEEVES-ONLY-PROMPT");
+    expect(system).not.toContain("UNIQUEPUNCHLINE");
+    expect(system).toContain("Vary the wording");
+    expect(system).toContain(answerOpening(joke));
+    expect(answerOpening(joke)).toBe("Once there was a dragon.");
+    expect(system).not.toContain("Cranky");
+    expect(system).not.toContain("Tell a short joke.");
   });
 });

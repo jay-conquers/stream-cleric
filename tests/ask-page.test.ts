@@ -16,7 +16,15 @@ const SECRET = "xai-secret-value-should-not-leak";
 
 function viewOf(profile: AskProfile, keySaved = false, hookSaved = false): AskScreen {
   return {
-    profiles: [{ profile, keySaved, hookSaved, voiceNote: "", spend: { spent: 0, remaining: null, warn: false }, status: "" }],
+    profiles: [{
+      profile,
+      keySaved,
+      hookSaved,
+      voiceNote: "",
+      spend: { spent: 0, remaining: null, warn: false },
+      status: "",
+      recall: { exchanges: 0, facts: [] },
+    }],
     voices: [],
     message: "",
   };
@@ -91,7 +99,7 @@ describe("Ask page", () => {
     await act(async () => {
       page.querySelector<HTMLButtonElement>("[data-testid='ask-save']")?.click();
     });
-    expect(saved.profile?.persona).toBe("You are a co-host who likes short answers.");
+    expect(saved.profile?.personas[0]?.prompt).toBe("You are a co-host who likes short answers.");
     expect(saved.profile?.output).toBe("audio");
 
     const key = page.querySelector<HTMLInputElement>("[data-testid='ask-key']");

@@ -44,6 +44,7 @@ export async function callAskWebhook(call: AskWebhookCall): Promise<AskWebhookRe
     displayName: call.card.displayName,
     platform: call.card.platform,
     question: call.card.question,
+    persona: call.card.persona?.trim() ?? "",
   });
   const headers: Record<string, string> = {
     "Content-Type": "application/json",

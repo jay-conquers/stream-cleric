@@ -110,6 +110,28 @@ describe("piper playback", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it("keeps each queued persona on its own voice and model", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-tts-voices-"));
+    const seen: string[] = [];
+    const speech = new BuiltinSpeech(dir, {
+      broadcast() {},
+      overlayCount: () => 0,
+      holdWav() {},
+      playLocal() {},
+      audioPath: () => "/overlay/tts-audio/1",
+    }, () => 1, null, async (_text, settings) => {
+      seen.push(`${settings.modelPath}|${settings.speakerName}`);
+      return { wav: Buffer.alloc(44), engine: "piper" };
+    });
+    speech.speakDirect([
+      { platform: "twitch", user: "Jeeves", text: "Good evening.", display: "Good evening.", ask: { volume: null, gainDb: null, voice: "obadiah", modelPath: "/voices/obadiah.onnx", cardX: 50, cardY: 8 } },
+      { platform: "twitch", user: "Jeff", text: "Hello.", display: "Hello.", ask: { volume: null, gainDb: null, voice: "alan", modelPath: "/voices/alan.onnx", cardX: 50, cardY: 8 } },
+    ]);
+    await until(() => seen.length === 2);
+    expect(seen).toEqual(["/voices/obadiah.onnx|obadiah", "/voices/alan.onnx|alan"]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it("logs the engine that produced the line", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-tts-log-"));
     const log = new Logger(null);

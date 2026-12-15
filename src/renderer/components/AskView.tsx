@@ -4,10 +4,12 @@ import { CheckRow } from "./CheckRow";
 import {
   SAMPLE_PERSONA,
   XAI_CHAT_COMPLETIONS,
+  newAskPersona,
   type AskAnswerer,
   type AskAudience,
   type AskNameRow,
   type AskOutput,
+  type AskPersona,
   type AskPlatform,
   type AskPreset,
   type AskProfile,
@@ -51,6 +53,8 @@ export function AskView({
   const [question, setQuestion] = useState("");
   const { busy, error, run } = useAsyncAction("Ask could not save that.");
   const [askPane, setAskPane] = useState<"says" | "runs">("says");
+  const [personaAt, setPersonaAt] = useState(0);
+  const [facts, setFacts] = useState("");
 
   useEffect(() => {
     if (sharedBlocked !== undefined) return;
@@ -91,6 +95,8 @@ export function AskView({
     setDraft(next ? next.profile : null);
     setKey("");
     setHookSecret("");
+    setPersonaAt(0);
+    setFacts((next?.recall?.facts ?? []).join("\n"));
   }
 
   function patch(partial: Partial<AskProfile>): void {
@@ -213,7 +219,7 @@ export function AskView({
           <OptionalNumber label="Volume" hint="Blank uses the speech volume." value={draft.volume} onChange={(volume) => patch({ volume })} />
           <OptionalNumber label="Loudness" hint="Blank uses the speech voice." value={draft.gainDb} onChange={(gainDb) => patch({ gainDb })} />
           <label>
-            Voice
+            Voice when a persona does not set one
             <select value={draft.piperVoice} onChange={(event) => patch({ piperVoice: event.target.value })}>
               <option value="">Current speech voice</option>
               {voiceOptions(screen.voices, draft.piperVoice).map((voice) => (
@@ -232,16 +238,35 @@ export function AskView({
             onChange={setAskPane}
           />
           <div className="ask-pane" hidden={askPane !== "says"} data-testid="ask-pane-says">
+          <h3>Personas</h3>
+          <p className="count">
+            Chat uses !{draft.command || "ask"} and a name, then the question. A question that does not start with a name uses the default persona. !askjeeves still asks Jeeves.
+          </p>
           <label>
-            Persona
-            <textarea data-testid="ask-persona" rows={6} value={draft.persona} onChange={(event) => patch({ persona: event.target.value })} />
+            Default persona
+            <select
+              data-testid="ask-default-persona"
+              value={draft.defaultPersonaId}
+              onChange={(event) => patch({ defaultPersonaId: event.target.value })}
+            >
+              {draft.personas.map((persona) => (
+                <option key={persona.id} value={persona.id}>{persona.name}</option>
+              ))}
+            </select>
           </label>
-          <p className="count">The sample is a generic co-host. Turn on the game value if the persona should say what you are playing.</p>
+          <Personas
+            personas={draft.personas}
+            selected={Math.min(personaAt, Math.max(0, draft.personas.length - 1))}
+            voices={screen.voices}
+            onSelect={setPersonaAt}
+            onChange={(personas) => patch({ personas, defaultPersonaId: personas.some((persona) => persona.id === draft.defaultPersonaId) ? draft.defaultPersonaId : (personas[0]?.id ?? draft.defaultPersonaId) })}
+          />
+          <p className="count">The sample is a generic co-host. Turn on the game value if the persona should say what you are playing. Each persona keeps its own voice.</p>
           <NumberInput label="Answer words" value={draft.answerWords} onChange={(answerWords) => patch({ answerWords })} />
           <h3>Variety</h3>
           <NumberInput label="Recent answers to avoid" value={draft.varietyCount} onChange={(varietyCount) => patch({ varietyCount })} />
+          <p className="count">The model sees the opening words only, with an instruction to vary. A persona can set its own window.</p>
           <Lines label="Phrases to avoid" value={draft.avoidPhrases} onChange={(avoidPhrases) => patch({ avoidPhrases })} />
-          <Variables rows={draft.variables} onChange={(variables) => patch({ variables })} />
           <h3>Live values</h3>
           <fieldset>
             <legend>Send with the question</legend>
@@ -360,6 +385,7 @@ export function AskView({
             Model
             <input value={draft.model} onChange={(event) => patch({ model: event.target.value })} />
           </label>
+          <OptionalNumber label="Temperature" hint="Blank leaves the provider default. A persona can override it." value={draft.temperature} onChange={(temperature) => patch({ temperature })} />
           <label>
             Reasoning effort
             <input value={draft.reasoningEffort} placeholder="Blank leaves it off" onChange={(event) => patch({ reasoningEffort: event.target.value })} />
@@ -384,6 +410,45 @@ export function AskView({
           <CheckRow checked={draft.stopAtWarn} onChange={(checked) => patch({ stopAtWarn: checked })}>
             Skip questions once the estimate reaches the warning amount
           </CheckRow>
+
+          <h3>Memory</h3>
+          <CheckRow checked={draft.memoryEnabled} onChange={(checked) => patch({ memoryEnabled: checked })}>
+            Remember recent questions for every persona
+          </CheckRow>
+          <p className="count">
+            Each question gets the last {draft.memoryExchanges} exchanges and {draft.memoryFacts} facts, cut to {draft.memoryChars} characters.
+            That slice is about {Math.ceil(draft.memoryChars / 4)} tokens. The full jokes stay on this computer and are not sent back.
+          </p>
+          <NumberInput label="Exchanges to send" value={draft.memoryExchanges} onChange={(memoryExchanges) => patch({ memoryExchanges })} />
+          <NumberInput label="Facts to send" value={draft.memoryFacts} onChange={(memoryFacts) => patch({ memoryFacts })} />
+          <NumberInput label="Character budget" value={draft.memoryChars} onChange={(memoryChars) => patch({ memoryChars })} />
+          <p data-testid="ask-memory-count">{view.recall?.exchanges ?? 0} remembered exchanges.</p>
+          <Lines label="Saved facts" value={facts.split("\n")} onChange={(lines) => setFacts(lines.join("\n"))} />
+          <div className="row">
+            <button type="button" data-testid="ask-facts-save" disabled={busy} onClick={() => {
+              void run(async () => {
+                const bridge = api();
+                if (!bridge) return;
+                const next = await bridge.askMemory(draft.id, "facts", facts.split("\n").map((line) => line.trim()).filter(Boolean));
+                setScreen(next);
+                const saved = next.profiles.find((item) => item.profile.id === draft.id);
+                if (saved) setFacts(saved.recall.facts.join("\n"));
+              });
+            }}>
+              Save facts
+            </button>
+            <button type="button" data-testid="ask-memory-clear" disabled={busy} onClick={() => {
+              void run(async () => {
+                const bridge = api();
+                if (!bridge) return;
+                const next = await bridge.askMemory(draft.id, "clear");
+                setScreen(next);
+                setFacts("");
+              });
+            }}>
+              Clear memory
+            </button>
+          </div>
 
           <h3>Log</h3>
           <CheckRow checked={draft.logEnabled} onChange={(checked) => patch({ logEnabled: checked })}>
@@ -433,14 +498,26 @@ export function AskView({
           <h3>Test</h3>
           <p className="count">Test skips the audience check and both cooldowns, and it does not post to chat.</p>
           <label>
+            Persona
+            <select data-testid="ask-test-persona" value={draft.personas[Math.min(personaAt, Math.max(0, draft.personas.length - 1))]?.id ?? ""} onChange={(event) => {
+              const index = draft.personas.findIndex((persona) => persona.id === event.target.value);
+              if (index >= 0) setPersonaAt(index);
+            }}>
+              {draft.personas.map((persona) => (
+                <option key={persona.id} value={persona.id}>{persona.name}</option>
+              ))}
+            </select>
+          </label>
+          <label>
             Question
             <input data-testid="ask-test-question" value={question} onChange={(event) => setQuestion(event.target.value)} />
           </label>
           <button type="button" data-testid="ask-test" disabled={busy} onClick={() => {
+            const personaId = draft.personas[Math.min(personaAt, Math.max(0, draft.personas.length - 1))]?.id ?? "";
             void run(async () => {
               const bridge = api();
               if (!bridge) return;
-              setScreen(await bridge.askTest(draft.id, question));
+              setScreen(await bridge.askTest(draft.id, question, personaId));
             });
           }}>
             Test
@@ -451,7 +528,7 @@ export function AskView({
       <p className="count">
         An old answer config is imported from Settings → Integrations.
       </p>
-      {draft && draft.persona === "" && askPane === "says" && <p>{SAMPLE_PERSONA}</p>}
+      {draft && draft.personas.every((persona) => persona.prompt.trim() === "") && askPane === "says" && <p>{SAMPLE_PERSONA}</p>}
     </section>
   );
 }
@@ -560,6 +637,162 @@ function Regulars({ rows, onChange }: { rows: readonly AskRegular[]; onChange: (
       ))}
       <button type="button" className="ghost" onClick={() => onChange([...rows, { name: "", aliases: [] }])}>Add a regular</button>
     </fieldset>
+  );
+}
+
+function Personas({
+  personas,
+  selected,
+  voices,
+  onSelect,
+  onChange,
+}: {
+  personas: readonly AskPersona[];
+  selected: number;
+  voices: readonly string[];
+  onSelect: (index: number) => void;
+  onChange: (personas: AskPersona[]) => void;
+}) {
+  const persona = personas[selected];
+  function update(partial: Partial<AskPersona>): void {
+    if (!persona) return;
+    onChange(personas.map((item, index) => index === selected ? { ...item, ...partial } : item));
+  }
+  function move(delta: number): void {
+    const next = selected + delta;
+    if (!persona || next < 0 || next >= personas.length) return;
+    const copy = [...personas];
+    const [item] = copy.splice(selected, 1);
+    if (!item) return;
+    copy.splice(next, 0, item);
+    onChange(copy);
+    onSelect(next);
+  }
+  return (
+    <fieldset data-testid="ask-personas">
+      <legend>Characters</legend>
+      <div className="row">
+        {personas.map((item, index) => (
+          <button type="button" key={item.id} className={index === selected ? "primary" : "ghost"} onClick={() => onSelect(index)}>
+            {item.name || item.id}
+          </button>
+        ))}
+        <button type="button" className="ghost" data-testid="ask-persona-add" onClick={() => {
+          const created = uniquePersona(personas, newAskPersona("Persona"));
+          onChange([...personas, created]);
+          onSelect(personas.length);
+        }}>
+          Add persona
+        </button>
+      </div>
+      {persona && (
+        <>
+          <div className="row">
+            <button type="button" className="ghost" disabled={selected === 0} onClick={() => move(-1)}>Move up</button>
+            <button type="button" className="ghost" disabled={selected >= personas.length - 1} onClick={() => move(1)}>Move down</button>
+            <button type="button" className="ghost" disabled={personas.length < 2} onClick={() => {
+              onChange(personas.filter((_, index) => index !== selected));
+              onSelect(Math.max(0, selected - 1));
+            }}>
+              Delete persona
+            </button>
+          </div>
+          <label>
+            Name
+            <input data-testid="ask-persona-name" value={persona.name} onChange={(event) => update({ name: event.target.value })} />
+          </label>
+          <label>
+            Aliases
+            <input
+              value={persona.aliases.join(", ")}
+              placeholder="Comma separated"
+              onChange={(event) => update({ aliases: event.target.value.split(",").map((alias) => alias.trim()).filter(Boolean) })}
+            />
+          </label>
+          <label>
+            Persona
+            <textarea data-testid="ask-persona" rows={6} value={persona.prompt} onChange={(event) => update({ prompt: event.target.value })} />
+          </label>
+          <label>
+            Voice
+            <select data-testid="ask-persona-voice" value={persona.voice} onChange={(event) => update({ voice: event.target.value })}>
+              <option value="">Profile voice</option>
+              {voiceOptions(voices, persona.voice).map((voice) => (
+                <option key={voice} value={voice}>{voice}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Voice file
+            <input
+              data-testid="ask-persona-model"
+              value={persona.voiceModel}
+              placeholder="Blank uses the Speech page voice file"
+              onChange={(event) => update({ voiceModel: event.target.value })}
+            />
+          </label>
+          <p className="count">A voice is a speaker in the voice file, such as the one already set on the Speech page. Each queued answer keeps the voice it was given.</p>
+          <h3>Overrides and occasional lines</h3>
+            <label>
+              Model
+              <input value={persona.model} placeholder="Blank uses the profile model" onChange={(event) => update({ model: event.target.value })} />
+            </label>
+            <OptionalNumber label="Temperature" hint="Blank uses the profile. 0 to 2." value={persona.temperature} onChange={(temperature) => update({ temperature })} />
+            <NullableLines label="Phrases to avoid" value={persona.avoidPhrases} onChange={(avoidPhrases) => update({ avoidPhrases })} />
+            <NullableLines label="Canned lines" value={persona.cannedLines} onChange={(cannedLines) => update({ cannedLines })} />
+            <label>
+              Blocked answer
+              <input
+                value={persona.blockedAnswer ?? ""}
+                placeholder="Blank uses the profile"
+                onChange={(event) => update({ blockedAnswer: event.target.value ? event.target.value : null })}
+              />
+            </label>
+            <OptionalNumber label="Answer words" value={persona.answerWords} onChange={(answerWords) => update({ answerWords: answerWords === null ? null : Math.round(answerWords) })} />
+            <OptionalNumber label="History window" hint="Blank uses the profile window." value={persona.varietyCount} onChange={(varietyCount) => update({ varietyCount: varietyCount === null ? null : Math.round(varietyCount) })} />
+            <h3>Off unless you turn them on</h3>
+            <NumberInput label="Joke chance" value={persona.jokeChance} onChange={(jokeChance) => update({ jokeChance })} />
+            <label>
+              Joke hint
+              <input value={persona.jokeHint} onChange={(event) => update({ jokeHint: event.target.value })} />
+            </label>
+            <CheckRow checked={persona.cranky} onChange={(checked) => update({ cranky: checked })}>
+              Cranky tone
+            </CheckRow>
+            <Lines label="Walk-back lines" value={persona.walkbackStyles} onChange={(walkbackStyles) => update({ walkbackStyles })} />
+            <p className="count">An empty walk-back list adds nothing. One line is picked when the list has lines.</p>
+            <Variables rows={persona.variables} onChange={(variables) => update({ variables })} />
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+function uniquePersona(personas: readonly AskPersona[], created: AskPersona): AskPersona {
+  let id = created.id || "persona";
+  let n = 2;
+  const taken = new Set(personas.map((persona) => persona.id));
+  while (taken.has(id)) {
+    id = `${created.id}${n}`.slice(0, 40);
+    n += 1;
+  }
+  return id === created.id ? created : { ...created, id };
+}
+
+function NullableLines({ label, value, onChange }: { label: string; value: readonly string[] | null; onChange: (value: string[] | null) => void }) {
+  return (
+    <label>
+      {label}
+      <textarea
+        rows={3}
+        placeholder="Blank uses the profile"
+        value={value ? value.join("\n") : ""}
+        onChange={(event) => {
+          const text = event.target.value;
+          onChange(text.trim() ? text.split("\n") : null);
+        }}
+      />
+    </label>
   );
 }
 

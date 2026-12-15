@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Grok | cursor/ask-personas-5e98 | Ask AI (src/shared/ask-ai.ts, ask-import, ask-service, ask-desk, ask-board, Ask page), built-in Piper voice pool (src/main/tts), docs | Multiple Ask personas, shared memory, anti-loop, per-persona TTS voice | 2026-12-15 |

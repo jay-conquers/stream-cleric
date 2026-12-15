@@ -12,7 +12,7 @@ import { jsonObject } from "./record";
 import { sanitizeEventText } from "./stream-event";
 import { clampInt, commandName } from "./values";
 
-export const ASK_FILE_VERSION = 1;
+export const ASK_FILE_VERSION = 2;
 export const ASK_NEWER_MESSAGE = `This Ask file was written by a newer ${brand.displayName}.`;
 export const XAI_CHAT_COMPLETIONS = "https://api.x.ai/v1/chat/completions";
 
@@ -27,6 +27,15 @@ export const DEFAULT_INTRO = "{name} asks, {question}.";
 export const DEFAULT_GAME_FALLBACK = "a game";
 export const DEFAULT_CANNED = ["I can answer a question. I can't run commands on this computer."];
 export const DEFAULT_PREFILTER = ["sudo", "rm -rf", "shutdown", "/etc/", "/usr/", "~/", "../", "/[a-z]:[\\\\/]/"];
+
+/** The old one-word command. It still routes to the persona named Jeeves. */
+export const LEGACY_ASK_COMMAND = "askjeeves";
+export const ASK_OPENING_WORDS = 8;
+export const ASK_MEMORY_EXCHANGES = 10;
+export const ASK_MEMORY_FACTS = 5;
+/** Hard cap on the memory text added to one question. 800 characters is about 200 tokens. */
+export const ASK_MEMORY_CHARS = 800;
+export const ASK_MEMORY_STORED = 100;
 
 const LIVE_KEYS = new Set<string>(LIVE_VALUE_KEYS);
 const CHAT_LIMIT: Record<AskPlatform, number> = { twitch: 450, youtube: 200, kick: 500 };
@@ -67,6 +76,41 @@ export interface AskVariable {
   hint: string;
 }
 
+/**
+ * One character. A call sends this persona's prompt only.
+ * Empty override fields use the profile. Joke, cranky, and walk-back start off.
+ */
+export interface AskPersona {
+  id: string;
+  name: string;
+  aliases: string[];
+  prompt: string;
+  /** Speaker name, such as the one configured on the Speech page. Empty uses the profile voice. */
+  voice: string;
+  /** .onnx path. Empty uses the Speech page model. */
+  voiceModel: string;
+  /** Empty uses the profile model. */
+  model: string;
+  temperature: number | null;
+  /** null uses the profile list. */
+  avoidPhrases: string[] | null;
+  /** null uses the profile canned lines. */
+  cannedLines: string[] | null;
+  /** null uses the profile blocked answer. */
+  blockedAnswer: string | null;
+  answerWords: number | null;
+  /** null uses the profile history window. */
+  varietyCount: number | null;
+  /** 0 is off. An imported program_joke_chance is stored here. */
+  jokeChance: number;
+  jokeHint: string;
+  /** When on, the prompt asks for a cranky tone. Off unless the streamer turns it on. */
+  cranky: boolean;
+  /** Empty is off. One line is picked per question. */
+  walkbackStyles: string[];
+  variables: AskVariable[];
+}
+
 export interface AskPrices {
   promptPerMillion: number | null;
   completionPerMillion: number | null;
@@ -92,6 +136,8 @@ export interface AskProfile {
   volume: number | null;
   gainDb: number | null;
   piperVoice: string;
+  /** null omits temperature and leaves the provider default. */
+  temperature: number | null;
   preset: AskPreset;
   baseUrl: string;
   model: string;
@@ -104,14 +150,20 @@ export interface AskProfile {
   retries: number;
   errorAnswer: string;
   blockedAnswer: string;
-  persona: string;
+  personas: AskPersona[];
+  /** Id of the persona used when the question does not name one. */
+  defaultPersonaId: string;
   gameFallback: string;
   gameNames: AskNameRow[];
   liveContext: LiveValueKey[];
   regulars: AskRegular[];
   varietyCount: number;
   avoidPhrases: string[];
-  variables: AskVariable[];
+  /** Remember recent questions for every persona. Off until the streamer turns it on. */
+  memoryEnabled: boolean;
+  memoryExchanges: number;
+  memoryFacts: number;
+  memoryChars: number;
   prefilter: string[];
   cannedLines: string[];
   blockedWords: string[];
@@ -154,6 +206,8 @@ export interface AskPending {
   question: string;
   displayName: string;
   platform: AskChatLine["platform"];
+  personaId: string;
+  personaName: string;
   at: number;
 }
 
@@ -191,8 +245,9 @@ export type AskSkipReason =
 
 export type AskDecision =
   | { type: "ignore"; memory: AskMemory }
-  | { type: "skip"; reason: AskSkipReason; memory: AskMemory; speak: string }
-  | { type: "accept"; memory: AskMemory; pending: AskPending; question: string };
+  | { type: "directory"; memory: AskMemory; speak: string }
+  | { type: "skip"; reason: AskSkipReason; memory: AskMemory; speak: string; personaId?: string }
+  | { type: "accept"; memory: AskMemory; pending: AskPending; question: string; persona: AskPersona };
 
 export interface ProviderOutcome {
   retry: boolean;
@@ -212,11 +267,33 @@ export interface AskSpeechPlan {
   volume: number | null;
   gainDb: number | null;
   voice: string;
+  /** Empty uses the Speech page model. */
+  modelPath: string;
 }
 
 export interface AskOutputPlan {
   speech: AskSpeechPlan | null;
   chat: { text: string; post: boolean } | null;
+}
+
+/** One remembered exchange. The prompt never receives the full answer. */
+export interface AskExchange {
+  at: number;
+  asker: string;
+  personaId: string;
+  personaName: string;
+  question: string;
+  answer: string;
+}
+
+export interface AskRecallProfile {
+  exchanges: AskExchange[];
+  facts: string[];
+}
+
+export interface AskRecallFile {
+  v: 1;
+  profiles: Record<string, AskRecallProfile>;
 }
 
 export interface AskLogRecord {
@@ -247,6 +324,67 @@ export function emptyAskMemory(): AskMemory {
   };
 }
 
+export function newAskPersona(name: string, prompt = SAMPLE_PERSONA): AskPersona {
+  const cleaned = name.trim() || "Jeeves";
+  return {
+    id: commandName(cleaned) || "jeeves",
+    name: cleaned,
+    aliases: [],
+    prompt: prompt.trim() ? prompt : SAMPLE_PERSONA,
+    voice: "",
+    voiceModel: "",
+    model: "",
+    temperature: null,
+    avoidPhrases: null,
+    cannedLines: null,
+    blockedAnswer: null,
+    answerWords: null,
+    varietyCount: null,
+    jokeChance: 0,
+    jokeHint: "",
+    cranky: false,
+    walkbackStyles: [],
+    variables: [],
+  };
+}
+
+export function askPersona(profile: AskProfile, id?: string): AskPersona {
+  const wanted = (id ?? profile.defaultPersonaId).trim().toLowerCase();
+  return profile.personas.find((persona) => persona.id.toLowerCase() === wanted)
+    ?? profile.personas.find((persona) => persona.name.trim().toLowerCase() === wanted)
+    ?? profile.personas[0]
+    ?? newAskPersona("Jeeves");
+}
+
+export interface ResolvedAskPersona {
+  persona: AskPersona;
+  model: string;
+  temperature: number | null;
+  voice: string;
+  voiceModel: string;
+  avoidPhrases: string[];
+  cannedLines: string[];
+  blockedAnswer: string;
+  answerWords: number;
+  varietyCount: number;
+}
+
+/** Persona fields win when they are set. Empty voice uses the profile speaker. */
+export function resolveAskPersona(profile: AskProfile, persona: AskPersona): ResolvedAskPersona {
+  return {
+    persona,
+    model: persona.model.trim() || profile.model,
+    temperature: persona.temperature ?? profile.temperature,
+    voice: persona.voice.trim() || profile.piperVoice.trim(),
+    voiceModel: persona.voiceModel.trim(),
+    avoidPhrases: persona.avoidPhrases ?? profile.avoidPhrases,
+    cannedLines: persona.cannedLines ?? profile.cannedLines,
+    blockedAnswer: persona.blockedAnswer ?? profile.blockedAnswer,
+    answerWords: persona.answerWords ?? profile.answerWords,
+    varietyCount: persona.varietyCount ?? profile.varietyCount,
+  };
+}
+
 export function newAskProfile(id: string): AskProfile {
   return {
     id: commandName(id) || "ask",
@@ -267,6 +405,7 @@ export function newAskProfile(id: string): AskProfile {
     volume: null,
     gainDb: null,
     piperVoice: "",
+    temperature: null,
     preset: "xai",
     baseUrl: XAI_CHAT_COMPLETIONS,
     model: "",
@@ -278,14 +417,18 @@ export function newAskProfile(id: string): AskProfile {
     retries: 1,
     errorAnswer: "",
     blockedAnswer: "",
-    persona: SAMPLE_PERSONA,
+    personas: [newAskPersona("Jeeves")],
+    defaultPersonaId: "jeeves",
     gameFallback: DEFAULT_GAME_FALLBACK,
     gameNames: [],
     liveContext: ["twitch.game"],
     regulars: [],
-    varietyCount: 5,
+    varietyCount: 3,
     avoidPhrases: [],
-    variables: [],
+    memoryEnabled: false,
+    memoryExchanges: ASK_MEMORY_EXCHANGES,
+    memoryFacts: ASK_MEMORY_FACTS,
+    memoryChars: ASK_MEMORY_CHARS,
     prefilter: [...DEFAULT_PREFILTER],
     cannedLines: [...DEFAULT_CANNED],
     blockedWords: [],
@@ -329,24 +472,21 @@ export function considerAsk(
   chat: AskChatLine,
   memory: AskMemory,
   now: number,
-  options: { blockedWords?: readonly string[]; random?: () => number; skipCommand?: boolean } = {},
+  options: { blockedWords?: readonly string[]; random?: () => number; skipCommand?: boolean; personaId?: string } = {},
 ): AskDecision {
   if (!profile.enabled) return { type: "ignore", memory };
   if (chat.echo) return { type: "ignore", memory };
-  const split = splitCommand(chat.text);
+  const routed = routeAsk(profile, chat, options);
+  if (routed.type === "ignore") return { type: "ignore", memory };
   const test = chat.platform === "test";
-  if (!options.skipCommand) {
-    if (split) {
-      if (split.command !== profile.command) return { type: "ignore", memory };
-    } else if (!test) {
-      return { type: "ignore", memory };
-    }
-  }
   if (!test && !profile.platforms.includes(chat.platform as AskPlatform)) return { type: "ignore", memory };
   if (!test && !askAudienceAllows(profile.audience, chat.platform, chat.roles)) {
     return { type: "skip", reason: "audience", memory, speak: "" };
   }
-  const question = askedQuestion(chat, profile, split, options.skipCommand === true);
+  if (routed.type === "directory") return { type: "directory", memory, speak: directoryLine(profile) };
+  const question = routed.question;
+  const persona = routed.persona;
+  const resolved = resolveAskPersona(profile, persona);
   if (!question) return { type: "skip", reason: "empty", memory, speak: "" };
   if ([...question].length > profile.maxQuestionChars) {
     return { type: "skip", reason: "too-long", memory, speak: profile.errorAnswer.trim() };
@@ -362,17 +502,18 @@ export function considerAsk(
   }
   const random = options.random ?? Math.random;
   if (patternHits(question, profile.prefilter)) {
-    const speak = pickCanned(profile.cannedLines, memory.lastCanned[profile.id] ?? "", random);
+    const speak = pickCanned(resolved.cannedLines, memory.lastCanned[profile.id] ?? "", random);
     return {
       type: "skip",
       reason: "prefilter",
       memory: { ...memory, lastCanned: { ...memory.lastCanned, [profile.id]: speak } },
       speak,
+      personaId: persona.id,
     };
   }
   const blocked = [...profile.blockedWords, ...(options.blockedWords ?? [])];
   if (wordHits(question, blocked)) {
-    return { type: "skip", reason: "blocked", memory, speak: profile.blockedAnswer.trim() };
+    return { type: "skip", reason: "blocked", memory, speak: resolved.blockedAnswer.trim(), personaId: persona.id };
   }
   if (profile.stopAtWarn && profile.warnAt !== null && (memory.spent[profile.id] ?? 0) >= profile.warnAt) {
     return { type: "skip", reason: "spend", memory, speak: "" };
@@ -384,6 +525,8 @@ export function considerAsk(
     question,
     displayName: chat.displayName.trim() || chat.login.trim() || "someone",
     platform: chat.platform,
+    personaId: persona.id,
+    personaName: persona.name,
     at: now,
   };
   const globalUntil = test ? memory.globalUntil : { ...memory.globalUntil, [profile.id]: now + Math.max(0, profile.cooldownMs) };
@@ -391,6 +534,7 @@ export function considerAsk(
   return {
     type: "accept",
     question,
+    persona,
     pending,
     memory: { ...memory, pending: [...memory.pending, pending], globalUntil, userUntil },
   };
@@ -402,9 +546,14 @@ export function chatCompletionUrl(profile: AskProfile): string {
 }
 
 /** Chat completions body. The viewer text is the user turn. There is no tools field. */
-export function chatCompletionBody(profile: AskProfile, system: string, question: string): Record<string, unknown> {
+export function chatCompletionBody(
+  profile: AskProfile,
+  system: string,
+  question: string,
+  overrides: { model?: string; temperature?: number | null } = {},
+): Record<string, unknown> {
   const body: Record<string, unknown> = {
-    model: profile.model,
+    model: overrides.model?.trim() || profile.model,
     messages: [
       { role: "system", content: system },
       { role: "user", content: viewerTurn(question) },
@@ -415,6 +564,8 @@ export function chatCompletionBody(profile: AskProfile, system: string, question
   else body.max_tokens = limit;
   const effort = profile.reasoningEffort.trim();
   if (effort) body.reasoning_effort = effort;
+  const temperature = overrides.temperature;
+  if (typeof temperature === "number" && Number.isFinite(temperature)) body.temperature = Math.min(2, Math.max(0, temperature));
   return body;
 }
 
@@ -424,20 +575,28 @@ export function viewerTurn(question: string): string {
 
 export function buildSystemMessage(input: {
   profile: AskProfile;
+  /** The one persona this call may see. Other personas are not included. */
+  persona?: AskPersona;
   live: Readonly<Record<string, string>>;
   viewerName: string;
   roll: number;
+  /** A second roll for a walk-back style. Defaults to a scramble of `roll`. */
+  styleRoll?: number;
   recentAnswers?: readonly string[];
+  /** Already capped. One line per exchange, never a full joke. */
+  memoryText?: string;
 }): string {
   const roll = Math.min(0.999999, Math.max(0, input.roll));
-  const persona = (input.profile.persona.trim() || SAMPLE_PERSONA).replace(/\{([A-Za-z0-9_.]+)\}/g, (token, key: string) => {
+  const persona = input.persona ?? askPersona(input.profile);
+  const resolved = resolveAskPersona(input.profile, persona);
+  const prompt = (persona.prompt.trim() || SAMPLE_PERSONA).replace(/\{([A-Za-z0-9_.]+)\}/g, (token, key: string) => {
     if (key === "current_game") return currentGame(input.profile, input.live);
     if (!LIVE_KEYS.has(key)) return token;
     if (!input.profile.liveContext.includes(key as LiveValueKey)) return "";
     const value = input.live[key];
     return typeof value === "string" ? value : "";
   });
-  const lines = [persona];
+  const lines = [prompt];
   if (input.profile.regulars.length > 0) {
     const listed = input.profile.regulars
       .filter((person) => person.name.trim())
@@ -446,16 +605,27 @@ export function buildSystemMessage(input: {
   }
   const known = regularName(input.profile.regulars, input.viewerName);
   if (known) lines.push(`This viewer is ${known}.`);
-  const count = Math.max(0, Math.round(input.profile.varietyCount));
-  const remembered = count === 0 ? [] : (input.recentAnswers ?? []).slice(-count);
+  const count = Math.max(0, Math.round(resolved.varietyCount));
+  const remembered = count === 0 ? [] : (input.recentAnswers ?? []).slice(-count).map((answer) => answerOpening(answer)).filter(Boolean);
   if (remembered.length > 0) {
-    lines.push("Recent openers to avoid:");
-    for (const answer of remembered) lines.push(`- ${answer}`);
+    lines.push("Vary the wording. Do not repeat these openings or their sentence shapes.");
+    for (const opening of remembered) lines.push(`- ${opening}`);
   }
-  if (input.profile.avoidPhrases.length > 0) lines.push(`Do not use these phrases: ${input.profile.avoidPhrases.join(", ")}.`);
-  for (const variable of input.profile.variables) {
+  const memory = input.memoryText?.trim() ?? "";
+  if (memory) lines.push(memory);
+  if (resolved.avoidPhrases.length > 0) lines.push(`Do not use these phrases: ${resolved.avoidPhrases.join(", ")}.`);
+  for (const variable of persona.variables) {
     if (!variable.hint.trim()) continue;
     if (roll < variable.weight) lines.push(variable.hint.trim());
+  }
+  if (persona.jokeChance > 0 && persona.jokeHint.trim() && roll < persona.jokeChance) lines.push(persona.jokeHint.trim());
+  if (persona.cranky) lines.push("Answer in a cranky tone.");
+  const styles = persona.walkbackStyles.map((style) => style.trim()).filter(Boolean);
+  if (styles.length > 0) {
+    const styleRoll = input.styleRoll ?? Math.min(0.999999, (roll * 3.173) % 1);
+    const index = Math.min(styles.length - 1, Math.floor(Math.min(0.999999, Math.max(0, styleRoll)) * styles.length));
+    const style = styles[index];
+    if (style) lines.push(style);
   }
   return lines.join("\n");
 }
@@ -514,7 +684,8 @@ export function applyProviderFailure(
   const pending = memory.pending.filter((row) => row.id !== item.id);
   const userUntil = { ...memory.userUntil };
   if (outcome.refundUser) delete userUntil[pair(profile.id, item.userKey)];
-  const speak = outcome.speak === "blocked" ? profile.blockedAnswer.trim() : outcome.speak === "error" ? profile.errorAnswer.trim() : "";
+  const persona = askPersona(profile, item.personaId);
+  const speak = outcome.speak === "blocked" ? resolveAskPersona(profile, persona).blockedAnswer.trim() : outcome.speak === "error" ? profile.errorAnswer.trim() : "";
   return { memory: { ...memory, pending, userUntil }, speak, status: outcome.status };
 }
 
@@ -533,7 +704,8 @@ export function releaseAsk(
     delete userUntil[pair(profile.id, item.userKey)];
     return { memory: { ...memory, pending, userUntil }, speechFull: true };
   }
-  const remembered = remember(memory, profile.id, answer, profile.varietyCount);
+  const persona = askPersona(profile, item.personaId);
+  const remembered = remember(memory, profile.id, persona.id, answer, resolveAskPersona(profile, persona).varietyCount);
   if (profile.output === "chat") return { memory: { ...remembered, pending }, speechFull: false };
   const next: AskReady = { ...item, answer };
   return { memory: { ...remembered, pending, ready: [...memory.ready, next] }, speechFull: false };
@@ -579,9 +751,18 @@ export function noteSpend(
 
 export function planOutput(
   profile: AskProfile,
-  input: { displayName: string; question: string; answer: string; platform: AskChatLine["platform"] },
+  input: {
+    displayName: string;
+    question: string;
+    answer: string;
+    platform: AskChatLine["platform"];
+    personaName?: string;
+    voice?: string;
+    modelPath?: string;
+  },
 ): AskOutputPlan {
   const name = scrubPublicText(input.displayName, 40) || "someone";
+  const personaName = scrubPublicText(input.personaName ?? "", 40);
   const question = scrubPublicText(input.question, 2_000);
   const answer = scrubPublicText(input.answer, 2_000);
   const test = input.platform === "test";
@@ -589,20 +770,21 @@ export function planOutput(
     profile.output === "chat"
       ? null
       : {
-          intro: fillSpeech(profile.introTemplate || DEFAULT_INTRO, name, question, answer),
+          intro: fillSpeech(profile.introTemplate || DEFAULT_INTRO, name, question, answer, personaName),
           answer,
-          cardName: name,
+          cardName: personaName || name,
           cardQuestion: question,
           cardAnswer: profile.cardShowAnswer ? answer : "",
           cardX: profile.cardX,
           cardY: profile.cardY,
           volume: profile.volume,
           gainDb: profile.gainDb,
-          voice: profile.piperVoice,
+          voice: input.voice ?? profile.piperVoice,
+          modelPath: input.modelPath ?? "",
         };
   if (profile.output === "audio") return { speech, chat: null };
   const template = profile.chatTemplate.trim();
-  const raw = template ? fillSpeech(template, name, question, answer) : answer;
+  const raw = template ? fillSpeech(template, name, question, answer, personaName) : answer;
   const limit = input.platform === "test" ? CHAT_LIMIT.twitch : CHAT_LIMIT[input.platform];
   const text = scrubPublicText(raw, limit);
   if (!text) return { speech, chat: null };
@@ -646,9 +828,10 @@ function regularName(people: readonly AskRegular[], viewerName: string): string 
   return "";
 }
 
-function fillSpeech(template: string, name: string, question: string, answer: string): string {
+function fillSpeech(template: string, name: string, question: string, answer: string, persona = ""): string {
   return template
     .replaceAll("{name}", name)
+    .replaceAll("{persona}", persona)
     .replaceAll("{question}", question)
     .replaceAll("{answer}", answer)
     .replace(/\s+/g, " ")
@@ -671,11 +854,12 @@ function priceUsage(usage: ProviderUsage, prices: AskPrices): number | null {
   return cost;
 }
 
-function remember(memory: AskMemory, profileId: string, answer: string, count: number): AskMemory {
+function remember(memory: AskMemory, profileId: string, personaId: string, answer: string, count: number): AskMemory {
   const clean = answer.trim();
   if (!clean || count <= 0) return memory;
-  const recent = [...(memory.recentAnswers[profileId] ?? []), clean].slice(-count);
-  return { ...memory, recentAnswers: { ...memory.recentAnswers, [profileId]: recent } };
+  const key = pair(profileId, personaId);
+  const recent = [...(memory.recentAnswers[key] ?? []), clean].slice(-Math.max(count, 1));
+  return { ...memory, recentAnswers: { ...memory.recentAnswers, [key]: recent } };
 }
 
 function isRefusal(body: Record<string, unknown> | null, choice: Record<string, unknown> | null): boolean {
@@ -724,15 +908,71 @@ function pickCanned(lines: readonly string[], previous: string, random: () => nu
   return choices[index] ?? DEFAULT_CANNED[0];
 }
 
-function askedQuestion(
-  chat: AskChatLine,
+/**
+ * `!ask <name> <question>` selects that persona.
+ * A first word that is not a persona name is the start of the question, answered by the default persona.
+ * `!ask` with no question lists the names. `!askjeeves` maps to the persona named Jeeves.
+ */
+function routeAsk(
   profile: AskProfile,
-  split: { command: string; question: string } | null,
-  skipCommand: boolean,
-): string {
-  if (split && (split.command === profile.command || skipCommand)) return split.question;
-  if (chat.platform === "test" || skipCommand) return chat.text.trim();
-  return "";
+  chat: AskChatLine,
+  options: { skipCommand?: boolean; personaId?: string },
+): { type: "ignore" } | { type: "directory" } | { type: "ask"; persona: AskPersona; question: string } {
+  const split = splitCommand(chat.text);
+  if (options.skipCommand && !(split && isAskCommand(profile, split.command))) {
+    const persona = options.personaId ? askPersona(profile, options.personaId) : askPersona(profile);
+    const question = split ? split.question : chat.text.trim();
+    return { type: "ask", persona, question };
+  }
+  if (!split) {
+    if (chat.platform === "test") return { type: "ask", persona: askPersona(profile), question: chat.text.trim() };
+    return { type: "ignore" };
+  }
+  if (!isAskCommand(profile, split.command)) return { type: "ignore" };
+  return routeCommand(profile, split.question, split.command === LEGACY_ASK_COMMAND);
+}
+
+function isAskCommand(profile: AskProfile, command: string): boolean {
+  return command === profile.command || command === LEGACY_ASK_COMMAND;
+}
+
+function routeCommand(
+  profile: AskProfile,
+  rest: string,
+  legacy: boolean,
+): { type: "directory" } | { type: "ask"; persona: AskPersona; question: string } {
+  if (legacy) {
+    const persona = matchPersona(profile, "jeeves") ?? askPersona(profile);
+    if (!rest.trim()) return { type: "directory" };
+    return { type: "ask", persona, question: rest.trim() };
+  }
+  const parts = rest.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { type: "directory" };
+  const matched = matchPersona(profile, parts[0] ?? "");
+  if (matched) {
+    const question = parts.slice(1).join(" ").trim();
+    if (!question) return { type: "directory" };
+    return { type: "ask", persona: matched, question };
+  }
+  return { type: "ask", persona: askPersona(profile), question: rest.trim() };
+}
+
+function matchPersona(profile: AskProfile, token: string): AskPersona | null {
+  const needle = token.trim().toLowerCase();
+  if (!needle) return null;
+  for (const persona of profile.personas) {
+    const names = [persona.name, persona.id, ...persona.aliases].map((item) => item.trim().toLowerCase()).filter(Boolean);
+    if (names.includes(needle)) return persona;
+  }
+  return null;
+}
+
+function directoryLine(profile: AskProfile): string {
+  const names = profile.personas.map((persona) => persona.name.trim()).filter(Boolean);
+  const command = profile.command || "ask";
+  if (names.length === 0) return `Ask with !${command} and a question.`;
+  const sample = names[0]?.toLowerCase() || "jeeves";
+  return `Ask ${names.join(" or ")}. For example, !${command} ${sample} your question.`;
 }
 
 function splitCommand(text: string): { command: string; question: string } | null {
@@ -764,11 +1004,17 @@ function normalizeProfile(raw: unknown): AskProfile | null {
   if (!id) return null;
   const base = newAskProfile(id);
   const preset = row.preset === "custom" ? "custom" : "xai";
+  const savedCommand = commandName(typeof row.command === "string" ? row.command : base.command) || base.command;
+  const command = savedCommand === LEGACY_ASK_COMMAND ? base.command : savedCommand;
+  const piperVoice = textOf(row.piperVoice, 80);
+  const personas = personasOf(row, piperVoice);
+  const requestedDefault = commandName(typeof row.defaultPersonaId === "string" ? row.defaultPersonaId : "");
+  const defaultPersonaId = personas.some((persona) => persona.id === requestedDefault) ? requestedDefault : (personas[0]?.id ?? "jeeves");
   return {
     ...base,
     id,
     enabled: row.enabled !== false,
-    command: commandName(typeof row.command === "string" ? row.command : base.command) || base.command,
+    command,
     platforms: platformsOf(row.platforms, base.platforms),
     audience: row.audience === "subs" || row.audience === "mods" ? row.audience : "everyone",
     cooldownMs: nonNegative(row.cooldownMs, base.cooldownMs),
@@ -783,7 +1029,8 @@ function normalizeProfile(raw: unknown): AskProfile | null {
     cardY: clampNumber(row.cardY, 0, 100, base.cardY),
     volume: row.volume === null ? null : optionalUnit(row.volume),
     gainDb: optionalNumber(row.gainDb),
-    piperVoice: textOf(row.piperVoice, 80),
+    piperVoice,
+    temperature: optionalTemperature(row.temperature),
     preset,
     baseUrl: preset === "xai" ? XAI_CHAT_COMPLETIONS : textOf(row.baseUrl, 300),
     model: textOf(row.model, 80),
@@ -795,14 +1042,18 @@ function normalizeProfile(raw: unknown): AskProfile | null {
     retries: clampInt(row.retries, 0, 3, base.retries),
     errorAnswer: textOf(row.errorAnswer, 200),
     blockedAnswer: textOf(row.blockedAnswer, 200),
-    persona: typeof row.persona === "string" && row.persona.trim() ? row.persona.slice(0, 20_000) : base.persona,
+    personas,
+    defaultPersonaId,
     gameFallback: textOf(row.gameFallback, 80) || base.gameFallback,
     gameNames: nameRows(row.gameNames),
     liveContext: liveKeys(row.liveContext),
     regulars: regularsOf(row.regulars),
     varietyCount: clampInt(row.varietyCount, 0, 20, base.varietyCount),
     avoidPhrases: stringList(row.avoidPhrases, 20, 80),
-    variables: variablesOf(row.variables),
+    memoryEnabled: row.memoryEnabled === true,
+    memoryExchanges: clampInt(row.memoryExchanges, 0, 30, base.memoryExchanges),
+    memoryFacts: clampInt(row.memoryFacts, 0, 20, base.memoryFacts),
+    memoryChars: clampInt(row.memoryChars, 0, 2_000, base.memoryChars),
     prefilter: Array.isArray(row.prefilter) ? stringList(row.prefilter, 40, 80) : base.prefilter,
     cannedLines: Array.isArray(row.cannedLines) ? stringList(row.cannedLines, 20, 200) : base.cannedLines,
     blockedWords: stringList(row.blockedWords, 100, 40),
@@ -817,6 +1068,190 @@ function normalizeProfile(raw: unknown): AskProfile | null {
     webhookUrl: textOf(row.webhookUrl, 300),
     webhookWait: row.webhookWait !== false,
   };
+}
+
+function personasOf(row: Record<string, unknown>, piperVoice: string): AskPersona[] {
+  if (Array.isArray(row.personas) && row.personas.length > 0) {
+    const personas = row.personas.map(normalizePersona).filter((item): item is AskPersona => item !== null);
+    if (personas.length > 0) return dedupePersonas(personas).slice(0, 12);
+  }
+  return [legacyPersona(row, piperVoice)];
+}
+
+/** A profile that still has one persona string becomes Jeeves, with that prompt and the saved speaker. */
+function legacyPersona(row: Record<string, unknown>, piperVoice: string): AskPersona {
+  const prompt = typeof row.persona === "string" && row.persona.trim() ? row.persona.slice(0, 20_000) : SAMPLE_PERSONA;
+  const variables = variablesOf(row.variables);
+  const joke = variables.find((item) => item.key === "program_joke");
+  const hinted = typeof row.jokeHint === "string" ? row.jokeHint.slice(0, 200).trim() : (joke?.hint ?? "");
+  return {
+    ...newAskPersona("Jeeves", prompt),
+    voice: piperVoice,
+    jokeChance: optionalUnit(row.jokeChance) ?? (joke ? Math.min(1, Math.max(0, joke.weight)) : 0),
+    jokeHint: hinted,
+    cranky: row.cranky === true,
+    walkbackStyles: stringList(row.walkbackStyles ?? row.walkback, 8, 200),
+    variables: variables.filter((item) => item.key !== "program_joke"),
+  };
+}
+
+function normalizePersona(raw: unknown): AskPersona | null {
+  const row = jsonObject(raw);
+  if (!row) return null;
+  const name = textOf(row.name, 40) || "Jeeves";
+  const id = commandName(typeof row.id === "string" ? row.id : name) || commandName(name) || "jeeves";
+  const prompt = typeof row.prompt === "string" && row.prompt.trim() ? row.prompt.slice(0, 20_000) : (typeof row.persona === "string" && row.persona.trim() ? row.persona.slice(0, 20_000) : SAMPLE_PERSONA);
+  return {
+    id,
+    name,
+    aliases: stringList(row.aliases, 8, 40),
+    prompt,
+    voice: textOf(row.voice, 80),
+    voiceModel: textOf(row.voiceModel, 300),
+    model: textOf(row.model, 80),
+    temperature: optionalTemperature(row.temperature),
+    avoidPhrases: Array.isArray(row.avoidPhrases) ? stringList(row.avoidPhrases, 20, 80) : null,
+    cannedLines: Array.isArray(row.cannedLines) ? stringList(row.cannedLines, 20, 200) : null,
+    blockedAnswer: row.blockedAnswer == null ? null : textOf(row.blockedAnswer, 200),
+    answerWords: row.answerWords == null ? null : clampInt(row.answerWords, 1, 400, 40),
+    varietyCount: row.varietyCount == null ? null : clampInt(row.varietyCount, 0, 20, 3),
+    jokeChance: optionalUnit(row.jokeChance) ?? 0,
+    jokeHint: textOf(row.jokeHint, 200),
+    cranky: row.cranky === true,
+    walkbackStyles: stringList(row.walkbackStyles, 8, 200),
+    variables: variablesOf(row.variables),
+  };
+}
+
+function dedupePersonas(personas: AskPersona[]): AskPersona[] {
+  const seen = new Set<string>();
+  return personas.map((persona) => {
+    let id = persona.id || "jeeves";
+    let n = 2;
+    while (seen.has(id)) {
+      id = `${persona.id}${n}`.slice(0, 40);
+      n += 1;
+    }
+    seen.add(id);
+    return id === persona.id ? persona : { ...persona, id };
+  });
+}
+
+export function answerOpening(answer: string, words = ASK_OPENING_WORDS): string {
+  const clean = answer.trim().replace(/\s+/g, " ");
+  if (!clean) return "";
+  const sentence = clean.split(/(?<=[.!?])\s/)[0] ?? clean;
+  return sentence.split(" ").filter(Boolean).slice(0, Math.max(1, words)).join(" ");
+}
+
+export function questionGist(question: string, words = 12): string {
+  return question.trim().replace(/\s+/g, " ").split(" ").filter(Boolean).slice(0, Math.max(1, words)).join(" ");
+}
+
+export function estimateTokens(text: string): number {
+  if (!text) return 0;
+  return Math.ceil(text.length / 4);
+}
+
+/**
+ * The text added to one question. Own answers are a gist only.
+ * Other personas contribute one line, cut to the opening, never the full joke.
+ * The character budget is the token ceiling: 4 characters count as one token.
+ */
+export function memorySlice(input: {
+  exchanges: readonly AskExchange[];
+  facts: readonly string[];
+  personaId: string;
+  asker: string;
+  exchangeBudget: number;
+  factBudget: number;
+  charBudget: number;
+}): { text: string; chars: number; tokens: number } {
+  const exchangeBudget = Math.max(0, Math.round(input.exchangeBudget));
+  const factBudget = Math.max(0, Math.round(input.factBudget));
+  const charBudget = Math.max(0, Math.round(input.charBudget));
+  const empty = { text: "", chars: 0, tokens: 0 };
+  if (charBudget === 0 || (exchangeBudget === 0 && factBudget === 0)) return empty;
+  const picked = rankExchanges(input.exchanges, input.personaId, input.asker).slice(0, exchangeBudget).sort((a, b) => a.at - b.at);
+  let exchangeLines = picked.map((exchange) => exchangeLine(exchange, input.personaId));
+  let facts = input.facts.map((fact) => fact.trim()).filter(Boolean).slice(0, factBudget).map((fact) => `- ${fact.slice(0, 80)}`);
+  const header = "Shared memory, one line each. These are reminders. Do not quote them and do not reuse their wording.";
+  const pack = (): string => {
+    const lines = [header];
+    lines.push(...exchangeLines);
+    if (facts.length > 0) lines.push("Saved facts:", ...facts);
+    return lines.join("\n");
+  };
+  if (exchangeLines.length === 0 && facts.length === 0) return empty;
+  while (pack().length > charBudget && exchangeLines.length > 0) exchangeLines = exchangeLines.slice(1);
+  while (pack().length > charBudget && facts.length > 0) facts = facts.slice(0, -1);
+  if (exchangeLines.length === 0 && facts.length === 0) return empty;
+  const text = pack();
+  if (text.length > charBudget) return empty;
+  return { text, chars: text.length, tokens: estimateTokens(text) };
+}
+
+function rankExchanges(exchanges: readonly AskExchange[], personaId: string, asker: string): AskExchange[] {
+  const who = asker.trim().toLowerCase();
+  return [...exchanges].sort((a, b) => exchangeScore(b, personaId, who) - exchangeScore(a, personaId, who) || b.at - a.at);
+}
+
+function exchangeScore(exchange: AskExchange, personaId: string, asker: string): number {
+  let score = 0;
+  if (exchange.personaId === personaId) score += 2;
+  if (asker && exchange.asker.trim().toLowerCase() === asker) score += 2;
+  return score;
+}
+
+function exchangeLine(exchange: AskExchange, personaId: string): string {
+  const asker = exchange.asker.trim() || "someone";
+  const name = exchange.personaName.trim() || "someone";
+  const gist = questionGist(exchange.question) || "something";
+  if (exchange.personaId === personaId) return `${asker} asked ${name} about ${gist}.`;
+  const opening = answerOpening(exchange.answer);
+  return opening ? `${asker} asked ${name} about ${gist} — ${opening}.` : `${asker} asked ${name} about ${gist}.`;
+}
+
+export function emptyRecall(): AskRecallFile {
+  return { v: 1, profiles: {} };
+}
+
+export function normalizeRecall(raw: unknown): AskRecallFile {
+  const row = jsonObject(raw);
+  const profiles = jsonObject(row?.profiles);
+  const out: Record<string, AskRecallProfile> = {};
+  if (!profiles) return emptyRecall();
+  for (const [id, value] of Object.entries(profiles)) {
+    const key = commandName(id);
+    const body = jsonObject(value);
+    if (!key || !body) continue;
+    out[key] = {
+      exchanges: exchangesOf(body.exchanges).slice(-ASK_MEMORY_STORED),
+      facts: stringList(body.facts, 20, 200),
+    };
+  }
+  return { v: 1, profiles: out };
+}
+
+function exchangesOf(value: unknown): AskExchange[] {
+  if (!Array.isArray(value)) return [];
+  const exchanges: AskExchange[] = [];
+  for (const item of value) {
+    const row = jsonObject(item);
+    if (!row) continue;
+    const question = textOf(row.question, 2_000);
+    const answer = typeof row.answer === "string" ? row.answer.trim().slice(0, 2_000) : "";
+    if (!question && !answer) continue;
+    exchanges.push({
+      at: typeof row.at === "number" && Number.isFinite(row.at) ? row.at : 0,
+      asker: textOf(row.asker, 40) || "someone",
+      personaId: commandName(typeof row.personaId === "string" ? row.personaId : "") || "jeeves",
+      personaName: textOf(row.personaName, 40) || "Jeeves",
+      question,
+      answer,
+    });
+  }
+  return exchanges;
 }
 
 function stripSecrets(raw: unknown): unknown {
@@ -923,6 +1358,11 @@ function optionalNumber(value: unknown): number | null {
 function optionalUnit(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   return Math.min(1, Math.max(0, value));
+}
+
+function optionalTemperature(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.min(2, Math.max(0, value));
 }
 
 function count(value: unknown): number {

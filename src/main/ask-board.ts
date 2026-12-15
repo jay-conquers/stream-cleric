@@ -11,6 +11,8 @@ export interface AskQuestionCard {
   displayName: string;
   platform: string;
   question: string;
+  /** The persona that should answer. Empty when an older card has none. */
+  persona?: string;
 }
 
 export interface AskSeam {
@@ -123,5 +125,6 @@ function publicCard(card: AskQuestionCard): AskQuestionCard {
     displayName: card.displayName,
     platform: card.platform,
     question: card.question,
+    persona: card.persona?.trim() ?? "",
   };
 }
