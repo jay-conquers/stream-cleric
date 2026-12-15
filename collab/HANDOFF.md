@@ -14,7 +14,7 @@ is entitled to assume it didn't happen.
 
 ## 2026-12-15 — Grok — copy, settings, and the remaining screens
 
-- Branch `cursor/copy-settings-screens-6229`. Not merged. Ask, the dashboard, and Events were left for the other slices.
+- PR #290 (`cursor/copy-settings-screens-6229`). Not merged. Ask, the dashboard, and Events were left for the other slices.
 - Speech: the Pronunciations label sits above its box. The migration sentence is gone. The card heading is "On the overlay". "Who can use !tts" is the heading only.
 - Bot: the Commands map no longer says the same commands are on this page and somewhere else. Thank-viewers drops the copied-lines sentence. Twitch's list is "Twitch blocked terms"; the app list is "Words this app blocks". The mod log says Chat shows the same log, and bot activity is only what the bot did. Saved command rows say Subscriber, VIP, and Moderator. Login hints on Shield, chat settings, blocked terms, and unban requests no longer print raw scope names. The variable list is a closed disclosure on the command form.
 - Settings: once a Twitch client ID is saved, "Register the Twitch app" is closed. OBS host, port, and password are their own row, with the checkboxes under them. The overlay port field is next to the browser-source URL and still writes `overlayPort`. A settings save still sends the saved port, so the field is not dropped. Import answers sits under a closed "From an older setup". The message-sound path is shown once. The older-login note points at the scope list instead of naming scopes in a paragraph.
