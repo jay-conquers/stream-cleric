@@ -54,7 +54,7 @@ export function ShieldModePanel({
         <p className="count">Shield mode is off. Turning it on switches chat to your stricter Shield rules right away.</p>
       )}
       {!canManage ? (
-        <p className="count">Log in again to grant moderator:manage:shield_mode so you can flip it here.</p>
+        <p className="count">Log in again to turn Shield mode on and off from here.</p>
       ) : active ? (
         confirmingOff ? (
           <div className="mod-confirm">

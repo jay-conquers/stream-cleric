@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Grok | cursor/copy-settings-screens-6229 | Speech, Bot, Settings, Overlay address/port, Stream info copy, tab hide keyboard. Not Ask, dashboard, Events, or the Sound timers slider. | Copy and settings UX audit slice. PR #290. Not merged. | 2026-12-15 |

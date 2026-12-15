@@ -736,6 +736,11 @@ export function App() {
           })}
           focus={overlayFocus}
           onOpenAlerts={() => openEvents("alerts")}
+          overlayListening={status.overlay.listening}
+          onOverlayPort={async (port) => {
+            const saved = await api()!.updateSettings({ overlayPort: port });
+            setSettings(saved);
+          }}
         />
       ) : shownView === "tts" ? (
         <TtsView
@@ -947,7 +952,7 @@ export function App() {
               <button type="button" className={modOpen ? "text-button on" : "text-button"} onClick={() => setModOpen((open) => !open)}>
                 {modOpen ? "Hide mod log" : "Mod log"}
               </button>
-              <span>Private to {brand.displayName}. Never posted to chat.</span>
+              <span>Private to {brand.displayName}. Never posted to chat. Bot → Moderation shows this same log.</span>
             </div>
             {composer}
           </section>

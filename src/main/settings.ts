@@ -10,6 +10,7 @@ import { defaultChatAlert, mergeChatAlert } from "../shared/chat-alert";
 import { dashboardLayoutFromPatch, defaultDashboardLayout } from "../shared/dashboard";
 import { defaultTabs, navFromPatch, tabsFromPatch } from "../shared/desk-tabs";
 import { normalizeRelayUrl } from "../shared/kick/protocol";
+import { overlayPortError } from "../shared/overlay-address";
 import {
   defaultPlatformSelection,
   migrateFromSetup,
@@ -181,9 +182,8 @@ export function mergeSettings(current: Settings, patch: Partial<Settings>): Sett
   if (next.youtubeChannelId && !/^UC[\w-]{22}$/.test(next.youtubeChannelId)) {
     throw new Error("YouTube channel ID should look like UCxxxxxxxxxxxxxxxxxxxxxx.");
   }
-  if (!Number.isInteger(next.overlayPort) || next.overlayPort < 1024 || next.overlayPort > 65535) {
-    throw new Error("Overlay port must be between 1024 and 65535.");
-  }
+  const portError = overlayPortError(next.overlayPort);
+  if (portError) throw new Error(portError);
   if (next.windowBounds && !saneBounds(next.windowBounds)) next.windowBounds = current.windowBounds;
   return next;
 }

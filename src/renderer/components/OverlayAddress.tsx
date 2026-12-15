@@ -1,36 +1,94 @@
 import { useState } from "react";
-import { overlayLinks } from "../../shared/overlay-address";
+import { overlayLinks, overlayPortError } from "../../shared/overlay-address";
+import { plainIpcError } from "../../shared/ipc-error";
 
 /** The one OBS browser source. Older addresses stay under Other addresses. */
 export function OverlayAddress({
   url,
   connected,
+  listening,
+  onPort,
 }: {
   url: string;
   /** Undefined hides the status word. */
   connected?: boolean;
+  /** Undefined hides the listening line. The port field still shows. */
+  listening?: boolean;
+  onPort?: (port: number) => Promise<void>;
 }) {
   const links = overlayLinks(url);
+  const parsed = endpointFrom(url);
   const [copied, setCopied] = useState(false);
+  const [draft, setDraft] = useState(parsed.port);
+  const [seenPort, setSeenPort] = useState(parsed.port);
+  const [error, setError] = useState("");
+  if (parsed.port !== seenPort) {
+    setSeenPort(parsed.port);
+    setDraft(parsed.port);
+  }
+
+  function commit(): void {
+    if (draft.trim() === parsed.port) {
+      setError("");
+      return;
+    }
+    const next = Number(draft);
+    const rangeError = overlayPortError(next);
+    if (rangeError) {
+      setError(rangeError);
+      return;
+    }
+    if (!onPort) return;
+    setError("");
+    void onPort(next).catch((err: unknown) => {
+      setError(plainIpcError(err, "Could not save the overlay port."));
+    });
+  }
+
   return (
     <div data-testid="overlay-address">
-      <p>
-        OBS browser source <code>{links.combined}</code>{" "}
-        <button
-          type="button"
-          className="ghost"
-          onClick={() => {
-            void navigator.clipboard.writeText(links.combined).then(() => {
-              setCopied(true);
-              window.setTimeout(() => setCopied(false), 1500);
-            });
-          }}
-        >
-          {copied ? "Copied" : "Copy"}
-        </button>
-        {connected === true ? " Connected" : null}
-        {connected === false ? " Not connected" : null}
-      </p>
+      <div className="overlay-source">
+        <p>
+          OBS browser source <code>{links.combined}</code>{" "}
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => {
+              void navigator.clipboard.writeText(links.combined).then(() => {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1500);
+              });
+            }}
+          >
+            {copied ? "Copied" : "Copy"}
+          </button>
+          {connected === true ? " Connected" : null}
+          {connected === false ? " Not connected" : null}
+        </p>
+        <label className="stacked-field overlay-port">
+          Overlay port
+          <input
+            id="overlay-port"
+            data-testid="overlay-port"
+            data-setting="overlayPort"
+            inputMode="numeric"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value.replace(/[^\d]/g, ""))}
+            onBlur={commit}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              event.currentTarget.blur();
+            }}
+          />
+        </label>
+      </div>
+      {error ? <p className="form-error">{error}</p> : null}
+      {typeof listening === "boolean" ? (
+        <p className="form-note" data-testid="overlay-port-status">
+          {listening ? `Listening on ${parsed.host || "127.0.0.1"}:${parsed.port || draft}` : "Overlay server is not listening"}
+        </p>
+      ) : null}
       {connected === false ? <p className="form-note">Not on stream yet. Add this in OBS as a browser source. Turn transparency on.</p> : null}
       <details className="more-disclosure">
         <summary>Other addresses</summary>
@@ -41,4 +99,13 @@ export function OverlayAddress({
       </details>
     </div>
   );
+}
+
+function endpointFrom(url: string): { host: string; port: string } {
+  try {
+    const parsed = new URL(url);
+    return { host: parsed.hostname, port: parsed.port };
+  } catch {
+    return { host: "", port: "" };
+  }
 }

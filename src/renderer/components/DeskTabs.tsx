@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import {
   CHAT_ALWAYS_NOTE,
   DESK_TABS,
@@ -16,6 +16,12 @@ import { CheckRow } from "./CheckRow";
 import { SubNav } from "./SubNav";
 
 export { GROUPS };
+
+function menuPoint(event: ReactMouseEvent<HTMLButtonElement> | ReactKeyboardEvent<HTMLButtonElement>): { x: number; y: number } {
+  if ("clientX" in event && event.clientX > 0) return place(event.clientX, event.clientY);
+  const rect = event.currentTarget.getBoundingClientRect();
+  return place(rect.left, rect.bottom);
+}
 
 function place(x: number, y: number): { x: number; y: number } {
   const maxX = Math.max(8, window.innerWidth - 180);
@@ -142,7 +148,7 @@ export function DeskTabs({
             const tab = sub.find((item) => item.view === itemView);
             if (!tab || tab.locked) return;
             event.preventDefault();
-            const next = place(event.clientX, event.clientY);
+            const next = menuPoint(event);
             setMenu({ id: tab.id, x: next.x, y: next.y });
           }}
         />
@@ -181,7 +187,7 @@ export function TabPicker({
           <CheckRow key={tab.id} id={`tab-${tab.id}`} checked={tabChosen(tabs, tab.id)} disabled={tab.locked} onChange={(checked) => onToggle(tab.id, checked)}>
             {tab.label}
             {tab.locked ? <span className="count"> {CHAT_ALWAYS_NOTE}</span> : null}
-            {tab.id === "events" ? <span className="count"> Channel points inside Events stays hidden while Twitch is off. Hiding Events does not turn Run actions off.</span> : null}
+            {tab.id === "events" ? <span className="count"> Channel points stay hidden while Twitch is off. Hiding Events does not turn Run actions off.</span> : null}
             {note ? <span className="count"> {note}</span> : null}
           </CheckRow>
         );
