@@ -52,81 +52,100 @@ describe("Ask page", () => {
     return host;
   }
 
-  it("saves a persona, clears the key, and sends a test", async () => {
-    let screen: AskScreen = { profiles: [], voices: [], message: "" };
+  function setControl(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null, value: string): void {
+    const proto = element instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : element instanceof HTMLSelectElement
+        ? HTMLSelectElement.prototype
+        : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(element, value);
+    element?.dispatchEvent(new Event(element instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+  }
+
+  it("lists Jeeves on a new install and saves a character before hearing it", async () => {
+    let screen: AskScreen = { profiles: [], voices: [], message: "", missingFile: true };
     const saved: { profile: AskProfile | null } = { profile: null };
+    const ops: string[] = [];
     let tested = "";
     window.streamCleric = {
       askScreen: async () => screen,
       askCreate: async () => {
+        ops.push("create");
         screen = viewOf(newAskProfile("ask"));
         return screen;
       },
       askSave: async (profile: AskProfile) => {
+        ops.push("save");
         saved.profile = profile;
         screen = viewOf(profile, screen.profiles[0]?.keySaved === true);
         return screen;
       },
       askDelete: async () => screen,
       askSetKey: async (_id: string, key: string) => {
+        ops.push("key");
         expect(key).toBe(SECRET);
-        screen = viewOf(screen.profiles[0]?.profile ?? newAskProfile("ask"), true);
+        screen = viewOf(saved.profile ?? newAskProfile("ask"), true);
         return screen;
       },
       askTest: async (_id: string, question: string) => {
+        ops.push("test");
         tested = question;
         return screen;
       },
+      askMemory: async () => screen,
     } as unknown as StreamClericApi;
 
     const page = await render();
-    expect(page.textContent).toContain("No answers yet.");
+    expect(ops).toEqual(["create"]);
+    expect(page.textContent).toContain("Viewers type !ask, a name, and a question.");
+    expect(page.textContent).toContain("If they leave the name off, your first character answers.");
+    expect(page.textContent).toContain("Jeeves");
+    expect(page.textContent).toContain("!ask jeeves");
+    expect(page.textContent).toContain("Answers when no name is given");
+    expect(page.textContent).not.toContain("askjeeves");
+    expect(page.textContent).not.toContain("New answer");
+    expect(page.textContent).not.toContain("Add persona");
+
     await act(async () => {
-      page.querySelector<HTMLButtonElement>("[data-testid='ask-create']")?.click();
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-edit-jeeves']")?.click();
     });
     const persona = page.querySelector<HTMLTextAreaElement>("[data-testid='ask-persona']");
-    const output = page.querySelector<HTMLSelectElement>("[data-testid='ask-output']");
-    expect(persona?.value).toBe(SAMPLE_PERSONA);
-    expect(output?.value).toBe("audio");
-    expect(page.querySelector<HTMLSelectElement>("[data-testid='ask-answerer']")?.value).toBe("builtin");
-    expect(page.textContent).toContain("No key yet.");
+    expect(persona?.value).toBe("");
+    expect(persona?.placeholder).toBe(SAMPLE_PERSONA);
+    expect(page.querySelector("[data-testid='ask-primary']")?.textContent).not.toContain("Card X");
+    expect(page.querySelector("[data-testid='ask-even-more']")?.textContent).toContain("Card X");
+    expect(page.textContent).not.toContain("twitch.game");
+    expect(page.textContent).toContain("What you're playing");
+    expect(page.textContent).not.toContain("Character budget");
+    expect(page.textContent).not.toContain("about 200 tokens");
+    expect(page.querySelector<HTMLTextAreaElement>("[data-testid='ask-prefilter']")?.value).toBe("");
+    expect(page.textContent).not.toContain("sudo");
+    expect(page.textContent).toContain("Add an xAI key to hear a line.");
 
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-      setter?.call(persona, "You are a co-host who likes short answers.");
-      persona?.dispatchEvent(new Event("input", { bubbles: true }));
+      setControl(persona, "You are a co-host who likes short answers.");
     });
     await act(async () => {
-      page.querySelector<HTMLButtonElement>("[data-testid='ask-save']")?.click();
+      setControl(page.querySelector("[data-testid='ask-test-question']"), "where is the dragon");
     });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-hear']")?.click();
+    });
+    expect(ops).toEqual(["create", "save"]);
+    expect(tested).toBe("");
     expect(saved.profile?.personas[0]?.prompt).toBe("You are a co-host who likes short answers.");
-    expect(saved.profile?.output).toBe("audio");
 
-    const key = page.querySelector<HTMLInputElement>("[data-testid='ask-key']");
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(key, SECRET);
-      key?.dispatchEvent(new Event("input", { bubbles: true }));
+      setControl(page.querySelector("[data-testid='ask-key']"), SECRET);
     });
     await act(async () => {
-      page.querySelector<HTMLButtonElement>("[data-testid='ask-key-save']")?.click();
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-hear']")?.click();
     });
-    expect(page.querySelector<HTMLInputElement>("[data-testid='ask-key']")?.value).toBe("");
+    expect(ops).toEqual(["create", "save", "save", "key", "test"]);
+    expect(tested).toBe("where is the dragon");
     expect(page.textContent).not.toContain(SECRET);
     expect(page.textContent).toContain("A key is saved.");
     expect(page.querySelector("[data-testid='ask-import-config']")).toBeNull();
-    expect(page.textContent).toContain("Settings → Integrations");
-
-    const question = page.querySelector<HTMLInputElement>("[data-testid='ask-test-question']");
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(question, "where is the dragon");
-      question?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await act(async () => {
-      page.querySelector<HTMLButtonElement>("[data-testid='ask-test']")?.click();
-    });
-    expect(tested).toBe("where is the dragon");
   });
 
   it("previews an old answer config from Import", async () => {
@@ -167,6 +186,7 @@ describe("Ask page", () => {
 
   it("clears the webhook secret and leaves it out of the page", async () => {
     const secret = "hook-secret-value-should-not-leak";
+    let hooked = "";
     let screen: AskScreen = { profiles: [], voices: [], message: "" };
     window.streamCleric = {
       askScreen: async () => screen,
@@ -180,7 +200,8 @@ describe("Ask page", () => {
       },
       askDelete: async () => screen,
       askSetKey: async () => screen,
-      askSetHook: async () => {
+      askSetHook: async (_id: string, value: string) => {
+        hooked = value;
         const profile = screen.profiles[0]?.profile ?? newAskProfile("ask");
         screen = viewOf(profile, false, true);
         return screen;
@@ -193,7 +214,10 @@ describe("Ask page", () => {
     } as unknown as StreamClericApi;
     const page = await render();
     await act(async () => {
-      page.querySelector<HTMLButtonElement>("[data-testid='ask-create']")?.click();
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-add']")?.click();
+    });
+    await act(async () => {
+      setControl(page.querySelector("[data-testid='ask-name']"), "Jeeves");
     });
     const answerer = page.querySelector<HTMLSelectElement>("[data-testid='ask-answerer']");
     await act(async () => {
@@ -210,56 +234,77 @@ describe("Ask page", () => {
       field?.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => {
-      page.querySelector<HTMLButtonElement>("[data-testid='ask-hook-save']")?.click();
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-done']")?.click();
     });
-    expect(page.querySelector<HTMLInputElement>("[data-testid='ask-hook']")?.value).toBe("");
+    expect(hooked).toBe(secret);
+    expect(page.querySelector("[data-testid='ask-hook']")).toBeNull();
     expect(page.textContent).not.toContain(secret);
-    expect(page.textContent).toContain("A webhook secret is saved.");
   });
 
-  it("splits More into What it says and How it runs", async () => {
-    let screen: AskScreen = { profiles: [], voices: [], message: "" };
+  it("confirms delete, guards Escape, and reorders so the first character answers", async () => {
+    const base = newAskProfile("ask");
+    const jeeves = base.personas[0];
+    if (!jeeves) throw new Error("missing persona");
+    const jeff = { ...jeeves, id: "jeff", name: "Jeff", aliases: ["jeeves"] };
+    let screen = viewOf({ ...base, personas: [jeeves, jeff], defaultPersonaId: "jeeves" });
+    const saved: AskProfile[] = [];
+    let deleted = "";
     window.streamCleric = {
       askScreen: async () => screen,
-      askCreate: async () => {
-        screen = viewOf(newAskProfile("ask"));
-        return screen;
-      },
       askSave: async (profile: AskProfile) => {
+        saved.push(profile);
         screen = viewOf(profile);
         return screen;
       },
-      askDelete: async () => screen,
-      askSetKey: async () => screen,
-      askTest: async () => screen,
+      askDelete: async (id: string) => {
+        deleted = id;
+        screen = { profiles: [], voices: [], message: "" };
+        return screen;
+      },
+      askMemory: async () => screen,
     } as unknown as StreamClericApi;
     const page = await render();
+    expect(page.textContent).toContain("!ask jeeves");
+    expect(page.querySelector("[data-testid='ask-first']")?.textContent).toContain("Answers when no name is given");
+
     await act(async () => {
-      page.querySelector<HTMLButtonElement>("[data-testid='ask-create']")?.click();
+      page.querySelector<HTMLButtonElement>("[aria-label='Move Jeeves down']")?.click();
     });
-    expect(page.querySelector("summary")).toBeNull();
-    const says = page.querySelector<HTMLElement>("[data-testid='ask-pane-says']");
-    const runs = page.querySelector<HTMLElement>("[data-testid='ask-pane-runs']");
-    const key = page.querySelector<HTMLElement>("[data-testid='ask-pane-runs-key']");
-    expect(says?.hasAttribute("hidden")).toBe(false);
-    expect(runs?.hasAttribute("hidden")).toBe(true);
-    expect(key?.hasAttribute("hidden")).toBe(true);
-    expect(says?.textContent).toContain("Persona");
-    expect(says?.textContent).toContain("Variety");
-    expect(says?.textContent).toContain("Open Bot → Moderation");
-    expect(runs?.textContent).toContain("Provider");
-    expect(runs?.textContent).toContain("Spend");
-    expect(runs?.textContent).toContain("Limits");
-    expect(runs?.textContent).toContain("Keep a private daily log");
-    expect(says?.textContent).not.toContain("Provider");
+    expect(saved[0]?.personas.map((persona) => persona.id)).toEqual(["jeff", "jeeves"]);
+    expect(saved[0]?.defaultPersonaId).toBe("jeff");
+    expect(saved[0]?.personas[0]?.aliases).toEqual(["jeeves"]);
+
     await act(async () => {
-      page.querySelector<HTMLButtonElement>("[data-testid='ask-tab-runs']")?.click();
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-edit-jeff']")?.click();
     });
-    expect(page.querySelector("[data-testid='ask-pane-says']")?.hasAttribute("hidden")).toBe(true);
-    expect(page.querySelector("[data-testid='ask-pane-runs']")?.hasAttribute("hidden")).toBe(false);
-    expect(page.querySelector("[data-testid='ask-pane-runs-key']")?.hasAttribute("hidden")).toBe(false);
-    expect(page.querySelector("[data-testid='ask-pane-runs-key']")?.textContent).toContain("API key");
-    expect(page.querySelector("[data-testid='ask-tab-runs']")?.getAttribute("aria-current")).toBe("page");
-    expect(page.querySelector("[data-testid='ask-tab-says']")?.getAttribute("aria-current")).toBeNull();
+    await act(async () => {
+      setControl(page.querySelector("[data-testid='ask-name']"), "Geoff");
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(page.textContent).toContain("Discard unsaved changes to this character?");
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>(".modal .ghost")?.click();
+    });
+    expect(page.querySelector("[data-testid='ask-name']")).not.toBeNull();
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-delete']")?.click();
+    });
+    expect(page.textContent).toContain("Viewers will not be able to ask them.");
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>(".modal .ghost")?.click();
+    });
+    expect(deleted).toBe("");
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-delete']")?.click();
+    });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='confirm-dialog-confirm']")?.click();
+    });
+    expect(deleted).toBe("");
+    expect(saved.at(-1)?.personas.map((persona) => persona.name)).toEqual(["Jeeves"]);
   });
 });

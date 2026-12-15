@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import type { PresentationLock } from "../../shared/presentation-lock";
 import { readSpeakerMap, ttsOverlayVolume, type BuiltinTtsSettings } from "../../shared/tts-builtin";
+import { askUsesSpeechCard } from "../../shared/ask-ai";
 import { layoutFor } from "./card";
 import type { TtsState } from "../../shared/tts";
 import { BuiltinQueue, type SpokenLine } from "./builtin-queue";
@@ -159,14 +160,15 @@ export class BuiltinSpeech {
     const ask = line.ask;
     if (!ask) return this.settings;
     const volume = ask.volume == null ? this.settings.volume : Math.round(Math.min(1, Math.max(0, ask.volume)) * 100);
+    const home = askUsesSpeechCard(ask.cardX, ask.cardY);
     return {
       ...this.settings,
       volume,
       gainDb: ask.gainDb == null ? this.settings.gainDb : ask.gainDb,
       speakerName: ask.voice.trim() ? ask.voice : this.settings.speakerName,
       modelPath: ask.modelPath?.trim() ? ask.modelPath : this.settings.modelPath,
-      cardX: ask.cardX,
-      cardY: ask.cardY,
+      cardX: home ? this.settings.cardX : ask.cardX,
+      cardY: home ? this.settings.cardY : ask.cardY,
     };
   }
 

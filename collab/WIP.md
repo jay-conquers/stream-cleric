@@ -15,4 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Grok | cursor/copy-settings-screens-6229 | Speech, Bot, Settings, Overlay address/port, Stream info copy, tab hide keyboard. Not Ask, dashboard, Events, or the Sound timers slider. | Copy and settings UX audit slice. PR #290. Not merged. | 2026-12-15 |
+| Grok | cursor/ask-character-sheet-b653 | Ask screen and the shared voice list | #292. Main is merged. Voice-list filter is shared with Speech. Not merged. | 2026-12-15 |

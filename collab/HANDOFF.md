@@ -12,6 +12,29 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — Ask branch includes main; one voice-list filter
+
+- Merged `origin/main` at `529427a` (#290) into `cursor/ask-character-sheet-b653`. That main also has #291 at `cc0cf15` and the #293 collab clear. Handoff entries from both sides stay, newest first, with no duplicate blocks. The WIP board keeps only this branch's row. The #290 and #291 rows are off because those PRs are merged.
+- `filterVoiceCatalog`, `voiceCatalogFacets`, and `voiceLanguageName` in `src/shared/voice-catalog.ts` are the search, language menu, and quality menu for both Speech and Ask. The shown list is still 40 rows. `ASK_PROMPT_MAX` and `SPEECH_CARD_HOME` are still the prompt cap and the card home.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` within the 136 warning cap, `npm test` 1,374 passed.
+- Not to undo: do not grow a second copy of the voice search string.
+
+## 2026-12-15 — Grok — named Ask prompt cap and speech-card home
+
+- `ASK_PROMPT_MAX` (20,000) is the only prompt cap in `ask-ai.ts`. `SPEECH_CARD_HOME` in `tts-builtin.ts` is `{ x: 50, y: 8 }`. `DEFAULT_BUILTIN_TTS` and a new Ask profile both use it. `askUsesSpeechCard` follows that home, so an answer at the speech card's default place uses the Speech widget.
+- The shared voice-list helper is not in this change. #290 still edits `TtsView.tsx` and is not merged. The copy stays in both pages until that lands.
+- #291 is not merged. This branch was not merged with `origin/main`.
+- Not to undo: keep one prompt cap and one speech-card home. Do not copy the voice filter into a third place.
+
+## 2026-12-15 — Grok — Ask is a character list; the one-word askjeeves command is gone
+
+- Jay's call, which reverses the "do not drop the `!askjeeves` alias" note below: the one-word chat command is removed. Viewers use `!ask jeeves <question>` the same way as any other character. A saved alias, including one whose text is `jeeves`, is left as stored. The Jeeves character is still the row a new install gets. A profile whose command field was saved as `askjeeves` still loads as `ask`, so that profile is not lost. The importer still reads an `[askjeeves]` section; that is the old file format, not a chat command.
+- A question with no name, or whose first word is not a saved name or alias, is answered by the first character in the list. `defaultPersonaId` stays in `ask.json`. On load, that saved id is moved to the front so the character who used to be the default still answers. Reordering writes the new first id into the field, so the next load does not pull the old default forward again. Aliases are not rewritten during that move.
+- The Ask page is a character list: name, `!ask <name>`, voice, Move up, Move down, Edit. The first row says it answers when no name is given. Add a character opens one sheet: Name, How they talk (the co-host sample is the placeholder; a new prompt is empty and the call still uses the sample), Voice (Speech list, Preview, Download, Browse), and Try it. Hear it saves, then speaks, and does not post to chat. Done is the only save. More and Even more hold the rest. New profiles are not pre-filled with the shell pre-filter. Saved pre-filter lines stay. Live values are English labels. Memory budgets, token estimates, Card X/Y, Volume, and Loudness are off the first sheet. Card position 50, 8 follows the Speech widget. Delete, Forget everything, Escape, and leaving the tab ask in the app's confirm dialog.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` within the 136 warning cap, `npm test` 1356 passed.
+- The WIP row for `cursor/ask-character-sheet-b653` stays until this merges.
+- Not to undo: do not put the one-word command back, do not strip saved aliases, do not drop `defaultPersonaId` from the file, and do not paste full recent answers into the prompt.
+
 ## 2026-12-15 — Grok — copy, settings, and the remaining screens
 
 - PR #290 (`cursor/copy-settings-screens-6229`). Not merged. This branch includes main through `8ce4db4` (#293, which cleared the #291 claim). Ask stays with the other slice.

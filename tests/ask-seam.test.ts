@@ -77,7 +77,7 @@ describe("ask extension seam", () => {
     const box = await profile(tmp(), {}, { seam: board });
     await box.service.setKey(box.id, "xai-secret-value-should-not-leak");
     expect(box.service.screen().profiles[0]?.profile.answerer).toBe("builtin");
-    expect(box.service.screen().profiles[0]?.profile.personas[0]?.prompt).toContain("You are a co-host on a live stream.");
+    expect(box.service.screen().profiles[0]?.profile.personas[0]?.prompt).toBe("");
     await box.service.offer(line("!ask where"));
     await box.service.flush();
     expect(box.calls).toHaveLength(1);

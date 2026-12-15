@@ -246,6 +246,20 @@ img { max-width: 100%; }
 /* Ask reuses the Settings shell but not .settings-inner, so it needs its own
    page padding and centered column or its content sits flush to the edge. */
 .ask-page { max-width: 980px; width: 100%; margin: 0 auto; padding: 22px 18px 48px; }
+.ask-characters { list-style: none; margin: 12px 0 16px; padding: 0; display: grid; gap: 8px; }
+.ask-characters li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--panel);
+}
+.ask-characters p { margin: 2px 0 0; }
+.ask-character-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.ask-first { color: var(--muted); font-size: 12px; font-weight: 700; }
 .brand { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 0 auto; grid-area: brand; }
 .brand svg, .brand img { width: 26px; height: 26px; display: block; flex: none; object-fit: contain; }
 .brand-copy { min-width: 0; }

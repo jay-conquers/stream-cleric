@@ -27,6 +27,7 @@ import { DeskProvider } from "./components/DeskContext";
 import { StreamInfoView } from "./components/StreamInfoView";
 import { TtsView } from "./components/TtsView";
 import { AskView } from "./components/AskView";
+import { allowAskLeave } from "./ask-leave";
 import { BotView } from "./components/BotView";
 import { brand } from "../shared/brand";
 import { moderationOffer, youtubeModLogConnected, type DeskModerationAction } from "../shared/moderation";
@@ -278,7 +279,7 @@ export function App() {
 
   useEffect(() => {
     function onKey(event: KeyboardEvent): void {
-      if (event.key === "Escape" && view !== "desk" && !login) setView("desk");
+      if (event.key === "Escape" && view !== "desk" && !login) allowAskLeave(() => setView("desk"));
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -380,20 +381,29 @@ export function App() {
   }
 
   function openView(next: DeskView): void {
-    setView(next);
-    if (!settings) return;
-    const base = navRef.current ?? settings.nav;
-    const remembered = rememberOnStream(base, next);
-    if (remembered === base) return;
-    navRef.current = remembered;
-    setNav(remembered);
-    setSettings((current) => (current ? { ...current, nav: remembered } : current));
-    void api()?.updateSettings({ nav: remembered }).catch(() => undefined);
+    const go = (): void => {
+      setView(next);
+      if (!settings) return;
+      const base = navRef.current ?? settings.nav;
+      const remembered = rememberOnStream(base, next);
+      if (remembered === base) return;
+      navRef.current = remembered;
+      setNav(remembered);
+      setSettings((current) => (current ? { ...current, nav: remembered } : current));
+      void api()?.updateSettings({ nav: remembered }).catch(() => undefined);
+    };
+    if (next === view) {
+      go();
+      return;
+    }
+    allowAskLeave(go);
   }
 
   function openSettingsField(section: SettingsFocus["section"], elementId: string): void {
-    setSettingsFocus({ section, elementId, token: Date.now() });
-    setView("settings");
+    allowAskLeave(() => {
+      setSettingsFocus({ section, elementId, token: Date.now() });
+      setView("settings");
+    });
   }
 
   function openOverlay(focus: OverlayFocus): void {
@@ -468,9 +478,16 @@ export function App() {
   }
 
   function openBot(pane: BotPane, anchor?: string): void {
-    setBotPane(pane);
-    setBotAnchor(anchor ?? null);
-    setView("bot");
+    const go = (): void => {
+      setBotPane(pane);
+      setBotAnchor(anchor ?? null);
+      setView("bot");
+    };
+    if (view === "bot") {
+      go();
+      return;
+    }
+    allowAskLeave(go);
   }
 
   function openSpeechAudience(): void {
@@ -677,12 +694,14 @@ export function App() {
               aria-pressed={shownView === "settings"}
               title="Settings"
               onClick={() => {
-                if (shownView === "settings") {
-                  setView("desk");
-                  return;
-                }
-                setSettingsFocus(null);
-                setView("settings");
+                allowAskLeave(() => {
+                  if (shownView === "settings") {
+                    setView("desk");
+                    return;
+                  }
+                  setSettingsFocus(null);
+                  setView("settings");
+                });
               }}
             >
               <GearIcon />
@@ -751,7 +770,7 @@ export function App() {
           audienceToken={speechAudience}
         />
       ) : shownView === "ask" ? (
-        <AskView onOpenBot={() => openBot("moderation", "filters")} />
+        <AskView onOpenBot={() => openBot("moderation", "filters")} onOpenOverlay={openOverlay} />
       ) : shownView === "sound-timers" ? (
         <SoundTimersView state={soundTimers} onChange={setSoundTimers} onOpenOverlay={openOverlay} />
       ) : shownView === "polls" ? (

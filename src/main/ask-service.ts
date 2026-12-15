@@ -167,7 +167,12 @@ export class AskService {
       spend: spendStatus(profile, this.memory),
       status: this.statuses[profile.id] ?? "",
     }));
-    return { profiles, voices: [...voices], message: this.read.status === "newer" ? this.read.message : "" };
+    return {
+      profiles,
+      voices: [...voices],
+      message: this.read.status === "newer" ? this.read.message : "",
+      missingFile: !fs.existsSync(this.askPath()),
+    };
   }
 
   owns(text: string, platform: AskChatLine["platform"]): boolean {

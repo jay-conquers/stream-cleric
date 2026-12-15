@@ -34,6 +34,8 @@ export interface AskScreen {
   voices: string[];
   /** Set when ask.json was written by a newer build. Saving is refused. */
   message: string;
+  /** True when ask.json is not on disk yet. The Ask page can then seed Jeeves. */
+  missingFile?: boolean;
 }
 
 /** Import preview. The secret is not a field here. */

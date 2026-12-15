@@ -178,6 +178,9 @@ export function defaultTriggerPlatforms(): Record<TtsTrigger, PlatformFlags> {
   };
 }
 
+/** Home of the speech card. Ask uses this place unless a character saves another one. */
+export const SPEECH_CARD_HOME = { x: 50, y: 8 } as const;
+
 export const DEFAULT_BUILTIN_TTS: BuiltinTtsSettings = {
   mode: "builtin",
   piperBin: "",
@@ -190,8 +193,8 @@ export const DEFAULT_BUILTIN_TTS: BuiltinTtsSettings = {
   cardFontId: "",
   cardSmoothing: true,
   cardImagePath: "",
-  cardX: 50,
-  cardY: 8,
+  cardX: SPEECH_CARD_HOME.x,
+  cardY: SPEECH_CARD_HOME.y,
   cardWidth: 70,
   cardFontSize: 42,
   cardColor: "#ffffff",
