@@ -14,15 +14,20 @@ is entitled to assume it didn't happen.
 
 ## 2026-12-15 — Grok — copy, settings, and the remaining screens
 
-- PR #290 (`cursor/copy-settings-screens-6229`). Not merged. This branch now includes main at `cc0cf15` (#291). Ask stays with the other slice.
+- PR #290 (`cursor/copy-settings-screens-6229`). Not merged. This branch includes main through `8ce4db4` (#293, which cleared the #291 claim). Ask stays with the other slice.
 - Speech: the Pronunciations label sits above its box. The migration sentence is gone. The card heading is "On the overlay". "Who can use !tts" is the heading only.
 - Bot: the Commands map no longer says the same commands are on this page and somewhere else. Thank-viewers drops the copied-lines sentence. Twitch's list is "Twitch blocked terms"; the app list is "Words this app blocks". The mod log says Chat shows the same log, and bot activity is only what the bot did. Saved command rows say Subscriber, VIP, and Moderator. Login hints on Shield, chat settings, blocked terms, and unban requests no longer print raw scope names. The variable list is a closed disclosure on the command form.
 - Settings: once a Twitch client ID is saved, "Register the Twitch app" starts closed and can be opened again. Typing in the field does not close it; only the saved id does. The older-login note and the scope list stay outside that disclosure. OBS host, port, and password are their own row, with the checkboxes under them. The overlay port field is next to the browser-source URL and still writes `overlayPort`. The port range check is `overlayPortError` in `src/shared/overlay-address.ts`, used by the field and by settings.json. A settings save still sends the saved port, so the field is not dropped. Import answers sits under a closed "From an older setup". The message-sound path is shown once.
 - Also: Overlay mixer notes are shorter. Stream info asks to log in again without printing `channel:manage:broadcast`. Shift+F10 on a sub-tab opens Hide tab. The Events panel note in Settings is one shorter sentence. This branch does not edit the Sound timers slider. That removal is #291's.
 - Saved config is unchanged. `ask.json`, alert settings, and `overlayPort` stay. Nothing is deleted from settings.json.
-- After merging main at `cc0cf15`: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 135 warnings / 0 errors, `npm test` 1,372 passed.
+- After merging main through `8ce4db4` (#293 is docs only): `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 135 warnings / 0 errors, `npm test` 1,372 passed.
 - Not to undo: do not put the overlay port back under Integrations without keeping it next to the URL, and do not drop `overlayPort` from the settings save patch. Clear this WIP row when the PR merges.
 - Left for the Ask slice: the footer that points at Import answers.
+
+## 2026-12-15 — Grok — #291 merged, dashboard claim cleared
+
+- Jay merged #291. Main is `cc0cf15` ("Let the setup guide own first run and mute alerts"). The WIP row for `cursor/dashboard-alerts-ux-4869` comes off in this change. That clear is #293 at `8ce4db4`.
+- Not to undo: do not make All alerts write `enabled` on every row again, and do not drop `muted` when reading an alerts file.
 
 ## 2026-12-15 — Grok — review notes on #291
 
@@ -36,7 +41,7 @@ is entitled to assume it didn't happen.
 
 ## 2026-12-15 — Grok — dashboard guide, alert mute, event labels
 
-- PR #291 (`cursor/dashboard-alerts-ux-4869`) squash-merged. Main @ `cc0cf15`. Jay merged it.
+- PR #291 (`cursor/dashboard-alerts-ux-4869`) squash-merged at `cc0cf15`. Jay merged it.
 - The setup guide is the dashboard until a platform is connected (signed in, or a side that is connected or live). Tonight, the failing checklist, the poll, Edit layout, and All alerts stay off that screen. Chat stays on the right. Skip on the Twitch client step focuses the first step's Open button. A connected bot or an alert that is already on does not bring the panels back.
 - All alerts is a mute. `alerts.json` gains `muted`. Older files omit it, which means not muted, and `normalizeAlerts` keeps every saved `enabled` flag. Unchecking the box sets `muted` and does not walk the rows. A muted library still posts a chat reply that was saved on the alert. Send test alert still plays. Do not bump `ALERTS_VERSION`; an older build ignores `muted` until it saves.
 - The alert row Kick is Kick gifts. The alert row Channel points is Channel point reward. The Channel points tab name is unchanged. Platform cards say Not live, Not connected, and the other words, not the raw state. Rumble is on those cards with the other enabled platforms.
