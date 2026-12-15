@@ -82,6 +82,7 @@ function harness(patch: Partial<ChatDeskDeps> = {}) {
     deleteChatMessage: vi.fn(async () => undefined),
     banUser: vi.fn(async () => undefined),
     unbanUser: vi.fn(async () => undefined),
+    warnUser: vi.fn(async () => undefined),
     pushMod: (action) => {
       mods.push(action);
     },
@@ -264,6 +265,52 @@ describe("chat desk moderation", () => {
     expect(box.mods.map((row) => row.action)).toEqual(["timeout", "ban", "unban"]);
     expect(box.mods[0]?.durationSeconds).toBe(45);
     expect(box.mods.map((row) => row.id.slice(-1))).toEqual(["0", "1", "2"]);
+  });
+
+  it("warns a Twitch viewer with the reason and records it in the mod log", async () => {
+    const box = harness({
+      auth: () => ({
+        ...LOGGED_OUT,
+        loggedIn: true,
+        login: "caster",
+        userId: "42",
+        scopes: ["moderator:manage:chat_messages", "moderator:manage:banned_users", "moderator:manage:warnings"],
+      }),
+    });
+    box.messages.set(MESSAGE, message());
+    await box.service.moderate({ action: "warn", messageId: MESSAGE, reason: "  be kind  " });
+    expect(box.deps.warnUser).toHaveBeenCalledWith("77", "42", "99", "be kind");
+    expect(box.mods).toEqual([
+      expect.objectContaining({
+        action: "warn",
+        actor: "caster",
+        target: "Viewer",
+        reason: "be kind",
+        summary: "caster warned Viewer on Twitch. Reason: be kind",
+      }),
+    ]);
+    expect(box.forgotten).toEqual([]);
+  });
+
+  it("refuses a warning without the scope, without a reason, or on another platform", async () => {
+    const box = harness();
+    box.messages.set(MESSAGE, message());
+    await expect(box.service.moderate({ action: "warn", messageId: MESSAGE, reason: "be kind" })).rejects.toThrow(
+      /moderator:manage:warnings/,
+    );
+    await expect(box.service.moderate({ action: "warn", messageId: MESSAGE })).rejects.toThrow(/reason/);
+    await expect(box.service.moderate({ action: "warn", messageId: MESSAGE, reason: "x".repeat(501) })).rejects.toThrow(/reason/);
+    expect(box.deps.warnUser).not.toHaveBeenCalled();
+
+    const youtube = harness({
+      youtubeStatus: () => ({ state: "live", canSend: true, videoId: "vid-9" }),
+    });
+    const youtubeId = "LCC.Emessage01";
+    youtube.messages.set(youtubeId, message({ id: youtubeId, platform: "youtube", authorId: "UCviewer0000000000000001" }));
+    await expect(youtube.service.moderate({ action: "warn", messageId: youtubeId, reason: "be kind" })).rejects.toThrow(
+      /YouTube has no warnings/,
+    );
+    expect(youtube.deps.warnUser).not.toHaveBeenCalled();
   });
 
   it("uses the Kick and YouTube calls for those chats", async () => {

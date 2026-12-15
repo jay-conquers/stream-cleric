@@ -82,7 +82,7 @@ export function DashboardView({
   messages: ChatMessage[];
   enabledIds: readonly string[];
   offerFor: (message: ChatMessage) => ModerationOffer;
-  onModerate: (message: ChatMessage, command: { action: DeskModerationAction; seconds?: number }) => Promise<void>;
+  onModerate: (message: ChatMessage, command: { action: DeskModerationAction; seconds?: number; reason?: string }) => Promise<void>;
   composer: ReactNode;
   status: ConnectionStatus;
   auth: AuthState;

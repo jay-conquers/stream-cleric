@@ -22,6 +22,7 @@ function desk(options: { scopes?: string[]; youtube?: boolean; handler?: FetchHa
       "user:write:chat",
       "moderator:manage:chat_messages",
       "moderator:manage:banned_users",
+      "moderator:manage:warnings",
       "moderator:read:chatters",
     ],
     userId: "42",
@@ -42,6 +43,7 @@ function desk(options: { scopes?: string[]; youtube?: boolean; handler?: FetchHa
     const handled = options.handler ? await options.handler(request) : undefined;
     if (handled) return handled;
     if (request.where.endsWith("/moderation/chat") && request.method === "DELETE") return noContent();
+    if (request.where.endsWith("/moderation/warnings") && request.method === "POST") return json({ data: [{ user_id: "99" }] });
     if (request.where.endsWith("/moderation/bans") && request.method === "POST") return json({ data: [{ user_id: "99" }] });
     if (request.where.endsWith("/moderation/bans") && request.method === "DELETE") return noContent();
     if (request.where.endsWith("/chat/chatters")) {
@@ -117,6 +119,29 @@ describe("desk moderation", () => {
     expect(runtime.snapshot().messages[0]?.deleted).toBe(true);
     const leaked = calls.some((call) => `${call.url}\n${call.body}`.includes("desk-access-TESTTOKEN"));
     expect(leaked).toBe(false);
+  });
+
+  it("warns through Helix with the reason and writes the mod log", async () => {
+    const { runtime, calls, internals } = desk();
+    internals.acceptChat(chat());
+    await runtime.moderate({ action: "warn", messageId: MESSAGE, reason: "be kind" });
+    const warn = calls.find((call) => call.where.endsWith("/moderation/warnings"));
+    expect(warn?.method).toBe("POST");
+    expect(warn?.query.get("broadcaster_id")).toBe("42");
+    expect(warn?.query.get("moderator_id")).toBe("42");
+    expect(bodyOf(warn)).toEqual({ data: { user_id: "99", reason: "be kind" } });
+    const log = runtime.snapshot().modLog;
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatchObject({ action: "warn", actor: "examplechannel", target: "Viewer", reason: "be kind" });
+    expect(log[0]?.summary).toBe("examplechannel warned Viewer on Twitch. Reason: be kind");
+
+    const limited = desk({ scopes: ["chat:read", "user:write:chat", "moderator:manage:chat_messages", "moderator:manage:banned_users"] });
+    limited.internals.acceptChat(chat());
+    await expect(limited.runtime.moderate({ action: "warn", messageId: MESSAGE, reason: "be kind" })).rejects.toThrow(
+      /moderator:manage:warnings/,
+    );
+    expect(limited.calls.filter((call) => call.where.includes("/moderation/warnings"))).toEqual([]);
+    expect(limited.runtime.snapshot().modLog).toEqual([]);
   });
 
   it("does not call Twitch for the broadcaster or for a login missing the manage scopes", async () => {

@@ -17,7 +17,7 @@ export function ChatFeed({
   messages: ChatMessage[];
   enabledIds?: readonly string[];
   offerFor?: (message: ChatMessage) => ModerationOffer;
-  onModerate?: (message: ChatMessage, command: { action: DeskModerationAction; seconds?: number }) => Promise<void>;
+  onModerate?: (message: ChatMessage, command: { action: DeskModerationAction; seconds?: number; reason?: string }) => Promise<void>;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);

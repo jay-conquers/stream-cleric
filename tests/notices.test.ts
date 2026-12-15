@@ -7,6 +7,8 @@ import {
   chatFromNotification,
   chatFromRedemption,
   modActionFromModerate,
+  modActionFromWarningAcknowledge,
+  modActionFromWarningSend,
   segmentsFromFragments,
 } from "../src/shared/parsers/eventsub-events";
 import { twitchEmoteUrl } from "../src/shared/twitch-emotes";
@@ -188,6 +190,39 @@ describe("eventsub notices and moderation", () => {
     expect(slow?.summary).toContain("Slow mode on (5s)");
 
     expect(modActionFromModerate({ payload: { event: { action: "vip", vip: { user_name: "Ace" } } } }, now)).toBeNull();
+  });
+
+  it("parses channel.warning.send and channel.warning.acknowledge", () => {
+    const sent = modActionFromWarningSend(
+      {
+        metadata: { message_id: "w-1", message_timestamp: "2026-11-23T18:00:00.000Z" },
+        payload: {
+          event: {
+            broadcaster_user_login: "examplechannel",
+            moderator_user_name: "Cool Mod",
+            user_name: "Troll",
+            reason: "be kind",
+            chat_rules_cited: ["no slurs"],
+          },
+        },
+      },
+      now,
+    );
+    expect(sent).toMatchObject({ id: "mod-w-1", action: "warn", actor: "Cool Mod", target: "Troll", reason: "be kind" });
+    expect(sent?.summary).toBe("Cool Mod warned Troll. Reason: be kind Rules: no slurs");
+
+    const ack = modActionFromWarningAcknowledge(
+      {
+        metadata: { message_id: "w-2" },
+        payload: { event: { broadcaster_user_login: "examplechannel", moderator_user_name: "Cool Mod", user_name: "Troll" } },
+      },
+      now,
+    );
+    expect(ack).toMatchObject({ id: "mod-w-2", action: "warn", actor: "Cool Mod", target: "Troll", reason: "" });
+    expect(ack?.summary).toBe("Troll acknowledged the warning from Cool Mod.");
+
+    expect(modActionFromWarningSend({ payload: { event: { moderator_user_name: "Cool Mod" } } }, now)).toBeNull();
+    expect(modActionFromWarningAcknowledge({ payload: { event: {} } }, now)).toBeNull();
   });
 });
 

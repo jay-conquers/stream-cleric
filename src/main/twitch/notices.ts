@@ -3,7 +3,15 @@ import { parseEventSubEnvelope } from "../../shared/eventsub";
 import { applyWordEmotes, type WordEmote } from "../../shared/word-emotes";
 import { filterWordEmotes, type EmoteFlags, type FeedToggles } from "../../shared/feed-toggles";
 import { readChannelUpdate } from "../../shared/live-feed";
-import { chatFromCheer, chatFromFollow, chatFromNotification, chatFromStreamStatus, modActionFromModerate } from "../../shared/parsers/eventsub-events";
+import {
+  chatFromCheer,
+  chatFromFollow,
+  chatFromNotification,
+  chatFromStreamStatus,
+  modActionFromModerate,
+  modActionFromWarningAcknowledge,
+  modActionFromWarningSend,
+} from "../../shared/parsers/eventsub-events";
 import { BITS_READ_SCOPE, CHARITY_SCOPE, GOALS_SCOPE, HYPE_TRAIN_SCOPE, MODERATE_READ_SCOPES } from "../../shared/scopes";
 import type { AlertSubscriptions } from "../../shared/alerts";
 import { eventFromCharity, eventFromGoalBegin, eventFromGoalEnd, eventFromHypeBegin, hypeProgress, type StreamEvent } from "../../shared/stream-event";
@@ -129,6 +137,16 @@ export class NoticeSocket {
       if (action) this.deps.onModAction(action);
       return;
     }
+    if (type === "channel.warning.send") {
+      const action = modActionFromWarningSend(body);
+      if (action) this.deps.onModAction(action);
+      return;
+    }
+    if (type === "channel.warning.acknowledge") {
+      const action = modActionFromWarningAcknowledge(body);
+      if (action) this.deps.onModAction(action);
+      return;
+    }
     if (type === "channel.follow") {
       const message = chatFromFollow(body, channel);
       if (message) this.deps.onChat(message);
@@ -233,6 +251,23 @@ export class NoticeSocket {
       await this.trySubscribe(
         "channel.moderate",
         "2",
+        { broadcaster_user_id: broadcasterId, moderator_user_id: auth.userId },
+        sessionId,
+        "Log in again to grant moderator read scopes. The private mod log needs them.",
+      );
+      // Warnings ride the same read scopes. channel.moderate also carries a
+      // warn action; the mod log dedupes the two reports of one warning.
+      // Acknowledgements arrive only on their own topic.
+      await this.trySubscribe(
+        "channel.warning.send",
+        "1",
+        { broadcaster_user_id: broadcasterId, moderator_user_id: auth.userId },
+        sessionId,
+        "Log in again to grant moderator read scopes. The private mod log needs them.",
+      );
+      await this.trySubscribe(
+        "channel.warning.acknowledge",
+        "1",
         { broadcaster_user_id: broadcasterId, moderator_user_id: auth.userId },
         sessionId,
         "Log in again to grant moderator read scopes. The private mod log needs them.",

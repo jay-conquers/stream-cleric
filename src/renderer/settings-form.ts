@@ -18,6 +18,7 @@ export const TWITCH_SCOPE_REASONS = [
   [BITS_READ_SCOPE, "Show cheers. Power-ups are not shown."],
   [MODERATE_MANAGE_SCOPES[0], "Delete a chat message"],
   [MODERATE_MANAGE_SCOPES[1], "Timeout, ban, and unban"],
+  [MODERATE_MANAGE_SCOPES[2], "Warn a viewer"],
   [CHATTER_SCOPE, "Suggest Twitch chatters when you type @"],
   ...MODERATE_READ_SCOPES.map((scope) => [scope, "Mod log"] as const),
 ] as const;

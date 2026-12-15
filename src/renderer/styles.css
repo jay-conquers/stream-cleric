@@ -615,6 +615,13 @@ img { max-width: 100%; }
   border-radius: 8px;
   padding: 6px 8px;
 }
+.mod-confirm input {
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--input);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
 .mod-confirm { display: grid; min-width: 0; }
 .mod-confirm p, .mod-note {
   margin: 0;

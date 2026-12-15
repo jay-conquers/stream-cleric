@@ -4,6 +4,7 @@ import {
   TIMEOUT_PRESETS,
   describeDeskMod,
   deletableMessageId,
+  duplicateWarning,
   moderationOffer,
   parseModerationCommand,
   parseTimeoutDuration,
@@ -12,6 +13,7 @@ import {
   type ModerationSubject,
 } from "../src/shared/moderation";
 import { REQUIRED_SCOPES, missingScopes, twitchLoginMissesReadScopes } from "../src/shared/scopes";
+import type { ModAction } from "../src/shared/types";
 
 const viewer: ModerationSubject = {
   platform: "twitch",
@@ -49,6 +51,7 @@ describe("scope detection", () => {
       expect.arrayContaining([
         "moderator:manage:chat_messages",
         "moderator:manage:banned_users",
+        "moderator:manage:warnings",
         "moderator:read:chatters",
       ]),
     );
@@ -56,12 +59,14 @@ describe("scope detection", () => {
       (scope) =>
         scope !== "moderator:manage:chat_messages" &&
         scope !== "moderator:manage:banned_users" &&
+        scope !== "moderator:manage:warnings" &&
         scope !== "moderator:read:chatters",
     );
     expect(missingScopes(previous)).toEqual([
       "moderator:read:chatters",
       "moderator:manage:chat_messages",
       "moderator:manage:banned_users",
+      "moderator:manage:warnings",
     ]);
     expect(missingScopes(REQUIRED_SCOPES)).toEqual([]);
     expect(twitchLoginMissesReadScopes({ loggedIn: false, missingScopes: ["moderator:read:chat_messages"] })).toBe(false);
@@ -101,6 +106,7 @@ describe("moderation offer", () => {
     expect(ready.timeout.enabled).toBe(true);
     expect(ready.ban.enabled).toBe(true);
     expect(ready.unban.enabled).toBe(true);
+    expect(ready.warn.enabled).toBe(true);
 
     const unread = moderationOffer(viewer, ctx({ twitch: { ...ctx().twitch, scopes: ["chat:read"] } }));
     expect(unread.delete.enabled).toBe(false);
@@ -108,6 +114,8 @@ describe("moderation offer", () => {
     expect(unread.ban.enabled).toBe(false);
     expect(unread.ban.reason).toContain("moderator:manage:banned_users");
     expect(unread.timeout.enabled).toBe(false);
+    expect(unread.warn.enabled).toBe(false);
+    expect(unread.warn.reason).toContain("moderator:manage:warnings");
 
     const loggedOut = moderationOffer(viewer, ctx({ twitch: { ...ctx().twitch, loggedIn: false, scopes: [] } }));
     expect(loggedOut.delete.reason).toMatch(/Log in with Twitch/);
@@ -115,6 +123,7 @@ describe("moderation offer", () => {
     const broadcaster = moderationOffer({ ...viewer, username: "examplechannel", authorId: "42", badges: [{ kind: "broadcaster" }] }, ctx());
     expect(broadcaster.ban.enabled).toBe(false);
     expect(broadcaster.delete.enabled).toBe(false);
+    expect(broadcaster.warn.enabled).toBe(false);
     expect(broadcaster.ban.reason).toMatch(/broadcaster/);
 
     const byLogin = moderationOffer({ ...viewer, username: "ExampleChannel", authorId: "100" }, ctx());
@@ -162,6 +171,47 @@ describe("moderation offer", () => {
     expect(describeDeskMod({ platform: "youtube", actor: "Example", target: "Viewer", action: "unban", durationSeconds: null })).toContain(
       "unbanned Viewer on YouTube",
     );
+    expect(
+      describeDeskMod({ platform: "twitch", actor: "Example", target: "Viewer", action: "warn", durationSeconds: null, reason: "be kind" }),
+    ).toBe("Example warned Viewer on Twitch. Reason: be kind");
+  });
+});
+
+describe("warning commands", () => {
+  it("requires a trimmed reason within Twitch's cap", () => {
+    expect(parseModerationCommand({ action: "warn", messageId: "m-1", reason: "  be kind  " })).toEqual({
+      action: "warn",
+      messageId: "m-1",
+      reason: "be kind",
+    });
+    expect(() => parseModerationCommand({ action: "warn", messageId: "m-1" })).toThrow(/reason/);
+    expect(() => parseModerationCommand({ action: "warn", messageId: "m-1", reason: "   " })).toThrow(/reason/);
+    expect(() => parseModerationCommand({ action: "warn", messageId: "m-1", reason: "x".repeat(501) })).toThrow(/reason/);
+  });
+
+  it("folds the desk, moderate, and warning.send reports of one warning into one entry", () => {
+    const base: ModAction = {
+      id: "desk-warn-1",
+      platform: "twitch",
+      channel: "examplechannel",
+      timestamp: 100_000,
+      action: "warn",
+      actor: "Example",
+      target: "Viewer",
+      durationSeconds: null,
+      reason: "be kind",
+      summary: "Example warned Viewer on Twitch. Reason: be kind",
+    };
+    expect(duplicateWarning(base, { ...base, id: "mod-2", timestamp: 110_000 })).toBe(true);
+    expect(duplicateWarning(base, { ...base, id: "mod-3", actor: "example", target: "viewer", timestamp: 129_999 })).toBe(true);
+    expect(duplicateWarning(base, { ...base, id: "mod-4", timestamp: 131_000 })).toBe(false);
+    expect(duplicateWarning(base, { ...base, id: "mod-5", reason: "no slurs", timestamp: 110_000 })).toBe(false);
+    expect(duplicateWarning(base, { ...base, id: "mod-6", actor: "Other Mod", timestamp: 110_000 })).toBe(false);
+    // An acknowledgement carries no reason and never folds into the warning.
+    expect(duplicateWarning(base, { ...base, id: "mod-7", reason: "", timestamp: 105_000 })).toBe(false);
+    expect(duplicateWarning({ ...base, reason: "" }, { ...base, id: "mod-8", timestamp: 105_000 })).toBe(false);
+    // Other actions never fold.
+    expect(duplicateWarning({ ...base, action: "ban" }, { ...base, id: "mod-9", action: "ban", timestamp: 110_000 })).toBe(false);
   });
 });
 
