@@ -20,6 +20,8 @@ import {
   answerOpening,
   limitAnswerWords,
   memorySlice,
+  ASK_PROMPT_MAX,
+  askUsesSpeechCard,
   newAskProfile,
   normalizeAskFile,
   noteSpend,
@@ -90,6 +92,9 @@ describe("Ask profile defaults", () => {
     expect(made.platforms).toEqual(["twitch", "youtube"]);
     expect(made.cardX).toBe(50);
     expect(made.cardY).toBe(8);
+    expect(askUsesSpeechCard(made.cardX, made.cardY)).toBe(true);
+    expect(askUsesSpeechCard(made.cardX + 1, made.cardY)).toBe(false);
+    expect(ASK_PROMPT_MAX).toBe(20_000);
     expect(made.cardShowAnswer).toBe(false);
     expect(made.gameFallback).toBe("a game");
     expect(made.liveContext).toEqual(["twitch.game"]);

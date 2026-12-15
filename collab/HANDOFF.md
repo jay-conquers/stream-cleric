@@ -12,6 +12,13 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — named Ask prompt cap and speech-card home
+
+- `ASK_PROMPT_MAX` (20,000) is the only prompt cap in `ask-ai.ts`. `SPEECH_CARD_HOME` in `tts-builtin.ts` is `{ x: 50, y: 8 }`. `DEFAULT_BUILTIN_TTS` and a new Ask profile both use it. `askUsesSpeechCard` follows that home, so an answer at the speech card's default place uses the Speech widget.
+- The shared voice-list helper is not in this change. #290 still edits `TtsView.tsx` and is not merged. The copy stays in both pages until that lands.
+- #291 is not merged. This branch was not merged with `origin/main`.
+- Not to undo: keep one prompt cap and one speech-card home. Do not copy the voice filter into a third place.
+
 ## 2026-12-15 — Grok — Ask is a character list; the one-word askjeeves command is gone
 
 - Jay's call, which reverses the "do not drop the `!askjeeves` alias" note below: the one-word chat command is removed. Viewers use `!ask jeeves <question>` the same way as any other character. A saved alias, including one whose text is `jeeves`, is left as stored. The Jeeves character is still the row a new install gets. A profile whose command field was saved as `askjeeves` still loads as `ask`, so that profile is not lost. The importer still reads an `[askjeeves]` section; that is the old file format, not a chat command.

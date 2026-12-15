@@ -5,6 +5,7 @@
  */
 
 import { brand } from "./brand";
+import { SPEECH_CARD_HOME } from "./tts-builtin";
 import { scrubPublicText } from "./event-frame";
 import { LIVE_VALUE_KEYS, type LiveValueKey } from "./live-snapshot";
 import { redact } from "./redact";
@@ -13,6 +14,8 @@ import { sanitizeEventText } from "./stream-event";
 import { clampInt, commandName } from "./values";
 
 export const ASK_FILE_VERSION = 2;
+/** Cap on a character prompt, in characters. */
+export const ASK_PROMPT_MAX = 20_000;
 export const ASK_NEWER_MESSAGE = `This Ask file was written by a newer ${brand.displayName}.`;
 export const XAI_CHAT_COMPLETIONS = "https://api.x.ai/v1/chat/completions";
 
@@ -335,7 +338,7 @@ export function emptyAskMemory(): AskMemory {
 
 export function newAskPersona(name: string, prompt = ""): AskPersona {
   const cleaned = name.trim() || "Jeeves";
-  const text = prompt.trim() ? prompt.slice(0, 20_000) : "";
+  const text = prompt.trim() ? prompt.slice(0, ASK_PROMPT_MAX) : "";
   return {
     id: commandName(cleaned) || "jeeves",
     name: cleaned,
@@ -371,9 +374,9 @@ export function askPersona(profile: AskProfile, id?: string): AskPersona {
     ?? firstAskPersona(profile);
 }
 
-/** True when this answer should use the Speech widget's place. 50, 8 is that card's home. */
+/** True when this answer should use the Speech widget's place. */
 export function askUsesSpeechCard(cardX: number, cardY: number): boolean {
-  return cardX === 50 && cardY === 8;
+  return cardX === SPEECH_CARD_HOME.x && cardY === SPEECH_CARD_HOME.y;
 }
 
 export interface ResolvedAskPersona {
@@ -420,8 +423,8 @@ export function newAskProfile(id: string): AskProfile {
     introTemplate: DEFAULT_INTRO,
     chatTemplate: "",
     cardShowAnswer: false,
-    cardX: 50,
-    cardY: 8,
+    cardX: SPEECH_CARD_HOME.x,
+    cardY: SPEECH_CARD_HOME.y,
     volume: null,
     gainDb: null,
     piperVoice: "",
@@ -1082,10 +1085,10 @@ function promoteSavedDefault(personas: AskPersona[], defaultId: string): AskPers
 
 function personaPrompt(row: Record<string, unknown>): string {
   if (typeof row.prompt === "string") {
-    const text = row.prompt.slice(0, 20_000);
+    const text = row.prompt.slice(0, ASK_PROMPT_MAX);
     return text.trim() ? text : "";
   }
-  if (typeof row.persona === "string" && row.persona.trim()) return row.persona.slice(0, 20_000);
+  if (typeof row.persona === "string" && row.persona.trim()) return row.persona.slice(0, ASK_PROMPT_MAX);
   return SAMPLE_PERSONA;
 }
 
@@ -1172,7 +1175,7 @@ function personasOf(row: Record<string, unknown>, piperVoice: string): AskPerson
 
 /** A profile that still has one persona string becomes Jeeves, with that prompt and the saved speaker. */
 function legacyPersona(row: Record<string, unknown>, piperVoice: string): AskPersona {
-  const prompt = typeof row.persona === "string" && row.persona.trim() ? row.persona.slice(0, 20_000) : SAMPLE_PERSONA;
+  const prompt = typeof row.persona === "string" && row.persona.trim() ? row.persona.slice(0, ASK_PROMPT_MAX) : SAMPLE_PERSONA;
   const variables = variablesOf(row.variables);
   const joke = variables.find((item) => item.key === "program_joke");
   const hinted = typeof row.jokeHint === "string" ? row.jokeHint.slice(0, 200).trim() : (joke?.hint ?? "");

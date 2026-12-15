@@ -5,6 +5,7 @@ import { CheckRow } from "./CheckRow";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { OverlayJump, type OverlayFocus } from "./OverlayJump";
 import { PathField } from "./SpeechCardSettings";
+import { SPEECH_CARD_HOME } from "../../shared/tts-builtin";
 import {
   SAMPLE_PERSONA,
   XAI_CHAT_COMPLETIONS,
@@ -722,7 +723,7 @@ export function AskView({
             {view?.voiceNote && <p>{view.voiceNote}</p>}
 
             <h3>Answer card</h3>
-            <p className="form-note">These numbers apply only when they are not 50 and 8. Otherwise the Speech widget places the card. Blank volume uses Overlay → Audio.</p>
+            <p className="form-note">These numbers apply only when they are not {SPEECH_CARD_HOME.x} and {SPEECH_CARD_HOME.y}. Otherwise the Speech widget places the card. Blank volume uses Overlay → Audio.</p>
             <NumberInput label="Card X" testId="ask-card-x" value={sheet.draft.cardX} onChange={(cardX) => patchDraft(setSheet, { cardX })} />
             <NumberInput label="Card Y" testId="ask-card-y" value={sheet.draft.cardY} onChange={(cardY) => patchDraft(setSheet, { cardY })} />
             <OptionalNumber label="Volume" hint="Blank uses the volume on Overlay → Audio." value={sheet.draft.volume} onChange={(volume) => patchDraft(setSheet, { volume })} />

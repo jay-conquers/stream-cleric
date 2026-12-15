@@ -15,4 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Grok | cursor/ask-character-sheet-b653 | Ask screen, `src/shared/ask-ai.ts`, `src/renderer/components/AskView.tsx` | Character list and sheet. Drop the hardcoded `!askjeeves` command. Unnamed `!ask` uses the first character. | 2026-12-15 |
+| Grok | cursor/ask-character-sheet-b653 | Ask screen, `src/shared/ask-ai.ts`, `src/renderer/components/AskView.tsx` | Character list is up on #292. Named prompt cap and speech-card home are in. Voice-list helper waits until #290 merges. | 2026-12-15 |
