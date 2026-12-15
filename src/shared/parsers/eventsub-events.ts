@@ -1,6 +1,7 @@
 import { clipPlain, hashText } from "../plain";
 import type { NoticeKind } from "../feed-toggles";
 import type { ChatMessage, ModAction, ModActionKind, Segment } from "../types";
+import { unbanRequestFromRecord, type UnbanRequest } from "../unban-requests";
 import { colorForName } from "../emote-url";
 import { twitchEmoteUrl } from "../twitch-emotes";
 import { asRecord, nonEmptyString as asString } from "../record";
@@ -347,6 +348,61 @@ export function modActionFromWarningAcknowledge(body: unknown, now = Date.now())
     durationSeconds: null,
     reason: "",
     summary: actor ? `${target} acknowledged the warning from ${actor}.` : `${target} acknowledged their warning.`,
+  };
+}
+
+/**
+ * channel.unban_request.create version 1. The event id IS the request id the
+ * Helix resolve call needs, so it is kept verbatim.
+ */
+export function unbanRequestFromCreate(body: unknown, now = Date.now()): UnbanRequest | null {
+  const root = asRecord(body);
+  const event = asRecord(asRecord(root?.payload)?.event) ?? asRecord(root?.event);
+  return unbanRequestFromRecord(event, now);
+}
+
+/** channel.unban_request.resolve version 1: which request ended, and how. */
+export function unbanResolutionFromEvent(body: unknown): { id: string; status: string } | null {
+  const root = asRecord(body);
+  const event = asRecord(asRecord(root?.payload)?.event) ?? asRecord(root?.event);
+  if (!event) return null;
+  const id = asString(event.id);
+  const status = asString(event.status);
+  if (!id || !status) return null;
+  return { id, status };
+}
+
+/**
+ * The mod log's row for an unban request resolution. Only moderator decisions
+ * (approved / denied) are logged; a requester withdrawing their own request
+ * just leaves the queue. The id is stable per request, so the desk's own
+ * resolve and this event echo fold into one entry.
+ */
+export function modActionFromUnbanResolution(body: unknown, now = Date.now()): ModAction | null {
+  const root = asRecord(body);
+  const event = asRecord(asRecord(root?.payload)?.event) ?? asRecord(root?.event);
+  if (!event) return null;
+  const status = asString(event.status);
+  if (status !== "approved" && status !== "denied") return null;
+  const requestId = asString(event.id);
+  const target = clipPlain(event.user_name, 40) || clipPlain(event.user_login, 25);
+  if (!requestId || !target) return null;
+  const actor = clipPlain(event.moderator_user_name, 40) || clipPlain(event.moderator_user_login, 25);
+  const note = clipPlain(event.resolution_text, 500);
+  const who = actor || "A moderator";
+  const withNote = note ? ` Note: ${note}` : "";
+  const metadata = asRecord(root?.metadata);
+  return {
+    id: `unban-resolve-${requestId}`,
+    platform: "twitch",
+    channel: clipPlain(event.broadcaster_user_login, 25),
+    timestamp: timestampFrom(event.resolved_at, timestampFrom(metadata?.message_timestamp, now)),
+    action: "unban-request",
+    actor,
+    target,
+    durationSeconds: null,
+    reason: note,
+    summary: `${who} ${status} ${target}'s unban request.${withNote}`,
   };
 }
 

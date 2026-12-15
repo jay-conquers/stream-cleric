@@ -64,7 +64,8 @@ export type ModActionKind =
   | "clear"
   | "mode"
   | "mod"
-  | "unmod";
+  | "unmod"
+  | "unban-request";
 
 /** A moderation action. This stays in Stream Cleric's window. It is not a chat message. */
 export interface ModAction {
@@ -260,6 +261,7 @@ export type AppEvent =
   | { seq: number; type: "mod-log-clear" }
   | { seq: number; type: "obs-health"; health: import("./obs-connection").ObsStreamHealth | null }
   | { seq: number; type: "hype-train"; train: import("./hype-train").HypeTrainView | null }
+  | { seq: number; type: "unban-requests"; requests: import("./unban-requests").UnbanRequest[] }
   | { seq: number; type: "toast"; tone: "error" | "ok"; text: string }
   | { seq: number; type: "tts-play-local"; deviceId: string; wavBase64: string }
   | { seq: number; type: "chat-alert" }
@@ -287,6 +289,8 @@ export interface AppSnapshot {
   /** OBS stream health for the dashboard. Null while OBS is not connected. */
   obsHealth: import("./obs-connection").ObsStreamHealth | null;
   hypeTrain: import("./hype-train").HypeTrainView | null;
+  /** Pending Twitch unban requests. Private; never included in overlay frames. */
+  unbanRequests: import("./unban-requests").UnbanRequest[];
   status: ConnectionStatus;
   auth: AuthState;
   settings: Settings;

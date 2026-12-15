@@ -1,6 +1,14 @@
 import { TWITCH_TITLE_MAX } from "../../shared/defaults";
 import { chatterPageCursor, parseChatterRows, type ChatterName } from "../../shared/mentions";
 import { subscriptionTotal } from "../../shared/optional-counts";
+import {
+  RESOLUTION_TEXT_MAX,
+  sortUnbanRequests,
+  unbanPageCursor,
+  unbanRequestFromRecord,
+  type UnbanDecision,
+  type UnbanRequest,
+} from "../../shared/unban-requests";
 import { redact } from "../../shared/redact";
 import type { CategoryHit, StreamInfo, StreamUpdate } from "../../shared/types";
 import { asRecord } from "../../shared/record";
@@ -170,6 +178,62 @@ export class Helix {
     if (text.length > 500) throw new Error("Warning reasons stop at 500 characters.");
     const query = new URLSearchParams({ broadcaster_id: broadcasterId, moderator_id: moderatorId });
     await this.request("POST", `/moderation/warnings?${query.toString()}`, { data: { user_id: userId, reason: text } });
+  }
+
+  /**
+   * Helix Get Unban Requests for one status. Pages of 100 until the cursor
+   * runs out; a repeated cursor stops the walk so a bad page cannot loop.
+   * Reading the queue takes the read or the manage unban-requests scope.
+   */
+  async listUnbanRequests(broadcasterId: string, moderatorId: string, status = "pending"): Promise<UnbanRequest[]> {
+    if (!/^\d+$/.test(broadcasterId) || !/^\d+$/.test(moderatorId)) return [];
+    const out: UnbanRequest[] = [];
+    const cursors = new Set<string>();
+    let cursor = "";
+    for (let page = 0; page < 10; page += 1) {
+      const query = new URLSearchParams({
+        broadcaster_id: broadcasterId,
+        moderator_id: moderatorId,
+        status,
+        first: "100",
+      });
+      if (cursor) query.set("after", cursor);
+      const json = await this.request("GET", `/moderation/unban_requests?${query.toString()}`);
+      const rows = Array.isArray(json.data) ? json.data : [];
+      for (const row of rows) {
+        const parsed = unbanRequestFromRecord(asRecord(row), Date.now());
+        if (parsed) out.push(parsed);
+      }
+      const next = unbanPageCursor(json);
+      if (rows.length === 0 || !next || cursors.has(next)) break;
+      cursors.add(next);
+      cursor = next;
+    }
+    return sortUnbanRequests(out);
+  }
+
+  /**
+   * Helix Resolve Unban Requests: a PATCH whose parameters all ride in the
+   * query string. Approving unbans the viewer. The resolver's note is
+   * optional and capped at 500 characters.
+   */
+  async resolveUnbanRequest(
+    broadcasterId: string,
+    moderatorId: string,
+    requestId: string,
+    decision: UnbanDecision,
+    resolutionText?: string,
+  ): Promise<void> {
+    const note = resolutionText?.trim() ?? "";
+    if (note.length > RESOLUTION_TEXT_MAX) throw new Error("Resolution notes stop at 500 characters.");
+    const query = new URLSearchParams({
+      broadcaster_id: broadcasterId,
+      moderator_id: moderatorId,
+      unban_request_id: requestId,
+      status: decision,
+    });
+    if (note) query.set("resolution_text", note);
+    await this.request("PATCH", `/moderation/unban_requests?${query.toString()}`);
   }
 
   /**

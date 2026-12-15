@@ -14,6 +14,7 @@ import type { ModAction } from "../../shared/types";
 export function ModAttentionPanel({
   modLog,
   onOpenModLog,
+  unbanCount = 0,
 }: {
   modLog: {
     actions: ModAction[];
@@ -23,6 +24,8 @@ export function ModAttentionPanel({
     youtubeConnected: boolean;
   };
   onOpenModLog: () => void;
+  /** Pending Twitch unban requests. The queue itself lives in Bot → Moderation; this is only the count and the jump. */
+  unbanCount?: number;
 }) {
   const { actions, enabled, enabledIds, twitchMissingReadScopes, youtubeConnected } = modLog;
   const shown = enabledIds ? actions.filter((action) => enabledIds.includes(action.platform)) : actions;
@@ -61,10 +64,20 @@ export function ModAttentionPanel({
       {showYoutubeNote ? (
         <p className="mod-attention-note">YouTube shows deletes and bans from this live chat.</p>
       ) : null}
+      {unbanCount > 0 ? (
+        <p className="mod-attention-note">
+          {unbanCount} unban request{unbanCount === 1 ? "" : "s"} waiting for a decision.
+        </p>
+      ) : null}
       <div className="readiness-actions">
         <button type="button" className="ghost" onClick={onOpenModLog}>
           Open mod log
         </button>
+        {unbanCount > 0 ? (
+          <button type="button" className="ghost" onClick={onOpenModLog}>
+            Review unban requests
+          </button>
+        ) : null}
       </div>
     </section>
   );

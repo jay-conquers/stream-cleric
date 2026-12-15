@@ -144,6 +144,75 @@ describe("desk moderation", () => {
     expect(limited.runtime.snapshot().modLog).toEqual([]);
   });
 
+  it("seeds the unban queue from Helix, resolves through a PATCH, and writes the mod log", async () => {
+    const unbanHandler: FetchHandler = async (request) => {
+      if (request.where.endsWith("/moderation/unban_requests") && request.method === "GET") {
+        return json({
+          data: [
+            {
+              id: "req-1",
+              user_id: "99",
+              user_login: "troll",
+              user_name: "Troll",
+              text: "sorry, my brother did it",
+              created_at: "2026-06-01T18:00:00Z",
+              status: "pending",
+            },
+          ],
+          pagination: {},
+        });
+      }
+      if (request.where.endsWith("/moderation/unban_requests") && request.method === "PATCH") {
+        return json({ data: [{ id: "req-1", status: "approved" }] });
+      }
+      return undefined;
+    };
+    const scopes = [
+      "chat:read",
+      "user:write:chat",
+      "moderator:manage:chat_messages",
+      "moderator:manage:banned_users",
+      "moderator:manage:warnings",
+      "moderator:manage:unban_requests",
+      "moderator:read:chatters",
+    ];
+    const { runtime, calls } = desk({ scopes, handler: unbanHandler });
+    await runtime.refreshUnbanRequests();
+    expect(runtime.snapshot().unbanRequests).toEqual([
+      { id: "req-1", userId: "99", userLogin: "troll", userName: "Troll", text: "sorry, my brother did it", createdAt: Date.parse("2026-06-01T18:00:00Z") },
+    ]);
+    const list = calls.find((call) => call.where.endsWith("/moderation/unban_requests"));
+    expect(list?.method).toBe("GET");
+    expect(list?.query.get("status")).toBe("pending");
+    expect(list?.query.get("broadcaster_id")).toBe("42");
+    expect(list?.query.get("moderator_id")).toBe("42");
+
+    await runtime.resolveUnbanRequest("req-1", "approved", "welcome back");
+    const patch = calls.find((call) => call.method === "PATCH");
+    expect(patch?.where.endsWith("/moderation/unban_requests")).toBe(true);
+    expect(patch?.query.get("unban_request_id")).toBe("req-1");
+    expect(patch?.query.get("status")).toBe("approved");
+    expect(patch?.query.get("resolution_text")).toBe("welcome back");
+    expect(runtime.snapshot().unbanRequests).toEqual([]);
+    const log = runtime.snapshot().modLog;
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatchObject({ id: "unban-resolve-req-1", action: "unban-request", actor: "examplechannel", target: "Troll", reason: "welcome back" });
+    expect(log[0]?.summary).toBe("examplechannel approved Troll's unban request. Note: welcome back");
+
+    await expect(runtime.resolveUnbanRequest("req-1", "denied")).rejects.toThrow(/no longer pending/);
+
+    const readOnly = desk({ scopes: [...scopes.filter((scope) => scope !== "moderator:manage:unban_requests"), "moderator:read:unban_requests"], handler: unbanHandler });
+    await readOnly.runtime.refreshUnbanRequests();
+    expect(readOnly.runtime.snapshot().unbanRequests).toHaveLength(1);
+    await expect(readOnly.runtime.resolveUnbanRequest("req-1", "denied")).rejects.toThrow(/moderator:manage:unban_requests/);
+    expect(readOnly.calls.filter((call) => call.method === "PATCH")).toEqual([]);
+
+    const noScope = desk({ scopes: scopes.filter((scope) => !scope.includes("unban_requests")), handler: unbanHandler });
+    await noScope.runtime.refreshUnbanRequests();
+    expect(noScope.runtime.snapshot().unbanRequests).toEqual([]);
+    expect(noScope.calls.filter((call) => call.where.includes("unban_requests"))).toEqual([]);
+  });
+
   it("does not call Twitch for the broadcaster or for a login missing the manage scopes", async () => {
     const blocked = desk();
     blocked.internals.acceptChat(chat({ username: "examplechannel", displayName: "Example", authorId: "42" }));

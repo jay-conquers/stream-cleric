@@ -78,6 +78,10 @@ export interface StreamClericApi {
   onEvent(listener: (event: AppEvent) => void): () => void;
   sendChat(text: string, destinations?: { twitch?: boolean; youtube?: boolean; kick?: boolean }): Promise<void>;
   moderate(command: ModerationCommand): Promise<void>;
+  /** Reload the pending Twitch unban request queue from Helix. */
+  refreshUnbanRequests(): Promise<void>;
+  /** Approve or deny one pending Twitch unban request, with an optional note to the requester. */
+  resolveUnbanRequest(requestId: string, decision: "approved" | "denied", resolutionText?: string): Promise<void>;
   mentions(query: string): Promise<MentionRoster>;
   searchCategories(query: string, platform?: "twitch" | "kick"): Promise<CategoryHit[]>;
   updateStream(update: StreamUpdate): Promise<StreamInfo>;

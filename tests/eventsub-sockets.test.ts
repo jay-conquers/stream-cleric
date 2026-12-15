@@ -6,6 +6,7 @@ import { defaultFeed } from "../src/shared/feed-toggles";
 import { MODERATE_READ_SCOPES } from "../src/shared/scopes";
 import type { HypeTrainView } from "../src/shared/hype-train";
 import type { ChatMessage, ModAction } from "../src/shared/types";
+import type { UnbanRequest } from "../src/shared/unban-requests";
 import { FakeSocket, notificationFrame, welcomeFrame } from "./helpers/fake-socket";
 
 const DEFAULT_URL = "wss://eventsub.wss.twitch.tv/ws";
@@ -47,6 +48,9 @@ describe("desk notice socket", () => {
     const problems: string[] = [];
     const updates: { title: string; category: string }[] = [];
     const trains: Array<HypeTrainView | null> = [];
+    const unbanCreated: UnbanRequest[] = [];
+    const unbanResolved: { id: string; status: string }[] = [];
+    let subscribedCount = 0;
     const log = logSink();
     let channel = "examplechannel";
     const socket = new NoticeSocket({
@@ -64,9 +68,15 @@ describe("desk notice socket", () => {
       alertSubs,
       onChannelUpdate: (update) => updates.push(update),
       onHypeTrain: (view) => trains.push(view),
+      onUnbanRequest: (request) => unbanCreated.push(request),
+      onUnbanRequestResolved: (resolution, action) => {
+        unbanResolved.push(resolution);
+        if (action) actions.push(action);
+      },
+      onSubscribed: () => (subscribedCount += 1),
       log,
     });
-    return { socket, subscribe, chats, actions, problems, updates, trains, log, setChannel: (next: string) => (channel = next) };
+    return { socket, subscribe, chats, actions, problems, updates, trains, unbanCreated, unbanResolved, log, setChannel: (next: string) => (channel = next), subscribedCount: () => subscribedCount };
   }
 
   it("subscribes to moderation, notices, and follows for the chat channel after the welcome", async () => {
@@ -79,6 +89,8 @@ describe("desk notice socket", () => {
       ["channel.moderate", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
       ["channel.warning.send", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
       ["channel.warning.acknowledge", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
+      ["channel.unban_request.create", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
+      ["channel.unban_request.resolve", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
       ["channel.chat.notification", "1", { broadcaster_user_id: "42", user_id: "42" }, "sess-1"],
       ["channel.follow", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
     ]);
@@ -97,13 +109,15 @@ describe("desk notice socket", () => {
       "channel.moderate",
       "channel.warning.send",
       "channel.warning.acknowledge",
+      "channel.unban_request.create",
+      "channel.unban_request.resolve",
       "channel.chat.notification",
       "channel.follow",
       "channel.hype_train.begin",
       "channel.hype_train.progress",
       "channel.hype_train.end",
     ]);
-    expect(subscribe.mock.calls.slice(5)).toEqual([
+    expect(subscribe.mock.calls.slice(7)).toEqual([
       ["channel.hype_train.begin", "2", { broadcaster_user_id: "42" }, "sess-hype"],
       ["channel.hype_train.progress", "2", { broadcaster_user_id: "42" }, "sess-hype"],
       ["channel.hype_train.end", "2", { broadcaster_user_id: "42" }, "sess-hype"],
@@ -172,6 +186,8 @@ describe("desk notice socket", () => {
       "channel.moderate",
       "channel.warning.send",
       "channel.warning.acknowledge",
+      "channel.unban_request.create",
+      "channel.unban_request.resolve",
       "channel.chat.notification",
       "channel.follow",
     ]);
@@ -185,6 +201,8 @@ describe("desk notice socket", () => {
       ["channel.moderate", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-on"],
       ["channel.warning.send", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-on"],
       ["channel.warning.acknowledge", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-on"],
+      ["channel.unban_request.create", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-on"],
+      ["channel.unban_request.resolve", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-on"],
       ["channel.chat.notification", "1", { broadcaster_user_id: "42", user_id: "42" }, "sess-on"],
       ["channel.follow", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-on"],
       ["stream.online", "1", { broadcaster_user_id: "42" }, "sess-on"],
@@ -212,6 +230,8 @@ describe("desk notice socket", () => {
       "channel.moderate",
       "channel.warning.send",
       "channel.warning.acknowledge",
+      "channel.unban_request.create",
+      "channel.unban_request.resolve",
       "channel.chat.notification",
       "channel.follow",
       "stream.online",
@@ -277,6 +297,53 @@ describe("desk notice socket", () => {
     expect(actions[0]).toMatchObject({ action: "warn", actor: "Mod", target: "Troll", reason: "be kind" });
     expect(actions[0]?.summary).toBe("Mod warned Troll. Reason: be kind Rules: no slurs");
     expect(actions[1]?.summary).toBe("Troll acknowledged the warning from Mod.");
+    socket.stop();
+  });
+
+  it("routes unban request creates and resolves to the queue, and notes when subscriptions finish", async () => {
+    const { socket, actions, unbanCreated, unbanResolved, subscribedCount } = notices();
+    socket.start();
+    const live = FakeSocket.latest();
+    live.receive(welcomeFrame("sess-1"));
+    await flush();
+    expect(subscribedCount()).toBe(1);
+    live.receive(
+      notificationFrame("channel.unban_request.create", {
+        id: "req-1",
+        broadcaster_user_login: "examplechannel",
+        user_id: "99",
+        user_login: "troll",
+        user_name: "Troll",
+        text: "sorry, my brother did it",
+        created_at: "2026-06-01T18:00:00Z",
+      }),
+    );
+    live.receive(
+      notificationFrame("channel.unban_request.resolve", {
+        id: "req-1",
+        broadcaster_user_login: "examplechannel",
+        moderator_user_name: "Mod",
+        user_name: "Troll",
+        status: "approved",
+        resolution_text: "welcome back",
+        resolved_at: "2026-06-01T19:00:00Z",
+      }),
+    );
+    await flush();
+    expect(unbanCreated).toEqual([
+      { id: "req-1", userId: "99", userLogin: "troll", userName: "Troll", text: "sorry, my brother did it", createdAt: Date.parse("2026-06-01T18:00:00Z") },
+    ]);
+    expect(unbanResolved).toEqual([{ id: "req-1", status: "approved" }]);
+    expect(actions).toEqual([
+      expect.objectContaining({
+        id: "unban-resolve-req-1",
+        action: "unban-request",
+        actor: "Mod",
+        target: "Troll",
+        reason: "welcome back",
+        summary: "Mod approved Troll's unban request. Note: welcome back",
+      }),
+    ]);
     socket.stop();
   });
 
@@ -351,6 +418,8 @@ describe("desk notice socket", () => {
       ["channel.moderate", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }],
       ["channel.warning.send", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }],
       ["channel.warning.acknowledge", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }],
+      ["channel.unban_request.create", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }],
+      ["channel.unban_request.resolve", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }],
       ["channel.chat.notification", "1", { broadcaster_user_id: "42", user_id: "42" }],
       ["channel.follow", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }],
       ["channel.cheer", "1", { broadcaster_user_id: "42" }],
@@ -400,6 +469,8 @@ describe("desk notice socket", () => {
       "channel.moderate",
       "channel.warning.send",
       "channel.warning.acknowledge",
+      "channel.unban_request.create",
+      "channel.unban_request.resolve",
       "channel.chat.notification",
       "channel.follow",
       "channel.cheer",

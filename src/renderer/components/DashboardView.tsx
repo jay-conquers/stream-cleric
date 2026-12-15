@@ -71,6 +71,7 @@ export function DashboardView({
   onLayoutChange,
   modLog,
   onOpenModLog,
+  unbanCount,
   obsHealth,
   hypeTrain,
   polls,
@@ -106,6 +107,8 @@ export function DashboardView({
     youtubeConnected: boolean;
   };
   onOpenModLog: () => void;
+  /** Pending Twitch unban requests; the mod attention panel shows the count with a jump to the queue. */
+  unbanCount?: number;
   /** OBS stream health. Null while OBS is not connected — the health panel then renders nothing. */
   obsHealth: ObsStreamHealth | null;
   /** Current Twitch Hype Train, shown inside the tonight strip. Null when no train is running. */
@@ -244,7 +247,7 @@ export function DashboardView({
         ) : null}
       </section>
     ),
-    "mod-log": <ModAttentionPanel modLog={modLog} onOpenModLog={onOpenModLog} />,
+    "mod-log": <ModAttentionPanel modLog={modLog} onOpenModLog={onOpenModLog} unbanCount={unbanCount} />,
     "stream-info": (
       <StreamInfoCards
         enabledIds={enabledIds}

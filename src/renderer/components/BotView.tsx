@@ -11,6 +11,8 @@ import type { ModAction } from "../../shared/types";
 import { BotHooks } from "./bot-hooks";
 import { BotLibrary } from "./bot-library";
 import { ModLogPanel } from "./ModLogPanel";
+import { UnbanQueuePanel } from "./UnbanQueuePanel";
+import type { UnbanRequest } from "../../shared/unban-requests";
 import type { OverlayFocus } from "./OverlayJump";
 import { PlatformChecks, botConnectionTone, platformLabel } from "./bot-editors";
 import { SubNav } from "./SubNav";
@@ -61,6 +63,7 @@ export function BotView({
   onOpenSpeech,
   onOpenAsk,
   modLog,
+  unbanQueue,
   initialShared = null,
 }: {
   enabledIds?: readonly string[];
@@ -77,6 +80,10 @@ export function BotView({
     enabledIds?: readonly string[];
     twitchMissingReadScopes: boolean;
     youtubeConnected: boolean;
+  };
+  unbanQueue?: {
+    requests: UnbanRequest[];
+    canResolve: boolean;
   };
   /** Skips the first load in tests. */
   initialShared?: SharedBlockedWords | null;
@@ -483,6 +490,7 @@ export function BotView({
         shared={shared}
         onShared={(next) => void saveShared({ ...next, migrated: true })}
       />
+      {showTwitch ? <UnbanQueuePanel requests={unbanQueue?.requests ?? []} canResolve={unbanQueue?.canResolve ?? false} /> : null}
       <ModLogPanel
         actions={modLog?.actions ?? []}
         enabled={modLog?.enabled ?? true}

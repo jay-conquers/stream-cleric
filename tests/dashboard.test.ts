@@ -559,6 +559,16 @@ describe("mod attention panel", () => {
     );
     expect(html).toContain("Log in again to record Twitch timeouts and bans.");
   });
+
+  it("shows the pending unban count with a jump to the queue, and stays quiet at zero", () => {
+    const html = renderToStaticMarkup(
+      createElement(ModAttentionPanel, { modLog: bundle([]), onOpenModLog: () => undefined, unbanCount: 2 }),
+    );
+    expect(html).toContain("2 unban requests waiting for a decision.");
+    expect(html).toContain("Review unban requests");
+    const quiet = renderToStaticMarkup(createElement(ModAttentionPanel, { modLog: bundle([]), onOpenModLog: () => undefined }));
+    expect(quiet).not.toContain("unban request");
+  });
 });
 
 describe("stream health panel", () => {

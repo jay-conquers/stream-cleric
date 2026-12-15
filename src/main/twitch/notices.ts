@@ -9,8 +9,11 @@ import {
   chatFromNotification,
   chatFromStreamStatus,
   modActionFromModerate,
+  modActionFromUnbanResolution,
   modActionFromWarningAcknowledge,
   modActionFromWarningSend,
+  unbanRequestFromCreate,
+  unbanResolutionFromEvent,
 } from "../../shared/parsers/eventsub-events";
 import { BITS_READ_SCOPE, CHARITY_SCOPE, GOALS_SCOPE, HYPE_TRAIN_SCOPE, MODERATE_READ_SCOPES } from "../../shared/scopes";
 import type { AlertSubscriptions } from "../../shared/alerts";
@@ -18,6 +21,7 @@ import { eventFromCharity, eventFromGoalBegin, eventFromGoalEnd, eventFromHypeBe
 import { hypeTrainView, noteHypeBegin, noteHypeEnd, noteHypeProgress, type HypeTrainState, type HypeTrainView } from "../../shared/hype-train";
 import { redactError } from "../../shared/redact";
 import type { ChatMessage, ModAction } from "../../shared/types";
+import type { UnbanRequest } from "../../shared/unban-requests";
 import { EventSubSocket } from "./eventsub-socket";
 
 /**
@@ -53,6 +57,12 @@ export class NoticeSocket {
       onStreamEvent?: (event: StreamEvent) => void;
       /** The live Hype Train read for the dashboard. Fires on change only; alerts stay the alert engine's business. */
       onHypeTrain?: (view: HypeTrainView | null) => void;
+      /** Unban requests for the Bot panel queue: a create adds a row. */
+      onUnbanRequest?: (request: UnbanRequest) => void;
+      /** A resolution removes the row; the mod action is the log's row for a moderator's decision, null for a withdrawal. */
+      onUnbanRequestResolved?: (resolution: { id: string; status: string }, action: ModAction | null) => void;
+      /** Fires once a welcome's subscriptions are in, so the runtime can seed Helix-backed state like the unban queue. */
+      onSubscribed?: () => void;
       onChannelUpdate?: (update: { title: string; category: string }) => void;
       log: { info: (message: string, extra?: Record<string, unknown>) => void; error: (message: string, extra?: Record<string, unknown>) => void };
     },
@@ -145,6 +155,16 @@ export class NoticeSocket {
     if (type === "channel.warning.acknowledge") {
       const action = modActionFromWarningAcknowledge(body);
       if (action) this.deps.onModAction(action);
+      return;
+    }
+    if (type === "channel.unban_request.create") {
+      const request = unbanRequestFromCreate(body);
+      if (request) this.deps.onUnbanRequest?.(request);
+      return;
+    }
+    if (type === "channel.unban_request.resolve") {
+      const resolution = unbanResolutionFromEvent(body);
+      if (resolution) this.deps.onUnbanRequestResolved?.(resolution, modActionFromUnbanResolution(body));
       return;
     }
     if (type === "channel.follow") {
@@ -272,6 +292,22 @@ export class NoticeSocket {
         sessionId,
         "Log in again to grant moderator read scopes. The private mod log needs them.",
       );
+      // Unban requests ride the same read scopes (the read or the manage
+      // unban-requests scope satisfies both topics).
+      await this.trySubscribe(
+        "channel.unban_request.create",
+        "1",
+        { broadcaster_user_id: broadcasterId, moderator_user_id: auth.userId },
+        sessionId,
+        "Log in again to grant moderator read scopes. The private mod log needs them.",
+      );
+      await this.trySubscribe(
+        "channel.unban_request.resolve",
+        "1",
+        { broadcaster_user_id: broadcasterId, moderator_user_id: auth.userId },
+        sessionId,
+        "Log in again to grant moderator read scopes. The private mod log needs them.",
+      );
     }
     if (granted.has("user:read:chat")) {
       await this.trySubscribe(
@@ -351,6 +387,7 @@ export class NoticeSocket {
         "Twitch did not subscribe to stream end. Other notices keep working.",
       );
     }
+    this.deps.onSubscribed?.();
   }
 
   private async trySubscribe(
