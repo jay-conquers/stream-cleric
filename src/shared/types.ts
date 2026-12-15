@@ -11,7 +11,7 @@ import type { PlatformSelection } from "./platform/selection";
 
 export type { FeedToggles, NoticeKind } from "./feed-toggles";
 
-export type Platform = "twitch" | "youtube" | "kick";
+export type Platform = "twitch" | "youtube" | "kick" | "rumble";
 
 export type BadgeKind =
   | "mod"
@@ -211,6 +211,14 @@ export interface ConnectionStatus {
   kick: ConnectionSide & {
     viewers?: number | null;
     account?: string | null;
+  };
+  /** Read-only: Rumble's official API serves data but takes no actions. */
+  rumble: ConnectionSide & {
+    viewers?: number | null;
+    account?: string | null;
+    /** Current livestream title and primary category, from the latest poll. */
+    title?: string;
+    category?: string;
   };
   overlay: {
     listening: boolean;

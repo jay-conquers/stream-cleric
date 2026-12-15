@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Muse | feat/rumble-* (sliced PRs) | src/shared (types, platform, stream-event, alerts, moderation, dashboard), src/shared/rumble/, src/main/rumble/, runtime wiring, Accounts settings, tests | Rumble read-only platform (#269): official Live Stream API polling — chat, follow/sub/gift/rant events + alerts, live state; no send, no moderation | 2026-12-15 |

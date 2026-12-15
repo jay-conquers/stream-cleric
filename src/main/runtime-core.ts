@@ -157,6 +157,7 @@ export class RuntimeCore {
             : "Set a YouTube channel ID in Settings.",
       },
       kick: { state: "idle", detail: kickOn ? "No relay configured" : "Kick is off." },
+      rumble: { state: "idle", detail: "Rumble is off.", viewers: null, title: "", category: "" },
       overlay: overlayEndpoint(false, "127.0.0.1", settings.overlayPort),
     };
     this.kick = new KickConnection({

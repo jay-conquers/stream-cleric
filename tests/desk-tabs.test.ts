@@ -192,6 +192,7 @@ const STATUS: ConnectionStatus = {
   twitch: { state: "idle", detail: "" },
   youtube: { state: "idle", detail: "" },
   kick: { state: "idle", detail: "Kick is off." },
+  rumble: { state: "idle", detail: "Rumble is off." },
   overlay: overlayEndpoint(false, "127.0.0.1", 4777),
 };
 

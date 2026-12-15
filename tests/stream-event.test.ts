@@ -5,6 +5,10 @@ import {
   eventFromDeskLine,
   eventFromIrcCheer,
   eventFromRedeem,
+  eventFromRumbleFollow,
+  eventFromRumbleGift,
+  eventFromRumbleRant,
+  eventFromRumbleSub,
   eventFromTwitchFollow,
   eventFromTwitchNotice,
   eventFromYoutubeNotice,
@@ -26,6 +30,35 @@ describe("stream event text", () => {
     expect(sanitizeEventText("a\nb\u0000c", 10)).toBe("abc");
     expect(sanitizeEventText(12, 10)).toBe("");
     expect([...sanitizeEventText("ééééé", 3)].length).toBe(3);
+  });
+});
+
+describe("rumble events", () => {
+  const actor = { login: "Ace", displayName: "Ace" };
+
+  it("maps a follow, a sub, and a gift onto the shared kinds", () => {
+    const follow = eventFromRumbleFollow({ sourceId: "ace:2026-11-29T11:00:00Z", actor, at: now }, now);
+    expect(follow).toMatchObject({ kind: "follow", platform: "rumble", actor: { login: "ace", displayName: "Ace" } });
+    const sub = eventFromRumbleSub({ sourceId: "ace:2026-11-29T11:05:00Z", actor, at: now, amountCents: 500 }, now);
+    expect(sub).toMatchObject({ kind: "sub", platform: "rumble", amount: { minor: 500, currency: "USD", display: "$5.00" } });
+    const gift = eventFromRumbleGift({ sourceId: "ace:31313131:3", actor, at: now, count: 3 }, now);
+    expect(gift).toMatchObject({ kind: "gift", platform: "rumble", count: 3 });
+  });
+
+  it("maps a rant with its dollar amount, and drops a rant with no amount", () => {
+    const rant = eventFromRumbleRant(
+      { sourceId: "ace:2026-11-29T11:10:00Z:100", actor, at: now, text: "Great stream", amountCents: 100 },
+      now,
+    );
+    expect(rant).toMatchObject({ kind: "rant", platform: "rumble", text: "Great stream", amount: { minor: 100, currency: "USD", display: "$1.00" } });
+    expect(eventFromRumbleRant({ sourceId: "x", actor, at: now, amountCents: 0 }, now)).toBeNull();
+    expect(eventFromRumbleRant({ sourceId: "x", actor, at: now }, now)).toBeNull();
+  });
+
+  it("drops rumble events with no identity", () => {
+    expect(eventFromRumbleFollow({ sourceId: "x", actor: {}, at: now }, now)).toBeNull();
+    expect(eventFromRumbleSub({ sourceId: "x", actor: {}, at: now, amountCents: 500 }, now)).toBeNull();
+    expect(eventFromRumbleGift({ sourceId: "x", actor: {}, at: now }, now)).toBeNull();
   });
 });
 

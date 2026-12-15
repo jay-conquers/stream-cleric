@@ -7,7 +7,15 @@ import type { PlatformStreamResult, StreamEditRequest, StreamEditResult } from "
 import type { AuthState, CategoryHit, Platform, StreamInfo } from "../../shared/types";
 import type { KickStreamContext, YoutubeStreamContext } from "./StreamInfoView";
 
-const PLATFORM_IDS = ["twitch", "youtube", "kick"] as const;
+const PLATFORM_IDS = ["twitch", "youtube", "kick", "rumble"] as const;
+
+/** Rumble is read-only: the card shows what the poll last saw, and editing stays off. */
+export interface RumbleStreamContext {
+  title: string;
+  categoryName: string;
+}
+
+const EMPTY_RUMBLE: RumbleStreamContext = { title: "", categoryName: "" };
 
 interface CardSource {
   title: string;
@@ -16,15 +24,23 @@ interface CardSource {
   tags: string[];
 }
 
-function sourceFor(platform: Platform, stream: StreamInfo | null, youtube: YoutubeStreamContext, kick: KickStreamContext): CardSource {
+function sourceFor(
+  platform: Platform,
+  stream: StreamInfo | null,
+  youtube: YoutubeStreamContext,
+  kick: KickStreamContext,
+  rumble: RumbleStreamContext,
+): CardSource {
   if (platform === "twitch") {
     return { title: stream?.title ?? "", gameId: stream?.gameId ?? "", gameName: stream?.gameName ?? "", tags: stream?.tags ?? [] };
   }
   if (platform === "youtube") return { title: youtube.title, gameId: "", gameName: "", tags: [] };
+  if (platform === "rumble") return { title: rumble.title, gameId: "", gameName: rumble.categoryName, tags: [] };
   return { title: kick.title, gameId: kick.categoryId, gameName: kick.categoryName, tags: [] };
 }
 
 function blockFor(platform: Platform, auth: AuthState, youtube: YoutubeStreamContext, kick: KickStreamContext): string | null {
+  if (platform === "rumble") return "Rumble is read-only — its official API can't change the title or category.";
   if (platform === "youtube") return youtubeTitleBlock({ loggedIn: youtube.loggedIn, scopes: youtube.scopes });
   if (platform === "kick") return kickTitleBlock({ loggedIn: kick.loggedIn, scopes: kick.scopes });
   if (!auth.loggedIn) return "Sign in on Twitch to edit the title and category.";
@@ -48,6 +64,7 @@ export function StreamInfoCards({
   stream,
   youtube,
   kick,
+  rumble = EMPTY_RUMBLE,
   onSave,
   onSearch,
 }: {
@@ -56,6 +73,7 @@ export function StreamInfoCards({
   stream: StreamInfo | null;
   youtube: YoutubeStreamContext;
   kick: KickStreamContext;
+  rumble?: RumbleStreamContext;
   onSave: (request: StreamEditRequest) => Promise<StreamEditResult>;
   onSearch: (query: string, platform?: "twitch" | "kick") => Promise<CategoryHit[]>;
 }) {
@@ -72,7 +90,7 @@ export function StreamInfoCards({
           <StreamInfoCard
             key={platform}
             platform={platform}
-            source={sourceFor(platform, stream, youtube, kick)}
+            source={sourceFor(platform, stream, youtube, kick, rumble)}
             block={blockFor(platform, auth, youtube, kick)}
             onSave={onSave}
             onSearch={onSearch}
@@ -180,7 +198,7 @@ function StreamInfoEditor({
   const hits = found.forQuery === query ? found.hits : [];
 
   useEffect(() => {
-    if (platform === "youtube" || query.trim().length < (platform === "kick" ? 3 : 2)) return;
+    if (platform === "youtube" || platform === "rumble" || query.trim().length < (platform === "kick" ? 3 : 2)) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       void onSearch(query, platform)
