@@ -60,6 +60,7 @@ import { electronUserDataDir } from "../../shared/paths";
 import { readVoiceInference } from "../../shared/piper-voices";
 import { TtsLibrary } from "../tts/delivery";
 import { CharacterVoices } from "../tts/character-voices";
+import { RvcRuntime } from "../tts/rvc-runtime";
 
 export interface ShortcutHooks {
   status(): { supported: boolean; detail: string };
@@ -87,6 +88,7 @@ export class ChatOverlayEngine {
   private readonly fonts: FontLibrary;
   private readonly library: TtsLibrary;
   private readonly voices: CharacterVoices;
+  private readonly characterRuntime: RvcRuntime;
   private readonly clips = new Map<string, Buffer>();
   private readonly layouts: OverlayLayouts;
   private feed: LiveFeed = emptyLiveFeed();
@@ -133,6 +135,11 @@ export class ChatOverlayEngine {
       playLocal: (deviceId, wav) => this.ctx.emit({ type: "tts-play-local", deviceId, wavBase64: wav.toString("base64") }),
       audioPath: (id) => overlayAsset("", `/overlay/tts-audio/${id}`),
     }, () => Date.now(), ctx.log, undefined, this.presentation);
+    this.characterRuntime = new RvcRuntime({
+      root: path.join(electronUserDataDir(), "tts"),
+      voicesDir: () => this.voices.folder(),
+      preference: () => this.speech.read().characterDevice,
+    });
     this.eventAlerts = new EventAlerts({
       dir: path.dirname(ctx.settings.file),
       media: ctx.host.media,
@@ -944,7 +951,7 @@ export class ChatOverlayEngine {
       speakers: this.speech.speakers(),
       library: this.library.view(),
       catalog: this.library.choices(),
-      characters: this.voices.view(),
+      characters: { ...this.voices.view(), runtime: this.characterRuntime.view() },
     };
     if (builtin.mode === "builtin") {
       return { ...shared, ok: true, error: this.speech.lastFailure(), state: this.speech.state() };
@@ -973,6 +980,29 @@ export class ChatOverlayEngine {
 
   importCharacterVoices(paths: readonly string[]): Promise<TtsPanel> {
     return this.voices.importFiles(paths).then((result) => {
+      if (!result.ok) throw new Error(result.error);
+      return this.panel();
+    });
+  }
+
+  installCharacterVoices(mode: "download" | "skip" | "repair"): Promise<TtsPanel> {
+    return this.characterRuntime.install(mode).then(() => this.panel());
+  }
+
+  cancelCharacterVoiceInstall(): Promise<TtsPanel> {
+    this.characterRuntime.cancel();
+    return this.panel();
+  }
+
+  removeCharacterVoiceRuntime(): Promise<TtsPanel> {
+    return this.characterRuntime.remove().then((result) => {
+      if (!result.ok) throw new Error(result.error);
+      return this.panel();
+    });
+  }
+
+  acceptCharacterBaseModels(folder: string): Promise<TtsPanel> {
+    return this.characterRuntime.acceptBaseModels(folder).then((result) => {
       if (!result.ok) throw new Error(result.error);
       return this.panel();
     });

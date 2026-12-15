@@ -16,6 +16,22 @@ As of this document, #290, #291, #292, and #294 are merged. The plan text below 
 
 **Hard rule.** No in-app search, browsing, or downloading of character voice models. The app only supports the file types (`.pth` plus an optional `.index`, and zip bundles) in a watched folder, plus an import button that copies files in. Any valid model in the folder shows up automatically. The base models in decision 1 are generic weights, not character voices, and they are the only download this feature may offer.
 
+## Release checklist
+
+Before the first public release that includes character voices, re-check the HuBERT and RMVPE license. Upstream RVC WebUI issue #2506 is still open. If redistribution or download is refused, or the issue is still unanswered, ship the manual folder only and remove the download.
+
+## PR 3 pins
+
+Recorded 2026-12-15. These are the installer pins. Phase 0 has still not measured speed, so none of these sizes is a timing result.
+
+- Python is CPython 3.12.16 from python-build-standalone release 20261211 (`install_only_stripped`). Linux x64 is 31,012,386 bytes, Windows x64 is 22,405,108 bytes, and macOS arm64 is 22,738,866 bytes. The Linux sha256 was checked against the archive bytes the same day. The Windows and macOS sha256 values are the GitHub release asset digests.
+- CPU and NVIDIA use PyTorch 2.7.1. NVIDIA stays on the cu128 index from the plan. That is the generation the vendored helper was written for.
+- AMD uses PyTorch 2.9.1+rocm7.2 and Triton 3.5.1 from `repo.radeon.com`. AMD's ROCm 7.2 support matrix lists the Radeon RX 9070 XT with PyTorch 2.9.1. The pytorch.org rocm7.2 index does not publish that 2.9.1 wheel. Those two wheel hashes were computed from the downloaded files.
+- The other packages are hash-pinned for each OS and variant in `helper/rvc/locks/`. The confirmation list uses the sum of one CPython 3.12 wheel per locked package, taken from the package index file sizes. Those sums are measured. They are not estimates.
+- Base models come from Hugging Face `lj1995/VoiceConversionWebUI` at commit `e6d0c1a17da07c33557852f9dfa2bd44cc75737d`: HuBERT `config.json`, `preprocessor_config.json`, and `pytorch_model.bin`, plus `rmvpe.pt`.
+
+A real install still has to be run on Jay's machines. CI never downloads Python, PyTorch, or the base models.
+
 ## PR 2 helper choice
 
 Phase 0 has not run. Measured real-time factor, cold start, and RAM/VRAM stay **TODO** until that spike. Nothing below is a timing result.

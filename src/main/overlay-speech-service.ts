@@ -67,6 +67,10 @@ type OverlayDesk = Pick<
   | "libraryOp"
   | "characterVoices"
   | "importCharacterVoices"
+  | "installCharacterVoices"
+  | "cancelCharacterVoiceInstall"
+  | "removeCharacterVoiceRuntime"
+  | "acceptCharacterBaseModels"
   | "saveTts"
   | "cardImage"
 >;
@@ -286,6 +290,22 @@ export class OverlaySpeechService {
   importCharacterVoices(paths: readonly string[]): Promise<TtsPanel> {
     const files = paths.filter((item): item is string => typeof item === "string");
     return this.overlay().importCharacterVoices(files);
+  }
+
+  installCharacterVoices(mode: "download" | "skip" | "repair"): Promise<TtsPanel> {
+    return this.overlay().installCharacterVoices(mode);
+  }
+
+  cancelCharacterVoiceInstall(): Promise<TtsPanel> {
+    return this.overlay().cancelCharacterVoiceInstall();
+  }
+
+  removeCharacterVoiceRuntime(): Promise<TtsPanel> {
+    return this.overlay().removeCharacterVoiceRuntime();
+  }
+
+  acceptCharacterBaseModels(folder: string): Promise<TtsPanel> {
+    return this.overlay().acceptCharacterBaseModels(folder);
   }
 
   async saveTtsSettings(patch: unknown): Promise<TtsPanel> {

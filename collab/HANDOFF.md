@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — Character-voice runtime installer and status card
+
+- PR 3 of the character-voice plan. Python, hash-pinned packages, and the two generic base models install only after a click. The Speech page's More voice section shows what will be downloaded, where it comes from, and the measured size, then progress, Cancel, Repair, and Remove. Remove deletes `tts/rvc` only.
+- Pins, measured 2026-12-15: CPython 3.12.16 from python-build-standalone `20261211` (`install_only_stripped`). CPU and NVIDIA are PyTorch 2.7.1; NVIDIA stays on the cu128 index. AMD is PyTorch 2.9.1+rocm7.2 plus Triton 3.5.1 from `repo.radeon.com`, because AMD's ROCm 7.2 matrix lists the Radeon RX 9070 XT with PyTorch 2.9.1 and the pytorch.org rocm7.2 index does not publish that wheel. Lock files are `helper/rvc/locks/`. Base models are Hugging Face `lj1995/VoiceConversionWebUI` commit `e6d0c1a` (HuBERT config, preprocessor, weights, and `rmvpe.pt`).
+- The helper manager launches that installed Python and points it at the installed base models. `BuiltinSpeech.speak()` is still not converted. There is no character dropdown, pitch slider, or Hear it.
+- CI does not download Python, PyTorch, or the base models. Fetch and process spawn are injectable. A checksum miss, a lost connection, or Cancel deletes the staging directory.
+- Verification here: `npm run typecheck`, `npm run typecheck:packages`, `npm run lint` (135 warnings, under the 136 cap), `npm test` 1,403 passed. The Linux CPython archive was unpacked locally and `python/bin/python3` is the expected symlink. No install was run on a GPU.
+- Not merged. Jay merges.
+- The PR 2 WIP row was still on the board after #298 merged. It comes off in this change. The row for `cursor/rvc-runtime-installer-d2c1` stays until this merges.
+- Not to undo: do not search, browse, or download character-voice models. The base-model license (RVC WebUI issue #2506) has to be re-checked before the first public release; if that fails, ship the manual folder only.
+- Jay still needs to run a real install on the Arch PC (CPU and the RX 9070 XT ROCm path), a Windows machine (CPU and NVIDIA if one is available), and the MacBook Air (CPU and Apple GPU).
+
 ## 2026-12-15 — Grok — Character voices PR 2: helper process and protocol
 
 - The PR 1 WIP row is off. #296 is on main at `59fa4af`. This row is `cursor/rvc-helper-protocol-c961`.

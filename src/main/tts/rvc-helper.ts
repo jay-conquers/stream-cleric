@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import os from "node:os";
 import path from "node:path";
 import { normalizeCharacterDevice, normalizeCharacterIndexRate, normalizeCharacterPitch } from "../../shared/character-voice";
+import { readInstalledRvc, rvcRuntimeRoot } from "./rvc-installed";
 
 export const RVC_IDLE_MS = 5 * 60 * 1000;
 export const RVC_BACKOFF_MS = 60 * 1000;
@@ -68,6 +69,8 @@ export interface RvcHelperOptions {
   breakerMs?: number;
   startMs?: number;
   command?: string;
+  /** Runtime directory. Empty uses the app data folder. Tests pass a temp directory. */
+  runtimeRoot?: string;
   script?: string;
   device?: () => string;
   voicesDir?: () => string;
@@ -345,11 +348,12 @@ export class RvcHelper {
   }
 
   private spawn(): RvcSession | null {
-    const command = this.options.command ?? process.env.STREAM_CLERIC_RVC_PYTHON ?? "python3";
+    const installed = this.options.command ? null : readInstalledRvc(this.options.runtimeRoot ?? rvcRuntimeRoot());
+    const command = this.options.command ?? installed?.python ?? process.env.STREAM_CLERIC_RVC_PYTHON ?? "python3";
     const script = this.options.script ?? rvcHelperScript();
     const args = [script, "--parent-pid", String(process.pid), "--device", normalizeCharacterDevice(this.device()), "--voices", this.voicesDir(), "--tmp", this.tmpDir()];
-    const hubert = this.hubertDir();
-    const rmvpe = this.rmvpePath();
+    const hubert = this.hubertDir(installed?.hubert ?? "");
+    const rmvpe = this.rmvpePath(installed?.rmvpe ?? "");
     if (hubert) args.push("--hubert", hubert);
     if (rmvpe) args.push("--rmvpe", rmvpe);
     try {
@@ -408,12 +412,12 @@ export class RvcHelper {
     return this.options.tmpDir?.() ?? os.tmpdir();
   }
 
-  private hubertDir(): string {
-    return this.options.hubertDir?.() ?? process.env.STREAM_CLERIC_RVC_HUBERT ?? "";
+  private hubertDir(installed: string): string {
+    return this.options.hubertDir?.() ?? process.env.STREAM_CLERIC_RVC_HUBERT ?? installed;
   }
 
-  private rmvpePath(): string {
-    return this.options.rmvpePath?.() ?? process.env.STREAM_CLERIC_RVC_RMVPE ?? "";
+  private rmvpePath(installed: string): string {
+    return this.options.rmvpePath?.() ?? process.env.STREAM_CLERIC_RVC_RMVPE ?? installed;
   }
 }
 

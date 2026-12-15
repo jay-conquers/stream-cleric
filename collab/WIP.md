@@ -15,4 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Grok | cursor/rvc-helper-protocol-c961 | Character voices PR 2: `helper/rvc`, `src/main/tts/rvc-helper.ts`, `src/main/tts/character-voice-service.ts`, `electron-builder.yml` extraResources, `docs/design/character-voices.md` | Helper process and JSON-lines protocol. Not wired to the UI or to `BuiltinSpeech.speak()`. | 2026-12-15 |
+| Grok | cursor/rvc-runtime-installer-d2c1 | rvc runtime installer, Speech status card, helper launch (`src/main/tts/rvc-runtime.ts`, `src/shared/rvc-release.ts`, `helper/rvc/locks`) | PR 3 character-voice runtime and status card | 2026-12-15 |

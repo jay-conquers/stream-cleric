@@ -14,7 +14,7 @@ python3.12 -m venv .venv-rvc
 python -m pip install torch torchaudio numpy scipy librosa soundfile faiss-cpu transformers
 ```
 
-`requirements-dev.txt` names those packages. It is not a lock file.
+`requirements-dev.txt` names those packages. It is not a lock file. The app installs from `locks/`, which is hash-pinned per system. CI does not run that install.
 
 Put the two generic base models where you want them and point the helper at them. Stream Cleric does not download them in this step.
 

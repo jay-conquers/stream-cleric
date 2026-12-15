@@ -239,6 +239,10 @@ describe("character voice folder", () => {
     expect(html).toContain("Character voices (experimental)");
     expect(html).toContain("alpha — Needs setup");
     expect(html).toContain("gone (missing) — Missing");
+    expect(html).toContain("Set up character voices");
+    expect(html).toContain("huggingface.co/lj1995/VoiceConversionWebUI");
+    expect(html).toContain("Download and install");
+    expect(html).not.toContain("Hear it");
     const external: TtsPanel = { ...panel, mode: "external" };
     const hidden = renderToStaticMarkup(createElement(TtsView, { panel: external }));
     expect(hidden).not.toContain('data-testid="character-voices"');
@@ -253,6 +257,9 @@ describe("character voice wording", () => {
       "src/main/tts/character-voices.ts",
       "src/main/ipc/character-voice.ts",
       "src/renderer/components/TtsView.tsx",
+      "src/shared/rvc-release.ts",
+      "src/main/tts/rvc-runtime.ts",
+      "src/main/tts/rvc-installed.ts",
     ];
     const banned = /\b(disney|mickey|mario|pokemon|pikachu|genshin|naruto|elsa|batman|simpson|spongebob)\b/i;
     for (const file of files) {

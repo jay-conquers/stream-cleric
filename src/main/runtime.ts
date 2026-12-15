@@ -395,6 +395,23 @@ export class Runtime extends RuntimeBot {
     return this.overlaySpeech.importCharacterVoices(paths);
   }
 
+  installCharacterVoices(mode: "download" | "skip" | "repair"): Promise<TtsPanel> {
+    const which = mode === "skip" || mode === "repair" ? mode : "download";
+    return this.overlaySpeech.installCharacterVoices(which);
+  }
+
+  cancelCharacterVoiceInstall(): Promise<TtsPanel> {
+    return this.overlaySpeech.cancelCharacterVoiceInstall();
+  }
+
+  removeCharacterVoiceRuntime(): Promise<TtsPanel> {
+    return this.overlaySpeech.removeCharacterVoiceRuntime();
+  }
+
+  acceptCharacterBaseModels(folder: string): Promise<TtsPanel> {
+    return this.overlaySpeech.acceptCharacterBaseModels(folder);
+  }
+
   async saveTtsSettings(patch: unknown): Promise<TtsPanel> {
     return this.overlaySpeech.saveTtsSettings(patch);
   }

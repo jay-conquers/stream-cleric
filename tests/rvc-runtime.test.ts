@@ -1,0 +1,416 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { gzipSync } from "node:zlib";
+import { afterEach, describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RvcHelper, type RvcSession } from "../src/main/tts/rvc-helper";
+import { extractPythonArchive, RvcRuntime, type RvcCommand, type RvcSpawn } from "../src/main/tts/rvc-runtime";
+import { TtsView } from "../src/renderer/components/TtsView";
+import {
+  RVC_BASE_MODEL_LICENSE_TODO,
+  RVC_BASE_MODELS,
+  RVC_PYTHON,
+  RVC_TRITON_SHA256,
+  RVC_VARIANTS,
+  chooseRvcInstall,
+  type RvcFilePin,
+  type RvcHardware,
+} from "../src/shared/rvc-release";
+import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
+import type { TtsPanel } from "../src/shared/tts";
+
+const dirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  dirs.length = 0;
+});
+
+describe("character voice runtime choice", () => {
+  it("picks CPU, NVIDIA, AMD, and Apple, and explains an unsupported computer", () => {
+    expect(chooseRvcInstall(hw("linux", "x64", false, false), "auto").ok && chooseRvcInstall(hw("linux", "x64", false, false), "auto")).toMatchObject({
+      ok: true,
+      variant: { id: "cpu" },
+      device: "cpu",
+    });
+    expect(chooseRvcInstall(hw("linux", "x64", true, true), "auto")).toMatchObject({ ok: true, variant: { id: "cu128" }, device: "cuda" });
+    expect(chooseRvcInstall(hw("linux", "x64", false, true), "auto")).toMatchObject({ ok: true, variant: { id: "rocm" }, device: "rocm" });
+    expect(chooseRvcInstall(hw("darwin", "arm64", false, false), "auto")).toMatchObject({ ok: true, variant: { id: "cpu" }, device: "mps" });
+    expect(chooseRvcInstall(hw("darwin", "arm64", false, false), "cpu")).toMatchObject({ ok: true, device: "cpu" });
+    const windowsAmd = chooseRvcInstall(hw("win32", "x64", false, true), "rocm");
+    expect(windowsAmd.ok).toBe(true);
+    if (windowsAmd.ok) {
+      expect(windowsAmd.variant.id).toBe("cpu");
+      expect(windowsAmd.note).toMatch(/Linux only/);
+    }
+    const intelMac = chooseRvcInstall(hw("darwin", "x64", false, false), "auto");
+    expect(intelMac.ok).toBe(false);
+    if (!intelMac.ok) expect(intelMac.reason).toMatch(/Apple Silicon/);
+    const armLinux = chooseRvcInstall(hw("linux", "arm64", false, false), "auto");
+    expect(armLinux.ok).toBe(false);
+    if (!armLinux.ok) expect(armLinux.reason).toMatch(/x86/);
+  });
+
+  it("keeps the license check and the pinned hashes in the lock files", () => {
+    expect(RVC_BASE_MODEL_LICENSE_TODO).toMatch(/#2506/);
+    expect(RVC_BASE_MODEL_LICENSE_TODO).toMatch(/manual folder only/);
+    expect(fs.readFileSync("docs/design/character-voices.md", "utf8")).toMatch(/## Release checklist[\s\S]*#2506/);
+    for (const [platform, table] of Object.entries(RVC_VARIANTS)) {
+      for (const pin of Object.values(table)) {
+        if (!pin) continue;
+        const text = fs.readFileSync(path.join("helper/rvc/locks", pin.lock), "utf8");
+        expect(text, pin.lock).toContain(pin.torch.sha256);
+        expect(text, pin.lock).not.toMatch(/parselmouth|fairseq|torchcrepe|pyworld|gradio/);
+        expect(platform.length).toBeGreaterThan(0);
+      }
+    }
+    expect(fs.readFileSync("helper/rvc/locks/lock-linux-x64-rocm.txt", "utf8")).toContain(RVC_TRITON_SHA256);
+    expect(RVC_PYTHON["linux-x64"].bytes).toBe(31012386);
+    expect(RVC_BASE_MODELS.map((pin) => pin.bytes)).toEqual([1492, 225, 189206711, 181184272]);
+  });
+});
+
+describe("character voice runtime install", () => {
+  it("stages a checked download, starts the helper with that Python, and can be removed", async () => {
+    const fixture = makeFixture();
+    const voices = path.join(fixture.root, "voices");
+    fs.mkdirSync(voices);
+    fs.writeFileSync(path.join(voices, "Narrator.pth"), "voice");
+    const runtime = runtimeFor(fixture, voices);
+    const result = await runtime.install("download");
+    expect(result).toEqual({ ok: true });
+    expect(runtime.view()).toMatchObject({ phase: "ready", installed: true, baseModels: "ready", device: "cpu" });
+    expect(fs.readFileSync(path.join(fixture.root, "rvc", "python", "bin", "python3"), "utf8")).toBe("py");
+    expect(fs.readFileSync(path.join(fixture.root, "rvc", "base-models", "hubert", "model.bin"), "utf8")).toBe("weights");
+    expect(fs.existsSync(path.join(fixture.root, "rvc.partial"))).toBe(false);
+    expect(fixture.commands.some((command) => command.includes("python3") && command.includes("pip"))).toBe(true);
+    expect(fixture.commands.some((command) => command.includes("helper.py"))).toBe(true);
+    const removed = await runtime.remove();
+    expect(removed).toEqual({ ok: true });
+    expect(fs.existsSync(path.join(fixture.root, "rvc"))).toBe(false);
+    expect(fs.readFileSync(path.join(voices, "Narrator.pth"), "utf8")).toBe("voice");
+  });
+
+  it("rejects a bad checksum and an offline download without leaving a partial install", async () => {
+    const bad = makeFixture();
+    bad.fetch = async () => new Response(Uint8Array.from([1, 2, 3]));
+    const checksum = runtimeFor(bad, path.join(bad.root, "voices"));
+    const mismatch = await checksum.install("download");
+    expect(mismatch.ok).toBe(false);
+    if (!mismatch.ok) expect(mismatch.error).toMatch(/pinned checksum/);
+    expect(fs.existsSync(path.join(bad.root, "rvc"))).toBe(false);
+    expect(fs.existsSync(path.join(bad.root, "rvc.partial"))).toBe(false);
+
+    const offline = makeFixture();
+    offline.fetch = async () => {
+      throw new Error("offline");
+    };
+    const disconnected = runtimeFor(offline, path.join(offline.root, "voices"));
+    const lost = await disconnected.install("download");
+    expect(lost.ok).toBe(false);
+    if (!lost.ok) expect(lost.error).toMatch(/connection/);
+    expect(fs.existsSync(path.join(offline.root, "rvc.partial"))).toBe(false);
+  });
+
+  it("cancels an in-progress download and leaves nothing behind", async () => {
+    const fixture = makeFixture();
+    fixture.fetch = ((url: string, init?: RequestInit) => {
+      if (String(url).includes("python")) {
+        return Promise.resolve(new Response(new ReadableStream({
+          start(controller) {
+            const abort = () => controller.error(Object.assign(new Error("aborted"), { name: "AbortError" }));
+            if (init?.signal?.aborted) abort();
+            else init?.signal?.addEventListener("abort", abort);
+          },
+        })));
+      }
+      return Promise.resolve(new Response(new Uint8Array(fixture.weights)));
+    }) as typeof fetch;
+    const runtime = runtimeFor(fixture, path.join(fixture.root, "voices"));
+    const running = runtime.install("download");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    runtime.cancel();
+    const result = await running;
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/cancelled/);
+    expect(fs.existsSync(path.join(fixture.root, "rvc"))).toBe(false);
+    expect(fs.existsSync(path.join(fixture.root, "rvc.partial"))).toBe(false);
+  });
+
+  it("copies base models the person already has and does not delete that folder", async () => {
+    const fixture = makeFixture();
+    const runtime = runtimeFor(fixture, path.join(fixture.root, "voices"));
+    expect(await runtime.install("skip")).toEqual({ ok: true });
+    expect(runtime.view().baseModels).toBe("missing");
+    const folder = path.join(fixture.root, "already");
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, "model.bin"), fixture.weights);
+    const accepted = await runtime.acceptBaseModels(folder);
+    expect(accepted).toEqual({ ok: true });
+    expect(runtime.view().baseModels).toBe("ready");
+    expect(fs.readFileSync(path.join(folder, "model.bin")).equals(fixture.weights)).toBe(true);
+    fs.writeFileSync(path.join(folder, "model.bin"), Buffer.from("nope"));
+    const refused = await runtime.acceptBaseModels(folder);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.error).toMatch(/do not match/);
+    expect(fs.readFileSync(path.join(fixture.root, "rvc", "base-models", "hubert", "model.bin")).equals(fixture.weights)).toBe(true);
+  });
+
+  it("refuses to remove the engine when that would touch the voices folder", async () => {
+    const fixture = makeFixture();
+    const runtime = new RvcRuntime({
+      ...optionsFor(fixture, path.join(fixture.root, "rvc")),
+    });
+    expect(await runtime.install("skip")).toEqual({ ok: true });
+    fs.writeFileSync(path.join(fixture.root, "rvc", "Narrator.pth"), "voice");
+    const removed = await runtime.remove();
+    expect(removed.ok).toBe(false);
+    expect(fs.readFileSync(path.join(fixture.root, "rvc", "Narrator.pth"), "utf8")).toBe("voice");
+  });
+
+  it("unpacks a contained link and refuses one that leaves the archive", () => {
+    const root = tempDir();
+    const kept = extractPythonArchive(gzipSync(Buffer.concat([
+      tarHeader("python/bin/python3.12", Buffer.from("py")),
+      tarLink("python/bin/python3", "python3.12"),
+      tarLink("python/share/alias", "../bin/python3.12"),
+    ])), path.join(root, "ok"));
+    expect(kept).toEqual({ ok: true });
+    expect(fs.readlinkSync(path.join(root, "ok", "python", "bin", "python3"))).toBe("python3.12");
+    expect(fs.readlinkSync(path.join(root, "ok", "python", "share", "alias"))).toBe("../bin/python3.12");
+    const escaped = extractPythonArchive(gzipSync(tarLink("python/bin/escape", "../../../outside")), path.join(root, "no"));
+    expect(escaped.ok).toBe(false);
+    expect(fs.existsSync(path.join(root, "no"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "outside"))).toBe(false);
+  });
+});
+
+describe("character voice runtime card", () => {
+  it("shows the download confirmation and hides setup on an unsupported computer", () => {
+    const panel = speechPanel({
+      phase: "idle",
+      message: "",
+      device: "cpu",
+      sizeMb: 1,
+      unavailable: "",
+      installed: false,
+      baseModels: "missing",
+      plan: [{ label: "Python 3.12.16", source: "https://example.test/python.tar.gz", bytes: 12 }],
+      choices: [{ id: "auto", label: "This computer" }, { id: "cpu", label: "CPU" }],
+    });
+    const html = renderToStaticMarkup(createElement(TtsView, { panel }));
+    expect(html).toContain('data-testid="character-runtime-setup"');
+    expect(html).toContain("Download and install");
+    expect(html).toContain("I already have the base models");
+    expect(html).toContain("12 bytes");
+    expect(html).toContain("https://example.test/python.tar.gz");
+    expect(html).not.toContain("Hear it");
+    const blocked = renderToStaticMarkup(createElement(TtsView, {
+      panel: speechPanel({ phase: "idle", message: "", device: "", sizeMb: 0, unavailable: "Character voices need an Apple Silicon Mac.", installed: false, plan: [] }),
+    }));
+    expect(blocked).toContain("Apple Silicon");
+    expect(blocked).not.toContain('data-testid="character-runtime-setup"');
+  });
+});
+
+describe("installed character voice python", () => {
+  it("launches the helper with the installed interpreter and base models", async () => {
+    const root = tempDir();
+    const python = path.join(root, "python", "bin", "python3");
+    fs.mkdirSync(path.dirname(python), { recursive: true });
+    fs.writeFileSync(python, "py");
+    fs.mkdirSync(path.join(root, "base-models", "hubert"), { recursive: true });
+    fs.writeFileSync(path.join(root, "base-models", "rmvpe.pt"), "pitch");
+    fs.writeFileSync(path.join(root, "installed.json"), JSON.stringify({
+      version: 1,
+      variant: "cpu",
+      device: "cpu",
+      pythonSha256: "a".repeat(64),
+      lock: "lock-linux-x64-cpu.txt",
+      lockSha256: "b".repeat(64),
+      baseModels: "missing",
+      note: "",
+    }));
+    const voices = path.join(root, "voices");
+    const model = path.join(voices, "Narrator.pth");
+    fs.mkdirSync(voices);
+    fs.writeFileSync(model, "voice");
+    let command = "";
+    let hubert = "";
+    let rmvpe = "";
+    const helper = new RvcHelper({
+      runtimeRoot: root,
+      voicesDir: () => voices,
+      tmpDir: () => root,
+      open: (cmd, args) => {
+        command = cmd;
+        hubert = args[args.indexOf("--hubert") + 1] ?? "";
+        rmvpe = args[args.indexOf("--rmvpe") + 1] ?? "";
+        return readySession();
+      },
+    });
+    await helper.inspect(model, "", 1000);
+    expect(command).toBe(python);
+    expect(hubert).toBe(path.join(root, "base-models", "hubert"));
+    expect(rmvpe).toBe(path.join(root, "base-models", "rmvpe.pt"));
+    helper.close();
+  });
+});
+
+function hw(platform: NodeJS.Platform, arch: string, nvidia: boolean, amd: boolean): RvcHardware {
+  return { platform, arch, nvidia, amd };
+}
+
+function tempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-rvc-runtime-"));
+  dirs.push(dir);
+  return dir;
+}
+
+function sha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+interface Fixture {
+  root: string;
+  archive: Buffer;
+  weights: Buffer;
+  python: RvcFilePin;
+  base: RvcFilePin;
+  fetch: typeof fetch;
+  commands: string[];
+  spawn: RvcSpawn;
+}
+
+function makeFixture(): Fixture {
+  const root = tempDir();
+  const archive = gzipSync(Buffer.concat([
+    tarHeader("python/bin/python3", Buffer.from("py")),
+  ]));
+  const weights = Buffer.from("weights");
+  const python: RvcFilePin = {
+    label: "Python",
+    url: "https://example.test/python.tar.gz",
+    sha256: sha256(archive),
+    bytes: archive.length,
+    dest: "",
+  };
+  const base: RvcFilePin = {
+    label: "HuBERT weights",
+    url: "https://example.test/hubert",
+    sha256: sha256(weights),
+    bytes: weights.length,
+    dest: "hubert/model.bin",
+  };
+  const commands: string[] = [];
+  const spawn: RvcSpawn = (command, args, _env, hooks) => {
+    commands.push([command, ...args].join(" "));
+    if (args.includes("helper.py")) hooks.onStdout('{"event":"ready","proto":1,"python":"3.12.16","torch":"0","devices":["cpu"],"device":"cpu"}\n');
+    const done = Promise.resolve(0);
+    return { done, kill() { return undefined; } } satisfies RvcCommand;
+  };
+  const fixture: Fixture = {
+    root,
+    archive,
+    weights,
+    python,
+    base,
+    commands,
+    spawn,
+    fetch: (async (url: string) => {
+      if (String(url).includes("python")) return new Response(new Uint8Array(archive));
+      return new Response(new Uint8Array(weights));
+    }) as typeof fetch,
+  };
+  fs.writeFileSync(path.join(root, "lock-linux-x64-cpu.txt"), "# test lock\n");
+  return fixture;
+}
+
+function optionsFor(fixture: Fixture, voices: string) {
+  return {
+    root: fixture.root,
+    voicesDir: () => voices,
+    hardware: hw("linux", "x64", false, false),
+    platform: "linux" as const,
+    arch: "x64",
+    fetchImpl: fixture.fetch,
+    spawnImpl: fixture.spawn,
+    lockDir: fixture.root,
+    script: "helper.py",
+    pythonPins: { "linux-x64": fixture.python },
+    baseModels: [fixture.base],
+    selfTestMs: 1000,
+  };
+}
+
+function runtimeFor(fixture: Fixture, voices: string): RvcRuntime {
+  return new RvcRuntime(optionsFor(fixture, voices));
+}
+
+function speechPanel(runtime: TtsPanel["characters"]["runtime"]): TtsPanel {
+  return {
+    baseUrl: "http://127.0.0.1:17761",
+    ok: true,
+    error: "",
+    state: null,
+    shortcuts: { enabled: false, supported: true, detail: "" },
+    mode: "builtin",
+    builtin: DEFAULT_BUILTIN_TTS,
+    speakers: [],
+    library: { phase: "idle", received: 0, total: 0, message: "", installed: [] },
+    catalog: [],
+    characters: { folder: "/voices", runtime, voices: [], lastNote: "" },
+  };
+}
+
+function readySession(): RvcSession {
+  const lines = [JSON.stringify({ event: "ready", proto: 1, python: "3.12.16", torch: "0", devices: ["cpu"], device: "cpu" })];
+  return {
+    pid: null,
+    logs: [],
+    exited: false,
+    write() { return undefined; },
+    read() {
+      return Promise.resolve(lines.shift() ?? null);
+    },
+    close() { return undefined; },
+  };
+}
+
+function tarHeader(name: string, data: Buffer): Buffer {
+  const header = headerOnly(name, data.length, "0");
+  const pad = (512 - (data.length % 512)) % 512;
+  return Buffer.concat([header, data, Buffer.alloc(pad)]);
+}
+
+function tarLink(name: string, target: string): Buffer {
+  const header = headerOnly(name, 0, "2");
+  header.write(target, 157, Math.min(target.length, 100), "utf8");
+  checksum(header);
+  return header;
+}
+
+function headerOnly(name: string, size: number, type: string): Buffer {
+  const header = Buffer.alloc(512);
+  header.write(name, 0, Math.min(name.length, 100), "utf8");
+  header.write("0000644\0", 100);
+  header.write("0000000\0", 108);
+  header.write("0000000\0", 116);
+  header.write(`${size.toString(8).padStart(11, "0")}\0`, 124);
+  header.write("00000000000\0", 136);
+  header[156] = type.charCodeAt(0);
+  header.write("ustar\0", 257);
+  header.write("00", 263);
+  checksum(header);
+  return header;
+}
+
+function checksum(header: Buffer): void {
+  header.fill(0x20, 148, 156);
+  let sum = 0;
+  for (const byte of header) sum += byte;
+  header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+}

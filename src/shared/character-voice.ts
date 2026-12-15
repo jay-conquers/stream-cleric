@@ -43,6 +43,17 @@ export interface CharacterVoiceView {
   note: string;
 }
 
+export interface CharacterRuntimeDownload {
+  label: string;
+  source: string;
+  bytes: number;
+}
+
+export interface CharacterRuntimeChoice {
+  id: CharacterDevice;
+  label: string;
+}
+
 export interface CharacterVoicesPanel {
   folder: string;
   runtime: {
@@ -50,6 +61,15 @@ export interface CharacterVoicesPanel {
     message: string;
     device: string;
     sizeMb: number;
+    /** Why setup is hidden on this computer. Empty when setup is available. */
+    unavailable?: string;
+    installed?: boolean;
+    baseModels?: "missing" | "ready";
+    plan?: CharacterRuntimeDownload[];
+    received?: number;
+    total?: number;
+    note?: string;
+    choices?: CharacterRuntimeChoice[];
   };
   voices: CharacterVoiceView[];
   lastNote: string;
