@@ -9,8 +9,14 @@
  *
  * The API URL is a secret (it embeds the stream key). It is used as the
  * fetch target and nothing else — never logged, never put in a status line.
+ * Redirects are not followed automatically: a Location off rumble.com would
+ * send this request, query key and all, to that host. At most two hops are
+ * followed, and only when each target is https on rumble.com or a subdomain.
+ * Anything else is a failed poll. The body is capped (see RUMBLE_RESPONSE_MAX_BYTES)
+ * before it is parsed.
  */
 
+import { readCappedResponse } from "../capped-response";
 import {
   eventFromRumbleFollow,
   eventFromRumbleGift,
@@ -26,6 +32,12 @@ export const RUMBLE_LIVE_POLL_MS = 10_000;
 export const RUMBLE_OFFLINE_POLL_MS = 60_000;
 export const RUMBLE_ERROR_BASE_MS = 30_000;
 export const RUMBLE_ERROR_MAX_MS = 300_000;
+
+/** A livestream window is a few kilobytes. Same ceiling RemoteBot uses for a snapshot. */
+export const RUMBLE_RESPONSE_MAX_BYTES = 4 * 1024 * 1024;
+
+/** Followed by hand. The response after this many hops must be the body, not another redirect. */
+const RUMBLE_REDIRECT_LIMIT = 2;
 
 export interface RumbleSnapshot {
   /** A poll has succeeded at least once, so live is a fact, not a guess. */
@@ -156,14 +168,15 @@ export class RumblePoller {
     this.inFlight = true;
     try {
       const fetchImpl = this.deps.fetchImpl ?? fetch;
-      const response = await fetchImpl(url);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = parseRumblePayload(await response.json());
+      const payload = parseRumblePayload(await fetchRumbleJson(url, fetchImpl));
       if (!payload) throw new Error("unreadable response");
       this.errors = 0;
       this.apply(payload);
       return this.snap.live ? RUMBLE_LIVE_POLL_MS : RUMBLE_OFFLINE_POLL_MS;
     } catch {
+      // The error object is dropped on purpose. A fetch failure or a Location
+      // header can quote the secret URL, and the lines below are the only
+      // record of a poll failure.
       this.errors++;
       this.setStatus("error", "Rumble check failed. Retrying — check the API URL in Settings if this keeps up.");
       this.deps.log?.("warn", "Rumble poll failed.");
@@ -274,4 +287,56 @@ export class RumblePoller {
     ].sort((a, b) => a.timestamp - b.timestamp);
     for (const line of freshLines) this.deps.onChat(line);
   }
+}
+
+/**
+ * GET the API URL with redirects handled here. Each hop must be https on
+ * rumble.com or a subdomain (`api.rumble.com`, not `rumble.com.evil.example`
+ * and not `not-rumble.com`). The next request uses only that Location, so
+ * the secret query is not copied onto it.
+ */
+async function fetchRumbleJson(url: string, fetchImpl: typeof fetch): Promise<unknown> {
+  let current = url;
+  for (let followed = 0; followed <= RUMBLE_REDIRECT_LIMIT; followed += 1) {
+    const response = await fetchImpl(current, { redirect: "manual" });
+    if (response.status >= 300 && response.status < 400) {
+      const next = followed < RUMBLE_REDIRECT_LIMIT ? rumbleRedirectTarget(response.headers.get("location"), current) : null;
+      await cancelBody(response);
+      if (!next) throw new Error("redirect");
+      current = next;
+      continue;
+    }
+    if (!response.ok) {
+      await cancelBody(response);
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const text = await readCappedResponse(response, RUMBLE_RESPONSE_MAX_BYTES, "body");
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      throw new Error("unreadable response");
+    }
+  }
+  throw new Error("redirect");
+}
+
+/** https on rumble.com or a subdomain of it. Null when the hop must not be requested. */
+function rumbleRedirectTarget(location: string | null, current: string): string | null {
+  if (!location || location.length > 2_000) return null;
+  let next: URL;
+  try {
+    next = new URL(location, current);
+  } catch {
+    return null;
+  }
+  if (next.protocol !== "https:") return null;
+  const host = next.hostname.toLowerCase();
+  if (host !== "rumble.com" && !host.endsWith(".rumble.com")) return null;
+  return next.href;
+}
+
+async function cancelBody(response: Response): Promise<void> {
+  const body = response.body;
+  if (!body) return;
+  await body.cancel().catch(() => undefined);
 }
