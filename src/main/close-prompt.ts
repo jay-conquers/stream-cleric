@@ -24,6 +24,7 @@ export function createClosePrompt(ask: () => Promise<boolean>): ClosePrompt {
           return ok;
         },
         () => {
+          // A prompt that throws must not trap the quit. Treat it as permission to close.
           pending = null;
           allowing = true;
           return true;

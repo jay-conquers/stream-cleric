@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — Unsaved-changes review notes
+
+- On `cursor/unsaved-changes-bar-50b4`, after the pass-with-notes review of #304. Not merged.
+- A second leave request no longer replaces the dialog that is already open. The new request is answered as stay immediately, so a window close cannot sit unanswered for the 90 second wait. The buttons still mean the first request.
+- Chat settings: a draft that already matches the latest Twitch read-back is saved, instead of "Nothing changed yet." A click with no edit still says that.
+- A thrown close prompt still allows the quit. That is written next to both fail-open paths. `saveOrThrow` is the one adapter for the bar and the leave dialog. Ctrl/Cmd+S checks the leave dialog through the hook, not the test id.
+- The window-close path stays in this change. It was asked for together with the bar.
+- Verification: `npm test` 1,436 passed. Typecheck was clean on the changed files. The two pre-existing EventAlerts `void` warnings are unchanged.
+- Not to undo: do not let a second leave request drop the first one's answer.
+
+---
+
 ## 2026-12-15 — Grok — Unsaved changes bar on Ask, alerts, and chat settings
 
 - Branch `cursor/unsaved-changes-bar-50b4`. Not merged. Jay merges.

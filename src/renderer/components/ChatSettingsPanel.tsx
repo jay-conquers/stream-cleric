@@ -10,7 +10,7 @@ import {
 } from "../../shared/chat-settings";
 import { UnsavedChangesBar } from "./UnsavedChangesBar";
 import { useDirtyDraft } from "./useDirtyDraft";
-import { useUnsavedLeave } from "./useUnsavedLeave";
+import { saveOrThrow, useUnsavedLeave } from "./useUnsavedLeave";
 
 interface Draft {
   slowMode: boolean;
@@ -104,6 +104,14 @@ export function ChatSettingsPanel({
   async function save(): Promise<string | null> {
     const patch = buildPatch();
     if (!patch || Object.keys(patch).length === 0) {
+      // The draft can still differ from the last baseline after a read-back
+      // that already matches it. That is saved, not an empty edit.
+      if (draft && !draftsEqual(draft, baseline)) {
+        setBaseline({ ...draft });
+        setError(null);
+        setSaved(true);
+        return null;
+      }
       const message = "Nothing changed yet.";
       setError(message);
       return message;
@@ -127,10 +135,7 @@ export function ChatSettingsPanel({
 
   const leave = useUnsavedLeave({
     dirty,
-    onSave: async () => {
-      const message = await save();
-      if (message) throw new Error(message);
-    },
+    onSave: () => saveOrThrow(save),
   });
 
   function discard(): void {
@@ -144,11 +149,9 @@ export function ChatSettingsPanel({
       <UnsavedChangesBar
         dirty={dirty}
         saving={busy}
+        suspendShortcut={leave.promptOpen}
         error={error}
-        onSave={async () => {
-          const message = await save();
-          if (message) throw new Error(message);
-        }}
+        onSave={() => saveOrThrow(save)}
         onDiscard={discard}
       />
       <header>

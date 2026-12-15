@@ -21,6 +21,7 @@ export function useUnsavedLeave({
 }): {
   dialog: ReactNode;
   openRef: { readonly current: boolean };
+  promptOpen: boolean;
   guard: (proceed: () => void) => void;
   cancel: () => void;
 } {
@@ -40,6 +41,13 @@ export function useUnsavedLeave({
   }, [onSave]);
 
   const offer = useCallback((next: PendingLeave) => {
+    // One dialog at a time. A second request, such as a window close while a
+    // navigation prompt is already up, is answered as stay so nothing waits
+    // on a dialog whose buttons still mean the first request.
+    if (pendingRef.current) {
+      next.cancel();
+      return;
+    }
     pendingRef.current = next;
     openRef.current = true;
     setError(null);
@@ -111,5 +119,11 @@ export function useUnsavedLeave({
     />
   ) : null;
 
-  return { dialog, openRef, guard, cancel };
+  return { dialog, openRef, promptOpen: pending !== null, guard, cancel };
+}
+
+/** A save that reports failure as a string. The bar and the leave dialog need a throw. */
+export async function saveOrThrow(save: () => Promise<string | null>): Promise<void> {
+  const message = await save();
+  if (message) throw new Error(message);
 }

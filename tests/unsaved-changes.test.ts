@@ -188,6 +188,23 @@ describe("unsaved changes bar", () => {
     expect(saved).toBe(2);
     expect(page.querySelector("[data-testid='unsaved-bar']")).not.toBeNull();
   });
+
+  it("does not save from Ctrl+S while the leave dialog is open", async () => {
+    let saved = 0;
+    const page = render(createElement(UnsavedChangesBar, {
+      dirty: true,
+      suspendShortcut: true,
+      onSave: async () => {
+        saved += 1;
+      },
+      onDiscard: () => undefined,
+    }));
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(saved).toBe(0);
+    expect(page.querySelector("[data-testid='unsaved-bar']")).not.toBeNull();
+  });
 });
 
 describe("navigation guard", () => {
@@ -277,6 +294,40 @@ describe("navigation guard", () => {
     });
     expect(saved).toBe(1);
     expect(proceeded).toBe(true);
+  });
+
+  it("answers a second leave request immediately and keeps the first dialog", async () => {
+    let first = false;
+    let second = false;
+    let secondCancelled = false;
+    function Page() {
+      const leave = useUnsavedLeave({ dirty: true, onSave: async () => undefined });
+      return createElement(
+        "div",
+        null,
+        createElement("button", {
+          type: "button",
+          "data-testid": "go",
+          onClick: () => leave.guard(() => { first = true; }),
+        }, "Go"),
+        leave.dialog,
+      );
+    }
+    const page = await render(createElement(Page));
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='go']")?.click();
+    });
+    await act(async () => {
+      allowAskLeave(() => { second = true; }, () => { secondCancelled = true; });
+    });
+    expect(second).toBe(false);
+    expect(secondCancelled).toBe(true);
+    expect(page.textContent).toContain("Save changes before leaving?");
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='leave-save']")?.click();
+    });
+    expect(first).toBe(true);
+    expect(second).toBe(false);
   });
 
   it("saves the Ask provider fields from the bar and guards leaving", async () => {
@@ -450,6 +501,39 @@ describe("navigation guard", () => {
       [...page.querySelectorAll("button")].find((node) => node.textContent === "Save chat settings")?.click();
     });
     expect(patches).toEqual([expect.objectContaining({ slowMode: true })]);
+  });
+
+  it("treats a dirty chat draft that already matches Twitch as saved", async () => {
+    const initial: ChatSettingsView = {
+      slowMode: false,
+      slowModeWaitSeconds: 30,
+      followerMode: false,
+      followerModeDurationMinutes: 0,
+      subscriberMode: false,
+      emoteMode: false,
+      uniqueChatMode: false,
+      nonModeratorChatDelay: false,
+      nonModeratorChatDelaySeconds: null,
+    };
+    const caughtUp: ChatSettingsView = { ...initial, slowMode: true };
+    window.streamCleric = {
+      updateChatSettings: async () => {
+        throw new Error("should not send");
+      },
+    } as unknown as StreamClericApi;
+    const page = await render(createElement(ChatSettingsPanel, { settings: initial, canManage: true }));
+    await act(async () => {
+      page.querySelector<HTMLInputElement>("input[type='checkbox']")?.click();
+    });
+    expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Unsaved changes");
+    await act(async () => {
+      root?.render(createElement(ChatSettingsPanel, { settings: caughtUp, canManage: true }));
+    });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='unsaved-save']")?.click();
+    });
+    expect(page.textContent).not.toContain("Nothing changed yet.");
+    expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Saved");
   });
 });
 

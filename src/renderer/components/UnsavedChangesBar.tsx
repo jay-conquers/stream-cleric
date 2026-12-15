@@ -11,12 +11,15 @@ export const SAVED_FLASH_MS = 1600;
 export function UnsavedChangesBar({
   dirty,
   saving = false,
+  suspendShortcut = false,
   error = null,
   onSave,
   onDiscard,
 }: {
   dirty: boolean;
   saving?: boolean;
+  /** True while the leave dialog is open, so Ctrl/Cmd+S does not save behind it. */
+  suspendShortcut?: boolean;
   error?: string | null;
   onSave: () => Promise<void>;
   onDiscard: () => void;
@@ -56,13 +59,13 @@ export function UnsavedChangesBar({
     function onKey(event: KeyboardEvent): void {
       if (event.repeat || event.altKey || event.shiftKey) return;
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
-      if (document.querySelector("[data-testid='leave-changes']")) return;
+      if (suspendShortcut) return;
       event.preventDefault();
       void save();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [dirty, save]);
+  }, [dirty, save, suspendShortcut]);
 
   if (!dirty && !flash) return null;
   const saved = flash && !dirty;

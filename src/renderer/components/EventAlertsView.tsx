@@ -17,7 +17,7 @@ import { CheckRow } from "./CheckRow";
 import { SliderField } from "./SliderField";
 import { UnsavedChangesBar } from "./UnsavedChangesBar";
 import { useDirtyDraft } from "./useDirtyDraft";
-import { useUnsavedLeave } from "./useUnsavedLeave";
+import { saveOrThrow, useUnsavedLeave } from "./useUnsavedLeave";
 
 /** One place to set an event's on-screen alert and its spoken line. */
 export function EventAlertsView({
@@ -102,10 +102,7 @@ export function EventAlertsView({
 
   const leave = useUnsavedLeave({
     dirty,
-    onSave: async () => {
-      const message = await save(drafts);
-      if (message) throw new Error(message);
-    },
+    onSave: () => saveOrThrow(() => save(drafts)),
   });
 
   function discard(): void {
@@ -126,10 +123,14 @@ export function EventAlertsView({
 
   return (
     <section className="panel">
-      <UnsavedChangesBar dirty={dirty} saving={busy} error={error || null} onSave={async () => {
-        const message = await save(drafts);
-        if (message) throw new Error(message);
-      }} onDiscard={discard} />
+      <UnsavedChangesBar
+        dirty={dirty}
+        saving={busy}
+        suspendShortcut={leave.promptOpen}
+        error={error || null}
+        onSave={() => saveOrThrow(() => save(drafts))}
+        onDiscard={discard}
+      />
       <h2>Alerts</h2>
       {listShown ? (
         <p className="form-note">

@@ -280,6 +280,7 @@ export function AskView({
       <UnsavedChangesBar
         dirty={dirty}
         saving={busy}
+        suspendShortcut={leave.promptOpen}
         error={error || null}
         onSave={saveSheet}
         onDiscard={discardSheet}

@@ -74,7 +74,10 @@ export function bindQuitFlush(app: QuitApp, drain: () => Promise<void>, options:
         }
         begin();
       },
-      () => begin(),
+      () => {
+        // A prompt that throws must not trap the quit. Drain and leave.
+        begin();
+      },
     );
   });
 }
