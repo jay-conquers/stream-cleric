@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Muse | `claude/ask-timeout-30s` | `src/shared/ask-ai.ts` (profile defaults), `tests/ask-ai.test.ts` | Lower built-in provider timeout default 45s → 30s (issue #280, PR #284) | 2026-12-15 |
