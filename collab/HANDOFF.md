@@ -12,6 +12,11 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — #298 merged, helper claim cleared
+
+- Jay merged #298. Main is `fff3e4b` ("Add the character-voice helper and protocol"). The WIP row for `cursor/rvc-helper-protocol-c961` comes off in this change.
+- Not to undo: do not unpickle a `.pth` in Node, do not call `torch.load` without `weights_only=True`, do not add praat-parselmouth or fairseq to the helper, do not bundle the runtime, and do not wire this into `BuiltinSpeech.speak()` until PR 4.
+
 ## 2026-12-15 — Grok — Character voices PR 2: helper process and protocol
 
 - The PR 1 WIP row is off. #296 is on main at `59fa4af`. This row is `cursor/rvc-helper-protocol-c961`.
@@ -23,8 +28,7 @@ is entitled to assume it didn't happen.
 - Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` within the 136 warning cap, `npm test` 1,393 passed.
 - CI on the first push failed typecheck on every non-macOS job (`tests/rvc-helper.test.ts`: `idleSession?.closed` was `never` because the variable stayed `null` to the checker). The idle session is now the last entry in an array. Packaging was not the failure.
 - Windows CI then failed `test_dead_parent_exits`. `OpenProcess` succeeding is not "still running" there, and `os.kill(pid, 0)` terminates. The helper now takes one process handle, checks `GetExitCodeProcess` for `STILL_ACTIVE`, and `WaitForSingleObject` on that handle calls `os._exit` even while stdin is blocked. The test kills the watched process after the ready line.
-- Not merged. Jay merges.
-- Not to undo: do not unpickle a `.pth` in Node, do not call `torch.load` without `weights_only=True`, do not add praat-parselmouth or fairseq to the helper, do not bundle the runtime, and do not wire this into `BuiltinSpeech.speak()` until PR 4.
+- Jay merged it. See the entry above.
 
 ## 2026-12-15 — Grok — Character voices PR 1: inert folder, registry, and settings
 
