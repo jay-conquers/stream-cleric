@@ -15,7 +15,7 @@ import {
   thankYouMovedToAlerts,
 } from "../src/shared/alerts";
 import { defaultThanks } from "../src/shared/bot-model";
-import { noteHypeBegin, noteHypeProgress } from "../src/shared/hype-train";
+import { hypeTrainView, noteHypeBegin, noteHypeEnd, noteHypeProgress } from "../src/shared/hype-train";
 import { PresentationLock } from "../src/shared/presentation-lock";
 import {
   eventFromCharity,
@@ -252,6 +252,18 @@ describe("new twitch events", () => {
     expect(record.record?.fields?.all_time_high_level).toBe("3");
     expect(noteHypeProgress(record.trains, "train-1", 3).record).toBeNull();
     expect(fillAlertTemplate("Level {all_time_high_level}.", record.record!)).toBe("Level 3.");
+  });
+
+  it("builds the dashboard hype train view and forgets the train when it ends", () => {
+    const begin = eventFromHypeBegin({ id: "train-1", broadcaster_user_login: "example", level: 1, all_time_high_level: 2 });
+    const started = noteHypeBegin([], begin!);
+    expect(hypeTrainView(started.trains, "train-1")).toEqual({ id: "train-1", level: 1, allTimeHigh: 2, record: false });
+    const progressed = noteHypeProgress(started.trains, "train-1", 3);
+    expect(hypeTrainView(progressed.trains, "train-1")).toEqual({ id: "train-1", level: 3, allTimeHigh: 2, record: true });
+    expect(hypeTrainView(progressed.trains, "someone-else")).toBeNull();
+    expect(hypeTrainView(progressed.trains, null)).toBeNull();
+    expect(noteHypeEnd(progressed.trains, "train-1")).toEqual([]);
+    expect(noteHypeEnd(progressed.trains, "someone-else")).toHaveLength(1);
   });
 
   it("maps a goal start and only an achieved goal end", () => {

@@ -85,6 +85,8 @@ export class RuntimeCore {
   protected scopeNoted = false;
   /** True only while channel.cheer is subscribed. IRC cheers fill in until then. */
   protected cheerEvents = false;
+  /** Current Twitch Hype Train read for the dashboard, mirrored from the notice socket. */
+  protected hypeTrain: import("../shared/hype-train").HypeTrainView | null = null;
   protected cheerThanks: { key: string; at: number }[] = [];
   protected roomId: string | null = null;
   protected lastAlertAt: number | null = null;
@@ -293,6 +295,10 @@ export class RuntimeCore {
       layoutActive: () => overlayLayoutActive(path.dirname(this.settings.file), this.host.files),
       alertSubs: () => this.host.chat?.eventAlerts.subscriptions() ?? { hype: false, goals: false, charity: false, kick: false, stream: false, tip: false },
       onStreamEvent: (event) => this.onAlertStreamEvent(event),
+      onHypeTrain: (train) => {
+        this.hypeTrain = train;
+        this.emit({ type: "hype-train", train });
+      },
       onChannelUpdate: (update) => this.pushLive({ type: "channel-update", title: update.title, category: update.category }),
       log: this.log,
     });
@@ -508,6 +514,7 @@ export class RuntimeCore {
       messages: this.bus.messages.map((message) => ({ ...message })),
       modLog: this.modLog.map((action) => ({ ...action })),
       obsHealth: this.liveReadings?.obsHealth() ?? null,
+      hypeTrain: this.hypeTrain,
       status: this.status,
       auth: this.auth.state(),
       settings: this.settings.load(),

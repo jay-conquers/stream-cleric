@@ -4,6 +4,7 @@ import { NoticeSocket } from "../src/main/twitch/notices";
 import { EventSubClient } from "../src/main/redeems/eventsub";
 import { defaultFeed } from "../src/shared/feed-toggles";
 import { MODERATE_READ_SCOPES } from "../src/shared/scopes";
+import type { HypeTrainView } from "../src/shared/hype-train";
 import type { ChatMessage, ModAction } from "../src/shared/types";
 import { FakeSocket, notificationFrame, welcomeFrame } from "./helpers/fake-socket";
 
@@ -43,6 +44,7 @@ describe("desk notice socket", () => {
     const actions: ModAction[] = [];
     const problems: string[] = [];
     const updates: { title: string; category: string }[] = [];
+    const trains: Array<HypeTrainView | null> = [];
     const log = logSink();
     let channel = "examplechannel";
     const socket = new NoticeSocket({
@@ -59,9 +61,10 @@ describe("desk notice socket", () => {
       layoutActive,
       alertSubs,
       onChannelUpdate: (update) => updates.push(update),
+      onHypeTrain: (view) => trains.push(view),
       log,
     });
-    return { socket, subscribe, chats, actions, problems, updates, log, setChannel: (next: string) => (channel = next) };
+    return { socket, subscribe, chats, actions, problems, updates, trains, log, setChannel: (next: string) => (channel = next) };
   }
 
   it("subscribes to moderation, notices, and follows for the chat channel after the welcome", async () => {
@@ -75,6 +78,43 @@ describe("desk notice socket", () => {
       ["channel.chat.notification", "1", { broadcaster_user_id: "42", user_id: "42" }, "sess-1"],
       ["channel.follow", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
     ]);
+    socket.stop();
+  });
+
+  it("tracks hype trains whenever the scope is granted, even with every alert off, and clears on end", async () => {
+    const scopes = [...MODERATE_READ_SCOPES, "user:read:chat", "moderator:read:followers", "channel:read:hype_train"];
+    const noAlerts: AlertSubscriptions = { hype: false, goals: false, charity: false, kick: false, stream: false, tip: false };
+    const { socket, subscribe, trains, problems } = notices(scopes, vi.fn<Subscribe>(async () => undefined), () => false, undefined, () => noAlerts);
+    socket.start();
+    const live = FakeSocket.latest();
+    live.receive(welcomeFrame("sess-hype"));
+    for (let i = 0; i < 6; i += 1) await flush();
+    expect(subscribe.mock.calls.map((call) => call[0])).toEqual([
+      "channel.moderate",
+      "channel.chat.notification",
+      "channel.follow",
+      "channel.hype_train.begin",
+      "channel.hype_train.progress",
+      "channel.hype_train.end",
+    ]);
+    expect(subscribe.mock.calls.slice(3)).toEqual([
+      ["channel.hype_train.begin", "2", { broadcaster_user_id: "42" }, "sess-hype"],
+      ["channel.hype_train.progress", "2", { broadcaster_user_id: "42" }, "sess-hype"],
+      ["channel.hype_train.end", "2", { broadcaster_user_id: "42" }, "sess-hype"],
+    ]);
+    live.receive(notificationFrame("channel.hype_train.begin", { id: "train-1", broadcaster_user_login: "examplechannel", level: 1, all_time_high_level: 2 }));
+    await flush();
+    expect(trains).toEqual([{ id: "train-1", level: 1, allTimeHigh: 2, record: false }]);
+    live.receive(notificationFrame("channel.hype_train.progress", { id: "train-1", level: 3 }));
+    await flush();
+    expect(trains.at(-1)).toEqual({ id: "train-1", level: 3, allTimeHigh: 2, record: true });
+    live.receive(notificationFrame("channel.hype_train.progress", { id: "train-1", level: 3 }));
+    await flush();
+    expect(trains).toHaveLength(2);
+    live.receive(notificationFrame("channel.hype_train.end", { id: "train-1", level: 3 }));
+    await flush();
+    expect(trains.at(-1)).toBeNull();
+    expect(problems.some((text) => /hype_train/i.test(text))).toBe(false);
     socket.stop();
   });
 

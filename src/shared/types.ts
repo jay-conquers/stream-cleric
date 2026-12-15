@@ -259,6 +259,7 @@ export type AppEvent =
   | { seq: number; type: "mod-log"; action: ModAction }
   | { seq: number; type: "mod-log-clear" }
   | { seq: number; type: "obs-health"; health: import("./obs-connection").ObsStreamHealth | null }
+  | { seq: number; type: "hype-train"; train: import("./hype-train").HypeTrainView | null }
   | { seq: number; type: "toast"; tone: "error" | "ok"; text: string }
   | { seq: number; type: "tts-play-local"; deviceId: string; wavBase64: string }
   | { seq: number; type: "chat-alert" }
@@ -285,6 +286,7 @@ export interface AppSnapshot {
   modLog: ModAction[];
   /** OBS stream health for the dashboard. Null while OBS is not connected. */
   obsHealth: import("./obs-connection").ObsStreamHealth | null;
+  hypeTrain: import("./hype-train").HypeTrainView | null;
   status: ConnectionStatus;
   auth: AuthState;
   settings: Settings;

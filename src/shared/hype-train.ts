@@ -51,6 +51,30 @@ export function noteHypeBegin(
   return { trains: remember(trains, train), record };
 }
 
+/** The renderer's read of the live train: its level, the all-time high it is chasing, and whether it has passed it. */
+export interface HypeTrainView {
+  id: string;
+  level: number;
+  allTimeHigh: number | null;
+  record: boolean;
+}
+
+export function hypeTrainView(trains: readonly HypeTrainState[], currentId: string | null): HypeTrainView | null {
+  const train = currentId ? trains.find((item) => item.id === currentId) : undefined;
+  if (!train) return null;
+  return {
+    id: train.id,
+    level: train.peak,
+    allTimeHigh: train.previousHigh,
+    record: train.previousHigh !== null && train.peak > train.previousHigh,
+  };
+}
+
+/** channel.hype_train.end. The train is over; forget it so the indicator clears. */
+export function noteHypeEnd(trains: readonly HypeTrainState[], id: string): HypeTrainState[] {
+  return trains.filter((item) => item.id !== id);
+}
+
 /** channel.hype_train.progress. Alerts only when the level passes the previous record. */
 export function noteHypeProgress(
   trains: readonly HypeTrainState[],

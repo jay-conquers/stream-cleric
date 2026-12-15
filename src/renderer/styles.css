@@ -482,6 +482,8 @@ img { max-width: 100%; }
 .tonight-label { color: var(--faint); font-size: 12px; }
 .tonight-stat strong { font-size: 17px; }
 .tonight-toggles { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.hype-train-line { margin: 0; color: var(--muted); font-size: 13px; }
+.hype-train-record { color: var(--gold-ink); font-weight: 700; }
 .stream-card-edit { margin-left: auto; }
 .platform-card .stream-card-title { margin: 8px 0 0; font-weight: 600; color: var(--text); font-size: 14px; }
 .platform-card .stream-card-game { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
