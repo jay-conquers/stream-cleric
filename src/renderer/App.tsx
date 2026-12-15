@@ -871,6 +871,14 @@ export function App() {
           onOpenView={openView}
           layout={settings.dashboardLayout}
           onLayoutChange={(next) => void saveDashboardLayout(next)}
+          modLog={{
+            actions: modLog,
+            enabled: settings.feed.modLog,
+            enabledIds,
+            twitchMissingReadScopes: twitchOn && twitchLoginMissesReadScopes(auth),
+            youtubeConnected: youtubeOn && youtubeModLogConnected(status.youtube.state),
+          }}
+          onOpenModLog={() => openBot("moderation")}
           polls={polls}
           onPollStart={startPoll}
           onPollEnd={endPoll}
