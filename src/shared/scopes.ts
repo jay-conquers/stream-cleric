@@ -6,6 +6,9 @@
  * Timeouts, bans, and unbans need moderator:manage:banned_users.
  * Warnings need moderator:manage:warnings.
  * Deciding unban requests needs moderator:manage:unban_requests.
+ * Changing chat settings needs moderator:manage:chat_settings, and turning
+ * Shield Mode on or off needs moderator:manage:shield_mode (which also
+ * covers reading its status and its EventSub topics).
  * The @ mention list for Twitch needs moderator:read:chatters.
  */
 export const MODERATE_READ_SCOPES = [
@@ -25,6 +28,8 @@ export const MODERATE_MANAGE_SCOPES = [
   "moderator:manage:banned_users",
   "moderator:manage:warnings",
   "moderator:manage:unban_requests",
+  "moderator:manage:chat_settings",
+  "moderator:manage:shield_mode",
 ] as const;
 
 /** Helix Get Chatters. YouTube has no equivalent viewer-list scope. */

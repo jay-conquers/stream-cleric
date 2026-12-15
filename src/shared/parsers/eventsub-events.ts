@@ -361,6 +361,23 @@ export function unbanRequestFromCreate(body: unknown, now = Date.now()): UnbanRe
   return unbanRequestFromRecord(event, now);
 }
 
+/**
+ * channel.shield_mode.begin / channel.shield_mode.end version 1. The event
+ * names the moderator who flipped it and when; an end keeps the last
+ * activation time from the runtime's current read, so only the begin sets it.
+ */
+export function shieldModeFromEvent(body: unknown, type: string, now = Date.now()): { active: boolean; moderatorName: string; at: number } | null {
+  const root = asRecord(body);
+  const event = asRecord(asRecord(root?.payload)?.event) ?? asRecord(root?.event);
+  if (!event) return null;
+  const active = type === "channel.shield_mode.begin";
+  return {
+    active,
+    moderatorName: clipPlain(event.moderator_user_name, 40) || clipPlain(event.moderator_user_login, 25),
+    at: timestampFrom(active ? event.started_at : event.ended_at, timestampFrom(asRecord(root?.metadata)?.message_timestamp, now)),
+  };
+}
+
 /** channel.unban_request.resolve version 1: which request ended, and how. */
 export function unbanResolutionFromEvent(body: unknown): { id: string; status: string } | null {
   const root = asRecord(body);

@@ -213,6 +213,91 @@ describe("desk moderation", () => {
     expect(noScope.calls.filter((call) => call.where.includes("unban_requests"))).toEqual([]);
   });
 
+  it("reads chat settings back after a save, and flips Shield Mode the same way", async () => {
+    let shieldOn = false;
+    const current = {
+      broadcaster_id: "42",
+      slow_mode: false,
+      slow_mode_wait_time: null as number | null,
+      follower_mode: false,
+      follower_mode_duration: null as number | null,
+      subscriber_mode: false,
+      emote_mode: false,
+      unique_chat_mode: false,
+      non_moderator_chat_delay: false,
+      non_moderator_chat_delay_duration: null as number | null,
+    };
+    const settingsHandler: FetchHandler = async (request) => {
+      if (request.where.endsWith("/chat/settings") && request.method === "GET") return json({ data: [current] });
+      if (request.where.endsWith("/chat/settings") && request.method === "PATCH") {
+        const body = bodyOf(request) as Record<string, unknown>;
+        if (body.slow_mode !== undefined) current.slow_mode = body.slow_mode as boolean;
+        if (body.slow_mode_wait_time !== undefined) current.slow_mode_wait_time = body.slow_mode_wait_time as number;
+        if (body.emote_mode !== undefined) current.emote_mode = body.emote_mode as boolean;
+        // Twitch's PATCH answer is not what the pane shows; the read-back is.
+        return json({ data: [{ ...current, slow_mode_wait_time: 999 }] });
+      }
+      if (request.where.endsWith("/moderation/shield_mode") && request.method === "GET") {
+        return json({
+          data: [
+            {
+              is_active: shieldOn,
+              moderator_name: shieldOn ? "Example" : "",
+              moderator_login: shieldOn ? "examplechannel" : "",
+              last_activated_at: shieldOn ? "2026-06-01T18:00:00Z" : "",
+            },
+          ],
+        });
+      }
+      if (request.where.endsWith("/moderation/shield_mode") && request.method === "PUT") {
+        shieldOn = (bodyOf(request) as { is_active: boolean }).is_active;
+        return json({ data: [{ is_active: shieldOn, moderator_name: "Example", moderator_login: "examplechannel", last_activated_at: "2026-06-01T18:00:00Z" }] });
+      }
+      return undefined;
+    };
+    const scopes = [
+      "chat:read",
+      "user:write:chat",
+      "moderator:manage:chat_messages",
+      "moderator:manage:banned_users",
+      "moderator:manage:chat_settings",
+      "moderator:manage:shield_mode",
+      "moderator:read:chat_settings",
+      "moderator:read:chatters",
+    ];
+    const { runtime, calls } = desk({ scopes, handler: settingsHandler });
+    await runtime.refreshChatSettings();
+    expect(runtime.snapshot().chatSettings).toMatchObject({ slowMode: false, slowModeWaitSeconds: null, emoteMode: false });
+    expect(runtime.snapshot().shieldMode).toEqual({ active: false, moderatorName: "", lastActivatedAt: null });
+
+    await runtime.updateChatSettings({ slowMode: true, slowModeWaitSeconds: 45, emoteMode: true });
+    const patch = calls.find((call) => call.method === "PATCH" && call.where.endsWith("/chat/settings"));
+    expect(bodyOf(patch)).toEqual({ slow_mode: true, slow_mode_wait_time: 45, emote_mode: true });
+    // The snapshot shows the GET read-back (45), not the PATCH response (999).
+    expect(runtime.snapshot().chatSettings).toMatchObject({ slowMode: true, slowModeWaitSeconds: 45, emoteMode: true });
+    const patchIndex = calls.indexOf(patch!);
+    expect(calls.slice(patchIndex + 1).some((call) => call.method === "GET" && call.where.endsWith("/chat/settings"))).toBe(true);
+
+    await expect(runtime.updateChatSettings({ slowModeWaitSeconds: 10 })).rejects.toThrow(/slow mode on/i);
+    await expect(runtime.updateChatSettings({})).rejects.toThrow(/Change a setting/);
+
+    await runtime.setShieldMode(true);
+    const put = calls.find((call) => call.method === "PUT");
+    expect(put?.where.endsWith("/moderation/shield_mode")).toBe(true);
+    expect(bodyOf(put)).toEqual({ is_active: true });
+    expect(runtime.snapshot().shieldMode?.active).toBe(true);
+
+    const readOnly = desk({
+      scopes: scopes.filter((scope) => !scope.includes("manage:chat_settings") && !scope.includes("manage:shield_mode")),
+      handler: settingsHandler,
+    });
+    await readOnly.runtime.refreshChatSettings();
+    expect(readOnly.runtime.snapshot().chatSettings).not.toBeNull();
+    await expect(readOnly.runtime.updateChatSettings({ emoteMode: true })).rejects.toThrow(/moderator:manage:chat_settings/);
+    await expect(readOnly.runtime.setShieldMode(true)).rejects.toThrow(/moderator:manage:shield_mode/);
+    expect(readOnly.calls.filter((call) => call.method === "PATCH" || call.method === "PUT")).toEqual([]);
+  });
+
   it("does not call Twitch for the broadcaster or for a login missing the manage scopes", async () => {
     const blocked = desk();
     blocked.internals.acceptChat(chat({ username: "examplechannel", displayName: "Example", authorId: "42" }));

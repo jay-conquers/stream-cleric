@@ -9,6 +9,15 @@ import {
   type UnbanDecision,
   type UnbanRequest,
 } from "../../shared/unban-requests";
+import {
+  chatSettingsFromRecord,
+  chatSettingsPatchBody,
+  chatSettingsPatchProblem,
+  shieldModeFromRecord,
+  type ChatSettingsPatch,
+  type ChatSettingsView,
+  type ShieldModeView,
+} from "../../shared/chat-settings";
 import { redact } from "../../shared/redact";
 import type { CategoryHit, StreamInfo, StreamUpdate } from "../../shared/types";
 import { asRecord } from "../../shared/record";
@@ -234,6 +243,39 @@ export class Helix {
     });
     if (note) query.set("resolution_text", note);
     await this.request("PATCH", `/moderation/unban_requests?${query.toString()}`);
+  }
+
+  /**
+   * Helix Get Chat Settings. The moderator id rides along so Twitch returns
+   * the moderator-only fields (the durations and the chat delay).
+   */
+  async getChatSettings(broadcasterId: string, moderatorId: string): Promise<ChatSettingsView | null> {
+    const query = new URLSearchParams({ broadcaster_id: broadcasterId, moderator_id: moderatorId });
+    const json = await this.request("GET", `/chat/settings?${query.toString()}`);
+    return chatSettingsFromRecord(first(json));
+  }
+
+  /** Helix Update Chat Settings. Only the patched fields are sent. */
+  async updateChatSettings(broadcasterId: string, moderatorId: string, patch: ChatSettingsPatch): Promise<ChatSettingsView | null> {
+    const problem = chatSettingsPatchProblem(patch);
+    if (problem) throw new Error(problem);
+    const query = new URLSearchParams({ broadcaster_id: broadcasterId, moderator_id: moderatorId });
+    const json = await this.request("PATCH", `/chat/settings?${query.toString()}`, chatSettingsPatchBody(patch));
+    return chatSettingsFromRecord(first(json));
+  }
+
+  /** Helix Get Shield Mode Status: whether it is on, who turned it on last, and when. */
+  async getShieldMode(broadcasterId: string, moderatorId: string): Promise<ShieldModeView | null> {
+    const query = new URLSearchParams({ broadcaster_id: broadcasterId, moderator_id: moderatorId });
+    const json = await this.request("GET", `/moderation/shield_mode?${query.toString()}`);
+    return shieldModeFromRecord(first(json));
+  }
+
+  /** Helix Update Shield Mode Status. Returns the status Twitch now reports. */
+  async setShieldMode(broadcasterId: string, moderatorId: string, active: boolean): Promise<ShieldModeView | null> {
+    const query = new URLSearchParams({ broadcaster_id: broadcasterId, moderator_id: moderatorId });
+    const json = await this.request("PUT", `/moderation/shield_mode?${query.toString()}`, { is_active: active });
+    return shieldModeFromRecord(first(json));
   }
 
   /**

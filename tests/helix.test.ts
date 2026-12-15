@@ -229,6 +229,64 @@ describe("helix stream info", () => {
     expect(seen[1]?.url).not.toContain("resolution_text");
   });
 
+  it("reads and updates chat settings, and flips Shield Mode with a PUT", async () => {
+    const seen: { url: string; method: string; body?: string }[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : undefined });
+      const url = String(input);
+      if (url.includes("/chat/settings")) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                broadcaster_id: "42",
+                slow_mode: true,
+                slow_mode_wait_time: 45,
+                follower_mode: false,
+                follower_mode_duration: null,
+                subscriber_mode: false,
+                emote_mode: true,
+                unique_chat_mode: false,
+                non_moderator_chat_delay: false,
+                non_moderator_chat_delay_duration: null,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({ data: [{ is_active: true, moderator_name: "Example", moderator_login: "examplechannel", last_activated_at: "2026-06-01T18:00:00Z" }] }),
+        { status: 200 },
+      );
+    };
+    const helix = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl,
+    });
+    const settings = await helix.getChatSettings("42", "42");
+    expect(settings).toMatchObject({ slowMode: true, slowModeWaitSeconds: 45, followerModeDurationMinutes: null, emoteMode: true });
+    expect(seen[0]?.url).toContain("/chat/settings?");
+    expect(seen[0]?.url).toContain("moderator_id=42");
+
+    await expect(helix.updateChatSettings("42", "42", { slowModeWaitSeconds: 10 })).rejects.toThrow(/slow mode on/i);
+    expect(seen).toHaveLength(1);
+    const updated = await helix.updateChatSettings("42", "42", { slowMode: true, slowModeWaitSeconds: 45, emoteMode: true });
+    const patch = seen.find((call) => call.method === "PATCH");
+    expect(patch?.url).toContain("/chat/settings?");
+    expect(JSON.parse(patch?.body ?? "{}")).toEqual({ slow_mode: true, slow_mode_wait_time: 45, emote_mode: true });
+    expect(updated?.slowModeWaitSeconds).toBe(45);
+
+    const shield = await helix.getShieldMode("42", "42");
+    expect(shield).toEqual({ active: true, moderatorName: "Example", lastActivatedAt: Date.parse("2026-06-01T18:00:00Z") });
+    await helix.setShieldMode("42", "42", false);
+    const put = seen.find((call) => call.method === "PUT");
+    expect(put?.url).toContain("/moderation/shield_mode?");
+    expect(JSON.parse(put?.body ?? "{}")).toEqual({ is_active: false });
+  });
+
   it("pages through chatters until the cursor runs out", async () => {
     const cursors: string[] = [];
     const fetchImpl: typeof fetch = async (input) => {

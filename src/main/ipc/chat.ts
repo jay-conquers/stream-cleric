@@ -16,6 +16,9 @@ export function registerChatIpc(deps: WindowIpc): void {
   on("app:resolve-unban-request", (requestId, decision, resolutionText) =>
     runtime.resolveUnbanRequest(requestId, decision, resolutionText),
   );
+  on("app:refresh-chat-settings", () => runtime.refreshChatSettings());
+  on("app:update-chat-settings", (patch) => runtime.updateChatSettings(patch));
+  on("app:set-shield-mode", (active) => runtime.setShieldMode(active));
   on("app:mentions", (query) => runtime.mentions(typeof query === "string" ? query : ""));
   on("app:chat-overlay-save", (preset) => runtime.saveChatPreset(preset));
   on("app:chat-overlay-create", (name, basedOnId) => {

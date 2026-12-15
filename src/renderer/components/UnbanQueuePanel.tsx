@@ -62,7 +62,7 @@ export function UnbanQueuePanel({
       <header>
         <h2>Unban requests</h2>
         <span className="private-tag">Private</span>
-        <button type="button" className="ghost unban-refresh" disabled={refreshing} onClick={() => void refresh()}>
+        <button type="button" className="ghost pane-refresh" disabled={refreshing} onClick={() => void refresh()}>
           {refreshing ? "Refreshing…" : "Refresh"}
         </button>
       </header>

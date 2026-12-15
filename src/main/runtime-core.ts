@@ -58,6 +58,13 @@ import {
   type UnbanDecision,
   type UnbanRequest,
 } from "../shared/unban-requests";
+import {
+  canManageChatSettings,
+  canManageShieldMode,
+  canReadShieldMode,
+  chatSettingsPatchProblem,
+  readChatSettingsPatch,
+} from "../shared/chat-settings";
 import type { LiveReadingsService } from "./live-readings-service";
 
 export class RuntimeCore {
@@ -98,6 +105,11 @@ export class RuntimeCore {
   /** Pending Twitch unban requests for the Bot panel queue. Private, like the mod log. */
   protected unbanRequests: import("../shared/unban-requests").UnbanRequest[] = [];
   private unbanRefreshing = false;
+  /** Twitch chat settings as last read back from Helix. */
+  protected chatSettings: import("../shared/chat-settings").ChatSettingsView | null = null;
+  /** Twitch Shield Mode status as last read back or reported by EventSub. */
+  protected shieldMode: import("../shared/chat-settings").ShieldModeView | null = null;
+  private chatSettingsRefreshing = false;
   protected cheerThanks: { key: string; at: number }[] = [];
   protected roomId: string | null = null;
   protected lastAlertAt: number | null = null;
@@ -317,8 +329,20 @@ export class RuntimeCore {
         this.replaceUnbanRequests(withoutUnbanRequest(this.unbanRequests, resolution.id));
         if (action) this.pushMod(action);
       },
+      onShieldMode: (update) => {
+        const next: import("../shared/chat-settings").ShieldModeView = update.active
+          ? { active: true, moderatorName: update.moderatorName, lastActivatedAt: update.at }
+          : {
+              active: false,
+              moderatorName: this.shieldMode?.moderatorName ?? "",
+              lastActivatedAt: this.shieldMode?.lastActivatedAt ?? null,
+            };
+        this.shieldMode = next;
+        this.emit({ type: "shield-mode", shield: next });
+      },
       onSubscribed: () => {
         void this.refreshUnbanRequests();
+        void this.refreshChatSettings();
       },
       onChannelUpdate: (update) => this.pushLive({ type: "channel-update", title: update.title, category: update.category }),
       log: this.log,
@@ -537,6 +561,8 @@ export class RuntimeCore {
       obsHealth: this.liveReadings?.obsHealth() ?? null,
       hypeTrain: this.hypeTrain,
       unbanRequests: this.unbanRequests.map((request) => ({ ...request })),
+      chatSettings: this.chatSettings ? { ...this.chatSettings } : null,
+      shieldMode: this.shieldMode ? { ...this.shieldMode } : null,
       status: this.status,
       auth: this.auth.state(),
       settings: this.settings.load(),
@@ -557,7 +583,8 @@ export class RuntimeCore {
   }
 
   /** The chat channel's broadcaster id and the signed-in moderator id, or null when Twitch is not ready. */
-  private async unbanChannelIds(): Promise<{ broadcasterId: string; moderatorId: string } | null> {
+  private async modChannelIds(): Promise<{ broadcasterId: string; moderatorId: string } | null> {
+    // Shared by the unban queue, chat settings, and Shield Mode.
     const auth = this.auth.state();
     if (!auth.userId) return null;
     const login = (this.chatChannel() || auth.login || "").toLowerCase();
@@ -587,7 +614,7 @@ export class RuntimeCore {
       if (this.unbanRequests.length > 0) this.replaceUnbanRequests([]);
       return;
     }
-    const ids = await this.unbanChannelIds();
+    const ids = await this.modChannelIds();
     if (!ids) return;
     this.unbanRefreshing = true;
     try {
@@ -620,7 +647,7 @@ export class RuntimeCore {
       void this.refreshUnbanRequests();
       throw new Error("That unban request is no longer pending. The queue was refreshed.");
     }
-    const ids = await this.unbanChannelIds();
+    const ids = await this.modChannelIds();
     if (!ids) throw new Error("Twitch is not ready yet. Try again in a moment.");
     await this.helix.resolveUnbanRequest(ids.broadcasterId, ids.moderatorId, requestId, decision as UnbanDecision, note || undefined);
     this.replaceUnbanRequests(withoutUnbanRequest(this.unbanRequests, requestId));
@@ -638,6 +665,83 @@ export class RuntimeCore {
       reason: note,
       summary: `${actor || "You"} ${decision} ${target}'s unban request.${note ? ` Note: ${note}` : ""}`,
     });
+  }
+
+  /**
+   * Read the chat settings and Shield Mode status back from Helix. Runs when
+   * the notice socket finishes subscribing and on demand; the pane always
+   * shows a read-back, never the app's own last write.
+   */
+  async refreshChatSettings(): Promise<void> {
+    if (this.chatSettingsRefreshing) return;
+    const auth = this.auth.state();
+    if (!auth.userId) return;
+    const scopes = auth.scopes ?? [];
+    const readSettings = scopes.includes("moderator:read:chat_settings") || canManageChatSettings(scopes);
+    const readShield = canReadShieldMode(scopes);
+    if (!readSettings && !readShield) return;
+    const ids = await this.modChannelIds();
+    if (!ids) return;
+    this.chatSettingsRefreshing = true;
+    try {
+      if (readSettings) {
+        const settings = await this.helix.getChatSettings(ids.broadcasterId, ids.moderatorId);
+        if (settings) {
+          this.chatSettings = settings;
+          this.emit({ type: "chat-settings", settings });
+        }
+      }
+      if (readShield) {
+        const shield = await this.helix.getShieldMode(ids.broadcasterId, ids.moderatorId);
+        if (shield) {
+          this.shieldMode = shield;
+          this.emit({ type: "shield-mode", shield });
+        }
+      }
+    } catch (err) {
+      this.log.error("chat settings read failed", { message: redactError(err) });
+    } finally {
+      this.chatSettingsRefreshing = false;
+    }
+  }
+
+  /** Save chat settings through Helix, then read them back before showing them. */
+  async updateChatSettings(patchInput: unknown): Promise<void> {
+    const patch = readChatSettingsPatch(patchInput);
+    if (Object.keys(patch).length === 0) throw new Error("Change a setting first.");
+    const problem = chatSettingsPatchProblem(patch);
+    if (problem) throw new Error(problem);
+    const auth = this.auth.state();
+    if (!auth.userId) throw new Error("Log in to Twitch first.");
+    if (!canManageChatSettings(auth.scopes)) {
+      throw new Error("Log in again to grant moderator:manage:chat_settings.");
+    }
+    const ids = await this.modChannelIds();
+    if (!ids) throw new Error("Twitch is not ready yet. Try again in a moment.");
+    await this.helix.updateChatSettings(ids.broadcasterId, ids.moderatorId, patch);
+    const settings = await this.helix.getChatSettings(ids.broadcasterId, ids.moderatorId);
+    if (settings) {
+      this.chatSettings = settings;
+      this.emit({ type: "chat-settings", settings });
+    }
+  }
+
+  /** Turn Shield Mode on or off, then read the status back before showing it. */
+  async setShieldMode(activeInput: unknown): Promise<void> {
+    if (typeof activeInput !== "boolean") throw new Error("Shield Mode is on or off.");
+    const auth = this.auth.state();
+    if (!auth.userId) throw new Error("Log in to Twitch first.");
+    if (!canManageShieldMode(auth.scopes)) {
+      throw new Error("Log in again to grant moderator:manage:shield_mode.");
+    }
+    const ids = await this.modChannelIds();
+    if (!ids) throw new Error("Twitch is not ready yet. Try again in a moment.");
+    await this.helix.setShieldMode(ids.broadcasterId, ids.moderatorId, activeInput);
+    const shield = await this.helix.getShieldMode(ids.broadcasterId, ids.moderatorId);
+    if (shield) {
+      this.shieldMode = shield;
+      this.emit({ type: "shield-mode", shield });
+    }
   }
 
   /** Overridden once the hourly counts exist. A login change can start a poll. It cannot start Allow. */

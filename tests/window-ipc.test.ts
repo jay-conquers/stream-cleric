@@ -39,6 +39,9 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:moderate",
     "app:refresh-unban-requests",
     "app:resolve-unban-request",
+    "app:refresh-chat-settings",
+    "app:update-chat-settings",
+    "app:set-shield-mode",
     "app:mentions",
     "app:chat-overlay-save",
     "app:chat-overlay-create",
@@ -235,7 +238,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(172);
+    expect(seen.size).toBe(175);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

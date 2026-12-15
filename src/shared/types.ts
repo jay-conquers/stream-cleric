@@ -262,6 +262,8 @@ export type AppEvent =
   | { seq: number; type: "obs-health"; health: import("./obs-connection").ObsStreamHealth | null }
   | { seq: number; type: "hype-train"; train: import("./hype-train").HypeTrainView | null }
   | { seq: number; type: "unban-requests"; requests: import("./unban-requests").UnbanRequest[] }
+  | { seq: number; type: "chat-settings"; settings: import("./chat-settings").ChatSettingsView | null }
+  | { seq: number; type: "shield-mode"; shield: import("./chat-settings").ShieldModeView | null }
   | { seq: number; type: "toast"; tone: "error" | "ok"; text: string }
   | { seq: number; type: "tts-play-local"; deviceId: string; wavBase64: string }
   | { seq: number; type: "chat-alert" }
@@ -291,6 +293,10 @@ export interface AppSnapshot {
   hypeTrain: import("./hype-train").HypeTrainView | null;
   /** Pending Twitch unban requests. Private; never included in overlay frames. */
   unbanRequests: import("./unban-requests").UnbanRequest[];
+  /** Twitch chat settings as last read back from Helix. Null until the first read lands. */
+  chatSettings: import("./chat-settings").ChatSettingsView | null;
+  /** Twitch Shield Mode status as last read back or reported by EventSub. Null until known. */
+  shieldMode: import("./chat-settings").ShieldModeView | null;
   status: ConnectionStatus;
   auth: AuthState;
   settings: Settings;
