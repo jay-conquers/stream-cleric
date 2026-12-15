@@ -373,6 +373,13 @@ export class RuntimeCore {
     this.readings().noteObs(output);
   }
 
+  /** The OBS socket reported stream-status counters. Emits only when the health read changed. */
+  noteObsStreamHealth(sample: import("../shared/obs-connection").ObsStreamSample | null): void {
+    if (this.readings().noteObsHealth(sample)) {
+      this.emit({ type: "obs-health", health: this.readings().obsHealth() });
+    }
+  }
+
   private liveSink: ((fact: LiveFact) => void) | null = null;
 
   protected readings(): LiveReadingsService {
@@ -500,6 +507,7 @@ export class RuntimeCore {
       seq: this.seq,
       messages: this.bus.messages.map((message) => ({ ...message })),
       modLog: this.modLog.map((action) => ({ ...action })),
+      obsHealth: this.liveReadings?.obsHealth() ?? null,
       status: this.status,
       auth: this.auth.state(),
       settings: this.settings.load(),
@@ -567,6 +575,7 @@ export class RuntimeCore {
       }) => this.offerRedeem(redemption),
       emoteForOverlay: (url: string) => this.emoteImages.overlayUrl(url, this.server.port),
       noteObsOutput: (output: { streaming: boolean; recording: boolean } | null) => this.noteObsOutput(output),
+      noteObsStreamHealth: (sample: import("../shared/obs-connection").ObsStreamSample | null) => this.noteObsStreamHealth(sample),
       noteLive: (fact: LiveFact) => this.pushLive(fact),
       setLiveSink: (sink: ((fact: LiveFact) => void) | null) => this.rememberLiveSink(sink),
       resyncNotices: () => this.notices.resync(),

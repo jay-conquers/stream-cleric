@@ -356,6 +356,7 @@ export class ChatOverlayEngine {
         this.publishObs();
       },
       onOutput: (output) => this.ctx.noteObsOutput?.(output),
+      onStreamHealth: (sample) => this.ctx.noteObsStreamHealth?.(sample),
       onNotice: (notice) => {
         this.obsNotice = notice;
         this.publishObs();

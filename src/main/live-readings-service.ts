@@ -8,6 +8,7 @@
 import { streamLiveFlags, type StreamLiveFlags } from "../shared/app-update";
 import { followerRefreshDue, nextSubscriberWait, type LiveFact } from "../shared/live-feed";
 import { hasChatterScope } from "../shared/moderation";
+import { nextObsBitrate, type ObsStreamHealth, type ObsStreamSample } from "../shared/obs-connection";
 import type { ChatterName } from "../shared/mentions";
 import type { ChannelSubscriberRead } from "../shared/platform/youtube-api";
 import { redactError } from "../shared/redact";
@@ -49,6 +50,8 @@ export class LiveReadingsService {
   private subscriberGeneration = 0;
   private subscribersHeld: number | null = null;
   private obsOutput: { streaming: boolean; recording: boolean } | null = null;
+  private obsSample: { at: number; bytes: number } | null = null;
+  private obsHealthNow: ObsStreamHealth | null = null;
 
   constructor(private readonly deps: LiveReadingsDeps) {}
 
@@ -211,6 +214,51 @@ export class LiveReadingsService {
 
   obs(): { streaming: boolean; recording: boolean } | null {
     return this.obsOutput;
+  }
+
+  /** Stream health as the dashboard shows it. Null while OBS is not connected. */
+  obsHealth(): ObsStreamHealth | null {
+    return this.obsHealthNow;
+  }
+
+  /**
+   * One stream-status sample from the OBS socket. Derives the smoothed
+   * bitrate from byte deltas between samples. Returns true when the
+   * health the renderer should show actually changed, so the caller
+   * only emits then. A null sample (socket down) clears the health.
+   */
+  noteObsHealth(sample: ObsStreamSample | null): boolean {
+    if (!sample) {
+      const changed = this.obsHealthNow !== null;
+      this.obsHealthNow = null;
+      this.obsSample = null;
+      return changed;
+    }
+    let bitrateKbps: number | null = null;
+    if (sample.active && sample.bytes !== null) {
+      bitrateKbps = nextObsBitrate(this.obsSample, { at: sample.at, bytes: sample.bytes }, this.obsHealthNow?.bitrateKbps ?? null);
+      this.obsSample = { at: sample.at, bytes: sample.bytes };
+    } else if (!sample.active) {
+      this.obsSample = null;
+    } else {
+      // Streaming but OBS reported no byte counter: keep the last read.
+      bitrateKbps = this.obsHealthNow?.bitrateKbps ?? null;
+    }
+    const next: ObsStreamHealth = {
+      at: sample.at,
+      streaming: sample.active,
+      reconnecting: sample.reconnecting,
+      durationMs: sample.active ? sample.durationMs : null,
+      bitrateKbps,
+      skippedFrames: sample.skippedFrames,
+      totalFrames: sample.totalFrames,
+    };
+    // `at` moves on every poll; it is not by itself a change worth emitting.
+    const { at: _nextAt, ...nextRest } = next;
+    const { at: _currentAt, ...currentRest } = this.obsHealthNow ?? { at: 0 };
+    const changed = JSON.stringify(nextRest) !== JSON.stringify(currentRest);
+    this.obsHealthNow = next;
+    return changed;
   }
 
   /** The OBS socket reported stream and record status. Null means it is not connected. */

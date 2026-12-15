@@ -1,3 +1,4 @@
+import type { ObsStreamHealth } from "./obs-connection";
 import type { AuthState, ChatMessage, ConnectionStatus, ModAction, StreamInfo } from "./types";
 import type { DeskView } from "./desk-tabs";
 import { platformLabel } from "./platform/selection";
@@ -217,7 +218,7 @@ export function formatRelativeTime(timestamp: number, now: number): string {
  * for existing users, and a saved id that no longer exists is dropped.
  */
 
-export type DashboardPanelId = "tonight" | "readiness" | "mod-log" | "stream-info" | "events" | "quick-poll";
+export type DashboardPanelId = "tonight" | "stream-health" | "readiness" | "mod-log" | "stream-info" | "events" | "quick-poll";
 
 export interface DashboardPanelDef {
   id: DashboardPanelId;
@@ -227,6 +228,7 @@ export interface DashboardPanelDef {
 /** Registry order is the default layout: the order the dashboard shipped with. */
 export const DASHBOARD_PANELS: readonly DashboardPanelDef[] = [
   { id: "tonight", label: "Tonight" },
+  { id: "stream-health", label: "Stream health" },
   { id: "readiness", label: "Readiness" },
   { id: "mod-log", label: "Mod attention" },
   { id: "stream-info", label: "Stream info" },
@@ -380,6 +382,52 @@ export interface ModAttention {
 export function modAttention(actions: readonly ModAction[], limit = 5): ModAttention {
   const take = Math.max(1, Math.floor(limit));
   return { recent: actions.slice(Math.max(0, actions.length - take)).reverse(), total: actions.length };
+}
+
+export interface StreamHealthView {
+  streaming: boolean;
+  reconnecting: boolean;
+  /** OBS output duration, ms. Null while idle or unreported. */
+  durationMs: number | null;
+  /** Display bitrate, rounded to the nearest 10 kbps. Null until the read settles. */
+  bitrateKbps: number | null;
+  /** Plain-language bitrate read: "Good", "Low", or "Very low". Empty while there is no read. */
+  bitrateRead: string;
+  /** Frames the encoder dropped, as OBS counts them. Null when unreported. */
+  skippedFrames: number | null;
+  totalFrames: number | null;
+  /** Skipped share of total frames, 0–100. Null when either count is missing. */
+  skippedPct: number | null;
+}
+
+/**
+ * The stream health panel's read of one OBS health state. Bitrate
+ * thresholds are a glance aid, not a grade: 2000 kbps and up reads
+ * "Good" for typical 1080p/720p outputs, under 800 is "Very low".
+ * Skipped frames are OBS's own encoder count, labelled as such.
+ */
+export function streamHealthView(health: ObsStreamHealth): StreamHealthView {
+  const bitrateKbps = health.bitrateKbps === null ? null : Math.round(health.bitrateKbps / 10) * 10;
+  const bitrateRead = bitrateKbps === null ? "" : bitrateKbps >= 2000 ? "Good" : bitrateKbps >= 800 ? "Low" : "Very low";
+  const skippedPct =
+    health.skippedFrames !== null && health.totalFrames !== null && health.totalFrames > 0
+      ? (health.skippedFrames / health.totalFrames) * 100
+      : null;
+  return {
+    streaming: health.streaming,
+    reconnecting: health.reconnecting,
+    durationMs: health.durationMs,
+    bitrateKbps,
+    bitrateRead,
+    skippedFrames: health.skippedFrames,
+    totalFrames: health.totalFrames,
+    skippedPct,
+  };
+}
+
+/** "5,800 kbps", or an em dash while there is no read yet. */
+export function formatBitrate(kbps: number | null): string {
+  return kbps === null ? "—" : `${kbps.toLocaleString("en-US")} kbps`;
 }
 
 export interface SetupStep {
