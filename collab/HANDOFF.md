@@ -12,6 +12,19 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — Unsaved changes bar on Ask, alerts, and chat settings
+
+- Branch `cursor/unsaved-changes-bar-50b4`. Not merged. Jay merges.
+- A draft is dirty when it differs from the last saved value. The compare walks the value and ignores object key order. Array order still counts.
+- While a page is dirty, a bar sticks to the top of that page. It says "Unsaved changes", with an accent Save button and a secondary Discard button. Save writes and shows "Saved" briefly, then the bar hides. Discard puts the fields back. A failed save stays in the bar. Ctrl+S or Command+S saves while the bar is showing.
+- Leaving the page, switching an Events or Bot tab, or closing the window asks "Save changes before leaving?" with Save, Discard, and Cancel. The window `close` event and the existing quit drain share one prompt, and the drain does not start until the answer is yes. A lost reply stays open instead of dropping the draft. Settings still flush on the real close, the same as before.
+- The bar is on Ask, Alerts, and Bot → Chat settings. Ask still has Done, which saves and closes the character. Each alert still has its row Save button. Chat settings still has "Save chat settings".
+- Not converted, and why: Speech (`TtsView.tsx`) is open on PR #303, which edits the Save voice draft, so this change does not touch that file. Overlay look autosaves and writes the preset before a switch. Dashboard and the main Settings form write as you leave a field, and Settings still flushes on close. Kick, OBS, the bot link, Rumble, and the Google client keep the Save button beside those fields. Actions, channel points, sound timers, and stream info are their own editors.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 134 warnings (under the 136 cap), `npm test` 1,433 passed.
+- Not to undo: do not drop the window-close prompt in front of the quit drain, and do not treat object key order as a change.
+
+---
+
 ## 2026-12-15 — Grok — #300 merged, character-voice runtime installer
 
 - Jay merged #300 on Dec 15 as `17b22d8` ("Add the character-voice runtime installer and status card"). That squash includes Muse's review fixes and #301 (`c5cdd5e`: cached inspection, non-destructive unpack, bounded helper protocol). The WIP row for `cursor/rvc-runtime-installer-d2c1` comes off in this change.

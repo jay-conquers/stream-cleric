@@ -283,9 +283,9 @@ describe("Ask page", () => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
-    expect(page.textContent).toContain("Discard unsaved changes to this character?");
+    expect(page.textContent).toContain("Save changes before leaving?");
     await act(async () => {
-      page.querySelector<HTMLButtonElement>(".modal .ghost")?.click();
+      page.querySelector<HTMLButtonElement>("[data-testid='leave-cancel']")?.click();
     });
     expect(page.querySelector("[data-testid='ask-name']")).not.toBeNull();
 

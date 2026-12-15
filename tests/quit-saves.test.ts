@@ -83,4 +83,22 @@ describe("quit flush", () => {
     await until(() => state.finished, "quit finished");
     expect(state.exits).toEqual([]);
   });
+
+  it("stays open when the close prompt says to stay, then quits on a later yes", async () => {
+    const { app, state } = fakeApp();
+    let allow = false;
+    bindQuitFlush(app, async () => undefined, {
+      timeoutMs: 1_000,
+      confirm: async () => allow,
+    });
+    app.quit();
+    await settle(20);
+    expect(state.finished).toBe(false);
+    expect(state.quitCalls).toBe(1);
+    allow = true;
+    app.quit();
+    await until(() => state.finished, "quit finished");
+    expect(state.exits).toEqual([]);
+    expect(state.quitCalls).toBe(3);
+  });
 });

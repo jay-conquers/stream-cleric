@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { setAskLeaveGuard } from "../ask-leave";
 import { CheckRow } from "./CheckRow";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { OverlayJump, type OverlayFocus } from "./OverlayJump";
 import { PathField } from "./SpeechCardSettings";
+import { UnsavedChangesBar } from "./UnsavedChangesBar";
+import { useDirtyDraft } from "./useDirtyDraft";
+import { useUnsavedLeave } from "./useUnsavedLeave";
 import { SPEECH_CARD_HOME } from "../../shared/tts-builtin";
 import {
   SAMPLE_PERSONA,
@@ -51,7 +53,7 @@ interface SheetState {
   needKey: boolean;
   /** True only for a character that has not been saved yet. Its id follows the name. */
   fresh: boolean;
-  baseline: string;
+  baseline: AskSnapshot;
 }
 
 /**
@@ -75,52 +77,14 @@ export function AskView({
   const [fetchedShared, setFetchedShared] = useState<SharedBlockedWords | null>(null);
   const shared = sharedBlocked !== undefined ? sharedBlocked : fetchedShared;
   const { busy, error, run } = useAsyncAction("Ask could not save that.");
-  const dirty = sheet !== null && fingerprint(sheet) !== sheet.baseline;
-  const dirtyRef = useRef(false);
+  const dirty = useDirtyDraft(sheet ? liveSnapshot(sheet) : null, sheet ? sheet.baseline : null);
   const [confirming, setConfirming] = useState<{ message: string; yes: () => void } | null>(null);
   const confirmingRef = useRef(confirming);
   useEffect(() => {
-    dirtyRef.current = dirty;
     confirmingRef.current = confirming;
-  }, [dirty, confirming]);
-
-  useEffect(() => {
-    setAskLeaveGuard((proceed) => {
-      if (!dirtyRef.current) {
-        proceed();
-        return;
-      }
-      setConfirming({
-        message: "This character has unsaved changes. Leave without saving?",
-        yes: () => {
-          dirtyRef.current = false;
-          proceed();
-        },
-      });
-    });
-    return () => setAskLeaveGuard(null);
-  }, []);
+  }, [confirming]);
 
   const sheetOpen = sheet !== null;
-  useEffect(() => {
-    if (!sheetOpen) return;
-    function onKey(event: KeyboardEvent): void {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (confirmingRef.current) {
-        setConfirming(null);
-        return;
-      }
-      if (!dirtyRef.current) {
-        setSheet(null);
-        return;
-      }
-      setConfirming({ message: "Discard unsaved changes to this character?", yes: () => setSheet(null) });
-    }
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [sheetOpen]);
 
   useEffect(() => {
     if (sharedBlocked !== undefined) return;
@@ -173,11 +137,20 @@ export function AskView({
   }, [sheetOpen]);
 
   function tryClose(): void {
-    if (!dirtyRef.current) {
-      setSheet(null);
-      return;
-    }
-    setConfirming({ message: "Discard unsaved changes to this character?", yes: () => setSheet(null) });
+    leave.guard(() => setSheet(null));
+  }
+
+  function discardSheet(): void {
+    setSheet((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        draft: copyProfile(current.baseline.draft),
+        facts: current.baseline.facts,
+        key: current.baseline.key,
+        hookSecret: current.baseline.hook,
+      };
+    });
   }
 
   function openSheet(draft: AskProfile, personaId: string, facts: string): void {
@@ -190,9 +163,9 @@ export function AskView({
       question: "",
       needKey: false,
       fresh: false,
-      baseline: "",
+      baseline: emptySnapshot(),
     };
-    next.baseline = fingerprint(next);
+    next.baseline = snapshot(next);
     setSheet(next);
   }
 
@@ -215,9 +188,9 @@ export function AskView({
       question: "",
       needKey: false,
       fresh: true,
-      baseline: "",
+      baseline: emptySnapshot(),
     };
-    next.baseline = fingerprint(next);
+    next.baseline = snapshot(next);
     setSheet(next);
   }
 
@@ -233,9 +206,9 @@ export function AskView({
       question,
       needKey,
       fresh: false,
-      baseline: "",
+      baseline: emptySnapshot(),
     };
-    next.baseline = fingerprint(next);
+    next.baseline = snapshot(next);
     setScreen(saved.screen);
     setSheet(next);
   }
@@ -267,12 +240,50 @@ export function AskView({
     return { screen: next, draft: stored, personaId: named.id };
   }
 
+  async function saveSheet(): Promise<void> {
+    const current = sheet;
+    if (!current) return;
+    if (screen.message) throw new Error(screen.message);
+    const saved = await persist(current);
+    if (!saved) throw new Error("Ask could not save that.");
+    settle(saved, current.question, false);
+  }
+
+  const leave = useUnsavedLeave({ dirty, onSave: saveSheet });
+
+  useEffect(() => {
+    if (!sheetOpen) return;
+    function onKey(event: KeyboardEvent): void {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (confirmingRef.current) {
+        setConfirming(null);
+        return;
+      }
+      if (leave.openRef.current) {
+        leave.cancel();
+        return;
+      }
+      leave.guard(() => setSheet(null));
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [sheetOpen, leave]);
+
   const persona = sheet?.draft.personas.find((item) => item.id === sheet.personaId) ?? null;
   const view = screen.profiles.find((item) => item.profile.id === sheet?.draft.id) ?? null;
   const locked = Boolean(screen.message);
 
   return (
     <section className="settings ask-page" data-testid="ask-page">
+      <UnsavedChangesBar
+        dirty={dirty}
+        saving={busy}
+        error={error || null}
+        onSave={saveSheet}
+        onDiscard={discardSheet}
+      />
       <h2>Ask</h2>
       <p className="count">
         Viewers type !ask, a name, and a question. If they leave the name off, your first character answers.
@@ -432,11 +443,7 @@ export function AskView({
                   setSheet(null);
                 });
               };
-              if (!dirtyRef.current) {
-                create();
-                return;
-              }
-              setConfirming({ message: "Leave this character without saving?", yes: create });
+              leave.guard(create);
             }}>
               New command
             </button>
@@ -508,9 +515,8 @@ export function AskView({
                 setScreen(next);
                 setSheet((current) => {
                   if (!current) return current;
-                  const previous = JSON.parse(current.baseline) as { draft: AskProfile; facts: string; key: string; hook: string };
                   const next = { ...current, facts: "" };
-                  next.baseline = JSON.stringify({ ...previous, facts: "" });
+                  next.baseline = { ...current.baseline, facts: "" };
                   return next;
                 });
               });
@@ -658,7 +664,7 @@ export function AskView({
             <h3>Provider</h3>
             <label>
               Preset
-              <select value={sheet.draft.preset} onChange={(event) => {
+              <select data-testid="ask-preset" value={sheet.draft.preset} onChange={(event) => {
                 const preset = event.target.value as AskPreset;
                 patchDraft(setSheet, preset === "xai" ? { preset, baseUrl: XAI_CHAT_COMPLETIONS, useMaxCompletionTokens: true } : { preset });
               }}>
@@ -669,6 +675,7 @@ export function AskView({
             <label>
               Base URL
               <input
+                data-testid="ask-base-url"
                 value={sheet.draft.preset === "xai" ? XAI_CHAT_COMPLETIONS : sheet.draft.baseUrl}
                 readOnly={sheet.draft.preset === "xai"}
                 onChange={(event) => patchDraft(setSheet, { baseUrl: event.target.value })}
@@ -676,7 +683,7 @@ export function AskView({
             </label>
             <label>
               Model
-              <input value={sheet.draft.model} onChange={(event) => patchDraft(setSheet, { model: event.target.value })} />
+              <input data-testid="ask-model" value={sheet.draft.model} onChange={(event) => patchDraft(setSheet, { model: event.target.value })} />
             </label>
             <OptionalNumber label="Temperature" hint="Blank leaves the provider default. A character can override it." value={sheet.draft.temperature} onChange={(temperature) => patchDraft(setSheet, { temperature })} />
             <label>
@@ -749,6 +756,7 @@ export function AskView({
           <button type="submit" className="primary" data-testid="ask-done" disabled={busy || locked}>Done</button>
         </form>
       )}
+      {leave.dialog}
       {confirming && (
         <ConfirmDialog
           title={confirming.message}
@@ -785,13 +793,35 @@ interface Saved {
   personaId: string;
 }
 
-function fingerprint(sheet: SheetState): string {
-  return JSON.stringify({
+interface AskSnapshot {
+  draft: AskProfile;
+  facts: string;
+  key: string;
+  hook: string;
+}
+
+function emptySnapshot(): AskSnapshot {
+  return { draft: newAskProfile("ask"), facts: "", key: "", hook: "" };
+}
+
+/** A copy, so later edits do not rewrite the saved snapshot. */
+function snapshot(sheet: { draft: AskProfile; facts: string; key: string; hookSecret: string }): AskSnapshot {
+  return {
+    draft: copyProfile(sheet.draft),
+    facts: sheet.facts,
+    key: sheet.key,
+    hook: sheet.hookSecret,
+  };
+}
+
+/** The live sheet. Compared by value, so key order does not count as a change. */
+function liveSnapshot(sheet: SheetState): AskSnapshot {
+  return {
     draft: sheet.draft,
     facts: sheet.facts,
     key: sheet.key,
     hook: sheet.hookSecret,
-  });
+  };
 }
 
 function copyProfile(profile: AskProfile): AskProfile {

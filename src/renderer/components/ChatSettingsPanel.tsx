@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
+import { draftsEqual } from "../draft-equal";
 import {
   FOLLOWER_DURATION_MAX_MINUTES,
   SLOW_WAIT_MAX_SECONDS,
@@ -7,6 +8,9 @@ import {
   type ChatSettingsPatch,
   type ChatSettingsView,
 } from "../../shared/chat-settings";
+import { UnsavedChangesBar } from "./UnsavedChangesBar";
+import { useDirtyDraft } from "./useDirtyDraft";
+import { useUnsavedLeave } from "./useUnsavedLeave";
 
 interface Draft {
   slowMode: boolean;
@@ -44,17 +48,23 @@ export function ChatSettingsPanel({
   canManage: boolean;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [baseline, setBaseline] = useState<Draft | null>(null);
   const [draftSource, setDraftSource] = useState<ChatSettingsView | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const dirty = useDirtyDraft(draft, baseline);
 
-  // A fresh read-back replaces the draft; edits in between keep theirs,
-  // because the settings object only changes identity on a new read.
+  // A fresh read-back replaces the draft while nothing is unsaved.
+  // An edit in progress keeps its text until Save or Discard.
   if (settings && settings !== draftSource) {
+    const next = toDraft(settings);
     setDraftSource(settings);
-    setDraft(toDraft(settings));
+    if (draft === null || baseline === null || draftsEqual(draft, baseline)) {
+      setDraft(next);
+      setBaseline(next);
+    }
   }
 
   async function refresh(): Promise<void> {
@@ -91,28 +101,56 @@ export function ChatSettingsPanel({
     return patch;
   }
 
-  async function save(): Promise<void> {
+  async function save(): Promise<string | null> {
     const patch = buildPatch();
     if (!patch || Object.keys(patch).length === 0) {
-      setError("Nothing changed yet.");
-      return;
+      const message = "Nothing changed yet.";
+      setError(message);
+      return message;
     }
     setBusy(true);
     setError(null);
     setSaved(false);
     try {
       await api()?.updateChatSettings(patch);
+      if (draft) setBaseline({ ...draft });
       setSaved(true);
+      return null;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Chat settings were not saved.");
+      const message = err instanceof Error ? err.message : "Chat settings were not saved.";
+      setError(message);
+      return message;
     } finally {
       setBusy(false);
     }
   }
 
+  const leave = useUnsavedLeave({
+    dirty,
+    onSave: async () => {
+      const message = await save();
+      if (message) throw new Error(message);
+    },
+  });
+
+  function discard(): void {
+    setDraft(baseline);
+    setError(null);
+  }
+
   const disabled = !canManage || busy || !draft;
   return (
     <aside className="chat-settings" data-testid="chat-settings" aria-label="Chat settings">
+      <UnsavedChangesBar
+        dirty={dirty}
+        saving={busy}
+        error={error}
+        onSave={async () => {
+          const message = await save();
+          if (message) throw new Error(message);
+        }}
+        onDiscard={discard}
+      />
       <header>
         <h2>Chat settings</h2>
         <span className="private-tag">Private</span>
@@ -213,6 +251,7 @@ export function ChatSettingsPanel({
           {error}
         </p>
       ) : null}
+      {leave.dialog}
     </aside>
   );
 }

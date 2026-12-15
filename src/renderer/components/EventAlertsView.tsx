@@ -12,8 +12,12 @@ import {
   type AlertsFile,
 } from "../../shared/alerts";
 import { api } from "../api";
+import { draftsEqual } from "../draft-equal";
 import { CheckRow } from "./CheckRow";
 import { SliderField } from "./SliderField";
+import { UnsavedChangesBar } from "./UnsavedChangesBar";
+import { useDirtyDraft } from "./useDirtyDraft";
+import { useUnsavedLeave } from "./useUnsavedLeave";
 
 /** One place to set an event's on-screen alert and its spoken line. */
 export function EventAlertsView({
@@ -29,6 +33,16 @@ export function EventAlertsView({
   overlay?: AlertOverlayStatus | null;
 }) {
   const [drafts, setDrafts] = useState(screen.alerts);
+  const [savedAlerts, setSavedAlerts] = useState(screen.alerts);
+  const [seenScreen, setSeenScreen] = useState(screen);
+  const dirty = useDirtyDraft(drafts, savedAlerts);
+  if (screen !== seenScreen) {
+    setSeenScreen(screen);
+    if (draftsEqual(drafts, savedAlerts) && !draftsEqual(drafts, screen.alerts)) {
+      setDrafts(screen.alerts);
+      setSavedAlerts(screen.alerts);
+    }
+  }
   const [showAll, setShowAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -36,9 +50,6 @@ export function EventAlertsView({
   const errorRef = useRef<HTMLParagraphElement>(null);
   const controlled = overlay !== undefined;
   const live = controlled ? overlay : fetched;
-  useEffect(() => {
-    setDrafts(screen.alerts);
-  }, [screen]);
   useEffect(() => {
     if (!error) return;
     const node = errorRef.current;
@@ -71,18 +82,34 @@ export function EventAlertsView({
       ? "live-pill off alert-overlay-status"
       : "live-pill alert-overlay-status";
 
-  async function save(next: AlertDefinition[]): Promise<void> {
+  async function save(next: AlertDefinition[]): Promise<string | null> {
     setBusy(true);
     setError("");
     try {
       const saved = await api()!.saveEventAlerts({ ...screen, migratedThankYous: true, migratedReactions: true, alerts: next });
       onChange(saved);
       setDrafts(saved.alerts);
+      setSavedAlerts(saved.alerts);
+      return null;
     } catch (err) {
-      setError(plainIpcError(err, "Could not save alerts."));
+      const message = plainIpcError(err, "Could not save alerts.");
+      setError(message);
+      return message;
     } finally {
       setBusy(false);
     }
+  }
+
+  const leave = useUnsavedLeave({
+    dirty,
+    onSave: async () => {
+      const message = await save(drafts);
+      if (message) throw new Error(message);
+    },
+  });
+
+  function discard(): void {
+    setDrafts(savedAlerts);
   }
 
   function patch(kind: string, update: Partial<AlertDefinition>, persist = false): void {
@@ -99,6 +126,10 @@ export function EventAlertsView({
 
   return (
     <section className="panel">
+      <UnsavedChangesBar dirty={dirty} saving={busy} error={error || null} onSave={async () => {
+        const message = await save(drafts);
+        if (message) throw new Error(message);
+      }} onDiscard={discard} />
       <h2>Alerts</h2>
       {listShown ? (
         <p className="form-note">
@@ -238,6 +269,7 @@ export function EventAlertsView({
           </div>
         </details>
       )) : null}
+      {leave.dialog}
     </section>
   );
 
