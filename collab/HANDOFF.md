@@ -12,6 +12,32 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — #300 merged, character-voice runtime installer
+
+- Jay merged #300 on Dec 15 as `17b22d8` ("Add the character-voice runtime installer and status card"). That squash includes Muse's review fixes and #301 (`c5cdd5e`: cached inspection, non-destructive unpack, bounded helper protocol). The WIP row for `cursor/rvc-runtime-installer-d2c1` comes off in this change.
+- Next is PR 4: the Speech page voice picker, pitch, Hear it, and import.
+- Not to undo: do not search, browse, or download character-voice models. Re-check the base-model license (RVC WebUI issue #2506) before the first public release. Do not drop #301's protocol caps or the non-destructive unpack.
+
+## 2026-12-15 — Grok — #301 merged, character-voice review fixes
+
+- Jay merged #301. Main is `c5cdd5e` ("Fix character-voice review findings: cached inspection, non-destructive unpack, bounded helper protocol"). The WIP row for `claude/character-voice-review-fixes` comes off in this change.
+- Not to undo: do not let a rescan delete files the unpacker did not record, do not share the breaker tally between inspections and conversions, and do not raise the protocol caps without a measured reason.
+
+## 2026-12-15 — Grok — #298 merged, helper claim cleared
+
+- Jay merged #298. Main is `fff3e4b` ("Add the character-voice helper and protocol"). The WIP row for `cursor/rvc-helper-protocol-c961` comes off in this change.
+- Not to undo: do not unpickle a `.pth` in Node, do not call `torch.load` without `weights_only=True`, and do not bundle the runtime.
+
+## 2026-12-15 — Grok — #296 merged, character-voice folder claim cleared
+
+- Jay merged #296. Main is `59fa4af` ("Add the inert character-voice folder and registry").
+- Not to undo: do not unpickle a `.pth` in Node, and do not add in-app search or download of character voice models.
+
+## 2026-12-15 — Grok — #292 merged, Ask character list
+
+- Jay merged #292. Main is `fd08045` ("Rebuild Ask around a character list"). The WIP row for `cursor/ask-character-sheet-b653` was already off the board.
+- Not to undo: do not put the one-word `askjeeves` command back, and do not drop `defaultPersonaId` from the file.
+
 ## 2026-12-15 — Grok — Character-voice runtime installer and status card
 
 - PR 3 of the character-voice plan. Python, hash-pinned packages, and the two generic base models install only after a click. The Speech page's More voice section shows what will be downloaded, where it comes from, and the measured size, then progress, Cancel, Repair, and Remove. Remove deletes `tts/rvc` only.
@@ -22,14 +48,14 @@ is entitled to assume it didn't happen.
 - Verification after merging #301 and the review fixes: `npm run typecheck`, `npm run typecheck:packages`, `npm run lint` (135 warnings, under the 136 cap), `npm test` 1,415 passed. The Linux CPython archive was unpacked locally and `python/bin/python3` is the expected symlink. No install was run on a GPU.
 - Review follow-up, still on this branch. Windows tests build the installed-Python fixture with `rvcPythonRelative` and that platform's lock name, and compare symlink targets with separators normalized. A download checks 1.5× the listed size against free space on the engine's volume and stops first when it is short. Pip running out of space says the disk is full. `view()` puts a valid `rvc.old` back when `rvc` is missing, and deletes a leftover `rvc.old` once `rvc` is valid. Remove resolves symlinks before the voices-folder overlap check. The marker stores each base model's sha256, size, and mtime after a verified install. `view()` compares size and mtime only. A mismatch says the base models need repair, and Repair hashes them. The Speech page uses `formatByteCount`, and device strings go through `characterDeviceFamily`.
 - Left as they were: Cancel during the synchronous tar extract and the final rename, the #2506 license line as a human checklist, and splitting `rvc-runtime.ts` until the later hardening.
-- Not merged. Jay merges.
-- The row for `cursor/rvc-runtime-installer-d2c1` stays until this merges. #301's WIP row comes off this branch because that PR is on main.
+- Merged at `17b22d8`. Jay merges.
+- The row for `cursor/rvc-runtime-installer-d2c1` comes off because this is on main. #301's WIP row is off because that PR is on main.
 - Not to undo: do not search, browse, or download character-voice models. The base-model license (RVC WebUI issue #2506) has to be re-checked before the first public release; if that fails, ship the manual folder only. Do not drop #301's protocol caps or the non-destructive unpack.
 - Jay still needs to run a real install on the Arch PC (CPU and the RX 9070 XT ROCm path), a Windows machine (CPU and NVIDIA if one is available), and the MacBook Air (CPU and Apple GPU).
 
 ## 2026-12-15 — Muse — Character-voice review fixes: cached inspection, non-destructive unpack, bounded protocol (PR, not merged)
 
-- Opened at Jay's request from Muse's post-merge review of #296/#298. Branch `claude/character-voice-review-fixes`. **Not merged — awaiting Grok's review.** Jay merges.
+- Opened at Jay's request from Muse's post-merge review of #296/#298. Branch `claude/character-voice-review-fixes`. Merged at `c5cdd5e`. Jay merges.
 - Cached inspection: `CharacterVoiceService.convert()` called `helper.inspect` before every convert, and `engine.inspect` safe-loads the whole checkpoint each time, so every spoken line paid a full model load before conversion started. `CharacterVoices.storedInspection(id)` now returns the inspection already stored on the cache row when the files on disk still match it (model size + mtime, index size — the same identity `collectDir` uses to carry an inspection forward). The helper inspects only on first use or after a file changes.
 - Per-kind breaker misses: inspections and conversions shared one miss counter in `RvcHelper`, so two slow inspections tripped the two-miss circuit breaker and took the helper down for conversions. Misses are now counted per kind; only conversion misses trip the breaker.
 - Non-destructive unpack: `scan()` used to `rmSync` the whole unpack folder when a zip changed, deleting anything the user had put in it. The unpack marker (`.stream-cleric-unpacked.json`) now lists the files the unpack wrote, and a re-unpack removes exactly those, prunes directories they leave empty, and nothing else. A marker with no file list (written before this change) removes nothing but the marker itself. The new archive is also fully validated before anything on disk is touched, so a refused replacement leaves the previous unpack in place, and a failed unpack removes only the files that attempt wrote. `docs/design/character-voices.md` §5.2 says this now.
@@ -50,7 +76,7 @@ is entitled to assume it didn't happen.
 - Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` within the 136 warning cap, `npm test` 1,393 passed.
 - CI on the first push failed typecheck on every non-macOS job (`tests/rvc-helper.test.ts`: `idleSession?.closed` was `never` because the variable stayed `null` to the checker). The idle session is now the last entry in an array. Packaging was not the failure.
 - Windows CI then failed `test_dead_parent_exits`. `OpenProcess` succeeding is not "still running" there, and `os.kill(pid, 0)` terminates. The helper now takes one process handle, checks `GetExitCodeProcess` for `STILL_ACTIVE`, and `WaitForSingleObject` on that handle calls `os._exit` even while stdin is blocked. The test kills the watched process after the ready line.
-- Not merged. Jay merges.
+- Merged at `fff3e4b`. Jay merges.
 - Not to undo: do not unpickle a `.pth` in Node, do not call `torch.load` without `weights_only=True`, do not add praat-parselmouth or fairseq to the helper, do not bundle the runtime, and do not wire this into `BuiltinSpeech.speak()` until PR 4.
 
 ## 2026-12-15 — Grok — Character voices PR 1: inert folder, registry, and settings
@@ -61,7 +87,7 @@ is entitled to assume it didn't happen.
 - IPC is `app:character-voice`: `list`, `rescan`, `open-folder`, `import`. The Speech page's More voice disclosure shows a read-only list. There is no setup button, dropdown, pitch slider, or Hear it yet. `TtsPanel.characters.runtime.phase` stays `idle`.
 - `character-voices.json` sits next to `tts.json` and stores ids, sizes, and the structural status. It is mode 0600. It does not store absolute paths. Deep validation waits for the helper.
 - Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` within the 136 warning cap, `npm test` 1,386 passed.
-- Not merged. Jay merges.
+- Merged at `59fa4af`. Jay merges.
 - Not to undo: do not unpickle a `.pth` in Node, do not bundle the runtime, do not add in-app model search or download, and do not put a third-party or branded voice name in code, tests, or docs. ROCm stays in the v1 device list.
 
 ## 2026-12-15 — Grok — Ask branch includes main; one voice-list filter
@@ -84,7 +110,7 @@ is entitled to assume it didn't happen.
 - A question with no name, or whose first word is not a saved name or alias, is answered by the first character in the list. `defaultPersonaId` stays in `ask.json`. On load, that saved id is moved to the front so the character who used to be the default still answers. Reordering writes the new first id into the field, so the next load does not pull the old default forward again. Aliases are not rewritten during that move.
 - The Ask page is a character list: name, `!ask <name>`, voice, Move up, Move down, Edit. The first row says it answers when no name is given. Add a character opens one sheet: Name, How they talk (the co-host sample is the placeholder; a new prompt is empty and the call still uses the sample), Voice (Speech list, Preview, Download, Browse), and Try it. Hear it saves, then speaks, and does not post to chat. Done is the only save. More and Even more hold the rest. New profiles are not pre-filled with the shell pre-filter. Saved pre-filter lines stay. Live values are English labels. Memory budgets, token estimates, Card X/Y, Volume, and Loudness are off the first sheet. Card position 50, 8 follows the Speech widget. Delete, Forget everything, Escape, and leaving the tab ask in the app's confirm dialog.
 - Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` within the 136 warning cap, `npm test` 1356 passed.
-- The WIP row for `cursor/ask-character-sheet-b653` stays until this merges.
+- Merged at `fd08045`. The WIP row for `cursor/ask-character-sheet-b653` is off.
 - Not to undo: do not put the one-word command back, do not strip saved aliases, do not drop `defaultPersonaId` from the file, and do not paste full recent answers into the prompt.
 
 ## 2026-12-15 — Grok — #290 merged, copy and settings claim cleared
