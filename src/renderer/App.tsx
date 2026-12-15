@@ -480,6 +480,15 @@ export function App() {
     categoryName: kickPreview?.categoryName ?? "",
   };
 
+  function toggleActions(enabled: boolean): void {
+    void api()
+      ?.actionsSetEnabled(enabled)
+      .then(setActions)
+      .catch((err: unknown) => {
+        setToast({ tone: "error", text: plainIpcError(err, "Could not change actions.") });
+      });
+  }
+
   async function saveStreamInfo(request: StreamEditRequest): Promise<StreamEditResult> {
     const result = await api()!.updateStreams(request);
     if (result.stream) setStream(result.stream);
@@ -760,11 +769,7 @@ export function App() {
           actionsEnabled={actions?.enabled === true}
           actionsPaused={actions?.paused === true && actions.enabled !== true}
           onPane={setEventsPane}
-          onActions={(enabled) => {
-            void api()?.actionsSetEnabled(enabled).then(setActions).catch((err: unknown) => {
-              setToast({ tone: "error", text: plainIpcError(err, "Could not change actions.") });
-            });
-          }}
+          onActions={toggleActions}
           alerts={eventAlerts}
           missingScopes={auth.missingScopes}
           onAlerts={setEventAlerts}
@@ -834,6 +839,9 @@ export function App() {
           kick={kickStreamCtx}
           onSaveStream={saveStreamInfo}
           onSearchCategories={searchCategories}
+          actions={actions}
+          onToggleActions={toggleActions}
+          onAlertsChange={setEventAlerts}
         />
       ) : (
         <div className="workspace">

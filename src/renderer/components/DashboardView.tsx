@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { AlertsFile } from "../../shared/alerts";
-import type { BotSnapshot } from "../../shared/api";
+import type { ActionsScreen, BotSnapshot } from "../../shared/api";
 import { dashboardReadiness, readinessSummary } from "../../shared/dashboard";
 import { plainIpcError } from "../../shared/ipc-error";
 import { platformLabel } from "../../shared/platform/selection";
@@ -9,6 +9,7 @@ import type { AuthState, CategoryHit, ChatMessage, ConnectionStatus, StreamInfo 
 import { api } from "../api";
 import { ChatFeed } from "./ChatFeed";
 import { StreamInfoCards } from "./StreamInfoCards";
+import { TonightStrip } from "./TonightStrip";
 import type { KickStreamContext, YoutubeStreamContext } from "./StreamInfoView";
 import type { DeskModerationAction, ModerationOffer } from "../../shared/moderation";
 
@@ -35,6 +36,9 @@ export function DashboardView({
   kick,
   onSaveStream,
   onSearchCategories,
+  actions,
+  onToggleActions,
+  onAlertsChange,
 }: {
   messages: ChatMessage[];
   enabledIds: readonly string[];
@@ -49,6 +53,9 @@ export function DashboardView({
   kick: KickStreamContext;
   onSaveStream: (request: StreamEditRequest) => Promise<StreamEditResult>;
   onSearchCategories: (query: string, platform?: "twitch" | "kick") => Promise<CategoryHit[]>;
+  actions: ActionsScreen | null;
+  onToggleActions: (enabled: boolean) => void;
+  onAlertsChange: (next: AlertsFile) => void;
 }) {
   const [bot, setBot] = useState<BotSnapshot | null>(null);
   const [testBusy, setTestBusy] = useState(false);
@@ -103,6 +110,17 @@ export function DashboardView({
       <section className="dashboard-main">
         <h2 className="dashboard-title">Dashboard</h2>
         <p className="dashboard-note">Your stream at a glance. Chat stays on the right.</p>
+
+        <TonightStrip
+          status={status}
+          stream={stream}
+          enabledIds={enabledIds}
+          messageCount={messages.length}
+          actions={actions}
+          onToggleActions={onToggleActions}
+          eventAlerts={eventAlerts}
+          onAlertsChange={onAlertsChange}
+        />
 
         <section className="dash-panel readiness" data-testid="dashboard-readiness">
           <div className="dash-panel-head">
