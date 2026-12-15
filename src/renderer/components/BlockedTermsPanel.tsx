@@ -62,20 +62,19 @@ export function BlockedTermsPanel({
   }
 
   return (
-    <aside className="blocked-terms" data-testid="blocked-terms" aria-label="Blocked terms">
+    <aside className="blocked-terms" data-testid="blocked-terms" aria-label="Twitch blocked terms">
       <header>
-        <h2>Blocked terms</h2>
+        <h2>Twitch blocked terms</h2>
         <span className="private-tag">Private</span>
         <button type="button" className="ghost pane-refresh" disabled={refreshing} onClick={() => void refresh()}>
           {refreshing ? "Refreshing…" : "Refresh"}
         </button>
       </header>
       <p className="count">
-        Words and phrases Twitch itself keeps out of chat. This is the channel's public list — terms kept private in Twitch's
-        dashboard do not show here.
+        Twitch itself keeps these words out of chat. This is not the list under Filters. Terms kept private in Twitch's dashboard do not show here.
       </p>
       {!canManage ? (
-        <p className="count">Log in again to grant moderator:manage:blocked_terms so you can change the list here.</p>
+        <p className="count">Log in again to change this list from here. You can still read it.</p>
       ) : null}
       <div className="blocked-add">
         <input

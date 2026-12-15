@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { allows, api } from "../../api";
 import { brand } from "../../../shared/brand";
 import { KICK_RELAY_DOCS_URL } from "../../../shared/kick/docs";
@@ -13,6 +13,38 @@ import { QuotaMeter } from "../bot-editors";
 import { Field, blockEnter } from "./fields";
 import { useSettingsView } from "./settings-context";
 import { SettingsSection } from "./fields";
+
+/**
+ * The console steps start open until a client ID is saved, then start closed.
+ * `open` stays in sync with the click, so a saved client ID does not pin it shut.
+ * The draft in the field does not count as saved. A new saved value remounts the
+ * details so the starting position follows the file, not the keystrokes.
+ */
+function TwitchAppRecipe({ savedClientId, children }: { savedClientId: string; children: ReactNode }) {
+  const saved = savedClientId.trim() !== "";
+  return (
+    <TwitchAppRecipeBody key={saved ? "saved" : "empty"} saved={saved}>
+      {children}
+    </TwitchAppRecipeBody>
+  );
+}
+
+function TwitchAppRecipeBody({ saved, children }: { saved: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(!saved);
+  return (
+    <details
+      className="more-disclosure"
+      data-testid="twitch-app-recipe"
+      open={open}
+      onToggle={(event) => {
+        const next = event.currentTarget.open;
+        setOpen((current) => (current === next ? current : next));
+      }}
+    >
+      {children}
+    </details>
+  );
+}
 
 export function AccountsSection() {
   const vm = useSettingsView();
@@ -133,24 +165,26 @@ export function AccountsSection() {
                         }}
                       />
                     </Field>
-                    <h4>Register the Twitch app</h4>
-                    <p>Do this once, as the channel account, at the Twitch developer console. Create a new app. Do not reuse a Firebot client.</p>
-                    <ol>
-                      <li>Name: {brand.displayName} (optional if this app is already registered; the client ID stays the same)</li>
-                      <li>
-                        OAuth Redirect URLs: <code>http://localhost</code>
-                      </li>
-                      <li>
-                        Bot account redirect: <code>http://localhost:{brand.portalPort}/portal/callback</code>
-                      </li>
-                      <li>Category: Application Integration</li>
-                      <li>Client type: Public</li>
-                      <li>Create, then copy the Client ID into the field above</li>
-                    </ol>
-                    <button type="button" className="ghost" onClick={onOpenConsole}>
-                      Open Twitch developer console
-                    </button>
-                    <p className="count">{brand.displayName} never asks for a Twitch client secret.</p>
+                    <TwitchAppRecipe savedClientId={settings.twitchClientId}>
+                      <summary>Register the Twitch app</summary>
+                      <p>Do this once, as the channel account, at the Twitch developer console. Create a new app. Do not reuse a Firebot client.</p>
+                      <ol>
+                        <li>Name: {brand.displayName} (optional if this app is already registered; the client ID stays the same)</li>
+                        <li>
+                          OAuth Redirect URLs: <code>http://localhost</code>
+                        </li>
+                        <li>
+                          Bot account redirect: <code>http://localhost:{brand.portalPort}/portal/callback</code>
+                        </li>
+                        <li>Category: Application Integration</li>
+                        <li>Client type: Public</li>
+                        <li>Create, then copy the Client ID into the field above</li>
+                      </ol>
+                      <button type="button" className="ghost" onClick={onOpenConsole}>
+                        Open Twitch developer console
+                      </button>
+                      <p className="count">{brand.displayName} never asks for a Twitch client secret.</p>
+                    </TwitchAppRecipe>
                     <details className="more-disclosure">
                       <summary>What Twitch will ask you to allow</summary>
                       <ul className="scope-list">
@@ -163,7 +197,7 @@ export function AccountsSection() {
                       </ul>
                     </details>
                     <p className="count">
-                      An older login can be missing the moderator read scopes, user:read:chat, moderator:read:followers, bits:read, or channel:read:redemptions. Log in again and approve the new prompt. Chat and moderation keep working before you do. Redeems wait until channel:read:redemptions is granted. Twitch only lets an app manage rewards it created. Listing rewards also accepts channel:manage:redemptions.
+                      An older login can be missing a permission from the list above. Log in again and approve the new prompt. Chat and moderation keep working before you do. Channel points wait until that permission is granted. Twitch only lets an app manage rewards it created.
                     </p>
                   </div>
                 </div>

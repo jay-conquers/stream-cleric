@@ -325,7 +325,7 @@ describe("desk tab window", () => {
     const events = html.match(/id="tab-events"[^>]*/)?.[0] ?? "";
     expect(events).toContain("checked");
     expect(events).not.toContain("disabled");
-    expect(html).toContain("Channel points inside Events stays hidden while Twitch is off.");
+    expect(html).toContain("Channel points stay hidden while Twitch is off.");
     expect(html).toContain('id="tab-sound-timers"');
     expect(html).toContain("Sound timers");
     expect(html).not.toContain("Background sounds");
@@ -348,7 +348,7 @@ describe("desk tab window", () => {
         onToggle: () => undefined,
       }),
     );
-    expect(gated).toContain("Channel points inside Events stays hidden while Twitch is off.");
+    expect(gated).toContain("Channel points stay hidden while Twitch is off.");
     const eventsTab = gated.match(/id="tab-events"[^>]*/)?.[0] ?? "";
     expect(eventsTab).toContain("checked");
     expect(eventsTab).not.toContain("disabled");

@@ -276,7 +276,7 @@ describe("settings screen sections", () => {
     expect(alerts).toContain("Test sound");
     expect(alerts).toContain("Choose sound");
     expect(alerts).toContain("Use built-in chime");
-    expect(alerts).toContain("Custom sound selected.");
+    expect(alerts).not.toContain("Custom sound selected.");
     expect(alerts).toContain('data-setting="chatAlert.soundPath"');
     expect(alerts).toContain("/tmp/cleric-chime.wav");
 
@@ -324,7 +324,10 @@ describe("settings screen sections", () => {
     expect(platforms).toContain("Open Twitch developer console");
     expect(platforms).toContain("What Twitch will ask you to allow");
     expect(platforms).toContain("never asks for a Twitch client secret");
-    expect(platforms).toContain("An older login can be missing the moderator read scopes");
+    expect(platforms).toContain("An older login can be missing a permission from the list above");
+    const recipe = platforms.match(/<details[^>]*data-testid="twitch-app-recipe"[^>]*>/)?.[0] ?? "";
+    expect(recipe).toContain("twitch-app-recipe");
+    expect(recipe).not.toContain("open");
     expect(integrations).not.toMatch(/before 0\.\d+/);
     expect(integrations).not.toContain("0.8.0");
     expect(app).toContain("Match system");
@@ -348,9 +351,14 @@ describe("settings screen sections", () => {
     expect(integrations).not.toContain("Kick client ID");
     expect(integrations).not.toContain("Kick client secret");
     expect(integrations).not.toContain("Save Kick app");
-    expect(integrations).toContain('data-setting="overlayPort"');
-    expect(integrations).toContain("Overlay port");
-    expect(integrations).toContain("Listening on 127.0.0.1:4777");
+    expect(integrations).not.toContain('data-setting="overlayPort"');
+    expect(integrations).not.toContain("Overlay port");
+    expect(integrations).not.toContain("Listening on 127.0.0.1:4777");
+    expect(integrations).toContain("From an older setup");
+    expect(integrations).toContain("Import answers");
+    const older = integrations.match(/<details[^>]*data-testid="older-setup"[^>]*>/)?.[0] ?? "";
+    expect(older).toContain("older-setup");
+    expect(older).not.toContain("open");
     expect(integrations).not.toContain('data-setting="chatAlert.soundPath"');
     expect(integrations).not.toContain("/tmp/cleric-chime.wav");
     expect(integrations).not.toContain("OBS browser source");
@@ -372,6 +380,15 @@ describe("settings screen sections", () => {
     expect(appSource).not.toContain("0.11.0");
     expect(html).not.toContain("Log in with Kick");
     expect(html).not.toContain("Log out of Kick");
+  });
+
+  it("opens the Twitch registration steps until a client ID is saved", async () => {
+    const empty = htmlFor(await loadSettings({ twitchClientId: "" }));
+    const platforms = section(empty, "platforms");
+    const recipe = platforms.match(/<details[^>]*data-testid="twitch-app-recipe"[^>]*>/)?.[0] ?? "";
+    expect(recipe).toContain("open");
+    expect(platforms).toContain("Register the Twitch app");
+    expect(platforms).toContain("Do not reuse a Firebot client.");
   });
 
   it("shows Log out, and the missing-scope warning, for a Twitch account that is already signed in", () => {
@@ -441,7 +458,8 @@ describe("settings screen sections", () => {
     expect(youtubeOnly).toContain('data-testid="tips-relay"');
     expect(youtubeOnly).toContain('id="tab-chat"');
     expect(youtubeOnly).toMatch(/id="tab-chat"[^>]*disabled/);
-    expect(section(youtubeOnly, "integrations")).toContain("Overlay port");
+    expect(section(youtubeOnly, "integrations")).not.toContain("Overlay port");
+    expect(section(youtubeOnly, "integrations")).toContain("From an older setup");
     expect(section(youtubeOnly, "chat")).not.toContain("Save bot connection");
     expect(block(youtubeOnly, "bot")).toContain("Save bot connection");
     expect(block(youtubeOnly, "import")).toContain('data-testid="import-panel"');

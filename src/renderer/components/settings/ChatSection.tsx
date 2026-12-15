@@ -108,7 +108,6 @@ export function ChatSection() {
                   });
                 }}
               />
-              <p className="count">{alert.soundPath ? "Custom sound selected." : "Using the built-in chime."}</p>
               <div className="form-actions">
                 {allows(api()?.capabilities, "filePicker") ? (
                   <button

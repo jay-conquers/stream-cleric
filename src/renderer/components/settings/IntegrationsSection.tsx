@@ -1,44 +1,24 @@
 import { donationWebhookUrls } from "../../../shared/kick/protocol";
 import { ImportPanel } from "../ImportPanel";
 import { McpSettings } from "../McpSettings";
-import { Field } from "./fields";
 import { useSettingsView } from "./settings-context";
 import { SettingsSection } from "./fields";
 
 export function IntegrationsSection() {
   const vm = useSettingsView();
-  const { fieldError, onLogin, port, setPort, settings, stageDraft, status, twitchOn } = vm;
+  const { onLogin, settings, status, twitchOn } = vm;
+  const overlayPort = status.overlay.listening ? status.overlay.port : settings.overlayPort;
   return (
     <SettingsSection id="integrations">
               <div data-testid="settings-block-assistants">
                 <h4>Assistants</h4>
-                <McpSettings overlayPort={status.overlay.listening ? status.overlay.port : Number(port) || settings.overlayPort} />
+                <McpSettings overlayPort={overlayPort} />
               </div>
               <div data-testid="settings-block-import">
                 <ImportPanel twitchOn={twitchOn} onLogin={onLogin} />
               </div>
               <div data-testid="settings-block-tips">
                 <TipsSetup relayUrl={settings.kickRelayUrl} />
-              </div>
-              <div className="settings-block" data-testid="settings-block-overlay">
-                <Field
-                  id="settings-overlay-port"
-                  label="Overlay port"
-                  hint={status.overlay.listening ? `Listening on ${status.overlay.host}:${status.overlay.port}` : "Overlay server is not listening"}
-                  error={fieldError("overlayPort")}
-                >
-                  <input
-                    id="settings-overlay-port"
-                    data-setting="overlayPort"
-                    value={port}
-                    inputMode="numeric"
-                    onChange={(event) => {
-                      const next = event.target.value.replace(/[^\d]/g, "");
-                      setPort(next);
-                      stageDraft({ overlayPort: next });
-                    }}
-                  />
-                </Field>
               </div>
     </SettingsSection>
   );

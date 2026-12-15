@@ -2,6 +2,7 @@ import type { SettingsPatch } from "../shared/api";
 import { defaultChatAlert, mergeChatAlert, type ChatAlertSettings } from "../shared/chat-alert";
 import { defaultFeed, mergeFeed, type FeedToggles } from "../shared/feed-toggles";
 import { normalizeRelayUrl } from "../shared/kick/protocol";
+import { OVERLAY_PORT_ERROR } from "../shared/overlay-address";
 import { BITS_READ_SCOPE, CHATTER_SCOPE, MODERATE_MANAGE_SCOPES, MODERATE_READ_SCOPES } from "../shared/scopes";
 import type { Settings } from "../shared/types";
 
@@ -119,7 +120,7 @@ const SETTINGS_FIELD_BY_ERROR: Record<string, string> = {
   "That client ID does not look like a Twitch client ID.": "twitchClientId",
   "Twitch channel should be the login name, like examplechannel.": "twitchChannel",
   "YouTube channel ID should look like UCxxxxxxxxxxxxxxxxxxxxxx.": "youtubeChannelId",
-  "Overlay port must be between 1024 and 65535.": "overlayPort",
+  [OVERLAY_PORT_ERROR]: "overlayPort",
   "Relay address should be a ws:// or wss:// URL.": "kickRelayUrl",
   "Put the relay secret in its own field. The address cannot carry a secret or a query string.": "kickRelayUrl",
   "A relay on another machine needs wss://.": "kickRelayUrl",
@@ -137,6 +138,8 @@ export function settingsErrorField(message: string | null | undefined): string |
  * Keys match settings.json. Trimming matches the form that shipped before 0.14.0.
  * Platforms, tabs, the Kick secret, the Kick app, and the bot link save on their own.
  * autoImportFirebot stays in settings.json. This form does not write it.
+ * The overlay port editor is on Overlay, next to the browser-source URL.
+ * This patch still sends the saved port so a settings save does not clear it.
  */
 export function settingsFormPatch(input: SettingsFormDraft): SettingsPatch {
   return {

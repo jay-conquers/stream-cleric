@@ -67,7 +67,7 @@ export function UnbanQueuePanel({
         </button>
       </header>
       {!canResolve ? (
-        <p className="count">Log in again to grant moderator:manage:unban_requests so you can decide these here.</p>
+        <p className="count">Log in again to decide these requests from here.</p>
       ) : null}
       {requests.length === 0 ? (
         <p className="count">No unban requests waiting.</p>

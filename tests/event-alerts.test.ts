@@ -10,9 +10,11 @@ import {
   fillAlertTemplate,
   migrateReactions,
   migrateThankYous,
+  normalizeAlerts,
   retireMovedSpeechKinds,
   sampleAlertEvent,
   thankYouMovedToAlerts,
+  withAlertsMuted,
 } from "../src/shared/alerts";
 import { defaultThanks } from "../src/shared/bot-model";
 import { hypeTrainView, noteHypeBegin, noteHypeEnd, noteHypeProgress } from "../src/shared/hype-train";
@@ -45,6 +47,24 @@ function line(patch: Partial<ChatMessage>): ChatMessage {
     ...patch,
   };
 }
+
+describe("alert mute", () => {
+  it("reads an older file as not muted and leaves every enabled flag alone", () => {
+    const file = normalizeAlerts({
+      version: 1,
+      migratedThankYous: true,
+      migratedReactions: true,
+      alerts: [{ kind: "follow", enabled: true }, { kind: "sub", enabled: false }],
+    });
+    expect(file.muted).toBe(false);
+    expect(file.alerts.find((alert) => alert.kind === "follow")?.enabled).toBe(true);
+    expect(file.alerts.find((alert) => alert.kind === "sub")?.enabled).toBe(false);
+    expect(file.alerts.find((alert) => alert.kind === "raid")?.enabled).toBe(false);
+    const muted = withAlertsMuted(file, true);
+    expect(muted.muted).toBe(true);
+    expect(muted.alerts).toBe(file.alerts);
+  });
+});
 
 describe("alert templates and conditions", () => {
   it("fills the on-screen line and keeps a membership off the subscription alert", () => {
@@ -383,6 +403,53 @@ describe("event reaction playback", () => {
     alerts.offer({ ...sampleAlertEvent("follow"), platform: "rumble", test: false });
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(said).toEqual([]);
+  });
+
+  it("mutes the on-screen alert without turning saved alerts off, and still plays a test", async () => {
+    let frames = 0;
+    let spoken = 0;
+    const said: string[] = [];
+    const alerts = new EventAlerts({
+      dir: tempDir("cleric-alert-mute-"),
+      media: {} as AlertMedia,
+      lock: new PresentationLock(),
+      speech: {
+        offer: (request) => {
+          spoken += 1;
+          request.onDone?.();
+          return { ok: true };
+        },
+      },
+      holdClip: () => "",
+      registerClips: () => undefined,
+      broadcast: () => { frames += 1; },
+      overlayCount: () => 1,
+      say: (_platform, text) => said.push(text),
+      log: { info() {}, error() {} },
+    });
+    const file = defaultAlertsFile();
+    const saved = await alerts.save({
+      ...file,
+      muted: true,
+      migratedReactions: true,
+      alerts: file.alerts.map((alert) => alert.kind === "follow"
+        ? { ...alert, enabled: true, speak: true, chat: true, chatTemplate: "Hey {user}", durationMs: 1000, fade: false }
+        : alert),
+    });
+    expect(saved.muted).toBe(true);
+    expect(saved.alerts.find((alert) => alert.kind === "follow")?.enabled).toBe(true);
+    expect(saved.alerts.find((alert) => alert.kind === "sub")?.enabled).toBe(false);
+    alerts.offer({ ...sampleAlertEvent("follow"), test: false });
+    await until(() => said.length === 1);
+    expect(said).toEqual(["Hey Test"]);
+    expect(frames).toBe(0);
+    expect(spoken).toBe(0);
+    expect(alerts.screen().alerts.find((alert) => alert.kind === "follow")?.enabled).toBe(true);
+    await alerts.test(saved.alerts.find((alert) => alert.kind === "follow"));
+    expect(frames).toBe(1);
+    expect(spoken).toBe(1);
+    expect(alerts.screen().muted).toBe(true);
+    expect(alerts.screen().alerts.find((alert) => alert.kind === "sub")?.enabled).toBe(false);
   });
 });
 

@@ -34,6 +34,14 @@ export function overlayEndpoint(listening: boolean, host: string, port: number):
   return { listening, host, port, urls: overlayPages(host, port) };
 }
 
+export const OVERLAY_PORT_ERROR = "Overlay port must be between 1024 and 65535.";
+
+/** The desk and the settings file share this check so the two copies cannot drift. */
+export function overlayPortError(port: number): string | null {
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) return OVERLAY_PORT_ERROR;
+  return null;
+}
+
 /** Split a chat or alerts overlay URL into the combined page and the two older pages. */
 export function overlayLinks(pageUrl: string): OverlayPages {
   const base = pageUrl.replace(/\/overlay(?:\/(?:alerts|chat))?\/?$/, "");

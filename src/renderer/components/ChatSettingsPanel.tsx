@@ -121,7 +121,7 @@ export function ChatSettingsPanel({
         </button>
       </header>
       {!canManage ? (
-        <p className="count">Log in again to grant moderator:manage:chat_settings so you can change these here.</p>
+        <p className="count">Log in again to change slow mode and the other chat settings from here.</p>
       ) : null}
       {settings === null || draft === null ? (
         <p className="count">Chat settings have not loaded yet.</p>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { AlertsFile } from "../../shared/alerts";
+import { withAlertsMuted, type AlertsFile } from "../../shared/alerts";
 import type { ActionsScreen } from "../../shared/api";
 import { formatDuration, tonightStats } from "../../shared/dashboard";
 import { plainIpcError } from "../../shared/ipc-error";
@@ -12,10 +12,10 @@ import { CheckRow } from "./CheckRow";
  * The dashboard's tonight strip: how long the stream has been up, who is
  * watching on each platform, how many messages the desk has seen this
  * session, and the two switches a streamer reaches for mid-stream — run
- * actions (the same switch as the Events page) and all alerts. The alerts
- * switch is a master over the alerts file: off turns every alert off, on
- * turns every alert on, through the same save the Events page uses.
- * Session facts only; there are no trends or scores here by design.
+ * actions (the same switch as the Events page) and all alerts. All alerts
+ * is a mute: it saves `muted` on the alerts file and does not rewrite
+ * each alert's enabled flag. Session facts only; there are no trends or
+ * scores here by design.
  */
 export function TonightStrip({
   status,
@@ -50,16 +50,13 @@ export function TonightStrip({
     return () => window.clearInterval(timer);
   }, [stats.anyLive]);
 
-  const anyAlertOn = eventAlerts?.alerts.some((alert) => alert.enabled) === true;
+  const alertsOn = eventAlerts != null && eventAlerts.muted !== true;
 
   function toggleAlerts(on: boolean): void {
     if (!eventAlerts) return;
     setAlertsBusy(true);
     setAlertsError("");
-    const next: AlertsFile = {
-      ...eventAlerts,
-      alerts: eventAlerts.alerts.map((alert) => ({ ...alert, enabled: on })),
-    };
+    const next = withAlertsMuted(eventAlerts, !on);
     void api()!
       .saveEventAlerts(next)
       .then(
@@ -99,10 +96,10 @@ export function TonightStrip({
         </p>
       ) : null}
       <div className="tonight-toggles">
-        <CheckRow checked={actions?.enabled === true} disabled={!actions} onChange={onToggleActions}>
+        <CheckRow id="tonight-run-actions" checked={actions?.enabled === true} disabled={!actions} onChange={onToggleActions}>
           Run actions
         </CheckRow>
-        <CheckRow checked={anyAlertOn} disabled={!eventAlerts || alertsBusy} onChange={toggleAlerts}>
+        <CheckRow id="tonight-all-alerts" checked={alertsOn} disabled={!eventAlerts || alertsBusy} onChange={toggleAlerts}>
           All alerts
         </CheckRow>
         {actions?.paused && actions.enabled !== true ? <span className="form-note">Actions paused after too many in one minute.</span> : null}
@@ -112,6 +109,8 @@ export function TonightStrip({
           </span>
         ) : null}
       </div>
+      <p className="switch-note">Run actions turns custom actions on or off.</p>
+      <p className="switch-note">All alerts mutes the overlay. It does not change which alerts you left on.</p>
     </section>
   );
 }

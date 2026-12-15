@@ -24,6 +24,7 @@ export function ModLogPanel({
         <h2>Mod log</h2>
         <span className="private-tag">Private</span>
       </header>
+      <p className="count">Timeouts, bans, and deletes. Chat shows this same log. Bot activity is only what the bot did.</p>
       {!enabled ? (
         <p className="count">Mod log is off.</p>
       ) : (

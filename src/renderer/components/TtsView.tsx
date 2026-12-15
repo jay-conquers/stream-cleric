@@ -9,6 +9,7 @@ import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-fai
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
 import { DEFAULT_BUILTIN_TTS, ttsSavePatch } from "../../shared/tts-builtin";
 import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
+import { filterVoiceCatalog, voiceCatalogFacets, voiceLanguageName } from "../../shared/voice-catalog";
 import { OverlayJump, type OverlayFocus } from "./OverlayJump";
 import { PathField } from "./SpeechCardSettings";
 
@@ -564,17 +565,17 @@ function BuiltinFields({
         </>
       ) : null}
       <section className="tts-card-link" data-testid="tts-card-link">
-        <h3>On stream</h3>
+        <h3>On the overlay</h3>
         <p className="form-note">The speech card's look, size, and placement are on the Speech widget.</p>
         <OverlayJump pane="layout" widgetType="builtin.speech" testId="tts-open-card" onOpen={onOpenOverlay}>
           Open the Speech widget
         </OverlayJump>
-        <p className="form-note">Speech volume is on Overlay → Audio. Gain above is added on top of that level. Leave the output device empty to play only through the overlay. A chosen device also plays the line at full level. OBS keeps the one source's fader.</p>
+        <p className="form-note">Speech volume is on Overlay → Audio. Gain above is added on top of that level. Leave the output device empty to play only through the overlay. A chosen device also plays the line at full level.</p>
         <OverlayJump pane="audio" testId="tts-open-audio" onOpen={onOpenOverlay}>
           Open Overlay → Audio
         </OverlayJump>
       </section>
-      <label>
+      <label className="stacked-field pronunciations">
         Pronunciations
         <textarea value={words} onChange={(event) => { touch("pronunciations"); setWords(event.target.value); }} placeholder={"word=spoken"} rows={4} />
       </label>
@@ -587,17 +588,16 @@ function BuiltinFields({
           Open Bot → Moderation
         </button>
       </section>
-      <p className="form-note">Spoken lines and chat replies for follows, subs, tips, and stream start are on Events → Alerts. Lines you already saved were copied there.</p>
+      <p className="form-note">Spoken lines and chat replies for follows, subs, tips, and stream start are on Events → Alerts.</p>
       {onOpenEvents ? (
         <button type="button" className="ghost" data-testid="open-events-alerts" onClick={onOpenEvents}>
           Open Events → Alerts
         </button>
       ) : null}
       <section data-testid="tts-audience">
-        <h3>Who can use !tts</h3>
-        <label>
-          Who can use !tts
+        <h3 id="tts-audience-heading">Who can use !tts</h3>
           <select
+            aria-labelledby="tts-audience-heading"
             data-testid="tts-command-audience"
             value={saved.commandAudience}
             onChange={(event) => {
@@ -610,7 +610,6 @@ function BuiltinFields({
             <option value="vips">VIPs</option>
             <option value="mods">Moderators</option>
           </select>
-        </label>
         <PlatformToggles
           flags={saved.triggerPlatforms.command}
           disabled={busy}
@@ -672,15 +671,8 @@ function VoiceBrowser({
   onPreview: (id: string) => void;
   onDelete: (id: string) => void;
 }) {
-  const languages = [...new Set(catalog.map((voice) => voice.language))].sort();
-  const qualities = [...new Set(catalog.map((voice) => voice.quality))].sort();
-  const needle = query.trim().toLowerCase();
-  const shown = catalog.filter((voice) => {
-    if (language && voice.language !== language) return false;
-    if (quality && voice.quality !== quality) return false;
-    if (!needle) return true;
-    return `${voice.name} ${voice.languageName} ${voice.language} ${voice.id}`.toLowerCase().includes(needle);
-  }).slice(0, 40);
+  const { languages, qualities } = voiceCatalogFacets(catalog);
+  const shown = filterVoiceCatalog(catalog, query, language, quality);
   return (
     <div>
       <div className="form-actions">
@@ -694,7 +686,7 @@ function VoiceBrowser({
               Language
               <select value={language} onChange={(event) => onLanguage(event.target.value)}>
                 <option value="">All</option>
-                {languages.map((code) => <option key={code} value={code}>{catalog.find((voice) => voice.language === code)?.languageName || code}</option>)}
+                {languages.map((code) => <option key={code} value={code}>{voiceLanguageName(catalog, code)}</option>)}
               </select>
             </label>
             <label>

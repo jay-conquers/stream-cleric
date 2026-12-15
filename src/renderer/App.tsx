@@ -100,6 +100,8 @@ export function App() {
   const [chatOverlay, setChatOverlay] = useState<ChatOverlayFile>(defaultChatOverlayFile());
   const [toast, setToast] = useState<{ tone: "error" | "ok"; text: string } | null>(null);
   const [setupError, setSetupError] = useState<string | null>(null);
+  const [focusSetupStep, setFocusSetupStep] = useState(false);
+  const clearSetupFocus = useCallback(() => setFocusSetupStep(false), []);
   const [version, setVersion] = useState("");
   const [updateScreen, setUpdateScreen] = useState<UpdateScreen | null>(null);
   const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | null>(null);
@@ -605,7 +607,8 @@ export function App() {
         twitchClientId={settings.twitchClientId}
         busy={false}
         error={setupError}
-        onContinue={(draft) => {
+        onContinue={(draft, how) => {
+          if (how === "skip") setFocusSetupStep(true);
           setSetupError(null);
           const next = confirmPlatformSelection(draft);
           void api()!.updateSettings({ platforms: next }).then((saved) => {
@@ -752,6 +755,11 @@ export function App() {
           })}
           focus={overlayFocus}
           onOpenAlerts={() => openEvents("alerts")}
+          overlayListening={status.overlay.listening}
+          onOverlayPort={async (port) => {
+            const saved = await api()!.updateSettings({ overlayPort: port });
+            setSettings(saved);
+          }}
         />
       ) : shownView === "tts" ? (
         <TtsView
@@ -764,7 +772,7 @@ export function App() {
       ) : shownView === "ask" ? (
         <AskView onOpenBot={() => openBot("moderation", "filters")} onOpenOverlay={openOverlay} />
       ) : shownView === "sound-timers" ? (
-        <SoundTimersView state={soundTimers} onChange={setSoundTimers} />
+        <SoundTimersView state={soundTimers} onChange={setSoundTimers} onOpenOverlay={openOverlay} />
       ) : shownView === "polls" ? (
         <PollsView
           screen={polls}
@@ -925,6 +933,8 @@ export function App() {
           onToggleActions={toggleActions}
           onAlertsChange={setEventAlerts}
           onOpenView={openView}
+          focusSetupStep={focusSetupStep}
+          onSetupFocusHandled={clearSetupFocus}
           layout={settings.dashboardLayout}
           onLayoutChange={(next) => void saveDashboardLayout(next)}
           modLog={{
@@ -961,7 +971,7 @@ export function App() {
               <button type="button" className={modOpen ? "text-button on" : "text-button"} onClick={() => setModOpen((open) => !open)}>
                 {modOpen ? "Hide mod log" : "Mod log"}
               </button>
-              <span>Private to {brand.displayName}. Never posted to chat.</span>
+              <span>Private to {brand.displayName}. Never posted to chat. Bot → Moderation shows this same log.</span>
             </div>
             {composer}
           </section>

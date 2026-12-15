@@ -274,6 +274,16 @@ export function QuotaMeter({ quota }: { quota: { usedUnits: number; dailyLimit: 
   );
 }
 
+/** Saved command rows store sub, vip, and mod. The page says those in words. */
+export function commandAudienceLabel(level: string): string {
+  if (level === "everyone") return "Everyone";
+  if (level === "sub") return "Subscriber";
+  if (level === "vip") return "VIP";
+  if (level === "mod") return "Moderator";
+  if (level === "broadcaster") return "Broadcaster";
+  return level;
+}
+
 export function platformLabel(target: PlatformTarget | undefined): string {
   const checks = checksFromTarget(target);
   const names = [checks.twitch ? "Twitch" : "", checks.youtube ? "YouTube" : "", checks.kick ? "Kick" : ""].filter(Boolean);

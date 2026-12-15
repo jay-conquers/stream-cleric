@@ -26,6 +26,7 @@ import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-
 import { LIVE_VALUE_KEYS, liveValueLabel, type LiveValueKey } from "../../shared/live-snapshot";
 import type { AskProfileView, AskScreen } from "../../shared/ask-desk";
 import type { TtsPanel } from "../../shared/tts";
+import { filterVoiceCatalog, voiceCatalogFacets, voiceLanguageName } from "../../shared/voice-catalog";
 import { commandName } from "../../shared/values";
 import { useAsyncAction } from "./useAsyncAction";
 
@@ -922,15 +923,8 @@ function CharacterVoice({
   const [quality, setQuality] = useState("");
   const [picked, setPicked] = useState<{ id: string; path: string } | null>(null);
   const catalog = speech?.catalog ?? [];
-  const needle = query.trim().toLowerCase();
-  const languages = [...new Set(catalog.map((voice) => voice.language))].sort();
-  const qualities = [...new Set(catalog.map((voice) => voice.quality))].sort();
-  const shown = catalog.filter((voice) => {
-    if (language && voice.language !== language) return false;
-    if (quality && voice.quality !== quality) return false;
-    if (!needle) return true;
-    return `${voice.name} ${voice.languageName} ${voice.language} ${voice.id}`.toLowerCase().includes(needle);
-  }).slice(0, 40);
+  const { languages, qualities } = voiceCatalogFacets(catalog);
+  const shown = filterVoiceCatalog(catalog, query, language, quality);
 
   async function library(op: string, id = ""): Promise<void> {
     const bridge = api();
@@ -968,7 +962,7 @@ function CharacterVoice({
               Language
               <select value={language} onChange={(event) => setLanguage(event.target.value)}>
                 <option value="">All</option>
-                {languages.map((code) => <option key={code} value={code}>{catalog.find((voice) => voice.language === code)?.languageName || code}</option>)}
+                {languages.map((code) => <option key={code} value={code}>{voiceLanguageName(catalog, code)}</option>)}
               </select>
             </label>
             <label>
