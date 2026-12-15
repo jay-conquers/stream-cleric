@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Grok | cursor/speech-character-voice-7b0c | Speech page character voice: `src/renderer/components/TtsView.tsx`, `src/main/tts/builtin.ts`, `src/main/tts/builtin-queue.ts`, `src/main/stages/chat.ts`, `src/main/ipc/character-voice.ts`, preview op | PR 4 dropdown, pitch, Hear it, import, and plain-voice fallback | 2026-12-15 |
