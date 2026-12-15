@@ -50,6 +50,7 @@ describe("desk notice socket", () => {
     const trains: Array<HypeTrainView | null> = [];
     const unbanCreated: UnbanRequest[] = [];
     const unbanResolved: { id: string; status: string }[] = [];
+    const shieldUpdates: { active: boolean; moderatorName: string; at: number }[] = [];
     let subscribedCount = 0;
     const log = logSink();
     let channel = "examplechannel";
@@ -73,10 +74,11 @@ describe("desk notice socket", () => {
         unbanResolved.push(resolution);
         if (action) actions.push(action);
       },
+      onShieldMode: (update) => shieldUpdates.push(update),
       onSubscribed: () => (subscribedCount += 1),
       log,
     });
-    return { socket, subscribe, chats, actions, problems, updates, trains, unbanCreated, unbanResolved, log, setChannel: (next: string) => (channel = next), subscribedCount: () => subscribedCount };
+    return { socket, subscribe, chats, actions, problems, updates, trains, unbanCreated, unbanResolved, shieldUpdates, log, setChannel: (next: string) => (channel = next), subscribedCount: () => subscribedCount };
   }
 
   it("subscribes to moderation, notices, and follows for the chat channel after the welcome", async () => {
@@ -343,6 +345,50 @@ describe("desk notice socket", () => {
         reason: "welcome back",
         summary: "Mod approved Troll's unban request. Note: welcome back",
       }),
+    ]);
+    socket.stop();
+  });
+
+  it("subscribes to shield mode only with a shield scope, and routes its flips", async () => {
+    const scopes = [...MODERATE_READ_SCOPES, "user:read:chat", "moderator:read:followers", "moderator:manage:shield_mode"];
+    const { socket, subscribe, shieldUpdates } = notices(scopes);
+    socket.start();
+    const live = FakeSocket.latest();
+    live.receive(welcomeFrame("sess-1"));
+    await flush();
+    expect(subscribe.mock.calls.map((call) => call[0])).toEqual([
+      "channel.moderate",
+      "channel.warning.send",
+      "channel.warning.acknowledge",
+      "channel.unban_request.create",
+      "channel.unban_request.resolve",
+      "channel.chat.notification",
+      "channel.follow",
+      "channel.shield_mode.begin",
+      "channel.shield_mode.end",
+    ]);
+    expect(subscribe.mock.calls.slice(-2)).toEqual([
+      ["channel.shield_mode.begin", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
+      ["channel.shield_mode.end", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
+    ]);
+    live.receive(
+      notificationFrame("channel.shield_mode.begin", {
+        broadcaster_user_login: "examplechannel",
+        moderator_user_name: "Mod",
+        started_at: "2026-06-01T18:00:00Z",
+      }),
+    );
+    live.receive(
+      notificationFrame("channel.shield_mode.end", {
+        broadcaster_user_login: "examplechannel",
+        moderator_user_name: "Mod",
+        ended_at: "2026-06-01T19:00:00Z",
+      }),
+    );
+    await flush();
+    expect(shieldUpdates).toEqual([
+      { active: true, moderatorName: "Mod", at: Date.parse("2026-06-01T18:00:00Z") },
+      { active: false, moderatorName: "Mod", at: Date.parse("2026-06-01T19:00:00Z") },
     ]);
     socket.stop();
   });

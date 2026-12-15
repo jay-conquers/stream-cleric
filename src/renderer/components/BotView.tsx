@@ -12,7 +12,10 @@ import { BotHooks } from "./bot-hooks";
 import { BotLibrary } from "./bot-library";
 import { ModLogPanel } from "./ModLogPanel";
 import { UnbanQueuePanel } from "./UnbanQueuePanel";
+import { ChatSettingsPanel } from "./ChatSettingsPanel";
+import { ShieldModePanel } from "./ShieldModePanel";
 import type { UnbanRequest } from "../../shared/unban-requests";
+import type { ChatSettingsView, ShieldModeView } from "../../shared/chat-settings";
 import type { OverlayFocus } from "./OverlayJump";
 import { PlatformChecks, botConnectionTone, platformLabel } from "./bot-editors";
 import { SubNav } from "./SubNav";
@@ -64,6 +67,7 @@ export function BotView({
   onOpenAsk,
   modLog,
   unbanQueue,
+  modSettings,
   initialShared = null,
 }: {
   enabledIds?: readonly string[];
@@ -84,6 +88,12 @@ export function BotView({
   unbanQueue?: {
     requests: UnbanRequest[];
     canResolve: boolean;
+  };
+  modSettings?: {
+    settings: ChatSettingsView | null;
+    shield: ShieldModeView | null;
+    canManageSettings: boolean;
+    canManageShield: boolean;
   };
   /** Skips the first load in tests. */
   initialShared?: SharedBlockedWords | null;
@@ -474,6 +484,12 @@ export function BotView({
 
       {pane === "moderation" ? (
       <>
+      {showTwitch ? (
+        <>
+          <ShieldModePanel shield={modSettings?.shield ?? null} canManage={modSettings?.canManageShield ?? false} />
+          <ChatSettingsPanel settings={modSettings?.settings ?? null} canManage={modSettings?.canManageSettings ?? false} />
+        </>
+      ) : null}
       <BotLibrary
         part="moderation"
         state={state}

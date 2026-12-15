@@ -34,6 +34,7 @@ import type { DashboardLayoutSettings } from "../shared/dashboard";
 import type { ObsStreamHealth } from "../shared/obs-connection";
 import type { HypeTrainView } from "../shared/hype-train";
 import { canManageUnbanRequests, type UnbanRequest } from "../shared/unban-requests";
+import { canManageChatSettings, canManageShieldMode, type ChatSettingsView, type ShieldModeView } from "../shared/chat-settings";
 import { eventsPaneFromView, rememberOnStream, resolveDeskView, setTabShown, type BotPane, type DeskNav, type DeskView, type EventsPane, type TabSettings } from "../shared/desk-tabs";
 import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, type PlatformSelection } from "../shared/platform/selection";
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
@@ -111,6 +112,8 @@ export function App() {
   const [obsHealth, setObsHealth] = useState<ObsStreamHealth | null>(null);
   const [hypeTrain, setHypeTrain] = useState<HypeTrainView | null>(null);
   const [unbanRequests, setUnbanRequests] = useState<UnbanRequest[]>([]);
+  const [chatSettings, setChatSettings] = useState<ChatSettingsView | null>(null);
+  const [shieldMode, setShieldMode] = useState<ShieldModeView | null>(null);
   const [modOpen, setModOpen] = useState(false);
   const sendSeq = useRef(0);
   const tabSeq = useRef(0);
@@ -150,6 +153,8 @@ export function App() {
       else if (event.type === "obs-health") setObsHealth(event.health);
       else if (event.type === "hype-train") setHypeTrain(event.train);
       else if (event.type === "unban-requests") setUnbanRequests(event.requests);
+      else if (event.type === "chat-settings") setChatSettings(event.settings);
+      else if (event.type === "shield-mode") setShieldMode(event.shield);
       else if (event.type === "chat-delete") {
         setMessages((current) => current.map((message) => (message.id === event.id ? { ...message, deleted: true } : message)));
       } else if (event.type === "chat-clear") {
@@ -191,6 +196,8 @@ export function App() {
         setObsHealth(snap.obsHealth ?? null);
         setHypeTrain(snap.hypeTrain ?? null);
         setUnbanRequests(snap.unbanRequests ?? []);
+        setChatSettings(snap.chatSettings ?? null);
+        setShieldMode(snap.shieldMode ?? null);
         setStatus(snap.status);
         setAuth(snap.auth);
         setCountNotices(snap.optionalCountNotices ?? defaultOptionalNotices());
@@ -770,6 +777,12 @@ export function App() {
           unbanQueue={{
             requests: unbanRequests,
             canResolve: twitchOn && canManageUnbanRequests(auth.scopes),
+          }}
+          modSettings={{
+            settings: chatSettings,
+            shield: shieldMode,
+            canManageSettings: twitchOn && canManageChatSettings(auth.scopes),
+            canManageShield: twitchOn && canManageShieldMode(auth.scopes),
           }}
         />
       ) : shownView === "stream" ? (

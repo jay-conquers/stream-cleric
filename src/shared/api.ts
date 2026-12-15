@@ -1,4 +1,5 @@
 import type { ChatOverlayFile, ChatOverlayStyle } from "./chat-overlay";
+import type { ChatSettingsPatch } from "./chat-settings";
 import type { ObsConnectionPublic } from "./obs-connection";
 import type { LayoutWidget, OverlayCanvasPatch, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "./overlay-layout";
 import type { PackageConfirmView } from "./widget-package";
@@ -82,6 +83,12 @@ export interface StreamClericApi {
   refreshUnbanRequests(): Promise<void>;
   /** Approve or deny one pending Twitch unban request, with an optional note to the requester. */
   resolveUnbanRequest(requestId: string, decision: "approved" | "denied", resolutionText?: string): Promise<void>;
+  /** Re-read the Twitch chat settings and Shield Mode status from Helix. */
+  refreshChatSettings(): Promise<void>;
+  /** Save Twitch chat settings; the app reads them back before showing them. */
+  updateChatSettings(patch: ChatSettingsPatch): Promise<void>;
+  /** Turn Twitch Shield Mode on or off; the app reads the status back. */
+  setShieldMode(active: boolean): Promise<void>;
   mentions(query: string): Promise<MentionRoster>;
   searchCategories(query: string, platform?: "twitch" | "kick"): Promise<CategoryHit[]>;
   updateStream(update: StreamUpdate): Promise<StreamInfo>;

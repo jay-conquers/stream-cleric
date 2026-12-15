@@ -12,6 +12,7 @@ import {
   modActionFromUnbanResolution,
   modActionFromWarningAcknowledge,
   modActionFromWarningSend,
+  shieldModeFromEvent,
   unbanRequestFromCreate,
   unbanResolutionFromEvent,
 } from "../../shared/parsers/eventsub-events";
@@ -22,6 +23,7 @@ import { hypeTrainView, noteHypeBegin, noteHypeEnd, noteHypeProgress, type HypeT
 import { redactError } from "../../shared/redact";
 import type { ChatMessage, ModAction } from "../../shared/types";
 import type { UnbanRequest } from "../../shared/unban-requests";
+import { SHIELD_MODE_MANAGE_SCOPE, SHIELD_MODE_READ_SCOPE } from "../../shared/chat-settings";
 import { EventSubSocket } from "./eventsub-socket";
 
 /**
@@ -61,6 +63,8 @@ export class NoticeSocket {
       onUnbanRequest?: (request: UnbanRequest) => void;
       /** A resolution removes the row; the mod action is the log's row for a moderator's decision, null for a withdrawal. */
       onUnbanRequestResolved?: (resolution: { id: string; status: string }, action: ModAction | null) => void;
+      /** Shield Mode flipped somewhere: who did it and when, so the pane's read stays honest. */
+      onShieldMode?: (update: { active: boolean; moderatorName: string; at: number }) => void;
       /** Fires once a welcome's subscriptions are in, so the runtime can seed Helix-backed state like the unban queue. */
       onSubscribed?: () => void;
       onChannelUpdate?: (update: { title: string; category: string }) => void;
@@ -165,6 +169,11 @@ export class NoticeSocket {
     if (type === "channel.unban_request.resolve") {
       const resolution = unbanResolutionFromEvent(body);
       if (resolution) this.deps.onUnbanRequestResolved?.(resolution, modActionFromUnbanResolution(body));
+      return;
+    }
+    if (type === "channel.shield_mode.begin" || type === "channel.shield_mode.end") {
+      const update = shieldModeFromEvent(body, type);
+      if (update) this.deps.onShieldMode?.(update);
       return;
     }
     if (type === "channel.follow") {
@@ -385,6 +394,24 @@ export class NoticeSocket {
         { broadcaster_user_id: broadcasterId },
         sessionId,
         "Twitch did not subscribe to stream end. Other notices keep working.",
+      );
+    }
+    // Shield Mode topics take the read or the manage shield scope; the
+    // manage scope is the one current logins carry.
+    if (granted.has(SHIELD_MODE_READ_SCOPE) || granted.has(SHIELD_MODE_MANAGE_SCOPE)) {
+      await this.trySubscribe(
+        "channel.shield_mode.begin",
+        "1",
+        { broadcaster_user_id: broadcasterId, moderator_user_id: auth.userId },
+        sessionId,
+        "Log in again to grant moderator:manage:shield_mode so Shield Mode changes can arrive.",
+      );
+      await this.trySubscribe(
+        "channel.shield_mode.end",
+        "1",
+        { broadcaster_user_id: broadcasterId, moderator_user_id: auth.userId },
+        sessionId,
+        "Log in again to grant moderator:manage:shield_mode so Shield Mode changes can arrive.",
       );
     }
     this.deps.onSubscribed?.();

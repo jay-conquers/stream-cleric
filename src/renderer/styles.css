@@ -524,7 +524,7 @@ img { max-width: 100%; }
 .unban-queue header { display: flex; gap: 12px; align-items: baseline; }
 .unban-queue h2 { margin: 0; font-size: 13px; letter-spacing: 0.04em; }
 .unban-queue .private-tag { color: var(--private); font-size: 11px; font-weight: 800; }
-.unban-refresh { margin-left: auto; }
+.pane-refresh { margin-left: auto; }
 .unban-queue ol { list-style: none; margin: 6px 0 0; padding: 0; }
 .unban-entry {
   margin: 6px 0;
@@ -540,6 +540,26 @@ img { max-width: 100%; }
 .unban-actions, .unban-confirm { margin-top: 6px; }
 .unban-actions { display: flex; gap: 4px; }
 .mod-confirm-actions { display: flex; gap: 4px; }
+.shield-mode, .chat-settings {
+  border-top: 1px solid var(--gold-line);
+  background: var(--mod-bg);
+  padding: 8px 14px 10px;
+}
+.shield-mode header, .chat-settings header { display: flex; gap: 12px; align-items: baseline; }
+.shield-mode h2, .chat-settings h2 { margin: 0; font-size: 13px; letter-spacing: 0.04em; }
+.shield-mode .private-tag, .chat-settings .private-tag { color: var(--private); font-size: 11px; font-weight: 800; }
+.shield-mode.shield-on { border-left: 3px solid var(--danger); }
+.shield-activate { margin-top: 6px; font-weight: 700; }
+.chat-settings .settings-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0;
+  font-size: 13px;
+}
+.chat-settings .settings-number { width: 76px; }
+.chat-settings .settings-unit { color: var(--muted); font-size: 12px; }
+.chat-settings .settings-save { display: flex; gap: 10px; align-items: baseline; margin-top: 8px; }
 .msg.notice-sub, .msg.notice-resub, .msg.notice-subgift, .msg.notice-membership, .msg.notice-gifted-membership { box-shadow: inset 3px 0 0 var(--stripe-sub); }
 .msg.notice-raid { box-shadow: inset 3px 0 0 var(--stripe-raid); }
 .msg.notice-cheer, .msg.notice-superchat, .msg.notice-supersticker { box-shadow: inset 3px 0 0 var(--gold); }
