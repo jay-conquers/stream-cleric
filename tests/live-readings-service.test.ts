@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FOLLOWER_REFRESH_MS } from "../src/shared/live-feed";
 import type { AuthState, ConnectionStatus, StreamInfo } from "../src/shared/types";
 import { LiveReadingsService, type LiveReadingsDeps } from "../src/main/live-readings-service";
+import type { ObsStreamSample } from "../src/shared/obs-connection";
 
 const LOGGED_OUT: AuthState = {
   loggedIn: false,
@@ -210,5 +211,47 @@ describe("live readings", () => {
     expect(onLive).toHaveBeenCalledTimes(1);
     expect(service.obs()).toEqual({ streaming: true, recording: false });
     expect(service.flags().obs).toEqual({ streaming: true, recording: false });
+  });
+});
+
+describe("obs stream health", () => {
+  const sample = (patch: Partial<ObsStreamSample> = {}): ObsStreamSample => ({
+    at: 1_000,
+    active: true,
+    reconnecting: false,
+    durationMs: 60_000,
+    bytes: 0,
+    skippedFrames: 10,
+    totalFrames: 1_800,
+    ...patch,
+  });
+
+  it("derives a smoothed bitrate from byte deltas between samples", () => {
+    const { service } = harness();
+    expect(service.noteObsHealth(sample())).toBe(true);
+    expect(service.obsHealth()).toMatchObject({ streaming: true, bitrateKbps: null, durationMs: 60_000 });
+    // 3,750,000 bytes in 5s is exactly 6,000 kbps; the first computed read is the raw rate.
+    expect(service.noteObsHealth(sample({ at: 6_000, bytes: 3_750_000, durationMs: 65_000 }))).toBe(true);
+    expect(service.obsHealth()?.bitrateKbps).toBe(6000);
+    // The same rate again holds the smoothed read steady.
+    service.noteObsHealth(sample({ at: 11_000, bytes: 7_500_000, durationMs: 70_000 }));
+    expect(service.obsHealth()?.bitrateKbps).toBe(6000);
+  });
+
+  it("goes quiet while idle and clears when the socket drops", () => {
+    const { service } = harness();
+    service.noteObsHealth(sample());
+    expect(service.noteObsHealth(sample({ at: 6_000, active: false, durationMs: null }))).toBe(true);
+    expect(service.obsHealth()).toMatchObject({ streaming: false, bitrateKbps: null, durationMs: null });
+    expect(service.noteObsHealth(null)).toBe(true);
+    expect(service.obsHealth()).toBeNull();
+    expect(service.noteObsHealth(null)).toBe(false);
+  });
+
+  it("restarts the bitrate read when the byte counter goes backwards", () => {
+    const { service } = harness();
+    service.noteObsHealth(sample({ bytes: 5_000_000 }));
+    service.noteObsHealth(sample({ at: 6_000, bytes: 1_000 }));
+    expect(service.obsHealth()?.bitrateKbps).toBeNull();
   });
 });

@@ -59,6 +59,7 @@
   "dashboardLayout": {
     "order": [
       "tonight",
+      "stream-health",
       "readiness",
       "mod-log",
       "stream-info",

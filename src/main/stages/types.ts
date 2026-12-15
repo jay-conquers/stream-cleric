@@ -43,6 +43,8 @@ export interface AppContext {
   emoteForOverlay?: (url: string) => string | null;
   /** OBS stream and record status. Null when the socket is down. */
   noteObsOutput?: (output: { streaming: boolean; recording: boolean } | null) => void;
+  /** OBS stream-status counters for the health panel. Null when the socket is down. */
+  noteObsStreamHealth?: (sample: import("../../shared/obs-connection").ObsStreamSample | null) => void;
   /** A fact the live snapshot can use. Ignored until the chat stage is listening. */
   noteLive?: (fact: LiveFact) => void;
   /** The chat stage receives facts from polls and events that already ran. */

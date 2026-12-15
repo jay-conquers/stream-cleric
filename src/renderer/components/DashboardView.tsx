@@ -14,6 +14,7 @@ import {
   type DashboardLayoutSettings,
   type DashboardPanelId,
 } from "../../shared/dashboard";
+import type { ObsStreamHealth } from "../../shared/obs-connection";
 import type { DeskView } from "../../shared/desk-tabs";
 import type { PollDraft, PollScreen } from "../../shared/polls";
 import { plainIpcError } from "../../shared/ipc-error";
@@ -26,6 +27,7 @@ import { EventsPanel } from "./EventsPanel";
 import { ModAttentionPanel } from "./ModAttentionPanel";
 import { QuickPollPanel } from "./QuickPollPanel";
 import { SetupGuide } from "./SetupGuide";
+import { StreamHealthPanel } from "./StreamHealthPanel";
 import { StreamInfoCards } from "./StreamInfoCards";
 import { TonightStrip } from "./TonightStrip";
 import type { KickStreamContext, YoutubeStreamContext } from "./StreamInfoView";
@@ -68,6 +70,7 @@ export function DashboardView({
   onLayoutChange,
   modLog,
   onOpenModLog,
+  obsHealth,
   polls,
   onPollStart,
   onPollEnd,
@@ -101,6 +104,8 @@ export function DashboardView({
     youtubeConnected: boolean;
   };
   onOpenModLog: () => void;
+  /** OBS stream health. Null while OBS is not connected — the health panel then renders nothing. */
+  obsHealth: ObsStreamHealth | null;
   polls: PollScreen | null;
   onPollStart: (draft: PollDraft) => Promise<void>;
   onPollEnd: () => Promise<void>;
@@ -157,6 +162,7 @@ export function DashboardView({
   }
 
   const panelNodes: Record<DashboardPanelId, ReactNode> = {
+    "stream-health": obsHealth ? <StreamHealthPanel health={obsHealth} /> : null,
     tonight: (
       <TonightStrip
         status={status}
@@ -324,7 +330,7 @@ export function DashboardView({
                     ↓
                   </button>
                 </div>
-                {panelNodes[id]}
+                {panelNodes[id] ?? <p className="dashboard-note">Not showing right now — OBS is not connected.</p>}
               </div>
             ))}
           </>

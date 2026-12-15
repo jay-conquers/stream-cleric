@@ -1,5 +1,8 @@
-import { obsBackoffMs, obsHostAllowed, obsWebSocketUrl, type ObsConnectionFile, type ObsSceneInfo } from "../../shared/obs-connection";
+import { obsBackoffMs, obsHostAllowed, obsWebSocketUrl, type ObsConnectionFile, type ObsSceneInfo, type ObsStreamSample } from "../../shared/obs-connection";
 import { obsIdentify } from "./protocol";
+
+/** How often the stream status is re-read while connected, for the health counters. */
+const STREAM_STATUS_POLL_MS = 5000;
 
 /**
  * Outbound obs-websocket v5 client.
@@ -27,6 +30,8 @@ export interface ObsClientDeps {
   onStudio: (enabled: boolean) => void;
   onConnection: (connected: boolean) => void;
   onOutput?: (output: { streaming: boolean; recording: boolean } | null) => void;
+  /** Full stream-status counters from each GetStreamStatus reply. Null when the socket is down. */
+  onStreamHealth?: (sample: ObsStreamSample | null) => void;
   onNotice: (notice: string) => void;
   onRename: (sceneUuid: string, sceneName: string) => void;
   schedule?: (fn: () => void, ms: number) => { cancel: () => void };
@@ -46,6 +51,7 @@ export class ObsClient {
   private pending = new Map<string, string>();
   private socket: ObsWire | null = null;
   private timer: { cancel: () => void } | null = null;
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
   private password = "";
   private streaming: boolean | null = null;
   private recording: boolean | null = null;
@@ -141,6 +147,7 @@ export class ObsClient {
   private dropSocket(): void {
     const socket = this.socket;
     this.socket = null;
+    this.stopPoll();
     this.pending.clear();
     this.generation += 1;
     try {
@@ -184,6 +191,21 @@ export class ObsClient {
     this.request("GetCurrentProgramScene");
     this.request("GetStreamStatus");
     this.request("GetRecordStatus");
+    this.startPoll();
+  }
+
+  /** Stream state changes arrive as events, but the health counters only come with a reply — so ask again on a timer. */
+  private startPoll(): void {
+    this.stopPoll();
+    this.pollTimer = setInterval(() => {
+      if (this.connected && this.identified) this.request("GetStreamStatus");
+    }, STREAM_STATUS_POLL_MS);
+  }
+
+  private stopPoll(): void {
+    if (!this.pollTimer) return;
+    clearInterval(this.pollTimer);
+    this.pollTimer = null;
   }
 
   private request(requestType: string): void {
@@ -205,7 +227,10 @@ export class ObsClient {
       this.noteScenes(readScenes(body.scenes));
       this.noteProgram(programScene(body), false);
     } else if (requestType === "GetCurrentProgramScene") this.noteProgram(programScene(body), false);
-    else if (requestType === "GetStreamStatus" && outputAnswered(body)) this.noteStream(outputLive(body));
+    else if (requestType === "GetStreamStatus" && outputAnswered(body)) {
+      this.noteStream(outputLive(body));
+      this.noteStreamHealth(body);
+    }
     else if (requestType === "GetRecordStatus" && outputAnswered(body)) this.noteRecord(outputLive(body));
   }
 
@@ -277,6 +302,23 @@ export class ObsClient {
     this.streaming = null;
     this.recording = null;
     this.deps.onOutput?.(null);
+    this.deps.onStreamHealth?.(null);
+  }
+
+  /** Keep the whole stream status this time — duration, bytes, skipped frames — not just the live flag. */
+  private noteStreamHealth(body: Record<string, unknown>): void {
+    if (!this.deps.onStreamHealth) return;
+    const number = (value: unknown): number | null =>
+      typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+    this.deps.onStreamHealth({
+      at: Date.now(),
+      active: outputLive(body),
+      reconnecting: body.outputReconnecting === true,
+      durationMs: number(body.outputDuration),
+      bytes: number(body.outputBytes),
+      skippedFrames: number(body.outputSkippedFrames),
+      totalFrames: number(body.outputTotalFrames),
+    });
   }
 
   private noteProgram(scene: ObsProgramScene | null, fromEvent: boolean): void {

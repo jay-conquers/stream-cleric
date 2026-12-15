@@ -10,12 +10,14 @@ import {
   defaultDashboardLayout,
   formatDuration,
   formatRelativeTime,
+  formatBitrate,
   modAttention,
   moveDashboardPanel,
   parseDashboardLayout,
   readinessSummary,
   recentEvents,
   resolveDashboardOrder,
+  streamHealthView,
   setDashboardPanelShown,
   tonightStats,
   visibleDashboardPanels,
@@ -25,6 +27,8 @@ import { overlayEndpoint } from "../src/shared/overlay-address";
 import type { PollScreen } from "../src/shared/polls";
 import { EventsPanel } from "../src/renderer/components/EventsPanel";
 import { ModAttentionPanel } from "../src/renderer/components/ModAttentionPanel";
+import { StreamHealthPanel } from "../src/renderer/components/StreamHealthPanel";
+import type { ObsStreamHealth } from "../src/shared/obs-connection";
 import { QuickPollPanel } from "../src/renderer/components/QuickPollPanel";
 import { SetupGuide } from "../src/renderer/components/SetupGuide";
 import { StreamInfoCards } from "../src/renderer/components/StreamInfoCards";
@@ -400,7 +404,7 @@ describe("quick poll panel", () => {
 });
 
 describe("dashboard layout", () => {
-  const DEFAULT_ORDER = ["tonight", "readiness", "mod-log", "stream-info", "events", "quick-poll"];
+  const DEFAULT_ORDER = ["tonight", "stream-health", "readiness", "mod-log", "stream-info", "events", "quick-poll"];
 
   it("defaults to the registry order with every panel shown", () => {
     expect(DASHBOARD_PANELS.map((panel) => panel.id)).toEqual(DEFAULT_ORDER);
@@ -418,7 +422,7 @@ describe("dashboard layout", () => {
   it("drops saved ids the registry no longer knows, and duplicates", () => {
     const parsed = parseDashboardLayout({ order: ["events", "gone", "events", "tonight"], hidden: ["gone", "events"] });
     expect(parsed).toEqual({ order: ["events", "tonight"], hidden: ["events"] });
-    expect(visibleDashboardPanels(parsed)).toEqual(["tonight", "readiness", "mod-log", "stream-info", "quick-poll"]);
+    expect(visibleDashboardPanels(parsed)).toEqual(["tonight", "stream-health", "readiness", "mod-log", "stream-info", "quick-poll"]);
   });
 
   it("slots panels missing from an older save into their default place", () => {
@@ -428,12 +432,12 @@ describe("dashboard layout", () => {
 
   it("keeps the streamer's order and fills the gaps around it", () => {
     const saved = { order: ["quick-poll", "tonight"], hidden: [] as string[] };
-    expect(resolveDashboardOrder(saved)).toEqual(["quick-poll", "tonight", "readiness", "mod-log", "stream-info", "events"]);
+    expect(resolveDashboardOrder(saved)).toEqual(["quick-poll", "tonight", "stream-health", "readiness", "mod-log", "stream-info", "events"]);
   });
 
   it("hides and re-shows a panel without disturbing the order", () => {
     const hidden = setDashboardPanelShown(undefined, "events", false);
-    expect(visibleDashboardPanels(hidden)).toEqual(["tonight", "readiness", "mod-log", "stream-info", "quick-poll"]);
+    expect(visibleDashboardPanels(hidden)).toEqual(["tonight", "stream-health", "readiness", "mod-log", "stream-info", "quick-poll"]);
     expect(dashboardPanelShown(hidden, "events")).toBe(false);
     expect(dashboardPanelShown(hidden, "tonight")).toBe(true);
     expect(visibleDashboardPanels(setDashboardPanelShown(hidden, "events", true))).toEqual(DEFAULT_ORDER);
@@ -442,8 +446,8 @@ describe("dashboard layout", () => {
 
   it("moves a panel one step at a time and stops at the ends", () => {
     const moved = moveDashboardPanel(undefined, "events", -1);
-    expect(moved.order).toEqual(["tonight", "readiness", "mod-log", "events", "stream-info", "quick-poll"]);
-    expect(moveDashboardPanel(moved, "events", -1).order).toEqual(["tonight", "readiness", "events", "mod-log", "stream-info", "quick-poll"]);
+    expect(moved.order).toEqual(["tonight", "stream-health", "readiness", "mod-log", "events", "stream-info", "quick-poll"]);
+    expect(moveDashboardPanel(moved, "events", -1).order).toEqual(["tonight", "stream-health", "readiness", "events", "mod-log", "stream-info", "quick-poll"]);
     expect(moveDashboardPanel(undefined, "tonight", -1).order).toEqual(DEFAULT_ORDER);
     expect(moveDashboardPanel(undefined, "quick-poll", 1).order).toEqual(DEFAULT_ORDER);
     expect(moveDashboardPanel(undefined, "gone", 1).order).toEqual(DEFAULT_ORDER);
@@ -451,7 +455,7 @@ describe("dashboard layout", () => {
 
   it("keeps hidden panels hidden after a move", () => {
     const layout = moveDashboardPanel(setDashboardPanelShown(undefined, "events", false), "quick-poll", -1);
-    expect(visibleDashboardPanels(layout)).toEqual(["tonight", "readiness", "mod-log", "stream-info", "quick-poll"]);
+    expect(visibleDashboardPanels(layout)).toEqual(["tonight", "stream-health", "readiness", "mod-log", "stream-info", "quick-poll"]);
   });
 
   it("treats an omitted patch as keep and a provided one as replace", () => {
@@ -529,5 +533,54 @@ describe("mod attention panel", () => {
       }),
     );
     expect(html).toContain("Log in again to record Twitch timeouts and bans.");
+  });
+});
+
+describe("stream health panel", () => {
+  const health = (patch: Partial<ObsStreamHealth> = {}): ObsStreamHealth => ({
+    at: 1_700_000_000_000,
+    streaming: true,
+    reconnecting: false,
+    durationMs: 3_661_000,
+    bitrateKbps: 6013,
+    skippedFrames: 120,
+    totalFrames: 108_000,
+    ...patch,
+  });
+
+  it("reads bitrate plainly and rounds it for display", () => {
+    expect(streamHealthView(health()).bitrateKbps).toBe(6010);
+    expect(streamHealthView(health()).bitrateRead).toBe("Good");
+    expect(streamHealthView(health({ bitrateKbps: 1500 })).bitrateRead).toBe("Low");
+    expect(streamHealthView(health({ bitrateKbps: 500 })).bitrateRead).toBe("Very low");
+    expect(streamHealthView(health({ bitrateKbps: null })).bitrateRead).toBe("");
+    expect(formatBitrate(6010)).toBe("6,010 kbps");
+    expect(formatBitrate(null)).toBe("—");
+  });
+
+  it("computes the skipped share only when both counts exist", () => {
+    expect(streamHealthView(health()).skippedPct).toBeCloseTo(0.111, 2);
+    expect(streamHealthView(health({ totalFrames: null })).skippedPct).toBeNull();
+    expect(streamHealthView(health({ totalFrames: 0 })).skippedPct).toBeNull();
+  });
+
+  it("renders the encoder numbers with the OBS label", () => {
+    const html = renderToStaticMarkup(createElement(StreamHealthPanel, { health: health() }));
+    expect(html).toContain("Stream health");
+    expect(html).toContain("Live");
+    expect(html).toContain("6,010 kbps");
+    expect(html).toContain("Good");
+    expect(html).toContain("Dropped frames (OBS)");
+    expect(html).toContain("120 (0.1%)");
+    expect(html).toContain("From your OBS output");
+  });
+
+  it("shows reconnecting and the connected-but-idle states", () => {
+    const reconnecting = renderToStaticMarkup(createElement(StreamHealthPanel, { health: health({ reconnecting: true }) }));
+    expect(reconnecting).toContain("Reconnecting");
+    const idle = renderToStaticMarkup(
+      createElement(StreamHealthPanel, { health: health({ streaming: false, durationMs: null, bitrateKbps: null }) }),
+    );
+    expect(idle).toContain("OBS is connected, but not streaming.");
   });
 });

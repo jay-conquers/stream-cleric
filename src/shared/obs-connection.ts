@@ -20,6 +20,56 @@ export interface ObsConnectionPublic {
   notice: string;
 }
 
+/** One GetStreamStatus reply, reduced to the counters stream health needs. */
+export interface ObsStreamSample {
+  /** When main received the reply (epoch ms). */
+  at: number;
+  active: boolean;
+  reconnecting: boolean;
+  /** OBS outputDuration, ms. Null when OBS did not report one. */
+  durationMs: number | null;
+  /** OBS outputBytes, cumulative for the current output. Null when unreported. */
+  bytes: number | null;
+  /** OBS outputSkippedFrames — frames the encoder dropped. Null when unreported. */
+  skippedFrames: number | null;
+  /** OBS outputTotalFrames. Null when unreported. */
+  totalFrames: number | null;
+}
+
+/** Stream health as the desk shows it: a sample plus the derived bitrate. */
+export interface ObsStreamHealth {
+  /** When main last computed this (epoch ms), so the panel can tick duration. */
+  at: number;
+  streaming: boolean;
+  reconnecting: boolean;
+  durationMs: number | null;
+  /** Smoothed encoder bitrate in kbps. Null until two byte samples exist, and while idle. */
+  bitrateKbps: number | null;
+  skippedFrames: number | null;
+  totalFrames: number | null;
+}
+
+/**
+ * One step of the bitrate read: kilobits per second from the byte delta
+ * between two samples (bytes × 8 / ms is numerically kbps), smoothed
+ * toward the previous read so the number does not jitter. Null until a
+ * second sample exists; a counter that goes backwards (a fresh output)
+ * restarts the read instead of showing a nonsense spike.
+ */
+export function nextObsBitrate(
+  prev: { at: number; bytes: number } | null,
+  sample: { at: number; bytes: number },
+  smoothed: number | null,
+): number | null {
+  if (!prev) return null;
+  const elapsed = sample.at - prev.at;
+  if (elapsed <= 0) return smoothed;
+  const delta = sample.bytes - prev.bytes;
+  if (delta < 0) return null;
+  const instant = (delta * 8) / elapsed;
+  return smoothed === null ? instant : smoothed + 0.4 * (instant - smoothed);
+}
+
 export interface ObsConnectionFile {
   host: string;
   port: number;

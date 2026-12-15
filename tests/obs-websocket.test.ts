@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatBus } from "../src/main/chat-bus";
 import { buildChatOverlayPage } from "../src/main/chat/page";
 import { DeskHost } from "../src/main/desk-host";
@@ -27,6 +27,7 @@ import {
   obsHostAllowed,
   obsWebSocketUrl,
   publicObsConnection,
+  type ObsStreamSample,
 } from "../src/shared/obs-connection";
 import {
   MAX_LAYOUTS,
@@ -841,3 +842,68 @@ async function start(
   await engine.start();
   return { dir, port, engine };
 }
+
+describe("obs stream health", () => {
+  it("keeps the full stream status, polls for more while connected, and clears it on close", () => {
+    vi.useFakeTimers();
+    try {
+      const samples: Array<ObsStreamSample | null> = [];
+      const sockets: FakeSocket[] = [];
+      const client = new ObsClient({
+        load: () => ({ host: "127.0.0.1", port: 4455, password: "", connect: true, allowRemote: false }),
+        open: () => {
+          const socket = new FakeSocket();
+          sockets.push(socket);
+          return socket;
+        },
+        onProgram: () => undefined,
+        onScenes: () => undefined,
+        onStudio: () => undefined,
+        onConnection: () => undefined,
+        onNotice: () => undefined,
+        onRename: () => undefined,
+        onStreamHealth: (sample) => samples.push(sample),
+      });
+      client.start();
+      const socket = sockets[0];
+      if (!socket) throw new Error("missing socket");
+      socket.receive({ op: 0, d: { rpcVersion: 1 } });
+      socket.receive({ op: 2, d: { negotiatedRpcVersion: 1 } });
+      const statusRequests = () => socket.sent.filter((message) => message.op === 5 && message.d?.requestType === "GetStreamStatus");
+      expect(statusRequests()).toHaveLength(1);
+      const first = statusRequests()[0];
+      socket.receive({
+        op: 6,
+        d: {
+          requestType: "GetStreamStatus",
+          requestId: first?.d?.requestId,
+          requestStatus: { result: true, code: 100 },
+          responseData: {
+            outputActive: true,
+            outputDuration: 3_661_000,
+            outputBytes: 2_700_000_000,
+            outputSkippedFrames: 120,
+            outputTotalFrames: 108_000,
+            outputReconnecting: false,
+          },
+        },
+      });
+      expect(samples.at(-1)).toMatchObject({
+        active: true,
+        durationMs: 3_661_000,
+        bytes: 2_700_000_000,
+        skippedFrames: 120,
+        totalFrames: 108_000,
+        reconnecting: false,
+      });
+      vi.advanceTimersByTime(5000);
+      expect(statusRequests()).toHaveLength(2);
+      expect(JSON.stringify(socket.sent)).not.toContain("SetCurrentProgramScene");
+      socket.close();
+      expect(samples.at(-1)).toBeNull();
+      client.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

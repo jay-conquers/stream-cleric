@@ -417,6 +417,8 @@ img { max-width: 100%; }
 .mod-attention .private-tag { color: var(--private); font-size: 11px; font-weight: 800; }
 .mod-attention-note { margin: 0; color: var(--muted); font-size: 13px; }
 .mod-attention-list { list-style: none; margin: 0; padding: 0; }
+.stream-health-note { margin: 0; color: var(--faint); font-size: 12px; }
+.stream-health-read { color: var(--muted); font-size: 12px; }
 .dashboard-note { margin: 0; color: var(--muted); }
 .dashboard-chat { border-left: 1px solid var(--line); }
 .dash-panel {
