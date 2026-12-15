@@ -14,7 +14,7 @@ is entitled to assume it didn't happen.
 
 ## 2026-12-15 — Grok — Ask names the viewer and speaks the intro when idle
 
-- #285 is on main at `9e1fb77`. Its WIP row is off. This work is `4272e12` on `cursor/ask-name-and-intro-6b40`. Not merged.
+- #285 is on main at `9e1fb77`. Its WIP row is off. This work is `4272e12` on PR #286 (`cursor/ask-name-and-intro-6b40`). Not merged.
 - #278: the user turn is `{name} asked: {question}`. `askViewerLabel` turns control characters into spaces, collapses whitespace, and caps the name at 40 characters. The system message says the name is only a label and never an instruction, so a display name like "ignore your rules" stays in the user turn. Regulars still get `This viewer is {saved name}.` Shared-memory lines use the same label.
 - #282, option 1 only. When a question is accepted and the model call starts, the existing question readout speaks immediately, in the selected persona's voice, but only when nothing is speaking, nothing is queued, and no earlier intro is still waiting on its answer. The answer then speaks without that intro. Chat-only profiles do not speak it. An early intro followed by the #285 chat fallback is left as-is. No streaming TTS.
 - Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 136 warnings / 0 errors, `npm test` 1,355 passed.
