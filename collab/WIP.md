@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Grok | `cursor/bump-0-32-0-51f5` | version strings, `CHANGELOG.md`, collab board | Bump Stream Cleric to 0.32.0. No tag, no release. README download links stay on v0.31.1 | 2026-12-15 |
