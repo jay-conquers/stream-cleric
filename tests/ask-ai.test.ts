@@ -22,8 +22,12 @@ import {
   memorySlice,
   ASK_PROMPT_MAX,
   askUsesSpeechCard,
+  characterEngineStillNeeded,
   newAskProfile,
+  normalizeAskCharacterPitch,
+  normalizeAskCharacterVoice,
   normalizeAskFile,
+  resolveAskCharacterVoice,
   noteSpend,
   planFallbackChat,
   planOutput,
@@ -934,5 +938,52 @@ describe("Ask personas", () => {
     expect(answerOpening(joke)).toBe("Once there was a dragon.");
     expect(system).not.toContain("Cranky");
     expect(system).not.toContain("Tell a short joke.");
+  });
+});
+
+describe("ask character voices", () => {
+  it("loads a version 1 file with no voice fields the same way, and follows Speech", () => {
+    const read = normalizeAskFile({
+      v: 1,
+      profiles: [{
+        id: "ask",
+        command: "ask",
+        persona: "You are the evening co-host.",
+        model: "grok-4",
+        piperVoice: "studio-voice",
+      }],
+    });
+    expect(read.status).toBe("ready");
+    if (read.status !== "ready") return;
+    const persona = read.file.profiles[0]?.personas[0];
+    expect(persona).toMatchObject({
+      name: "Jeeves",
+      prompt: "You are the evening co-host.",
+      voice: "studio-voice",
+      voiceModel: "",
+      characterVoice: "",
+      characterPitch: null,
+    });
+    expect(resolveAskCharacterVoice(persona!, { characterVoice: "", characterPitch: 0 })).toEqual({ voiceId: "", pitch: 0 });
+    expect(resolveAskCharacterVoice(persona!, { characterVoice: "Narrator", characterPitch: 4 })).toEqual({ voiceId: "Narrator", pitch: 4 });
+    const kept = normalizeAskFile({
+      v: 1,
+      profiles: [{
+        id: "ask",
+        personas: [{ id: "jeeves", name: "Jeeves", prompt: "Hello.", characterVoice: "-", characterPitch: 0 }, { id: "host", name: "Host", prompt: "Hi.", characterVoice: "Robot", characterPitch: 99 }],
+      }],
+    });
+    if (kept.status !== "ready") return;
+    expect(kept.file.profiles[0]?.personas[0]).toMatchObject({ characterVoice: "-", characterPitch: 0 });
+    expect(kept.file.profiles[0]?.personas[1]).toMatchObject({ characterVoice: "Robot", characterPitch: 12 });
+    expect(resolveAskCharacterVoice(kept.file.profiles[0]!.personas[0]!, { characterVoice: "Narrator", characterPitch: 4 })).toEqual({ voiceId: "", pitch: 0 });
+    expect(resolveAskCharacterVoice(kept.file.profiles[0]!.personas[1]!, { characterVoice: "Narrator", characterPitch: 4 })).toEqual({ voiceId: "Robot", pitch: 12 });
+    expect(resolveAskCharacterVoice({ characterVoice: "Robot", characterPitch: null }, { characterVoice: "Narrator", characterPitch: -2 })).toEqual({ voiceId: "Robot", pitch: -2 });
+    expect(normalizeAskCharacterVoice("../outside")).toBe("");
+    expect(normalizeAskCharacterPitch("nope")).toBeNull();
+    expect(characterEngineStillNeeded("Narrator", [])).toBe(true);
+    expect(characterEngineStillNeeded("", ["Robot"])).toBe(true);
+    expect(characterEngineStillNeeded("", ["", "-"])).toBe(false);
+    expect(characterEngineStillNeeded("", [])).toBe(false);
   });
 });

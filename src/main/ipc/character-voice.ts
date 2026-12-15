@@ -49,16 +49,45 @@ function isOp(value: unknown): value is CharacterVoiceOp {
   return typeof value === "string" && (OPS as readonly string[]).includes(value);
 }
 
-/** Hear it sends a voice id and a pitch. It does not send a file path. */
-function previewRequest(payload: unknown): { voiceId: string; pitch: number; text: string } {
+/**
+ * Hear it sends a voice id and a pitch. The voice id is not a file path.
+ * An Ask character may also send its speaker name and its own voice file.
+ */
+function previewRequest(payload: unknown): { voiceId: string; pitch: number; text: string; voice: string; modelPath: string } {
   const row = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
   if (row.voiceId != null && typeof row.voiceId !== "string") throw new Error("That character voice is not available.");
   if (row.pitch != null && (typeof row.pitch !== "number" || !Number.isFinite(row.pitch))) throw new Error("That pitch is not available.");
   if (row.text != null && typeof row.text !== "string") throw new Error("That sample is not available.");
   const raw = typeof row.voiceId === "string" ? row.voiceId.trim().replace(/\\/g, "/").replace(/^\/+/, "") : "";
-  const voiceId = normalizeCharacterVoiceId(raw);
-  if (raw !== voiceId) throw new Error("That character voice is not available.");
+  const voiceId = raw === "-" ? "" : normalizeCharacterVoiceId(raw);
+  if (raw !== "-" && raw !== voiceId) throw new Error("That character voice is not available.");
   const text = typeof row.text === "string" ? row.text : "";
   if (text.length > 500) throw new Error("That sample is too long.");
-  return { voiceId, pitch: normalizeCharacterPitch(row.pitch), text };
+  return {
+    voiceId,
+    pitch: normalizeCharacterPitch(row.pitch),
+    text,
+    voice: previewSpeaker(row.voice),
+    modelPath: previewModel(row.modelPath),
+  };
+}
+
+function previewSpeaker(value: unknown): string {
+  if (value == null || value === "") return "";
+  if (typeof value !== "string") throw new Error("That voice is not available.");
+  const text = value.trim();
+  if (!text) return "";
+  if (text.length > 80 || text.includes("\0") || /[\r\n]/.test(text) || text.includes("/") || text.includes("\\")) {
+    throw new Error("That voice is not available.");
+  }
+  return text;
+}
+
+function previewModel(value: unknown): string {
+  if (value == null || value === "") return "";
+  if (typeof value !== "string") throw new Error("That voice file is not available.");
+  const text = value.trim();
+  if (!text) return "";
+  if (text.length > 300 || text.includes("\0")) throw new Error("That voice file is not available.");
+  return text;
 }

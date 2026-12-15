@@ -39,6 +39,7 @@ import {
   type AskFileRead,
   type AskMemory,
   type AskPending,
+  type AskPersona,
   type AskProfile,
   type AskRecallFile,
   type AskSpeechPlan,
@@ -47,6 +48,7 @@ import {
 } from "../shared/ask-ai";
 import { readAskImport, type AskImportPreview } from "../shared/ask-import";
 import { ASK_KEY_MISSING, ASK_KEY_REFUSED, ASK_REFUSAL, ASK_VOICE_MISSING, type AskImportView, type AskScreen } from "../shared/ask-desk";
+import { CHARACTER_VOICE_MISSING_NOTE } from "../shared/character-voice";
 import { type AskQuestionCard, type AskSeam } from "./ask-board";
 import { callAskWebhook, type AskWebhookCall, type AskWebhookResult } from "./ask-webhook";
 import { ensurePrivateDir, readJson, tightenFile, writePrivateJson } from "../shared/private-file";
@@ -68,6 +70,10 @@ export interface AskClip {
   modelPath: string;
   cardX: number;
   cardY: number;
+  /** Empty follows the Speech page. "-" forces the plain voice. */
+  characterVoice: string;
+  /** Null follows the Speech page pitch. */
+  characterPitch: number | null;
 }
 
 export interface AskFetchResult {
@@ -84,7 +90,15 @@ export interface AskServiceDeps {
   blockedWords: () => readonly string[];
   voices: () => readonly string[];
   fetchCompletion: (input: { url: string; apiKey: string; body: Record<string, unknown>; timeoutMs: number }) => Promise<AskFetchResult>;
-  speech: { speak: (clips: AskClip[], onDone: () => void) => void };
+  speech: {
+    speak: (clips: AskClip[], onDone: () => void) => void;
+    /** Starts the helper while the answer is generated, when this character has a voice. */
+    warmCharacterVoice?: (persona: AskPersona) => void;
+  };
+  /** Voice ids in the folder. Null means the list is unknown, so a missing file is not guessed. */
+  characterVoices?: () => readonly string[] | null;
+  /** After ask.json is written. The desk stops the helper when nothing still uses a character voice. */
+  onProfiles?: (profiles: readonly AskProfile[]) => void;
   chat: { post: (text: string, platform: string) => Promise<void> };
   conflicts: (command: string) => { hooks: string[]; actions: string[] };
   /** MCP answerer. Absent in tests that only exercise the built-in provider. */
@@ -159,7 +173,7 @@ export class AskService {
       profile,
       keySaved: Boolean(this.keys[profile.id]),
       hookSaved: Boolean(this.hooks[profile.id]),
-      voiceNote: voiceNoteFor(profile, voices),
+      voiceNote: voiceNoteFor(profile, voices, this.deps.characterVoices?.() ?? null),
       recall: {
         exchanges: this.recall.profiles[profile.id]?.exchanges.length ?? 0,
         facts: [...(this.recall.profiles[profile.id]?.facts ?? [])],
@@ -324,6 +338,7 @@ export class AskService {
     if (next.status !== "ready") throw new Error(next.message);
     await this.enqueueWrite(() => writePrivateJson(this.askPath(), next.file));
     this.read = next;
+    this.deps.onProfiles?.(next.file.profiles);
   }
 
   private async writeKey(id: string, key: string): Promise<void> {
@@ -373,6 +388,7 @@ export class AskService {
         if (decision.speak) this.speakCanned(profile, decision.speak, line.platform, decision.personaId);
         return;
       }
+      if (profile.output !== "chat") this.deps.speech.warmCharacterVoice?.(decision.persona);
       void this.complete(profile, decision.pending, decision.question, this.deps.now());
       return;
     }
@@ -723,6 +739,8 @@ export class AskService {
       modelPath: resolved.voiceModel,
       cardX: profile.cardX,
       cardY: profile.cardY,
+      characterVoice: resolved.characterVoice,
+      characterPitch: resolved.characterPitch,
     }], () => undefined);
   }
 
@@ -746,6 +764,8 @@ export class AskService {
       modelPath: speech.modelPath,
       cardX: speech.cardX,
       cardY: speech.cardY,
+      characterVoice: speech.characterVoice,
+      characterPitch: speech.characterPitch,
     }], () => {
       this.busy = false;
       this.pumpSoon();
@@ -763,6 +783,8 @@ export class AskService {
       personaName: persona.name,
       voice: resolved.voice,
       modelPath: resolved.voiceModel,
+      characterVoice: resolved.characterVoice,
+      characterPitch: resolved.characterPitch,
     };
   }
 
@@ -927,14 +949,23 @@ function clipsFor(plan: AskSpeechPlan, platform: string, skipIntro: boolean): As
     modelPath: plan.modelPath,
     cardX: plan.cardX,
     cardY: plan.cardY,
+    characterVoice: plan.characterVoice,
+    characterPitch: plan.characterPitch,
   }));
 }
 
-function voiceNoteFor(profile: AskProfile, voices: readonly string[]): string {
-  const persona = askPersona(profile);
-  const resolved = resolveAskPersona(profile, persona);
-  if (!resolved.voice || resolved.voiceModel) return "";
-  return voices.includes(resolved.voice) ? "" : ASK_VOICE_MISSING;
+function voiceNoteFor(profile: AskProfile, voices: readonly string[], characterIds: readonly string[] | null): string {
+  const parts: string[] = [];
+  if (characterIds) {
+    const missing = profile.personas.some((persona) => {
+      const id = persona.characterVoice;
+      return id !== "" && id !== "-" && !characterIds.includes(id);
+    });
+    if (missing) parts.push(CHARACTER_VOICE_MISSING_NOTE);
+  }
+  const resolved = resolveAskPersona(profile, askPersona(profile));
+  if (resolved.voice && !resolved.voiceModel && !voices.includes(resolved.voice)) parts.push(ASK_VOICE_MISSING);
+  return parts.join(" ");
 }
 
 function viewOf(preview: AskImportPreview, names: { hooks: string[]; actions: string[] }): AskImportView {

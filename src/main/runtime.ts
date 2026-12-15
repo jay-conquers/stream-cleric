@@ -391,7 +391,7 @@ export class Runtime extends RuntimeBot {
     return this.overlaySpeech.characterVoices(op);
   }
 
-  previewCharacterVoice(input: { voiceId: string; pitch: number; text?: string }): Promise<TtsPanel> {
+  previewCharacterVoice(input: { voiceId: string; pitch: number; text?: string; voice?: string; modelPath?: string }): Promise<TtsPanel> {
     return this.overlaySpeech.previewCharacterVoice(input);
   }
 

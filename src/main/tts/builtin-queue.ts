@@ -19,6 +19,10 @@ export interface SpokenLine {
     modelPath?: string;
     cardX: number;
     cardY: number;
+    /** Empty follows the Speech page. "-" forces the plain voice. Omitted follows Speech. */
+    characterVoice?: string;
+    /** Null or omitted follows the Speech page pitch. */
+    characterPitch?: number | null;
     onDone?: () => void;
   };
   /** Spoken with the alert that already holds the playback lock. The speech card stays hidden. */

@@ -15,4 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Grok | cursor/speech-character-voice-7b0c | Speech page character voice: `src/renderer/components/TtsView.tsx`, `src/main/tts/builtin.ts`, `src/main/tts/builtin-queue.ts`, `src/main/stages/chat.ts`, `src/main/ipc/character-voice.ts`, preview op | PR 4 dropdown, pitch, Hear it, import, and plain-voice fallback | 2026-12-15 |
+| Grok | cursor/ask-character-voices-6d13 | Ask character voices: `src/shared/ask-ai.ts`, `src/main/ask-service.ts`, `src/main/tts/builtin.ts`, `src/main/stages/chat.ts`, `src/renderer/components/AskView.tsx`. Not the unsaved-changes bar (`cursor/unsaved-changes-bar-50b4`, PR #304). | PR 5 per-character voice, pitch, Hear it, missing-voice note, warm on accept, stop the helper only when nothing uses one | 2026-12-15 |

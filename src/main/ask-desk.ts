@@ -4,7 +4,7 @@
  * rules for the same command, and hands speech and chat back to the desk.
  */
 
-import type { AskChatLine } from "../shared/ask-ai";
+import type { AskChatLine, AskPersona } from "../shared/ask-ai";
 import type { ActionSayPlatform } from "../shared/action-say";
 import type { AskImportView, AskScreen } from "../shared/ask-desk";
 import type { ConfigGuard } from "../shared/config-guard";
@@ -20,6 +20,9 @@ interface AskOverlay {
   readTts(): { blockedWords: readonly string[] };
   ttsSpeakers(): readonly string[];
   speakAsk(clips: AskClip[], onDone: () => void): void;
+  characterVoiceIds(): readonly string[];
+  warmAskCharacter(persona: Pick<AskPersona, "characterVoice" | "characterPitch">): void;
+  stopCharacterEngineIfIdle(): void;
 }
 
 interface AskBot {
@@ -155,6 +158,10 @@ export class AskDesk {
         return [...speech, ...bot];
       },
       voices: () => this.deps.chat()?.ttsSpeakers() ?? [],
+      characterVoices: () => this.deps.chat()?.characterVoiceIds() ?? null,
+      onProfiles: () => {
+        this.deps.chat()?.stopCharacterEngineIfIdle();
+      },
       fetchCompletion: fetchChatCompletion,
       speech: {
         speak: (clips: AskClip[], onDone: () => void) => {
@@ -164,6 +171,9 @@ export class AskDesk {
             return;
           }
           chat.speakAsk(clips, onDone);
+        },
+        warmCharacterVoice: (persona) => {
+          this.deps.chat()?.warmAskCharacter(persona);
         },
       },
       chat: {

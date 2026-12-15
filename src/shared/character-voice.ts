@@ -90,6 +90,9 @@ export const CHARACTER_RIGHTS_NOTE = "Character voices are converted on your com
 /** Beside the dropdown until the engine and base models are ready. */
 export const CHARACTER_SETUP_HINT = "Set up character voices to use this.";
 
+/** A saved voice id whose file is no longer in the folder. The plain voice plays. */
+export const CHARACTER_VOICE_MISSING_NOTE = "That character voice file is not in your voices folder. The plain voice is used.";
+
 /** Hear it, while the helper process is still starting. */
 export const CHARACTER_STARTING_NOTE = "Starting the voice engine…";
 
