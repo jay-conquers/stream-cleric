@@ -14,7 +14,7 @@ is entitled to assume it didn't happen.
 
 ## 2026-12-15 — Grok — #276 merged, WIP board cleared
 
-- Jay merged PR #276 at `2086533`. Cleared the Rumble poller WIP row.
+- PR #277. Jay merged PR #276 at `2086533`. Cleared the Rumble poller WIP row.
 - Also cleared the Ask personas row. #274 is already on main at `c50543b`.
 
 ## 2026-12-15 — Grok — Rumble poller: no off-site redirects, 4 MB body cap
