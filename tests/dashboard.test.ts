@@ -10,6 +10,7 @@ import {
   defaultDashboardLayout,
   formatDuration,
   formatRelativeTime,
+  modAttention,
   moveDashboardPanel,
   parseDashboardLayout,
   readinessSummary,
@@ -23,11 +24,12 @@ import { DEFAULT_SETTINGS, mergeSettings } from "../src/main/settings";
 import { overlayEndpoint } from "../src/shared/overlay-address";
 import type { PollScreen } from "../src/shared/polls";
 import { EventsPanel } from "../src/renderer/components/EventsPanel";
+import { ModAttentionPanel } from "../src/renderer/components/ModAttentionPanel";
 import { QuickPollPanel } from "../src/renderer/components/QuickPollPanel";
 import { SetupGuide } from "../src/renderer/components/SetupGuide";
 import { StreamInfoCards } from "../src/renderer/components/StreamInfoCards";
 import { TonightStrip } from "../src/renderer/components/TonightStrip";
-import type { AuthState, ChatMessage, ConnectionStatus, StreamInfo } from "../src/shared/types";
+import type { AuthState, ChatMessage, ConnectionStatus, ModAction, StreamInfo } from "../src/shared/types";
 
 const AUTH_OUT: AuthState = { loggedIn: false, login: null, userId: null, scopes: [], missingScopes: [], clientIdSet: true };
 const AUTH_IN: AuthState = { loggedIn: true, login: "examplechannel", userId: "123", scopes: [], missingScopes: [], clientIdSet: true };
@@ -398,7 +400,7 @@ describe("quick poll panel", () => {
 });
 
 describe("dashboard layout", () => {
-  const DEFAULT_ORDER = ["tonight", "readiness", "stream-info", "events", "quick-poll"];
+  const DEFAULT_ORDER = ["tonight", "readiness", "mod-log", "stream-info", "events", "quick-poll"];
 
   it("defaults to the registry order with every panel shown", () => {
     expect(DASHBOARD_PANELS.map((panel) => panel.id)).toEqual(DEFAULT_ORDER);
@@ -416,7 +418,7 @@ describe("dashboard layout", () => {
   it("drops saved ids the registry no longer knows, and duplicates", () => {
     const parsed = parseDashboardLayout({ order: ["events", "gone", "events", "tonight"], hidden: ["gone", "events"] });
     expect(parsed).toEqual({ order: ["events", "tonight"], hidden: ["events"] });
-    expect(visibleDashboardPanels(parsed)).toEqual(["tonight", "readiness", "stream-info", "quick-poll"]);
+    expect(visibleDashboardPanels(parsed)).toEqual(["tonight", "readiness", "mod-log", "stream-info", "quick-poll"]);
   });
 
   it("slots panels missing from an older save into their default place", () => {
@@ -426,12 +428,12 @@ describe("dashboard layout", () => {
 
   it("keeps the streamer's order and fills the gaps around it", () => {
     const saved = { order: ["quick-poll", "tonight"], hidden: [] as string[] };
-    expect(resolveDashboardOrder(saved)).toEqual(["quick-poll", "tonight", "readiness", "stream-info", "events"]);
+    expect(resolveDashboardOrder(saved)).toEqual(["quick-poll", "tonight", "readiness", "mod-log", "stream-info", "events"]);
   });
 
   it("hides and re-shows a panel without disturbing the order", () => {
     const hidden = setDashboardPanelShown(undefined, "events", false);
-    expect(visibleDashboardPanels(hidden)).toEqual(["tonight", "readiness", "stream-info", "quick-poll"]);
+    expect(visibleDashboardPanels(hidden)).toEqual(["tonight", "readiness", "mod-log", "stream-info", "quick-poll"]);
     expect(dashboardPanelShown(hidden, "events")).toBe(false);
     expect(dashboardPanelShown(hidden, "tonight")).toBe(true);
     expect(visibleDashboardPanels(setDashboardPanelShown(hidden, "events", true))).toEqual(DEFAULT_ORDER);
@@ -440,8 +442,8 @@ describe("dashboard layout", () => {
 
   it("moves a panel one step at a time and stops at the ends", () => {
     const moved = moveDashboardPanel(undefined, "events", -1);
-    expect(moved.order).toEqual(["tonight", "readiness", "events", "stream-info", "quick-poll"]);
-    expect(moveDashboardPanel(moved, "events", -1).order).toEqual(["tonight", "events", "readiness", "stream-info", "quick-poll"]);
+    expect(moved.order).toEqual(["tonight", "readiness", "mod-log", "events", "stream-info", "quick-poll"]);
+    expect(moveDashboardPanel(moved, "events", -1).order).toEqual(["tonight", "readiness", "events", "mod-log", "stream-info", "quick-poll"]);
     expect(moveDashboardPanel(undefined, "tonight", -1).order).toEqual(DEFAULT_ORDER);
     expect(moveDashboardPanel(undefined, "quick-poll", 1).order).toEqual(DEFAULT_ORDER);
     expect(moveDashboardPanel(undefined, "gone", 1).order).toEqual(DEFAULT_ORDER);
@@ -449,7 +451,7 @@ describe("dashboard layout", () => {
 
   it("keeps hidden panels hidden after a move", () => {
     const layout = moveDashboardPanel(setDashboardPanelShown(undefined, "events", false), "quick-poll", -1);
-    expect(visibleDashboardPanels(layout)).toEqual(["tonight", "readiness", "stream-info", "quick-poll"]);
+    expect(visibleDashboardPanels(layout)).toEqual(["tonight", "readiness", "mod-log", "stream-info", "quick-poll"]);
   });
 
   it("treats an omitted patch as keep and a provided one as replace", () => {
@@ -467,5 +469,65 @@ describe("dashboard layout", () => {
     expect(saved.dashboardLayout).toEqual(layout);
     expect(mergeSettings(saved, {}).dashboardLayout).toEqual(layout);
     expect(mergeSettings(DEFAULT_SETTINGS, {}).dashboardLayout).toEqual(defaultDashboardLayout());
+  });
+});
+
+describe("mod attention panel", () => {
+  const act = (id: string, summary: string, platform: "twitch" | "youtube" = "twitch"): ModAction => ({
+    id,
+    platform,
+    channel: "examplechannel",
+    timestamp: 1_700_000_000_000 + Number(id.replace(/\D/g, "") || 0) * 60_000,
+    action: "timeout",
+    actor: "mod",
+    target: "viewer",
+    durationSeconds: 600,
+    reason: "",
+    summary,
+  });
+  const bundle = (actions: ModAction[], patch: Partial<{ enabled: boolean; twitchMissingReadScopes: boolean; youtubeConnected: boolean }> = {}) => ({
+    actions,
+    enabled: patch.enabled ?? true,
+    twitchMissingReadScopes: patch.twitchMissingReadScopes ?? false,
+    youtubeConnected: patch.youtubeConnected ?? false,
+  });
+
+  it("reads the log newest-first, bounded, with the total kept", () => {
+    const actions = [act("1", "first"), act("2", "second"), act("3", "third"), act("4", "fourth"), act("5", "fifth"), act("6", "sixth")];
+    const attention = modAttention(actions);
+    expect(attention.total).toBe(6);
+    expect(attention.recent.map((row) => row.summary)).toEqual(["sixth", "fifth", "fourth", "third", "second"]);
+    expect(modAttention(actions, 2).recent.map((row) => row.summary)).toEqual(["sixth", "fifth"]);
+    expect(modAttention([])).toEqual({ recent: [], total: 0 });
+  });
+
+  it("renders the newest actions with the private marker", () => {
+    const html = renderToStaticMarkup(
+      createElement(ModAttentionPanel, { modLog: bundle([act("1", "Timed out viewer for 10 minutes")]), onOpenModLog: () => undefined }),
+    );
+    expect(html).toContain("Mod attention");
+    expect(html).toContain("Private");
+    expect(html).toContain("Timed out viewer for 10 minutes");
+    expect(html).toContain("1 moderation action in the log.");
+    expect(html).toContain("Open mod log");
+  });
+
+  it("stays quiet when the log is empty or off", () => {
+    const empty = renderToStaticMarkup(createElement(ModAttentionPanel, { modLog: bundle([]), onOpenModLog: () => undefined }));
+    expect(empty).toContain("No moderation actions yet.");
+    const off = renderToStaticMarkup(
+      createElement(ModAttentionPanel, { modLog: bundle([act("1", "x")], { enabled: false }), onOpenModLog: () => undefined }),
+    );
+    expect(off).toContain("Mod log is off.");
+  });
+
+  it("shows the re-login note when Twitch read scopes are missing", () => {
+    const html = renderToStaticMarkup(
+      createElement(ModAttentionPanel, {
+        modLog: bundle([], { twitchMissingReadScopes: true }),
+        onOpenModLog: () => undefined,
+      }),
+    );
+    expect(html).toContain("Log in again to record Twitch timeouts and bans.");
   });
 });

@@ -19,10 +19,11 @@ import type { PollDraft, PollScreen } from "../../shared/polls";
 import { plainIpcError } from "../../shared/ipc-error";
 import { platformLabel } from "../../shared/platform/selection";
 import type { StreamEditRequest, StreamEditResult } from "../../shared/stream-edit";
-import type { AuthState, CategoryHit, ChatMessage, ConnectionStatus, StreamInfo } from "../../shared/types";
+import type { AuthState, CategoryHit, ChatMessage, ConnectionStatus, ModAction, StreamInfo } from "../../shared/types";
 import { api } from "../api";
 import { ChatFeed } from "./ChatFeed";
 import { EventsPanel } from "./EventsPanel";
+import { ModAttentionPanel } from "./ModAttentionPanel";
 import { QuickPollPanel } from "./QuickPollPanel";
 import { SetupGuide } from "./SetupGuide";
 import { StreamInfoCards } from "./StreamInfoCards";
@@ -65,6 +66,8 @@ export function DashboardView({
   onOpenView,
   layout,
   onLayoutChange,
+  modLog,
+  onOpenModLog,
   polls,
   onPollStart,
   onPollEnd,
@@ -90,6 +93,14 @@ export function DashboardView({
   onOpenView: (view: DeskView) => void;
   layout: DashboardLayoutSettings | undefined;
   onLayoutChange: (next: DashboardLayoutSettings) => void;
+  modLog: {
+    actions: ModAction[];
+    enabled: boolean;
+    enabledIds?: readonly string[];
+    twitchMissingReadScopes: boolean;
+    youtubeConnected: boolean;
+  };
+  onOpenModLog: () => void;
   polls: PollScreen | null;
   onPollStart: (draft: PollDraft) => Promise<void>;
   onPollEnd: () => Promise<void>;
@@ -222,6 +233,7 @@ export function DashboardView({
         ) : null}
       </section>
     ),
+    "mod-log": <ModAttentionPanel modLog={modLog} onOpenModLog={onOpenModLog} />,
     "stream-info": (
       <StreamInfoCards
         enabledIds={enabledIds}

@@ -1,4 +1,4 @@
-import type { AuthState, ChatMessage, ConnectionStatus, StreamInfo } from "./types";
+import type { AuthState, ChatMessage, ConnectionStatus, ModAction, StreamInfo } from "./types";
 import type { DeskView } from "./desk-tabs";
 import { platformLabel } from "./platform/selection";
 
@@ -217,7 +217,7 @@ export function formatRelativeTime(timestamp: number, now: number): string {
  * for existing users, and a saved id that no longer exists is dropped.
  */
 
-export type DashboardPanelId = "tonight" | "readiness" | "stream-info" | "events" | "quick-poll";
+export type DashboardPanelId = "tonight" | "readiness" | "mod-log" | "stream-info" | "events" | "quick-poll";
 
 export interface DashboardPanelDef {
   id: DashboardPanelId;
@@ -228,6 +228,7 @@ export interface DashboardPanelDef {
 export const DASHBOARD_PANELS: readonly DashboardPanelDef[] = [
   { id: "tonight", label: "Tonight" },
   { id: "readiness", label: "Readiness" },
+  { id: "mod-log", label: "Mod attention" },
   { id: "stream-info", label: "Stream info" },
   { id: "events", label: "Quick actions & events" },
   { id: "quick-poll", label: "Quick poll" },
@@ -361,6 +362,24 @@ export function moveDashboardPanel(
   const next = [...order];
   [next[index], next[swapWith]] = [next[swapWith], next[index]];
   return { order: next, hidden: parsed.hidden };
+}
+
+export interface ModAttention {
+  /** Newest first, at most `limit` rows. */
+  recent: ModAction[];
+  /** Actions in the log for the platforms shown. The log itself is bounded in main. */
+  total: number;
+}
+
+/**
+ * The mod attention panel's read of the private mod log: the newest few
+ * actions plus the log's size. The log arrives oldest-first. This is a
+ * glance at what moderation already did — no counts over time, no
+ * ranking of names, nothing that turns it into analytics.
+ */
+export function modAttention(actions: readonly ModAction[], limit = 5): ModAttention {
+  const take = Math.max(1, Math.floor(limit));
+  return { recent: actions.slice(Math.max(0, actions.length - take)).reverse(), total: actions.length };
 }
 
 export interface SetupStep {

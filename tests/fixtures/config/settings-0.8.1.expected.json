@@ -60,6 +60,7 @@
     "order": [
       "tonight",
       "readiness",
+      "mod-log",
       "stream-info",
       "events",
       "quick-poll"
