@@ -646,6 +646,7 @@ mystery = 1
     const kept = readAskImport({ config: "[askjeeves]\ncommand = askjeeves\n" });
     expect(kept.preview.profile.prefilter).toEqual(DEFAULT_PREFILTER);
     expect(kept.preview.profile.cannedLines).toEqual(DEFAULT_CANNED);
+    expect(kept.preview.profile.timeoutMs).toBe(30_000);
     expect(kept.preview.profile.piperVoice).toBe("");
     expect(kept.preview.profile.logEnabled).toBe(false);
     expect(kept.preview.optInWasOn).toBe(false);
