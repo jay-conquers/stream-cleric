@@ -842,6 +842,7 @@ export function App() {
           actions={actions}
           onToggleActions={toggleActions}
           onAlertsChange={setEventAlerts}
+          onOpenView={openView}
         />
       ) : (
         <div className="workspace">

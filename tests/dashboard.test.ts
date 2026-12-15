@@ -1,11 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { dashboardReadiness, formatDuration, readinessSummary, tonightStats } from "../src/shared/dashboard";
+import { dashboardReadiness, formatDuration, formatRelativeTime, readinessSummary, recentEvents, tonightStats } from "../src/shared/dashboard";
 import { overlayEndpoint } from "../src/shared/overlay-address";
+import { EventsPanel } from "../src/renderer/components/EventsPanel";
 import { StreamInfoCards } from "../src/renderer/components/StreamInfoCards";
 import { TonightStrip } from "../src/renderer/components/TonightStrip";
-import type { AuthState, ConnectionStatus, StreamInfo } from "../src/shared/types";
+import type { AuthState, ChatMessage, ConnectionStatus, StreamInfo } from "../src/shared/types";
 
 const AUTH_OUT: AuthState = { loggedIn: false, login: null, userId: null, scopes: [], missingScopes: [], clientIdSet: true };
 const AUTH_IN: AuthState = { loggedIn: true, login: "examplechannel", userId: "123", scopes: [], missingScopes: [], clientIdSet: true };
@@ -182,5 +183,73 @@ describe("tonight stats", () => {
     expect(html).toContain("342");
     expect(html).toContain("Run actions");
     expect(html).toContain("All alerts");
+  });
+});
+
+function chatLine(patch: Partial<ChatMessage>): ChatMessage {
+  return {
+    id: "m1",
+    platform: "twitch",
+    channel: "examplechannel",
+    username: "viewer",
+    displayName: "Viewer",
+    color: "",
+    badges: [],
+    segments: [],
+    plainText: "hello",
+    timestamp: 0,
+    kind: "chat",
+    ...patch,
+  } as ChatMessage;
+}
+
+describe("recent events feed", () => {
+  it("pulls notice lines out of the chat feed, newest first, and skips chat and deleted lines", () => {
+    const messages = [
+      chatLine({ id: "a", plainText: "just chatting", timestamp: 1_000 }),
+      chatLine({ id: "b", noticeKind: "follow", notice: "newfan followed.", timestamp: 2_000 }),
+      chatLine({ id: "c", noticeKind: "raid", notice: "raider brought 9 viewers.", timestamp: 3_000, deleted: true }),
+      chatLine({ id: "d", platform: "youtube", noticeKind: "superchat", notice: "A super chat arrived.", timestamp: 4_000 }),
+    ];
+    const events = recentEvents(messages);
+    expect(events.map((event) => event.id)).toEqual(["d", "b"]);
+    expect(events[0]).toMatchObject({ platform: "youtube", kind: "superchat", text: "A super chat arrived." });
+  });
+
+  it("bounds the feed to the limit, keeping the newest", () => {
+    const messages = Array.from({ length: 12 }, (_, index) =>
+      chatLine({ id: `e${index}`, noticeKind: "cheer", notice: `cheer ${index}`, timestamp: index }),
+    );
+    const events = recentEvents(messages, 8);
+    expect(events).toHaveLength(8);
+    expect(events[0].id).toBe("e11");
+    expect(events[7].id).toBe("e4");
+  });
+
+  it("formats relative times coarsely", () => {
+    const now = 10_000_000;
+    expect(formatRelativeTime(now - 10_000, now)).toBe("just now");
+    expect(formatRelativeTime(now - 5 * 60_000, now)).toBe("5m ago");
+    expect(formatRelativeTime(now - 2 * 3_600_000, now)).toBe("2h ago");
+    expect(formatRelativeTime(now - 3 * 86_400_000, now)).toBe("3d ago");
+  });
+
+  it("renders the quick actions and the events, with an empty state when nothing has happened", () => {
+    const withEvents = renderToStaticMarkup(
+      createElement(EventsPanel, {
+        messages: [chatLine({ id: "b", noticeKind: "follow", notice: "newfan followed.", timestamp: Date.now() - 60_000 })],
+        overlayUrl: "http://127.0.0.1:4777/overlay",
+        onOpenView: () => undefined,
+      }),
+    );
+    expect(withEvents).toContain("Quick actions");
+    expect(withEvents).toContain("Copy overlay link");
+    expect(withEvents).toContain("newfan followed.");
+    expect(withEvents).toContain("1m ago");
+
+    const empty = renderToStaticMarkup(
+      createElement(EventsPanel, { messages: [], overlayUrl: "http://127.0.0.1:4777/overlay", onOpenView: () => undefined }),
+    );
+    expect(empty).toContain("Nothing yet this session.");
   });
 });

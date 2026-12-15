@@ -437,6 +437,14 @@ img { max-width: 100%; }
 .check-list .check-label { font-weight: 600; }
 .check-list .check-detail { color: var(--muted); }
 .readiness-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.quick-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.recent-events { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.recent-events li { display: flex; align-items: baseline; gap: 10px; font-size: 13px; }
+.event-platform { font-weight: 700; font-size: 12px; }
+.event-platform.platform-twitch { color: var(--platform-twitch); }
+.event-platform.platform-youtube { color: var(--platform-youtube); }
+.event-text { color: var(--text); }
+.event-time { margin-left: auto; color: var(--faint); font-size: 12px; white-space: nowrap; }
 .tonight-stats { display: flex; gap: 22px; flex-wrap: wrap; }
 .tonight-stat { display: grid; gap: 2px; }
 .tonight-label { color: var(--faint); font-size: 12px; }

@@ -1,4 +1,4 @@
-import type { AuthState, ConnectionStatus, StreamInfo } from "./types";
+import type { AuthState, ChatMessage, ConnectionStatus, StreamInfo } from "./types";
 import { platformLabel } from "./platform/selection";
 
 /**
@@ -156,4 +156,46 @@ export function formatDuration(ms: number): string {
   const mm = String(minutes).padStart(2, "0");
   const ss = String(seconds).padStart(2, "0");
   return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+export interface RecentEvent {
+  id: string;
+  platform: string;
+  /** The notice kind: follow, sub, raid, cheer, redemption, and friends. */
+  kind: string;
+  text: string;
+  timestamp: number;
+}
+
+/**
+ * The recent-events feed, read out of the chat lines the desk already
+ * holds: follows, subs, raids, cheers, redemptions and the rest already
+ * arrive as notice lines in the unified feed, so the dashboard needs no
+ * second event store. Newest first, bounded to `limit`.
+ */
+export function recentEvents(messages: readonly ChatMessage[], limit = 8): RecentEvent[] {
+  const events: RecentEvent[] = [];
+  for (let index = messages.length - 1; index >= 0 && events.length < limit; index--) {
+    const message = messages[index];
+    if (!message.noticeKind || message.deleted) continue;
+    events.push({
+      id: message.id,
+      platform: message.platform,
+      kind: message.noticeKind,
+      text: message.notice ?? message.plainText,
+      timestamp: message.timestamp,
+    });
+  }
+  return events;
+}
+
+/** "just now", "5m ago", "2h ago", "3d ago" — coarse on purpose for a glanceable feed. */
+export function formatRelativeTime(timestamp: number, now: number): string {
+  const seconds = Math.max(0, Math.floor((now - timestamp) / 1000));
+  if (seconds < 45) return "just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${Math.max(1, minutes)}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
 }
