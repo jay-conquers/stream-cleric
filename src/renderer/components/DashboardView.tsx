@@ -1,14 +1,22 @@
-import type { ReactNode } from "react";
-import type { ChatMessage } from "../../shared/types";
-import type { DeskModerationAction, ModerationOffer } from "../../shared/moderation";
+import { useEffect, useState, type ReactNode } from "react";
+import type { AlertsFile } from "../../shared/alerts";
+import type { BotSnapshot } from "../../shared/api";
+import { dashboardReadiness, readinessSummary } from "../../shared/dashboard";
+import { plainIpcError } from "../../shared/ipc-error";
+import { platformLabel } from "../../shared/platform/selection";
+import type { AuthState, ChatMessage, ConnectionStatus } from "../../shared/types";
+import { api } from "../api";
 import { ChatFeed } from "./ChatFeed";
+import type { DeskModerationAction, ModerationOffer } from "../../shared/moderation";
+
+const PLATFORM_IDS = ["twitch", "youtube", "kick"] as const;
 
 /**
  * The desk's home screen: stream panels in the main area, the unified chat
  * column on the right. The chat column is here from the start so the
- * dashboard can stay up during a stream; the panels that fill the main
- * area (readiness, stream info, tonight, quick actions, polls) land in
- * later changes. Chat itself stays one click away in the tab bar.
+ * dashboard can stay up during a stream; Chat itself stays one click away
+ * in the tab bar. The first panel is the go-live readiness check — a
+ * pre-flight list, not analytics.
  */
 export function DashboardView({
   messages,
@@ -16,18 +24,135 @@ export function DashboardView({
   offerFor,
   onModerate,
   composer,
+  status,
+  auth,
+  eventAlerts,
 }: {
   messages: ChatMessage[];
   enabledIds: readonly string[];
   offerFor: (message: ChatMessage) => ModerationOffer;
   onModerate: (message: ChatMessage, command: { action: DeskModerationAction; seconds?: number }) => Promise<void>;
   composer: ReactNode;
+  status: ConnectionStatus;
+  auth: AuthState;
+  eventAlerts: AlertsFile | null;
 }) {
+  const [bot, setBot] = useState<BotSnapshot | null>(null);
+  const [testBusy, setTestBusy] = useState(false);
+  const [testError, setTestError] = useState("");
+  const [testSent, setTestSent] = useState(false);
+  /** Null follows the stream: expanded before going live, slim bar while live. */
+  const [expandedChoice, setExpandedChoice] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let stop = false;
+    const unsubscribe = api()?.onEvent((event) => {
+      if (!stop && event.type === "bot") setBot(event.snapshot);
+    });
+    void api()
+      ?.botState()
+      .then((next) => {
+        if (!stop) setBot(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      stop = true;
+      unsubscribe?.();
+    };
+  }, []);
+
+  const enabledAlertCount = eventAlerts?.alerts.filter((alert) => alert.enabled).length ?? 0;
+  const readiness = dashboardReadiness({ status, auth, enabledIds, bot, enabledAlertCount });
+  const expanded = expandedChoice ?? !readiness.anyLive;
+  const testAlert = eventAlerts?.alerts.find((alert) => alert.enabled) ?? null;
+
+  function sendTestAlert(): void {
+    if (!testAlert) return;
+    setTestBusy(true);
+    setTestError("");
+    setTestSent(false);
+    void api()!
+      .testEventAlert(testAlert)
+      .then(
+        () => {
+          setTestBusy(false);
+          setTestSent(true);
+        },
+        (err: unknown) => {
+          setTestError(plainIpcError(err, "Could not play the test alert."));
+          setTestBusy(false);
+        },
+      );
+  }
+
   return (
     <div className="workspace dashboard">
       <section className="dashboard-main">
         <h2 className="dashboard-title">Dashboard</h2>
         <p className="dashboard-note">Your stream at a glance. Chat stays on the right.</p>
+
+        <section className="dash-panel readiness" data-testid="dashboard-readiness">
+          <div className="dash-panel-head">
+            <h3>{readiness.anyLive ? "On air" : "Before you go live"}</h3>
+            {readiness.anyLive ? (
+              <button type="button" className="ghost" onClick={() => setExpandedChoice(!expanded)}>
+                {expanded ? "Hide checks" : "Show checks"}
+              </button>
+            ) : null}
+          </div>
+          <p className="readiness-summary" role="status">
+            {readinessSummary(readiness)}
+          </p>
+          {expanded ? (
+            <>
+              <div className="readiness-cards">
+                {PLATFORM_IDS.filter((id) => enabledIds.includes(id)).map((id) => {
+                  const side = status[id];
+                  const viewers =
+                    typeof side.viewers === "number" && side.state === "live" ? `${side.viewers.toLocaleString("en-US")} watching` : "";
+                  return (
+                    <article key={id} className={`platform-card state-${side.state}`}>
+                      <header>
+                        <i aria-hidden="true" />
+                        <strong>{platformLabel(id)}</strong>
+                        <span className="platform-card-state">{side.state}</span>
+                      </header>
+                      <p>{side.detail || "Not connected."}</p>
+                      {viewers ? <p className="platform-card-viewers">{viewers}</p> : null}
+                    </article>
+                  );
+                })}
+              </div>
+              <ul className="check-list">
+                {readiness.items.map((item) => (
+                  <li key={item.id} className={item.ok ? "ok" : "todo"}>
+                    <span className="check-mark" aria-hidden="true">
+                      {item.ok ? "✓" : "○"}
+                    </span>
+                    <span className="check-label">{item.label}</span>
+                    <span className="check-detail">{item.detail}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="readiness-actions">
+                <button type="button" className="ghost" disabled={testBusy || !testAlert} onClick={sendTestAlert}>
+                  Send test alert
+                </button>
+                {testAlert ? null : <span className="form-note">Turn an alert on in Events to test one here.</span>}
+                {testSent ? (
+                  <span className="form-note" role="status">
+                    Test alert sent — check your overlay.
+                  </span>
+                ) : null}
+                {testError ? (
+                  <span className="form-note error" role="alert">
+                    {testError}
+                  </span>
+                ) : null}
+              </div>
+            </>
+          ) : null}
+        </section>
       </section>
       <section className="chat-column dashboard-chat">
         <ChatFeed messages={messages} enabledIds={enabledIds} offerFor={offerFor} onModerate={onModerate} />

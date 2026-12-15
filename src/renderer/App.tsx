@@ -814,7 +814,7 @@ export function App() {
           onOpenOverlay={openOverlay}
         />
       ) : shownView === "dashboard" ? (
-        <DashboardView messages={messages} enabledIds={enabledIds} offerFor={offerFor} onModerate={handleModerate} composer={composer} />
+        <DashboardView messages={messages} enabledIds={enabledIds} offerFor={offerFor} onModerate={handleModerate} composer={composer} status={status} auth={auth} eventAlerts={eventAlerts} />
       ) : (
         <div className="workspace">
           <section className={modOpen ? "chat-column with-mod" : "chat-column"}>
