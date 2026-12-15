@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Grok | cursor/ask-character-sheet-b653 | Ask screen and the shared voice list | #292. Main is merged. Voice-list filter is shared with Speech. Not merged. | 2026-12-15 |
