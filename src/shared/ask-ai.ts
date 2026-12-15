@@ -35,6 +35,8 @@ export const ASK_MEMORY_EXCHANGES = 10;
 export const ASK_MEMORY_FACTS = 5;
 /** Hard cap on the memory text added to one question. 800 characters is about 200 tokens. */
 export const ASK_MEMORY_CHARS = 800;
+/** A ready answer that has waited longer than this is posted to chat as text instead of spoken. */
+export const ASK_SPEAK_FRESH_MS = 90_000;
 export const ASK_MEMORY_STORED = 100;
 
 const LIVE_KEYS = new Set<string>(LIVE_VALUE_KEYS);
@@ -689,20 +691,34 @@ export function applyProviderFailure(
   return { memory: { ...memory, pending, userUntil }, speak, status: outcome.status };
 }
 
+/** Drops one asker's cooldown so they can ask again. Used when an answer was not delivered. */
+export function refundAskUser(memory: AskMemory, profileId: string, userKey: string): AskMemory {
+  const key = pair(profileId, userKey);
+  if (memory.userUntil[key] === undefined) return memory;
+  const userUntil = { ...memory.userUntil };
+  delete userUntil[key];
+  return { ...memory, userUntil };
+}
+
+/**
+ * Moves a finished answer out of pending. A full speech list does not queue it.
+ * That asker's cooldown is cleared unless `delivered` is set, which means the
+ * desk is posting the answer as text.
+ */
 export function releaseAsk(
   memory: AskMemory,
   profile: AskProfile,
   pendingId: string,
   answer: string,
+  options: { delivered?: boolean } = {},
 ): { memory: AskMemory; speechFull: boolean } {
   const item = memory.pending.find((row) => row.id === pendingId && row.profileId === profile.id);
   if (!item) return { memory, speechFull: false };
   const pending = memory.pending.filter((row) => row.id !== item.id);
   const waiting = memory.ready.filter((row) => row.profileId === profile.id);
   if (profile.output !== "chat" && waiting.length >= profile.pendingCap) {
-    const userUntil = { ...memory.userUntil };
-    delete userUntil[pair(profile.id, item.userKey)];
-    return { memory: { ...memory, pending, userUntil }, speechFull: true };
+    const kept = options.delivered ? memory : refundAskUser(memory, profile.id, item.userKey);
+    return { memory: { ...kept, pending }, speechFull: true };
   }
   const persona = askPersona(profile, item.personaId);
   const remembered = remember(memory, profile.id, persona.id, answer, resolveAskPersona(profile, persona).varietyCount);
@@ -765,7 +781,6 @@ export function planOutput(
   const personaName = scrubPublicText(input.personaName ?? "", 40);
   const question = scrubPublicText(input.question, 2_000);
   const answer = scrubPublicText(input.answer, 2_000);
-  const test = input.platform === "test";
   const speech =
     profile.output === "chat"
       ? null
@@ -783,12 +798,36 @@ export function planOutput(
           modelPath: input.modelPath ?? "",
         };
   if (profile.output === "audio") return { speech, chat: null };
+  return { speech, chat: planFallbackChat(profile, input) };
+}
+
+/**
+ * The chat copy of an answer, whatever the profile's output mode. Speech
+ * delivery uses it for chat and both modes; the desk also uses it when an
+ * answer cannot be spoken fresh (queue full, or waited past
+ * ASK_SPEAK_FRESH_MS), so the asker still gets the answer as text.
+ */
+export function planFallbackChat(
+  profile: AskProfile,
+  input: {
+    displayName: string;
+    question: string;
+    answer: string;
+    platform: AskChatLine["platform"];
+    personaName?: string;
+  },
+): { text: string; post: boolean } | null {
+  const name = scrubPublicText(input.displayName, 40) || "someone";
+  const personaName = scrubPublicText(input.personaName ?? "", 40);
+  const question = scrubPublicText(input.question, 2_000);
+  const answer = scrubPublicText(input.answer, 2_000);
+  const test = input.platform === "test";
   const template = profile.chatTemplate.trim();
   const raw = template ? fillSpeech(template, name, question, answer, personaName) : answer;
   const limit = input.platform === "test" ? CHAT_LIMIT.twitch : CHAT_LIMIT[input.platform];
   const text = scrubPublicText(raw, limit);
-  if (!text) return { speech, chat: null };
-  return { speech, chat: { text, post: !test } };
+  if (!text) return null;
+  return { text, post: !test };
 }
 
 /** One JSONL record. Only the listed fields are written. Question and answer text pass through redact. */

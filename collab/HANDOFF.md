@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — Ask cooldown stays when the text fallback delivers
+
+- PR #284 (`claude/ask-timeout-30s`, head `6b0f7fd`). Merged `origin/main` (`4332ef9`, the WIP clear from #275). The only conflict was `collab/WIP.md`. Kept this PR's row and left the cleared Rumble and Ask personas rows off. No code change. `npm test` 1,347 passed. Not merged.
+- PR #285 (`claude/ask-freshness-fallback`). Same main merge, same kind of WIP resolution (this PR's row only). Then `6232ea0`: when the new chat fallback actually posts the answer, the asker's cooldown stays. That covers both triggers, a full speech list and an answer that waited past `ASK_SPEAK_FRESH_MS` (90s). The cooldown is still cleared when nothing is delivered: provider failures, and a fallback that has no text to post (the speech-list-full path refunds inside `releaseAsk` unless `delivered` is set; the stale path refunds only when `postFallback` sends nothing).
+- The 90s window stays the constant. A profile field would also need a range and an Ask page control, and neither was specified.
+- Verification on #285: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 136 warnings / 0 errors, `npm test` 1,351 passed. Not merged. Jay approves merges.
+- Not to undo: do not treat a posted fallback as a missed answer. Refunding that person lets them ask again immediately after they already got the text.
+
 ## 2026-12-15 — Grok — clear merged WIP rows
 
 - #274 is on main at `c50543b`. #276 is on main at `2086533`.

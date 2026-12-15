@@ -23,6 +23,7 @@ import {
   newAskProfile,
   normalizeAskFile,
   noteSpend,
+  planFallbackChat,
   planOutput,
   readChatCompletion,
   releaseAsk,
@@ -427,6 +428,15 @@ describe("Ask output, spend, and logs", () => {
     expect(long.chat && long.chat.text.length).toBeLessThanOrEqual(200);
   });
 
+  it("plans a fallback chat copy even for audio profiles, but never posts a test line", () => {
+    const input = { displayName: "Ada", question: "what is this", answer: "It is chess.", platform: "twitch" as const };
+    expect(planFallbackChat(profile(), input)).toEqual({ text: "It is chess.", post: true });
+    expect(planFallbackChat(profile({ chatTemplate: "{name}: {answer}" }), input)).toEqual({ text: "Ada: It is chess.", post: true });
+    expect(planFallbackChat(profile(), { ...input, platform: "test" })).toEqual({ text: "It is chess.", post: false });
+    const long = planFallbackChat(profile(), { ...input, answer: "word ".repeat(200), platform: "youtube" });
+    expect(long && long.text.length).toBeLessThanOrEqual(200);
+  });
+
   it("refunds the user cooldown when the speech list is full and still posts a chat-only answer", () => {
     const config = profile({ cooldownMs: 0, userCooldownMs: 50_000, pendingCap: 5 });
     let memory = emptyAskMemory();
@@ -445,6 +455,11 @@ describe("Ask output, spend, and logs", () => {
     expect(full.memory.userUntil["ask:0"]).toBe(now + 50_000);
     expect(full.memory.globalUntil.ask).toBe(now);
     expect(full.memory.recentAnswers["ask:jeeves"] ?? []).not.toContain("late");
+    const kept = releaseAsk(extra.memory, config, extra.pending.id, "late", { delivered: true });
+    expect(kept.speechFull).toBe(true);
+    expect(kept.memory.ready.map((item) => item.answer)).not.toContain("late");
+    expect(kept.memory.userUntil["ask:9"]).toBe(now + 50_000);
+    expect(kept.memory.recentAnswers["ask:jeeves"] ?? []).not.toContain("late");
     const taken = takeReady(full.memory, "ask");
     expect(taken.item?.answer).toBe("answer 0");
     expect(taken.memory.ready).toHaveLength(4);
