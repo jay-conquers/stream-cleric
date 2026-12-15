@@ -14,7 +14,7 @@ is entitled to assume it didn't happen.
 
 ## 2026-12-15 — Grok — AGENTS.md entry point
 
-- PR #272 (`d98d90b`), branched from `67b178e` (merge of #271). Added `AGENTS.md` at the repo root. It only points at `collab/`: read
+- PR #272 (`fc6f72c`), rebased onto `c80670d`. Added `AGENTS.md` at the repo root. It only points at `collab/`: read
   order (README, CONTEXT, newest HANDOFF entries, WIP), claim a branch
   before coding, write a handoff after a merged change, the four gate
   commands, and that merging, tagging, and publishing stay with Jay.
@@ -22,7 +22,8 @@ is entitled to assume it didn't happen.
 - One command `CONTEXT.md` does not list: `npm test -- tests/<name>.test.ts`
   (`package.json` `test` is `vitest run`).
 - Claimed `cursor/agents-md-1f37` on AGENTS.md and the collab docs, then
-  cleared that row in this same change. Muse's Rumble claim is untouched.
+  cleared that row in this same change. Main had already cleared the
+  Rumble claim; that row stays gone.
 - Not to undo: keep `AGENTS.md` a pointer. Standing facts stay in
   `CONTEXT.md`.
 
