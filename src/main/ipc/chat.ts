@@ -12,6 +12,10 @@ export function registerChatIpc(deps: WindowIpc): void {
     return runtime.sendChat(text, asDestinations(destinations));
   });
   on("app:moderate", (command) => runtime.moderate(command));
+  on("app:refresh-unban-requests", () => runtime.refreshUnbanRequests());
+  on("app:resolve-unban-request", (requestId, decision, resolutionText) =>
+    runtime.resolveUnbanRequest(requestId, decision, resolutionText),
+  );
   on("app:mentions", (query) => runtime.mentions(typeof query === "string" ? query : ""));
   on("app:chat-overlay-save", (preset) => runtime.saveChatPreset(preset));
   on("app:chat-overlay-create", (name, basedOnId) => {

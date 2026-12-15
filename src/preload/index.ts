@@ -37,6 +37,8 @@ const api: StreamClericApi = {
   },
   sendChat: (text, destinations) => invoke("app:send-chat", text, destinations),
   moderate: (command) => invoke("app:moderate", command),
+  refreshUnbanRequests: () => invoke("app:refresh-unban-requests"),
+  resolveUnbanRequest: (requestId, decision, resolutionText) => invoke("app:resolve-unban-request", requestId, decision, resolutionText),
   mentions: (query) => invoke("app:mentions", query),
   searchCategories: (query, platform) => invoke("app:search-categories", query, platform),
   updateStream: (update) => invoke("app:update-stream", update),

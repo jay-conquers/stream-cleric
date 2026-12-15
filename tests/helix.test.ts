@@ -161,6 +161,74 @@ describe("helix stream info", () => {
     expect(JSON.parse(seen[0]?.body ?? "{}")).toEqual({ data: { user_id: "99", reason: "be kind" } });
   });
 
+  it("lists pending unban requests across pages, oldest first", async () => {
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.includes("after=cursor-1")) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: "req-2", user_id: "98", user_login: "second", user_name: "Second", text: "please", created_at: "2026-06-01T19:00:00Z" },
+            ],
+            pagination: {},
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            { id: "req-1", user_id: "99", user_login: "first", user_name: "First", text: "sorry", created_at: "2026-06-01T18:00:00Z" },
+          ],
+          pagination: { cursor: "cursor-1" },
+        }),
+        { status: 200 },
+      );
+    };
+    const helix = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl,
+    });
+    const pending = await helix.listUnbanRequests("42", "7");
+    expect(pending.map((entry) => entry.id)).toEqual(["req-1", "req-2"]);
+    expect(pending[0]).toMatchObject({ userId: "99", userName: "First", text: "sorry" });
+    expect(urls).toHaveLength(2);
+    expect(urls[0]).toContain("/moderation/unban_requests?");
+    expect(urls[0]).toContain("status=pending");
+    expect(urls[0]).toContain("first=100");
+    expect(urls[1]).toContain("after=cursor-1");
+    await expect(helix.listUnbanRequests("abc", "7")).resolves.toEqual([]);
+  });
+
+  it("resolves an unban request with a PATCH of query parameters", async () => {
+    const seen: { url: string; method: string }[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), method: init?.method ?? "GET" });
+      return new Response(JSON.stringify({ data: [{ id: "req-1", status: "denied" }] }), { status: 200 });
+    };
+    const helix = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl,
+    });
+    await expect(helix.resolveUnbanRequest("42", "7", "req-1", "denied", "x".repeat(501))).rejects.toThrow(/500/);
+    expect(seen).toEqual([]);
+    await helix.resolveUnbanRequest("42", "7", "req-1", "denied", "  not this time  ");
+    expect(seen[0]?.method).toBe("PATCH");
+    expect(seen[0]?.url).toContain("/moderation/unban_requests?");
+    expect(seen[0]?.url).toContain("unban_request_id=req-1");
+    expect(seen[0]?.url).toContain("status=denied");
+    expect(seen[0]?.url).toContain("resolution_text=not+this+time");
+    await helix.resolveUnbanRequest("42", "7", "req-2", "approved");
+    expect(seen[1]?.url).toContain("status=approved");
+    expect(seen[1]?.url).not.toContain("resolution_text");
+  });
+
   it("pages through chatters until the cursor runs out", async () => {
     const cursors: string[] = [];
     const fetchImpl: typeof fetch = async (input) => {

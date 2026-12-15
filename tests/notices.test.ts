@@ -7,9 +7,12 @@ import {
   chatFromNotification,
   chatFromRedemption,
   modActionFromModerate,
+  modActionFromUnbanResolution,
   modActionFromWarningAcknowledge,
   modActionFromWarningSend,
   segmentsFromFragments,
+  unbanRequestFromCreate,
+  unbanResolutionFromEvent,
 } from "../src/shared/parsers/eventsub-events";
 import { twitchEmoteUrl } from "../src/shared/twitch-emotes";
 import { classifyIrcNotice, parseIrcLine } from "../src/shared/parsers/twitch-irc";
@@ -223,6 +226,59 @@ describe("eventsub notices and moderation", () => {
 
     expect(modActionFromWarningSend({ payload: { event: { moderator_user_name: "Cool Mod" } } }, now)).toBeNull();
     expect(modActionFromWarningAcknowledge({ payload: { event: {} } }, now)).toBeNull();
+  });
+
+  it("parses channel.unban_request.create and channel.unban_request.resolve", () => {
+    const created = unbanRequestFromCreate(
+      {
+        payload: {
+          event: {
+            id: "req-1",
+            broadcaster_user_login: "examplechannel",
+            user_id: "99",
+            user_login: "troll",
+            user_name: "Troll",
+            text: "sorry, my brother did it",
+            created_at: "2026-11-23T18:00:00.000Z",
+          },
+        },
+      },
+      now,
+    );
+    expect(created).toEqual({
+      id: "req-1",
+      userId: "99",
+      userLogin: "troll",
+      userName: "Troll",
+      text: "sorry, my brother did it",
+      createdAt: Date.parse("2026-11-23T18:00:00.000Z"),
+    });
+    expect(unbanRequestFromCreate({ payload: { event: { user_id: "99" } } }, now)).toBeNull();
+    expect(unbanRequestFromCreate({ payload: { event: { id: "req-1" } } }, now)).toBeNull();
+
+    const resolvedBody = {
+      payload: {
+        event: {
+          id: "req-1",
+          broadcaster_user_login: "examplechannel",
+          moderator_user_name: "Cool Mod",
+          user_name: "Troll",
+          status: "denied",
+          resolution_text: "not this time",
+          resolved_at: "2026-11-23T19:00:00.000Z",
+        },
+      },
+    };
+    expect(unbanResolutionFromEvent(resolvedBody)).toEqual({ id: "req-1", status: "denied" });
+    const entry = modActionFromUnbanResolution(resolvedBody, now);
+    expect(entry).toMatchObject({ id: "unban-resolve-req-1", action: "unban-request", actor: "Cool Mod", target: "Troll", reason: "not this time" });
+    expect(entry?.summary).toBe("Cool Mod denied Troll's unban request. Note: not this time");
+    expect(entry?.timestamp).toBe(Date.parse("2026-11-23T19:00:00.000Z"));
+
+    const withdrawn = { payload: { event: { id: "req-2", user_name: "Troll", status: "canceled" } } };
+    expect(unbanResolutionFromEvent(withdrawn)).toEqual({ id: "req-2", status: "canceled" });
+    expect(modActionFromUnbanResolution(withdrawn, now)).toBeNull();
+    expect(unbanResolutionFromEvent({ payload: { event: { status: "approved" } } })).toBeNull();
   });
 });
 

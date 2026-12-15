@@ -37,6 +37,8 @@ const GROUPS: Record<string, readonly string[]> = {
   chat: [
     "app:send-chat",
     "app:moderate",
+    "app:refresh-unban-requests",
+    "app:resolve-unban-request",
     "app:mentions",
     "app:chat-overlay-save",
     "app:chat-overlay-create",
@@ -233,7 +235,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(170);
+    expect(seen.size).toBe(172);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

@@ -516,6 +516,30 @@ img { max-width: 100%; }
 }
 .mod-entry time, .mod-entry .mod-platform { color: var(--muted); font-size: 11px; margin-right: 8px; }
 .mod-entry p { margin: 2px 0 0; }
+.unban-queue {
+  border-top: 1px solid var(--gold-line);
+  background: var(--mod-bg);
+  padding: 8px 14px 10px;
+}
+.unban-queue header { display: flex; gap: 12px; align-items: baseline; }
+.unban-queue h2 { margin: 0; font-size: 13px; letter-spacing: 0.04em; }
+.unban-queue .private-tag { color: var(--private); font-size: 11px; font-weight: 800; }
+.unban-refresh { margin-left: auto; }
+.unban-queue ol { list-style: none; margin: 6px 0 0; padding: 0; }
+.unban-entry {
+  margin: 6px 0;
+  padding: 6px 0 6px 8px;
+  border-left: 3px solid var(--gold);
+  background: rgba(232, 168, 74, 0.14);
+}
+.unban-head { display: flex; gap: 10px; align-items: baseline; }
+.unban-name { font-weight: 700; }
+.unban-head time { color: var(--muted); font-size: 11px; }
+.unban-text { margin: 2px 0 0; overflow-wrap: anywhere; }
+.unban-no-text { color: var(--muted); }
+.unban-actions, .unban-confirm { margin-top: 6px; }
+.unban-actions { display: flex; gap: 4px; }
+.mod-confirm-actions { display: flex; gap: 4px; }
 .msg.notice-sub, .msg.notice-resub, .msg.notice-subgift, .msg.notice-membership, .msg.notice-gifted-membership { box-shadow: inset 3px 0 0 var(--stripe-sub); }
 .msg.notice-raid { box-shadow: inset 3px 0 0 var(--stripe-raid); }
 .msg.notice-cheer, .msg.notice-superchat, .msg.notice-supersticker { box-shadow: inset 3px 0 0 var(--gold); }

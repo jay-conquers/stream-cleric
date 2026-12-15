@@ -50,6 +50,14 @@ import { overlayLayoutActive } from "./overlay-layout";
 import type { LiveFact } from "../shared/live-feed";
 import { LIVE_STALE_MS } from "../shared/live-snapshot";
 import { redactError } from "../shared/redact";
+import {
+  RESOLUTION_TEXT_MAX,
+  canManageUnbanRequests,
+  upsertUnbanRequest,
+  withoutUnbanRequest,
+  type UnbanDecision,
+  type UnbanRequest,
+} from "../shared/unban-requests";
 import type { LiveReadingsService } from "./live-readings-service";
 
 export class RuntimeCore {
@@ -87,6 +95,9 @@ export class RuntimeCore {
   protected cheerEvents = false;
   /** Current Twitch Hype Train read for the dashboard, mirrored from the notice socket. */
   protected hypeTrain: import("../shared/hype-train").HypeTrainView | null = null;
+  /** Pending Twitch unban requests for the Bot panel queue. Private, like the mod log. */
+  protected unbanRequests: import("../shared/unban-requests").UnbanRequest[] = [];
+  private unbanRefreshing = false;
   protected cheerThanks: { key: string; at: number }[] = [];
   protected roomId: string | null = null;
   protected lastAlertAt: number | null = null;
@@ -298,6 +309,16 @@ export class RuntimeCore {
       onHypeTrain: (train) => {
         this.hypeTrain = train;
         this.emit({ type: "hype-train", train });
+      },
+      onUnbanRequest: (request) => {
+        this.replaceUnbanRequests(upsertUnbanRequest(this.unbanRequests, request));
+      },
+      onUnbanRequestResolved: (resolution, action) => {
+        this.replaceUnbanRequests(withoutUnbanRequest(this.unbanRequests, resolution.id));
+        if (action) this.pushMod(action);
+      },
+      onSubscribed: () => {
+        void this.refreshUnbanRequests();
       },
       onChannelUpdate: (update) => this.pushLive({ type: "channel-update", title: update.title, category: update.category }),
       log: this.log,
@@ -515,6 +536,7 @@ export class RuntimeCore {
       modLog: this.modLog.map((action) => ({ ...action })),
       obsHealth: this.liveReadings?.obsHealth() ?? null,
       hypeTrain: this.hypeTrain,
+      unbanRequests: this.unbanRequests.map((request) => ({ ...request })),
       status: this.status,
       auth: this.auth.state(),
       settings: this.settings.load(),
@@ -527,6 +549,95 @@ export class RuntimeCore {
       cipherAvailable: secretStorageAvailable(),
       optionalCountNotices: this.optionalCountNotices(),
     };
+  }
+
+  private replaceUnbanRequests(next: UnbanRequest[]): void {
+    this.unbanRequests = next;
+    this.emit({ type: "unban-requests", requests: next });
+  }
+
+  /** The chat channel's broadcaster id and the signed-in moderator id, or null when Twitch is not ready. */
+  private async unbanChannelIds(): Promise<{ broadcasterId: string; moderatorId: string } | null> {
+    const auth = this.auth.state();
+    if (!auth.userId) return null;
+    const login = (this.chatChannel() || auth.login || "").toLowerCase();
+    if (!login) return null;
+    let broadcasterId = auth.userId;
+    if (login !== (auth.login || "").toLowerCase()) {
+      try {
+        broadcasterId = await this.helix.getUserId(login);
+      } catch {
+        return null;
+      }
+    }
+    return { broadcasterId, moderatorId: auth.userId };
+  }
+
+  /**
+   * Reload the pending unban queue from Helix. Runs when the notice socket
+   * finishes subscribing and when the streamer asks for a refresh; EventSub
+   * keeps it current in between. Without a read or manage unban-requests
+   * scope there is nothing Twitch will show, so the queue just empties.
+   */
+  async refreshUnbanRequests(): Promise<void> {
+    if (this.unbanRefreshing) return;
+    const auth = this.auth.state();
+    const scopes = auth.scopes ?? [];
+    if (!auth.userId || (!scopes.includes("moderator:read:unban_requests") && !canManageUnbanRequests(scopes))) {
+      if (this.unbanRequests.length > 0) this.replaceUnbanRequests([]);
+      return;
+    }
+    const ids = await this.unbanChannelIds();
+    if (!ids) return;
+    this.unbanRefreshing = true;
+    try {
+      const pending = await this.helix.listUnbanRequests(ids.broadcasterId, ids.moderatorId, "pending");
+      this.replaceUnbanRequests(pending);
+    } catch (err) {
+      this.log.error("unban request list failed", { message: redactError(err) });
+    } finally {
+      this.unbanRefreshing = false;
+    }
+  }
+
+  /**
+   * Approve or deny one pending unban request. Approving unbans the viewer.
+   * The decision lands in the private mod log here; the EventSub resolve
+   * echo carries the same entry id, so the two reports fold into one.
+   */
+  async resolveUnbanRequest(requestId: unknown, decision: unknown, resolutionText?: unknown): Promise<void> {
+    if (typeof requestId !== "string" || !requestId) throw new Error("That unban request is already gone.");
+    if (decision !== "approved" && decision !== "denied") throw new Error("Choose approve or deny.");
+    const note = typeof resolutionText === "string" ? resolutionText.trim() : "";
+    if (note.length > RESOLUTION_TEXT_MAX) throw new Error("Resolution notes stop at 500 characters.");
+    const auth = this.auth.state();
+    if (!auth.userId) throw new Error("Log in to Twitch first.");
+    if (!canManageUnbanRequests(auth.scopes)) {
+      throw new Error("Log in again to grant moderator:manage:unban_requests.");
+    }
+    const request = this.unbanRequests.find((entry) => entry.id === requestId);
+    if (!request) {
+      void this.refreshUnbanRequests();
+      throw new Error("That unban request is no longer pending. The queue was refreshed.");
+    }
+    const ids = await this.unbanChannelIds();
+    if (!ids) throw new Error("Twitch is not ready yet. Try again in a moment.");
+    await this.helix.resolveUnbanRequest(ids.broadcasterId, ids.moderatorId, requestId, decision as UnbanDecision, note || undefined);
+    this.replaceUnbanRequests(withoutUnbanRequest(this.unbanRequests, requestId));
+    const actor = auth.login ?? "";
+    const target = request.userName || request.userLogin;
+    this.pushMod({
+      id: `unban-resolve-${requestId}`,
+      platform: "twitch",
+      channel: this.chatChannel(),
+      timestamp: Date.now(),
+      action: "unban-request",
+      actor,
+      target,
+      durationSeconds: null,
+      reason: note,
+      summary: `${actor || "You"} ${decision} ${target}'s unban request.${note ? ` Note: ${note}` : ""}`,
+    });
   }
 
   /** Overridden once the hourly counts exist. A login change can start a poll. It cannot start Allow. */
