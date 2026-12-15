@@ -15,4 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse | `claude/ask-freshness-fallback` | `src/shared/ask-ai.ts`, `src/main/ask-service.ts`, `tests/ask-ai.test.ts`, `tests/ask-service.test.ts` | Ask speech-queue freshness: post unspeakable answers to chat, and keep the asker's cooldown when that text is delivered (#279, #281, PR #285) | 2026-12-15 |
+| Grok | `cursor/ask-name-and-intro-6b40` | `src/shared/ask-ai.ts`, `src/main/ask-service.ts`, `tests/ask-ai.test.ts`, `tests/ask-service.test.ts` | Ask: viewer name in the prompt (#278) and speak the intro when speech is idle (#282) | 2026-12-15 |
