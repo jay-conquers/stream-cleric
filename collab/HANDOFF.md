@@ -12,6 +12,11 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — #296 merged, character-voice claim cleared
+
+- Jay merged #296. Main is `59fa4af` ("Add the inert character-voice folder and registry"). The WIP row for `cursor/character-voices-registry-d3cf` comes off in this change.
+- The inert folder, registry, and settings are on main. The design doc at `docs/design/character-voices.md` is the source of truth for the later PRs. Nothing in this slice starts a voice engine.
+
 ## 2026-12-15 — Grok — Character voices PR 1: inert folder, registry, and settings
 
 - Jay's Dec 15 decisions are the top of `docs/design/character-voices.md`. They override the plan: base models are a user-clicked download from the upstream Hugging Face repo (pinned checksums, source shown, plus an "I already have them" folder; re-check issue #2506 before the first public release, otherwise manual folder only); the runtime installs on first use and is never bundled; v1 hardware is CPU everywhere, NVIDIA CUDA on Windows and Linux, **AMD ROCm on Linux** (RX 9070 XT, RDNA4, 16 GB, Arch), and Apple CPU/MPS; DirectML and MLX wait for PR 7; a late or failed character voice speaks the plain voice and says so; the voices folder sits beside the sounds folder; CI uses synthetic fixtures only; the label is "Character voices (experimental)".
@@ -20,7 +25,7 @@ is entitled to assume it didn't happen.
 - IPC is `app:character-voice`: `list`, `rescan`, `open-folder`, `import`. The Speech page's More voice disclosure shows a read-only list. There is no setup button, dropdown, pitch slider, or Hear it yet. `TtsPanel.characters.runtime.phase` stays `idle`.
 - `character-voices.json` sits next to `tts.json` and stores ids, sizes, and the structural status. It is mode 0600. It does not store absolute paths. Deep validation waits for the helper.
 - Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` within the 136 warning cap, `npm test` 1,386 passed.
-- Not merged. Jay merges.
+- Merged as #296 at `59fa4af`. The WIP row is cleared in the entry above.
 - Not to undo: do not unpickle a `.pth` in Node, do not bundle the runtime, do not add in-app model search or download, and do not put a third-party or branded voice name in code, tests, or docs. ROCm stays in the v1 device list.
 
 ## 2026-12-15 — Grok — Ask branch includes main; one voice-list filter
