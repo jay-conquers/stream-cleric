@@ -10,9 +10,9 @@ Kick chat arrives through a relay you run. Hosted Kick is not available yet.
 
 | Platform | File |
 |---|---|
-| Linux x64 | [StreamCleric-0.31.0.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.31.1/StreamCleric-0.31.1.AppImage) |
-| Windows x64 (NSIS) | [StreamCleric-0.31.0-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.31.1/StreamCleric-0.31.1-win-x64.exe) |
-| macOS Apple Silicon (arm64) | [StreamCleric-0.31.0-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.31.1/StreamCleric-0.31.1-mac-arm64.dmg) |
+| Linux x64 | [StreamCleric-0.31.1.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.31.1/StreamCleric-0.31.1.AppImage) |
+| Windows x64 (NSIS) | [StreamCleric-0.31.1-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.31.1/StreamCleric-0.31.1-win-x64.exe) |
+| macOS Apple Silicon (arm64) | [StreamCleric-0.31.1-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.31.1/StreamCleric-0.31.1-mac-arm64.dmg) |
 | Checksums | [SHA256SUMS.txt](https://github.com/jay-conquers/stream-cleric/releases/download/v0.31.1/SHA256SUMS.txt) |
 
 macOS is Apple Silicon only. An Intel Mac build is not produced.
