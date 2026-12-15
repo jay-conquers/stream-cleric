@@ -12,6 +12,11 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — #292 merged, Ask claim cleared
+
+- Jay merged #292. Main is `fd08045` ("Rebuild Ask around a character list"). The WIP row for `cursor/ask-character-sheet-b653` comes off in this change.
+- Not to undo: do not put the one-word `!askjeeves` command back, do not strip saved aliases, do not drop `defaultPersonaId`, and do not grow a second copy of the voice search.
+
 ## 2026-12-15 — Grok — Ask branch includes main; one voice-list filter
 
 - Merged `origin/main` at `529427a` (#290) into `cursor/ask-character-sheet-b653`. That main also has #291 at `cc0cf15` and the #293 collab clear. Handoff entries from both sides stay, newest first, with no duplicate blocks. The WIP board keeps only this branch's row. The #290 and #291 rows are off because those PRs are merged.
