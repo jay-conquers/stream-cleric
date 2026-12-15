@@ -460,6 +460,7 @@ export class ChatOverlayEngine {
         volume: clip.volume,
         gainDb: clip.gainDb,
         voice: clip.voice,
+        modelPath: clip.modelPath,
         cardX: clip.cardX,
         cardY: clip.cardY,
         onDone: index === lines.length - 1 ? onDone : undefined,

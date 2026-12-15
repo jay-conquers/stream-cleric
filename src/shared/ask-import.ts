@@ -10,7 +10,6 @@ import {
   type AskNameRow,
   type AskProfile,
   type AskRegular,
-  type AskVariable,
 } from "./ask-ai";
 import { jsonObject } from "./record";
 
@@ -70,6 +69,11 @@ const KNOWN = new Set([
   "program_joke_chance",
   "program_joke_hint",
   "joke_hint",
+  "joke_chance",
+  "cranky",
+  "walkback",
+  "walk_back",
+  "refusal_styles",
   "patterns",
   "prefilter",
   "canned",
@@ -131,7 +135,7 @@ export function readAskImport(input: { config: string; persona?: string }): { pr
     known.set(key, value);
   }
   const command = commandOf(scalar(known.get("command")) || "askjeeves");
-  const raw: Record<string, unknown> = { id: command, command, enabled: true };
+  const raw: Record<string, unknown> = { id: command === "askjeeves" ? "ask" : command, command, enabled: true };
   applyNumbers(raw, known);
   applyText(raw, known);
   applyLists(raw, known);
@@ -149,7 +153,7 @@ export function readAskImport(input: { config: string; persona?: string }): { pr
       unknownKeys: [...new Set(unknown.filter(Boolean))].sort((a, b) => a.localeCompare(b)),
       secretPresent: secret !== "",
       optInWasOn,
-      hookCommand: profile.command,
+      hookCommand: command,
       personaFile,
     },
     secret,
@@ -216,6 +220,7 @@ function applyText(raw: Record<string, unknown>, known: Map<string, unknown>): v
   }
   if (known.has("card_answer")) raw.cardShowAnswer = flag(known.get("card_answer"));
   if (known.has("enabled")) raw.enabled = flag(known.get("enabled"));
+  if (known.has("cranky")) raw.cranky = flag(known.get("cranky"));
 }
 
 function applyLists(raw: Record<string, unknown>, known: Map<string, unknown>): void {
@@ -232,10 +237,12 @@ function applyLists(raw: Record<string, unknown>, known: Map<string, unknown>): 
   if (known.has("live_context")) raw.liveContext = tokens(known.get("live_context"));
   if (known.has("game_names") || known.has("friendly_names")) raw.gameNames = gameNames(known.get("game_names") ?? known.get("friendly_names"));
   if (known.has("regulars")) raw.regulars = regulars(known.get("regulars"));
-  if (known.has("program_joke_chance")) {
-    const hint = scalar(known.get("program_joke_hint") ?? known.get("joke_hint"));
-    const variable: AskVariable = { key: "program_joke", weight: finite(known.get("program_joke_chance")) ?? 0, hint };
-    raw.variables = [variable];
+  if (known.has("program_joke_chance") || known.has("joke_chance")) {
+    raw.jokeChance = finite(known.get("program_joke_chance") ?? known.get("joke_chance"));
+    raw.jokeHint = scalar(known.get("program_joke_hint") ?? known.get("joke_hint"));
+  }
+  if (known.has("walkback") || known.has("walk_back") || known.has("refusal_styles")) {
+    raw.walkbackStyles = phrases(known.get("walkback") ?? known.get("walk_back") ?? known.get("refusal_styles"));
   }
 }
 

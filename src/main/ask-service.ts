@@ -11,26 +11,33 @@ import {
   ASK_FILE_VERSION,
   applyProviderFailure,
   askLogLine,
+  askPersona,
   buildSystemMessage,
   chatCompletionBody,
   chatCompletionUrl,
   classifyProviderResult,
   considerAsk,
   emptyAskMemory,
+  emptyRecall,
+  memorySlice,
   newAskProfile,
   normalizeAskFile,
+  normalizeRecall,
   noteSpend,
   planOutput,
   readChatCompletion,
   releaseAsk,
+  resolveAskPersona,
   spendStatus,
   takeReady,
   type AskChatLine,
+  type AskExchange,
   type AskFile,
   type AskFileRead,
   type AskMemory,
   type AskPending,
   type AskProfile,
+  type AskRecallFile,
   type AskSpeechPlan,
   type ProviderOutcome,
   type ProviderUsage,
@@ -54,6 +61,8 @@ export interface AskClip {
   volume: number | null;
   gainDb: number | null;
   voice: string;
+  /** Empty uses the Speech page model. */
+  modelPath: string;
   cardX: number;
   cardY: number;
 }
@@ -122,6 +131,7 @@ export class AskService {
   private keys: Record<string, string>;
   private hooks: Record<string, string>;
   private memory: AskMemory = emptyAskMemory();
+  private recall: AskRecallFile = emptyRecall();
   private statuses: Record<string, string> = {};
   private pending: PendingImport | null = null;
   private echoes: { text: string; until: number }[] = [];
@@ -132,6 +142,7 @@ export class AskService {
 
   constructor(private readonly deps: AskServiceDeps) {
     this.read = normalizeAskFile(readJson(this.askPath()));
+    this.recall = normalizeRecall(readJson(this.memoryPath()));
     this.keys = readSecretMap(this.keyPath(), "keys");
     this.hooks = readSecretMap(this.hookPath(), "secrets");
     this.sweepLogs();
@@ -143,7 +154,11 @@ export class AskService {
       profile,
       keySaved: Boolean(this.keys[profile.id]),
       hookSaved: Boolean(this.hooks[profile.id]),
-      voiceNote: profile.piperVoice.trim() && !voices.includes(profile.piperVoice.trim()) ? ASK_VOICE_MISSING : "",
+      voiceNote: voiceNoteFor(profile, voices),
+      recall: {
+        exchanges: this.recall.profiles[profile.id]?.exchanges.length ?? 0,
+        facts: [...(this.recall.profiles[profile.id]?.facts ?? [])],
+      },
       spend: spendStatus(profile, this.memory),
       status: this.statuses[profile.id] ?? "",
     }));
@@ -156,7 +171,7 @@ export class AskService {
     return this.file().profiles.some((profile) => considerAsk(profile, chat, emptyAskMemory(), 0).type !== "ignore");
   }
 
-  offer(chat: AskChatLine, options: { skipCommand?: boolean } = {}): Promise<void> {
+  offer(chat: AskChatLine, options: { skipCommand?: boolean; personaId?: string } = {}): Promise<void> {
     const run = this.tail.then(() => this.begin(chat, options));
     this.tail = run.then(() => undefined, () => undefined);
     return run;
@@ -229,7 +244,7 @@ export class AskService {
     return this.writeHook(id, secret).then(() => this.screen());
   }
 
-  test(id: string, question: string): Promise<AskScreen> {
+  test(id: string, question: string, personaId = ""): Promise<AskScreen> {
     const profile = this.file().profiles.find((item) => item.id === id);
     if (!profile) return Promise.reject(new Error("Choose a profile first."));
     return this.offer({
@@ -240,7 +255,7 @@ export class AskService {
       userId: "test",
       roles: [],
       echo: false,
-    }, { skipCommand: true }).then(() => this.flush()).then(() => this.screen());
+    }, { skipCommand: true, personaId }).then(() => this.flush()).then(() => this.screen());
   }
 
   importPreview(config: string, persona = ""): AskImportView {
@@ -285,6 +300,10 @@ export class AskService {
     return path.join(this.deps.dir, "ask-hooks.json");
   }
 
+  private memoryPath(): string {
+    return path.join(this.deps.dir, "ask-memory.json");
+  }
+
   private logDir(): string {
     return path.join(this.deps.dir, "ask-logs");
   }
@@ -322,7 +341,7 @@ export class AskService {
     return run;
   }
 
-  private begin(chat: AskChatLine, options: { skipCommand?: boolean }): void {
+  private begin(chat: AskChatLine, options: { skipCommand?: boolean; personaId?: string }): void {
     this.captureLine(chat);
     if (this.read.status !== "ready") return;
     const echoed = chat.echo || this.isEcho(chat.text);
@@ -335,9 +354,13 @@ export class AskService {
       });
       this.memory = decision.memory;
       if (decision.type === "ignore") continue;
+      if (decision.type === "directory") {
+        this.replyHelp(profile, line, decision.speak);
+        return;
+      }
       if (decision.type === "skip") {
         this.writeLog(profile, line.platform, line.displayName, { result: decision.reason, question: line.text });
-        if (decision.speak) this.speakCanned(profile, decision.speak, line.platform, line.displayName || line.login || "someone");
+        if (decision.speak) this.speakCanned(profile, decision.speak, line.platform, decision.personaId);
         return;
       }
       void this.complete(profile, decision.pending, decision.question, this.deps.now());
@@ -380,21 +403,41 @@ export class AskService {
       await this.afterGate(() => this.fail(profile, pending, question, outcome, started));
       return;
     }
+    const persona = askPersona(profile, pending.personaId);
+    const resolved = resolveAskPersona(profile, persona);
+    const stored = this.recall.profiles[profile.id]?.exchanges ?? [];
+    const recent = profile.memoryEnabled
+      ? stored.filter((item) => item.personaId === persona.id).map((item) => item.answer)
+      : (this.memory.recentAnswers[`${profile.id}:${persona.id}`] ?? []);
+    const slice = profile.memoryEnabled
+      ? memorySlice({
+          exchanges: stored,
+          facts: this.recall.profiles[profile.id]?.facts ?? [],
+          personaId: persona.id,
+          asker: pending.displayName,
+          exchangeBudget: profile.memoryExchanges,
+          factBudget: profile.memoryFacts,
+          charBudget: profile.memoryChars,
+        })
+      : { text: "" };
     const system = buildSystemMessage({
       profile,
+      persona,
       live: this.deps.live(),
       viewerName: pending.displayName,
       roll: this.deps.random(),
-      recentAnswers: this.memory.recentAnswers[profile.id] ?? [],
+      styleRoll: this.deps.random(),
+      recentAnswers: recent,
+      memoryText: slice.text,
     });
-    const body = chatCompletionBody(profile, system, question);
+    const body = chatCompletionBody(profile, system, question, { model: resolved.model, temperature: resolved.temperature });
     let attempt = 0;
     try {
       for (;;) {
         const result = await this.deps.fetchCompletion({ url, apiKey: key, body, timeoutMs: profile.timeoutMs });
         const transport = result.timedOut || result.status === null || result.status === 0 || result.status >= 400;
         if (!transport) {
-          const read = readChatCompletion(result.json, profile.answerWords);
+          const read = readChatCompletion(result.json, resolved.answerWords);
           if (read.refusal || !read.text) {
             const outcome: ProviderOutcome = read.refusal
               ? classifyProviderResult({ timedOut: false, status: result.status, refusal: true, attempt, retries: profile.retries })
@@ -536,6 +579,7 @@ export class AskService {
     const released = releaseAsk(this.memory, profile, pending.id, answer);
     this.memory = released.memory;
     this.statuses[profile.id] = "";
+    if (profile.memoryEnabled) this.rememberExchange(profile, pending, answer);
     if (profile.captureEnabled && profile.captureSec > 0) {
       this.captures.push({ profileId: profile.id, until: this.deps.now() + profile.captureSec * 1000 });
     }
@@ -563,7 +607,7 @@ export class AskService {
     if (outcome.status === "missing") this.statuses[profile.id] = ASK_KEY_MISSING;
     else if (outcome.status === "auth") this.statuses[profile.id] = ASK_KEY_REFUSED;
     else if (outcome.status === "refusal") this.statuses[profile.id] = ASK_REFUSAL;
-    if (applied.speak) this.speakCanned(profile, applied.speak, pending.platform, pending.displayName);
+    if (applied.speak) this.speakCanned(profile, applied.speak, pending.platform, pending.personaId);
     this.writeLog(profile, pending.platform, pending.displayName, {
       result: outcome.status === "missing" ? "missing" : outcome.status === "auth" ? "auth" : outcome.status === "refusal" ? "refusal" : outcome.status === "no-agent" ? "no-agent" : "error",
       question,
@@ -572,12 +616,7 @@ export class AskService {
   }
 
   private postPlan(profile: AskProfile, pending: AskPending, answer: string): void {
-    const plan = planOutput(profile, {
-      displayName: pending.displayName,
-      question: pending.question,
-      answer,
-      platform: pending.platform,
-    });
+    const plan = planOutput(profile, this.planInput(profile, pending, answer));
     if (!plan.chat?.post || !plan.chat.text) return;
     this.rememberEcho(plan.chat.text);
     void this.deps.chat.post(plan.chat.text, pending.platform).catch(() => undefined);
@@ -592,18 +631,13 @@ export class AskService {
     this.memory = taken.memory;
     const item = taken.item;
     if (!item || !profile) return;
-    const plan = planOutput(profile, {
-      displayName: item.displayName,
-      question: item.question,
-      answer: item.answer,
-      platform: item.platform,
-    });
+    const plan = planOutput(profile, this.planInput(profile, item, item.answer));
     if (plan.chat?.post && plan.chat.text) {
       this.rememberEcho(plan.chat.text);
       void this.deps.chat.post(plan.chat.text, item.platform).catch(() => undefined);
     }
     if (!plan.speech) return;
-    const clips = clipsFor(plan.speech, item.platform, this.usableVoice(profile));
+    const clips = clipsFor(plan.speech, item.platform);
     if (clips.length === 0) return;
     this.busy = true;
     this.deps.speech.speak(clips, () => {
@@ -623,26 +657,84 @@ export class AskService {
     return run;
   }
 
-  private speakCanned(profile: AskProfile, text: string, platform: string, name: string): void {
+  private speakCanned(profile: AskProfile, text: string, platform: string, personaId?: string): void {
     const spoken = text.trim();
     if (!spoken) return;
+    const persona = askPersona(profile, personaId);
+    const resolved = resolveAskPersona(profile, persona);
     this.deps.speech.speak([{
       platform,
-      user: name,
+      user: persona.name,
       spoken,
       card: spoken,
       volume: profile.volume,
       gainDb: profile.gainDb,
-      voice: this.usableVoice(profile),
+      voice: resolved.voice,
+      modelPath: resolved.voiceModel,
       cardX: profile.cardX,
       cardY: profile.cardY,
     }], () => undefined);
   }
 
-  private usableVoice(profile: AskProfile): string {
-    const voice = profile.piperVoice.trim();
-    if (!voice) return "";
-    return this.deps.voices().includes(voice) ? voice : "";
+  private planInput(profile: AskProfile, pending: AskPending, answer: string) {
+    const persona = askPersona(profile, pending.personaId);
+    const resolved = resolveAskPersona(profile, persona);
+    return {
+      displayName: pending.displayName,
+      question: pending.question,
+      answer,
+      platform: pending.platform,
+      personaName: persona.name,
+      voice: resolved.voice,
+      modelPath: resolved.voiceModel,
+    };
+  }
+
+  private replyHelp(profile: AskProfile, chat: AskChatLine, text: string): void {
+    const spoken = text.trim();
+    if (!spoken) return;
+    if (profile.output !== "audio" && chat.platform !== "test") {
+      this.rememberEcho(spoken);
+      void this.deps.chat.post(spoken, chat.platform).catch(() => undefined);
+    }
+    if (profile.output === "chat") return;
+    this.speakCanned(profile, spoken, chat.platform);
+  }
+
+  private rememberExchange(profile: AskProfile, pending: AskPending, answer: string): void {
+    const current = this.recall.profiles[profile.id] ?? { exchanges: [], facts: [] };
+    const exchange: AskExchange = {
+      at: pending.at,
+      asker: pending.displayName,
+      personaId: pending.personaId,
+      personaName: pending.personaName,
+      question: pending.question,
+      answer,
+    };
+    const exchanges = [...current.exchanges, exchange].slice(-100);
+    this.recall = { v: 1, profiles: { ...this.recall.profiles, [profile.id]: { ...current, exchanges } } };
+    void this.writeRecall();
+  }
+
+  clearMemory(id: string): Promise<AskScreen> {
+    if (!this.file().profiles.some((profile) => profile.id === id)) return Promise.reject(new Error("Choose a profile first."));
+    const profiles = { ...this.recall.profiles };
+    profiles[id] = { exchanges: [], facts: [] };
+    this.recall = { v: 1, profiles };
+    return this.writeRecall().then(() => this.screen());
+  }
+
+  saveFacts(id: string, facts: unknown): Promise<AskScreen> {
+    if (!this.file().profiles.some((profile) => profile.id === id)) return Promise.reject(new Error("Choose a profile first."));
+    const lines = Array.isArray(facts) ? facts.filter((item): item is string => typeof item === "string") : [];
+    const current = this.recall.profiles[id] ?? { exchanges: [], facts: [] };
+    const next = normalizeRecall({ v: 1, profiles: { [id]: { ...current, facts: lines } } });
+    this.recall = { v: 1, profiles: { ...this.recall.profiles, [id]: next.profiles[id] ?? { exchanges: current.exchanges, facts: [] } } };
+    return this.writeRecall().then(() => this.screen());
+  }
+
+  private writeRecall(): Promise<void> {
+    return this.enqueueWrite(() => writePrivateJson(this.memoryPath(), this.recall));
   }
 
   private rememberEcho(text: string): void {
@@ -745,7 +837,7 @@ export class AskService {
   }
 }
 
-function clipsFor(plan: AskSpeechPlan, platform: string, voice: string): AskClip[] {
+function clipsFor(plan: AskSpeechPlan, platform: string): AskClip[] {
   const card = plan.cardAnswer ? `${plan.cardQuestion} ${plan.cardAnswer}` : plan.cardQuestion;
   return [plan.intro, plan.answer].map((spoken) => spoken.trim()).filter(Boolean).map((spoken) => ({
     platform,
@@ -754,10 +846,18 @@ function clipsFor(plan: AskSpeechPlan, platform: string, voice: string): AskClip
     card,
     volume: plan.volume,
     gainDb: plan.gainDb,
-    voice,
+    voice: plan.voice,
+    modelPath: plan.modelPath,
     cardX: plan.cardX,
     cardY: plan.cardY,
   }));
+}
+
+function voiceNoteFor(profile: AskProfile, voices: readonly string[]): string {
+  const persona = askPersona(profile);
+  const resolved = resolveAskPersona(profile, persona);
+  if (!resolved.voice || resolved.voiceModel) return "";
+  return voices.includes(resolved.voice) ? "" : ASK_VOICE_MISSING;
 }
 
 function viewOf(preview: AskImportPreview, names: { hooks: string[]; actions: string[] }): AskImportView {
@@ -791,5 +891,6 @@ function questionCard(pending: AskPending, question: string): AskQuestionCard {
     displayName: pending.displayName,
     platform: pending.platform,
     question,
+    persona: pending.personaName,
   };
 }

@@ -320,7 +320,7 @@ function registerAskTool(server: McpServer, board: AskBoard, name: string): void
     server.registerTool(
       name,
       {
-        description: "Questions offered to this token that are still unanswered. Each row has a question id, display name, platform, and the question. There is no user id.",
+        description: "Questions offered to this token that are still unanswered. Each row has a question id, display name, platform, the question, and the persona name. There is no user id.",
         inputSchema: noArgs,
       },
       async () => ok({ questions: board.pending() }),

@@ -198,6 +198,7 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:ask-key",
     "app:ask-hook",
     "app:ask-test",
+    "app:ask-memory",
     "app:ask-import-preview",
     "app:ask-import-accept",
     "app:ask-import-discard",
@@ -244,7 +245,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(181);
+    expect(seen.size).toBe(182);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

@@ -77,7 +77,7 @@ describe("ask extension seam", () => {
     const box = await profile(tmp(), {}, { seam: board });
     await box.service.setKey(box.id, "xai-secret-value-should-not-leak");
     expect(box.service.screen().profiles[0]?.profile.answerer).toBe("builtin");
-    expect(box.service.screen().profiles[0]?.profile.persona).toContain("You are a co-host on a live stream.");
+    expect(box.service.screen().profiles[0]?.profile.personas[0]?.prompt).toContain("You are a co-host on a live stream.");
     await box.service.offer(line("!ask where"));
     await box.service.flush();
     expect(box.calls).toHaveLength(1);
@@ -187,7 +187,7 @@ describe("ask extension seam", () => {
     expect(box.calls).toHaveLength(0);
     expect(seen).toHaveLength(1);
     const sent = JSON.parse(seen[0]?.body ?? "{}") as Record<string, unknown>;
-    expect(Object.keys(sent).sort()).toEqual(["displayName", "platform", "question", "questionId"]);
+    expect(Object.keys(sent).sort()).toEqual(["displayName", "persona", "platform", "question", "questionId"]);
     expect(JSON.stringify(sent)).not.toContain("user-99");
     const signature = signAskBody(HOOK_SECRET, seen[0]?.body ?? "");
     expect(seen[0]?.headers[brand.signatureHeader]).toBe(signature);

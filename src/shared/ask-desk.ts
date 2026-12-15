@@ -25,6 +25,8 @@ export interface AskProfileView {
   spend: AskSpendView;
   /** A short status line. Empty when the last call succeeded. */
   status: string;
+  /** Recent questions are counted. Facts are the lines the streamer saved. */
+  recall: { exchanges: number; facts: string[] };
 }
 
 export interface AskScreen {

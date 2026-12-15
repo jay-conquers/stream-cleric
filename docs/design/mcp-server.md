@@ -277,6 +277,10 @@ The MCP server version string is the app version. Tool names and resource URIs a
 
 A viewer types a command. Stream Cleric speaks an answer, or posts one, or both. Three answerers share one pipeline, so cooldowns, the pending cap, the filters, and the output behave the same no matter who writes the answer.
 
+The command is now `!ask <name> <question>`. The name is one saved persona. A first word that is not a persona name is the start of the question, and the default persona answers it. `!ask` with no question lists the names and does not call the model. `!askjeeves` remains a deprecated alias for the persona named Jeeves. A profile whose saved command was `askjeeves` loads as `ask`. Each call sends that persona's prompt only, plus a capped memory slice when memory is on. The slice defaults to 800 characters, about 200 tokens. Memory is off until the streamer turns it on. The question card and the speech card include the persona name. Each persona has its own Piper speaker, and a queued clip keeps that speaker. See the README and [tts.md](../tts.md).
+
+The notes below are the original import contract. They describe the tts-queue file, not the command the app speaks today.
+
 The built-in answerer is the one to build first. Stream Cleric calls an OpenAI-compatible chat endpoint with the streamer's own API key. The xAI preset is `https://api.x.ai/v1/chat/completions`, model chosen by the streamer, `reasoning_effort` set when the model accepts it. Any other base URL and model are a second preset the streamer fills in. The key is stored with the other private files, mode `0600`, and is absent from `ask.json`, from export, from the log, and from the Settings window after the first save.
 
 The other two answerers are how someone brings their own program:

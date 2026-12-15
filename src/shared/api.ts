@@ -352,7 +352,9 @@ export interface StreamClericApi {
   askSetKey(id: string, key: string): Promise<AskScreen>;
   /** Empty secret clears the saved webhook secret. The secret is not returned. */
   askSetHook(id: string, secret: string): Promise<AskScreen>;
-  askTest(id: string, question: string): Promise<AskScreen>;
+  askTest(id: string, question: string, personaId?: string): Promise<AskScreen>;
+  /** `clear` wipes the rolling log and the saved facts. `facts` replaces the saved facts. */
+  askMemory(id: string, action: "clear" | "facts", facts?: string[]): Promise<AskScreen>;
   /** The preview has no secret. The desk keeps that value until Accept or Discard. */
   askImportPreview(config: string, persona: string): Promise<AskImportView>;
   askImportAccept(): Promise<AskScreen>;

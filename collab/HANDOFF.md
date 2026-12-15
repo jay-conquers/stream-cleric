@@ -12,6 +12,20 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — Ask personas, shared memory, per-persona voice
+
+- Branch `cursor/ask-personas-5e98`. Not merged. Jay approves merges. The WIP row stays until this lands.
+- Command is `!ask <name> <question>`. The trigger word is still the profile command (default `ask`). A first word that is not a saved name or alias is the start of the question, answered by the default persona (Jeeves unless changed). `!ask` with no question lists the names and does not call the model. `!askjeeves` is a deprecated alias for the persona named Jeeves, or the default persona if that name is gone. A saved command of `askjeeves` loads as `ask`.
+- Personas live on the profile. Each has a name, optional aliases, a prompt, and optional overrides (model, temperature, voice, voice file, avoid-phrases, canned lines, blocked answer, answer words, history window). Provider, key, cooldowns, credit, and logging stay on the profile. One call sends that persona's prompt only.
+- A v1 profile with a single `persona` string migrates to a persona named Jeeves. The prompt, model, speaker, answer-word cap, avoid list, canned lines, blocked answer, variety count, and temperature stay. `program_joke` (the old 15% roll) becomes that persona's joke chance and hint. Other weighted lines stay on Jeeves. New personas start with joke chance 0, cranky off, and no walk-back lines. Those three were not forced in the shipped code. Cranky and walk-back are new opt-in fields. Import keys `cranky` and `walkback` / `refusal_styles` set them when a file has them.
+- Variety default is 3, down from 5. The prompt gets the opening words of each recent answer (first sentence, at most 8 words) and an instruction not to repeat those openings or sentence shapes. It does not get the full answer.
+- Shared memory is off until turned on. It stores a rolling Q&A log and streamer-written facts in `ask-memory.json`, next to the logs. A question receives at most 10 exchanges and 5 facts, cut to 800 characters, about 200 tokens. The current persona's own lines in that slice are a question gist with no answer text. Other personas contribute one line and an opening, never the full joke. Clear memory wipes the log and the facts.
+- Each persona has a Piper speaker and an optional `.onnx` path. Empty uses the Speech page voice. Queued clips keep the voice they were given. Piper 2023.11.14-2 loads a model once per process and then takes JSON lines with a per-line `speaker_id`. Stream Cleric keeps up to 3 of those processes warm and stops one after 10 minutes idle. A medium voice process is commonly about 150–400 MB, so three warm voices are about 0.5–1.2 GB. A speaker change in a warm model does not reload it. A cold model pays one load (Piper prints that time; a medium voice is often under a couple of seconds). Speed and noise slider changes restart that process. espeak, the system voice, and external HTTP speech do not switch Piper speakers.
+- `ask.json` is version 2. An older Stream Cleric refuses the file instead of dropping personas.
+- The question card, the webhook body, and the speech card name show the persona.
+- Verification here: `npm run typecheck`, `npm run typecheck:packages`, `npm run lint` (136/0), `npm test` 1341 passed. Not a release. No version bump.
+- Not to undo: do not paste full recent answers back into the prompt, do not send every persona on one call, and do not drop the `!askjeeves` alias until Jay says the old command can go.
+
 ## 2026-12-15 — Grok — AGENTS.md entry point
 
 - PR #272 (`fc6f72c`), rebased onto `c80670d`. Added `AGENTS.md` at the repo root. It only points at `collab/`: read

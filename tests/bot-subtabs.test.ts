@@ -178,6 +178,7 @@ describe("Speech and Ask blocked-word links", () => {
           voiceNote: "",
           spend: { spent: 0, remaining: null, warn: false },
           status: "",
+          recall: { exchanges: 0, facts: [] },
         }],
         voices: [],
         message: "",

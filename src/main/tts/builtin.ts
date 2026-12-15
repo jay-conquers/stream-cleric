@@ -5,6 +5,7 @@ import { layoutFor } from "./card";
 import type { TtsState } from "../../shared/tts";
 import { BuiltinQueue, type SpokenLine } from "./builtin-queue";
 import { loadTtsSettings, saveTtsSettings, ttsSettingsPath } from "./settings-file";
+import { PiperPool } from "./piper-pool";
 import { synthesizeLine, type SpeechProducer } from "./speak";
 
 export interface TtsPlayback {
@@ -23,6 +24,7 @@ export class BuiltinSpeech {
   private speakingId = "";
   private speakError = "";
   private speechLockHeld = false;
+  private readonly voices = new PiperPool();
 
   constructor(
     private readonly dir: string,
@@ -84,6 +86,7 @@ export class BuiltinSpeech {
 
   /** Speak Ask clips on this queue. Volume, gain, voice, and card position apply to these clips only. */
   speakDirect(lines: Array<{ platform: string; user: string; text: string; display: string; ask?: SpokenLine["ask"] }>): string[] {
+    this.warmQueued(lines);
     const ids = lines.filter((line) => line.text.trim()).map((line) => this.queue.offerRaw(line, this.now()));
     this.kick();
     return ids;
@@ -161,6 +164,7 @@ export class BuiltinSpeech {
       volume,
       gainDb: ask.gainDb == null ? this.settings.gainDb : ask.gainDb,
       speakerName: ask.voice.trim() ? ask.voice : this.settings.speakerName,
+      modelPath: ask.modelPath?.trim() ? ask.modelPath : this.settings.modelPath,
       cardX: ask.cardX,
       cardY: ask.cardY,
     };
@@ -175,6 +179,28 @@ export class BuiltinSpeech {
     notify?.();
     done?.();
     this.kick();
+  }
+
+  /** Load every model in this batch before the first line finishes, up to the pool cap. */
+  private warmQueued(lines: readonly { ask?: SpokenLine["ask"] }[]): void {
+    const settings = this.settings;
+    if (!settings.piperBin || settings.engine === "espeak" || settings.engine === "system") return;
+    const models = new Set<string>();
+    if (settings.modelPath) models.add(settings.modelPath);
+    for (const line of lines) {
+      const model = line.ask?.modelPath?.trim();
+      if (model) models.add(model);
+    }
+    for (const modelPath of models) {
+      this.voices.warm({
+        bin: settings.piperBin,
+        modelPath,
+        lengthScale: settings.lengthScale,
+        noiseScale: settings.noiseScale,
+        noiseW: settings.noiseW,
+        sentenceSilence: settings.sentenceSilence,
+      });
+    }
   }
 
   private releaseSpeechLock(): void {
@@ -195,7 +221,7 @@ export class BuiltinSpeech {
     const settings = this.clipSettings(line);
     let result: Awaited<ReturnType<typeof this.synthesize>>;
     try {
-      result = await this.synthesize(line.text, settings);
+      result = await this.synthesize(line.text, settings, this.voices);
     } catch {
       if (this.speakingId !== line.id) return;
       this.speakError = "Speech could not play that line.";

@@ -822,8 +822,16 @@ export class RuntimeChat extends RuntimeCore {
     return this.ask.setHook(id, secret);
   }
 
-  askTest(id: string, question: string): Promise<AskScreen> {
-    return this.ask.test(id, question);
+  askTest(id: string, question: string, personaId = ""): Promise<AskScreen> {
+    return this.ask.test(id, question, personaId);
+  }
+
+  askClearMemory(id: string): Promise<AskScreen> {
+    return this.ask.clearMemory(id);
+  }
+
+  askSaveFacts(id: string, facts: unknown): Promise<AskScreen> {
+    return this.ask.saveFacts(id, facts);
   }
 
   askImportPreview(config: string, persona: string): AskImportView {
