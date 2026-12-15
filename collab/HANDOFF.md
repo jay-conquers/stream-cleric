@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — v0.32.0 released
+
+- Bump PR #287 squash-merged at `1af1cf9`. Tag `v0.32.0` is a lightweight tag on that commit, pushed from Jay's MacBook Air checkout, the same way the earlier tags were made. The Release workflow ran on the tag: gate, AppImage, and Windows jobs passed. GitHub's macOS job stayed queued, so the Release run (49525670383) was cancelled by hand and the release was published without it. The cancelled run is expected.
+- The macOS arm64 DMG was built on the MacBook Air from the tag commit: `npm ci`, `npm run build`, then `CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dmg --publish never`, the same commands as `release.yml`. It is unsigned. `hdiutil verify` passed and its SHA-256 matches `SHA256SUMS.txt`.
+- The GitHub Release v0.32.0 (latest, not a draft) has six assets: the AppImage, the Windows installer, and the arm64 DMG, plus `latest.yml`, `latest-linux.yml`, and `SHA256SUMS.txt`. The AppImage and installer come from the tag's Release run, and `SHA256SUMS.txt` was written by `scripts/prepare-release.mjs --dir` over all three installers. There is no `latest-mac.yml`.
+- README download table and version references now point at v0.32.0. This entry supersedes the bump entry's "no tag and no GitHub Release".
+- WIP has no open rows. Nothing is claimed.
+
 ## 2026-12-15 — Grok — version bump 0.32.0
 
 - PR #287 merged; main @ `1af1cf9`. Jay merged it. No tag and no GitHub Release. The WIP row for `cursor/bump-0-32-0-51f5` is cleared in #288. Tagging and publishing stay with Jay.
