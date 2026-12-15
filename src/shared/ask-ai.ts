@@ -35,6 +35,8 @@ export const ASK_MEMORY_EXCHANGES = 10;
 export const ASK_MEMORY_FACTS = 5;
 /** Hard cap on the memory text added to one question. 800 characters is about 200 tokens. */
 export const ASK_MEMORY_CHARS = 800;
+/** A ready answer that has waited longer than this is posted to chat as text instead of spoken. */
+export const ASK_SPEAK_FRESH_MS = 90_000;
 export const ASK_MEMORY_STORED = 100;
 
 const LIVE_KEYS = new Set<string>(LIVE_VALUE_KEYS);
@@ -765,7 +767,6 @@ export function planOutput(
   const personaName = scrubPublicText(input.personaName ?? "", 40);
   const question = scrubPublicText(input.question, 2_000);
   const answer = scrubPublicText(input.answer, 2_000);
-  const test = input.platform === "test";
   const speech =
     profile.output === "chat"
       ? null
@@ -783,12 +784,36 @@ export function planOutput(
           modelPath: input.modelPath ?? "",
         };
   if (profile.output === "audio") return { speech, chat: null };
+  return { speech, chat: planFallbackChat(profile, input) };
+}
+
+/**
+ * The chat copy of an answer, whatever the profile's output mode. Speech
+ * delivery uses it for chat and both modes; the desk also uses it when an
+ * answer cannot be spoken fresh (queue full, or waited past
+ * ASK_SPEAK_FRESH_MS), so the asker still gets the answer as text.
+ */
+export function planFallbackChat(
+  profile: AskProfile,
+  input: {
+    displayName: string;
+    question: string;
+    answer: string;
+    platform: AskChatLine["platform"];
+    personaName?: string;
+  },
+): { text: string; post: boolean } | null {
+  const name = scrubPublicText(input.displayName, 40) || "someone";
+  const personaName = scrubPublicText(input.personaName ?? "", 40);
+  const question = scrubPublicText(input.question, 2_000);
+  const answer = scrubPublicText(input.answer, 2_000);
+  const test = input.platform === "test";
   const template = profile.chatTemplate.trim();
   const raw = template ? fillSpeech(template, name, question, answer, personaName) : answer;
   const limit = input.platform === "test" ? CHAT_LIMIT.twitch : CHAT_LIMIT[input.platform];
   const text = scrubPublicText(raw, limit);
-  if (!text) return { speech, chat: null };
-  return { speech, chat: { text, post: !test } };
+  if (!text) return null;
+  return { text, post: !test };
 }
 
 /** One JSONL record. Only the listed fields are written. Question and answer text pass through redact. */

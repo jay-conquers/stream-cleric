@@ -23,6 +23,7 @@ import {
   newAskProfile,
   normalizeAskFile,
   noteSpend,
+  planFallbackChat,
   planOutput,
   readChatCompletion,
   releaseAsk,
@@ -425,6 +426,15 @@ describe("Ask output, spend, and logs", () => {
     expect(testBoth.chat).toEqual({ text: "It is chess.", post: false });
     const long = planOutput(profile({ output: "chat" }), { ...input, answer: "word ".repeat(200), platform: "youtube" });
     expect(long.chat && long.chat.text.length).toBeLessThanOrEqual(200);
+  });
+
+  it("plans a fallback chat copy even for audio profiles, but never posts a test line", () => {
+    const input = { displayName: "Ada", question: "what is this", answer: "It is chess.", platform: "twitch" as const };
+    expect(planFallbackChat(profile(), input)).toEqual({ text: "It is chess.", post: true });
+    expect(planFallbackChat(profile({ chatTemplate: "{name}: {answer}" }), input)).toEqual({ text: "Ada: It is chess.", post: true });
+    expect(planFallbackChat(profile(), { ...input, platform: "test" })).toEqual({ text: "It is chess.", post: false });
+    const long = planFallbackChat(profile(), { ...input, answer: "word ".repeat(200), platform: "youtube" });
+    expect(long && long.text.length).toBeLessThanOrEqual(200);
   });
 
   it("refunds the user cooldown when the speech list is full and still posts a chat-only answer", () => {

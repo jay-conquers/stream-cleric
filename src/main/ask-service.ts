@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   ASK_FILE_VERSION,
+  ASK_SPEAK_FRESH_MS,
   applyProviderFailure,
   askLogLine,
   askPersona,
@@ -24,6 +25,7 @@ import {
   normalizeAskFile,
   normalizeRecall,
   noteSpend,
+  planFallbackChat,
   planOutput,
   readChatCompletion,
   releaseAsk,
@@ -594,8 +596,12 @@ export class AskService {
       reasoningTokens: usage.reasoningTokens,
       cost: noted.cost,
     });
-    if (released.speechFull || profile.output === "chat") {
-      if (!released.speechFull && profile.output === "chat") this.postPlan(profile, pending, answer);
+    if (released.speechFull) {
+      this.postFallback(profile, pending, answer);
+      return;
+    }
+    if (profile.output === "chat") {
+      this.postPlan(profile, pending, answer);
       return;
     }
     this.pump();
@@ -622,6 +628,14 @@ export class AskService {
     void this.deps.chat.post(plan.chat.text, pending.platform).catch(() => undefined);
   }
 
+  /** An answer that cannot be spoken fresh still reaches the asker, as chat text. */
+  private postFallback(profile: AskProfile, pending: AskPending, answer: string): void {
+    const chat = planFallbackChat(profile, this.planInput(profile, pending, answer));
+    if (!chat?.post || !chat.text) return;
+    this.rememberEcho(chat.text);
+    void this.deps.chat.post(chat.text, pending.platform).catch(() => undefined);
+  }
+
   private pump(): void {
     if (this.busy) return;
     const next = [...this.memory.ready].sort((a, b) => a.at - b.at)[0];
@@ -631,6 +645,11 @@ export class AskService {
     this.memory = taken.memory;
     const item = taken.item;
     if (!item || !profile) return;
+    if (this.deps.now() - item.at > ASK_SPEAK_FRESH_MS) {
+      this.postFallback(profile, item, item.answer);
+      this.pump();
+      return;
+    }
     const plan = planOutput(profile, this.planInput(profile, item, item.answer));
     if (plan.chat?.post && plan.chat.text) {
       this.rememberEcho(plan.chat.text);

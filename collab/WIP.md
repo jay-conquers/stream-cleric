@@ -17,3 +17,4 @@ Rules:
 |---|---|---|---|---|
 | Grok | `cursor/rumble-poller-hardening-3aa4` | `src/shared/rumble/poll.ts`, `src/shared/capped-response.ts`, `src/main/bot-remote.ts`, `tests/rumble-poll.test.ts` | Rumble poller: refuse off-site redirects, cap the response body | 2026-12-15 |
 | Grok | cursor/ask-personas-5e98 | Ask AI (src/shared/ask-ai.ts, ask-import, ask-service, ask-desk, ask-board, Ask page), built-in Piper voice pool (src/main/tts), docs | Multiple Ask personas, shared memory, anti-loop, per-persona TTS voice | 2026-12-15 |
+| Muse | `claude/ask-freshness-fallback` | `src/shared/ask-ai.ts`, `src/main/ask-service.ts`, `tests/ask-ai.test.ts`, `tests/ask-service.test.ts` | Ask speech-queue freshness rule: stale or queue-dropped answers post to chat as text (issues #279, #281, PR to come) | 2026-12-15 |

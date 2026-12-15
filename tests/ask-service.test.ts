@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { XAI_CHAT_COMPLETIONS, newAskProfile, type AskChatLine, type AskProfile } from "../src/shared/ask-ai";
+import { ASK_SPEAK_FRESH_MS, XAI_CHAT_COMPLETIONS, newAskProfile, type AskChatLine, type AskProfile } from "../src/shared/ask-ai";
 import { ASK_KEY_MISSING, ASK_KEY_REFUSED } from "../src/shared/ask-desk";
 import { AskService, type AskFetchResult, type AskServiceDeps } from "../src/main/ask-service";
 import { expectPrivateMode } from "./expect-mode";
@@ -148,7 +148,7 @@ describe("ask desk", () => {
     expect(box.spoken.some((text) => text.includes("tower"))).toBe(true);
   });
 
-  it("does not speak an answer that would overflow the speech list, and refunds that person", async () => {
+  it("does not speak an answer that would overflow the speech list, posts it to chat instead, and refunds that person", async () => {
     const waiters: Array<(result: AskFetchResult) => void> = [];
     const spoken: string[] = [];
     const box = await profile(tmp(), { pendingCap: 2, userCooldownMs: 120_000 }, {
@@ -177,8 +177,33 @@ describe("ask desk", () => {
     await box.service.flush();
     expect(spoken.join(" ")).toContain("answer-one");
     expect(spoken.join(" ")).not.toContain("answer-four");
+    expect(box.posts).toContain("answer-four");
     await send("dee", "five");
     expect(waiters).toHaveLength(5);
+  });
+
+  it("posts a waiting answer to chat instead of speaking it once it is stale", async () => {
+    const spoken: string[] = [];
+    const dones: Array<() => void> = [];
+    const box = await profile(tmp(), {}, {
+      speech: {
+        speak(clips, onDone) {
+          spoken.push(...clips.map((clip) => clip.spoken));
+          dones.push(onDone);
+        },
+      },
+    });
+    await box.service.offer(line("ada", "!ask first"));
+    await box.service.flush();
+    await box.service.offer(line("bea", "!ask second"));
+    await box.service.flush();
+    expect(spoken.join(" ")).toContain("dragon");
+    const spokenBefore = spoken.length;
+    box.at(Date.parse("2026-06-15T12:00:00.000Z") + ASK_SPEAK_FRESH_MS + 1_000);
+    dones[0]?.();
+    await box.service.flush();
+    expect(box.posts).toEqual(["The dragon is east."]);
+    expect(spoken).toHaveLength(spokenBefore);
   });
 
   it("says no key is saved when a question is asked without one", async () => {
