@@ -16,6 +16,18 @@ As of this document, #290, #291, #292, and #294 are merged. The plan text below 
 
 **Hard rule.** No in-app search, browsing, or downloading of character voice models. The app only supports the file types (`.pth` plus an optional `.index`, and zip bundles) in a watched folder, plus an import button that copies files in. Any valid model in the folder shows up automatically. The base models in decision 1 are generic weights, not character voices, and they are the only download this feature may offer.
 
+## PR 2 helper choice
+
+Phase 0 has not run. Measured real-time factor, cold start, and RAM/VRAM stay **TODO** until that spike. Nothing below is a timing result.
+
+The vendored inference base is the MIT-licensed RVC WebUI (`RVC-Project/Retrieval-based-Voice-Conversion-WebUI`) at commit `81eed5e8f68b6bed1789f682fe78cdd324495afc` (2026-08-04). That commit targets Python 3.12 and loads HuBERT through Transformers, not fairseq. Applio was the other candidate. Its code is also MIT, but the official tree adds a Terms of Use on top of the license and is a full training and Gradio app. The WebUI `infer/` tree is already an inference subset, so that is what `helper/rvc/vendor/rvc_webui` contains.
+
+What was kept: the synthesizer, HuBERT wrapper, RMVPE, and the conversion pipeline. What was dropped before it was copied in: training, the Gradio app, fairseq, parselmouth, pyworld, torchcrepe, and torchfcpe. Pitch is RMVPE only. The pipeline is behind `helper/rvc/engine.py`, so the spike can swap the vendor without rewriting the JSON-lines process.
+
+Checkpoints load only through `helper/rvc/rvc_safe_load.py`. That walk refuses any pickle global that is not on a fixed tensor allow-list, and the only `torch.load` call passes `weights_only=True`. A failure is a refusal. There is no second attempt. Node never unpickles. fp32 is used on every device until Phase 0 measures a half-precision path. A GPU out-of-memory error retries once on CPU.
+
+The helper reports `cpu`, `cuda:0`, `rocm:0`, or `mps`. PyTorch still names a ROCm device `cuda:0` internally; `rocm:0` is only the protocol string. The Node-side budget miss uses the code `slow`, which the plan's helper error list did not name. A bad index is ignored (`indexOk: false`) and the line still converts. The Speech page row stays "Needs setup" after a successful inspection; the sample rate is stored beside it for a later PR. CI runs the fake helper and the Python safety checks. It does not install torch or download base models.
+
 Concrete limits used by the folder scanner (PR 1):
 
 - `.pth`: 1 KB–500 MB. Must be a zip (`PK\x03\x04`) that names a `data.pkl` member. The member is not inflated and is never unpickled.
@@ -103,7 +115,7 @@ Findings that shape the design:
 | Apple MLX port | Fork of Applio. On an M3 Max, PyTorch MPS was about 1.2× real time and MLX about 10× real time for one published clip. | A later optimization for macOS only (PR 7). |
 | ONNX | The HF repo has `rmvpe.onnx`. Every user model would still need converting, and index retrieval still needs Python. | Not for v1. Revisit in PR 7. |
 
-Recommendation: write a small helper (`helper/rvc/rvc_helper.py`, about 300–500 lines) that vendors the minimal MIT inference code (HuBERT feature extraction, RMVPE pitch, synthesizer, faiss index lookup) from RVC WebUI or Applio, whichever imports cleanly on Python 3.12 in the Phase 0 spike. Use RMVPE only for pitch (drop harvest/crepe/pm), which removes pyworld, praat-parselmouth, and torchcrepe. Keep third-party notices in `THIRD_PARTY_NOTICES`. Stream Cleric is AGPL-3.0-only; MIT code is compatible. Verify praat-parselmouth (GPL) is excluded.
+PR 2 vendored the RVC WebUI inference subset named in "PR 2 helper choice" above. Pitch is RMVPE only, so pyworld, praat-parselmouth, and torchcrepe are not in the tree. Notices are in `helper/rvc/THIRD_PARTY_NOTICES.md`. Stream Cleric is AGPL-3.0-only; the MIT code stays MIT in that folder. Phase 0 can still swap the vendor through `helper/rvc/engine.py`.
 
 ### 4.2 Base models (not character voices)
 
@@ -181,7 +193,7 @@ Protocol: one JSON object per line. stderr is a log, never protocol.
 | either | `{ok:false, code:"oom"\|"model"\|"unsafe"\|"index"\|"audio"\|"internal", message}` |
 | app → helper | `{"op":"unload"}`, `{"op":"shutdown"}`. Helper also exits on stdin EOF. |
 
-Audio travels as temp WAV paths named `stream-cleric-rvc-*`, swept like speech WAVs. Output is 16-bit PCM with a peak limit, loudness matched to the input.
+Audio travels as temp WAV paths named `stream-cleric-rvc-*`, swept like speech WAVs. Output is 16-bit PCM with a peak limit, loudness matched to the input. The helper also exits when `--parent-pid` is no longer running. On Windows that check uses `OpenProcess`; `os.kill(pid, 0)` is not used there because it terminates the process.
 
 ### 5.5 Runtime install
 
@@ -213,7 +225,7 @@ The 90 s Ask freshness window is checked before speech. While a line converts, `
 
 ### 5.7 Safety of model files
 
-- pth files are Python pickles. The helper loads checkpoints with `weights_only=True` and refuses anything that fails. If Phase 0 finds that too many real files fail that check, add a restricted unpickler allow-list (tensors, ints, floats, strings, lists, dicts, `OrderedDict`). Never fall back to unsafe loading. The Node process never unpickles.
+- pth files are Python pickles. The helper refuses a global that is not on its tensor allow-list, then loads with `torch.load(..., weights_only=True)`. If Phase 0 finds that real files fail that check, extend the allow-list with specific tensor types. Never fall back to unsafe loading. The Node process never unpickles.
 - Index files are binary. Load from a byte buffer after a size check. On Windows, read bytes and use `deserialize_index` so a non-ASCII path does not break the reader.
 - Zip import uses `safeChildPath` plus the caps at the top of this document.
 - The helper has no network and no listening port. Paths sent to it are inside the voices folder or the temp dir, checked in Node first.
@@ -300,7 +312,8 @@ CI uses synthetic zip fixtures only. No third-party model, no branded name, no e
 
 - Unit: id rules, clamps, old `tts.json` unchanged, folder scan (flat pair, subfolder, ambiguous index, zip unpack, partial download, symlink, path traversal, oversize zip, too many entries), watcher debounce with a fake clock, growing file ignored until it is still.
 - The scan tests assert that no process is spawned.
-- Later PRs: fake-helper protocol tests, `BuiltinSpeech` fallback, Ask fields, installer checksum and cancel, UI dropdown and the rights note, pytest for the helper (not on every PR; it needs the torch wheel).
+- Fake-helper protocol tests run in `npm test`. The same command runs the Python safety checks (unsafe pickle, stdin EOF, parent exit). Those checks do not import torch. A real conversion still needs the manual environment in `helper/rvc/README.md`.
+- Later PRs: `BuiltinSpeech` fallback, Ask fields, installer checksum and cancel, UI dropdown and the rights note.
 - `tests/architecture.test.ts` still applies to new files. `src/shared/character-voice.ts` must not import Node, because the window imports it.
 
 ## 10. Phased rollout

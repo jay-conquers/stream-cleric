@@ -12,6 +12,20 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — Character voices PR 2: helper process and protocol
+
+- The PR 1 WIP row is off. #296 is on main at `59fa4af`. This row is `cursor/rvc-helper-protocol-c961`.
+- The helper is `helper/rvc`. The vendored inference slice is RVC WebUI commit `81eed5e8f68b6bed1789f682fe78cdd324495afc` (MIT, Python 3.12, HuBERT via Transformers). Applio was not used: its official tree adds a Terms of Use and is a training app. Pitch is RMVPE only. fairseq, praat-parselmouth, pyworld, torchcrepe, and torchfcpe are not in the tree. `engine.py` is the adapter, so Phase 0 can swap the slice.
+- Checkpoints go through `rvc_safe_load.py` only. It refuses a pickle global that is not on a fixed tensor list, then calls `torch.load(..., weights_only=True)`. There is no second load. Node does not unpickle. Pytest-style checks for a crafted pickle, a `STACK_GLOBAL` eval pickle, stdin EOF, and a dead parent pid run under `npm test` via `python3`. They do not import torch.
+- `src/main/tts/rvc-helper.ts` is the manager: JSON lines, start on demand, 5-minute idle stop, restart once, then a 60-second backoff, and a two-miss circuit breaker for two minutes. `CharacterVoiceService.convert()` looks up the voice in the PR 1 registry and returns a wav or a code. `BuiltinSpeech.speak()` is not called. The Speech page is unchanged. A successful inspection stores sample rate, version, f0, and indexOk on the cache row and leaves the visible status at Needs setup.
+- `electron-builder.yml` `extraResources` ships `helper/rvc` only. Tests and `requirements-dev.txt` are filtered out. Python, torch, and the base models are not in the installer.
+- Deviations, also in `docs/design/character-voices.md`: fp32 on every device until Phase 0; the protocol device string `rocm:0` (PyTorch still uses `cuda:0` internally); Node code `slow` for a budget miss; a bad index is ignored and the line still converts. Measured speed, cold start, and memory stay TODO. Phase 0 has not run.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` within the 136 warning cap, `npm test` 1,393 passed.
+- CI on the first push failed typecheck on every non-macOS job (`tests/rvc-helper.test.ts`: `idleSession?.closed` was `never` because the variable stayed `null` to the checker). The idle session is now the last entry in an array. Packaging was not the failure.
+- Windows CI then failed `test_dead_parent_exits`. `OpenProcess` succeeding is not "still running" there, and `os.kill(pid, 0)` terminates. The helper now takes one process handle, checks `GetExitCodeProcess` for `STILL_ACTIVE`, and `WaitForSingleObject` on that handle calls `os._exit` even while stdin is blocked. The test kills the watched process after the ready line.
+- Not merged. Jay merges.
+- Not to undo: do not unpickle a `.pth` in Node, do not call `torch.load` without `weights_only=True`, do not add praat-parselmouth or fairseq to the helper, do not bundle the runtime, and do not wire this into `BuiltinSpeech.speak()` until PR 4.
+
 ## 2026-12-15 — Grok — Character voices PR 1: inert folder, registry, and settings
 
 - Jay's Dec 15 decisions are the top of `docs/design/character-voices.md`. They override the plan: base models are a user-clicked download from the upstream Hugging Face repo (pinned checksums, source shown, plus an "I already have them" folder; re-check issue #2506 before the first public release, otherwise manual folder only); the runtime installs on first use and is never bundled; v1 hardware is CPU everywhere, NVIDIA CUDA on Windows and Linux, **AMD ROCm on Linux** (RX 9070 XT, RDNA4, 16 GB, Arch), and Apple CPU/MPS; DirectML and MLX wait for PR 7; a late or failed character voice speaks the plain voice and says so; the voices folder sits beside the sounds folder; CI uses synthetic fixtures only; the label is "Character voices (experimental)".

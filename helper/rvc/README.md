@@ -1,0 +1,48 @@
+# Character voice helper
+
+This process converts a wav through a Retrieval-based Voice Conversion model. The app starts it on demand and talks JSON lines over stdin and stdout. It is not wired to the Speech page yet.
+
+The installers ship this folder and nothing else from the feature. Python, PyTorch, and the base models are not in the installer.
+
+## Dev environment
+
+Use Python 3.12. CI does not create this environment and does not download torch or the base models.
+
+```bash
+python3.12 -m venv .venv-rvc
+. .venv-rvc/bin/activate
+python -m pip install torch torchaudio numpy scipy librosa soundfile faiss-cpu transformers
+```
+
+`requirements-dev.txt` names those packages. It is not a lock file.
+
+Put the two generic base models where you want them and point the helper at them. Stream Cleric does not download them in this step.
+
+- `STREAM_CLERIC_RVC_HUBERT` — directory with the Transformers HuBERT `config.json` and weights
+- `STREAM_CLERIC_RVC_RMVPE` — path to `rmvpe.pt`
+- `STREAM_CLERIC_RVC_PYTHON` — the venv interpreter, when the app launches the helper
+
+The helper sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. It has no listening socket.
+
+A voice file belongs in the character voices folder (a `.pth` plus an optional `.index`). Keep any model you train outside the git repo.
+
+## Safety
+
+`rvc_safe_load.py` is the only checkpoint loader. It refuses a pickle global that is not on its tensor list, then calls `torch.load(..., weights_only=True)`. It never calls `pickle.load`. A failure is a refusal.
+
+## Process lifetime
+
+The helper exits when stdin closes and when `--parent-pid` is no longer alive. On Windows the parent check uses `OpenProcess`.
+
+## Tests
+
+The fake helper and these checks run under `npm test`:
+
+```bash
+python3 helper/rvc/tests/test_safe_load.py
+python3 helper/rvc/tests/test_protocol.py
+```
+
+`pytest helper/rvc/tests` collects the same functions. Neither test imports torch.
+
+`--protocol-only` answers the protocol without the inference code. The app does not pass that flag.

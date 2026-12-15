@@ -1,0 +1,432 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { CharacterVoices } from "../src/main/tts/character-voices";
+import { CharacterVoiceService } from "../src/main/tts/character-voice-service";
+import {
+  RVC_IDLE_MS,
+  RvcHelper,
+  lineBudgetMs,
+  openRvcProcess,
+  pathIsInside,
+  rvcHelperScript,
+  wavDurationSec,
+  type RvcSession,
+} from "../src/main/tts/rvc-helper";
+
+const dirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  dirs.length = 0;
+});
+
+describe("character voice helper", () => {
+  it("uses the plan's line budget and reads a pcm wav", () => {
+    expect(lineBudgetMs(4)).toBe(10_000);
+    expect(lineBudgetMs(6)).toBe(12_000);
+    expect(lineBudgetMs(20)).toBe(30_000);
+    const wav = pcmWav(16000, 16000);
+    expect(wavDurationSec(wav)).toBe(1);
+    expect(wavDurationSec(Buffer.from("nope"))).toBeNull();
+  });
+
+  it("keeps paths inside the folder and refuses a symlink that leaves it", () => {
+    const dir = tempDir();
+    const root = path.join(dir, "voices");
+    const outside = path.join(dir, "outside.txt");
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, "Name.pth"), "voice");
+    fs.writeFileSync(outside, "nope");
+    expect(pathIsInside(root, path.join(root, "Name.pth"))).toBe(true);
+    expect(pathIsInside(root, outside)).toBe(false);
+    expect(pathIsInside(root, path.join(root, "..", "outside.txt"))).toBe(false);
+    fs.symlinkSync(outside, path.join(root, "link.pth"));
+    expect(pathIsInside(root, path.join(root, "link.pth"))).toBe(false);
+  });
+
+  it("serializes requests, restarts once, then backs off", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    const held = new Scripted("ok");
+    held.hold = true;
+    let opened = 0;
+    const helper = new RvcHelper({
+      now: () => 5_000,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        opened += 1;
+        return opened === 1 ? held : new Scripted("ok");
+      },
+    });
+    const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
+    const againOut = path.join(tmp, "stream-cleric-rvc-out-1-2-4.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    const first = helper.convert(request(model, input, output, 40));
+    const second = helper.convert(request(model, input, againOut, 0));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(held.payloads).toHaveLength(1);
+    held.hold = false;
+    held.release();
+    await expect(first).resolves.toMatchObject({ ok: true, device: "cpu" });
+    await expect(second).resolves.toMatchObject({ ok: true });
+    expect(held.payloads[0]?.pitch).toBe(12);
+    expect(opened).toBe(1);
+
+    opened = 0;
+    const crashing = new RvcHelper({
+      now: () => 5_000,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        opened += 1;
+        return new Scripted(opened < 3 ? "die" : "ok");
+      },
+    });
+    const crashed = await crashing.convert(request(model, input, output, 0));
+    expect(crashed).toMatchObject({ ok: false, code: "internal" });
+    expect(opened).toBe(2);
+    const during = await crashing.convert(request(model, input, output, 0));
+    expect(during).toMatchObject({ ok: false, code: "internal" });
+    expect(opened).toBe(2);
+    crashing.close();
+    helper.close();
+  });
+
+  it("opens the circuit breaker after two slow lines and stops when idle", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    let now = 1_000;
+    let opened = 0;
+    const sessions: Scripted[] = [];
+    const clock = new ManualClock(() => now, (value) => {
+      now = value;
+    });
+    const helper = new RvcHelper({
+      now: () => now,
+      schedule: (ms, fn) => clock.schedule(ms, fn),
+      idleMs: RVC_IDLE_MS,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        opened += 1;
+        const session = new Scripted(opened <= 2 ? "hang" : "ok");
+        sessions.push(session);
+        return session;
+      },
+    });
+    const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    const slow = { ...request(model, input, output, 0), timeoutMs: 20 };
+    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow" });
+    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow" });
+    expect(helper.bypassed()).toBe(true);
+    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow" });
+    expect(opened).toBe(2);
+    now += 2 * 60 * 1000 + 1;
+    expect(helper.bypassed()).toBe(false);
+    expect(await helper.convert(slow)).toMatchObject({ ok: true });
+    clock.advance(RVC_IDLE_MS + 1);
+    expect(sessions.at(-1)?.closed).toBe(true);
+    helper.close();
+  });
+
+  it("talks to the fake helper over stdin and kills the process group", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    let pid = 0;
+    const helper = new RvcHelper({
+      command: process.execPath,
+      script: path.join(process.cwd(), "tests", "fixtures", "rvc-fake-helper.mjs"),
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: (command, args, env) => {
+        const session = openRvcProcess(command, args, env);
+        pid = session?.pid ?? 0;
+        return session;
+      },
+    });
+    const input = path.join(tmp, "stream-cleric-rvc-in-4-5-6.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-4-5-6.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    const inspected = await helper.inspect(model, "", 2_000);
+    expect(inspected).toMatchObject({ ok: true, sr: 40000, version: "v2", f0: true });
+    const converted = await helper.convert(request(model, input, output, 1));
+    expect(converted).toMatchObject({ ok: true, device: "cpu" });
+    expect(fs.existsSync(output)).toBe(true);
+    expect(helper.logTail().join("\n")).toContain("helper log");
+    helper.close();
+    expect(pid).toBeGreaterThan(0);
+    await expect(waitDead(pid)).resolves.toBe(true);
+  });
+
+  it("converts through the service without spawning for a scan, and cleans temp wavs", async () => {
+    const dir = tempDir();
+    const folder = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(folder);
+    fs.mkdirSync(tmp);
+    const model = path.join(folder, "Narrator.pth");
+    fs.writeFileSync(model, voiceZip());
+    const old = new Date(Date.now() - 10_000);
+    fs.utimesSync(model, old, old);
+    const stale = path.join(tmp, "stream-cleric-rvc-in-9-9-1.wav");
+    const fresh = path.join(tmp, "stream-cleric-rvc-out-9-9-2.wav");
+    fs.writeFileSync(stale, "old");
+    fs.writeFileSync(fresh, "new");
+    fs.utimesSync(stale, new Date(Date.now() - 120_000), new Date(Date.now() - 120_000));
+    let opened = 0;
+    const scripted = new Scripted("ok");
+    const registry = new CharacterVoices({
+      settings: () => ({ characterVoice: "", characterVoicesDir: folder }),
+      cacheFile: path.join(dir, "character-voices.json"),
+    });
+    const helper = new RvcHelper({
+      voicesDir: () => folder,
+      tmpDir: () => tmp,
+      open: () => {
+        opened += 1;
+        return scripted;
+      },
+    });
+    const service = new CharacterVoiceService(registry, helper, () => Date.now(), () => tmp);
+    await registry.rescan();
+    expect(opened).toBe(0);
+    expect(registry.view().voices[0]?.status).toBe("needs-setup");
+    await expect(service.convert(pcmWav(800, 16000), "missing", 0)).resolves.toMatchObject({ ok: false, code: "model" });
+    expect(opened).toBe(0);
+    const converted = await service.convert(pcmWav(16000, 16000), "Narrator", 30, 2);
+    expect(opened).toBe(1);
+    expect("wav" in converted && converted.wav.length).toBeGreaterThan(44);
+    expect(scripted.payloads.map((item) => item.op)).toEqual(["inspect", "convert"]);
+    expect(scripted.payloads[1]?.pitch).toBe(12);
+    expect(scripted.payloads[1]?.indexRate).toBe(1);
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(fs.existsSync(fresh)).toBe(true);
+    expect(fs.readdirSync(tmp).filter((name) => name.includes("stream-cleric-rvc-in-") && name !== path.basename(fresh))).toEqual([]);
+    const cache = JSON.parse(fs.readFileSync(path.join(dir, "character-voices.json"), "utf8")) as {
+      voices: Record<string, { sr?: number; status?: string }>;
+    };
+    expect(cache.voices.Narrator?.sr).toBe(40000);
+    expect(cache.voices.Narrator?.status).toBe("needs-setup");
+    expect(registry.view().voices.find((voice) => voice.id === "Narrator")?.status).toBe("needs-setup");
+    registry.stop();
+    helper.close();
+  });
+
+  it("does not wire the helper into speech or the page", () => {
+    expect(fs.readFileSync("src/main/tts/builtin.ts", "utf8")).not.toContain("rvc-helper");
+    expect(fs.readFileSync("src/main/tts/speak.ts", "utf8")).not.toContain("CharacterVoiceService");
+    expect(fs.readFileSync("src/main/tts/character-voices.ts", "utf8")).not.toMatch(/child_process|\bspawn\(/);
+    expect(fs.existsSync(rvcHelperScript())).toBe(true);
+    const builder = fs.readFileSync("electron-builder.yml", "utf8");
+    expect(builder).toContain("from: helper/rvc");
+    expect(builder).toContain("to: rvc");
+    expect(builder).toContain("!tests/**");
+    const safe = spawnSync("python3", ["helper/rvc/tests/test_safe_load.py"], { encoding: "utf8" });
+    expect(safe.status, `${safe.stdout}\n${safe.stderr}`).toBe(0);
+    const protocol = spawnSync("python3", ["helper/rvc/tests/test_protocol.py"], { encoding: "utf8" });
+    expect(protocol.status, `${protocol.stdout}\n${protocol.stderr}`).toBe(0);
+  });
+});
+
+class Scripted implements RvcSession {
+  readonly logs: string[] = [];
+  readonly pid = null;
+  exited = false;
+  closed = false;
+  hold = false;
+  readonly payloads: Array<{ op?: string; pitch?: number; indexRate?: number; index?: string }> = [];
+  private lines: string[] = [];
+  private waiters: Array<(line: string | null) => void> = [];
+  private held: string | null = null;
+
+  constructor(private readonly mode: "ok" | "die" | "hang" | "dead") {
+    if (mode === "dead") {
+      this.exited = true;
+      return;
+    }
+    this.lines.push(JSON.stringify({ event: "ready", proto: 1, python: "3.12.0", torch: "0", devices: ["cpu"], device: "cpu" }));
+  }
+
+  write(line: string): void {
+    const msg = JSON.parse(line) as { id?: number; op?: string; pitch?: number; indexRate?: number; index?: string; output?: string };
+    this.payloads.push({ op: msg.op, pitch: msg.pitch, indexRate: msg.indexRate, index: msg.index });
+    if (this.mode === "die") {
+      this.exited = true;
+      this.push(null);
+      return;
+    }
+    if (this.mode === "hang") return;
+    if (msg.output) fs.writeFileSync(msg.output, pcmWav(800, 40000));
+    const body =
+      msg.op === "inspect"
+        ? { id: msg.id, ok: true, sr: 40000, version: "v2", f0: true, indexOk: true }
+        : { id: msg.id, ok: true, ms: 5, sr: 40000, device: "cpu" };
+    const encoded = JSON.stringify(body);
+    if (this.hold) this.held = encoded;
+    else this.push(encoded);
+  }
+
+  release(): void {
+    if (this.held == null) return;
+    const line = this.held;
+    this.held = null;
+    this.push(line);
+  }
+
+  read(timeoutMs: number): Promise<string | null> {
+    if (this.lines.length > 0) return Promise.resolve(this.lines.shift() ?? null);
+    if (this.exited) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        const at = this.waiters.indexOf(finish);
+        if (at >= 0) this.waiters.splice(at, 1);
+        resolve(null);
+      }, Math.max(1, timeoutMs));
+      const finish = (line: string | null) => {
+        clearTimeout(timer);
+        resolve(line);
+      };
+      this.waiters.push(finish);
+    });
+  }
+
+  close(): void {
+    this.closed = true;
+    this.exited = true;
+    for (const waiter of this.waiters.splice(0)) waiter(null);
+  }
+
+  private push(line: string | null): void {
+    const waiter = this.waiters.shift();
+    if (waiter) waiter(line);
+    else if (line != null) this.lines.push(line);
+  }
+}
+
+class ManualClock {
+  private timers: { at: number; fn: () => void; cancel: boolean }[] = [];
+
+  constructor(
+    private readonly read: () => number,
+    private readonly write: (value: number) => void,
+  ) {}
+
+  schedule(ms: number, fn: () => void): () => void {
+    const item = { at: this.read() + ms, fn, cancel: false };
+    this.timers.push(item);
+    return () => {
+      item.cancel = true;
+    };
+  }
+
+  advance(ms: number): void {
+    this.write(this.read() + ms);
+    const due = this.timers.filter((item) => !item.cancel && item.at <= this.read());
+    this.timers = this.timers.filter((item) => item.cancel || item.at > this.read());
+    for (const item of due) item.fn();
+  }
+}
+
+function request(model: string, input: string, output: string, pitch: number) {
+  return { model, index: "", input, output, pitch, indexRate: 0.5, protect: 0.33, timeoutMs: 1_000 };
+}
+
+function pcmWav(frames: number, rate: number): Buffer {
+  const body = Buffer.alloc(frames * 2);
+  if (frames > 0) body.writeInt16LE(1000, 0);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + body.length, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(body.length, 40);
+  return Buffer.concat([header, body]);
+}
+
+function voiceZip(): Buffer {
+  const data = Buffer.concat([Buffer.from("data.pkl-body"), Buffer.alloc(1200, 7)]);
+  const name = Buffer.from("data.pkl");
+  let crc = 0xffffffff;
+  for (const byte of data) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  crc = (crc ^ 0xffffffff) >>> 0;
+  const header = Buffer.alloc(30 + name.length);
+  header.writeUInt32LE(0x04034b50, 0);
+  header.writeUInt16LE(20, 4);
+  header.writeUInt32LE(crc, 14);
+  header.writeUInt32LE(data.length, 18);
+  header.writeUInt32LE(data.length, 22);
+  header.writeUInt16LE(name.length, 26);
+  name.copy(header, 30);
+  const central = Buffer.alloc(46 + name.length);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(crc, 16);
+  central.writeUInt32LE(data.length, 20);
+  central.writeUInt32LE(data.length, 24);
+  central.writeUInt16LE(name.length, 28);
+  central.writeUInt32LE(header.length + data.length, 42);
+  name.copy(central, 46);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length, 12);
+  end.writeUInt32LE(header.length + data.length, 16);
+  return Buffer.concat([header, data, central, end]);
+}
+
+function tempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-rvc-"));
+  dirs.push(dir);
+  return dir;
+}
+
+function waitDead(pid: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const tick = () => {
+      try {
+        process.kill(pid, 0);
+        if (Date.now() - started > 2_000) resolve(false);
+        else setTimeout(tick, 20);
+      } catch {
+        resolve(true);
+      }
+    };
+    tick();
+  });
+}

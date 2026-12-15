@@ -61,6 +61,10 @@ interface CacheRow {
   indexBytes: number;
   status: "needs-setup" | "unsafe";
   note: string;
+  sr?: number;
+  version?: "v1" | "v2";
+  f0?: boolean;
+  indexOk?: boolean;
 }
 
 interface VoiceCache {
@@ -135,6 +139,40 @@ export class CharacterVoices {
   }
 
   /**
+   * Absolute paths for one voice id. This does not start a process.
+   * `note` is empty when the file passes the same structural check as the list.
+   */
+  locate(id: string): { id: string; pth: string; index: string; note: string } | null {
+    const wanted = normalizeCharacterVoiceId(id);
+    if (!wanted) return null;
+    const folder = this.folder();
+    if (!this.isDirectory(folder)) return null;
+    const keep = new Set<string>();
+    const root = this.listDir(folder, keep);
+    const slash = wanted.indexOf("/");
+    if (slash < 0) return this.pairAt(folder, "", root.files, true, wanted);
+    const dirName = wanted.slice(0, slash);
+    const nested = root.dirs.find((dir) => dir.name === dirName);
+    if (!nested) return null;
+    const inner = this.listDir(nested.abs, keep);
+    return this.pairAt(folder, dirName, inner.files, false, wanted);
+  }
+
+  /** Remember a helper inspection without changing the row the Speech page shows. */
+  noteInspection(id: string, fields: { sr: number; version: string; f0: boolean; indexOk: boolean }): void {
+    const wanted = normalizeCharacterVoiceId(id);
+    if (!wanted || (fields.version !== "v1" && fields.version !== "v2")) return;
+    const cache = readCache(this.host.cacheFile);
+    const row = cache?.voices[wanted];
+    if (!cache || !row) return;
+    row.sr = fields.sr;
+    row.version = fields.version;
+    row.f0 = fields.f0;
+    row.indexOk = fields.indexOk;
+    writeCache(this.host.cacheFile, cache);
+  }
+
+  /**
    * Copy checked files into the folder. Every file is checked before any copy.
    * A bad file copies nothing.
    */
@@ -197,6 +235,7 @@ export class CharacterVoices {
   private scan(folder: string, exists: boolean): void {
     const voices: CharacterVoiceView[] = [];
     const cache: VoiceCache = { version: 1, voices: {} };
+    const previous = readCache(this.host.cacheFile);
     let lastNote = "";
     let waiting = false;
     const keep = new Set<string>();
@@ -210,11 +249,11 @@ export class CharacterVoices {
       }
       const after = this.listDir(folder, keep);
       waiting = waiting || after.waiting;
-      this.collectDir("", after.files, true, voices, cache);
+      this.collectDir("", after.files, true, voices, cache, previous);
       for (const dir of after.dirs) {
         const nested = this.listDir(dir.abs, keep);
         waiting = waiting || nested.waiting;
-        this.collectDir(dir.name, nested.files, false, voices, cache);
+        this.collectDir(dir.name, nested.files, false, voices, cache, previous);
       }
     }
     const stale: string[] = [];
@@ -248,6 +287,7 @@ export class CharacterVoices {
     sameStemOnly: boolean,
     voices: CharacterVoiceView[],
     cache: VoiceCache,
+    previous: VoiceCache | null,
   ): void {
     const pths = files.filter((file) => file.name.toLowerCase().endsWith(".pth"));
     const indexes = files.filter((file) => file.name.toLowerCase().endsWith(".index"));
@@ -268,14 +308,49 @@ export class CharacterVoices {
         ? { id, label: id, status: "unsafe", note: problem }
         : { id, label: id, status: "needs-setup", note: "Needs setup" };
       voices.push(row);
-      cache.voices[id] = {
+      const stored: CacheRow = {
         bytes: pth.size,
         mtimeMs: pth.mtimeMs,
         indexBytes: index?.size ?? 0,
         status: row.status === "unsafe" ? "unsafe" : "needs-setup",
         note: row.note,
       };
+      const prior = previous?.voices[id];
+      if (prior && prior.bytes === stored.bytes && prior.mtimeMs === stored.mtimeMs && prior.indexBytes === stored.indexBytes) {
+        if (typeof prior.sr === "number") stored.sr = prior.sr;
+        if (prior.version === "v1" || prior.version === "v2") stored.version = prior.version;
+        if (typeof prior.f0 === "boolean") stored.f0 = prior.f0;
+        if (typeof prior.indexOk === "boolean") stored.indexOk = prior.indexOk;
+      }
+      cache.voices[id] = stored;
     }
+  }
+
+  private pairAt(
+    folder: string,
+    dirName: string,
+    files: readonly FoundFile[],
+    sameStemOnly: boolean,
+    wanted: string,
+  ): { id: string; pth: string; index: string; note: string } | null {
+    const pths = files.filter((file) => file.name.toLowerCase().endsWith(".pth"));
+    const indexes = files.filter((file) => file.name.toLowerCase().endsWith(".index"));
+    const pairs = pairVoiceFiles(
+      pths.map((file) => ({ name: file.name, stem: voiceFileStem(file.name) })),
+      indexes.map((file) => ({ name: file.name, stem: voiceFileStem(file.name) })),
+      sameStemOnly,
+    );
+    for (const pair of pairs) {
+      const relative = dirName ? `${dirName}/${pair.pth}` : pair.pth;
+      const id = characterVoiceIdFromRelative(relative);
+      if (id !== wanted) continue;
+      const pth = pths.find((file) => file.name === pair.pth);
+      if (!pth || !contained(folder, pth.abs)) return null;
+      const index = indexes.find((file) => file.name === pair.index);
+      const indexPath = index && contained(folder, index.abs) ? index.abs : "";
+      return { id, pth: pth.abs, index: indexPath, note: pthProblem(pth.abs, pth.size) };
+    }
+    return null;
   }
 
   private listDir(dir: string, keep: Set<string>): { files: FoundFile[]; dirs: FoundFile[]; waiting: boolean } {
@@ -509,6 +584,47 @@ function readMarker(file: string): { bytes: number; mtimeMs: number } | null {
     return { bytes: parsed.bytes, mtimeMs: parsed.mtimeMs };
   } catch {
     return null;
+  }
+}
+
+function readCache(file: string): VoiceCache | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { version?: unknown; voices?: unknown };
+    if (parsed.version !== 1 || !parsed.voices || typeof parsed.voices !== "object") return null;
+    const voices: Record<string, CacheRow> = {};
+    for (const [id, value] of Object.entries(parsed.voices as Record<string, unknown>)) {
+      if (!value || typeof value !== "object") continue;
+      const row = value as Partial<CacheRow>;
+      if (typeof row.bytes !== "number" || typeof row.mtimeMs !== "number" || typeof row.indexBytes !== "number") continue;
+      if (row.status !== "needs-setup" && row.status !== "unsafe") continue;
+      const stored: CacheRow = {
+        bytes: row.bytes,
+        mtimeMs: row.mtimeMs,
+        indexBytes: row.indexBytes,
+        status: row.status,
+        note: typeof row.note === "string" ? row.note : "",
+      };
+      if (typeof row.sr === "number") stored.sr = row.sr;
+      if (row.version === "v1" || row.version === "v2") stored.version = row.version;
+      if (typeof row.f0 === "boolean") stored.f0 = row.f0;
+      if (typeof row.indexOk === "boolean") stored.indexOk = row.indexOk;
+      voices[id] = stored;
+    }
+    return { version: 1, voices };
+  } catch {
+    return null;
+  }
+}
+
+function contained(root: string, file: string): boolean {
+  try {
+    const base = fs.realpathSync(root);
+    if (fs.lstatSync(file).isSymbolicLink()) return false;
+    const target = fs.realpathSync(file);
+    const rel = path.relative(base, target);
+    return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  } catch {
+    return false;
   }
 }
 

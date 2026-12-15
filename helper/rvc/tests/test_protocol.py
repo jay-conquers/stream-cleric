@@ -1,0 +1,227 @@
+"""Protocol, stdin EOF, and parent-pid exit. No torch and no base models."""
+
+from __future__ import annotations
+
+import json
+import os
+import pickle
+import subprocess
+import sys
+import wave
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HELPER = ROOT / "rvc_helper.py"
+
+
+def _helper(voices: Path, tmp: Path, parent: int) -> subprocess.Popen[str]:
+    env = os.environ.copy()
+    env["STREAM_CLERIC_RVC_PARENT_POLL"] = "0.05"
+    env["HF_HUB_OFFLINE"] = "1"
+    return subprocess.Popen(
+        [
+            sys.executable,
+            str(HELPER),
+            "--protocol-only",
+            "--parent-pid",
+            str(parent),
+            "--voices",
+            str(voices),
+            "--tmp",
+            str(tmp),
+            "--device",
+            "cpu",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+
+
+def _read(proc: subprocess.Popen[str]) -> dict:
+    assert proc.stdout is not None
+    line = proc.stdout.readline()
+    assert line, "helper closed stdout"
+    return json.loads(line)
+
+
+def _send(proc: subprocess.Popen[str], payload: dict) -> dict:
+    assert proc.stdin is not None
+    proc.stdin.write(json.dumps(payload) + "\n")
+    proc.stdin.flush()
+    return _read(proc)
+
+
+def _wav(path: Path, frames: int, silent: bool) -> None:
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(16000)
+        sample = b"\x00\x00" if silent else b"\x00\x10"
+        handle.writeframes(sample * frames)
+
+
+def _model(path: Path, bad: bool) -> None:
+    if bad:
+
+        class Boom:
+            def __reduce__(self):
+                return (os.system, ("echo ran",))
+
+        blob = pickle.dumps(Boom(), protocol=4)
+    else:
+        blob = pickle.dumps({"sr": 40000, "version": "v2"}, protocol=4)
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("data.pkl", blob)
+
+
+def test_protocol_paths(tmp_path: Path) -> None:
+    voices = tmp_path / "voices"
+    tmp = tmp_path / "tmp"
+    voices.mkdir(parents=True)
+    tmp.mkdir()
+    good = voices / "plain.pth"
+    bad = voices / "bad.pth"
+    _model(good, bad=False)
+    _model(bad, bad=True)
+    outside = tmp_path / "outside.pth"
+    _model(outside, bad=False)
+    proc = _helper(voices, tmp, os.getpid())
+    try:
+        ready = _read(proc)
+        assert ready["event"] == "ready"
+        assert ready["proto"] == 1
+        assert ready["device"] == "cpu"
+        inspected = _send(proc, {"id": 7, "op": "inspect", "model": str(good), "index": ""})
+        assert inspected["ok"] is True
+        assert inspected["id"] == 7
+        assert inspected["version"] == "v2"
+        refused = _send(proc, {"id": 8, "op": "inspect", "model": str(bad), "index": ""})
+        assert refused == {"id": 8, "ok": False, "code": "unsafe", "message": "Unsafe or unsupported file."}
+        escaped = _send(proc, {"id": 9, "op": "inspect", "model": str(outside), "index": ""})
+        assert escaped["ok"] is False
+        assert "/" not in escaped["message"] and "\\" not in escaped["message"]
+        incoming = tmp / "stream-cleric-rvc-in-1-2-3.wav"
+        outgoing = tmp / "stream-cleric-rvc-out-1-2-3.wav"
+        _wav(incoming, 16000, silent=False)
+        converted = _send(
+            proc,
+            {
+                "id": 10,
+                "op": "convert",
+                "model": str(good),
+                "index": "",
+                "input": str(incoming),
+                "output": str(outgoing),
+                "pitch": 99,
+                "indexRate": 2,
+                "protect": 1,
+            },
+        )
+        assert converted["ok"] is True
+        assert converted["id"] == 10
+        assert outgoing.is_file() and outgoing.stat().st_size > 44
+        short = tmp / "stream-cleric-rvc-in-1-2-4.wav"
+        short_out = tmp / "stream-cleric-rvc-out-1-2-4.wav"
+        _wav(short, 10, silent=False)
+        audio = _send(
+            proc,
+            {"id": 11, "op": "convert", "model": str(good), "input": str(short), "output": str(short_out), "pitch": 0},
+        )
+        assert audio["ok"] is False and audio["code"] == "audio"
+        silent = tmp / "stream-cleric-rvc-in-1-2-5.wav"
+        silent_out = tmp / "stream-cleric-rvc-out-1-2-5.wav"
+        _wav(silent, 16000, silent=True)
+        quiet = _send(
+            proc,
+            {"id": 12, "op": "convert", "model": str(good), "input": str(silent), "output": str(silent_out), "pitch": 0},
+        )
+        assert quiet["code"] == "audio"
+        unsafe_out_in = tmp / "stream-cleric-rvc-in-1-2-6.wav"
+        unsafe_out = tmp / "stream-cleric-rvc-out-1-2-6.wav"
+        _wav(unsafe_out_in, 16000, silent=False)
+        blocked = _send(
+            proc,
+            {"id": 13, "op": "convert", "model": str(bad), "input": str(unsafe_out_in), "output": str(unsafe_out), "pitch": 0},
+        )
+        assert blocked["code"] == "unsafe"
+        assert not unsafe_out.exists()
+        unloaded = _send(proc, {"id": 14, "op": "unload"})
+        assert unloaded["ok"] is True
+        closed = _send(proc, {"id": 15, "op": "shutdown"})
+        assert closed["ok"] is True
+        assert proc.wait(timeout=5) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_stdin_eof_exits(tmp_path: Path) -> None:
+    voices = tmp_path / "voices"
+    tmp = tmp_path / "tmp"
+    voices.mkdir(parents=True)
+    tmp.mkdir()
+    proc = _helper(voices, tmp, os.getpid())
+    assert _read(proc)["event"] == "ready"
+    assert proc.stdin is not None
+    proc.stdin.close()
+    assert proc.wait(timeout=5) == 0
+
+
+def test_dead_parent_exits(tmp_path: Path) -> None:
+    """The helper is blocked on stdin when the watched process dies."""
+    voices = tmp_path / "voices"
+    tmp = tmp_path / "tmp"
+    voices.mkdir(parents=True)
+    tmp.mkdir()
+    parent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    proc = _helper(voices, tmp, parent.pid or 0)
+    try:
+        assert _read(proc)["event"] == "ready"
+        parent.kill()
+        parent.wait(timeout=5)
+        assert proc.wait(timeout=5) == 0
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait(timeout=5)
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_already_dead_parent_exits(tmp_path: Path) -> None:
+    voices = tmp_path / "voices"
+    tmp = tmp_path / "tmp"
+    voices.mkdir(parents=True)
+    tmp.mkdir()
+    parent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    parent.kill()
+    parent.wait(timeout=5)
+    proc = _helper(voices, tmp, parent.pid or 0)
+    try:
+        assert proc.wait(timeout=5) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def _main() -> None:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as raw:
+        folder = Path(raw)
+        test_protocol_paths(folder / "proto")
+        test_stdin_eof_exits(folder / "eof")
+        test_dead_parent_exits(folder / "parent")
+        test_already_dead_parent_exits(folder / "already")
+    print("protocol checks passed")
+
+
+if __name__ == "__main__":
+    _main()
