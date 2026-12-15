@@ -12,6 +12,11 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — #291 merged, dashboard claim cleared
+
+- Jay merged #291. Main is `cc0cf15` ("Let the setup guide own first run and mute alerts"). The WIP row for `cursor/dashboard-alerts-ux-4869` comes off in this change.
+- Not to undo: do not make All alerts write `enabled` on every row again, and do not drop `muted` when reading an alerts file.
+
 ## 2026-12-15 — Grok — review notes on #291
 
 - Turn actions off renders only while actions are enabled and the file is not refused. A flood-pause or a refused file that is already off no longer shows that button next to its status. If actions are still enabled during a pause, the button stays, because that is the stop.
@@ -23,7 +28,7 @@ is entitled to assume it didn't happen.
 
 ## 2026-12-15 — Grok — dashboard guide, alert mute, event labels
 
-- PR #291 (`cursor/dashboard-alerts-ux-4869`). Not merged. Jay approves merges.
+- PR #291 (`cursor/dashboard-alerts-ux-4869`) merged at `cc0cf15`. Jay approves merges.
 - The setup guide is the dashboard until a platform is connected (signed in, or a side that is connected or live). Tonight, the failing checklist, the poll, Edit layout, and All alerts stay off that screen. Chat stays on the right. Skip on the Twitch client step focuses the first step's Open button. A connected bot or an alert that is already on does not bring the panels back.
 - All alerts is a mute. `alerts.json` gains `muted`. Older files omit it, which means not muted, and `normalizeAlerts` keeps every saved `enabled` flag. Unchecking the box sets `muted` and does not walk the rows. A muted library still posts a chat reply that was saved on the alert. Send test alert still plays. Do not bump `ALERTS_VERSION`; an older build ignores `muted` until it saves.
 - The alert row Kick is Kick gifts. The alert row Channel points is Channel point reward. The Channel points tab name is unchanged. Platform cards say Not live, Not connected, and the other words, not the raw state. Rumble is on those cards with the other enabled platforms.
