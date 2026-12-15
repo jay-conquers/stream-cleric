@@ -35,6 +35,7 @@ import type { ObsStreamHealth } from "../shared/obs-connection";
 import type { HypeTrainView } from "../shared/hype-train";
 import { canManageUnbanRequests, type UnbanRequest } from "../shared/unban-requests";
 import { canManageChatSettings, canManageShieldMode, type ChatSettingsView, type ShieldModeView } from "../shared/chat-settings";
+import { canManageBlockedTerms, type BlockedTerm } from "../shared/blocked-terms";
 import { eventsPaneFromView, rememberOnStream, resolveDeskView, setTabShown, type BotPane, type DeskNav, type DeskView, type EventsPane, type TabSettings } from "../shared/desk-tabs";
 import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, type PlatformSelection } from "../shared/platform/selection";
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
@@ -114,6 +115,7 @@ export function App() {
   const [unbanRequests, setUnbanRequests] = useState<UnbanRequest[]>([]);
   const [chatSettings, setChatSettings] = useState<ChatSettingsView | null>(null);
   const [shieldMode, setShieldMode] = useState<ShieldModeView | null>(null);
+  const [blockedTerms, setBlockedTerms] = useState<BlockedTerm[]>([]);
   const [modOpen, setModOpen] = useState(false);
   const sendSeq = useRef(0);
   const tabSeq = useRef(0);
@@ -155,6 +157,7 @@ export function App() {
       else if (event.type === "unban-requests") setUnbanRequests(event.requests);
       else if (event.type === "chat-settings") setChatSettings(event.settings);
       else if (event.type === "shield-mode") setShieldMode(event.shield);
+      else if (event.type === "blocked-terms") setBlockedTerms(event.terms);
       else if (event.type === "chat-delete") {
         setMessages((current) => current.map((message) => (message.id === event.id ? { ...message, deleted: true } : message)));
       } else if (event.type === "chat-clear") {
@@ -198,6 +201,7 @@ export function App() {
         setUnbanRequests(snap.unbanRequests ?? []);
         setChatSettings(snap.chatSettings ?? null);
         setShieldMode(snap.shieldMode ?? null);
+        setBlockedTerms(snap.blockedTerms ?? []);
         setStatus(snap.status);
         setAuth(snap.auth);
         setCountNotices(snap.optionalCountNotices ?? defaultOptionalNotices());
@@ -783,6 +787,10 @@ export function App() {
             shield: shieldMode,
             canManageSettings: twitchOn && canManageChatSettings(auth.scopes),
             canManageShield: twitchOn && canManageShieldMode(auth.scopes),
+          }}
+          blockedTerms={{
+            terms: blockedTerms,
+            canManage: twitchOn && canManageBlockedTerms(auth.scopes),
           }}
         />
       ) : shownView === "stream" ? (

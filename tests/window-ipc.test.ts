@@ -42,6 +42,9 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:refresh-chat-settings",
     "app:update-chat-settings",
     "app:set-shield-mode",
+    "app:refresh-blocked-terms",
+    "app:add-blocked-term",
+    "app:remove-blocked-term",
     "app:mentions",
     "app:chat-overlay-save",
     "app:chat-overlay-create",
@@ -238,7 +241,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(175);
+    expect(seen.size).toBe(178);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

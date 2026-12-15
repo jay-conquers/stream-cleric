@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canManageUnbanRequests,
   sortUnbanRequests,
-  unbanPageCursor,
+  helixPageCursor,
   unbanRequestFromRecord,
   upsertUnbanRequest,
   validResolutionText,
@@ -54,8 +54,8 @@ describe("unban request queue model", () => {
     expect(unbanRequestFromRecord({ id: "req-1" }, 123)).toBeNull();
     expect(unbanRequestFromRecord(null, 123)).toBeNull();
     expect(unbanRequestFromRecord({ id: "req-2", user_id: "98", created_at: "not a date" }, 456)?.createdAt).toBe(456);
-    expect(unbanPageCursor({ pagination: { cursor: "abc" } })).toBe("abc");
-    expect(unbanPageCursor({ pagination: {} })).toBe("");
-    expect(unbanPageCursor({})).toBe("");
+    expect(helixPageCursor({ pagination: { cursor: "abc" } })).toBe("abc");
+    expect(helixPageCursor({ pagination: {} })).toBe("");
+    expect(helixPageCursor({})).toBe("");
   });
 });

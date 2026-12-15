@@ -4,7 +4,7 @@ import { subscriptionTotal } from "../../shared/optional-counts";
 import {
   RESOLUTION_TEXT_MAX,
   sortUnbanRequests,
-  unbanPageCursor,
+  helixPageCursor,
   unbanRequestFromRecord,
   type UnbanDecision,
   type UnbanRequest,
@@ -18,6 +18,7 @@ import {
   type ChatSettingsView,
   type ShieldModeView,
 } from "../../shared/chat-settings";
+import { blockedTermFromRecord, blockedTermProblem, sortBlockedTerms, type BlockedTerm } from "../../shared/blocked-terms";
 import { redact } from "../../shared/redact";
 import type { CategoryHit, StreamInfo, StreamUpdate } from "../../shared/types";
 import { asRecord } from "../../shared/record";
@@ -213,7 +214,7 @@ export class Helix {
         const parsed = unbanRequestFromRecord(asRecord(row), Date.now());
         if (parsed) out.push(parsed);
       }
-      const next = unbanPageCursor(json);
+      const next = helixPageCursor(json);
       if (rows.length === 0 || !next || cursors.has(next)) break;
       cursors.add(next);
       cursor = next;
@@ -276,6 +277,48 @@ export class Helix {
     const query = new URLSearchParams({ broadcaster_id: broadcasterId, moderator_id: moderatorId });
     const json = await this.request("PUT", `/moderation/shield_mode?${query.toString()}`, { is_active: active });
     return shieldModeFromRecord(first(json));
+  }
+
+  /**
+   * Helix Get Blocked Terms: the channel's non-private terms. Pages of 100
+   * until the cursor runs out; a repeated cursor stops the walk.
+   */
+  async listBlockedTerms(broadcasterId: string, moderatorId: string): Promise<BlockedTerm[]> {
+    if (!/^\d+$/.test(broadcasterId) || !/^\d+$/.test(moderatorId)) return [];
+    const out: BlockedTerm[] = [];
+    const cursors = new Set<string>();
+    let cursor = "";
+    for (let page = 0; page < 10; page += 1) {
+      const query = new URLSearchParams({ broadcaster_id: broadcasterId, moderator_id: moderatorId, first: "100" });
+      if (cursor) query.set("after", cursor);
+      const json = await this.request("GET", `/moderation/blocked_terms?${query.toString()}`);
+      const rows = Array.isArray(json.data) ? json.data : [];
+      for (const row of rows) {
+        const parsed = blockedTermFromRecord(asRecord(row), Date.now());
+        if (parsed) out.push(parsed);
+      }
+      const next = helixPageCursor(json);
+      if (rows.length === 0 || !next || cursors.has(next)) break;
+      cursors.add(next);
+      cursor = next;
+    }
+    return sortBlockedTerms(out);
+  }
+
+  /** Helix Add Blocked Term. A term already blocked comes back as-is. */
+  async addBlockedTerm(broadcasterId: string, moderatorId: string, text: string): Promise<BlockedTerm | null> {
+    const term = text.trim();
+    const problem = blockedTermProblem(term);
+    if (problem) throw new Error(problem);
+    const query = new URLSearchParams({ broadcaster_id: broadcasterId, moderator_id: moderatorId });
+    const json = await this.request("POST", `/moderation/blocked_terms?${query.toString()}`, { text: term });
+    return blockedTermFromRecord(first(json), Date.now());
+  }
+
+  /** Helix Remove Blocked Term. */
+  async removeBlockedTerm(broadcasterId: string, moderatorId: string, termId: string): Promise<void> {
+    const query = new URLSearchParams({ broadcaster_id: broadcasterId, moderator_id: moderatorId, id: termId });
+    await this.request("DELETE", `/moderation/blocked_terms?${query.toString()}`);
   }
 
   /**
