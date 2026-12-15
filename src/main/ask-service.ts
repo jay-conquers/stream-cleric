@@ -140,6 +140,8 @@ export class AskService {
   private echoes: { text: string; until: number }[] = [];
   private captures: { profileId: string; until: number }[] = [];
   private busy = false;
+  /** Questions whose intro already played, so the answer must not say it again. */
+  private introAhead = new Set<string>();
   private inflight = 0;
   private tail: Promise<void> = Promise.resolve();
 
@@ -433,7 +435,12 @@ export class AskService {
       recentAnswers: recent,
       memoryText: slice.text,
     });
-    const body = chatCompletionBody(profile, system, question, { model: resolved.model, temperature: resolved.temperature });
+    const body = chatCompletionBody(profile, system, question, {
+      model: resolved.model,
+      temperature: resolved.temperature,
+      viewerName: pending.displayName,
+    });
+    this.maybeSpeakIntro(profile, pending);
     let attempt = 0;
     try {
       for (;;) {
@@ -487,6 +494,7 @@ export class AskService {
       }, started));
       return;
     }
+    this.maybeSpeakIntro(profile, pending);
     seam.offer(card);
     seam.notify(card);
     let attempt = 0;
@@ -534,6 +542,7 @@ export class AskService {
       }, started));
       return;
     }
+    this.maybeSpeakIntro(profile, pending);
     let attempt = 0;
     try {
       for (;;) {
@@ -599,6 +608,7 @@ export class AskService {
       cost: noted.cost,
     });
     if (released.speechFull) {
+      this.introAhead.delete(pending.id);
       if (delivered) this.postFallback(profile, pending, answer);
       return;
     }
@@ -610,6 +620,7 @@ export class AskService {
   }
 
   private fail(profile: AskProfile, pending: AskPending, question: string, outcome: ProviderOutcome, started: number): void {
+    this.introAhead.delete(pending.id);
     const applied = applyProviderFailure(this.memory, profile, pending.id, outcome);
     this.memory = applied.memory;
     if (outcome.status === "missing") this.statuses[profile.id] = ASK_KEY_MISSING;
@@ -655,6 +666,7 @@ export class AskService {
     const item = taken.item;
     if (!item || !profile) return;
     if (this.deps.now() - item.at > ASK_SPEAK_FRESH_MS) {
+      this.introAhead.delete(item.id);
       if (!this.postFallback(profile, item, item.answer)) {
         this.memory = refundAskUser(this.memory, profile.id, item.userKey);
       }
@@ -666,8 +678,11 @@ export class AskService {
       this.rememberEcho(plan.chat.text);
       void this.deps.chat.post(plan.chat.text, item.platform).catch(() => undefined);
     }
-    if (!plan.speech) return;
-    const clips = clipsFor(plan.speech, item.platform);
+    if (!plan.speech) {
+      this.introAhead.delete(item.id);
+      return;
+    }
+    const clips = clipsFor(plan.speech, item.platform, this.introAhead.delete(item.id));
     if (clips.length === 0) return;
     this.busy = true;
     this.deps.speech.speak(clips, () => {
@@ -704,6 +719,32 @@ export class AskService {
       cardX: profile.cardX,
       cardY: profile.cardY,
     }], () => undefined);
+  }
+
+  /** Speaks the question readout now when the speech queue is idle. A busy or queued answer keeps the intro for later. */
+  private maybeSpeakIntro(profile: AskProfile, pending: AskPending): void {
+    if (profile.output === "chat") return;
+    if (this.busy || this.memory.ready.length > 0 || this.introAhead.size > 0) return;
+    const speech = planOutput(profile, this.planInput(profile, pending, "")).speech;
+    const intro = speech?.intro.trim() ?? "";
+    if (!speech || !intro) return;
+    this.introAhead.add(pending.id);
+    this.busy = true;
+    this.deps.speech.speak([{
+      platform: pending.platform,
+      user: speech.cardName,
+      spoken: intro,
+      card: speech.cardQuestion,
+      volume: speech.volume,
+      gainDb: speech.gainDb,
+      voice: speech.voice,
+      modelPath: speech.modelPath,
+      cardX: speech.cardX,
+      cardY: speech.cardY,
+    }], () => {
+      this.busy = false;
+      this.pumpSoon();
+    });
   }
 
   private planInput(profile: AskProfile, pending: AskPending, answer: string) {
@@ -867,9 +908,10 @@ export class AskService {
   }
 }
 
-function clipsFor(plan: AskSpeechPlan, platform: string): AskClip[] {
+function clipsFor(plan: AskSpeechPlan, platform: string, skipIntro: boolean): AskClip[] {
   const card = plan.cardAnswer ? `${plan.cardQuestion} ${plan.cardAnswer}` : plan.cardQuestion;
-  return [plan.intro, plan.answer].map((spoken) => spoken.trim()).filter(Boolean).map((spoken) => ({
+  const lines = skipIntro ? [plan.answer] : [plan.intro, plan.answer];
+  return lines.map((spoken) => spoken.trim()).filter(Boolean).map((spoken) => ({
     platform,
     user: plan.cardName,
     spoken,

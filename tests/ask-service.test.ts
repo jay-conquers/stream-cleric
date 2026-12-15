@@ -148,13 +148,82 @@ describe("ask desk", () => {
     expect(box.spoken.some((text) => text.includes("tower"))).toBe(true);
   });
 
+  it("speaks the intro as soon as an idle question is accepted, then the answer without repeating it", async () => {
+    const spoken: Array<{ text: string; voice: string }> = [];
+    const dones: Array<() => void> = [];
+    let resolveFetch: (result: AskFetchResult) => void = () => undefined;
+    const box = await profile(tmp(), { piperVoice: "alan" }, {
+      fetchCompletion: () => new Promise((resolve) => {
+        resolveFetch = resolve;
+      }),
+      speech: {
+        speak(clips, onDone) {
+          spoken.push(...clips.map((clip) => ({ text: clip.spoken, voice: clip.voice })));
+          dones.push(onDone);
+        },
+      },
+    });
+    await box.service.offer(line("Ada", "!ask where is the dragon"));
+    expect(spoken).toEqual([{ text: "Ada asks, where is the dragon.", voice: "alan" }]);
+    resolveFetch({ status: 200, json: answerBody("The dragon is east."), timedOut: false });
+    await box.service.flush();
+    expect(spoken).toEqual([{ text: "Ada asks, where is the dragon.", voice: "alan" }]);
+    dones[0]?.();
+    await box.service.flush();
+    expect(spoken).toEqual([
+      { text: "Ada asks, where is the dragon.", voice: "alan" },
+      { text: "The dragon is east.", voice: "alan" },
+    ]);
+  });
+
+  it("does not speak an intro while an earlier question is still ahead", async () => {
+    const spoken: string[][] = [];
+    const dones: Array<() => void> = [];
+    const waiters: Array<(result: AskFetchResult) => void> = [];
+    const box = await profile(tmp(), {}, {
+      fetchCompletion: () => new Promise((resolve) => waiters.push(resolve)),
+      speech: {
+        speak(clips, onDone) {
+          spoken.push(clips.map((clip) => clip.spoken));
+          dones.push(onDone);
+        },
+      },
+    });
+    await box.service.offer(line("Ada", "!ask first"));
+    expect(spoken).toEqual([["Ada asks, first."]]);
+    await box.service.offer(line("Bea", "!ask second"));
+    expect(waiters).toHaveLength(2);
+    expect(spoken).toEqual([["Ada asks, first."]]);
+    waiters[0]?.({ status: 200, json: answerBody("answer-ada"), timedOut: false });
+    await box.service.flush();
+    expect(spoken).toEqual([["Ada asks, first."]]);
+    dones[0]?.();
+    await box.service.flush();
+    expect(spoken[1]).toEqual(["answer-ada"]);
+    waiters[1]?.({ status: 200, json: answerBody("answer-bea"), timedOut: false });
+    await box.service.flush();
+    expect(spoken).toHaveLength(2);
+    dones[1]?.();
+    await box.service.flush();
+    expect(spoken[2]).toEqual(["Bea asks, second.", "answer-bea"]);
+  });
+
+  it("does not speak an intro for a chat-only profile", async () => {
+    const box = await profile(tmp(), { output: "chat" });
+    await box.service.offer(line("ada", "!ask where"));
+    await box.service.flush();
+    expect(box.spoken).toEqual([]);
+    expect(box.posts).toEqual(["The dragon is east."]);
+  });
+
   it("does not speak an answer that would overflow the speech list, posts it to chat instead, and keeps that person's cooldown", async () => {
     const waiters: Array<(result: AskFetchResult) => void> = [];
     const spoken: string[] = [];
     const box = await profile(tmp(), { pendingCap: 2, userCooldownMs: 120_000 }, {
       speech: {
-        speak(clips) {
+        speak(clips, onDone) {
           spoken.push(...clips.map((clip) => clip.spoken));
+          if (clips.every((clip) => clip.spoken.includes(" asks, "))) onDone();
         },
       },
       fetchCompletion: () => new Promise((resolve) => waiters.push(resolve)),
@@ -189,8 +258,9 @@ describe("ask desk", () => {
     const spoken: string[] = [];
     const box = await profile(tmp(), { pendingCap: 2, userCooldownMs: 120_000, chatTemplate: "https://example.com/only" }, {
       speech: {
-        speak(clips) {
+        speak(clips, onDone) {
           spoken.push(...clips.map((clip) => clip.spoken));
+          if (clips.every((clip) => clip.spoken.includes(" asks, "))) onDone();
         },
       },
       fetchCompletion: () => new Promise((resolve) => waiters.push(resolve)),
@@ -228,12 +298,14 @@ describe("ask desk", () => {
     });
     await box.service.offer(line("ada", "!ask first"));
     await box.service.flush();
+    dones[0]?.();
+    await box.service.flush();
     await box.service.offer(line("bea", "!ask second"));
     await box.service.flush();
     expect(spoken.join(" ")).toContain("dragon");
     const spokenBefore = spoken.length;
     box.at(Date.parse("2026-06-15T12:00:00.000Z") + ASK_SPEAK_FRESH_MS + 1_000);
-    dones[0]?.();
+    dones[1]?.();
     await box.service.flush();
     expect(box.posts).toEqual(["The dragon is east."]);
     expect(spoken).toHaveLength(spokenBefore);
@@ -259,12 +331,14 @@ describe("ask desk", () => {
     });
     await box.service.offer(line("ada", "!ask first"));
     await box.service.flush();
+    dones[0]?.();
+    await box.service.flush();
     await box.service.offer(line("bea", "!ask second"));
     await box.service.flush();
     expect(spoken.join(" ")).toContain("dragon");
     const spokenBefore = spoken.length;
     box.at(Date.parse("2026-06-15T12:00:00.000Z") + ASK_SPEAK_FRESH_MS + 1_000);
-    dones[0]?.();
+    dones[1]?.();
     await box.service.flush();
     expect(box.posts).toEqual([]);
     expect(spoken).toHaveLength(spokenBefore);
@@ -310,7 +384,7 @@ describe("ask desk", () => {
     expect(seen[0]?.url).toBe(XAI_CHAT_COMPLETIONS);
     const messages = seen[0]?.body.messages as { role: string; content: string }[];
     expect(messages[0]?.content).not.toContain(SECRET);
-    expect(messages[1]?.content).toContain("The viewer asked:");
+    expect(messages[1]?.content).toContain("ada asked:");
     expect(seen[0]?.body).not.toHaveProperty("tools");
     expect(seen[0]?.body.max_completion_tokens).toBe(256);
   });
