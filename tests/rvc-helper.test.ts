@@ -112,7 +112,7 @@ describe("character voice helper", () => {
     fs.writeFileSync(model, "voice");
     let now = 1_000;
     let opened = 0;
-    let idleSession: Scripted | null = null;
+    const sessions: Scripted[] = [];
     const clock = new ManualClock(() => now, (value) => {
       now = value;
     });
@@ -124,8 +124,9 @@ describe("character voice helper", () => {
       tmpDir: () => tmp,
       open: () => {
         opened += 1;
-        idleSession = new Scripted(opened <= 2 ? "hang" : "ok");
-        return idleSession;
+        const session = new Scripted(opened <= 2 ? "hang" : "ok");
+        sessions.push(session);
+        return session;
       },
     });
     const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
@@ -141,7 +142,7 @@ describe("character voice helper", () => {
     expect(helper.bypassed()).toBe(false);
     expect(await helper.convert(slow)).toMatchObject({ ok: true });
     clock.advance(RVC_IDLE_MS + 1);
-    expect(idleSession?.closed).toBe(true);
+    expect(sessions.at(-1)?.closed).toBe(true);
     helper.close();
   });
 
