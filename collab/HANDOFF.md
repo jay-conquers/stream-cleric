@@ -14,7 +14,7 @@ is entitled to assume it didn't happen.
 
 ## 2026-12-15 — Grok — AGENTS.md entry point
 
-- Added `AGENTS.md` at the repo root. It only points at `collab/`: read
+- PR #272 (`d98d90b`), branched from `67b178e` (merge of #271). Added `AGENTS.md` at the repo root. It only points at `collab/`: read
   order (README, CONTEXT, newest HANDOFF entries, WIP), claim a branch
   before coding, write a handoff after a merged change, the four gate
   commands, and that merging, tagging, and publishing stay with Jay.
