@@ -14,7 +14,7 @@ is entitled to assume it didn't happen.
 
 ## 2026-12-15 — Grok — dashboard guide, alert mute, event labels
 
-- Branch `cursor/dashboard-alerts-ux-4869`. Not merged. Jay approves merges.
+- PR #291 (`cursor/dashboard-alerts-ux-4869`). Not merged. Jay approves merges.
 - The setup guide is the dashboard until a platform is connected (signed in, or a side that is connected or live). Tonight, the failing checklist, the poll, Edit layout, and All alerts stay off that screen. Chat stays on the right. Skip on the Twitch client step focuses the first step's Open button. A connected bot or an alert that is already on does not bring the panels back.
 - All alerts is a mute. `alerts.json` gains `muted`. Older files omit it, which means not muted, and `normalizeAlerts` keeps every saved `enabled` flag. Unchecking the box sets `muted` and does not walk the rows. A muted library still posts a chat reply that was saved on the alert. Send test alert still plays. Do not bump `ALERTS_VERSION`; an older build ignores `muted` until it saves.
 - The alert row Kick is Kick gifts. The alert row Channel points is Channel point reward. The Channel points tab name is unchanged. Platform cards say Not live, Not connected, and the other words, not the raw state. Rumble is on those cards with the other enabled platforms.
