@@ -12,6 +12,20 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — Character voices PR 4: Speech page picker, pitch, Hear it
+
+- Branch `cursor/speech-character-voice-7b0c`. Rebased onto main at `b31f751` (#302). The WIP row is this branch. #302 had already cleared the installer row.
+- More voice now has the character-voice dropdown (None is the plain voice), a pitch slider from −12 to +12, Hear it, Add character voice, Open voices folder, and Rescan. The heading stays "Character voices (experimental)". Hear it calls `preview` with the dropdown and slider values and does not write `tts.json`. Save voice does. Until the engine is installed and the base models are ready, the dropdown and pitch are disabled and the line says "Set up character voices to use this." Hear it is not shown then. External speech still hides the section.
+- `BuiltinSpeech.speak()` synthesizes the base wav, then `convertVoice` when the line has a character voice. The converted wav is what `holdWav` and `playLocal` get, so the overlay and the local device play the same audio. Any error, throw, or timeout from section 8 keeps the base wav and sets the panel note. A path in that note is replaced with "The voice engine failed." The log line is the code and the voice id. A GPU retry that lands on CPU keeps the converted wav and notes "Switched to CPU for this line."
+- A queued line with a character voice warms the helper, including espeak and the system voice. The helper is not started when the engine is not ready, and scanning still does not spawn it. Clearing the Speech character voice stops the helper. Ask has no character voice yet, so that stop is only right until PR 5. PR 5 must not stop the helper on an empty Speech voice if an Ask character still has one.
+- The resource line is the same one from PR 3, once, next to the dropdown when the engine is installed, and inside the setup disclosure before that. No dialog. The rights note is the sentence from the design doc. Import is still the file picker for `.pth`, `.index`, and zip. There is no search and no character-voice download.
+- Copy log is not a button. Repair is already on the status card. The last-eight Hear it cache is not in this PR.
+- Checkpoints still load only through `rvc_safe_load.py` (`weights_only=True` after the allow-list). Node does not unpickle.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 135 warnings (under the 136 cap), `npm test` 1,424 passed. CI does not download Python, PyTorch, or a voice model. The bridge and the fake helper are the seams.
+- Not merged. Jay merges.
+- Not to undo: do not search, browse, or download character-voice models. Do not unpickle a `.pth` in Node. Do not play a failed conversion instead of the base wav. Do not drop the rights note or the resource line.
+- Jay still needs a real Hear it and a spoken line on the Arch PC (CPU and the RX 9070 XT), a Windows machine, and the MacBook Air, with a model he trained and kept outside the repo. This PR does not prove speed, GPU memory, or that a real file converts.
+
 ## 2026-12-15 — Grok — #300 merged, character-voice runtime installer
 
 - Jay merged #300 on Dec 15 as `17b22d8` ("Add the character-voice runtime installer and status card"). That squash includes Muse's review fixes and #301 (`c5cdd5e`: cached inspection, non-destructive unpack, bounded helper protocol). The WIP row for `cursor/rvc-runtime-installer-d2c1` comes off in this change.
