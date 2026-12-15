@@ -3,6 +3,7 @@ import type { AlertsFile } from "../../shared/alerts";
 import type { ActionsScreen, BotSnapshot } from "../../shared/api";
 import { dashboardReadiness, readinessSummary } from "../../shared/dashboard";
 import type { DeskView } from "../../shared/desk-tabs";
+import type { PollDraft, PollScreen } from "../../shared/polls";
 import { plainIpcError } from "../../shared/ipc-error";
 import { platformLabel } from "../../shared/platform/selection";
 import type { StreamEditRequest, StreamEditResult } from "../../shared/stream-edit";
@@ -10,6 +11,8 @@ import type { AuthState, CategoryHit, ChatMessage, ConnectionStatus, StreamInfo 
 import { api } from "../api";
 import { ChatFeed } from "./ChatFeed";
 import { EventsPanel } from "./EventsPanel";
+import { QuickPollPanel } from "./QuickPollPanel";
+import { SetupGuide } from "./SetupGuide";
 import { StreamInfoCards } from "./StreamInfoCards";
 import { TonightStrip } from "./TonightStrip";
 import type { KickStreamContext, YoutubeStreamContext } from "./StreamInfoView";
@@ -42,6 +45,11 @@ export function DashboardView({
   onToggleActions,
   onAlertsChange,
   onOpenView,
+  polls,
+  onPollStart,
+  onPollEnd,
+  onPollCancel,
+  onPollAnnounce,
 }: {
   messages: ChatMessage[];
   enabledIds: readonly string[];
@@ -60,6 +68,11 @@ export function DashboardView({
   onToggleActions: (enabled: boolean) => void;
   onAlertsChange: (next: AlertsFile) => void;
   onOpenView: (view: DeskView) => void;
+  polls: PollScreen | null;
+  onPollStart: (draft: PollDraft) => Promise<void>;
+  onPollEnd: () => Promise<void>;
+  onPollCancel: () => Promise<void>;
+  onPollAnnounce: (on: boolean) => Promise<void>;
 }) {
   const [bot, setBot] = useState<BotSnapshot | null>(null);
   const [testBusy, setTestBusy] = useState(false);
@@ -114,6 +127,16 @@ export function DashboardView({
       <section className="dashboard-main">
         <h2 className="dashboard-title">Dashboard</h2>
         <p className="dashboard-note">Your stream at a glance. Chat stays on the right.</p>
+
+        <SetupGuide
+          status={status}
+          auth={auth}
+          enabledIds={enabledIds}
+          botConnected={bot ? bot.connected : null}
+          enabledAlertCount={enabledAlertCount}
+          titles={[stream?.title ?? "", status.youtube.title ?? "", kick.title]}
+          onOpenView={onOpenView}
+        />
 
         <TonightStrip
           status={status}
@@ -200,6 +223,15 @@ export function DashboardView({
         />
 
         <EventsPanel messages={messages} overlayUrl={status.overlay.urls.combined} onOpenView={onOpenView} />
+
+        <QuickPollPanel
+          polls={polls}
+          onStart={onPollStart}
+          onEnd={onPollEnd}
+          onCancel={onPollCancel}
+          onAnnounce={onPollAnnounce}
+          onOpenPolls={() => onOpenView("polls")}
+        />
       </section>
       <section className="chat-column dashboard-chat">
         <ChatFeed messages={messages} enabledIds={enabledIds} offerFor={offerFor} onModerate={onModerate} />

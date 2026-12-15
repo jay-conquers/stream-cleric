@@ -9,7 +9,7 @@ import type { YoutubeDeskState } from "../shared/youtube/desk-state";
 import type { ActionsScreen } from "../shared/api";
 import type { AlertsFile } from "../shared/alerts";
 import type { SoundTimersSnapshot } from "../shared/sound-timers";
-import type { PollScreen } from "../shared/polls";
+import type { PollDraft, PollScreen } from "../shared/polls";
 import type { UpdateScreen } from "../shared/app-update";
 import type { AppEvent, AuthState, ChatMessage, ConnectionStatus, LoginPrompt, ModAction, Settings, StreamInfo } from "../shared/types";
 import type { StreamEditRequest, StreamEditResult } from "../shared/stream-edit";
@@ -480,6 +480,22 @@ export function App() {
     categoryName: kickPreview?.categoryName ?? "",
   };
 
+  async function startPoll(draft: PollDraft): Promise<void> {
+    setPolls(await api()!.pollsStart(draft));
+  }
+
+  async function endPoll(): Promise<void> {
+    setPolls(await api()!.pollsEnd());
+  }
+
+  async function cancelPoll(): Promise<void> {
+    setPolls(await api()!.pollsCancel());
+  }
+
+  async function announcePoll(on: boolean): Promise<void> {
+    setPolls(await api()!.pollsAnnounce(on));
+  }
+
   function toggleActions(enabled: boolean): void {
     void api()
       ?.actionsSetEnabled(enabled)
@@ -692,18 +708,10 @@ export function App() {
       ) : shownView === "polls" ? (
         <PollsView
           screen={polls}
-          onStart={async (draft) => {
-            setPolls(await api()!.pollsStart(draft));
-          }}
-          onEnd={async () => {
-            setPolls(await api()!.pollsEnd());
-          }}
-          onCancel={async () => {
-            setPolls(await api()!.pollsCancel());
-          }}
-          onAnnounce={async (on) => {
-            setPolls(await api()!.pollsAnnounce(on));
-          }}
+          onStart={startPoll}
+          onEnd={endPoll}
+          onCancel={cancelPoll}
+          onAnnounce={announcePoll}
           onShowGraph={async (on) => {
             setPolls(await api()!.pollsShowGraph(on));
           }}
@@ -843,6 +851,11 @@ export function App() {
           onToggleActions={toggleActions}
           onAlertsChange={setEventAlerts}
           onOpenView={openView}
+          polls={polls}
+          onPollStart={startPoll}
+          onPollEnd={endPoll}
+          onPollCancel={cancelPoll}
+          onPollAnnounce={announcePoll}
         />
       ) : (
         <div className="workspace">

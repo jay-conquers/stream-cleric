@@ -1,4 +1,5 @@
 import type { AuthState, ChatMessage, ConnectionStatus, StreamInfo } from "./types";
+import type { DeskView } from "./desk-tabs";
 import { platformLabel } from "./platform/selection";
 
 /**
@@ -198,4 +199,70 @@ export function formatRelativeTime(timestamp: number, now: number): string {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours}h ago`;
   return `${Math.floor(hours / 24)}d ago`;
+}
+
+export interface SetupStep {
+  id: string;
+  label: string;
+  detail: string;
+  done: boolean;
+  /** The desk page where this step gets done. */
+  view: DeskView;
+}
+
+export interface DashboardSetup {
+  steps: SetupStep[];
+  /**
+   * True only while the desk looks untouched — nothing connected, the bot
+   * not in, no alerts on. Once any of those exists the streamer has
+   * started setting up, and the readiness checklist takes over as the
+   * guide. This is a first-run state, not a permanent nag.
+   */
+  show: boolean;
+}
+
+export function dashboardSetup(input: {
+  status: ConnectionStatus;
+  auth: AuthState;
+  enabledIds: readonly string[];
+  bot: { connected: boolean } | null;
+  enabledAlertCount: number;
+  /** Current stream titles across the platforms, blanks included. */
+  titles: readonly string[];
+}): DashboardSetup {
+  const { status, auth, enabledIds, bot, enabledAlertCount, titles } = input;
+  const anyConnected =
+    auth.loggedIn || PLATFORM_IDS.some((id) => enabledIds.includes(id) && sideReady(status[id].state));
+  const botConnected = bot?.connected === true;
+  const steps: SetupStep[] = [
+    {
+      id: "connect",
+      label: "Sign in and connect a platform",
+      detail: "Chat, events and viewers all come from the platforms you connect.",
+      done: anyConnected,
+      view: "stream",
+    },
+    {
+      id: "bot",
+      label: "Connect the bot",
+      detail: "The bot posts in chat, runs commands, and counts poll votes.",
+      done: botConnected,
+      view: "bot",
+    },
+    {
+      id: "alerts",
+      label: "Turn on an alert",
+      detail: "Follows, subs and raids deserve a moment on screen.",
+      done: enabledAlertCount > 0,
+      view: "events",
+    },
+    {
+      id: "title",
+      label: "Set your stream title",
+      detail: "Say what tonight is, on every channel you stream to.",
+      done: titles.some((title) => title.trim().length > 0),
+      view: "stream",
+    },
+  ];
+  return { steps, show: !anyConnected && !botConnected && enabledAlertCount === 0 };
 }

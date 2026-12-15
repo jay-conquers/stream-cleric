@@ -1,9 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { dashboardReadiness, formatDuration, formatRelativeTime, readinessSummary, recentEvents, tonightStats } from "../src/shared/dashboard";
+import { dashboardReadiness, dashboardSetup, formatDuration, formatRelativeTime, readinessSummary, recentEvents, tonightStats } from "../src/shared/dashboard";
 import { overlayEndpoint } from "../src/shared/overlay-address";
+import type { PollScreen } from "../src/shared/polls";
 import { EventsPanel } from "../src/renderer/components/EventsPanel";
+import { QuickPollPanel } from "../src/renderer/components/QuickPollPanel";
+import { SetupGuide } from "../src/renderer/components/SetupGuide";
 import { StreamInfoCards } from "../src/renderer/components/StreamInfoCards";
 import { TonightStrip } from "../src/renderer/components/TonightStrip";
 import type { AuthState, ChatMessage, ConnectionStatus, StreamInfo } from "../src/shared/types";
@@ -251,5 +254,127 @@ describe("recent events feed", () => {
       createElement(EventsPanel, { messages: [], overlayUrl: "http://127.0.0.1:4777/overlay", onOpenView: () => undefined }),
     );
     expect(empty).toContain("Nothing yet this session.");
+  });
+});
+
+describe("first-run setup guide", () => {
+  it("shows on an untouched desk with all four steps open", () => {
+    const setup = dashboardSetup({
+      status: status(),
+      auth: AUTH_OUT,
+      enabledIds: ["twitch"],
+      bot: null,
+      enabledAlertCount: 0,
+      titles: [""],
+    });
+    expect(setup.show).toBe(true);
+    expect(setup.steps.map((step) => step.id)).toEqual(["connect", "bot", "alerts", "title"]);
+    expect(setup.steps.every((step) => !step.done)).toBe(true);
+  });
+
+  it("steps aside as soon as anything is connected, and counts a saved title as done", () => {
+    const connected = dashboardSetup({
+      status: status({ twitch: { state: "connected", detail: "Joined #examplechannel" } }),
+      auth: AUTH_IN,
+      enabledIds: ["twitch"],
+      bot: { connected: false },
+      enabledAlertCount: 0,
+      titles: ["The run continues"],
+    });
+    expect(connected.show).toBe(false);
+    expect(connected.steps.find((step) => step.id === "connect")?.done).toBe(true);
+    expect(connected.steps.find((step) => step.id === "title")?.done).toBe(true);
+    expect(connected.steps.find((step) => step.id === "bot")?.done).toBe(false);
+  });
+
+  it("renders the guide only while the desk is untouched", () => {
+    const guide = renderToStaticMarkup(
+      createElement(SetupGuide, {
+        status: status(),
+        auth: AUTH_OUT,
+        enabledIds: ["twitch"],
+        botConnected: null,
+        enabledAlertCount: 0,
+        titles: [""],
+        onOpenView: () => undefined,
+      }),
+    );
+    expect(guide).toContain("first stream ready");
+    expect(guide).toContain("Connect the bot");
+
+    const gone = renderToStaticMarkup(
+      createElement(SetupGuide, {
+        status: status({ twitch: { state: "connected", detail: "Joined" } }),
+        auth: AUTH_IN,
+        enabledIds: ["twitch"],
+        botConnected: true,
+        enabledAlertCount: 2,
+        titles: ["Live"],
+        onOpenView: () => undefined,
+      }),
+    );
+    expect(gone).toBe("");
+  });
+});
+
+const POLL_SCREEN: PollScreen = {
+  announce: true,
+  announceNote: "",
+  showGraph: true,
+  graphStyle: "horizontal",
+  active: {
+    id: "p1",
+    question: "What should we play next?",
+    status: "running",
+    startedAt: 1_000,
+    endsAt: Date.now() + 120_000,
+    endedAt: null,
+    options: [
+      { letter: "A", text: "King's Field", votes: 3, percent: 75, leading: true },
+      { letter: "B", text: "SaGa", votes: 1, percent: 25, leading: false },
+    ],
+    total: 4,
+    winnerLetters: [],
+    tie: false,
+  },
+  history: [],
+};
+
+describe("quick poll panel", () => {
+  const handlers = {
+    onStart: () => Promise.resolve(),
+    onEnd: () => Promise.resolve(),
+    onCancel: () => Promise.resolve(),
+    onAnnounce: () => Promise.resolve(),
+    onOpenPolls: () => undefined,
+  };
+
+  it("shows the compact launcher with 1/5/10 minute durations when no poll is running", () => {
+    const html = renderToStaticMarkup(createElement(QuickPollPanel, { polls: null, ...handlers }));
+    expect(html).toContain("Quick poll");
+    expect(html).toContain("1 min");
+    expect(html).toContain("5 min");
+    expect(html).toContain("10 min");
+    expect(html).toContain("!a, !b");
+    expect(html).toContain("Start poll");
+  });
+
+  it("shows live bars and the end controls while a poll runs", () => {
+    const html = renderToStaticMarkup(createElement(QuickPollPanel, { polls: POLL_SCREEN, ...handlers }));
+    expect(html).toContain("What should we play next?");
+    expect(html).toContain("King&#x27;s Field");
+    expect(html).toContain("75%");
+    expect(html).toContain("4 votes");
+    expect(html).toContain("End poll");
+  });
+
+  it("shows the result sentence once the poll has ended", () => {
+    const ended: PollScreen = {
+      ...POLL_SCREEN,
+      active: { ...POLL_SCREEN.active!, status: "ended", endedAt: Date.now(), winnerLetters: ["A"] },
+    };
+    const html = renderToStaticMarkup(createElement(QuickPollPanel, { polls: ended, ...handlers }));
+    expect(html).toContain("wins");
+    expect(html).toContain("Start a new poll");
   });
 });
