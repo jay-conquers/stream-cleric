@@ -267,6 +267,9 @@ export class EventAlerts {
 
   private say(event: StreamEvent, line: string): void {
     if (!line) return;
+    // Rumble is read-only: no reply can be posted there, and a Rumble alert's
+    // thank-you must not leak onto Twitch through the fallthrough below.
+    if (event.platform === "rumble") return;
     const platform: "twitch" | "youtube" | "kick" = event.platform === "youtube" ? "youtube" : event.platform === "kick" ? "kick" : "twitch";
     try {
       this.deps.say?.(platform, line);

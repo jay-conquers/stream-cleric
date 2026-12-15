@@ -386,7 +386,7 @@ export function ChatOverlayView({
     }
   }
 
-  async function savePrimary(platform: "twitch" | "youtube" | "kick"): Promise<void> {
+  async function savePrimary(platform: "twitch" | "youtube" | "kick" | "rumble"): Promise<void> {
     const bridge = api();
     const layoutId = layoutScreen?.layout?.id;
     if (!bridge || !layoutId) return;
@@ -1007,8 +1007,8 @@ export function ChatOverlayView({
                   }}
                 >
                   {draft.showPlatformIcons ? (
-                    <span className={`platform ${line.platform}`} title={line.platform === "twitch" ? "Twitch" : line.platform === "kick" ? "Kick" : "YouTube"}>
-                      {line.platform === "twitch" ? <TwitchMark /> : line.platform === "youtube" ? <YouTubeMark /> : "K"}
+                    <span className={`platform ${line.platform}`} title={line.platform === "twitch" ? "Twitch" : line.platform === "kick" ? "Kick" : line.platform === "rumble" ? "Rumble" : "YouTube"}>
+                      {line.platform === "twitch" ? <TwitchMark /> : line.platform === "youtube" ? <YouTubeMark /> : line.platform === "rumble" ? "R" : "K"}
                     </span>
                   ) : null}
                   <div>

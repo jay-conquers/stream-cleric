@@ -47,6 +47,7 @@
   --checker-base: #121C3C;
   --platform-twitch: #c4a3ff;
   --platform-youtube: #ff8b8b;
+  --platform-rumble: #a3d97e;
   --ok-ink: #3dd68c;
   --danger-ink: #ff8d97;
   --ok-dot: #3dd68c;
@@ -106,6 +107,7 @@
   --checker-base: #FFFFFF;
   --platform-twitch: #6941b5;
   --platform-youtube: #c23030;
+  --platform-rumble: #4c7a1f;
   --ok-ink: #146b3a;
   --danger-ink: #a31d2b;
   --ok-dot: #146b3a;
@@ -475,6 +477,7 @@ img { max-width: 100%; }
 .event-platform { font-weight: 700; font-size: 12px; }
 .event-platform.platform-twitch { color: var(--platform-twitch); }
 .event-platform.platform-youtube { color: var(--platform-youtube); }
+.event-platform.platform-rumble { color: var(--platform-rumble); }
 .event-text { color: var(--text); }
 .event-time { margin-left: auto; color: var(--faint); font-size: 12px; white-space: nowrap; }
 .tonight-stats { display: flex; gap: 22px; flex-wrap: wrap; }
@@ -630,6 +633,7 @@ img { max-width: 100%; }
 .platform svg { width: 16px; height: 16px; display: block; }
 .platform.twitch { color: var(--platform-twitch); }
 .platform.youtube { color: var(--platform-youtube); }
+.platform.rumble { color: var(--platform-rumble); }
 .msg-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
 .who { font-weight: 700; }
 .who-button {
@@ -718,6 +722,7 @@ img { max-width: 100%; }
 .mention-mark { width: 16px; height: 16px; display: inline-flex; color: var(--muted); }
 .mention-mark.twitch { color: var(--platform-twitch); }
 .mention-mark.youtube { color: var(--platform-youtube); }
+.mention-mark.rumble { color: var(--platform-rumble); }
 .mention-mark svg { width: 16px; height: 16px; display: block; }
 .badges { display: inline-flex; gap: 4px; }
 .badge {

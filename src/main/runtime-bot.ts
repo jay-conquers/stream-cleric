@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { SettingsPatch } from "../shared/api";
 import type { KickDeskState } from "../shared/kick/desk-state";
+import type { RumbleDeskState } from "../shared/rumble/desk-state";
 import type { AuthState, Settings } from "../shared/types";
 import type { BotSnapshot } from "../shared/bot-snapshot.ts";
 import { projectBlockedWords, sameFilterWords, sharedBlockedFromInput, type SharedBlockedWords } from "../shared/blocked-words.ts";
@@ -307,5 +308,21 @@ export class RuntimeBot extends RuntimeChat {
 
   kickSaveRelay(patch: unknown): Promise<KickDeskState> {
     return this.accounts.kickSaveRelay(patch);
+  }
+
+  rumbleDeskState(): RumbleDeskState {
+    return this.accounts.rumbleDeskState();
+  }
+
+  async rumbleSaveApi(patch: unknown): Promise<RumbleDeskState> {
+    const state = await this.accounts.rumbleSaveApi(patch);
+    this.rumble.restart();
+    return state;
+  }
+
+  async rumbleClearApi(): Promise<RumbleDeskState> {
+    const state = await this.accounts.rumbleClearApi();
+    this.rumble.restart();
+    return state;
   }
 }

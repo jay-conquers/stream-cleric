@@ -73,13 +73,14 @@ export function OverlayScenePanel({
           value={primaryPlatform}
           onChange={(event) => {
             const value = event.target.value;
-            const platform: LivePlatform = value === "youtube" || value === "kick" ? value : "twitch";
+            const platform: LivePlatform = value === "youtube" || value === "kick" || value === "rumble" ? value : "twitch";
             void onPrimary(platform);
           }}
         >
           <option value="twitch">Twitch</option>
           <option value="youtube">YouTube</option>
           <option value="kick">Kick</option>
+          <option value="rumble">Rumble</option>
         </select>
       </label>
       <p className="form-note">Used when two sites are live.</p>

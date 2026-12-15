@@ -355,7 +355,7 @@ export class Runtime extends RuntimeBot {
     return this.overlaySpeech.saveOverlayScenes(patch);
   }
 
-  setOverlayPrimary(layoutId: string, platform: "twitch" | "youtube" | "kick"): Promise<OverlayLayoutScreen> {
+  setOverlayPrimary(layoutId: string, platform: "twitch" | "youtube" | "kick" | "rumble"): Promise<OverlayLayoutScreen> {
     return this.overlaySpeech.setOverlayPrimary(layoutId, platform);
   }
 

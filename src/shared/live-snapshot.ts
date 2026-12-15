@@ -10,7 +10,7 @@ export const LIVE_STALE_MS = 3 * 60 * 1000;
 export const LIVE_FALLBACK_MAX = 80;
 export const LIVE_COUNT_MAX = 1_000_000_000;
 
-const PLATFORMS = ["twitch", "youtube", "kick"] as const;
+const PLATFORMS = ["twitch", "youtube", "kick", "rumble"] as const;
 export type LivePlatform = (typeof PLATFORMS)[number];
 
 /**
@@ -51,6 +51,16 @@ export const LIVE_VALUE_KEYS = [
   "kick.uptime",
   "kick.followers",
   "kick.latestSub",
+  "rumble.live",
+  "rumble.title",
+  "rumble.game",
+  "rumble.viewers",
+  "rumble.uptime",
+  "rumble.followers",
+  "rumble.latestFollower",
+  "rumble.latestSub",
+  "rumble.latestRant",
+  "rumble.latestRantAmount",
   "obs.scene",
   "obs.streaming",
   "obs.recording",
@@ -133,6 +143,21 @@ export interface KickReading {
   latestSub?: string;
 }
 
+export interface RumbleReading {
+  live: boolean;
+  /** False keeps the live flag, viewers, and uptime absent. Title and category still apply. */
+  liveKnown?: boolean;
+  title?: string;
+  game?: string;
+  viewers?: number;
+  uptime?: string;
+  followers?: number;
+  latestFollower?: string;
+  latestSub?: string;
+  latestRant?: string;
+  latestRantAmount?: string;
+}
+
 export interface ObsReading {
   scene?: string;
   streaming?: boolean;
@@ -143,6 +168,7 @@ export interface LiveSnapshotDraft {
   twitch?: PlatformReading;
   youtube?: YoutubeReading;
   kick?: KickReading;
+  rumble?: RumbleReading;
   obs?: ObsReading;
   /**
    * Omitted means Sound Timers has not reported.
@@ -180,6 +206,7 @@ export function buildLiveSnapshot(draft: LiveSnapshotDraft): LiveSnapshot {
   if (draft.twitch) fillTwitch(snapshot.values, draft.twitch);
   if (draft.youtube) fillYoutube(snapshot.values, draft.youtube);
   if (draft.kick) fillKick(snapshot.values, draft.kick);
+  if (draft.rumble) fillRumble(snapshot.values, draft.rumble);
   if (draft.obs) fillObs(snapshot.values, draft.obs);
   if (draft.soundtimersTrack !== undefined) {
     const track = draft.soundtimersTrack === "" ? "" : textValue(draft.soundtimersTrack, NAME_MAX);
@@ -221,6 +248,7 @@ export function noteFailedPoll(snapshot: LiveSnapshot, platform: LivePlatform, n
   delete next.values[`${platform}.viewers`];
   delete next.values[`${platform}.uptime`];
   if (platform === "twitch") delete next.values["twitch.followers"];
+  if (platform === "rumble") delete next.values["rumble.followers"];
   return recompute(next);
 }
 
@@ -319,6 +347,22 @@ function fillKick(values: LiveSnapshot["values"], reading: KickReading): void {
   putText(values, "kick.latestSub", reading.latestSub, NAME_MAX);
 }
 
+function fillRumble(values: LiveSnapshot["values"], reading: RumbleReading): void {
+  const known = reading.liveKnown !== false;
+  if (known) putFlag(values, "rumble.live", reading.live);
+  putText(values, "rumble.title", reading.title, TITLE_MAX);
+  putText(values, "rumble.game", reading.game, TITLE_MAX);
+  if (known && reading.live) {
+    putCount(values, "rumble.viewers", reading.viewers);
+    putText(values, "rumble.uptime", reading.uptime, CLOCK_MAX);
+  }
+  putCount(values, "rumble.followers", reading.followers);
+  putText(values, "rumble.latestFollower", reading.latestFollower, NAME_MAX);
+  putText(values, "rumble.latestSub", reading.latestSub, NAME_MAX);
+  putText(values, "rumble.latestRant", reading.latestRant, NAME_MAX);
+  putText(values, "rumble.latestRantAmount", reading.latestRantAmount, NAME_MAX);
+}
+
 function fillObs(values: LiveSnapshot["values"], reading: ObsReading): void {
   putText(values, "obs.scene", reading.scene, TITLE_MAX);
   if (reading.streaming !== undefined) putFlag(values, "obs.streaming", reading.streaming);
@@ -381,7 +425,7 @@ function textValue(value: string | undefined, max: number): string | undefined {
 }
 
 function primaryOf(value: LivePlatform | undefined): LivePlatform {
-  return value === "youtube" || value === "kick" ? value : "twitch";
+  return value === "youtube" || value === "kick" || value === "rumble" ? value : "twitch";
 }
 
 function clone(snapshot: LiveSnapshot): LiveSnapshot {

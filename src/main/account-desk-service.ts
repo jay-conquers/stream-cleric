@@ -17,6 +17,8 @@ import { botLinkView, loadBotLink, saveBotLink, type BotLinkView } from "./bot-l
 import { RemoteBot } from "./bot-remote";
 import type { BotHandle } from "../../packages/bot/src/index.ts";
 import { loadKickClient, loadKickRelay, saveKickClient, saveKickRelay } from "./kick/files";
+import type { RumbleDeskState } from "../shared/rumble/desk-state";
+import { clearRumbleApi, loadRumbleApi, saveRumbleApi } from "./rumble/files";
 import type { YoutubeDeskState } from "./youtube/desk";
 import type { ConfigGuard } from "../shared/config-guard";
 import type { Appearance } from "../shared/appearance";
@@ -539,5 +541,21 @@ export class AccountDeskService {
     }
     this.deps.syncTips();
     return this.kickDeskState();
+  }
+
+  /** All Settings may know about the Rumble secret is whether one is saved. */
+  rumbleDeskState(): RumbleDeskState {
+    return { apiUrlSet: loadRumbleApi(this.deps.dir(), this.deps.files).url !== "" };
+  }
+
+  async rumbleSaveApi(patch: unknown): Promise<RumbleDeskState> {
+    const row = asRecord(patch);
+    await saveRumbleApi(this.deps.dir(), typeof row?.url === "string" ? row.url : "", this.deps.files);
+    return this.rumbleDeskState();
+  }
+
+  async rumbleClearApi(): Promise<RumbleDeskState> {
+    clearRumbleApi(this.deps.dir(), this.deps.files);
+    return this.rumbleDeskState();
   }
 }

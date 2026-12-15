@@ -141,6 +141,20 @@ describe("settings screen sections", () => {
     expect(html.toLowerCase()).not.toContain("jeeves");
   });
 
+  it("shows the Rumble secret field and read-only note only when Rumble is on", async () => {
+    expect(html).not.toContain('data-testid="rumble-settings"');
+    const rumbleSettings = await loadSettings({
+      platforms: { confirmed: true, enabled: ["twitch", "rumble"], kickAcknowledged: true },
+    });
+    const platforms = section(htmlFor(rumbleSettings), "platforms");
+    expect(platforms).toContain('data-testid="rumble-settings"');
+    expect(platforms).toContain("Live Stream API URL");
+    expect(platforms).toContain("read-only in Stream Cleric");
+    expect(platforms).toContain("contains your stream key");
+    expect(platforms).toContain('data-testid="rumble-status"');
+    expect(platforms).toContain("Rumble is off.");
+  });
+
   it("shows the assistant switch and generate control without a token", () => {
     const assistants = block(html, "assistants");
     expect(assistants).toContain("Allow an assistant on this computer");

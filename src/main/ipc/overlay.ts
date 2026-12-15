@@ -189,7 +189,7 @@ export function registerOverlayIpc(deps: WindowIpc): void {
   on("app:overlay-layout-scenes", (patch) => runtime.saveOverlayScenes(asScenes(patch)));
   on("app:overlay-layout-primary", (layoutId, platform) => {
     if (typeof layoutId !== "string" || !layoutId.trim()) throw new Error("That layout is not in this file.");
-    const primary = platform === "youtube" || platform === "kick" ? platform : "twitch";
+    const primary = platform === "youtube" || platform === "kick" || platform === "rumble" ? platform : "twitch";
     return runtime.setOverlayPrimary(layoutId, primary);
   });
   on("app:overlay-layout-everywhere", (widgetId) => {

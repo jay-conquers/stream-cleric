@@ -32,7 +32,7 @@ export function ModMenu({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hint = offerHint(offer);
-  const platform = message.platform === "twitch" ? "Twitch" : message.platform === "kick" ? "Kick" : "YouTube";
+  const platform = message.platform === "twitch" ? "Twitch" : message.platform === "kick" ? "Kick" : message.platform === "rumble" ? "Rumble" : "YouTube";
 
   async function run(action: DeskModerationAction, seconds?: number): Promise<void> {
     const gate = action === "timeout" ? offer.timeout : offer[action];

@@ -76,6 +76,7 @@ export interface SettingsViewModel {
   twitchOn: boolean;
   youtubeOn: boolean;
   kickOn: boolean;
+  rumbleOn: boolean;
   twitchCountNote: CountEditorNote | null;
   youtubeCountNote: CountEditorNote | null;
   fieldError: (setting: string) => string | null;
