@@ -199,6 +199,7 @@ describe("piper playback", () => {
       speakers: [],
       library: { phase: "idle", received: 0, total: 0, message: "", installed: [] },
       catalog: [],
+      characters: { folder: "", runtime: { phase: "idle", message: "", device: "", sizeMb: 0 }, voices: [], lastNote: "" },
     };
     const html = renderToStaticMarkup(createElement(TtsView, { panel }));
     const note = explainSpeechFailure(reason);

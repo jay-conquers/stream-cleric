@@ -80,16 +80,24 @@ export function electronUserDataDir(host: PathHost = currentPathHost()): string 
  * Linux is `~/Streaming/StreamCleric-Assets/Sounds`. Other platforms use Music, then Documents.
  */
 export function defaultAssetFolder(host: PathHost = currentPathHost()): string {
-  return assetFolder(host, brand.soundFolderName);
+  return path.join(assetRoot(host), "Sounds");
 }
 
-function assetFolder(host: PathHost, name: string): string {
-  const tail = [name, "Sounds"];
+/**
+ * Default folder for character voice files, beside the sounds folder.
+ * Empty `characterVoicesDir` means this path. Linux is
+ * `~/Streaming/StreamCleric-Assets/Character Voices`. Other platforms use Music, then Documents.
+ */
+export function defaultCharacterVoicesFolder(host: PathHost = currentPathHost()): string {
+  return path.join(assetRoot(host), "Character Voices");
+}
+
+function assetRoot(host: PathHost): string {
   if (host.platform !== "win32" && host.platform !== "darwin") {
-    return path.join(host.homedir, "Streaming", ...tail);
+    return path.join(host.homedir, "Streaming", brand.soundFolderName);
   }
   const base = host.music || host.documents || path.join(host.homedir, "Music");
-  return path.join(base, ...tail);
+  return path.join(base, brand.soundFolderName);
 }
 
 /** `file:` URL for a filesystem path. Handles Windows drive letters and spaces. */

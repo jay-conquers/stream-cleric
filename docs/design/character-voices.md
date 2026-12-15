@@ -1,0 +1,393 @@
+# Stream Cleric — Character Voices (RVC)
+
+Prepared Dec 15, 2026. This file is the source of truth for the character-voice work. The decisions below were approved by Jay on Dec 15, 2026. Where they differ from the plan, they win.
+
+As of this document, #290, #291, #292, and #294 are merged. The plan text below was written against main at v0.32.0.
+
+## Decisions (Jay, Dec 15, 2026)
+
+1. **Base models (HuBERT/ContentVec, RMVPE).** A one-time download the user clicks, from the upstream Hugging Face repo `lj1995/VoiceConversionWebUI`, with pinned checksums and the source shown, plus an "I already have them" folder option. The license is unclear upstream (RVC WebUI issue #2506), so it needs a re-check before the first public release. If that fails, ship the manual folder only.
+2. **Runtime install.** The runtime installs on first use, triggered by the user. It is never bundled in installers.
+3. **v1 hardware.** CPU everywhere. NVIDIA CUDA on Windows and Linux. **AMD ROCm on Linux is in v1** (Jay's PC is an AMD Radeon RX 9070 XT, RDNA4, 16 GB, on Arch Linux). Apple CPU/MPS on Mac (MacBook Air). DirectML and MLX wait for PR 7.
+4. **Too slow or failed.** If a character voice can't be produced in time, speak the plain voice and note it in the panel. Ask answers are never dropped because of RVC.
+5. **Voices folder.** Beside the sounds folder. Linux `~/Streaming/StreamCleric-Assets/Character Voices`. Windows and macOS use Music, then Documents. Changeable in settings.
+6. **Testing.** Jay will train a model on his own voice and keep it outside the repo. CI uses only synthetic structural fixtures. No third-party or branded models, names, or examples anywhere in code, UI, tests, or docs.
+7. **Rollout.** Ship as "Character voices (experimental)" in the next minor release, behind the setup step. Drop the label once PR 6 is proven on stream.
+
+**Hard rule.** No in-app search, browsing, or downloading of character voice models. The app only supports the file types (`.pth` plus an optional `.index`, and zip bundles) in a watched folder, plus an import button that copies files in. Any valid model in the folder shows up automatically. The base models in decision 1 are generic weights, not character voices, and they are the only download this feature may offer.
+
+Concrete limits used by the folder scanner (PR 1):
+
+- `.pth`: 1 KB–500 MB. Must be a zip (`PK\x03\x04`) that names a `data.pkl` member. The member is not inflated and is never unpickled.
+- `.index`: 1 byte–2 GB. No content parse in the app process.
+- Voice zip: at most 32 entries; declared uncompressed total at most 500 MB + 2 GB + 1 MB; only `.pth`, `.index`, `.txt`, and `.json` are written. Path traversal, zip64, encryption, symlink entries, and an inflate that would pass the cap are refused and the partial folder is removed.
+- Partial downloads (`.crdownload`, `.part`, and a file whose size is still changing) are ignored. A file that has already been still for 2 seconds is listed on the next scan. A just-written file is listed after it has kept the same size for 2 seconds.
+- The watcher is non-recursive, debounced 500 ms, on the folder root and each immediate subfolder.
+- Symlinks inside the folder are ignored and not followed.
+- Voice id is the relative path without extension, one segment or `Folder/Name`. Each segment matches `^[A-Za-z0-9._ -]{1,80}$` and is not `.` or `..`.
+
+## 1. Summary
+
+Add optional character voices to Stream Cleric: the user drops RVC voice-model files (pth plus an optional index) into a folder the app watches. Any valid model appears in a Character voice dropdown. The normal voice picker is unchanged. A line is spoken by the base voice first (Piper, system voice, or espeak), and the finished WAV is then passed through RVC (Retrieval-based Voice Conversion) to sound like the chosen character. It works for the Speech page (`!tts` and alerts) and per Ask character (`!ask <name> <question>`).
+
+- No in-app search, browsing, or downloading of character voices. The app only supports the file types. Users get models themselves and are told, in the app, that they are responsible for having the rights to anything they load.
+- A local helper process (Python) starts only when a character voice is needed and stops after 5 minutes idle. It talks to the app over stdin/stdout as JSON lines, the same style the Piper pool already uses.
+- The helper is not bundled in the installers. A user-triggered "Set up character voices" step installs a pinned Python, a pinned set of packages, and the two generic base models, mirroring the existing "Install Piper" flow (`TtsLibrary.installPiper` with pinned SHA-256 checks).
+- If anything fails (not set up, model unreadable, helper crash, too slow, out of memory) the line is spoken in the plain base voice and the Speech page shows a short reason. Ask answers are never dropped because of RVC.
+- Rollout is 7 cloud-agent-sized PRs after a no-app-changes Phase 0 spike. The spike measures real speed on Jay's machines and settles two unknowns: which RVC inference code to vendor, and whether community pth files load safely.
+
+The three things most likely to bite, in order: (1) pth files are Python pickles, so loading a stranger's model can run code; (2) the base-model weights (HuBERT, RMVPE) have an unclear license; (3) CPU-only machines and Macs may convert slower than real time, which backs up the Ask queue.
+
+## 2. User flow
+
+### 2.1 First time
+
+- Speech page → More voice → Character voice section. It says "Character voices are off until set up" with two buttons: Set up character voices and Open voices folder.
+- Set up character voices shows what will be downloaded, where from, and how big (CPU ≈ 0.8–1.2 GB, NVIDIA GPU ≈ 4–7 GB; ROCm is larger, see section 6) and asks for a click to confirm. Progress and Cancel are shown, then "Ready — running on CPU", "Ready — running on NVIDIA GPU", or "Ready — running on AMD GPU".
+- Open voices folder opens the per-OS folder in the file manager (created if missing).
+- The user downloads voice models themselves and drops them in. The dropdown updates by itself within about a second after a file has finished landing (and has a Rescan link as a fallback). A file that is still growing is ignored until it has been still for 2 seconds.
+- A short note sits under the dropdown: "Character voices are converted on your computer from files you add. You are responsible for having the right to use every voice you load. Stream Cleric does not provide, search for, or download character voices."
+
+### 2.2 Using it
+
+- Character voice dropdown: "None (plain voice)" plus every model found, labeled by file name.
+- Pitch slider: −12 to +12 semitones, 0 by default (helps when the base voice and the character differ in range).
+- Hear it button: speaks a short sample through the full chain (base voice → RVC) using the unsaved dropdown and slider values. While the helper is starting it says "Starting the voice engine…".
+- Add character voice… button: file picker for pth, index, or zip. Files are checked and copied into the folder.
+- Ask: in the character sheet (the #292 redesign, now merged), under Voice, the same dropdown, pitch slider, and a small Hear it. Default is "Same as Speech page", so existing characters are unchanged.
+
+### 2.3 Live behavior
+
+When a viewer uses `!ask` with a character that has a character voice, the app warms the helper while the AI answer is being generated, so the first conversion does not pay the cold start. If the helper is not ready, is too slow, or fails, the line is spoken in the plain voice and the panel says so.
+
+## 3. What exists today (code map)
+
+Verified against the repo when this plan was written.
+
+| Area | File | What matters |
+| --- | --- | --- |
+| Voice production | `src/main/tts/speak.ts` | `synthesizeLine(text, settings, pool)` returns `{ wav, engine }`. Engines: Piper (warm pool, else one-shot), system voice, espeak. This is the seam for RVC. |
+| Speech orchestration | `src/main/tts/builtin.ts` | `BuiltinSpeech.speak()` takes the presentation lock, calls synthesize, then playback. `clipSettings()` merges Ask overrides. `warmQueued()` pre-warms Piper models. |
+| Queue | `src/main/tts/builtin-queue.ts` | `SpokenLine`, including `ask?: { volume, gainDb, voice, modelPath, cardX, cardY, onDone }`. |
+| Piper pool | `src/main/tts/piper-pool.ts` | JSON-lines process pool, cap 3, 10-minute idle stop. The pattern to copy for the RVC helper. |
+| Installer pattern | `src/main/tts/delivery.ts`, `src/shared/piper-release.ts`, `src/shared/safe-archive.ts` | Downloads Piper from an official release, checks SHA-256, unpacks safely. |
+| Wiring | `src/main/stages/chat.ts` | Builds `BuiltinSpeech` and `TtsLibrary`. `speakAsk()` maps Ask clips to `speakDirect()`. |
+| IPC | `src/main/ipc/speech.ts`, `src/main/ipc/ask.ts` | `app:tts-library`, `app:tts-settings`, `app:ask-test`. Ask IPC already uses a native file dialog. |
+| Settings | `src/shared/tts-builtin.ts`, `src/main/tts/settings-file.ts` | `BuiltinTtsSettings`, `normalizeBuiltinTts()`, saved to `tts.json`. |
+| Ask schema | `src/shared/ask-ai.ts` | `AskPersona`, `resolveAskPersona()`, `ASK_SPEAK_FRESH_MS = 90_000`, `ASK_FILE_VERSION = 2`. |
+| Ask delivery | `src/main/ask-service.ts` | `AskClip`, `clipsFor()`, `pump()`, `voiceNoteFor()`. |
+| UI | `src/renderer/components/TtsView.tsx`, `AskView.tsx` | Speech voice picker and the More voice disclosure. Ask has a character sheet. |
+| Paths | `src/shared/paths.ts` | `defaultAssetFolder()`, and `defaultCharacterVoicesFolder()` beside it. |
+| Packaging | `electron-builder.yml` | asar, no extraResources for this feature yet. Linux AppImage x64, Windows NSIS x64, macOS DMG arm64. All unsigned. |
+
+Findings that shape the design:
+
+- Audio is a finished WAV before it reaches the overlay. RVC is a WAV-to-WAV stage after `synthesizeLine`, with no overlay changes.
+- The speech lock is held while a line is synthesized. A slow conversion would hold up alerts. PR 6 moves synthesis ahead of the lock.
+- Ask freshness is checked when an answer is picked from the ready list (`pump()`), not while it is being spoken. A slow conversion does not expire its own answer, but it keeps `busy` set, so answers waiting behind it age toward 90 s.
+- The folder watcher is new code (PR 1).
+- The app already has the precedent for a user-triggered runtime download with pinned checksums (Piper).
+- Ask personas already carry `voice` and `voiceModel` (Piper). A character voice is a new, separate field.
+
+## 4. RVC options research
+
+### 4.1 Candidates
+
+| Option | State (Dec 15, 2026) | Fit |
+| --- | --- | --- |
+| rvc-python (daswer123) | Last release 0.1.5, Nov 2024. Pins old fairseq and numpy. Offers CLI, a Python module, and a FastAPI server. | Not the dependency. Old pins are fragile. The HTTP server is unnecessary. Its API shape (load model, pitch, index rate, protect) is a good reference. |
+| inferrvc | v1.0, Jan 2025. Small API. HuBERT/RMVPE via huggingface_hub. Still depends on fairseq. | Good reference for a minimal API. Same fairseq risk. |
+| RVC WebUI | MIT. Current README targets Python 3.12 and loads HuBERT in Hugging Face format, not fairseq. Base models from `lj1995/VoiceConversionWebUI`. | Best source of the reference inference pipeline to vendor. |
+| Applio | MIT code and weights, plus a short Terms of Use. Inference CLI `python core.py infer`. More maintained than the original, heavier (Gradio, training). | Alternative vendoring base. |
+| tts-with-rvc | Heavy pins. | Poor shared environment. |
+| Apple MLX port | Fork of Applio. On an M3 Max, PyTorch MPS was about 1.2× real time and MLX about 10× real time for one published clip. | A later optimization for macOS only (PR 7). |
+| ONNX | The HF repo has `rmvpe.onnx`. Every user model would still need converting, and index retrieval still needs Python. | Not for v1. Revisit in PR 7. |
+
+Recommendation: write a small helper (`helper/rvc/rvc_helper.py`, about 300–500 lines) that vendors the minimal MIT inference code (HuBERT feature extraction, RMVPE pitch, synthesizer, faiss index lookup) from RVC WebUI or Applio, whichever imports cleanly on Python 3.12 in the Phase 0 spike. Use RMVPE only for pitch (drop harvest/crepe/pm), which removes pyworld, praat-parselmouth, and torchcrepe. Keep third-party notices in `THIRD_PARTY_NOTICES`. Stream Cleric is AGPL-3.0-only; MIT code is compatible. Verify praat-parselmouth (GPL) is excluded.
+
+### 4.2 Base models (not character voices)
+
+| File | Size | Source | License |
+| --- | --- | --- | --- |
+| `hubert_base.pt` (or the HF-format HuBERT folder) | 189.5 MB | HF `lj1995/VoiceConversionWebUI` | Unclear. The repo is tagged MIT but has no license file or model card for the weights. |
+| `rmvpe.pt` | 181.2 MB | same | Unclear, same reason. Original RMVPE project credits yxlllc and RVC-Boss. |
+
+RVC WebUI issue #2506 is open. Decision 1 is the rule: user-clicked download of those two files with pinned checksums and the source shown, plus a folder for people who already have them. Re-check the license before the first public release. If redistribution or download is refused, or the question is still unanswered at release time, ship the manual folder only.
+
+### 4.3 Hardware and speed
+
+| Platform | Backend | Notes |
+| --- | --- | --- |
+| Windows x64 | CPU, NVIDIA CUDA. DirectML waits for PR 7. | The PyPI Windows torch wheel is CPU-only. CUDA needs the PyTorch index. |
+| Linux x64 | CPU, NVIDIA CUDA, and AMD ROCm in v1. | Jay's machine is an AMD Radeon RX 9070 XT (RDNA4, 16 GB) on Arch Linux. The ROCm wheel is large (about 4.5 GB for the 6.3 wheel measured for this plan). |
+| macOS arm64 | CPU and MPS. MLX waits for PR 7. | The Mac in use is a MacBook Air. MPS is correct and not fast on the published M3 Max figure (about 1.2× real time). Set `PYTORCH_ENABLE_MPS_FALLBACK=1`. |
+
+Speed numbers for CPU and CUDA still need the Phase 0 spike on the Arch PC (CPU and ROCm), the MacBook Air (CPU and MPS), and a Windows CPU runner. Do not promise a latency number before that. Keep lines short: published MPS figures were about 600 MB for 5 seconds of audio and about 2.5 GB for a 5-minute clip.
+
+Rough resource estimates, to be replaced by Phase 0: VRAM 1–2.5 GB while converting; RAM 1.5–3 GB for the helper (on top of the Piper pool); installed size about 0.8–1.2 GB for CPU, 4–7 GB for NVIDIA, and larger for ROCm. CPU conversion must run at below-normal priority with a capped thread count.
+
+## 5. Architecture
+
+### 5.1 Pipeline
+
+- Text is prepared exactly as today (`prepareTtsText`, pronunciations, length limits).
+- `synthesizeLine()` makes a base WAV. Unchanged.
+- If the line has a character voice, `CharacterVoiceService.convert(wav, voiceId, pitch)` returns a converted WAV or an error. On error the original WAV is used and the reason is recorded.
+- Unchanged from here: `holdWav`, overlay `tts-show`, optional `playLocal`.
+
+New seam in `BuiltinSpeech`: a constructor dependency `convertVoice?` (injectable for tests), called in `speak()` right after synthesize. `SpeechProducer` is unchanged. Add `characterApplied: boolean` for the log line and the panel.
+
+### 5.2 Voices folder
+
+`defaultCharacterVoicesFolder()` in `src/shared/paths.ts` sits beside `defaultAssetFolder()`.
+
+| OS | Default voices folder | Helper runtime and base models |
+| --- | --- | --- |
+| Linux | `~/Streaming/StreamCleric-Assets/Character Voices` | `~/.config/Stream Cleric/tts/rvc` |
+| Windows | `%USERPROFILE%\Music\StreamCleric-Assets\Character Voices` (Documents if no Music) | `%APPDATA%\Stream Cleric\tts\rvc` |
+| macOS | `~/Music/StreamCleric-Assets/Character Voices` (Documents if no Music) | `~/Library/Application Support/Stream Cleric/tts/rvc` |
+
+- `characterVoicesDir` overrides the voices folder (empty = default), with a folder picker in a later PR.
+- The multi-GB runtime and base models live in the app data folder, not the visible voices folder.
+- Layout: `Name.pth` plus optional `Name.index` in the folder root, paired by stem. A subfolder holds one or more `.pth` files and indexes. Pairing is same stem, otherwise the only `.index` in that folder when exactly one model is still unpaired, otherwise none.
+- `Name.zip` bundles unpack once into a folder of the same name. The zip is left in place. A marker file (`.stream-cleric-unpacked.json`, size and mtime) prevents re-unpacking. A folder that already exists without that marker is left alone.
+- Voice id = relative path without extension, for example `Name` or `Folder/Name`. If the file later vanishes, the list shows `Name (missing)` and the line falls back to the plain voice.
+
+### 5.3 Scan, validation, watching
+
+`src/main/tts/character-voices.ts` scans. `src/shared/character-voice.ts` holds ids, clamps, and the panel types. Limits are at the top of this document.
+
+- Scan on app start, on rescan, and on watcher events. Opening the Speech page reads the last scan; the page already polls about once a second.
+- Watch with `fs.watch` on the root (non-recursive) plus each immediate subfolder, debounced 500 ms. Rescan is the fallback when a network folder does not emit events.
+- Cheap validation only. No Python. No unpickle.
+- Deep validation (sample rate, v1/v2, f0, index dimension) is the helper's job on first use, cached in `character-voices.json` by id plus size and mtime. Scanning never starts Python.
+- States: Ready, Needs setup (runtime not installed), Unsafe format, Unsupported, Index ignored, Missing. Until the runtime exists, a structurally valid file is Needs setup.
+
+### 5.4 Helper process
+
+PR 2. `helper/rvc/rvc_helper.py` plus vendored code, shipped via `extraResources` so Python can read it outside asar. `src/main/tts/rvc-helper.ts` follows `PiperPool`: injectable session, serialized requests, idle sweep, kill on quit. Spawn with `child_process.spawn` (not `utilityProcess`), arguments as an array, `windowsHide: true`, own process group.
+
+- Start on first need or a warm hint. Stop after 5 minutes idle. Stop on quit and when the user switches to None everywhere. Restart once on crash, then back off for 60 seconds and use the plain voice.
+- CPU path runs below normal priority with `torch.set_num_threads(max(1, cores/3))`.
+- No network: `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. No listening socket. Stdio only.
+
+Protocol: one JSON object per line. stderr is a log, never protocol.
+
+| Direction | Message |
+| --- | --- |
+| helper → app | `{"event":"ready","proto":1,"python":"3.12.x","torch":"…","devices":["cuda:0","cpu"],"device":"cuda:0"}` |
+| app → helper | `{"id":7,"op":"inspect","model":"…/Name.pth","index":"…/Name.index"}` → `{ok, sr, version, f0, indexOk}` |
+| app → helper | `{"id":8,"op":"convert",…,"pitch":2,"indexRate":0.5,"protect":0.33}` → `{ok, ms, sr, device}` |
+| either | `{ok:false, code:"oom"\|"model"\|"unsafe"\|"index"\|"audio"\|"internal", message}` |
+| app → helper | `{"op":"unload"}`, `{"op":"shutdown"}`. Helper also exits on stdin EOF. |
+
+Audio travels as temp WAV paths named `stream-cleric-rvc-*`, swept like speech WAVs. Output is 16-bit PCM with a peak limit, loudness matched to the input.
+
+### 5.5 Runtime install
+
+PR 3. Mirror `TtsLibrary.installPiper()`. Phases idle → downloading → checking → extracting → installing → ready / error. Retries, cancel, and an `installed.json` marker.
+
+- Python: python-build-standalone CPython 3.12, SHA-256 pinned in `src/shared/rvc-release.ts`.
+- Packages: `python -m pip install --require-hashes` with lock files. Variants in v1: `cpu`, `cu128` (NVIDIA), `rocm` (Linux AMD). `directml` waits for PR 7. The device is auto-picked and the user can change it. macOS uses the CPU wheel, which includes MPS.
+- Base models: decision 1. Downloaded with pinned SHA-256 from the upstream Hugging Face repo, source shown, or placed by the user in `…/tts/rvc/base-models`. The helper reports "base models missing" until both exist. If the license re-check fails before public release, the download button goes away and only the folder remains.
+- Self-test: the helper's ready event. A real conversion is first tested when the user presses Hear it.
+- Uninstall: "Remove character voice engine" deletes `…/tts/rvc` only, never the voices folder.
+- Unsupported combinations (Linux arm64, Intel Mac, 32-bit) hide the setup button and say why.
+
+### 5.6 Caching and latency
+
+- In the helper: HuBERT and RMVPE loaded once per helper lifetime. Voice model and index LRU of 2.
+- In Node: `character-voices.json` for validation results. The last 8 Hear it results may be cached in memory. Live chat lines are not cached.
+- Warm hints: when a `!ask` question is accepted for a character voice, start the helper while the model runs. On the Speech page, warm when a line with a character voice is queued.
+- Targets, to be replaced by Phase 0 measurements:
+
+| Case | Target |
+| --- | --- |
+| Hear it, helper warm, about a 4 s sample | ≤ 3 s on GPU, ≤ 8 s on CPU |
+| Cold start | ≤ 20 s, hidden under the model wait for Ask. Hear it shows a progress state. |
+| 10 s line, warm | GPU ≤ 2.5 s. CPU ≤ 15 s. Slower shows a "Slow on this computer" tip. |
+| Hard per-line budget | `max(10 s, 2 × estimated audio length)`, capped at 30 s, then the plain voice. |
+| Sustained throughput | conversion plus Piper time must stay below playback time. |
+
+The 90 s Ask freshness window is checked before speech. While a line converts, `busy` stays true. Rules: the per-line budget; after two consecutive budget misses, bypass the character voice for 2 minutes and say why; PR 6 converts the next queued line while the current one plays.
+
+### 5.7 Safety of model files
+
+- pth files are Python pickles. The helper loads checkpoints with `weights_only=True` and refuses anything that fails. If Phase 0 finds that too many real files fail that check, add a restricted unpickler allow-list (tensors, ints, floats, strings, lists, dicts, `OrderedDict`). Never fall back to unsafe loading. The Node process never unpickles.
+- Index files are binary. Load from a byte buffer after a size check. On Windows, read bytes and use `deserialize_index` so a non-ASCII path does not break the reader.
+- Zip import uses `safeChildPath` plus the caps at the top of this document.
+- The helper has no network and no listening port. Paths sent to it are inside the voices folder or the temp dir, checked in Node first.
+- UI and docs use no brand or franchise names. Neutral words such as "Narrator" or "Robot" are fine. Jay's own test model stays outside the repo.
+
+### 5.8 Hosted mode and external TTS
+
+Character voices are desktop-only. The hosted bot does not run them. When Speech is `mode: "external"`, the Character voice section is hidden. The Speech page's existing note that voice setup stays on the desktop app covers the hosted web view.
+
+## 6. Per-OS packaging and hardware
+
+| Item | Linux x64 | Windows x64 | macOS arm64 |
+| --- | --- | --- | --- |
+| Ships in the installer | helper scripts only, via extraResources | same | same |
+| Python | about 31 MB download | about 22 MB | about 23 MB |
+| torch CPU | about 176 MB | about 216 MB | about 69 MB (includes MPS) |
+| torch GPU | CUDA wheel plus NVIDIA libs; ROCm wheel is multi-GB and is a v1 variant | CUDA wheel | MPS is in the CPU wheel |
+| Base models | about 371 MB | same | same |
+
+GPU selection order: user override → CUDA (NVIDIA) → ROCm (Linux AMD) → MPS (macOS) → CPU. On a CUDA or ROCm out-of-memory error the helper retries once on CPU and reports it. DirectML (Windows AMD/Intel) waits for PR 7. MLX waits for PR 7.
+
+Gotchas: torch wheels need glibc ≥ 2.28; the AppImage is read-only so the runtime lives in app data. Antivirus may flag an embedded Python; spawn with `windowsHide` and keep paths short. Files the app writes itself should not carry a quarantine flag; confirm that on the MacBook Air. Set the MPS fallback environment variable.
+
+## 7. Settings and data schema
+
+### 7.1 tts.json
+
+All new fields are optional on load. `normalizeBuiltinTts()` supplies defaults so an old file keeps working.
+
+| Field | Type / default | Notes |
+| --- | --- | --- |
+| `characterVoice` | string, `""` | Voice id, or empty for none. |
+| `characterPitch` | int −12..12, `0` | Semitones. |
+| `characterIndexRate` | number 0..1, `0.5` | Hidden under More voice. Tune in Phase 0. |
+| `characterDevice` | `auto`, `cpu`, `cuda`, `rocm`, `mps` (default `auto`) | `rocm` is v1. DirectML is not a value until PR 7. |
+| `characterVoicesDir` | string, `""` | Empty = per-OS default. |
+
+### 7.2 ask.json
+
+- `characterVoice`: `""` = same as the Speech page (including its character voice), `"-"` = force the plain voice, otherwise a voice id.
+- `characterPitch`: number or null. Null inherits the Speech page pitch.
+- Carry through `ResolvedAskPersona` → `AskSpeechPlan` → `AskClip` → `SpokenLine.ask` → `clipSettings()`.
+- No `ASK_FILE_VERSION` bump. An older app that re-saves `ask.json` drops the new fields. Imports leave the fields empty.
+- `voiceNoteFor()`: a missing character voice shows "That character voice file is not in your voices folder. The plain voice is used."
+
+### 7.3 New files
+
+- `character-voices.json` next to `tts.json`: structural scan now; deep-validation results, runtime state, and the consecutive-failure counter as later PRs fill them in. It is a private JSON file (mode 0600 on POSIX). Ids and sizes only, no absolute paths. The scan writes it synchronously because the file is small.
+- `…/tts/rvc/installed.json`: runtime marker, like Piper's.
+
+### 7.4 Panel and IPC
+
+`TtsPanel.characters` is `{ folder, runtime: { phase, message, device, sizeMb }, voices: [{ id, label, status, note }], lastNote }`.
+
+`src/main/ipc/character-voice.ts` channel `app:character-voice`:
+
+- PR 1: `list`, `rescan`, `open-folder`, `import`.
+- Later: `install`, `cancel-install`, `remove-runtime`, `preview`.
+
+Import uses `dialog.showOpenDialog`, the same idea as `app:ask-pick`. The renderer does not send a path. Follow the existing sender check and argument checks.
+
+## 8. Error states and fallbacks
+
+| Situation | What the user sees | Behavior |
+| --- | --- | --- |
+| Runtime not installed | "Needs setup" on the row | Plain voice. |
+| Unsupported OS/arch | The section says why | Setup controls hidden. |
+| Install failure | Phase error, Try again | Partial runtime folder removed. |
+| Helper will not start | "The voice engine did not start", Repair, Copy log | Plain voice. Circuit breaker. |
+| Base models missing | Where to put them, or the download button while decision 1 still allows it | Plain voice. |
+| Unsafe or unsupported model | Row marked Unsafe format or Unsupported | Not used. Plain voice if somehow selected. |
+| Index mismatch | "Index ignored (does not match this voice)" | Converts without the index. |
+| Voice file removed | `Name (missing)` | Plain voice. |
+| GPU out of memory | "Switched to CPU for this line" | Retry once on CPU, else plain voice. |
+| Per-line budget exceeded | "Character voice was too slow; used the plain voice" | Plain voice. Circuit breaker after 2 misses. |
+| Helper crash mid-line | Panel note | Restart once, else plain voice. |
+| Pitch or index rate out of range | none | Clamped in `normalizeBuiltinTts()` and the helper. |
+
+Every fallback is logged with the reason code only. Do not log absolute paths from the user's drive. The voice id is enough.
+
+## 9. Tests
+
+CI uses synthetic zip fixtures only. No third-party model, no branded name, no example that names a real person or a franchise. Jay's own model stays outside the repo and is for manual Hear it, not for CI.
+
+- Unit: id rules, clamps, old `tts.json` unchanged, folder scan (flat pair, subfolder, ambiguous index, zip unpack, partial download, symlink, path traversal, oversize zip, too many entries), watcher debounce with a fake clock, growing file ignored until it is still.
+- The scan tests assert that no process is spawned.
+- Later PRs: fake-helper protocol tests, `BuiltinSpeech` fallback, Ask fields, installer checksum and cancel, UI dropdown and the rights note, pytest for the helper (not on every PR; it needs the torch wheel).
+- `tests/architecture.test.ts` still applies to new files. `src/shared/character-voice.ts` must not import Node, because the window imports it.
+
+## 10. Phased rollout
+
+Each PR follows collab: claim in `collab/WIP.md`, read the newest HANDOFF entries, log a HANDOFF entry, keep the CI ratchets. #292 has merged, so PR 4 and PR 5 may edit `TtsView.tsx` and `AskView.tsx`.
+
+### Phase 0 — Spike (no app changes)
+
+Prototype the helper outside the app. Compare vendoring RVC WebUI vs Applio on Python 3.12. Test `weights_only` against real files Jay supplies locally (those files never enter the repo). Measure real-time factor, cold start, and RAM/VRAM on the Arch PC (CPU and ROCm), the MacBook Air (CPU and MPS), and a Windows CPU runner. Draft the hash-pinned lock files, including the ROCm variant.
+
+Acceptance: measured numbers replace the estimates in sections 4.3 and 5.6; a go/no-go on RMVPE-only; the chosen vendor base; draft lock files. Nothing user-visible ships.
+
+### PR 1 — Voices folder, registry, and settings (inert)
+
+`src/shared/character-voice.ts`. `src/main/tts/character-voices.ts` (scan, pairing, cheap validation, zip unpack, watcher, import copy). `defaultCharacterVoicesFolder()`. New `tts.json` fields including `rocm` on `characterDevice`. `character-voices.json`. IPC `list`, `rescan`, `open-folder`, `import`. `TtsPanel.characters`. No UI beyond a read-only list in the Speech page's More voice disclosure.
+
+Acceptance: a pair, a subfolder, and a zip show three voices after the debounce once the files are stable. Partial downloads are ignored. Traversal and oversize zips are refused. An old `tts.json` loads unchanged. Nothing spawns a process. Gates stay green.
+
+### PR 2 — Helper process and protocol (not wired to the UI)
+
+`helper/rvc`, `src/main/tts/rvc-helper.ts`, `CharacterVoiceService.convert()`, fake-helper tests, `extraResources` in `electron-builder.yml`.
+
+Acceptance: every protocol path is covered with a fake helper. Unsafe pickles are refused. The helper exits when the parent dies. Installers still build with only the small helper folder added.
+
+### PR 3 — Runtime installer and status card
+
+`src/main/tts/rvc-runtime.ts`, pins, lock files for cpu, cu128, and rocm. Base models per decision 1. Install, cancel, and remove. Status card on the Speech page with the download-size confirmation.
+
+Acceptance: one click to Ready on Linux (including the ROCm path on Jay's machine), Windows, and macOS. Checksum mismatch and offline leave no partial install. Removing the engine leaves the voices folder. Unsupported platforms explain why.
+
+### PR 4 — Speech page controls
+
+Dropdown, pitch slider, Hear it, Add character voice…, Open voices folder, rights note, Rescan. `convertVoice` in `BuiltinSpeech.speak()` with the plain-voice fallback and a panel note. Preview uses unsaved values. Warm on queue.
+
+Acceptance: a converted line reaches the overlay and the local device. Every section 8 failure falls back to the plain voice with a note. No branded text.
+
+### PR 5 — Ask characters
+
+Persona fields and the resolution chain. Character voice UI on the character sheet. `voiceNoteFor()` for a missing file. Warm when the question is accepted.
+
+Acceptance: each character can have its own voice. `""` follows Speech. `"-"` forces plain. An old `ask.json` loads the same as before. Two characters with different voices alternate without a helper restart.
+
+### PR 6 — Latency and queue behavior
+
+Convert the next queued line while the current one plays. Move synthesis ahead of the presentation lock. Per-line budget and circuit breaker from the Phase 0 numbers. Below-normal priority and thread cap. Temp-file sweep.
+
+Acceptance: with a slow fake helper, alerts still play on time. A burst of Ask answers is spoken back to back when conversion is faster than playback. Answers that wait past 90 s still fall back to chat. Behavior with character voices off is unchanged.
+
+### PR 7 — Hardening and extras
+
+CUDA polish and a GPU-memory guard. DirectML (Windows). Apple MLX evaluation. ONNX notes. Docs (`docs/tts.md`, README, CHANGELOG). Third-party notices. Release checklist. ROCm is already in v1 (PR 3), not this PR.
+
+Acceptance: the support matrix matches what was tested. Docs have no branded examples and include the rights wording. Release notes mention the optional large download.
+
+Suggested order: Phase 0, then PR 1 and PR 2 in parallel, then PR 3, PR 4, PR 5, PR 6, PR 7. PRs 1–5 ship as "Character voices (experimental)" behind the setup step. Nothing changes for anyone who never sets it up.
+
+## 11. Decided questions
+
+These replace the open questions. The short form is at the top of this file.
+
+1. **Base models.** User-clicked, one-time download of the two generic files from the upstream Hugging Face repo, pinned checksums, source shown, plus an "I already have them" folder. Re-check issue #2506 before the first public release. If that fails, manual folder only.
+2. **Install model.** First use, triggered by the user. Never bundled.
+3. **v1 hardware.** CPU everywhere, NVIDIA CUDA on Windows and Linux, AMD ROCm on Linux (RX 9070 XT, 16 GB, Arch), Apple CPU/MPS on the MacBook Air. DirectML and MLX wait for PR 7.
+4. **Too slow.** Speak the plain voice and note it in the panel.
+5. **Folder.** Beside the sounds folder. Changeable in settings.
+6. **Test model.** Jay trains one on his own voice and keeps it outside the repo. CI uses synthetic structural fixtures only. No third-party or branded models, names, or examples in code, UI, tests, or docs.
+7. **Label.** "Character voices (experimental)" in the next minor release. Drop it once PR 6 is proven on stream.
+
+## 12. Risks
+
+| Risk | Likelihood / impact | Mitigation |
+| --- | --- | --- |
+| A hostile pth runs code on load | Medium / high | `weights_only` or an allow-list unpickler. Never plain pickle. The app process does not unpickle. No in-app model fetching. |
+| Base-model license forbids download | Medium / medium | Decision 1. Manual folder if the re-check fails. Fail closed. |
+| Conversion slower than real time backs up Ask | High on weak hardware / medium | Phase 0 numbers, per-line budget, circuit breaker, prefetch in PR 6. |
+| Conversion steals CPU/GPU from the game | Medium / high | Below-normal priority, thread cap, idle stop, GPU only when chosen. |
+| Pins or wheels disappear | Medium / medium | Hash-pinned lock files, pinned Python, Repair. |
+| Antivirus or macOS blocks the runtime | Medium / medium | Repair and copy-log. The installers are already unsigned by design. |
+| Upstream RVC projects go quiet | Medium / low | Vendor a pinned copy with notices. Inference only. |
+| Rights and impersonation | Medium / medium | File types only. No search or download of character voices. Plain responsibility note. No branded examples. |
+| The presentation lock delays alerts | High if untreated / medium | PR 6 moves synthesis ahead of the lock. |
+| Disk use (multi-GB, especially ROCm) | Medium / low | Show sizes before install. Remove engine deletes only the runtime. |
+| An older app drops new ask.json fields on save | Low / low | Documented. No version bump. |
+
+## 13. Sources and assumptions
+
+- Repo: jay-conquers/stream-cleric at v0.32.0, with #290, #291, #292, and #294 merged by the time this file landed.
+- RVC WebUI README and issue #2506. rvc-python README. inferrvc. Applio README, Terms of Use, and CLI docs. The MLX fork's published benchmark (the author's numbers). PyTorch docs for MPS. Electron docs for the utility-process stdin limitation.
+- File sizes in section 4 were measured from package indexes and the Hugging Face file listing when the plan was drafted. Phase 0 replaces every estimate it depends on.
+- Not done when the plan was drafted: no conversion timed on Jay's hardware. That is what Phase 0 is for.

@@ -1,0 +1,207 @@
+/**
+ * Character voice ids, limits, and the Speech panel shape.
+ *
+ * This module stays free of Node so the window can import it. Scanning,
+ * zip checks, and the folder watcher live in the main process. Nothing
+ * here loads a model file. A .pth is a pickle; this app never unpickles one.
+ */
+
+import { clampInt } from "./values";
+
+/** A voice model smaller than this is not a finished file. */
+export const CHARACTER_PTH_MIN_BYTES = 1024;
+/** A voice model larger than this is refused before it is read. */
+export const CHARACTER_PTH_MAX_BYTES = 500 * 1024 * 1024;
+/** An index larger than this is refused. There is no useful minimum above one byte. */
+export const CHARACTER_INDEX_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+/** Notes and small sidecars kept from a zip. Anything larger is refused. */
+export const CHARACTER_TEXT_MAX_BYTES = 1024 * 1024;
+/** How many entries a voice zip may contain, including ones we then skip. */
+export const CHARACTER_ZIP_MAX_ENTRIES = 32;
+/**
+ * Uncompressed total for a voice zip: one model, one index, and a little text.
+ * Declared sizes are checked before any entry is inflated.
+ */
+export const CHARACTER_ZIP_MAX_UNCOMPRESSED = CHARACTER_PTH_MAX_BYTES + CHARACTER_INDEX_MAX_BYTES + CHARACTER_TEXT_MAX_BYTES;
+/** A file must sit unchanged for this long before it counts as finished. */
+export const CHARACTER_STABLE_MS = 2_000;
+/** Watcher events collapse into one scan after this pause. */
+export const CHARACTER_WATCH_DEBOUNCE_MS = 500;
+
+const SEGMENT = /^[A-Za-z0-9._ -]{1,80}$/;
+
+export type CharacterDevice = "auto" | "cpu" | "cuda" | "rocm" | "mps";
+
+export type CharacterVoiceStatus = "ready" | "needs-setup" | "unsafe" | "unsupported" | "index-ignored" | "missing";
+
+export type CharacterRuntimePhase = "idle" | "downloading" | "checking" | "extracting" | "installing" | "ready" | "error";
+
+export interface CharacterVoiceView {
+  id: string;
+  label: string;
+  status: CharacterVoiceStatus;
+  note: string;
+}
+
+export interface CharacterVoicesPanel {
+  folder: string;
+  runtime: {
+    phase: CharacterRuntimePhase;
+    message: string;
+    device: string;
+    sizeMb: number;
+  };
+  voices: CharacterVoiceView[];
+  lastNote: string;
+}
+
+export const EMPTY_CHARACTER_VOICES: CharacterVoicesPanel = {
+  folder: "",
+  runtime: { phase: "idle", message: "", device: "", sizeMb: 0 },
+  voices: [],
+  lastNote: "",
+};
+
+export interface VoiceFileRef {
+  stem: string;
+  name: string;
+}
+
+/** One path segment of a voice id. `.` and `..` are refused even though the pattern allows dots. */
+export function isCharacterVoiceSegment(part: string): boolean {
+  if (part !== part.trim()) return false;
+  if (part === "." || part === "..") return false;
+  return SEGMENT.test(part);
+}
+
+/**
+ * Voice id from a `.pth` path relative to the voices folder.
+ * `Name.pth` and `Folder/Name.pth` are the only shapes. Deeper paths are refused.
+ */
+export function characterVoiceIdFromRelative(relativePth: string): string | null {
+  const normalized = relativePth.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!normalized.toLowerCase().endsWith(".pth")) return null;
+  const without = normalized.slice(0, -4);
+  if (!without || without.endsWith("/")) return null;
+  const parts = without.split("/");
+  if (parts.length > 2 || parts.some((part) => !isCharacterVoiceSegment(part))) return null;
+  return parts.join("/");
+}
+
+/** A saved id, or empty when the value is not one. */
+export function normalizeCharacterVoiceId(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!text) return "";
+  const parts = text.split("/");
+  if (parts.length > 2 || parts.some((part) => !isCharacterVoiceSegment(part))) return "";
+  return parts.join("/");
+}
+
+export function normalizeCharacterPitch(value: unknown): number {
+  return clampInt(value, -12, 12, 0);
+}
+
+export function normalizeCharacterIndexRate(value: unknown): number {
+  const numeric = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(numeric)) return 0.5;
+  return Math.round(Math.max(0, Math.min(1, numeric)) * 100) / 100;
+}
+
+export function normalizeCharacterDevice(value: unknown): CharacterDevice {
+  if (value === "cpu" || value === "cuda" || value === "rocm" || value === "mps") return value;
+  return "auto";
+}
+
+export function normalizeCharacterVoicesDir(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  if (!text || text.length > 500 || text.includes("\0")) return "";
+  return text;
+}
+
+export function characterVoiceStatusLabel(status: CharacterVoiceStatus): string {
+  switch (status) {
+    case "ready":
+      return "Ready";
+    case "needs-setup":
+      return "Needs setup";
+    case "unsafe":
+      return "Unsafe format";
+    case "unsupported":
+      return "Unsupported";
+    case "index-ignored":
+      return "Index ignored";
+    case "missing":
+      return "Missing";
+  }
+}
+
+/** Chrome and partial-copy names. The scanner pretends these files are not there. */
+export function isPartialDownloadName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.endsWith(".crdownload") || lower.endsWith(".part");
+}
+
+export function voiceFileStem(name: string): string {
+  const base = name.replace(/\\/g, "/").split("/").pop() ?? name;
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? base.slice(0, dot) : base;
+}
+
+export type VoiceBundleKind = "pth" | "index" | "txt" | "json";
+
+/** Extensions a voice zip is allowed to keep. Anything else is skipped, not extracted. */
+export function voiceBundleKind(name: string): VoiceBundleKind | null {
+  if (name.endsWith("/")) return null;
+  const base = name.replace(/\\/g, "/").split("/").pop() ?? "";
+  const lower = base.toLowerCase();
+  if (lower.endsWith(".pth")) return "pth";
+  if (lower.endsWith(".index")) return "index";
+  if (lower.endsWith(".txt")) return "txt";
+  if (lower.endsWith(".json")) return "json";
+  return null;
+}
+
+/** True when a zip member is the pickle payload. The bytes are never loaded as a pickle. */
+export function zipHasPickleMember(names: readonly string[]): boolean {
+  return names.some((name) => {
+    const normalized = name.replace(/\\/g, "/");
+    return normalized === "data.pkl" || normalized.endsWith("/data.pkl");
+  });
+}
+
+/**
+ * Pair models with indexes.
+ * The folder root pairs by stem only. A subfolder uses the same stem, then the
+ * single leftover index when exactly one model is still unpaired. Two leftover
+ * indexes, or one index and two models, pair with nothing.
+ */
+export function pairVoiceFiles(
+  pths: readonly VoiceFileRef[],
+  indexes: readonly VoiceFileRef[],
+  sameStemOnly: boolean,
+): { pth: string; index: string }[] {
+  const used = new Set<string>();
+  const paired: { pth: string; index: string }[] = [];
+  const unmatched: VoiceFileRef[] = [];
+  const ordered = [...pths].sort((a, b) => a.name.localeCompare(b.name));
+  for (const pth of ordered) {
+    const match = indexes.find((index) => index.stem === pth.stem && !used.has(index.name));
+    if (match) {
+      used.add(match.name);
+      paired.push({ pth: pth.name, index: match.name });
+    } else {
+      unmatched.push(pth);
+    }
+  }
+  const leftover = indexes.filter((index) => !used.has(index.name));
+  if (!sameStemOnly && unmatched.length === 1 && leftover.length === 1) {
+    const only = unmatched[0];
+    const index = leftover[0];
+    if (only && index) paired.push({ pth: only.name, index: index.name });
+    return paired.sort((a, b) => a.pth.localeCompare(b.pth));
+  }
+  for (const pth of unmatched) paired.push({ pth: pth.name, index: "" });
+  return paired.sort((a, b) => a.pth.localeCompare(b.pth));
+}

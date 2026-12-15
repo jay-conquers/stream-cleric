@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Grok | cursor/character-voices-registry-d3cf | Character voices PR 1: `src/shared/character-voice.ts`, `src/shared/paths.ts`, `src/shared/tts-builtin.ts`, `src/shared/tts.ts`, `src/shared/safe-archive.ts`, `src/main/tts/character-voices.ts`, `src/main/ipc/character-voice.ts`, Speech page list, `docs/design/character-voices.md` | Inert voices folder, registry, and settings. No runtime and no process. | 2026-12-15 |

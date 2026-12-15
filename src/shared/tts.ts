@@ -1,3 +1,4 @@
+import type { CharacterVoicesPanel } from "./character-voice";
 import { asRecord } from "./record";
 import type { BuiltinTtsSettings } from "./tts-builtin";
 
@@ -71,6 +72,8 @@ export interface TtsPanel {
   speakers: string[];
   library: TtsLibraryView;
   catalog: TtsVoiceChoice[];
+  /** Voices found in the folder. The runtime stays idle until a later setup step. */
+  characters: CharacterVoicesPanel;
 }
 
 export function parseTtsState(value: unknown): TtsState | null {

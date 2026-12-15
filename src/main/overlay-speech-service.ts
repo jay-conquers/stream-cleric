@@ -65,6 +65,8 @@ type OverlayDesk = Pick<
   | "command"
   | "inject"
   | "libraryOp"
+  | "characterVoices"
+  | "importCharacterVoices"
   | "saveTts"
   | "cardImage"
 >;
@@ -277,6 +279,15 @@ export class OverlaySpeechService {
     return this.overlay().libraryOp(op, id);
   }
 
+  characterVoices(op: "list" | "rescan" | "open-folder"): Promise<TtsPanel> {
+    return this.overlay().characterVoices(op);
+  }
+
+  importCharacterVoices(paths: readonly string[]): Promise<TtsPanel> {
+    const files = paths.filter((item): item is string => typeof item === "string");
+    return this.overlay().importCharacterVoices(files);
+  }
+
   async saveTtsSettings(patch: unknown): Promise<TtsPanel> {
     const row = patch && typeof patch === "object" ? (patch as Record<string, unknown>) : {};
     const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
@@ -363,6 +374,11 @@ export class OverlaySpeechService {
       scalesCustom: typeof row.scalesCustom === "boolean" ? row.scalesCustom : undefined,
       templates: row.templates && typeof row.templates === "object" ? row.templates as BuiltinTtsSettings["templates"] : undefined,
       triggerPlatforms: row.triggerPlatforms && typeof row.triggerPlatforms === "object" ? row.triggerPlatforms as BuiltinTtsSettings["triggerPlatforms"] : undefined,
+      characterVoice: typeof row.characterVoice === "string" ? row.characterVoice : undefined,
+      characterPitch: number(row.characterPitch),
+      characterIndexRate: number(row.characterIndexRate),
+      characterDevice: row.characterDevice === "auto" || row.characterDevice === "cpu" || row.characterDevice === "cuda" || row.characterDevice === "rocm" || row.characterDevice === "mps" ? row.characterDevice : undefined,
+      characterVoicesDir: typeof row.characterVoicesDir === "string" ? row.characterVoicesDir : undefined,
     });
     return this.overlay().panel();
   }

@@ -153,6 +153,126 @@ function inflateZip(method: number, slice: Buffer): Uint8Array | null {
   }
 }
 
+export interface ZipEntryInfo {
+  name: string;
+  method: number;
+  flags: number;
+  compressed: number;
+  uncompressed: number;
+  localOffset: number;
+  /** Unix mode in the high 16 bits when the archiver set one. 0 from many Windows zips. */
+  external: number;
+}
+
+export interface ZipListLimits {
+  /** The zip file itself may not be larger than this. The whole file is not read. */
+  maxBytes: number;
+  maxEntries: number;
+  /** Sum of declared uncompressed sizes. Checked before any inflate. */
+  maxUncompressed: number;
+}
+
+const ZIP_CENTRAL_MAX = 8 * 1024 * 1024;
+
+/**
+ * Read a zip's central directory without inflating it.
+ * Zip64, encryption, and a directory that claims to be huge are refused.
+ */
+export function listZipFile(file: string, limits: ZipListLimits): { ok: true; entries: ZipEntryInfo[] } | { ok: false; error: string } {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    return { ok: false, error: "That archive is not a valid zip file." };
+  }
+  if (!stat.isFile()) return { ok: false, error: "That archive is not a valid zip file." };
+  if (stat.size > limits.maxBytes) return { ok: false, error: "That archive is too large." };
+  if (stat.size < 22) return { ok: false, error: "That archive is not a valid zip file." };
+  const fd = fs.openSync(file, "r");
+  try {
+    const tailLen = Math.min(stat.size, 66_000);
+    const tail = Buffer.alloc(tailLen);
+    fs.readSync(fd, tail, 0, tailLen, stat.size - tailLen);
+    const eocdRel = findEocd(tail);
+    if (eocdRel < 0) return { ok: false, error: "That archive is not a valid zip file." };
+    if (eocdRel >= 20 && tail.readUInt32LE(eocdRel - 20) === 0x07064b50) return { ok: false, error: "That archive is too large." };
+    const count = tail.readUInt16LE(eocdRel + 10);
+    const centralSize = tail.readUInt32LE(eocdRel + 12);
+    const centralOffset = tail.readUInt32LE(eocdRel + 16);
+    if (count > limits.maxEntries) return { ok: false, error: "That archive has too many files." };
+    if (centralSize > ZIP_CENTRAL_MAX || centralOffset > stat.size || centralSize > stat.size - centralOffset) {
+      return { ok: false, error: "That archive is not a valid zip file." };
+    }
+    const central = Buffer.alloc(centralSize);
+    if (centralSize > 0 && fs.readSync(fd, central, 0, centralSize, centralOffset) !== centralSize) {
+      return { ok: false, error: "That archive is not a valid zip file." };
+    }
+    return parseCentral(central, count, limits.maxUncompressed);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** Inflate one entry, stopping if the output would pass `maxOut`. */
+export function readZipMember(file: string, entry: ZipEntryInfo, maxOut: number): { ok: true; bytes: Buffer } | { ok: false; error: string } {
+  if (entry.flags & 0x1) return { ok: false, error: "That archive is not a valid zip file." };
+  if (entry.method !== 0 && entry.method !== 8) return { ok: false, error: "That archive is not a valid zip file." };
+  // The compressed buffer is allocated up front, so it has the same cap as the output.
+  if (entry.uncompressed > maxOut || entry.compressed > maxOut) return { ok: false, error: "That archive is too large." };
+  if (entry.compressed === 0) return { ok: true, bytes: Buffer.alloc(0) };
+  const fd = fs.openSync(file, "r");
+  try {
+    const header = Buffer.alloc(30);
+    if (fs.readSync(fd, header, 0, 30, entry.localOffset) < 30 || header.readUInt32LE(0) !== 0x04034b50) {
+      return { ok: false, error: "That archive is not a valid zip file." };
+    }
+    const nameLen = header.readUInt16LE(26);
+    const extraLen = header.readUInt16LE(28);
+    const start = entry.localOffset + 30 + nameLen + extraLen;
+    const compressed = Buffer.alloc(entry.compressed);
+    if (fs.readSync(fd, compressed, 0, entry.compressed, start) !== entry.compressed) {
+      return { ok: false, error: "That archive is not a valid zip file." };
+    }
+    if (entry.method === 0) return { ok: true, bytes: compressed };
+    try {
+      const out = inflateRawSync(compressed, { maxOutputLength: Math.max(1, entry.uncompressed) });
+      if (out.length > maxOut) return { ok: false, error: "That archive is too large." };
+      return { ok: true, bytes: out };
+    } catch {
+      return { ok: false, error: "That archive is too large." };
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function parseCentral(view: Buffer, count: number, maxUncompressed: number): { ok: true; entries: ZipEntryInfo[] } | { ok: false; error: string } {
+  const entries: ZipEntryInfo[] = [];
+  let cursor = 0;
+  let unpacked = 0;
+  for (let index = 0; index < count; index += 1) {
+    if (cursor + 46 > view.length || view.readUInt32LE(cursor) !== 0x02014b50) return { ok: false, error: "That archive is not a valid zip file." };
+    const flags = view.readUInt16LE(cursor + 8);
+    const method = view.readUInt16LE(cursor + 10);
+    const compressed = view.readUInt32LE(cursor + 20);
+    const uncompressed = view.readUInt32LE(cursor + 24);
+    const nameLength = view.readUInt16LE(cursor + 28);
+    const extraLength = view.readUInt16LE(cursor + 30);
+    const commentLength = view.readUInt16LE(cursor + 32);
+    const external = view.readUInt32LE(cursor + 38);
+    const localOffset = view.readUInt32LE(cursor + 42);
+    const name = view.subarray(cursor + 46, cursor + 46 + nameLength).toString("utf8");
+    cursor += 46 + nameLength + extraLength + commentLength;
+    if (compressed === 0xffffffff || uncompressed === 0xffffffff) return { ok: false, error: "That archive is too large." };
+    if (!name.endsWith("/")) {
+      unpacked += uncompressed;
+      if (unpacked > maxUncompressed) return { ok: false, error: "That archive is too large." };
+    }
+    entries.push({ name, method, flags, compressed, uncompressed, localOffset, external });
+  }
+  return { ok: true, entries };
+}
+
 function readZipLocal(view: Buffer): { ok: true; files: ArchiveFile[] } | { ok: false; error: string } {
   const files: ArchiveFile[] = [];
   let offset = 0;

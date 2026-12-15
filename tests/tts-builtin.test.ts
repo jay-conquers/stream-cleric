@@ -125,6 +125,11 @@ describe("speech card and save", () => {
     expect(loaded.cardProgressHeight).toBe(6);
     expect(loaded.cardMotion).toBe(true);
     expect(loaded.cardNameLayout).toBe("name-message");
+    expect(loaded.characterVoice).toBe("");
+    expect(loaded.characterPitch).toBe(0);
+    expect(loaded.characterIndexRate).toBe(0.5);
+    expect(loaded.characterDevice).toBe("auto");
+    expect(loaded.characterVoicesDir).toBe("");
     expect(ttsCardLayout(loaded, false).legacy).toBe(false);
     expect(ttsCardLayout(loaded, false).plate).toBe(true);
     expect(ttsCardLayout(loaded, false).show).toBe(true);

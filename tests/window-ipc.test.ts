@@ -154,6 +154,9 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:tts-library",
     "app:tts-settings",
   ],
+  "character-voice": [
+    "app:character-voice",
+  ],
   bot: [
     "app:bot-state",
     "app:bot-login",
@@ -245,7 +248,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(182);
+    expect(seen.size).toBe(183);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {
