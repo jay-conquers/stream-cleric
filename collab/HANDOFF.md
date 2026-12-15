@@ -12,6 +12,59 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — moderation completion wave: #259 + #262 (PRs #263–#266)
+
+- All four PRs merged; main @ `71aa377`. Jay's bar was "handle all
+  modding activities from Stream Cleric"; AutoMod settings stay phase 2
+  in #262, untouched. Issues #259 and #262 are both closed with summary
+  comments.
+- Warnings (PR #263, #259): `moderator:manage:warnings` in
+  `MODERATE_MANAGE_SCOPES[2]`; ModMenu Warn with a required reason
+  (Helix POST /moderation/warnings). channel.warning.send/acknowledge
+  feed the mod log — and channel.moderate v2 ALSO carries warn actions,
+  so `duplicateWarning()` in `src/shared/moderation.ts` folds the two
+  reports of one warning (same actor/target/reason, 30s window;
+  acknowledgements never fold). Verified against Twitch's changelog;
+  correction noted on #259.
+- Unban requests (PR #264, #259): scope `[3]`. Queue in Bot →
+  Moderation (`UnbanQueuePanel`), state in RuntimeCore seeded by Helix
+  GET on every notice-socket subscribe, kept live by
+  channel.unban_request.create/.resolve. Resolve is a Helix **PATCH**
+  with query params (docs correction, noted on the issue); the note is
+  `resolution_text`, optional on both decisions. Decisions land in the
+  mod log once: the local entry and the EventSub echo share the id
+  `unban-resolve-<requestId>` and pushMod dedupes by id. Mod attention
+  panel shows the pending count + jump only.
+- Chat settings + shield (PR #265, #262): scopes `[4]`/`[5]`. Panels
+  show Helix read-backs only — after a PATCH/PUT the runtime re-GETs
+  before emitting (a test makes the PATCH answer lie to prove it).
+  Shield flips also arrive on channel.shield_mode.begin/.end, gated on
+  the read OR manage shield scope; `moderator:read:shield_mode` was NOT
+  added to any scope list because manage satisfies the GET and both
+  topics (docs-verified). Slow wait validates 3–120s, follow time
+  0–129,600 min, durations only with their mode on in the same save.
+- Blocked terms (PR #266, #262): scope `[6]`. `BlockedTermsPanel` over
+  Helix list/add/remove, re-read after every change. Helix only exposes
+  the NON-PRIVATE terms — the panel says so; don't "fix" the list to
+  look complete. The shared page-cursor helper is now `helixPageCursor`
+  (renamed from unbanPageCursor; two list endpoints use it).
+- New runtime plumbing worth knowing: NoticeSocket gained an
+  `onSubscribed` dep that fires at the end of every subscribeAll —
+  RuntimeCore uses it to seed the unban queue, chat settings, shield
+  status, and blocked terms from Helix. Snapshot gained `unbanRequests`,
+  `chatSettings`, `shieldMode`, `blockedTerms`; IPC channels 170 → 178.
+- Verification per PR (local): typecheck ×2 clean, lint 136/0 every
+  time; tests grew 1,276 → 1,309 passed / 8 skipped across the wave.
+  CI on every PR: ubuntu + windows typecheck/test, docker, AppImage,
+  Windows NSIS all passed; macOS jobs never left the queue on any PR —
+  every merge used Jay's standing macOS waiver. A Mac-side build check
+  of waves dashboard 1+2 and this one is still outstanding.
+- Privacy line held throughout: warnings, unban messages, blocked
+  terms, and settings never reach any overlay surface; all are
+  window-only state like the mod log. YouTube/Kick moderation untouched.
+
+---
+
 ## 2026-12-14 — Muse — dashboard wave 2: modular layout + panels #254–#256 (PRs #257, #258, #260, #261)
 
 - All four PRs merged; main @ `a6df6a6`. The dashboard is now modular:
