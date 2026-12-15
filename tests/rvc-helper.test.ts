@@ -234,6 +234,139 @@ describe("character voice helper", () => {
     helper.close();
   });
 
+  it("reuses a stored inspection until the voice files change", async () => {
+    const dir = tempDir();
+    const folder = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(folder);
+    fs.mkdirSync(tmp);
+    const model = path.join(folder, "Narrator.pth");
+    fs.writeFileSync(model, voiceZip());
+    const old = new Date(Date.now() - 10_000);
+    fs.utimesSync(model, old, old);
+    const scripted = new Scripted("ok");
+    const registry = new CharacterVoices({
+      settings: () => ({ characterVoice: "", characterVoicesDir: folder }),
+      cacheFile: path.join(dir, "character-voices.json"),
+    });
+    const helper = new RvcHelper({
+      voicesDir: () => folder,
+      tmpDir: () => tmp,
+      open: () => scripted,
+    });
+    const service = new CharacterVoiceService(registry, helper, () => Date.now(), () => tmp);
+    await registry.rescan();
+    await service.convert(pcmWav(16000, 16000), "Narrator", 0);
+    await service.convert(pcmWav(16000, 16000), "Narrator", 0);
+    expect(scripted.payloads.map((item) => item.op)).toEqual(["inspect", "convert", "convert"]);
+    // Pairing an index changes the identity the inspection was stored
+    // against, so the helper looks again and the convert uses the index.
+    const index = path.join(folder, "Narrator.index");
+    fs.writeFileSync(index, Buffer.alloc(64, 3));
+    fs.utimesSync(index, old, old);
+    await service.convert(pcmWav(16000, 16000), "Narrator", 0);
+    expect(scripted.payloads.map((item) => item.op)).toEqual(["inspect", "convert", "convert", "inspect", "convert"]);
+    expect(scripted.payloads[4]?.index).toBe(index);
+    registry.stop();
+    helper.close();
+  });
+
+  it("does not trip the circuit breaker when inspections time out", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    let opened = 0;
+    const helper = new RvcHelper({
+      now: () => 5_000,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        opened += 1;
+        return new Scripted(opened <= 2 ? "hang" : "ok");
+      },
+    });
+    expect(await helper.inspect(model, "", 20)).toMatchObject({ ok: false, code: "slow" });
+    expect(await helper.inspect(model, "", 20)).toMatchObject({ ok: false, code: "slow" });
+    expect(helper.bypassed()).toBe(false);
+    const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    await expect(helper.convert(request(model, input, output, 0))).resolves.toMatchObject({ ok: true });
+    expect(opened).toBe(3);
+    helper.close();
+  });
+
+  it("fails the request and kills the helper when a reply line is too long", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    const script = path.join(dir, "flooding-helper.mjs");
+    fs.writeFileSync(
+      script,
+      [
+        'process.stdout.write(JSON.stringify({ event: "ready", proto: 1 }) + "\\n");',
+        'process.stdin.on("data", () => { process.stdout.write("x".repeat(2 * 1024 * 1024) + "\\n"); });',
+      ].join("\n"),
+    );
+    let pid = 0;
+    const helper = new RvcHelper({
+      command: process.execPath,
+      script,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: (command, args, env) => {
+        const session = openRvcProcess(command, args, env);
+        pid = session?.pid ?? 0;
+        return session;
+      },
+    });
+    await expect(helper.inspect(model, "", 5_000)).resolves.toMatchObject({ ok: false, code: "protocol" });
+    expect(pid).toBeGreaterThan(0);
+    await expect(waitDead(pid)).resolves.toBe(true);
+    helper.close();
+  });
+
+  it("rejects requests past the queue cap instead of queueing them", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    const held = new Scripted("ok");
+    held.hold = true;
+    const helper = new RvcHelper({
+      now: () => 5_000,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => held,
+    });
+    const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    const first = helper.convert(request(model, input, output, 0));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(held.payloads).toHaveLength(1);
+    const queued = Array.from({ length: 15 }, () => helper.convert(request(model, input, output, 0)));
+    await expect(helper.convert(request(model, input, output, 0))).resolves.toMatchObject({ ok: false, code: "busy" });
+    held.hold = false;
+    held.release();
+    await expect(first).resolves.toMatchObject({ ok: true });
+    for (const pending of queued) {
+      await expect(pending).resolves.toMatchObject({ ok: true });
+    }
+    helper.close();
+  });
+
   it("does not wire the helper into speech or the page", () => {
     expect(fs.readFileSync("src/main/tts/builtin.ts", "utf8")).not.toContain("rvc-helper");
     expect(fs.readFileSync("src/main/tts/speak.ts", "utf8")).not.toContain("CharacterVoiceService");

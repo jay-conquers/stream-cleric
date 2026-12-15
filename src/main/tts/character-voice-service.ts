@@ -17,6 +17,7 @@ import {
   type RvcCode,
   type RvcFailure,
   type RvcHelper,
+  type RvcInspected,
 } from "./rvc-helper";
 
 export interface CharacterVoiceResult {
@@ -53,14 +54,24 @@ export class CharacterVoiceService {
     const duration = wavDurationSec(wav);
     if (duration == null) return { ok: false, code: "audio", message: "That audio could not be converted." };
     const budget = lineBudgetMs(duration);
-    const inspected = await this.helper.inspect(located.pth, located.index, budget);
-    if (!inspected.ok) return inspected;
-    this.voices.noteInspection(id, {
-      sr: inspected.sr,
-      version: inspected.version,
-      f0: inspected.f0,
-      indexOk: inspected.indexOk,
-    });
+    // A stored inspection is reused while the voice files are unchanged, so
+    // a line does not pay a full checkpoint load before every conversion.
+    // The helper only looks again when a file's size or mtime moved.
+    const cached = this.voices.storedInspection(id);
+    let inspected: RvcInspected;
+    if (cached) {
+      inspected = { ok: true, ...cached };
+    } else {
+      const result = await this.helper.inspect(located.pth, located.index, budget);
+      if (!result.ok) return result;
+      inspected = result;
+      this.voices.noteInspection(id, {
+        sr: inspected.sr,
+        version: inspected.version,
+        f0: inspected.f0,
+        indexOk: inspected.indexOk,
+      });
+    }
     const stamp = `${process.pid}-${this.now()}-${this.seq}`;
     this.seq += 1;
     const dir = this.tmpDir();

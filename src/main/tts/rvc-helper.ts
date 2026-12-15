@@ -3,8 +3,9 @@
  *
  * It speaks JSON lines on stdin and stdout, the same shape as the Piper pool.
  * The process starts on the first request, stops after five minutes idle, restarts
- * once after a crash, and then stays down for a minute. Two slow lines in a row
- * bypass the helper for two minutes. Scanning a voices folder never comes through here.
+ * once after a crash, and then stays down for a minute. Two slow conversions in a
+ * row bypass the helper for two minutes; slow inspections are counted separately
+ * and never trip that breaker. Scanning a voices folder never comes through here.
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
@@ -23,8 +24,16 @@ export const RVC_START_MS = 20_000;
 export const RVC_PROTO = 1;
 export const RVC_PROTECT = 0.33;
 export const RVC_WAV_NAME = /^stream-cleric-rvc-(?:in|out)-\d+-\d+-\d+\.wav$/;
+/** One protocol line may not pass this. A helper that sends more is flooding, not answering. */
+export const RVC_MAX_LINE_BYTES = 1024 * 1024;
+/** Only the tail of an unfinished stderr line is kept. The line log itself is capped by count. */
+export const RVC_STDERR_TAIL_BYTES = 8 * 1024;
+/** Completed reply lines buffered for a reader that has not asked yet. */
+export const RVC_MAX_QUEUED_LINES = 64;
+/** Requests waiting on the one helper. Past this a new request fails instead of queueing. */
+export const RVC_QUEUE_MAX = 16;
 
-export type RvcCode = "oom" | "model" | "unsafe" | "index" | "audio" | "internal" | "slow";
+export type RvcCode = "oom" | "model" | "unsafe" | "index" | "audio" | "internal" | "slow" | "busy" | "protocol";
 
 export interface RvcFailure {
   ok: false;
@@ -55,6 +64,8 @@ export interface RvcSession {
   readonly exited: boolean;
   readonly logs: readonly string[];
   readonly pid: number | null;
+  /** Set when the session killed the process for breaking the protocol. The pending request fails with it. */
+  readonly protocolError?: RvcFailure | null;
   close(): void;
 }
 
@@ -92,9 +103,11 @@ const FIXED: Record<RvcCode, string> = {
   audio: "That audio could not be converted.",
   internal: "The voice engine failed.",
   slow: "Character voice was too slow; used the plain voice.",
+  busy: "The voice engine is busy.",
+  protocol: "The voice engine sent a reply that was too long.",
 };
 
-const CODES = new Set<RvcCode>(["oom", "model", "unsafe", "index", "audio", "internal", "slow"]);
+const CODES = new Set<RvcCode>(["oom", "model", "unsafe", "index", "audio", "internal", "slow", "busy", "protocol"]);
 
 /**
  * The hard per-line budget from the plan: max(10s, 2 × audio length), capped at 30s.
@@ -184,9 +197,11 @@ export class RvcHelper {
   private readonly startMs: number;
   private slot: Slot | null = null;
   private chain: Promise<void> = Promise.resolve();
+  private pending = 0;
   private busy = 0;
   private downUntil = 0;
-  private misses = 0;
+  private convertMisses = 0;
+  private inspectMisses = 0;
   private bypassUntil = 0;
   private cancelIdle: (() => void) | null = null;
   private savedLogs: string[] = [];
@@ -208,7 +223,10 @@ export class RvcHelper {
   /** Start the helper before the line that needs it. A bypass or a backoff does not start it. */
   warm(): void {
     if (this.bypassed() || this.now() < this.downUntil) return;
-    void this.queue(() => this.acquire(true).then(() => undefined));
+    void this.queue(
+      () => this.acquire(true).then(() => undefined),
+      () => undefined,
+    );
   }
 
   bypassed(): boolean {
@@ -223,7 +241,10 @@ export class RvcHelper {
   async inspect(model: string, index: string, timeoutMs: number): Promise<RvcInspected | RvcFailure> {
     if (!pathIsInside(this.voicesDir(), model)) return failure("model");
     if (index && !pathIsInside(this.voicesDir(), index)) return failure("model");
-    const result = await this.queue(() => this.perform({ op: "inspect", model, index }, timeoutMs));
+    const result = await this.queue(
+      () => this.perform({ op: "inspect", model, index }, timeoutMs),
+      () => failure("busy"),
+    );
     if (!result.ok || "version" in result) return result;
     return failure("internal");
   }
@@ -252,7 +273,10 @@ export class RvcHelper {
       indexRate: normalizeCharacterIndexRate(input.indexRate),
       protect: clampProtect(input.protect),
     };
-    const result = await this.queue(() => this.perform(payload, input.timeoutMs));
+    const result = await this.queue(
+      () => this.perform(payload, input.timeoutMs),
+      () => failure("busy"),
+    );
     if (!result.ok || "device" in result) return result;
     return failure("internal");
   }
@@ -263,13 +287,29 @@ export class RvcHelper {
     this.drop();
   }
 
-  private queue<T>(work: () => Promise<T>): Promise<T> {
+  /**
+   * Serialize requests on the one helper. The queue is capped: past
+   * RVC_QUEUE_MAX waiting requests a new one fails with `onFull` instead of
+   * queueing behind a helper that may never catch up.
+   */
+  private queue<T>(work: () => Promise<T>, onFull: () => T): Promise<T> {
+    if (this.pending >= RVC_QUEUE_MAX) return Promise.resolve(onFull());
+    this.pending += 1;
     const run = this.chain.then(work, work);
     this.chain = run.then(
       () => undefined,
       () => undefined,
     );
-    return run;
+    return run.then(
+      (value) => {
+        this.pending -= 1;
+        return value;
+      },
+      (err: unknown) => {
+        this.pending -= 1;
+        throw err;
+      },
+    );
   }
 
   private async perform(payload: Record<string, unknown>, timeoutMs: number): Promise<RvcInspected | RvcConverted | RvcFailure> {
@@ -295,10 +335,12 @@ export class RvcHelper {
     slot.session.write(`${JSON.stringify({ id, ...payload })}\n`);
     const line = await slot.session.read(Math.max(1, timeoutMs));
     if (line == null) {
+      const fatal = slot.session.protocolError ?? null;
       const dead = slot.session.exited;
       this.drop();
+      if (fatal) return fatal;
       if (!dead) {
-        this.noteMiss();
+        this.noteMiss(payload.op === "inspect" ? "inspect" : "convert");
         return failure("slow");
       }
       if (!retry) {
@@ -316,7 +358,10 @@ export class RvcHelper {
       }
       return this.round(payload, timeoutMs, false);
     }
-    if (parsed.ok) this.misses = 0;
+    if (parsed.ok) {
+      if (payload.op === "inspect") this.inspectMisses = 0;
+      else this.convertMisses = 0;
+    }
     slot.usedAt = this.now();
     return parsed;
   }
@@ -363,10 +408,19 @@ export class RvcHelper {
     }
   }
 
-  private noteMiss(): void {
-    this.misses += 1;
-    if (this.misses >= 2) {
-      this.misses = 0;
+  /**
+   * Misses are counted per request kind. The circuit breaker governs
+   * converts — the lines a listener is waiting on — so a slow inspection
+   * is counted on its own tally and can never trip it.
+   */
+  private noteMiss(kind: "inspect" | "convert"): void {
+    if (kind === "inspect") {
+      this.inspectMisses += 1;
+      return;
+    }
+    this.convertMisses += 1;
+    if (this.convertMisses >= 2) {
+      this.convertMisses = 0;
       this.bypassUntil = this.now() + this.breakerMs;
     }
   }
@@ -454,18 +508,40 @@ export function openRvcProcess(command: string, args: string[], env: NodeJS.Proc
   const logs: string[] = [];
   let exited = false;
   let stderr = "";
+  let protocolError: RvcFailure | null = null;
   const push = (line: string) => {
+    if (protocolError) return;
     const waiter = waiters.shift();
-    if (waiter) waiter(line);
-    else lines.push(line);
+    if (waiter) {
+      waiter(line);
+      return;
+    }
+    if (lines.length >= RVC_MAX_QUEUED_LINES) {
+      overflow();
+      return;
+    }
+    lines.push(line);
   };
   const flush = () => {
     let index = buffer.indexOf("\n");
     while (index >= 0) {
-      push(buffer.slice(0, index).replace(/\r$/, ""));
+      const line = buffer.slice(0, index).replace(/\r$/, "");
       buffer = buffer.slice(index + 1);
+      if (exceedsLineCap(line)) {
+        overflow();
+        return;
+      }
+      push(line);
+      if (protocolError) return;
       index = buffer.indexOf("\n");
     }
+    if (exceedsLineCap(buffer)) overflow();
+  };
+  const overflow = () => {
+    if (protocolError) return;
+    protocolError = failure("protocol");
+    killChild(child);
+    fail();
   };
   child.stdout?.on("data", (chunk: Buffer) => {
     buffer += chunk.toString("utf8");
@@ -475,11 +551,13 @@ export function openRvcProcess(command: string, args: string[], env: NodeJS.Proc
     stderr += chunk.toString("utf8");
     let index = stderr.indexOf("\n");
     while (index >= 0) {
-      logs.push(stderr.slice(0, index).replace(/\r$/, ""));
+      const line = stderr.slice(0, index).replace(/\r$/, "");
+      logs.push(line.length > RVC_STDERR_TAIL_BYTES ? line.slice(-RVC_STDERR_TAIL_BYTES) : line);
       if (logs.length > 40) logs.shift();
       stderr = stderr.slice(index + 1);
       index = stderr.indexOf("\n");
     }
+    if (stderr.length > RVC_STDERR_TAIL_BYTES) stderr = stderr.slice(-RVC_STDERR_TAIL_BYTES);
   });
   const fail = () => {
     if (exited) return;
@@ -498,6 +576,9 @@ export function openRvcProcess(command: string, args: string[], env: NodeJS.Proc
     pid: child.pid ?? null,
     get exited() {
       return exited;
+    },
+    get protocolError() {
+      return protocolError;
     },
     logs,
     write(line: string) {
@@ -525,6 +606,16 @@ export function openRvcProcess(command: string, args: string[], env: NodeJS.Proc
       fail();
     },
   };
+}
+
+/**
+ * True when a protocol line passes the byte cap. The length check runs
+ * first so the byte count is only measured for lines that could be near it
+ * (a UTF-8 byte count is never more than four times the string length).
+ */
+function exceedsLineCap(text: string): boolean {
+  if (text.length <= RVC_MAX_LINE_BYTES / 4) return false;
+  return Buffer.byteLength(text, "utf8") > RVC_MAX_LINE_BYTES;
 }
 
 function killChild(child: ChildProcess): void {

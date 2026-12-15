@@ -175,6 +175,61 @@ describe("character voice folder", () => {
     ]).toContain(listed.lastNote);
   });
 
+  it("replaces only the files it unpacked when a zip changes", async () => {
+    const clock = new FakeClock();
+    const voices = makeVoices(clock, new FakeWatch());
+    const root = voices.folder;
+    const pthV1 = storedZip([{ name: "archive/data.pkl", data: Buffer.alloc(1100, 3) }]);
+    const pthV2 = storedZip([{ name: "archive/data.pkl", data: Buffer.alloc(1100, 4) }]);
+    const zipPath = path.join(root, "gamma.zip");
+    fs.writeFileSync(
+      zipPath,
+      storedZip([
+        { name: "model.pth", data: pthV1 },
+        { name: "extra.txt", data: Buffer.from("first note") },
+      ]),
+    );
+    age(zipPath, clock.now - 10_000);
+    voices.registry.start();
+    const dest = path.join(root, "gamma");
+    expect(fs.readFileSync(path.join(dest, "model.pth")).equals(pthV1)).toBe(true);
+    expect(fs.existsSync(path.join(dest, "extra.txt"))).toBe(true);
+    const marker = JSON.parse(fs.readFileSync(path.join(dest, ".stream-cleric-unpacked.json"), "utf8")) as { files?: string[] };
+    expect(marker.files).toEqual(["model.pth", "extra.txt"]);
+    fs.writeFileSync(path.join(dest, "keep.txt"), "mine");
+    fs.writeFileSync(zipPath, storedZip([{ name: "model.pth", data: pthV2 }]));
+    age(zipPath, clock.now - 5_000);
+    await voices.registry.rescan();
+    clock.advance(2_000);
+    expect(fs.readFileSync(path.join(dest, "model.pth")).equals(pthV2)).toBe(true);
+    expect(fs.existsSync(path.join(dest, "extra.txt"))).toBe(false);
+    expect(fs.readFileSync(path.join(dest, "keep.txt"), "utf8")).toBe("mine");
+    const next = JSON.parse(fs.readFileSync(path.join(dest, ".stream-cleric-unpacked.json"), "utf8")) as { files?: string[] };
+    expect(next.files).toEqual(["model.pth"]);
+    expect(voices.registry.view().voices.map((voice) => voice.id)).toContain("gamma/model");
+    voices.registry.stop();
+  });
+
+  it("deletes nothing from a folder an older unpack left behind", async () => {
+    const voices = makeVoices();
+    const root = voices.folder;
+    const dest = path.join(root, "delta");
+    fs.mkdirSync(dest);
+    fs.writeFileSync(path.join(dest, "precious.txt"), "mine");
+    fs.writeFileSync(path.join(dest, "model.pth"), "stale bytes");
+    fs.writeFileSync(path.join(dest, ".stream-cleric-unpacked.json"), JSON.stringify({ version: 1, bytes: 1, mtimeMs: 1 }));
+    const pth = storedZip([{ name: "archive/data.pkl", data: Buffer.alloc(1100, 5) }]);
+    const zipPath = path.join(root, "delta.zip");
+    fs.writeFileSync(zipPath, storedZip([{ name: "model.pth", data: pth }]));
+    age(zipPath);
+    const listed = await voices.registry.rescan();
+    expect(fs.readFileSync(path.join(dest, "precious.txt"), "utf8")).toBe("mine");
+    expect(fs.readFileSync(path.join(dest, "model.pth")).equals(pth)).toBe(true);
+    expect(listed.voices.map((voice) => voice.id)).toContain("delta/model");
+    const marker = JSON.parse(fs.readFileSync(path.join(dest, ".stream-cleric-unpacked.json"), "utf8")) as { files?: string[] };
+    expect(marker.files).toEqual(["model.pth"]);
+  });
+
   it("ignores a symlink and marks a file that is not a model archive", async () => {
     const voices = makeVoices();
     const outside = path.join(voices.dir, "elsewhere.pth");
