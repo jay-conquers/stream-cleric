@@ -407,6 +407,13 @@ img { max-width: 100%; }
   align-content: start;
 }
 .dashboard-title { margin: 0; font-size: 18px; }
+.dash-layout-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.dash-layout-bar .dashboard-note { margin-right: auto; }
+.dash-slot { display: grid; gap: 8px; align-content: start; }
+.dash-slot.is-hidden { opacity: 0.55; }
+.dash-slot-bar { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.dash-slot-label { font-weight: 600; margin-right: auto; }
+.dash-slot-toggle { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .dashboard-note { margin: 0; color: var(--muted); }
 .dashboard-chat { border-left: 1px solid var(--line); }
 .dash-panel {

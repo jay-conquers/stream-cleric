@@ -201,6 +201,168 @@ export function formatRelativeTime(timestamp: number, now: number): string {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
+/**
+ * The dashboard's panel registry and the streamer's saved layout.
+ *
+ * The main column is a list of panels from this registry, in the order
+ * the streamer left them, minus the ones they turned off. The chat column
+ * is not a panel: it is always there and never moves — the dashboard
+ * never gates chat. The setup guide is not a panel either; it is a
+ * first-run state that shows on its own while the desk is untouched.
+ *
+ * The saved value is `settings.dashboardLayout` in settings.json: an
+ * ordered list of panel ids plus a hidden list, following the
+ * `settings.tabs` precedent. Resolving merges the saved value with the
+ * registry, so a panel added by an update appears in its default place
+ * for existing users, and a saved id that no longer exists is dropped.
+ */
+
+export type DashboardPanelId = "tonight" | "readiness" | "stream-info" | "events" | "quick-poll";
+
+export interface DashboardPanelDef {
+  id: DashboardPanelId;
+  label: string;
+}
+
+/** Registry order is the default layout: the order the dashboard shipped with. */
+export const DASHBOARD_PANELS: readonly DashboardPanelDef[] = [
+  { id: "tonight", label: "Tonight" },
+  { id: "readiness", label: "Readiness" },
+  { id: "stream-info", label: "Stream info" },
+  { id: "events", label: "Quick actions & events" },
+  { id: "quick-poll", label: "Quick poll" },
+];
+
+const PANEL_IDS = DASHBOARD_PANELS.map((panel) => panel.id);
+
+export interface DashboardLayoutSettings {
+  /** Panel ids in the streamer's order. May omit panels added since the save. */
+  order: string[];
+  /** Panel ids the streamer turned off. */
+  hidden: string[];
+}
+
+export function defaultDashboardLayout(): DashboardLayoutSettings {
+  return { order: [...PANEL_IDS], hidden: [] };
+}
+
+function knownIds(ids: readonly unknown[]): string[] {
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  for (const id of ids) {
+    if (typeof id !== "string" || !PANEL_IDS.includes(id as DashboardPanelId) || seen.has(id)) continue;
+    seen.add(id);
+    kept.push(id);
+  }
+  return kept;
+}
+
+/**
+ * Accept the saved `{ order, hidden }` shape. A missing or broken value,
+ * and any id the registry no longer knows, falls back to the default:
+ * every panel in registry order, none hidden.
+ */
+export function parseDashboardLayout(saved: unknown): DashboardLayoutSettings {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return defaultDashboardLayout();
+  const row = saved as Record<string, unknown>;
+  return {
+    order: Array.isArray(row.order) ? knownIds(row.order) : [...PANEL_IDS],
+    hidden: Array.isArray(row.hidden) ? knownIds(row.hidden) : [],
+  };
+}
+
+/** Omit the field to keep the current layout. A provided value replaces it. */
+export function dashboardLayoutFromPatch(
+  current: DashboardLayoutSettings | undefined,
+  patch: unknown,
+): DashboardLayoutSettings {
+  if (patch === undefined) return parseDashboardLayout(current ?? defaultDashboardLayout());
+  return parseDashboardLayout(patch);
+}
+
+/**
+ * The full panel order for a saved layout: the streamer's saved order,
+ * with any registry panel missing from it slotted in after its nearest
+ * preceding neighbour in the default order (or at the top when it has
+ * none), so panels added by an update land where they belong.
+ */
+export function resolveDashboardOrder(layout: DashboardLayoutSettings | undefined): DashboardPanelId[] {
+  const saved = parseDashboardLayout(layout ?? defaultDashboardLayout());
+  const resolved: DashboardPanelId[] = [];
+  for (const id of saved.order) {
+    if (!resolved.includes(id as DashboardPanelId)) resolved.push(id as DashboardPanelId);
+  }
+  DASHBOARD_PANELS.forEach((panel, defaultIndex) => {
+    if (resolved.includes(panel.id)) return;
+    // Slot in after the last already-placed panel that precedes this one
+    // in the default order — the saved order may have scrambled where
+    // those neighbours sit, so the nearest one on paper is not always
+    // the last one on screen. With no placed predecessor, go before the
+    // first placed successor instead.
+    let insertAt = -1;
+    for (let before = defaultIndex - 1; before >= 0; before--) {
+      const anchor = resolved.indexOf(DASHBOARD_PANELS[before].id);
+      if (anchor >= 0) insertAt = Math.max(insertAt, anchor + 1);
+    }
+    if (insertAt < 0) {
+      insertAt = resolved.length;
+      for (let after = defaultIndex + 1; after < DASHBOARD_PANELS.length; after++) {
+        const anchor = resolved.indexOf(DASHBOARD_PANELS[after].id);
+        if (anchor >= 0) insertAt = Math.min(insertAt, anchor);
+      }
+    }
+    resolved.splice(insertAt, 0, panel.id);
+  });
+  return resolved;
+}
+
+/** Panels to render, in order: the resolved order minus the hidden ones. */
+export function visibleDashboardPanels(layout: DashboardLayoutSettings | undefined): DashboardPanelId[] {
+  const parsed = parseDashboardLayout(layout ?? defaultDashboardLayout());
+  const hidden = new Set(parsed.hidden);
+  return resolveDashboardOrder(parsed).filter((id) => !hidden.has(id));
+}
+
+/** True when the streamer left this panel on. Unknown ids are off. */
+export function dashboardPanelShown(layout: DashboardLayoutSettings | undefined, id: string): boolean {
+  if (!PANEL_IDS.includes(id as DashboardPanelId)) return false;
+  return !parseDashboardLayout(layout ?? defaultDashboardLayout()).hidden.includes(id);
+}
+
+/** Turn a panel on or off. The saved order is left as the streamer set it. */
+export function setDashboardPanelShown(
+  layout: DashboardLayoutSettings | undefined,
+  id: string,
+  shown: boolean,
+): DashboardLayoutSettings {
+  const parsed = parseDashboardLayout(layout ?? defaultDashboardLayout());
+  if (!PANEL_IDS.includes(id as DashboardPanelId)) return parsed;
+  const hidden = new Set(parsed.hidden);
+  if (shown) hidden.delete(id);
+  else hidden.add(id);
+  return { order: parsed.order, hidden: PANEL_IDS.filter((panelId) => hidden.has(panelId)) };
+}
+
+/**
+ * Move a panel one step up (-1) or down (1) in the order on screen.
+ * Works on the resolved order, so the saved order becomes complete.
+ * At either end, and for unknown ids, the layout is returned unchanged.
+ */
+export function moveDashboardPanel(
+  layout: DashboardLayoutSettings | undefined,
+  id: string,
+  direction: -1 | 1,
+): DashboardLayoutSettings {
+  const parsed = parseDashboardLayout(layout ?? defaultDashboardLayout());
+  const order = resolveDashboardOrder(parsed);
+  const index = order.indexOf(id as DashboardPanelId);
+  const swapWith = index + direction;
+  if (index < 0 || swapWith < 0 || swapWith >= order.length) return { order, hidden: parsed.hidden };
+  const next = [...order];
+  [next[index], next[swapWith]] = [next[swapWith], next[index]];
+  return { order: next, hidden: parsed.hidden };
+}
+
 export interface SetupStep {
   id: string;
   label: string;

@@ -7,6 +7,7 @@ import {
 import { defaultFeed, mergeFeed } from "../shared/feed-toggles";
 import { defaultSendTargets, mergeSendTargets } from "../shared/send-targets";
 import { defaultChatAlert, mergeChatAlert } from "../shared/chat-alert";
+import { dashboardLayoutFromPatch, defaultDashboardLayout } from "../shared/dashboard";
 import { defaultTabs, navFromPatch, tabsFromPatch } from "../shared/desk-tabs";
 import { normalizeRelayUrl } from "../shared/kick/protocol";
 import {
@@ -35,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   chatAlert: defaultChatAlert(),
   platforms: defaultPlatformSelection(),
   tabs: defaultTabs(),
+  dashboardLayout: defaultDashboardLayout(),
   appearance: "dark",
   updateCheck: true,
   optionalCounts: defaultOptionalCounts(),
@@ -162,6 +164,7 @@ export function mergeSettings(current: Settings, patch: Partial<Settings>): Sett
     chatAlert: mergeChatAlert(current.chatAlert, patch.chatAlert),
     platforms: selectionFromPatch(current.platforms ?? defaultPlatformSelection(), patch.platforms),
     tabs: tabsFromPatch(current.tabs ?? defaultTabs(), patch.tabs),
+    dashboardLayout: dashboardLayoutFromPatch(current.dashboardLayout ?? defaultDashboardLayout(), patch.dashboardLayout),
     appearance: appearanceFrom(patch.appearance !== undefined ? patch.appearance : current.appearance),
     updateCheck: typeof patch.updateCheck === "boolean" ? patch.updateCheck : current.updateCheck !== false,
     optionalCounts: optionalCountsFrom(patch.optionalCounts, current.optionalCounts ?? defaultOptionalCounts()),

@@ -19,6 +19,9 @@ export function asSettingsPatch(value: unknown): SettingsPatch {
   if (row.chatAlert && typeof row.chatAlert === "object") patch.chatAlert = row.chatAlert as SettingsPatch["chatAlert"];
   if (row.platforms && typeof row.platforms === "object") patch.platforms = row.platforms as SettingsPatch["platforms"];
   if (row.tabs && typeof row.tabs === "object") patch.tabs = row.tabs as SettingsPatch["tabs"];
+  if (row.dashboardLayout && typeof row.dashboardLayout === "object" && !Array.isArray(row.dashboardLayout)) {
+    patch.dashboardLayout = row.dashboardLayout as SettingsPatch["dashboardLayout"];
+  }
   if (row.nav && typeof row.nav === "object" && !Array.isArray(row.nav)) patch.nav = row.nav as SettingsPatch["nav"];
   if (row.appearance === "dark" || row.appearance === "light" || row.appearance === "system") {
     patch.appearance = appearanceFrom(row.appearance);

@@ -30,6 +30,7 @@ import { AskView } from "./components/AskView";
 import { BotView } from "./components/BotView";
 import { brand } from "../shared/brand";
 import { moderationOffer, youtubeModLogConnected, type DeskModerationAction } from "../shared/moderation";
+import type { DashboardLayoutSettings } from "../shared/dashboard";
 import { eventsPaneFromView, rememberOnStream, resolveDeskView, setTabShown, type BotPane, type DeskNav, type DeskView, type EventsPane, type TabSettings } from "../shared/desk-tabs";
 import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, type PlatformSelection } from "../shared/platform/selection";
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
@@ -107,6 +108,7 @@ export function App() {
   const [modOpen, setModOpen] = useState(false);
   const sendSeq = useRef(0);
   const tabSeq = useRef(0);
+  const dashLayoutSeq = useRef(0);
   const alertRef = useRef(defaultChatAlert());
   alertRef.current = settings?.chatAlert ?? alertRef.current;
   const [banner, setBanner] = useState(true);
@@ -299,6 +301,22 @@ export function App() {
       if (seq !== tabSeq.current) return;
       setSettings((current) => (current ? { ...current, tabs: previous } : current));
       setToast({ tone: "error", text: err instanceof Error ? err.message : "Could not hide that tab." });
+    }
+  }
+
+  async function saveDashboardLayout(next: DashboardLayoutSettings): Promise<void> {
+    if (!settings) return;
+    const seq = ++dashLayoutSeq.current;
+    const previous = settings.dashboardLayout;
+    setSettings((current) => (current ? { ...current, dashboardLayout: next } : current));
+    try {
+      const saved = await api()!.updateSettings({ dashboardLayout: next });
+      if (seq !== dashLayoutSeq.current) return;
+      setSettings(saved);
+    } catch (err) {
+      if (seq !== dashLayoutSeq.current) return;
+      setSettings((current) => (current ? { ...current, dashboardLayout: previous } : current));
+      setToast({ tone: "error", text: err instanceof Error ? err.message : "Could not save the dashboard layout." });
     }
   }
 
@@ -851,6 +869,8 @@ export function App() {
           onToggleActions={toggleActions}
           onAlertsChange={setEventAlerts}
           onOpenView={openView}
+          layout={settings.dashboardLayout}
+          onLayoutChange={(next) => void saveDashboardLayout(next)}
           polls={polls}
           onPollStart={startPoll}
           onPollEnd={endPoll}

@@ -4,6 +4,7 @@ import type { UpdateScreen } from "./app-update";
 import type { FeedToggles, NoticeKind } from "./feed-toggles";
 import type { SendTargets } from "./send-targets";
 import type { ChatAlertSettings } from "./chat-alert";
+import type { DashboardLayoutSettings } from "./dashboard";
 import type { DeskNav, TabSettings } from "./desk-tabs";
 import type { SoundTimersSnapshot } from "./sound-timers";
 import type { PlatformSelection } from "./platform/selection";
@@ -153,6 +154,13 @@ export interface Settings {
    * Chat is never listed. This does not stop the bot, a connection, or an overlay.
    */
   tabs: TabSettings;
+  /**
+   * The dashboard's panel order and which panels are turned off.
+   * Missing on older files, which use the default layout. Turning a
+   * panel off does not stop its feature; the chat column is not a panel
+   * and always shows.
+   */
+  dashboardLayout: DashboardLayoutSettings;
   /**
    * Last page opened from a top-bar group. Missing opens Overlay for On stream.
    * Older files omit this. A saved Channel points name is read as Events.
