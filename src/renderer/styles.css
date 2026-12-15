@@ -1356,6 +1356,7 @@ label.check-row {
   One row cannot keep two or three status sentences beside the tabs.
   The pills move under the brand and the buttons, and each one ellipsizes in its own border.
   A single pill stays on the main row until the window is too narrow for its sentence.
+  That line moved from 860px to 960px when the Dashboard button joined the bar.
 */
 @media (max-width: 1120px) {
   .topbar-main:has(> .pills > .pill:nth-child(3)) {
@@ -1373,7 +1374,7 @@ label.check-row {
     gap: 8px 16px;
   }
 }
-@media (max-width: 860px) {
+@media (max-width: 960px) {
   .topbar-main:has(> .pills > .pill) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
