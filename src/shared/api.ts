@@ -18,6 +18,7 @@ import type { ChatAlertSettings } from "./chat-alert";
 import type { EditorRule } from "./actions-form";
 import type { AlertOverlayStatus } from "./alert-overlay";
 import type { AlertDefinition, AlertsFile } from "./alerts";
+import type { DashboardLayoutSettings } from "./dashboard";
 import type { DeskNav, TabSettings } from "./desk-tabs";
 import type { SoundTimerInput, SoundTimersSnapshot } from "./sound-timers";
 import type { ShoutoutClipSettings, ShoutoutClipState } from "./shoutout-play";
@@ -55,6 +56,7 @@ export interface SettingsPatch {
   chatAlert?: ChatAlertSettings;
   platforms?: PlatformSelection;
   tabs?: TabSettings;
+  dashboardLayout?: DashboardLayoutSettings;
   nav?: DeskNav;
   appearance?: Appearance;
   optionalCounts?: OptionalCountSettings;

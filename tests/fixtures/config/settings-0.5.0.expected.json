@@ -56,6 +56,16 @@
     "enabled": ["twitch", "youtube"],
     "kickAcknowledged": false
   },
+  "dashboardLayout": {
+    "order": [
+      "tonight",
+      "readiness",
+      "stream-info",
+      "events",
+      "quick-poll"
+    ],
+    "hidden": []
+  },
   "tabs": {
     "hidden": []
   },

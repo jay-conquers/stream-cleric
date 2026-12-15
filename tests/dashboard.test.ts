@@ -1,7 +1,25 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { dashboardReadiness, dashboardSetup, formatDuration, formatRelativeTime, readinessSummary, recentEvents, tonightStats } from "../src/shared/dashboard";
+import {
+  DASHBOARD_PANELS,
+  dashboardLayoutFromPatch,
+  dashboardPanelShown,
+  dashboardReadiness,
+  dashboardSetup,
+  defaultDashboardLayout,
+  formatDuration,
+  formatRelativeTime,
+  moveDashboardPanel,
+  parseDashboardLayout,
+  readinessSummary,
+  recentEvents,
+  resolveDashboardOrder,
+  setDashboardPanelShown,
+  tonightStats,
+  visibleDashboardPanels,
+} from "../src/shared/dashboard";
+import { DEFAULT_SETTINGS, mergeSettings } from "../src/main/settings";
 import { overlayEndpoint } from "../src/shared/overlay-address";
 import type { PollScreen } from "../src/shared/polls";
 import { EventsPanel } from "../src/renderer/components/EventsPanel";
@@ -376,5 +394,78 @@ describe("quick poll panel", () => {
     const html = renderToStaticMarkup(createElement(QuickPollPanel, { polls: ended, ...handlers }));
     expect(html).toContain("wins");
     expect(html).toContain("Start a new poll");
+  });
+});
+
+describe("dashboard layout", () => {
+  const DEFAULT_ORDER = ["tonight", "readiness", "stream-info", "events", "quick-poll"];
+
+  it("defaults to the registry order with every panel shown", () => {
+    expect(DASHBOARD_PANELS.map((panel) => panel.id)).toEqual(DEFAULT_ORDER);
+    expect(resolveDashboardOrder(undefined)).toEqual(DEFAULT_ORDER);
+    expect(visibleDashboardPanels(undefined)).toEqual(DEFAULT_ORDER);
+    expect(defaultDashboardLayout()).toEqual({ order: DEFAULT_ORDER, hidden: [] });
+  });
+
+  it("falls back to the default for missing or broken saved values", () => {
+    expect(parseDashboardLayout(undefined)).toEqual(defaultDashboardLayout());
+    expect(parseDashboardLayout("tonight")).toEqual(defaultDashboardLayout());
+    expect(parseDashboardLayout({ order: "tonight", hidden: 3 })).toEqual(defaultDashboardLayout());
+  });
+
+  it("drops saved ids the registry no longer knows, and duplicates", () => {
+    const parsed = parseDashboardLayout({ order: ["events", "gone", "events", "tonight"], hidden: ["gone", "events"] });
+    expect(parsed).toEqual({ order: ["events", "tonight"], hidden: ["events"] });
+    expect(visibleDashboardPanels(parsed)).toEqual(["tonight", "readiness", "stream-info", "quick-poll"]);
+  });
+
+  it("slots panels missing from an older save into their default place", () => {
+    const older = { order: ["tonight", "events", "quick-poll"], hidden: [] as string[] };
+    expect(resolveDashboardOrder(older)).toEqual(DEFAULT_ORDER);
+  });
+
+  it("keeps the streamer's order and fills the gaps around it", () => {
+    const saved = { order: ["quick-poll", "tonight"], hidden: [] as string[] };
+    expect(resolveDashboardOrder(saved)).toEqual(["quick-poll", "tonight", "readiness", "stream-info", "events"]);
+  });
+
+  it("hides and re-shows a panel without disturbing the order", () => {
+    const hidden = setDashboardPanelShown(undefined, "events", false);
+    expect(visibleDashboardPanels(hidden)).toEqual(["tonight", "readiness", "stream-info", "quick-poll"]);
+    expect(dashboardPanelShown(hidden, "events")).toBe(false);
+    expect(dashboardPanelShown(hidden, "tonight")).toBe(true);
+    expect(visibleDashboardPanels(setDashboardPanelShown(hidden, "events", true))).toEqual(DEFAULT_ORDER);
+    expect(setDashboardPanelShown(hidden, "gone", false)).toEqual(hidden);
+  });
+
+  it("moves a panel one step at a time and stops at the ends", () => {
+    const moved = moveDashboardPanel(undefined, "events", -1);
+    expect(moved.order).toEqual(["tonight", "readiness", "events", "stream-info", "quick-poll"]);
+    expect(moveDashboardPanel(moved, "events", -1).order).toEqual(["tonight", "events", "readiness", "stream-info", "quick-poll"]);
+    expect(moveDashboardPanel(undefined, "tonight", -1).order).toEqual(DEFAULT_ORDER);
+    expect(moveDashboardPanel(undefined, "quick-poll", 1).order).toEqual(DEFAULT_ORDER);
+    expect(moveDashboardPanel(undefined, "gone", 1).order).toEqual(DEFAULT_ORDER);
+  });
+
+  it("keeps hidden panels hidden after a move", () => {
+    const layout = moveDashboardPanel(setDashboardPanelShown(undefined, "events", false), "quick-poll", -1);
+    expect(visibleDashboardPanels(layout)).toEqual(["tonight", "readiness", "stream-info", "quick-poll"]);
+  });
+
+  it("treats an omitted patch as keep and a provided one as replace", () => {
+    const current = setDashboardPanelShown(undefined, "events", false);
+    expect(dashboardLayoutFromPatch(current, undefined)).toEqual(current);
+    expect(dashboardLayoutFromPatch(current, { order: ["events"], hidden: [] })).toEqual({
+      order: ["events"],
+      hidden: [],
+    });
+  });
+
+  it("round-trips through the settings merge", () => {
+    const layout = moveDashboardPanel(undefined, "quick-poll", -1);
+    const saved = mergeSettings(DEFAULT_SETTINGS, { dashboardLayout: layout });
+    expect(saved.dashboardLayout).toEqual(layout);
+    expect(mergeSettings(saved, {}).dashboardLayout).toEqual(layout);
+    expect(mergeSettings(DEFAULT_SETTINGS, {}).dashboardLayout).toEqual(defaultDashboardLayout());
   });
 });

@@ -1,7 +1,19 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { AlertsFile } from "../../shared/alerts";
 import type { ActionsScreen, BotSnapshot } from "../../shared/api";
-import { dashboardReadiness, readinessSummary } from "../../shared/dashboard";
+import {
+  DASHBOARD_PANELS,
+  dashboardPanelShown,
+  dashboardReadiness,
+  defaultDashboardLayout,
+  moveDashboardPanel,
+  readinessSummary,
+  resolveDashboardOrder,
+  setDashboardPanelShown,
+  visibleDashboardPanels,
+  type DashboardLayoutSettings,
+  type DashboardPanelId,
+} from "../../shared/dashboard";
 import type { DeskView } from "../../shared/desk-tabs";
 import type { PollDraft, PollScreen } from "../../shared/polls";
 import { plainIpcError } from "../../shared/ipc-error";
@@ -26,6 +38,12 @@ const PLATFORM_IDS = ["twitch", "youtube", "kick"] as const;
  * dashboard can stay up during a stream; Chat itself stays one click away
  * in the tab bar. The first panel is the go-live readiness check — a
  * pre-flight list, not analytics.
+ *
+ * The main column is modular: panels come from the registry in
+ * `shared/dashboard.ts`, rendered in the streamer's saved order minus the
+ * ones they turned off (Edit layout, top right). The chat column is not a
+ * panel and never moves or hides. The setup guide is not a panel either —
+ * it is the first-run state, shown on its own while the desk is untouched.
  */
 export function DashboardView({
   messages,
@@ -45,6 +63,8 @@ export function DashboardView({
   onToggleActions,
   onAlertsChange,
   onOpenView,
+  layout,
+  onLayoutChange,
   polls,
   onPollStart,
   onPollEnd,
@@ -68,6 +88,8 @@ export function DashboardView({
   onToggleActions: (enabled: boolean) => void;
   onAlertsChange: (next: AlertsFile) => void;
   onOpenView: (view: DeskView) => void;
+  layout: DashboardLayoutSettings | undefined;
+  onLayoutChange: (next: DashboardLayoutSettings) => void;
   polls: PollScreen | null;
   onPollStart: (draft: PollDraft) => Promise<void>;
   onPollEnd: () => Promise<void>;
@@ -80,6 +102,7 @@ export function DashboardView({
   const [testSent, setTestSent] = useState(false);
   /** Null follows the stream: expanded before going live, slim bar while live. */
   const [expandedChoice, setExpandedChoice] = useState<boolean | null>(null);
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     let stop = false;
@@ -122,10 +145,119 @@ export function DashboardView({
       );
   }
 
+  const panelNodes: Record<DashboardPanelId, ReactNode> = {
+    tonight: (
+      <TonightStrip
+        status={status}
+        stream={stream}
+        enabledIds={enabledIds}
+        messageCount={messages.length}
+        actions={actions}
+        onToggleActions={onToggleActions}
+        eventAlerts={eventAlerts}
+        onAlertsChange={onAlertsChange}
+      />
+    ),
+    readiness: (
+      <section className="dash-panel readiness" data-testid="dashboard-readiness">
+        <div className="dash-panel-head">
+          <h3>{readiness.anyLive ? "On air" : "Before you go live"}</h3>
+          {readiness.anyLive ? (
+            <button type="button" className="ghost" onClick={() => setExpandedChoice(!expanded)}>
+              {expanded ? "Hide checks" : "Show checks"}
+            </button>
+          ) : null}
+        </div>
+        <p className="readiness-summary" role="status">
+          {readinessSummary(readiness)}
+        </p>
+        {expanded ? (
+          <>
+            <div className="readiness-cards">
+              {PLATFORM_IDS.filter((id) => enabledIds.includes(id)).map((id) => {
+                const side = status[id];
+                const viewers =
+                  typeof side.viewers === "number" && side.state === "live" ? `${side.viewers.toLocaleString("en-US")} watching` : "";
+                return (
+                  <article key={id} className={`platform-card state-${side.state}`}>
+                    <header>
+                      <i aria-hidden="true" />
+                      <strong>{platformLabel(id)}</strong>
+                      <span className="platform-card-state">{side.state}</span>
+                    </header>
+                    <p>{side.detail || "Not connected."}</p>
+                    {viewers ? <p className="platform-card-viewers">{viewers}</p> : null}
+                  </article>
+                );
+              })}
+            </div>
+            <ul className="check-list">
+              {readiness.items.map((item) => (
+                <li key={item.id} className={item.ok ? "ok" : "todo"}>
+                  <span className="check-mark" aria-hidden="true">
+                    {item.ok ? "✓" : "○"}
+                  </span>
+                  <span className="check-label">{item.label}</span>
+                  <span className="check-detail">{item.detail}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="readiness-actions">
+              <button type="button" className="ghost" disabled={testBusy || !testAlert} onClick={sendTestAlert}>
+                Send test alert
+              </button>
+              {testAlert ? null : <span className="form-note">Turn an alert on in Events to test one here.</span>}
+              {testSent ? (
+                <span className="form-note" role="status">
+                  Test alert sent — check your overlay.
+                </span>
+              ) : null}
+              {testError ? (
+                <span className="form-note error" role="alert">
+                  {testError}
+                </span>
+              ) : null}
+            </div>
+          </>
+        ) : null}
+      </section>
+    ),
+    "stream-info": (
+      <StreamInfoCards
+        enabledIds={enabledIds}
+        auth={auth}
+        stream={stream}
+        youtube={youtube}
+        kick={kick}
+        onSave={onSaveStream}
+        onSearch={onSearchCategories}
+      />
+    ),
+    events: <EventsPanel messages={messages} overlayUrl={status.overlay.urls.combined} onOpenView={onOpenView} />,
+    "quick-poll": (
+      <QuickPollPanel
+        polls={polls}
+        onStart={onPollStart}
+        onEnd={onPollEnd}
+        onCancel={onPollCancel}
+        onAnnounce={onPollAnnounce}
+        onOpenPolls={() => onOpenView("polls")}
+      />
+    ),
+  };
+
+  const panelLabel = (id: DashboardPanelId): string => DASHBOARD_PANELS.find((panel) => panel.id === id)?.label ?? id;
+  const orderedPanels = resolveDashboardOrder(layout);
+
   return (
     <div className="workspace dashboard">
       <section className="dashboard-main">
-        <h2 className="dashboard-title">Dashboard</h2>
+        <div className="dash-panel-head">
+          <h2 className="dashboard-title">Dashboard</h2>
+          <button type="button" className="ghost" aria-expanded={editing} onClick={() => setEditing(!editing)}>
+            {editing ? "Done" : "Edit layout"}
+          </button>
+        </div>
         <p className="dashboard-note">Your stream at a glance. Chat stays on the right.</p>
 
         <SetupGuide
@@ -138,100 +270,55 @@ export function DashboardView({
           onOpenView={onOpenView}
         />
 
-        <TonightStrip
-          status={status}
-          stream={stream}
-          enabledIds={enabledIds}
-          messageCount={messages.length}
-          actions={actions}
-          onToggleActions={onToggleActions}
-          eventAlerts={eventAlerts}
-          onAlertsChange={onAlertsChange}
-        />
-
-        <section className="dash-panel readiness" data-testid="dashboard-readiness">
-          <div className="dash-panel-head">
-            <h3>{readiness.anyLive ? "On air" : "Before you go live"}</h3>
-            {readiness.anyLive ? (
-              <button type="button" className="ghost" onClick={() => setExpandedChoice(!expanded)}>
-                {expanded ? "Hide checks" : "Show checks"}
+        {editing ? (
+          <>
+            <div className="dash-layout-bar" data-testid="dashboard-layout-editor">
+              <p className="dashboard-note">
+                Move panels or turn them off. Chat always stays on the right, and turning a panel off does not turn its
+                feature off.
+              </p>
+              <button type="button" className="ghost" onClick={() => onLayoutChange(defaultDashboardLayout())}>
+                Reset to default
               </button>
-            ) : null}
-          </div>
-          <p className="readiness-summary" role="status">
-            {readinessSummary(readiness)}
-          </p>
-          {expanded ? (
-            <>
-              <div className="readiness-cards">
-                {PLATFORM_IDS.filter((id) => enabledIds.includes(id)).map((id) => {
-                  const side = status[id];
-                  const viewers =
-                    typeof side.viewers === "number" && side.state === "live" ? `${side.viewers.toLocaleString("en-US")} watching` : "";
-                  return (
-                    <article key={id} className={`platform-card state-${side.state}`}>
-                      <header>
-                        <i aria-hidden="true" />
-                        <strong>{platformLabel(id)}</strong>
-                        <span className="platform-card-state">{side.state}</span>
-                      </header>
-                      <p>{side.detail || "Not connected."}</p>
-                      {viewers ? <p className="platform-card-viewers">{viewers}</p> : null}
-                    </article>
-                  );
-                })}
+            </div>
+            {orderedPanels.map((id, index) => (
+              <div key={id} className={dashboardPanelShown(layout, id) ? "dash-slot" : "dash-slot is-hidden"}>
+                <div className="dash-slot-bar">
+                  <span className="dash-slot-label">{panelLabel(id)}</span>
+                  <label className="dash-slot-toggle">
+                    <input
+                      type="checkbox"
+                      checked={dashboardPanelShown(layout, id)}
+                      onChange={(event) => onLayoutChange(setDashboardPanelShown(layout, id, event.target.checked))}
+                    />
+                    Shown
+                  </label>
+                  <button
+                    type="button"
+                    className="ghost"
+                    aria-label={`Move ${panelLabel(id)} up`}
+                    disabled={index === 0}
+                    onClick={() => onLayoutChange(moveDashboardPanel(layout, id, -1))}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost"
+                    aria-label={`Move ${panelLabel(id)} down`}
+                    disabled={index === orderedPanels.length - 1}
+                    onClick={() => onLayoutChange(moveDashboardPanel(layout, id, 1))}
+                  >
+                    ↓
+                  </button>
+                </div>
+                {panelNodes[id]}
               </div>
-              <ul className="check-list">
-                {readiness.items.map((item) => (
-                  <li key={item.id} className={item.ok ? "ok" : "todo"}>
-                    <span className="check-mark" aria-hidden="true">
-                      {item.ok ? "✓" : "○"}
-                    </span>
-                    <span className="check-label">{item.label}</span>
-                    <span className="check-detail">{item.detail}</span>
-                  </li>
-                ))}
-              </ul>
-              <div className="readiness-actions">
-                <button type="button" className="ghost" disabled={testBusy || !testAlert} onClick={sendTestAlert}>
-                  Send test alert
-                </button>
-                {testAlert ? null : <span className="form-note">Turn an alert on in Events to test one here.</span>}
-                {testSent ? (
-                  <span className="form-note" role="status">
-                    Test alert sent — check your overlay.
-                  </span>
-                ) : null}
-                {testError ? (
-                  <span className="form-note error" role="alert">
-                    {testError}
-                  </span>
-                ) : null}
-              </div>
-            </>
-          ) : null}
-        </section>
-
-        <StreamInfoCards
-          enabledIds={enabledIds}
-          auth={auth}
-          stream={stream}
-          youtube={youtube}
-          kick={kick}
-          onSave={onSaveStream}
-          onSearch={onSearchCategories}
-        />
-
-        <EventsPanel messages={messages} overlayUrl={status.overlay.urls.combined} onOpenView={onOpenView} />
-
-        <QuickPollPanel
-          polls={polls}
-          onStart={onPollStart}
-          onEnd={onPollEnd}
-          onCancel={onPollCancel}
-          onAnnounce={onPollAnnounce}
-          onOpenPolls={() => onOpenView("polls")}
-        />
+            ))}
+          </>
+        ) : (
+          visibleDashboardPanels(layout).map((id) => <Fragment key={id}>{panelNodes[id]}</Fragment>)
+        )}
       </section>
       <section className="chat-column dashboard-chat">
         <ChatFeed messages={messages} enabledIds={enabledIds} offerFor={offerFor} onModerate={onModerate} />
