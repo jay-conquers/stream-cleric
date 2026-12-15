@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Grok | cursor/agents-md-1f37 | AGENTS.md, collab/ docs | Short AGENTS.md entry point that points at collab/ | 2026-12-15 |
