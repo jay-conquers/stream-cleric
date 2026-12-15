@@ -245,7 +245,7 @@ export class OverlaySpeechService {
     return this.overlay().saveOverlayScenes(patch);
   }
 
-  setOverlayPrimary(layoutId: string, platform: "twitch" | "youtube" | "kick"): Promise<OverlayLayoutScreen> {
+  setOverlayPrimary(layoutId: string, platform: "twitch" | "youtube" | "kick" | "rumble"): Promise<OverlayLayoutScreen> {
     return this.overlay().setOverlayPrimary(layoutId, platform);
   }
 

@@ -16,7 +16,7 @@ import { SettingsSection } from "./fields";
 
 export function AccountsSection() {
   const vm = useSettingsView();
-  const { auth, botMode, botNote, botSnap, botToken, botTokenSet, botUrl, busy, changePlatform, channel, cipherAvailable, clientId, connectTwitchBot, connectYoutubeBot, connectYoutubeChannel, fieldError, focusField, kickClientId, kickClientSecret, kickDesk, kickOn, kickSecret, kickUrl, logoutTwitchBot, logoutYoutubeBot, logoutYoutubeChannel, obs, onAllowCount, onKickDeskChange, onLogin, onLogout, onOpenConsole, onSave, saveBotConnection, saveObs, setBotMode, setBotSnap, setBotToken, setBotUrl, setChannel, setClientId, setError, setKickClientId, setKickClientSecret, setKickSecret, setKickUrl, setYoutube, settings, stageDraft, status, twitchBotError, twitchCountNote, twitchOn, youtube, youtubeCountNote, youtubeDesk, youtubeError, youtubeOn } = vm;
+  const { auth, botMode, botNote, botSnap, botToken, botTokenSet, botUrl, busy, changePlatform, channel, cipherAvailable, clientId, connectTwitchBot, connectYoutubeBot, connectYoutubeChannel, fieldError, focusField, kickClientId, kickClientSecret, kickDesk, kickOn, kickSecret, kickUrl, logoutTwitchBot, logoutYoutubeBot, logoutYoutubeChannel, obs, onAllowCount, onKickDeskChange, onLogin, onLogout, onOpenConsole, onSave, rumbleOn, saveBotConnection, saveObs, setBotMode, setBotSnap, setBotToken, setBotUrl, setChannel, setClientId, setError, setKickClientId, setKickClientSecret, setKickSecret, setKickUrl, setYoutube, settings, stageDraft, status, twitchBotError, twitchCountNote, twitchOn, youtube, youtubeCountNote, youtubeDesk, youtubeError, youtubeOn } = vm;
   return (
     <SettingsSection id="platforms">
               <p className="count">
@@ -323,6 +323,13 @@ export function AccountsSection() {
                 </div>
               ) : null}
 
+              {rumbleOn ? (
+                <div className="settings-block" data-testid="rumble-settings">
+                  <h4>Rumble</h4>
+                  <RumbleSettings busy={busy} detail={status.rumble.detail} />
+                </div>
+              ) : null}
+
               <div className="settings-block" data-testid="tips-relay">
                 <h4>Tips relay</h4>
                 <p className="count">
@@ -449,6 +456,82 @@ export function AccountsSection() {
                 <p className="count">If you run the bot on a server, the admin token is the same value as {brand.envPrefix}_BOT_API_KEY.</p>
               </div>
     </SettingsSection>
+  );
+}
+
+function RumbleSettings({ busy, detail }: { busy: boolean; detail: string }) {
+  const [url, setUrl] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    void api()
+      ?.rumbleDeskState()
+      .then((state) => setSaved(state.apiUrlSet))
+      .catch(() => undefined);
+  }, []);
+  return (
+    <div data-testid="rumble-api">
+      <p className="count">
+        Rumble is read-only in Stream Cleric: chat, follows, subs, gifted subs, and Rants arrive here, but nothing can be sent or moderated — Rumble's official API doesn't offer those.
+      </p>
+      <p className="count">
+        Create your Live Stream API address at rumble.com/account/livestream-api and paste it below. Treat it like a password — it contains your stream key. It is stored sealed on this computer and never shown again.
+      </p>
+      <Field id="settings-rumble-api-url" label="Live Stream API URL">
+        <input
+          id="settings-rumble-api-url"
+          data-setting="rumbleApi.url"
+          type="password"
+          value={url}
+          spellCheck={false}
+          autoComplete="off"
+          placeholder={saved ? "Saved. Paste a new address to replace it." : "Paste the address from Rumble"}
+          onKeyDown={blockEnter}
+          onChange={(event) => setUrl(event.target.value)}
+        />
+      </Field>
+      <div className="tts-actions">
+        <button
+          type="button"
+          className="ghost"
+          disabled={busy || !url.trim()}
+          onClick={() => {
+            void api()
+              ?.rumbleSaveApi({ url })
+              .then((state) => {
+                setSaved(state.apiUrlSet);
+                setUrl("");
+                setNote("Saved.");
+              })
+              .catch((err: unknown) => setNote(err instanceof Error ? err.message : "Could not save the Rumble address."));
+          }}
+        >
+          Save Rumble address
+        </button>
+        {saved ? (
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy}
+            onClick={() => {
+              void api()
+                ?.rumbleClearApi()
+                .then((state) => {
+                  setSaved(state.apiUrlSet);
+                  setNote("Removed.");
+                })
+                .catch((err: unknown) => setNote(err instanceof Error ? err.message : "Could not remove the Rumble address."));
+            }}
+          >
+            Remove saved address
+          </button>
+        ) : null}
+      </div>
+      <p className="count" data-testid="rumble-status">
+        {detail}
+      </p>
+      {note ? <p className="count">{note}</p> : null}
+    </div>
   );
 }
 

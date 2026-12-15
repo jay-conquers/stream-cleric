@@ -446,7 +446,7 @@ export function setLayoutPrimary(file: OverlayLayoutFile, layoutId: string, plat
 }
 
 function primaryPlatformOf(value: unknown): LivePlatform {
-  return value === "youtube" || value === "kick" ? value : "twitch";
+  return value === "youtube" || value === "kick" || value === "rumble" ? value : "twitch";
 }
 
 /** Widgets that appear or disappear. A widget in both layouts does not fade, even when it moves. */

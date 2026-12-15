@@ -55,6 +55,9 @@ export interface DeskLiveInput {
   kickEnabled: boolean;
   kickLiveKnown: boolean;
   kickLive: boolean;
+  rumbleEnabled?: boolean;
+  rumbleLiveKnown?: boolean;
+  rumbleLive?: boolean;
 }
 
 export interface SoundTimerFileStatus {
@@ -109,6 +112,7 @@ export function deskLiveSignals(input: DeskLiveInput): PlatformLiveSignal[] {
     { enabled: input.twitchEnabled, known: input.twitchStream !== null, live: input.twitchStream?.live === true },
     { enabled: input.youtubeEnabled, known: youtubeKnown, live: input.youtubeState === "live" },
     { enabled: input.kickEnabled, known: input.kickLiveKnown, live: input.kickLive === true },
+    { enabled: input.rumbleEnabled === true, known: input.rumbleLiveKnown === true, live: input.rumbleLive === true },
   ];
 }
 

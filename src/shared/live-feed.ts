@@ -15,6 +15,7 @@ import {
   type LiveSnapshotDraft,
   type LiveValueKey,
   type PlatformReading,
+  type RumbleReading,
 } from "./live-snapshot";
 import { formatTimer } from "./overlay-widgets";
 import type { StreamEvent } from "./stream-event";
@@ -78,6 +79,21 @@ export type LiveFact =
     }
   | { type: "kick-poll"; ok: false; now: number }
   | { type: "kick-logout" }
+  | {
+      type: "rumble-poll";
+      ok: true;
+      now: number;
+      liveKnown: boolean;
+      live: boolean;
+      title: string;
+      category: string;
+      viewers: number | null;
+      startedAt: string;
+      /** Omitted or null keeps the previous total. A number, including 0, replaces it. */
+      followers?: number | null;
+    }
+  | { type: "rumble-poll"; ok: false; now: number }
+  | { type: "rumble-logout" }
   | { type: "youtube"; known: boolean; live: boolean; title: string; viewers: number | null; now: number }
   | {
       type: "youtube-viewers";
@@ -153,6 +169,10 @@ export function applyLiveFact(feed: LiveFeed, fact: LiveFact): LiveFeed {
       return fact.ok ? kickPoll(feed, fact) : failedPoll(feed, "kick", fact.now);
     case "kick-logout":
       return forget(feed, "kick");
+    case "rumble-poll":
+      return fact.ok ? rumblePoll(feed, fact) : failedPoll(feed, "rumble", fact.now);
+    case "rumble-logout":
+      return forget(feed, "rumble");
     case "youtube":
       return youtube(feed, fact);
     case "youtube-viewers":
@@ -260,6 +280,21 @@ export const LIVE_INSERT_GROUPS: { label: string; rows: LiveInsertRow[] }[] = [
     ],
   },
   {
+    label: "Rumble",
+    rows: [
+      { key: "rumble.game", label: "Rumble category", insert: true },
+      { key: "rumble.title", label: "Rumble title", insert: true },
+      { key: "rumble.live", label: "Rumble is live", insert: true },
+      { key: "rumble.viewers", label: "Rumble viewers", insert: true },
+      { key: "rumble.uptime", label: "Rumble uptime", insert: true },
+      { key: "rumble.followers", label: "Rumble followers", insert: true },
+      { key: "rumble.latestFollower", label: "Latest Rumble follower", insert: true },
+      { key: "rumble.latestSub", label: "Latest Rumble sub", insert: true },
+      { key: "rumble.latestRant", label: "Latest Rumble rant", insert: true },
+      { key: "rumble.latestRantAmount", label: "Latest Rumble rant amount", insert: true },
+    ],
+  },
+  {
     label: "OBS",
     rows: [
       { key: "obs.scene", label: "OBS scene", insert: true },
@@ -337,7 +372,25 @@ function kickPoll(feed: LiveFeed, fact: Extract<LiveFact, { type: "kick-poll"; o
   return publish(feed, draft, feed.topBits);
 }
 
-function failedPoll(feed: LiveFeed, platform: "twitch" | "kick", now: number): LiveFeed {
+function rumblePoll(feed: LiveFeed, fact: Extract<LiveFact, { type: "rumble-poll"; ok: true }>): LiveFeed {
+  if (!fact.liveKnown) return feed;
+  const draft = cloneDraft(feed.draft);
+  const prev = draft.rumble;
+  draft.rumble = {
+    ...prev,
+    live: fact.live,
+    liveKnown: true,
+    title: fact.title,
+    game: fact.category,
+    viewers: fact.live ? countOrUndefined(fact.viewers) : undefined,
+    uptime: fact.live ? uptimeFrom(fact.startedAt, fact.now) : undefined,
+    followers: typeof fact.followers === "number" ? countOrUndefined(fact.followers) : prev?.followers,
+  };
+  draft.polledAt = { ...draft.polledAt, rumble: fact.now };
+  return publish(feed, draft, feed.topBits);
+}
+
+function failedPoll(feed: LiveFeed, platform: "twitch" | "kick" | "rumble", now: number): LiveFeed {
   const at = feed.draft.polledAt?.[platform];
   if (at === undefined || !Number.isFinite(now) || now - at < LIVE_STALE_MS) return feed;
   const draft = cloneDraft(feed.draft);
@@ -345,10 +398,14 @@ function failedPoll(feed: LiveFeed, platform: "twitch" | "kick", now: number): L
     const prev = draft.twitch;
     if (!prev) return feed;
     draft.twitch = { ...prev, liveKnown: false, viewers: undefined, uptime: undefined, followers: undefined };
-  } else {
+  } else if (platform === "kick") {
     const prev = draft.kick;
     if (!prev) return feed;
     draft.kick = { ...prev, liveKnown: false, viewers: undefined, uptime: undefined };
+  } else {
+    const prev = draft.rumble;
+    if (!prev) return feed;
+    draft.rumble = { ...prev, liveKnown: false, viewers: undefined, uptime: undefined, followers: undefined };
   }
   return publish(feed, draft, feed.topBits);
 }
@@ -547,6 +604,20 @@ function streamEvent(feed: LiveFeed, fact: Extract<LiveFact, { type: "event" }>)
       liveKnown: prev ? prev.liveKnown : false,
       latestSub: name,
     };
+  } else if (fact.platform === "rumble" && (fact.kind === "follow" || fact.kind === "sub" || fact.kind === "gift" || fact.kind === "rant")) {
+    const prev = draft.rumble;
+    const next: RumbleReading = {
+      live: prev?.live ?? false,
+      ...prev,
+      liveKnown: prev ? prev.liveKnown : false,
+    };
+    if (fact.kind === "follow" && name) next.latestFollower = name;
+    if ((fact.kind === "sub" || fact.kind === "gift") && name) next.latestSub = name;
+    if (fact.kind === "rant") {
+      if (name) next.latestRant = name;
+      if (fact.amountDisplay.trim()) next.latestRantAmount = fact.amountDisplay;
+    }
+    draft.rumble = next;
   } else if (fact.platform === "youtube" && (fact.kind === "membership" || fact.kind === "gift-membership") && name) {
     const prev = draft.youtube;
     draft.youtube = {

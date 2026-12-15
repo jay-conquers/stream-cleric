@@ -146,6 +146,72 @@ describe("live feed", () => {
     expect(offline.snapshot.values).not.toHaveProperty("kick.viewers");
   });
 
+  it("applies a Rumble poll with followers, latest events, a stale failure, and logout", () => {
+    const rumble = applyLiveFact(emptyLiveFeed("rumble"), {
+      type: "rumble-poll",
+      ok: true,
+      now: NOW,
+      liveKnown: true,
+      live: true,
+      title: "Rumble night",
+      category: "Gaming",
+      viewers: 19,
+      startedAt: "2026-12-07T02:00:00.000Z",
+      followers: 165,
+    });
+    expect(rumble.snapshot.primaryPlatform).toBe("rumble");
+    expect(rumble.snapshot.values["rumble.live"]).toBe("true");
+    expect(rumble.snapshot.values["rumble.title"]).toBe("Rumble night");
+    expect(rumble.snapshot.values["rumble.game"]).toBe("Gaming");
+    expect(rumble.snapshot.values["rumble.viewers"]).toBe("19");
+    expect(rumble.snapshot.values["rumble.uptime"]).toBe("1:00:00");
+    expect(rumble.snapshot.values["rumble.followers"]).toBe("165");
+    expect(rumble.snapshot.values.title).toBe("Rumble night");
+    expect(rumble.snapshot.values.game).toBe("Gaming");
+
+    let feed = applyLiveFact(rumble, {
+      type: "event",
+      kind: "follow",
+      platform: "rumble",
+      displayName: "Ada",
+      amountDisplay: "",
+      amountMinor: 0,
+      count: 1,
+    });
+    expect(feed.snapshot.values["rumble.latestFollower"]).toBe("Ada");
+    feed = applyLiveFact(feed, {
+      type: "event",
+      kind: "sub",
+      platform: "rumble",
+      displayName: "Cam",
+      amountDisplay: "",
+      amountMinor: 0,
+      count: 1,
+    });
+    expect(feed.snapshot.values["rumble.latestSub"]).toBe("Cam");
+    feed = applyLiveFact(feed, {
+      type: "event",
+      kind: "rant",
+      platform: "rumble",
+      displayName: "Bee",
+      amountDisplay: "$5.00",
+      amountMinor: 500,
+      count: 1,
+    });
+    expect(feed.snapshot.values["rumble.latestRant"]).toBe("Bee");
+    expect(feed.snapshot.values["rumble.latestRantAmount"]).toBe("$5.00");
+
+    const stale = applyLiveFact(rumble, { type: "rumble-poll", ok: false, now: NOW + LIVE_STALE_MS });
+    expect(stale.snapshot.values["rumble.game"]).toBe("Gaming");
+    expect(stale.snapshot.values).not.toHaveProperty("rumble.live");
+    expect(stale.snapshot.values).not.toHaveProperty("rumble.viewers");
+    expect(stale.snapshot.values).not.toHaveProperty("rumble.followers");
+
+    const gone = applyLiveFact(rumble, { type: "rumble-logout" });
+    expect(gone.snapshot.values).not.toHaveProperty("rumble.title");
+    expect(gone.snapshot.values).not.toHaveProperty("rumble.followers");
+  });
+
   it("records OBS, a sound timer, and scrubbed event names without an actor id", () => {
     let feed = applyLiveFact(emptyLiveFeed(), { type: "obs-scene", scene: "Starting Soon" });
     feed = applyLiveFact(feed, { type: "obs-output", streaming: true, recording: false });

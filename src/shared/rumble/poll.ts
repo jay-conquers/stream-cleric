@@ -37,6 +37,8 @@ export interface RumbleSnapshot {
   viewers: number | null;
   /** Epoch ms the current livestream started, when live. */
   startedAt: number | null;
+  /** The account's follower total from the latest successful poll. */
+  followers: number | null;
 }
 
 export interface RumblePollDeps {
@@ -88,7 +90,7 @@ export class RumblePoller {
   private errors = 0;
   private seeded = false;
   private lastStatus = "";
-  private snap: RumbleSnapshot = { liveKnown: false, live: false, title: "", category: "", viewers: null, startedAt: null };
+  private snap: RumbleSnapshot = { liveKnown: false, live: false, title: "", category: "", viewers: null, startedAt: null, followers: null };
   private readonly chatSeen = new SeenSet(CHAT_SEEN_CAP);
   private readonly rantSeen = new SeenSet(CHAT_SEEN_CAP);
   private readonly followSeen = new SeenSet(EVENT_SEEN_CAP);
@@ -119,7 +121,7 @@ export class RumblePoller {
   restart(): void {
     this.seeded = false;
     this.errors = 0;
-    this.snap = { liveKnown: false, live: false, title: "", category: "", viewers: null, startedAt: null };
+    this.snap = { liveKnown: false, live: false, title: "", category: "", viewers: null, startedAt: null, followers: null };
     if (!this.running) return;
     this.generation++;
     if (this.timer) clearTimeout(this.timer);
@@ -190,6 +192,7 @@ export class RumblePoller {
       category: stream?.category ?? "",
       viewers: live && stream ? stream.watchingNow : null,
       startedAt: Number.isFinite(startedAt) ? startedAt : null,
+      followers: payload.followerTotal,
     };
     this.deps.onSnapshot(this.snapshot());
     this.setStatus(live ? "live" : "connected", live ? "Live on Rumble." : "Connected to Rumble. Not live right now.");

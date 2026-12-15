@@ -10,6 +10,7 @@ import type { BotSnapshot } from "./bot-snapshot";
 import type { SharedBlockedWords } from "./blocked-words";
 import type { ImportApplyResult, ImportPreview } from "./import-preview";
 import type { KickDeskState } from "./kick/desk-state";
+import type { RumbleDeskState } from "./rumble/desk-state";
 import type { YoutubeDeskState } from "./youtube/desk-state";
 import type { TtsPanel } from "./tts";
 import type { BuiltinTtsSettings } from "./tts-builtin";
@@ -202,7 +203,7 @@ export interface StreamClericApi {
   showOverlayLayout(layoutId: string): Promise<OverlayLayoutScreen>;
   copyOverlayLayout(): Promise<OverlayLayoutScreen>;
   saveOverlayScenes(patch: { defaultLayoutId?: string; transition?: "cut" | "fade"; fadeMs?: number; map?: SceneBinding[] }): Promise<OverlayLayoutScreen>;
-  setOverlayPrimary(layoutId: string, platform: "twitch" | "youtube" | "kick"): Promise<OverlayLayoutScreen>;
+  setOverlayPrimary(layoutId: string, platform: "twitch" | "youtube" | "kick" | "rumble"): Promise<OverlayLayoutScreen>;
   useOverlayPositionEverywhere(widgetId: string): Promise<OverlayLayoutScreen>;
   obsConnection(): Promise<ObsConnectionPublic>;
   saveObsConnection(patch: { host?: string; port?: number; password?: string; connect?: boolean; allowRemote?: boolean }): Promise<ObsConnectionPublic>;
@@ -328,6 +329,9 @@ export interface StreamClericApi {
   kickLogout(): Promise<KickDeskState>;
   kickSaveClient(patch: { clientId?: string; clientSecret?: string }): Promise<KickDeskState>;
   kickSaveRelay(patch: { secret?: string }): Promise<KickDeskState>;
+  rumbleDeskState(): Promise<RumbleDeskState>;
+  rumbleSaveApi(patch: { url?: string }): Promise<RumbleDeskState>;
+  rumbleClearApi(): Promise<RumbleDeskState>;
   mcpState(): Promise<McpPublicState>;
   mcpSetEnabled(enabled: boolean): Promise<McpPublicState>;
   /** The secret is in this result only. It is not written to disk and is not returned again. */

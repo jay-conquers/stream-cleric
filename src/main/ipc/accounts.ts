@@ -22,4 +22,7 @@ export function registerAccountIpc(deps: WindowIpc): void {
   on("app:kick-logout", () => runtime.kickLogout());
   on("app:kick-client", (patch) => runtime.kickSaveClient(patch));
   on("app:kick-relay", (patch) => runtime.kickSaveRelay(patch));
+  on("app:rumble-desk", () => runtime.rumbleDeskState());
+  on("app:rumble-api", (patch) => runtime.rumbleSaveApi(patch));
+  on("app:rumble-clear", () => runtime.rumbleClearApi());
 }

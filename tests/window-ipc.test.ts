@@ -33,6 +33,9 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:kick-logout",
     "app:kick-client",
     "app:kick-relay",
+    "app:rumble-desk",
+    "app:rumble-api",
+    "app:rumble-clear",
   ],
   chat: [
     "app:send-chat",
@@ -241,7 +244,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(178);
+    expect(seen.size).toBe(181);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

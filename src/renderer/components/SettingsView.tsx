@@ -466,6 +466,7 @@ export function SettingsView({
   const twitchOn = isPlatformEnabled(settings.platforms, "twitch");
   const youtubeOn = isPlatformEnabled(settings.platforms, "youtube");
   const kickOn = isPlatformEnabled(settings.platforms, "kick");
+  const rumbleOn = isPlatformEnabled(settings.platforms, "rumble");
 
   async function changePlatform(id: string, on: boolean): Promise<void> {
     setError(null);
@@ -544,7 +545,7 @@ export function SettingsView({
     youtube, setYoutube, kickUrl, setKickUrl, kickSecret, setKickSecret, kickClientId,
     setKickClientId, kickClientSecret, setKickClientSecret, port, setPort, feed, alert,
     error, setError, twitchBotError, youtubeError, saved, busy, botMode, setBotMode, botUrl, setBotUrl, botToken, setBotToken,
-    botTokenSet, botNote, botSnap, setBotSnap, obs, twitchOn, youtubeOn, kickOn,
+    botTokenSet, botNote, botSnap, setBotSnap, obs, twitchOn, youtubeOn, kickOn, rumbleOn,
     twitchCountNote, youtubeCountNote, fieldError, focusField, stageDraft, stageAlert,
     updateAlert, setEmote, setNotice, changePlatform, changeTab, chooseAppearance,
     saveBotConnection, saveObs, connectTwitchBot, logoutTwitchBot, connectYoutubeChannel,

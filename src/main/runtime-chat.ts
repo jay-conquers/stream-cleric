@@ -620,6 +620,7 @@ export class RuntimeChat extends RuntimeCore {
     const twitch = this.twitchOn();
     const youtube = this.youtubeOn();
     const kick = this.kickOn();
+    const rumble = this.rumbleOn();
     const wasTwitch = previous ? isPlatformEnabled(previous, "twitch") : twitch;
     if (twitch) {
       this.platforms.get("twitch")?.start();
@@ -681,6 +682,15 @@ export class RuntimeChat extends RuntimeCore {
       this.status = { ...this.status, kick: { state: "idle", detail: "Kick is off.", viewers: null, account: this.status.kick.account } };
       this.emit({ type: "status", status: this.status });
       this.pushLive({ type: "kick-logout" });
+    }
+    if (rumble) {
+      this.rumble.start();
+      this.pushRumble();
+    } else {
+      this.rumble.stop();
+      this.status = { ...this.status, rumble: { state: "idle", detail: "Rumble is off.", viewers: null, title: "", category: "" } };
+      this.emit({ type: "status", status: this.status });
+      this.pushLive({ type: "rumble-logout" });
     }
     this.host.redeems?.setPlatformEnabled(twitch);
     this.host.chat?.refresh();

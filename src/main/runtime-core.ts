@@ -40,8 +40,10 @@ import { normalizeYoutubeReaderMessage } from "../shared/platform/normalize";
 import { YoutubeLive } from "../shared/youtube/page-reader";
 import { kickChatMessage, kickModAction, kickNoticeMessage } from "../shared/kick/chat";
 import { KickConnection } from "../shared/kick/connection";
+import { RumblePoller } from "../shared/rumble/poll";
 import type { KickModerationLine } from "../shared/kick/events";
 import { clearKickTokens, loadKickClient, loadKickRelay, loadKickTokens, saveKickTokens } from "./kick/files";
+import { loadRumbleApi } from "./rumble/files";
 import { youtubeDesk, type YoutubeDesk } from "./youtube/desk";
 import { actionsAreEnabled } from "./actions/file";
 import { sharedQuotaMeter } from "../shared/platform/youtube-quota";
@@ -88,6 +90,7 @@ export class RuntimeCore {
   protected readonly youtube: YoutubeLive;
   protected readonly youtubeSend: YoutubeDesk;
   protected readonly kick: KickConnection;
+  protected readonly rumble: RumblePoller;
   protected seq = 0;
   private loggedFileNotices = false;
   protected stream: StreamInfo | null = null;
@@ -142,6 +145,7 @@ export class RuntimeCore {
     const twitchOn = isPlatformEnabled(settings.platforms, "twitch");
     const youtubeOn = isPlatformEnabled(settings.platforms, "youtube");
     const kickOn = isPlatformEnabled(settings.platforms, "kick");
+    const rumbleOn = isPlatformEnabled(settings.platforms, "rumble");
     this.status = {
       twitch: !twitchOn
         ? { state: "idle", detail: "Twitch is off." }
@@ -157,7 +161,7 @@ export class RuntimeCore {
             : "Set a YouTube channel ID in Settings.",
       },
       kick: { state: "idle", detail: kickOn ? "No relay configured" : "Kick is off." },
-      rumble: { state: "idle", detail: "Rumble is off.", viewers: null, title: "", category: "" },
+      rumble: { state: "idle", detail: rumbleOn ? "Waiting to check Rumble" : "Rumble is off.", viewers: null, title: "", category: "" },
       overlay: overlayEndpoint(false, "127.0.0.1", settings.overlayPort),
     };
     this.kick = new KickConnection({
@@ -182,6 +186,18 @@ export class RuntimeCore {
       onLoginUrl: (url) => {
         if (deps.openExternal) void deps.openExternal(url);
       },
+    });
+    this.rumble = new RumblePoller({
+      apiUrl: () => loadRumbleApi(deps.dir, this.host.files).url,
+      fetchImpl: deps.fetchImpl,
+      onChat: (message) => this.acceptChat(message),
+      onEvent: (event) => this.onAlertStreamEvent(event),
+      onStatus: (state, detail) => this.publishRumble(state, detail),
+      onSnapshot: () => {
+        this.pushRumble();
+        this.noteSoundTimers();
+      },
+      log: (level, message) => this.log[level](message),
     });
     this.server = new OverlayServer(
       () => filterEnabled(this.bus.messages, (message) => message.platform, this.settings.load().platforms),
@@ -546,6 +562,22 @@ export class RuntimeCore {
       category: snap.category,
       viewers: snap.viewers,
       startedAt: snap.startedAt,
+    });
+  }
+
+  protected pushRumble(): void {
+    const snap = this.rumble.snapshot();
+    this.pushLive({
+      type: "rumble-poll",
+      ok: true,
+      now: Date.now(),
+      liveKnown: snap.liveKnown,
+      live: snap.live,
+      title: snap.title,
+      category: snap.category,
+      viewers: snap.viewers,
+      startedAt: snap.startedAt !== null ? new Date(snap.startedAt).toISOString() : "",
+      followers: snap.followers,
     });
   }
 
@@ -933,6 +965,23 @@ export class RuntimeCore {
     this.noteSoundTimers();
   }
 
+  protected publishRumble(state: ConnectionStatus["rumble"]["state"], detail: string): void {
+    const snap = this.rumble.snapshot();
+    const on = this.rumbleOn();
+    this.status = {
+      ...this.status,
+      rumble: {
+        state: on ? state : "idle",
+        detail: on ? detail : "Rumble is off.",
+        viewers: snap.live ? snap.viewers : null,
+        title: snap.title,
+        category: snap.category,
+      },
+    };
+    this.emit({ type: "status", status: this.status });
+    this.noteSoundTimers();
+  }
+
   /**
    * Sound timers use the live flags the desk already keeps.
    * Twitch is Helix stream info, YouTube is the page reader, and Kick is the channel identity.
@@ -940,6 +989,7 @@ export class RuntimeCore {
    */
   protected noteSoundTimers(): void {
     const kick = this.kick.snapshot();
+    const rumble = this.rumble.snapshot();
     const live = soundTimersShouldRun(deskLiveSignals({
       twitchEnabled: this.twitchOn(),
       twitchStream: this.stream ? { live: this.stream.live } : null,
@@ -948,6 +998,9 @@ export class RuntimeCore {
       kickEnabled: this.kickOn(),
       kickLiveKnown: kick.liveKnown,
       kickLive: kick.live,
+      rumbleEnabled: this.rumbleOn(),
+      rumbleLiveKnown: rumble.liveKnown,
+      rumbleLive: rumble.live,
     }));
     this.host.soundTimers?.setLive(live);
     this.hooks.live?.();
@@ -995,5 +1048,9 @@ export class RuntimeCore {
 
   protected kickOn(): boolean {
     return isPlatformEnabled(this.settings.load().platforms, "kick");
+  }
+
+  protected rumbleOn(): boolean {
+    return isPlatformEnabled(this.settings.load().platforms, "rumble");
   }
 }

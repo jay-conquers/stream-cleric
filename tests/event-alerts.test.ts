@@ -359,6 +359,31 @@ describe("event reaction playback", () => {
     expect(spoken).toBe(0);
     expect(frames).toBe(0);
   });
+
+  it("never posts a chat thank for a Rumble event — read-only, and it must not leak onto Twitch", async () => {
+    const said: { platform: string; text: string }[] = [];
+    const alerts = new EventAlerts({
+      dir: tempDir("cleric-alert-rumble-"),
+      media: {} as AlertMedia,
+      lock: new PresentationLock(),
+      speech: { offer: () => ({ ok: true }) },
+      holdClip: () => "",
+      registerClips: () => undefined,
+      broadcast: () => undefined,
+      overlayCount: () => 1,
+      say: (platform, text) => said.push({ platform, text }),
+      log: { info() {}, error() {} },
+    });
+    const file = defaultAlertsFile();
+    await alerts.save({
+      ...file,
+      migratedReactions: true,
+      alerts: file.alerts.map((alert) => alert.kind === "follow" ? { ...alert, enabled: false, chat: true, chatTemplate: "Hey {user}" } : alert),
+    });
+    alerts.offer({ ...sampleAlertEvent("follow"), platform: "rumble", test: false });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(said).toEqual([]);
+  });
 });
 
 async function until(ready: () => boolean): Promise<void> {
