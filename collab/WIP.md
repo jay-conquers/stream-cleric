@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse | feat/dashboard-foundation, feat/dashboard-readiness, feat/dashboard-stream-info, feat/dashboard-tonight, feat/dashboard-events, feat/dashboard-poll | src/shared/desk-tabs.ts, src/renderer/App.tsx, new src/renderer/components/DashboardView.tsx; later PRs also touch stream-info reuse, a small event log, and the polls panel | Building the main dashboard from issue #247 in 6 PRs (foundation, readiness, stream info, tonight strip, quick actions + recent events, quick poll + first-run) | 2026-12-14 |
