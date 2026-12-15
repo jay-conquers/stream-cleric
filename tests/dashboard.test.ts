@@ -1,7 +1,10 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { dashboardReadiness, readinessSummary } from "../src/shared/dashboard";
 import { overlayEndpoint } from "../src/shared/overlay-address";
-import type { AuthState, ConnectionStatus } from "../src/shared/types";
+import { StreamInfoCards } from "../src/renderer/components/StreamInfoCards";
+import type { AuthState, ConnectionStatus, StreamInfo } from "../src/shared/types";
 
 const AUTH_OUT: AuthState = { loggedIn: false, login: null, userId: null, scopes: [], missingScopes: [], clientIdSet: true };
 const AUTH_IN: AuthState = { loggedIn: true, login: "examplechannel", userId: "123", scopes: [], missingScopes: [], clientIdSet: true };
@@ -69,5 +72,56 @@ describe("dashboard readiness", () => {
     expect(ready.items.find((item) => item.id === "overlay")?.ok).toBe(false);
     expect(ready.items.find((item) => item.id === "alerts")?.ok).toBe(false);
     expect(ready.passed).toBe(0);
+  });
+});
+
+const STREAM: StreamInfo = {
+  title: "The run continues",
+  gameId: "509658",
+  gameName: "King's Field II",
+  tags: ["retro"],
+  language: "en",
+  live: true,
+  viewerCount: 12,
+  startedAt: "2026-12-14T02:00:00.000Z",
+};
+
+describe("dashboard stream info cards", () => {
+  it("shows each enabled platform's current title and category with an edit button when editing is allowed", () => {
+    const html = renderToStaticMarkup(
+      createElement(StreamInfoCards, {
+        enabledIds: ["twitch", "youtube", "kick"],
+        auth: AUTH_IN,
+        stream: STREAM,
+        youtube: { loggedIn: true, scopes: [], title: "SaGa prep stream" },
+        kick: { loggedIn: true, scopes: ["channel:write"], title: "Kick hangout", categoryId: "1", categoryName: "Just Chatting" },
+        onSave: () => Promise.resolve({ results: [], stream: null }),
+        onSearch: () => Promise.resolve([]),
+      }),
+    );
+    expect(html).toContain("The run continues");
+    expect(html).toContain("King&#x27;s Field II");
+    expect(html).toContain("SaGa prep stream");
+    expect(html).toContain("YouTube Studio");
+    expect(html).toContain("Kick hangout");
+    expect(html).toContain("Just Chatting");
+    expect(html.match(/>Edit</g)?.length).toBe(3);
+  });
+
+  it("shows the sign-in note instead of an edit button when a platform cannot be edited", () => {
+    const html = renderToStaticMarkup(
+      createElement(StreamInfoCards, {
+        enabledIds: ["twitch"],
+        auth: AUTH_OUT,
+        stream: null,
+        youtube: { loggedIn: false, scopes: [], title: "" },
+        kick: { loggedIn: false, scopes: [], title: "", categoryId: "", categoryName: "" },
+        onSave: () => Promise.resolve({ results: [], stream: null }),
+        onSearch: () => Promise.resolve([]),
+      }),
+    );
+    expect(html).toContain("No title set.");
+    expect(html).toContain("Sign in on Twitch");
+    expect(html).not.toContain(">Edit<");
   });
 });
