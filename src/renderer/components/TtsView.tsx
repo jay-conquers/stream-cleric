@@ -8,6 +8,7 @@ import { brand } from "../../shared/brand";
 import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
 import { EMPTY_CHARACTER_VOICES, characterVoiceStatusLabel } from "../../shared/character-voice";
+import { formatByteCount } from "../../shared/rvc-release";
 import { DEFAULT_BUILTIN_TTS, ttsSavePatch } from "../../shared/tts-builtin";
 import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
 import { filterVoiceCatalog, voiceCatalogFacets, voiceLanguageName } from "../../shared/voice-catalog";
@@ -682,7 +683,7 @@ function CharacterVoiceList({
                 <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.characterVoice("repair"))}>Repair</button>
                 <button type="button" className="ghost" disabled={busy} data-testid="character-runtime-remove" onClick={() => void run(() => api()!.characterVoice("remove-runtime"))}>Remove character voice engine</button>
               </div>
-              <p className="form-note">Repair downloads the engine again. Remove deletes only the engine, not the voices folder.</p>
+              <p className="form-note">Repair checks the base models and downloads the engine again. Remove deletes only the engine, not the voices folder.</p>
             </>
           ) : (
             <details data-testid="character-runtime-setup">
@@ -737,16 +738,11 @@ function CharacterRuntimePlan({ runtime }: { runtime: TtsPanel["characters"]["ru
     <ul data-testid="character-runtime-plan">
       {plan.map((item) => (
         <li key={`${item.label}:${item.source}`}>
-          {item.label} — {byteCount(item.bytes)} — {item.source}
+          {item.label} — {formatByteCount(item.bytes)} — {item.source}
         </li>
       ))}
     </ul>
   );
-}
-
-function byteCount(bytes: number): string {
-  const digits = Math.max(0, Math.floor(bytes)).toString();
-  return `${digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",")} bytes`;
 }
 
 function VoiceBrowser({

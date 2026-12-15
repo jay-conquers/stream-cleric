@@ -18,8 +18,10 @@ import {
   RVC_BASE_MODELS,
   RVC_PYTHON,
   type RvcPlatformKey,
+  characterDeviceFamily,
   chooseRvcInstall,
   describeGpuProbe,
+  formatByteCount,
   loadHintForDevice,
   readyDeviceLabel,
   rvcPlanBytes,
@@ -31,10 +33,12 @@ import {
 import type { CharacterDevice, CharacterRuntimeDownload, CharacterVoicesPanel } from "../../shared/character-voice";
 import { rvcHelperScript } from "./rvc-helper";
 import {
-  baseModelsReady,
+  baseModelsFresh,
+  baseModelsNeedRepair,
   hashFile,
   pathsOverlap,
   readInstalledRvc,
+  recordBaseFiles,
   rvcPythonRelative,
   writeMarker,
   type RvcMarker,
@@ -69,6 +73,8 @@ export interface RvcRuntimeOptions {
   /** Test pins. Production uses the hashed releases. */
   pythonPins?: Partial<Record<RvcPlatformKey, RvcFilePin>>;
   baseModels?: readonly RvcFilePin[];
+  /** Free bytes on the engine volume. Tests inject this. Production uses statfs. */
+  freeBytes?: (dir: string) => number | null;
 }
 
 type RuntimeView = CharacterVoicesPanel["runtime"];
@@ -102,6 +108,7 @@ export class RvcRuntime {
   private pending: Promise<void> = Promise.resolve();
   private readonly pythons: Record<RvcPlatformKey, RvcFilePin>;
   private readonly baseModels: readonly RvcFilePin[];
+  private readonly freeBytes: (dir: string) => number | null;
 
   constructor(options: RvcRuntimeOptions) {
     this.root = options.root;
@@ -117,9 +124,11 @@ export class RvcRuntime {
     this.hardwareSource = options.hardware ?? null;
     this.pythons = { ...RVC_PYTHON, ...options.pythonPins };
     this.baseModels = options.baseModels ?? RVC_BASE_MODELS;
+    this.freeBytes = options.freeBytes ?? freeBytesOn;
   }
 
   view(): RuntimeView {
+    if (this.live.phase === "idle") this.recoverReplacedInstall();
     const choice = this.choice();
     const found = this.live.phase === "idle" ? readInstalledRvc(this.dir(), this.platform) : null;
     if (this.live.phase !== "idle") {
@@ -134,15 +143,17 @@ export class RvcRuntime {
     }
     if (found) {
       const drift = this.lockDrift(found.marker);
+      const fresh = baseModelsFresh(this.dir(), found.marker, this.baseModels);
+      const repair = baseModelsNeedRepair(this.dir(), found.marker, this.baseModels) ? "The base models need repair." : "";
       return this.frame(choice, {
         phase: "ready",
         message: readyDeviceLabel(found.marker.device),
         device: found.marker.device,
         installed: true,
-        baseModels: baseModelsReady(this.dir(), this.baseModels) ? "ready" : "missing",
-        note: [found.marker.note, drift].filter(Boolean).join(" "),
+        baseModels: fresh ? "ready" : "missing",
+        note: [found.marker.note, drift, repair].filter(Boolean).join(" "),
         loadHint: loadHintForDevice(found.marker.device),
-        plan: baseModelsReady(this.dir(), this.baseModels) ? [] : this.basePlan(),
+        plan: fresh ? [] : this.basePlan(),
       });
     }
     if (!choice.ok) {
@@ -171,10 +182,11 @@ export class RvcRuntime {
 
   async install(mode: "download" | "skip" | "repair" = "download"): Promise<{ ok: true } | { ok: false; error: string }> {
     if (this.busy) return { ok: false, error: "already" };
+    this.recoverReplacedInstall();
     const choice = this.choice();
     if (!choice.ok) return { ok: false, error: choice.reason };
     const existing = readInstalledRvc(this.dir(), this.platform);
-    const models = existing ? baseModelsReady(this.dir(), this.baseModels) : false;
+    const models = existing ? baseModelsFresh(this.dir(), existing.marker, this.baseModels) : false;
     if (mode !== "repair" && existing && (mode === "skip" || models)) return { ok: true };
     this.busy = true;
     this.cancelled = false;
@@ -185,11 +197,22 @@ export class RvcRuntime {
     });
     try {
       if (mode === "download" && existing && !models) {
+        this.assertFreeSpace(rvcPlanBytes(this.basePlan()));
         await this.installBaseModels(this.dir(), "pinned");
         this.live = { phase: "idle", message: "", received: 0, total: 0 };
         return { ok: true };
       }
-      await this.installAll(choice, mode !== "skip");
+      const keepModels = mode === "repair" && existing ? await this.rehashBaseModels(this.dir()) : false;
+      const downloadModels = mode !== "skip" && !keepModels;
+      this.assertFreeSpace(this.planBytes(choice, downloadModels));
+      const held = keepModels ? await this.holdBaseModels() : "";
+      try {
+        await this.installAll(choice, downloadModels, held);
+      } catch (err) {
+        if (held) await this.restoreHeldBaseModels(held);
+        throw err;
+      }
+      if (held && existing) await this.restoreHeldBaseModels(held, existing.marker.baseModels === "folder" ? "folder" : "pinned");
       return { ok: true };
     } catch (err) {
       const stop = stopOf(err);
@@ -269,7 +292,12 @@ export class RvcRuntime {
       }
       const finalDir = path.join(this.dir(), "base-models");
       await replaceDir(partial, finalDir);
-      writeMarker(this.dir(), { ...existing.marker, baseModels: "folder", note: existing.marker.note });
+      writeMarker(this.dir(), {
+        ...existing.marker,
+        baseModels: "folder",
+        baseFiles: recordBaseFiles(this.dir(), this.baseModels),
+        note: existing.marker.note,
+      });
       return { ok: true };
     } catch (err) {
       await fs.promises.rm(partial, { recursive: true, force: true });
@@ -277,7 +305,7 @@ export class RvcRuntime {
     }
   }
 
-  private async installAll(choice: RvcChoice, withBaseModels: boolean): Promise<void> {
+  private async installAll(choice: RvcChoice, withBaseModels: boolean, held = ""): Promise<void> {
     const staging = this.staging();
     await fs.promises.rm(staging, { recursive: true, force: true });
     fs.mkdirSync(staging, { recursive: true });
@@ -288,6 +316,7 @@ export class RvcRuntime {
       this.step("installing", "Installing the pinned packages…", 0, 0);
       await this.pipInstall(staging, choice.variant);
       if (withBaseModels) await this.installBaseModels(staging, "pinned");
+      else if (held) fs.cpSync(held, path.join(staging, "base-models"), { recursive: true });
       this.step("checking", "Starting the voice engine…", 0, 0);
       const started = await this.selfTest(
         path.join(staging, rvcPythonRelative(this.platform)),
@@ -299,11 +328,12 @@ export class RvcRuntime {
       const marker: RvcMarker = {
         version: 1,
         variant: choice.variant.id,
-        device: family(started),
+        device: characterDeviceFamily(started),
         pythonSha256: this.pythons[choice.platform].sha256,
         lock: choice.variant.lock,
         lockSha256: hashText(fs.readFileSync(this.lockPath(choice.variant), "utf8")),
         baseModels: withBaseModels ? "pinned" : "missing",
+        baseFiles: withBaseModels ? recordBaseFiles(staging, this.baseModels) : [],
         note,
       };
       writeMarker(staging, marker);
@@ -329,7 +359,7 @@ export class RvcRuntime {
       }
       await replaceDir(partial, path.join(root, "base-models"));
       const existing = readInstalledRvc(root, this.platform);
-      if (existing) writeMarker(root, { ...existing.marker, baseModels: how });
+      if (existing) writeMarker(root, { ...existing.marker, baseModels: how, baseFiles: recordBaseFiles(root, this.baseModels) });
     } catch (err) {
       await fs.promises.rm(partial, { recursive: true, force: true });
       throw err;
@@ -371,13 +401,16 @@ export class RvcRuntime {
     const lock = this.lockPath(variant);
     if (!fs.existsSync(lock)) throw fail("The voice engine package list is missing. Nothing was installed.");
     const version = await this.run(python, ["-I", "-m", "pip", "--version"], staging);
-    if (version !== 0) {
+    if (version.code !== 0) {
       const ensured = await this.run(python, ["-I", "-m", "ensurepip", "--upgrade"], staging);
-      if (ensured !== 0) throw fail("The Python install did not include pip. Nothing was installed.");
+      if (ensured.code !== 0) throw fail("The Python install did not include pip. Nothing was installed.");
     }
     const installed = await this.run(python, ["-I", "-m", "pip", "install", "--require-hashes", "--no-cache-dir", "--disable-pip-version-check", "--no-warn-script-location", "-r", lock], staging);
     if (this.cancelled) throw fail("The install was cancelled. Nothing was installed.");
-    if (installed !== 0) throw fail("The pinned packages did not install. Check the connection and try again. Nothing was installed.");
+    if (installed.code !== 0) {
+      if (diskFullText(installed.stderr)) throw fail(DISK_FULL);
+      throw fail("The pinned packages did not install. Check the connection and try again. Nothing was installed.");
+    }
   }
 
   private async selfTest(python: string, hubert: string, rmvpe: string, prefer: string): Promise<string> {
@@ -432,18 +465,84 @@ export class RvcRuntime {
     return device;
   }
 
-  private async run(command: string, args: string[], cwd: string): Promise<number | null> {
+  private async run(command: string, args: string[], cwd: string): Promise<{ code: number | null; stderr: string }> {
     this.throwIfCancelled();
+    let stderr = "";
     const child = this.spawnImpl(command, args, commandEnv(), {
       cwd,
       onStdout: () => undefined,
-      onStderr: () => undefined,
+      onStderr: (chunk) => {
+        stderr = `${stderr}${chunk}`.slice(-8192);
+      },
     });
-    if (!child) return null;
+    if (!child) return { code: null, stderr };
     this.child = child;
     const code = await child.done;
     this.child = null;
-    return code;
+    return { code, stderr };
+  }
+
+  /** True when every installed base-model file still matches its pinned sha256. */
+  private async rehashBaseModels(root: string): Promise<boolean> {
+    for (const pin of this.baseModels) {
+      let digest = "";
+      try {
+        digest = await hashFile(path.join(root, "base-models", pin.dest));
+      } catch {
+        return false;
+      }
+      if (digest !== pin.sha256) return false;
+    }
+    return this.baseModels.length > 0;
+  }
+
+  private async holdBaseModels(): Promise<string> {
+    const held = path.join(this.root, "rvc-base.hold");
+    await fs.promises.rm(held, { recursive: true, force: true });
+    await fs.promises.rename(path.join(this.dir(), "base-models"), held);
+    return held;
+  }
+
+  private async restoreHeldBaseModels(held: string, how?: "pinned" | "folder"): Promise<void> {
+    const destRoot = fs.existsSync(this.dir()) ? this.dir() : fs.existsSync(`${this.dir()}.old`) ? `${this.dir()}.old` : "";
+    if (!destRoot || !fs.existsSync(held)) return;
+    await replaceDir(held, path.join(destRoot, "base-models"));
+    if (!how) return;
+    const installed = readInstalledRvc(destRoot, this.platform);
+    if (!installed) return;
+    writeMarker(destRoot, {
+      ...installed.marker,
+      baseModels: how,
+      baseFiles: recordBaseFiles(destRoot, this.baseModels),
+    });
+  }
+
+  private planBytes(choice: RvcChoice, downloadModels: boolean): number {
+    const total = rvcPlanBytes(choice.plan);
+    if (downloadModels) return total;
+    return Math.max(0, total - this.baseModels.reduce((sum, pin) => sum + pin.bytes, 0));
+  }
+
+  private assertFreeSpace(bytes: number): void {
+    const needed = Math.ceil(bytes * 1.5);
+    const free = this.freeBytes(existingDir(this.dir()));
+    if (free == null || free >= needed) return;
+    throw fail(`Not enough free space for the voice engine. It needs ${formatByteCount(needed)} and ${formatByteCount(Math.max(0, Math.floor(free)))} are free. Nothing was installed.`);
+  }
+
+  private recoverReplacedInstall(): void {
+    const dest = this.dir();
+    const backup = `${dest}.old`;
+    const current = readInstalledRvc(dest, this.platform);
+    if (!current && !fs.existsSync(dest) && readInstalledRvc(backup, this.platform)) {
+      try {
+        fs.renameSync(backup, dest);
+      } catch {
+        return;
+      }
+      return;
+    }
+    if (current && fs.existsSync(backup)) fs.rmSync(backup, { recursive: true, force: true });
   }
 
   private choice(): RvcChoice | { ok: false; reason: string } {
@@ -596,7 +695,10 @@ export function spawnRvcCommand(
   child.stdout?.on("data", (chunk: Buffer) => hooks.onStdout(chunk.toString("utf8")));
   child.stderr?.on("data", (chunk: Buffer) => hooks.onStderr(chunk.toString("utf8")));
   const done = new Promise<number | null>((resolve) => {
-    child.on("error", () => resolve(null));
+    child.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOSPC") hooks.onStderr("ENOSPC\n");
+    resolve(null);
+  });
     child.on("close", (code) => resolve(code));
   });
   return {
@@ -685,7 +787,7 @@ async function downloadExact(
     await fs.promises.rm(partial, { force: true });
     if (signal.aborted || (err instanceof Error && err.name === "AbortError")) return { ok: false, code: "cancel", message: CANCELLED };
     const code = typeof err === "object" && err && "code" in err ? String(err.code) : "";
-    if (code === "ENOSPC") return { ok: false, code: "disk", message: "The disk is full. Nothing was installed." };
+    if (code === "ENOSPC") return { ok: false, code: "disk", message: DISK_FULL };
     return { ok: false, code: "offline", message: OFFLINE };
   }
 }
@@ -753,15 +855,8 @@ function readyDevice(line: string): string | null {
   }
 }
 
-function family(device: string): string {
-  if (device.startsWith("cuda")) return "cuda";
-  if (device.startsWith("rocm")) return "rocm";
-  if (device === "mps") return "mps";
-  return "cpu";
-}
-
 function deviceNote(asked: string, reported: string): string {
-  const got = family(reported);
+  const got = characterDeviceFamily(reported);
   if (asked === got) return "";
   if (asked === "cuda") return "NVIDIA was selected, but the engine is running on CPU.";
   if (asked === "rocm") return "AMD was selected, but the engine is running on CPU.";
@@ -817,6 +912,7 @@ function readKfdNodes(): string[] {
   return nodes;
 }
 
+const DISK_FULL = "The disk is full. Nothing was installed.";
 const OFFLINE = "Could not download the voice engine. Check the connection and try again. Nothing was installed.";
 const CHECKSUM = "The download did not match the pinned checksum. Nothing was installed.";
 const CANCELLED = "The install was cancelled. Nothing was installed.";
@@ -832,9 +928,33 @@ function fail(message: string): InstallStop {
   return new InstallStop(message);
 }
 
+function diskFullText(stderr: string): boolean {
+  return stderr.includes("ENOSPC") || /no space left on device/i.test(stderr);
+}
+
+function existingDir(dir: string): string {
+  let probe = dir;
+  while (!fs.existsSync(probe)) {
+    const parent = path.dirname(probe);
+    if (parent === probe) break;
+    probe = parent;
+  }
+  return probe;
+}
+
+function freeBytesOn(dir: string): number | null {
+  try {
+    const stat = fs.statfsSync(dir);
+    if (!Number.isFinite(stat.bavail) || !Number.isFinite(stat.bsize) || stat.bsize <= 0) return null;
+    return stat.bavail * stat.bsize;
+  } catch {
+    return null;
+  }
+}
+
 function stopOf(err: unknown): InstallStop {
   if (err instanceof InstallStop) return err;
   const code = typeof err === "object" && err && "code" in err ? String(err.code) : "";
-  if (code === "ENOSPC") return fail("The disk is full. Nothing was installed.");
+  if (code === "ENOSPC") return fail(DISK_FULL);
   return fail("The voice engine could not be installed. Nothing was installed.");
 }

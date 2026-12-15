@@ -28,7 +28,9 @@ Recorded 2026-12-15. These are the installer pins. Phase 0 has still not measure
 - CPU and NVIDIA use PyTorch 2.7.1. NVIDIA stays on the cu128 index from the plan. That is the generation the vendored helper was written for.
 - AMD uses PyTorch 2.9.1+rocm7.2 and Triton 3.5.1 from `repo.radeon.com`. AMD's ROCm 7.2 support matrix lists the Radeon RX 9070 XT with PyTorch 2.9.1. The pytorch.org rocm7.2 index does not publish that 2.9.1 wheel. Those two wheel hashes were computed from the downloaded files.
 - The other packages are hash-pinned for each OS and variant in `helper/rvc/locks/`. The confirmation list uses the sum of one CPython 3.12 wheel per locked package, taken from the package index file sizes. Those sums are measured. They are not estimates.
-- Base models come from Hugging Face `lj1995/VoiceConversionWebUI` at commit `e6d0c1a17da07c33557852f9dfa2bd44cc75737d`: HuBERT `config.json`, `preprocessor_config.json`, and `pytorch_model.bin`, plus `rmvpe.pt`.
+- Base models come from Hugging Face `lj1995/VoiceConversionWebUI` at commit `e6d0c1a17da07c33557852f9dfa2bd44cc75737d`: HuBERT `config.json`, `preprocessor_config.json`, and `pytorch_model.bin`, plus `rmvpe.pt`. The install records each file's sha256, size, and mtime. Opening the page compares size and mtime only. A mismatch says the base models need repair, and Repair hashes them again.
+- Before a download, the installer asks for 1.5 times the listed size in free space on that volume. A short disk stops before the download. A full disk during pip says the disk is full.
+- Replacing the engine renames the old tree to `rvc.old` first. If that rename is the last thing that happens, the next open puts `rvc.old` back. A leftover `rvc.old` is removed once the new tree is valid.
 
 ## Resource note
 

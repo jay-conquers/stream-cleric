@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RvcHelper, type RvcSession } from "../src/main/tts/rvc-helper";
+import { rvcPythonRelative } from "../src/main/tts/rvc-installed";
 import { extractPythonArchive, RvcRuntime, type RvcCommand, type RvcSpawn } from "../src/main/tts/rvc-runtime";
 import { TtsView } from "../src/renderer/components/TtsView";
 import {
@@ -215,6 +216,103 @@ describe("character voice runtime install", () => {
     expect(fs.readFileSync(path.join(fixture.root, "rvc", "Narrator.pth"), "utf8")).toBe("voice");
   });
 
+  it("refuses to remove the engine when the voices folder is a symlink into it", async () => {
+    const fixture = makeFixture();
+    const engine = path.join(fixture.root, "rvc");
+    const link = path.join(fixture.root, "voices-link");
+    const runtime = new RvcRuntime({ ...optionsFor(fixture, link) });
+    expect(await runtime.install("skip")).toEqual({ ok: true });
+    fs.symlinkSync(engine, link, process.platform === "win32" ? "junction" : "dir");
+    const removed = await runtime.remove();
+    expect(removed.ok).toBe(false);
+    expect(fs.existsSync(path.join(engine, "installed.json"))).toBe(true);
+  });
+
+  it("stops before downloading when free space is short", async () => {
+    const fixture = makeFixture();
+    let fetched = 0;
+    const runtime = new RvcRuntime({
+      ...optionsFor(fixture, path.join(fixture.root, "voices")),
+      freeBytes: () => 0,
+      fetchImpl: (async (url: string) => {
+        fetched += 1;
+        return fixture.fetch(url);
+      }) as typeof fetch,
+    });
+    const result = await runtime.install("download");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toMatch(/Not enough free space/);
+      expect(result.error).toMatch(/0 bytes are free/);
+    }
+    expect(fetched).toBe(0);
+    expect(fs.existsSync(path.join(fixture.root, "rvc"))).toBe(false);
+  });
+
+  it("says the disk is full when pip runs out of space", async () => {
+    const fixture = makeFixture();
+    const runtime = new RvcRuntime({
+      ...optionsFor(fixture, path.join(fixture.root, "voices")),
+      spawnImpl: (_command, args, _env, hooks) => {
+        if (args.includes("install")) hooks.onStderr("ERROR: No space left on device\n");
+        if (args.includes("helper.py")) hooks.onStdout('{"event":"ready","proto":1,"python":"3.12.16","torch":"0","devices":["cpu"],"device":"cpu"}\n');
+        return { done: Promise.resolve(args.includes("install") ? 1 : 0), kill() { return undefined; } };
+      },
+    });
+    const result = await runtime.install("skip");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toMatch(/disk is full/);
+      expect(result.error).not.toMatch(/connection/);
+    }
+    expect(fs.existsSync(path.join(fixture.root, "rvc"))).toBe(false);
+  });
+
+  it("restores an engine left in rvc.old and removes a leftover backup", async () => {
+    const fixture = makeFixture();
+    const runtime = runtimeFor(fixture, path.join(fixture.root, "voices"));
+    expect(await runtime.install("skip")).toEqual({ ok: true });
+    const engine = path.join(fixture.root, "rvc");
+    const backup = path.join(fixture.root, "rvc.old");
+    fs.cpSync(engine, backup, { recursive: true });
+    expect(runtime.view().installed).toBe(true);
+    expect(fs.existsSync(backup)).toBe(false);
+    fs.renameSync(engine, backup);
+    expect(runtime.view().installed).toBe(true);
+    expect(fs.existsSync(path.join(engine, "installed.json"))).toBe(true);
+    expect(fs.existsSync(backup)).toBe(false);
+  });
+
+  it("asks for repair when a base model changes and re-hashes it", async () => {
+    const fixture = makeFixture();
+    let modelFetches = 0;
+    const runtime = new RvcRuntime({
+      ...optionsFor(fixture, path.join(fixture.root, "voices")),
+      fetchImpl: (async (url: string) => {
+        if (String(url).includes("hubert")) modelFetches += 1;
+        return fixture.fetch(url);
+      }) as typeof fetch,
+    });
+    expect(await runtime.install("download")).toEqual({ ok: true });
+    expect(runtime.view().baseModels).toBe("ready");
+    const file = path.join(fixture.root, "rvc", "base-models", "hubert", "model.bin");
+    const later = new Date(Date.now() + 60_000);
+    fs.utimesSync(file, later, later);
+    expect(runtime.view().baseModels).toBe("missing");
+    expect(runtime.view().note).toMatch(/need repair/);
+    modelFetches = 0;
+    expect(await runtime.install("repair")).toEqual({ ok: true });
+    expect(modelFetches).toBe(0);
+    expect(fs.readFileSync(file).equals(fixture.weights)).toBe(true);
+    expect(runtime.view().baseModels).toBe("ready");
+    expect(runtime.view().note ?? "").not.toMatch(/need repair/);
+    fs.writeFileSync(file, Buffer.alloc(fixture.weights.length, 7));
+    expect(runtime.view().note).toMatch(/need repair/);
+    expect(await runtime.install("repair")).toEqual({ ok: true });
+    expect(fs.readFileSync(file).equals(fixture.weights)).toBe(true);
+    expect(runtime.view().baseModels).toBe("ready");
+  });
+
   it("unpacks a contained link and refuses one that leaves the archive", () => {
     const root = tempDir();
     const kept = extractPythonArchive(gzipSync(Buffer.concat([
@@ -223,8 +321,9 @@ describe("character voice runtime install", () => {
       tarLink("python/share/alias", "../bin/python3.12"),
     ])), path.join(root, "ok"));
     expect(kept).toEqual({ ok: true });
-    expect(fs.readlinkSync(path.join(root, "ok", "python", "bin", "python3"))).toBe("python3.12");
-    expect(fs.readlinkSync(path.join(root, "ok", "python", "share", "alias"))).toBe("../bin/python3.12");
+    const linked = (file: string) => fs.readlinkSync(file).replace(/\\/g, "/");
+    expect(linked(path.join(root, "ok", "python", "bin", "python3"))).toBe("python3.12");
+    expect(linked(path.join(root, "ok", "python", "share", "alias"))).toBe("../bin/python3.12");
     const escaped = extractPythonArchive(gzipSync(tarLink("python/bin/escape", "../../../outside")), path.join(root, "no"));
     expect(escaped.ok).toBe(false);
     expect(fs.existsSync(path.join(root, "no"))).toBe(false);
@@ -267,7 +366,7 @@ describe("character voice runtime card", () => {
 describe("installed character voice python", () => {
   it("launches the helper with the installed interpreter and base models", async () => {
     const root = tempDir();
-    const python = path.join(root, "python", "bin", "python3");
+    const python = path.join(root, rvcPythonRelative(process.platform));
     fs.mkdirSync(path.dirname(python), { recursive: true });
     fs.writeFileSync(python, "py");
     fs.mkdirSync(path.join(root, "base-models", "hubert"), { recursive: true });
@@ -277,7 +376,7 @@ describe("installed character voice python", () => {
       variant: "cpu",
       device: "cpu",
       pythonSha256: "a".repeat(64),
-      lock: "lock-linux-x64-cpu.txt",
+      lock: cpuLockName(process.platform),
       lockSha256: "b".repeat(64),
       baseModels: "missing",
       note: "",
@@ -307,6 +406,12 @@ describe("installed character voice python", () => {
     helper.close();
   });
 });
+
+function cpuLockName(platform: NodeJS.Platform): string {
+  if (platform === "win32") return "lock-win-x64-cpu.txt";
+  if (platform === "darwin") return "lock-mac-arm64-cpu.txt";
+  return "lock-linux-x64-cpu.txt";
+}
 
 function hw(platform: NodeJS.Platform, arch: string, nvidia: boolean, amd: boolean): RvcHardware {
   return { platform, arch, nvidia, amd };

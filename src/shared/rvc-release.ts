@@ -413,15 +413,25 @@ function gpuNoteFor(caps: number[], nodes: KfdGpu[], nvidia: boolean, amd: boole
   return "";
 }
 
+/** A running engine's device, without the `auto` preference. `cuda:0` is `cuda`. */
+export type RvcDeviceFamily = "cpu" | "cuda" | "rocm" | "mps";
+
+export function characterDeviceFamily(device: string): RvcDeviceFamily {
+  if (device === "cuda" || device.startsWith("cuda")) return "cuda";
+  if (device === "rocm" || device.startsWith("rocm")) return "rocm";
+  if (device === "mps") return "mps";
+  return "cpu";
+}
+
 export function loadHintForDevice(device: string): string {
-  if (device === "cuda" || device === "rocm" || device === "mps" || device.startsWith("cuda") || device.startsWith("rocm")) return RVC_GPU_LOAD_HINT;
   if (!device) return "";
-  return RVC_CPU_LOAD_HINT;
+  return characterDeviceFamily(device) === "cpu" ? RVC_CPU_LOAD_HINT : RVC_GPU_LOAD_HINT;
 }
 
 export function readyDeviceLabel(device: string): string {
-  if (device === "cuda" || device.startsWith("cuda")) return "Ready — running on an NVIDIA GPU.";
-  if (device === "rocm" || device.startsWith("rocm")) return "Ready — running on an AMD GPU.";
-  if (device === "mps") return "Ready — running on an Apple GPU.";
+  const family = characterDeviceFamily(device);
+  if (family === "cuda") return "Ready — running on an NVIDIA GPU.";
+  if (family === "rocm") return "Ready — running on an AMD GPU.";
+  if (family === "mps") return "Ready — running on an Apple GPU.";
   return "Ready — running on CPU.";
 }

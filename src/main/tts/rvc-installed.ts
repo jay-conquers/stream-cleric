@@ -11,16 +11,26 @@ import path from "node:path";
 import { electronUserDataDir } from "../../shared/paths";
 import { chmodPrivate } from "../../shared/private-mode";
 import { jsonObject, parseJsonOrNull } from "../../shared/record";
-import { RVC_BASE_MODELS, type RvcFilePin, type RvcVariantId } from "../../shared/rvc-release";
+import { RVC_BASE_MODELS, characterDeviceFamily, type RvcDeviceFamily, type RvcFilePin, type RvcVariantId } from "../../shared/rvc-release";
+
+/** Size and mtime recorded when the sha256 was last verified. view() does not hash. */
+export interface RvcBaseFileRecord {
+  dest: string;
+  sha256: string;
+  bytes: number;
+  mtimeMs: number;
+}
 
 export interface RvcMarker {
   version: 1;
   variant: RvcVariantId;
-  device: string;
+  device: RvcDeviceFamily;
   pythonSha256: string;
   lock: string;
   lockSha256: string;
   baseModels: "pinned" | "folder" | "missing";
+  /** Empty on an install from before fingerprints were stored. */
+  baseFiles: RvcBaseFileRecord[];
   note: string;
 }
 
@@ -63,15 +73,34 @@ export function readInstalledRvc(root: string, platform: NodeJS.Platform = proce
 }
 
 export function baseModelsReady(root: string, pins: readonly RvcFilePin[] = RVC_BASE_MODELS): boolean {
-  return pins.every((pin) => {
-    if (!pin.dest) return false;
-    try {
-      const stat = fs.lstatSync(path.join(root, "base-models", pin.dest));
-      return stat.isFile() && stat.size === pin.bytes;
-    } catch {
-      return false;
-    }
+  return pins.every((pin) => sizedBaseFile(root, pin));
+}
+
+/** Fingerprint the files just verified. Call this only after the sha256 check. */
+export function recordBaseFiles(root: string, pins: readonly RvcFilePin[]): RvcBaseFileRecord[] {
+  return pins.map((pin) => {
+    const stat = fs.lstatSync(path.join(root, "base-models", pin.dest));
+    return { dest: pin.dest, sha256: pin.sha256, bytes: stat.size, mtimeMs: Math.round(stat.mtimeMs) };
   });
+}
+
+/**
+ * Cheap check for view(). A stored fingerprint must still match size and mtime.
+ * An install with no fingerprints falls back to the size check. This does not hash.
+ */
+export function baseModelsFresh(root: string, marker: RvcMarker, pins: readonly RvcFilePin[] = RVC_BASE_MODELS): boolean {
+  if (marker.baseModels === "missing") return false;
+  if (marker.baseFiles.length === 0) return baseModelsReady(root, pins);
+  return pins.every((pin) => {
+    const record = marker.baseFiles.find((row) => row.dest === pin.dest);
+    if (!record || record.sha256 !== pin.sha256 || record.bytes !== pin.bytes) return false;
+    const stat = statBaseFile(root, pin.dest);
+    return stat !== null && stat.size === record.bytes && Math.round(stat.mtimeMs) === record.mtimeMs;
+  });
+}
+
+export function baseModelsNeedRepair(root: string, marker: RvcMarker, pins: readonly RvcFilePin[] = RVC_BASE_MODELS): boolean {
+  return marker.baseModels !== "missing" && !baseModelsFresh(root, marker, pins);
 }
 
 export function writeMarker(root: string, marker: RvcMarker): void {
@@ -93,12 +122,22 @@ export function hashFile(file: string): Promise<string> {
 
 export function pathsOverlap(left: string, right: string): boolean {
   if (!left || !right) return false;
-  const a = path.resolve(left);
-  const b = path.resolve(right);
+  const a = canonicalPath(left);
+  const b = canonicalPath(right);
   const rel = path.relative(a, b);
   const back = path.relative(b, a);
   const inside = (value: string) => value === "" || (!value.startsWith("..") && !path.isAbsolute(value));
   return inside(rel) || inside(back);
+}
+
+function canonicalPath(value: string): string {
+  const resolved = path.resolve(value);
+  try {
+    if (fs.existsSync(resolved)) return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+  return resolved;
 }
 
 function readMarker(file: string): RvcMarker | null {
@@ -114,16 +153,51 @@ function readMarker(file: string): RvcMarker | null {
   if (!/^[a-f0-9]{64}$/.test(row.pythonSha256) || typeof row.lockSha256 !== "string" || !/^[a-f0-9]{64}$/.test(row.lockSha256)) return null;
   if (row.baseModels !== "pinned" && row.baseModels !== "folder" && row.baseModels !== "missing") return null;
   if (!/^[a-z0-9.-]+$/.test(row.lock)) return null;
+  const baseFiles = readBaseFiles(row.baseFiles);
+  if (!baseFiles) return null;
   return {
     version: 1,
     variant: row.variant,
-    device: row.device,
+    device: characterDeviceFamily(row.device),
     pythonSha256: row.pythonSha256,
     lock: row.lock,
     lockSha256: row.lockSha256,
     baseModels: row.baseModels,
+    baseFiles,
     note: typeof row.note === "string" ? row.note : "",
   };
+}
+
+function readBaseFiles(value: unknown): RvcBaseFileRecord[] | null {
+  if (value == null) return [];
+  if (!Array.isArray(value)) return null;
+  const rows: RvcBaseFileRecord[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") return null;
+    const row = item as Record<string, unknown>;
+    if (typeof row.dest !== "string" || !row.dest || row.dest.includes("..") || row.dest.includes("\\") || row.dest.startsWith("/")) return null;
+    if (typeof row.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(row.sha256)) return null;
+    if (typeof row.bytes !== "number" || !Number.isInteger(row.bytes) || row.bytes < 0) return null;
+    if (typeof row.mtimeMs !== "number" || !Number.isInteger(row.mtimeMs) || row.mtimeMs < 0) return null;
+    rows.push({ dest: row.dest, sha256: row.sha256, bytes: row.bytes, mtimeMs: row.mtimeMs });
+  }
+  return rows;
+}
+
+function sizedBaseFile(root: string, pin: RvcFilePin): boolean {
+  if (!pin.dest) return false;
+  const stat = statBaseFile(root, pin.dest);
+  return stat !== null && stat.size === pin.bytes;
+}
+
+function statBaseFile(root: string, dest: string): fs.Stats | null {
+  try {
+    const stat = fs.lstatSync(path.join(root, "base-models", dest));
+    if (!stat.isFile() || stat.isSymbolicLink()) return null;
+    return stat;
+  } catch {
+    return null;
+  }
 }
 
 function fileInside(root: string, file: string): boolean {
