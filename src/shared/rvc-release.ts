@@ -131,11 +131,45 @@ export const RVC_VARIANTS: Record<RvcPlatformKey, Partial<Record<RvcVariantId, R
 
 export const RVC_TRITON_SHA256 = "73d435248c3a207fec6f5a7a2aba631c7079a61230ce4aaa8cde02e800024b47";
 
+/**
+ * Discrete GPUs the pinned ROCm 7.2 Radeon wheel can target.
+ * From AMD's ROCm 7.2 Radeon Linux matrix (gfx1201, gfx1200, gfx1100, gfx1101)
+ * plus gfx1030, which the ROCm 7.2 Linux GPU table lists for the PRO W6800 and V620.
+ * gfx1102 (RX 7600) is not on that matrix. Integrated Ryzen graphics are not either.
+ * Instinct parts are on the ROCm matrix, but this pin is the Radeon wheel, so they stay off the auto list.
+ */
+export const RVC_ROCM72_GFX = ["gfx1201", "gfx1200", "gfx1100", "gfx1101", "gfx1030"] as const;
+
+/**
+ * PyTorch 2.7.1 CUDA 12.8 wheels are built for 7.5, 8.0, 8.6, 9.0, 10.0, and 12.0+PTX
+ * (`pytorch` v2.7.1 `.ci/manywheel/build_cuda.sh`). Same-major cubins cover 8.9 (Ada) and 8.7.
+ * Anything below 7.5 (Volta, Pascal, Maxwell) is not in that build.
+ */
+export const RVC_CUDA_MIN_CAPABILITY = 7.5;
+
+/** KFD gfx versions that are Ryzen integrated graphics, not a discrete card. */
+const RVC_AMD_IGPU_GFX = new Set([
+  "gfx1036",
+  "gfx1103",
+  "gfx1150",
+  "gfx1151",
+  "gfx1152",
+  "gfx1153",
+  "gfx1154",
+]);
+
+export const RVC_GPU_LOAD_HINT = "Uses your graphics card while converting voices, which may affect game or stream performance.";
+export const RVC_CPU_LOAD_HINT = "No supported GPU, so voices convert on the CPU. This uses a lot of CPU while speaking and can affect your game or stream.";
+
 export interface RvcHardware {
   platform: NodeJS.Platform;
   arch: string;
+  /** A NVIDIA GPU whose compute capability the cu128 wheel includes. */
   nvidia: boolean;
+  /** A discrete AMD GPU whose gfx target the ROCm 7.2 wheel includes. */
   amd: boolean;
+  /** Why auto did not pick a GPU that is present. Empty when there is nothing to add. */
+  gpuNote?: string;
 }
 
 export interface RvcChoice {
@@ -145,6 +179,8 @@ export interface RvcChoice {
   /** What the helper is asked to use. cpu when the person forced CPU on a Mac. */
   device: "cpu" | "cuda" | "rocm" | "mps";
   note: string;
+  /** One muted line about CPU or GPU cost. */
+  loadHint: string;
   choices: CharacterRuntimeChoice[];
   plan: CharacterRuntimeDownload[];
 }
@@ -224,8 +260,9 @@ export function chooseRvcInstall(hardware: RvcHardware, preference: CharacterDev
   const cpu = table.cpu;
   if (!cpu) return { ok: false, reason: rvcUnsupportedReason(hardware.platform, hardware.arch) };
   const wanted = preference === "auto" ? autoVariant(key, hardware) : preference;
-  const picked = resolveVariant(cpu, table, key, wanted);
-  const device = picked.note
+  const picked = resolveVariant(cpu, table, key, wanted, hardware);
+  const fellBack = picked.installCpu;
+  const device = fellBack
     ? "cpu"
     : picked.pin.device === "cuda" || picked.pin.device === "rocm"
       ? picked.pin.device
@@ -238,6 +275,7 @@ export function chooseRvcInstall(hardware: RvcHardware, preference: CharacterDev
     variant: picked.pin,
     device,
     note: picked.note,
+    loadHint: loadHintFor(device, preference, hardware),
     choices,
     plan: rvcPlan(key, picked.pin, true),
   };
@@ -266,20 +304,119 @@ function resolveVariant(
   table: Partial<Record<RvcVariantId, RvcVariantPin>>,
   key: RvcPlatformKey,
   wanted: "cpu" | "cuda" | "rocm" | "mps",
-): { pin: RvcVariantPin; note: string } {
+  hardware: RvcHardware,
+): { pin: RvcVariantPin; note: string; installCpu: boolean } {
   if (wanted === "cpu") {
-    return { pin: cpu, note: key === "mac-arm64" ? "The Apple GPU will not be used. The engine runs on CPU." : "" };
+    const note = key === "mac-arm64"
+      ? "The Apple GPU will not be used. The engine runs on CPU."
+      : hardware.gpuNote ?? "";
+    return { pin: cpu, note, installCpu: true };
   }
   if (wanted === "cuda") {
-    if (table.cu128) return { pin: table.cu128, note: "" };
-    return { pin: cpu, note: "This computer does not have an NVIDIA build, so the CPU engine will be installed." };
+    if (!table.cu128) return { pin: cpu, note: "This computer does not have an NVIDIA build, so the CPU engine will be installed.", installCpu: true };
+    if (!hardware.nvidia) return { pin: table.cu128, note: "This NVIDIA card is not supported by that engine. The download is large and may still run on the CPU.", installCpu: false };
+    return { pin: table.cu128, note: "", installCpu: false };
   }
   if (wanted === "rocm") {
-    if (table.rocm) return { pin: table.rocm, note: "" };
-    return { pin: cpu, note: "AMD GPU engines install on Linux only, so the CPU engine will be installed." };
+    if (!table.rocm) return { pin: cpu, note: "AMD GPU engines install on Linux only, so the CPU engine will be installed.", installCpu: true };
+    if (!hardware.amd) return { pin: table.rocm, note: "This AMD graphics chip is not supported by that engine. The download is large and may still run on the CPU.", installCpu: false };
+    return { pin: table.rocm, note: "", installCpu: false };
   }
-  if (key === "mac-arm64") return { pin: cpu, note: "" };
-  return { pin: cpu, note: "Apple GPU engines install on Apple Silicon only, so the CPU engine will be installed." };
+  if (key === "mac-arm64") return { pin: cpu, note: "", installCpu: false };
+  return { pin: cpu, note: "Apple GPU engines install on Apple Silicon only, so the CPU engine will be installed.", installCpu: true };
+}
+
+function loadHintFor(device: "cpu" | "cuda" | "rocm" | "mps", preference: CharacterDevice, hardware: RvcHardware): string {
+  if (device === "cuda" || device === "rocm" || device === "mps") return RVC_GPU_LOAD_HINT;
+  if (preference === "cpu" && (hardware.nvidia || hardware.amd)) {
+    return "Voices convert on the CPU. This uses a lot of CPU while speaking and can affect your game or stream.";
+  }
+  return RVC_CPU_LOAD_HINT;
+}
+
+/** Decode a KFD `gfx_target_version` into `gfx1201` form. Zero is not a GPU. */
+export function gfxNameFromKfd(version: number): string | null {
+  if (!Number.isInteger(version) || version <= 0) return null;
+  const major = Math.floor(version / 10000);
+  const minor = Math.floor(version / 100) % 100;
+  const step = version % 100;
+  if (major <= 0 || minor > 15 || step > 15) return null;
+  return `gfx${major}${minor.toString(16)}${step.toString(16)}`;
+}
+
+export function cudaCapabilitySupported(capability: number): boolean {
+  return Number.isFinite(capability) && capability + 1e-9 >= RVC_CUDA_MIN_CAPABILITY;
+}
+
+/**
+ * Read nvidia-smi CSV (`compute_cap,name`) and KFD topology property files.
+ * Integrated graphics and unsupported chips do not count as a GPU engine.
+ */
+export function describeGpuProbe(nvidiaCsv: string | null, kfdNodes: readonly string[]): { nvidia: boolean; amd: boolean; gpuNote: string } {
+  const caps = parseNvidiaCaps(nvidiaCsv);
+  const nodes = kfdNodes.map(classifyKfdNode).filter((node): node is KfdGpu => node !== null);
+  const nvidia = caps.some((cap) => cudaCapabilitySupported(cap));
+  const amd = nodes.some((node) => node.kind === "supported");
+  return { nvidia, amd, gpuNote: gpuNoteFor(caps, nodes, nvidia, amd) };
+}
+
+interface KfdGpu {
+  kind: "supported" | "integrated" | "unsupported";
+  gfx: string;
+}
+
+function classifyKfdNode(text: string): KfdGpu | null {
+  const fields = kfdFields(text);
+  const simd = fields.simd_count ?? 0;
+  const gfxVersion = fields.gfx_target_version ?? 0;
+  if (simd <= 0 || gfxVersion <= 0) return null;
+  const gfx = gfxNameFromKfd(gfxVersion);
+  if (!gfx) return null;
+  const cores = fields.cpu_cores_count ?? 0;
+  if (cores > 0 || RVC_AMD_IGPU_GFX.has(gfx)) return { kind: "integrated", gfx };
+  if ((RVC_ROCM72_GFX as readonly string[]).includes(gfx)) return { kind: "supported", gfx };
+  return { kind: "unsupported", gfx };
+}
+
+function kfdFields(text: string): Record<string, number> {
+  const fields: Record<string, number> = {};
+  for (const line of text.split("\n")) {
+    const parts = line.trim().split(/\s+/);
+    if (parts.length < 2) continue;
+    const value = Number(parts[1]);
+    if (Number.isFinite(value)) fields[parts[0] ?? ""] = value;
+  }
+  return fields;
+}
+
+function parseNvidiaCaps(text: string | null): number[] {
+  if (!text) return [];
+  const caps: number[] = [];
+  for (const line of text.split("\n")) {
+    const cell = line.split(",")[0]?.trim() ?? "";
+    if (!cell || cell.toLowerCase() === "[n/a]" || cell.toLowerCase() === "n/a") continue;
+    const value = Number(cell);
+    if (Number.isFinite(value)) caps.push(value);
+  }
+  return caps;
+}
+
+function gpuNoteFor(caps: number[], nodes: KfdGpu[], nvidia: boolean, amd: boolean): string {
+  if (nvidia || amd) return "";
+  const oldNvidia = caps.some((cap) => !cudaCapabilitySupported(cap));
+  const integrated = nodes.some((node) => node.kind === "integrated");
+  const unsupported = nodes.some((node) => node.kind === "unsupported");
+  if (integrated && !unsupported && !oldNvidia) return "The AMD graphics here are integrated, so the CPU engine will be installed.";
+  if (oldNvidia && !unsupported && !integrated) return "This NVIDIA card is older than the engine supports, so the CPU engine will be installed.";
+  if (unsupported && !oldNvidia && !integrated) return "This AMD graphics card is not supported by the ROCm 7.2 engine, so the CPU engine will be installed.";
+  if (oldNvidia || unsupported || integrated) return "No supported GPU was found, so the CPU engine will be installed.";
+  return "";
+}
+
+export function loadHintForDevice(device: string): string {
+  if (device === "cuda" || device === "rocm" || device === "mps" || device.startsWith("cuda") || device.startsWith("rocm")) return RVC_GPU_LOAD_HINT;
+  if (!device) return "";
+  return RVC_CPU_LOAD_HINT;
 }
 
 export function readyDeviceLabel(device: string): string {

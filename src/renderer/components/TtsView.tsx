@@ -665,7 +665,8 @@ function CharacterVoiceList({
       {runtime?.unavailable ? <p className="form-note">{runtime.unavailable}</p> : (
         <>
           {runtime?.message ? <p className="form-note" data-testid="character-runtime-message">{runtime.message}{percent !== null ? ` ${percent}%` : ""}</p> : null}
-          {runtime?.note ? <p className="form-note">{runtime.note}</p> : null}
+          {runtime?.installed && runtime.loadHint ? <p className="form-note" data-testid="character-runtime-load">{runtime.loadHint}</p> : null}
+          {runtime?.installed && runtime.note ? <p className="form-note">{runtime.note}</p> : null}
           {working ? (
             <button type="button" className="ghost" data-testid="character-runtime-cancel" onClick={() => void run(() => api()!.characterVoice("cancel-install"))}>Cancel</button>
           ) : runtime?.installed ? (
@@ -688,6 +689,8 @@ function CharacterVoiceList({
               <summary>Set up character voices</summary>
               <p className="form-note">Character voices are off until set up. The download is the voice engine and two generic base models. Stream Cleric does not download character voices.</p>
               <CharacterRuntimePlan runtime={runtime} />
+              {runtime?.note ? <p className="form-note">{runtime.note}</p> : null}
+              {runtime?.loadHint ? <p className="form-note" data-testid="character-runtime-load">{runtime.loadHint}</p> : null}
               {runtime?.choices && runtime.choices.length > 1 ? (
                 <label>
                   Engine

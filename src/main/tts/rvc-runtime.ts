@@ -19,6 +19,8 @@ import {
   RVC_PYTHON,
   type RvcPlatformKey,
   chooseRvcInstall,
+  describeGpuProbe,
+  loadHintForDevice,
   readyDeviceLabel,
   rvcPlanBytes,
   type RvcChoice,
@@ -139,6 +141,7 @@ export class RvcRuntime {
         installed: true,
         baseModels: baseModelsReady(this.dir(), this.baseModels) ? "ready" : "missing",
         note: [found.marker.note, drift].filter(Boolean).join(" "),
+        loadHint: loadHintForDevice(found.marker.device),
         plan: baseModelsReady(this.dir(), this.baseModels) ? [] : this.basePlan(),
       });
     }
@@ -484,6 +487,7 @@ export class RvcRuntime {
       received: patch.received ?? 0,
       total: patch.total ?? 0,
       note: patch.note ?? (choice.ok ? choice.note : ""),
+      loadHint: patch.loadHint ?? (choice.ok ? choice.loadHint : ""),
       choices: choice.ok ? choice.choices : [],
     };
   }
@@ -567,7 +571,8 @@ export function extractPythonArchive(bytes: Uint8Array, destDir: string): { ok: 
 }
 
 export function detectRvcHardware(platform: NodeJS.Platform = process.platform, arch: string = process.arch): RvcHardware {
-  return { platform, arch, nvidia: nvidiaPresent(), amd: amdGpuPresent() };
+  const facts = describeGpuProbe(queryNvidia(), readKfdNodes());
+  return { platform, arch, ...facts };
 }
 
 export function spawnRvcCommand(
@@ -782,34 +787,34 @@ function commandEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   return env;
 }
 
-function nvidiaPresent(): boolean {
-  const result = spawnSync("nvidia-smi", ["-L"], { timeout: 1500, windowsHide: true, stdio: "ignore" });
-  return result.status === 0;
+function queryNvidia(): string | null {
+  const result = spawnSync("nvidia-smi", ["--query-gpu=compute_cap,name", "--format=csv,noheader"], {
+    timeout: 1500,
+    windowsHide: true,
+    encoding: "utf8",
+  });
+  if (result.status !== 0 || typeof result.stdout !== "string") return null;
+  return result.stdout;
 }
 
-function amdGpuPresent(): boolean {
-  const root = "/sys/class/drm";
+function readKfdNodes(): string[] {
+  const root = "/sys/class/kfd/kfd/topology/nodes";
   let names: string[] = [];
   try {
     names = fs.readdirSync(root);
   } catch {
-    return false;
+    return [];
   }
+  const nodes: string[] = [];
   for (const name of names) {
-    if (!/^card\d+$/.test(name)) continue;
-    const vendor = readTrim(path.join(root, name, "device", "vendor"));
-    const klass = readTrim(path.join(root, name, "device", "class"));
-    if (vendor === "0x1002" && (klass.startsWith("0x0300") || klass.startsWith("0x0380"))) return true;
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      nodes.push(fs.readFileSync(path.join(root, name, "properties"), "utf8"));
+    } catch {
+      // A node without a properties file is ignored.
+    }
   }
-  return false;
-}
-
-function readTrim(file: string): string {
-  try {
-    return fs.readFileSync(file, "utf8").trim().toLowerCase();
-  } catch {
-    return "";
-  }
+  return nodes;
 }
 
 const OFFLINE = "Could not download the voice engine. Check the connection and try again. Nothing was installed.";

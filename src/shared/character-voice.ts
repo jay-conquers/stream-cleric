@@ -69,6 +69,8 @@ export interface CharacterVoicesPanel {
     received?: number;
     total?: number;
     note?: string;
+    /** One short line about CPU or GPU cost. Not a dialog. */
+    loadHint?: string;
     choices?: CharacterRuntimeChoice[];
   };
   voices: CharacterVoiceView[];

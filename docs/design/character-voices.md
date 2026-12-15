@@ -30,6 +30,15 @@ Recorded 2026-12-15. These are the installer pins. Phase 0 has still not measure
 - The other packages are hash-pinned for each OS and variant in `helper/rvc/locks/`. The confirmation list uses the sum of one CPython 3.12 wheel per locked package, taken from the package index file sizes. Those sums are measured. They are not estimates.
 - Base models come from Hugging Face `lj1995/VoiceConversionWebUI` at commit `e6d0c1a17da07c33557852f9dfa2bd44cc75737d`: HuBERT `config.json`, `preprocessor_config.json`, and `pytorch_model.bin`, plus `rmvpe.pt`.
 
+## Resource note
+
+Show one of these lines, in the same muted note style as the rest of the Speech page. Not a dialog, and not more than once on the setup card.
+
+- GPU engine: Uses your graphics card while converting voices, which may affect game or stream performance.
+- CPU engine: No supported GPU, so voices convert on the CPU. This uses a lot of CPU while speaking and can affect your game or stream.
+
+Auto uses NVIDIA only when `nvidia-smi` reports compute capability 7.5 or higher. That is the floor of the PyTorch 2.7.1 CUDA 12.8 build (7.5, 8.0, 8.6, 9.0, 10.0, and 12.0+PTX; Ada 8.9 is covered by the 8.x cubin). Auto uses AMD only for a discrete GPU whose KFD `gfx_target_version` is gfx1201, gfx1200, gfx1100, gfx1101, or gfx1030. gfx1102 is not on the ROCm 7.2 Radeon matrix. Ryzen integrated graphics, including gfx1036 on the 9800X3D, stay on the CPU engine. Picking a GPU the detection does not support still offers that download, with one caution line first.
+
 A real install still has to be run on Jay's machines. CI never downloads Python, PyTorch, or the base models.
 
 ## PR 2 helper choice

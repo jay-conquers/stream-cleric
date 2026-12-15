@@ -12,10 +12,16 @@ import { TtsView } from "../src/renderer/components/TtsView";
 import {
   RVC_BASE_MODEL_LICENSE_TODO,
   RVC_BASE_MODELS,
+  RVC_CPU_LOAD_HINT,
+  RVC_CUDA_MIN_CAPABILITY,
+  RVC_GPU_LOAD_HINT,
   RVC_PYTHON,
+  RVC_ROCM72_GFX,
   RVC_TRITON_SHA256,
   RVC_VARIANTS,
   chooseRvcInstall,
+  describeGpuProbe,
+  gfxNameFromKfd,
   type RvcFilePin,
   type RvcHardware,
 } from "../src/shared/rvc-release";
@@ -70,6 +76,44 @@ describe("character voice runtime choice", () => {
     expect(fs.readFileSync("helper/rvc/locks/lock-linux-x64-rocm.txt", "utf8")).toContain(RVC_TRITON_SHA256);
     expect(RVC_PYTHON["linux-x64"].bytes).toBe(31012386);
     expect(RVC_BASE_MODELS.map((pin) => pin.bytes)).toEqual([1492, 225, 189206711, 181184272]);
+    expect([...RVC_ROCM72_GFX]).toEqual(["gfx1201", "gfx1200", "gfx1100", "gfx1101", "gfx1030"]);
+    expect(RVC_CUDA_MIN_CAPABILITY).toBe(7.5);
+    expect(gfxNameFromKfd(120001)).toBe("gfx1201");
+    expect(gfxNameFromKfd(100306)).toBe("gfx1036");
+    expect(gfxNameFromKfd(0)).toBeNull();
+  });
+
+  it("reads fake KFD and nvidia-smi output before choosing an engine", () => {
+    const igpu = kfdNode({ cores: 0, simd: 4, gfx: 100306 });
+    const dgpu = kfdNode({ cores: 0, simd: 256, gfx: 120001 });
+    const cpu = kfdNode({ cores: 16, simd: 0, gfx: 0 });
+    const both = describeGpuProbe(null, [cpu, igpu, dgpu]);
+    expect(both).toMatchObject({ nvidia: false, amd: true, gpuNote: "" });
+    expect(chooseRvcInstall(box(both), "auto")).toMatchObject({ ok: true, variant: { id: "rocm" }, device: "rocm" });
+
+    const onlyIntegrated = describeGpuProbe(null, [cpu, igpu]);
+    expect(onlyIntegrated.amd).toBe(false);
+    const integratedChoice = chooseRvcInstall(box(onlyIntegrated), "auto");
+    expect(integratedChoice).toMatchObject({ ok: true, variant: { id: "cpu" }, device: "cpu" });
+    if (integratedChoice.ok) expect(integratedChoice.note).toMatch(/integrated/);
+
+    const unsupportedAmd = describeGpuProbe(null, [kfdNode({ cores: 0, simd: 64, gfx: 110002 })]);
+    const unsupportedAmdChoice = chooseRvcInstall(box(unsupportedAmd), "auto");
+    expect(unsupportedAmdChoice).toMatchObject({ ok: true, variant: { id: "cpu" } });
+    if (unsupportedAmdChoice.ok) expect(unsupportedAmdChoice.note).toMatch(/not supported/);
+
+    const oldNvidia = describeGpuProbe("6.1, NVIDIA GeForce GTX 1080\n", []);
+    const oldChoice = chooseRvcInstall(box(oldNvidia), "auto");
+    expect(oldChoice).toMatchObject({ ok: true, variant: { id: "cpu" }, device: "cpu" });
+    if (oldChoice.ok) expect(oldChoice.note).toMatch(/older/);
+
+    const turing = describeGpuProbe("7.5, NVIDIA GeForce RTX 2080\n8.9, NVIDIA GeForce RTX 4090\n", [igpu]);
+    expect(turing.nvidia).toBe(true);
+    expect(chooseRvcInstall(box(turing), "auto")).toMatchObject({ ok: true, variant: { id: "cu128" }, device: "cuda", loadHint: RVC_GPU_LOAD_HINT });
+
+    const manual = chooseRvcInstall(box(oldNvidia), "cuda");
+    expect(manual).toMatchObject({ ok: true, variant: { id: "cu128" }, device: "cuda" });
+    if (manual.ok) expect(manual.note).toMatch(/download is large/);
   });
 });
 
@@ -199,6 +243,7 @@ describe("character voice runtime card", () => {
       installed: false,
       baseModels: "missing",
       plan: [{ label: "Python 3.12.16", source: "https://example.test/python.tar.gz", bytes: 12 }],
+      loadHint: RVC_CPU_LOAD_HINT,
       choices: [{ id: "auto", label: "This computer" }, { id: "cpu", label: "CPU" }],
     });
     const html = renderToStaticMarkup(createElement(TtsView, { panel }));
@@ -207,7 +252,10 @@ describe("character voice runtime card", () => {
     expect(html).toContain("I already have the base models");
     expect(html).toContain("12 bytes");
     expect(html).toContain("https://example.test/python.tar.gz");
+    expect(html).toContain(RVC_CPU_LOAD_HINT);
     expect(html).not.toContain("Hear it");
+    const voices = html.slice(html.indexOf('data-testid="character-voices"'));
+    expect(voices).not.toContain('class="banner"');
     const blocked = renderToStaticMarkup(createElement(TtsView, {
       panel: speechPanel({ phase: "idle", message: "", device: "", sizeMb: 0, unavailable: "Character voices need an Apple Silicon Mac.", installed: false, plan: [] }),
     }));
@@ -262,6 +310,14 @@ describe("installed character voice python", () => {
 
 function hw(platform: NodeJS.Platform, arch: string, nvidia: boolean, amd: boolean): RvcHardware {
   return { platform, arch, nvidia, amd };
+}
+
+function box(facts: { nvidia: boolean; amd: boolean; gpuNote: string }): RvcHardware {
+  return { platform: "linux", arch: "x64", ...facts };
+}
+
+function kfdNode(node: { cores: number; simd: number; gfx: number }): string {
+  return `cpu_cores_count ${node.cores}\nsimd_count ${node.simd}\ngfx_target_version ${node.gfx}\n`;
 }
 
 function tempDir(): string {
