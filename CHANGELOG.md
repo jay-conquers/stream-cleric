@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.32.0
+
+Dec 15, 2026. The desk opens on a dashboard, Twitch moderation covers warnings through blocked terms, Rumble is a read-only platform, and Ask can be more than one persona.
+
+- Dashboard is the landing tab. Chat stays in the column on the right. Tonight shows how long you have been live, viewers on each platform, and how many messages this session, with toggles for Run actions and All alerts. Go-live readiness lists each platform and a short checklist, and can send a test alert. It folds to a summary while you are live. Stream info cards edit the title and category in place. Quick actions, a recent-events feed, and a quick poll sit on the same page. The poll uses the same `!a` and `!b` votes as Polls. A first-run guide shows only while the desk is still untouched. Edit layout reorders the panels and hides the ones you do not want. That order is `settings.dashboardLayout`. Hiding the Dashboard tab makes the desk open on Chat.
+- OBS stream health shows bitrate, dropped frames, and how long the stream has been going, and stays blank while OBS is disconnected. A Hype Train shows its level, and Tonight calls out a new all-time record. Mod attention shows the newest lines from the private mod log. None of that mod data goes to an overlay.
+- Bot → Moderation can warn a Twitch chatter, and a reason is required. It can work the unban-request queue, change chat settings and Shield Mode, and add or remove blocked terms. The blocked-terms list is only the terms Twitch does not mark private. These controls stay in the window. YouTube and Kick moderation are unchanged. AutoMod settings are not in this release.
+- Rumble is read-only. Turn it on, then paste the Live Stream API URL from rumble.com/account/livestream-api into Settings → Accounts → Rumble. Chat, follows, subscriptions, gifted subs, and paid rants come in on the same poll. Stream Cleric does not post in Rumble chat, and a Rumble alert does not send its thank-you into Twitch chat. The dashboard card shows the Rumble title and category and says they cannot be edited here. The poll stays on https://rumble.com, or a subdomain, follows at most two redirects, and reads at most 4 MB.
+- Ask can hold more than one persona. `!ask <name> <question>` uses that persona, including its own Piper voice when one is set. An empty voice uses the Speech page voice. A first word that is not a saved name is the start of the question, answered by the default persona. `!ask` with no question lists the names and does not call the model. `!askjeeves` still reaches the persona named Jeeves, or the default persona if that name is gone. Shared memory is off until you turn it on. `ask.json` is version 2. An older Stream Cleric cannot read that file. Back it up before you downgrade.
+- Ask waits 30 seconds for a built-in provider. An answer that cannot be spoken while it is still fresh is posted in chat as text, and that viewer's cooldown stays. The question sent to the model starts with the viewer's name, as a label only. When nothing is already speaking or queued, Ask speaks the question intro right away, in that persona's voice, and the answer follows without repeating it.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.32.0`. An Intel Mac build is not produced.
+
 ## 0.31.1
 
 Dec 14, 2026. A security and hardening release: the portal's extras belong to the owner, every portal session can be signed out at once, and failures say less about the inside of the app.
