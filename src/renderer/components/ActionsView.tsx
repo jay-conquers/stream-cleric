@@ -298,7 +298,7 @@ function RuleEditor({
       <fieldset>
         <legend>Platforms</legend>
         <p className="count">Blank means every platform.</p>
-        {(["twitch", "youtube", "kick"] as const).map((id) => (
+        {(["twitch", "youtube", "kick", "rumble"] as const).map((id) => (
           <CheckRow
             key={id}
             checked={rule.platforms.includes(id)}
@@ -307,7 +307,7 @@ function RuleEditor({
               platforms: checked ? [...rule.platforms, id] : rule.platforms.filter((item) => item !== id),
             })}
           >
-            {id === "twitch" ? "Twitch" : id === "youtube" ? "YouTube" : "Kick"}
+            {id === "twitch" ? "Twitch" : id === "youtube" ? "YouTube" : id === "kick" ? "Kick" : "Rumble"}
           </CheckRow>
         ))}
       </fieldset>

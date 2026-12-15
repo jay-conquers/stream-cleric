@@ -29,7 +29,7 @@ const CHAT_LIMIT_MAX = 20;
 const QUEUE_CAP_MAX = 100;
 
 const CHAT_PLATFORMS = ["twitch", "youtube", "kick"] as const;
-const PLATFORMS = ["twitch", "youtube", "kick", "donation"] as const;
+const PLATFORMS = ["twitch", "youtube", "kick", "rumble", "donation"] as const;
 const PROVIDERS = ["kofi", "fourthwall", "streamelements", "streamlabs"] as const;
 const PLACEHOLDERS = ["user", "login", "amount", "currency", "text", "count", "platform", "kind"] as const;
 export const ACTION_WEBHOOK_METHODS = ["GET", "POST", "PUT", "PATCH"] as const;

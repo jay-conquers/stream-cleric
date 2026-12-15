@@ -255,6 +255,7 @@ export function DashboardView({
         stream={stream}
         youtube={youtube}
         kick={kick}
+        rumble={{ title: status.rumble.title ?? "", categoryName: status.rumble.category ?? "" }}
         onSave={onSaveStream}
         onSearch={onSearchCategories}
       />

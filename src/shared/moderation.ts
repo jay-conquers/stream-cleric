@@ -141,6 +141,7 @@ export function moderationOffer(message: ModerationSubject, ctx: ModerationConte
   }
   if (message.platform === "youtube") return youtubeOffer(message, ctx);
   if (message.platform === "kick") return kickOffer(message, ctx);
+  if (message.platform === "rumble") return rumbleOffer();
   return twitchOffer(message, ctx);
 }
 
@@ -186,7 +187,7 @@ export function describeDeskMod(input: {
   durationSeconds: number | null;
   reason?: string;
 }): string {
-  const where = input.platform === "twitch" ? "Twitch" : input.platform === "kick" ? "Kick" : "YouTube";
+  const where = input.platform === "twitch" ? "Twitch" : input.platform === "kick" ? "Kick" : input.platform === "rumble" ? "Rumble" : "YouTube";
   const who = input.actor.trim() || "A moderator";
   const target = input.target.trim() || "a user";
   if (input.action === "delete") return `${who} deleted a message from ${target} on ${where}.`;
@@ -294,6 +295,12 @@ function kickOffer(message: ModerationSubject, ctx: ModerationContext): Moderati
       : deny("This message has no Kick user id.")
     : deny("Log in again to grant moderation:ban.");
   return { delete: deleteAction, timeout: userAction, ban: userAction, unban: userAction, warn: deny("Kick has no warnings. Use a timeout or a ban.") };
+}
+
+/** Rumble's official API is read-only: it serves chat and events but takes no actions at all. */
+function rumbleOffer(): ModerationOffer {
+  const blocked = deny("Rumble's official API is read-only, so moderation isn't available.");
+  return { delete: blocked, timeout: blocked, ban: blocked, unban: blocked, warn: blocked };
 }
 
 function youtubeOffer(message: ModerationSubject, ctx: ModerationContext): ModerationOffer {

@@ -19,6 +19,7 @@ export const PLATFORM_CATALOG: readonly PlatformCatalogEntry[] = [
   { id: "twitch", label: "Twitch", hidden: false },
   { id: "youtube", label: "YouTube", hidden: false },
   { id: "kick", label: "Kick", hidden: false },
+  { id: "rumble", label: "Rumble", hidden: false },
 ];
 
 /** Saved in settings.json. Logins and channel ids live in their own files. */

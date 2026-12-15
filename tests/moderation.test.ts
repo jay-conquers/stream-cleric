@@ -6,6 +6,7 @@ import {
   deletableMessageId,
   duplicateWarning,
   moderationOffer,
+  offerHint,
   parseModerationCommand,
   parseTimeoutDuration,
   youtubeModLogConnected,
@@ -156,6 +157,23 @@ describe("moderation offer", () => {
     expect(owner.ban.enabled).toBe(false);
     const disconnected = moderationOffer(message, ctx());
     expect(disconnected.delete.reason).toMatch(/Connect a YouTube account/);
+  });
+
+  it("denies every action on Rumble with the read-only reason", () => {
+    const message: ModerationSubject = {
+      platform: "rumble",
+      id: "rumble-1",
+      username: "Viewer",
+      displayName: "Viewer",
+      badges: [],
+    };
+    const offer = moderationOffer(message, ctx());
+    for (const action of [offer.delete, offer.timeout, offer.ban, offer.unban, offer.warn]) {
+      expect(action.enabled).toBe(false);
+      expect(action.reason).toMatch(/read-only/);
+    }
+    expect(offerHint(offer)).toMatch(/read-only/);
+    expect(describeDeskMod({ platform: "rumble", actor: "Example", target: "Viewer", action: "ban", durationSeconds: null })).toContain("on Rumble");
   });
 
   it("writes who, what, target, duration, and platform into the mod log summary", () => {

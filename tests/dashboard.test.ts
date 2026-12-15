@@ -39,13 +39,14 @@ const AUTH_OUT: AuthState = { loggedIn: false, login: null, userId: null, scopes
 const AUTH_IN: AuthState = { loggedIn: true, login: "examplechannel", userId: "123", scopes: [], missingScopes: [], clientIdSet: true };
 
 function status(
-  patch: Partial<Record<"twitch" | "youtube" | "kick", { state: string; detail: string; viewers?: number | null }>> = {},
+  patch: Partial<Record<"twitch" | "youtube" | "kick" | "rumble", { state: string; detail: string; viewers?: number | null }>> = {},
   listening = true,
 ): ConnectionStatus {
   return {
     twitch: { state: "idle", detail: "", ...patch.twitch } as ConnectionStatus["twitch"],
     youtube: { state: "idle", detail: "", ...patch.youtube } as ConnectionStatus["youtube"],
     kick: { state: "idle", detail: "", ...patch.kick } as ConnectionStatus["kick"],
+    rumble: { state: "idle", detail: "", ...patch.rumble } as ConnectionStatus["rumble"],
     overlay: overlayEndpoint(listening, "127.0.0.1", 4777),
   };
 }
@@ -90,6 +91,28 @@ describe("dashboard readiness", () => {
     expect(ready.items.map((item) => item.id)).toEqual(["youtube", "bot", "overlay", "alerts"]);
     expect(ready.anyLive).toBe(true);
     expect(readinessSummary(ready)).toContain("You're live");
+  });
+
+  it("lists Rumble when enabled and counts a live Rumble side as broadcasting", () => {
+    const ready = dashboardReadiness({
+      status: status({ rumble: { state: "live", detail: "Live on Rumble" } }),
+      auth: AUTH_OUT,
+      enabledIds: ["rumble"],
+      bot: { connected: true, status: "Bot is connected." },
+      enabledAlertCount: 1,
+    });
+    const rumble = ready.items.find((item) => item.id === "rumble");
+    expect(rumble).toMatchObject({ label: "Rumble", ok: true, detail: "Live on Rumble" });
+    expect(ready.anyLive).toBe(true);
+
+    const tonight = tonightStats({
+      status: status({ rumble: { state: "live", detail: "", viewers: 19 } }),
+      stream: null,
+      enabledIds: ["rumble"],
+    });
+    expect(tonight.platforms).toEqual([{ id: "rumble", label: "Rumble", viewers: 19, live: true }]);
+    expect(tonight.totalViewers).toBe(19);
+    expect(tonight.anyLive).toBe(true);
   });
 
   it("marks the bot check as not ready until the first snapshot lands, and alerts off as not ready", () => {

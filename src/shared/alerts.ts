@@ -31,6 +31,7 @@ export const ALERT_KINDS = [
   "charity",
   "tip",
   "kicks",
+  "rant",
   "milestone",
   "stream.online",
   "stream.offline",
@@ -82,6 +83,7 @@ export const ALERT_KIND_LABELS: Record<AlertKind, string> = {
   charity: "Charity donation",
   tip: "Tip",
   kicks: "Kick",
+  rant: "Rant",
   milestone: "Milestone",
   "stream.online": "Stream started",
   "stream.offline": "Stream ended",
@@ -114,6 +116,7 @@ export interface AlertPlatforms {
   twitch: boolean;
   youtube: boolean;
   kick: boolean;
+  rumble: boolean;
 }
 
 export interface AlertDefinition {
@@ -153,131 +156,137 @@ const DEFAULT_COPY: Record<AlertKind, { template: string; speak: string; chat: s
     template: "{user} followed.",
     speak: "{user} followed.",
     chat: "Thanks for the follow, {user}!",
-    platforms: { twitch: true, youtube: false, kick: true },
+    platforms: { twitch: true, youtube: false, kick: true, rumble: true },
   },
   sub: {
     template: "{user} subscribed.",
     speak: "{user} subscribed. {message}",
     chat: "Thanks for subscribing, {user}!",
-    platforms: { twitch: true, youtube: false, kick: true },
+    platforms: { twitch: true, youtube: false, kick: true, rumble: true },
   },
   resub: {
     template: "{user} subscribed for {months} months.",
     speak: "{user} subscribed for {months} months. {message}",
     chat: "Thanks for resubscribing, {user}! {amount}",
-    platforms: { twitch: true, youtube: false, kick: true },
+    platforms: { twitch: true, youtube: false, kick: true, rumble: false },
   },
   gift: {
     template: "{user} gifted {count}.",
     speak: "{user} gifted {count}.",
     chat: "Thanks {user} for the gift!",
-    platforms: { twitch: true, youtube: false, kick: true },
+    platforms: { twitch: true, youtube: false, kick: true, rumble: true },
   },
   raid: {
     template: "{user} is raiding with {count} viewers.",
     speak: "{user} is raiding with {count} viewers.",
     chat: "Welcome raiders from {user}! {amount}",
-    platforms: { twitch: true, youtube: false, kick: false },
+    platforms: { twitch: true, youtube: false, kick: false, rumble: false },
   },
   cheer: {
     template: "{user} cheered {count} bits.",
     speak: "{user} cheered {count}.",
     chat: "Thanks for the cheer, {user}! {amount}",
-    platforms: { twitch: true, youtube: false, kick: false },
+    platforms: { twitch: true, youtube: false, kick: false, rumble: false },
   },
   superchat: {
     template: "{user} sent a Super Chat of {amount}.",
     speak: "{user} sent a Super Chat. {message}",
     chat: "Thanks for the Super Chat, {user}!",
-    platforms: { twitch: false, youtube: true, kick: false },
+    platforms: { twitch: false, youtube: true, kick: false, rumble: false },
   },
   supersticker: {
     template: "{user} sent a Super Sticker.",
     speak: "{user} sent a Super Sticker.",
     chat: "Thanks for the Super Sticker, {user}!",
-    platforms: { twitch: false, youtube: true, kick: false },
+    platforms: { twitch: false, youtube: true, kick: false, rumble: false },
   },
   membership: {
     template: "{user} became a member.",
     speak: "{user} became a member.",
     chat: "Thanks for becoming a member, {user}!",
-    platforms: { twitch: false, youtube: true, kick: false },
+    platforms: { twitch: false, youtube: true, kick: false, rumble: false },
   },
   "gift-membership": {
     template: "{user} gifted a membership.",
     speak: "{user} gifted a membership.",
     chat: "Thanks for the gifted membership, {user}!",
-    platforms: { twitch: false, youtube: true, kick: false },
+    platforms: { twitch: false, youtube: true, kick: false, rumble: false },
   },
   "hype-train-begin": {
     template: "A Hype Train started at level {level}.",
     speak: "A Hype Train started at level {level}.",
     chat: "A Hype Train started at level {level}.",
-    platforms: { twitch: true, youtube: false, kick: false },
+    platforms: { twitch: true, youtube: false, kick: false, rumble: false },
   },
   "hype-train-record": {
     template: "New Hype Train record: level {all_time_high_level}.",
     speak: "New Hype Train record: level {all_time_high_level}.",
     chat: "New Hype Train record: level {all_time_high_level}.",
-    platforms: { twitch: true, youtube: false, kick: false },
+    platforms: { twitch: true, youtube: false, kick: false, rumble: false },
   },
   "goal-begin": {
     template: "Goal started: {goal_type} to {target_amount}.",
     speak: "Goal started: {goal_type} to {target_amount}.",
     chat: "Goal started: {goal_type} to {target_amount}.",
-    platforms: { twitch: true, youtube: false, kick: false },
+    platforms: { twitch: true, youtube: false, kick: false, rumble: false },
   },
   "goal-end": {
     template: "Goal reached: {goal_type} {target_amount}.",
     speak: "Goal reached: {goal_type} {target_amount}.",
     chat: "Goal reached: {goal_type} {target_amount}.",
-    platforms: { twitch: true, youtube: false, kick: false },
+    platforms: { twitch: true, youtube: false, kick: false, rumble: false },
   },
   charity: {
     template: "{username} donated {amount} {currency} to {charity_name}.",
     speak: "{username} donated {amount} {currency} to {charity_name}.",
     chat: "Thanks for donating to {charity_name}, {username}!",
-    platforms: { twitch: true, youtube: false, kick: false },
+    platforms: { twitch: true, youtube: false, kick: false, rumble: false },
   },
   tip: {
     template: "{user} tipped {amount}.",
     speak: "{user} tipped {amount}.",
     chat: "Thanks for the tip, {user}! {amount}",
-    platforms: { twitch: false, youtube: false, kick: false },
+    platforms: { twitch: false, youtube: false, kick: false, rumble: false },
   },
   kicks: {
     template: "{user} sent {count} Kicks.",
     speak: "{user} sent {count} Kicks.",
     chat: "Thanks for the Kicks, {user}!",
-    platforms: { twitch: false, youtube: false, kick: true },
+    platforms: { twitch: false, youtube: false, kick: true, rumble: false },
+  },
+  rant: {
+    template: "{user} sent a Rant of {amount}.",
+    speak: "{user} sent a Rant. {message}",
+    chat: "Thanks for the Rant, {user}!",
+    platforms: { twitch: false, youtube: false, kick: false, rumble: true },
   },
   milestone: {
     template: "{user} hit a milestone.",
     speak: "{user} hit a milestone. {message}",
     chat: "Congratulations, {user}!",
-    platforms: { twitch: false, youtube: true, kick: false },
+    platforms: { twitch: false, youtube: true, kick: false, rumble: false },
   },
   "stream.online": {
     template: "Stream started.",
     speak: "Stream started.",
     chat: "Stream started.",
-    platforms: { twitch: true, youtube: true, kick: false },
+    platforms: { twitch: true, youtube: true, kick: false, rumble: false },
   },
   "stream.offline": {
     template: "Stream ended.",
     speak: "Stream ended.",
     chat: "Stream ended.",
-    platforms: { twitch: true, youtube: true, kick: false },
+    platforms: { twitch: true, youtube: true, kick: false, rumble: false },
   },
   redeem: {
     template: "{user} redeemed {message}.",
     speak: "{name} redeemed {message}.",
     chat: "Thanks for the redeem, {user}!",
-    platforms: { twitch: true, youtube: false, kick: false },
+    platforms: { twitch: true, youtube: false, kick: false, rumble: false },
   },
 };
 
-const MIN_KINDS = new Set<AlertKind>(["cheer", "superchat", "supersticker", "charity", "tip", "kicks"]);
+const MIN_KINDS = new Set<AlertKind>(["cheer", "superchat", "supersticker", "charity", "tip", "kicks", "rant"]);
 
 export function alertUsesMinimum(kind: AlertKind): boolean {
   return MIN_KINDS.has(kind);
@@ -322,6 +331,7 @@ function platformsOf(value: unknown, fallback: AlertPlatforms): AlertPlatforms {
     twitch: typeof row.twitch === "boolean" ? row.twitch : fallback.twitch,
     youtube: typeof row.youtube === "boolean" ? row.youtube : fallback.youtube,
     kick: typeof row.kick === "boolean" ? row.kick : fallback.kick,
+    rumble: typeof row.rumble === "boolean" ? row.rumble : fallback.rumble,
   };
 }
 
@@ -413,7 +423,7 @@ export function migrateThankYous(file: AlertsFile, tts: BuiltinTtsSettings): Ale
       speak: enabled,
       speakTemplate: sanitizeEventText(speakTemplate, 400) || alert.speakTemplate,
       template: sanitizeEventText(speakTemplate, 200) || alert.template,
-      platforms: flags ? { twitch: flags.twitch, youtube: flags.youtube, kick: flags.kick } : alert.platforms,
+      platforms: flags ? { twitch: flags.twitch, youtube: flags.youtube, kick: flags.kick, rumble: false } : alert.platforms,
       minAmount: alert.kind === "cheer" && tts.bitsMin > 0 ? tts.bitsMin : alert.kind === "superchat" && tts.superChatMin > 0 ? tts.superChatMin : alert.minAmount,
       giftWindowSec: alert.kind === "gift" ? tts.giftWindowSec : alert.giftWindowSec,
       raidDelaySec: alert.kind === "raid" ? tts.raidDelaySec : alert.raidDelaySec,
@@ -465,7 +475,7 @@ function applySpeechRemainder(alert: AlertDefinition, tts: BuiltinTtsSettings): 
     speak: enabled || alert.speak,
     speakTemplate: sanitizeEventText(template, 400) || alert.speakTemplate,
     template: enabled ? sanitizeEventText(template, 200) || alert.template : alert.template,
-    platforms: flags ? { twitch: flags.twitch, youtube: flags.youtube, kick: flags.kick } : alert.platforms,
+    platforms: flags ? { twitch: flags.twitch, youtube: flags.youtube, kick: flags.kick, rumble: false } : alert.platforms,
   };
 }
 
@@ -521,6 +531,7 @@ function platformOn(alert: AlertDefinition, event: StreamEvent): boolean {
   if (event.platform === "twitch") return alert.platforms.twitch;
   if (event.platform === "youtube") return alert.platforms.youtube;
   if (event.platform === "kick") return alert.platforms.kick;
+  if (event.platform === "rumble") return alert.platforms.rumble;
   return false;
 }
 
@@ -639,6 +650,7 @@ export function sampleAlertEvent(kind: AlertKind, now = Date.now()): StreamEvent
     return { ...base, platform: "donation", provider: "kofi", amount: { minor: 500, currency: "USD", display: "5.00 USD" } };
   }
   if (kind === "kicks") return { ...base, platform: "kick", amount: { minor: 100, currency: "KICKS", display: "100 kicks" }, count: 100 };
+  if (kind === "rant") return { ...base, platform: "rumble", amount: { minor: 500, currency: "USD", display: "$5.00" } };
   if (kind === "milestone") return { ...base, platform: "youtube", text: "12 months", count: 12 };
   if (kind === "redeem") return { ...base, title: "Hydrate", text: "50 pts" };
   return base;

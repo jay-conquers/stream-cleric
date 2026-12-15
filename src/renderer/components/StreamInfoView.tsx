@@ -262,7 +262,7 @@ function PlatformStreamCard({
   }, [platform, title, gameId, tags, onRemember]);
 
   useEffect(() => {
-    if (platform === "youtube" || !loggedIn || query.trim().length < (platform === "kick" ? 3 : 2)) {
+    if (platform === "youtube" || platform === "rumble" || !loggedIn || query.trim().length < (platform === "kick" ? 3 : 2)) {
       setHits([]);
       return;
     }

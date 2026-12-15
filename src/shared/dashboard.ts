@@ -28,7 +28,7 @@ export interface DashboardReadiness {
   anyLive: boolean;
 }
 
-const PLATFORM_IDS = ["twitch", "youtube", "kick"] as const;
+const PLATFORM_IDS = ["twitch", "youtube", "kick", "rumble"] as const;
 
 function sideReady(state: string): boolean {
   return state === "connected" || state === "live";

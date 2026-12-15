@@ -23,6 +23,7 @@ export const STREAM_EVENT_KINDS = [
   "gift-membership",
   "milestone",
   "kicks",
+  "rant",
   "stream.online",
   "stream.offline",
   "chat.command",
@@ -36,7 +37,7 @@ export const STREAM_EVENT_KINDS = [
 
 export type StreamEventKind = (typeof STREAM_EVENT_KINDS)[number];
 
-export type StreamPlatform = "twitch" | "youtube" | "kick" | "donation";
+export type StreamPlatform = "twitch" | "youtube" | "kick" | "rumble" | "donation";
 
 export type StreamProvider = "" | "kofi" | "fourthwall" | "streamelements" | "streamlabs";
 
@@ -233,6 +234,41 @@ export function eventFromYoutubeNotice(
   const kind = YOUTUBE_KIND[noticeKind];
   if (!kind) return null;
   return build(kind, "youtube", input, { now });
+}
+
+function usdAmount(cents: unknown): StreamAmount | null {
+  const value = typeof cents === "number" ? cents : Number(cents);
+  if (!Number.isInteger(value) || value < 1) return null;
+  return { minor: value, currency: "USD", display: sanitizeEventText(`$${(value / 100).toFixed(2)}`, DISPLAY_MAX) };
+}
+
+/** One new Rumble follower from the Live Stream API's recent-followers window. */
+export function eventFromRumbleFollow(input: BaseInput, now = Date.now()): StreamEvent | null {
+  const login = sanitizeEventText(input.actor?.login, NAME_MAX).toLowerCase();
+  if (!login) return null;
+  return build("follow", "rumble", input, { now });
+}
+
+/** One new Rumble subscriber. The API reports the subscription price as the amount. */
+export function eventFromRumbleSub(input: BaseInput & { amountCents?: unknown }, now = Date.now()): StreamEvent | null {
+  const login = sanitizeEventText(input.actor?.login, NAME_MAX).toLowerCase();
+  if (!login) return null;
+  return build("sub", "rumble", input, { now, amount: usdAmount(input.amountCents) });
+}
+
+/** One Rumble gifted-sub purchase. `count` is how many subs were gifted. The API gives these no timestamp. */
+export function eventFromRumbleGift(input: BaseInput, now = Date.now()): StreamEvent | null {
+  const login = sanitizeEventText(input.actor?.login, NAME_MAX).toLowerCase();
+  if (!login) return null;
+  return build("gift", "rumble", input, { now });
+}
+
+/** One Rumble rant: a paid chat message. The amount is required — a rant without one is not a rant. */
+export function eventFromRumbleRant(input: BaseInput & { amountCents?: unknown }, now = Date.now()): StreamEvent | null {
+  const login = sanitizeEventText(input.actor?.login, NAME_MAX).toLowerCase();
+  const amount = usdAmount(input.amountCents);
+  if (!login || !amount) return null;
+  return build("rant", "rumble", input, { now, amount });
 }
 
 /** One channel-point redemption. `title` is the reward title. `text` is the viewer's input. */

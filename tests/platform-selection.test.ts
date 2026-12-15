@@ -66,10 +66,11 @@ function action(platform: "twitch" | "youtube", id: string): ModAction {
 }
 
 describe("platform catalog", () => {
-  it("lists Twitch, YouTube, and Kick", () => {
-    expect(PLATFORM_CATALOG.map((entry) => entry.id)).toEqual(["twitch", "youtube", "kick"]);
+  it("lists Twitch, YouTube, Kick, and Rumble", () => {
+    expect(PLATFORM_CATALOG.map((entry) => entry.id)).toEqual(["twitch", "youtube", "kick", "rumble"]);
     expect(PLATFORM_CATALOG.find((entry) => entry.id === "kick")?.hidden).toBe(false);
-    expect(visiblePlatforms().map((entry) => entry.id)).toEqual(["twitch", "youtube", "kick"]);
+    expect(PLATFORM_CATALOG.find((entry) => entry.id === "rumble")?.hidden).toBe(false);
+    expect(visiblePlatforms().map((entry) => entry.id)).toEqual(["twitch", "youtube", "kick", "rumble"]);
     expect(visiblePlatforms().every((entry) => entry.label.trim().length > 0)).toBe(true);
   });
 

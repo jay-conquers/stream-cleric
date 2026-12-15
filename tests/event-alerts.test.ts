@@ -60,6 +60,24 @@ describe("alert templates and conditions", () => {
     expect(alertMatches(enabled, { ...sampleAlertEvent("membership"), test: false, kind: "membership" })).toBe(false);
   });
 
+  it("matches Rumble follows and rants only when the Rumble flag is on", () => {
+    const file = defaultAlertsFile();
+    const follow = { ...file.alerts.find((alert) => alert.kind === "follow")!, enabled: true };
+    expect(follow.platforms.rumble).toBe(true);
+    const rumbleFollow = { ...sampleAlertEvent("follow"), test: false, platform: "rumble" as const };
+    expect(alertMatches(follow, rumbleFollow)).toBe(true);
+    expect(alertMatches({ ...follow, platforms: { ...follow.platforms, rumble: false } }, rumbleFollow)).toBe(false);
+
+    const rant = { ...file.alerts.find((alert) => alert.kind === "rant")!, enabled: true };
+    expect(rant.platforms).toEqual({ twitch: false, youtube: false, kick: false, rumble: true });
+    const rantEvent = { ...sampleAlertEvent("rant"), test: false };
+    expect(rantEvent.platform).toBe("rumble");
+    expect(alertMatches(rant, rantEvent)).toBe(true);
+    const gated = { ...rant, minAmount: 10 };
+    expect(alertMatches(gated, rantEvent)).toBe(false);
+    expect(alertMatches(gated, { ...rantEvent, amount: { minor: 1000, currency: "USD", display: "$10.00" } })).toBe(true);
+  });
+
   it("drops a cheer under the minimum and keeps a larger one", () => {
     const cheer = { ...defaultAlertsFile().alerts.find((alert) => alert.kind === "cheer")!, enabled: true, minAmount: 100 };
     const small = { ...sampleAlertEvent("cheer"), test: false, amount: { minor: 50, currency: "BITS", display: "50 bits" } };
