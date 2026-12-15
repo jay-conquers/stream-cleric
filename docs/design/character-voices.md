@@ -16,6 +16,33 @@ As of this document, #290, #291, #292, and #294 are merged. The plan text below 
 
 **Hard rule.** No in-app search, browsing, or downloading of character voice models. The app only supports the file types (`.pth` plus an optional `.index`, and zip bundles) in a watched folder, plus an import button that copies files in. Any valid model in the folder shows up automatically. The base models in decision 1 are generic weights, not character voices, and they are the only download this feature may offer.
 
+## Release checklist
+
+Before the first public release that includes character voices, re-check the HuBERT and RMVPE license. Upstream RVC WebUI issue #2506 is still open. If redistribution or download is refused, or the issue is still unanswered, ship the manual folder only and remove the download.
+
+## PR 3 pins
+
+Recorded 2026-12-15. These are the installer pins. Phase 0 has still not measured speed, so none of these sizes is a timing result.
+
+- Python is CPython 3.12.16 from python-build-standalone release 20261211 (`install_only_stripped`). Linux x64 is 31,012,386 bytes, Windows x64 is 22,405,108 bytes, and macOS arm64 is 22,738,866 bytes. The Linux sha256 was checked against the archive bytes the same day. The Windows and macOS sha256 values are the GitHub release asset digests.
+- CPU and NVIDIA use PyTorch 2.7.1. NVIDIA stays on the cu128 index from the plan. That is the generation the vendored helper was written for.
+- AMD uses PyTorch 2.9.1+rocm7.2 and Triton 3.5.1 from `repo.radeon.com`. AMD's ROCm 7.2 support matrix lists the Radeon RX 9070 XT with PyTorch 2.9.1. The pytorch.org rocm7.2 index does not publish that 2.9.1 wheel. Those two wheel hashes were computed from the downloaded files.
+- The other packages are hash-pinned for each OS and variant in `helper/rvc/locks/`. The confirmation list uses the sum of one CPython 3.12 wheel per locked package, taken from the package index file sizes. Those sums are measured. They are not estimates.
+- Base models come from Hugging Face `lj1995/VoiceConversionWebUI` at commit `e6d0c1a17da07c33557852f9dfa2bd44cc75737d`: HuBERT `config.json`, `preprocessor_config.json`, and `pytorch_model.bin`, plus `rmvpe.pt`. The install records each file's sha256, size, and mtime. Opening the page compares size and mtime only. A mismatch says the base models need repair, and Repair hashes them again.
+- Before a download, the installer asks for 1.5 times the listed size in free space on that volume. A short disk stops before the download. A full disk during pip says the disk is full.
+- Replacing the engine renames the old tree to `rvc.old` first. If that rename is the last thing that happens, the next open puts `rvc.old` back. A leftover `rvc.old` is removed once the new tree is valid.
+
+## Resource note
+
+Show one of these lines, in the same muted note style as the rest of the Speech page. Not a dialog, and not more than once on the setup card.
+
+- GPU engine: Uses your graphics card while converting voices, which may affect game or stream performance.
+- CPU engine: No supported GPU, so voices convert on the CPU. This uses a lot of CPU while speaking and can affect your game or stream.
+
+Auto uses NVIDIA only when `nvidia-smi` reports compute capability 7.5 or higher. That is the floor of the PyTorch 2.7.1 CUDA 12.8 build (7.5, 8.0, 8.6, 9.0, 10.0, and 12.0+PTX; Ada 8.9 is covered by the 8.x cubin). Auto uses AMD only for a discrete GPU whose KFD `gfx_target_version` is gfx1201, gfx1200, gfx1100, gfx1101, or gfx1030. gfx1102 is not on the ROCm 7.2 Radeon matrix. Ryzen integrated graphics, including gfx1036 on the 9800X3D, stay on the CPU engine. Picking a GPU the detection does not support still offers that download, with one caution line first.
+
+A real install still has to be run on Jay's machines. CI never downloads Python, PyTorch, or the base models.
+
 ## PR 2 helper choice
 
 Phase 0 has not run. Measured real-time factor, cold start, and RAM/VRAM stay **TODO** until that spike. Nothing below is a timing result.

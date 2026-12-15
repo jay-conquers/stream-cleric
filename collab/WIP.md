@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Grok | cursor/rvc-runtime-installer-d2c1 | rvc runtime installer, Speech status card, helper launch (`src/main/tts/rvc-runtime.ts`, `src/shared/rvc-release.ts`, `helper/rvc/locks`) | PR 3 character-voice runtime and status card (#300) | 2026-12-15 |

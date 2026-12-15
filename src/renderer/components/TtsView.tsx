@@ -8,6 +8,7 @@ import { brand } from "../../shared/brand";
 import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
 import { EMPTY_CHARACTER_VOICES, characterVoiceStatusLabel } from "../../shared/character-voice";
+import { formatByteCount } from "../../shared/rvc-release";
 import { DEFAULT_BUILTIN_TTS, ttsSavePatch } from "../../shared/tts-builtin";
 import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
 import { filterVoiceCatalog, voiceCatalogFacets, voiceLanguageName } from "../../shared/voice-catalog";
@@ -530,7 +531,7 @@ function BuiltinFields({
             <SliderField label="Noise" min={0} max={1} step={0.05} value={noiseW} valueClassName="voice-value" onDraft={(next) => { touch("noiseW"); setNoiseW(next); }} />
             <SliderField label="Pause between sentences" min={0} max={2} step={0.05} value={sentenceSilence} valueClassName="voice-value" onDraft={(next) => { touch("sentenceSilence"); setSentenceSilence(next); }} />
             <SliderField label="Loudness" min={-20} max={20} step={1} value={gainDb} valueClassName="voice-value" onDraft={(next) => { touch("gainDb"); setGainDb(next); }} onCommit={(value) => commit({ gainDb: value }, "gainDb")} />
-            <CharacterVoiceList panel={panel} />
+            <CharacterVoiceList panel={panel} busy={busy} run={run} />
             </details>
           </div>
           <button
@@ -645,11 +646,76 @@ function PlatformToggles({
   );
 }
 
-function CharacterVoiceList({ panel }: { panel: TtsPanel }) {
+function CharacterVoiceList({
+  panel,
+  busy,
+  run,
+}: {
+  panel: TtsPanel;
+  busy: boolean;
+  run: (work: () => Promise<TtsPanel>) => Promise<void>;
+}) {
   const voices = panel.characters?.voices ?? [];
+  const runtime = panel.characters?.runtime;
+  const phase = runtime?.phase ?? "idle";
+  const working = phase === "downloading" || phase === "checking" || phase === "extracting" || phase === "installing";
+  const percent = runtime && runtime.total && runtime.total > 0 ? Math.min(100, Math.round(((runtime.received ?? 0) / runtime.total) * 100)) : null;
   return (
     <div data-testid="character-voices">
       <h3>Character voices (experimental)</h3>
+      {runtime?.unavailable ? <p className="form-note">{runtime.unavailable}</p> : (
+        <>
+          {runtime?.message ? <p className="form-note" data-testid="character-runtime-message">{runtime.message}{percent !== null ? ` ${percent}%` : ""}</p> : null}
+          {runtime?.installed && runtime.loadHint ? <p className="form-note" data-testid="character-runtime-load">{runtime.loadHint}</p> : null}
+          {runtime?.installed && runtime.note ? <p className="form-note">{runtime.note}</p> : null}
+          {working ? (
+            <button type="button" className="ghost" data-testid="character-runtime-cancel" onClick={() => void run(() => api()!.characterVoice("cancel-install"))}>Cancel</button>
+          ) : runtime?.installed ? (
+            <>
+              {runtime.baseModels === "missing" ? <CharacterRuntimePlan runtime={runtime} /> : null}
+              {runtime.baseModels === "missing" ? (
+                <div className="form-actions">
+                  <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api()!.characterVoice("install"))}>Download base models</button>
+                  <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.characterVoice("use-base-models"))}>I already have them</button>
+                </div>
+              ) : null}
+              <div className="form-actions">
+                <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.characterVoice("repair"))}>Repair</button>
+                <button type="button" className="ghost" disabled={busy} data-testid="character-runtime-remove" onClick={() => void run(() => api()!.characterVoice("remove-runtime"))}>Remove character voice engine</button>
+              </div>
+              <p className="form-note">Repair checks the base models and downloads the engine again. Remove deletes only the engine, not the voices folder.</p>
+            </>
+          ) : (
+            <details data-testid="character-runtime-setup">
+              <summary>Set up character voices</summary>
+              <p className="form-note">Character voices are off until set up. The download is the voice engine and two generic base models. Stream Cleric does not download character voices.</p>
+              <CharacterRuntimePlan runtime={runtime} />
+              {runtime?.note ? <p className="form-note">{runtime.note}</p> : null}
+              {runtime?.loadHint ? <p className="form-note" data-testid="character-runtime-load">{runtime.loadHint}</p> : null}
+              {runtime?.choices && runtime.choices.length > 1 ? (
+                <label>
+                  Engine
+                  <select
+                    value={panel.builtin.characterDevice}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      const characterDevice = value === "cpu" || value === "cuda" || value === "rocm" || value === "mps" ? value : "auto";
+                      void run(() => api()!.saveTtsSettings({ characterDevice }));
+                    }}
+                  >
+                    {runtime.choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+                  </select>
+                </label>
+              ) : null}
+              <div className="form-actions">
+                <button type="button" className="primary" disabled={busy} data-testid="character-runtime-install" onClick={() => void run(() => api()!.characterVoice("install"))}>Download and install</button>
+                <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.characterVoice("use-base-models"))}>I already have the base models</button>
+              </div>
+            </details>
+          )}
+        </>
+      )}
+      <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.characterVoice("open-folder"))}>Open voices folder</button>
       {voices.length === 0 ? <p className="form-note">No character voice files in this folder yet.</p> : (
         <ul>
           {voices.map((voice) => (
@@ -662,6 +728,20 @@ function CharacterVoiceList({ panel }: { panel: TtsPanel }) {
       )}
       {panel.characters?.lastNote ? <p className="form-note">{panel.characters.lastNote}</p> : null}
     </div>
+  );
+}
+
+function CharacterRuntimePlan({ runtime }: { runtime: TtsPanel["characters"]["runtime"] | undefined }) {
+  const plan = runtime?.plan ?? [];
+  if (plan.length === 0) return null;
+  return (
+    <ul data-testid="character-runtime-plan">
+      {plan.map((item) => (
+        <li key={`${item.label}:${item.source}`}>
+          {item.label} — {formatByteCount(item.bytes)} — {item.source}
+        </li>
+      ))}
+    </ul>
   );
 }
 
