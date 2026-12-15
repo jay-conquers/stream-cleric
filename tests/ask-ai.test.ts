@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   ASK_MEMORY_CHARS,
   ASK_NEWER_MESSAGE,
-  LEGACY_ASK_COMMAND,
   DEFAULT_CANNED,
   DEFAULT_PREFILTER,
   SAMPLE_PERSONA,
@@ -21,6 +20,8 @@ import {
   answerOpening,
   limitAnswerWords,
   memorySlice,
+  ASK_PROMPT_MAX,
+  askUsesSpeechCard,
   newAskProfile,
   normalizeAskFile,
   noteSpend,
@@ -74,7 +75,8 @@ describe("Ask profile defaults", () => {
       ].join("\n"),
     );
     const made = newAskProfile("ask");
-    expect(made.personas[0]?.prompt).toBe(SAMPLE_PERSONA);
+    expect(made.personas[0]?.prompt).toBe("");
+    expect(buildSystemMessage({ profile: made, live: {}, viewerName: "Ada", roll: 0 })).toContain("You are a co-host on a live stream.");
     expect(made.personas[0]?.name).toBe("Jeeves");
     expect(made.personas[0]?.jokeChance).toBe(0);
     expect(made.personas[0]?.cranky).toBe(false);
@@ -90,6 +92,9 @@ describe("Ask profile defaults", () => {
     expect(made.platforms).toEqual(["twitch", "youtube"]);
     expect(made.cardX).toBe(50);
     expect(made.cardY).toBe(8);
+    expect(askUsesSpeechCard(made.cardX, made.cardY)).toBe(true);
+    expect(askUsesSpeechCard(made.cardX + 1, made.cardY)).toBe(false);
+    expect(ASK_PROMPT_MAX).toBe(20_000);
     expect(made.cardShowAnswer).toBe(false);
     expect(made.gameFallback).toBe("a game");
     expect(made.liveContext).toEqual(["twitch.game"]);
@@ -97,12 +102,12 @@ describe("Ask profile defaults", () => {
     expect(made.captureEnabled).toBe(false);
     expect(made.captureSec).toBe(60);
     expect(made.stopAtWarn).toBe(false);
-    expect(made.prefilter).toEqual(DEFAULT_PREFILTER);
+    expect(made.prefilter).toEqual([]);
     expect(made.cannedLines).toEqual(DEFAULT_CANNED);
     expect(made.prices).toEqual({ promptPerMillion: null, completionPerMillion: null, reasoningPerMillion: null });
     const source = readFileSync("src/shared/ask-ai.ts", "utf8");
     expect(source).not.toMatch(/obadiah|decapi/i);
-    expect(source).toContain(LEGACY_ASK_COMMAND);
+    expect(source).not.toContain("LEGACY_ASK_COMMAND");
     expect(source).toContain(XAI_CHAT_COMPLETIONS);
   });
 });
@@ -188,7 +193,7 @@ describe("Ask gate", () => {
   });
 
   it("picks a canned line for sudo and does not repeat it", () => {
-    const config = profile({ cannedLines: ["Ask a question.", "I can't run that."] });
+    const config = profile({ prefilter: [...DEFAULT_PREFILTER], cannedLines: ["Ask a question.", "I can't run that."] });
     const first = considerAsk(config, line({ text: "!ask please sudo reboot" }), emptyAskMemory(), now, { random: () => 0 });
     expect(first).toMatchObject({ type: "skip", reason: "prefilter", speak: "Ask a question." });
     if (first.type !== "skip") return;
@@ -700,7 +705,7 @@ mystery = 1
 
   it("keeps shipped defaults when the old file omits them, and replaces a list that is present", () => {
     const kept = readAskImport({ config: "[askjeeves]\ncommand = askjeeves\n" });
-    expect(kept.preview.profile.prefilter).toEqual(DEFAULT_PREFILTER);
+    expect(kept.preview.profile.prefilter).toEqual([]);
     expect(kept.preview.profile.cannedLines).toEqual(DEFAULT_CANNED);
     expect(kept.preview.profile.timeoutMs).toBe(30_000);
     expect(kept.preview.profile.piperVoice).toBe("");
@@ -751,7 +756,7 @@ describe("Ask personas", () => {
     };
   }
 
-  it("parses a name, an alias, an unknown first word, and the legacy command", () => {
+  it("parses a name, an alias, and an unknown first word", () => {
     const config = withJeff();
     const named = considerAsk(config, line({ text: "!ask jeff What are you doing today?" }), emptyAskMemory(), now);
     expect(named).toMatchObject({ type: "accept", question: "What are you doing today?" });
@@ -762,9 +767,11 @@ describe("Ask personas", () => {
     const plain = considerAsk(config, line({ text: "!ask What are you doing today?" }), emptyAskMemory(), now);
     expect(plain).toMatchObject({ type: "accept", question: "What are you doing today?" });
     if (plain.type === "accept") expect(plain.persona.id).toBe("jeeves");
-    const legacy = considerAsk(config, line({ text: "!askjeeves where is the tea" }), emptyAskMemory(), now);
-    expect(legacy).toMatchObject({ type: "accept", question: "where is the tea" });
-    if (legacy.type === "accept") expect(legacy.persona.id).toBe("jeeves");
+    const singleWord = considerAsk(config, line({ text: "!askjeeves where is the tea" }), emptyAskMemory(), now);
+    expect(singleWord.type).toBe("ignore");
+    const namedJeeves = considerAsk(config, line({ text: "!ask jeeves where is the tea" }), emptyAskMemory(), now);
+    expect(namedJeeves).toMatchObject({ type: "accept", question: "where is the tea" });
+    if (namedJeeves.type === "accept") expect(namedJeeves.persona.id).toBe("jeeves");
     const bare = considerAsk(config, line({ text: "!ask" }), emptyAskMemory(), now);
     expect(bare.type).toBe("directory");
     if (bare.type === "directory") {
@@ -819,11 +826,67 @@ describe("Ask personas", () => {
       walkbackStyles: [],
     });
     expect(saved?.personas[0]?.variables).toEqual([{ key: "aside", weight: 1, hint: "Be brief." }]);
+    expect(saved?.personas[0]?.aliases).toEqual([]);
     const fresh = newAskProfile("next").personas[0];
     expect(fresh?.jokeChance).toBe(0);
     expect(fresh?.cranky).toBe(false);
     expect(fresh?.walkbackStyles).toEqual([]);
     expect(fresh?.variables).toEqual([]);
+  });
+
+  it("moves a saved default to the front and keeps aliases", () => {
+    const read = normalizeAskFile({
+      v: 2,
+      profiles: [{
+        id: "ask",
+        command: "ask",
+        defaultPersonaId: "jeff",
+        personas: [
+          { id: "jeeves", name: "Jeeves", aliases: ["butler"], prompt: "Jeeves stays Jeeves." },
+          { id: "jeff", name: "Jeff", aliases: ["geoff"], prompt: "Jeff stays Jeff." },
+        ],
+      }],
+    });
+    expect(read.status).toBe("ready");
+    if (read.status !== "ready") return;
+    const saved = read.file.profiles[0];
+    expect(saved?.personas.map((persona) => persona.id)).toEqual(["jeff", "jeeves"]);
+    expect(saved?.personas[0]?.aliases).toEqual(["geoff"]);
+    expect(saved?.personas[1]?.aliases).toEqual(["butler"]);
+    expect(saved?.defaultPersonaId).toBe("jeff");
+    if (!saved) return;
+    const unnamed = considerAsk(saved, line({ text: "!ask where is the tea" }), emptyAskMemory(), now);
+    expect(unnamed).toMatchObject({ type: "accept", question: "where is the tea" });
+    if (unnamed.type === "accept") expect(unnamed.persona.id).toBe("jeff");
+    const byAlias = considerAsk(saved, line({ text: "!ask geoff a question" }), emptyAskMemory(), now);
+    expect(byAlias).toMatchObject({ type: "accept", question: "a question" });
+    if (byAlias.type === "accept") expect(byAlias.persona.id).toBe("jeff");
+    const byName = considerAsk(saved, line({ text: "!ask Jeeves a question" }), emptyAskMemory(), now);
+    expect(byName).toMatchObject({ type: "accept", question: "a question" });
+    if (byName.type === "accept") expect(byName.persona.id).toBe("jeeves");
+    const aliased = normalizeAskFile({
+      v: 2,
+      profiles: [{
+        id: "ask",
+        command: "ask",
+        personas: [{ id: "host", name: "Host", aliases: ["jeeves"], prompt: "Host." }],
+      }],
+    });
+    if (aliased.status !== "ready") return;
+    expect(aliased.file.profiles[0]?.personas[0]?.aliases).toEqual(["jeeves"]);
+    const throughAlias = considerAsk(aliased.file.profiles[0]!, line({ text: "!ask jeeves a question" }), emptyAskMemory(), now);
+    if (throughAlias.type === "accept") expect(throughAlias.persona.id).toBe("host");
+    const kept = normalizeAskFile({
+      v: 2,
+      profiles: [{
+        ...saved,
+        defaultPersonaId: "jeeves",
+        personas: [...saved.personas].reverse(),
+      }],
+    });
+    if (kept.status !== "ready") return;
+    expect(kept.file.profiles[0]?.personas.map((persona) => persona.id)).toEqual(["jeeves", "jeff"]);
+    expect(kept.file.profiles[0]?.personas[1]?.aliases).toEqual(["geoff"]);
   });
 
   it("caps shared memory and sends only the selected persona", () => {

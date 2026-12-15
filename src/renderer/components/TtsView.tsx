@@ -9,6 +9,7 @@ import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-fai
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
 import { DEFAULT_BUILTIN_TTS, ttsSavePatch } from "../../shared/tts-builtin";
 import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
+import { filterVoiceCatalog, voiceCatalogFacets, voiceLanguageName } from "../../shared/voice-catalog";
 import { OverlayJump, type OverlayFocus } from "./OverlayJump";
 import { PathField } from "./SpeechCardSettings";
 
@@ -670,15 +671,8 @@ function VoiceBrowser({
   onPreview: (id: string) => void;
   onDelete: (id: string) => void;
 }) {
-  const languages = [...new Set(catalog.map((voice) => voice.language))].sort();
-  const qualities = [...new Set(catalog.map((voice) => voice.quality))].sort();
-  const needle = query.trim().toLowerCase();
-  const shown = catalog.filter((voice) => {
-    if (language && voice.language !== language) return false;
-    if (quality && voice.quality !== quality) return false;
-    if (!needle) return true;
-    return `${voice.name} ${voice.languageName} ${voice.language} ${voice.id}`.toLowerCase().includes(needle);
-  }).slice(0, 40);
+  const { languages, qualities } = voiceCatalogFacets(catalog);
+  const shown = filterVoiceCatalog(catalog, query, language, quality);
   return (
     <div>
       <div className="form-actions">
@@ -692,7 +686,7 @@ function VoiceBrowser({
               Language
               <select value={language} onChange={(event) => onLanguage(event.target.value)}>
                 <option value="">All</option>
-                {languages.map((code) => <option key={code} value={code}>{catalog.find((voice) => voice.language === code)?.languageName || code}</option>)}
+                {languages.map((code) => <option key={code} value={code}>{voiceLanguageName(catalog, code)}</option>)}
               </select>
             </label>
             <label>
