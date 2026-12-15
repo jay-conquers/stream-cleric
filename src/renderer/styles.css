@@ -181,7 +181,7 @@ img { max-width: 100%; }
 .topbar-main {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
   padding: 10px 14px;
 }
@@ -198,8 +198,9 @@ img { max-width: 100%; }
 }
 .desk-sub .text-button,
 .top-actions .text-button { white-space: nowrap; }
-/* Polls sits on this row. The tighter padding keeps a status sentence readable beside it at 900px. */
-.top-actions .text-button { padding: 6px 8px; }
+/* Polls sits on this row, and Dashboard joined it later. The tighter padding
+   and step down in size keep a status sentence readable beside them. */
+.top-actions .text-button { padding: 6px 4px; font-size: 14px; }
 .desk-sub .text-button { padding: 6px 4px; }
 .events-page {
   min-height: 0;
@@ -236,7 +237,7 @@ img { max-width: 100%; }
 /* Ask reuses the Settings shell but not .settings-inner, so it needs its own
    page padding and centered column or its content sits flush to the edge. */
 .ask-page { max-width: 980px; width: 100%; margin: 0 auto; padding: 22px 18px 48px; }
-.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; grid-area: brand; }
+.brand { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 0 auto; grid-area: brand; }
 .brand svg, .brand img { width: 26px; height: 26px; display: block; flex: none; object-fit: contain; }
 .brand-copy { min-width: 0; }
 .brand-copy > strong, .brand-copy > span {
@@ -326,7 +327,7 @@ img { max-width: 100%; }
 .pill.state-offline i { background: var(--faint); }
 .pill.state-connecting i, .pill.state-reconnecting i { background: var(--gold-dot); }
 .pill.state-error i { background: var(--danger-dot); }
-.top-actions { display: flex; gap: 4px; flex: 0 0 auto; flex-wrap: nowrap; justify-content: flex-end; grid-area: actions; }
+.top-actions { display: flex; gap: 2px; flex: 0 0 auto; flex-wrap: nowrap; justify-content: flex-end; grid-area: actions; }
 .icon-button {
   width: 34px;
   height: 34px;
@@ -1356,7 +1357,6 @@ label.check-row {
   One row cannot keep two or three status sentences beside the tabs.
   The pills move under the brand and the buttons, and each one ellipsizes in its own border.
   A single pill stays on the main row until the window is too narrow for its sentence.
-  That line moved from 860px to 960px when the Dashboard button joined the bar.
 */
 @media (max-width: 1120px) {
   .topbar-main:has(> .pills > .pill:nth-child(3)) {
@@ -1374,7 +1374,7 @@ label.check-row {
     gap: 8px 16px;
   }
 }
-@media (max-width: 960px) {
+@media (max-width: 860px) {
   .topbar-main:has(> .pills > .pill) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -1385,12 +1385,14 @@ label.check-row {
 /*
   Stream info is wider than the old Channel label. A single status pill still
   shares the main row at 900px, so the tabs give that sentence the room back.
+  The Dashboard button joined the bar later, so the tabs give a little more
+  room back: tighter gaps, tighter button padding, and a step down in size.
   The 14px window inset stays, so the settings button and the sub row still meet.
 */
 @media (max-width: 1040px) {
-  .topbar-main { gap: 8px; }
-  .top-actions { gap: 2px; }
-  .top-actions .text-button { padding: 6px 4px; }
+  .topbar-main { gap: 6px; }
+  .top-actions { gap: 1px; }
+  .top-actions .text-button { padding: 6px 2px; font-size: 14px; }
 }
 @media (max-width: 920px) {
   .scope-list li { grid-template-columns: 1fr; }
