@@ -158,6 +158,44 @@ export class CharacterVoices {
     return this.pairAt(folder, dirName, inner.files, false, wanted);
   }
 
+  /**
+   * The helper inspection already stored for one voice, when the files on
+   * disk still match the cache row it was stored against (model size and
+   * mtime, index size). Null when the helper has to look again: no stored
+   * inspection, or the model or index changed since it was taken.
+   */
+  storedInspection(id: string): { sr: number; version: "v1" | "v2"; f0: boolean; indexOk: boolean } | null {
+    const wanted = normalizeCharacterVoiceId(id);
+    if (!wanted) return null;
+    const cache = readCache(this.host.cacheFile);
+    const row = cache?.voices[wanted];
+    if (!cache || !row) return null;
+    const { sr, version, f0, indexOk } = row;
+    if (typeof sr !== "number" || (version !== "v1" && version !== "v2")) return null;
+    if (typeof f0 !== "boolean" || typeof indexOk !== "boolean") return null;
+    const located = this.locate(wanted);
+    if (!located || located.note) return null;
+    let pth: fs.Stats;
+    try {
+      pth = fs.statSync(located.pth);
+    } catch {
+      return null;
+    }
+    if (pth.size !== row.bytes || pth.mtimeMs !== row.mtimeMs) return null;
+    if (located.index) {
+      let index: fs.Stats;
+      try {
+        index = fs.statSync(located.index);
+      } catch {
+        return null;
+      }
+      if (index.size !== row.indexBytes) return null;
+    } else if (row.indexBytes !== 0) {
+      return null;
+    }
+    return { sr, version, f0, indexOk };
+  }
+
   /** Remember a helper inspection without changing the row the Speech page shows. */
   noteInspection(id: string, fields: { sr: number; version: string; f0: boolean; indexOk: boolean }): void {
     const wanted = normalizeCharacterVoiceId(id);
@@ -412,12 +450,15 @@ export class CharacterVoices {
     if (!dest) return { note: "That archive was refused." };
     const markerPath = path.join(dest, UNPACK_MARKER);
     const identity = { bytes: zip.size, mtimeMs: zip.mtimeMs };
+    let previous: { bytes: number; mtimeMs: number; files: string[] | null } | null = null;
     if (fs.existsSync(dest)) {
-      const marker = readMarker(markerPath);
-      if (!marker) return { note: "" };
-      if (marker.bytes === identity.bytes && marker.mtimeMs === identity.mtimeMs) return { note: "" };
-      fs.rmSync(dest, { recursive: true, force: true });
+      previous = readMarker(markerPath);
+      // A folder with no marker was not unpacked by this app. Leave it alone.
+      if (!previous) return { note: "" };
+      if (previous.bytes === identity.bytes && previous.mtimeMs === identity.mtimeMs) return { note: "" };
     }
+    // The new archive is fully checked before anything on disk is touched,
+    // so a refused replacement leaves the previous unpack in place.
     const problem = zipProblem(zip.abs, zip.size);
     if (problem) return { note: problem };
     const listed = listZipFile(zip.abs, {
@@ -438,23 +479,67 @@ export class CharacterVoices {
       if (entry.uncompressed > maxOut || entry.compressed > maxOut) return { note: "That archive is too large." };
       planned.push({ entry, dest: child, maxOut });
     }
+    // Only the files the previous unpack recorded are removed. Anything
+    // else in the folder — including everything, when an older marker
+    // names no files — is the user's and stays.
+    if (previous) this.removeUnpacked(dest, markerPath, previous.files);
     fs.mkdirSync(dest, { recursive: true });
+    const written: string[] = [];
     try {
       for (const item of planned) {
         const read = readZipMember(zip.abs, item.entry, item.maxOut);
         if (!read.ok) throw new Error(read.error);
         fs.mkdirSync(path.dirname(item.dest), { recursive: true });
         fs.writeFileSync(item.dest, read.bytes);
+        written.push(item.dest);
         this.sights.set(item.dest, { size: read.bytes.length, since: this.now() - CHARACTER_STABLE_MS });
       }
-      fs.writeFileSync(markerPath, JSON.stringify({ version: 1, ...identity }));
+      const files = written.map((file) => path.relative(dest, file).split(path.sep).join("/"));
+      fs.writeFileSync(markerPath, JSON.stringify({ version: 1, ...identity, files }));
       return { note: "" };
     } catch (err) {
-      fs.rmSync(dest, { recursive: true, force: true });
+      for (const file of written) {
+        try {
+          fs.rmSync(file, { force: true });
+        } catch {
+          // Already gone.
+        }
+      }
+      pruneEmptyDirs(dest, written);
       const message = err instanceof Error ? err.message : "";
       if (message === "That archive is too large." || message === "That archive is not a valid zip file.") return { note: message };
       return { note: "That archive could not be unpacked." };
     }
+  }
+
+  /**
+   * Remove exactly the files a previous unpack recorded in its marker,
+   * plus the marker itself, and prune directories they leave empty.
+   * A marker with no file list (written before the list existed) removes
+   * nothing but the marker: every file present counts as foreign.
+   */
+  private removeUnpacked(dest: string, markerPath: string, files: string[] | null): void {
+    const removed: string[] = [];
+    if (files) {
+      for (const rel of files) {
+        const target = safeChildPath(dest, rel);
+        if (!target || target === dest) continue;
+        try {
+          const stat = fs.lstatSync(target);
+          if (!stat.isFile() && !stat.isSymbolicLink()) continue;
+          fs.rmSync(target, { force: true });
+          removed.push(target);
+        } catch {
+          // Already gone.
+        }
+      }
+    }
+    try {
+      fs.rmSync(markerPath, { force: true });
+    } catch {
+      // The marker is this app's own file; a later scan rewrites it.
+    }
+    pruneEmptyDirs(dest, removed);
   }
 
   private bindWatchers(folder: string): void {
@@ -577,13 +662,38 @@ function isZipSymlink(external: number): boolean {
   return ((external >>> 16) & 0o170000) === 0o120000;
 }
 
-function readMarker(file: string): { bytes: number; mtimeMs: number } | null {
+function readMarker(file: string): { bytes: number; mtimeMs: number; files: string[] | null } | null {
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { bytes?: unknown; mtimeMs?: unknown };
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { bytes?: unknown; mtimeMs?: unknown; files?: unknown };
     if (typeof parsed.bytes !== "number" || typeof parsed.mtimeMs !== "number") return null;
-    return { bytes: parsed.bytes, mtimeMs: parsed.mtimeMs };
+    const files = Array.isArray(parsed.files) ? parsed.files.filter((entry): entry is string => typeof entry === "string") : null;
+    return { bytes: parsed.bytes, mtimeMs: parsed.mtimeMs, files };
   } catch {
     return null;
+  }
+}
+
+/**
+ * Remove directories that deleted files leave empty, walking up to (but
+ * not including) `root`. A directory holding anything — a foreign file
+ * counts — is left in place.
+ */
+function pruneEmptyDirs(root: string, removedFiles: readonly string[]): void {
+  const dirs = new Set<string>();
+  for (const file of removedFiles) {
+    let dir = path.dirname(file);
+    while (dir !== root && dir.startsWith(root + path.sep)) {
+      dirs.add(dir);
+      dir = path.dirname(dir);
+    }
+  }
+  const deepestFirst = [...dirs].sort((a, b) => b.split(path.sep).length - a.split(path.sep).length);
+  for (const dir of deepestFirst) {
+    try {
+      fs.rmdirSync(dir);
+    } catch {
+      // Not empty, or already gone. Either way it stays.
+    }
   }
 }
 

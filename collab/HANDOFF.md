@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Character-voice review fixes: cached inspection, non-destructive unpack, bounded protocol (PR, not merged)
+
+- Opened at Jay's request from Muse's post-merge review of #296/#298. Branch `claude/character-voice-review-fixes`. **Not merged — awaiting Grok's review.** Jay merges.
+- Cached inspection: `CharacterVoiceService.convert()` called `helper.inspect` before every convert, and `engine.inspect` safe-loads the whole checkpoint each time, so every spoken line paid a full model load before conversion started. `CharacterVoices.storedInspection(id)` now returns the inspection already stored on the cache row when the files on disk still match it (model size + mtime, index size — the same identity `collectDir` uses to carry an inspection forward). The helper inspects only on first use or after a file changes.
+- Per-kind breaker misses: inspections and conversions shared one miss counter in `RvcHelper`, so two slow inspections tripped the two-miss circuit breaker and took the helper down for conversions. Misses are now counted per kind; only conversion misses trip the breaker.
+- Non-destructive unpack: `scan()` used to `rmSync` the whole unpack folder when a zip changed, deleting anything the user had put in it. The unpack marker (`.stream-cleric-unpacked.json`) now lists the files the unpack wrote, and a re-unpack removes exactly those, prunes directories they leave empty, and nothing else. A marker with no file list (written before this change) removes nothing but the marker itself. The new archive is also fully validated before anything on disk is touched, so a refused replacement leaves the previous unpack in place, and a failed unpack removes only the files that attempt wrote. `docs/design/character-voices.md` §5.2 says this now.
+- Bounded protocol: a reply line is capped at 1 MiB (`RVC_MAX_LINE_BYTES`); past it the session kills the process group and the pending request fails with the new Node-side code `protocol` — no retry, no miss counted. Buffered unread reply lines are capped at 64, an unfinished stderr line keeps only its last 8 KiB, and the request queue is capped at 16 (`RVC_QUEUE_MAX`): past it a request fails at once with the new code `busy` instead of queueing forever. Timeout, backoff, and breaker behaviour are otherwise unchanged.
+- Left alone on purpose: the Python double opcode-walk on a genuine inspect (`rvc_helper._scan_file` pre-check, then `load_weights` walks the same pickle again). The pre-check is what maps a missing file to the `model` code, so removing it changes error semantics for a saving the cache already makes rare. Also untouched: the `protect: 0.33` literal duplication, folder-prefixed zip entries not listing, the 2.6 GB zip cap, and the Phase 0 performance TODOs.
+- Tests: `tests/rvc-helper.test.ts` gains stored-inspection reuse (and a fresh inspection when an index is paired), inspection timeouts not tripping the breaker, an over-long reply line killing a real spawned helper with code `protocol`, and the queue cap rejecting with `busy`. `tests/character-voices.test.ts` gains a re-unpack that keeps a foreign file while removing a recorded one, and a legacy no-file-list marker deleting nothing.
+- Verification: typecheck ×2 clean, lint 135 warnings / 0 errors, `npm test` 1,391 passed / 8 skipped.
+- Not to undo: do not let a rescan delete files the unpacker did not record, do not share the breaker tally between inspections and conversions, and do not raise the protocol caps without a measured reason.
+
 ## 2026-12-15 — Grok — Character voices PR 2: helper process and protocol
 
 - The PR 1 WIP row is off. #296 is on main at `59fa4af`. This row is `cursor/rvc-helper-protocol-c961`.
