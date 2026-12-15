@@ -4,9 +4,12 @@ import type { BotSnapshot } from "../../shared/api";
 import { dashboardReadiness, readinessSummary } from "../../shared/dashboard";
 import { plainIpcError } from "../../shared/ipc-error";
 import { platformLabel } from "../../shared/platform/selection";
-import type { AuthState, ChatMessage, ConnectionStatus } from "../../shared/types";
+import type { StreamEditRequest, StreamEditResult } from "../../shared/stream-edit";
+import type { AuthState, CategoryHit, ChatMessage, ConnectionStatus, StreamInfo } from "../../shared/types";
 import { api } from "../api";
 import { ChatFeed } from "./ChatFeed";
+import { StreamInfoCards } from "./StreamInfoCards";
+import type { KickStreamContext, YoutubeStreamContext } from "./StreamInfoView";
 import type { DeskModerationAction, ModerationOffer } from "../../shared/moderation";
 
 const PLATFORM_IDS = ["twitch", "youtube", "kick"] as const;
@@ -27,6 +30,11 @@ export function DashboardView({
   status,
   auth,
   eventAlerts,
+  stream,
+  youtube,
+  kick,
+  onSaveStream,
+  onSearchCategories,
 }: {
   messages: ChatMessage[];
   enabledIds: readonly string[];
@@ -36,6 +44,11 @@ export function DashboardView({
   status: ConnectionStatus;
   auth: AuthState;
   eventAlerts: AlertsFile | null;
+  stream: StreamInfo | null;
+  youtube: YoutubeStreamContext;
+  kick: KickStreamContext;
+  onSaveStream: (request: StreamEditRequest) => Promise<StreamEditResult>;
+  onSearchCategories: (query: string, platform?: "twitch" | "kick") => Promise<CategoryHit[]>;
 }) {
   const [bot, setBot] = useState<BotSnapshot | null>(null);
   const [testBusy, setTestBusy] = useState(false);
@@ -153,6 +166,16 @@ export function DashboardView({
             </>
           ) : null}
         </section>
+
+        <StreamInfoCards
+          enabledIds={enabledIds}
+          auth={auth}
+          stream={stream}
+          youtube={youtube}
+          kick={kick}
+          onSave={onSaveStream}
+          onSearch={onSearchCategories}
+        />
       </section>
       <section className="chat-column dashboard-chat">
         <ChatFeed messages={messages} enabledIds={enabledIds} offerFor={offerFor} onModerate={onModerate} />

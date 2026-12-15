@@ -12,6 +12,7 @@ import type { SoundTimersSnapshot } from "../shared/sound-timers";
 import type { PollScreen } from "../shared/polls";
 import type { UpdateScreen } from "../shared/app-update";
 import type { AppEvent, AuthState, ChatMessage, ConnectionStatus, LoginPrompt, ModAction, Settings, StreamInfo } from "../shared/types";
+import type { StreamEditRequest, StreamEditResult } from "../shared/stream-edit";
 import { defaultOptionalNotices, type OptionalCountNotices } from "../shared/optional-counts";
 import { ChatFeed } from "./components/ChatFeed";
 import { ModLogPanel } from "./components/ModLogPanel";
@@ -264,7 +265,7 @@ export function App() {
 
   useEffect(() => {
     const bridge = api();
-    if (!ready || view !== "stream" || !bridge) return;
+    if (!ready || (view !== "stream" && view !== "dashboard") || !bridge) return;
     const kickOnNow = platformKey.split(",").includes("kick");
     let cancel = false;
     void bridge.youtubeDeskState().then((desk) => {
@@ -462,6 +463,31 @@ export function App() {
   const handleModerate = async (message: ChatMessage, command: { action: DeskModerationAction; seconds?: number }): Promise<void> => {
     await api()!.moderate({ ...command, messageId: message.id });
   };
+
+  const youtubeStreamCtx = {
+    loggedIn: youtubeDesk?.connected === true && !status.youtube.reconnectMessage,
+    scopes: youtubeDesk?.scopes ?? [],
+    title: status.youtube.title ?? "",
+    videoId: status.youtube.videoId,
+    channelId: status.youtube.accountChannelId || youtubeDesk?.channelId || settings.youtubeChannelId,
+    reconnectMessage: status.youtube.reconnectMessage || youtubeDesk?.reconnect?.message || null,
+  };
+  const kickStreamCtx = {
+    loggedIn: kickDesk?.loggedIn === true,
+    scopes: kickDesk?.scopes ?? [],
+    title: kickPreview?.title ?? "",
+    categoryId: kickPreview?.categoryId ?? "",
+    categoryName: kickPreview?.categoryName ?? "",
+  };
+
+  async function saveStreamInfo(request: StreamEditRequest): Promise<StreamEditResult> {
+    const result = await api()!.updateStreams(request);
+    if (result.stream) setStream(result.stream);
+    if (result.results.some((row) => row.platform === "kick" && row.ok)) {
+      setKickPreview(await api()!.kickStream());
+    }
+    return result;
+  }
 
   const composer = (
     <Composer
@@ -701,30 +727,10 @@ export function App() {
           stream={stream}
           chatChannel={shownChannel}
           enabledIds={enabledIds}
-          youtube={{
-            loggedIn: youtubeDesk?.connected === true && !status.youtube.reconnectMessage,
-            scopes: youtubeDesk?.scopes ?? [],
-            title: status.youtube.title ?? "",
-            videoId: status.youtube.videoId,
-            channelId: status.youtube.accountChannelId || youtubeDesk?.channelId || settings.youtubeChannelId,
-            reconnectMessage: status.youtube.reconnectMessage || youtubeDesk?.reconnect?.message || null,
-          }}
-          kick={{
-            loggedIn: kickDesk?.loggedIn === true,
-            scopes: kickDesk?.scopes ?? [],
-            title: kickPreview?.title ?? "",
-            categoryId: kickPreview?.categoryId ?? "",
-            categoryName: kickPreview?.categoryName ?? "",
-          }}
+          youtube={youtubeStreamCtx}
+          kick={kickStreamCtx}
           onSearch={searchCategories}
-          onSave={async (request) => {
-            const result = await api()!.updateStreams(request);
-            if (result.stream) setStream(result.stream);
-            if (result.results.some((row) => row.platform === "kick" && row.ok)) {
-              setKickPreview(await api()!.kickStream());
-            }
-            return result;
-          }}
+          onSave={saveStreamInfo}
           onLogin={() => void loginFlow()}
           onOpenSettings={() => openSettingsField("platforms", "settings-client-id")}
           onOpenExternal={(url) => void api()?.openExternal(url)}
@@ -814,7 +820,21 @@ export function App() {
           onOpenOverlay={openOverlay}
         />
       ) : shownView === "dashboard" ? (
-        <DashboardView messages={messages} enabledIds={enabledIds} offerFor={offerFor} onModerate={handleModerate} composer={composer} status={status} auth={auth} eventAlerts={eventAlerts} />
+        <DashboardView
+          messages={messages}
+          enabledIds={enabledIds}
+          offerFor={offerFor}
+          onModerate={handleModerate}
+          composer={composer}
+          status={status}
+          auth={auth}
+          eventAlerts={eventAlerts}
+          stream={stream}
+          youtube={youtubeStreamCtx}
+          kick={kickStreamCtx}
+          onSaveStream={saveStreamInfo}
+          onSearchCategories={searchCategories}
+        />
       ) : (
         <div className="workspace">
           <section className={modOpen ? "chat-column with-mod" : "chat-column"}>
