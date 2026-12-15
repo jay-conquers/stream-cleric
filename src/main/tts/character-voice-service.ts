@@ -1,14 +1,14 @@
 /**
  * Turns a finished base-voice wav into a character-voice wav.
  *
- * BuiltinSpeech does not call this yet. A missing file, an unsafe file, or a
- * helper error comes back as a code. The caller keeps the original wav.
+ * Speech calls this after the base wav exists. A missing file, an unsafe file,
+ * or a helper error comes back as a code. The caller keeps the original wav.
  */
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { normalizeCharacterIndexRate, normalizeCharacterPitch, normalizeCharacterVoiceId } from "../../shared/character-voice";
+import { CHARACTER_CPU_SWITCH_NOTE, normalizeCharacterIndexRate, normalizeCharacterPitch, normalizeCharacterVoiceId } from "../../shared/character-voice";
 import type { CharacterVoices } from "./character-voices";
 import {
   lineBudgetMs,
@@ -98,6 +98,13 @@ export class CharacterVoiceService {
       await fs.promises.rm(output, { force: true });
     }
   }
+}
+
+/** A converted wav, or the plain-voice reason. `fellBack` becomes the CPU note. */
+export function toCharacterOutcome(result: CharacterVoiceResult | RvcFailure): { wav: Buffer; note?: string; code?: string } | { error: string; code: string } {
+  if (!("wav" in result)) return { error: result.message, code: result.code };
+  if (result.fellBack) return { wav: result.wav, note: CHARACTER_CPU_SWITCH_NOTE, code: "oom" };
+  return { wav: result.wav };
 }
 
 export type { RvcCode };

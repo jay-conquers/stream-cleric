@@ -7,7 +7,7 @@ import { SliderField } from "./SliderField";
 import { brand } from "../../shared/brand";
 import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
-import { EMPTY_CHARACTER_VOICES, characterVoiceStatusLabel } from "../../shared/character-voice";
+import { CHARACTER_RIGHTS_NOTE, CHARACTER_SETUP_HINT, EMPTY_CHARACTER_VOICES, characterVoiceStatusLabel, type CharacterVoiceView } from "../../shared/character-voice";
 import { formatByteCount } from "../../shared/rvc-release";
 import { DEFAULT_BUILTIN_TTS, ttsSavePatch } from "../../shared/tts-builtin";
 import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
@@ -406,6 +406,8 @@ function BuiltinFields({
   const [giftWindowSec, setGiftWindowSec] = useState(String(saved.giftWindowSec));
   const [raidDelaySec, setRaidDelaySec] = useState(String(saved.raidDelaySec));
   const [templates, setTemplates] = useState(saved.templates);
+  const [characterVoice, setCharacterVoice] = useState(saved.characterVoice);
+  const [characterPitch, setCharacterPitch] = useState(String(saved.characterPitch));
   const [query, setQuery] = useState("");
   const [language, setLanguage] = useState("");
   const [quality, setQuality] = useState("");
@@ -434,6 +436,8 @@ function BuiltinFields({
     if (!skip.has("raidDelaySec")) setRaidDelaySec(String(saved.raidDelaySec));
     if (!skip.has("pronunciations")) setWords(saved.pronunciations.map((item) => `${item.from}=${item.to}`).join("\n"));
     if (!skip.has("templates")) setTemplates(saved.templates);
+    if (!skip.has("characterVoice")) setCharacterVoice(saved.characterVoice);
+    if (!skip.has("characterPitch")) setCharacterPitch(String(saved.characterPitch));
   }, [saved]);
 
   function touch(key: string): void {
@@ -471,6 +475,8 @@ function BuiltinFields({
           giftWindowSec: Number(giftWindowSec),
           raidDelaySec: Number(raidDelaySec),
           templates,
+          characterVoice,
+          characterPitch: Number(characterPitch),
         }, [...edited.current]);
         if (Object.keys(patch).every((key) => key === "mode")) return;
         void run(() => api()!.saveTtsSettings(patch));
@@ -531,7 +537,15 @@ function BuiltinFields({
             <SliderField label="Noise" min={0} max={1} step={0.05} value={noiseW} valueClassName="voice-value" onDraft={(next) => { touch("noiseW"); setNoiseW(next); }} />
             <SliderField label="Pause between sentences" min={0} max={2} step={0.05} value={sentenceSilence} valueClassName="voice-value" onDraft={(next) => { touch("sentenceSilence"); setSentenceSilence(next); }} />
             <SliderField label="Loudness" min={-20} max={20} step={1} value={gainDb} valueClassName="voice-value" onDraft={(next) => { touch("gainDb"); setGainDb(next); }} onCommit={(value) => commit({ gainDb: value }, "gainDb")} />
-            <CharacterVoiceList panel={panel} busy={busy} run={run} />
+            <CharacterVoiceList
+              panel={panel}
+              busy={busy}
+              run={run}
+              voiceId={characterVoice}
+              pitch={characterPitch}
+              onVoice={(id) => { touch("characterVoice"); setCharacterVoice(id); }}
+              onPitch={(value) => { touch("characterPitch"); setCharacterPitch(value); }}
+            />
             </details>
           </div>
           <button
@@ -646,27 +660,49 @@ function PlatformToggles({
   );
 }
 
+function characterEngineReady(runtime: TtsPanel["characters"]["runtime"] | undefined): boolean {
+  if (!runtime?.installed || runtime.baseModels !== "ready") return false;
+  return runtime.phase === "ready";
+}
+
+function characterOptionLabel(voice: CharacterVoiceView): string {
+  if (voice.status === "unsafe" || voice.status === "unsupported" || voice.status === "index-ignored") {
+    return `${voice.label} — ${characterVoiceStatusLabel(voice.status)}`;
+  }
+  return voice.label;
+}
+
 function CharacterVoiceList({
   panel,
   busy,
   run,
+  voiceId,
+  pitch,
+  onVoice,
+  onPitch,
 }: {
   panel: TtsPanel;
   busy: boolean;
   run: (work: () => Promise<TtsPanel>) => Promise<void>;
+  voiceId: string;
+  pitch: string;
+  onVoice: (id: string) => void;
+  onPitch: (value: string) => void;
 }) {
   const voices = panel.characters?.voices ?? [];
   const runtime = panel.characters?.runtime;
   const phase = runtime?.phase ?? "idle";
   const working = phase === "downloading" || phase === "checking" || phase === "extracting" || phase === "installing";
   const percent = runtime && runtime.total && runtime.total > 0 ? Math.min(100, Math.round(((runtime.received ?? 0) / runtime.total) * 100)) : null;
+  const ready = characterEngineReady(runtime);
+  const known = voices.some((voice) => voice.id === voiceId);
+  const selected = voices.find((voice) => voice.id === voiceId);
   return (
     <div data-testid="character-voices">
       <h3>Character voices (experimental)</h3>
       {runtime?.unavailable ? <p className="form-note">{runtime.unavailable}</p> : (
         <>
           {runtime?.message ? <p className="form-note" data-testid="character-runtime-message">{runtime.message}{percent !== null ? ` ${percent}%` : ""}</p> : null}
-          {runtime?.installed && runtime.loadHint ? <p className="form-note" data-testid="character-runtime-load">{runtime.loadHint}</p> : null}
           {runtime?.installed && runtime.note ? <p className="form-note">{runtime.note}</p> : null}
           {working ? (
             <button type="button" className="ghost" data-testid="character-runtime-cancel" onClick={() => void run(() => api()!.characterVoice("cancel-install"))}>Cancel</button>
@@ -713,20 +749,29 @@ function CharacterVoiceList({
               </div>
             </details>
           )}
+          <label>
+            Character voice
+            <select data-testid="character-voice" value={voiceId} disabled={!ready || busy} onChange={(event) => onVoice(event.target.value)}>
+              <option value="">None (plain voice)</option>
+              {voices.map((voice) => <option key={voice.id} value={voice.id}>{characterOptionLabel(voice)}</option>)}
+              {!known && voiceId ? <option value={voiceId}>{`${voiceId} (missing)`}</option> : null}
+            </select>
+          </label>
+          {!ready ? <p className="form-note" data-testid="character-setup-hint">{CHARACTER_SETUP_HINT}</p> : null}
+          <SliderField label="Pitch" min={-12} max={12} step={1} value={pitch} testId="character-pitch" disabled={!ready || busy} ariaValueText={`${pitch} semitones`} onDraft={onPitch} />
+          {selected && selected.status !== "needs-setup" && selected.note ? <p className="form-note">{selected.note}</p> : null}
+          {runtime?.installed && runtime.loadHint ? <p className="form-note" data-testid="character-runtime-load">{runtime.loadHint}</p> : null}
+          {voices.length === 0 ? <p className="form-note">No character voice files in this folder yet.</p> : null}
+          <p className="form-note" data-testid="character-rights">{CHARACTER_RIGHTS_NOTE}</p>
         </>
       )}
-      <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.characterVoice("open-folder"))}>Open voices folder</button>
-      {voices.length === 0 ? <p className="form-note">No character voice files in this folder yet.</p> : (
-        <ul>
-          {voices.map((voice) => (
-            <li key={voice.id}>
-              {voice.label} — {characterVoiceStatusLabel(voice.status)}
-              {voice.note && voice.note !== characterVoiceStatusLabel(voice.status) ? <span className="form-note">{voice.note}</span> : null}
-            </li>
-          ))}
-        </ul>
-      )}
-      {panel.characters?.lastNote ? <p className="form-note">{panel.characters.lastNote}</p> : null}
+      <div className="form-actions">
+        {ready ? <button type="button" className="ghost" data-testid="character-hear" disabled={busy} onClick={() => void run(() => api()!.characterVoice("preview", { voiceId, pitch: Number(pitch) }))}>Hear it</button> : null}
+        {runtime?.unavailable ? null : <button type="button" className="ghost" data-testid="character-import" disabled={busy} onClick={() => void run(() => api()!.characterVoice("import"))}>Add character voice…</button>}
+        <button type="button" className="ghost" data-testid="character-open-folder" disabled={busy} onClick={() => void run(() => api()!.characterVoice("open-folder"))}>Open voices folder</button>
+        {runtime?.unavailable ? null : <button type="button" className="ghost" data-testid="character-rescan" disabled={busy} onClick={() => void run(() => api()!.characterVoice("rescan"))}>Rescan</button>}
+      </div>
+      {panel.characters?.lastNote ? <p className="form-note" data-testid="character-note">{panel.characters.lastNote}</p> : null}
     </div>
   );
 }
