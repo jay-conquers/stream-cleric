@@ -12,6 +12,15 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — review notes on #291
+
+- Turn actions off renders only while actions are enabled and the file is not refused. A flood-pause or a refused file that is already off no longer shows that button next to its status. If actions are still enabled during a pause, the button stays, because that is the stop.
+- Skip focuses the first open step from the effect, on a ref, and then clears the flag. The button does not use autoFocus.
+- SetupGuide renders the setup object DashboardView already computed. The skip flag still crosses DashboardView, because Skip is handled in App and the guide is rendered there.
+- The sound-timer slider stays on this PR. #290 also edits that page; that hunk should come off #290 so the two do not both own it.
+- The alert-field `outline: none` removal stays. Those inputs were losing the focus ring. "Connecting" stays in the platform-card words because that state exists.
+- Verification: `npm run typecheck` clean, `npm run lint` within the 136-warning cap, `npm test` 1,366 passed.
+
 ## 2026-12-15 — Grok — dashboard guide, alert mute, event labels
 
 - PR #291 (`cursor/dashboard-alerts-ux-4869`). Not merged. Jay approves merges.

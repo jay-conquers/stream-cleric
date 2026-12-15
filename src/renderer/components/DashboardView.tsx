@@ -154,13 +154,14 @@ export function DashboardView({
   const enabledAlertCount = eventAlerts?.alerts.filter((alert) => alert.enabled).length ?? 0;
   const alertsMuted = eventAlerts?.muted === true;
   const readiness = dashboardReadiness({ status, auth, enabledIds, bot, enabledAlertCount, alertsMuted });
+  const setupTitles = [stream?.title ?? "", status.youtube.title ?? "", kick.title];
   const guide = dashboardSetup({
     status,
     auth,
     enabledIds,
     bot: bot ? { connected: bot.connected } : null,
     enabledAlertCount,
-    titles: [stream?.title ?? "", status.youtube.title ?? "", kick.title],
+    titles: setupTitles,
   });
   const guideOwnsPage = guide.show;
   const expanded = expandedChoice ?? !readiness.anyLive;
@@ -307,12 +308,7 @@ export function DashboardView({
         {guideOwnsPage ? null : <p className="dashboard-note">Your stream at a glance. Chat stays on the right.</p>}
 
         <SetupGuide
-          status={status}
-          auth={auth}
-          enabledIds={enabledIds}
-          botConnected={bot ? bot.connected : null}
-          enabledAlertCount={enabledAlertCount}
-          titles={[stream?.title ?? "", status.youtube.title ?? "", kick.title]}
+          setup={guide}
           onOpenView={onOpenView}
           focusFirstStep={focusSetupStep}
           onFocusHandled={onSetupFocusHandled}

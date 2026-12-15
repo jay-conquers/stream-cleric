@@ -1,7 +1,6 @@
-import { useEffect } from "react";
-import { dashboardSetup } from "../../shared/dashboard";
+import { useEffect, useRef } from "react";
+import type { DashboardSetup } from "../../shared/dashboard";
 import type { DeskView } from "../../shared/desk-tabs";
-import type { AuthState, ConnectionStatus } from "../../shared/types";
 
 /**
  * The dashboard's first-run state. Until a platform is connected this
@@ -10,38 +9,23 @@ import type { AuthState, ConnectionStatus } from "../../shared/types";
  * platform is connected the guide steps aside and the checklist takes over.
  */
 export function SetupGuide({
-  status,
-  auth,
-  enabledIds,
-  botConnected,
-  enabledAlertCount,
-  titles,
+  setup,
   onOpenView,
   focusFirstStep = false,
   onFocusHandled,
 }: {
-  status: ConnectionStatus;
-  auth: AuthState;
-  enabledIds: readonly string[];
-  botConnected: boolean | null;
-  enabledAlertCount: number;
-  titles: readonly string[];
+  /** Computed once by the dashboard, which also uses `show` to hide the panels. */
+  setup: DashboardSetup;
   onOpenView: (view: DeskView) => void;
   /** After Skip on the first-run screen, put the keyboard on the next step. */
   focusFirstStep?: boolean;
   onFocusHandled?: () => void;
 }) {
-  const setup = dashboardSetup({
-    status,
-    auth,
-    enabledIds,
-    bot: botConnected === null ? null : { connected: botConnected },
-    enabledAlertCount,
-    titles,
-  });
   const current = setup.steps.find((step) => !step.done);
+  const openRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!focusFirstStep || !setup.show) return;
+    openRef.current?.focus();
     onFocusHandled?.();
   }, [focusFirstStep, setup.show, onFocusHandled]);
   if (!setup.show) return null;
@@ -66,7 +50,7 @@ export function SetupGuide({
               <button
                 type="button"
                 className={next ? "primary" : "ghost"}
-                autoFocus={focusFirstStep && next}
+                ref={next ? openRef : undefined}
                 onClick={() => onOpenView(step.view)}
               >
                 Open

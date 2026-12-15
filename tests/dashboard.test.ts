@@ -428,12 +428,14 @@ describe("first-run setup guide", () => {
   it("renders the guide only while the desk is untouched", () => {
     const guide = renderToStaticMarkup(
       createElement(SetupGuide, {
-        status: status(),
-        auth: AUTH_OUT,
-        enabledIds: ["twitch"],
-        botConnected: null,
-        enabledAlertCount: 0,
-        titles: [""],
+        setup: dashboardSetup({
+          status: status(),
+          auth: AUTH_OUT,
+          enabledIds: ["twitch"],
+          bot: null,
+          enabledAlertCount: 0,
+          titles: [""],
+        }),
         onOpenView: () => undefined,
       }),
     );
@@ -444,27 +446,31 @@ describe("first-run setup guide", () => {
     expect(guide).toContain("is-current");
     const focused = renderToStaticMarkup(
       createElement(SetupGuide, {
-        status: status(),
-        auth: AUTH_OUT,
-        enabledIds: ["twitch"],
-        botConnected: null,
-        enabledAlertCount: 0,
-        titles: [""],
+        setup: dashboardSetup({
+          status: status(),
+          auth: AUTH_OUT,
+          enabledIds: ["twitch"],
+          bot: null,
+          enabledAlertCount: 0,
+          titles: [""],
+        }),
         onOpenView: () => undefined,
         focusFirstStep: true,
       }),
     );
-    const open = focused.match(/<button[^>]*class="primary"[^>]*>/)?.[0] ?? "";
-    expect(open).toContain("autofocus");
+    expect(focused).toContain('data-setup-step="connect"');
+    expect(focused).toContain('class="primary"');
 
     const gone = renderToStaticMarkup(
       createElement(SetupGuide, {
-        status: status({ twitch: { state: "connected", detail: "Joined" } }),
-        auth: AUTH_IN,
-        enabledIds: ["twitch"],
-        botConnected: true,
-        enabledAlertCount: 2,
-        titles: ["Live"],
+        setup: dashboardSetup({
+          status: status({ twitch: { state: "connected", detail: "Joined" } }),
+          auth: AUTH_IN,
+          enabledIds: ["twitch"],
+          bot: { connected: true },
+          enabledAlertCount: 2,
+          titles: ["Live"],
+        }),
         onOpenView: () => undefined,
       }),
     );

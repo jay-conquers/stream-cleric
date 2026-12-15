@@ -132,11 +132,11 @@ export function ActionsView({
           <button type="button" className="ghost" disabled={busy} onClick={() => void api()?.actionsClear()}>
             Clear queue
           </button>
-          {state.enabled || state.paused || state.refused ? (
+          {state.enabled && !state.refused ? (
             <button
               type="button"
               className="ghost"
-              disabled={busy || state.refused}
+              disabled={busy}
               onClick={() => {
                 void api()?.actionsPanic().then(onChange).catch((err: unknown) => {
                   setError(plainIpcError(err, "Could not turn actions off."));
