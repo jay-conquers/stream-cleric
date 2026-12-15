@@ -1,0 +1,435 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it } from "vitest";
+import { flushDurableWrites } from "../src/shared/durable-write";
+import { registerCharacterVoiceIpc } from "../src/main/ipc/character-voice";
+import type { WindowIpc } from "../src/main/ipc/types";
+import { ChatBus } from "../src/main/chat-bus";
+import { DeskHost } from "../src/main/desk-host";
+import { Logger } from "../src/main/logger";
+import { OverlayServer } from "../src/main/server";
+import { SettingsStore } from "../src/main/settings";
+import { ChatOverlayEngine } from "../src/main/stages/chat";
+import type { AppContext } from "../src/main/stages/types";
+import { CharacterVoices } from "../src/main/tts/character-voices";
+import { loadTtsSettings, saveTtsSettings, ttsSettingsPath } from "../src/main/tts/settings-file";
+import { TtsView } from "../src/renderer/components/TtsView";
+import {
+  CHARACTER_PTH_MAX_BYTES,
+  CHARACTER_ZIP_MAX_ENTRIES,
+  normalizeCharacterDevice,
+  normalizeCharacterIndexRate,
+  normalizeCharacterPitch,
+  normalizeCharacterVoiceId,
+  pairVoiceFiles,
+} from "../src/shared/character-voice";
+import type { TtsPanel } from "../src/shared/tts";
+
+const dirs: string[] = [];
+const engines: ChatOverlayEngine[] = [];
+
+afterEach(async () => {
+  for (const engine of engines) await engine.stop();
+  engines.length = 0;
+  await flushDurableWrites().catch(() => undefined);
+  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  dirs.length = 0;
+});
+
+describe("character voice ids and settings", () => {
+  it("keeps an older tts.json and clamps the new fields", async () => {
+    const dir = tempDir();
+    const file = ttsSettingsPath(dir);
+    fs.writeFileSync(file, JSON.stringify({ piperBin: "/opt/piper/piper", modelPath: "/voices/plain.onnx", volume: 40 }));
+    const loaded = loadTtsSettings(file);
+    expect(loaded.piperBin).toBe("/opt/piper/piper");
+    expect(loaded.modelPath).toBe("/voices/plain.onnx");
+    expect(loaded.volume).toBe(40);
+    expect(loaded.characterVoice).toBe("");
+    expect(loaded.characterPitch).toBe(0);
+    expect(loaded.characterIndexRate).toBe(0.5);
+    expect(loaded.characterDevice).toBe("auto");
+    expect(loaded.characterVoicesDir).toBe("");
+    const saved = await saveTtsSettings(file, {
+      ...loaded,
+      characterVoice: "Folder/Name",
+      characterPitch: 40,
+      characterIndexRate: 2,
+      characterDevice: "rocm",
+      characterVoicesDir: "/voices",
+    });
+    expect(saved.characterVoice).toBe("Folder/Name");
+    expect(saved.characterPitch).toBe(12);
+    expect(saved.characterIndexRate).toBe(1);
+    expect(saved.characterDevice).toBe("rocm");
+    expect(loadTtsSettings(file).piperBin).toBe("/opt/piper/piper");
+    expect(normalizeCharacterVoiceId("../Name")).toBe("");
+    expect(normalizeCharacterVoiceId("A/B/C")).toBe("");
+    expect(normalizeCharacterVoiceId("Folder/Name")).toBe("Folder/Name");
+    expect(normalizeCharacterPitch(-40)).toBe(-12);
+    expect(normalizeCharacterIndexRate("nope")).toBe(0.5);
+    expect(normalizeCharacterDevice("directml")).toBe("auto");
+    expect(normalizeCharacterDevice("rocm")).toBe("rocm");
+  });
+
+  it("pairs a subfolder index only when it is unambiguous", () => {
+    const pth = [{ name: "model.pth", stem: "model" }];
+    expect(pairVoiceFiles(pth, [{ name: "added.index", stem: "added" }], false)).toEqual([{ pth: "model.pth", index: "added.index" }]);
+    expect(pairVoiceFiles(pth, [{ name: "added.index", stem: "added" }], true)).toEqual([{ pth: "model.pth", index: "" }]);
+    expect(pairVoiceFiles(pth, [{ name: "a.index", stem: "a" }, { name: "b.index", stem: "b" }], false)).toEqual([{ pth: "model.pth", index: "" }]);
+    expect(pairVoiceFiles(
+      [{ name: "one.pth", stem: "one" }, { name: "two.pth", stem: "two" }],
+      [{ name: "extra.index", stem: "extra" }],
+      false,
+    )).toEqual([{ pth: "one.pth", index: "" }, { pth: "two.pth", index: "" }]);
+  });
+});
+
+describe("character voice folder", () => {
+  it("lists a root pair, a subfolder, and a zip, and ignores partial files", async () => {
+    const voices = makeVoices();
+    const root = voices.folder;
+    writeModel(path.join(root, "alpha.pth"));
+    fs.writeFileSync(path.join(root, "alpha.index"), Buffer.alloc(32, 2));
+    fs.mkdirSync(path.join(root, "beta"));
+    writeModel(path.join(root, "beta", "model.pth"));
+    fs.writeFileSync(path.join(root, "beta", "added.index"), Buffer.alloc(24, 3));
+    fs.writeFileSync(path.join(root, "gamma.zip"), storedZip([{ name: "model.pth", data: modelBytes() }]));
+    writeModel(path.join(root, "alpha.pth.crdownload"));
+    fs.writeFileSync(path.join(root, "waiting.part"), modelBytes());
+    age(path.join(root, "alpha.pth"));
+    age(path.join(root, "alpha.index"));
+    age(path.join(root, "beta", "model.pth"));
+    age(path.join(root, "beta", "added.index"));
+    age(path.join(root, "gamma.zip"));
+    age(path.join(root, "alpha.pth.crdownload"));
+    age(path.join(root, "waiting.part"));
+    const listed = await voices.registry.rescan();
+    expect(listed.voices.map((voice) => voice.id)).toEqual(["alpha", "beta/model", "gamma/model"]);
+    expect(listed.voices.every((voice) => voice.status === "needs-setup")).toBe(true);
+    const cache = JSON.parse(fs.readFileSync(voices.cache, "utf8")) as { voices: Record<string, { indexBytes: number }> };
+    expect(cache.voices.alpha?.indexBytes).toBe(32);
+    expect(cache.voices["beta/model"]?.indexBytes).toBe(24);
+    const extracted = path.join(root, "gamma", "model.pth");
+    const stamped = fs.statSync(extracted).mtimeMs;
+    await voices.registry.rescan();
+    expect(fs.statSync(extracted).mtimeMs).toBe(stamped);
+    expect(listed.voices.map((voice) => voice.label).join(" ")).not.toMatch(/disney|mario|pokemon/i);
+  });
+
+  it("waits until a new file stops growing, then lists it", async () => {
+    const clock = new FakeClock();
+    const voices = makeVoices(clock, new FakeWatch());
+    writeModel(path.join(voices.folder, "alpha.pth"));
+    voices.registry.start();
+    expect(voices.registry.view().voices).toEqual([]);
+    clock.advance(1_999);
+    expect(voices.registry.view().voices).toEqual([]);
+    fs.appendFileSync(path.join(voices.folder, "alpha.pth"), Buffer.alloc(20, 4));
+    clock.advance(2_000);
+    expect(voices.registry.view().voices).toEqual([]);
+    clock.advance(2_000);
+    expect(voices.registry.view().voices.map((voice) => voice.id)).toEqual(["alpha"]);
+    voices.registry.stop();
+  });
+
+  it("shows a stable file on the debounced watch", async () => {
+    const clock = new FakeClock();
+    const watch = new FakeWatch();
+    const voices = makeVoices(clock, watch);
+    voices.registry.start();
+    expect(voices.registry.view().voices).toEqual([]);
+    writeModel(path.join(voices.folder, "alpha.pth"));
+    age(path.join(voices.folder, "alpha.pth"), clock.now - 10_000);
+    watch.fire(voices.folder);
+    clock.advance(499);
+    expect(voices.registry.view().voices).toEqual([]);
+    clock.advance(1);
+    expect(voices.registry.view().voices.map((voice) => voice.id)).toEqual(["alpha"]);
+    voices.registry.stop();
+  });
+
+  it("refuses a zip that escapes the folder, is too large, or has too many files", async () => {
+    const voices = makeVoices();
+    const outside = path.join(voices.dir, "outside.txt");
+    fs.writeFileSync(path.join(voices.folder, "escape.zip"), storedZip([{ name: "../outside.txt", data: Buffer.from("nope") }]));
+    fs.writeFileSync(path.join(voices.folder, "huge.zip"), storedZip([{ name: "model.pth", data: Buffer.from("tiny"), uncompressed: CHARACTER_PTH_MAX_BYTES + 1 }]));
+    const many = Array.from({ length: CHARACTER_ZIP_MAX_ENTRIES + 1 }, (_, index) => ({ name: `note-${index}.txt`, data: Buffer.from("x") }));
+    fs.writeFileSync(path.join(voices.folder, "many.zip"), storedZip(many));
+    age(path.join(voices.folder, "escape.zip"));
+    age(path.join(voices.folder, "huge.zip"));
+    age(path.join(voices.folder, "many.zip"));
+    const listed = await voices.registry.rescan();
+    expect(listed.voices).toEqual([]);
+    expect(fs.existsSync(outside)).toBe(false);
+    expect(fs.existsSync(path.join(voices.folder, "escape"))).toBe(false);
+    expect(fs.existsSync(path.join(voices.folder, "huge"))).toBe(false);
+    expect(fs.existsSync(path.join(voices.folder, "many"))).toBe(false);
+    expect([
+      "That archive contains a path that leaves the folder.",
+      "That archive is too large.",
+      "That archive has too many files.",
+    ]).toContain(listed.lastNote);
+  });
+
+  it("ignores a symlink and marks a file that is not a model archive", async () => {
+    const voices = makeVoices();
+    const outside = path.join(voices.dir, "elsewhere.pth");
+    fs.writeFileSync(outside, modelBytes());
+    fs.symlinkSync(outside, path.join(voices.folder, "linked.pth"));
+    fs.writeFileSync(path.join(voices.folder, "notes.pth"), Buffer.alloc(1200, 7));
+    age(path.join(voices.folder, "notes.pth"));
+    const listed = await voices.registry.rescan();
+    expect(listed.voices.map((voice) => voice.id)).toEqual(["notes"]);
+    expect(listed.voices[0]).toMatchObject({ status: "unsafe", note: "This file is not a voice model archive." });
+    expect(fs.readFileSync(outside).equals(modelBytes())).toBe(true);
+  });
+
+  it("copies a checked file in and refuses an oversized one without reading it", async () => {
+    const voices = makeVoices();
+    const source = path.join(voices.dir, "incoming.pth");
+    writeModel(source);
+    const imported = await voices.registry.importFiles([source]);
+    expect(imported.ok).toBe(true);
+    expect(voices.registry.view().voices.map((voice) => voice.id)).toEqual(["incoming"]);
+    const huge = path.join(voices.dir, "huge.pth");
+    fs.writeFileSync(huge, "");
+    fs.truncateSync(huge, CHARACTER_PTH_MAX_BYTES + 1);
+    const refused = await voices.registry.importFiles([huge]);
+    expect(refused).toEqual({ ok: false, error: "This file is over the size limit." });
+    expect(fs.existsSync(path.join(voices.folder, "huge.pth"))).toBe(false);
+    const hostile = path.join(voices.dir, "hostile.zip");
+    fs.writeFileSync(hostile, storedZip([{ name: "../outside.txt", data: Buffer.from("nope") }]));
+    const blocked = await voices.registry.importFiles([hostile]);
+    expect(blocked.ok).toBe(false);
+    expect(fs.existsSync(path.join(voices.dir, "outside.txt"))).toBe(false);
+    expect(fs.existsSync(path.join(voices.folder, "hostile.zip"))).toBe(false);
+  });
+
+  it("does not spawn a process to scan", async () => {
+    const voices = makeVoices();
+    writeModel(path.join(voices.folder, "alpha.pth"));
+    age(path.join(voices.folder, "alpha.pth"));
+    await voices.registry.rescan();
+    expect(voices.registry.view().voices.map((voice) => voice.id)).toEqual(["alpha"]);
+    const source = fs.readFileSync("src/main/tts/character-voices.ts", "utf8");
+    expect(source).not.toMatch(/child_process|\bspawn\(|\bexecFile\(|\bfork\(/);
+    expect(fs.readFileSync("src/shared/character-voice.ts", "utf8")).not.toMatch(/from "node:/);
+  });
+
+  it("shows the folder on the speech panel and a read-only list", async () => {
+    const dir = tempDir();
+    const folder = path.join(dir, "voices");
+    fs.mkdirSync(folder);
+    writeModel(path.join(folder, "alpha.pth"));
+    age(path.join(folder, "alpha.pth"));
+    fs.writeFileSync(path.join(dir, "tts.json"), JSON.stringify({ characterVoicesDir: folder, characterVoice: "gone" }));
+    const engine = new ChatOverlayEngine(fakeContext(dir));
+    engines.push(engine);
+    const panel = await engine.panel();
+    expect(panel.characters.folder).toBe(folder);
+    expect(panel.characters.runtime.phase).toBe("idle");
+    expect(panel.characters.voices.map((voice) => voice.id).sort()).toEqual(["alpha", "gone"]);
+    expect(panel.characters.voices.find((voice) => voice.id === "gone")?.label).toBe("gone (missing)");
+    const html = renderToStaticMarkup(createElement(TtsView, { panel }));
+    expect(html).toContain('data-testid="character-voices"');
+    expect(html).toContain("Character voices (experimental)");
+    expect(html).toContain("alpha — Needs setup");
+    expect(html).toContain("gone (missing) — Missing");
+    const external: TtsPanel = { ...panel, mode: "external" };
+    const hidden = renderToStaticMarkup(createElement(TtsView, { panel: external }));
+    expect(hidden).not.toContain('data-testid="character-voices"');
+  });
+});
+
+describe("character voice wording", () => {
+  it("keeps franchise names out of the feature's code, tests, and design doc", () => {
+    const files = [
+      "docs/design/character-voices.md",
+      "src/shared/character-voice.ts",
+      "src/main/tts/character-voices.ts",
+      "src/main/ipc/character-voice.ts",
+      "src/renderer/components/TtsView.tsx",
+    ];
+    const banned = /\b(disney|mickey|mario|pokemon|pikachu|genshin|naruto|elsa|batman|simpson|spongebob)\b/i;
+    for (const file of files) {
+      expect(fs.readFileSync(file, "utf8"), file).not.toMatch(banned);
+    }
+  });
+});
+
+describe("character voice channel", () => {
+  it("checks the action and leaves a cancelled import as a list", async () => {
+    const calls: string[] = [];
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>();
+    const deps = {
+      ipc: { handle: (channel: string, fn: (event: unknown, ...args: unknown[]) => Promise<unknown>) => handlers.set(channel, fn) },
+      dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+      shell: { openPath: async () => "" },
+      runtime: {
+        characterVoices: async (op: string) => {
+          calls.push(op);
+          return { characters: { folder: "/voices" } };
+        },
+        importCharacterVoices: async () => {
+          calls.push("copied");
+          return {};
+        },
+      },
+    } as unknown as WindowIpc;
+    registerCharacterVoiceIpc(deps);
+    const handler = handlers.get("app:character-voice");
+    if (!handler) throw new Error("handler missing");
+    await expect(handler({}, "preview")).rejects.toThrow("That character voice action is not available.");
+    await handler({}, "import");
+    expect(calls).toEqual(["list"]);
+    calls.length = 0;
+    (deps.dialog.showOpenDialog as (options: unknown) => Promise<{ canceled: boolean; filePaths: string[] }>) = async () => ({ canceled: false, filePaths: ["/tmp/sample.pth"] });
+    await handler({}, "import");
+    expect(calls).toEqual(["copied"]);
+  });
+});
+
+function tempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-voices-"));
+  dirs.push(dir);
+  return dir;
+}
+
+function makeVoices(clock?: FakeClock, watch?: FakeWatch): { dir: string; folder: string; cache: string; registry: CharacterVoices } {
+  const dir = tempDir();
+  const folder = path.join(dir, "voices");
+  fs.mkdirSync(folder);
+  const registry = new CharacterVoices({
+    settings: () => ({ characterVoice: "", characterVoicesDir: folder }),
+    cacheFile: path.join(dir, "character-voices.json"),
+    now: clock ? () => clock.now : undefined,
+    schedule: clock ? (ms, fn) => clock.schedule(ms, fn) : undefined,
+    watch: watch ? (target, onEvent) => watch.watch(target, onEvent) : undefined,
+  });
+  return { dir, folder, cache: path.join(dir, "character-voices.json"), registry };
+}
+
+function modelBytes(): Buffer {
+  return storedZip([{ name: "archive/data.pkl", data: Buffer.alloc(1100, 1) }]);
+}
+
+function writeModel(file: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, modelBytes());
+}
+
+function age(file: string, when = Date.now() - 10_000): void {
+  const stamp = new Date(when);
+  fs.utimesSync(file, stamp, stamp);
+}
+
+function storedZip(entries: { name: string; data: Buffer; uncompressed?: number; external?: number }[]): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name);
+    const crc = crc32(entry.data);
+    const uncompressed = entry.uncompressed ?? entry.data.length;
+    const header = Buffer.alloc(30 + name.length);
+    header.writeUInt32LE(0x04034b50, 0);
+    header.writeUInt16LE(20, 4);
+    header.writeUInt32LE(crc, 14);
+    header.writeUInt32LE(entry.data.length, 18);
+    header.writeUInt32LE(uncompressed, 22);
+    header.writeUInt16LE(name.length, 26);
+    name.copy(header, 30);
+    const chunk = Buffer.concat([header, entry.data]);
+    locals.push(chunk);
+    const central = Buffer.alloc(46 + name.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(entry.data.length, 20);
+    central.writeUInt32LE(uncompressed, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(entry.external ?? 0, 38);
+    central.writeUInt32LE(offset, 42);
+    name.copy(central, 46);
+    centrals.push(central);
+    offset += chunk.length;
+  }
+  const central = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(central.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, central, end]);
+}
+
+function crc32(buffer: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of buffer) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+class FakeClock {
+  now = Date.now();
+  private timers: { at: number; fn: () => void; cancel: boolean }[] = [];
+
+  schedule(ms: number, fn: () => void): () => void {
+    const item = { at: this.now + ms, fn, cancel: false };
+    this.timers.push(item);
+    return () => {
+      item.cancel = true;
+    };
+  }
+
+  advance(ms: number): void {
+    this.now += ms;
+    for (let guard = 0; guard < 8; guard += 1) {
+      const due = this.timers.filter((item) => !item.cancel && item.at <= this.now);
+      if (due.length === 0) return;
+      this.timers = this.timers.filter((item) => item.cancel || item.at > this.now);
+      for (const item of due) item.fn();
+    }
+  }
+}
+
+class FakeWatch {
+  private listeners = new Map<string, () => void>();
+
+  watch(dir: string, onEvent: () => void): { close(): void } {
+    this.listeners.set(dir, onEvent);
+    return {
+      close: () => {
+        if (this.listeners.get(dir) === onEvent) this.listeners.delete(dir);
+      },
+    };
+  }
+
+  fire(dir: string): void {
+    this.listeners.get(dir)?.();
+  }
+}
+
+function fakeContext(dir: string): AppContext {
+  return {
+    host: new DeskHost(),
+    log: new Logger(null),
+    settings: new SettingsStore(dir),
+    tokens: {} as AppContext["tokens"],
+    chat: new ChatBus(),
+    server: new OverlayServer(() => [], new Logger(null)),
+    helix: {} as AppContext["helix"],
+    auth: {} as AppContext["auth"],
+    emit: () => undefined,
+    version: "0.32.0",
+    badgeImage: () => null,
+  };
+}

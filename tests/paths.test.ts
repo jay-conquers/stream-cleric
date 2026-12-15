@@ -8,6 +8,7 @@ import {
   configHome,
   currentPathHost,
   defaultAssetFolder,
+  defaultCharacterVoicesFolder,
   electronUserDataDir,
   fileUrl,
   usePathHost,
@@ -35,6 +36,7 @@ describe("config paths", () => {
     expect(configDir(linux)).toBe(path.join("/home", "tester", ".config", "stream-cleric"));
     expect(electronUserDataDir(linux)).toBe(path.join("/home", "tester", ".config", "Stream Cleric"));
     expect(defaultAssetFolder(linux)).toBe(path.join("/home", "tester", "Streaming", "StreamCleric-Assets", "Sounds"));
+    expect(defaultCharacterVoicesFolder(linux)).toBe(path.join("/home", "tester", "Streaming", "StreamCleric-Assets", "Character Voices"));
   });
 
   it("honors XDG_CONFIG_HOME and ignores an Electron appData override on Linux", () => {
@@ -60,6 +62,7 @@ describe("config paths", () => {
     expect(configDir(mac)).toBe(path.join("/Users", "tester", "Library", "Application Support", "Stream Cleric"));
     expect(electronUserDataDir(mac)).toBe(configDir(mac));
     expect(defaultAssetFolder(mac)).toBe(path.join("/Users", "tester", "Music", "StreamCleric-Assets", "Sounds"));
+    expect(defaultCharacterVoicesFolder(mac)).toBe(path.join("/Users", "tester", "Music", "StreamCleric-Assets", "Character Voices"));
   });
 
   it("uses APPDATA on Windows and prefers the Electron appData path", () => {
@@ -71,11 +74,13 @@ describe("config paths", () => {
     expect(configDir(win)).toBe(path.join("/Users", "tester", "AppData", "Roaming", "Stream Cleric"));
     expect(electronUserDataDir(win)).toBe(configDir(win));
     expect(defaultAssetFolder(win)).toBe(path.join("/Users", "tester", "Music", "StreamCleric-Assets", "Sounds"));
+    expect(defaultCharacterVoicesFolder(win)).toBe(path.join("/Users", "tester", "Music", "StreamCleric-Assets", "Character Voices"));
   });
 
   it("falls back to Documents, then Music, for alert media", () => {
     const documents = path.join("/Users", "tester", "Documents");
     expect(defaultAssetFolder(host("win32", { documents }))).toBe(path.join(documents, "StreamCleric-Assets", "Sounds"));
+    expect(defaultCharacterVoicesFolder(host("win32", { documents }))).toBe(path.join(documents, "StreamCleric-Assets", "Character Voices"));
     expect(defaultAssetFolder(host("darwin"))).toBe(path.join("/Users", "tester", "Music", "StreamCleric-Assets", "Sounds"));
     expect(defaultAssetFolder(host("win32"))).toBe(path.join("/Users", "tester", "Music", "StreamCleric-Assets", "Sounds"));
   });

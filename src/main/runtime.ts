@@ -387,6 +387,14 @@ export class Runtime extends RuntimeBot {
     return this.overlaySpeech.ttsLibrary(op, id);
   }
 
+  characterVoices(op: "list" | "rescan" | "open-folder"): Promise<TtsPanel> {
+    return this.overlaySpeech.characterVoices(op);
+  }
+
+  importCharacterVoices(paths: readonly string[]): Promise<TtsPanel> {
+    return this.overlaySpeech.importCharacterVoices(paths);
+  }
+
   async saveTtsSettings(patch: unknown): Promise<TtsPanel> {
     return this.overlaySpeech.saveTtsSettings(patch);
   }

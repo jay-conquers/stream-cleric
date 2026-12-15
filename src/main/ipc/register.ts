@@ -10,6 +10,7 @@ import { registerOverlayIpc } from "./overlay";
 import { registerPollIpc } from "./polls";
 import { registerRedeemIpc } from "./redeems";
 import { registerSoundIpc } from "./sounds";
+import { registerCharacterVoiceIpc } from "./character-voice";
 import { registerSpeechIpc } from "./speech";
 import { registerStreamIpc } from "./stream";
 import type { WindowIpc } from "./types";
@@ -26,6 +27,7 @@ export function registerWindowIpc(deps: WindowIpc): void {
   registerSoundIpc(deps);
   registerOverlayIpc(deps);
   registerSpeechIpc(deps);
+  registerCharacterVoiceIpc(deps);
   registerBotIpc(deps);
   registerMcpIpc(deps);
   registerAskIpc(deps);

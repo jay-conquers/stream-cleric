@@ -59,6 +59,7 @@ import { nextScales, ttsOverlayVolume, type BuiltinTtsSettings } from "../../sha
 import { electronUserDataDir } from "../../shared/paths";
 import { readVoiceInference } from "../../shared/piper-voices";
 import { TtsLibrary } from "../tts/delivery";
+import { CharacterVoices } from "../tts/character-voices";
 
 export interface ShortcutHooks {
   status(): { supported: boolean; detail: string };
@@ -85,6 +86,7 @@ export class ChatOverlayEngine {
   readonly eventAlerts: EventAlerts;
   private readonly fonts: FontLibrary;
   private readonly library: TtsLibrary;
+  private readonly voices: CharacterVoices;
   private readonly clips = new Map<string, Buffer>();
   private readonly layouts: OverlayLayouts;
   private feed: LiveFeed = emptyLiveFeed();
@@ -113,6 +115,10 @@ export class ChatOverlayEngine {
     this.page = buildChatOverlayPage(ctx.version);
     this.tts = new TtsClient(() => this.data.ttsBaseUrl, fetchImpl);
     this.library = new TtsLibrary(path.join(electronUserDataDir(), "tts"), fetchImpl);
+    this.voices = new CharacterVoices({
+      settings: () => this.speech.read(),
+      cacheFile: path.join(path.dirname(ctx.settings.file), "character-voices.json"),
+    });
     this.fonts = new FontLibrary(path.dirname(ctx.settings.file));
     this.speech = new BuiltinSpeech(path.dirname(ctx.settings.file), {
       broadcast: (event) => this.ctx.server.broadcast(event, "/ws/tts"),
@@ -333,6 +339,7 @@ export class ChatOverlayEngine {
       },
     });
     this.ctx.log.info("chat overlay ready", { hash: this.page.hash });
+    this.voices.start();
     this.applyShortcuts();
     const dir = path.dirname(this.ctx.settings.file);
     this.obs = new ObsClient({
@@ -369,6 +376,7 @@ export class ChatOverlayEngine {
   }
 
   async stop(): Promise<void> {
+    this.voices.stop();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.unsubscribe?.();
@@ -873,6 +881,7 @@ export class ChatOverlayEngine {
     }
     return this.replace(next).then(async (saved) => {
       await this.speech.save(speechPatch);
+      if ("characterVoicesDir" in speechPatch || "characterVoice" in speechPatch) void this.voices.rescan();
       if (patch.cardX !== undefined || patch.cardY !== undefined || patch.cardWidth !== undefined) {
         await this.layouts.followSpeech();
       }
@@ -935,6 +944,7 @@ export class ChatOverlayEngine {
       speakers: this.speech.speakers(),
       library: this.library.view(),
       catalog: this.library.choices(),
+      characters: this.voices.view(),
     };
     if (builtin.mode === "builtin") {
       return { ...shared, ok: true, error: this.speech.lastFailure(), state: this.speech.state() };
@@ -953,6 +963,19 @@ export class ChatOverlayEngine {
     const panel = await this.panel();
     if (!result.ok) return { ...panel, error: result.error };
     return panel;
+  }
+
+  characterVoices(op: "list" | "rescan" | "open-folder"): Promise<TtsPanel> {
+    if (op === "open-folder") this.voices.ensureFolder();
+    if (op === "rescan" || op === "open-folder") return this.voices.rescan().then(() => this.panel());
+    return this.panel();
+  }
+
+  importCharacterVoices(paths: readonly string[]): Promise<TtsPanel> {
+    return this.voices.importFiles(paths).then((result) => {
+      if (!result.ok) throw new Error(result.error);
+      return this.panel();
+    });
   }
 
   async libraryOp(op: string, id = ""): Promise<TtsPanel> {

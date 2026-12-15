@@ -157,6 +157,7 @@ const api: StreamClericApi = {
   ttsInject: (payload) => invoke("app:tts-inject", payload),
   ttsLibrary: (op, id) => invoke("app:tts-library", op, id),
   saveTtsSettings: (patch) => invoke("app:tts-settings", patch),
+  characterVoice: (op) => invoke("app:character-voice", op),
   botState: () => invoke("app:bot-state"),
   botLogin: () => invoke("app:bot-login"),
   botLogout: () => invoke("app:bot-logout"),

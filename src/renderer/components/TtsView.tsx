@@ -7,6 +7,7 @@ import { SliderField } from "./SliderField";
 import { brand } from "../../shared/brand";
 import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
+import { EMPTY_CHARACTER_VOICES, characterVoiceStatusLabel } from "../../shared/character-voice";
 import { DEFAULT_BUILTIN_TTS, ttsSavePatch } from "../../shared/tts-builtin";
 import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
 import { filterVoiceCatalog, voiceCatalogFacets, voiceLanguageName } from "../../shared/voice-catalog";
@@ -24,6 +25,7 @@ const EMPTY: TtsPanel = {
   speakers: [],
   library: { phase: "idle", received: 0, total: 0, message: "", installed: [] },
   catalog: [],
+  characters: EMPTY_CHARACTER_VOICES,
 };
 
 function SpeechStatus({ down, overlays }: { down: boolean; overlays: number }) {
@@ -528,6 +530,7 @@ function BuiltinFields({
             <SliderField label="Noise" min={0} max={1} step={0.05} value={noiseW} valueClassName="voice-value" onDraft={(next) => { touch("noiseW"); setNoiseW(next); }} />
             <SliderField label="Pause between sentences" min={0} max={2} step={0.05} value={sentenceSilence} valueClassName="voice-value" onDraft={(next) => { touch("sentenceSilence"); setSentenceSilence(next); }} />
             <SliderField label="Loudness" min={-20} max={20} step={1} value={gainDb} valueClassName="voice-value" onDraft={(next) => { touch("gainDb"); setGainDb(next); }} onCommit={(value) => commit({ gainDb: value }, "gainDb")} />
+            <CharacterVoiceList panel={panel} />
             </details>
           </div>
           <button
@@ -638,6 +641,26 @@ function PlatformToggles({
           {id === "twitch" ? "Twitch" : id === "youtube" ? "YouTube" : "Kick"}
         </CheckRow>
       ))}
+    </div>
+  );
+}
+
+function CharacterVoiceList({ panel }: { panel: TtsPanel }) {
+  const voices = panel.characters?.voices ?? [];
+  return (
+    <div data-testid="character-voices">
+      <h3>Character voices (experimental)</h3>
+      {voices.length === 0 ? <p className="form-note">No character voice files in this folder yet.</p> : (
+        <ul>
+          {voices.map((voice) => (
+            <li key={voice.id}>
+              {voice.label} — {characterVoiceStatusLabel(voice.status)}
+              {voice.note && voice.note !== characterVoiceStatusLabel(voice.status) ? <span className="form-note">{voice.note}</span> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {panel.characters?.lastNote ? <p className="form-note">{panel.characters.lastNote}</p> : null}
     </div>
   );
 }

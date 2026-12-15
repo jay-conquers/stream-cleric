@@ -211,6 +211,7 @@ export interface StreamClericApi {
   ttsCommand(command: string, id?: string): Promise<TtsPanel>;
   ttsInject(payload: { platform?: string; user?: string; text?: string }): Promise<TtsPanel>;
   ttsLibrary(op: string, id?: string): Promise<TtsPanel>;
+  characterVoice(op: "list" | "rescan" | "open-folder" | "import"): Promise<TtsPanel>;
   saveTtsSettings(patch: {
     baseUrl?: string;
     shortcuts?: boolean;
@@ -293,6 +294,11 @@ export interface StreamClericApi {
     scalesCustom?: boolean;
     templates?: BuiltinTtsSettings["templates"];
     triggerPlatforms?: BuiltinTtsSettings["triggerPlatforms"];
+    characterVoice?: string;
+    characterPitch?: number;
+    characterIndexRate?: number;
+    characterDevice?: BuiltinTtsSettings["characterDevice"];
+    characterVoicesDir?: string;
   }): Promise<TtsPanel>;
   botState(): Promise<BotSnapshot>;
   botLogin(): Promise<BotSnapshot>;

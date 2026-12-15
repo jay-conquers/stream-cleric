@@ -1,5 +1,13 @@
 /** Built-in speech. An external TTS service over HTTP stays available as the other mode. */
 
+import {
+  normalizeCharacterDevice,
+  normalizeCharacterIndexRate,
+  normalizeCharacterPitch,
+  normalizeCharacterVoiceId,
+  normalizeCharacterVoicesDir,
+  type CharacterDevice,
+} from "./character-voice";
 import { fontIdOf } from "./font-file";
 import { clampInt } from "./values";
 import type { TtsMotionStyle, TtsShadowStyle, TtsWidthMode } from "./tts-card-style";
@@ -132,6 +140,16 @@ export interface BuiltinTtsSettings {
   scalesCustom: boolean;
   templates: TtsTemplates;
   triggerPlatforms: Record<TtsTrigger, PlatformFlags>;
+  /** Character voice id, or empty for the plain voice. A missing file still loads. */
+  characterVoice: string;
+  /** Semitones, from −12 to +12. */
+  characterPitch: number;
+  /** How strongly the index pulls the conversion. Hidden until the voice engine exists. */
+  characterIndexRate: number;
+  /** auto, cpu, cuda, rocm, or mps. The engine is not installed by this field. */
+  characterDevice: CharacterDevice;
+  /** Empty uses the per-OS folder beside the sounds folder. */
+  characterVoicesDir: string;
 }
 
 export interface PlatformFlags {
@@ -266,6 +284,11 @@ export const DEFAULT_BUILTIN_TTS: BuiltinTtsSettings = {
   scalesCustom: false,
   templates: { ...DEFAULT_TEMPLATES },
   triggerPlatforms: defaultTriggerPlatforms(),
+  characterVoice: "",
+  characterPitch: 0,
+  characterIndexRate: 0.5,
+  characterDevice: "auto",
+  characterVoicesDir: "",
 };
 
 export function normalizeBuiltinTts(value: unknown): BuiltinTtsSettings {
@@ -355,6 +378,11 @@ export function normalizeBuiltinTts(value: unknown): BuiltinTtsSettings {
     scalesCustom: scalesWereSaved(row),
     templates: readTemplates(row.templates),
     triggerPlatforms: readTriggerPlatforms(row.triggerPlatforms),
+    characterVoice: normalizeCharacterVoiceId(row.characterVoice),
+    characterPitch: normalizeCharacterPitch(row.characterPitch),
+    characterIndexRate: normalizeCharacterIndexRate(row.characterIndexRate),
+    characterDevice: normalizeCharacterDevice(row.characterDevice),
+    characterVoicesDir: normalizeCharacterVoicesDir(row.characterVoicesDir),
   };
 }
 
@@ -866,6 +894,11 @@ const TTS_TOUCH_KEYS = new Set<string>([
   "superChatMin",
   "giftWindowSec",
   "raidDelaySec",
+  "characterVoice",
+  "characterPitch",
+  "characterIndexRate",
+  "characterDevice",
+  "characterVoicesDir",
 ]);
 
 export function ttsSavePatch(form: Partial<BuiltinTtsSettings>, edited: readonly string[]): Partial<BuiltinTtsSettings> {

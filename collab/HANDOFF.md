@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — Character voices PR 1: inert folder, registry, and settings
+
+- Jay's Dec 15 decisions are the top of `docs/design/character-voices.md`. They override the plan: base models are a user-clicked download from the upstream Hugging Face repo (pinned checksums, source shown, plus an "I already have them" folder; re-check issue #2506 before the first public release, otherwise manual folder only); the runtime installs on first use and is never bundled; v1 hardware is CPU everywhere, NVIDIA CUDA on Windows and Linux, **AMD ROCm on Linux** (RX 9070 XT, RDNA4, 16 GB, Arch), and Apple CPU/MPS; DirectML and MLX wait for PR 7; a late or failed character voice speaks the plain voice and says so; the voices folder sits beside the sounds folder; CI uses synthetic fixtures only; the label is "Character voices (experimental)".
+- Hard rule, also in that doc: no in-app search, browsing, or downloading of character voice models. The folder accepts `.pth`, an optional `.index`, and zip bundles. Import copies files in. A valid file shows up on its own.
+- This change is the inert half. `defaultCharacterVoicesFolder()` is beside Sounds. `tts.json` gains `characterVoice`, `characterPitch`, `characterIndexRate`, `characterDevice` (`auto | cpu | cuda | rocm | mps`), and `characterVoicesDir`. An old file loads with those defaults and keeps every saved field. `src/main/tts/character-voices.ts` scans one folder level, pairs indexes (same stem, or the only leftover index in a subfolder), and ignores `.crdownload`, `.part`, symlinks, and a file that is still changing size. A `.pth` is accepted only when it is a zip that names `data.pkl`. That member is not inflated and is never unpickled. Zips are unpacked once, with a marker, and refused on path traversal, too many entries, or a declared size over the cap. Nothing in this path spawns a process.
+- IPC is `app:character-voice`: `list`, `rescan`, `open-folder`, `import`. The Speech page's More voice disclosure shows a read-only list. There is no setup button, dropdown, pitch slider, or Hear it yet. `TtsPanel.characters.runtime.phase` stays `idle`.
+- `character-voices.json` sits next to `tts.json` and stores ids, sizes, and the structural status. It is mode 0600. It does not store absolute paths. Deep validation waits for the helper.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` within the 136 warning cap, `npm test` 1,386 passed.
+- Not merged. Jay merges.
+- Not to undo: do not unpickle a `.pth` in Node, do not bundle the runtime, do not add in-app model search or download, and do not put a third-party or branded voice name in code, tests, or docs. ROCm stays in the v1 device list.
+
 ## 2026-12-15 — Grok — Ask branch includes main; one voice-list filter
 
 - Merged `origin/main` at `529427a` (#290) into `cursor/ask-character-sheet-b653`. That main also has #291 at `cc0cf15` and the #293 collab clear. Handoff entries from both sides stay, newest first, with no duplicate blocks. The WIP board keeps only this branch's row. The #290 and #291 rows are off because those PRs are merged.
