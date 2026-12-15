@@ -230,17 +230,25 @@ export class EventAlerts {
       });
   }
 
+  /** On-screen alert and its spoken line. A test still plays while muted. Chat replies do not use this. */
+  private shown(alert: AlertDefinition, event: StreamEvent): boolean {
+    if (!alert.enabled) return false;
+    if (event.test) return true;
+    return this.file.muted !== true;
+  }
+
   private async play(alert: AlertDefinition, event: StreamEvent): Promise<void> {
+    const show = this.shown(alert, event);
     const text = fillAlertTemplate(alert.template, event);
-    const spoken = alert.enabled && alert.speak ? fillAlertTemplate(alert.speakTemplate, event) : "";
+    const spoken = show && alert.speak ? fillAlertTemplate(alert.speakTemplate, event) : "";
     const chatLine = alert.chat ? fillAlertTemplate(alert.chatTemplate, event) : "";
-    if (!alert.enabled && !spoken) {
+    if (!show && !spoken) {
       this.say(event, chatLine);
       return;
     }
     await this.deps.lock.acquire("alert");
     try {
-      if (alert.enabled) {
+      if (show) {
         const frame = await this.frame(alert, text);
         this.deps.broadcast(frame);
       }
@@ -259,7 +267,7 @@ export class EventAlerts {
           })
         : Promise.resolve();
       this.say(event, chatLine);
-      await Promise.all([wait(alert.enabled ? alert.durationMs + (alert.fade ? 250 : 0) : 0), speech]);
+      await Promise.all([wait(show ? alert.durationMs + (alert.fade ? 250 : 0) : 0), speech]);
     } finally {
       this.deps.lock.release();
     }

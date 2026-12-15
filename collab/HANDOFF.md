@@ -12,6 +12,29 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — review notes on #291
+
+- Turn actions off renders only while actions are enabled and the file is not refused. A flood-pause or a refused file that is already off no longer shows that button next to its status. If actions are still enabled during a pause, the button stays, because that is the stop.
+- Skip focuses the first open step from the effect, on a ref, and then clears the flag. The button does not use autoFocus.
+- SetupGuide renders the setup object DashboardView already computed. The skip flag still crosses DashboardView, because Skip is handled in App and the guide is rendered there.
+- The sound-timer slider stays on this PR. #290 also edits that page; that hunk should come off #290 so the two do not both own it.
+- The alert-field `outline: none` removal stays. Those inputs were losing the focus ring. "Connecting" stays in the platform-card words because that state exists.
+- Verification: `npm run typecheck` clean, `npm run lint` within the 136-warning cap, `npm test` 1,366 passed.
+
+## 2026-12-15 — Grok — dashboard guide, alert mute, event labels
+
+- PR #291 (`cursor/dashboard-alerts-ux-4869`). Not merged. Jay approves merges.
+- The setup guide is the dashboard until a platform is connected (signed in, or a side that is connected or live). Tonight, the failing checklist, the poll, Edit layout, and All alerts stay off that screen. Chat stays on the right. Skip on the Twitch client step focuses the first step's Open button. A connected bot or an alert that is already on does not bring the panels back.
+- All alerts is a mute. `alerts.json` gains `muted`. Older files omit it, which means not muted, and `normalizeAlerts` keeps every saved `enabled` flag. Unchecking the box sets `muted` and does not walk the rows. A muted library still posts a chat reply that was saved on the alert. Send test alert still plays. Do not bump `ALERTS_VERSION`; an older build ignores `muted` until it saves.
+- The alert row Kick is Kick gifts. The alert row Channel points is Channel point reward. The Channel points tab name is unchanged. Platform cards say Not live, Not connected, and the other words, not the raw state. Rumble is on those cards with the other enabled platforms.
+- Sound timers no longer has its own volume slider. The saved volume stays and is still the Overlay → Audio slider. Each alert says its volume sits on top of that Alerts level. Speak and chat sit under Reply.
+- Custom actions hides Turn actions off when the status is already Actions are off. Run actions on Tonight and on Events says what it does.
+- First-run checkboxes no longer take the text-field padding. With border-box that padding had left the Twitch checkmark no pixels. The "at least one platform" note sits under the row, not inside the checkbox label.
+- Alert disclosure fields keep the focus ring. The rule that set `outline: none` on those inputs is gone.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` within the 136-warning cap, `npm test` 1,365 passed.
+- Not to undo: do not make All alerts write `enabled` on every row again, and do not drop `muted` when reading an alerts file.
+- Left for the other slices: Ask, Settings copy (including the Events checkbox paragraph under App → Panels), migration sentences, and the Channel points queue line that prints an overlay version.
+
 ## 2026-12-15 — Grok — v0.32.0 released
 
 - Bump PR #287 squash-merged at `1af1cf9`. Tag `v0.32.0` is a lightweight tag on that commit, pushed from Jay's MacBook Air checkout, the same way the earlier tags were made. The Release workflow ran on the tag: gate, AppImage, and Windows jobs passed. GitHub's macOS job stayed queued, so the Release run (49525670383) was cancelled by hand and the release was published without it. The cancelled run is expected.

@@ -9,6 +9,7 @@ import {
   dashboardSetup,
   defaultDashboardLayout,
   formatDuration,
+  platformConnectionLabel,
   formatRelativeTime,
   formatBitrate,
   modAttention,
@@ -33,6 +34,8 @@ import { QuickPollPanel } from "../src/renderer/components/QuickPollPanel";
 import { SetupGuide } from "../src/renderer/components/SetupGuide";
 import { StreamInfoCards } from "../src/renderer/components/StreamInfoCards";
 import { TonightStrip } from "../src/renderer/components/TonightStrip";
+import { DashboardView } from "../src/renderer/components/DashboardView";
+import { defaultAlertsFile, withAlertsMuted } from "../src/shared/alerts";
 import type { AuthState, ChatMessage, ConnectionStatus, ModAction, StreamInfo } from "../src/shared/types";
 
 const AUTH_OUT: AuthState = { loggedIn: false, login: null, userId: null, scopes: [], missingScopes: [], clientIdSet: true };
@@ -64,6 +67,28 @@ describe("dashboard readiness", () => {
     expect(ready.passed).toBe(ready.total);
     expect(ready.anyLive).toBe(false);
     expect(readinessSummary(ready)).toContain("ready to go live");
+  });
+
+  it("names a muted library without treating the mute as alerts turned off", () => {
+    const ready = dashboardReadiness({
+      status: status(),
+      auth: AUTH_IN,
+      enabledIds: ["twitch"],
+      bot: { connected: true, status: "Bot is connected." },
+      enabledAlertCount: 2,
+      alertsMuted: true,
+    });
+    const alerts = ready.items.find((item) => item.id === "alerts");
+    expect(alerts?.ok).toBe(true);
+    expect(alerts?.detail).toBe("2 alerts turned on. Muted from the dashboard.");
+  });
+
+  it("writes platform card states in words", () => {
+    expect(platformConnectionLabel("offline")).toBe("Not live");
+    expect(platformConnectionLabel("idle")).toBe("Not connected");
+    expect(platformConnectionLabel("live")).toBe("Live");
+    expect(platformConnectionLabel("reconnecting")).toBe("Reconnecting");
+    expect(platformConnectionLabel("mystery")).toBe("Not connected");
   });
 
   it("fails the Twitch check when signed out even if the socket looks connected", () => {
@@ -233,7 +258,33 @@ describe("tonight stats", () => {
     expect(html).toContain("342");
     expect(html).toContain("Run actions");
     expect(html).toContain("All alerts");
+    expect(html).toContain("turns custom actions on or off");
     expect(html).not.toContain("Hype Train");
+  });
+
+  it("checks All alerts when nothing is muted, and unchecks it without needing every alert on", () => {
+    const file = defaultAlertsFile();
+    const followOn = {
+      ...file,
+      alerts: file.alerts.map((alert) => (alert.kind === "follow" ? { ...alert, enabled: true } : alert)),
+    };
+    const base = {
+      status: status(),
+      stream: null,
+      enabledIds: ["twitch"],
+      messageCount: 0,
+      actions: null,
+      onToggleActions: () => undefined,
+      onAlertsChange: () => undefined,
+    };
+    const open = renderToStaticMarkup(createElement(TonightStrip, { ...base, eventAlerts: followOn }));
+    const muted = renderToStaticMarkup(createElement(TonightStrip, { ...base, eventAlerts: withAlertsMuted(followOn, true) }));
+    const openBox = open.match(/<input[^>]*id="tonight-all-alerts"[^>]*>/)?.[0] ?? "";
+    const mutedBox = muted.match(/<input[^>]*id="tonight-all-alerts"[^>]*>/)?.[0] ?? "";
+    expect(openBox).toContain("checked");
+    expect(mutedBox).not.toContain("checked");
+    expect(muted).toContain("does not change which alerts you left on");
+    expect(withAlertsMuted(followOn, true).alerts).toBe(followOn.alerts);
   });
 
   it("shows the hype train level in the strip and calls out a new all-time record", () => {
@@ -344,7 +395,22 @@ describe("first-run setup guide", () => {
     expect(setup.steps.every((step) => !step.done)).toBe(true);
   });
 
-  it("steps aside as soon as anything is connected, and counts a saved title as done", () => {
+  it("stays up until a platform is connected, even when the bot and an alert are already on", () => {
+    const started = dashboardSetup({
+      status: status(),
+      auth: AUTH_OUT,
+      enabledIds: ["twitch"],
+      bot: { connected: true },
+      enabledAlertCount: 2,
+      titles: ["Tonight"],
+    });
+    expect(started.show).toBe(true);
+    expect(started.steps.find((step) => step.id === "connect")?.done).toBe(false);
+    expect(started.steps.find((step) => step.id === "bot")?.done).toBe(true);
+    expect(started.steps.find((step) => step.id === "alerts")?.done).toBe(true);
+  });
+
+  it("steps aside once a platform is connected, and counts a saved title as done", () => {
     const connected = dashboardSetup({
       status: status({ twitch: { state: "connected", detail: "Joined #examplechannel" } }),
       auth: AUTH_IN,
@@ -362,30 +428,111 @@ describe("first-run setup guide", () => {
   it("renders the guide only while the desk is untouched", () => {
     const guide = renderToStaticMarkup(
       createElement(SetupGuide, {
-        status: status(),
-        auth: AUTH_OUT,
-        enabledIds: ["twitch"],
-        botConnected: null,
-        enabledAlertCount: 0,
-        titles: [""],
+        setup: dashboardSetup({
+          status: status(),
+          auth: AUTH_OUT,
+          enabledIds: ["twitch"],
+          bot: null,
+          enabledAlertCount: 0,
+          titles: [""],
+        }),
         onOpenView: () => undefined,
       }),
     );
     expect(guide).toContain("first stream ready");
+    expect(guide).toContain("until a platform is connected");
     expect(guide).toContain("Connect the bot");
+    expect(guide).toContain('data-setup-step="connect"');
+    expect(guide).toContain("is-current");
+    const focused = renderToStaticMarkup(
+      createElement(SetupGuide, {
+        setup: dashboardSetup({
+          status: status(),
+          auth: AUTH_OUT,
+          enabledIds: ["twitch"],
+          bot: null,
+          enabledAlertCount: 0,
+          titles: [""],
+        }),
+        onOpenView: () => undefined,
+        focusFirstStep: true,
+      }),
+    );
+    expect(focused).toContain('data-setup-step="connect"');
+    expect(focused).toContain('class="primary"');
 
     const gone = renderToStaticMarkup(
       createElement(SetupGuide, {
-        status: status({ twitch: { state: "connected", detail: "Joined" } }),
-        auth: AUTH_IN,
-        enabledIds: ["twitch"],
-        botConnected: true,
-        enabledAlertCount: 2,
-        titles: ["Live"],
+        setup: dashboardSetup({
+          status: status({ twitch: { state: "connected", detail: "Joined" } }),
+          auth: AUTH_IN,
+          enabledIds: ["twitch"],
+          bot: { connected: true },
+          enabledAlertCount: 2,
+          titles: ["Live"],
+        }),
         onOpenView: () => undefined,
       }),
     );
     expect(gone).toBe("");
+  });
+
+  it("lets the setup guide own the dashboard until a platform is connected", () => {
+    const blocked = { enabled: false, reason: "" };
+    const shared = {
+      messages: [],
+      enabledIds: ["twitch"],
+      offerFor: () => ({ delete: blocked, timeout: blocked, ban: blocked, unban: blocked, warn: blocked }),
+      onModerate: () => Promise.resolve(),
+      composer: createElement("p", null, "composer"),
+      youtube: { loggedIn: false, scopes: [] as string[], title: "" },
+      kick: { loggedIn: false, scopes: [] as string[], title: "", categoryId: "", categoryName: "" },
+      onSaveStream: () => Promise.resolve({ stream: null, results: [] }),
+      onSearchCategories: () => Promise.resolve([]),
+      actions: null,
+      onToggleActions: () => undefined,
+      onAlertsChange: () => undefined,
+      onOpenView: () => undefined,
+      layout: undefined,
+      onLayoutChange: () => undefined,
+      modLog: { actions: [], enabled: false, twitchMissingReadScopes: false, youtubeConnected: false },
+      onOpenModLog: () => undefined,
+      obsHealth: null,
+      hypeTrain: null,
+      polls: null,
+      onPollStart: () => Promise.resolve(),
+      onPollEnd: () => Promise.resolve(),
+      onPollCancel: () => Promise.resolve(),
+      onPollAnnounce: () => Promise.resolve(),
+    };
+    const first = renderToStaticMarkup(createElement(DashboardView, {
+      ...shared,
+      status: status({ twitch: { state: "offline", detail: "" } }),
+      auth: AUTH_OUT,
+      eventAlerts: defaultAlertsFile(),
+      stream: null,
+    }));
+    expect(first).toContain("first stream ready");
+    expect(first).not.toContain("Quick poll");
+    expect(first).not.toContain("All alerts");
+    expect(first).not.toContain("Edit layout");
+    expect(first).not.toContain("Before you go live");
+    expect(first).toContain("composer");
+
+    const desk = renderToStaticMarkup(createElement(DashboardView, {
+      ...shared,
+      status: status({ twitch: { state: "offline", detail: "Chat is connected." } }),
+      auth: AUTH_IN,
+      eventAlerts: defaultAlertsFile(),
+      stream: null,
+    }));
+    expect(desk).not.toContain("first stream ready");
+    expect(desk).toContain("Quick poll");
+    expect(desk).toContain("All alerts");
+    expect(desk).toContain("Before you go live");
+    expect(desk).toContain("Not live");
+    expect(desk).not.toContain(">offline<");
+    expect(desk.indexOf("Send test alert")).toBeLessThan(desk.indexOf("check-list"));
   });
 });
 
