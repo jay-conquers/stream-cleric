@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { overlayLinks } from "../../shared/overlay-address";
+import { overlayLinks, overlayPortError } from "../../shared/overlay-address";
 import { plainIpcError } from "../../shared/ipc-error";
 
 /** The one OBS browser source. Older addresses stay under Other addresses. */
@@ -33,8 +33,9 @@ export function OverlayAddress({
       return;
     }
     const next = Number(draft);
-    if (!Number.isInteger(next) || next < 1024 || next > 65535) {
-      setError("Overlay port must be between 1024 and 65535.");
+    const rangeError = overlayPortError(next);
+    if (rangeError) {
+      setError(rangeError);
       return;
     }
     if (!onPort) return;

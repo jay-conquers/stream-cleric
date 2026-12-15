@@ -181,6 +181,58 @@ describe("settings autosave", () => {
     expect(saved).toEqual([]);
   });
 
+  it("keeps the Twitch steps open while a client ID is only typed, and lets a saved one be opened again", async () => {
+    const empty = await new SettingsStore(makeTemp("cleric-settings-recipe-")).update({
+      platforms: { confirmed: true, enabled: ["twitch"], kickAcknowledged: true },
+      twitchClientId: "",
+    });
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(createElement(SettingsView, {
+        settings: empty,
+        auth: AUTH,
+        status: STATUS,
+        version: "0.32.0",
+        onSave: async () => undefined,
+        onLogin: () => undefined,
+        onLogout: () => undefined,
+        onOpenConsole: () => undefined,
+      }));
+    });
+    const recipe = () => host?.querySelector<HTMLDetailsElement>('[data-testid="twitch-app-recipe"]');
+    expect(recipe()?.open).toBe(true);
+    await act(async () => {
+      typeInto(field("settings-client-id"), "c");
+    });
+    expect(recipe()?.open).toBe(true);
+
+    await act(async () => root?.unmount());
+    const savedId = await new SettingsStore(makeTemp("cleric-settings-recipe-saved-")).update({
+      platforms: { confirmed: true, enabled: ["twitch"], kickAcknowledged: true },
+      twitchClientId: "client1234567890",
+    });
+    root = createRoot(host!);
+    await act(async () => {
+      root?.render(createElement(SettingsView, {
+        settings: savedId,
+        auth: AUTH,
+        status: STATUS,
+        version: "0.32.0",
+        onSave: async () => undefined,
+        onLogin: () => undefined,
+        onLogout: () => undefined,
+        onOpenConsole: () => undefined,
+      }));
+    });
+    expect(recipe()?.open).toBe(false);
+    await act(async () => {
+      recipe()?.querySelector("summary")?.click();
+    });
+    expect(recipe()?.open).toBe(true);
+  });
+
   it("keeps a save error on screen", async () => {
     await mount(async () => {
       throw new Error("Could not save settings.");
