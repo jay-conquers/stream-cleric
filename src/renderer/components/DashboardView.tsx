@@ -15,6 +15,7 @@ import {
   type DashboardPanelId,
 } from "../../shared/dashboard";
 import type { ObsStreamHealth } from "../../shared/obs-connection";
+import type { HypeTrainView } from "../../shared/hype-train";
 import type { DeskView } from "../../shared/desk-tabs";
 import type { PollDraft, PollScreen } from "../../shared/polls";
 import { plainIpcError } from "../../shared/ipc-error";
@@ -71,6 +72,7 @@ export function DashboardView({
   modLog,
   onOpenModLog,
   obsHealth,
+  hypeTrain,
   polls,
   onPollStart,
   onPollEnd,
@@ -106,6 +108,8 @@ export function DashboardView({
   onOpenModLog: () => void;
   /** OBS stream health. Null while OBS is not connected — the health panel then renders nothing. */
   obsHealth: ObsStreamHealth | null;
+  /** Current Twitch Hype Train, shown inside the tonight strip. Null when no train is running. */
+  hypeTrain: HypeTrainView | null;
   polls: PollScreen | null;
   onPollStart: (draft: PollDraft) => Promise<void>;
   onPollEnd: () => Promise<void>;
@@ -173,6 +177,7 @@ export function DashboardView({
         onToggleActions={onToggleActions}
         eventAlerts={eventAlerts}
         onAlertsChange={onAlertsChange}
+        hypeTrain={hypeTrain}
       />
     ),
     readiness: (

@@ -32,6 +32,7 @@ import { brand } from "../shared/brand";
 import { moderationOffer, youtubeModLogConnected, type DeskModerationAction } from "../shared/moderation";
 import type { DashboardLayoutSettings } from "../shared/dashboard";
 import type { ObsStreamHealth } from "../shared/obs-connection";
+import type { HypeTrainView } from "../shared/hype-train";
 import { eventsPaneFromView, rememberOnStream, resolveDeskView, setTabShown, type BotPane, type DeskNav, type DeskView, type EventsPane, type TabSettings } from "../shared/desk-tabs";
 import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, type PlatformSelection } from "../shared/platform/selection";
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
@@ -107,6 +108,7 @@ export function App() {
   const [polls, setPolls] = useState<PollScreen | null>(null);
   const [modLog, setModLog] = useState<ModAction[]>([]);
   const [obsHealth, setObsHealth] = useState<ObsStreamHealth | null>(null);
+  const [hypeTrain, setHypeTrain] = useState<HypeTrainView | null>(null);
   const [modOpen, setModOpen] = useState(false);
   const sendSeq = useRef(0);
   const tabSeq = useRef(0);
@@ -144,6 +146,7 @@ export function App() {
       } else if (event.type === "mod-log") setModLog((current) => [...current, event.action].slice(-300));
       else if (event.type === "mod-log-clear") setModLog([]);
       else if (event.type === "obs-health") setObsHealth(event.health);
+      else if (event.type === "hype-train") setHypeTrain(event.train);
       else if (event.type === "chat-delete") {
         setMessages((current) => current.map((message) => (message.id === event.id ? { ...message, deleted: true } : message)));
       } else if (event.type === "chat-clear") {
@@ -183,6 +186,7 @@ export function App() {
         setMessages(snap.messages);
         setModLog(snap.modLog ?? []);
         setObsHealth(snap.obsHealth ?? null);
+        setHypeTrain(snap.hypeTrain ?? null);
         setStatus(snap.status);
         setAuth(snap.auth);
         setCountNotices(snap.optionalCountNotices ?? defaultOptionalNotices());
@@ -884,6 +888,7 @@ export function App() {
           }}
           onOpenModLog={() => openBot("moderation")}
           obsHealth={obsHealth}
+          hypeTrain={hypeTrain}
           polls={polls}
           onPollStart={startPoll}
           onPollEnd={endPoll}

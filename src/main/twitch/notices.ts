@@ -7,7 +7,7 @@ import { chatFromCheer, chatFromFollow, chatFromNotification, chatFromStreamStat
 import { BITS_READ_SCOPE, CHARITY_SCOPE, GOALS_SCOPE, HYPE_TRAIN_SCOPE, MODERATE_READ_SCOPES } from "../../shared/scopes";
 import type { AlertSubscriptions } from "../../shared/alerts";
 import { eventFromCharity, eventFromGoalBegin, eventFromGoalEnd, eventFromHypeBegin, hypeProgress, type StreamEvent } from "../../shared/stream-event";
-import { noteHypeBegin, noteHypeProgress, type HypeTrainState } from "../../shared/hype-train";
+import { hypeTrainView, noteHypeBegin, noteHypeEnd, noteHypeProgress, type HypeTrainState, type HypeTrainView } from "../../shared/hype-train";
 import { redactError } from "../../shared/redact";
 import type { ChatMessage, ModAction } from "../../shared/types";
 import { EventSubSocket } from "./eventsub-socket";
@@ -20,6 +20,8 @@ export class NoticeSocket {
   private readonly socket: EventSubSocket;
   private channelKey = "";
   private hypeTrains: HypeTrainState[] = [];
+  private hypeCurrent: string | null = null;
+  private lastHypeKey = "";
 
   constructor(
     private readonly deps: {
@@ -38,9 +40,11 @@ export class NoticeSocket {
       actionsEnabled?: () => boolean;
       /** channel.update is subscribed only while a layout file is on. It needs no new scope. */
       layoutActive?: () => boolean;
-      /** Hype Train, goals, and charity. Subscribed while an alert for them is on, even if actions are off. */
+      /** Goals and charity. Subscribed while an alert for them is on, even if actions are off. Hype Train is separate: it is tracked whenever its scope is granted. */
       alertSubs?: () => AlertSubscriptions;
       onStreamEvent?: (event: StreamEvent) => void;
+      /** The live Hype Train read for the dashboard. Fires on change only; alerts stay the alert engine's business. */
+      onHypeTrain?: (view: HypeTrainView | null) => void;
       onChannelUpdate?: (update: { title: string; category: string }) => void;
       log: { info: (message: string, extra?: Record<string, unknown>) => void; error: (message: string, extra?: Record<string, unknown>) => void };
     },
@@ -65,6 +69,16 @@ export class NoticeSocket {
   stop(): void {
     this.socket.stop();
     this.deps.onCheerActive?.(false);
+    this.hypeCurrent = null;
+    this.emitHypeTrain();
+  }
+
+  private emitHypeTrain(): void {
+    const view = hypeTrainView(this.hypeTrains, this.hypeCurrent);
+    const key = view ? `${view.id}:${view.level}:${view.record}` : "";
+    if (key === this.lastHypeKey) return;
+    this.lastHypeKey = key;
+    this.deps.onHypeTrain?.(view);
   }
 
   /**
@@ -141,6 +155,8 @@ export class NoticeSocket {
       this.deps.onStreamEvent?.(event);
       const noted = noteHypeBegin(this.hypeTrains, event);
       this.hypeTrains = noted.trains;
+      this.hypeCurrent = event.sourceId;
+      this.emitHypeTrain();
       if (noted.record) this.deps.onStreamEvent?.(noted.record);
       return;
     }
@@ -149,7 +165,18 @@ export class NoticeSocket {
       if (!progress) return;
       const noted = noteHypeProgress(this.hypeTrains, progress.id, progress.level);
       this.hypeTrains = noted.trains;
+      if (!this.hypeCurrent) this.hypeCurrent = progress.id;
+      this.emitHypeTrain();
       if (noted.record) this.deps.onStreamEvent?.(noted.record);
+      return;
+    }
+    if (type === "channel.hype_train.end") {
+      const ended = hypeProgress(body);
+      if (ended) {
+        this.hypeTrains = noteHypeEnd(this.hypeTrains, ended.id);
+        if (this.hypeCurrent === ended.id) this.hypeCurrent = null;
+        this.emitHypeTrain();
+      }
       return;
     }
     if (type === "channel.goal.begin") {
@@ -249,13 +276,14 @@ export class NoticeSocket {
       );
     }
     const alerts = this.deps.alertSubs?.() ?? { hype: false, goals: false, charity: false, kick: false, stream: false, tip: false };
-    if (alerts.hype) {
-      if (granted.has(HYPE_TRAIN_SCOPE)) {
-        await this.trySubscribe("channel.hype_train.begin", "2", { broadcaster_user_id: broadcasterId }, sessionId, "Log in again to grant channel:read:hype_train so Hype Train alerts can arrive.");
-        await this.trySubscribe("channel.hype_train.progress", "2", { broadcaster_user_id: broadcasterId }, sessionId, "Log in again to grant channel:read:hype_train so Hype Train alerts can arrive.");
-      } else {
-        this.deps.onScopeProblem("Log in again to grant channel:read:hype_train so Hype Train alerts can arrive.");
-      }
+    // Hype Train state is tracked whenever the scope is granted, whether or not a hype alert is on:
+    // the dashboard indicator reads it, and whether an alert fires stays the alert engine's call.
+    // Without the scope there is nothing to subscribe and nothing to nag about here — the accounts
+    // screen already flags the re-login that would grant it.
+    if (granted.has(HYPE_TRAIN_SCOPE)) {
+      await this.trySubscribe("channel.hype_train.begin", "2", { broadcaster_user_id: broadcasterId }, sessionId, "Log in again to grant channel:read:hype_train so Hype Train updates can arrive.");
+      await this.trySubscribe("channel.hype_train.progress", "2", { broadcaster_user_id: broadcasterId }, sessionId, "Log in again to grant channel:read:hype_train so Hype Train updates can arrive.");
+      await this.trySubscribe("channel.hype_train.end", "2", { broadcaster_user_id: broadcasterId }, sessionId, "Log in again to grant channel:read:hype_train so Hype Train updates can arrive.");
     }
     if (alerts.goals) {
       if (granted.has(GOALS_SCOPE)) {

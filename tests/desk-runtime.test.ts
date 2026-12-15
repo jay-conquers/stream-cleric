@@ -62,7 +62,7 @@ describe("desk runtime snapshot", () => {
   it("starts with idle platforms, default settings, and an empty feed", () => {
     const { runtime } = desk();
     const snap = runtime.snapshot();
-    expect(Object.keys(snap).sort()).toEqual(["auth", "chatOverlay", "cipherAvailable", "fileNotices", "login", "messages", "modLog", "obsHealth", "optionalCountNotices", "redeems", "seq", "settings", "status", "stream", "version"]);
+    expect(Object.keys(snap).sort()).toEqual(["auth", "chatOverlay", "cipherAvailable", "fileNotices", "hypeTrain", "login", "messages", "modLog", "obsHealth", "optionalCountNotices", "redeems", "seq", "settings", "status", "stream", "version"]);
     expect(snap).toMatchObject({
       seq: 0,
       messages: [],

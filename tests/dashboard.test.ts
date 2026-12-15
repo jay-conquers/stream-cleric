@@ -210,6 +210,31 @@ describe("tonight stats", () => {
     expect(html).toContain("342");
     expect(html).toContain("Run actions");
     expect(html).toContain("All alerts");
+    expect(html).not.toContain("Hype Train");
+  });
+
+  it("shows the hype train level in the strip and calls out a new all-time record", () => {
+    const base = {
+      status: status({ twitch: { state: "live", detail: "Live", viewers: 12 } }),
+      stream: STREAM,
+      enabledIds: ["twitch"],
+      messageCount: 342,
+      actions: null,
+      onToggleActions: () => undefined,
+      eventAlerts: null,
+      onAlertsChange: () => undefined,
+    };
+    const running = renderToStaticMarkup(
+      createElement(TonightStrip, { ...base, hypeTrain: { id: "train-1", level: 2, allTimeHigh: 4, record: false } }),
+    );
+    expect(running).toContain("Hype Train");
+    expect(running).toContain("Level 2");
+    expect(running).not.toContain("New all-time record!");
+    const record = renderToStaticMarkup(
+      createElement(TonightStrip, { ...base, hypeTrain: { id: "train-1", level: 5, allTimeHigh: 4, record: true } }),
+    );
+    expect(record).toContain("Level 5");
+    expect(record).toContain("New all-time record!");
   });
 });
 

@@ -3,6 +3,7 @@ import type { AlertsFile } from "../../shared/alerts";
 import type { ActionsScreen } from "../../shared/api";
 import { formatDuration, tonightStats } from "../../shared/dashboard";
 import { plainIpcError } from "../../shared/ipc-error";
+import type { HypeTrainView } from "../../shared/hype-train";
 import type { ConnectionStatus, StreamInfo } from "../../shared/types";
 import { api } from "../api";
 import { CheckRow } from "./CheckRow";
@@ -25,6 +26,7 @@ export function TonightStrip({
   onToggleActions,
   eventAlerts,
   onAlertsChange,
+  hypeTrain,
 }: {
   status: ConnectionStatus;
   stream: StreamInfo | null;
@@ -34,6 +36,8 @@ export function TonightStrip({
   onToggleActions: (enabled: boolean) => void;
   eventAlerts: AlertsFile | null;
   onAlertsChange: (next: AlertsFile) => void;
+  /** Live Hype Train read. Omitted or null renders no indicator. */
+  hypeTrain?: HypeTrainView | null;
 }) {
   const stats = tonightStats({ status, stream, enabledIds });
   const [now, setNow] = useState(() => Date.now());
@@ -88,6 +92,12 @@ export function TonightStrip({
           <strong>{messageCount.toLocaleString("en-US")}</strong>
         </div>
       </div>
+      {hypeTrain ? (
+        <p className="hype-train-line" role="status">
+          <strong>Hype Train</strong> — Level {hypeTrain.level}
+          {hypeTrain.record ? <span className="hype-train-record"> New all-time record!</span> : null}
+        </p>
+      ) : null}
       <div className="tonight-toggles">
         <CheckRow checked={actions?.enabled === true} disabled={!actions} onChange={onToggleActions}>
           Run actions
