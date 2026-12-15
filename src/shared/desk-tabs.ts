@@ -3,8 +3,9 @@
  *
  * The saved value is `settings.tabs` in settings.json. A missing key, an empty
  * list, or a file from 0.10.0 or earlier shows every tab. Chat is the main
- * panel and is always shown. Settings stays in the bar so a hidden tab can
- * be turned back on; it is not part of this list.
+ * panel and is always shown. The dashboard is the landing panel; hiding its
+ * tab makes the desk open on Chat instead. Settings stays in the bar so a
+ * hidden tab can be turned back on; it is not part of this list.
  *
  * Hiding a tab removes its button. If that panel is open, the desk returns
  * to Chat. The bot, platform connections, overlays, and a headless bot keep
@@ -19,7 +20,7 @@
 
 import { isPlatformEnabled, platformLabel, type PlatformSelection } from "./platform/selection";
 
-export type DeskView = "desk" | "settings" | "events" | "sound-timers" | "polls" | "stream" | "chat" | "tts" | "ask" | "bot";
+export type DeskView = "dashboard" | "desk" | "settings" | "events" | "sound-timers" | "polls" | "stream" | "chat" | "tts" | "ask" | "bot";
 
 /** Pages inside the Events panel. Alerts is the one that opens first. */
 export type EventsPane = "alerts" | "channel-points" | "actions";
@@ -81,6 +82,7 @@ export interface DeskTab {
 
 export const DESK_TABS: readonly DeskTab[] = [
   { id: "chat", label: "Chat", view: "desk", locked: true },
+  { id: "dashboard", label: "Dashboard", view: "dashboard", locked: false },
   { id: "events", label: "Events", view: "events", locked: false },
   { id: "sound-timers", label: "Sound timers", view: "sound-timers", locked: false },
   { id: "polls", label: "Polls", view: "polls", locked: false },
@@ -98,6 +100,7 @@ export const DESK_TABS: readonly DeskTab[] = [
  * Group ids and tab ids stay as they are so a saved hidden list still matches.
  */
 export const GROUPS: { id: string; label: string; ids: string[] }[] = [
+  { id: "dashboard", label: "Dashboard", ids: ["dashboard"] },
   { id: "chat", label: "Chat", ids: ["chat"] },
   { id: "polls", label: "Polls", ids: ["polls"] },
   { id: "on-stream", label: "On stream", ids: ["events", "sound-timers", "overlay", "tts", "ask"] },

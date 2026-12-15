@@ -47,7 +47,8 @@ function sourceFiles(dir: string): string[] {
 
 describe("desk tab rules", () => {
   it("lists Chat first and locks it, then the panels that can be hidden", () => {
-    expect(DESK_TABS.map((tab) => tab.id)).toEqual(["chat", "events", "sound-timers", "polls", "stream", "overlay", "tts", "ask", "bot"]);
+    expect(DESK_TABS.map((tab) => tab.id)).toEqual(["chat", "dashboard", "events", "sound-timers", "polls", "stream", "overlay", "tts", "ask", "bot"]);
+    expect(DESK_TABS.find((tab) => tab.id === "dashboard")).toMatchObject({ label: "Dashboard", view: "dashboard", locked: false });
     expect(tabInBar(defaultTabs(), BOTH, "events")).toBe(true);
     expect(DESK_TABS[0]).toMatchObject({ label: "Chat", view: "desk", locked: true });
     expect(DESK_TABS.find((tab) => tab.id === "events")).toMatchObject({ label: "Events", view: "events" });
@@ -127,6 +128,8 @@ describe("desk tab rules", () => {
     expect(resolveDeskView("nope", { hidden: [] }, BOTH)).toBe("desk");
     expect(resolveDeskView("polls", { hidden: [] }, BOTH)).toBe("polls");
     expect(resolveDeskView("polls", { hidden: ["polls"] }, BOTH)).toBe("desk");
+    expect(resolveDeskView("dashboard", { hidden: [] }, BOTH)).toBe("dashboard");
+    expect(resolveDeskView("dashboard", { hidden: ["dashboard"] }, BOTH)).toBe("desk");
   });
 });
 
@@ -365,7 +368,8 @@ describe("desk tab window", () => {
     expect(onStream?.ids).not.toContain("actions");
     expect(onStream?.ids).not.toContain("polls");
     expect(GROUPS.find((group) => group.id === "polls")?.ids).toEqual(["polls"]);
-    expect(GROUPS.map((group) => group.id)).toEqual(["chat", "polls", "on-stream", "bot", "channel"]);
+    expect(GROUPS.map((group) => group.id)).toEqual(["dashboard", "chat", "polls", "on-stream", "bot", "channel"]);
+    expect(GROUPS.find((group) => group.id === "dashboard")?.ids).toEqual(["dashboard"]);
   });
 });
 
