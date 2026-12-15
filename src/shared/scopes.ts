@@ -4,6 +4,7 @@
  * channel.moderate v2 rejects the subscription unless every moderator read
  * scope below is present. Deletes need moderator:manage:chat_messages.
  * Timeouts, bans, and unbans need moderator:manage:banned_users.
+ * Warnings need moderator:manage:warnings.
  * The @ mention list for Twitch needs moderator:read:chatters.
  */
 export const MODERATE_READ_SCOPES = [
@@ -21,6 +22,7 @@ export const MODERATE_READ_SCOPES = [
 export const MODERATE_MANAGE_SCOPES = [
   "moderator:manage:chat_messages",
   "moderator:manage:banned_users",
+  "moderator:manage:warnings",
 ] as const;
 
 /** Helix Get Chatters. YouTube has no equivalent viewer-list scope. */

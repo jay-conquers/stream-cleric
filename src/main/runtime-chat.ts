@@ -1,5 +1,6 @@
 import path from "node:path";
 import { CHEER_DEDUPE_MS, cheerDedupeKey, noticeEnabled, placeNotice, shouldThankNotice } from "../shared/feed-toggles";
+import { duplicateWarning } from "../shared/moderation";
 import { indexChannelEmotes } from "../shared/twitch-emotes";
 import { describeAlertOverlay, type AlertOverlayStatus } from "../shared/alert-overlay";
 import { chatThankMovedToAlerts, thankYouMovedToAlerts } from "../shared/alerts";
@@ -142,6 +143,7 @@ export class RuntimeChat extends RuntimeCore {
     deleteChatMessage: (broadcasterId, moderatorId, messageId) => this.helix.deleteChatMessage(broadcasterId, moderatorId, messageId),
     banUser: (broadcasterId, moderatorId, userId, seconds, reason) => this.helix.banUser(broadcasterId, moderatorId, userId, seconds, reason),
     unbanUser: (broadcasterId, moderatorId, userId) => this.helix.unbanUser(broadcasterId, moderatorId, userId),
+    warnUser: (broadcasterId, moderatorId, userId, reason) => this.helix.warnUser(broadcasterId, moderatorId, userId, reason),
     pushMod: (action) => this.pushMod(action),
   });
   private readonly actionDesk = new ActionDeskService({
@@ -529,6 +531,9 @@ export class RuntimeChat extends RuntimeCore {
   protected pushMod(action: ModAction): void {
     if (!this.settings.load().feed.modLog) return;
     if (this.modLog.some((item) => item.id === action.id)) return;
+    // One warning can arrive from the desk, channel.moderate, and
+    // channel.warning.send at once. The first report stands.
+    if (action.action === "warn" && this.modLog.some((item) => duplicateWarning(item, action))) return;
     this.modLog.push(action);
     if (this.modLog.length > 300) this.modLog.splice(0, this.modLog.length - 300);
     this.emit({ type: "mod-log", action });

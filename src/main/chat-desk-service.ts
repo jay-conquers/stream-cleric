@@ -51,6 +51,7 @@ export interface ChatDeskDeps {
     reason: string,
   ) => Promise<void>;
   unbanUser: (broadcasterId: string, moderatorId: string, userId: string) => Promise<void>;
+  warnUser: (broadcasterId: string, moderatorId: string, userId: string, reason: string) => Promise<void>;
   pushMod: (action: ModAction) => void;
 }
 
@@ -141,6 +142,12 @@ export class ChatDeskService {
       this.recordMod(message, command);
       return;
     }
+    if (command.action === "warn") {
+      if (!offer.warn.enabled) throw new Error(offer.warn.reason);
+      await this.warnMessageUser(message, command.reason ?? "");
+      this.recordMod(message, command);
+      return;
+    }
     if (!offer.unban.enabled) throw new Error(offer.unban.reason);
     await this.unbanMessageUser(message);
     this.recordMod(message, command);
@@ -212,6 +219,14 @@ export class ChatDeskService {
     await this.deps.youtubeBanUser(message.authorId, seconds, this.deps.youtubeStatus().videoId);
   }
 
+  /** Warnings are Twitch-only; the offer already refuses the other platforms. */
+  private async warnMessageUser(message: ChatMessage, reason: string): Promise<void> {
+    if (!message.authorId) throw new Error("This message has no user id.");
+    if (message.platform !== "twitch") throw new Error("Warnings only exist on Twitch.");
+    const user = this.deps.requireUser();
+    await this.deps.warnUser(await this.deps.broadcasterId(), user.userId, message.authorId, reason);
+  }
+
   private async unbanMessageUser(message: ChatMessage): Promise<void> {
     if (!message.authorId) throw new Error("This message has no user id.");
     if (message.platform === "twitch") {
@@ -229,6 +244,7 @@ export class ChatDeskService {
   private recordMod(message: ChatMessage, command: ModerationCommand): void {
     const action = command.action;
     const durationSeconds = action === "timeout" ? command.seconds ?? null : null;
+    const reason = action === "warn" ? command.reason ?? "" : "";
     const actor = message.platform === "twitch"
       ? this.deps.auth().login || "A moderator"
       : message.platform === "kick"
@@ -244,8 +260,8 @@ export class ChatDeskService {
       actor,
       target,
       durationSeconds,
-      reason: "",
-      summary: describeDeskMod({ platform: message.platform, actor, target, action, durationSeconds }),
+      reason,
+      summary: describeDeskMod({ platform: message.platform, actor, target, action, durationSeconds, reason }),
     });
   }
 }

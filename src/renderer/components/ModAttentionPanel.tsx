@@ -8,9 +8,8 @@ import type { ModAction } from "../../shared/types";
  * streamer who is their own mod and keeps the dashboard up while live.
  * Private to this window — these rows never go to an overlay. Acting on
  * anything still happens in Bot → Moderation; this panel is the glance,
- * not the tool. (Warnings and unban requests are not in here: Twitch
- * delivers those on separate EventSub topics the app does not subscribe
- * to yet — see issue #254.)
+ * not the tool. Warnings are in here: they arrive on channel.moderate
+ * and the channel.warning topics, deduped to one entry per warning.
  */
 export function ModAttentionPanel({
   modLog,

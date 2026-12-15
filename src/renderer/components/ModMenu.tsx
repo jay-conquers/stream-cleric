@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { offerHint, parseTimeoutDuration, TIMEOUT_PRESETS, type DeskModerationAction, type ModerationOffer } from "../../shared/moderation";
+import {
+  offerHint,
+  parseTimeoutDuration,
+  TIMEOUT_PRESETS,
+  validWarnReason,
+  WARN_REASON_MAX,
+  type DeskModerationAction,
+  type ModerationOffer,
+} from "../../shared/moderation";
 import type { ChatMessage } from "../../shared/types";
 
 export function ModMenu({
@@ -14,11 +22,13 @@ export function ModMenu({
   offer: ModerationOffer;
   x: number;
   y: number;
-  onModerate: (command: { action: DeskModerationAction; seconds?: number }) => Promise<void>;
+  onModerate: (command: { action: DeskModerationAction; seconds?: number; reason?: string }) => Promise<void>;
   onClose: () => void;
 }) {
   const [custom, setCustom] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const [warnOpen, setWarnOpen] = useState(false);
+  const [warnReason, setWarnReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hint = offerHint(offer);
@@ -55,6 +65,28 @@ export function ModMenu({
       return;
     }
     void run("timeout", seconds);
+  }
+
+  async function sendWarn(): Promise<void> {
+    if (!offer.warn.enabled) {
+      setError(offer.warn.reason);
+      return;
+    }
+    const reason = validWarnReason(warnReason);
+    if (reason === null) {
+      setError("Add a reason for the warning. They see it, and they cannot chat until they acknowledge it.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await onModerate({ action: "warn", reason });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That warning failed.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -117,6 +149,44 @@ export function ModMenu({
       ) : (
         <button type="button" role="menuitem" disabled={busy || !offer.ban.enabled} title={offer.ban.reason} onClick={() => void run("ban")}>
           Ban
+        </button>
+      )}
+      {warnOpen ? (
+        <div className="mod-confirm">
+          <p>Warn {message.displayName}? They cannot chat again until they acknowledge it.</p>
+          <input
+            value={warnReason}
+            disabled={busy}
+            maxLength={WARN_REASON_MAX}
+            placeholder="Reason, shown to them"
+            aria-label="Warning reason"
+            onChange={(event) => setWarnReason(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void sendWarn();
+              }
+            }}
+          />
+          <button type="button" className="primary" disabled={busy} onClick={() => void sendWarn()}>
+            Send warning
+          </button>
+          <button type="button" disabled={busy} onClick={() => setWarnOpen(false)}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          role="menuitem"
+          disabled={busy || !offer.warn.enabled}
+          title={offer.warn.reason}
+          onClick={() => {
+            setError(null);
+            setWarnOpen(true);
+          }}
+        >
+          Warn
         </button>
       )}
       <button type="button" role="menuitem" disabled={busy || !offer.unban.enabled} title={offer.unban.reason} onClick={() => void run("unban")}>

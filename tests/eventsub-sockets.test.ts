@@ -16,7 +16,9 @@ function logSink() {
 }
 
 async function flush(): Promise<void> {
-  for (let i = 0; i < 5; i += 1) await Promise.resolve();
+  // The welcome handler subscribes sequentially; each subscription costs a
+  // few microtask rounds, so flush generously.
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
 }
 
 beforeEach(() => {
@@ -75,6 +77,8 @@ describe("desk notice socket", () => {
     await flush();
     expect(subscribe.mock.calls).toEqual([
       ["channel.moderate", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
+      ["channel.warning.send", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
+      ["channel.warning.acknowledge", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
       ["channel.chat.notification", "1", { broadcaster_user_id: "42", user_id: "42" }, "sess-1"],
       ["channel.follow", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-1"],
     ]);
@@ -91,13 +95,15 @@ describe("desk notice socket", () => {
     for (let i = 0; i < 6; i += 1) await flush();
     expect(subscribe.mock.calls.map((call) => call[0])).toEqual([
       "channel.moderate",
+      "channel.warning.send",
+      "channel.warning.acknowledge",
       "channel.chat.notification",
       "channel.follow",
       "channel.hype_train.begin",
       "channel.hype_train.progress",
       "channel.hype_train.end",
     ]);
-    expect(subscribe.mock.calls.slice(3)).toEqual([
+    expect(subscribe.mock.calls.slice(5)).toEqual([
       ["channel.hype_train.begin", "2", { broadcaster_user_id: "42" }, "sess-hype"],
       ["channel.hype_train.progress", "2", { broadcaster_user_id: "42" }, "sess-hype"],
       ["channel.hype_train.end", "2", { broadcaster_user_id: "42" }, "sess-hype"],
@@ -164,6 +170,8 @@ describe("desk notice socket", () => {
     await flush();
     expect(off.subscribe.mock.calls.map((call) => call[0])).toEqual([
       "channel.moderate",
+      "channel.warning.send",
+      "channel.warning.acknowledge",
       "channel.chat.notification",
       "channel.follow",
     ]);
@@ -175,6 +183,8 @@ describe("desk notice socket", () => {
     for (let i = 0; i < 4; i += 1) await flush();
     expect(on.subscribe.mock.calls).toEqual([
       ["channel.moderate", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-on"],
+      ["channel.warning.send", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-on"],
+      ["channel.warning.acknowledge", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-on"],
       ["channel.chat.notification", "1", { broadcaster_user_id: "42", user_id: "42" }, "sess-on"],
       ["channel.follow", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }, "sess-on"],
       ["stream.online", "1", { broadcaster_user_id: "42" }, "sess-on"],
@@ -200,6 +210,8 @@ describe("desk notice socket", () => {
     for (let i = 0; i < 4; i += 1) await flush();
     expect(subscribe.mock.calls.map((call) => call[0])).toEqual([
       "channel.moderate",
+      "channel.warning.send",
+      "channel.warning.acknowledge",
       "channel.chat.notification",
       "channel.follow",
       "stream.online",
@@ -237,6 +249,34 @@ describe("desk notice socket", () => {
       "Log in again to grant bits:read for cheer events. Chat keeps working until you do.",
       "Twitch revoked a chat or moderation subscription. Log in again to grant it.",
     ]);
+    socket.stop();
+  });
+
+  it("turns warning send and acknowledge notifications into mod log rows", async () => {
+    const { socket, actions } = notices();
+    socket.start();
+    const live = FakeSocket.latest();
+    live.receive(welcomeFrame("sess-1"));
+    await flush();
+    live.receive(
+      notificationFrame(
+        "channel.warning.send",
+        { broadcaster_user_login: "examplechannel", moderator_user_name: "Mod", user_name: "Troll", reason: "be kind", chat_rules_cited: ["no slurs"] },
+        { message_id: "w-1" },
+      ),
+    );
+    live.receive(
+      notificationFrame(
+        "channel.warning.acknowledge",
+        { broadcaster_user_login: "examplechannel", moderator_user_name: "Mod", user_name: "Troll" },
+        { message_id: "w-2" },
+      ),
+    );
+    await flush();
+    expect(actions.map((action) => action.id)).toEqual(["mod-w-1", "mod-w-2"]);
+    expect(actions[0]).toMatchObject({ action: "warn", actor: "Mod", target: "Troll", reason: "be kind" });
+    expect(actions[0]?.summary).toBe("Mod warned Troll. Reason: be kind Rules: no slurs");
+    expect(actions[1]?.summary).toBe("Troll acknowledged the warning from Mod.");
     socket.stop();
   });
 
@@ -309,6 +349,8 @@ describe("desk notice socket", () => {
     await flush();
     expect(subscribe.mock.calls.map((callArgs) => callArgs.slice(0, 3))).toEqual([
       ["channel.moderate", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }],
+      ["channel.warning.send", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }],
+      ["channel.warning.acknowledge", "1", { broadcaster_user_id: "42", moderator_user_id: "42" }],
       ["channel.chat.notification", "1", { broadcaster_user_id: "42", user_id: "42" }],
       ["channel.follow", "2", { broadcaster_user_id: "42", moderator_user_id: "42" }],
       ["channel.cheer", "1", { broadcaster_user_id: "42" }],
@@ -356,6 +398,8 @@ describe("desk notice socket", () => {
     for (let i = 0; i < 4; i += 1) await flush();
     expect(subscribe.mock.calls.map((callArgs) => callArgs[0])).toEqual([
       "channel.moderate",
+      "channel.warning.send",
+      "channel.warning.acknowledge",
       "channel.chat.notification",
       "channel.follow",
       "channel.cheer",

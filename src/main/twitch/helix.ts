@@ -160,6 +160,19 @@ export class Helix {
   }
 
   /**
+   * Warn Chat User. The reason is required and shown to the viewer, who
+   * cannot chat again until they acknowledge it. A new warning replaces
+   * one the viewer has not acknowledged yet.
+   */
+  async warnUser(broadcasterId: string, moderatorId: string, userId: string, reason: string): Promise<void> {
+    const text = reason.trim();
+    if (!text) throw new Error("Add a reason for the warning.");
+    if (text.length > 500) throw new Error("Warning reasons stop at 500 characters.");
+    const query = new URLSearchParams({ broadcaster_id: broadcasterId, moderator_id: moderatorId });
+    await this.request("POST", `/moderation/warnings?${query.toString()}`, { data: { user_id: userId, reason: text } });
+  }
+
+  /**
    * Helix Get Chatters. Pages of up to 1000 until the cursor runs out.
    * A repeated cursor stops the walk so a bad page cannot loop.
    */

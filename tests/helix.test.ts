@@ -134,6 +134,33 @@ describe("helix stream info", () => {
     expect(seen[2]?.body).toBeUndefined();
   });
 
+  it("warns with a required reason, and refuses an empty or over-long one", async () => {
+    const seen: { url: string; method: string; body?: string }[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      seen.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      return new Response(JSON.stringify({ data: [{ user_id: "99" }] }), { status: 200 });
+    };
+    const helix = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl,
+    });
+    await expect(helix.warnUser("42", "7", "99", "   ")).rejects.toThrow(/reason/);
+    await expect(helix.warnUser("42", "7", "99", "x".repeat(501))).rejects.toThrow(/500/);
+    expect(seen).toEqual([]);
+    await helix.warnUser("42", "7", "99", "  be kind  ");
+    expect(seen[0]?.method).toBe("POST");
+    expect(seen[0]?.url).toContain("/moderation/warnings?");
+    expect(seen[0]?.url).toContain("broadcaster_id=42");
+    expect(seen[0]?.url).toContain("moderator_id=7");
+    expect(JSON.parse(seen[0]?.body ?? "{}")).toEqual({ data: { user_id: "99", reason: "be kind" } });
+  });
+
   it("pages through chatters until the cursor runs out", async () => {
     const cursors: string[] = [];
     const fetchImpl: typeof fetch = async (input) => {

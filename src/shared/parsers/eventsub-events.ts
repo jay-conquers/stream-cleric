@@ -285,6 +285,71 @@ export function modActionFromModerate(body: unknown, now = Date.now()): ModActio
   };
 }
 
+/**
+ * channel.warning.send version 1. The same warning also rides
+ * channel.moderate as a warn action; the mod log dedupes the two.
+ * Verified fields: broadcaster_user_login, moderator_user_name/login,
+ * user_name/login, reason, chat_rules_cited.
+ */
+export function modActionFromWarningSend(body: unknown, now = Date.now()): ModAction | null {
+  const root = asRecord(body);
+  const event = asRecord(asRecord(root?.payload)?.event) ?? asRecord(root?.event);
+  if (!event) return null;
+  const actor = clipPlain(event.moderator_user_name, 40) || clipPlain(event.moderator_user_login, 25);
+  const target = clipPlain(event.user_name, 40) || clipPlain(event.user_login, 25);
+  if (!target) return null;
+  const reason = clipPlain(event.reason, 500);
+  const rules = Array.isArray(event.chat_rules_cited)
+    ? event.chat_rules_cited.map((rule) => clipPlain(rule, 80)).filter(Boolean).slice(0, 2)
+    : [];
+  const who = actor || "A moderator";
+  const because = reason ? ` Reason: ${reason}` : "";
+  const cited = rules.length > 0 ? ` Rules: ${rules.join("; ")}` : "";
+  const metadata = asRecord(root?.metadata);
+  const id = asString(metadata?.message_id) || `warning-send-${target}-${now}`;
+  return {
+    id: `mod-${id}`,
+    platform: "twitch",
+    channel: clipPlain(event.broadcaster_user_login, 25),
+    timestamp: timestampFrom(metadata?.message_timestamp, now),
+    action: "warn",
+    actor,
+    target,
+    durationSeconds: null,
+    reason,
+    summary: `${who} warned ${target}.${because}${cited}`,
+  };
+}
+
+/**
+ * channel.warning.acknowledge version 1. Only this topic carries
+ * acknowledgements. The entry keeps the warning's moderator as the actor
+ * and carries no reason, so the mod log's warning dedupe never folds it
+ * into the warning it answers.
+ */
+export function modActionFromWarningAcknowledge(body: unknown, now = Date.now()): ModAction | null {
+  const root = asRecord(body);
+  const event = asRecord(asRecord(root?.payload)?.event) ?? asRecord(root?.event);
+  if (!event) return null;
+  const actor = clipPlain(event.moderator_user_name, 40) || clipPlain(event.moderator_user_login, 25);
+  const target = clipPlain(event.user_name, 40) || clipPlain(event.user_login, 25);
+  if (!target) return null;
+  const metadata = asRecord(root?.metadata);
+  const id = asString(metadata?.message_id) || `warning-ack-${target}-${now}`;
+  return {
+    id: `mod-${id}`,
+    platform: "twitch",
+    channel: clipPlain(event.broadcaster_user_login, 25),
+    timestamp: timestampFrom(metadata?.message_timestamp, now),
+    action: "warn",
+    actor,
+    target,
+    durationSeconds: null,
+    reason: "",
+    summary: actor ? `${target} acknowledged the warning from ${actor}.` : `${target} acknowledged their warning.`,
+  };
+}
+
 function describeNotice(event: Record<string, unknown>, noticeType: string): NoticeDraft | null {
   const user = clipPlain(event.chatter_user_name, 40) || clipPlain(event.chatter_user_login, 25) || "Someone";
   const login = clipPlain(event.chatter_user_login, 25).toLowerCase();

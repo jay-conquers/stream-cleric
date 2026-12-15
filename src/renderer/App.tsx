@@ -486,7 +486,7 @@ export function App() {
       },
     });
 
-  const handleModerate = async (message: ChatMessage, command: { action: DeskModerationAction; seconds?: number }): Promise<void> => {
+  const handleModerate = async (message: ChatMessage, command: { action: DeskModerationAction; seconds?: number; reason?: string }): Promise<void> => {
     await api()!.moderate({ ...command, messageId: message.id });
   };
 
