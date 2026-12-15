@@ -28,6 +28,7 @@ import {
   planFallbackChat,
   planOutput,
   readChatCompletion,
+  refundAskUser,
   releaseAsk,
   resolveAskPersona,
   spendStatus,
@@ -578,7 +579,8 @@ export class AskService {
   private succeed(profile: AskProfile, pending: AskPending, question: string, answer: string, usage: ProviderUsage, started: number): void {
     const noted = noteSpend(this.memory, profile, usage);
     this.memory = noted.memory;
-    const released = releaseAsk(this.memory, profile, pending.id, answer);
+    const delivered = this.fallbackText(profile, pending, answer) !== "";
+    const released = releaseAsk(this.memory, profile, pending.id, answer, { delivered });
     this.memory = released.memory;
     this.statuses[profile.id] = "";
     if (profile.memoryEnabled) this.rememberExchange(profile, pending, answer);
@@ -597,7 +599,7 @@ export class AskService {
       cost: noted.cost,
     });
     if (released.speechFull) {
-      this.postFallback(profile, pending, answer);
+      if (delivered) this.postFallback(profile, pending, answer);
       return;
     }
     if (profile.output === "chat") {
@@ -628,12 +630,19 @@ export class AskService {
     void this.deps.chat.post(plan.chat.text, pending.platform).catch(() => undefined);
   }
 
-  /** An answer that cannot be spoken fresh still reaches the asker, as chat text. */
-  private postFallback(profile: AskProfile, pending: AskPending, answer: string): void {
+  /** Chat text for an answer that cannot be spoken. Empty means nothing will be sent. */
+  private fallbackText(profile: AskProfile, pending: AskPending, answer: string): string {
     const chat = planFallbackChat(profile, this.planInput(profile, pending, answer));
-    if (!chat?.post || !chat.text) return;
-    this.rememberEcho(chat.text);
-    void this.deps.chat.post(chat.text, pending.platform).catch(() => undefined);
+    return chat?.post && chat.text ? chat.text : "";
+  }
+
+  /** Posts an answer that cannot be spoken fresh. False means nothing was sent. */
+  private postFallback(profile: AskProfile, pending: AskPending, answer: string): boolean {
+    const text = this.fallbackText(profile, pending, answer);
+    if (!text) return false;
+    this.rememberEcho(text);
+    void this.deps.chat.post(text, pending.platform).catch(() => undefined);
+    return true;
   }
 
   private pump(): void {
@@ -646,7 +655,9 @@ export class AskService {
     const item = taken.item;
     if (!item || !profile) return;
     if (this.deps.now() - item.at > ASK_SPEAK_FRESH_MS) {
-      this.postFallback(profile, item, item.answer);
+      if (!this.postFallback(profile, item, item.answer)) {
+        this.memory = refundAskUser(this.memory, profile.id, item.userKey);
+      }
       this.pump();
       return;
     }

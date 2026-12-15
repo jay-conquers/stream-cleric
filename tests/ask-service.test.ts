@@ -148,7 +148,7 @@ describe("ask desk", () => {
     expect(box.spoken.some((text) => text.includes("tower"))).toBe(true);
   });
 
-  it("does not speak an answer that would overflow the speech list, posts it to chat instead, and refunds that person", async () => {
+  it("does not speak an answer that would overflow the speech list, posts it to chat instead, and keeps that person's cooldown", async () => {
     const waiters: Array<(result: AskFetchResult) => void> = [];
     const spoken: string[] = [];
     const box = await profile(tmp(), { pendingCap: 2, userCooldownMs: 120_000 }, {
@@ -179,13 +179,46 @@ describe("ask desk", () => {
     expect(spoken.join(" ")).not.toContain("answer-four");
     expect(box.posts).toContain("answer-four");
     await send("dee", "five");
+    expect(waiters).toHaveLength(4);
+    await send("eve", "six");
     expect(waiters).toHaveLength(5);
   });
 
-  it("posts a waiting answer to chat instead of speaking it once it is stale", async () => {
+  it("refunds the asker when a full speech list has no text to post", async () => {
+    const waiters: Array<(result: AskFetchResult) => void> = [];
+    const spoken: string[] = [];
+    const box = await profile(tmp(), { pendingCap: 2, userCooldownMs: 120_000, chatTemplate: "https://example.com/only" }, {
+      speech: {
+        speak(clips) {
+          spoken.push(...clips.map((clip) => clip.spoken));
+        },
+      },
+      fetchCompletion: () => new Promise((resolve) => waiters.push(resolve)),
+    });
+    const send = (user: string, text: string) => box.service.offer(line(user, `!ask ${text}`));
+    await send("ann", "one");
+    await send("ben", "two");
+    waiters[0]?.({ status: 200, json: answerBody("answer-one"), timedOut: false });
+    waiters[1]?.({ status: 200, json: answerBody("answer-two"), timedOut: false });
+    await box.service.flush();
+    await send("cy", "three");
+    await send("dee", "four");
+    expect(waiters).toHaveLength(4);
+    waiters[2]?.({ status: 200, json: answerBody("answer-three"), timedOut: false });
+    await box.service.flush();
+    waiters[3]?.({ status: 200, json: answerBody("answer-four"), timedOut: false });
+    await box.service.flush();
+    expect(box.posts).toEqual([]);
+    expect(spoken.join(" ")).toContain("answer-one");
+    expect(spoken.join(" ")).not.toContain("answer-four");
+    await send("dee", "five");
+    expect(waiters).toHaveLength(5);
+  });
+
+  it("posts a waiting answer to chat instead of speaking it once it is stale, and keeps that person's cooldown", async () => {
     const spoken: string[] = [];
     const dones: Array<() => void> = [];
-    const box = await profile(tmp(), {}, {
+    const box = await profile(tmp(), { userCooldownMs: 120_000 }, {
       speech: {
         speak(clips, onDone) {
           spoken.push(...clips.map((clip) => clip.spoken));
@@ -204,6 +237,41 @@ describe("ask desk", () => {
     await box.service.flush();
     expect(box.posts).toEqual(["The dragon is east."]);
     expect(spoken).toHaveLength(spokenBefore);
+    const calls = box.calls.length;
+    await box.service.offer(line("bea", "!ask again"));
+    await box.service.flush();
+    expect(box.calls).toHaveLength(calls);
+    await box.service.offer(line("cy", "!ask next"));
+    await box.service.flush();
+    expect(box.calls).toHaveLength(calls + 1);
+  });
+
+  it("refunds the asker when a stale answer has no text to post", async () => {
+    const spoken: string[] = [];
+    const dones: Array<() => void> = [];
+    const box = await profile(tmp(), { userCooldownMs: 120_000, chatTemplate: "https://example.com/only" }, {
+      speech: {
+        speak(clips, onDone) {
+          spoken.push(...clips.map((clip) => clip.spoken));
+          dones.push(onDone);
+        },
+      },
+    });
+    await box.service.offer(line("ada", "!ask first"));
+    await box.service.flush();
+    await box.service.offer(line("bea", "!ask second"));
+    await box.service.flush();
+    expect(spoken.join(" ")).toContain("dragon");
+    const spokenBefore = spoken.length;
+    box.at(Date.parse("2026-06-15T12:00:00.000Z") + ASK_SPEAK_FRESH_MS + 1_000);
+    dones[0]?.();
+    await box.service.flush();
+    expect(box.posts).toEqual([]);
+    expect(spoken).toHaveLength(spokenBefore);
+    const calls = box.calls.length;
+    await box.service.offer(line("bea", "!ask again"));
+    await box.service.flush();
+    expect(box.calls).toHaveLength(calls + 1);
   });
 
   it("says no key is saved when a question is asked without one", async () => {

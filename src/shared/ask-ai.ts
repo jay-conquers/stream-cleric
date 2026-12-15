@@ -691,20 +691,34 @@ export function applyProviderFailure(
   return { memory: { ...memory, pending, userUntil }, speak, status: outcome.status };
 }
 
+/** Drops one asker's cooldown so they can ask again. Used when an answer was not delivered. */
+export function refundAskUser(memory: AskMemory, profileId: string, userKey: string): AskMemory {
+  const key = pair(profileId, userKey);
+  if (memory.userUntil[key] === undefined) return memory;
+  const userUntil = { ...memory.userUntil };
+  delete userUntil[key];
+  return { ...memory, userUntil };
+}
+
+/**
+ * Moves a finished answer out of pending. A full speech list does not queue it.
+ * That asker's cooldown is cleared unless `delivered` is set, which means the
+ * desk is posting the answer as text.
+ */
 export function releaseAsk(
   memory: AskMemory,
   profile: AskProfile,
   pendingId: string,
   answer: string,
+  options: { delivered?: boolean } = {},
 ): { memory: AskMemory; speechFull: boolean } {
   const item = memory.pending.find((row) => row.id === pendingId && row.profileId === profile.id);
   if (!item) return { memory, speechFull: false };
   const pending = memory.pending.filter((row) => row.id !== item.id);
   const waiting = memory.ready.filter((row) => row.profileId === profile.id);
   if (profile.output !== "chat" && waiting.length >= profile.pendingCap) {
-    const userUntil = { ...memory.userUntil };
-    delete userUntil[pair(profile.id, item.userKey)];
-    return { memory: { ...memory, pending, userUntil }, speechFull: true };
+    const kept = options.delivered ? memory : refundAskUser(memory, profile.id, item.userKey);
+    return { memory: { ...kept, pending }, speechFull: true };
   }
   const persona = askPersona(profile, item.personaId);
   const remembered = remember(memory, profile.id, persona.id, answer, resolveAskPersona(profile, persona).varietyCount);

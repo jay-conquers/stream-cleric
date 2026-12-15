@@ -455,6 +455,11 @@ describe("Ask output, spend, and logs", () => {
     expect(full.memory.userUntil["ask:0"]).toBe(now + 50_000);
     expect(full.memory.globalUntil.ask).toBe(now);
     expect(full.memory.recentAnswers["ask:jeeves"] ?? []).not.toContain("late");
+    const kept = releaseAsk(extra.memory, config, extra.pending.id, "late", { delivered: true });
+    expect(kept.speechFull).toBe(true);
+    expect(kept.memory.ready.map((item) => item.answer)).not.toContain("late");
+    expect(kept.memory.userUntil["ask:9"]).toBe(now + 50_000);
+    expect(kept.memory.recentAnswers["ask:jeeves"] ?? []).not.toContain("late");
     const taken = takeReady(full.memory, "ask");
     expect(taken.item?.answer).toBe("answer 0");
     expect(taken.memory.ready).toHaveLength(4);
