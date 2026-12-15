@@ -415,7 +415,7 @@ export function newAskProfile(id: string): AskProfile {
     maxOutputTokens: 256,
     useMaxCompletionTokens: true,
     answerWords: 40,
-    timeoutMs: 45_000,
+    timeoutMs: 30_000,
     retries: 1,
     errorAnswer: "",
     blockedAnswer: "",
