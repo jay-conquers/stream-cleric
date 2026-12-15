@@ -43,6 +43,10 @@ Auto uses NVIDIA only when `nvidia-smi` reports compute capability 7.5 or higher
 
 A real install still has to be run on Jay's machines. CI never downloads Python, PyTorch, or the base models.
 
+## PR 4 speech controls
+
+The Speech page's More voice section has the character-voice dropdown, the pitch slider, Hear it, Add character voice, Open voices folder, and Rescan. Hear it speaks with the dropdown and slider values that are not saved yet. Save voice writes them. A queued line with a character voice warms the helper, then conversion runs after the base wav. Any failure from section 8 plays that base wav and leaves the reason on the panel. The same wav is what the overlay and the local output device play. Copy log is not a button yet. Clearing the Speech character voice stops the helper. Ask characters are still PR 5, so that stop is only right until an Ask character can keep a voice of its own.
+
 ## PR 2 helper choice
 
 Phase 0 has not run. Measured real-time factor, cold start, and RAM/VRAM stay **TODO** until that spike. Nothing below is a timing result.

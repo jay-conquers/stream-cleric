@@ -1,7 +1,8 @@
+import { normalizeCharacterPitch, normalizeCharacterVoiceId } from "../../shared/character-voice";
 import type { WindowIpc } from "./types";
 import { handled } from "./guard";
 
-const OPS = ["list", "rescan", "open-folder", "import", "install", "repair", "cancel-install", "remove-runtime", "use-base-models"] as const;
+const OPS = ["list", "rescan", "open-folder", "import", "install", "repair", "cancel-install", "remove-runtime", "use-base-models", "preview"] as const;
 
 type CharacterVoiceOp = (typeof OPS)[number];
 
@@ -9,8 +10,9 @@ type CharacterVoiceOp = (typeof OPS)[number];
 export function registerCharacterVoiceIpc(deps: WindowIpc): void {
   const { ipc, dialog, shell, runtime } = deps;
   const on = handled(ipc);
-  on("app:character-voice", async (op) => {
+  on("app:character-voice", async (op, payload) => {
     if (!isOp(op)) throw new Error("That character voice action is not available.");
+    if (op === "preview") return runtime.previewCharacterVoice(previewRequest(payload));
     if (op === "install" || op === "repair") return runtime.installCharacterVoices(op === "repair" ? "repair" : "download");
     if (op === "cancel-install") return runtime.cancelCharacterVoiceInstall();
     if (op === "remove-runtime") return runtime.removeCharacterVoiceRuntime();
@@ -45,4 +47,18 @@ export function registerCharacterVoiceIpc(deps: WindowIpc): void {
 
 function isOp(value: unknown): value is CharacterVoiceOp {
   return typeof value === "string" && (OPS as readonly string[]).includes(value);
+}
+
+/** Hear it sends a voice id and a pitch. It does not send a file path. */
+function previewRequest(payload: unknown): { voiceId: string; pitch: number; text: string } {
+  const row = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
+  if (row.voiceId != null && typeof row.voiceId !== "string") throw new Error("That character voice is not available.");
+  if (row.pitch != null && (typeof row.pitch !== "number" || !Number.isFinite(row.pitch))) throw new Error("That pitch is not available.");
+  if (row.text != null && typeof row.text !== "string") throw new Error("That sample is not available.");
+  const raw = typeof row.voiceId === "string" ? row.voiceId.trim().replace(/\\/g, "/").replace(/^\/+/, "") : "";
+  const voiceId = normalizeCharacterVoiceId(raw);
+  if (raw !== voiceId) throw new Error("That character voice is not available.");
+  const text = typeof row.text === "string" ? row.text : "";
+  if (text.length > 500) throw new Error("That sample is too long.");
+  return { voiceId, pitch: normalizeCharacterPitch(row.pitch), text };
 }

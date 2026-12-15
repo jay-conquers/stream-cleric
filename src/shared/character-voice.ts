@@ -84,6 +84,27 @@ export const EMPTY_CHARACTER_VOICES: CharacterVoicesPanel = {
   lastNote: "",
 };
 
+/** Under the dropdown. The app does not fetch character voices. */
+export const CHARACTER_RIGHTS_NOTE = "Character voices are converted on your computer from files you add. You are responsible for having the right to use every voice you load. Stream Cleric does not provide, search for, or download character voices.";
+
+/** Beside the dropdown until the engine and base models are ready. */
+export const CHARACTER_SETUP_HINT = "Set up character voices to use this.";
+
+/** Hear it, while the helper process is still starting. */
+export const CHARACTER_STARTING_NOTE = "Starting the voice engine…";
+
+/** Shown when a graphics-card conversion had to run on the CPU. */
+export const CHARACTER_CPU_SWITCH_NOTE = "Switched to CPU for this line.";
+
+/** A thrown conversion. The plain voice still plays. */
+export const CHARACTER_ENGINE_FAILED = "The voice engine failed.";
+
+/** The engine is installed and the generic base models are not. */
+export const CHARACTER_BASE_MODELS_NOTE = "Base models missing.";
+
+/** Hear it, and the Piper preview, speak this sentence. */
+export const CHARACTER_PREVIEW_LINE = "This is how this voice sounds.";
+
 export interface VoiceFileRef {
   stem: string;
   name: string;

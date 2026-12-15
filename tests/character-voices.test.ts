@@ -15,10 +15,13 @@ import { SettingsStore } from "../src/main/settings";
 import { ChatOverlayEngine } from "../src/main/stages/chat";
 import type { AppContext } from "../src/main/stages/types";
 import { CharacterVoices } from "../src/main/tts/character-voices";
+import { setSpeechProcessRunner } from "../src/main/tts/speak";
 import { loadTtsSettings, saveTtsSettings, ttsSettingsPath } from "../src/main/tts/settings-file";
 import { TtsView } from "../src/renderer/components/TtsView";
 import {
   CHARACTER_PTH_MAX_BYTES,
+  CHARACTER_RIGHTS_NOTE,
+  CHARACTER_SETUP_HINT,
   CHARACTER_ZIP_MAX_ENTRIES,
   normalizeCharacterDevice,
   normalizeCharacterIndexRate,
@@ -26,12 +29,14 @@ import {
   normalizeCharacterVoiceId,
   pairVoiceFiles,
 } from "../src/shared/character-voice";
+import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
 import type { TtsPanel } from "../src/shared/tts";
 
 const dirs: string[] = [];
 const engines: ChatOverlayEngine[] = [];
 
 afterEach(async () => {
+  setSpeechProcessRunner(null);
   for (const engine of engines) await engine.stop();
   engines.length = 0;
   await flushDurableWrites().catch(() => undefined);
@@ -292,15 +297,58 @@ describe("character voice folder", () => {
     const html = renderToStaticMarkup(createElement(TtsView, { panel }));
     expect(html).toContain('data-testid="character-voices"');
     expect(html).toContain("Character voices (experimental)");
-    expect(html).toContain("alpha — Needs setup");
-    expect(html).toContain("gone (missing) — Missing");
+    expect(html).toContain("None (plain voice)");
+    expect(html).toContain(">alpha<");
+    expect(html).toContain("gone (missing)");
+    expect(html).toContain(CHARACTER_SETUP_HINT);
+    expect(html).toContain(CHARACTER_RIGHTS_NOTE);
     expect(html).toContain("Set up character voices");
     expect(html).toContain("huggingface.co/lj1995/VoiceConversionWebUI");
     expect(html).toContain("Download and install");
+    expect(html).toContain("Add character voice");
+    expect(html).toContain("Rescan");
     expect(html).not.toContain("Hear it");
     const external: TtsPanel = { ...panel, mode: "external" };
     const hidden = renderToStaticMarkup(createElement(TtsView, { panel: external }));
     expect(hidden).not.toContain('data-testid="character-voices"');
+  });
+
+  it("previews an unsaved pitch without saving it, and speaks the plain wav when the engine is not set up", async () => {
+    const sample = Buffer.alloc(64, 3);
+    sample.write("RIFF", 0);
+    setSpeechProcessRunner(async (_bin, args) => {
+      const index = args.indexOf("-w");
+      const output = index >= 0 ? args[index + 1] ?? "" : "";
+      if (output) fs.writeFileSync(output, sample);
+      return { error: "" };
+    });
+    const dir = tempDir();
+    await saveTtsSettings(ttsSettingsPath(dir), {
+      ...DEFAULT_BUILTIN_TTS,
+      engine: "espeak",
+      outputDeviceId: "speakers",
+      characterVoice: "",
+      characterPitch: 1,
+    });
+    const before = fs.readFileSync(ttsSettingsPath(dir), "utf8");
+    const played: Buffer[] = [];
+    const ctx = fakeContext(dir);
+    ctx.emit = (event) => {
+      if (event.type === "tts-play-local") played.push(Buffer.from(event.wavBase64, "base64"));
+    };
+    const engine = new ChatOverlayEngine(ctx);
+    engines.push(engine);
+    await engine.previewCharacterVoice({ voiceId: "Narrator", pitch: 7 });
+    const start = Date.now();
+    while (played.length === 0 || (await engine.panel()).characters.lastNote !== CHARACTER_SETUP_HINT) {
+      if (Date.now() - start > 4_000) throw new Error("preview did not fall back");
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    expect(played[0]?.equals(sample)).toBe(true);
+    expect(fs.readFileSync(ttsSettingsPath(dir), "utf8")).toBe(before);
+    const characterLines = ctx.log.lines.filter((line) => line.includes("speech character voice"));
+    expect(characterLines.some((line) => line.includes("\"code\":\"model\"") && line.includes("Narrator"))).toBe(true);
+    expect(characterLines.join("\n")).not.toMatch(/[\\/]/);
   });
 });
 
@@ -311,6 +359,7 @@ describe("character voice wording", () => {
       "src/shared/character-voice.ts",
       "src/main/tts/character-voices.ts",
       "src/main/ipc/character-voice.ts",
+      "src/main/tts/builtin.ts",
       "src/renderer/components/TtsView.tsx",
       "src/shared/rvc-release.ts",
       "src/main/tts/rvc-runtime.ts",
@@ -345,13 +394,37 @@ describe("character voice channel", () => {
     registerCharacterVoiceIpc(deps);
     const handler = handlers.get("app:character-voice");
     if (!handler) throw new Error("handler missing");
-    await expect(handler({}, "preview")).rejects.toThrow("That character voice action is not available.");
+    await expect(handler({}, "browse")).rejects.toThrow("That character voice action is not available.");
     await handler({}, "import");
     expect(calls).toEqual(["list"]);
     calls.length = 0;
     (deps.dialog.showOpenDialog as (options: unknown) => Promise<{ canceled: boolean; filePaths: string[] }>) = async () => ({ canceled: false, filePaths: ["/tmp/sample.pth"] });
     await handler({}, "import");
     expect(calls).toEqual(["copied"]);
+  });
+
+  it("previews a voice id and a pitch, and refuses a path", async () => {
+    const calls: string[] = [];
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>();
+    const deps = {
+      ipc: { handle: (channel: string, fn: (event: unknown, ...args: unknown[]) => Promise<unknown>) => handlers.set(channel, fn) },
+      dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+      shell: { openPath: async () => "" },
+      runtime: {
+        previewCharacterVoice: async (input: { voiceId: string; pitch: number; text: string }) => {
+          calls.push(`${input.voiceId}:${input.pitch}:${input.text}`);
+          return {};
+        },
+      },
+    } as unknown as WindowIpc;
+    registerCharacterVoiceIpc(deps);
+    const handler = handlers.get("app:character-voice");
+    if (!handler) throw new Error("handler missing");
+    await handler({}, "preview", { voiceId: "Narrator", pitch: 3 });
+    expect(calls).toEqual(["Narrator:3:"]);
+    await expect(handler({}, "preview", { voiceId: "../outside" })).rejects.toThrow("That character voice is not available.");
+    await expect(handler({}, "preview", { voiceId: "C:\\voices\\sample" })).rejects.toThrow("That character voice is not available.");
+    await expect(handler({}, "preview", { pitch: "high" })).rejects.toThrow("That pitch is not available.");
   });
 });
 

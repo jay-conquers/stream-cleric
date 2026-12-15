@@ -23,6 +23,11 @@ export interface SpokenLine {
   };
   /** Spoken with the alert that already holds the playback lock. The speech card stays hidden. */
   withAlert?: boolean;
+  /** This line only. Hear it uses it so the unsaved dropdown and pitch are spoken. */
+  character?: {
+    voiceId: string;
+    pitch: number;
+  };
   onDone?: () => void;
 }
 
@@ -45,7 +50,7 @@ export class BuiltinQueue {
 
   constructor(private readonly settings: () => BuiltinTtsSettings) {}
 
-  offer(input: { platform: string; user: string; text: string; exempt?: boolean; alert?: boolean; withAlert?: boolean; onDone?: () => void }, nowMs: number): { ok: true; id: string } | { ok: false; reason: string } {
+  offer(input: { platform: string; user: string; text: string; exempt?: boolean; alert?: boolean; withAlert?: boolean; onDone?: () => void; character?: SpokenLine["character"] }, nowMs: number): { ok: true; id: string } | { ok: false; reason: string } {
     this.dropOld(nowMs);
     const settings = this.settings();
     const userKey = input.user.trim().toLowerCase();
@@ -79,6 +84,7 @@ export class BuiltinQueue {
       display: screened.display,
       at: nowMs,
       withAlert: input.withAlert === true,
+      character: input.character ? { voiceId: input.character.voiceId, pitch: input.character.pitch } : undefined,
       onDone: input.onDone,
     };
     if (userKey) this.lastUserAt.set(userKey, nowMs);

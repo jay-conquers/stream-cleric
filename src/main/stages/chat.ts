@@ -45,7 +45,7 @@ import { WidgetHost } from "../widget-host";
 import { buildChatOverlayPage } from "../chat/page";
 import type { AppContext, StageModule } from "./types";
 import { TtsClient } from "../tts/client";
-import { BuiltinSpeech } from "../tts/builtin";
+import { BuiltinSpeech, type CharacterVoiceOutcome, type CharacterVoiceRequest } from "../tts/builtin";
 import { describeAlertOverlay } from "../../shared/alert-overlay";
 import { EventAlerts } from "../event-alerts";
 import { PresentationLock } from "../../shared/presentation-lock";
@@ -59,7 +59,10 @@ import { nextScales, ttsOverlayVolume, type BuiltinTtsSettings } from "../../sha
 import { electronUserDataDir } from "../../shared/paths";
 import { readVoiceInference } from "../../shared/piper-voices";
 import { TtsLibrary } from "../tts/delivery";
+import { CHARACTER_BASE_MODELS_NOTE, CHARACTER_ENGINE_FAILED, CHARACTER_PREVIEW_LINE, CHARACTER_SETUP_HINT } from "../../shared/character-voice";
 import { CharacterVoices } from "../tts/character-voices";
+import { CharacterVoiceService, toCharacterOutcome } from "../tts/character-voice-service";
+import { RvcHelper } from "../tts/rvc-helper";
 import { RvcRuntime } from "../tts/rvc-runtime";
 
 export interface ShortcutHooks {
@@ -88,6 +91,8 @@ export class ChatOverlayEngine {
   private readonly fonts: FontLibrary;
   private readonly library: TtsLibrary;
   private readonly voices: CharacterVoices;
+  private readonly characterHelper: RvcHelper;
+  private readonly characterService: CharacterVoiceService;
   private readonly characterRuntime: RvcRuntime;
   private readonly clips = new Map<string, Buffer>();
   private readonly layouts: OverlayLayouts;
@@ -122,6 +127,12 @@ export class ChatOverlayEngine {
       cacheFile: path.join(path.dirname(ctx.settings.file), "character-voices.json"),
     });
     this.fonts = new FontLibrary(path.dirname(ctx.settings.file));
+    this.characterHelper = new RvcHelper({
+      runtimeRoot: path.join(electronUserDataDir(), "tts"),
+      voicesDir: () => this.voices.folder(),
+      device: () => this.characterDevice(),
+    });
+    this.characterService = new CharacterVoiceService(this.voices, this.characterHelper);
     this.speech = new BuiltinSpeech(path.dirname(ctx.settings.file), {
       broadcast: (event) => this.ctx.server.broadcast(event, "/ws/tts"),
       overlayCount: () => this.ctx.server.clientCount("/ws/tts"),
@@ -134,7 +145,11 @@ export class ChatOverlayEngine {
       },
       playLocal: (deviceId, wav) => this.ctx.emit({ type: "tts-play-local", deviceId, wavBase64: wav.toString("base64") }),
       audioPath: (id) => overlayAsset("", `/overlay/tts-audio/${id}`),
-    }, () => Date.now(), ctx.log, undefined, this.presentation);
+    }, () => Date.now(), ctx.log, undefined, this.presentation, {
+      convert: (wav, request) => this.convertCharacter(wav, request),
+      warm: () => this.warmCharacterEngine(),
+      ready: () => this.characterHelper.running(),
+    });
     this.characterRuntime = new RvcRuntime({
       root: path.join(electronUserDataDir(), "tts"),
       voicesDir: () => this.voices.folder(),
@@ -383,6 +398,7 @@ export class ChatOverlayEngine {
   }
 
   async stop(): Promise<void> {
+    this.characterHelper.close();
     this.voices.stop();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
@@ -888,6 +904,7 @@ export class ChatOverlayEngine {
     }
     return this.replace(next).then(async (saved) => {
       await this.speech.save(speechPatch);
+      if ("characterVoice" in speechPatch && !this.speech.read().characterVoice) this.characterHelper.close();
       if ("characterVoicesDir" in speechPatch || "characterVoice" in speechPatch) void this.voices.rescan();
       if (patch.cardX !== undefined || patch.cardY !== undefined || patch.cardWidth !== undefined) {
         await this.layouts.followSpeech();
@@ -941,6 +958,37 @@ export class ChatOverlayEngine {
     }, "/ws/alerts");
   }
 
+  private characterDevice(): string {
+    return this.speech.read().characterDevice;
+  }
+
+  /** Ask has no character voice yet. An empty Speech voice is the only one, so the helper can stop. */
+  private warmCharacterEngine(): void {
+    const runtime = this.characterRuntime.view();
+    if (!runtime.installed || runtime.baseModels !== "ready") return;
+    this.characterHelper.warm();
+  }
+
+  private async convertCharacter(wav: Buffer, request: CharacterVoiceRequest): Promise<CharacterVoiceOutcome> {
+    const runtime = this.characterRuntime.view();
+    if (runtime.unavailable) return { error: runtime.unavailable, code: "model" };
+    if (!runtime.installed || runtime.baseModels !== "ready") {
+      const missingModels = runtime.installed === true && runtime.baseModels === "missing";
+      return { error: missingModels ? CHARACTER_BASE_MODELS_NOTE : CHARACTER_SETUP_HINT, code: "model" };
+    }
+    try {
+      return toCharacterOutcome(await this.characterService.convert(wav, request.voiceId, request.pitch, request.indexRate));
+    } catch {
+      return { error: CHARACTER_ENGINE_FAILED, code: "internal" };
+    }
+  }
+
+  private characterPanel(): TtsPanel["characters"] {
+    const voices = this.voices.view();
+    const spoken = this.speech.lastCharacterNote();
+    return { ...voices, lastNote: spoken || voices.lastNote, runtime: this.characterRuntime.view() };
+  }
+
   async panel(): Promise<TtsPanel> {
     const builtin = this.speech.read();
     const shared = {
@@ -951,7 +999,7 @@ export class ChatOverlayEngine {
       speakers: this.speech.speakers(),
       library: this.library.view(),
       catalog: this.library.choices(),
-      characters: { ...this.voices.view(), runtime: this.characterRuntime.view() },
+      characters: this.characterPanel(),
     };
     if (builtin.mode === "builtin") {
       return { ...shared, ok: true, error: this.speech.lastFailure(), state: this.speech.state() };
@@ -970,6 +1018,19 @@ export class ChatOverlayEngine {
     const panel = await this.panel();
     if (!result.ok) return { ...panel, error: result.error };
     return panel;
+  }
+
+  /** Hear it. The voice and pitch are the ones on screen, which may not be saved yet. */
+  previewCharacterVoice(input: { voiceId: string; pitch: number; text?: string }): Promise<TtsPanel> {
+    const text = input.text?.trim() || CHARACTER_PREVIEW_LINE;
+    const result = this.speech.offer({
+      platform: "twitch",
+      user: "",
+      text,
+      exempt: true,
+      character: { voiceId: input.voiceId, pitch: input.pitch },
+    });
+    return this.panel().then((panel) => (result.ok ? panel : { ...panel, error: result.error }));
   }
 
   characterVoices(op: "list" | "rescan" | "open-folder"): Promise<TtsPanel> {
@@ -1028,7 +1089,7 @@ export class ChatOverlayEngine {
         const ready = await this.useVoice(id, false);
         if (!ready.ok) return this.finishLibrary(ready);
       }
-      return this.inject({ platform: "twitch", user: "", text: "This is how this voice sounds.", exempt: true });
+      return this.inject({ platform: "twitch", user: "", text: CHARACTER_PREVIEW_LINE, exempt: true });
     }
     if (op === "reset-scales") {
       const settings = this.speech.read();
