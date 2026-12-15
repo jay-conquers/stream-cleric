@@ -19,7 +19,7 @@ import type { UnbanRequest } from "../../shared/unban-requests";
 import type { ChatSettingsView, ShieldModeView } from "../../shared/chat-settings";
 import type { BlockedTerm } from "../../shared/blocked-terms";
 import type { OverlayFocus } from "./OverlayJump";
-import { PlatformChecks, botConnectionTone, platformLabel } from "./bot-editors";
+import { PlatformChecks, botConnectionTone, commandAudienceLabel, platformLabel } from "./bot-editors";
 import { SubNav } from "./SubNav";
 
 const EMPTY: BotSnapshot = {
@@ -285,7 +285,7 @@ export function BotView({
       <>
       <section className="bot-card" data-testid="other-chat-commands">
         <h3>Other chat commands</h3>
-        <p className="form-note">Custom commands, !quote, and chat hooks are on this page. These are set somewhere else.</p>
+        <p className="form-note">Custom commands, !quote, and chat hooks are edited on this page. These open commands that are set on their own pages.</p>
         <div className="tts-actions">
           <button type="button" className="text-button" data-testid="jump-shoutout" onClick={() => openPane("automation", "shoutouts")}>
             !so · Shoutouts
@@ -310,7 +310,7 @@ export function BotView({
               <p className="tts-line">
                 <strong>!{command.name}</strong>
                 <span>
-                  {command.level} · {platformLabel(command.platforms)} · {command.count} uses · {command.cooldownSec}s
+                  {commandAudienceLabel(command.level)} · {platformLabel(command.platforms)} · {command.count} uses · {command.cooldownSec}s
                 </span>
               </p>
               <PlatformChecks
@@ -370,7 +370,11 @@ export function BotView({
           />
         </label>
         <PlatformChecks enabledIds={enabled} target={targetFromChecks(commandTwitch, commandYoutube, commandKick)} disabled={busy} onChange={(platforms) => { const next = checksFromTarget(platforms); setCommandTwitch(next.twitch); setCommandYoutube(next.youtube); setCommandKick(next.kick); }} />
-        <p className="form-note">A keyword fires when that word or phrase appears in a normal message. The cooldown above stops it repeating. Variables: {"{user}"} {"{touser}"} {"{1}"} {"{count}"} {"{uptime}"} {"{game}"} {"{title}"} {"{followage}"} {"{random.chatter}"} {"{random:yes|no}"} {"{random:{user} is better|{touser} is better}"}</p>
+        <p className="form-note">A keyword fires when that word or phrase appears in a normal message. The cooldown above stops it repeating.</p>
+        <details className="more-disclosure">
+          <summary>Variables</summary>
+          <p className="form-note">{"{user}"} is who typed it. {"{touser}"} is the name after the command, and {"{1}"} is the first word. {"{count}"} is how many times it has run. {"{uptime}"}, {"{game}"}, {"{title}"}, and {"{followage}"} come from the stream. {"{random.chatter}"} picks someone in chat. {"{random:yes|no}"} picks one of the choices.</p>
+        </details>
         <div className="form-actions">
           <button
             type="button"

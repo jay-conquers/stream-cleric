@@ -564,17 +564,17 @@ function BuiltinFields({
         </>
       ) : null}
       <section className="tts-card-link" data-testid="tts-card-link">
-        <h3>On stream</h3>
+        <h3>On the overlay</h3>
         <p className="form-note">The speech card's look, size, and placement are on the Speech widget.</p>
         <OverlayJump pane="layout" widgetType="builtin.speech" testId="tts-open-card" onOpen={onOpenOverlay}>
           Open the Speech widget
         </OverlayJump>
-        <p className="form-note">Speech volume is on Overlay → Audio. Gain above is added on top of that level. Leave the output device empty to play only through the overlay. A chosen device also plays the line at full level. OBS keeps the one source's fader.</p>
+        <p className="form-note">Speech volume is on Overlay → Audio. Gain above is added on top of that level. Leave the output device empty to play only through the overlay. A chosen device also plays the line at full level.</p>
         <OverlayJump pane="audio" testId="tts-open-audio" onOpen={onOpenOverlay}>
           Open Overlay → Audio
         </OverlayJump>
       </section>
-      <label>
+      <label className="stacked-field pronunciations">
         Pronunciations
         <textarea value={words} onChange={(event) => { touch("pronunciations"); setWords(event.target.value); }} placeholder={"word=spoken"} rows={4} />
       </label>
@@ -587,17 +587,16 @@ function BuiltinFields({
           Open Bot → Moderation
         </button>
       </section>
-      <p className="form-note">Spoken lines and chat replies for follows, subs, tips, and stream start are on Events → Alerts. Lines you already saved were copied there.</p>
+      <p className="form-note">Spoken lines and chat replies for follows, subs, tips, and stream start are on Events → Alerts.</p>
       {onOpenEvents ? (
         <button type="button" className="ghost" data-testid="open-events-alerts" onClick={onOpenEvents}>
           Open Events → Alerts
         </button>
       ) : null}
       <section data-testid="tts-audience">
-        <h3>Who can use !tts</h3>
-        <label>
-          Who can use !tts
+        <h3 id="tts-audience-heading">Who can use !tts</h3>
           <select
+            aria-labelledby="tts-audience-heading"
             data-testid="tts-command-audience"
             value={saved.commandAudience}
             onChange={(event) => {
@@ -610,7 +609,6 @@ function BuiltinFields({
             <option value="vips">VIPs</option>
             <option value="mods">Moderators</option>
           </select>
-        </label>
         <PlatformToggles
           flags={saved.triggerPlatforms.command}
           disabled={busy}

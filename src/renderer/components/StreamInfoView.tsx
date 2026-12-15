@@ -555,7 +555,7 @@ function blockFor(platform: Platform, auth: AuthState, youtube: YoutubeStreamCon
   if (platform === "kick") return kickTitleBlock({ loggedIn: kick.loggedIn, scopes: kick.scopes });
   if (!auth.loggedIn) return channelTitleLock(channel);
   if (auth.missingScopes.includes("channel:manage:broadcast")) {
-    return "Re-login needed. This Twitch login is missing channel:manage:broadcast. Log in again to edit the title and category.";
+    return "Log in again to edit the title and category. This login is missing permission to change the broadcast.";
   }
   return null;
 }

@@ -133,38 +133,40 @@ export function AccountsSection() {
                         }}
                       />
                     </Field>
-                    <h4>Register the Twitch app</h4>
-                    <p>Do this once, as the channel account, at the Twitch developer console. Create a new app. Do not reuse a Firebot client.</p>
-                    <ol>
-                      <li>Name: {brand.displayName} (optional if this app is already registered; the client ID stays the same)</li>
-                      <li>
-                        OAuth Redirect URLs: <code>http://localhost</code>
-                      </li>
-                      <li>
-                        Bot account redirect: <code>http://localhost:{brand.portalPort}/portal/callback</code>
-                      </li>
-                      <li>Category: Application Integration</li>
-                      <li>Client type: Public</li>
-                      <li>Create, then copy the Client ID into the field above</li>
-                    </ol>
-                    <button type="button" className="ghost" onClick={onOpenConsole}>
-                      Open Twitch developer console
-                    </button>
-                    <p className="count">{brand.displayName} never asks for a Twitch client secret.</p>
-                    <details className="more-disclosure">
-                      <summary>What Twitch will ask you to allow</summary>
-                      <ul className="scope-list">
-                        {TWITCH_SCOPE_REASONS.map(([scope, reason]) => (
-                          <li key={scope}>
-                            <code>{scope}</code>
-                            <span>{reason}</span>
-                          </li>
-                        ))}
-                      </ul>
+                    <details className="more-disclosure" data-testid="twitch-app-recipe" open={clientId.trim() === ""}>
+                      <summary>Register the Twitch app</summary>
+                      <p>Do this once, as the channel account, at the Twitch developer console. Create a new app. Do not reuse a Firebot client.</p>
+                      <ol>
+                        <li>Name: {brand.displayName} (optional if this app is already registered; the client ID stays the same)</li>
+                        <li>
+                          OAuth Redirect URLs: <code>http://localhost</code>
+                        </li>
+                        <li>
+                          Bot account redirect: <code>http://localhost:{brand.portalPort}/portal/callback</code>
+                        </li>
+                        <li>Category: Application Integration</li>
+                        <li>Client type: Public</li>
+                        <li>Create, then copy the Client ID into the field above</li>
+                      </ol>
+                      <button type="button" className="ghost" onClick={onOpenConsole}>
+                        Open Twitch developer console
+                      </button>
+                      <p className="count">{brand.displayName} never asks for a Twitch client secret.</p>
+                      <details className="more-disclosure">
+                        <summary>What Twitch will ask you to allow</summary>
+                        <ul className="scope-list">
+                          {TWITCH_SCOPE_REASONS.map(([scope, reason]) => (
+                            <li key={scope}>
+                              <code>{scope}</code>
+                              <span>{reason}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                      <p className="count">
+                        An older login can be missing a permission from the list above. Log in again and approve the new prompt. Chat and moderation keep working before you do. Channel points wait until that permission is granted. Twitch only lets an app manage rewards it created.
+                      </p>
                     </details>
-                    <p className="count">
-                      An older login can be missing the moderator read scopes, user:read:chat, moderator:read:followers, bits:read, or channel:read:redemptions. Log in again and approve the new prompt. Chat and moderation keep working before you do. Redeems wait until channel:read:redemptions is granted. Twitch only lets an app manage rewards it created. Listing rewards also accepts channel:manage:redemptions.
-                    </p>
                   </div>
                 </div>
               ) : null}

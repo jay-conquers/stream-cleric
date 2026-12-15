@@ -120,8 +120,9 @@ export function BlockedWords({
           </CheckRow>
         </>
       ) : null}
-      <label>
-        Block these words
+      <p className="form-note">This list is enforced here. It is not Twitch's blocked terms. Speech and Ask can use it too.</p>
+      <label className="stacked-field">
+        Words this app blocks
         <textarea
           value={text}
           placeholder="One word per line"
@@ -318,7 +319,7 @@ function ShoutoutClipFields({
       >
         Level clip loudness
       </CheckRow>
-      <p className="form-note">On by default. Each clean clip is measured once and held at one loudness for the whole clip, then the Shoutout clips slider on Overlay → Audio sets how loud that is. If leveling cannot run, the clip plays at that slider. The official Twitch player cannot use it.</p>
+      <p className="form-note">On by default. The Shoutout clips slider on Overlay → Audio sets how loud the leveled clip is. The official Twitch player can't use it.</p>
       <p className="form-note">Position and resize the clip on the Shoutout widget.</p>
       <OverlayJump pane="layout" widgetType="builtin.shoutout" testId="shoutout-open-overlay" onOpen={onOpenOverlay}>
         Open the Shoutout widget
@@ -379,7 +380,7 @@ export function BotLibrary(props: {
           Shoutout line
           <textarea value={shoutout.template} onChange={(event) => setShoutout({ ...shoutout, template: event.target.value })} />
         </label>
-        <CheckRow checked={shoutout.helix} disabled={busy} title="The bot account needs moderator:manage:shoutouts." onChange={(helix) => setShoutout({ ...shoutout, helix })}>
+        <CheckRow checked={shoutout.helix} disabled={busy} title="The bot account needs permission to send Twitch shoutouts." onChange={(helix) => setShoutout({ ...shoutout, helix })}>
           Also send Twitch's own shoutout when the bot is a moderator.
         </CheckRow>
         <p className="form-note">Who can use !so. The broadcaster always can. If nothing here is checked, only they can.</p>
@@ -398,7 +399,7 @@ export function BotLibrary(props: {
         <CheckRow checked={shoutout.audience.everyone} disabled={busy} onChange={(everyone) => setShoutout({ ...shoutout, audience: { ...shoutout.audience, everyone } })}>
           Everyone
         </CheckRow>
-        <p className="form-note">A viewer can use !so when any checked group includes them. Followers asks Twitch if that viewer follows, which needs moderator:read:followers. If that permission is missing, the shoutout says so instead of assuming they do not follow.</p>
+        <p className="form-note">A viewer can use !so when any checked group includes them. Followers asks Twitch if that viewer follows. If that permission is missing, the shoutout says so instead of assuming they do not follow.</p>
         <ShoutoutClipFields busy={busy} onOpenOverlay={onOpenOverlay} />
         <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.botSaveExtras({ shoutout }))}>
           Save shoutout
@@ -466,7 +467,7 @@ export function BotLibrary(props: {
       <section className="bot-card" data-testid="thank-viewers-link">
         <h3>Thank viewers in chat</h3>
         <p className="form-note">
-          Each event's chat reply is set with its alert, under Events → Alerts. Lines you already saved were copied there. A hidden notice still does not get a thank-you.
+          Each event's chat reply is set with its alert, under Events → Alerts. A hidden notice still does not get a thank-you.
         </p>
         {props.onOpenEvents ? (
           <button type="button" className="ghost" onClick={props.onOpenEvents}>
@@ -542,6 +543,7 @@ export function BotLibrary(props: {
 
       <section className="bot-card" data-testid="bot-activity">
         <h3>Bot activity</h3>
+        <p className="form-note">What this bot just did. Timeouts, bans, and deletes from chat are in the mod log.</p>
         <ul className="tts-recent">
           {state.log.length === 0 ? <li>No bot activity yet.</li> : null}
           {state.log.slice().reverse().map((entry, index) => (

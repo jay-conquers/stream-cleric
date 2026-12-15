@@ -129,7 +129,10 @@ export function ImportPanel({ twitchOn, onLogin }: { twitchOn: boolean; onLogin:
       ) : null}
       {error ? <p className="form-error">{error}</p> : null}
       {result ? <p className="count">{result}</p> : null}
-      <AskImportPanel />
+      <details className="more-disclosure" data-testid="older-setup">
+        <summary>From an older setup</summary>
+        <AskImportPanel />
+      </details>
     </div>
   );
 }

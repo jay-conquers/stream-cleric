@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — copy, settings, and the remaining screens
+
+- Branch `cursor/copy-settings-screens-6229`. Not merged. Ask, the dashboard, and Events were left for the other slices.
+- Speech: the Pronunciations label sits above its box. The migration sentence is gone. The card heading is "On the overlay". "Who can use !tts" is the heading only.
+- Bot: the Commands map no longer says the same commands are on this page and somewhere else. Thank-viewers drops the copied-lines sentence. Twitch's list is "Twitch blocked terms"; the app list is "Words this app blocks". The mod log says Chat shows the same log, and bot activity is only what the bot did. Saved command rows say Subscriber, VIP, and Moderator. Login hints on Shield, chat settings, blocked terms, and unban requests no longer print raw scope names. The variable list is a closed disclosure on the command form.
+- Settings: once a Twitch client ID is saved, "Register the Twitch app" is closed. OBS host, port, and password are their own row, with the checkboxes under them. The overlay port field is next to the browser-source URL and still writes `overlayPort`. A settings save still sends the saved port, so the field is not dropped. Import answers sits under a closed "From an older setup". The message-sound path is shown once. The older-login note points at the scope list instead of naming scopes in a paragraph.
+- Also: Sound timers no longer has its own volume slider. Overlay mixer notes are shorter. Stream info asks to log in again without printing `channel:manage:broadcast`. Shift+F10 on a sub-tab opens Hide tab. The Events panel note in Settings is one shorter sentence.
+- Saved config is unchanged. `ask.json`, alert settings, and `overlayPort` stay. Nothing is deleted from settings.json.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 135 warnings / 0 errors, `npm test` 1360 passed.
+- Not to undo: do not put the overlay port back under Integrations without keeping it next to the URL, and do not drop `overlayPort` from the settings save patch. Clear this WIP row when the PR merges.
+- Left for the other slices: the Ask footer that points at Import answers, the dashboard stream-info card that still prints `channel:manage:broadcast`, alert volume copy, and the setup guide.
+
 ## 2026-12-15 — Grok — v0.32.0 released
 
 - Bump PR #287 squash-merged at `1af1cf9`. Tag `v0.32.0` is a lightweight tag on that commit, pushed from Jay's MacBook Air checkout, the same way the earlier tags were made. The Release workflow ran on the tag: gate, AppImage, and Windows jobs passed. GitHub's macOS job stayed queued, so the Release run (49525670383) was cancelled by hand and the release was published without it. The cancelled run is expected.

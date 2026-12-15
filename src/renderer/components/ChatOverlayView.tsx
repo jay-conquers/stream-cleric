@@ -122,6 +122,8 @@ export function ChatOverlayView({
   authorIdentity,
   focus = null,
   onOpenAlerts,
+  overlayListening,
+  onOverlayPort,
 }: {
   file: ChatOverlayFile;
   messages: ChatMessage[];
@@ -142,6 +144,9 @@ export function ChatOverlayView({
   authorIdentity?: OverlayAuthorIdentity;
   focus?: OverlayFocus | null;
   onOpenAlerts?: () => void;
+  /** Whether the overlay server is up. Undefined hides the listening line. */
+  overlayListening?: boolean;
+  onOverlayPort?: (port: number) => Promise<void>;
 }) {
   const installed = useFontChoices(fonts);
   const initial = file.presets[0] ?? defaultPreset();
@@ -660,7 +665,7 @@ export function ChatOverlayView({
       {error ? <p className="form-error">{error}</p> : null}
 
       <div className="overlay-pane" hidden={pane !== "layout"} data-testid="overlay-pane-layout">
-        <OverlayAddress url={links.combined} />
+        <OverlayAddress url={links.combined} listening={overlayListening} onPort={onOverlayPort} />
       {layoutOn && layoutScreen?.scenes ? (
         <OverlayScenePanel
           url={links.combined}

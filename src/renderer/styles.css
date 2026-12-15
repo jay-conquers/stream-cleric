@@ -1083,6 +1083,22 @@ code {
 .file-row { display: flex; gap: 8px; align-items: center; }
 .file-row input { flex: 1; }
 .file-row button { flex: none; }
+.obs-connection { container-type: inline-size; display: grid; gap: 10px; }
+.obs-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(6rem, 0.45fr) minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: end;
+  width: 100%;
+}
+.obs-options { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.obs-connection > button { justify-self: start; }
+@container (max-width: 36rem) {
+  .obs-fields { grid-template-columns: 1fr; }
+}
+.overlay-source { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-end; }
+.overlay-source > p { flex: 1 1 16rem; margin: 0; }
+.overlay-port { flex: 0 0 8.5rem; }
 .sound-timer-empty { display: grid; gap: 10px; justify-items: start; }
 .sound-timers {  min-height: 0;
   min-width: 0;
@@ -1237,6 +1253,27 @@ label.check-row {
 /* Speech is a form page: its content sits in the same centered column as
    Settings instead of stretching the full window width. */
 .tts-page > * { max-width: 980px; width: 100%; margin-inline: auto; }
+/* A label and its box stack. An inline textarea sits on the same line as its
+   caption and the caption lands inside the box. */
+label.stacked-field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  min-width: 0;
+}
+label.stacked-field textarea,
+label.stacked-field input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--line);
+  background: var(--input);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+label.stacked-field textarea { resize: vertical; }
 .composer-targets { display: flex; flex-wrap: wrap; gap: 12px; }
 .offline-note { margin-left: 6px; color: var(--muted); font-style: normal; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: lowercase; }
 .settings input[type="range"] { padding: 0; accent-color: var(--accent); }

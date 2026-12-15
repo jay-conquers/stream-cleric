@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { AskView } from "../src/renderer/components/AskView";
 import { BotView } from "../src/renderer/components/BotView";
+import { commandAudienceLabel } from "../src/renderer/components/bot-editors";
 import { Composer } from "../src/renderer/components/Composer";
 import { TtsView } from "../src/renderer/components/TtsView";
 import { newAskProfile } from "../src/shared/ask-ai";
@@ -62,6 +63,8 @@ describe("Bot sub-tabs", () => {
     expect(html).toContain('data-testid="bot-pane-moderation"');
     expect(html).toMatch(/data-testid="bot-pane-commands"[^>]*class="text-button on"/);
     expect(html).toContain('data-testid="other-chat-commands"');
+    expect(html).toContain("edited on this page");
+    expect(html).not.toContain("These are set somewhere else.");
     expect(html).toContain('data-testid="jump-shoutout"');
     expect(html).toContain('data-testid="jump-tts"');
     expect(html).toContain('data-testid="jump-ask"');
@@ -86,6 +89,8 @@ describe("Bot sub-tabs", () => {
     expect(automation).toContain("Level clip loudness");
     expect(automation).toContain('data-testid="thank-viewers-link"');
     expect(automation).toContain("Open Events → Alerts");
+    expect(automation).toContain("A hidden notice still does not get a thank-you.");
+    expect(automation).not.toContain("Lines you already saved were copied there.");
     expect(automation).toContain("Chat timers");
     expect(automation).not.toContain('data-testid="bot-commands"');
     expect(automation).not.toContain('data-testid="bot-filters"');
@@ -100,6 +105,10 @@ describe("Bot sub-tabs", () => {
     expect(moderation).toContain("Bot chat filters");
     expect(moderation).toContain("Speech skips lines containing these words");
     expect(moderation).toContain("Ask filters");
+    expect(moderation).toContain("Twitch blocked terms");
+    expect(moderation).toContain("Words this app blocks");
+    expect(moderation).toContain("Chat shows this same log.");
+    expect(moderation).not.toContain("moderator:manage:blocked_terms");
     expect(moderation).toContain('data-testid="bot-activity"');
     expect(moderation).toContain('data-testid="mod-log"');
     expect(moderation).not.toContain('data-testid="jump-shoutout"');
@@ -144,6 +153,17 @@ describe("Bot sub-tabs", () => {
   });
 });
 
+describe("command audience labels", () => {
+  it("prints saved permission words instead of the stored codes", () => {
+    expect(commandAudienceLabel("everyone")).toBe("Everyone");
+    expect(commandAudienceLabel("sub")).toBe("Subscriber");
+    expect(commandAudienceLabel("vip")).toBe("VIP");
+    expect(commandAudienceLabel("mod")).toBe("Moderator");
+    expect(commandAudienceLabel("broadcaster")).toBe("Broadcaster");
+    expect(commandAudienceLabel("founder")).toBe("founder");
+  });
+});
+
 describe("Speech and Ask blocked-word links", () => {
   it("replaces the Speech word box and the Ask word box with a link to Moderation", () => {
     const speech = renderToStaticMarkup(createElement(TtsView, {
@@ -164,6 +184,7 @@ describe("Speech and Ask blocked-word links", () => {
     expect(speech).toContain('data-testid="speech-blocked-words"');
     expect(speech).toContain('data-testid="open-bot-moderation"');
     expect(speech).toContain("Open Bot → Moderation");
+    expect(speech).not.toContain("Lines you already saved were copied there.");
     expect(speech).toContain("Speech is not skipping blocked words.");
     expect(speech).toContain('data-testid="tts-audience"');
     expect(speech).not.toContain('placeholder="comma separated"');

@@ -1,10 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { MAX_SOUND_FILES } from "../../shared/redeems";
 import { formatMinutes, gapText, parseMinutes, type SoundTimerInput, type SoundTimersSnapshot, type SoundTimerView } from "../../shared/sound-timers";
 import { allows, api } from "../api";
 import { CheckRow } from "./CheckRow";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { SliderField } from "./SliderField";
 
 export function SoundTimersView({
   state,
@@ -42,7 +41,7 @@ export function SoundTimersView({
         </div>
       ) : null}
       {error ? <p className="form-error">{error}</p> : null}
-      <AudioControls state={state} onChange={onChange} onError={setError} />
+      <p className="form-note" data-testid="sound-timer-audio">Sound timers only. Volume is on Overlay → Audio.</p>
       <OverlayNote count={state.overlayCount} />
       {state.timers.length === 0 ? (
         <div className="sound-timer-empty">
@@ -130,33 +129,6 @@ export function SoundTimersView({
       </div>
       )}
     </section>
-  );
-}
-
-function AudioControls({
-  state,
-  onChange,
-  onError,
-}: {
-  state: SoundTimersSnapshot;
-  onChange: (state: SoundTimersSnapshot) => void;
-  onError: (message: string) => void;
-}) {
-  const [volume, setVolume] = useState(Math.round(state.volume * 100));
-  useEffect(() => {
-    setVolume(Math.round(state.volume * 100));
-  }, [state.volume]);
-  const saveVolume = (next: number): void => {
-    if (!Number.isFinite(next) || Math.round(state.volume * 100) === next) return;
-    void run(onError, async () => {
-      onChange(await api()!.saveSoundTimerAudio({ volume: next / 100 }));
-    });
-  };
-  return (
-    <div className="reward-editor" data-testid="sound-timer-audio">
-      <SliderField label={`Volume ${volume}`} min={0} max={100} testId="sound-timer-volume" value={String(volume)} disabled={state.refused} showValue={false} onDraft={(next) => setVolume(Number(next))} onCommit={saveVolume} commitOnBlur />
-      <p className="form-note">Sound timers only. The other volumes are on Overlay.</p>
-    </div>
   );
 }
 

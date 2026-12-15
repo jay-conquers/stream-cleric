@@ -29,6 +29,9 @@ describe("overlay home", () => {
     const look = pane(html, "look");
     const audio = pane(html, "audio");
     expect(layout).toContain("Other addresses");
+    expect(layout).toContain('data-testid="overlay-port"');
+    expect(layout).toContain("Overlay port");
+    expect(layout).toContain('value="4777"');
     expect(layout).toContain("Move things around");
     expect(look).toContain("Preset");
     expect(look).toContain('id="overlay-hide-own"');
@@ -70,6 +73,10 @@ describe("overlay home", () => {
     expect(html).not.toContain('data-testid="tts-overlay-volume"');
     expect(html).toContain('data-testid="tts-open-card"');
     expect(html).toContain("Open the Speech widget");
+    expect(html).toContain(">On the overlay<");
+    expect(html).not.toContain(">On stream<");
+    expect(html).toContain('class="stacked-field pronunciations"');
+    expect(html).not.toContain("Lines you already saved were copied there.");
     expect(html).toContain('data-testid="tts-open-audio"');
     expect(html).toContain("Open Overlay → Audio");
     expect(html).not.toContain(">Thank-yous<");
