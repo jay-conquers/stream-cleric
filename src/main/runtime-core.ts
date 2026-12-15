@@ -65,6 +65,7 @@ import {
   chatSettingsPatchProblem,
   readChatSettingsPatch,
 } from "../shared/chat-settings";
+import { blockedTermProblem, canManageBlockedTerms, canReadBlockedTerms } from "../shared/blocked-terms";
 import type { LiveReadingsService } from "./live-readings-service";
 
 export class RuntimeCore {
@@ -110,6 +111,9 @@ export class RuntimeCore {
   /** Twitch Shield Mode status as last read back or reported by EventSub. */
   protected shieldMode: import("../shared/chat-settings").ShieldModeView | null = null;
   private chatSettingsRefreshing = false;
+  /** The channel's non-private Twitch blocked terms. Private, like the mod log. */
+  protected blockedTerms: import("../shared/blocked-terms").BlockedTerm[] = [];
+  private blockedTermsRefreshing = false;
   protected cheerThanks: { key: string; at: number }[] = [];
   protected roomId: string | null = null;
   protected lastAlertAt: number | null = null;
@@ -343,6 +347,7 @@ export class RuntimeCore {
       onSubscribed: () => {
         void this.refreshUnbanRequests();
         void this.refreshChatSettings();
+        void this.refreshBlockedTerms();
       },
       onChannelUpdate: (update) => this.pushLive({ type: "channel-update", title: update.title, category: update.category }),
       log: this.log,
@@ -563,6 +568,7 @@ export class RuntimeCore {
       unbanRequests: this.unbanRequests.map((request) => ({ ...request })),
       chatSettings: this.chatSettings ? { ...this.chatSettings } : null,
       shieldMode: this.shieldMode ? { ...this.shieldMode } : null,
+      blockedTerms: this.blockedTerms.map((term) => ({ ...term })),
       status: this.status,
       auth: this.auth.state(),
       settings: this.settings.load(),
@@ -742,6 +748,65 @@ export class RuntimeCore {
       this.shieldMode = shield;
       this.emit({ type: "shield-mode", shield });
     }
+  }
+
+  /**
+   * Reload the channel's blocked terms from Helix. Runs when the notice
+   * socket finishes subscribing, on demand, and after every add or remove —
+   * the list on screen is always Twitch's answer.
+   */
+  async refreshBlockedTerms(): Promise<void> {
+    if (this.blockedTermsRefreshing) return;
+    const auth = this.auth.state();
+    if (!auth.userId || !canReadBlockedTerms(auth.scopes)) {
+      if (this.blockedTerms.length > 0) {
+        this.blockedTerms = [];
+        this.emit({ type: "blocked-terms", terms: [] });
+      }
+      return;
+    }
+    const ids = await this.modChannelIds();
+    if (!ids) return;
+    this.blockedTermsRefreshing = true;
+    try {
+      const terms = await this.helix.listBlockedTerms(ids.broadcasterId, ids.moderatorId);
+      this.blockedTerms = terms;
+      this.emit({ type: "blocked-terms", terms });
+    } catch (err) {
+      this.log.error("blocked term list failed", { message: redactError(err) });
+    } finally {
+      this.blockedTermsRefreshing = false;
+    }
+  }
+
+  /** Block a word or phrase on Twitch, then re-read the list. */
+  async addBlockedTerm(textInput: unknown): Promise<void> {
+    if (typeof textInput !== "string") throw new Error("Type the word or phrase to block first.");
+    const problem = blockedTermProblem(textInput);
+    if (problem) throw new Error(problem);
+    const auth = this.auth.state();
+    if (!auth.userId) throw new Error("Log in to Twitch first.");
+    if (!canManageBlockedTerms(auth.scopes)) {
+      throw new Error("Log in again to grant moderator:manage:blocked_terms.");
+    }
+    const ids = await this.modChannelIds();
+    if (!ids) throw new Error("Twitch is not ready yet. Try again in a moment.");
+    await this.helix.addBlockedTerm(ids.broadcasterId, ids.moderatorId, textInput);
+    await this.refreshBlockedTerms();
+  }
+
+  /** Remove one blocked term from Twitch, then re-read the list. */
+  async removeBlockedTerm(idInput: unknown): Promise<void> {
+    if (typeof idInput !== "string" || !idInput) throw new Error("That blocked term is already gone.");
+    const auth = this.auth.state();
+    if (!auth.userId) throw new Error("Log in to Twitch first.");
+    if (!canManageBlockedTerms(auth.scopes)) {
+      throw new Error("Log in again to grant moderator:manage:blocked_terms.");
+    }
+    const ids = await this.modChannelIds();
+    if (!ids) throw new Error("Twitch is not ready yet. Try again in a moment.");
+    await this.helix.removeBlockedTerm(ids.broadcasterId, ids.moderatorId, idInput);
+    await this.refreshBlockedTerms();
   }
 
   /** Overridden once the hourly counts exist. A login change can start a poll. It cannot start Allow. */

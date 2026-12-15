@@ -264,6 +264,7 @@ export type AppEvent =
   | { seq: number; type: "unban-requests"; requests: import("./unban-requests").UnbanRequest[] }
   | { seq: number; type: "chat-settings"; settings: import("./chat-settings").ChatSettingsView | null }
   | { seq: number; type: "shield-mode"; shield: import("./chat-settings").ShieldModeView | null }
+  | { seq: number; type: "blocked-terms"; terms: import("./blocked-terms").BlockedTerm[] }
   | { seq: number; type: "toast"; tone: "error" | "ok"; text: string }
   | { seq: number; type: "tts-play-local"; deviceId: string; wavBase64: string }
   | { seq: number; type: "chat-alert" }
@@ -297,6 +298,8 @@ export interface AppSnapshot {
   chatSettings: import("./chat-settings").ChatSettingsView | null;
   /** Twitch Shield Mode status as last read back or reported by EventSub. Null until known. */
   shieldMode: import("./chat-settings").ShieldModeView | null;
+  /** The channel's non-private Twitch blocked terms. Private; never included in overlay frames. */
+  blockedTerms: import("./blocked-terms").BlockedTerm[];
   status: ConnectionStatus;
   auth: AuthState;
   settings: Settings;

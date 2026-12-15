@@ -560,6 +560,30 @@ img { max-width: 100%; }
 .chat-settings .settings-number { width: 76px; }
 .chat-settings .settings-unit { color: var(--muted); font-size: 12px; }
 .chat-settings .settings-save { display: flex; gap: 10px; align-items: baseline; margin-top: 8px; }
+.blocked-terms {
+  border-top: 1px solid var(--gold-line);
+  background: var(--mod-bg);
+  padding: 8px 14px 10px;
+}
+.blocked-terms header { display: flex; gap: 12px; align-items: baseline; }
+.blocked-terms h2 { margin: 0; font-size: 13px; letter-spacing: 0.04em; }
+.blocked-terms .private-tag { color: var(--private); font-size: 11px; font-weight: 800; }
+.blocked-add { display: flex; gap: 6px; margin: 6px 0; }
+.blocked-add input { flex: 1; min-width: 0; }
+.blocked-terms ol { list-style: none; margin: 6px 0 0; padding: 0; }
+.blocked-entry {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  margin: 4px 0;
+  padding: 4px 0 4px 8px;
+  border-left: 3px solid var(--gold);
+  background: rgba(232, 168, 74, 0.14);
+}
+.blocked-text { font-weight: 600; overflow-wrap: anywhere; }
+.blocked-meta { color: var(--muted); font-size: 11px; }
+.blocked-entry > button, .blocked-confirm { margin-left: auto; flex: none; }
+.blocked-confirm { display: flex; gap: 4px; }
 .msg.notice-sub, .msg.notice-resub, .msg.notice-subgift, .msg.notice-membership, .msg.notice-gifted-membership { box-shadow: inset 3px 0 0 var(--stripe-sub); }
 .msg.notice-raid { box-shadow: inset 3px 0 0 var(--stripe-raid); }
 .msg.notice-cheer, .msg.notice-superchat, .msg.notice-supersticker { box-shadow: inset 3px 0 0 var(--gold); }

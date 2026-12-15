@@ -298,6 +298,62 @@ describe("desk moderation", () => {
     expect(readOnly.calls.filter((call) => call.method === "PATCH" || call.method === "PUT")).toEqual([]);
   });
 
+  it("seeds blocked terms from Helix, adds and removes with a re-read each time", async () => {
+    const stored = new Map<string, { id: string; text: string }>([["term-1", { id: "term-1", text: "apple" }]]);
+    const termsHandler: FetchHandler = async (request) => {
+      if (!request.where.endsWith("/moderation/blocked_terms")) return undefined;
+      if (request.method === "GET") {
+        return json({
+          data: [...stored.values()].map((term) => ({ ...term, created_at: "2026-06-01T18:00:00Z", expires_at: null })),
+          pagination: {},
+        });
+      }
+      if (request.method === "POST") {
+        const text = (bodyOf(request) as { text: string }).text;
+        stored.set("term-2", { id: "term-2", text });
+        return json({ data: [{ id: "term-2", text, created_at: "2026-06-01T19:00:00Z", expires_at: null }] });
+      }
+      if (request.method === "DELETE") {
+        stored.delete(request.query.get("id") ?? "");
+        return noContent();
+      }
+      return undefined;
+    };
+    const scopes = [
+      "chat:read",
+      "user:write:chat",
+      "moderator:manage:chat_messages",
+      "moderator:manage:banned_users",
+      "moderator:manage:blocked_terms",
+      "moderator:read:chatters",
+    ];
+    const { runtime, calls } = desk({ scopes, handler: termsHandler });
+    await runtime.refreshBlockedTerms();
+    expect(runtime.snapshot().blockedTerms.map((term) => term.text)).toEqual(["apple"]);
+
+    await runtime.addBlockedTerm("zebra phrase");
+    const post = calls.find((call) => call.method === "POST" && call.where.endsWith("/moderation/blocked_terms"));
+    expect(bodyOf(post)).toEqual({ text: "zebra phrase" });
+    expect(runtime.snapshot().blockedTerms.map((term) => term.text)).toEqual(["apple", "zebra phrase"]);
+
+    await runtime.removeBlockedTerm("term-1");
+    const del = calls.find((call) => call.method === "DELETE" && call.where.endsWith("/moderation/blocked_terms"));
+    expect(del?.query.get("id")).toBe("term-1");
+    expect(runtime.snapshot().blockedTerms.map((term) => term.text)).toEqual(["zebra phrase"]);
+
+    await expect(runtime.addBlockedTerm("x")).rejects.toThrow(/at least 2/);
+
+    const readOnly = desk({
+      scopes: [...scopes.filter((scope) => scope !== "moderator:manage:blocked_terms"), "moderator:read:blocked_terms"],
+      handler: termsHandler,
+    });
+    await readOnly.runtime.refreshBlockedTerms();
+    expect(readOnly.runtime.snapshot().blockedTerms.length).toBeGreaterThan(0);
+    await expect(readOnly.runtime.addBlockedTerm("another term")).rejects.toThrow(/moderator:manage:blocked_terms/);
+    await expect(readOnly.runtime.removeBlockedTerm("term-2")).rejects.toThrow(/moderator:manage:blocked_terms/);
+    expect(readOnly.calls.filter((call) => call.method === "POST" || call.method === "DELETE")).toEqual([]);
+  });
+
   it("does not call Twitch for the broadcaster or for a login missing the manage scopes", async () => {
     const blocked = desk();
     blocked.internals.acceptChat(chat({ username: "examplechannel", displayName: "Example", authorId: "42" }));

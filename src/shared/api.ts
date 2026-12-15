@@ -89,6 +89,12 @@ export interface StreamClericApi {
   updateChatSettings(patch: ChatSettingsPatch): Promise<void>;
   /** Turn Twitch Shield Mode on or off; the app reads the status back. */
   setShieldMode(active: boolean): Promise<void>;
+  /** Re-read the channel's Twitch blocked terms from Helix. */
+  refreshBlockedTerms(): Promise<void>;
+  /** Block a word or phrase on Twitch; the list is re-read afterwards. */
+  addBlockedTerm(text: string): Promise<void>;
+  /** Remove one blocked term from Twitch; the list is re-read afterwards. */
+  removeBlockedTerm(termId: string): Promise<void>;
   mentions(query: string): Promise<MentionRoster>;
   searchCategories(query: string, platform?: "twitch" | "kick"): Promise<CategoryHit[]>;
   updateStream(update: StreamUpdate): Promise<StreamInfo>;

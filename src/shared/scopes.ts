@@ -9,6 +9,7 @@
  * Changing chat settings needs moderator:manage:chat_settings, and turning
  * Shield Mode on or off needs moderator:manage:shield_mode (which also
  * covers reading its status and its EventSub topics).
+ * Adding and removing blocked terms needs moderator:manage:blocked_terms.
  * The @ mention list for Twitch needs moderator:read:chatters.
  */
 export const MODERATE_READ_SCOPES = [
@@ -30,6 +31,7 @@ export const MODERATE_MANAGE_SCOPES = [
   "moderator:manage:unban_requests",
   "moderator:manage:chat_settings",
   "moderator:manage:shield_mode",
+  "moderator:manage:blocked_terms",
 ] as const;
 
 /** Helix Get Chatters. YouTube has no equivalent viewer-list scope. */

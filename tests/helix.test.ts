@@ -287,6 +287,58 @@ describe("helix stream info", () => {
     expect(JSON.parse(put?.body ?? "{}")).toEqual({ is_active: false });
   });
 
+  it("lists, adds, and removes blocked terms", async () => {
+    const seen: { url: string; method: string; body?: string }[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : undefined });
+      const url = String(input);
+      if (url.includes("after=cursor-1")) {
+        return new Response(
+          JSON.stringify({ data: [{ id: "term-2", text: "zebra", created_at: "2026-06-01T19:00:00Z", expires_at: null }], pagination: {} }),
+          { status: 200 },
+        );
+      }
+      if ((init?.method ?? "GET") === "GET") {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: "term-1", text: "apple", created_at: "2026-06-01T18:00:00Z", expires_at: null }],
+            pagination: { cursor: "cursor-1" },
+          }),
+          { status: 200 },
+        );
+      }
+      if ((init?.method ?? "GET") === "POST") {
+        return new Response(
+          JSON.stringify({ data: [{ id: "term-3", text: "new phrase", created_at: "2026-06-01T20:00:00Z", expires_at: null }] }),
+          { status: 200 },
+        );
+      }
+      return new Response(null, { status: 204 });
+    };
+    const helix = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl,
+    });
+    const terms = await helix.listBlockedTerms("42", "7");
+    expect(terms.map((term) => term.text)).toEqual(["apple", "zebra"]);
+    expect(seen[0]?.url).toContain("/moderation/blocked_terms?");
+    expect(seen[0]?.url).toContain("first=100");
+    expect(seen[1]?.url).toContain("after=cursor-1");
+
+    await expect(helix.addBlockedTerm("42", "7", "x")).rejects.toThrow(/at least 2/);
+    const added = await helix.addBlockedTerm("42", "7", "  new phrase  ");
+    expect(added).toMatchObject({ id: "term-3", text: "new phrase" });
+    const post = seen.find((call) => call.method === "POST");
+    expect(JSON.parse(post?.body ?? "{}")).toEqual({ text: "new phrase" });
+
+    await helix.removeBlockedTerm("42", "7", "term-1");
+    const del = seen.find((call) => call.method === "DELETE");
+    expect(del?.url).toContain("/moderation/blocked_terms?");
+    expect(del?.url).toContain("id=term-1");
+  });
+
   it("pages through chatters until the cursor runs out", async () => {
     const cursors: string[] = [];
     const fetchImpl: typeof fetch = async (input) => {

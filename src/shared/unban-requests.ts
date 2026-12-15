@@ -72,7 +72,7 @@ export function unbanRequestFromRecord(record: Record<string, unknown> | null, n
   };
 }
 
-/** The cursor of a Helix page, or "" when the walk is done. */
-export function unbanPageCursor(body: unknown): string {
+/** The cursor of a Helix list page, or "" when the walk is done. Shared by the paged moderation lists. */
+export function helixPageCursor(body: unknown): string {
   return nonEmptyString(asRecord(asRecord(body)?.pagination)?.cursor) ?? "";
 }

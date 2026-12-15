@@ -14,8 +14,10 @@ import { ModLogPanel } from "./ModLogPanel";
 import { UnbanQueuePanel } from "./UnbanQueuePanel";
 import { ChatSettingsPanel } from "./ChatSettingsPanel";
 import { ShieldModePanel } from "./ShieldModePanel";
+import { BlockedTermsPanel } from "./BlockedTermsPanel";
 import type { UnbanRequest } from "../../shared/unban-requests";
 import type { ChatSettingsView, ShieldModeView } from "../../shared/chat-settings";
+import type { BlockedTerm } from "../../shared/blocked-terms";
 import type { OverlayFocus } from "./OverlayJump";
 import { PlatformChecks, botConnectionTone, platformLabel } from "./bot-editors";
 import { SubNav } from "./SubNav";
@@ -68,6 +70,7 @@ export function BotView({
   modLog,
   unbanQueue,
   modSettings,
+  blockedTerms,
   initialShared = null,
 }: {
   enabledIds?: readonly string[];
@@ -94,6 +97,10 @@ export function BotView({
     shield: ShieldModeView | null;
     canManageSettings: boolean;
     canManageShield: boolean;
+  };
+  blockedTerms?: {
+    terms: BlockedTerm[];
+    canManage: boolean;
   };
   /** Skips the first load in tests. */
   initialShared?: SharedBlockedWords | null;
@@ -488,6 +495,7 @@ export function BotView({
         <>
           <ShieldModePanel shield={modSettings?.shield ?? null} canManage={modSettings?.canManageShield ?? false} />
           <ChatSettingsPanel settings={modSettings?.settings ?? null} canManage={modSettings?.canManageSettings ?? false} />
+          <BlockedTermsPanel terms={blockedTerms?.terms ?? []} canManage={blockedTerms?.canManage ?? false} />
         </>
       ) : null}
       <BotLibrary
