@@ -22,6 +22,7 @@ is entitled to assume it didn't happen.
 - Deviations, also in `docs/design/character-voices.md`: fp32 on every device until Phase 0; the protocol device string `rocm:0` (PyTorch still uses `cuda:0` internally); Node code `slow` for a budget miss; a bad index is ignored and the line still converts. Measured speed, cold start, and memory stay TODO. Phase 0 has not run.
 - Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` within the 136 warning cap, `npm test` 1,393 passed.
 - CI on the first push failed typecheck on every non-macOS job (`tests/rvc-helper.test.ts`: `idleSession?.closed` was `never` because the variable stayed `null` to the checker). The idle session is now the last entry in an array. Packaging was not the failure.
+- Windows CI then failed `test_dead_parent_exits`. `OpenProcess` succeeding is not "still running" there, and `os.kill(pid, 0)` terminates. The helper now takes one process handle, checks `GetExitCodeProcess` for `STILL_ACTIVE`, and `WaitForSingleObject` on that handle calls `os._exit` even while stdin is blocked. The test kills the watched process after the ready line.
 - Not merged. Jay merges.
 - Not to undo: do not unpickle a `.pth` in Node, do not call `torch.load` without `weights_only=True`, do not add praat-parselmouth or fairseq to the helper, do not bundle the runtime, and do not wire this into `BuiltinSpeech.speak()` until PR 4.
 

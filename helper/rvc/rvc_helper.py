@@ -231,14 +231,68 @@ def _reply(payload: dict) -> None:
 def _watch_parent(pid: int) -> None:
     if pid <= 0:
         return
+    if os.name == "nt":
+        _watch_parent_windows(pid)
+        return
     if not _parent_alive(pid):
-        raise SystemExit(0)
+        os._exit(0)
     interval = _poll_seconds()
 
     def loop() -> None:
         while True:
             threading.Event().wait(interval)
             if not _parent_alive(pid):
+                os._exit(0)
+
+    threading.Thread(target=loop, name="parent", daemon=True).start()
+
+
+def _watch_parent_windows(pid: int) -> None:
+    """Exit when this process object dies, even if stdin is blocked.
+
+    os.kill(pid, 0) terminates a process on Windows. OpenProcess succeeding is
+    not "still running": an exited process can still be opened until its pid is
+    reused. The handle is taken once, while this pid is the process we were
+    given, and WaitForSingleObject waits on that object.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    kernel.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel.CloseHandle.restype = wintypes.BOOL
+
+    query = 0x1000
+    synchronize = 0x00100000
+    still_active = 259
+    wait_timeout = 0x102
+    handle = kernel.OpenProcess(query | synchronize, False, pid)
+    can_wait = bool(handle)
+    if not handle:
+        handle = kernel.OpenProcess(query, False, pid)
+    if not handle:
+        os._exit(0)
+    code = wintypes.DWORD()
+    if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != still_active:
+        kernel.CloseHandle(handle)
+        os._exit(0)
+    timeout_ms = max(50, int(_poll_seconds() * 1000))
+
+    def loop() -> None:
+        while True:
+            if can_wait:
+                waited = kernel.WaitForSingleObject(handle, timeout_ms)
+                if waited != wait_timeout:
+                    os._exit(0)
+                continue
+            threading.Event().wait(timeout_ms / 1000)
+            if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != still_active:
                 os._exit(0)
 
     threading.Thread(target=loop, name="parent", daemon=True).start()
@@ -257,14 +311,6 @@ def _poll_seconds() -> float:
 
 def _parent_alive(pid: int) -> bool:
     if pid <= 0:
-        return True
-    if os.name == "nt":
-        import ctypes
-
-        handle = ctypes.windll.kernel32.OpenProcess(0x1000, 0, pid)
-        if not handle:
-            return False
-        ctypes.windll.kernel32.CloseHandle(handle)
         return True
     try:
         os.kill(pid, 0)

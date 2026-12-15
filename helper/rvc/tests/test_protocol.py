@@ -173,11 +173,33 @@ def test_stdin_eof_exits(tmp_path: Path) -> None:
 
 
 def test_dead_parent_exits(tmp_path: Path) -> None:
+    """The helper is blocked on stdin when the watched process dies."""
     voices = tmp_path / "voices"
     tmp = tmp_path / "tmp"
     voices.mkdir(parents=True)
     tmp.mkdir()
-    parent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    parent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    proc = _helper(voices, tmp, parent.pid or 0)
+    try:
+        assert _read(proc)["event"] == "ready"
+        parent.kill()
+        parent.wait(timeout=5)
+        assert proc.wait(timeout=5) == 0
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait(timeout=5)
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_already_dead_parent_exits(tmp_path: Path) -> None:
+    voices = tmp_path / "voices"
+    tmp = tmp_path / "tmp"
+    voices.mkdir(parents=True)
+    tmp.mkdir()
+    parent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     parent.kill()
     parent.wait(timeout=5)
     proc = _helper(voices, tmp, parent.pid or 0)
@@ -186,6 +208,7 @@ def test_dead_parent_exits(tmp_path: Path) -> None:
     finally:
         if proc.poll() is None:
             proc.kill()
+            proc.wait(timeout=5)
 
 
 def _main() -> None:
@@ -196,6 +219,7 @@ def _main() -> None:
         test_protocol_paths(folder / "proto")
         test_stdin_eof_exits(folder / "eof")
         test_dead_parent_exits(folder / "parent")
+        test_already_dead_parent_exits(folder / "already")
     print("protocol checks passed")
 
 
