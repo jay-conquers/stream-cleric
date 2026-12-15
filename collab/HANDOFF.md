@@ -14,7 +14,7 @@ is entitled to assume it didn't happen.
 
 ## 2026-12-15 — Grok — Ask personas, shared memory, per-persona voice
 
-- Branch `cursor/ask-personas-5e98`. Not merged. Jay approves merges. The WIP row stays until this lands.
+- PR #274 (`bfde42a`) on `cursor/ask-personas-5e98`. Not merged. Jay approves merges. The WIP row stays until this lands.
 - Command is `!ask <name> <question>`. The trigger word is still the profile command (default `ask`). A first word that is not a saved name or alias is the start of the question, answered by the default persona (Jeeves unless changed). `!ask` with no question lists the names and does not call the model. `!askjeeves` is a deprecated alias for the persona named Jeeves, or the default persona if that name is gone. A saved command of `askjeeves` loads as `ask`.
 - Personas live on the profile. Each has a name, optional aliases, a prompt, and optional overrides (model, temperature, voice, voice file, avoid-phrases, canned lines, blocked answer, answer words, history window). Provider, key, cooldowns, credit, and logging stay on the profile. One call sends that persona's prompt only.
 - A v1 profile with a single `persona` string migrates to a persona named Jeeves. The prompt, model, speaker, answer-word cap, avoid list, canned lines, blocked answer, variety count, and temperature stay. `program_joke` (the old 15% roll) becomes that persona's joke chance and hint. Other weighted lines stay on Jeeves. New personas start with joke chance 0, cranky off, and no walk-back lines. Those three were not forced in the shipped code. Cranky and walk-back are new opt-in fields. Import keys `cranky` and `walkback` / `refusal_styles` set them when a file has them.
