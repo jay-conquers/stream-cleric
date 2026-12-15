@@ -16,6 +16,17 @@ files:
   # react, the MCP packages, and electron-updater are already inside dist.
   # electron-builder copies production dependencies unless a negation pattern excludes them.
   - "!**/node_modules/**"
+# The voice helper is the small Python tree only. Python, torch, and base models are not in the installer.
+extraResources:
+  - from: helper/rvc
+    to: rvc
+    filter:
+      - "**/*"
+      - "!**/__pycache__/**"
+      - "!**/*.pyc"
+      - "!tests/**"
+      - "!**/.pytest_cache/**"
+      - "!requirements-dev.txt"
 extraMetadata:
   main: dist/main/index.cjs
 linux:

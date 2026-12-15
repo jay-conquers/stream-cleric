@@ -1,0 +1,625 @@
+/**
+ * One Python helper for character voices.
+ *
+ * It speaks JSON lines on stdin and stdout, the same shape as the Piper pool.
+ * The process starts on the first request, stops after five minutes idle, restarts
+ * once after a crash, and then stays down for a minute. Two slow lines in a row
+ * bypass the helper for two minutes. Scanning a voices folder never comes through here.
+ */
+
+import { type ChildProcess, spawn } from "node:child_process";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import os from "node:os";
+import path from "node:path";
+import { normalizeCharacterDevice, normalizeCharacterIndexRate, normalizeCharacterPitch } from "../../shared/character-voice";
+
+export const RVC_IDLE_MS = 5 * 60 * 1000;
+export const RVC_BACKOFF_MS = 60 * 1000;
+export const RVC_BREAKER_MS = 2 * 60 * 1000;
+/** Plan target for a cold start. Phase 0 has not measured it. */
+export const RVC_START_MS = 20_000;
+export const RVC_PROTO = 1;
+export const RVC_PROTECT = 0.33;
+export const RVC_WAV_NAME = /^stream-cleric-rvc-(?:in|out)-\d+-\d+-\d+\.wav$/;
+
+export type RvcCode = "oom" | "model" | "unsafe" | "index" | "audio" | "internal" | "slow";
+
+export interface RvcFailure {
+  ok: false;
+  code: RvcCode;
+  message: string;
+}
+
+export interface RvcInspected {
+  ok: true;
+  sr: number;
+  version: "v1" | "v2";
+  f0: boolean;
+  indexOk: boolean;
+}
+
+export interface RvcConverted {
+  ok: true;
+  ms: number;
+  sr: number;
+  device: string;
+  fellBack: boolean;
+}
+
+export interface RvcSession {
+  write(line: string): void;
+  /** The next stdout line, or null on timeout or when the process has exited. */
+  read(timeoutMs: number): Promise<string | null>;
+  readonly exited: boolean;
+  readonly logs: readonly string[];
+  readonly pid: number | null;
+  close(): void;
+}
+
+export type RvcSessionOpener = (command: string, args: string[], env: NodeJS.ProcessEnv) => RvcSession | null;
+
+export interface RvcHelperOptions {
+  open?: RvcSessionOpener;
+  now?: () => number;
+  schedule?: (ms: number, fn: () => void) => () => void;
+  idleMs?: number;
+  backoffMs?: number;
+  breakerMs?: number;
+  startMs?: number;
+  command?: string;
+  script?: string;
+  device?: () => string;
+  voicesDir?: () => string;
+  tmpDir?: () => string;
+  hubertDir?: () => string;
+  rmvpePath?: () => string;
+}
+
+interface Slot {
+  session: RvcSession;
+  usedAt: number;
+}
+
+const FIXED: Record<RvcCode, string> = {
+  oom: "The voice engine ran out of memory.",
+  model: "That character voice could not be read.",
+  unsafe: "Unsafe or unsupported file.",
+  index: "That index could not be read.",
+  audio: "That audio could not be converted.",
+  internal: "The voice engine failed.",
+  slow: "Character voice was too slow; used the plain voice.",
+};
+
+const CODES = new Set<RvcCode>(["oom", "model", "unsafe", "index", "audio", "internal", "slow"]);
+
+/**
+ * The hard per-line budget from the plan: max(10s, 2 × audio length), capped at 30s.
+ * Phase 0 has not measured a replacement.
+ */
+export function lineBudgetMs(durationSec: number): number {
+  if (!Number.isFinite(durationSec) || durationSec < 0) return 10_000;
+  return Math.min(30_000, Math.max(10_000, Math.ceil(durationSec * 2_000)));
+}
+
+/** Seconds of PCM in a wav, or null when the header is not 16-bit PCM. */
+export function wavDurationSec(wav: Buffer): number | null {
+  if (wav.length < 44 || wav.toString("ascii", 0, 4) !== "RIFF" || wav.toString("ascii", 8, 12) !== "WAVE") return null;
+  let offset = 12;
+  let rate = 0;
+  let channels = 0;
+  let dataBytes = 0;
+  while (offset + 8 <= wav.length) {
+    const id = wav.toString("ascii", offset, offset + 4);
+    const size = wav.readUInt32LE(offset + 4);
+    const start = offset + 8;
+    if (size < 0 || start + size > wav.length) return null;
+    if (id === "fmt " && size >= 16) {
+      if (wav.readUInt16LE(start) !== 1) return null;
+      channels = wav.readUInt16LE(start + 2);
+      rate = wav.readUInt32LE(start + 4);
+      if (wav.readUInt16LE(start + 14) !== 16) return null;
+    } else if (id === "data") {
+      dataBytes = size;
+    }
+    offset = start + size + (size % 2);
+  }
+  if (rate <= 0 || channels < 1 || dataBytes <= 0) return null;
+  return dataBytes / (channels * 2) / rate;
+}
+
+export async function sweepLeftoverRvcWavs(dir = os.tmpdir(), olderThanMs = 60_000, now = Date.now()): Promise<void> {
+  let names: string[] = [];
+  try {
+    names = await fs.promises.readdir(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!RVC_WAV_NAME.test(name)) continue;
+    const file = path.join(dir, name);
+    try {
+      const stat = await fs.promises.stat(file);
+      if (now - stat.mtimeMs < olderThanMs) continue;
+      await fs.promises.rm(file, { force: true });
+    } catch {
+      // Another request may have removed it already.
+    }
+  }
+}
+
+/** True when `file` is `root` or a real path inside it. A symlink that leaves `root` is false. */
+export function pathIsInside(root: string, file: string): boolean {
+  if (!root || !file || file.includes("\0") || root.includes("\0")) return false;
+  let base: string;
+  try {
+    base = fs.realpathSync(root);
+  } catch {
+    return false;
+  }
+  const resolved = path.resolve(file);
+  let target = resolved;
+  try {
+    if (fs.existsSync(resolved)) {
+      if (fs.lstatSync(resolved).isSymbolicLink()) return false;
+      target = fs.realpathSync(resolved);
+    }
+  } catch {
+    return false;
+  }
+  const rel = path.relative(base, target);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+export class RvcHelper {
+  private readonly open: RvcSessionOpener;
+  private readonly now: () => number;
+  private readonly schedule: (ms: number, fn: () => void) => () => void;
+  private readonly idleMs: number;
+  private readonly backoffMs: number;
+  private readonly breakerMs: number;
+  private readonly startMs: number;
+  private slot: Slot | null = null;
+  private chain: Promise<void> = Promise.resolve();
+  private busy = 0;
+  private downUntil = 0;
+  private misses = 0;
+  private bypassUntil = 0;
+  private cancelIdle: (() => void) | null = null;
+  private savedLogs: string[] = [];
+  private seq = 1;
+
+  constructor(options: RvcHelperOptions = {}) {
+    this.open = options.open ?? openRvcProcess;
+    this.now = options.now ?? (() => Date.now());
+    this.schedule = options.schedule ?? defaultSchedule;
+    this.idleMs = options.idleMs ?? RVC_IDLE_MS;
+    this.backoffMs = options.backoffMs ?? RVC_BACKOFF_MS;
+    this.breakerMs = options.breakerMs ?? RVC_BREAKER_MS;
+    this.startMs = options.startMs ?? RVC_START_MS;
+    this.options = options;
+  }
+
+  private readonly options: RvcHelperOptions;
+
+  /** Start the helper before the line that needs it. A bypass or a backoff does not start it. */
+  warm(): void {
+    if (this.bypassed() || this.now() < this.downUntil) return;
+    void this.queue(() => this.acquire(true).then(() => undefined));
+  }
+
+  bypassed(): boolean {
+    return this.now() < this.bypassUntil;
+  }
+
+  logTail(): string[] {
+    const live = this.slot?.session.logs ?? [];
+    return [...this.savedLogs, ...live].slice(-40);
+  }
+
+  async inspect(model: string, index: string, timeoutMs: number): Promise<RvcInspected | RvcFailure> {
+    if (!pathIsInside(this.voicesDir(), model)) return failure("model");
+    if (index && !pathIsInside(this.voicesDir(), index)) return failure("model");
+    const result = await this.queue(() => this.perform({ op: "inspect", model, index }, timeoutMs));
+    if (!result.ok || "version" in result) return result;
+    return failure("internal");
+  }
+
+  async convert(input: {
+    model: string;
+    index: string;
+    input: string;
+    output: string;
+    pitch: number;
+    indexRate: number;
+    protect: number;
+    timeoutMs: number;
+  }): Promise<RvcConverted | RvcFailure> {
+    if (this.bypassed()) return failure("slow");
+    if (!pathIsInside(this.voicesDir(), input.model)) return failure("model");
+    if (input.index && !pathIsInside(this.voicesDir(), input.index)) return failure("model");
+    if (!wavInside(this.tmpDir(), input.input, "in") || !wavInside(this.tmpDir(), input.output, "out")) return failure("audio");
+    const payload = {
+      op: "convert",
+      model: input.model,
+      index: input.index,
+      input: input.input,
+      output: input.output,
+      pitch: normalizeCharacterPitch(input.pitch),
+      indexRate: normalizeCharacterIndexRate(input.indexRate),
+      protect: clampProtect(input.protect),
+    };
+    const result = await this.queue(() => this.perform(payload, input.timeoutMs));
+    if (!result.ok || "device" in result) return result;
+    return failure("internal");
+  }
+
+  close(): void {
+    this.cancelIdle?.();
+    this.cancelIdle = null;
+    this.drop();
+  }
+
+  private queue<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(work, work);
+    this.chain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async perform(payload: Record<string, unknown>, timeoutMs: number): Promise<RvcInspected | RvcConverted | RvcFailure> {
+    if (payload.op === "convert" && this.bypassed()) return failure("slow");
+    if (this.now() < this.downUntil) return failure("internal", "The voice engine did not start.");
+    this.busy += 1;
+    this.cancelIdle?.();
+    this.cancelIdle = null;
+    try {
+      return await this.round(payload, timeoutMs, true);
+    } finally {
+      this.busy -= 1;
+      this.armIdle();
+    }
+  }
+
+  private async round(payload: Record<string, unknown>, timeoutMs: number, retry: boolean): Promise<RvcInspected | RvcConverted | RvcFailure> {
+    const slot = await this.acquire(retry);
+    if (!slot) return failure("internal", "The voice engine did not start.");
+    const id = this.seq;
+    this.seq += 1;
+    slot.usedAt = this.now();
+    slot.session.write(`${JSON.stringify({ id, ...payload })}\n`);
+    const line = await slot.session.read(Math.max(1, timeoutMs));
+    if (line == null) {
+      const dead = slot.session.exited;
+      this.drop();
+      if (!dead) {
+        this.noteMiss();
+        return failure("slow");
+      }
+      if (!retry) {
+        this.downUntil = this.now() + this.backoffMs;
+        return failure("internal", "The voice engine did not start.");
+      }
+      return this.round(payload, timeoutMs, false);
+    }
+    const parsed = parseReply(line, id, payload.op === "inspect");
+    if (parsed == null) {
+      this.drop();
+      if (!retry) {
+        this.downUntil = this.now() + this.backoffMs;
+        return failure("internal", "The voice engine did not start.");
+      }
+      return this.round(payload, timeoutMs, false);
+    }
+    if (parsed.ok) this.misses = 0;
+    slot.usedAt = this.now();
+    return parsed;
+  }
+
+  private async acquire(retry: boolean): Promise<Slot | null> {
+    this.sweepIdle();
+    if (this.now() < this.downUntil) return null;
+    if (this.slot && !this.slot.session.exited) return this.slot;
+    this.drop();
+    const session = this.spawn();
+    if (!session) return this.failedOpen(retry);
+    const line = await session.read(this.startMs);
+    if (line == null || !isReady(line)) {
+      this.keepLogs(session);
+      session.close();
+      return this.failedOpen(retry);
+    }
+    this.slot = { session, usedAt: this.now() };
+    this.armIdle();
+    return this.slot;
+  }
+
+  private failedOpen(retry: boolean): Promise<Slot | null> {
+    if (!retry) {
+      this.downUntil = this.now() + this.backoffMs;
+      return Promise.resolve(null);
+    }
+    return this.acquire(false);
+  }
+
+  private spawn(): RvcSession | null {
+    const command = this.options.command ?? process.env.STREAM_CLERIC_RVC_PYTHON ?? "python3";
+    const script = this.options.script ?? rvcHelperScript();
+    const args = [script, "--parent-pid", String(process.pid), "--device", normalizeCharacterDevice(this.device()), "--voices", this.voicesDir(), "--tmp", this.tmpDir()];
+    const hubert = this.hubertDir();
+    const rmvpe = this.rmvpePath();
+    if (hubert) args.push("--hubert", hubert);
+    if (rmvpe) args.push("--rmvpe", rmvpe);
+    try {
+      return this.open(command, args, helperEnv(hubert, rmvpe));
+    } catch {
+      return null;
+    }
+  }
+
+  private noteMiss(): void {
+    this.misses += 1;
+    if (this.misses >= 2) {
+      this.misses = 0;
+      this.bypassUntil = this.now() + this.breakerMs;
+    }
+  }
+
+  private sweepIdle(): void {
+    if (!this.slot || this.busy > 0) return;
+    if (this.now() - this.slot.usedAt < this.idleMs) return;
+    this.drop();
+  }
+
+  private armIdle(): void {
+    this.cancelIdle?.();
+    if (!this.slot || this.busy > 0) {
+      this.cancelIdle = null;
+      return;
+    }
+    this.cancelIdle = this.schedule(this.idleMs, () => {
+      this.cancelIdle = null;
+      this.sweepIdle();
+    });
+  }
+
+  private drop(): void {
+    if (!this.slot) return;
+    this.keepLogs(this.slot.session);
+    this.slot.session.close();
+    this.slot = null;
+  }
+
+  private keepLogs(session: RvcSession): void {
+    this.savedLogs = [...this.savedLogs, ...session.logs].slice(-40);
+  }
+
+  private device(): string {
+    return this.options.device?.() ?? "auto";
+  }
+
+  private voicesDir(): string {
+    return this.options.voicesDir?.() ?? "";
+  }
+
+  private tmpDir(): string {
+    return this.options.tmpDir?.() ?? os.tmpdir();
+  }
+
+  private hubertDir(): string {
+    return this.options.hubertDir?.() ?? process.env.STREAM_CLERIC_RVC_HUBERT ?? "";
+  }
+
+  private rmvpePath(): string {
+    return this.options.rmvpePath?.() ?? process.env.STREAM_CLERIC_RVC_RMVPE ?? "";
+  }
+}
+
+export function rvcHelperScript(): string {
+  const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath ?? "";
+  if (resources) {
+    const packaged = path.join(resources, "rvc", "rvc_helper.py");
+    try {
+      if (fs.existsSync(packaged)) return packaged;
+    } catch {
+      // The resources directory is unreadable. The checkout path is next.
+    }
+  }
+  const here = helperHere();
+  const candidates = [path.resolve(here, "../../../helper/rvc/rvc_helper.py"), path.resolve(here, "../../helper/rvc/rvc_helper.py")];
+  return candidates.find((file) => fs.existsSync(file)) ?? candidates[0] ?? "";
+}
+
+export function openRvcProcess(command: string, args: string[], env: NodeJS.ProcessEnv): RvcSession | null {
+  let child: ChildProcess;
+  try {
+    child = spawn(command, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+      detached: true,
+      env,
+    });
+  } catch {
+    return null;
+  }
+  let buffer = "";
+  const waiters: Array<(line: string | null) => void> = [];
+  const lines: string[] = [];
+  const logs: string[] = [];
+  let exited = false;
+  let stderr = "";
+  const push = (line: string) => {
+    const waiter = waiters.shift();
+    if (waiter) waiter(line);
+    else lines.push(line);
+  };
+  const flush = () => {
+    let index = buffer.indexOf("\n");
+    while (index >= 0) {
+      push(buffer.slice(0, index).replace(/\r$/, ""));
+      buffer = buffer.slice(index + 1);
+      index = buffer.indexOf("\n");
+    }
+  };
+  child.stdout?.on("data", (chunk: Buffer) => {
+    buffer += chunk.toString("utf8");
+    flush();
+  });
+  child.stderr?.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString("utf8");
+    let index = stderr.indexOf("\n");
+    while (index >= 0) {
+      logs.push(stderr.slice(0, index).replace(/\r$/, ""));
+      if (logs.length > 40) logs.shift();
+      stderr = stderr.slice(index + 1);
+      index = stderr.indexOf("\n");
+    }
+  });
+  const fail = () => {
+    if (exited) return;
+    exited = true;
+    flush();
+    if (stderr.trim()) {
+      logs.push(stderr.trim());
+      if (logs.length > 40) logs.shift();
+      stderr = "";
+    }
+    for (const waiter of waiters.splice(0)) waiter(null);
+  };
+  child.on("error", fail);
+  child.on("close", fail);
+  return {
+    pid: child.pid ?? null,
+    get exited() {
+      return exited;
+    },
+    logs,
+    write(line: string) {
+      if (exited) return;
+      child.stdin?.write(line);
+    },
+    read(timeoutMs: number) {
+      if (lines.length > 0) return Promise.resolve(lines.shift() ?? null);
+      if (exited) return Promise.resolve(null);
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          const at = waiters.indexOf(finish);
+          if (at >= 0) waiters.splice(at, 1);
+          resolve(null);
+        }, Math.max(1, timeoutMs));
+        const finish = (line: string | null) => {
+          clearTimeout(timer);
+          resolve(line);
+        };
+        waiters.push(finish);
+      });
+    },
+    close() {
+      killChild(child);
+      fail();
+    },
+  };
+}
+
+function killChild(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid && process.platform !== "win32") {
+    try {
+      process.kill(-pid, "SIGKILL");
+      return;
+    } catch {
+      // The process was not a group leader, or it has already exited.
+    }
+  }
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    // Already exited.
+  }
+}
+
+function helperEnv(hubert: string, rmvpe: string): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    HF_HUB_OFFLINE: "1",
+    TRANSFORMERS_OFFLINE: "1",
+    HF_HUB_DISABLE_TELEMETRY: "1",
+    HF_DATASETS_OFFLINE: "1",
+    PYTORCH_ENABLE_MPS_FALLBACK: "1",
+    PYTHONNOUSERSITE: "1",
+    PYTHONUTF8: "1",
+    STREAM_CLERIC_RVC_HUBERT: hubert,
+    STREAM_CLERIC_RVC_RMVPE: rmvpe,
+  };
+}
+
+function isReady(line: string): boolean {
+  try {
+    const msg = JSON.parse(line) as { event?: unknown; proto?: unknown };
+    return msg.event === "ready" && msg.proto === RVC_PROTO;
+  } catch {
+    return false;
+  }
+}
+
+function parseReply(line: string, id: number, inspect: boolean): RvcInspected | RvcConverted | RvcFailure | null {
+  let msg: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(line);
+    if (!parsed || typeof parsed !== "object") return null;
+    msg = parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (msg.id !== id) return null;
+  if (msg.ok === false) return failure(codeOf(msg.code), typeof msg.message === "string" ? msg.message : undefined);
+  if (msg.ok !== true) return null;
+  if (inspect) {
+    const version = msg.version === "v1" || msg.version === "v2" ? msg.version : null;
+    if (version == null || typeof msg.sr !== "number" || typeof msg.f0 !== "boolean" || typeof msg.indexOk !== "boolean") return null;
+    return { ok: true, sr: msg.sr, version, f0: msg.f0, indexOk: msg.indexOk };
+  }
+  if (typeof msg.sr !== "number" || typeof msg.device !== "string") return null;
+  return { ok: true, ms: typeof msg.ms === "number" ? msg.ms : 0, sr: msg.sr, device: msg.device, fellBack: msg.fellBack === true };
+}
+
+function codeOf(value: unknown): RvcCode {
+  return typeof value === "string" && CODES.has(value as RvcCode) ? (value as RvcCode) : "internal";
+}
+
+function failure(code: RvcCode, message?: string): RvcFailure {
+  return { ok: false, code, message: publicMessage(code, message) };
+}
+
+function publicMessage(code: RvcCode, message: string | undefined): string {
+  const fallback = FIXED[code];
+  if (!message) return fallback;
+  const text = message.trim();
+  if (!text || text.length > 160 || /[\\/]/.test(text) || text.includes("\0")) return fallback;
+  return text;
+}
+
+function wavInside(root: string, file: string, kind: "in" | "out"): boolean {
+  if (!pathIsInside(root, file)) return false;
+  const match = RVC_WAV_NAME.exec(path.basename(file));
+  if (!match) return false;
+  return file.includes(`stream-cleric-rvc-${kind}-`);
+}
+
+function clampProtect(value: number): number {
+  if (!Number.isFinite(value)) return RVC_PROTECT;
+  return Math.round(Math.max(0, Math.min(0.5, value)) * 100) / 100;
+}
+
+function defaultSchedule(ms: number, fn: () => void): () => void {
+  const timer = setTimeout(fn, ms);
+  timer.unref?.();
+  return () => clearTimeout(timer);
+}
+
+function helperHere(): string {
+  if (typeof __dirname === "string") return __dirname;
+  return path.dirname(fileURLToPath(import.meta.url));
+}
