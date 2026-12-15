@@ -20,10 +20,12 @@ export function PlatformPicker({
         const on = selection.enabled.includes(entry.id);
         const last = on && selection.enabled.length === 1;
         return (
-          <CheckRow key={entry.id} id={`platform-${entry.id}`} checked={on} disabled={last} onChange={(checked) => onToggle(entry.id, checked)}>
-            {entry.label}
-            {last ? <span className="count"> At least one platform stays on.</span> : null}
-          </CheckRow>
+          <div key={entry.id}>
+            <CheckRow id={`platform-${entry.id}`} checked={on} disabled={last} onChange={(checked) => onToggle(entry.id, checked)}>
+              {entry.label}
+            </CheckRow>
+            {last ? <p className="form-note">At least one platform stays on.</p> : null}
+          </div>
         );
       })}
     </div>
@@ -43,7 +45,7 @@ export function FirstRunPlatforms({
   twitchClientId?: string;
   busy: boolean;
   error: string | null;
-  onContinue: (selection: PlatformSelection) => void;
+  onContinue: (selection: PlatformSelection, how?: "skip") => void;
   onSaveTwitch?: (selection: PlatformSelection, clientId: string) => void;
   initialStep?: "platforms" | "twitch";
 }) {
@@ -109,7 +111,7 @@ export function FirstRunPlatforms({
               >
                 {busy ? "Saving" : "Save and log in"}
               </button>
-              <button className="ghost" type="button" disabled={busy} onClick={() => onContinue(draft)}>
+              <button className="ghost" type="button" disabled={busy} onClick={() => onContinue(draft, "skip")}>
                 Skip for now
               </button>
             </>

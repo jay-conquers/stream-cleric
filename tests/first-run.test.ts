@@ -3,6 +3,8 @@ import { act } from "react";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+import fs from "node:fs";
+import path from "node:path";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
@@ -53,5 +55,36 @@ describe("first-run Twitch setup", () => {
       buttons.find((button) => button.textContent === "Save and log in")?.click();
     });
     expect(saved).toEqual(["client1234567890"]);
+  });
+
+  it("tells Skip apart from saving a client ID, so the guide can focus step 1", async () => {
+    const saved: string[] = [];
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(createElement(FirstRunPlatforms, {
+        initial: defaultPlatformSelection(),
+        twitchClientId: "",
+        busy: false,
+        error: null,
+        onContinue: (_draft, how) => saved.push(how ?? "continue"),
+        initialStep: "twitch",
+      }));
+    });
+    const skip = [...host.querySelectorAll("button")].find((button) => button.textContent === "Skip for now");
+    await act(async () => {
+      skip?.click();
+    });
+    expect(saved).toEqual(["skip"]);
+  });
+});
+
+describe("first-run checkbox", () => {
+  it("does not pad the platform checkbox, which clipped the Twitch checkmark", () => {
+    const css = fs.readFileSync(path.join("src", "renderer", "styles.css"), "utf8");
+    expect(css).toContain('.first-run-card input:not([type="checkbox"]):not([type="radio"])');
+    expect(css).toContain(".first-run-card .check-row input[type=\"checkbox\"]");
+    expect(css).not.toMatch(/\.first-run-card input \{[^}]*padding:\s*8px 10px/);
   });
 });

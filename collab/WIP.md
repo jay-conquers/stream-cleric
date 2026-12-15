@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Grok | cursor/dashboard-alerts-ux-4869 | Dashboard, first-run, Events/Alerts, sound-timer volume. Files: `src/shared/dashboard.ts`, `src/shared/alerts.ts`, `src/main/event-alerts.ts`, `src/renderer/components/DashboardView.tsx`, `SetupGuide.tsx`, `TonightStrip.tsx`, `PlatformPicker.tsx`, `EventAlertsView.tsx`, `EventsView.tsx`, `ActionsView.tsx`, `SoundTimersView.tsx`, `src/renderer/App.tsx` (setup-focus + sound-timer jump only), `src/renderer/styles.css` (first-run checkbox, setup step, alert focus ring, switch note). Not Ask, not Settings copy, not Bot. | UX audit slice: guide owns the dashboard until a platform is connected; All alerts is a mute; alert label collisions; platform card words; sound-timer volume; first-run checkmark. | 2026-12-15 |

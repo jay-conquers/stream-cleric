@@ -132,18 +132,20 @@ export function ActionsView({
           <button type="button" className="ghost" disabled={busy} onClick={() => void api()?.actionsClear()}>
             Clear queue
           </button>
-          <button
-            type="button"
-            className="ghost"
-            disabled={busy || state.refused}
-            onClick={() => {
-              void api()?.actionsPanic().then(onChange).catch((err: unknown) => {
-                setError(plainIpcError(err, "Could not turn actions off."));
-              });
-            }}
-          >
-            Turn actions off
-          </button>
+          {state.enabled || state.paused || state.refused ? (
+            <button
+              type="button"
+              className="ghost"
+              disabled={busy || state.refused}
+              onClick={() => {
+                void api()?.actionsPanic().then(onChange).catch((err: unknown) => {
+                  setError(plainIpcError(err, "Could not turn actions off."));
+                });
+              }}
+            >
+              Turn actions off
+            </button>
+          ) : null}
         </div>
       </header>
       {overlayCount === 0 && (

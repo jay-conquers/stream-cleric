@@ -82,12 +82,12 @@ export const ALERT_KIND_LABELS: Record<AlertKind, string> = {
   "goal-end": "Goal reached",
   charity: "Charity donation",
   tip: "Tip",
-  kicks: "Kick",
+  kicks: "Kick gifts",
   rant: "Rant",
   milestone: "Milestone",
   "stream.online": "Stream started",
   "stream.offline": "Stream ended",
-  redeem: "Channel points",
+  redeem: "Channel point reward",
 };
 
 const PLACEHOLDERS = [
@@ -148,6 +148,12 @@ export interface AlertsFile {
   migratedThankYous: boolean;
   /** True after remaining speech lines and bot chat thank-yous were copied once. */
   migratedReactions: boolean;
+  /**
+   * Dashboard mute. Older files omit this, which means not muted.
+   * True stops the on-screen alert and the line spoken with it.
+   * It never rewrites an alert's enabled flag. Chat replies stay as saved.
+   */
+  muted?: boolean;
   alerts: AlertDefinition[];
 }
 
@@ -320,8 +326,14 @@ export function defaultAlertsFile(): AlertsFile {
     version: ALERTS_VERSION,
     migratedThankYous: false,
     migratedReactions: false,
+    muted: false,
     alerts: ALERT_KINDS.map((kind) => defaultAlert(kind)),
   };
+}
+
+/** Set the dashboard mute. The alerts array is the same one: no enabled flag is rewritten. */
+export function withAlertsMuted(file: AlertsFile, muted: boolean): AlertsFile {
+  return { ...file, muted };
 }
 
 
@@ -389,6 +401,7 @@ export function normalizeAlerts(value: unknown): AlertsFile {
     version: ALERTS_VERSION,
     migratedThankYous: row.migratedThankYous === true,
     migratedReactions: row.migratedReactions === true,
+    muted: row.muted === true,
     alerts,
   };
 }

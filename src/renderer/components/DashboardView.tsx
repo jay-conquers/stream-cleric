@@ -5,8 +5,10 @@ import {
   DASHBOARD_PANELS,
   dashboardPanelShown,
   dashboardReadiness,
+  dashboardSetup,
   defaultDashboardLayout,
   moveDashboardPanel,
+  platformConnectionLabel,
   readinessSummary,
   resolveDashboardOrder,
   setDashboardPanelShown,
@@ -34,7 +36,7 @@ import { TonightStrip } from "./TonightStrip";
 import type { KickStreamContext, YoutubeStreamContext } from "./StreamInfoView";
 import type { DeskModerationAction, ModerationOffer } from "../../shared/moderation";
 
-const PLATFORM_IDS = ["twitch", "youtube", "kick"] as const;
+const PLATFORM_IDS = ["twitch", "youtube", "kick", "rumble"] as const;
 
 /**
  * The desk's home screen: stream panels in the main area, the unified chat
@@ -46,8 +48,8 @@ const PLATFORM_IDS = ["twitch", "youtube", "kick"] as const;
  * The main column is modular: panels come from the registry in
  * `shared/dashboard.ts`, rendered in the streamer's saved order minus the
  * ones they turned off (Edit layout, top right). The chat column is not a
- * panel and never moves or hides. The setup guide is not a panel either —
- * it is the first-run state, shown on its own while the desk is untouched.
+ * panel and never moves or hides. The setup guide is not a panel either.
+ * Until a platform is connected it is the page, and the panels stay off.
  */
 export function DashboardView({
   messages,
@@ -79,6 +81,8 @@ export function DashboardView({
   onPollEnd,
   onPollCancel,
   onPollAnnounce,
+  focusSetupStep = false,
+  onSetupFocusHandled,
 }: {
   messages: ChatMessage[];
   enabledIds: readonly string[];
@@ -118,6 +122,9 @@ export function DashboardView({
   onPollEnd: () => Promise<void>;
   onPollCancel: () => Promise<void>;
   onPollAnnounce: (on: boolean) => Promise<void>;
+  /** After Skip on the platform picker, focus the first setup step. */
+  focusSetupStep?: boolean;
+  onSetupFocusHandled?: () => void;
 }) {
   const [bot, setBot] = useState<BotSnapshot | null>(null);
   const [testBusy, setTestBusy] = useState(false);
@@ -145,7 +152,17 @@ export function DashboardView({
   }, []);
 
   const enabledAlertCount = eventAlerts?.alerts.filter((alert) => alert.enabled).length ?? 0;
-  const readiness = dashboardReadiness({ status, auth, enabledIds, bot, enabledAlertCount });
+  const alertsMuted = eventAlerts?.muted === true;
+  const readiness = dashboardReadiness({ status, auth, enabledIds, bot, enabledAlertCount, alertsMuted });
+  const guide = dashboardSetup({
+    status,
+    auth,
+    enabledIds,
+    bot: bot ? { connected: bot.connected } : null,
+    enabledAlertCount,
+    titles: [stream?.title ?? "", status.youtube.title ?? "", kick.title],
+  });
+  const guideOwnsPage = guide.show;
   const expanded = expandedChoice ?? !readiness.anyLive;
   const testAlert = eventAlerts?.alerts.find((alert) => alert.enabled) ?? null;
 
@@ -198,6 +215,22 @@ export function DashboardView({
         </p>
         {expanded ? (
           <>
+            <div className="readiness-actions">
+              <button type="button" className="ghost" disabled={testBusy || !testAlert} onClick={sendTestAlert}>
+                Send test alert
+              </button>
+              {testAlert ? null : <span className="form-note">Turn an alert on in Events to test one here.</span>}
+              {testSent ? (
+                <span className="form-note" role="status">
+                  Test alert sent — check your overlay.
+                </span>
+              ) : null}
+              {testError ? (
+                <span className="form-note error" role="alert">
+                  {testError}
+                </span>
+              ) : null}
+            </div>
             <div className="readiness-cards">
               {PLATFORM_IDS.filter((id) => enabledIds.includes(id)).map((id) => {
                 const side = status[id];
@@ -208,7 +241,7 @@ export function DashboardView({
                     <header>
                       <i aria-hidden="true" />
                       <strong>{platformLabel(id)}</strong>
-                      <span className="platform-card-state">{side.state}</span>
+                      <span className="platform-card-state">{platformConnectionLabel(side.state)}</span>
                     </header>
                     <p>{side.detail || "Not connected."}</p>
                     {viewers ? <p className="platform-card-viewers">{viewers}</p> : null}
@@ -227,22 +260,6 @@ export function DashboardView({
                 </li>
               ))}
             </ul>
-            <div className="readiness-actions">
-              <button type="button" className="ghost" disabled={testBusy || !testAlert} onClick={sendTestAlert}>
-                Send test alert
-              </button>
-              {testAlert ? null : <span className="form-note">Turn an alert on in Events to test one here.</span>}
-              {testSent ? (
-                <span className="form-note" role="status">
-                  Test alert sent — check your overlay.
-                </span>
-              ) : null}
-              {testError ? (
-                <span className="form-note error" role="alert">
-                  {testError}
-                </span>
-              ) : null}
-            </div>
           </>
         ) : null}
       </section>
@@ -281,11 +298,13 @@ export function DashboardView({
       <section className="dashboard-main">
         <div className="dash-panel-head">
           <h2 className="dashboard-title">Dashboard</h2>
-          <button type="button" className="ghost" aria-expanded={editing} onClick={() => setEditing(!editing)}>
-            {editing ? "Done" : "Edit layout"}
-          </button>
+          {guideOwnsPage ? null : (
+            <button type="button" className="ghost" aria-expanded={editing} onClick={() => setEditing(!editing)}>
+              {editing ? "Done" : "Edit layout"}
+            </button>
+          )}
         </div>
-        <p className="dashboard-note">Your stream at a glance. Chat stays on the right.</p>
+        {guideOwnsPage ? null : <p className="dashboard-note">Your stream at a glance. Chat stays on the right.</p>}
 
         <SetupGuide
           status={status}
@@ -295,9 +314,11 @@ export function DashboardView({
           enabledAlertCount={enabledAlertCount}
           titles={[stream?.title ?? "", status.youtube.title ?? "", kick.title]}
           onOpenView={onOpenView}
+          focusFirstStep={focusSetupStep}
+          onFocusHandled={onSetupFocusHandled}
         />
 
-        {editing ? (
+        {guideOwnsPage ? null : editing ? (
           <>
             <div className="dash-layout-bar" data-testid="dashboard-layout-editor">
               <p className="dashboard-note">

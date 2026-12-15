@@ -34,6 +34,21 @@ function sideReady(state: string): boolean {
   return state === "connected" || state === "live";
 }
 
+const CONNECTION_LABELS: Record<string, string> = {
+  idle: "Not connected",
+  connecting: "Connecting",
+  connected: "Connected",
+  offline: "Not live",
+  live: "Live",
+  reconnecting: "Reconnecting",
+  error: "Problem",
+};
+
+/** Short status for a platform card. Never the raw connection word. */
+export function platformConnectionLabel(state: string): string {
+  return CONNECTION_LABELS[state] ?? "Not connected";
+}
+
 export function dashboardReadiness(input: {
   status: ConnectionStatus;
   auth: AuthState;
@@ -41,8 +56,10 @@ export function dashboardReadiness(input: {
   /** Null while the first bot snapshot is still on its way. */
   bot: { connected: boolean; status: string } | null;
   enabledAlertCount: number;
+  /** Dashboard mute. The count still reflects each alert's saved enabled flag. */
+  alertsMuted?: boolean;
 }): DashboardReadiness {
-  const { status, auth, enabledIds, bot, enabledAlertCount } = input;
+  const { status, auth, enabledIds, bot, enabledAlertCount, alertsMuted = false } = input;
   const items: ReadinessItem[] = [];
   let anyLive = false;
 
@@ -76,14 +93,15 @@ export function dashboardReadiness(input: {
     detail: status.overlay.listening ? status.overlay.urls.combined : "The overlay server is not running.",
   });
 
+  const alertCount =
+    enabledAlertCount > 0
+      ? `${enabledAlertCount} alert${enabledAlertCount === 1 ? "" : "s"} turned on.`
+      : "No alerts are turned on.";
   items.push({
     id: "alerts",
     label: "Event alerts",
     ok: enabledAlertCount > 0,
-    detail:
-      enabledAlertCount > 0
-        ? `${enabledAlertCount} alert${enabledAlertCount === 1 ? "" : "s"} turned on.`
-        : "No alerts are turned on.",
+    detail: alertsMuted ? `${alertCount} Muted from the dashboard.` : alertCount,
   });
 
   const passed = items.filter((item) => item.ok).length;
@@ -208,8 +226,8 @@ export function formatRelativeTime(timestamp: number, now: number): string {
  * The main column is a list of panels from this registry, in the order
  * the streamer left them, minus the ones they turned off. The chat column
  * is not a panel: it is always there and never moves — the dashboard
- * never gates chat. The setup guide is not a panel either; it is a
- * first-run state that shows on its own while the desk is untouched.
+ * never gates chat. The setup guide is not a panel either; until a
+ * platform is connected it is the page and the panels stay off.
  *
  * The saved value is `settings.dashboardLayout` in settings.json: an
  * ordered list of panel ids plus a hidden list, following the
@@ -442,10 +460,10 @@ export interface SetupStep {
 export interface DashboardSetup {
   steps: SetupStep[];
   /**
-   * True only while the desk looks untouched — nothing connected, the bot
-   * not in, no alerts on. Once any of those exists the streamer has
-   * started setting up, and the readiness checklist takes over as the
-   * guide. This is a first-run state, not a permanent nag.
+   * True until a platform is connected (signed in, or a side that is
+   * connected or live). The guide is the whole dashboard until then.
+   * A connected bot or an alert that is already on does not bring the
+   * instrument panel back. This is a first-run state, not a permanent nag.
    */
   show: boolean;
 }
@@ -493,5 +511,5 @@ export function dashboardSetup(input: {
       view: "stream",
     },
   ];
-  return { steps, show: !anyConnected && !botConnected && enabledAlertCount === 0 };
+  return { steps, show: !anyConnected };
 }

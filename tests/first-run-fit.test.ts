@@ -63,12 +63,24 @@ describe("first-run cards at the minimum window", () => {
         }
         const confirm = document.querySelector("[data-testid='kick-relay-confirm']");
         const confirmBox = confirm instanceof HTMLElement ? confirm.getBoundingClientRect() : null;
+        const box = document.querySelector("#platforms .check-row input[type='checkbox']");
+        const boxStyle = box instanceof HTMLElement ? getComputedStyle(box) : null;
+        const boxRect = box instanceof HTMLElement ? box.getBoundingClientRect() : null;
         return {
           continue: inside("platforms", "[data-testid='first-run-continue']"),
           save: inside("twitch", "button.primary"),
           skip: inside("twitch", "button.ghost"),
           confirm: confirmBox
             ? { top: confirmBox.top, bottom: confirmBox.bottom, height: confirmBox.height, window: window.innerHeight }
+            : null,
+          twitchCheck: boxRect && boxStyle && box instanceof HTMLInputElement
+            ? {
+                width: boxRect.width,
+                height: boxRect.height,
+                padTop: boxStyle.paddingTop,
+                padBottom: boxStyle.paddingBottom,
+                checked: box.checked,
+              }
             : null,
         };
       });
@@ -79,6 +91,13 @@ describe("first-run cards at the minimum window", () => {
       expect(measured.confirm!.height).toBeGreaterThan(20);
       expect(measured.confirm!.top).toBeGreaterThanOrEqual(0);
       expect(measured.confirm!.bottom).toBeLessThanOrEqual(measured.confirm!.window + 1);
+      expect(measured.twitchCheck).not.toBeNull();
+      expect(measured.twitchCheck!.checked).toBe(true);
+      expect(measured.twitchCheck!.width).toBeGreaterThanOrEqual(14);
+      expect(measured.twitchCheck!.width).toBeLessThanOrEqual(20);
+      expect(measured.twitchCheck!.height).toBeGreaterThanOrEqual(14);
+      expect(measured.twitchCheck!.padTop).toBe("0px");
+      expect(measured.twitchCheck!.padBottom).toBe("0px");
     } finally {
       await browser.close();
       await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));

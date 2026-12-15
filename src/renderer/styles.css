@@ -219,7 +219,6 @@ img { max-width: 100%; }
   background: var(--input);
   border-radius: 10px;
   padding: 9px 10px;
-  outline: none;
 }
 .alerts-empty { display: grid; gap: 10px; justify-items: start; padding: 18px 0; }
 .alerts-empty p { margin: 0; }
@@ -229,6 +228,14 @@ img { max-width: 100%; }
   align-items: center;
   gap: 8px 16px;
 }
+.switch-note {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.events-bar .switch-note { flex: 1 1 16rem; }
+.tonight .switch-note { margin-top: 2px; }
 .events-sub, .bot-sub, .ask-sub {
   display: flex;
   flex-wrap: wrap;
@@ -458,6 +465,11 @@ img { max-width: 100%; }
 .setup-steps li.ok .check-mark { color: var(--ok-ink); }
 .setup-steps .check-label { font-weight: 600; }
 .setup-steps .check-detail { color: var(--muted); }
+.setup-steps li.is-current {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg-hot);
+}
 .setup-step-copy { display: grid; gap: 1px; margin-right: auto; }
 .poll-question { margin: 0; font-weight: 600; font-size: 14px; }
 .poll-live, .poll-result { display: grid; gap: 10px; }
@@ -1605,13 +1617,30 @@ label.check-row {
 .first-run-actions { flex: none; display: flex; flex-wrap: wrap; gap: 8px; }
 .first-run-card h1 { margin: 0; font-size: 1.35rem; }
 .first-run-card p { margin: 0; color: var(--muted); }
-.first-run-card label { display: grid; gap: 4px; }
-.first-run-card input {
+.first-run-card label:not(.check-row) { display: grid; gap: 4px; }
+.first-run-card label.check-row {
+  display: flex;
+  grid-template-columns: none;
+  color: var(--text);
+  font-size: 14px;
+}
+/* Padding on every input used to eat the 16px checkbox (border-box), so the
+   Twitch checkmark had no pixels left. Text fields keep the padding. */
+.first-run-card input:not([type="checkbox"]):not([type="radio"]) {
   width: 100%;
   border: 1px solid var(--line);
   background: var(--input);
   border-radius: 10px;
   padding: 8px 10px;
+}
+.first-run-card .check-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  accent-color: var(--accent);
 }
 .platform-picker { display: grid; gap: 8px; }
 .appearance-picker {

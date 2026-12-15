@@ -55,9 +55,9 @@ export function EventsView({
         <CheckRow id="events-run-actions" checked={actionsEnabled} onChange={onActions}>
           Run actions
         </CheckRow>
+        <p className="switch-note">Turns custom actions on or off. Hiding Events does not change this.</p>
         {actionsPaused ? <p className="count">Paused after too many in one minute.</p> : null}
       </div>
-      <p className="form-note">Turns custom actions on or off. Hiding Events does not change this.</p>
       <SubNav
         label="Events"
         className="events-sub"

@@ -95,6 +95,13 @@ describe("actions screen", () => {
     expect(html).toContain(ACTION_NOTE);
     expect(html.toLowerCase()).not.toContain("jeeves");
   });
+
+  it("does not put Turn actions off next to Actions are off", () => {
+    const state: ActionsScreen = { enabled: false, refused: false, message: "", paused: false, rules: [], log: [] };
+    const html = renderToStaticMarkup(createElement(ActionsView, { state, overlayCount: 1, overlayUrl: "http://127.0.0.1:4777/overlay/alerts", onChange: () => undefined }));
+    expect(html).toContain("Actions are off.");
+    expect(html).not.toContain("Turn actions off");
+  });
 });
 
 const ACTION_NOTE = "Kick follows, new subscriptions, renewals, and gifted subs arrive while actions are on";
