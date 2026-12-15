@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { clearRumbleApi, loadRumbleApi, saveRumbleApi } from "../src/main/rumble/files";
 import { parseRumblePayload, rumbleApiUrlError } from "../src/shared/rumble/api";
-import { RUMBLE_LIVE_POLL_MS, RUMBLE_OFFLINE_POLL_MS, RumblePoller, type RumblePollDeps } from "../src/shared/rumble/poll";
+import { RUMBLE_LIVE_POLL_MS, RUMBLE_OFFLINE_POLL_MS, RUMBLE_RESPONSE_MAX_BYTES, RumblePoller, type RumblePollDeps } from "../src/shared/rumble/poll";
 import { SECRET_FILE_NAMES } from "../src/shared/secret-vault";
 import type { StreamEvent } from "../src/shared/stream-event";
 import type { ChatMessage } from "../src/shared/types";
@@ -102,6 +102,7 @@ interface Harness {
   setPayload: (body: unknown) => void;
   failNext: () => void;
   fetchCount: () => number;
+  lastInit: () => RequestInit | undefined;
 }
 
 function harness(url = "https://rumble.com/-livestream-api/get-data?key=FIXTURE"): Harness {
@@ -111,15 +112,17 @@ function harness(url = "https://rumble.com/-livestream-api/get-data?key=FIXTURE"
   let body: unknown = samplePayload();
   let fail = false;
   let fetches = 0;
+  let init: RequestInit | undefined;
   const deps: RumblePollDeps = {
     apiUrl: () => url,
-    fetchImpl: (async () => {
+    fetchImpl: (async (_input, nextInit) => {
       fetches++;
+      init = nextInit;
       if (fail) {
         fail = false;
         throw new Error("network down");
       }
-      return { ok: true, status: 200, json: async () => body } as Response;
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     }) as typeof fetch,
     onChat: (message) => chats.push(message),
     onEvent: (event) => events.push(event),
@@ -138,6 +141,7 @@ function harness(url = "https://rumble.com/-livestream-api/get-data?key=FIXTURE"
       fail = true;
     },
     fetchCount: () => fetches,
+    lastInit: () => init,
   };
 }
 
@@ -209,6 +213,194 @@ describe("rumble poller", () => {
     expect(await h.poller.pollOnce()).toBe(RUMBLE_OFFLINE_POLL_MS);
     expect(h.fetchCount()).toBe(0);
     expect(h.statuses.at(-1)).toMatchObject({ state: "idle" });
+  });
+
+  it("parses a normal response", async () => {
+    const h = harness();
+    expect(await h.poller.pollOnce()).toBe(RUMBLE_LIVE_POLL_MS);
+    expect(h.lastInit()?.redirect).toBe("manual");
+    expect(h.poller.snapshot()).toMatchObject({ liveKnown: true, live: true, title: "Title of Live Stream", category: "Gaming", viewers: 19 });
+    expect(h.chats.map((message) => message.plainText)).toEqual(["This is my chat message", "Rant Message Goes Here"]);
+  });
+});
+
+const SECRET_URL = "https://rumble.com/-livestream-api/get-data?key=FIXTURE-SECRET";
+
+function watched(fetchImpl: typeof fetch, url = SECRET_URL): { poller: RumblePoller; logs: string[]; statuses: { state: string; detail: string }[] } {
+  const logs: string[] = [];
+  const statuses: { state: string; detail: string }[] = [];
+  const poller = new RumblePoller({
+    apiUrl: () => url,
+    fetchImpl,
+    onChat: () => {},
+    onEvent: () => {},
+    onStatus: (state, detail) => statuses.push({ state, detail }),
+    onSnapshot: () => {},
+    log: (_level, message) => logs.push(message),
+  });
+  return { poller, logs, statuses };
+}
+
+function expectSecretKept(logs: string[], statuses: { state: string; detail: string }[]): void {
+  const record = JSON.stringify({ logs, statuses });
+  expect(record).not.toContain("FIXTURE-SECRET");
+  expect(record).not.toContain("evil.example");
+  expect(logs).toEqual(["Rumble poll failed."]);
+  expect(statuses.at(-1)?.state).toBe("error");
+}
+
+describe("rumble poll fetch bounds", () => {
+  it("refuses an off-site redirect and does not request or log it", async () => {
+    const locations = [
+      "https://evil.example/collect?key=FIXTURE-SECRET",
+      "https://rumble.com.evil.example/steal",
+      "https://not-rumble.com/x",
+      "https://rumble.com@evil.example/steal",
+      "http://rumble.com/downgrade",
+      "http://api.rumble.com/downgrade",
+      "//evil.example/steal",
+    ];
+    for (const location of locations) {
+      const seen: string[] = [];
+      const fetchImpl: typeof fetch = async (input, init) => {
+        seen.push(String(input));
+        expect(init?.redirect).toBe("manual");
+        return new Response(null, { status: 302, headers: { location } });
+      };
+      const { poller, logs, statuses } = watched(fetchImpl);
+      expect(await poller.pollOnce()).toBe(30_000);
+      expect(seen).toEqual([SECRET_URL]);
+      expectSecretKept(logs, statuses);
+    }
+  });
+
+  it("follows a redirect that stays on https rumble.com and still parses", async () => {
+    const locations = ["https://rumble.com/next", "https://api.rumble.com/live", "/next"];
+    for (const location of locations) {
+      const seen: string[] = [];
+      const inits: (RequestInit | undefined)[] = [];
+      const fetchImpl: typeof fetch = async (input, init) => {
+        seen.push(String(input));
+        inits.push(init);
+        if (seen.length === 1) return new Response(null, { status: 302, headers: { location } });
+        return new Response(JSON.stringify(samplePayload()), { status: 200, headers: { "content-type": "application/json" } });
+      };
+      const chats: ChatMessage[] = [];
+      const poller = new RumblePoller({
+        apiUrl: () => SECRET_URL,
+        fetchImpl,
+        onChat: (message) => chats.push(message),
+        onEvent: () => {},
+        onStatus: () => {},
+        onSnapshot: () => {},
+        log: () => {},
+      });
+      expect(await poller.pollOnce()).toBe(RUMBLE_LIVE_POLL_MS);
+      expect(seen).toHaveLength(2);
+      expect(seen[1]).toBe(new URL(location, SECRET_URL).href);
+      expect(seen[1]).not.toContain("FIXTURE-SECRET");
+      expect(inits.every((init) => init?.redirect === "manual")).toBe(true);
+      expect(poller.snapshot()).toMatchObject({ live: true, title: "Title of Live Stream", viewers: 19 });
+      expect(chats.map((message) => message.plainText)).toEqual(["This is my chat message", "Rant Message Goes Here"]);
+    }
+  });
+
+  it("follows two rumble redirects and refuses a third", async () => {
+    const allowed = ["https://www.rumble.com/step", "https://rumble.com/landed"];
+    const seenOk: string[] = [];
+    let step = 0;
+    const allowedFetch: typeof fetch = async (input) => {
+      seenOk.push(String(input));
+      const location = allowed[step];
+      step += 1;
+      if (location) return new Response(null, { status: 302, headers: { location } });
+      return new Response(JSON.stringify(samplePayload()), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const ok = new RumblePoller({
+      apiUrl: () => SECRET_URL,
+      fetchImpl: allowedFetch,
+      onChat: () => {},
+      onEvent: () => {},
+      onStatus: () => {},
+      onSnapshot: () => {},
+    });
+    expect(await ok.pollOnce()).toBe(RUMBLE_LIVE_POLL_MS);
+    expect(seenOk).toEqual([SECRET_URL, allowed[0], allowed[1]]);
+    expect(ok.snapshot()).toMatchObject({ live: true, title: "Title of Live Stream" });
+
+    const hops = ["https://rumble.com/hop-1", "https://rumble.com/hop-2", "https://rumble.com/hop-3"];
+    let index = 0;
+    const seen: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      seen.push(String(input));
+      const location = hops[index];
+      index += 1;
+      if (!location) return new Response(JSON.stringify(samplePayload()), { status: 200 });
+      return new Response(null, { status: 302, headers: { location } });
+    };
+    const { poller, logs, statuses } = watched(fetchImpl);
+    expect(await poller.pollOnce()).toBe(30_000);
+    expect(seen).toEqual([SECRET_URL, hops[0], hops[1]]);
+    expectSecretKept(logs, statuses);
+  });
+
+  it("rejects an oversized body before parsing it", async () => {
+    // The bytes are a valid payload. A declared length over the cap must fail
+    // the poll anyway, and must not keep reading the stream to parse it.
+    let declaredPulls = 0;
+    const payloadBytes = new TextEncoder().encode(JSON.stringify(samplePayload()));
+    const declaredStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        declaredPulls += 1;
+        if (declaredPulls > 2) {
+          controller.error(new Error("kept reading"));
+          return;
+        }
+        controller.enqueue(payloadBytes);
+      },
+    });
+    const declared: typeof fetch = async (_input, init) => {
+      expect(init?.redirect).toBe("manual");
+      return new Response(declaredStream, {
+        status: 200,
+        headers: { "content-type": "application/json", "content-length": String(RUMBLE_RESPONSE_MAX_BYTES + 1) },
+      });
+    };
+    const declaredPoll = watched(declared);
+    expect(await declaredPoll.poller.pollOnce()).toBe(30_000);
+    expect(declaredPoll.poller.snapshot().liveKnown).toBe(false);
+    // One pull can be queued when the Response is built, before the length check runs.
+    expect(declaredPulls).toBeLessThanOrEqual(1);
+    expectSecretKept(declaredPoll.logs, declaredPoll.statuses);
+
+    let streamedPulls = 0;
+    const chunk = new Uint8Array(1024 * 1024);
+    const streamedBody = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        streamedPulls += 1;
+        if (streamedPulls > 6) {
+          controller.error(new Error("kept reading"));
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+    });
+    const streamed: typeof fetch = async () => new Response(streamedBody, { status: 200, headers: { "content-type": "application/json" } });
+    const streamedPoll = watched(streamed);
+    expect(await streamedPoll.poller.pollOnce()).toBe(30_000);
+    expect(streamedPoll.poller.snapshot().liveKnown).toBe(false);
+    // The cap is 4 MB and each chunk is 1 MB. One extra pull can already be queued.
+    expect(streamedPulls).toBeLessThanOrEqual(6);
+    expectSecretKept(streamedPoll.logs, streamedPoll.statuses);
+  });
+
+  it("does not log a fetch error that quotes the secret URL", async () => {
+    const fetchImpl: typeof fetch = async () => {
+      throw new Error(`connect failed ${SECRET_URL}`);
+    };
+    const { poller, logs, statuses } = watched(fetchImpl);
+    expect(await poller.pollOnce()).toBe(30_000);
+    expectSecretKept(logs, statuses);
   });
 });
 

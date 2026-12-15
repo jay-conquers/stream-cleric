@@ -12,6 +12,39 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — Rumble poller: no off-site redirects, 4 MB body cap
+
+- PR #276 (`4b60393`). The poller from #271 fetched the secret API URL with
+  redirect following left on, so a Location could send the query key off
+  rumble.com, and `response.json()` read the body with no cap.
+- `redirect: "manual"`. At most two hops, and only when each target is
+  https on rumble.com or a subdomain (`api.rumble.com` yes;
+  `rumble.com.evil.example`, `not-rumble.com`, and http no). The next
+  request uses only that Location, so the secret query is not copied
+  onto it. Anything else is the existing generic poll failure. The catch
+  still drops the error object: a failure that quotes the URL is logged
+  as "Rumble poll failed." and nothing else.
+- Body cap is 4 MB via `readCappedResponse` in `src/shared/capped-response.ts`,
+  extracted from RemoteBot's private reader (#241). A declared
+  Content-Length over the cap is cancelled before the body is parsed; a
+  streamed body is cancelled the moment it passes the cap.
+  `readBodyBuffer` from #234 reads an IncomingMessage and does not fit a
+  fetch Response. RemoteBot now calls the shared reader: same cap, same
+  error text, and an over-size declared length is cancelled too.
+- Tests in `tests/rumble-poll.test.ts`: off-site and lookalike redirects
+  are not requested and not logged; rumble.com, a subdomain, and a
+  relative redirect are followed and parsed (the followed URL does not
+  carry the key); two hops then a body succeed and a third is refused;
+  an oversized declared length and a streamed body fail the poll without
+  parsing; a normal response still parses. The renderer still only
+  learns whether a URL is saved.
+- Verification: typecheck ×2 clean, lint 136/0, tests 1,347 passed.
+- WIP row is `cursor/rumble-poller-hardening-3aa4`. Clear it when #276 merges.
+  The Ask personas row is still on the board after #274 merged at `c50543b`.
+  Clear that one too; the work has landed.
+- Not to undo: do not switch this poller back to default redirect
+  following or `response.json()`.
+
 ## 2026-12-15 — Grok — Ask personas, shared memory, per-persona voice
 
 - PR #274 (`bfde42a`) on `cursor/ask-personas-5e98`. Not merged. Jay approves merges. The WIP row stays until this lands.

@@ -1,5 +1,6 @@
 import type { ActionSayPlatform, ActionSayResult } from "../shared/action-say.ts";
 import type { BotSnapshot } from "../shared/bot-snapshot.ts";
+import { readCappedResponse } from "../shared/capped-response.ts";
 
 /** Talks to a bot process on Fly (or any HTTPS host) with the admin token. */
 export class RemoteBot {
@@ -138,7 +139,7 @@ export class RemoteBot {
     } catch {
       throw new Error(`Can't reach the bot server at ${this.origin}.`);
     }
-    const text = await readCapped(response);
+    const text = await readCappedResponse(response, MAX_RESPONSE_BYTES, "The bot sent back more than this desk will read.");
     let json: unknown = {};
     try {
       json = JSON.parse(text) as unknown;
@@ -155,34 +156,6 @@ export class RemoteBot {
 
 /** A snapshot is small. Anything past this is a broken or hostile server, not a bot. */
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
-
-/**
- * Reads a response body with a hard cap, so a server cannot make the desk
- * buffer and parse an unbounded body. The declared length is refused up
- * front; a streamed body is cut off the moment it passes the cap.
- */
-async function readCapped(response: Response): Promise<string> {
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
-    throw new Error("The bot sent back more than this desk will read.");
-  }
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let total = 0;
-  let text = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > MAX_RESPONSE_BYTES) {
-      await reader.cancel().catch(() => undefined);
-      throw new Error("The bot sent back more than this desk will read.");
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-  return text + decoder.decode();
-}
 
 /**
  * The fields the bot page reads, with their types. A version-skewed bot or a
