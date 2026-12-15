@@ -122,7 +122,7 @@ describe("ask desk", () => {
   });
 
   it("speaks a canned line for sudo and does not call the provider", async () => {
-    const box = await profile(tmp());
+    const box = await profile(tmp(), { prefilter: ["sudo", "rm -rf", "shutdown", "/etc/", "/usr/", "~/", "../", "/[a-z]:[\\\\/]/"] });
     await box.service.offer(line("ada", "!ask sudo reboot"));
     await box.service.flush();
     expect(box.calls).toHaveLength(0);
@@ -422,7 +422,8 @@ describe("ask desk", () => {
     expect(ask).not.toContain(SECRET);
     expect(JSON.stringify(box.service.screen())).not.toContain(SECRET);
     expectPrivateMode(path.join(dir, "ask-keys.json"), 0o600);
-    expect(box.service.owns("!askjeeves hello", "twitch")).toBe(true);
+    expect(box.service.owns("!ask hello", "twitch")).toBe(true);
+    expect(box.service.owns("!askjeeves hello", "twitch")).toBe(false);
     expect(box.service.owns("!other hello", "twitch")).toBe(false);
   });
 
@@ -483,7 +484,7 @@ describe("ask desk", () => {
       ...created,
       memoryEnabled: true,
       personas: [
-        { ...jeeves, voice: "obadiah", voiceModel: "/voices/obadiah.onnx" },
+        { ...jeeves, prompt: "JEEVES-ONLY-PROMPT", voice: "obadiah", voiceModel: "/voices/obadiah.onnx" },
         { ...jeeves, id: "jeff", name: "Jeff", prompt: "JEFF-ONLY-PROMPT", voice: "alan", voiceModel: "/voices/alan.onnx" },
       ],
     });
@@ -495,7 +496,7 @@ describe("ask desk", () => {
     const system = second?.[0]?.content ?? "";
     expect(system).toContain("JEFF-ONLY-PROMPT");
     expect(system).not.toContain("UNIQUEPUNCHLINE");
-    expect(system).not.toContain(jeeves.prompt);
+    expect(system).not.toContain("JEEVES-ONLY-PROMPT");
     expect(spoken.some((clip) => clip.user === "Jeeves" && clip.voice === "obadiah" && clip.modelPath === "/voices/obadiah.onnx")).toBe(true);
     expect(spoken.some((clip) => clip.user === "Jeff" && clip.voice === "alan" && clip.modelPath === "/voices/alan.onnx")).toBe(true);
     const memory = fs.readFileSync(path.join(dir, "ask-memory.json"), "utf8");

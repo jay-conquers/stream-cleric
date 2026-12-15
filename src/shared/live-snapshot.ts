@@ -76,6 +76,67 @@ export const LIVE_VALUE_KEYS = [
 
 export type LiveValueKey = (typeof LIVE_VALUE_KEYS)[number];
 
+/** English labels for the Ask page. The stored key stays the same. */
+export const LIVE_VALUE_LABELS: Record<LiveValueKey, string> = {
+  "twitch.live": "Twitch is live",
+  "twitch.title": "Twitch stream title",
+  "twitch.game": "What you're playing on Twitch",
+  "twitch.viewers": "Twitch viewers",
+  "twitch.uptime": "How long you've been live on Twitch",
+  "twitch.followers": "Twitch followers",
+  "twitch.latestFollower": "Who just followed on Twitch",
+  "twitch.latestSub": "Who just subscribed on Twitch",
+  "twitch.subs": "Twitch subscribers",
+  "twitch.latestCheer": "Latest cheer on Twitch",
+  "twitch.latestCheerAmount": "Latest cheer amount on Twitch",
+  "twitch.topCheerer": "Top cheerer on Twitch",
+  "twitch.topCheerAmount": "Top cheer amount on Twitch",
+  "twitch.latestRaid": "Latest raid on Twitch",
+  "twitch.latestRaidViewers": "Latest raid viewers on Twitch",
+  "youtube.live": "YouTube is live",
+  "youtube.title": "YouTube stream title",
+  "youtube.game": "What you're playing on YouTube",
+  "youtube.viewers": "YouTube viewers",
+  "youtube.uptime": "How long you've been live on YouTube",
+  "youtube.subscribers": "YouTube subscribers",
+  "youtube.members": "YouTube members",
+  "youtube.latestMember": "Who just became a member",
+  "youtube.latestSuperChat": "Latest Super Chat",
+  "youtube.latestSuperChatAmount": "Latest Super Chat amount",
+  "kick.live": "Kick is live",
+  "kick.title": "Kick stream title",
+  "kick.game": "What you're playing on Kick",
+  "kick.viewers": "Kick viewers",
+  "kick.uptime": "How long you've been live on Kick",
+  "kick.followers": "Kick followers",
+  "kick.latestSub": "Who just subscribed on Kick",
+  "rumble.live": "Rumble is live",
+  "rumble.title": "Rumble stream title",
+  "rumble.game": "What you're playing on Rumble",
+  "rumble.viewers": "Rumble viewers",
+  "rumble.uptime": "How long you've been live on Rumble",
+  "rumble.followers": "Rumble followers",
+  "rumble.latestFollower": "Who just followed on Rumble",
+  "rumble.latestSub": "Who just subscribed on Rumble",
+  "rumble.latestRant": "Latest Rant",
+  "rumble.latestRantAmount": "Latest Rant amount",
+  "obs.scene": "OBS scene",
+  "obs.streaming": "OBS is streaming",
+  "obs.recording": "OBS is recording",
+  "soundtimers.track": "Sound timer track",
+  "latestTip": "Latest tip",
+  "latestTipAmount": "Latest tip amount",
+  "live": "You're live",
+  "title": "Stream title",
+  "game": "What you're playing",
+  "viewers": "Viewers",
+  "uptime": "How long you've been live",
+};
+
+export function liveValueLabel(key: LiveValueKey): string {
+  return LIVE_VALUE_LABELS[key];
+}
+
 const KEY_SET = new Set<string>(LIVE_VALUE_KEYS);
 
 /** Present in the inventory, and left absent until a later phase fills them. */

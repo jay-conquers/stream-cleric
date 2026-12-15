@@ -12,6 +12,15 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — Ask is a character list; the one-word askjeeves command is gone
+
+- Jay's call, which reverses the "do not drop the `!askjeeves` alias" note below: the one-word chat command is removed. Viewers use `!ask jeeves <question>` the same way as any other character. A saved alias, including one whose text is `jeeves`, is left as stored. The Jeeves character is still the row a new install gets. A profile whose command field was saved as `askjeeves` still loads as `ask`, so that profile is not lost. The importer still reads an `[askjeeves]` section; that is the old file format, not a chat command.
+- A question with no name, or whose first word is not a saved name or alias, is answered by the first character in the list. `defaultPersonaId` stays in `ask.json`. On load, that saved id is moved to the front so the character who used to be the default still answers. Reordering writes the new first id into the field, so the next load does not pull the old default forward again. Aliases are not rewritten during that move.
+- The Ask page is a character list: name, `!ask <name>`, voice, Move up, Move down, Edit. The first row says it answers when no name is given. Add a character opens one sheet: Name, How they talk (the co-host sample is the placeholder; a new prompt is empty and the call still uses the sample), Voice (Speech list, Preview, Download, Browse), and Try it. Hear it saves, then speaks, and does not post to chat. Done is the only save. More and Even more hold the rest. New profiles are not pre-filled with the shell pre-filter. Saved pre-filter lines stay. Live values are English labels. Memory budgets, token estimates, Card X/Y, Volume, and Loudness are off the first sheet. Card position 50, 8 follows the Speech widget. Delete, Forget everything, Escape, and leaving the tab ask in the app's confirm dialog.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` within the 136 warning cap, `npm test` 1356 passed.
+- The WIP row for `cursor/ask-character-sheet-b653` stays until this merges.
+- Not to undo: do not put the one-word command back, do not strip saved aliases, do not drop `defaultPersonaId` from the file, and do not paste full recent answers into the prompt.
+
 ## 2026-12-15 — Grok — v0.32.0 released
 
 - Bump PR #287 squash-merged at `1af1cf9`. Tag `v0.32.0` is a lightweight tag on that commit, pushed from Jay's MacBook Air checkout, the same way the earlier tags were made. The Release workflow ran on the tag: gate, AppImage, and Windows jobs passed. GitHub's macOS job stayed queued, so the Release run (49525670383) was cancelled by hand and the release was published without it. The cancelled run is expected.

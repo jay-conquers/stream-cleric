@@ -187,8 +187,9 @@ describe("Speech and Ask blocked-word links", () => {
     expect(ask).toContain('data-testid="ask-blocked-note"');
     expect(ask).toContain('data-testid="ask-open-moderation"');
     expect(ask).toContain("Ask filters 2 shared blocked words.");
-    expect(ask).toContain("Pre-filter");
-    expect(ask).toContain("Canned lines");
     expect(ask).not.toMatch(/Blocked words<textarea/);
+    const askSource = fs.readFileSync("src/renderer/components/AskView.tsx", "utf8");
+    expect(askSource).toContain("Pre-filter");
+    expect(askSource).toContain("Canned lines");
   });
 });

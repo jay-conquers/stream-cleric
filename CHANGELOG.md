@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ask is a list of characters. Add a character asks for a name, how they talk, and a voice. Done saves that character. Hear it saves first, then speaks, and it is not posted to chat. A question with no name is answered by the first character in the list. Move up and Move down change that order. A default you already saved is moved to the front, and that character's aliases stay. The one-word `!askjeeves` command is gone. Viewers ask Jeeves with `!ask jeeves`, the same as any other character.
+
 ## 0.32.0
 
 Dec 15, 2026. The desk opens on a dashboard, Twitch moderation covers warnings through blocked terms, Rumble is a read-only platform, and Ask can be more than one persona.

@@ -28,8 +28,11 @@ export const DEFAULT_GAME_FALLBACK = "a game";
 export const DEFAULT_CANNED = ["I can answer a question. I can't run commands on this computer."];
 export const DEFAULT_PREFILTER = ["sudo", "rm -rf", "shutdown", "/etc/", "/usr/", "~/", "../", "/[a-z]:[\\\\/]/"];
 
-/** The old one-word command. It still routes to the persona named Jeeves. */
-export const LEGACY_ASK_COMMAND = "askjeeves";
+/**
+ * Old ask.json files stored this as the command field. Those profiles load as `ask`.
+ * It is not a chat command. Viewers type `!ask jeeves`, the same as any other character.
+ */
+const STORED_ASK_COMMAND = "askjeeves";
 export const ASK_OPENING_WORDS = 8;
 export const ASK_MEMORY_EXCHANGES = 10;
 export const ASK_MEMORY_FACTS = 5;
@@ -153,7 +156,11 @@ export interface AskProfile {
   errorAnswer: string;
   blockedAnswer: string;
   personas: AskPersona[];
-  /** Id of the persona used when the question does not name one. */
+  /**
+   * Id of the first character. Unnamed questions follow list order, not this field.
+   * A saved value is moved to the front on load so that character still answers.
+   * The field stays in the file.
+   */
   defaultPersonaId: string;
   gameFallback: string;
   gameNames: AskNameRow[];
@@ -326,13 +333,14 @@ export function emptyAskMemory(): AskMemory {
   };
 }
 
-export function newAskPersona(name: string, prompt = SAMPLE_PERSONA): AskPersona {
+export function newAskPersona(name: string, prompt = ""): AskPersona {
   const cleaned = name.trim() || "Jeeves";
+  const text = prompt.trim() ? prompt.slice(0, 20_000) : "";
   return {
     id: commandName(cleaned) || "jeeves",
     name: cleaned,
     aliases: [],
-    prompt: prompt.trim() ? prompt : SAMPLE_PERSONA,
+    prompt: text,
     voice: "",
     voiceModel: "",
     model: "",
@@ -350,12 +358,22 @@ export function newAskPersona(name: string, prompt = SAMPLE_PERSONA): AskPersona
   };
 }
 
+/** The character who answers when the question names nobody. That is the first row. */
+export function firstAskPersona(profile: AskProfile): AskPersona {
+  return profile.personas[0] ?? newAskPersona("Jeeves");
+}
+
 export function askPersona(profile: AskProfile, id?: string): AskPersona {
-  const wanted = (id ?? profile.defaultPersonaId).trim().toLowerCase();
+  const wanted = (id ?? "").trim().toLowerCase();
+  if (!wanted) return firstAskPersona(profile);
   return profile.personas.find((persona) => persona.id.toLowerCase() === wanted)
     ?? profile.personas.find((persona) => persona.name.trim().toLowerCase() === wanted)
-    ?? profile.personas[0]
-    ?? newAskPersona("Jeeves");
+    ?? firstAskPersona(profile);
+}
+
+/** True when this answer should use the Speech widget's place. 50, 8 is that card's home. */
+export function askUsesSpeechCard(cardX: number, cardY: number): boolean {
+  return cardX === 50 && cardY === 8;
 }
 
 export interface ResolvedAskPersona {
@@ -431,7 +449,7 @@ export function newAskProfile(id: string): AskProfile {
     memoryExchanges: ASK_MEMORY_EXCHANGES,
     memoryFacts: ASK_MEMORY_FACTS,
     memoryChars: ASK_MEMORY_CHARS,
-    prefilter: [...DEFAULT_PREFILTER],
+    prefilter: [],
     cannedLines: [...DEFAULT_CANNED],
     blockedWords: [],
     credit: null,
@@ -966,9 +984,10 @@ function pickCanned(lines: readonly string[], previous: string, random: () => nu
 }
 
 /**
- * `!ask <name> <question>` selects that persona.
- * A first word that is not a persona name is the start of the question, answered by the default persona.
- * `!ask` with no question lists the names. `!askjeeves` maps to the persona named Jeeves.
+ * `!ask <name> <question>` selects that character.
+ * A first word that is not a saved name or alias is the start of the question.
+ * The first character in the list answers that question.
+ * `!ask` with no question lists the names.
  */
 function routeAsk(
   profile: AskProfile,
@@ -977,32 +996,26 @@ function routeAsk(
 ): { type: "ignore" } | { type: "directory" } | { type: "ask"; persona: AskPersona; question: string } {
   const split = splitCommand(chat.text);
   if (options.skipCommand && !(split && isAskCommand(profile, split.command))) {
-    const persona = options.personaId ? askPersona(profile, options.personaId) : askPersona(profile);
+    const persona = options.personaId ? askPersona(profile, options.personaId) : firstAskPersona(profile);
     const question = split ? split.question : chat.text.trim();
     return { type: "ask", persona, question };
   }
   if (!split) {
-    if (chat.platform === "test") return { type: "ask", persona: askPersona(profile), question: chat.text.trim() };
+    if (chat.platform === "test") return { type: "ask", persona: firstAskPersona(profile), question: chat.text.trim() };
     return { type: "ignore" };
   }
   if (!isAskCommand(profile, split.command)) return { type: "ignore" };
-  return routeCommand(profile, split.question, split.command === LEGACY_ASK_COMMAND);
+  return routeCommand(profile, split.question);
 }
 
 function isAskCommand(profile: AskProfile, command: string): boolean {
-  return command === profile.command || command === LEGACY_ASK_COMMAND;
+  return command === profile.command;
 }
 
 function routeCommand(
   profile: AskProfile,
   rest: string,
-  legacy: boolean,
 ): { type: "directory" } | { type: "ask"; persona: AskPersona; question: string } {
-  if (legacy) {
-    const persona = matchPersona(profile, "jeeves") ?? askPersona(profile);
-    if (!rest.trim()) return { type: "directory" };
-    return { type: "ask", persona, question: rest.trim() };
-  }
   const parts = rest.split(/\s+/).filter(Boolean);
   if (parts.length === 0) return { type: "directory" };
   const matched = matchPersona(profile, parts[0] ?? "");
@@ -1011,7 +1024,7 @@ function routeCommand(
     if (!question) return { type: "directory" };
     return { type: "ask", persona: matched, question };
   }
-  return { type: "ask", persona: askPersona(profile), question: rest.trim() };
+  return { type: "ask", persona: firstAskPersona(profile), question: rest.trim() };
 }
 
 function matchPersona(profile: AskProfile, token: string): AskPersona | null {
@@ -1054,6 +1067,28 @@ function userKey(chat: AskChatLine): string {
   return (chat.displayName.trim().toLowerCase() || "someone").slice(0, 40);
 }
 
+/** A saved default answers unnamed questions by standing first. Aliases on that character stay. */
+function promoteSavedDefault(personas: AskPersona[], defaultId: string): AskPersona[] {
+  if (!defaultId || personas.length < 2) return personas;
+  const index = personas.findIndex((persona) => persona.id === defaultId);
+  if (index <= 0) return personas;
+  const next = [...personas];
+  const chosen = next[index];
+  if (!chosen) return personas;
+  next.splice(index, 1);
+  next.unshift(chosen);
+  return next;
+}
+
+function personaPrompt(row: Record<string, unknown>): string {
+  if (typeof row.prompt === "string") {
+    const text = row.prompt.slice(0, 20_000);
+    return text.trim() ? text : "";
+  }
+  if (typeof row.persona === "string" && row.persona.trim()) return row.persona.slice(0, 20_000);
+  return SAMPLE_PERSONA;
+}
+
 function normalizeProfile(raw: unknown): AskProfile | null {
   const row = jsonObject(stripSecrets(raw));
   if (!row) return null;
@@ -1062,11 +1097,11 @@ function normalizeProfile(raw: unknown): AskProfile | null {
   const base = newAskProfile(id);
   const preset = row.preset === "custom" ? "custom" : "xai";
   const savedCommand = commandName(typeof row.command === "string" ? row.command : base.command) || base.command;
-  const command = savedCommand === LEGACY_ASK_COMMAND ? base.command : savedCommand;
+  const command = savedCommand === STORED_ASK_COMMAND ? base.command : savedCommand;
   const piperVoice = textOf(row.piperVoice, 80);
-  const personas = personasOf(row, piperVoice);
   const requestedDefault = commandName(typeof row.defaultPersonaId === "string" ? row.defaultPersonaId : "");
-  const defaultPersonaId = personas.some((persona) => persona.id === requestedDefault) ? requestedDefault : (personas[0]?.id ?? "jeeves");
+  const personas = promoteSavedDefault(personasOf(row, piperVoice), requestedDefault);
+  const defaultPersonaId = personas[0]?.id ?? "jeeves";
   return {
     ...base,
     id,
@@ -1157,7 +1192,7 @@ function normalizePersona(raw: unknown): AskPersona | null {
   if (!row) return null;
   const name = textOf(row.name, 40) || "Jeeves";
   const id = commandName(typeof row.id === "string" ? row.id : name) || commandName(name) || "jeeves";
-  const prompt = typeof row.prompt === "string" && row.prompt.trim() ? row.prompt.slice(0, 20_000) : (typeof row.persona === "string" && row.persona.trim() ? row.persona.slice(0, 20_000) : SAMPLE_PERSONA);
+  const prompt = personaPrompt(row);
   return {
     id,
     name,

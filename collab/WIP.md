@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Grok | cursor/ask-character-sheet-b653 | Ask screen, `src/shared/ask-ai.ts`, `src/renderer/components/AskView.tsx` | Character list and sheet. Drop the hardcoded `!askjeeves` command. Unnamed `!ask` uses the first character. | 2026-12-15 |
