@@ -572,8 +572,9 @@ describe("sound timer tab", () => {
     expect(html).not.toContain("/overlay/sound-timers");
     expect(html).not.toContain("browser source, separate");
     expect(html).not.toContain("one OBS browser source");
-    expect(html).toContain("Sound timers only.");
-    expect(html).toContain('data-testid="sound-timer-volume"');
+    expect(html).toContain("Sound timer volume is on Overlay → Audio.");
+    expect(html).toContain('data-testid="sound-timer-open-audio"');
+    expect(html).not.toContain('data-testid="sound-timer-volume"');
     expect(html).not.toContain("Output device");
     expect(html).toContain("On");
     const off = renderToStaticMarkup(createElement(SoundTimersView, {

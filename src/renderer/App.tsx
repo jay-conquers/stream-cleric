@@ -99,6 +99,8 @@ export function App() {
   const [chatOverlay, setChatOverlay] = useState<ChatOverlayFile>(defaultChatOverlayFile());
   const [toast, setToast] = useState<{ tone: "error" | "ok"; text: string } | null>(null);
   const [setupError, setSetupError] = useState<string | null>(null);
+  const [focusSetupStep, setFocusSetupStep] = useState(false);
+  const clearSetupFocus = useCallback(() => setFocusSetupStep(false), []);
   const [version, setVersion] = useState("");
   const [updateScreen, setUpdateScreen] = useState<UpdateScreen | null>(null);
   const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | null>(null);
@@ -588,7 +590,8 @@ export function App() {
         twitchClientId={settings.twitchClientId}
         busy={false}
         error={setupError}
-        onContinue={(draft) => {
+        onContinue={(draft, how) => {
+          if (how === "skip") setFocusSetupStep(true);
           setSetupError(null);
           const next = confirmPlatformSelection(draft);
           void api()!.updateSettings({ platforms: next }).then((saved) => {
@@ -750,7 +753,7 @@ export function App() {
       ) : shownView === "ask" ? (
         <AskView onOpenBot={() => openBot("moderation", "filters")} />
       ) : shownView === "sound-timers" ? (
-        <SoundTimersView state={soundTimers} onChange={setSoundTimers} />
+        <SoundTimersView state={soundTimers} onChange={setSoundTimers} onOpenOverlay={openOverlay} />
       ) : shownView === "polls" ? (
         <PollsView
           screen={polls}
@@ -911,6 +914,8 @@ export function App() {
           onToggleActions={toggleActions}
           onAlertsChange={setEventAlerts}
           onOpenView={openView}
+          focusSetupStep={focusSetupStep}
+          onSetupFocusHandled={clearSetupFocus}
           layout={settings.dashboardLayout}
           onLayoutChange={(next) => void saveDashboardLayout(next)}
           modLog={{

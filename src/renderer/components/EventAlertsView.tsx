@@ -102,12 +102,15 @@ export function EventAlertsView({
       <h2>Alerts</h2>
       {listShown ? (
         <p className="form-note">
-          Each event can show a picture or video, play a sound, be read aloud, and post a chat reply. Alerts and other speech take turns, so they do not talk over each other. The spoken line starts with the alert. The next alert waits until both are finished. Channel-point reward videos stay on Channel points. The on-screen words use the Alerts font from the Overlay page. Nothing here ships with art or a sound.
+          Each event can show a picture or video, play a sound, be read aloud, and post a chat reply. Alerts and other speech take turns, so they do not talk over each other. The spoken line starts with the alert. The next alert waits until both are finished. Channel point reward videos stay on the Channel points tab. The on-screen words use the Alerts font from the Overlay page. Nothing here ships with art or a sound.
         </p>
       ) : null}
       <p className={statusClass} data-testid="alert-overlay-status" role="status">{alertOverlayLabel(live)}</p>
       {live && !live.connected ? (
         <p className="form-note" data-testid="alert-overlay-help">The OBS browser source is not connected. Refresh that source, then send a test alert.</p>
+      ) : null}
+      {screen.muted ? (
+        <p className="switch-note" data-testid="alerts-muted">Muted from the dashboard. Each alert below keeps the on or off you saved.</p>
       ) : null}
       {needsLogin ? <p className="form-error">Log in again under Settings so Hype Train, goal, and charity alerts can arrive. Chat still works.</p> : null}
       {error ? <p ref={errorRef} className="form-error" role="alert" data-testid="alert-test-error">{error}</p> : null}
@@ -139,6 +142,7 @@ export function EventAlertsView({
             />
           </label>
           <SliderField label={`Volume ${Math.round(alert.volume * 100)}`} min={0} max={100} value={String(Math.round(alert.volume * 100))} showValue={false} onDraft={(next) => patch(alert.kind, { volume: Number(next) / 100 })} />
+          <p className="form-note">This volume is on top of the Alerts level on Overlay → Audio.</p>
           <label>
             Picture or video
             <span className="file-row">
@@ -157,7 +161,7 @@ export function EventAlertsView({
             Fade in and out
           </CheckRow>
           {alert.kind === "kicks" ? (
-            <p className="form-note">Kicks gifted on Kick. Follows, subscriptions, and gifted subs from Kick use those rows, with Kick checked.</p>
+            <p className="form-note">Gifts of Kick's Kicks currency. Follows, subscriptions, and gifted subs use their own rows, with Kick checked.</p>
           ) : null}
           {alertUsesMinimum(alert.kind) ? (
             <label>
@@ -193,20 +197,23 @@ export function EventAlertsView({
               </CheckRow>
             ))}
           </fieldset>
-          <CheckRow checked={alert.speak} disabled={busy} onChange={(speak) => patch(alert.kind, { speak })}>
-            Speak with the alert
-          </CheckRow>
-          <label>
-            Spoken line
-            <input value={alert.speakTemplate} onChange={(event) => patch(alert.kind, { speakTemplate: event.target.value })} />
-          </label>
-          <CheckRow checked={alert.chat} disabled={busy} onChange={(chat) => patch(alert.kind, { chat })}>
-            Thank viewers in chat
-          </CheckRow>
-          <label>
-            Chat reply
-            <input value={alert.chatTemplate} onChange={(event) => patch(alert.kind, { chatTemplate: event.target.value })} />
-          </label>
+          <fieldset>
+            <legend>Reply</legend>
+            <CheckRow checked={alert.speak} disabled={busy} onChange={(speak) => patch(alert.kind, { speak })}>
+              Speak with the alert
+            </CheckRow>
+            <label>
+              Spoken line
+              <input value={alert.speakTemplate} onChange={(event) => patch(alert.kind, { speakTemplate: event.target.value })} />
+            </label>
+            <CheckRow checked={alert.chat} disabled={busy} onChange={(chat) => patch(alert.kind, { chat })}>
+              Thank viewers in chat
+            </CheckRow>
+            <label>
+              Chat reply
+              <input value={alert.chatTemplate} onChange={(event) => patch(alert.kind, { chatTemplate: event.target.value })} />
+            </label>
+          </fieldset>
           <p className="form-note">A YouTube membership is not a subscription. Raid alerts ignore a raid that is ending and a raid shared from another channel.</p>
           <div className="form-actions">
             <button type="button" className="primary" disabled={busy} onClick={() => void save(drafts)}>Save</button>

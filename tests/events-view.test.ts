@@ -79,12 +79,17 @@ describe("Events tab", () => {
     const html = page({ alertsOn: true });
     expect(html).not.toContain('data-testid="alerts-empty"');
     expect(html).toContain("Tip (off)");
-    expect(html).toContain("Kick (off)");
+    expect(html).toContain("Kick gifts (off)");
+    expect(html).not.toContain("Kick (off)");
     expect(html).toContain("Milestone (off)");
     expect(html).toContain("Stream started (off)");
     expect(html).toContain("Stream ended (off)");
-    expect(html).toContain("Channel points (off)");
+    expect(html).toContain("Channel point reward (off)");
+    expect(html).not.toContain("Channel points (off)");
+    expect(html).toContain(">Reply<");
+    expect(html).toContain("on top of the Alerts level");
     expect(html).toContain("Thank viewers in chat");
+    expect(html).toContain("Turns custom actions on or off");
   });
 
   it("shows Channel points or Custom actions, and hides Channel points while Twitch is off", () => {
