@@ -437,6 +437,11 @@ img { max-width: 100%; }
 .check-list .check-label { font-weight: 600; }
 .check-list .check-detail { color: var(--muted); }
 .readiness-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tonight-stats { display: flex; gap: 22px; flex-wrap: wrap; }
+.tonight-stat { display: grid; gap: 2px; }
+.tonight-label { color: var(--faint); font-size: 12px; }
+.tonight-stat strong { font-size: 17px; }
+.tonight-toggles { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
 .stream-card-edit { margin-left: auto; }
 .platform-card .stream-card-title { margin: 8px 0 0; font-weight: 600; color: var(--text); font-size: 14px; }
 .platform-card .stream-card-game { margin: 4px 0 0; color: var(--muted); font-size: 13px; }

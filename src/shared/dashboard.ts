@@ -1,4 +1,4 @@
-import type { AuthState, ConnectionStatus } from "./types";
+import type { AuthState, ConnectionStatus, StreamInfo } from "./types";
 import { platformLabel } from "./platform/selection";
 
 /**
@@ -96,4 +96,64 @@ export function readinessSummary(readiness: DashboardReadiness): string {
       : `You're live — ${readiness.passed} of ${readiness.total} checks passing.`;
   }
   return readiness.allOk ? "Everything is ready to go live." : `${readiness.passed} of ${readiness.total} checks passing.`;
+}
+
+export interface TonightPlatformViewers {
+  id: string;
+  label: string;
+  /** Null when the platform does not report a count right now. */
+  viewers: number | null;
+  live: boolean;
+}
+
+export interface TonightStats {
+  anyLive: boolean;
+  /** Epoch ms the current stream started, when a platform reports it. Only Twitch does today. */
+  liveSince: number | null;
+  platforms: TonightPlatformViewers[];
+  /** Sum of the counts the platforms report; null when none of them report one. */
+  totalViewers: number | null;
+}
+
+/**
+ * The tonight strip's numbers: how long the stream has been up, who is
+ * watching where. Session facts only — nothing here is a trend, a score,
+ * or a comparison against another stream.
+ */
+export function tonightStats(input: {
+  status: ConnectionStatus;
+  stream: StreamInfo | null;
+  enabledIds: readonly string[];
+}): TonightStats {
+  const { status, stream, enabledIds } = input;
+  const platforms: TonightPlatformViewers[] = [];
+  for (const id of PLATFORM_IDS) {
+    if (!enabledIds.includes(id)) continue;
+    const side = status[id];
+    platforms.push({
+      id,
+      label: platformLabel(id),
+      viewers: typeof side.viewers === "number" ? side.viewers : null,
+      live: side.state === "live",
+    });
+  }
+  const known = platforms.filter((row) => row.viewers !== null);
+  const started = stream?.live && stream.startedAt ? Date.parse(stream.startedAt) : Number.NaN;
+  return {
+    anyLive: platforms.some((row) => row.live) || stream?.live === true,
+    liveSince: Number.isFinite(started) ? started : null,
+    platforms,
+    totalViewers: known.length > 0 ? known.reduce((sum, row) => sum + (row.viewers ?? 0), 0) : null,
+  };
+}
+
+/** "12:34" under an hour, "1:23:45" past it. Negative or broken input reads as zero. */
+export function formatDuration(ms: number): string {
+  const totalSec = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0;
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  const mm = String(minutes).padStart(2, "0");
+  const ss = String(seconds).padStart(2, "0");
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
 }

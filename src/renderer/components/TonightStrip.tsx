@@ -1,0 +1,107 @@
+import { useEffect, useState } from "react";
+import type { AlertsFile } from "../../shared/alerts";
+import type { ActionsScreen } from "../../shared/api";
+import { formatDuration, tonightStats } from "../../shared/dashboard";
+import { plainIpcError } from "../../shared/ipc-error";
+import type { ConnectionStatus, StreamInfo } from "../../shared/types";
+import { api } from "../api";
+import { CheckRow } from "./CheckRow";
+
+/**
+ * The dashboard's tonight strip: how long the stream has been up, who is
+ * watching on each platform, how many messages the desk has seen this
+ * session, and the two switches a streamer reaches for mid-stream — run
+ * actions (the same switch as the Events page) and all alerts. The alerts
+ * switch is a master over the alerts file: off turns every alert off, on
+ * turns every alert on, through the same save the Events page uses.
+ * Session facts only; there are no trends or scores here by design.
+ */
+export function TonightStrip({
+  status,
+  stream,
+  enabledIds,
+  messageCount,
+  actions,
+  onToggleActions,
+  eventAlerts,
+  onAlertsChange,
+}: {
+  status: ConnectionStatus;
+  stream: StreamInfo | null;
+  enabledIds: readonly string[];
+  messageCount: number;
+  actions: ActionsScreen | null;
+  onToggleActions: (enabled: boolean) => void;
+  eventAlerts: AlertsFile | null;
+  onAlertsChange: (next: AlertsFile) => void;
+}) {
+  const stats = tonightStats({ status, stream, enabledIds });
+  const [now, setNow] = useState(() => Date.now());
+  const [alertsBusy, setAlertsBusy] = useState(false);
+  const [alertsError, setAlertsError] = useState("");
+
+  useEffect(() => {
+    if (!stats.anyLive) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [stats.anyLive]);
+
+  const anyAlertOn = eventAlerts?.alerts.some((alert) => alert.enabled) === true;
+
+  function toggleAlerts(on: boolean): void {
+    if (!eventAlerts) return;
+    setAlertsBusy(true);
+    setAlertsError("");
+    const next: AlertsFile = {
+      ...eventAlerts,
+      alerts: eventAlerts.alerts.map((alert) => ({ ...alert, enabled: on })),
+    };
+    void api()!
+      .saveEventAlerts(next)
+      .then(
+        (saved) => {
+          onAlertsChange(saved);
+          setAlertsBusy(false);
+        },
+        (err: unknown) => {
+          setAlertsError(plainIpcError(err, "Could not change the alerts."));
+          setAlertsBusy(false);
+        },
+      );
+  }
+
+  return (
+    <section className="dash-panel tonight" data-testid="dashboard-tonight">
+      <div className="tonight-stats">
+        <div className="tonight-stat">
+          <span className="tonight-label">Uptime</span>
+          <strong>{stats.anyLive ? (stats.liveSince !== null ? formatDuration(now - stats.liveSince) : "Live") : "Not live"}</strong>
+        </div>
+        {stats.platforms.map((row) => (
+          <div className="tonight-stat" key={row.id}>
+            <span className="tonight-label">{row.label} viewers</span>
+            <strong>{row.live && row.viewers !== null ? row.viewers.toLocaleString("en-US") : "—"}</strong>
+          </div>
+        ))}
+        <div className="tonight-stat">
+          <span className="tonight-label">Messages this session</span>
+          <strong>{messageCount.toLocaleString("en-US")}</strong>
+        </div>
+      </div>
+      <div className="tonight-toggles">
+        <CheckRow checked={actions?.enabled === true} disabled={!actions} onChange={onToggleActions}>
+          Run actions
+        </CheckRow>
+        <CheckRow checked={anyAlertOn} disabled={!eventAlerts || alertsBusy} onChange={toggleAlerts}>
+          All alerts
+        </CheckRow>
+        {actions?.paused && actions.enabled !== true ? <span className="form-note">Actions paused after too many in one minute.</span> : null}
+        {alertsError ? (
+          <span className="form-note error" role="alert">
+            {alertsError}
+          </span>
+        ) : null}
+      </div>
+    </section>
+  );
+}

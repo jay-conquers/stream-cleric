@@ -1,15 +1,19 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { dashboardReadiness, readinessSummary } from "../src/shared/dashboard";
+import { dashboardReadiness, formatDuration, readinessSummary, tonightStats } from "../src/shared/dashboard";
 import { overlayEndpoint } from "../src/shared/overlay-address";
 import { StreamInfoCards } from "../src/renderer/components/StreamInfoCards";
+import { TonightStrip } from "../src/renderer/components/TonightStrip";
 import type { AuthState, ConnectionStatus, StreamInfo } from "../src/shared/types";
 
 const AUTH_OUT: AuthState = { loggedIn: false, login: null, userId: null, scopes: [], missingScopes: [], clientIdSet: true };
 const AUTH_IN: AuthState = { loggedIn: true, login: "examplechannel", userId: "123", scopes: [], missingScopes: [], clientIdSet: true };
 
-function status(patch: Partial<Record<"twitch" | "youtube" | "kick", { state: string; detail: string }>> = {}, listening = true): ConnectionStatus {
+function status(
+  patch: Partial<Record<"twitch" | "youtube" | "kick", { state: string; detail: string; viewers?: number | null }>> = {},
+  listening = true,
+): ConnectionStatus {
   return {
     twitch: { state: "idle", detail: "", ...patch.twitch } as ConnectionStatus["twitch"],
     youtube: { state: "idle", detail: "", ...patch.youtube } as ConnectionStatus["youtube"],
@@ -123,5 +127,60 @@ describe("dashboard stream info cards", () => {
     expect(html).toContain("No title set.");
     expect(html).toContain("Sign in on Twitch");
     expect(html).not.toContain(">Edit<");
+  });
+});
+
+describe("tonight stats", () => {
+  it("sums the viewers the platforms report and takes the start from the Twitch stream", () => {
+    const stats = tonightStats({
+      status: status({
+        twitch: { state: "live", detail: "Live", viewers: 12 },
+        youtube: { state: "live", detail: "Live", viewers: 5 },
+        kick: { state: "live", detail: "Live", viewers: null },
+      }),
+      stream: STREAM,
+      enabledIds: ["twitch", "youtube"],
+    });
+    expect(stats.anyLive).toBe(true);
+    expect(stats.liveSince).toBe(Date.parse(STREAM.startedAt!));
+    expect(stats.platforms.map((row) => row.id)).toEqual(["twitch", "youtube"]);
+    expect(stats.totalViewers).toBe(17);
+  });
+
+  it("reports no start and no total while everything is offline", () => {
+    const stats = tonightStats({ status: status(), stream: null, enabledIds: ["twitch"] });
+    expect(stats.anyLive).toBe(false);
+    expect(stats.liveSince).toBeNull();
+    expect(stats.totalViewers).toBeNull();
+  });
+
+  it("formats durations as m:ss under an hour and h:mm:ss past it", () => {
+    expect(formatDuration(0)).toBe("00:00");
+    expect(formatDuration(65_000)).toBe("01:05");
+    expect(formatDuration(3_725_000)).toBe("1:02:05");
+    expect(formatDuration(-5_000)).toBe("00:00");
+    expect(formatDuration(Number.NaN)).toBe("00:00");
+  });
+
+  it("renders the strip with per-platform viewers, the session message count, and both toggles", () => {
+    const html = renderToStaticMarkup(
+      createElement(TonightStrip, {
+        status: status({ twitch: { state: "live", detail: "Live", viewers: 12 } }),
+        stream: STREAM,
+        enabledIds: ["twitch"],
+        messageCount: 342,
+        actions: null,
+        onToggleActions: () => undefined,
+        eventAlerts: null,
+        onAlertsChange: () => undefined,
+      }),
+    );
+    expect(html).toContain("Uptime");
+    expect(html).toContain("Twitch viewers");
+    expect(html).toContain(">12<");
+    expect(html).toContain("Messages this session");
+    expect(html).toContain("342");
+    expect(html).toContain("Run actions");
+    expect(html).toContain("All alerts");
   });
 });
