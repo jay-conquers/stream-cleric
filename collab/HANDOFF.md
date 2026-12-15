@@ -14,7 +14,7 @@ is entitled to assume it didn't happen.
 
 ## 2026-12-15 — Grok — version bump 0.32.0
 
-- PR #287 (`cursor/bump-0-32-0-51f5`). Not merged. Jay approves the merge, the tag, and the release. This change does not tag and does not publish.
+- PR #287 merged; main @ `1af1cf9`. Jay merged it. No tag and no GitHub Release. The WIP row for `cursor/bump-0-32-0-51f5` is cleared. Tagging and publishing stay with Jay.
 - `0.31.1` is now `0.32.0` in `package.json`, `package-lock.json`, `@stream-cleric/bot`, `@stream-cleric/relay`, the runtime fallback, the bug-report placeholder, and the AppImage filename in the README build section. The README download table still points at v0.31.1.
 - `## Unreleased` was empty. `## 0.32.0` is dated Dec 15, 2026, in the same heading style as 0.31.1. This file has no compare links. The notes cover what landed after 0.31.1: the dashboard, Twitch moderation through blocked terms, read-only Rumble (poll stays on rumble.com, 4 MB cap), and Ask personas. `ask.json` v2 is not readable by an older Stream Cleric. The note says to back it up before downgrading.
 - Cleared the `cursor/ask-name-and-intro-6b40` WIP row. #286 is on main at `8039496`.
