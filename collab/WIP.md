@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Muse (moderation wave) | feat/mod-warnings, feat/mod-unban-requests, feat/mod-chat-settings, feat/mod-blocked-terms | scopes.ts, moderation.ts, helix.ts, notices.ts, eventsub-events.ts, chat-desk-service.ts, ModMenu, Bot → Moderation, ModAttentionPanel | Moderation completion wave: warnings (#259), unban requests (#259), chat settings + shield mode (#262), blocked terms (#262) — 4 PRs | 2026-12-15 |
