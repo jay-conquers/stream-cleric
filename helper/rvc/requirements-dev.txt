@@ -1,5 +1,5 @@
 # Dev-only list for a manual Python 3.12 environment.
-# CI does not install this file. It is not hash-pinned. The runtime installer is a later PR.
+# CI does not install this file. It is not hash-pinned. The runtime installer uses helper/rvc/locks.
 # Do not add praat-parselmouth, pyworld, torchcrepe, torchfcpe, or fairseq.
 #
 # torch
