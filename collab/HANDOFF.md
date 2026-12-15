@@ -12,6 +12,11 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Grok — #276 merged, WIP board cleared
+
+- Jay merged PR #276 at `2086533`. Cleared the Rumble poller WIP row.
+- Also cleared the Ask personas row. #274 is already on main at `c50543b`.
+
 ## 2026-12-15 — Grok — Rumble poller: no off-site redirects, 4 MB body cap
 
 - PR #276 (`4b60393`). The poller from #271 fetched the secret API URL with
@@ -39,9 +44,7 @@ is entitled to assume it didn't happen.
   parsing; a normal response still parses. The renderer still only
   learns whether a URL is saved.
 - Verification: typecheck ×2 clean, lint 136/0, tests 1,347 passed.
-- WIP row is `cursor/rumble-poller-hardening-3aa4`. Clear it when #276 merges.
-  The Ask personas row is still on the board after #274 merged at `c50543b`.
-  Clear that one too; the work has landed.
+- Both WIP rows (this branch, and Ask personas after #274) were cleared once #276 merged. See the entry above.
 - Not to undo: do not switch this poller back to default redirect
   following or `response.json()`.
 
