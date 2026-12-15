@@ -28,7 +28,7 @@ import { TtsView } from "./components/TtsView";
 import { AskView } from "./components/AskView";
 import { BotView } from "./components/BotView";
 import { brand } from "../shared/brand";
-import { moderationOffer, youtubeModLogConnected } from "../shared/moderation";
+import { moderationOffer, youtubeModLogConnected, type DeskModerationAction } from "../shared/moderation";
 import { eventsPaneFromView, rememberOnStream, resolveDeskView, setTabShown, type BotPane, type DeskNav, type DeskView, type EventsPane, type TabSettings } from "../shared/desk-tabs";
 import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, type PlatformSelection } from "../shared/platform/selection";
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
@@ -39,6 +39,7 @@ import { playChatChime } from "./chat-sound";
 import { playSoundTimerClip, stopSoundTimerClip } from "./sound-timer-audio";
 import { SoundTimersView } from "./components/SoundTimersView";
 import { PollsView } from "./components/PollsView";
+import { DashboardView } from "./components/DashboardView";
 import { BrandMark, Wordmark, GearIcon, PinIcon } from "./components/icons";
 import { StatusPill } from "./components/StatusPill";
 import { DeskTabs } from "./components/DeskTabs";
@@ -80,7 +81,7 @@ export function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [stream, setStream] = useState<StreamInfo | null>(null);
   const [login, setLogin] = useState<LoginPrompt | null>(null);
-  const [view, setView] = useState<DeskView>("desk");
+  const [view, setView] = useState<DeskView>("dashboard");
   const [nav, setNav] = useState<DeskNav | undefined>(undefined);
   const navRef = useRef<DeskNav | undefined>(undefined);
   const [eventsPane, setEventsPane] = useState<EventsPane>("alerts");
@@ -440,6 +441,48 @@ export function App() {
   const youtubeTitle = status.youtube.title ? ` · ${status.youtube.title}` : "";
   const enabledIds = settings.platforms.enabled;
 
+  const offerFor = (message: ChatMessage) =>
+    moderationOffer(message, {
+      twitch: {
+        loggedIn: auth.loggedIn,
+        scopes: auth.scopes,
+        login: auth.login,
+        userId: auth.userId,
+        channelLogin: shownChannel,
+        broadcasterId: auth.login && shownChannel && auth.login.toLowerCase() === shownChannel.toLowerCase() ? auth.userId : null,
+      },
+      youtube: {
+        canModerate: status.youtube.canSend === true,
+        live: status.youtube.state === "live" || Boolean(status.youtube.videoId),
+        channelId: settings.youtubeChannelId.trim(),
+        accountChannelId: status.youtube.accountChannelId ?? null,
+      },
+    });
+
+  const handleModerate = async (message: ChatMessage, command: { action: DeskModerationAction; seconds?: number }): Promise<void> => {
+    await api()!.moderate({ ...command, messageId: message.id });
+  };
+
+  const composer = (
+    <Composer
+      channel={shownChannel}
+      targets={settings.sendTargets}
+      shown={{ twitch: twitchOn, youtube: youtubeOn, kick: kickOn }}
+      onTargets={(next) => void saveSendTargets(next)}
+      twitch={twitchLink(status.twitch, auth.loggedIn)}
+      youtube={youtubeLink(status.youtube)}
+      kick={kickLink(status.kick, Boolean(status.kick.account))}
+      canSendYoutube={status.youtube.canSend === true}
+      youtubeAccount={status.youtube.sendAccount ?? null}
+      sendHint={status.youtube.sendHint}
+      sendGap={status.youtube.sendGap ?? null}
+      onOpenSettings={() => openSettingsField("platforms", "settings-youtube-channel")}
+      onOpenGoogleClient={() => openSettingsField("platforms", "settings-google-client-id")}
+      onSend={(text, destinations) => api()!.sendChat(text, destinations)}
+      loadMentions={(query) => api()!.mentions(query)}
+    />
+  );
+
   const fileNotice = (
     <FileNotice notices={fileNotices} onHide={() => setFileNotices([])} />
   );
@@ -770,34 +813,12 @@ export function App() {
           focusTarget={settingsFocus}
           onOpenOverlay={openOverlay}
         />
+      ) : shownView === "dashboard" ? (
+        <DashboardView messages={messages} enabledIds={enabledIds} offerFor={offerFor} onModerate={handleModerate} composer={composer} />
       ) : (
         <div className="workspace">
           <section className={modOpen ? "chat-column with-mod" : "chat-column"}>
-            <ChatFeed
-              messages={messages}
-              enabledIds={enabledIds}
-              offerFor={(message) =>
-                moderationOffer(message, {
-                  twitch: {
-                    loggedIn: auth.loggedIn,
-                    scopes: auth.scopes,
-                    login: auth.login,
-                    userId: auth.userId,
-                    channelLogin: shownChannel,
-                    broadcasterId: auth.login && shownChannel && auth.login.toLowerCase() === shownChannel.toLowerCase() ? auth.userId : null,
-                  },
-                  youtube: {
-                    canModerate: status.youtube.canSend === true,
-                    live: status.youtube.state === "live" || Boolean(status.youtube.videoId),
-                    channelId: settings.youtubeChannelId.trim(),
-                    accountChannelId: status.youtube.accountChannelId ?? null,
-                  },
-                })
-              }
-              onModerate={async (message, command) => {
-                await api()!.moderate({ ...command, messageId: message.id });
-              }}
-            />
+            <ChatFeed messages={messages} enabledIds={enabledIds} offerFor={offerFor} onModerate={handleModerate} />
             {modOpen ? (
               <ModLogPanel
                 actions={modLog}
@@ -813,23 +834,7 @@ export function App() {
               </button>
               <span>Private to {brand.displayName}. Never posted to chat.</span>
             </div>
-            <Composer
-              channel={shownChannel}
-              targets={settings.sendTargets}
-              shown={{ twitch: twitchOn, youtube: youtubeOn, kick: kickOn }}
-              onTargets={(next) => void saveSendTargets(next)}
-              twitch={twitchLink(status.twitch, auth.loggedIn)}
-              youtube={youtubeLink(status.youtube)}
-              kick={kickLink(status.kick, Boolean(status.kick.account))}
-              canSendYoutube={status.youtube.canSend === true}
-              youtubeAccount={status.youtube.sendAccount ?? null}
-              sendHint={status.youtube.sendHint}
-              sendGap={status.youtube.sendGap ?? null}
-              onOpenSettings={() => openSettingsField("platforms", "settings-youtube-channel")}
-              onOpenGoogleClient={() => openSettingsField("platforms", "settings-google-client-id")}
-              onSend={(text, destinations) => api()!.sendChat(text, destinations)}
-              loadMentions={(query) => api()!.mentions(query)}
-            />
+            {composer}
           </section>
         </div>
       )}
