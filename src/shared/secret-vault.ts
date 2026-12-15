@@ -40,6 +40,7 @@ export const SECRET_FILE_NAMES = [
   "kick-client.json",
   "kick-tokens.json",
   "kick-relay.json",
+  "rumble-api.json",
   "ask-keys.json",
   "ask-hooks.json",
   "obs-websocket.json",
