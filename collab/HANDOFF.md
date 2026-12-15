@@ -14,7 +14,8 @@ is entitled to assume it didn't happen.
 
 ## 2026-12-15 — Grok — #300 merged, character-voice runtime installer
 
-- Jay merged #300. Main is `17b22d8` ("Add the character-voice runtime installer and status card"). The WIP row for `cursor/rvc-runtime-installer-d2c1` comes off in this change.
+- Jay merged #300 on Dec 15 as `17b22d8` ("Add the character-voice runtime installer and status card"). That squash includes Muse's review fixes and #301 (`c5cdd5e`: cached inspection, non-destructive unpack, bounded helper protocol). The WIP row for `cursor/rvc-runtime-installer-d2c1` comes off in this change.
+- Next is PR 4: the Speech page voice picker, pitch, Hear it, and import.
 - Not to undo: do not search, browse, or download character-voice models. Re-check the base-model license (RVC WebUI issue #2506) before the first public release. Do not drop #301's protocol caps or the non-destructive unpack.
 
 ## 2026-12-15 — Grok — #301 merged, character-voice review fixes
