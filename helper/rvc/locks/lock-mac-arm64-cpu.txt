@@ -1,6 +1,7 @@
 # Hash-pinned character-voice packages for CPython 3.12.
-# Generated 2026-12-15 by uv 0.13.15 (pip compile --generate-hashes --only-binary :all:).
-# Torch 2.7.1 CPU and CUDA 12.8 wheels come from download.pytorch.org.
+# Generated 2026-12-16 by uv 0.13.16 (pip compile --generate-hashes --only-binary :all:).
+# Torch 2.10.0 CPU and CUDA 12.8 wheels come from download.pytorch.org.
+# The 2.10.0 bump remediates CVE-2026-24747 (GHSA-63cw-57p8-fm3p).
 # CI does not install this file. Do not edit the hashes by hand.
 --index-url https://pypi.org/simple
 --extra-index-url https://download.pytorch.org/whl/cpu
@@ -1183,14 +1184,22 @@ tokenizers==0.21.4 \
     --hash=sha256:f23186c40395fc390d27f519679a58023f368a0aad234af145e0f39ad1212732 \
     --hash=sha256:fa23f85fbc9a02ec5c6978da172cdcbac23498c3ca9f3645c5c68740ac007880
     # via transformers
-torch==2.7.1 \
-    --hash=sha256:351be905d1ba693f317be603441e4ed9580ed9a8d7ee17b3dae60fa2ff49bff7 \
-    --hash=sha256:68a352c7f435abb5cb47e2c032dcd1012772ae2bacb6fc8b83b0c1b11874ab3a \
-    --hash=sha256:7b4f8b2b83bd08f7d399025a9a7b323bdbb53d20566f1e0d584689bb92d82f9a \
-    --hash=sha256:7ecd868a086468e1bcf74b91db425c1c2951a9cfcd0592c4c73377b7e42485ae \
-    --hash=sha256:95af97e7b2cecdc89edc0558962a51921bf9c61538597dbec6b7cc48d31e2e13 \
-    --hash=sha256:f8c3bee261b0c8e090f6347490dc6ee2aebfd661eb0f3f6aeae06d992d8ed56f
-    # via -r /tmp/rvc-locks/req-mac.in
+torch==2.10.0 \
+    --hash=sha256:0826ac8e409551e12b2360ac18b4161a838cbd111933e694752f351191331d09 \
+    --hash=sha256:2d16abfce6c92584ceeb00c3b2665d5798424dd9ed235ea69b72e045cd53ae97 \
+    --hash=sha256:339e05502b6c839db40e88720cb700f5a3b50cda332284873e851772d41b2c1e \
+    --hash=sha256:358bd7125cbec6e692d60618a5eec7f55a51b29e3652a849fd42af021d818023 \
+    --hash=sha256:4584ab167995c0479f6821e3dceaf199c8166c811d3adbba5d8eedbbfa6764fd \
+    --hash=sha256:45a1c5057629444aeb1c452c18298fa7f30f2f7aeadd4dc41f9d340980294407 \
+    --hash=sha256:470de4176007c2700735e003a830828a88d27129032a3add07291da07e2a94e8 \
+    --hash=sha256:4db72a4d257c45c3502f11764ee41460a87312fdc3dff47a8957812efe961725 \
+    --hash=sha256:7417ef370d7c3969dd509dae8d5c7daeb945af335ab76dd38358ba30a91251c1 \
+    --hash=sha256:7fbbf409143a4fe0812a40c0b46a436030a7e1d14fe8c5234dfbe44df47f617e \
+    --hash=sha256:840351da59cedb7bcbc51981880050813c19ef6b898a7fecf73a3afc71aff3fe \
+    --hash=sha256:90821a3194b8806d9fa9fdaa9308c1bc73df0c26808274b14129a97c99f35794 \
+    --hash=sha256:b39cafff7229699f9d6e172cac74d85fd71b568268e439e08d9c540e54732a3e \
+    --hash=sha256:c88b1129fd4e14f0f882963c6728315caae35d2f47374d17edeed1edc7697497 \
+    --hash=sha256:f4bea7dc451267c028593751612ad559299589304e68df54ae7672427893ff2c
 tqdm==4.70.1 \
     --hash=sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73 \
     --hash=sha256:cefd0eca11b2a37a3aee776544d4f4ae913f02688135b5556b8788dfa474afc4

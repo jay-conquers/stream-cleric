@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Voice engines bumped to PyTorch 2.10.0 (CVE-2026-24747)
+
+- Branch `claude/audit-torch-2-10`, stacked on `claude/audit-drop-directml` (the DirectML removal). Not merged. Jay merges. Opened for Grok's audit.
+- Every shipped character-voice engine variant now pins PyTorch 2.10.0: CPU/CUDA 12.8 from download.pytorch.org, AMD at 2.10.0+rocm7.2.4 with Triton 3.6.0+rocm7.2.4 from `repo.radeon.com/rocm/manylinux/rocm-rel-7.2.4/`. This remediates CVE-2026-24747 (GHSA-63cw-57p8-fm3p, CVSS 8.8), a `torch.load(weights_only=True)` bypass affecting every PyTorch release up to 2.9.1; the previous pins (2.7.1 CPU/CUDA/Mac, 2.9.1 ROCm) were all in range.
+- All six locks in `helper/rvc/locks/` were regenerated with uv 0.13.16 (`pip compile --generate-hashes --only-binary :all:`, CPython 3.12, per-variant platform/index), with non-torch packages constrained to their previous versions. Only the torch family changed: on Linux cu128 the NVIDIA libraries moved to the versions PyTorch 2.10.0 requires, Triton went 3.3.1 → 3.6.0, and `cuda-bindings`, `cuda-pathfinder`, and `nvidia-nvshmem-cu12` are new torch dependencies. The ROCm torch and Triton wheel hashes were computed from the downloaded files themselves.
+- `src/shared/rvc-release.ts` pins (sha256, bytes, labels, package totals) were updated from the regenerated locks and the wheel files' index sizes. The macOS/Windows "Other pinned packages" totals also correct the `soundfile` wheel size to the platform wheel (the previous totals used the Linux manylinux wheel's size for that one package).
+- The CUDA compute-capability floor (7.5) is unchanged: it was established for the 2.7.1 build, and the 2.10.0 cu128 build arch list was not verified from a citable source in this pass.
+- No real engine install was run in this environment (CI does not install the locks either). The vendored helper's torch API surface is unchanged by the bump to the best of static knowledge. Jay's real-install test pass on his hardware is still owed.
+- Not to undo: do not pin a shipped voice-engine variant below PyTorch 2.10.0 while CVE-2026-24747 is unpatched in that range.
+
 ## 2026-12-15 — Muse — DirectML voice engine removed (audit H2, Jay's decision)
 
 - Branch `claude/audit-drop-directml`, from main at `b976608` (#313). Not merged. Jay merges. Opened for Grok's audit.

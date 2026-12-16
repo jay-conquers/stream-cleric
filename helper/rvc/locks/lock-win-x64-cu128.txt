@@ -1,6 +1,7 @@
 # Hash-pinned character-voice packages for CPython 3.12.
-# Generated 2026-12-15 by uv 0.13.15 (pip compile --generate-hashes --only-binary :all:).
-# Torch 2.7.1 CPU and CUDA 12.8 wheels come from download.pytorch.org.
+# Generated 2026-12-16 by uv 0.13.16 (pip compile --generate-hashes --only-binary :all:).
+# Torch 2.10.0 CPU and CUDA 12.8 wheels come from download.pytorch.org.
+# The 2.10.0 bump remediates CVE-2026-24747 (GHSA-63cw-57p8-fm3p).
 # CI does not install this file. Do not edit the hashes by hand.
 --index-url https://pypi.org/simple
 --extra-index-url https://download.pytorch.org/whl/cu128
@@ -1158,26 +1159,28 @@ tokenizers==0.21.4 \
     --hash=sha256:f23186c40395fc390d27f519679a58023f368a0aad234af145e0f39ad1212732 \
     --hash=sha256:fa23f85fbc9a02ec5c6978da172cdcbac23498c3ca9f3645c5c68740ac007880
     # via transformers
-torch==2.7.1+cu128 \
-    --hash=sha256:01d4745b4289d8a238c1741cae9920241fb1be199108c83002c661fc3e4d60da \
-    --hash=sha256:0b64f7d0a6f2a739ed052ba959f7b67c677028c9566ce51997f9f90fe573ddaa \
-    --hash=sha256:138c66dcd0ed2f07aafba3ed8b7958e2bed893694990e0b4b55b6b2b4a336aa6 \
-    --hash=sha256:268e54db9f0bc2b7b9eb089852d3e592c2dea2facc3db494100c3d3b796549fa \
-    --hash=sha256:2bb8c05d48ba815b316879a18195d53a6472a03e297d971e916753f8e1053d30 \
-    --hash=sha256:3a0954c54fd7cb9f45beab1272dece2a05b0e77023c1da33ba32a7919661260f \
-    --hash=sha256:500ad5b670483f62d4052e41948a3fb19e8c8de65b99f8d418d879cbb15a82d6 \
-    --hash=sha256:5174f02de8ca14df87c8e333c4c39cf3ce93a323c9d470d690301d110a053b3c \
-    --hash=sha256:738ac9b3ad79e62a21256e3d250cee858de955f93f89fab114da8d1919347d06 \
-    --hash=sha256:9560425f9ea1af1791507e8ca70d5b9ecf62fed7ca226a95fcd58d0eb2cca78f \
-    --hash=sha256:9eadb0a49ae383b2d20e059b8614485cf216f3ebd13c4f401daa917e9979254b \
-    --hash=sha256:aca3472608e3c92df5166537595687b53a6c997082478b372427b043dbed98d0 \
-    --hash=sha256:c301dc280458afd95450af794924c98fe07522dd148ff384739b810e3e3179f2 \
-    --hash=sha256:c355db49c218ada70321d5c5c9bb3077312738b99113c8f3723ef596b554a7b9 \
-    --hash=sha256:d56d29a6ad7758ba5173cc2b0c51c93e126e2b0a918e874101dc66545283967f \
-    --hash=sha256:d6c3cba198dc93f93422a8545f48a6697890366e4b9701f54351fc27e2304bd3 \
-    --hash=sha256:e27e5f7e74179fb5d814a0412e5026e4b50c9e0081e9050bc4c28c992a276eb1 \
-    --hash=sha256:f112465fdf42eb1297c6dddda1a8b7f411914428b704e1b8a47870c52e290909
-    # via -r /tmp/rvc-locks/req-cu.in
+torch==2.10.0+cu128 \
+    --hash=sha256:01b216e097b17a5277cfb47c383cdcacf06abeadcb0daca0c76b59e72854c3b6 \
+    --hash=sha256:14d2831b9292c3a9b0d80116451315a08ffe8db745d403d06000bc47165b1f9e \
+    --hash=sha256:1d01ffaebf64715c0f507a39463149cb19e596ff702bd4bcf862601f2881dabc \
+    --hash=sha256:23f58258012bcf1c349cb22af387e33aadca7f83ea617b080e774eb41e4fe8ff \
+    --hash=sha256:3523fda6e2cfab2b04ae09b1424681358e508bb3faa11ceb67004113d5e7acad \
+    --hash=sha256:36368507b56eaa51acbd3c96ac8893bb9a86991ffcd0699fea3a1a74a2b8bdcb \
+    --hash=sha256:37d71feea068776855686a1512058df3f19f6f040a151f055aa746601678744f \
+    --hash=sha256:4d1b0b49c54223c7c04050b49eac141d77b6edbc34aea1dfc74a6fdb661baa8c \
+    --hash=sha256:628e89bd5110ced7debee2a57c69959725b7fbc64eab81a39dd70e46c7e28ba5 \
+    --hash=sha256:6f09cdf2415516be028ae82e6b985bcfc3eac37bc52ab401142689f6224516ca \
+    --hash=sha256:70d89143c956389d4806cb4e5fe0b1129fe0db280e1073288d17fa76c101cba4 \
+    --hash=sha256:777461f50b2daf77e4bdd8e2ad34bdfc5a993bf1bdf2ab9ef39f5edfe4e9c12b \
+    --hash=sha256:7b4bd23ed63de97456fcc81c26fea9f02ee02ce1112111c4dac0d8cfe574b23e \
+    --hash=sha256:7bcba6a7c5f0987a13298b1ca843155dcceceac758fa3c7ccd5c7af4059a1080 \
+    --hash=sha256:85ed7944655ea6fd69377692e9cbfd7bba28d99696ceae79985e7caa99cf0a95 \
+    --hash=sha256:bdbcc703382f948e951c063448c9406bf38ce66c41dd698d9e2733fcf96c037a \
+    --hash=sha256:c42377bc2607e3e1c60da71b792fb507c3938c87fd6edab8b21c59c91473c36d \
+    --hash=sha256:c57017ca29e62271e362fdeee7d20070e254755a5148b30b553d8a10fc83c7ef \
+    --hash=sha256:e186f57ef1de1aa877943259819468fc6f27efb583b4a91f9215ada7b7f4e6cc \
+    --hash=sha256:f1f8b840c64b645a4bc61a393db48effb9c92b2dc26c8373873911f0750d1ea7 \
+    --hash=sha256:fbde8f6a9ec8c76979a0d14df21c10b9e5cab6f0d106a73ca73e2179bc597cae
 tqdm==4.70.1 \
     --hash=sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73 \
     --hash=sha256:cefd0eca11b2a37a3aee776544d4f4ae913f02688135b5556b8788dfa474afc4
