@@ -19,6 +19,13 @@ from rvc_errors import RuntimeNotReady, UnsafeModel
 MAX_PICKLE_BYTES = 500 * 1024 * 1024
 MAX_ZIP_ENTRIES = 65_535
 MAX_OPCODES = 2_000_000
+# Ceiling on the summed declared (uncompressed) sizes of a checkpoint zip's
+# non-pickle entries — the tensor storages the torch loader will materialise. The
+# checkpoint file itself is already refused above MAX_PICKLE_BYTES, and torch
+# writes storage entries uncompressed, so no checkpoint this loader accepts
+# can legitimately declare more storage than the pickle cap. A larger
+# declared total can only come from a crafted archive (audit 06-M2).
+MAX_STORAGE_BYTES = MAX_PICKLE_BYTES
 
 # Names a tensor checkpoint from torch.save uses. Numpy rebuilders are absent.
 # An unknown global is refused. torch.load(weights_only=True) is the second gate.
@@ -131,29 +138,60 @@ _MARK_PUSH = frozenset({"LIST", "DICT", "TUPLE", "FROZENSET"})
 
 def load_weights(path: str | os.PathLike[str]):
     """Return the checkpoint object, or raise UnsafeModel / RuntimeNotReady."""
-    blob = checkpoint_pickle(path)
-    assert_allowed_pickle(blob)
+    # Read the file once. The opcode walk and the torch loader both work on these
+    # bytes, so a file swapped on disk between the walk and the load cannot
+    # smuggle an unwalked checkpoint past the walker (audit 06-L3).
+    blob = _read_checkpoint(path)
+    assert_allowed_pickle(_pickle_from_blob(blob))
     try:
         import torch
     except ImportError as err:
         raise RuntimeNotReady() from err
     try:
-        return torch.load(os.fspath(path), map_location="cpu", weights_only=True)
+        return torch.load(io.BytesIO(blob), map_location="cpu", weights_only=True)
     except Exception as err:
+        # An out-of-memory load is not an unsafe model. Re-raise it untouched
+        # so engine.py's _oom classification can run its CPU fallback instead
+        # of reporting the model as dangerous (audit 05-M1).
+        if _is_oom(err):
+            raise
         raise UnsafeModel() from err
 
 
-def checkpoint_pickle(path: str | os.PathLike[str]) -> bytes:
+def _is_oom(err: BaseException) -> bool:
+    """Mirror engine._oom's recognition, plus the builtin MemoryError.
+
+    Kept in step with engine._oom on purpose: the exception re-raised here is
+    classified there by the same type names and message text. torch surfaces
+    CUDA OOM as torch.cuda.OutOfMemoryError, a RuntimeError subclass whose
+    message carries the wording checked below.
+    """
+    if isinstance(err, MemoryError):
+        return True
+    if type(err).__name__ in {"OutOfMemoryError", "CudaOutOfMemoryError"}:
+        return True
+    text = str(err).lower()
+    return "out of memory" in text or "outofmemory" in text
+
+
+def _read_checkpoint(path: str | os.PathLike[str]) -> bytes:
     file = Path(path)
     size = file.stat().st_size
     if size < 1 or size > MAX_PICKLE_BYTES:
         raise UnsafeModel()
-    blob = file.read_bytes()
+    return file.read_bytes()
+
+
+def _pickle_from_blob(blob: bytes) -> bytes:
     if blob[:4] == b"PK\x03\x04":
         return _zip_pickle(blob)
     if blob[:1] == b"\x80":
         return blob
     raise UnsafeModel()
+
+
+def checkpoint_pickle(path: str | os.PathLike[str]) -> bytes:
+    return _pickle_from_blob(_read_checkpoint(path))
 
 
 def assert_allowed_pickle(blob: bytes) -> None:
@@ -294,12 +332,20 @@ def _zip_pickle(blob: bytes) -> bytes:
         if len(infos) > MAX_ZIP_ENTRIES:
             raise UnsafeModel()
         chosen: zipfile.ZipInfo | None = None
+        storage_bytes = 0
         for info in infos:
             name = info.filename.replace("\\", "/")
             parts = [part for part in name.split("/") if part not in ("", ".")]
             if not parts or any(part == ".." for part in parts):
                 raise UnsafeModel()
             if name != "data.pkl" and not name.endswith("/data.pkl"):
+                # Every other entry is a tensor storage (or small container
+                # metadata). Sum the declared sizes before the load can
+                # materialise them, and refuse an archive whose storages
+                # declare more than any accepted checkpoint can hold.
+                storage_bytes += info.file_size
+                if storage_bytes > MAX_STORAGE_BYTES:
+                    raise UnsafeModel()
                 continue
             if chosen is not None:
                 raise UnsafeModel()

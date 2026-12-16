@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import os
 import pickle
+import struct
 import sys
+import types
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import rvc_safe_load  # noqa: E402
 from rvc_errors import RuntimeNotReady, UnsafeModel  # noqa: E402
-from rvc_safe_load import load_weights  # noqa: E402
+from rvc_safe_load import MAX_STORAGE_BYTES, checkpoint_pickle, load_weights  # noqa: E402
 
 
 def _zip_pth(path: Path, blob: bytes) -> None:
@@ -120,6 +123,147 @@ def test_loader_sources_never_call_pickle_or_unsafe_torch() -> None:
             start = at + len("torch.load")
 
 
+def _install_fake_torch(load_fn):
+    module = types.ModuleType("torch")
+    module.load = load_fn  # type: ignore[attr-defined]
+    previous = sys.modules.get("torch")
+    sys.modules["torch"] = module
+    return previous
+
+
+def _restore_torch(previous) -> None:
+    if previous is None:
+        sys.modules.pop("torch", None)
+    else:
+        sys.modules["torch"] = previous
+
+
+def test_load_oom_is_not_masked_as_unsafe(tmp_path: Path) -> None:
+    target = tmp_path / "oom.pth"
+    _zip_pth(target, pickle.dumps({"sr": 40000}, protocol=4))
+    fake_oom = type("OutOfMemoryError", (RuntimeError,), {})
+
+    def raise_typed_oom(*_args, **_kwargs):
+        raise fake_oom("CUDA out of memory. Tried to allocate 2.00 GiB")
+
+    def raise_wrapped_oom(*_args, **_kwargs):
+        raise RuntimeError("CUDA out of memory: tried to allocate 2.00 GiB")
+
+    def raise_memory_error(*_args, **_kwargs):
+        raise MemoryError()
+
+    def raise_corrupt(*_args, **_kwargs):
+        raise RuntimeError("PytorchStreamReader failed reading zip archive")
+
+    previous = _install_fake_torch(raise_typed_oom)
+    try:
+        for load_fn, expected in (
+            (raise_typed_oom, fake_oom),
+            (raise_wrapped_oom, RuntimeError),
+            (raise_memory_error, MemoryError),
+        ):
+            sys.modules["torch"].load = load_fn  # type: ignore[attr-defined]
+            try:
+                load_weights(target)
+            except UnsafeModel:
+                raise AssertionError("load-time OOM was masked as UnsafeModel") from None
+            except expected:
+                pass
+            else:
+                raise AssertionError("load-time OOM did not surface")
+        sys.modules["torch"].load = raise_corrupt  # type: ignore[attr-defined]
+        try:
+            load_weights(target)
+        except UnsafeModel:
+            pass
+        else:
+            raise AssertionError("a non-OOM load failure was not wrapped as UnsafeModel")
+    finally:
+        _restore_torch(previous)
+
+
+def _zip_with_storage(path: Path, blob: bytes, storage: bytes) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("archive/data.pkl", blob)
+        archive.writestr("archive/data/0", storage)
+
+
+def _declare_entry_size(path: Path, entry: str, declared: int) -> None:
+    """Rewrite one entry's declared uncompressed size in the central directory."""
+    data = bytearray(path.read_bytes())
+    at = 0
+    while True:
+        at = data.find(b"PK\x01\x02", at)
+        if at < 0:
+            raise AssertionError(f"entry {entry} not in central directory")
+        name_len, extra_len, comment_len = struct.unpack_from("<HHH", data, at + 28)
+        name = bytes(data[at + 46 : at + 46 + name_len]).decode()
+        if name == entry:
+            struct.pack_into("<I", data, at + 24, declared)
+            path.write_bytes(bytes(data))
+            return
+        at += 46 + name_len + extra_len + comment_len
+
+
+def test_storage_sizes_are_summed_before_load(tmp_path: Path) -> None:
+    blob = pickle.dumps({"sr": 40000}, protocol=4)
+    over = tmp_path / "over.pth"
+    _zip_with_storage(over, blob, b"x" * 16)
+    _declare_entry_size(over, "archive/data/0", MAX_STORAGE_BYTES + 1)
+    try:
+        checkpoint_pickle(over)
+    except UnsafeModel:
+        pass
+    else:
+        raise AssertionError("storage entries over the ceiling were accepted")
+
+    under = tmp_path / "under.pth"
+    _zip_with_storage(under, blob, b"x" * 16)
+    assert checkpoint_pickle(under) == blob
+    seen: dict[str, object] = {}
+
+    def capture(stream, **kwargs):
+        seen["kwargs"] = kwargs
+        return {"sr": 40000}
+
+    previous = _install_fake_torch(capture)
+    try:
+        assert load_weights(under) == {"sr": 40000}
+    finally:
+        _restore_torch(previous)
+    assert seen["kwargs"] == {"map_location": "cpu", "weights_only": True}
+
+
+def test_load_parses_the_walked_bytes(tmp_path: Path) -> None:
+    target = tmp_path / "swap.pth"
+    _zip_pth(target, pickle.dumps({"sr": 40000}, protocol=4))
+    walked = target.read_bytes()
+    seen: dict[str, object] = {}
+
+    def capture(stream, **_kwargs):
+        if isinstance(stream, (str, os.PathLike)):
+            seen["data"] = Path(stream).read_bytes()
+        else:
+            seen["data"] = stream.read()
+        return {"sr": 40000}
+
+    real_assert = rvc_safe_load.assert_allowed_pickle
+
+    def swap_after_walk(blob: bytes) -> None:
+        real_assert(blob)
+        # The file on disk changes after the walk, before the load.
+        _zip_pth(target, pickle.dumps({"sr": 48000}, protocol=4))
+
+    previous = _install_fake_torch(capture)
+    rvc_safe_load.assert_allowed_pickle = swap_after_walk
+    try:
+        assert load_weights(target) == {"sr": 40000}
+    finally:
+        rvc_safe_load.assert_allowed_pickle = real_assert
+        _restore_torch(previous)
+    assert seen["data"] == walked, "torch.load did not parse the bytes the walker walked"
+
+
 def _main() -> None:
     import tempfile
 
@@ -128,6 +272,14 @@ def _main() -> None:
         test_global_reduce_does_not_run(folder)
         test_stack_global_builtin_is_refused(folder)
         test_plain_dict_is_not_unpickled_with_pickle_load(folder)
+        for name, run in (
+            ("oom", test_load_oom_is_not_masked_as_unsafe),
+            ("storage", test_storage_sizes_are_summed_before_load),
+            ("swap", test_load_parses_the_walked_bytes),
+        ):
+            sub = folder / name
+            sub.mkdir()
+            run(sub)
     test_loader_sources_never_call_pickle_or_unsafe_torch()
     print("safe-load checks passed")
 
