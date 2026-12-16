@@ -12,6 +12,12 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-16 — Grok — #311 merged, character-voice hardening claim cleared
+
+- Jay merged #311 as `7ee0184` ("Harden character voices and keep base models manual"). The WIP row for `cursor/character-voices-hardening-d66b` comes off in this change.
+- Base models stay a folder the user already has. The app does not download or link them. Issue #2506 was still unanswered on 2026-12-16.
+- Not to undo: do not download or link the base models while that issue is unanswered. Do not search, browse, or download character-voice models. Do not unpickle a `.pth` in Node. Do not auto-select the Windows GPU engine. Do not key the Hear it cache by voice id alone. Do not sweep a temp wav a live conversion has registered. The `directml` device-union cleanup stays later.
+
 ## 2026-12-16 — Grok — Main merged into character-voice hardening; review notes finished
 
 - Still `cursor/character-voices-hardening-d66b`, PR #311. Merged `origin/main` at `5988d22` (#312). Not merged into main. Jay merges.

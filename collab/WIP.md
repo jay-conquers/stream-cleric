@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Grok | cursor/character-voices-hardening-d66b | Character-voice hardening: `src/main/tts/rvc-runtime.ts` and the split modules, `src/shared/rvc-release.ts`, `helper/rvc` (DirectML, OOM guard, notices), Speech/Ask import confirm, `docs/tts.md`, README, CHANGELOG, design doc. | PR 7: GPU memory guard, experimental DirectML, MLX and ONNX notes, runtime split, import confirm, duplicate offer type, manual base models, docs and release checklist | 2026-12-16 |
