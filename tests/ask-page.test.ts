@@ -287,9 +287,9 @@ describe("Ask page", () => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
-    expect(page.textContent).toContain("Discard unsaved changes to this character?");
+    expect(page.textContent).toContain("Save changes before leaving?");
     await act(async () => {
-      page.querySelector<HTMLButtonElement>(".modal .ghost")?.click();
+      page.querySelector<HTMLButtonElement>("[data-testid='leave-cancel']")?.click();
     });
     expect(page.querySelector("[data-testid='ask-name']")).not.toBeNull();
 
@@ -384,8 +384,15 @@ describe("Ask page", () => {
     await act(async () => {
       page.querySelector<HTMLButtonElement>("[data-testid='ask-character-hear']")?.click();
     });
+    expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Unsaved changes");
     expect(saves).toHaveLength(0);
     expect(previews.at(-1)).toEqual({ voiceId: "Robot", pitch: 5, voice: "", profileVoice: "Studio", modelPath: "" });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='unsaved-save']")?.click();
+    });
+    expect(saves.at(-1)?.personas[0]?.characterVoice).toBe("Robot");
+    expect(saves.at(-1)?.personas[0]?.characterPitch).toBe(5);
+    expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Saved");
     expect(page.textContent).not.toContain(CHARACTER_VOICE_MISSING_NOTE);
 
     const idle: TtsPanel = {

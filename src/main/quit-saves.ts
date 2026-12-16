@@ -14,6 +14,11 @@ export interface QuitFlushOptions {
    * The caller logs what was still pending; step names only, never contents.
    */
   onTimeout?: () => void;
+  /**
+   * Asked before the drain. False leaves the app open, and a later quit asks again.
+   * The window close path and this quit share one prompt so the user is asked once.
+   */
+  confirm?: () => Promise<boolean>;
 }
 
 /** A save that never settles must not hold the app open past this. */
@@ -31,11 +36,7 @@ export function bindQuitFlush(app: QuitApp, drain: () => Promise<void>, options:
   const timeoutMs = options.timeoutMs ?? QUIT_DRAIN_TIMEOUT_MS;
   let allowing = false;
   let draining = false;
-  app.on("before-quit", (event) => {
-    if (allowing) return;
-    event.preventDefault();
-    if (draining) return;
-    draining = true;
+  const begin = () => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const gaveUp = new Promise<"timeout">((resolve) => {
       timer = setTimeout(() => resolve("timeout"), timeoutMs);
@@ -54,5 +55,29 @@ export function bindQuitFlush(app: QuitApp, drain: () => Promise<void>, options:
       allowing = true;
       app.quit();
     });
+  };
+
+  app.on("before-quit", (event) => {
+    if (allowing) return;
+    event.preventDefault();
+    if (draining) return;
+    draining = true;
+    if (!options.confirm) {
+      begin();
+      return;
+    }
+    void options.confirm().then(
+      (ok) => {
+        if (!ok) {
+          draining = false;
+          return;
+        }
+        begin();
+      },
+      () => {
+        // A prompt that throws must not trap the quit. Drain and leave.
+        begin();
+      },
+    );
   });
 }

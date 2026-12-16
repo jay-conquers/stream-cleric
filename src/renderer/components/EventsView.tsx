@@ -3,6 +3,7 @@ import type { ActionsScreen } from "../../shared/api";
 import type { AlertsFile } from "../../shared/alerts";
 import { EVENTS_PANES, type EventsPane } from "../../shared/desk-tabs";
 import type { RedeemSnapshot } from "../../shared/redeems";
+import { allowAskLeave } from "../ask-leave";
 import { ActionsView } from "./ActionsView";
 import { CheckRow } from "./CheckRow";
 import { EventAlertsView } from "./EventAlertsView";
@@ -65,7 +66,10 @@ export function EventsView({
         items={panes}
         value={shown}
         itemTestId={(id) => `events-pane-${id}`}
-        onChange={onPane}
+        onChange={(id) => {
+          if (id === shown) return;
+          allowAskLeave(() => onPane(id));
+        }}
       />
       {shown === "alerts" && alerts ? (
         <EventAlertsView screen={alerts} missingScopes={missingScopes} onChange={onAlerts} />

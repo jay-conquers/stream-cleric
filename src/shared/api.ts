@@ -107,6 +107,12 @@ export interface StreamClericApi {
    * The call returns once the write is queued. Quit waits for that write to finish.
    */
   flushSettings(patch: SettingsPatch): void;
+  /**
+   * The main process asks this before it lets the window close.
+   * Answer once, after the open page has saved, discarded, or cancelled.
+   */
+  onConfirmClose(listener: () => void): () => void;
+  answerClose(decision: "close" | "stay"): void;
   updateScreen(): Promise<UpdateScreen>;
   updateCheck(): Promise<UpdateScreen>;
   updateDownload(): Promise<UpdateScreen>;
