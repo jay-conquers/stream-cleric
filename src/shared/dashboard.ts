@@ -279,9 +279,14 @@ function knownIds(ids: readonly unknown[]): string[] {
 }
 
 /**
- * Accept the saved `{ order, hidden }` shape. A missing or broken value,
- * and any id the registry no longer knows, falls back to the default:
- * every panel in registry order, none hidden.
+ * Accept the saved `{ order, hidden }` shape. Sanitisation is per field
+ * and per value, deliberately: a field that is missing or not an array
+ * falls back on its own (a non-array `order` to the registry order, a
+ * non-array `hidden` to nothing hidden) without discarding the other
+ * field's valid value, and inside an array each id the registry no
+ * longer knows — and each duplicate — is dropped individually. Only a
+ * value that is not a layout object at all falls back to the whole
+ * default: every panel in registry order, none hidden.
  */
 export function parseDashboardLayout(saved: unknown): DashboardLayoutSettings {
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) return defaultDashboardLayout();
@@ -466,6 +471,24 @@ export interface DashboardSetup {
    * instrument panel back. This is a first-run state, not a permanent nag.
    */
   show: boolean;
+}
+
+/**
+ * The stream titles the setup guide may count, one per platform the
+ * streamer has enabled. A title still sitting on a platform they have
+ * not enabled must not complete the guide's title step: the guide is
+ * about the channels they actually stream to.
+ */
+export function dashboardSetupTitles(
+  enabledIds: readonly string[],
+  titles: { twitch?: string | null; youtube?: string | null; kick?: string | null },
+): string[] {
+  const byPlatform: [string, string | null | undefined][] = [
+    ["twitch", titles.twitch],
+    ["youtube", titles.youtube],
+    ["kick", titles.kick],
+  ];
+  return byPlatform.filter(([id]) => enabledIds.includes(id)).map(([, title]) => title ?? "");
 }
 
 export function dashboardSetup(input: {

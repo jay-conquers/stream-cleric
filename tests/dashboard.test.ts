@@ -7,6 +7,7 @@ import {
   dashboardPanelShown,
   dashboardReadiness,
   dashboardSetup,
+  dashboardSetupTitles,
   defaultDashboardLayout,
   formatDuration,
   platformConnectionLabel,
@@ -439,6 +440,31 @@ describe("first-run setup guide", () => {
     expect(connected.steps.find((step) => step.id === "bot")?.done).toBe(false);
   });
 
+  it("does not let a title on a disabled platform complete the title step", () => {
+    // The view feeds the guide only the enabled platforms' titles: a
+    // stale YouTube title must not count when YouTube is not enabled.
+    const titles = dashboardSetupTitles(["twitch"], {
+      twitch: "",
+      youtube: "Leftover YouTube title",
+      kick: "Leftover Kick title",
+    });
+    expect(titles).toEqual([""]);
+    const setup = dashboardSetup({
+      status: status(),
+      auth: AUTH_OUT,
+      enabledIds: ["twitch"],
+      bot: null,
+      enabledAlertCount: 0,
+      titles,
+    });
+    expect(setup.steps.find((step) => step.id === "title")?.done).toBe(false);
+    // The same title counts once its platform is enabled.
+    expect(dashboardSetupTitles(["twitch", "youtube"], { twitch: "", youtube: "Leftover YouTube title" })).toEqual([
+      "",
+      "Leftover YouTube title",
+    ]);
+  });
+
   it("renders the guide only while the desk is untouched", () => {
     const guide = renderToStaticMarkup(
       createElement(SetupGuide, {
@@ -626,6 +652,30 @@ describe("dashboard layout", () => {
     expect(parseDashboardLayout(undefined)).toEqual(defaultDashboardLayout());
     expect(parseDashboardLayout("tonight")).toEqual(defaultDashboardLayout());
     expect(parseDashboardLayout({ order: "tonight", hidden: 3 })).toEqual(defaultDashboardLayout());
+  });
+
+  it("sanitises a broken field per-value without discarding the other field", () => {
+    // A non-array hidden hides nothing, but the streamer's valid custom
+    // order survives — the bad value must not take the good one with it.
+    const parsed = parseDashboardLayout({ order: ["events", "tonight"], hidden: 3 });
+    expect(parsed).toEqual({ order: ["events", "tonight"], hidden: [] });
+    expect(resolveDashboardOrder(parsed)[0]).toBe("events");
+    // And the mirror image: a broken order falls back alone, a valid
+    // hidden list is kept.
+    expect(parseDashboardLayout({ order: "tonight", hidden: ["events"] })).toEqual({
+      order: DEFAULT_ORDER,
+      hidden: ["events"],
+    });
+  });
+
+  it("drops a bad entry inside an array without dropping its valid neighbours", () => {
+    const parsed = parseDashboardLayout({
+      order: ["events", 3, "tonight"],
+      hidden: ["mod-log", null, "events"],
+    });
+    expect(parsed).toEqual({ order: ["events", "tonight"], hidden: ["mod-log", "events"] });
+    expect(visibleDashboardPanels(parsed)).not.toContain("mod-log");
+    expect(visibleDashboardPanels(parsed)).toContain("tonight");
   });
 
   it("drops saved ids the registry no longer knows, and duplicates", () => {
