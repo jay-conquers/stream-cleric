@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { RvcHelper, type RvcSession } from "../src/main/tts/rvc-helper";
 import { rvcPythonRelative } from "../src/main/tts/rvc-installed";
 import { extractPythonArchive, RvcRuntime, type RvcCommand, type RvcSpawn } from "../src/main/tts/rvc-runtime";
+import { downloadExact } from "../src/main/tts/rvc-install-support";
 import { TtsView } from "../src/renderer/components/TtsView";
 import {
   RVC_BASE_MODEL_LICENSE_TODO,
@@ -298,19 +299,123 @@ describe("character voice runtime install", () => {
     expect(fs.existsSync(path.join(fixture.root, "rvc"))).toBe(false);
   });
 
-  it("restores an engine left in rvc.old and removes a leftover backup", async () => {
+  it("restores an engine left in rvc.old at startup, and view() never does the surgery", async () => {
+    const fixture = makeFixture();
+    const voices = path.join(fixture.root, "voices");
+    const runtime = runtimeFor(fixture, voices);
+    expect(await runtime.install("skip")).toEqual({ ok: true });
+    const engine = path.join(fixture.root, "rvc");
+    const backup = path.join(fixture.root, "rvc.old");
+    fs.cpSync(engine, backup, { recursive: true });
+    // view() is a pure read: it leaves the leftover backup exactly as found.
+    expect(runtime.view().installed).toBe(true);
+    expect(fs.existsSync(backup)).toBe(true);
+    fs.rmSync(backup, { recursive: true, force: true });
+    fs.renameSync(engine, backup);
+    // The interrupted tree is still not installed as far as view() can say,
+    // and view() does not rename it back.
+    expect(runtime.view().installed).toBe(false);
+    expect(fs.existsSync(backup)).toBe(true);
+    expect(fs.existsSync(engine)).toBe(false);
+    // Construction (service startup) performs the recovery instead.
+    const restarted = runtimeFor(fixture, voices);
+    expect(restarted.view().installed).toBe(true);
+    expect(fs.existsSync(path.join(engine, "installed.json"))).toBe(true);
+    expect(fs.existsSync(backup)).toBe(false);
+    // A leftover backup next to a healthy engine is also cleaned at startup.
+    fs.cpSync(engine, backup, { recursive: true });
+    const restartedAgain = runtimeFor(fixture, voices);
+    expect(restartedAgain.view().installed).toBe(true);
+    expect(fs.existsSync(backup)).toBe(false);
+  });
+
+  it("remove sweeps the backup and held base models, and view() stays not-installed", async () => {
     const fixture = makeFixture();
     const runtime = runtimeFor(fixture, path.join(fixture.root, "voices"));
     expect(await runtime.install("skip")).toEqual({ ok: true });
     const engine = path.join(fixture.root, "rvc");
     const backup = path.join(fixture.root, "rvc.old");
-    fs.cpSync(engine, backup, { recursive: true });
-    expect(runtime.view().installed).toBe(true);
-    expect(fs.existsSync(backup)).toBe(false);
-    fs.renameSync(engine, backup);
-    expect(runtime.view().installed).toBe(true);
-    expect(fs.existsSync(path.join(engine, "installed.json"))).toBe(true);
-    expect(fs.existsSync(backup)).toBe(false);
+    const backupStamped = path.join(fixture.root, "rvc.old-12345");
+    const hold = path.join(fixture.root, "rvc-base.hold");
+    const holdStamped = path.join(fixture.root, "rvc-base.hold-12345");
+    for (const dir of [backup, backupStamped, hold, holdStamped]) {
+      fs.cpSync(engine, dir, { recursive: true });
+    }
+    const removed = await runtime.remove();
+    expect(removed).toEqual({ ok: true });
+    for (const dir of [engine, backup, backupStamped, hold, holdStamped]) {
+      expect(fs.existsSync(dir)).toBe(false);
+    }
+    expect(runtime.view().installed).toBe(false);
+  });
+
+  it("closes the helper through the hook before install and remove mutate the tree", async () => {
+    const fixture = makeFixture();
+    const engine = path.join(fixture.root, "rvc");
+    const staging = path.join(fixture.root, "rvc.partial");
+    const seen: string[] = [];
+    const runtime = new RvcRuntime({
+      ...optionsFor(fixture, path.join(fixture.root, "voices")),
+      onBeforeMutate: () => {
+        seen.push(fs.existsSync(engine) ? "close:with-engine" : "close:no-engine");
+        expect(fs.existsSync(staging)).toBe(false);
+      },
+    });
+    expect(await runtime.install("skip")).toEqual({ ok: true });
+    expect(seen).toEqual(["close:no-engine"]);
+    expect(await runtime.remove()).toEqual({ ok: true });
+    expect(seen).toEqual(["close:no-engine", "close:with-engine"]);
+  });
+
+  it("recovers a stranded rvc-base.hold on the next install without downloading the models", async () => {
+    const fixture = makeFixture();
+    const runtime = runtimeFor(fixture, path.join(fixture.root, "voices"));
+    expect(await runtime.install("skip")).toEqual({ ok: true });
+    const folder = path.join(fixture.root, "already");
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, "model.bin"), fixture.weights);
+    expect(await runtime.acceptBaseModels(folder)).toEqual({ ok: true });
+    expect(runtime.view().baseModels).toBe("ready");
+    // Simulate a repair dying after the base models were held aside and
+    // the engine tree was lost: the hold is the only copy left.
+    const engine = path.join(fixture.root, "rvc");
+    const hold = path.join(fixture.root, "rvc-base.hold");
+    fs.renameSync(path.join(engine, "base-models"), hold);
+    fs.rmSync(engine, { recursive: true, force: true });
+    const restarted = runtimeFor(fixture, path.join(fixture.root, "voices"));
+    expect(restarted.view().installed).toBe(false);
+    expect(await restarted.install("download")).toEqual({ ok: true });
+    const recovered = path.join(engine, "base-models", "hubert", "model.bin");
+    expect(fs.readFileSync(recovered).equals(fixture.weights)).toBe(true);
+    expect(restarted.view().baseModels).toBe("ready");
+    expect(fs.existsSync(hold)).toBe(false);
+  });
+
+  it("sizes the free-space check from the selected GPU plan, not the CPU plan", async () => {
+    const fixture = makeFixture();
+    fs.writeFileSync(path.join(fixture.root, "lock-linux-x64-cu128.txt"), "# test lock\n");
+    let fetched = 0;
+    let free = Number.POSITIVE_INFINITY;
+    const gpuRuntime = new RvcRuntime({
+      ...optionsFor(fixture, path.join(fixture.root, "voices")),
+      hardware: hw("linux", "x64", true, false),
+      freeBytes: () => free,
+      fetchImpl: (async (url: string) => {
+        fetched += 1;
+        return fixture.fetch(url);
+      }) as typeof fetch,
+    });
+    const gpuPlanBytes = (gpuRuntime.view().plan ?? []).reduce((sum, row) => sum + row.bytes, 0);
+    const cpuPlanBytes = (runtimeFor(fixture, path.join(fixture.root, "voices")).view().plan ?? []).reduce((sum, row) => sum + row.bytes, 0);
+    expect(gpuPlanBytes).toBeGreaterThan(cpuPlanBytes);
+    // More than the old 1.5x download-bytes requirement for this plan,
+    // less than the installed-size requirement for a GPU tree.
+    free = Math.ceil(gpuPlanBytes * 2);
+    const result = await gpuRuntime.install("download");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toMatch(/Not enough free space/);
+    expect(fetched).toBe(0);
+    expect(fs.existsSync(path.join(fixture.root, "rvc"))).toBe(false);
   });
 
   it("asks for repair when a base model changes and re-hashes it", async () => {
@@ -365,6 +470,28 @@ describe("character voice runtime install", () => {
     expect(escaped.ok).toBe(false);
     expect(fs.existsSync(path.join(root, "no"))).toBe(false);
     expect(fs.existsSync(path.join(root, "outside"))).toBe(false);
+  });
+});
+
+describe("pinned download", () => {
+  it("aborts as soon as the body exceeds the pinned size and leaves no file behind", async () => {
+    const root = tempDir();
+    const dest = path.join(root, "python.tar.gz");
+    const body = Buffer.from("weights");
+    const fetchImpl = (async () => new Response(new Uint8Array(body))) as typeof fetch;
+    const result = await downloadExact(
+      "https://example.test/python.tar.gz",
+      dest,
+      sha256(body),
+      body.length - 1,
+      fetchImpl,
+      new AbortController().signal,
+      () => undefined,
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe("size");
+    expect(fs.existsSync(dest)).toBe(false);
+    expect(fs.existsSync(`${dest}.partial`)).toBe(false);
   });
 });
 

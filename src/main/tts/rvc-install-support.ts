@@ -74,10 +74,11 @@ export async function downloadExact(
   url: string,
   dest: string,
   expected: string,
+  expectedBytes: number,
   fetchImpl: typeof fetch,
   signal: AbortSignal,
   onProgress: (received: number, total: number) => void,
-): Promise<{ ok: true } | { ok: false; code: "offline" | "checksum" | "cancel" | "disk"; message: string }> {
+): Promise<{ ok: true } | { ok: false; code: "offline" | "checksum" | "cancel" | "disk" | "size"; message: string }> {
   const partial = `${dest}.partial`;
   await fs.promises.rm(partial, { force: true });
   fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -90,6 +91,7 @@ export async function downloadExact(
     const hash = createHash("sha256");
     const reader = response.body.getReader();
     let received = 0;
+    let oversize = false;
     for (;;) {
       if (signal.aborted) return { ok: false, code: "cancel", message: CANCELLED };
       const step = await reader.read();
@@ -97,7 +99,18 @@ export async function downloadExact(
       hash.update(step.value);
       await handle.write(step.value);
       received += step.value.length;
+      if (received > expectedBytes) {
+        oversize = true;
+        break;
+      }
       onProgress(received, total);
+    }
+    if (oversize) {
+      await reader.cancel().catch(() => undefined);
+      await handle.close();
+      handle = null;
+      await fs.promises.rm(partial, { force: true });
+      return { ok: false, code: "size", message: OVERSIZE };
     }
     await handle.close();
     handle = null;
@@ -241,6 +254,7 @@ function readKfdNodes(): string[] {
 export const DISK_FULL = "The disk is full. Nothing was installed.";
 const OFFLINE = "Could not download the voice engine. Check the connection and try again. Nothing was installed.";
 const CHECKSUM = "The download did not match the pinned checksum. Nothing was installed.";
+const OVERSIZE = "The download was larger than its pinned size. Nothing was installed.";
 const CANCELLED = "The install was cancelled. Nothing was installed.";
 
 class InstallStop extends Error {
