@@ -195,6 +195,7 @@ export class KickApi {
         ...(input.body ? { "Content-Type": "application/json" } : {}),
       },
       body: input.body ? JSON.stringify(input.body) : undefined,
+      signal: AbortSignal.timeout(15_000),
     });
     const json = await readBody(response);
     if (!response.ok) throw new KickHttpError(kickFailure(json, response.status), response.status);

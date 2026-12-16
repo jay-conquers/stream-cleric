@@ -401,6 +401,7 @@ export class YoutubeDataApi {
           ...(body === undefined ? {} : { "Content-Type": "application/json" }),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
       });
     } catch (err) {
       throw new YoutubeApiError(0, redact(err instanceof Error ? err.message : "network"));

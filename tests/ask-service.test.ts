@@ -254,6 +254,76 @@ describe("ask desk", () => {
     expect(waiters).toHaveLength(5);
   });
 
+  it("refunds the asker when the full-speech-list fallback post fails", async () => {
+    const waiters: Array<(result: AskFetchResult) => void> = [];
+    const spoken: string[] = [];
+    const attempts: string[] = [];
+    const box = await profile(tmp(), { pendingCap: 2, userCooldownMs: 120_000 }, {
+      speech: {
+        speak(clips, onDone) {
+          spoken.push(...clips.map((clip) => clip.spoken));
+          if (clips.every((clip) => clip.spoken.includes(" asks, "))) onDone();
+        },
+      },
+      chat: {
+        post: async (text) => {
+          attempts.push(text);
+          throw new Error("The platform connection is down.");
+        },
+      },
+      fetchCompletion: () => new Promise((resolve) => waiters.push(resolve)),
+    });
+    const send = (user: string, text: string) => box.service.offer(line(user, `!ask ${text}`));
+    await send("ann", "one");
+    await send("ben", "two");
+    waiters[0]?.({ status: 200, json: answerBody("answer-one"), timedOut: false });
+    waiters[1]?.({ status: 200, json: answerBody("answer-two"), timedOut: false });
+    await box.service.flush();
+    await send("cy", "three");
+    await send("dee", "four");
+    expect(waiters).toHaveLength(4);
+    waiters[2]?.({ status: 200, json: answerBody("answer-three"), timedOut: false });
+    await box.service.flush();
+    waiters[3]?.({ status: 200, json: answerBody("answer-four"), timedOut: false });
+    await box.service.flush();
+    expect(attempts).toContain("answer-four");
+    expect(spoken.join(" ")).not.toContain("answer-four");
+    await send("dee", "five");
+    expect(waiters).toHaveLength(5);
+  });
+
+  it("keeps the asker's cooldown when the full-speech-list fallback post lands", async () => {
+    const waiters: Array<(result: AskFetchResult) => void> = [];
+    const spoken: string[] = [];
+    const box = await profile(tmp(), { pendingCap: 2, userCooldownMs: 120_000 }, {
+      speech: {
+        speak(clips, onDone) {
+          spoken.push(...clips.map((clip) => clip.spoken));
+          if (clips.every((clip) => clip.spoken.includes(" asks, "))) onDone();
+        },
+      },
+      fetchCompletion: () => new Promise((resolve) => waiters.push(resolve)),
+    });
+    const send = (user: string, text: string) => box.service.offer(line(user, `!ask ${text}`));
+    await send("ann", "one");
+    await send("ben", "two");
+    waiters[0]?.({ status: 200, json: answerBody("answer-one"), timedOut: false });
+    waiters[1]?.({ status: 200, json: answerBody("answer-two"), timedOut: false });
+    await box.service.flush();
+    await send("cy", "three");
+    await send("dee", "four");
+    expect(waiters).toHaveLength(4);
+    waiters[2]?.({ status: 200, json: answerBody("answer-three"), timedOut: false });
+    await box.service.flush();
+    waiters[3]?.({ status: 200, json: answerBody("answer-four"), timedOut: false });
+    await box.service.flush();
+    expect(box.posts).toContain("answer-four");
+    await send("dee", "five");
+    expect(waiters).toHaveLength(4);
+    await send("eve", "six");
+    expect(waiters).toHaveLength(5);
+  });
+
   it("refunds the asker when a full speech list has no text to post", async () => {
     const waiters: Array<(result: AskFetchResult) => void> = [];
     const spoken: string[] = [];
@@ -319,6 +389,43 @@ describe("ask desk", () => {
     expect(box.calls).toHaveLength(calls + 1);
   });
 
+  it("refunds the asker when a stale answer's fallback post fails", async () => {
+    const spoken: string[] = [];
+    const dones: Array<() => void> = [];
+    const attempts: string[] = [];
+    const box = await profile(tmp(), { userCooldownMs: 120_000 }, {
+      speech: {
+        speak(clips, onDone) {
+          spoken.push(...clips.map((clip) => clip.spoken));
+          dones.push(onDone);
+        },
+      },
+      chat: {
+        post: async (text) => {
+          attempts.push(text);
+          throw new Error("The platform connection is down.");
+        },
+      },
+    });
+    await box.service.offer(line("ada", "!ask first"));
+    await box.service.flush();
+    dones[0]?.();
+    await box.service.flush();
+    await box.service.offer(line("bea", "!ask second"));
+    await box.service.flush();
+    expect(spoken.join(" ")).toContain("dragon");
+    const spokenBefore = spoken.length;
+    box.at(Date.parse("2026-06-15T12:00:00.000Z") + ASK_SPEAK_FRESH_MS + 1_000);
+    dones[1]?.();
+    await box.service.flush();
+    expect(attempts).toEqual(["The dragon is east."]);
+    expect(spoken).toHaveLength(spokenBefore);
+    const calls = box.calls.length;
+    await box.service.offer(line("bea", "!ask again"));
+    await box.service.flush();
+    expect(box.calls).toHaveLength(calls + 1);
+  });
+
   it("refunds the asker when a stale answer has no text to post", async () => {
     const spoken: string[] = [];
     const dones: Array<() => void> = [];
@@ -347,6 +454,52 @@ describe("ask desk", () => {
     await box.service.offer(line("bea", "!ask again"));
     await box.service.flush();
     expect(box.calls).toHaveLength(calls + 1);
+  });
+
+  it("survives a speech failure inside the async pump instead of leaking an unhandled rejection", async () => {
+    const spoken: string[] = [];
+    const box = await profile(tmp(), {}, {
+      speech: {
+        speak(clips, onDone) {
+          if (clips.some((clip) => clip.spoken.includes("dragon"))) throw new Error("The speech queue is down.");
+          spoken.push(...clips.map((clip) => clip.spoken));
+          onDone();
+        },
+      },
+    });
+    await box.service.offer(line("ada", "!ask first"));
+    await box.service.flush();
+    expect(box.calls).toHaveLength(1);
+    // The answer clip never landed: the pump failure was contained by the
+    // completion path, not leaked, and the service still answers.
+    expect(spoken.join(" ")).not.toContain("dragon");
+    await box.service.offer(line("bea", "!ask second"));
+    await box.service.flush();
+    expect(box.calls).toHaveLength(2);
+  });
+
+  it("does not leak an unhandled rejection when the failure path itself throws", async () => {
+    // The provider throws, so the service falls back to speaking the
+    // canned error line — and that speak throws too. `begin` runs the
+    // completion without awaiting it, so without a catch in the
+    // completion path this rejection is unhandled (Vitest fails this
+    // file on unhandled errors).
+    const box = await profile(tmp(), {}, {
+      fetchCompletion: async () => {
+        throw new Error("The provider connection is down.");
+      },
+      speech: {
+        speak(clips, onDone) {
+          if (clips.some((clip) => clip.spoken.includes("Something went wrong."))) throw new Error("The speech queue is down.");
+          onDone();
+        },
+      },
+    });
+    await box.service.offer(line("ada", "!ask first"));
+    await box.service.flush();
+    await box.service.offer(line("bea", "!ask second"));
+    await box.service.flush();
+    expect(box.service.screen().profiles).toHaveLength(1);
   });
 
   it("says no key is saved when a question is asked without one", async () => {

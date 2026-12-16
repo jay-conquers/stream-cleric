@@ -396,6 +396,10 @@ export class AskService {
     this.inflight += 1;
     try {
       await this.finish(profile, pending, question, started);
+    } catch {
+      // `begin` fires this without awaiting it. A failure anywhere in the
+      // finish path — including the now-async `pump()` a successful answer
+      // ends in — must not surface as an unhandled rejection.
     } finally {
       this.inflight -= 1;
     }
@@ -604,7 +608,7 @@ export class AskService {
     });
   }
 
-  private succeed(profile: AskProfile, pending: AskPending, question: string, answer: string, usage: ProviderUsage, started: number): void {
+  private async succeed(profile: AskProfile, pending: AskPending, question: string, answer: string, usage: ProviderUsage, started: number): Promise<void> {
     const noted = noteSpend(this.memory, profile, usage);
     this.memory = noted.memory;
     const delivered = this.fallbackText(profile, pending, answer) !== "";
@@ -628,14 +632,20 @@ export class AskService {
     });
     if (released.speechFull) {
       this.introAhead.delete(pending.id);
-      if (delivered) this.postFallback(profile, pending, answer);
+      if (delivered) {
+        // The cooldown was kept on the plan to post. If the post itself
+        // fails, the answer never arrived, so refund it like the
+        // not-delivered branch does.
+        const posted = await this.postFallback(profile, pending, answer);
+        if (!posted) this.memory = refundAskUser(this.memory, profile.id, pending.userKey);
+      }
       return;
     }
     if (profile.output === "chat") {
       this.postPlan(profile, pending, answer);
       return;
     }
-    this.pump();
+    await this.pump();
   }
 
   private fail(profile: AskProfile, pending: AskPending, question: string, outcome: ProviderOutcome, started: number): void {
@@ -666,16 +676,20 @@ export class AskService {
     return chat?.post && chat.text ? chat.text : "";
   }
 
-  /** Posts an answer that cannot be spoken fresh. False means nothing was sent. */
-  private postFallback(profile: AskProfile, pending: AskPending, answer: string): boolean {
+  /** Posts an answer that cannot be spoken fresh. False means nothing was sent, or the post failed. */
+  private async postFallback(profile: AskProfile, pending: AskPending, answer: string): Promise<boolean> {
     const text = this.fallbackText(profile, pending, answer);
     if (!text) return false;
     this.rememberEcho(text);
-    void this.deps.chat.post(text, pending.platform).catch(() => undefined);
-    return true;
+    try {
+      await this.deps.chat.post(text, pending.platform);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
-  private pump(): void {
+  private async pump(): Promise<void> {
     if (this.busy) return;
     const next = [...this.memory.ready].sort((a, b) => a.at - b.at)[0];
     if (!next) return;
@@ -686,10 +700,10 @@ export class AskService {
     if (!item || !profile) return;
     if (this.deps.now() - item.at > ASK_SPEAK_FRESH_MS) {
       this.introAhead.delete(item.id);
-      if (!this.postFallback(profile, item, item.answer)) {
+      if (!(await this.postFallback(profile, item, item.answer))) {
         this.memory = refundAskUser(this.memory, profile.id, item.userKey);
       }
-      this.pump();
+      await this.pump();
       return;
     }
     const plan = planOutput(profile, this.planInput(profile, item, item.answer));
@@ -711,11 +725,15 @@ export class AskService {
   }
 
   private pumpSoon(): void {
+    // Fire-and-forget from the speech callbacks. The tail's rejection
+    // handler is the catch: a rejecting async pump is swallowed here so
+    // it cannot become an unhandled rejection, and later gate work
+    // chained on the tail still runs.
     const run = this.tail.then(() => this.pump());
     this.tail = run.then(() => undefined, () => undefined);
   }
 
-  private afterGate(task: () => void): Promise<void> {
+  private afterGate(task: () => void | Promise<void>): Promise<void> {
     const run = this.tail.then(() => task());
     this.tail = run.then(() => undefined, () => undefined);
     return run;
