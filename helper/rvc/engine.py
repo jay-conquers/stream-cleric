@@ -50,7 +50,6 @@ class RvcEngine:
         self._hubert = None
         self._runtime = _Runtime("cpu")
         self._fell_back = False
-        self._niced = False
 
     def start(self) -> None:
         os.environ["HF_HUB_OFFLINE"] = "1"
@@ -63,8 +62,7 @@ class RvcEngine:
         except ImportError as err:
             raise RuntimeError("torch missing") from err
         self.torch_version = str(torch.__version__)
-        cores = os.cpu_count() or 1
-        torch.set_num_threads(max(1, cores // 3))
+        torch.set_num_threads(_thread_cap())
         try:
             torch.set_num_interop_threads(1)
         except RuntimeError:
@@ -87,8 +85,6 @@ class RvcEngine:
         self.report_device = chosen
         self.torch_device = "cuda:0" if chosen.startswith("rocm") or chosen.startswith("cuda") else chosen
         self._runtime = _Runtime(self.torch_device)
-        if self.torch_device == "cpu":
-            self._nice()
 
     def inspect(self, model: str, index: str) -> dict[str, Any]:
         described = _describe(load_weights(model))
@@ -248,7 +244,6 @@ class RvcEngine:
         self._voices.clear()
         self._hubert = None
         self._fell_back = True
-        self._nice()
         try:
             import torch
 
@@ -257,23 +252,17 @@ class RvcEngine:
         except Exception:
             return
 
-    def _nice(self) -> None:
-        if self._niced:
-            return
-        self._niced = True
-        try:
-            os.nice(10)
-        except (AttributeError, OSError):
-            pass
-        if os.name != "nt":
-            return
-        try:
-            import ctypes
 
-            handle = ctypes.windll.kernel32.GetCurrentProcess()
-            ctypes.windll.kernel32.SetPriorityClass(handle, 0x00004000)
-        except Exception:
-            return
+def _thread_cap() -> int:
+    raw = os.environ.get("OMP_NUM_THREADS", "")
+    try:
+        chosen = int(raw)
+    except ValueError:
+        chosen = 0
+    if chosen >= 1:
+        return chosen
+    cores = os.cpu_count() or 1
+    return max(1, cores // 3)
 
 
 def _pick(prefer: str, cuda: bool, rocm: bool, mps: bool) -> str | None:

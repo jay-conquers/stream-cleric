@@ -10,6 +10,32 @@ import { loadTtsSettings, saveTtsSettings, ttsSettingsPath } from "./settings-fi
 import { PiperPool } from "./piper-pool";
 import { synthesizeLine, type SpeechProducer } from "./speak";
 
+/** Hear it keeps this many results. A live line is never stored. */
+const PREVIEW_CACHE_MAX = 8;
+
+interface PreviewHit {
+  key: string;
+  wav: Buffer;
+  engine: SpeechProducer;
+  applied: boolean;
+  note: string | null;
+  code?: string;
+  voiceId: string;
+}
+
+interface PreparedReady {
+  ok: true;
+  wav: Buffer;
+  engine: SpeechProducer;
+  applied: boolean;
+  note: string | null;
+  code?: string;
+  voiceId: string;
+  settings: BuiltinTtsSettings;
+}
+
+type PreparedLine = PreparedReady | { ok: false; error: string; settings: BuiltinTtsSettings };
+
 export interface CharacterVoiceRequest {
   voiceId: string;
   pitch: number;
@@ -23,7 +49,8 @@ export type CharacterVoiceOutcome =
 /** Injectable stand-in for the voice engine. Tests pass this. Speech does not spawn Python itself. */
 export interface CharacterVoiceBridge {
   convert(wav: Buffer, request: CharacterVoiceRequest): Promise<CharacterVoiceOutcome>;
-  warm?(): void;
+  /** Start the helper. A voice id also asks for that voice's inspection to be cached. */
+  warm?(voiceId?: string): void;
   /** False while the helper process is still starting. */
   ready?(): boolean;
 }
@@ -45,6 +72,10 @@ export class BuiltinSpeech {
   private speakError = "";
   private characterNotice = "";
   private speechLockHeld = false;
+  /** True after the current line's audio exists and before playback ends. Later offers can prepare the next line. */
+  private readyToPrefetch = false;
+  private readonly preparing = new Map<string, Promise<PreparedLine>>();
+  private readonly previewCache: PreviewHit[] = [];
   private readonly voices = new PiperPool();
 
   constructor(
@@ -104,7 +135,7 @@ export class BuiltinSpeech {
     return this.characterNotice;
   }
 
-  offer(input: { platform: string; user: string; text: string; exempt?: boolean; alert?: boolean; withAlert?: boolean; onDone?: () => void; character?: SpokenLine["character"] }): { ok: true } | { ok: false; error: string } {
+  offer(input: { platform: string; user: string; text: string; exempt?: boolean; alert?: boolean; withAlert?: boolean; onDone?: () => void; character?: SpokenLine["character"]; preview?: boolean }): { ok: true } | { ok: false; error: string } {
     const result = this.queue.offer(input, this.now());
     if (!result.ok) return { ok: false, error: result.reason };
     this.warmFor(input.character);
@@ -113,7 +144,7 @@ export class BuiltinSpeech {
   }
 
   /** Speak Ask clips on this queue. Volume, gain, voice, and card position apply to these clips only. */
-  speakDirect(lines: Array<{ platform: string; user: string; text: string; display: string; ask?: SpokenLine["ask"] }>): string[] {
+  speakDirect(lines: Array<{ platform: string; user: string; text: string; display: string; ask?: SpokenLine["ask"]; preview?: boolean }>): string[] {
     this.warmQueued(lines);
     const ids = lines.filter((line) => line.text.trim()).map((line) => this.queue.offerRaw(line, this.now()));
     this.kick();
@@ -124,7 +155,11 @@ export class BuiltinSpeech {
     const current = this.queue.speaking();
     const notify = current?.ask?.onDone;
     const done = current?.onDone;
-    if (current) current.onDone = undefined;
+    if (current) {
+      current.onDone = undefined;
+      this.preparing.delete(current.id);
+    }
+    this.readyToPrefetch = false;
     this.speakingId = "";
     this.releaseSpeechLock();
     this.queue.skip();
@@ -136,6 +171,8 @@ export class BuiltinSpeech {
   clear(): void {
     const dones = this.queue.claimAskDones();
     const lineDones = this.queue.claimLineDones();
+    this.preparing.clear();
+    this.readyToPrefetch = false;
     this.speakingId = "";
     this.releaseSpeechLock();
     this.queue.clear();
@@ -178,7 +215,10 @@ export class BuiltinSpeech {
 
   private kick(): void {
     const line = this.queue.speaking();
-    if (!line || line.id === this.speakingId) return;
+    if (!line || line.id === this.speakingId) {
+      if (this.readyToPrefetch) this.prefetchNext();
+      return;
+    }
     this.speakingId = line.id;
     void this.speak(line);
   }
@@ -222,6 +262,8 @@ export class BuiltinSpeech {
   private release(line: SpokenLine, ok: boolean, failure = ""): void {
     const notify = line.ask?.onDone;
     const done = line.onDone;
+    this.readyToPrefetch = false;
+    this.preparing.delete(line.id);
     this.speakingId = "";
     this.queue.finished(line.id, ok, failure);
     this.releaseSpeechLock();
@@ -263,11 +305,11 @@ export class BuiltinSpeech {
     this.lock?.release();
   }
 
-  /** Start the helper when this line will use a character voice. A preview passes its own choice. */
+  /** Start the helper, and cache this voice's inspection, when the line is queued. */
   private warmFor(character?: SpokenLine["character"]): void {
     const id = normalizeCharacterVoiceId(character ? character.voiceId : this.settings.characterVoice);
     if (!id) return;
-    this.bridge?.warm?.();
+    this.bridge?.warm?.(id);
   }
 
   private dropStarting(): void {
@@ -275,66 +317,111 @@ export class BuiltinSpeech {
   }
 
   /**
-   * Convert after the base wav exists. Any error, throw, or timeout plays that
-   * wav and leaves the reason on the panel. The log gets the code and the voice id.
+   * Make the wav before taking the playback lock, and keep the result if this
+   * line is only being prepared while another line plays.
    */
-  private async applyCharacter(lineId: string, wav: Buffer, voiceId: string, pitch: number, indexRate: number): Promise<{ wav: Buffer; applied: boolean }> {
-    if (!voiceId || !this.bridge) return { wav, applied: false };
-    if (this.bridge.ready && !this.bridge.ready()) this.characterNotice = CHARACTER_STARTING_NOTE;
+  private prepare(line: SpokenLine): Promise<PreparedLine> {
+    const existing = this.preparing.get(line.id);
+    if (existing) return existing;
+    const job = this.build(line);
+    this.preparing.set(line.id, job);
+    return job;
+  }
+
+  private prefetchNext(): void {
+    const next = this.queue.next();
+    if (!next || next.id === this.speakingId) return;
+    void this.prepare(next);
+  }
+
+  private async build(line: SpokenLine): Promise<PreparedLine> {
+    const settings = this.clipSettings(line);
+    const voiceId = normalizeCharacterVoiceId(line.character ? line.character.voiceId : settings.characterVoice);
+    const pitch = normalizeCharacterPitch(line.character ? line.character.pitch : settings.characterPitch);
+    const key = line.preview ? previewKey(line, settings, voiceId, pitch) : "";
+    if (key) {
+      const hit = this.takePreview(key);
+      if (hit) return { ok: true, ...hit, settings };
+    }
+    let result: Awaited<ReturnType<typeof this.synthesize>>;
+    try {
+      result = await this.synthesize(line.text, settings, this.voices);
+    } catch {
+      return { ok: false, error: "Speech could not play that line.", settings };
+    }
+    if ("error" in result) return { ok: false, error: result.error, settings };
+    const spoken = await this.applyCharacter(line.id, result.wav, voiceId, pitch, settings.characterIndexRate);
+    if (key && spoken.wav.length > 0 && (voiceId === "" || spoken.applied)) {
+      this.rememberPreview({ key, wav: spoken.wav, engine: result.engine, applied: spoken.applied, note: spoken.note, code: spoken.code, voiceId });
+    }
+    return { ok: true, wav: spoken.wav, engine: result.engine, applied: spoken.applied, note: spoken.note, code: spoken.code, voiceId, settings };
+  }
+
+  /**
+   * Convert after the base wav exists. Any error, throw, or timeout keeps that
+   * wav. The panel note is applied when the line plays, so a prepared line
+   * does not overwrite the one the listener is hearing.
+   */
+  private async applyCharacter(lineId: string, wav: Buffer, voiceId: string, pitch: number, indexRate: number): Promise<{ wav: Buffer; applied: boolean; note: string | null; code?: string }> {
+    if (!voiceId || !this.bridge) return { wav, applied: false, note: null };
+    if (this.speakingId === lineId && this.bridge.ready && !this.bridge.ready()) this.characterNotice = CHARACTER_STARTING_NOTE;
     let outcome: CharacterVoiceOutcome;
     try {
       outcome = await this.bridge.convert(wav, { voiceId, pitch, indexRate: normalizeCharacterIndexRate(indexRate) });
     } catch {
       outcome = { error: CHARACTER_ENGINE_FAILED, code: "internal" };
     }
-    if (this.speakingId !== lineId) return { wav, applied: false };
     if ("wav" in outcome && outcome.wav.length > 0) {
-      this.characterNotice = outcome.note ? panelNote(outcome.note) : "";
-      if (outcome.note) this.log?.info("speech character voice", { code: outcome.code ?? "oom", voiceId, characterApplied: true });
-      return { wav: outcome.wav, applied: true };
+      return { wav: outcome.wav, applied: true, note: outcome.note ? panelNote(outcome.note) : "", code: outcome.code };
     }
     const failure = "error" in outcome ? outcome : { error: CHARACTER_ENGINE_FAILED, code: "internal" };
-    this.characterNotice = panelNote(failure.error);
-    this.log?.info("speech character voice", { code: failure.code, voiceId, characterApplied: false });
-    return { wav, applied: false };
+    return { wav, applied: false, note: panelNote(failure.error), code: failure.code };
   }
 
   private async speak(line: SpokenLine): Promise<void> {
-    if (!line.withAlert && this.lock) {
-      await this.lock.acquire("speech");
-      if (this.speakingId !== line.id) {
-        this.lock.release();
-        return;
-      }
-      this.speechLockHeld = true;
-    }
-    const settings = this.clipSettings(line);
-    let result: Awaited<ReturnType<typeof this.synthesize>>;
-    try {
-      result = await this.synthesize(line.text, settings, this.voices);
-    } catch {
-      if (this.speakingId !== line.id) return;
-      this.speakError = "Speech could not play that line.";
-      this.release(line, false, this.speakError);
-      return;
-    }
-    if (this.speakingId !== line.id) return;
-    if ("error" in result) {
-      this.speakError = result.error;
-      this.log?.error("speech line failed", { engine: settings.engine, detail: result.error.slice(0, 200) });
-      this.release(line, false, result.error);
-      return;
-    }
-    this.speakError = "";
-    const voiceId = normalizeCharacterVoiceId(line.character ? line.character.voiceId : settings.characterVoice);
-    const pitch = normalizeCharacterPitch(line.character ? line.character.pitch : settings.characterPitch);
-    const spoken = await this.applyCharacter(line.id, result.wav, voiceId, pitch, settings.characterIndexRate);
+    const prepared = await this.prepare(line);
     if (this.speakingId !== line.id) {
       this.dropStarting();
       return;
     }
-    this.log?.info("speech line", { engine: result.engine satisfies SpeechProducer, characterApplied: spoken.applied });
-    this.playback.holdWav(line.id, spoken.wav);
+    if (!prepared.ok) {
+      this.speakError = prepared.error;
+      this.log?.error("speech line failed", { engine: prepared.settings.engine, detail: prepared.error.slice(0, 200) });
+      this.release(line, false, prepared.error);
+      return;
+    }
+    this.readyToPrefetch = true;
+    this.prefetchNext();
+    if (!line.withAlert && this.lock) {
+      await this.lock.acquire("speech");
+      if (this.speakingId !== line.id) {
+        this.lock.release();
+        this.dropStarting();
+        return;
+      }
+      this.speechLockHeld = true;
+    }
+    if (this.speakingId !== line.id) {
+      this.dropStarting();
+      return;
+    }
+    this.present(line, prepared);
+  }
+
+  /** The playback lock is already held, or this line belongs to the alert that holds it. */
+  private present(line: SpokenLine, prepared: PreparedReady): void {
+    const settings = prepared.settings;
+    this.speakError = "";
+    if (prepared.note !== null) this.characterNotice = prepared.note;
+    if (prepared.voiceId && prepared.note !== null && (prepared.note !== "" || !prepared.applied)) {
+      this.log?.info("speech character voice", {
+        code: prepared.code ?? (prepared.applied ? "oom" : "internal"),
+        voiceId: prepared.voiceId,
+        characterApplied: prepared.applied,
+      });
+    }
+    this.log?.info("speech line", { engine: prepared.engine satisfies SpeechProducer, characterApplied: prepared.applied });
+    this.playback.holdWav(line.id, prepared.wav);
     const rev = Date.now();
     this.playback.broadcast({ type: "tts-font", id: settings.cardFontId, rev });
     const card = { ...layoutFor(settings), rev };
@@ -349,11 +436,46 @@ export class BuiltinSpeech {
       withAlert: line.withAlert === true,
       card: line.withAlert ? { ...card, show: false } : card,
     });
-    if (settings.outputDeviceId) this.playback.playLocal(settings.outputDeviceId, spoken.wav);
+    if (settings.outputDeviceId) this.playback.playLocal(settings.outputDeviceId, prepared.wav);
     const timer = setTimeout(() => this.done(line.id), settings.maxPlaySec * 1000);
     timer.unref?.();
     if (this.playback.overlayCount() === 0 && !settings.outputDeviceId) this.release(line, true);
   }
+
+  private takePreview(key: string): Omit<PreviewHit, "key"> | null {
+    const index = this.previewCache.findIndex((item) => item.key === key);
+    if (index < 0) return null;
+    const [hit] = this.previewCache.splice(index, 1);
+    if (!hit) return null;
+    this.previewCache.push(hit);
+    return { wav: hit.wav, engine: hit.engine, applied: hit.applied, note: hit.note, code: hit.code, voiceId: hit.voiceId };
+  }
+
+  private rememberPreview(hit: PreviewHit): void {
+    const rest = this.previewCache.filter((item) => item.key !== hit.key);
+    rest.push(hit);
+    this.previewCache.length = 0;
+    const kept = rest.slice(-PREVIEW_CACHE_MAX);
+    this.previewCache.push(...kept);
+  }
+}
+
+/** Hear it identity: the spoken text, the base voice, and the character voice. */
+function previewKey(line: SpokenLine, settings: BuiltinTtsSettings, voiceId: string, pitch: number): string {
+  return JSON.stringify([
+    line.text,
+    settings.engine,
+    settings.modelPath,
+    settings.speakerName,
+    settings.lengthScale,
+    settings.noiseScale,
+    settings.noiseW,
+    settings.sentenceSilence,
+    settings.gainDb,
+    voiceId,
+    pitch,
+    normalizeCharacterIndexRate(settings.characterIndexRate),
+  ]);
 }
 
 /** A panel note never carries a path from the user's drive. */

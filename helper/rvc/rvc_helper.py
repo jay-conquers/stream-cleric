@@ -37,7 +37,39 @@ from rvc_safe_load import assert_allowed_pickle, checkpoint_pickle  # noqa: E402
 WAV_NAME = re.compile(r"^stream-cleric-rvc-(in|out)-\d+-\d+-\d+\.wav$")
 
 
+def lower_priority() -> None:
+    """Run below normal so a conversion does not take the game or the encoder.
+
+    This runs before torch is imported. The CPU cost of that import is the
+    cold start, and it should not sit at normal priority either.
+    """
+    try:
+        os.nice(10)
+    except (AttributeError, OSError):
+        pass
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        handle = ctypes.windll.kernel32.GetCurrentProcess()
+        # BELOW_NORMAL_PRIORITY_CLASS
+        ctypes.windll.kernel32.SetPriorityClass(handle, 0x00004000)
+    except Exception:
+        return
+
+
+def cap_threads() -> None:
+    """One third of the cores, at least one. A value already set is the override."""
+    cores = os.cpu_count() or 1
+    cap = str(max(1, cores // 3))
+    for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        os.environ.setdefault(key, cap)
+
+
 def main(argv: list[str] | None = None) -> int:
+    lower_priority()
+    cap_threads()
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--parent-pid", type=int, default=0)
     parser.add_argument("--device", default="auto")

@@ -3,6 +3,8 @@
  *
  * Speech calls this after the base wav exists. A missing file, an unsafe file,
  * or a helper error comes back as a code. The caller keeps the original wav.
+ * Inspect and convert share one deadline, so a cold line cannot spend the
+ * budget twice. An inspection started earlier is reused.
  */
 
 import fs from "node:fs";
@@ -12,6 +14,9 @@ import { CHARACTER_CPU_SWITCH_NOTE, normalizeCharacterIndexRate, normalizeCharac
 import type { CharacterVoices } from "./character-voices";
 import {
   lineBudgetMs,
+  RVC_BREAKER_NOTE,
+  RVC_INSPECT_WARM_MS,
+  RVC_SLOW_NOTE,
   sweepLeftoverRvcWavs,
   wavDurationSec,
   type RvcCode,
@@ -28,15 +33,40 @@ export interface CharacterVoiceResult {
   indexOk: boolean;
 }
 
+interface LocatedVoice {
+  pth: string;
+  index: string;
+}
+
 export class CharacterVoiceService {
   private seq = 0;
+  private readonly inflight = new Map<string, Promise<RvcInspected | RvcFailure>>();
 
   constructor(
     private readonly voices: CharacterVoices,
     private readonly helper: RvcHelper,
     private readonly now: () => number = () => Date.now(),
     private readonly tmpDir: () => string = () => os.tmpdir(),
-  ) {}
+  ) {
+    void sweepLeftoverRvcWavs(this.tmpDir(), 60_000, this.now());
+  }
+
+  /**
+   * Load a voice's checkpoint before the line that will use it.
+   * Ask calls this when a question is accepted. Speech calls it when the
+   * line is queued. A second call for the same voice waits on the first.
+   */
+  warmInspection(voiceId: string): Promise<void> {
+    if (this.helper.bypassed()) return Promise.resolve();
+    const id = normalizeCharacterVoiceId(voiceId);
+    if (!id) return Promise.resolve();
+    void sweepLeftoverRvcWavs(this.tmpDir(), 60_000, this.now());
+    this.voices.view();
+    if (this.voices.storedInspection(id)) return Promise.resolve();
+    const located = this.voices.locate(id);
+    if (!located || located.note) return Promise.resolve();
+    return this.inspectShared(id, located, RVC_INSPECT_WARM_MS).then(() => undefined, () => undefined);
+  }
 
   async convert(
     wav: Buffer,
@@ -51,26 +81,16 @@ export class CharacterVoiceService {
     const located = this.voices.locate(id);
     if (!located) return { ok: false, code: "model", message: "That character voice file is not in your voices folder." };
     if (located.note) return { ok: false, code: "unsafe", message: "Unsafe or unsupported file." };
+    if (this.helper.bypassed()) return { ok: false, code: "slow", message: RVC_BREAKER_NOTE };
     const duration = wavDurationSec(wav);
     if (duration == null) return { ok: false, code: "audio", message: "That audio could not be converted." };
-    const budget = lineBudgetMs(duration);
-    // A stored inspection is reused while the voice files are unchanged, so
-    // a line does not pay a full checkpoint load before every conversion.
-    // The helper only looks again when a file's size or mtime moved.
-    const cached = this.voices.storedInspection(id);
-    let inspected: RvcInspected;
-    if (cached) {
-      inspected = { ok: true, ...cached };
-    } else {
-      const result = await this.helper.inspect(located.pth, located.index, budget);
-      if (!result.ok) return result;
-      inspected = result;
-      this.voices.noteInspection(id, {
-        sr: inspected.sr,
-        version: inspected.version,
-        f0: inspected.f0,
-        indexOk: inspected.indexOk,
-      });
+    const deadline = this.now() + lineBudgetMs(duration);
+    const inspected = await this.inspectionForLine(id, located, deadline);
+    if (!inspected.ok) return inspected;
+    const left = deadline - this.now();
+    if (left < 1) {
+      this.helper.missedBudget();
+      return { ok: false, code: "slow", message: RVC_SLOW_NOTE };
     }
     const stamp = `${process.pid}-${this.now()}-${this.seq}`;
     this.seq += 1;
@@ -87,7 +107,7 @@ export class CharacterVoiceService {
         pitch: normalizeCharacterPitch(pitch),
         indexRate: indexRate == null ? 0.5 : normalizeCharacterIndexRate(indexRate),
         protect: 0.33,
-        timeoutMs: budget,
+        timeoutMs: Math.floor(left),
       });
       if (!converted.ok) return converted;
       const out = await fs.promises.readFile(output).catch(() => Buffer.alloc(0));
@@ -97,6 +117,61 @@ export class CharacterVoiceService {
       await fs.promises.rm(input, { force: true });
       await fs.promises.rm(output, { force: true });
     }
+  }
+
+  /**
+   * A stored inspection is free. One already running is waited on only until
+   * the line's deadline, so a warm-up cannot hand the line a second full budget.
+   */
+  private async inspectionForLine(id: string, located: LocatedVoice, deadline: number): Promise<RvcInspected | RvcFailure> {
+    const cached = this.voices.storedInspection(id);
+    if (cached) return { ok: true, ...cached };
+    const left = deadline - this.now();
+    if (left < 1) return { ok: false, code: "slow", message: RVC_SLOW_NOTE };
+    const existing = this.inflight.get(id);
+    if (existing) return this.finishOrSlow(existing, left);
+    return this.inspectShared(id, located, Math.floor(left));
+  }
+
+  private inspectShared(id: string, located: LocatedVoice, timeoutMs: number): Promise<RvcInspected | RvcFailure> {
+    const cached = this.voices.storedInspection(id);
+    if (cached) return Promise.resolve({ ok: true, ...cached });
+    const existing = this.inflight.get(id);
+    if (existing) return existing;
+    const job = this.runInspect(id, located, Math.max(1, timeoutMs)).finally(() => {
+      if (this.inflight.get(id) === job) this.inflight.delete(id);
+    });
+    this.inflight.set(id, job);
+    return job;
+  }
+
+  private async runInspect(id: string, located: LocatedVoice, timeoutMs: number): Promise<RvcInspected | RvcFailure> {
+    const result = await this.helper.inspect(located.pth, located.index, timeoutMs);
+    if (!result.ok) return result;
+    this.voices.noteInspection(id, {
+      sr: result.sr,
+      version: result.version,
+      f0: result.f0,
+      indexOk: result.indexOk,
+    });
+    return result;
+  }
+
+  private finishOrSlow(job: Promise<RvcInspected | RvcFailure>, ms: number): Promise<RvcInspected | RvcFailure> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve({ ok: false, code: "slow", message: RVC_SLOW_NOTE }), Math.max(1, ms));
+      timer.unref?.();
+      job.then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        () => {
+          clearTimeout(timer);
+          resolve({ ok: false, code: "slow", message: RVC_SLOW_NOTE });
+        },
+      );
+    });
   }
 }
 

@@ -6,12 +6,16 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CharacterVoices } from "../src/main/tts/character-voices";
 import { CharacterVoiceService } from "../src/main/tts/character-voice-service";
 import {
+  RVC_BREAKER_NOTE,
   RVC_IDLE_MS,
+  RVC_INSPECT_WARM_MS,
+  RVC_SLOW_NOTE,
   RvcHelper,
   lineBudgetMs,
   openRvcProcess,
   pathIsInside,
   rvcHelperScript,
+  rvcThreadCap,
   wavDurationSec,
   type RvcSession,
 } from "../src/main/tts/rvc-helper";
@@ -28,6 +32,9 @@ describe("character voice helper", () => {
     expect(lineBudgetMs(4)).toBe(10_000);
     expect(lineBudgetMs(6)).toBe(12_000);
     expect(lineBudgetMs(20)).toBe(30_000);
+    expect(rvcThreadCap(1)).toBe("1");
+    expect(rvcThreadCap(8)).toBe("2");
+    expect(rvcThreadCap(3)).toBe("1");
     const wav = pcmWav(16000, 16000);
     expect(wavDurationSec(wav)).toBe(1);
     expect(wavDurationSec(Buffer.from("nope"))).toBeNull();
@@ -140,10 +147,10 @@ describe("character voice helper", () => {
     const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
     fs.writeFileSync(input, pcmWav(1600, 16000));
     const slow = { ...request(model, input, output, 0), timeoutMs: 20 };
-    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow" });
-    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow" });
+    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow", message: RVC_SLOW_NOTE });
+    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow", message: RVC_SLOW_NOTE });
     expect(helper.bypassed()).toBe(true);
-    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow" });
+    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow", message: RVC_BREAKER_NOTE });
     expect(opened).toBe(2);
     now += 2 * 60 * 1000 + 1;
     expect(helper.bypassed()).toBe(false);
@@ -276,6 +283,136 @@ describe("character voice helper", () => {
     expect(scripted.payloads[4]?.index).toBe(index);
     registry.stop();
     helper.close();
+  });
+
+  it("counts a missed line budget toward the pause", () => {
+    const helper = new RvcHelper({ now: () => 1_000 });
+    helper.missedBudget();
+    expect(helper.bypassed()).toBe(false);
+    helper.missedBudget();
+    expect(helper.bypassed()).toBe(true);
+    helper.close();
+  });
+
+  it("gives convert only the time inspect did not use, and a warmed voice the whole budget", async () => {
+    const dir = tempDir();
+    const folder = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(folder);
+    fs.mkdirSync(tmp);
+    const model = path.join(folder, "Narrator.pth");
+    fs.writeFileSync(model, voiceZip());
+    const old = new Date(Date.now() - 10_000);
+    fs.utimesSync(model, old, old);
+    let now = 1_000;
+    const timeouts: number[] = [];
+    let converts = 0;
+    let misses = 0;
+    const registry = new CharacterVoices({
+      settings: () => ({ characterVoice: "", characterVoicesDir: folder }),
+      cacheFile: path.join(dir, "character-voices.json"),
+    });
+    const helper = {
+      bypassed: () => false,
+      missedBudget() {
+        misses += 1;
+      },
+      inspect: async (_model: string, _index: string, timeoutMs: number) => {
+        timeouts.push(timeoutMs);
+        now += timeoutMs;
+        return { ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true };
+      },
+      convert: async (input: { timeoutMs: number }) => {
+        converts += 1;
+        timeouts.push(input.timeoutMs);
+        return { ok: true as const, ms: 1, sr: 40000, device: "cpu", fellBack: false };
+      },
+    } as unknown as RvcHelper;
+    const service = new CharacterVoiceService(registry, helper, () => now, () => tmp);
+    await registry.rescan();
+    const wav = pcmWav(16000, 16000);
+    const slow = await service.convert(wav, "Narrator", 0);
+    expect(slow).toMatchObject({ ok: false, code: "slow", message: RVC_SLOW_NOTE });
+    expect(converts).toBe(0);
+    expect(misses).toBe(1);
+    expect(timeouts).toEqual([lineBudgetMs(1)]);
+
+    const warmed = await freshService(tempDir(), "Robot");
+    const seen: number[] = [];
+    const warmHelper = {
+      bypassed: () => false,
+      missedBudget() {},
+      inspect: async (_model: string, _index: string, timeoutMs: number) => {
+        seen.push(timeoutMs);
+        return { ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true };
+      },
+      convert: async (input: { timeoutMs: number; output: string }) => {
+        seen.push(input.timeoutMs);
+        fs.writeFileSync(input.output, pcmWav(800, 40000));
+        return { ok: true as const, ms: 1, sr: 40000, device: "cpu", fellBack: false };
+      },
+    } as unknown as RvcHelper;
+    const warm = new CharacterVoiceService(warmed.registry, warmHelper, () => 5_000, () => warmed.tmp);
+    await warm.warmInspection("Robot");
+    expect(seen).toEqual([RVC_INSPECT_WARM_MS]);
+    seen.length = 0;
+    const converted = await warm.convert(pcmWav(16000, 16000), "Robot", 0);
+    expect("wav" in converted && converted.wav.length).toBeGreaterThan(44);
+    expect(seen).toEqual([lineBudgetMs(1)]);
+    warmed.registry.stop();
+
+    let splitNow = 2_000;
+    const split: number[] = [];
+    const splitMade = await freshService(tempDir(), "Host");
+    const splitHelper = {
+      bypassed: () => false,
+      missedBudget() {},
+      inspect: async (_model: string, _index: string, timeoutMs: number) => {
+        split.push(timeoutMs);
+        splitNow += 9_000;
+        return { ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true };
+      },
+      convert: async (input: { timeoutMs: number; output: string }) => {
+        split.push(input.timeoutMs);
+        fs.writeFileSync(input.output, pcmWav(800, 40000));
+        return { ok: true as const, ms: 1, sr: 40000, device: "cpu", fellBack: false };
+      },
+    } as unknown as RvcHelper;
+    const splitService = new CharacterVoiceService(splitMade.registry, splitHelper, () => splitNow, () => splitMade.tmp);
+    const splitResult = await splitService.convert(pcmWav(16000, 16000), "Host", 0);
+    expect("wav" in splitResult).toBe(true);
+    expect(split).toEqual([lineBudgetMs(1), lineBudgetMs(1) - 9_000]);
+    splitMade.registry.stop();
+    registry.stop();
+  });
+
+  it("inspects one voice once when the warm-up overlaps", async () => {
+    const made = await freshService(tempDir(), "Narrator");
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const helper = {
+      bypassed: () => false,
+      missedBudget() {},
+      inspect: async () => {
+        calls += 1;
+        await gate;
+        return { ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true };
+      },
+      convert: async () => ({ ok: true as const, ms: 1, sr: 40000, device: "cpu", fellBack: false }),
+    } as unknown as RvcHelper;
+    const service = new CharacterVoiceService(made.registry, helper, () => Date.now(), () => made.tmp);
+    const first = service.warmInspection("Narrator");
+    const second = service.warmInspection("Narrator");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls).toBe(1);
+    release();
+    await first;
+    await second;
+    expect(calls).toBe(1);
+    made.registry.stop();
   });
 
   it("does not trip the circuit breaker when inspections time out", async () => {
@@ -547,6 +684,23 @@ function voiceZip(): Buffer {
   end.writeUInt32LE(central.length, 12);
   end.writeUInt32LE(header.length + data.length, 16);
   return Buffer.concat([header, data, central, end]);
+}
+
+async function freshService(dir: string, name: string): Promise<{ registry: CharacterVoices; tmp: string }> {
+  const folder = path.join(dir, "voices");
+  const tmp = path.join(dir, "tmp");
+  fs.mkdirSync(folder, { recursive: true });
+  fs.mkdirSync(tmp, { recursive: true });
+  const model = path.join(folder, `${name}.pth`);
+  fs.writeFileSync(model, voiceZip());
+  const old = new Date(Date.now() - 10_000);
+  fs.utimesSync(model, old, old);
+  const registry = new CharacterVoices({
+    settings: () => ({ characterVoice: "", characterVoicesDir: folder }),
+    cacheFile: path.join(dir, `${name}-voices.json`),
+  });
+  await registry.rescan();
+  return { registry, tmp };
 }
 
 function tempDir(): string {

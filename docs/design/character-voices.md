@@ -57,7 +57,15 @@ A missing file falls back to the plain voice. The Ask sheet says "That character
 
 Accepting a question for a character that will use a voice starts the helper before the provider call, so the answer's conversion is warm in the common case. Two characters with different voices share that helper. It stops when the Speech voice is cleared only if no Ask character still names a voice of its own. An empty Ask voice follows Speech, so it does not keep the helper running by itself.
 
-Cold-start budgets and an overwrite confirm on import stay later. Copy log is still not a button.
+An overwrite confirm on import stays later. Copy log is still not a button. The cold-start budget is PR 6.
+
+## PR 6 latency
+
+The base wav is synthesized and, when the line has a character voice, converted before the presentation lock is taken. The lock covers playback only. A line that belongs to an alert still does not take the lock. While one line plays, the next queued line is synthesized and converted, so a conversion faster than playback does not leave a gap. Only that next line is prepared. Live lines are not cached.
+
+Inspect and convert share one deadline: `max(10 s, 2 × audio length)`, capped at 30 s. Phase 0 has not measured a replacement, so those numbers stay. If the inspection was cached before the line (Ask question accepted, or the line was queued), the deadline is only for the conversion. Two conversion budget misses pause character voices for two minutes. The panel then says the voice is paused and the plain voice is used. A slow inspection still does not trip that pause.
+
+Hear it keeps the last 8 results in memory, keyed by the spoken text, the base voice, the voice id, the pitch, and the index rate. The helper process lowers its priority before torch is imported, on every device, and caps threads at one third of the cores. `OMP_NUM_THREADS` overrides that cap. Temp wavs named `stream-cleric-rvc-*` are swept when the service starts, when an inspection is warmed, and before each conversion.
 
 ## PR 2 helper choice
 
@@ -138,7 +146,7 @@ Verified against the repo when this plan was written.
 Findings that shape the design:
 
 - Audio is a finished WAV before it reaches the overlay. RVC is a WAV-to-WAV stage after `synthesizeLine`, with no overlay changes.
-- The speech lock is held while a line is synthesized. A slow conversion would hold up alerts. PR 6 moves synthesis ahead of the lock.
+- Synthesis and conversion happen before the presentation lock. Playback still holds it, so a line is not spoken over an alert.
 - Ask freshness is checked when an answer is picked from the ready list (`pump()`), not while it is being spoken. A slow conversion does not expire its own answer, but it keeps `busy` set, so answers waiting behind it age toward 90 s.
 - The folder watcher is new code (PR 1).
 - The app already has the precedent for a user-triggered runtime download with pinned checksums (Piper).
@@ -223,7 +231,7 @@ New seam in `BuiltinSpeech`: a constructor dependency `convertVoice?` (injectabl
 PR 2. `helper/rvc/rvc_helper.py` plus vendored code, shipped via `extraResources` so Python can read it outside asar. `src/main/tts/rvc-helper.ts` follows `PiperPool`: injectable session, serialized requests, idle sweep, kill on quit. Spawn with `child_process.spawn` (not `utilityProcess`), arguments as an array, `windowsHide: true`, own process group.
 
 - Start on first need or a warm hint. Stop after 5 minutes idle. Stop on quit and when the user switches to None everywhere. Restart once on crash, then back off for 60 seconds and use the plain voice.
-- CPU path runs below normal priority with `torch.set_num_threads(max(1, cores/3))`.
+- The process runs below normal priority from startup, before torch is imported. Threads are capped at one third of the cores. `OMP_NUM_THREADS` overrides that cap. See PR 6.
 - No network: `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. No listening socket. Stdio only.
 
 Protocol: one JSON object per line. stderr is a log, never protocol.
@@ -264,7 +272,7 @@ PR 3. Mirror `TtsLibrary.installPiper()`. Phases idle → downloading → checki
 | Hard per-line budget | `max(10 s, 2 × estimated audio length)`, capped at 30 s, then the plain voice. |
 | Sustained throughput | conversion plus Piper time must stay below playback time. |
 
-The 90 s Ask freshness window is checked before speech. While a line converts, `busy` stays true. Rules: the per-line budget; after two consecutive budget misses, bypass the character voice for 2 minutes and say why; PR 6 converts the next queued line while the current one plays.
+The 90 s Ask freshness window is checked before speech. While a line is playing, `busy` stays true. Conversion of the next queued line happens during playback and does not release that answer early. Rules: the per-line budget; after two consecutive conversion budget misses, bypass the character voice for 2 minutes and say why. A slow inspection does not count toward that pause.
 
 ### 5.7 Safety of model files
 

@@ -21,6 +21,10 @@ export const RVC_BACKOFF_MS = 60 * 1000;
 export const RVC_BREAKER_MS = 2 * 60 * 1000;
 /** Plan target for a cold start. Phase 0 has not measured it. */
 export const RVC_START_MS = 20_000;
+/** An inspection started before the line exists. It is not the line's playback budget. */
+export const RVC_INSPECT_WARM_MS = 30_000;
+export const RVC_SLOW_NOTE = "Character voice was too slow; used the plain voice.";
+export const RVC_BREAKER_NOTE = "Character voice is paused for a couple of minutes because it was too slow. The plain voice is used.";
 export const RVC_PROTO = 1;
 export const RVC_PROTECT = 0.33;
 export const RVC_WAV_NAME = /^stream-cleric-rvc-(?:in|out)-\d+-\d+-\d+\.wav$/;
@@ -102,7 +106,7 @@ const FIXED: Record<RvcCode, string> = {
   index: "That index could not be read.",
   audio: "That audio could not be converted.",
   internal: "The voice engine failed.",
-  slow: "Character voice was too slow; used the plain voice.",
+  slow: RVC_SLOW_NOTE,
   busy: "The voice engine is busy.",
   protocol: "The voice engine sent a reply that was too long.",
 };
@@ -254,6 +258,16 @@ export class RvcHelper {
     return failure("internal");
   }
 
+  /**
+   * The line used its budget before a conversion could start.
+   * Two of these, or two slow conversions, pause character voices.
+   * A slow inspection does not call this.
+   */
+  missedBudget(): void {
+    if (this.bypassed()) return;
+    this.noteMiss("convert");
+  }
+
   async convert(input: {
     model: string;
     index: string;
@@ -264,7 +278,7 @@ export class RvcHelper {
     protect: number;
     timeoutMs: number;
   }): Promise<RvcConverted | RvcFailure> {
-    if (this.bypassed()) return failure("slow");
+    if (this.bypassed()) return failure("slow", RVC_BREAKER_NOTE);
     if (!pathIsInside(this.voicesDir(), input.model)) return failure("model");
     if (input.index && !pathIsInside(this.voicesDir(), input.index)) return failure("model");
     if (!wavInside(this.tmpDir(), input.input, "in") || !wavInside(this.tmpDir(), input.output, "out")) return failure("audio");
@@ -318,7 +332,7 @@ export class RvcHelper {
   }
 
   private async perform(payload: Record<string, unknown>, timeoutMs: number): Promise<RvcInspected | RvcConverted | RvcFailure> {
-    if (payload.op === "convert" && this.bypassed()) return failure("slow");
+    if (payload.op === "convert" && this.bypassed()) return failure("slow", RVC_BREAKER_NOTE);
     if (this.now() < this.downUntil) return failure("internal", "The voice engine did not start.");
     this.busy += 1;
     this.cancelIdle?.();
@@ -640,8 +654,15 @@ function killChild(child: ChildProcess): void {
   }
 }
 
+/** One third of the cores, at least one. A value already in the environment is the override. */
+export function rvcThreadCap(cores = os.cpus().length): string {
+  const count = Number.isFinite(cores) && cores > 0 ? cores : 1;
+  return String(Math.max(1, Math.floor(count / 3)));
+}
+
 function helperEnv(hubert: string, rmvpe: string): NodeJS.ProcessEnv {
-  return {
+  const cap = rvcThreadCap();
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     HF_HUB_OFFLINE: "1",
     TRANSFORMERS_OFFLINE: "1",
@@ -653,6 +674,10 @@ function helperEnv(hubert: string, rmvpe: string): NodeJS.ProcessEnv {
     STREAM_CLERIC_RVC_HUBERT: hubert,
     STREAM_CLERIC_RVC_RMVPE: rmvpe,
   };
+  for (const key of ["OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"]) {
+    if (!env[key]) env[key] = cap;
+  }
+  return env;
 }
 
 function isReady(line: string): boolean {
