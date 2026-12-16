@@ -386,6 +386,8 @@ function rumbleRedirectTarget(location: string | null, current: string): string 
     return null;
   }
   if (next.protocol !== "https:") return null;
+  if (next.username || next.password) return null;
+  if (next.port && next.port !== "443") return null;
   const host = next.hostname.toLowerCase();
   if (host !== "rumble.com" && !host.endsWith(".rumble.com")) return null;
   return next.href;

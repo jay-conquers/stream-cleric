@@ -6,9 +6,9 @@ import { clearRumbleApi, loadRumbleApi, saveRumbleApi } from "../src/main/rumble
 import { Runtime } from "../src/main/runtime";
 import type { LiveFact } from "../src/shared/live-feed";
 import { parseRumblePayload, rumbleApiUrlError } from "../src/shared/rumble/api";
+import { rumbleChatKey, rumbleLineId } from "../src/shared/rumble/chat";
 import { RUMBLE_LIVE_POLL_MS, RUMBLE_OFFLINE_POLL_MS, RUMBLE_RESPONSE_MAX_BYTES, RUMBLE_RETRY_MS, RumblePoller, type RumblePollDeps } from "../src/shared/rumble/poll";
-import { tempDir, writeJson } from "./helpers/bot";
-import { SECRET_FILE_NAMES } from "../src/shared/secret-vault";
+import { tempDir, writeJson } from "./helpers/bot";import { SECRET_FILE_NAMES } from "../src/shared/secret-vault";
 import type { StreamEvent } from "../src/shared/stream-event";
 import type { ChatMessage } from "../src/shared/types";
 
@@ -614,6 +614,134 @@ describe("rumble poll failure reaching the live feed", () => {
     internals.publishRumble("connected", "Connected to Rumble. Not live right now.");
     expect(facts).toHaveLength(1);
   });
+});
+
+describe("rumble parser hardening (audit 03-L1/L2/L3/L4/I1)", () => {
+  it("slices oversized collections to the parse ceilings (03-L1)", () => {
+    const many = <T,>(count: number, make: (index: number) => T): T[] => Array.from({ length: count }, (_, index) => make(index));
+    const payload = parseRumblePayload(
+      samplePayload({
+        followers: {
+          num_followers: 1,
+          recent_followers: many(500, (index) => ({ username: `fan${index}`, followed_on: "2023-09-18T18:00:00+00:00" })),
+        },
+        subscribers: {
+          num_subscribers: 1,
+          recent_subscribers: many(500, (index) => ({ username: `sub${index}`, amount_cents: 100, subscribed_on: "2023-09-18T18:00:00+00:00" })),
+        },
+        gifted_subs: {
+          num_gifted_subs: 1,
+          recent_gifted_subs: many(500, (index) => ({ purchased_by: `buyer${index}`, total_gifts: 1, remaining_gifts: 1, video_id: 1_000 + index })),
+        },
+      }),
+    );
+    expect(payload?.follows).toHaveLength(200);
+    expect(payload?.subs).toHaveLength(200);
+    expect(payload?.gifts).toHaveLength(200);
+
+    const streamed = samplePayload();
+    const streams = streamed.livestreams as { chat: { recent_messages: unknown[]; recent_rants: unknown[] } }[];
+    streams[0]!.chat.recent_messages = many(500, (index) => ({
+      username: `chatter${index}`,
+      badges: [],
+      text: `message ${index}`,
+      created_on: "2023-09-18T18:00:00+00:00",
+    }));
+    streams[0]!.chat.recent_rants = many(500, (index) => ({
+      username: `ranter${index}`,
+      badges: [],
+      text: `rant ${index}`,
+      created_on: "2023-09-18T18:00:00+00:00",
+      expires_on: "2023-09-18T18:02:00+00:00",
+      amount_cents: 100,
+    }));
+    const chatPayload = parseRumblePayload(streamed);
+    expect(chatPayload?.livestream?.chat).toHaveLength(200);
+    expect(chatPayload?.livestream?.rants).toHaveLength(200);
+  });
+
+  it("keeps distinct large numeric video ids distinct, so both gifts survive dedupe (03-L2)", async () => {
+    const gifts = [
+      { purchased_by: "Buyer", total_gifts: 2, remaining_gifts: 2, video_id: 2_000_000_001 },
+      { purchased_by: "Buyer", total_gifts: 2, remaining_gifts: 2, video_id: 2_000_000_002 },
+    ];
+    const parsed = parseRumblePayload(samplePayload({ gifted_subs: { num_gifted_subs: 2, recent_gifted_subs: gifts } }));
+    expect(parsed?.gifts.map((gift) => gift.videoId)).toEqual(["2000000001", "2000000002"]);
+
+    const h = harness();
+    h.setPayload(samplePayload({ gifted_subs: { num_gifted_subs: 0, recent_gifted_subs: [] } }));
+    await h.poller.pollOnce();
+    h.setPayload(samplePayload({ gifted_subs: { num_gifted_subs: 2, recent_gifted_subs: gifts } }));
+    await h.poller.pollOnce();
+    const giftEvents = h.events.filter((event) => event.kind === "gift");
+    expect(giftEvents).toHaveLength(2);
+    expect(new Set(giftEvents.map((event) => event.sourceId)).size).toBe(2);
+  });
+
+  it("rejects non-443 ports and userinfo in the pasted URL, and keeps the happy path (03-L3)", () => {
+    expect(rumbleApiUrlError("https://rumble.com/-livestream-api/get-data?key=FIXTURE")).toBeNull();
+    expect(rumbleApiUrlError("https://rumble.com:443/-livestream-api/get-data?key=FIXTURE")).toBeNull();
+    expect(rumbleApiUrlError("https://rumble.com:8443/-livestream-api/get-data?key=FIXTURE")).toMatch(/port/);
+    expect(rumbleApiUrlError("https://user:pass@rumble.com/-livestream-api/get-data?key=FIXTURE")).toMatch(/credentials/);
+  });
+
+  it("refuses redirects to non-443 ports or with userinfo (03-L3)", async () => {
+    const locations = ["https://api.rumble.com:8443/live", "https://user:pass@rumble.com/live"];
+    for (const location of locations) {
+      const seen: string[] = [];
+      const fetchImpl: typeof fetch = async (input, init) => {
+        seen.push(String(input));
+        expect(init?.redirect).toBe("manual");
+        return new Response(null, { status: 302, headers: { location } });
+      };
+      const { poller, logs, statuses } = watched(fetchImpl);
+      expect(await poller.pollOnce()).toBe(30_000);
+      expect(seen).toEqual([SECRET_URL]);
+      expectSecretKept(logs, statuses);
+    }
+  });
+
+  it("gives distinct ids to messages that collide under the old 32-bit hash (03-L4)", () => {
+    // The pre-fix rumbleLineId: one FNV-1a 32-bit pass. These two keys were
+    // found by brute force to collide under it (same 32-bit hash).
+    const fnv32 = (key: string): number => {
+      let hash = 0x811c9dc5;
+      for (let i = 0; i < key.length; i++) {
+        hash ^= key.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+      }
+      return hash;
+    };
+    const a = { username: "user11", createdOn: "2023-09-18T17:51:08+00:00", text: "collision probe 91561" };
+    const b = { username: "user32", createdOn: "2023-09-18T17:51:08+00:00", text: "collision probe 125782" };
+    expect(fnv32(rumbleChatKey(a))).toBe(fnv32(rumbleChatKey(b)));
+    const idA = rumbleLineId(rumbleChatKey(a));
+    const idB = rumbleLineId(rumbleChatKey(b));
+    expect(idA).not.toBe(idB);
+    expect(idA).toMatch(/^rumble-[0-9a-f]{16}$/);
+    expect(idB).toMatch(/^rumble-[0-9a-f]{16}$/);
+  });
+
+  it("reads a missing totals field as unknown, not zero (03-I1)", async () => {
+    const payload = parseRumblePayload(
+      samplePayload({
+        followers: { recent_followers: [] },
+        subscribers: { recent_subscribers: [] },
+        gifted_subs: { recent_gifted_subs: [] },
+      }),
+    );
+    expect(payload?.followerTotal).toBeNull();
+    expect(payload?.subscriberTotal).toBeNull();
+    expect(payload?.giftedSubTotal).toBeNull();
+
+    // An explicit zero is a real total and stays zero.
+    const zeroed = parseRumblePayload(samplePayload({ followers: { num_followers: 0, recent_followers: [] } }));
+    expect(zeroed?.followerTotal).toBe(0);
+
+    const h = harness();
+    h.setPayload(samplePayload({ followers: { recent_followers: [] } }));
+    await h.poller.pollOnce();
+    expect(h.poller.snapshot().followers).toBeNull();  });
 });
 
 describe("rumble api file", () => {
