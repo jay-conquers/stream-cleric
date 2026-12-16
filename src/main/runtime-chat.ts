@@ -1,6 +1,6 @@
 import path from "node:path";
 import { CHEER_DEDUPE_MS, cheerDedupeKey, noticeEnabled, placeNotice, shouldThankNotice } from "../shared/feed-toggles";
-import { duplicateWarning } from "../shared/moderation";
+import { warningAlreadyLogged } from "../shared/moderation";
 import { indexChannelEmotes } from "../shared/twitch-emotes";
 import { describeAlertOverlay, type AlertOverlayStatus } from "../shared/alert-overlay";
 import { chatThankMovedToAlerts, thankYouMovedToAlerts } from "../shared/alerts";
@@ -533,8 +533,9 @@ export class RuntimeChat extends RuntimeCore {
     if (!this.settings.load().feed.modLog) return;
     if (this.modLog.some((item) => item.id === action.id)) return;
     // One warning can arrive from the desk, channel.moderate, and
-    // channel.warning.send at once. The first report stands.
-    if (action.action === "warn" && this.modLog.some((item) => duplicateWarning(item, action))) return;
+    // channel.warning.send at once. The first report stands — unless the
+    // viewer already acknowledged that warning, which makes this a new one.
+    if (action.action === "warn" && warningAlreadyLogged(this.modLog, action)) return;
     this.modLog.push(action);
     if (this.modLog.length > 300) this.modLog.splice(0, this.modLog.length - 300);
     this.emit({ type: "mod-log", action });
@@ -542,8 +543,12 @@ export class RuntimeChat extends RuntimeCore {
 
 
   protected noteScope(text: string): void {
-    if (this.scopeNoted) return;
-    this.scopeNoted = true;
+    // One toast per distinct problem per grant state: the same missing
+    // scope must not spam on every retry, but a different problem (or
+    // the same problem after the scopes on the login changed) shows.
+    const auth = this.auth.state();
+    const fingerprint = `${auth.loggedIn ? "in" : "out"}:${(auth.scopes ?? []).join(",")}`;
+    if (!this.scopeLatch.note(text, fingerprint)) return;
     this.emit({ type: "toast", tone: "error", text });
   }
 

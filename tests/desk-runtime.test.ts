@@ -33,7 +33,11 @@ function desk(options: { settings?: Record<string, unknown>; loggedIn?: boolean;
   const runtime = new Runtime({ dir, version: "0.8.1", fetchImpl });
   const events: AppEvent[] = [];
   runtime.attachSender((event) => events.push(event));
-  const internals = runtime as unknown as { acceptChat(message: ChatMessage): void; pushMod(action: ModAction): void };
+  const internals = runtime as unknown as {
+    acceptChat(message: ChatMessage): void;
+    pushMod(action: ModAction): void;
+    noteScope(text: string): void;
+  };
   return { dir, runtime, events, calls, internals, types: () => events.map((event) => event.type) };
 }
 
@@ -407,6 +411,43 @@ describe("desk chat intake", () => {
     internals.pushMod({ ...action, id: "mod-2" });
     expect(runtime.snapshot().modLog).toEqual([]);
     expect(types()).toEqual(["mod-log", "mod-log-clear", "auth"]);
+  });
+
+  it("folds repeat warning reports, but logs a new warning after an acknowledgement", () => {
+    const { runtime, internals } = desk();
+    const warn: ModAction = {
+      id: "mod-env-1",
+      platform: "twitch",
+      channel: "examplechannel",
+      timestamp: 100_000,
+      action: "warn",
+      actor: "Mod",
+      target: "Troll",
+      durationSeconds: null,
+      reason: "spam",
+      summary: "Mod warned Troll. Reason: spam",
+    };
+    internals.pushMod(warn);
+    // The same warning reported again, reason recased, folds into one entry.
+    internals.pushMod({ ...warn, id: "mod-env-2", timestamp: 110_000, reason: " SPAM " });
+    expect(runtime.snapshot().modLog).toEqual([warn]);
+    // The viewer acknowledges; a fresh warning after that is a new entry.
+    internals.pushMod({ ...warn, id: "mod-env-ack", timestamp: 115_000, reason: "", summary: "Troll acknowledged the warning from Mod." });
+    internals.pushMod({ ...warn, id: "mod-env-3", timestamp: 120_000 });
+    expect(runtime.snapshot().modLog.map((entry) => entry.id)).toEqual(["mod-env-1", "mod-env-ack", "mod-env-3"]);
+  });
+
+  it("toasts each distinct scope problem once, not just the first problem of the session", () => {
+    const { events, internals } = desk();
+    internals.noteScope("Log in again to grant the moderator read scopes.");
+    internals.noteScope("Log in again to grant the moderator read scopes.");
+    internals.noteScope("Log in again to grant the moderator read scopes.");
+    internals.noteScope("Log in again to grant channel:read:goals.");
+    const toasts = events.filter((event) => event.type === "toast");
+    expect(toasts).toEqual([
+      { seq: expect.any(Number), type: "toast", tone: "error", text: "Log in again to grant the moderator read scopes." },
+      { seq: expect.any(Number), type: "toast", tone: "error", text: "Log in again to grant channel:read:goals." },
+    ]);
   });
 });
 

@@ -218,27 +218,89 @@ export function offerHint(offer: ModerationOffer): string {
  * moderator, viewer, and reason match inside a short window. A reason is
  * required to match at all, so an acknowledgement entry (which has none)
  * never collapses into the warning it answers. Reasons are compared
- * loosely past 200 characters because the moderate parser clips there.
+ * loosely past 200 characters because the moderate parser clips there,
+ * and are normalised (trimmed, whitespace-collapsed, case-folded) first,
+ * so a report that differs only in spacing or capitalisation still folds.
+ *
+ * The window depends on which clocks produced the two timestamps. The
+ * desk stamps `Date.now()` after its Helix call returns, while both
+ * EventSub reports carry the envelope's own timestamp — the same clock
+ * family, but delivery can be delayed well past 30 s by a socket
+ * reconnect or replay, so an EventSub-vs-EventSub pair gets the longer
+ * window. A desk-vs-EventSub pair keeps the short window, because a
+ * genuinely new desk warning follows fast on the heels of the last one.
  */
 export const WARN_DEDUPE_WINDOW_MS = 30_000;
+export const WARN_DEDUPE_EVENTSUB_WINDOW_MS = 300_000;
 
 export function duplicateWarning(existing: ModAction, incoming: ModAction): boolean {
   if (existing.action !== "warn" || incoming.action !== "warn") return false;
+  if (isWarningAcknowledgement(existing) || isWarningAcknowledgement(incoming)) return false;
   if (existing.platform !== incoming.platform) return false;
   if (!sameReason(existing.reason, incoming.reason)) return false;
   if (existing.target.trim().toLowerCase() !== incoming.target.trim().toLowerCase()) return false;
   if (existing.actor.trim().toLowerCase() !== incoming.actor.trim().toLowerCase()) return false;
-  return Math.abs(existing.timestamp - incoming.timestamp) <= WARN_DEDUPE_WINDOW_MS;
+  const windowMs =
+    warnReportSource(existing) === "eventsub" && warnReportSource(incoming) === "eventsub"
+      ? WARN_DEDUPE_EVENTSUB_WINDOW_MS
+      : WARN_DEDUPE_WINDOW_MS;
+  return Math.abs(existing.timestamp - incoming.timestamp) <= windowMs;
+}
+
+/** Desk records are id-stamped `desk-…` at record time; every other warn report rides EventSub. */
+function warnReportSource(entry: ModAction): "desk" | "eventsub" {
+  return entry.id.startsWith("desk-") ? "desk" : "eventsub";
+}
+
+/**
+ * A warning acknowledgement entry: the acknowledge parser is the only
+ * warn producer with no reason, and its summary says so. A warning with
+ * an empty reason from any other report is not an acknowledgement.
+ */
+export function isWarningAcknowledgement(entry: ModAction): boolean {
+  return entry.action === "warn" && entry.reason.trim() === "" && entry.summary.includes("acknowledged");
+}
+
+/**
+ * Whether `incoming` is a repeat report of a warning already in the log.
+ * Pairwise dedupe alone swallows a genuinely distinct second warning:
+ * when the viewer has acknowledged the first warning, that warning is
+ * over, so a later warning for the same viewer — even from the same
+ * moderator with the same reason — is a new action and must log. An
+ * acknowledgement entry for the same viewer sitting between the two
+ * reports in time is the barrier that proves it.
+ */
+export function warningAlreadyLogged(log: readonly ModAction[], incoming: ModAction): boolean {
+  if (incoming.action !== "warn" || isWarningAcknowledgement(incoming)) return false;
+  return log.some((existing) => {
+    if (!duplicateWarning(existing, incoming)) return false;
+    const from = Math.min(existing.timestamp, incoming.timestamp);
+    const to = Math.max(existing.timestamp, incoming.timestamp);
+    const target = incoming.target.trim().toLowerCase();
+    const acknowledgedBetween = log.some(
+      (entry) =>
+        isWarningAcknowledgement(entry) &&
+        entry.platform === incoming.platform &&
+        entry.target.trim().toLowerCase() === target &&
+        entry.timestamp > from &&
+        entry.timestamp <= to,
+    );
+    return !acknowledgedBetween;
+  });
 }
 
 function sameReason(a: string, b: string): boolean {
-  const left = a.trim();
-  const right = b.trim();
+  const left = normalizeReason(a);
+  const right = normalizeReason(b);
   if (!left || !right) return false;
   if (left === right) return true;
   const shorter = left.length < right.length ? left : right;
   const longer = left.length < right.length ? right : left;
   return shorter.length >= 200 && longer.startsWith(shorter);
+}
+
+function normalizeReason(reason: string): string {
+  return reason.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
 /** The page reader is attached to a live chat, which is when its deletes and bans show up. */
