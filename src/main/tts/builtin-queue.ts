@@ -29,6 +29,8 @@ export interface SpokenLine {
     voiceId: string;
     pitch: number;
   };
+  /** Hear it. A repeated preview can reuse the last wav. A live line never sets this. */
+  preview?: boolean;
   onDone?: () => void;
 }
 
@@ -51,7 +53,7 @@ export class BuiltinQueue {
 
   constructor(private readonly settings: () => BuiltinTtsSettings) {}
 
-  offer(input: { platform: string; user: string; text: string; exempt?: boolean; alert?: boolean; withAlert?: boolean; onDone?: () => void; character?: SpokenLine["character"] }, nowMs: number): { ok: true; id: string } | { ok: false; reason: string } {
+  offer(input: { platform: string; user: string; text: string; exempt?: boolean; alert?: boolean; withAlert?: boolean; onDone?: () => void; character?: SpokenLine["character"]; preview?: boolean }, nowMs: number): { ok: true; id: string } | { ok: false; reason: string } {
     this.dropOld(nowMs);
     const settings = this.settings();
     const userKey = input.user.trim().toLowerCase();
@@ -86,6 +88,7 @@ export class BuiltinQueue {
       at: nowMs,
       withAlert: input.withAlert === true,
       character: input.character ? { voiceId: input.character.voiceId, pitch: input.character.pitch } : undefined,
+      preview: input.preview === true,
       onDone: input.onDone,
     };
     if (userKey) this.lastUserAt.set(userKey, nowMs);
@@ -99,7 +102,7 @@ export class BuiltinQueue {
   }
 
   /** Ask clips already passed the Ask filters. They do not take a chat-speech cooldown. */
-  offerRaw(input: { platform: string; user: string; text: string; display: string; ask?: SpokenLine["ask"] }, nowMs: number): string {
+  offerRaw(input: { platform: string; user: string; text: string; display: string; ask?: SpokenLine["ask"]; preview?: boolean }, nowMs: number): string {
     const line: SpokenLine = {
       id: `ask-${++this.seq}`,
       platform: input.platform,
@@ -108,6 +111,7 @@ export class BuiltinQueue {
       display: input.display,
       at: nowMs,
       ask: input.ask,
+      preview: input.preview === true,
     };
     this.queue.push(line);
     this.pump();
@@ -211,6 +215,11 @@ export class BuiltinQueue {
 
   speaking(): SpokenLine | null {
     return this.current;
+  }
+
+  /** The line that will play after the one speaking now. Approvals still waiting are not included. */
+  next(): SpokenLine | null {
+    return this.queue[0] ?? null;
   }
 
   state(overlays: number): TtsState {

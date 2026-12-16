@@ -211,9 +211,39 @@ def test_already_dead_parent_exits(tmp_path: Path) -> None:
             proc.wait(timeout=5)
 
 
+def test_thread_cap_keeps_an_override() -> None:
+    sys.path.insert(0, str(ROOT))
+    import rvc_helper
+
+    saved = {key: os.environ.get(key) for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS")}
+    try:
+        for key in saved:
+            os.environ.pop(key, None)
+        rvc_helper.cap_threads()
+        expect = str(max(1, (os.cpu_count() or 1) // 3))
+        assert os.environ["OMP_NUM_THREADS"] == expect
+        os.environ["OMP_NUM_THREADS"] = "2"
+        rvc_helper.cap_threads()
+        assert os.environ["OMP_NUM_THREADS"] == "2"
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    source = HELPER.read_text(encoding="utf-8")
+    main = source.split("def main", 1)[1].split("def _inspect", 1)[0]
+    nice = main.find("lower_priority()")
+    cap = main.find("cap_threads()")
+    engine = main.find("from engine import")
+    assert nice != -1 and cap != -1 and engine != -1
+    assert nice < engine and cap < engine
+
+
 def _main() -> None:
     import tempfile
 
+    test_thread_cap_keeps_an_override()
     with tempfile.TemporaryDirectory() as raw:
         folder = Path(raw)
         test_protocol_paths(folder / "proto")

@@ -148,7 +148,10 @@ export class ChatOverlayEngine {
       audioPath: (id) => overlayAsset("", `/overlay/tts-audio/${id}`),
     }, () => Date.now(), ctx.log, undefined, this.presentation, {
       convert: (wav, request) => this.convertCharacter(wav, request),
-      warm: () => this.warmCharacterEngine(),
+      warm: (voiceId?: string) => {
+        if (voiceId) this.warmCharacterVoice(voiceId);
+        else this.warmCharacterEngine();
+      },
       ready: () => this.characterHelper.running(),
     });
     this.characterRuntime = new RvcRuntime({
@@ -982,11 +985,11 @@ export class ChatOverlayEngine {
     return this.voices.view().voices.filter((voice) => voice.status !== "missing").map((voice) => voice.id);
   }
 
-  /** Question accepted. Start the helper while the answer is generated, when this character will use a voice. */
+  /** Question accepted. Start the helper and cache this voice while the answer is generated. */
   warmAskCharacter(persona: AskCharacterSetting): void {
     const choice = resolveAskCharacterVoice(persona, this.speech.read());
     if (!choice.voiceId) return;
-    this.warmCharacterEngine();
+    this.warmCharacterVoice(choice.voiceId);
   }
 
   private savedAskCharacterVoices(): string[] | null {
@@ -1001,6 +1004,13 @@ export class ChatOverlayEngine {
   private warmCharacterEngine(): void {
     if (!characterEngineReady(this.characterRuntime.view())) return;
     this.characterHelper.warm();
+  }
+
+  /** Start the helper and cache the inspection. The service skips a file that is not in the folder. */
+  private warmCharacterVoice(voiceId: string): void {
+    if (!characterEngineReady(this.characterRuntime.view())) return;
+    this.warmCharacterEngine();
+    void this.characterService.warmInspection(voiceId);
   }
 
   private async convertCharacter(wav: Buffer, request: CharacterVoiceRequest): Promise<CharacterVoiceOutcome> {
@@ -1068,6 +1078,7 @@ export class ChatOverlayEngine {
         user: "",
         text,
         display: text,
+        preview: true,
         ask: {
           volume: null,
           gainDb: null,
@@ -1086,6 +1097,7 @@ export class ChatOverlayEngine {
       user: "",
       text,
       exempt: true,
+      preview: true,
       character: { voiceId: input.voiceId, pitch: input.pitch },
     });
     return this.panel().then((panel) => (result.ok ? panel : { ...panel, error: result.error }));

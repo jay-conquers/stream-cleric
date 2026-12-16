@@ -10,6 +10,7 @@ import { toCharacterOutcome } from "../src/main/tts/character-voice-service";
 import { setSpeechProcessRunner, sweepLeftoverSpeechWavs, synthesizeLine, type ProcessRun } from "../src/main/tts/speak";
 import { saveTtsSettings, ttsSettingsPath } from "../src/main/tts/settings-file";
 import { CHARACTER_CPU_SWITCH_NOTE, CHARACTER_ENGINE_FAILED, CHARACTER_STARTING_NOTE } from "../src/shared/character-voice";
+import { PresentationLock } from "../src/shared/presentation-lock";
 import { TtsView } from "../src/renderer/components/TtsView";
 import { explainSpeechFailure } from "../src/shared/speech-failure";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
@@ -440,6 +441,188 @@ describe("character voice on a spoken line", () => {
     speech.done("");
     await until(() => held.length === 5);
     expect(speech.lastCharacterNote()).toBe("That character voice file is not in your voices folder.");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("passes the queued voice id when it warms the helper", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-warm-id-"));
+    const warmed: string[] = [];
+    const { speech } = await openSpeech(dir, { characterVoice: "Narrator" }, {
+      warm(id?: string) {
+        if (id) warmed.push(id);
+      },
+      convert: async () => ({ wav: convertedWav }),
+    });
+    expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
+    speech.speakDirect([{
+      platform: "twitch",
+      user: "Host",
+      text: "Again.",
+      display: "Again.",
+      ask: { volume: null, gainDb: null, voice: "", modelPath: "", cardX: 50, cardY: 8, characterVoice: "Robot", characterPitch: 1 },
+    }]);
+    expect(warmed).toEqual(["Narrator", "Robot"]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("lets an alert take the lock while a character voice is still converting", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-lock-"));
+    await saveTtsSettings(ttsSettingsPath(dir), { ...DEFAULT_BUILTIN_TTS, outputDeviceId: "speakers", characterVoice: "Narrator" });
+    const lock = new PresentationLock();
+    let started = false;
+    let releaseConvert: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      releaseConvert = resolve;
+    });
+    const held: Buffer[] = [];
+    const speech = new BuiltinSpeech(dir, {
+      broadcast() {},
+      overlayCount: () => 1,
+      holdWav(_id, wav) { held.push(wav); },
+      playLocal() {},
+      audioPath: (id) => `/overlay/tts-audio/${id}`,
+    }, () => 1, null, async () => ({ wav: Buffer.from(baseWav), engine: "piper" }), lock, {
+      convert: async () => {
+        started = true;
+        await gate;
+        return { wav: convertedWav };
+      },
+    });
+    expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
+    await until(() => started);
+    expect(lock.holder()).toBeNull();
+    await lock.acquire("alert");
+    expect(lock.holder()).toBe("alert");
+    releaseConvert();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(held).toHaveLength(0);
+    lock.release();
+    await until(() => held.length === 1);
+    expect(held[0]?.equals(convertedWav)).toBe(true);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("lets an alert take the lock while the plain voice is still being made", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-plain-lock-"));
+    await saveTtsSettings(ttsSettingsPath(dir), { ...DEFAULT_BUILTIN_TTS, outputDeviceId: "speakers", characterVoice: "" });
+    const lock = new PresentationLock();
+    let started = false;
+    let releaseSynth: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      releaseSynth = resolve;
+    });
+    const held: Buffer[] = [];
+    const speech = new BuiltinSpeech(dir, {
+      broadcast() {},
+      overlayCount: () => 1,
+      holdWav(_id, wav) { held.push(wav); },
+      playLocal() {},
+      audioPath: (id) => `/overlay/tts-audio/${id}`,
+    }, () => 1, null, async () => {
+      started = true;
+      await gate;
+      return { wav: Buffer.from(baseWav), engine: "piper" };
+    }, lock, null);
+    expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
+    await until(() => started);
+    expect(lock.holder()).toBeNull();
+    await lock.acquire("alert");
+    expect(lock.holder()).toBe("alert");
+    releaseSynth();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(held).toHaveLength(0);
+    lock.release();
+    await until(() => held.length === 1);
+    expect(held[0]?.equals(baseWav)).toBe(true);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("converts the next line while the current one plays", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-ahead-"));
+    const started: string[] = [];
+    const finished: string[] = [];
+    let releaseSecond: () => void = () => undefined;
+    const second = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    const { speech, held } = await openSpeech(dir, { characterVoice: "" }, {
+      convert: async (_wav, request) => {
+        started.push(request.voiceId);
+        if (request.voiceId === "Robot") await second;
+        finished.push(request.voiceId);
+        return { wav: convertedWav };
+      },
+    });
+    const ask = (user: string, characterVoice: string) => ({
+      platform: "twitch",
+      user,
+      text: `line ${user}`,
+      display: user,
+      ask: {
+        volume: null,
+        gainDb: null,
+        voice: "",
+        modelPath: "",
+        cardX: 50,
+        cardY: 8,
+        characterVoice,
+        characterPitch: 0,
+      },
+    });
+    speech.speakDirect([ask("one", "Narrator"), ask("two", "Robot"), ask("three", "Host")]);
+    await until(() => held.length === 1 && finished.includes("Narrator"));
+    expect(started).toEqual(["Narrator", "Robot"]);
+    expect(finished).toEqual(["Narrator"]);
+    releaseSecond();
+    await until(() => finished.includes("Robot"));
+    expect(started).not.toContain("Host");
+    speech.done("");
+    await until(() => held.length === 2 && started.includes("Host"));
+    expect(held[1]?.equals(convertedWav)).toBe(true);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("reuses a hear-it wav and still converts a live line and a new pitch", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-cache-"));
+    let calls = 0;
+    const { speech, held } = await openSpeech(dir, { characterVoice: "", characterPitch: 0, characterIndexRate: 0.5 }, {
+      convert: async () => {
+        calls += 1;
+        return { wav: convertedWav };
+      },
+    });
+    const preview = (pitch: number) => ({
+      platform: "test",
+      user: "",
+      text: "hello",
+      exempt: true,
+      preview: true,
+      character: { voiceId: "Narrator", pitch },
+    });
+    expect(speech.offer(preview(5)).ok).toBe(true);
+    await until(() => held.length === 1);
+    speech.done("");
+    expect(speech.offer(preview(5)).ok).toBe(true);
+    await until(() => held.length === 2);
+    expect(calls).toBe(1);
+    speech.done("");
+    expect(speech.offer(preview(6)).ok).toBe(true);
+    await until(() => held.length === 3);
+    expect(calls).toBe(2);
+    speech.done("");
+    expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true, character: { voiceId: "Narrator", pitch: 5 } }).ok).toBe(true);
+    await until(() => held.length === 4);
+    expect(calls).toBe(3);
+    for (const pitch of [7, 8, 9, 10, 11, 12, 4]) {
+      speech.done("");
+      const expected = calls + 1;
+      expect(speech.offer(preview(pitch)).ok).toBe(true);
+      await until(() => calls === expected);
+    }
+    speech.done("");
+    const before = calls;
+    expect(speech.offer(preview(5)).ok).toBe(true);
+    await until(() => calls === before + 1);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
