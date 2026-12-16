@@ -58,6 +58,7 @@ import {
   recordBaseFiles,
   rvcPythonRelative,
   writeMarker,
+  type InstalledRvc,
   type RvcMarker,
 } from "./rvc-installed";
 
@@ -90,6 +91,12 @@ export interface RvcRuntimeOptions {
   baseModels?: readonly RvcFilePin[];
   /** Free bytes on the engine volume. Tests inject this. Production uses statfs. */
   freeBytes?: (dir: string) => number | null;
+  /**
+   * Called before install/repair/remove mutate the engine tree, so the owner
+   * can stop a helper process that is running from that tree. The runtime
+   * does not own the helper; chat.ts supplies this hook.
+   */
+  onBeforeMutate?: () => void | Promise<void>;
 }
 
 type RuntimeView = CharacterVoicesPanel["runtime"];
@@ -124,6 +131,7 @@ export class RvcRuntime {
   private readonly pythons: Record<RvcPlatformKey, RvcFilePin>;
   private readonly baseModels: readonly RvcFilePin[];
   private readonly freeBytes: (dir: string) => number | null;
+  private readonly onBeforeMutate: (() => void | Promise<void>) | null;
 
   constructor(options: RvcRuntimeOptions) {
     this.root = options.root;
@@ -140,10 +148,15 @@ export class RvcRuntime {
     this.pythons = { ...RVC_PYTHON, ...options.pythonPins };
     this.baseModels = options.baseModels ?? RVC_BASE_MODELS;
     this.freeBytes = options.freeBytes ?? freeBytesOn;
+    this.onBeforeMutate = options.onBeforeMutate ?? null;
+    // Recovery from an interrupted install/repair runs here, once at
+    // startup, and again at the start of install/remove — never in view(),
+    // which the panel polls and which must stay a pure read.
+    this.recoverReplacedInstall();
+    this.discardStrandedHoldIfDuplicate();
   }
 
   view(): RuntimeView {
-    if (this.live.phase === "idle") this.recoverReplacedInstall();
     const choice = this.choice();
     const found = this.live.phase === "idle" ? readInstalledRvc(this.dir(), this.platform) : null;
     if (this.live.phase !== "idle") {
@@ -197,11 +210,14 @@ export class RvcRuntime {
 
   async install(mode: "download" | "skip" | "repair" = "download"): Promise<{ ok: true } | { ok: false; error: string }> {
     if (this.busy) return { ok: false, error: "already" };
-    this.recoverReplacedInstall();
     const choice = this.choice();
     if (!choice.ok) return { ok: false, error: choice.reason };
     const existing = readInstalledRvc(this.dir(), this.platform);
     if (mode !== "repair" && existing) return { ok: true };
+    // Stop a helper running from the tree before anything below rotates,
+    // replaces, or deletes it.
+    await this.onBeforeMutate?.();
+    this.recoverReplacedInstall();
     this.busy = true;
     this.cancelled = false;
     this.notice = "";
@@ -211,15 +227,29 @@ export class RvcRuntime {
     });
     try {
       const keepModels = mode === "repair" && existing ? await this.rehashBaseModels(this.dir()) : false;
-      this.assertFreeSpace(rvcPlanBytes(choice.plan));
-      const held = keepModels ? await this.holdBaseModels() : "";
+      this.assertFreeSpace(choice);
+      let held = "";
+      let heldHow: "pinned" | "folder" | undefined;
+      if (keepModels && existing) {
+        held = await this.holdBaseModels();
+        heldHow = existing.marker.baseModels === "folder" ? "folder" : "pinned";
+      } else {
+        // A repair that died mid-swap can strand the only copy of the base
+        // models in the hold directory. Reuse it instead of orphaning it.
+        const stranded = await this.takeStrandedHold(existing);
+        if (stranded) {
+          held = stranded;
+          heldHow = existing?.marker.baseModels === "folder" ? "folder" : "pinned";
+        }
+      }
       try {
-        await this.installAll(choice, held);
+        await this.installAll(choice, held, heldHow);
       } catch (err) {
         if (held) await this.restoreHeldBaseModels(held);
         throw err;
       }
-      if (held && existing) await this.restoreHeldBaseModels(held, existing.marker.baseModels === "folder" ? "folder" : "pinned");
+      if (held && existing) await this.restoreHeldBaseModels(held, heldHow);
+      else if (held) await fs.promises.rm(held, { recursive: true, force: true });
       return { ok: true };
     } catch (err) {
       const stop = stopOf(err);
@@ -244,11 +274,18 @@ export class RvcRuntime {
     this.cancel();
     await this.pending;
     const voices = this.voicesDir();
-    if (pathsOverlap(voices, this.dir()) || pathsOverlap(voices, this.staging())) {
+    // Remove takes every tree the installer can leave behind: the live
+    // engine, its staging dir, the replaced-install backup, and any held
+    // base models. Leaving the backup or the hold behind would let a later
+    // recovery resurrect an engine the person asked to delete.
+    const targets = [this.dir(), this.staging(), `${this.dir()}.old`, this.holdPath(), ...this.leftoverSiblings()];
+    if (targets.some((target) => pathsOverlap(voices, target))) {
       return { ok: false, error: "The voice engine was not removed because it overlaps the voices folder." };
     }
-    await fs.promises.rm(this.staging(), { recursive: true, force: true });
-    await fs.promises.rm(this.dir(), { recursive: true, force: true });
+    await this.onBeforeMutate?.();
+    for (const target of targets) {
+      await fs.promises.rm(target, { recursive: true, force: true });
+    }
     this.notice = "";
     this.live = { phase: "idle", message: "", received: 0, total: 0 };
     return { ok: true };
@@ -312,7 +349,7 @@ export class RvcRuntime {
     }
   }
 
-  private async installAll(choice: RvcChoice, held = ""): Promise<void> {
+  private async installAll(choice: RvcChoice, held = "", heldHow?: "pinned" | "folder"): Promise<void> {
     const staging = this.staging();
     await fs.promises.rm(staging, { recursive: true, force: true });
     fs.mkdirSync(staging, { recursive: true });
@@ -339,8 +376,12 @@ export class RvcRuntime {
         pythonSha256: this.pythons[choice.platform].sha256,
         lock: choice.variant.lock,
         lockSha256: hashText(fs.readFileSync(this.lockPath(choice.variant), "utf8")),
-        baseModels: "missing",
-        baseFiles: [],
+        // When held base models were copied into staging, say so in the
+        // marker before the swap. If the process dies between the swap and
+        // the restore step in install(), the new tree already reports the
+        // models it actually contains instead of "missing".
+        baseModels: held && heldHow ? heldHow : "missing",
+        baseFiles: held ? recordBaseFiles(staging, this.baseModels) : [],
         note,
       };
       writeMarker(staging, marker);
@@ -371,7 +412,7 @@ export class RvcRuntime {
     for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
       this.throwIfCancelled();
       this.step("downloading", attempt === 1 ? `Downloading ${pin.label}…` : `Trying the ${pin.label} download again…`, 0, pin.bytes);
-      const result = await downloadExact(pin.url, dest, pin.sha256, this.fetchImpl, this.beginAbort(), (received, total) => {
+      const result = await downloadExact(pin.url, dest, pin.sha256, pin.bytes, this.fetchImpl, this.beginAbort(), (received, total) => {
         this.step("downloading", this.live.message, received, total || pin.bytes);
       });
       if (result.ok) return;
@@ -483,11 +524,70 @@ export class RvcRuntime {
     return this.baseModels.length > 0;
   }
 
+  private holdPath(): string {
+    return path.join(this.root, "rvc-base.hold");
+  }
+
   private async holdBaseModels(): Promise<string> {
-    const held = path.join(this.root, "rvc-base.hold");
+    const held = this.holdPath();
     await fs.promises.rm(held, { recursive: true, force: true });
     await fs.promises.rename(path.join(this.dir(), "base-models"), held);
     return held;
+  }
+
+  /** True when every base-model file inside a held directory still matches its pin. */
+  private async rehashHeldDir(held: string): Promise<boolean> {
+    for (const pin of this.baseModels) {
+      let digest = "";
+      try {
+        digest = await hashFile(path.join(held, pin.dest));
+      } catch {
+        return false;
+      }
+      if (digest !== pin.sha256) return false;
+    }
+    return this.baseModels.length > 0;
+  }
+
+  /**
+   * Claim a stranded hold directory for the install about to run. A hold
+   * that duplicates a healthy installed tree, or whose files no longer
+   * match their pins, is deleted; a valid one is returned so installAll
+   * copies it into the new tree instead of leaving it orphaned.
+   */
+  private async takeStrandedHold(existing: InstalledRvc | null): Promise<string> {
+    const held = this.holdPath();
+    if (!fs.existsSync(held)) return "";
+    if (existing && baseModelsFresh(this.dir(), existing.marker, this.baseModels)) {
+      await fs.promises.rm(held, { recursive: true, force: true });
+      return "";
+    }
+    if (await this.rehashHeldDir(held)) return held;
+    await fs.promises.rm(held, { recursive: true, force: true });
+    return "";
+  }
+
+  /** At startup, drop a hold that is only a duplicate of a healthy installed tree. */
+  private discardStrandedHoldIfDuplicate(): void {
+    const held = this.holdPath();
+    if (!fs.existsSync(held)) return;
+    const installed = readInstalledRvc(this.dir(), this.platform);
+    if (installed && baseModelsFresh(this.dir(), installed.marker, this.baseModels)) {
+      fs.rmSync(held, { recursive: true, force: true });
+    }
+  }
+
+  /** Sibling trees left by an interrupted rotation or repair, including timestamped ones. */
+  private leftoverSiblings(): string[] {
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(this.root);
+    } catch {
+      return [];
+    }
+    return names
+      .filter((name) => name.startsWith("rvc.old-") || name.startsWith("rvc-base.hold-"))
+      .map((name) => path.join(this.root, name));
   }
 
   private async restoreHeldBaseModels(held: string, how?: "pinned" | "folder"): Promise<void> {
@@ -504,8 +604,13 @@ export class RvcRuntime {
     });
   }
 
-  private assertFreeSpace(bytes: number): void {
-    const needed = Math.ceil(bytes * 1.5);
+  private assertFreeSpace(choice: RvcChoice): void {
+    // The plan rows are download (wheel/archive) bytes. Installed trees
+    // unpack larger than that, and GPU wheels unpack far larger, so the
+    // requirement is sized from the selected variant's plan with a
+    // per-variant installed-size factor — never from another variant.
+    const factor = choice.variant.id === "cpu" ? 1.5 : 2.5;
+    const needed = Math.ceil(rvcPlanBytes(choice.plan) * factor);
     const free = this.freeBytes(existingDir(this.dir()));
     if (free == null || free >= needed) return;
     throw fail(`Not enough free space for the voice engine. It needs ${formatByteCount(needed)} and ${formatByteCount(Math.max(0, Math.floor(free)))} are free. Nothing was installed.`);

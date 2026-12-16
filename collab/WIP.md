@@ -15,6 +15,7 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Muse | claude/audit-rvc-runtime-lifecycle | src/main/tts/rvc-runtime.ts, src/main/tts/rvc-install-support.ts, src/main/stages/chat.ts, tests/rvc-runtime.test.ts | Hardening audit fixes 05-M3/M4/L4/L5/L9: complete remove sweep, helper quiesce hook, stranded base-model hold recovery, variant-aware free-space check, download size cap, pure view() | 2026-12-15 |
 | Muse | claude/audit-python-safeload | helper/rvc/rvc_safe_load.py, helper/rvc/tests/test_safe_load.py | Audit Wave D fixes 05-M1 (OOM passthrough), 06-M2 (storage-size ceiling), 06-L3 (load walked bytes) | 2026-12-15 |
 | Muse | claude/audit-drop-directml | rvc-release.ts, character-voice.ts, rvc-runtime/install-support/installed, engine.py, TtsView, locks, character-voice docs/tests | Remove the experimental DirectML voice engine variant (audit H2, Jay's 2026-12-15 decision) | 2026-12-15 |
 | Muse | claude/audit-torch-2-10 | src/shared/rvc-release.ts, helper/rvc/locks/, character-voice docs/tests | Bump every shipped character-voice engine variant to PyTorch 2.10.0 for CVE-2026-24747 (stacked on claude/audit-drop-directml) | 2026-12-15 |

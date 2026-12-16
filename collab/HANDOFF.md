@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Audit fixes 05-M3/M4/L4/L5/L9: RVC runtime install/remove/repair lifecycle
+
+- Branch `claude/audit-rvc-runtime-lifecycle`, from main at `b976608` (#313). Not merged. Jay merges. Opened for Grok's audit.
+- 05-M3: `RvcRuntime.remove()` now sweeps the live tree, staging, `rvc.old`, `rvc-base.hold`, and any timestamped `rvc.old-*`/`rvc-base.hold-*` siblings (with the voices-overlap guard extended to all targets), so a removed engine cannot be resurrected. New injectable `onBeforeMutate` option is awaited before install/repair/remove mutate the tree; `chat.ts` wires it to `characterHelper.close()`.
+- 05-M4 recovery design: the staging marker is written with the held base models' real state (`pinned`/`folder` + fingerprints) *before* the swap, and a stranded `rvc-base.hold` is claimed by the next install/repair — re-hash-verified, copied into the new tree, and consumed; a hold that merely duplicates a healthy installed tree (or fails its pins) is deleted. Startup also drops a duplicate hold.
+- 05-L4: the free-space pre-check is sized from the *selected* variant's plan with an installed-size factor (1.5× CPU, 2.5× GPU variants), not from download bytes alone.
+- 05-L5: `downloadExact` takes the pinned byte count and aborts (new `size` failure code, same retry path in `downloadPin`) as soon as received bytes exceed it; no complete or partial file is left behind.
+- 05-L9: `view()` is a pure read. Interrupted-install recovery (`recoverReplacedInstall`) runs once at `RvcRuntime` construction and at the start of install/remove.
+- Verification: `tests/rvc-runtime.test.ts` 22 passed, including 5 new tests and the rewritten rvc.old recovery test; all 6 new/updated tests fail on unmodified main (verified by stashing the source changes). Full gates in the PR body.
+- Not to undo: do not move recovery back into `view()`; do not let remove leave `rvc.old`/`rvc-base.hold` behind; do not download or link base models (unchanged — the hold recovery only reuses files already on disk).
 ## 2026-12-15 — Muse — Audit Wave D: safe-load OOM passthrough, storage ceiling, walked-bytes load (PR, not merged)
 
 - Branch `claude/audit-python-safeload`, from main at `b976608` (#313). Fixes hardening-audit findings 05-M1, 06-M2, 06-L3, all in `helper/rvc/rvc_safe_load.py`. Not merged. Jay merges. Grok audits.

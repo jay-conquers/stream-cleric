@@ -161,6 +161,9 @@ export class ChatOverlayEngine {
       root: path.join(electronUserDataDir(), "tts"),
       voicesDir: () => this.voices.folder(),
       preference: () => this.speech.read().characterDevice,
+      // Install/repair/remove rotate or delete the tree the helper runs
+      // from; stop it first.
+      onBeforeMutate: () => this.characterHelper.close(),
     });
     this.eventAlerts = new EventAlerts({
       dir: path.dirname(ctx.settings.file),
