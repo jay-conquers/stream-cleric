@@ -173,6 +173,7 @@ export class HelixBot {
       method,
       headers: { "Client-Id": this.clientId(), Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
     });
     if (response.status === 204) return { data: [] };
     if (!response.ok) throw new DomainError(`Twitch returned HTTP ${response.status}.`, 502);

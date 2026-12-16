@@ -15,6 +15,7 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Muse | claude/audit-ask-delivery | src/main/ask-service.ts, src/main/close-prompt.ts, src/main/index.ts, tests/ask-service.test.ts, tests/close-prompt.test.ts | Audit 04-M3 (observe Ask fallback delivery before keeping cooldown) + 04-M4 (late close-prompt answer re-arms/closes) | 2026-12-15 |
 | Muse | claude/audit-rvc-deadline | src/main/tts/rvc-helper.ts, src/main/tts/character-voice-service.ts, tests/rvc-helper.test.ts | Audit 05-M2/L3/L6: one wall-clock deadline per line (startup + retry charged), inspection-slow lines count toward breaker via service missedBudget, temp-wav write inside cleanup try | 2026-12-15 |
 | Muse | claude/audit-rvc-close-drain | src/main/tts/rvc-helper.ts, tests/rvc-helper.test.ts | Audit 05-L8: drain the RVC helper queue on close() so queued work fails fast instead of respawning the helper | 2026-12-15 |
 | Muse | claude/audit-voice-registry | src/main/tts/character-voices.ts, src/main/ipc/character-voice.ts, src/main/stages/chat.ts, tests/character-voices.test.ts | Audit fixes 05-M5/L1/L2/L11/I4: failure-safe zip re-unpack, index mtime in inspection validity + stability gate, intra-batch import conflicts, keep-existing wording | 2026-12-15 |

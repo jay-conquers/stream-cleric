@@ -11,7 +11,7 @@ import { RendererCrashBreaker } from "./renderer-crash-breaker";
 import { Runtime } from "./runtime";
 import { registerWindowIpc } from "./ipc/register";
 import { installDeskSender, isDeskSender } from "./ipc/guard";
-import { askToClose, bindWindowClose, createClosePrompt, type ClosePrompt } from "./close-prompt";
+import { bindWindowClose, createCloseAsker, createClosePrompt, type CloseAsker, type ClosePrompt } from "./close-prompt";
 import { redactError } from "../shared/redact";
 import { grantRendererPermission } from "./session-permissions";
 import type { Appearance } from "../shared/appearance";
@@ -163,7 +163,14 @@ async function boot(): Promise<void> {
   } catch (err) {
     runtime.log.error("startup failed", { message: redactError(err) });
   }
-  const closePrompt = createClosePrompt(() => confirmWindowClose(win));
+  let closePrompt: ClosePrompt;
+  closePrompt = createClosePrompt(() => confirmWindowClose(win, () => {
+    // The renderer answered a timed-out prompt late. Its save already ran,
+    // so latch the close as allowed and close for real instead of dropping
+    // the answer.
+    closePrompt.allow();
+    if (win && !win.isDestroyed()) win.close();
+  }));
   createWindow(runtime, closePrompt);
   registerIpc(runtime);
   wireChatShortcuts(runtime);
@@ -417,18 +424,35 @@ function listenForCloseAnswer(onAnswer: (event: { sender: Electron.WebContents }
   return () => ipcMain.removeListener("app:close-answer", handler);
 }
 
+let closeAsker: CloseAsker | null = null;
+let closeAskerTarget: BrowserWindow | null = null;
+
 /** Ask the open page before the window goes away. A window that is already gone may close. */
-function confirmWindowClose(target: BrowserWindow | null): Promise<boolean> {
+function confirmWindowClose(target: BrowserWindow | null, onLateClose: () => void): Promise<boolean> {
   if (!target || target.isDestroyed()) return Promise.resolve(true);
-  return askToClose({
-    send() {
-      if (target.isDestroyed()) throw new Error("The window is already closed.");
-      target.webContents.send("app:confirm-close");
-    },
-    listen(onAnswer) {
-      return listenForCloseAnswer((event, answer) => onAnswer(answer, isDeskSender(event)));
-    },
-  });
+  if (closeAskerTarget !== target || !closeAsker) {
+    // The old window's asker must not outlive its window: its listener
+    // stays on the shared channel, and a late "close" answer meant for
+    // the new window would fire the old asker's onLateClose.
+    closeAsker?.dispose();
+    closeAskerTarget = target;
+    closeAsker = createCloseAsker({
+      send() {
+        if (target.isDestroyed()) throw new Error("The window is already closed.");
+        target.webContents.send("app:confirm-close");
+      },
+      listen(onAnswer) {
+        return listenForCloseAnswer((event, answer) => onAnswer(answer, isDeskSender(event)));
+      },
+    }, { onLateClose });
+    const asker = closeAsker;
+    target.once("closed", () => {
+      asker.dispose();
+      if (closeAsker === asker) closeAsker = null;
+      if (closeAskerTarget === target) closeAskerTarget = null;
+    });
+  }
+  return closeAsker.ask();
 }
 
 function createWindow(runtime: Runtime, closePrompt: ClosePrompt): void {

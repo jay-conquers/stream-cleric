@@ -135,6 +135,7 @@ export class RemoteBot {
         method,
         headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
       });
     } catch {
       throw new Error(`Can't reach the bot server at ${this.origin}.`);
