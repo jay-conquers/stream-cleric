@@ -5,6 +5,13 @@ import { obsIdentify } from "./protocol";
 const STREAM_STATUS_POLL_MS = 5000;
 
 /**
+ * A request OBS has not answered within this long is never going to be
+ * answered; its pending entry is dropped on the next request so a socket
+ * that stays open while replies stop cannot grow the map all session.
+ */
+const PENDING_REQUEST_TTL_MS = 30_000;
+
+/**
  * Outbound obs-websocket v5 client.
  * It subscribes to General, Scenes, and Outputs, follows the program scene, and ignores the studio preview.
  * It reads GetStreamStatus and GetRecordStatus. It never sends SetCurrentProgramScene.
@@ -48,7 +55,7 @@ export class ObsClient {
   private attempt = 0;
   private generation = 0;
   private requestSerial = 0;
-  private pending = new Map<string, string>();
+  private pending = new Map<string, { type: string; at: number }>();
   private socket: ObsWire | null = null;
   private timer: { cancel: () => void } | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -209,15 +216,19 @@ export class ObsClient {
   }
 
   private request(requestType: string): void {
+    const now = Date.now();
+    for (const [id, entry] of this.pending) {
+      if (now - entry.at > PENDING_REQUEST_TTL_MS) this.pending.delete(id);
+    }
     this.requestSerial += 1;
     const requestId = String(this.requestSerial);
-    this.pending.set(requestId, requestType);
+    this.pending.set(requestId, { type: requestType, at: now });
     this.send({ op: 5, d: { requestType, requestId } });
   }
 
   private onResponse(data: Record<string, unknown>): void {
     const requestId = typeof data.requestId === "string" ? data.requestId : "";
-    const requestType = this.pending.get(requestId) ?? (typeof data.requestType === "string" ? data.requestType : "");
+    const requestType = this.pending.get(requestId)?.type ?? (typeof data.requestType === "string" ? data.requestType : "");
     this.pending.delete(requestId);
     const status = data.requestStatus && typeof data.requestStatus === "object" ? data.requestStatus as { result?: unknown } : {};
     if (status.result === false) return;
@@ -251,7 +262,13 @@ export class ObsClient {
       return;
     }
     if (eventType === "StreamStateChanged") {
-      if (outputAnswered(body)) this.noteStream(outputLive(body));
+      if (outputAnswered(body)) {
+        const live = outputLive(body);
+        this.noteStream(live);
+        // A known stop reaches the health read at once instead of waiting
+        // for the next successful poll — or forever, if polls stopped too.
+        if (!live) this.noteStreamStopped();
+      }
       return;
     }
     if (eventType === "RecordStateChanged") {
@@ -303,6 +320,19 @@ export class ObsClient {
     this.recording = null;
     this.deps.onOutput?.(null);
     this.deps.onStreamHealth?.(null);
+  }
+
+  /** The stream stopped, per the state-change event: the health read goes idle with no counters. */
+  private noteStreamStopped(): void {
+    this.deps.onStreamHealth?.({
+      at: Date.now(),
+      active: false,
+      reconnecting: false,
+      durationMs: null,
+      bytes: null,
+      skippedFrames: null,
+      totalFrames: null,
+    });
   }
 
   /** Keep the whole stream status this time — duration, bytes, skipped frames — not just the live flag. */

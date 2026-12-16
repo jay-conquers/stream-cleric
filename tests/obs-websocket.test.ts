@@ -906,4 +906,95 @@ describe("obs stream health", () => {
       vi.useRealTimers();
     }
   });
+
+  it("feeds a StreamStateChanged stop into the health read at once", () => {
+    vi.useFakeTimers();
+    try {
+      const samples: Array<ObsStreamSample | null> = [];
+      const sockets: FakeSocket[] = [];
+      const client = new ObsClient({
+        load: () => ({ host: "127.0.0.1", port: 4455, password: "", connect: true, allowRemote: false }),
+        open: () => {
+          const socket = new FakeSocket();
+          sockets.push(socket);
+          return socket;
+        },
+        onProgram: () => undefined,
+        onScenes: () => undefined,
+        onStudio: () => undefined,
+        onConnection: () => undefined,
+        onNotice: () => undefined,
+        onRename: () => undefined,
+        onStreamHealth: (sample) => samples.push(sample),
+      });
+      client.start();
+      const socket = sockets[0];
+      if (!socket) throw new Error("missing socket");
+      socket.receive({ op: 0, d: { rpcVersion: 1 } });
+      socket.receive({ op: 2, d: { negotiatedRpcVersion: 1 } });
+      const first = socket.sent.find((message) => message.op === 5 && message.d?.requestType === "GetStreamStatus");
+      socket.receive({
+        op: 6,
+        d: {
+          requestType: "GetStreamStatus",
+          requestId: first?.d?.requestId,
+          requestStatus: { result: true, code: 100 },
+          responseData: { outputActive: true, outputDuration: 60_000, outputBytes: 1_000_000 },
+        },
+      });
+      expect(samples.at(-1)).toMatchObject({ active: true, durationMs: 60_000 });
+      socket.receive({
+        op: 4,
+        d: { eventType: "StreamStateChanged", eventData: { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED" } },
+      });
+      expect(samples.at(-1)).toMatchObject({ active: false, durationMs: null, bytes: null });
+      client.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds the pending request map while the socket stays open but replies stop", () => {
+    vi.useFakeTimers();
+    try {
+      const listeners: Record<"message" | "close" | "error", ((event: { data?: unknown }) => void)[]> = {
+        message: [],
+        close: [],
+        error: [],
+      };
+      const wire: ObsWire = {
+        send: () => undefined,
+        close: () => undefined,
+        addEventListener: (type, listener) => {
+          listeners[type].push(listener);
+        },
+      };
+      const receive = (message: unknown) => {
+        const data = JSON.stringify(message);
+        for (const listener of listeners.message) listener({ data });
+      };
+      const client = new ObsClient({
+        load: () => ({ host: "127.0.0.1", port: 4455, password: "", connect: true, allowRemote: false }),
+        open: () => wire,
+        onProgram: () => undefined,
+        onScenes: () => undefined,
+        onStudio: () => undefined,
+        onConnection: () => undefined,
+        onNotice: () => undefined,
+        onRename: () => undefined,
+      });
+      client.start();
+      receive({ op: 0, d: { rpcVersion: 1 } });
+      receive({ op: 2, d: { negotiatedRpcVersion: 1 } });
+      const pending = (client as unknown as { pending: Map<string, unknown> }).pending;
+      expect(pending.size).toBe(5);
+      // Two minutes of 5 s polls with no replies at all: without a sweep the
+      // map would hold every request ever sent (5 + 24 here).
+      vi.advanceTimersByTime(120_000);
+      expect(pending.size).toBeLessThanOrEqual(7);
+      client.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

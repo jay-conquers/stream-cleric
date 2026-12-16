@@ -37,7 +37,17 @@ export interface LiveReadingsDeps {
   youtubeState: () => string;
   kickLive: () => boolean;
   onLive: () => void;
+  /** The OBS health watchdog cleared a stale health read; the caller re-emits it. */
+  onObsHealthStale?: () => void;
 }
+
+/**
+ * How long the last OBS stream-status sample stays believable without a
+ * fresh one: three 5 s GetStreamStatus poll cycles. Past that the socket
+ * may be open but OBS has stopped answering, so the health read is
+ * cleared instead of being extrapolated forever.
+ */
+export const OBS_HEALTH_STALE_MS = 15_000;
 
 export class LiveReadingsService {
   private followerReadAt: number | null = null;
@@ -52,6 +62,7 @@ export class LiveReadingsService {
   private obsOutput: { streaming: boolean; recording: boolean } | null = null;
   private obsSample: { at: number; bytes: number } | null = null;
   private obsHealthNow: ObsStreamHealth | null = null;
+  private obsHealthTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly deps: LiveReadingsDeps) {}
 
@@ -229,11 +240,13 @@ export class LiveReadingsService {
    */
   noteObsHealth(sample: ObsStreamSample | null): boolean {
     if (!sample) {
+      this.clearObsHealthWatchdog();
       const changed = this.obsHealthNow !== null;
       this.obsHealthNow = null;
       this.obsSample = null;
       return changed;
     }
+    this.armObsHealthWatchdog();
     let bitrateKbps: number | null = null;
     if (sample.active && sample.bytes !== null) {
       bitrateKbps = nextObsBitrate(this.obsSample, { at: sample.at, bytes: sample.bytes }, this.obsHealthNow?.bitrateKbps ?? null);
@@ -259,6 +272,28 @@ export class LiveReadingsService {
     const changed = JSON.stringify(nextRest) !== JSON.stringify(currentRest);
     this.obsHealthNow = next;
     return changed;
+  }
+
+  /**
+   * Every fresh sample re-arms the watchdog. If no sample arrives within
+   * OBS_HEALTH_STALE_MS the last read is stale — OBS stopped answering
+   * while the socket stayed open — so it is cleared and the caller is
+   * told to re-emit, instead of the dashboard extrapolating it forever.
+   */
+  private armObsHealthWatchdog(): void {
+    this.clearObsHealthWatchdog();
+    const timer = setTimeout(() => {
+      this.obsHealthTimer = null;
+      if (this.noteObsHealth(null)) this.deps.onObsHealthStale?.();
+    }, OBS_HEALTH_STALE_MS);
+    timer.unref();
+    this.obsHealthTimer = timer;
+  }
+
+  private clearObsHealthWatchdog(): void {
+    if (!this.obsHealthTimer) return;
+    clearTimeout(this.obsHealthTimer);
+    this.obsHealthTimer = null;
   }
 
   /** The OBS socket reported stream and record status. Null means it is not connected. */
