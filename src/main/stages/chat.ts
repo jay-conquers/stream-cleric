@@ -507,6 +507,8 @@ export class ChatOverlayEngine {
         characterVoice: clip.characterVoice,
         characterPitch: clip.characterPitch,
         onDone: index === lines.length - 1 ? onDone : undefined,
+        expiresAt: clip.expiresAt,
+        onExpired: clip.onExpired,
       },
     })));
     if (ids.length === 0) onDone();
@@ -1022,7 +1024,7 @@ export class ChatOverlayEngine {
   private async convertCharacter(wav: Buffer, request: CharacterVoiceRequest): Promise<CharacterVoiceOutcome> {
     const runtime = this.characterRuntime.view();
     if (runtime.unavailable) return { error: runtime.unavailable, code: "model" };
-    if (!runtime.installed || runtime.baseModels !== "ready") {
+    if (!characterEngineReady(runtime)) {
       const missingModels = runtime.installed === true && runtime.baseModels === "missing";
       return { error: missingModels ? CHARACTER_BASE_MODELS_NOTE : CHARACTER_SETUP_HINT, code: "model" };
     }

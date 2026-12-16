@@ -42,6 +42,7 @@ import {
   type AskMemory,
   type AskPending,
   type AskPersona,
+  type AskReady,
   type AskProfile,
   type AskRecallFile,
   type AskSpeechPlan,
@@ -72,6 +73,10 @@ export interface AskClip extends AskCharacterSetting {
   modelPath: string;
   cardX: number;
   cardY: number;
+  /** Freshness deadline carried into the speech queue (04-M1). The queue drops the clip instead of speaking it after this time. */
+  expiresAt?: number;
+  /** Set on the answer's last clip only. The speech queue calls it when a clip is dropped as stale. */
+  onExpired?: () => void;
 }
 
 export interface AskFetchResult {
@@ -699,10 +704,7 @@ export class AskService {
     const item = taken.item;
     if (!item || !profile) return;
     if (this.deps.now() - item.at > ASK_SPEAK_FRESH_MS) {
-      this.introAhead.delete(item.id);
-      if (!(await this.postFallback(profile, item, item.answer))) {
-        this.memory = refundAskUser(this.memory, profile.id, item.userKey);
-      }
+      await this.expireAnswer(profile, item);
       await this.pump();
       return;
     }
@@ -717,11 +719,49 @@ export class AskService {
     }
     const clips = clipsFor(plan.speech, item.platform, this.introAhead.delete(item.id));
     if (clips.length === 0) return;
+    // The handoff check above is not the last word (04-M1): the shared speech
+    // queue can hold these clips behind alerts and other lines for minutes.
+    // Every clip carries the same deadline, and the last clip carries the way
+    // back, so a clip dropped as stale at dequeue lands in expireAnswer.
+    const expiresAt = item.at + ASK_SPEAK_FRESH_MS;
+    clips.forEach((clip, index) => {
+      clip.expiresAt = expiresAt;
+      if (index === clips.length - 1) {
+        clip.onExpired = () => {
+          void this.afterGate(() => this.expireAnswer(profile, item)).catch(() => undefined);
+        };
+      }
+    });
     this.busy = true;
     this.deps.speech.speak(clips, () => {
       this.busy = false;
       this.pumpSoon();
     });
+  }
+
+  /**
+   * An answer that can no longer be spoken fresh is posted to chat as text
+   * instead. The asker's cooldown is kept when that post goes out, and
+   * refunded when there is no text to post — the same delivered rule the
+   * speech-full fallback uses. Runs for a stale answer found at handoff and
+   * for one the speech queue drops at dequeue.
+   */
+  private async expireAnswer(profile: AskProfile, item: AskReady): Promise<void> {
+    this.introAhead.delete(item.id);
+    // Await the post: postFallback becomes async once the delivered-rule
+    // fix lands, and the refund below must follow the observed delivery,
+    // not a promise's truthiness (a promise is always truthy, so testing
+    // it synchronously would never refund). Promise.resolve flattens
+    // either shape — the current synchronous boolean or the coming
+    // Promise<boolean> — so this is correct against both, and it keeps
+    // the await-thenable lint quiet on the synchronous shape.
+    // Deliberate: the FULL answer is posted as text even when an early
+    // clip was already spoken — an answer that cannot be spoken fresh is
+    // delivered whole in chat, matching the #285 fallback rule.
+    const delivered = await Promise.resolve(this.postFallback(profile, item, item.answer));
+    if (!delivered) {
+      this.memory = refundAskUser(this.memory, profile.id, item.userKey);
+    }
   }
 
   private pumpSoon(): void {

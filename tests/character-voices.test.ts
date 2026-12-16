@@ -19,6 +19,7 @@ import { setSpeechProcessRunner } from "../src/main/tts/speak";
 import { loadTtsSettings, saveTtsSettings, ttsSettingsPath } from "../src/main/tts/settings-file";
 import { TtsView } from "../src/renderer/components/TtsView";
 import {
+  characterEngineReady,
   CHARACTER_PTH_MAX_BYTES,
   CHARACTER_RIGHTS_NOTE,
   CHARACTER_SETUP_HINT,
@@ -669,6 +670,32 @@ describe("character voice channel", () => {
     await expect(handler({}, "preview", { voiceId: "../outside" })).rejects.toThrow("That character voice is not available.");
     await expect(handler({}, "preview", { voiceId: "C:\\voices\\sample" })).rejects.toThrow("That character voice is not available.");
     await expect(handler({}, "preview", { pitch: "high" })).rejects.toThrow("That pitch is not available.");
+  });
+});
+
+describe("character engine ready predicate (05-I1)", () => {
+  it("is the one verdict every caller shares, including a mid-setup phase", () => {
+    expect(characterEngineReady({ installed: true, baseModels: "ready", phase: "ready" })).toBe(true);
+    expect(characterEngineReady({ installed: true, baseModels: "ready", phase: "downloading" })).toBe(false);
+    expect(characterEngineReady({ installed: true, baseModels: "missing", phase: "ready" })).toBe(false);
+    expect(characterEngineReady({ installed: false, baseModels: "ready", phase: "ready" })).toBe(false);
+    expect(characterEngineReady(undefined)).toBe(false);
+  });
+
+  it("convertCharacter asks the shared predicate instead of hand-rolling a subset", () => {
+    // convertCharacter is private on the chat stage and its runtime view is not
+    // injectable, so — like the no-spawn scan above — this pins the call in source.
+    // The hand-rolled subset it replaces passed a view whose phase was not
+    // "ready" as long as the marker and base models looked staged.
+    const source = fs.readFileSync("src/main/stages/chat.ts", "utf8");
+    const start = source.indexOf("private async convertCharacter");
+    const end = source.indexOf("private characterPanel", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const body = source.slice(start, end);
+    expect(body).toContain("characterEngineReady(runtime)");
+    expect(body).not.toContain("runtime.baseModels !==");
+    expect(body).not.toContain("!runtime.installed");
   });
 });
 
