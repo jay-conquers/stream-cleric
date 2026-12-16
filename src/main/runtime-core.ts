@@ -3,6 +3,7 @@ import type { Appearance } from "../shared/appearance";
 import { brand, readBrandEnv } from "../shared/brand";
 import { defaultOptionalNotices, type OptionalCountNotices } from "../shared/optional-counts";
 import { SessionChatters } from "../shared/mentions";
+import { ScopeProblemLatch } from "../shared/scope-problems";
 import { secretStorageAvailable } from "../shared/secret-vault";
 import { filterEnabled, isPlatformEnabled } from "../shared/platform/selection";
 import type { DeskPlatform } from "../shared/platform/desk";
@@ -102,7 +103,7 @@ export class RuntimeCore {
   /** Set while the chat runtime is constructing, before any poll runs. */
   protected liveReadings: LiveReadingsService | null = null;
   protected readonly modLog: ModAction[] = [];
-  protected scopeNoted = false;
+  protected readonly scopeLatch = new ScopeProblemLatch();
   /** True only while channel.cheer is subscribed. IRC cheers fill in until then. */
   protected cheerEvents = false;
   /** Current Twitch Hype Train read for the dashboard, mirrored from the notice socket. */
@@ -221,7 +222,7 @@ export class RuntimeCore {
         this.emit({ type: "auth", auth: this.auth.state() });
         this.emit({ type: "login", login: this.auth.prompt });
         this.applyTwitchChannel();
-        this.scopeNoted = false;
+        this.scopeLatch.reset();
         if (this.auth.state().loggedIn && this.twitchOn()) {
           void this.badges.loadGlobal();
           if (this.roomId) void this.loadTwitchEmotes(this.roomId);

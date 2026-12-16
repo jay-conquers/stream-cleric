@@ -20,6 +20,19 @@ export function ShieldModePanel({
   const [confirmingOff, setConfirmingOff] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // The confirm must always apply to the state on screen. If shield mode
+  // flips from elsewhere (Twitch's own dashboard, another moderator) while
+  // the confirm is armed, the armed state is stale intent — disarm it, so
+  // turning off again takes a fresh, deliberate click. (State adjusted
+  // during render, React's pattern for resetting on a prop change.)
+  const observedActive = shield?.active ?? false;
+  const observedActivatedAt = shield?.lastActivatedAt ?? null;
+  const [seenShield, setSeenShield] = useState({ active: observedActive, activatedAt: observedActivatedAt });
+  if (seenShield.active !== observedActive || seenShield.activatedAt !== observedActivatedAt) {
+    setSeenShield({ active: observedActive, activatedAt: observedActivatedAt });
+    setConfirmingOff(false);
+  }
+
   async function setActive(active: boolean): Promise<void> {
     setBusy(true);
     setError(null);

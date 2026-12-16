@@ -5,6 +5,8 @@ import {
   describeDeskMod,
   deletableMessageId,
   duplicateWarning,
+  isWarningAcknowledgement,
+  warningAlreadyLogged,
   moderationOffer,
   offerHint,
   parseModerationCommand,
@@ -14,6 +16,7 @@ import {
   type ModerationSubject,
 } from "../src/shared/moderation";
 import { REQUIRED_SCOPES, missingScopes, twitchLoginMissesReadScopes } from "../src/shared/scopes";
+import { ScopeProblemLatch } from "../src/shared/scope-problems";
 import type { ModAction } from "../src/shared/types";
 
 const viewer: ModerationSubject = {
@@ -230,6 +233,101 @@ describe("warning commands", () => {
     expect(duplicateWarning({ ...base, reason: "" }, { ...base, id: "mod-8", timestamp: 105_000 })).toBe(false);
     // Other actions never fold.
     expect(duplicateWarning({ ...base, action: "ban" }, { ...base, id: "mod-9", action: "ban", timestamp: 110_000 })).toBe(false);
+  });
+
+  it("folds reports whose reasons differ only in case or whitespace", () => {
+    const base: ModAction = {
+      id: "desk-warn-1",
+      platform: "twitch",
+      channel: "examplechannel",
+      timestamp: 100_000,
+      action: "warn",
+      actor: "Example",
+      target: "Viewer",
+      durationSeconds: null,
+      reason: "be kind",
+      summary: "Example warned Viewer on Twitch. Reason: be kind",
+    };
+    expect(duplicateWarning(base, { ...base, id: "mod-2", reason: "  BE   KIND ", timestamp: 110_000 })).toBe(true);
+    expect(duplicateWarning(base, { ...base, id: "mod-3", reason: "Be Kind", timestamp: 110_000 })).toBe(true);
+    // A genuinely different reason still does not fold, however it is cased.
+    expect(duplicateWarning(base, { ...base, id: "mod-4", reason: "NO SLURS", timestamp: 110_000 })).toBe(false);
+  });
+
+  it("gives two EventSub reports the long window, and a desk pairing only the short one", () => {
+    const eventsub: ModAction = {
+      id: "mod-env-1",
+      platform: "twitch",
+      channel: "examplechannel",
+      timestamp: 100_000,
+      action: "warn",
+      actor: "Example",
+      target: "Viewer",
+      durationSeconds: null,
+      reason: "be kind",
+      summary: "Example warned Viewer. Reason: be kind",
+    };
+    // A delivery delayed two minutes by a socket replay still folds.
+    expect(duplicateWarning(eventsub, { ...eventsub, id: "mod-env-2", timestamp: 220_000 })).toBe(true);
+    // Ten minutes apart is two warnings, not one delayed report.
+    expect(duplicateWarning(eventsub, { ...eventsub, id: "mod-env-3", timestamp: 700_001 })).toBe(false);
+    // The desk record is stamped on a different clock; the pair keeps 30 s.
+    expect(duplicateWarning({ ...eventsub, id: "desk-warn-1" }, { ...eventsub, id: "mod-env-4", timestamp: 220_000 })).toBe(false);
+  });
+
+  it("logs a fresh warning after the viewer acknowledged the first one", () => {
+    const first: ModAction = {
+      id: "mod-env-1",
+      platform: "twitch",
+      channel: "examplechannel",
+      timestamp: 100_000,
+      action: "warn",
+      actor: "Example",
+      target: "Viewer",
+      durationSeconds: null,
+      reason: "be kind",
+      summary: "Example warned Viewer. Reason: be kind",
+    };
+    const ack: ModAction = {
+      ...first,
+      id: "mod-env-ack",
+      timestamp: 110_000,
+      reason: "",
+      summary: "Viewer acknowledged the warning from Example.",
+    };
+    const second: ModAction = { ...first, id: "mod-env-2", timestamp: 120_000 };
+    expect(isWarningAcknowledgement(ack)).toBe(true);
+    expect(isWarningAcknowledgement(first)).toBe(false);
+    // No acknowledgement between the reports: the second is a repeat report.
+    expect(warningAlreadyLogged([first], second)).toBe(true);
+    // The acknowledgement ended the first warning, so the second is new.
+    expect(warningAlreadyLogged([first, ack], second)).toBe(false);
+    // An acknowledgement for a different viewer is not a barrier.
+    expect(warningAlreadyLogged([first, { ...ack, id: "mod-env-ack-2", target: "Someone Else" }], second)).toBe(true);
+    // The acknowledgement entry itself never folds into its warning.
+    expect(warningAlreadyLogged([first], ack)).toBe(false);
+  });
+});
+
+describe("scope problem latch", () => {
+  it("shows each distinct problem once per grant state", () => {
+    const latch = new ScopeProblemLatch();
+    const grants = "in:chat:read";
+    expect(latch.note("grant the moderator read scopes", grants)).toBe(true);
+    expect(latch.note("grant the moderator read scopes", grants)).toBe(false);
+    expect(latch.note("grant the moderator read scopes", grants)).toBe(false);
+    // A different problem is not swallowed by the first one's latch.
+    expect(latch.note("grant channel:read:goals", grants)).toBe(true);
+    expect(latch.note("grant channel:read:goals", grants)).toBe(false);
+  });
+
+  it("shows a problem again after the grant state changes or the latch resets", () => {
+    const latch = new ScopeProblemLatch();
+    expect(latch.note("grant the moderator read scopes", "in:chat:read")).toBe(true);
+    // Scopes were granted (the fingerprint moved on): the problem may show again.
+    expect(latch.note("grant the moderator read scopes", "in:chat:read,moderator:read:warnings")).toBe(true);
+    latch.reset();
+    expect(latch.note("grant the moderator read scopes", "in:chat:read,moderator:read:warnings")).toBe(true);
   });
 });
 
