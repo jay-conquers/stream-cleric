@@ -5,7 +5,7 @@ import { askUsesSpeechCard, resolveAskCharacterVoice } from "../../shared/ask-ai
 import { CHARACTER_ENGINE_FAILED, CHARACTER_STARTING_NOTE, normalizeCharacterIndexRate, normalizeCharacterPitch, normalizeCharacterVoiceId } from "../../shared/character-voice";
 import { layoutFor } from "./card";
 import type { TtsState } from "../../shared/tts";
-import { BuiltinQueue, type SpeechOffer, type SpokenLine } from "./builtin-queue";
+import { BuiltinQueue, type RawSpeechOffer, type SpeechOffer, type SpokenLine } from "./builtin-queue";
 import { loadTtsSettings, saveTtsSettings, ttsSettingsPath } from "./settings-file";
 import { PiperPool } from "./piper-pool";
 import { synthesizeLine, type SpeechProducer } from "./speak";
@@ -149,7 +149,7 @@ export class BuiltinSpeech {
   }
 
   /** Speak Ask clips on this queue. Volume, gain, voice, and card position apply to these clips only. */
-  speakDirect(lines: Array<Pick<SpeechOffer, "platform" | "user" | "text" | "preview"> & { display: string; ask?: SpokenLine["ask"] }>): string[] {
+  speakDirect(lines: RawSpeechOffer[]): string[] {
     this.warmQueued(lines);
     const ids = lines.filter((line) => line.text.trim()).map((line) => this.queue.offerRaw(line, this.now()));
     this.kick();
@@ -205,6 +205,25 @@ export class BuiltinSpeech {
 
   reject(id: string): void {
     this.queue.reject(id);
+    this.preparing.delete(id);
+  }
+
+  /** Stop the warm Piper processes. Called when the chat stage stops. */
+  close(): void {
+    this.voices.close();
+  }
+
+  /**
+   * Drop prepared lines the queue no longer holds (rejected, removed, or
+   * expired). A prepared line carries a full wav buffer, so an entry whose
+   * line will never be spoken must not sit in the map for the session.
+   */
+  private prunePreparing(): void {
+    if (this.preparing.size === 0) return;
+    const live = this.queue.liveIds();
+    for (const id of this.preparing.keys()) {
+      if (!live.has(id)) this.preparing.delete(id);
+    }
   }
 
   approveNext(): void {
@@ -219,6 +238,7 @@ export class BuiltinSpeech {
   }
 
   private kick(): void {
+    this.prunePreparing();
     const line = this.queue.speaking();
     if (!line || line.id === this.speakingId) {
       if (this.readyToPrefetch) this.prefetchNext();
@@ -516,7 +536,7 @@ export class BuiltinSpeech {
   }
 }
 
-/** Hear it identity: the spoken text, the base voice, the character voice, and that file's current identity. */
+/** Hear it identity: the spoken text, the base voice, the character voice, the engine device, and that file's current identity. */
 function previewKey(line: SpokenLine, settings: BuiltinTtsSettings, voiceId: string, pitch: number, fileIdentity: string): string {
   return JSON.stringify([
     line.text,
@@ -531,6 +551,7 @@ function previewKey(line: SpokenLine, settings: BuiltinTtsSettings, voiceId: str
     voiceId,
     pitch,
     normalizeCharacterIndexRate(settings.characterIndexRate),
+    settings.characterDevice,
     fileIdentity,
   ]);
 }

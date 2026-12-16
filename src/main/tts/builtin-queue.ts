@@ -38,6 +38,13 @@ export interface SpokenLine {
   onDone?: () => void;
 }
 
+/**
+ * The raw offer shape for lines that already passed their own filters (Ask
+ * clips). One named type, shared by BuiltinQueue.offerRaw and
+ * BuiltinSpeech.speakDirect so the two cannot drift apart.
+ */
+export type RawSpeechOffer = Pick<SpeechOffer, "platform" | "user" | "text" | "preview"> & { display: string; ask?: SpokenLine["ask"] };
+
 /** One line offered to the speech queue. BuiltinSpeech.offer uses this same shape. */
 export interface SpeechOffer {
   platform: string;
@@ -119,7 +126,7 @@ export class BuiltinQueue {
   }
 
   /** Ask clips already passed the Ask filters. They do not take a chat-speech cooldown. */
-  offerRaw(input: Pick<SpeechOffer, "platform" | "user" | "text" | "preview"> & { display: string; ask?: SpokenLine["ask"] }, nowMs: number): string {
+  offerRaw(input: RawSpeechOffer, nowMs: number): string {
     const line: SpokenLine = {
       id: `ask-${++this.seq}`,
       platform: input.platform,
@@ -241,6 +248,15 @@ export class BuiltinQueue {
 
   speaking(): SpokenLine | null {
     return this.current;
+  }
+
+  /** Ids of every line the queue still holds: speaking, queued, or awaiting approval. */
+  liveIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const line of [this.current, ...this.queue, ...this.pending]) {
+      if (line) ids.add(line.id);
+    }
+    return ids;
   }
 
   /** The line that will play after the one speaking now. Approvals still waiting are not included. */

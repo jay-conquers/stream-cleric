@@ -15,6 +15,7 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Muse | claude/audit-speech-lifecycle | src/main/tts/piper-pool.ts, src/main/tts/builtin.ts, src/main/tts/builtin-queue.ts, src/main/stages/chat.ts (stop only), tests/piper-pool.test.ts, tests/tts-speak.test.ts | Hardening audit fixes 04-M2/L1/L2 (Piper pool idle timer, busy-slot protection, temp-wav cleanup), 05-L7/L10/I2 (prepare-ahead prune, preview key device, shared raw offer type). PR opened, not merged — Jay merges. | 2026-12-15 |
 | Muse | claude/audit-ask-hygiene | src/shared/ask-ai.ts, src/main/ask-service.ts, src/renderer/components/AskView.tsx, ask tests | Hardening audit Wave E: Ask hygiene fixes 04-L3–L7 + 04-small-1 (answer intake normalisation, reasoning-token pricing, independent persona rolls, memory cap clamps, cooldown refunds, delete-character leave guard) | 2026-12-15 |
 | Muse | claude/audit-ask-freshness | ask-service.ts, stages/chat.ts (speakAsk, convertCharacter), tts/builtin.ts, tts/builtin-queue.ts | Audit Wave D: 04-M1 Ask freshness re-checked at speech dequeue + 05-I1 convertCharacter uses shared characterEngineReady | 2026-12-15 |
 | Muse | claude/audit-ask-delivery | src/main/ask-service.ts, src/main/close-prompt.ts, src/main/index.ts, tests/ask-service.test.ts, tests/close-prompt.test.ts | Audit 04-M3 (observe Ask fallback delivery before keeping cooldown) + 04-M4 (late close-prompt answer re-arms/closes) | 2026-12-15 |

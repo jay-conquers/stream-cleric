@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Audit speech-lifecycle fixes: Piper pool idle stop + TTS shutdown (PR #330)
+
+- Branch `claude/audit-speech-lifecycle`, from main at `b976608` (#313). Hardening audit findings 04-M2, 04-L1, 04-L2, 05-L7, 05-L10, 05-I2. **Not merged. Jay merges.** Grok audits first.
+- 04-M2: `PiperPool` now arms a real unref'd idle timer (re-armed on use and on synthesis settle) that sweeps idle voices after `PIPER_IDLE_MS` with no further pool calls; `close()` sets a closed flag, clears the timer, and later `speak`/`warm` calls do not reopen voices. New `BuiltinSpeech.close()` closes the pool, wired into `ChatOverlayEngine.stop()` in `src/main/stages/chat.ts` next to `characterHelper.close()` (the audit's "TtsService" is `BuiltinSpeech` on current main; the pool lives there, not in a tts-service file).
+- 04-L1: a timed-out/dead synthesis now removes its temp wav in the pool, and output filenames use a pool-wide counter instead of a per-slot sequence, so two slots in the same millisecond no longer share one output file.
+- 04-L2: slots track a busy count (offered syntheses, queued ones included); `sweep()` and cap eviction skip busy slots. If every slot is busy the pool temporarily exceeds the cap rather than killing a live synthesis.
+- 05-L7: the prepare-ahead map is in `BuiltinSpeech` (`builtin.ts`), not `character-voices.ts`. `reject()` now deletes the line's entry, and `kick()` prunes entries whose ids are no longer live in the queue (new `BuiltinQueue.liveIds()`), which covers panel removes and queue expiry.
+- 05-L10: the Hear-it preview cache is also in `builtin.ts`; `previewKey` now includes `settings.characterDevice`, so switching the device choice re-renders instead of replaying the old device's wav.
+- 05-I2: the duplicated raw offer shape is now one named type, `RawSpeechOffer`, exported from `builtin-queue.ts` and used by both `offerRaw` and `BuiltinSpeech.speakDirect`. Type-only; no runtime change.
+- Tests: 4 new in `tests/piper-pool.test.ts` (idle timer fires with no further calls + re-arm, busy slot survives sweep/eviction, timeout wav cleanup + unique output names, no reopen after close) and 5 new in `tests/tts-speak.test.ts` (device-change preview re-render, prepare-map drop on reject and on expiry, `BuiltinSpeech.close()` empties the pool, chat stop-path wiring). All 9 fail on unmodified main (verified against the unmodified source: 9 failed / 25 passed in those two files); all pass with the fix.
+- Not to undo: do not remove the idle timer or the busy check to "simplify" the pool — the lazy sweep alone was the bug. Do not key the Hear-it cache without the device again.
 ## 2026-12-15 — Muse — Hardening audit Wave E: Ask hygiene (04-L3–L7, 04-small-1)
 
 - Branch `claude/audit-ask-hygiene`, from main at `b976608` (#313). **Not merged. Jay merges.** Grok audits.
