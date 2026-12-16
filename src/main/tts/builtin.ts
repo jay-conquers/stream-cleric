@@ -5,7 +5,7 @@ import { askUsesSpeechCard, resolveAskCharacterVoice } from "../../shared/ask-ai
 import { CHARACTER_ENGINE_FAILED, CHARACTER_STARTING_NOTE, normalizeCharacterIndexRate, normalizeCharacterPitch, normalizeCharacterVoiceId } from "../../shared/character-voice";
 import { layoutFor } from "./card";
 import type { TtsState } from "../../shared/tts";
-import { BuiltinQueue, type SpokenLine } from "./builtin-queue";
+import { BuiltinQueue, type BuiltinOfferInput, type SpokenLine } from "./builtin-queue";
 import { loadTtsSettings, saveTtsSettings, ttsSettingsPath } from "./settings-file";
 import { PiperPool } from "./piper-pool";
 import { synthesizeLine, type SpeechProducer } from "./speak";
@@ -53,6 +53,8 @@ export interface CharacterVoiceBridge {
   warm?(voiceId?: string): void;
   /** False while the helper process is still starting. */
   ready?(): boolean;
+  /** The voice file's current on-disk identity, so the Hear it cache key changes when the file is replaced. */
+  voiceIdentity?(voiceId: string): string;
 }
 
 export interface TtsPlayback {
@@ -135,7 +137,7 @@ export class BuiltinSpeech {
     return this.characterNotice;
   }
 
-  offer(input: { platform: string; user: string; text: string; exempt?: boolean; alert?: boolean; withAlert?: boolean; onDone?: () => void; character?: SpokenLine["character"]; preview?: boolean }): { ok: true } | { ok: false; error: string } {
+  offer(input: BuiltinOfferInput): { ok: true } | { ok: false; error: string } {
     const result = this.queue.offer(input, this.now());
     if (!result.ok) return { ok: false, error: result.reason };
     this.warmFor(input.character);
@@ -338,7 +340,7 @@ export class BuiltinSpeech {
     const settings = this.clipSettings(line);
     const voiceId = normalizeCharacterVoiceId(line.character ? line.character.voiceId : settings.characterVoice);
     const pitch = normalizeCharacterPitch(line.character ? line.character.pitch : settings.characterPitch);
-    const key = line.preview ? previewKey(line, settings, voiceId, pitch) : "";
+    const key = line.preview ? previewKey(line, settings, voiceId, pitch, voiceId ? (this.bridge?.voiceIdentity?.(voiceId) ?? "") : "") : "";
     if (key) {
       const hit = this.takePreview(key);
       if (hit) return { ok: true, ...hit, settings };
@@ -415,7 +417,7 @@ export class BuiltinSpeech {
     if (prepared.note !== null) this.characterNotice = prepared.note;
     if (prepared.voiceId && prepared.note !== null && (prepared.note !== "" || !prepared.applied)) {
       this.log?.info("speech character voice", {
-        code: prepared.code ?? (prepared.applied ? "oom" : "internal"),
+        code: prepared.code ?? (prepared.applied ? "noted" : "internal"),
         voiceId: prepared.voiceId,
         characterApplied: prepared.applied,
       });
@@ -460,8 +462,8 @@ export class BuiltinSpeech {
   }
 }
 
-/** Hear it identity: the spoken text, the base voice, and the character voice. */
-function previewKey(line: SpokenLine, settings: BuiltinTtsSettings, voiceId: string, pitch: number): string {
+/** Hear it identity: the spoken text, the base voice, the character voice, and that file's current identity. */
+function previewKey(line: SpokenLine, settings: BuiltinTtsSettings, voiceId: string, pitch: number, fileIdentity: string): string {
   return JSON.stringify([
     line.text,
     settings.engine,
@@ -475,6 +477,7 @@ function previewKey(line: SpokenLine, settings: BuiltinTtsSettings, voiceId: str
     voiceId,
     pitch,
     normalizeCharacterIndexRate(settings.characterIndexRate),
+    fileIdentity,
   ]);
 }
 

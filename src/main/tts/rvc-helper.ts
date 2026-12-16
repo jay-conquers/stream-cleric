@@ -148,7 +148,7 @@ export function wavDurationSec(wav: Buffer): number | null {
   return dataBytes / (channels * 2) / rate;
 }
 
-export async function sweepLeftoverRvcWavs(dir = os.tmpdir(), olderThanMs = 60_000, now = Date.now()): Promise<void> {
+export async function sweepLeftoverRvcWavs(dir = os.tmpdir(), olderThanMs = 60_000, now = Date.now(), keep?: ReadonlySet<string>): Promise<void> {
   let names: string[] = [];
   try {
     names = await fs.promises.readdir(dir);
@@ -157,6 +157,7 @@ export async function sweepLeftoverRvcWavs(dir = os.tmpdir(), olderThanMs = 60_0
   }
   for (const name of names) {
     if (!RVC_WAV_NAME.test(name)) continue;
+    if (keep?.has(name)) continue;
     const file = path.join(dir, name);
     try {
       const stat = await fs.promises.stat(file);

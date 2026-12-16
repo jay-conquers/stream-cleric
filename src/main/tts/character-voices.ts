@@ -197,6 +197,26 @@ export class CharacterVoices {
     return { sr, version, f0, indexOk };
   }
 
+  /**
+   * The current on-disk identity of one voice: model size and mtime, index
+   * size and mtime. Empty when the voice is not in the folder or its file
+   * fails the structural check. This is the identity a stored inspection is
+   * checked against, so replacing a file changes it even under the same name.
+   */
+  fileIdentity(id: string): string {
+    const wanted = normalizeCharacterVoiceId(id);
+    if (!wanted) return "";
+    const located = this.locate(wanted);
+    if (!located || located.note) return "";
+    try {
+      const pth = fs.statSync(located.pth);
+      const index = located.index ? fs.statSync(located.index) : null;
+      return `${pth.size}:${pth.mtimeMs}:${index ? `${index.size}:${index.mtimeMs}` : ""}`;
+    } catch {
+      return "";
+    }
+  }
+
   /** Remember a helper inspection without changing the row the Speech page shows. */
   noteInspection(id: string, fields: { sr: number; version: string; f0: boolean; indexOk: boolean }): void {
     const wanted = normalizeCharacterVoiceId(id);

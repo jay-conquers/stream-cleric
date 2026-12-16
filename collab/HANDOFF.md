@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-16 — Muse — Character-voice fixes from the #308 review
+
+- Branch `claude/character-voice-308-fixes`, based on main at `513418d` (#308). Fixes the findings from Muse's post-merge review of #308. Not merged. Jay merges.
+- The Hear it cache key now carries the voice file's identity (model size and mtime, index size and mtime — the same identity `storedInspection` checks). `CharacterVoices.fileIdentity()` stats the located files; the bridge gains `voiceIdentity?`, wired in `chat.ts` to `CharacterVoiceService.fileIdentity()`. Replacing a `.pth` under the same name now misses the preview cache instead of replaying the old voice's conversion until restart. Live lines were never cached and are unchanged.
+- Sweeps can no longer take a wav a conversion is using. `CharacterVoiceService` registers each conversion's temp basenames in `activeWavs` before writing the input and unregisters in the `finally`; `sweepLeftoverRvcWavs` takes an optional keep set, passed at all three sweep sites. Before this, a slow helper start plus a long conversion could age an in-flight input past the 60 s sweep threshold while a concurrent warm-up or convert sweep ran.
+- Two review cleanups: the `offer()` input type is one shared `BuiltinOfferInput` exported from `builtin-queue.ts` (it was spelled out in both files, and #303/#306/#308 each edited both copies); and `present()`'s log code for an applied line whose outcome carries a note but no code is now `"noted"` instead of `"oom"` (a real OOM still arrives as the helper's own `"oom"` code, and the CPU fallback still maps to `"oom"` in `toCharacterOutcome` — those are untouched).
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 134 warnings / 0 errors, `npm test` 1,452 passed / 8 skipped — including two new tests: a replaced voice file re-converts its Hear it preview (`tests/tts-speak.test.ts`), and a sweep during a blocked conversion takes a stale leftover but not the live input (`tests/rvc-helper.test.ts`). Environment note: on a machine whose temp dir is a small tmpfs (Muse's VM has a 512 MB `/tmp`), the nine `tests/rvc-runtime.test.ts` install tests fail the free-space pre-check (needs ~1.14 GB); they pass with `TMPDIR` on a roomier filesystem, and the full-suite number above is from such a run. Pre-existing, unrelated to this change.
+- Not to undo: do not key the preview cache by voice id alone again; do not sweep a temp wav that a live conversion has registered.
+- Deliberately left for later, from the same review: the thread-cap rule living in three places (TypeScript plus two Python files — the Python copies are the standalone-helper fallback, so consolidation wants a design call), and prepared lines still synthesizing while the breaker is paused (the synthesis is the plain-voice fallback, so the only saving would be skipping a convert call that already short-circuits).
+
+---
+
 ## 2026-12-16 — Grok — Character voices PR 6: latency and the queue
 
 - Branch `cursor/character-voice-latency-69df`. Based on main at `144109b` (#306), then merged main at `52fcc05` (#304). The PR 5 WIP row is off because that PR is on main. The #304 WIP row is off because that PR is on main. This row is the latency work. The latency change does not edit the Speech or Ask renderers. #304's unsaved bar came in with that merge.
