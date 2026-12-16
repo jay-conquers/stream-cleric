@@ -14,16 +14,48 @@ is entitled to assume it didn't happen.
 
 ## 2026-12-16 — Grok — Character voices PR 6: latency and the queue
 
-- Branch `cursor/character-voice-latency-69df`. Based on main at `144109b` (#306). The PR 5 WIP row is off because that PR is on main. This row is the latency work. The unsaved-changes bar (#304) and the Speech and Ask renderers are not in this change.
+- Branch `cursor/character-voice-latency-69df`. Based on main at `144109b` (#306), then merged main at `52fcc05` (#304). The PR 5 WIP row is off because that PR is on main. The #304 WIP row is off because that PR is on main. This row is the latency work. The latency change does not edit the Speech or Ask renderers. #304's unsaved bar came in with that merge.
 - The base wav is synthesized, and converted when the line has a character voice, before the presentation lock. The lock is only playback. A slow conversion does not hold an alert. While a line plays, the next queued line is synthesized and converted. One line ahead. A converted wav is still what the overlay and the local device play.
 - Inspect and convert share one deadline: max(10 s, 2 × the audio length), capped at 30 s. Phase 0 has not measured a replacement, so those numbers stay. An inspection cached before the line does not spend that deadline. Ask caches it when the question is accepted. Speech caches it when a character line is queued. A cold line no longer gets the budget twice, and it no longer waits on that work while holding the lock.
 - Two conversion budget misses pause character voices for 2 minutes. The panel says the voice is paused and the plain voice is used. A slow inspection still does not count toward that pause.
 - Hear it keeps the last 8 results, keyed by the spoken text, the base voice, the voice id, the pitch, and the index rate. Live lines are not cached.
 - The helper lowers its priority before importing torch, on every device, and caps threads at one third of the cores. `OMP_NUM_THREADS` overrides the cap. Temp wavs named `stream-cleric-rvc-*` are swept when the service starts, when an inspection is warmed, and before each conversion.
-- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 135 warnings (under the 136 cap), `npm test` 1,437 passed. CI uses the fake helper. It does not download Python, PyTorch, or a voice model.
+- Verification after merging #304: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 134 warnings (under the 136 cap), `npm test` 1,458 passed. CI uses the fake helper. It does not download Python, PyTorch, or a voice model.
 - Not merged. Jay merges.
 - Not to undo: do not search, browse, or download character-voice models. Do not unpickle a `.pth` in Node. Do not share the breaker tally between inspections and conversions. Do not hold the presentation lock during synthesis or conversion. Do not cache a live line.
 - Jay still needs a real run on the Arch PC (CPU and the RX 9070 XT), a Windows machine, and the MacBook Air, with a model he trained and kept outside the repo. This does not prove real-time factor, that the priority keeps frames, GPU memory, or that a real file converts. Phase 0 speed numbers are still TODO.
+
+## 2026-12-16 — Grok — #304 includes main through Ask character voices
+
+- Merged `origin/main` at `144109b` (#306, which includes #303) into `cursor/unsaved-changes-bar-50b4`. A normal merge commit. Not force-pushed. #304 is still not merged. Jay merges.
+- Conflicts were the handoff, the WIP board, and the Ask page import. `characterVoice` and `characterPitch` stay on the persona inside the sheet draft. The unsaved bar compares that whole draft, so changing the character voice or the pitch shows the bar, Hear it still does not save, and Save writes both fields. The #306 WIP row is off because that PR is on main. This branch's row stays until #304 merges.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 134 warnings (under the 136 cap), `npm test` 1,450 passed.
+- Not to undo: do not stop the helper on an empty Speech voice while an Ask character still names one. Do not bump `ASK_FILE_VERSION` for the character-voice fields. Do not drop the unsaved bar from those two fields.
+
+---
+
+## 2026-12-15 — Grok — Unsaved-changes review notes
+
+- On `cursor/unsaved-changes-bar-50b4`, after the pass-with-notes review of #304. Not merged.
+- A second leave request no longer replaces the dialog that is already open. The new request is answered as stay immediately, so a window close cannot sit unanswered for the 90 second wait. The buttons still mean the first request.
+- Chat settings: a draft that already matches the latest Twitch read-back is saved, instead of "Nothing changed yet." A click with no edit still says that.
+- A thrown close prompt still allows the quit. That is written next to both fail-open paths. `saveOrThrow` is the one adapter for the bar and the leave dialog. Ctrl/Cmd+S checks the leave dialog through the hook, not the test id.
+- The window-close path stays in this change. It was asked for together with the bar.
+- Verification: `npm test` 1,436 passed. Typecheck was clean on the changed files. The two pre-existing EventAlerts `void` warnings are unchanged.
+- Not to undo: do not let a second leave request drop the first one's answer.
+
+---
+
+## 2026-12-15 — Grok — Unsaved changes bar on Ask, alerts, and chat settings
+
+- Branch `cursor/unsaved-changes-bar-50b4`. Not merged. Jay merges.
+- A draft is dirty when it differs from the last saved value. The compare walks the value and ignores object key order. Array order still counts.
+- While a page is dirty, a bar sticks to the top of that page. It says "Unsaved changes", with an accent Save button and a secondary Discard button. Save writes and shows "Saved" briefly, then the bar hides. Discard puts the fields back. A failed save stays in the bar. Ctrl+S or Command+S saves while the bar is showing.
+- Leaving the page, switching an Events or Bot tab, or closing the window asks "Save changes before leaving?" with Save, Discard, and Cancel. The window `close` event and the existing quit drain share one prompt, and the drain does not start until the answer is yes. A lost reply stays open instead of dropping the draft. Settings still flush on the real close, the same as before.
+- The bar is on Ask, Alerts, and Bot → Chat settings. Ask still has Done, which saves and closes the character. Each alert still has its row Save button. Chat settings still has "Save chat settings".
+- Not converted, and why: Speech (`TtsView.tsx`) is open on PR #303, which edits the Save voice draft, so this change does not touch that file. Overlay look autosaves and writes the preset before a switch. Dashboard and the main Settings form write as you leave a field, and Settings still flushes on close. Kick, OBS, the bot link, Rumble, and the Google client keep the Save button beside those fields. Actions, channel points, sound timers, and stream info are their own editors.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 134 warnings (under the 136 cap), `npm test` 1,433 passed.
+- Not to undo: do not drop the window-close prompt in front of the quit drain, and do not treat object key order as a change.
 
 ## 2026-12-16 — Grok — Ask character-voice review notes
 

@@ -221,9 +221,10 @@ const GROUPS: Record<string, readonly string[]> = {
 
 const WINDOW_CHANNELS = [
   "app:resolved-theme",
-  "app:mcp-confirm-read",
-  "app:mcp-confirm-answer",
-];
+    "app:mcp-confirm-read",
+    "app:mcp-confirm-answer",
+    "app:close-answer",
+  ];
 
 function channelsIn(file: string): string[] {
   const text = readFileSync(file, "utf8");

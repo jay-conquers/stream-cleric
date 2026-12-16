@@ -10,7 +10,8 @@ import { bindQuitFlush } from "./quit-saves";
 import { RendererCrashBreaker } from "./renderer-crash-breaker";
 import { Runtime } from "./runtime";
 import { registerWindowIpc } from "./ipc/register";
-import { installDeskSender } from "./ipc/guard";
+import { installDeskSender, isDeskSender } from "./ipc/guard";
+import { askToClose, bindWindowClose, createClosePrompt, type ClosePrompt } from "./close-prompt";
 import { redactError } from "../shared/redact";
 import { grantRendererPermission } from "./session-permissions";
 import type { Appearance } from "../shared/appearance";
@@ -162,7 +163,8 @@ async function boot(): Promise<void> {
   } catch (err) {
     runtime.log.error("startup failed", { message: redactError(err) });
   }
-  createWindow(runtime);
+  const closePrompt = createClosePrompt(() => confirmWindowClose(win));
+  createWindow(runtime, closePrompt);
   registerIpc(runtime);
   wireChatShortcuts(runtime);
   const quitPending = new Set(["runtime shutdown", "final saves", "log flush"]);
@@ -190,6 +192,7 @@ async function boot(): Promise<void> {
       onTimeout: () => {
         runtime.log.error("quit waited too long; exiting anyway", { pending: [...quitPending] });
       },
+      confirm: () => closePrompt.request(),
     },
   );
   app.on("window-all-closed", () => app.quit());
@@ -407,7 +410,28 @@ function installMcpConfirm(runtime: Runtime): void {
   }
 }
 
-function createWindow(runtime: Runtime): void {
+/** The renderer answers `close` or `stay`. A sender that is not the desk window is ignored. */
+function listenForCloseAnswer(onAnswer: (event: { sender: Electron.WebContents }, answer: unknown) => void): () => void {
+  const handler = (event: { sender: Electron.WebContents }, answer: unknown) => onAnswer(event, answer);
+  ipcMain.on("app:close-answer", handler);
+  return () => ipcMain.removeListener("app:close-answer", handler);
+}
+
+/** Ask the open page before the window goes away. A window that is already gone may close. */
+function confirmWindowClose(target: BrowserWindow | null): Promise<boolean> {
+  if (!target || target.isDestroyed()) return Promise.resolve(true);
+  return askToClose({
+    send() {
+      if (target.isDestroyed()) throw new Error("The window is already closed.");
+      target.webContents.send("app:confirm-close");
+    },
+    listen(onAnswer) {
+      return listenForCloseAnswer((event, answer) => onAnswer(answer, isDeskSender(event)));
+    },
+  });
+}
+
+function createWindow(runtime: Runtime, closePrompt: ClosePrompt): void {
   const settings = runtime.settings.load();
   applySavedAppearance(settings.appearance);
   ensureThemeChannel();
@@ -490,6 +514,7 @@ function createWindow(runtime: Runtime): void {
   };
   win.on("resize", schedule);
   win.on("move", schedule);
+  bindWindowClose(win, closePrompt);
 }
 
 function registerAppProtocol(): void {

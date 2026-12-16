@@ -28,6 +28,20 @@ ipcRenderer.on("app:theme", (_event, theme: unknown) => {
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
 });
 
+/** Pages subscribe once they can ask about a dirty draft. Before that, closing is allowed. */
+const closeListeners = new Set<() => void>();
+ipcRenderer.on("app:confirm-close", () => {
+  if (closeListeners.size === 0) {
+    ipcRenderer.send("app:close-answer", "close");
+    return;
+  }
+  try {
+    for (const listener of closeListeners) listener();
+  } catch {
+    ipcRenderer.send("app:close-answer", "close");
+  }
+});
+
 const api: StreamClericApi = {
   getSnapshot: () => invoke("app:snapshot"),
   onEvent: (listener) => {
@@ -57,6 +71,13 @@ const api: StreamClericApi = {
     } catch (err) {
       throw new Error(plainIpcError(err, "Could not save settings."));
     }
+  },
+  onConfirmClose: (listener) => {
+    closeListeners.add(listener);
+    return () => closeListeners.delete(listener);
+  },
+  answerClose: (decision) => {
+    ipcRenderer.send("app:close-answer", decision);
   },
   updateScreen: () => invoke("app:update-screen"),
   updateCheck: () => invoke("app:update-check"),

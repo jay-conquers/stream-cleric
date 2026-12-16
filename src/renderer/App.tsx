@@ -285,6 +285,17 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [view, login]);
 
+  useEffect(() => {
+    const bridge = api();
+    if (!bridge?.onConfirmClose || !bridge.answerClose) return;
+    return bridge.onConfirmClose(() => {
+      allowAskLeave(
+        () => bridge.answerClose("close"),
+        () => bridge.answerClose("stay"),
+      );
+    });
+  }, [ready]);
+
   const searchCategories = useCallback((query: string, platform?: "twitch" | "kick") => {
     const bridge = api();
     if (!bridge) return Promise.reject(new Error(`${brand.displayName} is still starting.`));
@@ -478,16 +489,11 @@ export function App() {
   }
 
   function openBot(pane: BotPane, anchor?: string): void {
-    const go = (): void => {
+    allowAskLeave(() => {
       setBotPane(pane);
       setBotAnchor(anchor ?? null);
       setView("bot");
-    };
-    if (view === "bot") {
-      go();
-      return;
-    }
-    allowAskLeave(go);
+    });
   }
 
   function openSpeechAudience(): void {

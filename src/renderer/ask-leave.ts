@@ -1,18 +1,23 @@
 type Proceed = () => void;
-type Guard = (proceed: Proceed) => void;
+
+/** `cancel` stays on the page. Window close uses it to answer "stay". */
+type Guard = (action: { proceed: Proceed; cancel: Proceed }) => void;
 
 let guard: Guard | null = null;
 
-/** Ask installs this while its page is open. Other navigation asks before leaving a dirty character. */
+/**
+ * The open page installs this. Navigation, a tab change, and window close
+ * all ask here before leaving a dirty draft.
+ */
 export function setAskLeaveGuard(next: Guard | null): void {
   guard = next;
 }
 
-/** Runs `proceed` now, or after the Ask page confirms a dirty character can be left. */
-export function allowAskLeave(proceed: Proceed): void {
+/** Runs `proceed` now, or after the open page saves or discards. `cancel` runs when the user stays. */
+export function allowAskLeave(proceed: Proceed, cancel?: Proceed): void {
   if (!guard) {
     proceed();
     return;
   }
-  guard(proceed);
+  guard({ proceed, cancel: cancel ?? (() => undefined) });
 }

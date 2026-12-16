@@ -83,7 +83,7 @@ describe("desktop shell", () => {
     expect(main).toContain("Menu.setApplicationMenu(null)");
     expect(main).toContain("app.setAppUserModelId(id)");
     expect(main.indexOf("installDesktopShell()")).toBeLessThan(main.indexOf("await app.whenReady()"));
-    expect(main.indexOf("installDesktopShell()")).toBeLessThan(main.indexOf("createWindow(runtime)"));
+    expect(main.indexOf("installDesktopShell()")).toBeLessThan(main.indexOf("createWindow(runtime,"));
   });
 });
 
