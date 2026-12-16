@@ -463,6 +463,70 @@ describe("navigation guard", () => {
     expect(proceeded).toBe(true);
   });
 
+  it("toggling an alert's Enabled checkbox persists only that flag and keeps every draft edit unsaved", async () => {
+    const screen = defaultAlertsFile();
+    const follow = screen.alerts.find((alert) => alert.kind === "follow");
+    const sub = screen.alerts.find((alert) => alert.kind === "sub");
+    if (!follow || !sub) throw new Error("missing alerts");
+    follow.enabled = true;
+    const savedFiles: AlertsFile[] = [];
+    window.streamCleric = {
+      alertOverlayStatus: async () => ({ connected: false, count: 0 }),
+      onEvent: () => () => undefined,
+      saveEventAlerts: async (file: AlertsFile) => {
+        savedFiles.push(JSON.parse(JSON.stringify(file)) as AlertsFile);
+        return file;
+      },
+    } as unknown as StreamClericApi;
+    const page = await render(createElement(EventAlertsView, {
+      screen,
+      missingScopes: [],
+      onChange: () => undefined,
+    }));
+    const sectionFor = (label: string) => {
+      const section = [...page.querySelectorAll("details")].find((node) => node.querySelector("summary")?.textContent?.startsWith(label));
+      if (!section) throw new Error(`missing ${label} section`);
+      return section;
+    };
+    const templateInput = (section: Element, value: string) => {
+      const input = [...section.querySelectorAll("input")].find((node) => node.value === value);
+      if (!(input instanceof HTMLInputElement)) throw new Error("missing template input");
+      return input;
+    };
+    // Unsaved edits on another alert (Follow) and on the alert being toggled (Subscription).
+    await act(async () => setControl(templateInput(sectionFor("Follow"), follow.template), "Half-edited follow"));
+    await act(async () => setControl(templateInput(sectionFor("Subscription"), sub.template), "Half-edited sub"));
+    expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Unsaved changes");
+
+    const enabledBox = sectionFor("Subscription").querySelector<HTMLInputElement>("input[type='checkbox']");
+    if (!enabledBox) throw new Error("missing Enabled checkbox");
+    expect(enabledBox.checked).toBe(false);
+    await act(async () => {
+      enabledBox.click();
+    });
+
+    // The persisted file differs from the saved state only in Subscription's enabled flag.
+    expect(savedFiles).toHaveLength(1);
+    const persisted = savedFiles[0]!;
+    for (const alert of persisted.alerts) {
+      const original = screen.alerts.find((item) => item.kind === alert.kind)!;
+      if (alert.kind === "sub") expect(alert).toEqual({ ...original, enabled: true });
+      else expect(alert).toEqual(original);
+    }
+    // Both half-edits are still drafts: the bar stays, and the fields keep their edited text.
+    expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Unsaved changes");
+    expect(templateInput(sectionFor("Follow"), "Half-edited follow")).toBeTruthy();
+    expect(templateInput(sectionFor("Subscription"), "Half-edited sub")).toBeTruthy();
+    expect(sectionFor("Subscription").querySelector<HTMLInputElement>("input[type='checkbox']")?.checked).toBe(true);
+    // Discard still recovers the saved values (with the toggle kept, since it was saved).
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='unsaved-discard']")?.click();
+    });
+    expect(page.querySelector("[data-testid='unsaved-bar']")).toBeNull();
+    expect(templateInput(sectionFor("Follow"), follow.template)).toBeTruthy();
+    expect(templateInput(sectionFor("Subscription"), sub.template)).toBeTruthy();
+  });
+
   it("guards chat settings and still has Save chat settings", async () => {
     const settings: ChatSettingsView = {
       slowMode: false,

@@ -3,6 +3,7 @@ import { EventAlerts } from "../src/main/event-alerts";
 import type { AlertMedia } from "../src/main/alert-media";
 import { tempDir } from "./helpers/tmp";
 import {
+  addAlertGift,
   alertMatches,
   alertSubscriptions,
   chatThankMovedToAlerts,
@@ -11,6 +12,7 @@ import {
   migrateReactions,
   migrateThankYous,
   normalizeAlerts,
+  flushAlertGifts,
   retireMovedSpeechKinds,
   sampleAlertEvent,
   thankYouMovedToAlerts,
@@ -259,6 +261,39 @@ describe("alert templates and conditions", () => {
     const redeem = eventFromChatMessage(line({ noticeKind: "redemption", notice: "Hydrate", amount: "50 pts", plainText: "Ace redeemed Hydrate" }));
     expect(redeem?.kind).toBe("redeem");
     expect(redeem?.text).toBe("50 pts");
+  });
+});
+
+describe("gift grouping", () => {
+  it("keeps the same display name on different platforms separate, and still groups on one platform", () => {
+    const twitchGift = {
+      ...sampleAlertEvent("gift", 1_000),
+      test: false,
+      platform: "twitch" as const,
+      count: 2,
+      actor: { id: "1", login: "sam-twitch", displayName: "Sam" },
+    };
+    const rumbleGift = {
+      ...sampleAlertEvent("gift", 1_500),
+      test: false,
+      id: "rumble-gift-1",
+      sourceId: "rumble-gift-1",
+      platform: "rumble" as const,
+      count: 3,
+      actor: { id: "9", login: "sam-rumble", displayName: "Sam" },
+    };
+    let grouped = addAlertGift([], twitchGift, 1_000, 4_000);
+    grouped = addAlertGift(grouped.holds, rumbleGift, 1_500, 4_000);
+    expect(grouped.holds).toHaveLength(2);
+    expect(grouped.ready).toEqual([]);
+    const separate = flushAlertGifts(grouped.holds);
+    expect(separate.map((event) => [event.platform, event.count])).toEqual([["twitch", 2], ["rumble", 3]]);
+
+    // The same Sam gifting again on Twitch inside the window still groups.
+    grouped = addAlertGift(grouped.holds, { ...twitchGift, id: "twitch-gift-2", sourceId: "twitch-gift-2", count: 4 }, 2_000, 4_000);
+    expect(grouped.holds).toHaveLength(2);
+    const merged = flushAlertGifts(grouped.holds);
+    expect(merged.map((event) => [event.platform, event.count])).toEqual([["twitch", 6], ["rumble", 3]]);
   });
 });
 

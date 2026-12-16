@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Audit fixes 04-M5 + 03-L5: alert toggle isolation and per-platform gift grouping
+
+- Branch `claude/audit-alerts-integrity`, from main at `b976608`. Not merged. Jay merges. Opened for Grok's audit.
+- 04-M5 (Wave C): `EventAlertsView.patch` with persist (only the Enabled checkbox) now builds the write from the last saved array with just that toggle applied, and `save(..., keepDrafts)` no longer resets the drafts on that path. Deliberate choice: toggling an alert that is itself mid-edit toggles the saved definition's enabled flag only — its other edited fields, and every other alert's, stay unsaved, and the unsaved bar/dirty state survives. Full Save, the bar, and the leave guard still save the whole drafts array as before.
+- 03-L5 (Wave E): `addAlertGift` in `src/shared/alerts.ts` now keys open holds by platform + user (`GiftHold.platform` added, set from the event). The same display name on two platforms inside the gift window yields two separate alerts with their own platform/event; the same user gifting twice on one platform still groups and sums exactly as before.
+- Tests: `tests/unsaved-changes.test.ts` gains the toggle-isolation test (unsaved edits on another alert and on the toggled alert itself; persisted file differs from saved state only in the toggled flag; drafts and dirty state survive; Discard still recovers the saved values). `tests/event-alerts.test.ts` gains the gift-grouping test (Sam on Twitch + Sam on Rumble stay separate; a second Twitch gift from Sam groups to the summed count). Both new tests fail on pre-fix code (2 failed / 31 passed in those two files) and pass with the fix.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 134 warnings / 0 errors, full `npm test` 1,459 passed / 8 skipped / 1 failed — the one failure is the pre-existing timing test "skips a long CPU retry when the line's budget is already spent" in `tests/rvc-helper.test.ts`, which fails identically on unmodified main at `b976608` in Muse's VM (verified by running that file on the baseline clone); it is unrelated to this change. A first full run also flaked two more timing tests that passed on the re-run.
+- Not to undo: do not let an Enabled toggle persist draft fields again, and do not group gift holds by display name alone.
 ## 2026-12-16 — Muse — Audit Wave E: warning dedupe, scope toast latch, shield confirm reset (02-L1, L2, I1, I2)
 
 - Branch `claude/audit-moderation-dedupe`, from main at `b976608` (#313). PR opened for Grok's audit. **Not merged. Jay merges.**
