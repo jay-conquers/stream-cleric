@@ -324,7 +324,7 @@ export class RvcRuntime {
       await this.pipInstall(staging, choice.variant);
       if (held) fs.cpSync(held, path.join(staging, "base-models"), { recursive: true });
       this.step("checking", "Starting the voice engine…", 0, 0);
-      const prefer = choice.device === "directml" ? "directml" : choice.device === "cpu" ? "cpu" : "auto";
+      const prefer = choice.device === "cpu" ? "cpu" : "auto";
       const started = await this.selfTest(
         path.join(staging, rvcPythonRelative(this.platform)),
         path.join(staging, "base-models", "hubert"),

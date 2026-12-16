@@ -148,7 +148,7 @@ function readMarker(file: string): RvcMarker | null {
     return null;
   }
   if (!row || row.version !== 1) return null;
-  if (row.variant !== "cpu" && row.variant !== "cu128" && row.variant !== "rocm" && row.variant !== "directml") return null;
+  if (row.variant !== "cpu" && row.variant !== "cu128" && row.variant !== "rocm") return null;
   if (typeof row.device !== "string" || typeof row.pythonSha256 !== "string" || typeof row.lock !== "string") return null;
   if (!/^[a-f0-9]{64}$/.test(row.pythonSha256) || typeof row.lockSha256 !== "string" || !/^[a-f0-9]{64}$/.test(row.lockSha256)) return null;
   if (row.baseModels !== "pinned" && row.baseModels !== "folder" && row.baseModels !== "missing") return null;

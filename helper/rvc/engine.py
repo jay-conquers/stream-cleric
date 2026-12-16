@@ -41,7 +41,7 @@ class _Voice:
 
 class RvcEngine:
     def __init__(self, prefer: str):
-        self.prefer = prefer if prefer in {"auto", "cpu", "cuda", "rocm", "mps", "directml"} else "auto"
+        self.prefer = prefer if prefer in {"auto", "cpu", "cuda", "rocm", "mps"} else "auto"
         self.torch_version = ""
         self.torch_device = "cpu"
         self.report_device = "cpu"
@@ -50,7 +50,6 @@ class RvcEngine:
         self._hubert = None
         self._runtime = _Runtime("cpu")
         self._fell_back = False
-        self._dml = None
 
     def start(self) -> None:
         # Pair with helperEnv in src/main/tts/rvc-helper.ts. An empty value counts as unset.
@@ -75,26 +74,19 @@ class RvcEngine:
         cuda = bool(torch.cuda.is_available()) and not hip
         rocm = bool(torch.cuda.is_available()) and hip
         mps = bool(getattr(getattr(torch.backends, "mps", None), "is_available", lambda: False)())
-        dml = _directml_device() if self.prefer == "directml" else None
-        self._dml = dml
         self.devices = []
         if cuda:
             self.devices.append("cuda:0")
         if rocm:
             self.devices.append("rocm:0")
-        if dml is not None:
-            self.devices.append("directml:0")
         if mps:
             self.devices.append("mps")
         self.devices.append("cpu")
-        chosen = _resolve_device(_pick(self.prefer, cuda, rocm, mps, dml is not None), self.prefer)
+        chosen = _pick(self.prefer, cuda, rocm, mps)
         if chosen is None:
             raise RuntimeError("device missing")
         self.report_device = chosen
-        if chosen.startswith("directml") and dml is not None:
-            self.torch_device = dml
-        else:
-            self.torch_device = "cuda:0" if chosen.startswith("rocm") or chosen.startswith("cuda") else chosen
+        self.torch_device = "cuda:0" if chosen.startswith("rocm") or chosen.startswith("cuda") else chosen
         self._runtime = _Runtime(self.torch_device)
 
     def inspect(self, model: str, index: str) -> dict[str, Any]:
@@ -302,33 +294,13 @@ def _thread_cap() -> int:
     return max(1, cores // 3)
 
 
-def _directml_device():
-    try:
-        import torch_directml
-    except Exception:
-        return None
-    try:
-        return torch_directml.device(torch_directml.default_device())
-    except Exception:
-        return None
-
-
-def _resolve_device(chosen: str | None, prefer: str) -> str | None:
-    """A missing Windows GPU engine lands on CPU. The other choices still fail closed."""
-    if chosen is None and prefer == "directml":
-        return "cpu"
-    return chosen
-
-
-def _pick(prefer: str, cuda: bool, rocm: bool, mps: bool, directml: bool) -> str | None:
+def _pick(prefer: str, cuda: bool, rocm: bool, mps: bool) -> str | None:
     if prefer == "cpu":
         return "cpu"
     if prefer == "cuda":
         return "cuda:0" if cuda else None
     if prefer == "rocm":
         return "rocm:0" if rocm else None
-    if prefer == "directml":
-        return "directml:0" if directml else None
     if prefer == "mps":
         return "mps" if mps else None
     if cuda:

@@ -187,7 +187,6 @@ export function deviceNote(asked: string, reported: string): string {
   if (asked === "cuda") return "NVIDIA was selected, but the engine is running on CPU.";
   if (asked === "rocm") return "AMD was selected, but the engine is running on CPU.";
   if (asked === "mps") return "The Apple GPU was not available, so the engine is running on CPU.";
-  if (asked === "directml") return "The Windows GPU was not available, so the engine is running on CPU.";
   return "";
 }
 

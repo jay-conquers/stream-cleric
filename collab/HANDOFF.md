@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — DirectML voice engine removed (audit H2, Jay's decision)
+
+- Branch `claude/audit-drop-directml`, from main at `b976608` (#313). Not merged. Jay merges. Opened for Grok's audit.
+- Jay's decision on 2026-12-15 supersedes the earlier "the `directml` device-union cleanup stays later" notes below: the experimental DirectML variant is dropped entirely, not just cleaned up. Reason (audit finding H2): its lock pinned PyTorch 2.4.1 (forced by torch-directml 0.2.5.dev240914), inside the CVE-2025-32434 range (fixed in PyTorch 2.6.0), and no torch-directml build exists for a patched PyTorch, so the safe-load design's second gate was untrustworthy on that variant.
+- Removed: `helper/rvc/locks/lock-win-x64-directml.txt`; the `directml` variant and device from `src/shared/rvc-release.ts` (`RvcVariantId`, `RvcDeviceFamily`, choice list, resolve/load-hint paths); `directml` from `CharacterDevice` and `normalizeCharacterDevice` in `src/shared/character-voice.ts`; the helper's DirectML branches in `helper/rvc/engine.py` (`_directml_device`, `_pick`/`_resolve_device` handling); the installer/runtime special cases in `rvc-runtime.ts`, `rvc-install-support.ts` (`deviceNote`), and `rvc-installed.ts` (an installed.json marker naming the removed variant no longer reads as installed, so the engine can be set up again on a supported variant); and the Speech page device-picker value in `TtsView.tsx`. The vendored upstream slice under `helper/rvc/vendor/` is untouched — its generic `privateuseone` checks are inert now that no device can produce one.
+- Saved settings degrade gracefully: a `tts.json` with `characterDevice: "directml"` loads (and re-saves) as `auto`, covered by a new test in `tests/character-voices.test.ts`. The cpu/cuda/rocm/mps device architecture is unchanged in shape, so a future Windows GPU backend can slot in.
+- Docs: the decision is recorded as decision 8 in `docs/design/character-voices.md`; `docs/character-voices-release.md`, `helper/rvc/THIRD_PARTY_NOTICES.md`, and the Unreleased CHANGELOG entry were made accurate.
+- Not to undo: do not re-add a DirectML (or any torch < 2.6) voice-engine variant while no patched torch-directml exists. A follow-up torch pin-bump PR will touch `rvc-release.ts` and the remaining locks — expect overlap there, not in the removed lock.
 ## 2026-12-15 — Muse — Audit H1: helper runtime root pointed at the parent of the engine dir (PR, not merged)
 
 - Branch `claude/audit-h1-helper-root`, based on main at `b976608` (#313). Not merged. Jay merges.
