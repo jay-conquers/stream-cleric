@@ -13,7 +13,8 @@
  * send this request, query key and all, to that host. At most two hops are
  * followed, and only when each target is https on rumble.com or a subdomain.
  * Anything else is a failed poll. The body is capped (see RUMBLE_RESPONSE_MAX_BYTES)
- * before it is parsed.
+ * before it is parsed. Each hop has a deadline (see RUMBLE_FETCH_TIMEOUT_MS):
+ * a response that never finishes is a failed poll, not a stuck poller.
  */
 
 import { readCappedResponse } from "../capped-response";
@@ -32,6 +33,16 @@ export const RUMBLE_LIVE_POLL_MS = 10_000;
 export const RUMBLE_OFFLINE_POLL_MS = 60_000;
 export const RUMBLE_ERROR_BASE_MS = 30_000;
 export const RUMBLE_ERROR_MAX_MS = 300_000;
+
+/**
+ * One hop (request plus body read) may take at most this long. Without a
+ * deadline a connection that never finishes would hold the poller's
+ * in-flight flag forever and Rumble would silently stop polling.
+ */
+export const RUMBLE_FETCH_TIMEOUT_MS = 15_000;
+
+/** A cycle that finds a poll already in flight retries this soon, not a full cadence later. */
+export const RUMBLE_RETRY_MS = 1_000;
 
 /** A livestream window is a few kilobytes. Same ceiling RemoteBot uses for a snapshot. */
 export const RUMBLE_RESPONSE_MAX_BYTES = 4 * 1024 * 1024;
@@ -57,6 +68,8 @@ export interface RumblePollDeps {
   /** The saved API URL, or "" when the user has not pasted one. Read fresh each cycle. */
   apiUrl: () => string;
   fetchImpl?: typeof fetch;
+  /** Per-hop fetch deadline. Injectable so tests do not wait out the real one. */
+  fetchTimeoutMs?: number;
   onChat: (message: ChatMessage) => void;
   onEvent: (event: StreamEvent) => void;
   onStatus: (state: ConnectionSide["state"], detail: string) => void;
@@ -99,8 +112,11 @@ export class RumblePoller {
   private generation = 0;
   private running = false;
   private inFlight = false;
+  private inFlightFetch: AbortController | null = null;
   private errors = 0;
   private seeded = false;
+  /** True when the next seed follows a stop: that window is stale, so its chat is seeded silently too. */
+  private silentSeed = false;
   private lastStatus = "";
   private snap: RumbleSnapshot = { liveKnown: false, live: false, title: "", category: "", viewers: null, startedAt: null, followers: null };
   private readonly chatSeen = new SeenSet(CHAT_SEEN_CAP);
@@ -119,12 +135,18 @@ export class RumblePoller {
     if (this.running) return;
     this.running = true;
     this.generation++;
+    // A start after a stop is a re-enable: the window kept moving while
+    // Rumble was off, so the next poll must seed again instead of firing
+    // everything that accumulated as fresh alerts and chat.
+    this.silentSeed = this.seeded;
+    this.seeded = false;
     this.schedule(0);
   }
 
   stop(): void {
     this.running = false;
     this.generation++;
+    this.inFlightFetch?.abort();
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }
@@ -136,6 +158,7 @@ export class RumblePoller {
     this.snap = { liveKnown: false, live: false, title: "", category: "", viewers: null, startedAt: null, followers: null };
     if (!this.running) return;
     this.generation++;
+    this.inFlightFetch?.abort();
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.schedule(0);
@@ -159,21 +182,30 @@ export class RumblePoller {
 
   /** One poll. Returns the delay before the next one. Public for tests. */
   async pollOnce(): Promise<number> {
-    if (this.inFlight) return RUMBLE_OFFLINE_POLL_MS;
+    if (this.inFlight) return RUMBLE_RETRY_MS;
     const url = this.deps.apiUrl().trim();
     if (!url || rumbleApiUrlError(url)) {
       this.setStatus("idle", "Paste your Rumble Live Stream API URL in Settings.");
       return RUMBLE_OFFLINE_POLL_MS;
     }
+    // A stop()/restart() during the fetch bumps the generation (and aborts
+    // the fetch). A payload that still lands afterwards belongs to the old
+    // state — a disabled poller or a replaced URL — and is dropped whole:
+    // no snapshot, status, chat, or events from it.
+    const generation = this.generation;
+    const controller = new AbortController();
     this.inFlight = true;
+    this.inFlightFetch = controller;
     try {
       const fetchImpl = this.deps.fetchImpl ?? fetch;
-      const payload = parseRumblePayload(await fetchRumbleJson(url, fetchImpl));
+      const payload = parseRumblePayload(await fetchRumbleJson(url, fetchImpl, controller.signal, this.deps.fetchTimeoutMs ?? RUMBLE_FETCH_TIMEOUT_MS));
+      if (generation !== this.generation) return RUMBLE_RETRY_MS;
       if (!payload) throw new Error("unreadable response");
       this.errors = 0;
       this.apply(payload);
       return this.snap.live ? RUMBLE_LIVE_POLL_MS : RUMBLE_OFFLINE_POLL_MS;
     } catch {
+      if (generation !== this.generation) return RUMBLE_RETRY_MS;
       // The error object is dropped on purpose. A fetch failure or a Location
       // header can quote the secret URL, and the lines below are the only
       // record of a poll failure.
@@ -182,6 +214,7 @@ export class RumblePoller {
       this.deps.log?.("warn", "Rumble poll failed.");
       return Math.min(RUMBLE_ERROR_MAX_MS, RUMBLE_ERROR_BASE_MS * 2 ** Math.min(this.errors - 1, 4));
     } finally {
+      if (this.inFlightFetch === controller) this.inFlightFetch = null;
       this.inFlight = false;
     }
   }
@@ -212,6 +245,8 @@ export class RumblePoller {
 
     const first = !this.seeded;
     this.seeded = true;
+    const silent = first && this.silentSeed;
+    this.silentSeed = false;
 
     // Follows, subs, and gifts: alerts only for items first seen after the seed.
     const followKeys = payload.follows.map((item) => `${item.username.toLowerCase()}:${item.followedOn}`);
@@ -265,6 +300,14 @@ export class RumblePoller {
     // when new, fire the rant alert event. A rant can also show up in the
     // plain message window; the chat pass below skips those copies.
     const rantKeys = new Set(stream.rants.map((item) => rumbleChatKey(item)));
+    if (silent) {
+      // Re-enable seed: mark the whole window seen without showing it. The
+      // lines are hours old by now; the launch seed shows its window
+      // because that chat is current, this one is not.
+      this.rantSeen.seed(stream.rants.map((item) => rumbleRantKey(item)));
+      this.chatSeen.seed([...stream.chat.map((item) => rumbleChatKey(item)), ...rantKeys]);
+      return;
+    }
     const freshRants = stream.rants.filter((item) => this.rantSeen.claim(rumbleRantKey(item)));
     if (!first) {
       for (const rant of freshRants) {
@@ -295,26 +338,39 @@ export class RumblePoller {
  * and not `not-rumble.com`). The next request uses only that Location, so
  * the secret query is not copied onto it.
  */
-async function fetchRumbleJson(url: string, fetchImpl: typeof fetch): Promise<unknown> {
+async function fetchRumbleJson(url: string, fetchImpl: typeof fetch, signal: AbortSignal, timeoutMs: number): Promise<unknown> {
   let current = url;
   for (let followed = 0; followed <= RUMBLE_REDIRECT_LIMIT; followed += 1) {
-    const response = await fetchImpl(current, { redirect: "manual" });
-    if (response.status >= 300 && response.status < 400) {
-      const next = followed < RUMBLE_REDIRECT_LIMIT ? rumbleRedirectTarget(response.headers.get("location"), current) : null;
-      await cancelBody(response);
-      if (!next) throw new Error("redirect");
-      current = next;
-      continue;
-    }
-    if (!response.ok) {
-      await cancelBody(response);
-      throw new Error(`HTTP ${response.status}`);
-    }
-    const text = await readCappedResponse(response, RUMBLE_RESPONSE_MAX_BYTES, "body");
+    // Each hop gets its own deadline, covering the request and the body
+    // read, and the caller's signal (stop/restart) aborts the hop too.
+    const hop = new AbortController();
+    const deadline = setTimeout(() => hop.abort(), timeoutMs);
+    if (typeof deadline === "object" && "unref" in deadline) deadline.unref();
+    const forwardAbort = (): void => hop.abort();
+    if (signal.aborted) hop.abort();
+    else signal.addEventListener("abort", forwardAbort, { once: true });
     try {
-      return JSON.parse(text) as unknown;
-    } catch {
-      throw new Error("unreadable response");
+      const response = await fetchImpl(current, { redirect: "manual", signal: hop.signal });
+      if (response.status >= 300 && response.status < 400) {
+        const next = followed < RUMBLE_REDIRECT_LIMIT ? rumbleRedirectTarget(response.headers.get("location"), current) : null;
+        await cancelBody(response);
+        if (!next) throw new Error("redirect");
+        current = next;
+        continue;
+      }
+      if (!response.ok) {
+        await cancelBody(response);
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const text = await readCappedResponse(response, RUMBLE_RESPONSE_MAX_BYTES, "body", hop.signal);
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        throw new Error("unreadable response");
+      }
+    } finally {
+      clearTimeout(deadline);
+      signal.removeEventListener("abort", forwardAbort);
     }
   }
   throw new Error("redirect");

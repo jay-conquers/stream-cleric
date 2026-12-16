@@ -12,6 +12,15 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Rumble poller hardening fixes (audit 03-M1–M4, 03-I2), PR not merged
+
+- Branch `claude/audit-rumble-poller`, from main at `b976608` (#313). Not merged. Jay merges. Grok audits.
+- 03-M1: every poll hop now has a deadline (`RUMBLE_FETCH_TIMEOUT_MS` = 15 s, injectable via the new `fetchTimeoutMs` dep) covering the request and the body read; `readCappedResponse` takes an optional AbortSignal and fails a stalled read when it fires. Callers that pass no signal (RemoteBot) are unchanged. A hung connection is now a failed poll on the normal error backoff instead of a stuck in-flight flag.
+- 03-M2/03-I2: `pollOnce` captures the generation at start and drops a payload (or a failure) that lands after `stop()`/`restart()` bumped it — no snapshot, status, chat, or events from the old state. `stop()`/`restart()` also abort the in-flight fetch. A cycle that finds a poll in flight now retries after `RUMBLE_RETRY_MS` (1 s) instead of `RUMBLE_OFFLINE_POLL_MS` (60 s), so a restart's immediate cycle polls promptly once the old fetch settles.
+- 03-M3: `start()` on a stopped→started transition resets `seeded` and marks the seed silent: the next poll re-marks the whole window (events and chat/rant lines) without firing. The launch seed is unchanged — its chat still shows. SeenSets are kept; the seed re-marks them.
+- 03-M4: `publishRumble` in `runtime-core.ts` (that region only) now emits `pushLive({ type: "rumble-poll", ok: false, now })` when the poller reports `error`, mirroring Kick's `kick-poll ok: false`, so the live feed's stale-drop can clear Rumble's live state during an outage.
+- Tests: `tests/rumble-poll.test.ts` gains six — fetch-never-settles timeout + recovery, body-never-finishes timeout + recovery, payload-after-stop dropped, restart drop + prompt retry (fake timers), disable→accumulate→re-enable fires nothing then resumes, and the runtime emitting `rumble-poll ok:false` on error only. All six fail on pre-fix main; the 14 pre-existing tests in the file pass both ways.
+- Not to undo: do not remove the generation check in `pollOnce` or the silent re-seed in `start()`; do not give `readCappedResponse` a default deadline — its RemoteBot caller deliberately has none.
 ## 2026-12-15 — Muse — Audit speech-lifecycle fixes: Piper pool idle stop + TTS shutdown (PR #330)
 
 - Branch `claude/audit-speech-lifecycle`, from main at `b976608` (#313). Hardening audit findings 04-M2, 04-L1, 04-L2, 05-L7, 05-L10, 05-I2. **Not merged. Jay merges.** Grok audits first.

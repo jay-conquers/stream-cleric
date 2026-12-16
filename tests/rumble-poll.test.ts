@@ -1,10 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { clearRumbleApi, loadRumbleApi, saveRumbleApi } from "../src/main/rumble/files";
+import { Runtime } from "../src/main/runtime";
+import type { LiveFact } from "../src/shared/live-feed";
 import { parseRumblePayload, rumbleApiUrlError } from "../src/shared/rumble/api";
-import { RUMBLE_LIVE_POLL_MS, RUMBLE_OFFLINE_POLL_MS, RUMBLE_RESPONSE_MAX_BYTES, RumblePoller, type RumblePollDeps } from "../src/shared/rumble/poll";
+import { RUMBLE_LIVE_POLL_MS, RUMBLE_OFFLINE_POLL_MS, RUMBLE_RESPONSE_MAX_BYTES, RUMBLE_RETRY_MS, RumblePoller, type RumblePollDeps } from "../src/shared/rumble/poll";
+import { tempDir, writeJson } from "./helpers/bot";
 import { SECRET_FILE_NAMES } from "../src/shared/secret-vault";
 import type { StreamEvent } from "../src/shared/stream-event";
 import type { ChatMessage } from "../src/shared/types";
@@ -401,6 +404,215 @@ describe("rumble poll fetch bounds", () => {
     const { poller, logs, statuses } = watched(fetchImpl);
     expect(await poller.pollOnce()).toBe(30_000);
     expectSecretKept(logs, statuses);
+  });
+});
+
+describe("rumble poller re-enable", () => {
+  it("re-seeds after a disable: what accumulated while off fires nothing, then new items fire again", async () => {
+    const h = harness();
+    await h.poller.pollOnce();
+    expect(h.chats).toHaveLength(2);
+    expect(h.events).toEqual([]);
+    h.poller.stop();
+
+    const whileOff = samplePayload();
+    (whileOff.followers as { recent_followers: unknown[] }).recent_followers = [
+      { username: "NewFan", followed_on: "2023-09-18T18:00:00+00:00" },
+      { username: "UserNameA", followed_on: "2023-09-17T20:43:56-04:00" },
+    ];
+    const offStreams = whileOff.livestreams as { chat: { recent_messages: unknown[] } }[];
+    offStreams[0]!.chat.recent_messages = [
+      { username: "UserNameA", badges: [], text: "This is my chat message", created_on: "2023-09-18T17:51:08+00:00" },
+      { username: "NewFan", badges: [], text: "posted while you were off", created_on: "2023-09-18T18:00:30+00:00" },
+    ];
+    h.setPayload(whileOff);
+    h.poller.start();
+    await h.poller.pollOnce();
+    expect(h.events).toEqual([]);
+    expect(h.chats).toHaveLength(2);
+
+    const after = samplePayload();
+    (after.followers as { recent_followers: unknown[] }).recent_followers = [
+      { username: "AnotherFan", followed_on: "2023-09-18T19:00:00+00:00" },
+      { username: "NewFan", followed_on: "2023-09-18T18:00:00+00:00" },
+      { username: "UserNameA", followed_on: "2023-09-17T20:43:56-04:00" },
+    ];
+    const afterStreams = after.livestreams as { chat: { recent_messages: unknown[] } }[];
+    afterStreams[0]!.chat.recent_messages = [
+      { username: "UserNameA", badges: [], text: "This is my chat message", created_on: "2023-09-18T17:51:08+00:00" },
+      { username: "NewFan", badges: [], text: "posted while you were off", created_on: "2023-09-18T18:00:30+00:00" },
+      { username: "AnotherFan", badges: [], text: "back again", created_on: "2023-09-18T19:00:30+00:00" },
+    ];
+    h.setPayload(after);
+    await h.poller.pollOnce();
+    expect(h.events.map((event) => event.kind)).toEqual(["follow"]);
+    expect(h.chats.map((message) => message.plainText)).toContain("back again");
+    h.poller.stop();
+  });
+});
+
+describe("rumble poll timeouts", () => {
+  it("times out a fetch that never settles, counts an error, and keeps polling", async () => {
+    let hang = true;
+    const statuses: { state: string; detail: string }[] = [];
+    const poller = new RumblePoller({
+      apiUrl: () => "https://rumble.com/-livestream-api/get-data?key=FIXTURE",
+      fetchTimeoutMs: 50,
+      fetchImpl: ((_input: unknown, init?: RequestInit) => {
+        if (hang) {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          });
+        }
+        return Promise.resolve(new Response(JSON.stringify(samplePayload()), { status: 200, headers: { "content-type": "application/json" } }));
+      }) as typeof fetch,
+      onChat: () => {},
+      onEvent: () => {},
+      onStatus: (state, detail) => statuses.push({ state, detail }),
+      onSnapshot: () => {},
+    });
+    expect(await poller.pollOnce()).toBe(30_000);
+    expect(statuses.at(-1)?.state).toBe("error");
+    expect(poller.snapshot().liveKnown).toBe(false);
+
+    hang = false;
+    expect(await poller.pollOnce()).toBe(RUMBLE_LIVE_POLL_MS);
+    expect(poller.snapshot()).toMatchObject({ liveKnown: true, live: true });
+  });
+
+  it("times out a body that never finishes, counts an error, and keeps polling", async () => {
+    let hang = true;
+    const statuses: { state: string; detail: string }[] = [];
+    const poller = new RumblePoller({
+      apiUrl: () => "https://rumble.com/-livestream-api/get-data?key=FIXTURE",
+      fetchTimeoutMs: 50,
+      fetchImpl: (async () => {
+        if (hang) {
+          const body = new ReadableStream<Uint8Array>({
+            pull: () => new Promise<void>(() => {}),
+          });
+          return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return new Response(JSON.stringify(samplePayload()), { status: 200, headers: { "content-type": "application/json" } });
+      }) as typeof fetch,
+      onChat: () => {},
+      onEvent: () => {},
+      onStatus: (state, detail) => statuses.push({ state, detail }),
+      onSnapshot: () => {},
+    });
+    expect(await poller.pollOnce()).toBe(30_000);
+    expect(statuses.at(-1)?.state).toBe("error");
+    expect(poller.snapshot().liveKnown).toBe(false);
+
+    hang = false;
+    expect(await poller.pollOnce()).toBe(RUMBLE_LIVE_POLL_MS);
+    expect(poller.snapshot()).toMatchObject({ liveKnown: true, live: true });
+  });
+});
+
+describe("rumble poll generation guard", () => {
+  it("drops a payload that lands after stop(): no callbacks fire", async () => {
+    const resolvers: ((response: Response) => void)[] = [];
+    const chats: ChatMessage[] = [];
+    const events: StreamEvent[] = [];
+    const statuses: { state: string; detail: string }[] = [];
+    const snapshots: unknown[] = [];
+    const poller = new RumblePoller({
+      apiUrl: () => "https://rumble.com/-livestream-api/get-data?key=FIXTURE",
+      fetchImpl: (() =>
+        new Promise<Response>((resolve) => {
+          resolvers.push(resolve);
+        })) as typeof fetch,
+      onChat: (message) => chats.push(message),
+      onEvent: (event) => events.push(event),
+      onStatus: (state, detail) => statuses.push({ state, detail }),
+      onSnapshot: (snapshot) => snapshots.push(snapshot),
+    });
+    const pending = poller.pollOnce();
+    poller.stop();
+    resolvers[0]?.(new Response(JSON.stringify(samplePayload()), { status: 200, headers: { "content-type": "application/json" } }));
+    await pending;
+    expect(chats).toEqual([]);
+    expect(events).toEqual([]);
+    expect(statuses).toEqual([]);
+    expect(snapshots).toEqual([]);
+    expect(poller.snapshot().liveKnown).toBe(false);
+  });
+
+  it("drops the old payload across a restart and retries promptly instead of waiting out the offline cadence", async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const firstResolvers: ((response: Response) => void)[] = [];
+      const chats: ChatMessage[] = [];
+      const events: StreamEvent[] = [];
+      const poller = new RumblePoller({
+        apiUrl: () => "https://rumble.com/-livestream-api/get-data?key=FIXTURE",
+        fetchImpl: (() => {
+          calls++;
+          if (calls === 1) {
+            return new Promise<Response>((resolve) => {
+              firstResolvers.push(resolve);
+            });
+          }
+          return Promise.resolve(new Response(JSON.stringify(samplePayload()), { status: 200, headers: { "content-type": "application/json" } }));
+        }) as typeof fetch,
+        onChat: (message) => chats.push(message),
+        onEvent: (event) => events.push(event),
+        onStatus: () => {},
+        onSnapshot: () => {},
+      });
+      poller.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls).toBe(1);
+
+      poller.restart();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls).toBe(1);
+
+      // The in-flight poll for the old state lands now: an offline payload
+      // that must not be applied (it would mark live state known).
+      firstResolvers[0]?.(new Response(JSON.stringify(samplePayload({ livestreams: [] })), { status: 200, headers: { "content-type": "application/json" } }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(poller.snapshot().liveKnown).toBe(false);
+      expect(chats).toEqual([]);
+      expect(events).toEqual([]);
+      expect(calls).toBe(1);
+
+      // The restart's cycle retries after RUMBLE_RETRY_MS, not 60 s.
+      await vi.advanceTimersByTimeAsync(RUMBLE_RETRY_MS);
+      expect(calls).toBe(2);
+      expect(poller.snapshot()).toMatchObject({ liveKnown: true, live: true });
+      expect(chats.map((message) => message.plainText)).toEqual(["This is my chat message", "Rant Message Goes Here"]);
+      poller.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("rumble poll failure reaching the live feed", () => {
+  it("emits a rumble-poll ok:false live fact when the poller reports an error, and not otherwise", () => {
+    const dir = tempDir("cleric-rumble-live-");
+    writeJson(dir, "settings.json", { platforms: { confirmed: true, enabled: ["rumble"], kickAcknowledged: false } });
+    const runtime = new Runtime({
+      dir,
+      version: "0.0.0",
+      fetchImpl: (async () => {
+        throw new Error("offline");
+      }) as typeof fetch,
+    });
+    runtime.attachSender(() => {});
+    const facts: LiveFact[] = [];
+    const internals = runtime as unknown as {
+      publishRumble: (state: "error" | "connected", detail: string) => void;
+      pushLive: (fact: LiveFact) => void;
+    };
+    internals.pushLive = (fact) => facts.push(fact);
+    internals.publishRumble("error", "Rumble check failed. Retrying — check the API URL in Settings if this keeps up.");
+    expect(facts).toEqual([{ type: "rumble-poll", ok: false, now: expect.any(Number) }]);
+    internals.publishRumble("connected", "Connected to Rumble. Not live right now.");
+    expect(facts).toHaveLength(1);
   });
 });
 
