@@ -140,6 +140,90 @@ describe("desk notice socket", () => {
     socket.stop();
   });
 
+  it("flags a record for a train joined mid-flight from the progress payload's all-time high", async () => {
+    const scopes = [...MODERATE_READ_SCOPES, "user:read:chat", "moderator:read:followers", "channel:read:hype_train"];
+    const { socket, trains } = notices(scopes);
+    socket.start();
+    const live = FakeSocket.latest();
+    live.receive(welcomeFrame("sess-mid"));
+    await flush();
+    // No begin was ever seen: the app connected while the train was running.
+    live.receive(notificationFrame("channel.hype_train.progress", { id: "train-mid", level: 3, all_time_high_level: 2 }));
+    await flush();
+    expect(trains.at(-1)).toEqual({ id: "train-mid", level: 3, allTimeHigh: 2, record: true });
+    socket.stop();
+  });
+
+  it("emits the view when a begin after progress changes only the all-time high", async () => {
+    const scopes = [...MODERATE_READ_SCOPES, "user:read:chat", "moderator:read:followers", "channel:read:hype_train"];
+    const { socket, trains } = notices(scopes);
+    socket.start();
+    const live = FakeSocket.latest();
+    live.receive(welcomeFrame("sess-late-begin"));
+    await flush();
+    live.receive(notificationFrame("channel.hype_train.progress", { id: "train-1", level: 3 }));
+    await flush();
+    expect(trains).toEqual([{ id: "train-1", level: 3, allTimeHigh: null, record: false }]);
+    live.receive(notificationFrame("channel.hype_train.begin", { id: "train-1", broadcaster_user_login: "examplechannel", level: 1, all_time_high_level: 4 }));
+    await flush();
+    expect(trains).toEqual([
+      { id: "train-1", level: 3, allTimeHigh: null, record: false },
+      { id: "train-1", level: 3, allTimeHigh: 4, record: false },
+    ]);
+    socket.stop();
+  });
+
+  it("clears the hype train view when the chat channel changes", async () => {
+    const scopes = [...MODERATE_READ_SCOPES, "user:read:chat", "moderator:read:followers", "channel:read:hype_train"];
+    const { socket, trains, setChannel } = notices(scopes);
+    socket.start();
+    const live = FakeSocket.latest();
+    live.receive(welcomeFrame("sess-retarget"));
+    await flush();
+    live.receive(notificationFrame("channel.hype_train.begin", { id: "train-1", broadcaster_user_login: "examplechannel", level: 2, all_time_high_level: 5 }));
+    await flush();
+    expect(trains.at(-1)).toEqual({ id: "train-1", level: 2, allTimeHigh: 5, record: false });
+    setChannel("otherchannel");
+    socket.retarget();
+    expect(trains.at(-1)).toBeNull();
+    socket.stop();
+  });
+
+  it("subscribes the unban topics with only the unban scope, while warnings degrade", async () => {
+    const scopes = ["moderator:manage:unban_requests", "user:read:chat", "moderator:read:followers"];
+    const { socket, subscribe, log, subscribedCount } = notices(scopes);
+    socket.start();
+    FakeSocket.latest().receive(welcomeFrame("sess-unban-only"));
+    await flush();
+    const types = subscribe.mock.calls.map((call) => call[0]);
+    expect(types).toContain("channel.unban_request.create");
+    expect(types).toContain("channel.unban_request.resolve");
+    expect(types).not.toContain("channel.moderate");
+    expect(types).not.toContain("channel.warning.send");
+    expect(types).not.toContain("channel.warning.acknowledge");
+    // onSubscribed still fires, so the runtime's Helix unban seed runs; it
+    // accepts the read or manage unban-requests scope on its own.
+    expect(subscribedCount()).toBe(1);
+    expect(log.lines).toContain("info eventsub topic skipped: missing scope");
+    socket.stop();
+  });
+
+  it("subscribes the warning topics with only the warnings scope, while the unban queue degrades", async () => {
+    const scopes = ["moderator:read:warnings", "user:read:chat", "moderator:read:followers"];
+    const { socket, subscribe, log } = notices(scopes);
+    socket.start();
+    FakeSocket.latest().receive(welcomeFrame("sess-warn-only"));
+    await flush();
+    const types = subscribe.mock.calls.map((call) => call[0]);
+    expect(types).toContain("channel.warning.send");
+    expect(types).toContain("channel.warning.acknowledge");
+    expect(types).not.toContain("channel.moderate");
+    expect(types).not.toContain("channel.unban_request.create");
+    expect(types).not.toContain("channel.unban_request.resolve");
+    expect(log.lines).toContain("info eventsub topic skipped: missing scope");
+    socket.stop();
+  });
+
   it("subscribes to channel.update v2 only while a layout file is on", async () => {
     const off = notices();
     off.socket.start();

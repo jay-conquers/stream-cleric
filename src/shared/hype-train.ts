@@ -75,17 +75,24 @@ export function noteHypeEnd(trains: readonly HypeTrainState[], id: string): Hype
   return trains.filter((item) => item.id !== id);
 }
 
-/** channel.hype_train.progress. Alerts only when the level passes the previous record. */
+/**
+ * channel.hype_train.progress. Alerts only when the level passes the previous record.
+ * A train joined mid-flight never saw a begin, so a progress payload's own
+ * all-time high seeds `previousHigh` while it is still unknown; a begin's
+ * value, once known, is not overwritten by progress.
+ */
 export function noteHypeProgress(
   trains: readonly HypeTrainState[],
   id: string,
   level: number,
   now = Date.now(),
+  allTimeHighLevel: number | null = null,
 ): { trains: HypeTrainState[]; record: StreamEvent | null } {
   const existing = trains.find((item) => item.id === id);
+  const seeded = existing && existing.previousHigh == null && allTimeHighLevel != null ? allTimeHighLevel : existing?.previousHigh;
   const train: HypeTrainState = existing
-    ? { ...existing, peak: Math.max(existing.peak, level) }
-    : { id, previousHigh: null, peak: level, announced: 0 };
+    ? { ...existing, previousHigh: seeded ?? null, peak: Math.max(existing.peak, level) }
+    : { id, previousHigh: allTimeHighLevel, peak: level, announced: 0 };
   const record = consider(train, now);
   return { trains: remember(trains, train), record };
 }

@@ -12,6 +12,15 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Audit fixes: Hype Train record seeding, hype clear on retarget, per-scope mod topic gating (PR, not merged)
+
+- Branch `claude/audit-notices-hype-scopes`, from main at `b976608`. Fixes hardening-audit findings 01-M1, 01-M4, 01-L5, 02-M2. Not merged. Jay merges.
+- 01-M1: `hypeProgress()` now also parses `all_time_high_level` (present only when the payload carries it, so existing payload shapes are unchanged), and `noteHypeProgress()` seeds `previousHigh` from it while that is still unknown — a train joined mid-flight can now flag the all-time record and fire the record alert. A begin's high, once known, is not overwritten by progress.
+- 01-M4: `NoticeSocket.retarget()` clears `hypeTrains`/`hypeCurrent` and emits when the channel actually changes, so the old channel's train no longer lingers on the dashboard.
+- 01-L5: the hype emit dedup key now includes `allTimeHigh`, so a begin arriving after progress (changing only the high) is no longer swallowed as a duplicate.
+- 02-M2 scope mapping: `channel.moderate` v2 keeps the all-eight moderator read scopes gate (Twitch rejects it otherwise, per scopes.ts); `channel.warning.send`/`acknowledge` need only `moderator:read:warnings` (new `WARNINGS_READ_SCOPE`); `channel.unban_request.create`/`resolve` need `moderator:read:unban_requests` or `moderator:manage:unban_requests` (new `UNBAN_REQUESTS_READ_SCOPE`) — the same pair the runtime-core Helix unban seed already accepts on its own, so no seed change was needed. A skipped topic logs an info line naming the feature and missing scope; the aggregate re-login toast is unchanged. Moderation data stays window-only; nothing is routed anywhere new.
+- Tests: new unit test in `tests/event-alerts.test.ts` (mid-flight seeding, below-high no-record, begin high not overwritten) and five socket tests in `tests/eventsub-sockets.test.ts` (mid-flight record view, begin-after-progress dedup, retarget clears hype, unban-only gating, warnings-only gating).
+- Not to undo: do not re-gate the warning or unban topics on the full moderator read set, and do not drop `allTimeHigh` from the hype dedup key.
 ## 2026-12-15 — Muse — Chat-settings baseline diff + NaN guard (audit 02-M3, 04-area note)
 
 - Branch `claude/audit-chat-settings-baseline`, from main at `b976608`. Not merged. Jay merges. Opened for Grok's audit.
