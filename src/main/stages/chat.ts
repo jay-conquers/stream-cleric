@@ -153,6 +153,7 @@ export class ChatOverlayEngine {
         else this.warmCharacterEngine();
       },
       ready: () => this.characterHelper.running(),
+      voiceIdentity: (voiceId: string) => this.characterService.fileIdentity(voiceId),
     });
     this.characterRuntime = new RvcRuntime({
       root: path.join(electronUserDataDir(), "tts"),
