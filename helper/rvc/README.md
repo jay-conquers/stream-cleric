@@ -16,13 +16,13 @@ python -m pip install torch torchaudio numpy scipy librosa soundfile faiss-cpu t
 
 `requirements-dev.txt` names those packages. It is not a lock file. The app installs from `locks/`, which is hash-pinned per system. CI does not run that install.
 
-Put the two generic base models where you want them and point the helper at them. Stream Cleric does not download them in this step.
+Put the two generic base models where you want them and point the helper at them. Stream Cleric does not download them. The license question upstream is still unanswered, so the app only accepts a folder you already have.
 
 - `STREAM_CLERIC_RVC_HUBERT` — directory with the Transformers HuBERT `config.json` and weights
 - `STREAM_CLERIC_RVC_RMVPE` — path to `rmvpe.pt`
 - `STREAM_CLERIC_RVC_PYTHON` — the venv interpreter, when the app launches the helper
 
-The helper sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. It has no listening socket. It lowers its process priority before importing torch, and it caps threads at one third of the cores. Set `OMP_NUM_THREADS` to override that cap.
+The helper sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. It has no listening socket. It lowers its process priority before importing torch, and it caps threads at one third of the cores. Set `OMP_NUM_THREADS` to override that cap. A graphics-card engine that runs out of memory stays on CPU until that process stops. Starting it again, including after the idle stop, picks the graphics card again. A conversion whose remaining time cannot cover a second attempt does not retry inside that request.
 
 A voice file belongs in the character voices folder (a `.pth` plus an optional `.index`). Keep any model you train outside the git repo.
 

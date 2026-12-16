@@ -34,8 +34,8 @@ export interface SpokenLine {
   onDone?: () => void;
 }
 
-/** What a caller hands the queue. BuiltinSpeech.offer takes the same shape. */
-export interface BuiltinOfferInput {
+/** One line offered to the speech queue. BuiltinSpeech.offer uses this same shape. */
+export interface SpeechOffer {
   platform: string;
   user: string;
   text: string;
@@ -66,7 +66,7 @@ export class BuiltinQueue {
 
   constructor(private readonly settings: () => BuiltinTtsSettings) {}
 
-  offer(input: BuiltinOfferInput, nowMs: number): { ok: true; id: string } | { ok: false; reason: string } {
+  offer(input: SpeechOffer, nowMs: number): { ok: true; id: string } | { ok: false; reason: string } {
     this.dropOld(nowMs);
     const settings = this.settings();
     const userKey = input.user.trim().toLowerCase();
@@ -115,7 +115,7 @@ export class BuiltinQueue {
   }
 
   /** Ask clips already passed the Ask filters. They do not take a chat-speech cooldown. */
-  offerRaw(input: { platform: string; user: string; text: string; display: string; ask?: SpokenLine["ask"]; preview?: boolean }, nowMs: number): string {
+  offerRaw(input: Pick<SpeechOffer, "platform" | "user" | "text" | "preview"> & { display: string; ask?: SpokenLine["ask"] }, nowMs: number): string {
     const line: SpokenLine = {
       id: `ask-${++this.seq}`,
       platform: input.platform,

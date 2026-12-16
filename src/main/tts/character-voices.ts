@@ -34,6 +34,17 @@ import {
 import { listZipFile, readZipMember, safeChildPath, type ZipEntryInfo } from "../../shared/safe-archive";
 
 const UNPACK_MARKER = ".stream-cleric-unpacked.json";
+
+/** The import found files that are already in the folder. New files are already copied. */
+export class CharacterImportConflict extends Error {
+  readonly conflicts: readonly string[];
+
+  constructor(conflicts: readonly string[]) {
+    super("A voice file with that name is already in the folder.");
+    this.name = "CharacterImportConflict";
+    this.conflicts = conflicts;
+  }
+}
 const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 
 export interface CharacterVoiceHost {
@@ -233,24 +244,35 @@ export class CharacterVoices {
 
   /**
    * Copy checked files into the folder. Every file is checked before any copy.
-   * A bad file copies nothing.
+   * A bad file copies nothing. New names are copied before a same-name file is
+   * reported, so the caller can ask only about the names that already exist.
    */
-  importFiles(sources: readonly string[]): Promise<{ ok: true } | { ok: false; error: string }> {
+  importFiles(sources: readonly string[], replace = false): Promise<{ ok: true } | { ok: false; error: string; conflicts?: string[] }> {
     const folder = this.ensureFolder();
     const planned: { source: string; dest: string }[] = [];
+    const conflicts: string[] = [];
     for (const source of sources) {
       const checked = this.checkImport(folder, source);
       if (!checked.ok) return Promise.resolve(checked);
+      if (fs.existsSync(checked.dest)) conflicts.push(path.basename(checked.dest));
       planned.push(checked);
     }
-    for (const item of planned) {
+    const copying = replace ? planned : planned.filter((item) => !conflicts.includes(path.basename(item.dest)));
+    for (const item of copying) {
       const partial = `${item.dest}.part`;
       fs.copyFileSync(item.source, partial);
       fs.renameSync(partial, item.dest);
       const copied = fs.statSync(item.dest);
       this.sights.set(item.dest, { size: copied.size, since: this.now() - CHARACTER_STABLE_MS });
     }
-    this.sync(true);
+    if (copying.length > 0) this.sync(true);
+    if (conflicts.length > 0 && !replace) {
+      return Promise.resolve({
+        ok: false,
+        error: "A voice file with that name is already in the folder.",
+        conflicts,
+      });
+    }
     return Promise.resolve({ ok: true as const });
   }
 
@@ -475,7 +497,7 @@ export class CharacterVoices {
     if (fs.existsSync(dest)) {
       previous = readMarker(markerPath);
       // A folder with no marker was not unpacked by this app. Leave it alone.
-      if (!previous) return { note: "" };
+      if (!previous) return { note: "That archive was left alone. A folder with the same name is already there." };
       if (previous.bytes === identity.bytes && previous.mtimeMs === identity.mtimeMs) return { note: "" };
     }
     // The new archive is fully checked before anything on disk is touched,

@@ -202,6 +202,34 @@ describe("character voice helper", () => {
     await expect(waitDead(pid)).resolves.toBe(true);
   });
 
+  it("skips a long CPU retry when the line's budget is already spent", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "oom-budget.pth");
+    fs.writeFileSync(model, "voice");
+    const helper = new RvcHelper({
+      command: process.execPath,
+      script: path.join(process.cwd(), "tests", "fixtures", "rvc-fake-helper.mjs"),
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+    });
+    const input = path.join(tmp, "stream-cleric-rvc-in-7-8-9.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-7-8-9.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    const started = Date.now();
+    const tight = await helper.convert({ ...request(model, input, output, 0), timeoutMs: 100 });
+    expect(tight).toMatchObject({ ok: false, code: "oom" });
+    expect(Date.now() - started).toBeLessThan(500);
+    const slowStarted = Date.now();
+    const wide = await helper.convert({ ...request(model, input, output, 0), timeoutMs: 5_000 });
+    expect(wide).toMatchObject({ ok: false, code: "oom" });
+    expect(Date.now() - slowStarted).toBeGreaterThan(700);
+    helper.close();
+  });
+
   it("converts through the service without spawning for a scan, and cleans temp wavs", async () => {
     const dir = tempDir();
     const folder = path.join(dir, "voices");

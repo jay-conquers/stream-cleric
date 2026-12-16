@@ -30,7 +30,7 @@ export const CHARACTER_WATCH_DEBOUNCE_MS = 500;
 
 const SEGMENT = /^[A-Za-z0-9._ -]{1,80}$/;
 
-export type CharacterDevice = "auto" | "cpu" | "cuda" | "rocm" | "mps";
+export type CharacterDevice = "auto" | "cpu" | "cuda" | "rocm" | "mps" | "directml";
 
 export type CharacterVoiceStatus = "ready" | "needs-setup" | "unsafe" | "unsupported" | "index-ignored" | "missing";
 
@@ -161,7 +161,7 @@ export function normalizeCharacterIndexRate(value: unknown): number {
 }
 
 export function normalizeCharacterDevice(value: unknown): CharacterDevice {
-  if (value === "cpu" || value === "cuda" || value === "rocm" || value === "mps") return value;
+  if (value === "cpu" || value === "cuda" || value === "rocm" || value === "mps" || value === "directml") return value;
   return "auto";
 }
 

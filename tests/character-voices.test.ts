@@ -14,7 +14,7 @@ import { OverlayServer } from "../src/main/server";
 import { SettingsStore } from "../src/main/settings";
 import { ChatOverlayEngine } from "../src/main/stages/chat";
 import type { AppContext } from "../src/main/stages/types";
-import { CharacterVoices } from "../src/main/tts/character-voices";
+import { CharacterImportConflict, CharacterVoices } from "../src/main/tts/character-voices";
 import { setSpeechProcessRunner } from "../src/main/tts/speak";
 import { loadTtsSettings, saveTtsSettings, ttsSettingsPath } from "../src/main/tts/settings-file";
 import { TtsView } from "../src/renderer/components/TtsView";
@@ -76,7 +76,7 @@ describe("character voice ids and settings", () => {
     expect(normalizeCharacterVoiceId("Folder/Name")).toBe("Folder/Name");
     expect(normalizeCharacterPitch(-40)).toBe(-12);
     expect(normalizeCharacterIndexRate("nope")).toBe(0.5);
-    expect(normalizeCharacterDevice("directml")).toBe("auto");
+    expect(normalizeCharacterDevice("directml")).toBe("directml");
     expect(normalizeCharacterDevice("rocm")).toBe("rocm");
   });
 
@@ -235,6 +235,20 @@ describe("character voice folder", () => {
     expect(marker.files).toEqual(["model.pth"]);
   });
 
+  it("says so when a zip matches a folder this app did not unpack", async () => {
+    const voices = makeVoices();
+    const dest = path.join(voices.folder, "delta");
+    fs.mkdirSync(dest);
+    fs.writeFileSync(path.join(dest, "precious.txt"), "mine");
+    const zipPath = path.join(voices.folder, "delta.zip");
+    fs.writeFileSync(zipPath, storedZip([{ name: "model.pth", data: storedZip([{ name: "archive/data.pkl", data: Buffer.alloc(1100, 5) }]) }]));
+    age(zipPath);
+    const listed = await voices.registry.rescan();
+    expect(listed.lastNote).toBe("That archive was left alone. A folder with the same name is already there.");
+    expect(fs.readFileSync(path.join(dest, "precious.txt"), "utf8")).toBe("mine");
+    expect(fs.existsSync(path.join(dest, "model.pth"))).toBe(false);
+  });
+
   it("ignores a symlink and marks a file that is not a model archive", async () => {
     const voices = makeVoices();
     const outside = path.join(voices.dir, "elsewhere.pth");
@@ -267,6 +281,30 @@ describe("character voice folder", () => {
     expect(blocked.ok).toBe(false);
     expect(fs.existsSync(path.join(voices.dir, "outside.txt"))).toBe(false);
     expect(fs.existsSync(path.join(voices.folder, "hostile.zip"))).toBe(false);
+  });
+
+  it("asks before a same-named import replaces the file", async () => {
+    const voices = makeVoices();
+    const first = path.join(voices.dir, "Narrator.pth");
+    writeModel(first);
+    expect((await voices.registry.importFiles([first])).ok).toBe(true);
+    const otherDir = path.join(voices.dir, "other");
+    fs.mkdirSync(otherDir);
+    const other = path.join(otherDir, "Narrator.pth");
+    const bytes = Buffer.from(modelBytes());
+    bytes[bytes.length - 1] = 9;
+    fs.writeFileSync(other, bytes);
+    const refused = await voices.registry.importFiles([other]);
+    expect(refused).toMatchObject({ ok: false, error: "A voice file with that name is already in the folder.", conflicts: ["Narrator.pth"] });
+    expect(fs.readFileSync(path.join(voices.folder, "Narrator.pth")).equals(modelBytes())).toBe(true);
+    const robot = path.join(otherDir, "Robot.pth");
+    writeModel(robot);
+    const mixed = await voices.registry.importFiles([other, robot]);
+    expect(mixed).toMatchObject({ ok: false, conflicts: ["Narrator.pth"] });
+    expect(fs.readFileSync(path.join(voices.folder, "Narrator.pth")).equals(modelBytes())).toBe(true);
+    expect(voices.registry.view().voices.map((voice) => voice.id)).toContain("Robot");
+    expect((await voices.registry.importFiles([other], true)).ok).toBe(true);
+    expect(fs.readFileSync(path.join(voices.folder, "Narrator.pth")).equals(bytes)).toBe(true);
   });
 
   it("does not spawn a process to scan", async () => {
@@ -303,7 +341,9 @@ describe("character voice folder", () => {
     expect(html).toContain(CHARACTER_SETUP_HINT);
     expect(html).toContain(CHARACTER_RIGHTS_NOTE);
     expect(html).toContain("Set up character voices");
-    expect(html).toContain("huggingface.co/lj1995/VoiceConversionWebUI");
+    expect(html).toContain("does not provide or link the base model files");
+    expect(html).toContain("about 400 MB for CPU");
+    expect(html).not.toContain("huggingface.co");
     expect(html).toContain("Download and install");
     expect(html).toContain("Add character voice");
     expect(html).toContain("Rescan");
@@ -367,7 +407,12 @@ describe("character voice wording", () => {
       "src/main/ask-service.ts",
       "src/shared/rvc-release.ts",
       "src/main/tts/rvc-runtime.ts",
+      "src/main/tts/rvc-archive.ts",
+      "src/main/tts/rvc-install-support.ts",
       "src/main/tts/rvc-installed.ts",
+      "docs/tts.md",
+      "docs/character-voices-release.md",
+      "helper/rvc/THIRD_PARTY_NOTICES.md",
     ];
     const banned = /\b(disney|mickey|mario|pokemon|pikachu|genshin|naruto|elsa|batman|simpson|spongebob)\b/i;
     for (const file of files) {
@@ -405,6 +450,43 @@ describe("character voice channel", () => {
     (deps.dialog.showOpenDialog as (options: unknown) => Promise<{ canceled: boolean; filePaths: string[] }>) = async () => ({ canceled: false, filePaths: ["/tmp/sample.pth"] });
     await handler({}, "import");
     expect(calls).toEqual(["copied"]);
+  });
+
+  it("asks before a same-named import replaces a file", async () => {
+    const calls: string[] = [];
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>();
+    const dialog = {
+      showOpenDialog: async () => ({ canceled: false, filePaths: ["/tmp/Narrator.pth", "/tmp/Robot.pth"] }),
+      showMessageBox: async () => ({ response: 1 }),
+    };
+    let replaced: string[] = [];
+    const deps = {
+      ipc: { handle: (channel: string, fn: (event: unknown, ...args: unknown[]) => Promise<unknown>) => handlers.set(channel, fn) },
+      dialog,
+      shell: { openPath: async () => "" },
+      runtime: {
+        characterVoices: async () => {
+          calls.push("list");
+          return { characters: { folder: "/voices" } };
+        },
+        importCharacterVoices: async (paths: readonly string[], replace?: boolean) => {
+          calls.push(replace ? "replaced" : "first");
+          if (!replace) throw new CharacterImportConflict(["Narrator.pth"]);
+          replaced = [...paths];
+          return {};
+        },
+      },
+    } as unknown as WindowIpc;
+    registerCharacterVoiceIpc(deps);
+    const handler = handlers.get("app:character-voice");
+    if (!handler) throw new Error("handler missing");
+    await handler({}, "import");
+    expect(calls).toEqual(["first", "list"]);
+    dialog.showMessageBox = async () => ({ response: 0 });
+    calls.length = 0;
+    await handler({}, "import");
+    expect(calls).toEqual(["first", "replaced"]);
+    expect(replaced).toEqual(["/tmp/Narrator.pth"]);
   });
 
   it("previews a voice id and a pitch, and refuses a path", async () => {

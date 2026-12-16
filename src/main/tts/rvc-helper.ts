@@ -314,6 +314,7 @@ export class RvcHelper {
       pitch: normalizeCharacterPitch(input.pitch),
       indexRate: normalizeCharacterIndexRate(input.indexRate),
       protect: clampProtect(input.protect),
+      budgetMs: input.timeoutMs,
     };
     const result = await this.queue(
       () => this.perform(payload, input.timeoutMs),
@@ -683,6 +684,13 @@ export function rvcThreadCap(cores = os.cpus().length): string {
   return String(Math.max(1, Math.floor(count / 3)));
 }
 
+/** The CUDA allocator setting. engine.py applies the same default only when this is absent. */
+function allocatorEnv(): Record<string, string> {
+  const current = process.env.PYTORCH_CUDA_ALLOC_CONF;
+  if (current) return {};
+  return { PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True" };
+}
+
 function helperEnv(hubert: string, rmvpe: string): NodeJS.ProcessEnv {
   const cap = rvcThreadCap();
   const env: NodeJS.ProcessEnv = {
@@ -692,6 +700,8 @@ function helperEnv(hubert: string, rmvpe: string): NodeJS.ProcessEnv {
     HF_HUB_DISABLE_TELEMETRY: "1",
     HF_DATASETS_OFFLINE: "1",
     PYTORCH_ENABLE_MPS_FALLBACK: "1",
+    // Pair with engine.start in helper/rvc/engine.py. An empty value counts as unset.
+    ...allocatorEnv(),
     PYTHONNOUSERSITE: "1",
     PYTHONUTF8: "1",
     STREAM_CLERIC_RVC_HUBERT: hubert,

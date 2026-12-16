@@ -5,7 +5,7 @@ import { askUsesSpeechCard, resolveAskCharacterVoice } from "../../shared/ask-ai
 import { CHARACTER_ENGINE_FAILED, CHARACTER_STARTING_NOTE, normalizeCharacterIndexRate, normalizeCharacterPitch, normalizeCharacterVoiceId } from "../../shared/character-voice";
 import { layoutFor } from "./card";
 import type { TtsState } from "../../shared/tts";
-import { BuiltinQueue, type BuiltinOfferInput, type SpokenLine } from "./builtin-queue";
+import { BuiltinQueue, type SpeechOffer, type SpokenLine } from "./builtin-queue";
 import { loadTtsSettings, saveTtsSettings, ttsSettingsPath } from "./settings-file";
 import { PiperPool } from "./piper-pool";
 import { synthesizeLine, type SpeechProducer } from "./speak";
@@ -78,6 +78,9 @@ export class BuiltinSpeech {
   private readyToPrefetch = false;
   private readonly preparing = new Map<string, Promise<PreparedLine>>();
   private readonly previewCache: PreviewHit[] = [];
+  /** Voice and engine device whose out-of-memory result was already logged. */
+  private oomLoggedFor = "";
+  private oomLoggedDevice = "";
   private readonly voices = new PiperPool();
 
   constructor(
@@ -137,7 +140,7 @@ export class BuiltinSpeech {
     return this.characterNotice;
   }
 
-  offer(input: BuiltinOfferInput): { ok: true } | { ok: false; error: string } {
+  offer(input: SpeechOffer): { ok: true } | { ok: false; error: string } {
     const result = this.queue.offer(input, this.now());
     if (!result.ok) return { ok: false, error: result.reason };
     this.warmFor(input.character);
@@ -146,7 +149,7 @@ export class BuiltinSpeech {
   }
 
   /** Speak Ask clips on this queue. Volume, gain, voice, and card position apply to these clips only. */
-  speakDirect(lines: Array<{ platform: string; user: string; text: string; display: string; ask?: SpokenLine["ask"]; preview?: boolean }>): string[] {
+  speakDirect(lines: Array<Pick<SpeechOffer, "platform" | "user" | "text" | "preview"> & { display: string; ask?: SpokenLine["ask"] }>): string[] {
     this.warmQueued(lines);
     const ids = lines.filter((line) => line.text.trim()).map((line) => this.queue.offerRaw(line, this.now()));
     this.kick();
@@ -416,11 +419,20 @@ export class BuiltinSpeech {
     this.speakError = "";
     if (prepared.note !== null) this.characterNotice = prepared.note;
     if (prepared.voiceId && prepared.note !== null && (prepared.note !== "" || !prepared.applied)) {
-      this.log?.info("speech character voice", {
-        code: prepared.code ?? (prepared.applied ? "noted" : "internal"),
-        voiceId: prepared.voiceId,
-        characterApplied: prepared.applied,
-      });
+      const device = settings.characterDevice;
+      const code = prepared.code ?? (prepared.applied ? "noted" : "internal");
+      const alreadyLogged = code === "oom" && this.oomLoggedFor === prepared.voiceId && this.oomLoggedDevice === device;
+      if (code === "oom") {
+        this.oomLoggedFor = prepared.voiceId;
+        this.oomLoggedDevice = device;
+      }
+      if (!alreadyLogged) {
+        this.log?.info("speech character voice", {
+          code,
+          voiceId: prepared.voiceId,
+          characterApplied: prepared.applied,
+        });
+      }
     }
     this.log?.info("speech line", { engine: prepared.engine satisfies SpeechProducer, characterApplied: prepared.applied });
     this.playback.holdWav(line.id, prepared.wav);

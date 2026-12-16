@@ -65,6 +65,26 @@ Piper loads an `.onnx` voice once when that process starts, then reads more line
 
 New installs use built-in speech. If an external service was already chosen, the Speech page offers a one-time switch.
 
+## Character voices (experimental)
+
+Character voices are off until you set them up on the Speech page, under More voice. Nothing changes for a setup that never turns them on. External speech hides the section. The hosted bot does not run them.
+
+The download is the voice engine. It is about 400 MB for CPU, and up to about 4 GB for a graphics-card engine. Stream Cleric does not download character voices. It does not provide or link the two generic base model files. If you already have them, choose **I already have them** after the engine is installed. The app checks those files and copies them.
+
+Put a `.pth` file, and an optional `.index` with the same name, in the voices folder. A `.zip` of those files is unpacked once. The default folder sits beside Sounds: `~/Streaming/StreamCleric-Assets/Character Voices` on Linux, and `StreamCleric-Assets/Character Voices` inside Music on Windows and macOS (Documents if Music is missing). You can pick another folder in settings. Add character voice copies a file in. If that name is already in the folder, the app asks before it replaces the file. There is no search and no list of voices to browse.
+
+The dropdown stays disabled, with "Set up character voices to use this", until the engine is installed and the base model files are in place. Then it lists None (plain voice) and each file name. The pitch slider runs from −12 to +12. Hear it speaks the dropdown and the slider without saving. Save voice writes them.
+
+One muted line sits by that dropdown. A graphics-card engine says it uses the graphics card while converting. A CPU engine says it uses a lot of CPU. That line is not a dialog.
+
+Character voices are converted on your computer from files you add. You are responsible for having the right to use every voice you load. Stream Cleric does not provide, search for, or download character voices.
+
+If a character voice cannot be made, the line plays in the plain voice and the page says why. An out-of-memory conversion tries the CPU once. The page notes that, and the app log records the out-of-memory result once rather than on every later line.
+
+Ask can give each character the Speech page voice, the plain voice, or one file from the same folder. An old ask file keeps following the Speech page.
+
+The engines you can install, and what has actually been run, are listed in [character-voices-release.md](character-voices-release.md). A real install on a graphics card has not been run in CI.
+
 Follows, subscriptions, gifted subs, raids, cheers, and Super Chats are spoken from the Alerts page, together with the on-screen alert. See [alerts.md](alerts.md). A YouTube membership is not a new subscriber. The live chat feed does not include a free new-subscriber event. A channel-point reward can be set to Read with TTS so the viewer's text input is spoken. The same step is available on an action.
 
 ## Thank-you lines

@@ -31,6 +31,16 @@ Stream Cleric patches, so the spike can tell them from the untouched files:
 
 Not included, on purpose: training, the Gradio app, fairseq, praat-parselmouth, pyworld, torchcrepe, and torchfcpe.
 
+`infer/rmvpe.py` keeps an ONNX pitch branch from that commit and does not use it. Pitch loads `rmvpe.pt` through `infer/weights.py` on every device.
+
+## RMVPE
+
+The pitch implementation in `infer/rmvpe.py` is part of the RVC WebUI slice above. That project credits the RMVPE method to yxlllc and RVC-Boss. The weight file is not in this folder.
+
+## Base model weights
+
+Re-checked 2026-12-16. [RVC WebUI issue #2506](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/issues/2506) is open. The comments ask about the license of the HuBERT and RMVPE weights. No maintainer has answered. The Hugging Face repo `lj1995/VoiceConversionWebUI` is tagged MIT and has no license file or model card for those weights. Stream Cleric does not download them. A person who already has them can point the app at that folder. The app checks the pinned checksums.
+
 ## Packages the helper imports when a person sets it up
 
-These are not vendored and are not installed by CI. Their licenses apply when the runtime from a later PR installs them: PyTorch, torchaudio, NumPy, SciPy, librosa, soundfile, faiss, and Transformers. Base-model weights are not in this folder. Their license is still the open question in the design doc.
+These are not vendored and are not installed by CI. Their licenses apply when the runtime installs them: PyTorch, torchaudio, NumPy, SciPy, librosa, soundfile, faiss, and Transformers. The experimental Windows GPU engine also installs torch-directml 0.2.5.dev240914 and the PyTorch 2.4.1 CPU wheel that plugin requires. The other engines stay on PyTorch 2.7.1.

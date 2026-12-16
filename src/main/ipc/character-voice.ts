@@ -1,5 +1,6 @@
 import { ASK_CHARACTER_PLAIN } from "../../shared/ask-ai";
 import { normalizeCharacterPitch, normalizeCharacterVoiceId } from "../../shared/character-voice";
+import { CharacterImportConflict } from "../tts/character-voices";
 import type { WindowIpc } from "./types";
 import { handled } from "./guard";
 
@@ -34,7 +35,23 @@ export function registerCharacterVoiceIpc(deps: WindowIpc): void {
         filters: [{ name: "Character voice", extensions: ["pth", "index", "zip"] }],
       });
       if (picked.canceled || picked.filePaths.length === 0) return runtime.characterVoices("list");
-      return runtime.importCharacterVoices(picked.filePaths);
+      try {
+        return await runtime.importCharacterVoices(picked.filePaths);
+      } catch (err) {
+        if (!(err instanceof CharacterImportConflict)) throw err;
+        const answer = await dialog.showMessageBox({
+          type: "question",
+          buttons: ["Replace", "Keep the existing file"],
+          defaultId: 1,
+          cancelId: 1,
+          message: "Replace the voice file already in the folder?",
+          detail: err.conflicts.join("\n"),
+        });
+        if (answer.response !== 0) return runtime.characterVoices("list");
+        const names = new Set(err.conflicts);
+        const conflicting = picked.filePaths.filter((file) => names.has(baseName(file)));
+        return runtime.importCharacterVoices(conflicting, true);
+      }
     }
     if (op === "open-folder") {
       const panel = await runtime.characterVoices("open-folder");
@@ -44,6 +61,11 @@ export function registerCharacterVoiceIpc(deps: WindowIpc): void {
     }
     return runtime.characterVoices(op);
   });
+}
+
+function baseName(file: string): string {
+  const parts = file.split(/[/\\]/);
+  return parts[parts.length - 1] ?? file;
 }
 
 function isOp(value: unknown): value is CharacterVoiceOp {

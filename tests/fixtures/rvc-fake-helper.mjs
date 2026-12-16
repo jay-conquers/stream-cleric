@@ -35,6 +35,14 @@ input.on("line", (line) => {
     process.stdout.write(`${JSON.stringify({ id: msg.id, ok: true, sr: 40000, version: "v2", f0: true, indexOk: true })}\n`);
     return;
   }
+  if (msg.op === "convert" && typeof msg.model === "string" && msg.model.includes("oom-budget")) {
+    const budget = Number(msg.budgetMs);
+    const tight = Number.isFinite(budget) && budget < 1000;
+    setTimeout(() => {
+      process.stdout.write(`${JSON.stringify({ id: msg.id, ok: false, code: "oom", message: "The voice engine ran out of memory." })}\n`);
+    }, tight ? 0 : 800);
+    return;
+  }
   if (msg.op === "convert" && typeof msg.output === "string") {
     const body = Buffer.alloc(160, 1);
     const header = Buffer.alloc(44);
