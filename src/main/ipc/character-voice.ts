@@ -47,7 +47,7 @@ export function registerCharacterVoiceIpc(deps: WindowIpc): void {
           message: "Replace the voice file already in the folder?",
           detail: conflicts.join("\n"),
         });
-        if (answer.response !== 0) return runtime.characterVoices("list");
+        if (answer.response !== 0) return runtime.importCharacterVoices(picked.filePaths, false, true);
         return runtime.importCharacterVoices(picked.filePaths, true);
       }
     }

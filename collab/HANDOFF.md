@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-16 — Grok — Review notes on character-voice hardening
+
+- Still `cursor/character-voices-hardening-d66b`, PR #311. Muse's review passed. Four notes are in this change.
+- A Windows GPU install that cannot start the plugin finishes on CPU. The ready note says the Windows GPU was not available. An inspection that runs out of memory reports `oom`, the same code as a conversion.
+- Keep the existing file copies the names that do not collide and leaves the ones that do. Replace still replaces the whole pick. The out-of-memory log is once per voice id, so a later different voice is logged.
+- The size line now says a CPU install is a few hundred megabytes and an NVIDIA or AMD install can be about 1 GB or more. `docs/tts.md` names the upstream Hugging Face repo for the base model files and says the app does not fetch them.
+- Left as they were: the per-line deadline still covers the CPU retry, so a slow retry can hold the helper until that deadline. `offerRaw` and `speakDirect` keep their own input shapes. `SpeechOffer` stays the queue offer type for #312 to reuse. Zip unpack is unchanged. The device names stay one union in each language, the same way CUDA and ROCm already are.
+- Verification: `npm run typecheck` clean, `npm test` 1,461 passed.
+- Not merged. Jay merges.
+
 ## 2026-12-16 — Grok — Character voices PR 7: hardening, manual base models, experimental Windows GPU
 
 - Branch `cursor/character-voices-hardening-d66b`, from main at `513418d` (#308). Not merged. Jay merges. The leftover WIP row for `cursor/character-voice-latency-69df` is off because #308 is on main and that branch is gone. This row is the hardening work.

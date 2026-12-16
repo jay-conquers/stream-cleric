@@ -283,6 +283,11 @@ describe("character voice folder", () => {
     const refused = await voices.registry.importFiles([other]);
     expect(refused).toMatchObject({ ok: false, error: "A voice file with that name is already in the folder.", conflicts: ["Narrator.pth"] });
     expect(fs.readFileSync(path.join(voices.folder, "Narrator.pth")).equals(modelBytes())).toBe(true);
+    const robot = path.join(otherDir, "Robot.pth");
+    writeModel(robot);
+    expect((await voices.registry.importFiles([other, robot], false, true)).ok).toBe(true);
+    expect(fs.readFileSync(path.join(voices.folder, "Narrator.pth")).equals(modelBytes())).toBe(true);
+    expect(voices.registry.view().voices.map((voice) => voice.id)).toContain("Robot");
     expect((await voices.registry.importFiles([other], true)).ok).toBe(true);
     expect(fs.readFileSync(path.join(voices.folder, "Narrator.pth")).equals(bytes)).toBe(true);
   });
@@ -447,9 +452,9 @@ describe("character voice channel", () => {
           calls.push("list");
           return { characters: { folder: "/voices" } };
         },
-        importCharacterVoices: async (_paths: readonly string[], replace?: boolean) => {
-          calls.push(replace ? "replaced" : "first");
-          if (!replace) {
+        importCharacterVoices: async (_paths: readonly string[], replace?: boolean, skipConflicts?: boolean) => {
+          calls.push(replace ? "replaced" : skipConflicts ? "kept" : "first");
+          if (!replace && !skipConflicts) {
             const error = new Error("A voice file with that name is already in the folder.") as Error & { conflicts?: string[] };
             error.conflicts = ["Narrator.pth"];
             throw error;
@@ -462,7 +467,7 @@ describe("character voice channel", () => {
     const handler = handlers.get("app:character-voice");
     if (!handler) throw new Error("handler missing");
     await handler({}, "import");
-    expect(calls).toEqual(["first", "list"]);
+    expect(calls).toEqual(["first", "kept"]);
     dialog.showMessageBox = async () => ({ response: 0 });
     calls.length = 0;
     await handler({}, "import");

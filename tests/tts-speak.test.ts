@@ -297,7 +297,13 @@ describe("character voice on a spoken line", () => {
     await until(() => held.length === 2);
     const oom = log.lines.filter((line) => line.includes("\"code\":\"oom\""));
     expect(oom).toHaveLength(1);
-    expect(calls).toBe(2);
+    speech.done("");
+    expect(speech.offer({ platform: "test", user: "viewer", text: "other", exempt: true, character: { voiceId: "Robot", pitch: 0 } }).ok).toBe(true);
+    await until(() => held.length === 3);
+    const again = log.lines.filter((line) => line.includes("\"code\":\"oom\""));
+    expect(again).toHaveLength(2);
+    expect(again.some((line) => line.includes("\"voiceId\":\"Robot\""))).toBe(true);
+    expect(calls).toBe(3);
     expect(held[0]?.equals(baseWav)).toBe(true);
     expect(held[1]?.equals(baseWav)).toBe(true);
     expect(speech.lastCharacterNote()).toBe("The voice engine ran out of memory.");

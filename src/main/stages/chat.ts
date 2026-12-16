@@ -1109,8 +1109,8 @@ export class ChatOverlayEngine {
     return this.panel();
   }
 
-  importCharacterVoices(paths: readonly string[], replace = false): Promise<TtsPanel> {
-    return this.voices.importFiles(paths, replace).then((result) => {
+  importCharacterVoices(paths: readonly string[], replace = false, skipConflicts = false): Promise<TtsPanel> {
+    return this.voices.importFiles(paths, replace, skipConflicts).then((result) => {
       if (!result.ok) {
         const error = new Error(result.error) as Error & { conflicts?: string[] };
         if (result.conflicts?.length) error.conflicts = result.conflicts;

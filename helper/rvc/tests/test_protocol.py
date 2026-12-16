@@ -242,7 +242,7 @@ def test_thread_cap_keeps_an_override() -> None:
 
 def test_oom_is_not_a_bad_model() -> None:
     sys.path.insert(0, str(ROOT))
-    from engine import _oom, _pick
+    from engine import _oom, _pick, _resolve_device
 
     class OutOfMemoryError(RuntimeError):
         pass
@@ -253,6 +253,8 @@ def test_oom_is_not_a_bad_model() -> None:
     assert _pick("directml", True, False, False, True) == "directml:0"
     assert _pick("auto", True, False, False, True) == "cuda:0"
     assert _pick("directml", False, False, False, False) is None
+    assert _resolve_device(None, "directml") == "cpu"
+    assert _resolve_device(None, "cuda") is None
 
 
 def _main() -> None:

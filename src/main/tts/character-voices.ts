@@ -214,9 +214,9 @@ export class CharacterVoices {
   /**
    * Copy checked files into the folder. Every file is checked before any copy.
    * A bad file copies nothing. A file that is already there is left in place
-   * unless replace is true.
+   * unless replace is true. skipConflicts copies the new names and leaves the rest.
    */
-  importFiles(sources: readonly string[], replace = false): Promise<{ ok: true } | { ok: false; error: string; conflicts?: string[] }> {
+  importFiles(sources: readonly string[], replace = false, skipConflicts = false): Promise<{ ok: true } | { ok: false; error: string; conflicts?: string[] }> {
     const folder = this.ensureFolder();
     const planned: { source: string; dest: string }[] = [];
     const conflicts: string[] = [];
@@ -226,7 +226,7 @@ export class CharacterVoices {
       if (fs.existsSync(checked.dest)) conflicts.push(path.basename(checked.dest));
       planned.push(checked);
     }
-    if (conflicts.length > 0 && !replace) {
+    if (conflicts.length > 0 && !replace && !skipConflicts) {
       return Promise.resolve({
         ok: false,
         error: "A voice file with that name is already in the folder.",
@@ -234,6 +234,7 @@ export class CharacterVoices {
       });
     }
     for (const item of planned) {
+      if (!replace && conflicts.includes(path.basename(item.dest))) continue;
       const partial = `${item.dest}.part`;
       fs.copyFileSync(item.source, partial);
       fs.renameSync(partial, item.dest);

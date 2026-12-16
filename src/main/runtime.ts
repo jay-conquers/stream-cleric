@@ -395,8 +395,8 @@ export class Runtime extends RuntimeBot {
     return this.overlaySpeech.previewCharacterVoice(input);
   }
 
-  importCharacterVoices(paths: readonly string[], replace = false): Promise<TtsPanel> {
-    return this.overlaySpeech.importCharacterVoices(paths, replace);
+  importCharacterVoices(paths: readonly string[], replace = false, skipConflicts = false): Promise<TtsPanel> {
+    return this.overlaySpeech.importCharacterVoices(paths, replace, skipConflicts);
   }
 
   installCharacterVoices(mode: "download" | "skip" | "repair"): Promise<TtsPanel> {

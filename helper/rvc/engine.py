@@ -85,7 +85,7 @@ class RvcEngine:
         if mps:
             self.devices.append("mps")
         self.devices.append("cpu")
-        chosen = _pick(self.prefer, cuda, rocm, mps, dml is not None)
+        chosen = _resolve_device(_pick(self.prefer, cuda, rocm, mps, dml is not None), self.prefer)
         if chosen is None:
             raise RuntimeError("device missing")
         self.report_device = chosen
@@ -96,7 +96,14 @@ class RvcEngine:
         self._runtime = _Runtime(self.torch_device)
 
     def inspect(self, model: str, index: str) -> dict[str, Any]:
-        described = _describe(load_weights(model))
+        try:
+            described = _describe(load_weights(model))
+        except HelperError:
+            raise
+        except Exception as err:
+            if _oom(err):
+                raise OutOfMemory() from err
+            raise
         described["indexOk"] = _index_ok(index, described["version"]) if index else True
         return described
 
@@ -291,6 +298,13 @@ def _directml_device():
         return torch_directml.device(torch_directml.default_device())
     except Exception:
         return None
+
+
+def _resolve_device(chosen: str | None, prefer: str) -> str | None:
+    """A missing Windows GPU engine lands on CPU. The other choices still fail closed."""
+    if chosen is None and prefer == "directml":
+        return "cpu"
+    return chosen
 
 
 def _pick(prefer: str, cuda: bool, rocm: bool, mps: bool, directml: bool) -> str | None:

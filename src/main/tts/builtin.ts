@@ -76,8 +76,8 @@ export class BuiltinSpeech {
   private readyToPrefetch = false;
   private readonly preparing = new Map<string, Promise<PreparedLine>>();
   private readonly previewCache: PreviewHit[] = [];
-  /** One out-of-memory line is logged. Later lines in this run are not. */
-  private oomLogged = false;
+  /** The voice id whose out-of-memory result was already logged. A later line for that voice is not logged again. */
+  private oomLoggedFor = "";
   private readonly voices = new PiperPool();
 
   constructor(
@@ -417,8 +417,8 @@ export class BuiltinSpeech {
     if (prepared.note !== null) this.characterNotice = prepared.note;
     if (prepared.voiceId && prepared.note !== null && (prepared.note !== "" || !prepared.applied)) {
       const code = prepared.code ?? (prepared.applied ? "oom" : "internal");
-      const alreadyLogged = code === "oom" && this.oomLogged;
-      if (code === "oom") this.oomLogged = true;
+      const alreadyLogged = code === "oom" && this.oomLoggedFor === prepared.voiceId;
+      if (code === "oom") this.oomLoggedFor = prepared.voiceId;
       if (!alreadyLogged) {
         this.log?.info("speech character voice", {
           code,
