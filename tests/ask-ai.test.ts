@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   ASK_MEMORY_CHARS,
+  ASK_MEMORY_EXCHANGES,
+  ASK_MEMORY_FACTS,
   ASK_NEWER_MESSAGE,
   DEFAULT_CANNED,
   DEFAULT_PREFILTER,
@@ -25,6 +27,7 @@ import {
   askUsesSpeechCard,
   characterEngineStillNeeded,
   newAskProfile,
+  normalizeExternalAnswer,
   normalizeAskCharacterPitch,
   normalizeAskCharacterVoice,
   normalizeAskFile,
@@ -156,7 +159,7 @@ describe("Ask gate", () => {
     if (over.type === "skip") expect(over.memory.pending).toEqual([]);
   });
 
-  it("refunds the user cooldown after two timeouts and keeps it after a refusal", () => {
+  it("refunds the user cooldown after two timeouts, but keeps it after a refusal", () => {
     const config = profile({ errorAnswer: "Try again.", blockedAnswer: "I can't answer that." });
     const decision = accept(config, line(), emptyAskMemory());
     const first = classifyProviderResult({ timedOut: true, status: null, refusal: false, attempt: 0, retries: 1 });
@@ -183,7 +186,7 @@ describe("Ask gate", () => {
   it("treats 401, 429, and 5xx by the retry rule", () => {
     expect(classifyProviderResult({ timedOut: false, status: 401, refusal: false, attempt: 0, retries: 1 })).toMatchObject({
       retry: false,
-      refundUser: false,
+      refundUser: true,
       status: "auth",
       speak: "error",
     });
@@ -453,6 +456,55 @@ describe("Ask persona", () => {
     const source = readFileSync("src/shared/ask-ai.ts", "utf8");
     expect(source).not.toMatch(/joke generator|generateJoke/i);
   });
+
+  it("rolls each weighted variable and the joke independently", () => {
+    const base = profile({});
+    const config = {
+      ...base,
+      personas: [{
+        ...base.personas[0],
+        jokeChance: 0.5,
+        jokeHint: "Tell a short joke.",
+        variables: [
+          { key: "rare", weight: 0.15, hint: "Snake out." },
+          { key: "common", weight: 0.9, hint: "Be brief." },
+        ],
+      }],
+    };
+    // One shared roll could never produce this mix: the rare variable fires
+    // on its own low roll while the common variable and the joke miss on theirs.
+    const mixed = buildSystemMessage({
+      profile: config,
+      live: {},
+      viewerName: "Ada",
+      roll: 0.99,
+      variableRolls: [0.1, 0.95],
+      jokeRoll: 0.9,
+    });
+    expect(mixed).toContain("Snake out.");
+    expect(mixed).not.toContain("Be brief.");
+    expect(mixed).not.toContain("Tell a short joke.");
+    // And the reverse split: both variables miss while the joke fires alone.
+    const jokeOnly = buildSystemMessage({
+      profile: config,
+      live: {},
+      viewerName: "Ada",
+      roll: 0.01,
+      variableRolls: [0.5, 0.95],
+      jokeRoll: 0.2,
+    });
+    expect(jokeOnly).not.toContain("Snake out.");
+    expect(jokeOnly).not.toContain("Be brief.");
+    expect(jokeOnly).toContain("Tell a short joke.");
+  });
+
+  it("normalises an external answer with the provider's word limit and scrub", () => {
+    const words = Array.from({ length: 60 }, (_, index) => `word${index}`).join(" ");
+    expect(normalizeExternalAnswer(words, 5)).toBe("word0 word1 word2 word3 word4");
+    // The scrub leaves the gap where the URL was, exactly as the provider path does.
+    expect(normalizeExternalAnswer(`See https://example.com/secret now`, 40)).toBe("See  now");
+    expect(normalizeExternalAnswer("x".repeat(5_000), 400)).toHaveLength(2_000);
+  });
 });
 
 describe("Ask output, spend, and logs", () => {
@@ -546,6 +598,61 @@ describe("Ask output, spend, and logs", () => {
     });
     expect(partial.cost).toBeNull();
     expect(partial.memory.tokens.ask.completionTokens).toBe(50);
+  });
+
+  it("prices reasoning tokens once, inside or beside the completion count", () => {
+    const config = profile({
+      prices: { promptPerMillion: 5, completionPerMillion: 15, reasoningPerMillion: 25 },
+    });
+    // Providers count reasoning inside completion: 400k of the 1M completion
+    // tokens price at the reasoning rate, the other 600k at the answer rate.
+    const inside = noteSpend(emptyAskMemory(), config, { promptTokens: 0, completionTokens: 1_000_000, reasoningTokens: 400_000 });
+    expect(inside.cost).toBeCloseTo(0.6 * 15 + 0.4 * 25);
+    // A provider reporting reasoning separately (above the completion count)
+    // prices every reasoning token at the reasoning rate and none at both.
+    const separate = noteSpend(emptyAskMemory(), config, { promptTokens: 0, completionTokens: 0, reasoningTokens: 1_000_000 });
+    expect(separate.cost).toBe(25);
+    const beside = noteSpend(emptyAskMemory(), config, { promptTokens: 0, completionTokens: 200_000, reasoningTokens: 1_000_000 });
+    expect(beside.cost).toBeCloseTo(25);
+  });
+
+  it("prices reasoning tokens at the answer rate when no reasoning rate is set", () => {
+    const config = profile({
+      prices: { promptPerMillion: 5, completionPerMillion: 15, reasoningPerMillion: null },
+    });
+    // Reasoning tokens are a subset of the completion tokens, so with no
+    // reasoning rate the whole completion count prices at the answer rate
+    // instead of the cost coming back unknown.
+    const fallback = noteSpend(emptyAskMemory(), config, { promptTokens: 0, completionTokens: 1_000_000, reasoningTokens: 400_000 });
+    expect(fallback.cost).toBeCloseTo(15);
+    // With no answer rate either, there is still nothing to fall back to.
+    const noRate = noteSpend(emptyAskMemory(), profile({ prices: { promptPerMillion: 5, completionPerMillion: null, reasoningPerMillion: null } }), {
+      promptTokens: 0,
+      completionTokens: 100,
+      reasoningTokens: 100,
+    });
+    expect(noRate.cost).toBeNull();
+  });
+
+  it("clamps hand-edited memory budgets down to the named caps", () => {
+    const read = normalizeAskFile({
+      v: 1,
+      profiles: [{ id: "ask", command: "ask", memoryExchanges: 30, memoryFacts: 20, memoryChars: 2_000 }],
+    });
+    expect(read.status).toBe("ready");
+    if (read.status !== "ready") return;
+    const saved = read.file.profiles[0];
+    expect(saved?.memoryExchanges).toBe(ASK_MEMORY_EXCHANGES);
+    expect(saved?.memoryFacts).toBe(ASK_MEMORY_FACTS);
+    expect(saved?.memoryChars).toBe(ASK_MEMORY_CHARS);
+    const under = normalizeAskFile({
+      v: 1,
+      profiles: [{ id: "ask", command: "ask", memoryExchanges: 3, memoryFacts: 2, memoryChars: 300 }],
+    });
+    if (under.status !== "ready") throw new Error("expected a ready file");
+    expect(under.file.profiles[0]?.memoryExchanges).toBe(3);
+    expect(under.file.profiles[0]?.memoryFacts).toBe(2);
+    expect(under.file.profiles[0]?.memoryChars).toBe(300);
   });
 
   it("keeps the API key out of ask.json and out of the log", () => {

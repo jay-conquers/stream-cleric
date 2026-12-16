@@ -122,6 +122,47 @@ describe("ask desk", () => {
     expect(calls).toBe(1);
   });
 
+  it("keeps the cooldown after an answer is delivered", async () => {
+    const box = await profile(tmp(), { userCooldownMs: 120_000 });
+    await box.service.offer(line("ada", "!ask where"));
+    await box.service.flush();
+    expect(box.spoken.some((text) => text.includes("dragon"))).toBe(true);
+    await box.service.offer(line("ada", "!ask again"));
+    await box.service.flush();
+    expect(box.calls).toHaveLength(1);
+  });
+
+  it("refunds the cooldown when the provider key is refused, and once a missing key is saved", async () => {
+    let calls = 0;
+    const refused = await profile(tmp(), { userCooldownMs: 120_000 }, {
+      fetchCompletion: async () => {
+        calls += 1;
+        return { status: 401, json: { error: "bad key" }, timedOut: false };
+      },
+    });
+    await refused.service.offer(line("ada", "!ask where"));
+    await refused.service.flush();
+    expect(refused.service.screen().profiles[0]?.status).toBe(ASK_KEY_REFUSED);
+    await refused.service.offer(line("ada", "!ask again"));
+    await refused.service.flush();
+    expect(calls).toBe(2);
+
+    const missing = harness(tmp());
+    await missing.service.create();
+    const created = missing.service.screen().profiles[0]?.profile;
+    if (!created) throw new Error("missing profile");
+    await missing.service.save({ ...created, cooldownMs: 0, userCooldownMs: 120_000, errorAnswer: "Something went wrong." });
+    await missing.service.offer(line("ada", "!ask where"));
+    await missing.service.flush();
+    expect(missing.service.screen().profiles[0]?.status).toBe(ASK_KEY_MISSING);
+    expect(missing.calls).toHaveLength(0);
+    await missing.service.setKey(created.id, SECRET);
+    await missing.service.offer(line("ada", "!ask again"));
+    await missing.service.flush();
+    expect(missing.calls).toHaveLength(1);
+    expect(missing.spoken.some((text) => text.includes("dragon"))).toBe(true);
+  });
+
   it("speaks a canned line for sudo and does not call the provider", async () => {
     const box = await profile(tmp(), { prefilter: ["sudo", "rm -rf", "shutdown", "/etc/", "/usr/", "~/", "../", "/[a-z]:[\\\\/]/"] });
     await box.service.offer(line("ada", "!ask sudo reboot"));

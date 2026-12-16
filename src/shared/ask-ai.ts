@@ -38,6 +38,7 @@ export const DEFAULT_PREFILTER = ["sudo", "rm -rf", "shutdown", "/etc/", "/usr/"
  */
 const STORED_ASK_COMMAND = "askjeeves";
 export const ASK_OPENING_WORDS = 8;
+/** Hard caps on the memory added to one question. `normalizeProfile` clamps saved values down to these. */
 export const ASK_MEMORY_EXCHANGES = 10;
 export const ASK_MEMORY_FACTS = 5;
 /** Hard cap on the memory text added to one question. 800 characters is about 200 tokens. */
@@ -692,6 +693,10 @@ export function buildSystemMessage(input: {
   live: Readonly<Record<string, string>>;
   viewerName: string;
   roll: number;
+  /** One independent roll per persona variable, in variable order. Falls back to `roll` per variable when absent. */
+  variableRolls?: readonly number[];
+  /** An independent roll for the joke chance. Falls back to `roll` when absent. */
+  jokeRoll?: number;
   /** A second roll for a walk-back style. Defaults to a scramble of `roll`. */
   styleRoll?: number;
   recentAnswers?: readonly string[];
@@ -726,11 +731,14 @@ export function buildSystemMessage(input: {
   const memory = input.memoryText?.trim() ?? "";
   if (memory) lines.push(memory);
   if (resolved.avoidPhrases.length > 0) lines.push(`Do not use these phrases: ${resolved.avoidPhrases.join(", ")}.`);
-  for (const variable of persona.variables) {
+  for (const [index, variable] of persona.variables.entries()) {
     if (!variable.hint.trim()) continue;
-    if (roll < variable.weight) lines.push(variable.hint.trim());
+    const drawn = input.variableRolls?.[index];
+    const variableRoll = drawn === undefined ? roll : Math.min(0.999999, Math.max(0, drawn));
+    if (variableRoll < variable.weight) lines.push(variable.hint.trim());
   }
-  if (persona.jokeChance > 0 && persona.jokeHint.trim() && roll < persona.jokeChance) lines.push(persona.jokeHint.trim());
+  const jokeRoll = input.jokeRoll === undefined ? roll : Math.min(0.999999, Math.max(0, input.jokeRoll));
+  if (persona.jokeChance > 0 && persona.jokeHint.trim() && jokeRoll < persona.jokeChance) lines.push(persona.jokeHint.trim());
   if (persona.cranky) lines.push("Answer in a cranky tone.");
   const styles = persona.walkbackStyles.map((style) => style.trim()).filter(Boolean);
   if (styles.length > 0) {
@@ -753,6 +761,17 @@ export function limitAnswerWords(text: string, words: number): string {
   return joined;
 }
 
+/**
+ * The one intake normalisation every answer passes through, whatever
+ * answered it — built-in provider, MCP agent, or webhook. Word limit first,
+ * then the same public-text scrub and 2 000-char cap the provider path uses,
+ * so no source can get a longer or unscrubbed answer spoken, posted, or
+ * persisted.
+ */
+export function normalizeExternalAnswer(text: string, answerWords: number): string {
+  return scrubPublicText(limitAnswerWords(text, answerWords), 2_000);
+}
+
 export function readChatCompletion(body: unknown, answerWords: number): { text: string; usage: ProviderUsage; refusal: boolean } {
   const row = jsonObject(body);
   const choice = jsonObject(Array.isArray(row?.choices) ? row.choices[0] : null);
@@ -765,7 +784,7 @@ export function readChatCompletion(body: unknown, answerWords: number): { text: 
     completionTokens: count(usageRow?.completion_tokens),
     reasoningTokens: count(usageRow?.reasoning_tokens ?? details?.reasoning_tokens),
   };
-  const text = scrubPublicText(limitAnswerWords(content, answerWords), 2_000);
+  const text = normalizeExternalAnswer(content, answerWords);
   return { text, usage, refusal: isRefusal(row, choice) };
 }
 
@@ -777,7 +796,7 @@ export function classifyProviderResult(input: {
   retries: number;
 }): ProviderOutcome {
   if (input.refusal) return { retry: false, refundUser: false, speak: "blocked", status: "refusal" };
-  if (input.status === 401) return { retry: false, refundUser: false, speak: "error", status: "auth" };
+  if (input.status === 401) return { retry: false, refundUser: true, speak: "error", status: "auth" };
   const transport = input.timedOut || input.status === 429 || (input.status !== null && input.status >= 500);
   if (!transport) return { retry: false, refundUser: false, speak: "error", status: "" };
   if (input.attempt < input.retries) return { retry: true, refundUser: false, speak: "none", status: "" };
@@ -992,10 +1011,21 @@ function fillSpeech(template: string, name: string, question: string, answer: st
 }
 
 function priceUsage(usage: ProviderUsage, prices: AskPrices): number | null {
+  // Providers count reasoning tokens inside completion_tokens, so the
+  // completion price applies only to the non-reasoning remainder and the
+  // reasoning price to the reasoning tokens themselves: every token is
+  // priced once. A reasoning count above the completion count (a provider
+  // reporting the two separately) still prices in full, in the reasoning
+  // bucket, with nothing left for the completion bucket to double-count.
+  const reasoningTokens = Math.max(0, usage.reasoningTokens);
+  // With no reasoning rate set, reasoning tokens fall back to the completion
+  // rate instead of making the whole cost unknown: they are a subset of the
+  // completion tokens, so that rate is the price they would have had anyway.
+  const reasoningPrice = prices.reasoningPerMillion ?? prices.completionPerMillion;
   const rows: Array<[number, number | null]> = [
     [usage.promptTokens, prices.promptPerMillion],
-    [usage.completionTokens, prices.completionPerMillion],
-    [usage.reasoningTokens, prices.reasoningPerMillion],
+    [Math.max(0, usage.completionTokens - reasoningTokens), prices.completionPerMillion],
+    [reasoningTokens, reasoningPrice],
   ];
   if (rows.every(([, price]) => price === null)) return null;
   let cost = 0;
@@ -1221,9 +1251,9 @@ function normalizeProfile(raw: unknown): AskProfile | null {
     varietyCount: clampInt(row.varietyCount, 0, 20, base.varietyCount),
     avoidPhrases: stringList(row.avoidPhrases, 20, 80),
     memoryEnabled: row.memoryEnabled === true,
-    memoryExchanges: clampInt(row.memoryExchanges, 0, 30, base.memoryExchanges),
-    memoryFacts: clampInt(row.memoryFacts, 0, 20, base.memoryFacts),
-    memoryChars: clampInt(row.memoryChars, 0, 2_000, base.memoryChars),
+    memoryExchanges: clampInt(row.memoryExchanges, 0, ASK_MEMORY_EXCHANGES, base.memoryExchanges),
+    memoryFacts: clampInt(row.memoryFacts, 0, ASK_MEMORY_FACTS, base.memoryFacts),
+    memoryChars: clampInt(row.memoryChars, 0, ASK_MEMORY_CHARS, base.memoryChars),
     prefilter: Array.isArray(row.prefilter) ? stringList(row.prefilter, 40, 80) : base.prefilter,
     cannedLines: Array.isArray(row.cannedLines) ? stringList(row.cannedLines, 20, 200) : base.cannedLines,
     blockedWords: stringList(row.blockedWords, 100, 40),

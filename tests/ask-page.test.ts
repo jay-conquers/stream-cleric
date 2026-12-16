@@ -308,8 +308,74 @@ describe("Ask page", () => {
     await act(async () => {
       page.querySelector<HTMLButtonElement>("[data-testid='confirm-dialog-confirm']")?.click();
     });
+    // The sheet is dirty (Geoff), so the delete goes through the leave guard
+    // instead of saving the sheet as a side effect.
+    expect(page.textContent).toContain("Save changes before leaving?");
+    expect(saved.at(-1)?.personas.map((persona) => persona.name)).toEqual(["Jeff", "Jeeves"]);
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='leave-discard']")?.click();
+    });
     expect(deleted).toBe("");
+    // Discard deleted Jeff from the last saved profile: the Geoff edit was
+    // dropped, not persisted.
     expect(saved.at(-1)?.personas.map((persona) => persona.name)).toEqual(["Jeeves"]);
+  });
+
+  it("delete with unsaved changes: Save in the leave guard keeps the other edits, Cancel keeps the character", async () => {
+    const base = newAskProfile("ask");
+    const jeeves = base.personas[0];
+    if (!jeeves) throw new Error("missing persona");
+    const jeff = { ...jeeves, id: "jeff", name: "Jeff", aliases: ["jeeves"] };
+    let screen = viewOf({ ...base, personas: [jeeves, jeff], defaultPersonaId: "jeeves" });
+    const saved: AskProfile[] = [];
+    window.streamCleric = {
+      askScreen: async () => screen,
+      askSave: async (profile: AskProfile) => {
+        saved.push(profile);
+        screen = viewOf(profile);
+        return screen;
+      },
+      askDelete: async () => screen,
+      askMemory: async () => screen,
+    } as unknown as StreamClericApi;
+    const page = await render();
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-edit-jeff']")?.click();
+    });
+    await act(async () => {
+      setControl(page.querySelector("[data-testid='ask-model']"), "grok-test");
+    });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-delete']")?.click();
+    });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='confirm-dialog-confirm']")?.click();
+    });
+    expect(page.textContent).toContain("Save changes before leaving?");
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='leave-cancel']")?.click();
+    });
+    // Cancel: nothing was saved or deleted, and the sheet is still open.
+    expect(saved).toHaveLength(0);
+    expect(page.querySelector("[data-testid='ask-name']")).not.toBeNull();
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-delete']")?.click();
+    });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='confirm-dialog-confirm']")?.click();
+    });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='leave-save']")?.click();
+    });
+    // The guard's save persisted the model edit with both characters first;
+    // the delete then removed Jeff from that saved profile.
+    expect(saved[0]?.model).toBe("grok-test");
+    expect(saved[0]?.personas.map((persona) => persona.name)).toEqual(["Jeeves", "Jeff"]);
+    expect(saved.at(-1)?.model).toBe("grok-test");
+    expect(saved.at(-1)?.personas.map((persona) => persona.name)).toEqual(["Jeeves"]);
+    expect(page.querySelector("[data-testid='ask-name']")).toBeNull();
   });
 
   it("hears an unsaved character voice and points at setup until the engine is ready", async () => {

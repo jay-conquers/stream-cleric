@@ -122,6 +122,49 @@ describe("ask extension seam", () => {
     });
   });
 
+  it("normalises an over-limit MCP answer before it is spoken, logged, or remembered", async () => {
+    const board = new AskBoard();
+    board.bind(() => true, () => undefined);
+    const dir = tmp();
+    const box = await profile(dir, {
+      answerer: "mcp",
+      retries: 0,
+      timeoutMs: 2_000,
+      answerWords: 5,
+      memoryEnabled: true,
+      logEnabled: true,
+    }, { seam: board });
+    await box.service.offer(line("!ask where"));
+    const card = board.pending()[0];
+    const huge = `${Array.from({ length: 300 }, (_, index) => `word${index}`).join(" ")} https://example.com/secret`;
+    expect(board.reply(card?.questionId ?? "", huge).ok).toBe(true);
+    await box.service.flush();
+    expect(box.spoken).toContain("word0 word1 word2 word3 word4");
+    expect(JSON.stringify(box.spoken)).not.toContain("word50");
+    const recall = fs.readFileSync(path.join(dir, "ask-memory.json"), "utf8");
+    expect(recall).toContain("word0 word1 word2 word3 word4");
+    expect(recall).not.toContain("word50");
+    const log = fs.readFileSync(path.join(dir, "ask-logs", "2026-06-15.jsonl"), "utf8");
+    expect(log).not.toContain("word50");
+    expect(log).not.toContain("example.com");
+  });
+
+  it("normalises an over-limit webhook answer the same way", async () => {
+    const huge = Array.from({ length: 300 }, (_, index) => `word${index}`).join(" ");
+    const box = await profile(tmp(), {
+      answerer: "webhook",
+      webhookUrl: "https://hooks.example/ask",
+      webhookWait: true,
+      answerWords: 5,
+    }, {
+      fetchWebhook: async () => ({ answer: huge, status: 200, timedOut: false }),
+    });
+    await box.service.offer(line("!ask where"));
+    await box.service.flush();
+    expect(box.spoken).toContain("word0 word1 word2 word3 word4");
+    expect(JSON.stringify(box.spoken)).not.toContain("word50");
+  });
+
   it("waits out the timeout, then lets that person ask again", async () => {
     const board = new AskBoard();
     const closed: string[] = [];
