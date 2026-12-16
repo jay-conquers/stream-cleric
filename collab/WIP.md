@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Muse | claude/audit-h1-helper-root | src/main/tts/rvc-helper.ts, src/main/stages/chat.ts, tests/rvc-runtime.test.ts | Fix audit H1: production passes the tts parent dir as the helper's runtime root, so the installed engine under tts/rvc is never found; rename the option to engineRoot, pass tts/rvc, add a production-wiring test | 2026-12-15 |

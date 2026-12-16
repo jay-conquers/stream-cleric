@@ -467,7 +467,7 @@ describe("installed character voice python", () => {
     let hubert = "";
     let rmvpe = "";
     const helper = new RvcHelper({
-      runtimeRoot: root,
+      engineRoot: root,
       voicesDir: () => voices,
       tmpDir: () => root,
       open: (cmd, args) => {
@@ -482,6 +482,61 @@ describe("installed character voice python", () => {
     expect(hubert).toBe(path.join(root, "base-models", "hubert"));
     expect(rmvpe).toBe(path.join(root, "base-models", "rmvpe.pt"));
     helper.close();
+  });
+
+  it("finds the engine when wired the way production wires it (audit H1)", async () => {
+    // Production (src/main/stages/chat.ts) builds the helper from the Electron
+    // user-data dir. RvcRuntime gets that dir's "tts" folder as its root and
+    // installs the engine into "rvc" under it, so installed.json and python/
+    // live directly under <userData>/tts/rvc. Lay a fake install out exactly
+    // that way, then construct the helper with the same path expression
+    // production uses (userData -> "tts" -> "rvc"). The pre-fix wiring passed
+    // the "tts" parent as the root, readInstalledRvc found no marker there,
+    // and the helper fell back to system python3 — this test fails on that.
+    const userData = tempDir();
+    const engineRoot = path.join(userData, "tts", "rvc");
+    const python = path.join(engineRoot, rvcPythonRelative(process.platform));
+    fs.mkdirSync(path.dirname(python), { recursive: true });
+    fs.writeFileSync(python, "py");
+    fs.mkdirSync(path.join(engineRoot, "base-models", "hubert"), { recursive: true });
+    fs.writeFileSync(path.join(engineRoot, "base-models", "rmvpe.pt"), "pitch");
+    fs.writeFileSync(path.join(engineRoot, "installed.json"), JSON.stringify({
+      version: 1,
+      variant: "cpu",
+      device: "cpu",
+      pythonSha256: "a".repeat(64),
+      lock: cpuLockName(process.platform),
+      lockSha256: "b".repeat(64),
+      baseModels: "missing",
+      note: "",
+    }));
+    const voices = path.join(userData, "voices");
+    const model = path.join(voices, "Narrator.pth");
+    fs.mkdirSync(voices);
+    fs.writeFileSync(model, "voice");
+    let command = "";
+    let hubert = "";
+    let rmvpe = "";
+    const helper = new RvcHelper({
+      engineRoot: path.join(userData, "tts", "rvc"),
+      voicesDir: () => voices,
+      tmpDir: () => userData,
+      open: (cmd, args) => {
+        command = cmd;
+        hubert = args[args.indexOf("--hubert") + 1] ?? "";
+        rmvpe = args[args.indexOf("--rmvpe") + 1] ?? "";
+        return readySession();
+      },
+    });
+    await helper.inspect(model, "", 1000);
+    expect(command).toBe(python);
+    expect(hubert).toBe(path.join(engineRoot, "base-models", "hubert"));
+    expect(rmvpe).toBe(path.join(engineRoot, "base-models", "rmvpe.pt"));
+    helper.close();
+    // Pin the production call site to the same expression, so the wiring
+    // cannot drift back to the parent folder while this test stays green.
+    const chatSource = fs.readFileSync(path.join("src", "main", "stages", "chat.ts"), "utf8");
+    expect(chatSource).toContain('engineRoot: path.join(electronUserDataDir(), "tts", "rvc")');
   });
 });
 

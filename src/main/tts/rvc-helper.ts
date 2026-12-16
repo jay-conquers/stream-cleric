@@ -84,8 +84,15 @@ export interface RvcHelperOptions {
   breakerMs?: number;
   startMs?: number;
   command?: string;
-  /** Runtime directory. Empty uses the app data folder. Tests pass a temp directory. */
-  runtimeRoot?: string;
+  /**
+   * The installed engine directory itself: the folder that directly contains
+   * `installed.json` and `python/` — that is `<userData>/tts/rvc`, the same
+   * directory `RvcRuntime.dir()` installs into and `rvcRuntimeRoot()` returns.
+   * It is NOT the parent `tts` folder; passing the parent makes
+   * `readInstalledRvc` find no marker, so the installed engine is never used.
+   * Empty uses `rvcRuntimeRoot()`. Tests pass a temp engine directory.
+   */
+  engineRoot?: string;
   script?: string;
   device?: () => string;
   voicesDir?: () => string;
@@ -436,7 +443,7 @@ export class RvcHelper {
   }
 
   private spawn(): RvcSession | null {
-    const installed = this.options.command ? null : readInstalledRvc(this.options.runtimeRoot ?? rvcRuntimeRoot());
+    const installed = this.options.command ? null : readInstalledRvc(this.options.engineRoot ?? rvcRuntimeRoot());
     const command = this.options.command ?? installed?.python ?? process.env.STREAM_CLERIC_RVC_PYTHON ?? "python3";
     const script = this.options.script ?? rvcHelperScript();
     const args = [script, "--parent-pid", String(process.pid), "--device", normalizeCharacterDevice(this.device()), "--voices", this.voicesDir(), "--tmp", this.tmpDir()];

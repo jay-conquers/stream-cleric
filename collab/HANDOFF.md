@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Audit H1: helper runtime root pointed at the parent of the engine dir (PR, not merged)
+
+- Branch `claude/audit-h1-helper-root`, based on main at `b976608` (#313). Not merged. Jay merges.
+- The bug: `chat.ts` built the production `RvcHelper` with the user-data `tts` folder as its runtime root, but the installer writes `installed.json` and `python/` under `tts/rvc` (`RvcRuntime.dir()`). `readInstalledRvc` found no marker at the parent, so every conversion spawned system `python3` with no base-model args, failed, and silently fell back to the plain voice while the Speech panel said Ready.
+- The fix: the helper option is renamed `runtimeRoot` → `engineRoot`, documented as the engine directory itself (the folder directly containing `installed.json` and `python/`, i.e. `rvcRuntimeRoot()`), and production passes `path.join(electronUserDataDir(), "tts", "rvc")`. The old doc ("Runtime directory. Empty uses the app data folder") is what let the mismatch land, so the contract is now spelled out at the option.
+- Tests: the existing installed-python test in `tests/rvc-runtime.test.ts` only renamed its option (it already passed the engine dir itself — the opposite of production, which is why it missed the bug). A new wiring test in the same file lays a fake engine out the way the installer does (`<userData>/tts/rvc/{installed.json, python/, base-models/}`), constructs the helper with production's exact path expression, and asserts the spawn uses the installed python and base-model paths; it also pins the `chat.ts` call site to that expression. Verified failing on the pre-fix wiring: the spawn fell back to `python3`.
+- Not to undo: do not pass the `tts` parent folder as the helper's engine root again; `RvcRuntime`'s `root` option is the parent by design (it appends `rvc` itself) — the helper's `engineRoot` is not.
+
 ## 2026-12-16 — Grok — #311 merged, character-voice hardening claim cleared
 
 - Jay merged #311 as `7ee0184` ("Harden character voices and keep base models manual"). The WIP row for `cursor/character-voices-hardening-d66b` comes off in this change.
