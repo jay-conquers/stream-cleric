@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Audit Wave D: safe-load OOM passthrough, storage ceiling, walked-bytes load (PR, not merged)
+
+- Branch `claude/audit-python-safeload`, from main at `b976608` (#313). Fixes hardening-audit findings 05-M1, 06-M2, 06-L3, all in `helper/rvc/rvc_safe_load.py`. Not merged. Jay merges. Grok audits.
+- 05-M1: `load_weights` no longer wraps every torch load failure in `UnsafeModel`. An OOM — recognised the way `engine._oom` recognises it (type name `OutOfMemoryError`/`CudaOutOfMemoryError`, "out of memory" message text) plus the builtin `MemoryError` — is re-raised untouched, so the engine's #311 CPU fallback fires instead of the user being told a merely large model is unsafe. Other load failures still wrap as `UnsafeModel`. The walker and `weights_only=True` are untouched.
+- 06-M2: `_zip_pickle` now sums the declared uncompressed sizes of all non-`data.pkl` entries (the tensor storages) and refuses the archive above `MAX_STORAGE_BYTES` = `MAX_PICKLE_BYTES` (500 MB). Justification: the checkpoint file itself is already refused above 500 MB and torch writes storages uncompressed, so no accepted checkpoint can legitimately declare more; a larger declared total is a crafted archive. Refusal is `UnsafeModel`, not OOM.
+- 06-L3: `load_weights` reads the file once and loads from `io.BytesIO` of the exact bytes the opcode walker walked, closing the walk/load TOCTOU. `map_location="cpu"` and `weights_only=True` are unchanged. `checkpoint_pickle(path)` keeps its signature for `rvc_helper.py`.
+- Tests: `helper/rvc/tests/test_safe_load.py` gains three tests, each verified to fail on the pre-fix code — OOM passthrough (typed, RuntimeError-wrapped, and `MemoryError` forms surface as OOM; a corrupt-archive `RuntimeError` still wraps as `UnsafeModel`), storage ceiling (a checkpoint whose storage entry declares over the ceiling via a patched central directory is refused at inspection; a normal one under the ceiling loads exactly as before), and walked-bytes load (the file is swapped on disk between the walk and the load via the walk seam; the fake torch receives the walked bytes, not the swapped file). Tests fake torch through `sys.modules`; no torch is installed on the test VM.
+- Not to undo: do not re-wrap OOM as `UnsafeModel` in the safe-load path, do not drop the storage-size sum, and do not go back to loading by path after walking a copy.
 ## 2026-12-15 — Muse — Voice engines bumped to PyTorch 2.10.0 (CVE-2026-24747)
 
 - Branch `claude/audit-torch-2-10`, stacked on `claude/audit-drop-directml` (the DirectML removal). Not merged. Jay merges. Opened for Grok's audit.
