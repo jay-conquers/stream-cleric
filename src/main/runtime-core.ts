@@ -979,6 +979,10 @@ export class RuntimeCore {
       },
     };
     this.emit({ type: "status", status: this.status });
+    // A failed poll must reach the live feed too, the way Kick's identity
+    // failure does: without it the snapshot keeps the last live state and
+    // Sound Timers and overlays freeze as "live" for the whole outage.
+    if (state === "error") this.pushLive({ type: "rumble-poll", ok: false, now: Date.now() });
     this.noteSoundTimers();
   }
 
