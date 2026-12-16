@@ -24,6 +24,7 @@ import {
   memorySlice,
   newAskProfile,
   normalizeAskFile,
+  normalizeExternalAnswer,
   normalizeRecall,
   noteSpend,
   planFallbackChat,
@@ -422,7 +423,7 @@ export class AskService {
     const key = this.keys[profile.id] ?? "";
     const url = chatCompletionUrl(profile);
     if (!key.trim()) {
-      await this.afterGate(() => this.fail(profile, pending, question, { retry: false, refundUser: false, speak: "none", status: "missing" }, started));
+      await this.afterGate(() => this.fail(profile, pending, question, { retry: false, refundUser: true, speak: "none", status: "missing" }, started));
       return;
     }
     if (!url) {
@@ -459,6 +460,8 @@ export class AskService {
       live: this.deps.live(),
       viewerName: pending.displayName,
       roll: this.deps.random(),
+      variableRolls: persona.variables.map(() => this.deps.random()),
+      jokeRoll: this.deps.random(),
       styleRoll: this.deps.random(),
       recentAnswers: recent,
       memoryText: slice.text,
@@ -530,7 +533,8 @@ export class AskService {
       for (;;) {
         const text = await seam.wait(pending.id, profile.timeoutMs);
         if (text) {
-          await this.afterGate(() => this.succeed(profile, pending, question, text, EMPTY_USAGE, started));
+          const answer = normalizeExternalAnswer(text, resolveAskPersona(profile, askPersona(profile, pending.personaId)).answerWords);
+          await this.afterGate(() => this.succeed(profile, pending, question, answer, EMPTY_USAGE, started));
           return;
         }
         const outcome = classifyProviderResult({
@@ -576,7 +580,8 @@ export class AskService {
       for (;;) {
         const result = await this.postWebhook(profile, card);
         if (result.answer) {
-          await this.afterGate(() => this.succeed(profile, pending, question, result.answer, EMPTY_USAGE, started));
+          const answer = normalizeExternalAnswer(result.answer, resolveAskPersona(profile, askPersona(profile, pending.personaId)).answerWords);
+          await this.afterGate(() => this.succeed(profile, pending, question, answer, EMPTY_USAGE, started));
           return;
         }
         const outcome = classifyProviderResult({

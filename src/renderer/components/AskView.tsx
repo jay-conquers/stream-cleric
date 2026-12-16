@@ -83,6 +83,8 @@ export function AskView({
   const { busy, error, run } = useAsyncAction("Ask could not save that.");
   const dirty = useDirtyDraft(sheet ? liveSnapshot(sheet) : null, sheet ? sheet.baseline : null);
   const [confirming, setConfirming] = useState<{ message: string; yes: () => void } | null>(null);
+  /** The last profile a sheet save actually persisted, with the persona it saved. Read by the delete-character guard path. */
+  const lastSavedRef = useRef<{ draft: AskProfile; personaId: string } | null>(null);
   const confirmingRef = useRef(confirming);
   useEffect(() => {
     confirmingRef.current = confirming;
@@ -256,10 +258,50 @@ export function AskView({
     if (screen.message) throw new Error(screen.message);
     const saved = await persist(current);
     if (!saved) throw new Error("Ask could not save that.");
+    lastSavedRef.current = { draft: saved.draft, personaId: saved.personaId };
     settle(saved, current.question, false);
   }
 
   const leave = useUnsavedLeave({ dirty, onSave: saveSheet });
+
+  /** Deletes one character from `base`. The whole command goes when it was the only character. */
+  async function performDelete(base: AskProfile, personaId: string): Promise<void> {
+    const bridge = api();
+    if (!bridge) return;
+    if (base.personas.length < 2) {
+      setScreen(await bridge.askDelete(base.id));
+      setSheet(null);
+      return;
+    }
+    const personas = base.personas.filter((item) => item.id !== personaId);
+    const first = personas[0];
+    setScreen(await bridge.askSave({ ...base, personas, defaultPersonaId: first?.id ?? base.defaultPersonaId }));
+    setSheet(null);
+  }
+
+  /**
+   * Delete-character goes through the same leave guard as navigation when
+   * the sheet has unsaved changes, instead of silently saving every other
+   * edit as a side effect. Save in the dialog saves the sheet first, then
+   * the delete runs on the saved profile; Discard runs it on the last
+   * saved profile, so the pending edits are dropped, not persisted.
+   */
+  function confirmDeletePersona(): void {
+    const current = sheet;
+    if (!current) return;
+    const personaId = current.personaId;
+    if (!dirty) {
+      void run(() => performDelete(current.draft, personaId));
+      return;
+    }
+    const baselineDraft = copyProfile(current.baseline.draft);
+    const savedBefore = lastSavedRef.current;
+    leave.guard(() => {
+      const saved = lastSavedRef.current;
+      const base = saved && saved !== savedBefore ? saved : { draft: baselineDraft, personaId };
+      void run(() => performDelete(base.draft, base.personaId));
+    });
+  }
 
   useEffect(() => {
     if (!sheetOpen) return;
@@ -574,21 +616,7 @@ export function AskView({
             <BlockedNote shared={shared} onOpen={onOpenBot} />
             <button type="button" className="danger" data-testid="ask-delete" disabled={busy || locked} onClick={() => {
               const label = persona.name.trim() || "this character";
-              setConfirming({ message: `Delete ${label}? Viewers will not be able to ask them.`, yes: () => {
-              void run(async () => {
-                const bridge = api();
-                if (!bridge) return;
-                if (sheet.draft.personas.length < 2) {
-                  setScreen(await bridge.askDelete(sheet.draft.id));
-                  setSheet(null);
-                  return;
-                }
-                const personas = sheet.draft.personas.filter((item) => item.id !== persona.id);
-                const first = personas[0];
-                setScreen(await bridge.askSave({ ...sheet.draft, personas, defaultPersonaId: first?.id ?? sheet.draft.defaultPersonaId }));
-                setSheet(null);
-              });
-              } });
+              setConfirming({ message: `Delete ${label}? Viewers will not be able to ask them.`, yes: confirmDeletePersona });
             }}>
               Delete this character
             </button>
@@ -726,7 +754,7 @@ export function AskView({
             <OptionalNumber label="Warn at (dollars)" value={sheet.draft.warnAt} onChange={(warnAt) => patchDraft(setSheet, { warnAt })} />
             <OptionalNumber label="Price for questions, per million" value={sheet.draft.prices.promptPerMillion} onChange={(promptPerMillion) => patchDraft(setSheet, { prices: { ...sheet.draft.prices, promptPerMillion } })} />
             <OptionalNumber label="Price for answers, per million" value={sheet.draft.prices.completionPerMillion} onChange={(completionPerMillion) => patchDraft(setSheet, { prices: { ...sheet.draft.prices, completionPerMillion } })} />
-            <OptionalNumber label="Price for reasoning, per million" value={sheet.draft.prices.reasoningPerMillion} onChange={(reasoningPerMillion) => patchDraft(setSheet, { prices: { ...sheet.draft.prices, reasoningPerMillion } })} />
+            <OptionalNumber label="Price for reasoning, per million" hint="Reasoning tokens are already counted in the answer tokens. This rate replaces the answer rate for them, so they are charged once, not twice. Leave it blank and they are charged at the answer rate." value={sheet.draft.prices.reasoningPerMillion} onChange={(reasoningPerMillion) => patchDraft(setSheet, { prices: { ...sheet.draft.prices, reasoningPerMillion } })} />
             <CheckRow checked={sheet.draft.stopAtWarn} onChange={(checked) => patchDraft(setSheet, { stopAtWarn: checked })}>
               Skip questions once the estimate reaches the warning amount
             </CheckRow>
