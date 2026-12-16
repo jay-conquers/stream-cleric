@@ -409,6 +409,7 @@ export class ChatOverlayEngine {
 
   async stop(): Promise<void> {
     this.characterHelper.close();
+    this.speech.close();
     this.voices.stop();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;

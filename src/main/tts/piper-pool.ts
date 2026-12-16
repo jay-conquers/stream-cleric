@@ -51,12 +51,17 @@ interface Slot {
   session: PiperSession;
   usedAt: number;
   tail: Promise<void>;
-  seq: number;
+  /** Syntheses offered to this slot that have not settled yet, queued ones included. */
+  busy: number;
 }
 
 /** Keeps recently used Piper models loaded. Speaker changes do not reload them. */
 export class PiperPool {
   private slots: Slot[] = [];
+  private idleTimer: NodeJS.Timeout | null = null;
+  private closed = false;
+  /** Pool-wide, so two slots used in the same millisecond never share an output file. */
+  private fileSeq = 0;
 
   constructor(
     private readonly open: PiperSessionOpener = openPiperProcess,
@@ -81,27 +86,36 @@ export class PiperPool {
     if (typeof speakerId === "string") return { error: speakerId };
     const slot = this.slot(request);
     if (!slot) return { error: "unavailable" };
-    const output = path.join(os.tmpdir(), `stream-cleric-tts-${process.pid}-${this.now()}-${slot.seq}.wav`);
-    slot.seq += 1;
+    this.fileSeq += 1;
+    const output = path.join(os.tmpdir(), `stream-cleric-tts-${process.pid}-${this.now()}-${this.fileSeq}.wav`);
     slot.usedAt = this.now();
+    slot.busy += 1;
     const payload: Record<string, unknown> = { text: request.text, output_file: output };
     if (speakerId != null) payload.speaker_id = speakerId;
     else if (request.speaker.trim()) payload.speaker = request.speaker.trim();
     const chain = slot.tail.then(async () => {
-      slot.session.write(`${JSON.stringify(payload)}\n`);
-      const line = await slot.session.read(timeoutMs);
-      if (line == null) {
-        this.drop(slot);
-        return { error: "unavailable" as const };
-      }
       try {
-        const wav = await fs.promises.readFile(output);
-        if (wav.length < 44) return { error: "Piper did not write audio." };
-        return { wav };
-      } catch {
-        return { error: "Piper did not write audio." };
+        slot.session.write(`${JSON.stringify(payload)}\n`);
+        const line = await slot.session.read(timeoutMs);
+        if (line == null) {
+          // The process died or timed out; a partial wav may still land in
+          // the temp file, so remove it here like the success path does.
+          await fs.promises.rm(output, { force: true });
+          this.drop(slot);
+          return { error: "unavailable" as const };
+        }
+        try {
+          const wav = await fs.promises.readFile(output);
+          if (wav.length < 44) return { error: "Piper did not write audio." };
+          return { wav };
+        } catch {
+          return { error: "Piper did not write audio." };
+        } finally {
+          await fs.promises.rm(output, { force: true });
+        }
       } finally {
-        await fs.promises.rm(output, { force: true });
+        slot.busy -= 1;
+        this.armIdle();
       }
     });
     slot.tail = chain.then(() => undefined, () => undefined);
@@ -113,38 +127,76 @@ export class PiperPool {
   }
 
   close(): void {
-    for (const slot of this.slots) slot.session.close();
+    this.closed = true;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    // Each slot closes independently: one process whose close throws must
+    // not leave the remaining warm processes running.
+    for (const slot of this.slots) {
+      try {
+        slot.session.close();
+      } catch {
+        // Keep closing the other slots.
+      }
+    }
     this.slots = [];
   }
 
   private slot(spec: PiperVoiceSpec): Slot | null {
+    if (this.closed) return null;
     const key = slotKey(spec);
     const existing = this.slots.find((item) => item.key === key);
     if (existing) {
       existing.usedAt = this.now();
+      this.armIdle();
       return existing;
     }
     const session = this.open(spec.bin, warmArgs(spec));
     if (!session) return null;
-    while (this.slots.length >= this.cap) this.evict();
-    const created: Slot = { key, modelPath: spec.modelPath, session, usedAt: this.now(), tail: Promise.resolve(), seq: 0 };
+    while (this.slots.length >= this.cap && this.evict()) {
+      // Evict idle slots until there is room. A pool whose slots are all
+      // busy keeps the extra slot rather than killing a live synthesis.
+    }
+    const created: Slot = { key, modelPath: spec.modelPath, session, usedAt: this.now(), tail: Promise.resolve(), busy: 0 };
     this.slots.push(created);
+    this.armIdle();
     return created;
   }
 
   private sweep(): void {
     const now = this.now();
-    const idle = this.slots.filter((slot) => now - slot.usedAt > this.idleMs);
+    const idle = this.slots.filter((slot) => slot.busy === 0 && now - slot.usedAt >= this.idleMs);
     for (const slot of idle) this.drop(slot);
   }
 
-  private evict(): void {
-    const oldest = [...this.slots].sort((a, b) => a.usedAt - b.usedAt)[0];
-    if (oldest) this.drop(oldest);
+  /** Stop idle voices when the deadline passes, even if no line is ever offered again. */
+  private armIdle(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    if (this.closed || this.slots.length === 0) return;
+    const timer = setTimeout(() => {
+      this.idleTimer = null;
+      this.sweep();
+      this.armIdle();
+    }, this.idleMs);
+    timer.unref?.();
+    this.idleTimer = timer;
+  }
+
+  private evict(): boolean {
+    const oldest = this.slots.filter((slot) => slot.busy === 0).sort((a, b) => a.usedAt - b.usedAt)[0];
+    if (!oldest) return false;
+    this.drop(oldest);
+    return true;
   }
 
   private drop(slot: Slot): void {
-    slot.session.close();
+    try {
+      slot.session.close();
+    } catch {
+      // A slot that fails to close is still dropped; the failure must not
+      // abort a sweep or eviction that has other slots to retire.
+    }
     this.slots = this.slots.filter((item) => item !== slot);
   }
 }
@@ -249,7 +301,13 @@ function openPiperProcess(bin: string, args: string[]): PiperSession | null {
     },
     close() {
       closed = true;
-      child.kill();
+      // A process that failed to spawn or already exited can make kill()
+      // throw on Windows (kill EINVAL); shutdown must not fail with it.
+      try {
+        child.kill();
+      } catch {
+        // The process is already gone.
+      }
     },
   };
 }

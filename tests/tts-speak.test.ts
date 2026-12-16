@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { Logger } from "../src/main/logger";
 import { BuiltinSpeech, type CharacterVoiceBridge } from "../src/main/tts/builtin";
+import type { PiperPool } from "../src/main/tts/piper-pool";
 import { toCharacterOutcome } from "../src/main/tts/character-voice-service";
 import { setSpeechProcessRunner, sweepLeftoverSpeechWavs, synthesizeLine, type ProcessRun } from "../src/main/tts/speak";
 import { saveTtsSettings, ttsSettingsPath } from "../src/main/tts/settings-file";
@@ -691,7 +692,131 @@ describe("character voice on a spoken line", () => {
     speech.done("");
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  it("re-renders a hear-it preview when the character device choice changes", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-cache-device-"));
+    let calls = 0;
+    const { speech, held } = await openSpeech(dir, { characterVoice: "", characterPitch: 0, characterIndexRate: 0.5, characterDevice: "cpu" }, {
+      convert: async () => {
+        calls += 1;
+        return { wav: convertedWav };
+      },
+    });
+    const preview = {
+      platform: "test",
+      user: "",
+      text: "hello",
+      exempt: true,
+      preview: true,
+      character: { voiceId: "Narrator", pitch: 5 },
+    };
+    expect(speech.offer(preview).ok).toBe(true);
+    await until(() => held.length === 1);
+    expect(calls).toBe(1);
+    speech.done("");
+    expect(speech.offer(preview).ok).toBe(true);
+    await until(() => held.length === 2);
+    expect(calls).toBe(1);
+    speech.done("");
+    await speech.save({ characterDevice: "cuda" });
+    expect(speech.offer(preview).ok).toBe(true);
+    await until(() => held.length === 3);
+    expect(calls).toBe(2);
+    speech.done("");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("drops a prepared line from the prepare map when it is rejected", async () => {
+    const { speech, preparing, seen, dir } = await openPreparingSpeech();
+    expect(speech.offer({ platform: "test", user: "a", text: "first line", exempt: true }).ok).toBe(true);
+    await until(() => seen.includes("first line"));
+    expect(speech.offer({ platform: "test", user: "b", text: "second line", exempt: true }).ok).toBe(true);
+    await until(() => seen.includes("second line"));
+    const secondId = speech.state().queue[0]?.id ?? "";
+    expect(secondId).not.toBe("");
+    expect(preparing.has(secondId)).toBe(true);
+    speech.reject(secondId);
+    expect(preparing.has(secondId)).toBe(false);
+    speech.done("");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("drops a prepared line from the prepare map when it expires unspoken", async () => {
+    const { speech, preparing, seen, advance, dir } = await openPreparingSpeech();
+    expect(speech.offer({ platform: "test", user: "a", text: "first line", exempt: true }).ok).toBe(true);
+    await until(() => seen.includes("first line"));
+    expect(speech.offer({ platform: "test", user: "b", text: "second line", exempt: true }).ok).toBe(true);
+    await until(() => seen.includes("second line"));
+    const secondId = speech.state().queue[0]?.id ?? "";
+    expect(secondId).not.toBe("");
+    expect(preparing.has(secondId)).toBe(true);
+    advance(121_000);
+    expect(speech.offer({ platform: "test", user: "c", text: "third line", exempt: true }).ok).toBe(true);
+    expect(preparing.has(secondId)).toBe(false);
+    speech.done("");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("closes the warm Piper pool when the speech service closes", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-speech-close-"));
+    const holder: { pool: PiperPool | null } = { pool: null };
+    const speech = new BuiltinSpeech(dir, {
+      broadcast() {},
+      overlayCount: () => 0,
+      holdWav() {},
+      playLocal() {},
+      audioPath: () => "/overlay/tts-audio/1",
+    }, () => 1, null, async (_text, _settings, voices) => {
+      holder.pool = voices ?? null;
+      return { wav: Buffer.alloc(44), engine: "piper" };
+    });
+    expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
+    await until(() => holder.pool !== null);
+    const warm = holder.pool;
+    if (!warm) throw new Error("synthesizer never saw the pool");
+    // process.execPath stands in for the Piper binary: it exists on every
+    // platform (unlike /bin/true on Windows) and exits at once on the
+    // Piper arguments, which is all this close-path test needs.
+    warm.warm({ bin: process.execPath, modelPath: "/voices/x.onnx", lengthScale: 1, noiseScale: 0.3, noiseW: 0.3, sentenceSilence: 0.2 });
+    expect(warm.size()).toBe(1);
+    speech.close();
+    expect(warm.size()).toBe(0);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("wires speech shutdown into the chat stage stop path", () => {
+    const chat = fs.readFileSync(new URL("../src/main/stages/chat.ts", import.meta.url), "utf8");
+    const stop = chat.slice(chat.indexOf("async stop()"), chat.indexOf("file(): ChatOverlayFile"));
+    expect(stop).toContain("this.speech.close()");
+  });
 });
+
+async function openPreparingSpeech() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-prepare-map-"));
+  await saveTtsSettings(ttsSettingsPath(dir), { ...DEFAULT_BUILTIN_TTS, outputDeviceId: "speakers" });
+  let now = 1_000;
+  const seen: string[] = [];
+  const speech = new BuiltinSpeech(dir, {
+    broadcast() {},
+    overlayCount: () => 1,
+    holdWav() {},
+    playLocal() {},
+    audioPath: (id) => `/overlay/tts-audio/${id}`,
+  }, () => now, null, async (text) => {
+    seen.push(text);
+    return { wav: Buffer.alloc(44), engine: "piper" };
+  });
+  const preparing = (speech as unknown as { preparing: Map<string, unknown> }).preparing;
+  return {
+    speech,
+    preparing,
+    seen,
+    advance: (ms: number) => {
+      now += ms;
+    },
+    dir,
+  };
+}
 
 async function openSpeech(
   dir: string,
