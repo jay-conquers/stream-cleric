@@ -15,6 +15,7 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Muse | claude/audit-rvc-close-drain | src/main/tts/rvc-helper.ts, tests/rvc-helper.test.ts | Audit 05-L8: drain the RVC helper queue on close() so queued work fails fast instead of respawning the helper | 2026-12-15 |
 | Muse | claude/audit-voice-registry | src/main/tts/character-voices.ts, src/main/ipc/character-voice.ts, src/main/stages/chat.ts, tests/character-voices.test.ts | Audit fixes 05-M5/L1/L2/L11/I4: failure-safe zip re-unpack, index mtime in inspection validity + stability gate, intra-batch import conflicts, keep-existing wording | 2026-12-15 |
 | Muse | claude/audit-rvc-runtime-lifecycle | src/main/tts/rvc-runtime.ts, src/main/tts/rvc-install-support.ts, src/main/stages/chat.ts, tests/rvc-runtime.test.ts | Hardening audit fixes 05-M3/M4/L4/L5/L9: complete remove sweep, helper quiesce hook, stranded base-model hold recovery, variant-aware free-space check, download size cap, pure view() | 2026-12-15 |
 | Muse | claude/audit-python-safeload | helper/rvc/rvc_safe_load.py, helper/rvc/tests/test_safe_load.py | Audit Wave D fixes 05-M1 (OOM passthrough), 06-M2 (storage-size ceiling), 06-L3 (load walked bytes) | 2026-12-15 |

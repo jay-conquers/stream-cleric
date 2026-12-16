@@ -601,6 +601,88 @@ describe("character voice helper", () => {
     helper.close();
   });
 
+  it("drains the queue on close so queued work does not respawn the helper", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    const held = new Scripted("ok");
+    held.hold = true;
+    let opened = 0;
+    const helper = new RvcHelper({
+      now: () => 5_000,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        opened += 1;
+        return opened === 1 ? held : new Scripted("ok");
+      },
+    });
+    const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
+    const againOut = path.join(tmp, "stream-cleric-rvc-out-1-2-4.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    const first = helper.convert(request(model, input, output, 0));
+    const second = helper.convert(request(model, input, againOut, 0));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(held.payloads).toHaveLength(1);
+    const closedAt = Date.now();
+    helper.close();
+    expect(held.closed).toBe(true);
+    // The queued request settles promptly with the did-not-start outcome
+    // instead of running afterwards and spawning a fresh helper. The
+    // in-flight request settles the same way rather than retrying into
+    // a respawn; neither sets the backoff.
+    await expect(second).resolves.toMatchObject({ ok: false, code: "internal", message: "The voice engine did not start." });
+    expect(Date.now() - closedAt).toBeLessThan(500);
+    await expect(first).resolves.toMatchObject({ ok: false, code: "internal", message: "The voice engine did not start." });
+    expect(opened).toBe(1);
+    // A request made after close() behaves exactly as it did before:
+    // it starts the helper again and converts.
+    await expect(helper.convert(request(model, input, output, 0))).resolves.toMatchObject({ ok: true });
+    expect(opened).toBe(2);
+    helper.close();
+  });
+
+  it("does not respawn the helper for a warm-up queued before close", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    const held = new Scripted("ok");
+    held.hold = true;
+    let opened = 0;
+    const helper = new RvcHelper({
+      now: () => 5_000,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        opened += 1;
+        return opened === 1 ? held : new Scripted("ok");
+      },
+    });
+    const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    const first = helper.convert(request(model, input, output, 0));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(held.payloads).toHaveLength(1);
+    helper.warm();
+    helper.close();
+    await expect(first).resolves.toMatchObject({ ok: false, code: "internal" });
+    // Let the queued warm-up's turn come and go.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(opened).toBe(1);
+    expect(helper.running()).toBe(false);
+    helper.close();
+  });
+
   it("does not wire the helper into speech or the page", () => {
     expect(fs.readFileSync("src/main/tts/builtin.ts", "utf8")).not.toContain("rvc-helper");
     expect(fs.readFileSync("src/main/tts/speak.ts", "utf8")).not.toContain("CharacterVoiceService");

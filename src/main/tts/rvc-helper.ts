@@ -240,6 +240,15 @@ export class RvcHelper {
   private cancelIdle: (() => void) | null = null;
   private savedLogs: string[] = [];
   private seq = 1;
+  /**
+   * Bumped by close(). A request captures the generation when it is
+   * queued; if close() runs before its turn (or while it is retrying),
+   * the generation no longer matches and the request fails fast instead
+   * of spawning the helper close() just stopped. A request made after
+   * close() captures the new generation and starts the helper again,
+   * exactly as a request after an idle stop does.
+   */
+  private closeGen = 0;
 
   constructor(options: RvcHelperOptions = {}) {
     this.open = options.open ?? openRvcProcess;
@@ -257,8 +266,9 @@ export class RvcHelper {
   /** Start the helper before the line that needs it. A bypass or a backoff does not start it. */
   warm(): void {
     if (this.bypassed() || this.now() < this.downUntil) return;
+    const gen = this.closeGen;
     void this.queue(
-      () => this.acquire(true).then(() => undefined),
+      () => this.acquire(true, gen).then(() => undefined),
       () => undefined,
     );
   }
@@ -280,8 +290,9 @@ export class RvcHelper {
   async inspect(model: string, index: string, timeoutMs: number): Promise<RvcInspected | RvcFailure> {
     if (!pathIsInside(this.voicesDir(), model)) return failure("model");
     if (index && !pathIsInside(this.voicesDir(), index)) return failure("model");
+    const gen = this.closeGen;
     const result = await this.queue(
-      () => this.perform({ op: "inspect", model, index }, timeoutMs),
+      () => this.perform({ op: "inspect", model, index }, timeoutMs, gen),
       () => failure("busy"),
     );
     if (!result.ok || "version" in result) return result;
@@ -323,8 +334,9 @@ export class RvcHelper {
       protect: clampProtect(input.protect),
       budgetMs: input.timeoutMs,
     };
+    const gen = this.closeGen;
     const result = await this.queue(
-      () => this.perform(payload, input.timeoutMs),
+      () => this.perform(payload, input.timeoutMs, gen),
       () => failure("busy"),
     );
     if (!result.ok || "device" in result) return result;
@@ -332,6 +344,7 @@ export class RvcHelper {
   }
 
   close(): void {
+    this.closeGen += 1;
     this.cancelIdle?.();
     this.cancelIdle = null;
     this.drop();
@@ -362,22 +375,25 @@ export class RvcHelper {
     );
   }
 
-  private async perform(payload: Record<string, unknown>, timeoutMs: number): Promise<RvcInspected | RvcConverted | RvcFailure> {
+  private async perform(payload: Record<string, unknown>, timeoutMs: number, gen: number): Promise<RvcInspected | RvcConverted | RvcFailure> {
+    // Queued before close(): fail fast with the same did-not-start outcome
+    // a backed-off helper produces, instead of respawning what was stopped.
+    if (gen !== this.closeGen) return failure("internal", "The voice engine did not start.");
     if (payload.op === "convert" && this.bypassed()) return failure("slow", RVC_BREAKER_NOTE);
     if (this.now() < this.downUntil) return failure("internal", "The voice engine did not start.");
     this.busy += 1;
     this.cancelIdle?.();
     this.cancelIdle = null;
     try {
-      return await this.round(payload, timeoutMs, true);
+      return await this.round(payload, timeoutMs, true, gen);
     } finally {
       this.busy -= 1;
       this.armIdle();
     }
   }
 
-  private async round(payload: Record<string, unknown>, timeoutMs: number, retry: boolean): Promise<RvcInspected | RvcConverted | RvcFailure> {
-    const slot = await this.acquire(retry);
+  private async round(payload: Record<string, unknown>, timeoutMs: number, retry: boolean, gen: number): Promise<RvcInspected | RvcConverted | RvcFailure> {
+    const slot = await this.acquire(retry, gen);
     if (!slot) return failure("internal", "The voice engine did not start.");
     const id = this.seq;
     this.seq += 1;
@@ -393,20 +409,25 @@ export class RvcHelper {
         this.noteMiss(payload.op === "inspect" ? "inspect" : "convert");
         return failure("slow");
       }
+      // close() killed this session: a retry would respawn the helper it
+      // stopped, so settle here instead, without the backoff a dead
+      // helper earns — the next explicit request starts fresh.
+      if (gen !== this.closeGen) return failure("internal", "The voice engine did not start.");
       if (!retry) {
         this.downUntil = this.now() + this.backoffMs;
         return failure("internal", "The voice engine did not start.");
       }
-      return this.round(payload, timeoutMs, false);
+      return this.round(payload, timeoutMs, false, gen);
     }
     const parsed = parseReply(line, id, payload.op === "inspect");
     if (parsed == null) {
       this.drop();
+      if (gen !== this.closeGen) return failure("internal", "The voice engine did not start.");
       if (!retry) {
         this.downUntil = this.now() + this.backoffMs;
         return failure("internal", "The voice engine did not start.");
       }
-      return this.round(payload, timeoutMs, false);
+      return this.round(payload, timeoutMs, false, gen);
     }
     if (parsed.ok) {
       if (payload.op === "inspect") this.inspectMisses = 0;
@@ -416,30 +437,39 @@ export class RvcHelper {
     return parsed;
   }
 
-  private async acquire(retry: boolean): Promise<Slot | null> {
+  private async acquire(retry: boolean, gen: number): Promise<Slot | null> {
+    if (gen !== this.closeGen) return null;
     this.sweepIdle();
     if (this.now() < this.downUntil) return null;
     if (this.slot && !this.slot.session.exited) return this.slot;
     this.drop();
     const session = this.spawn();
-    if (!session) return this.failedOpen(retry);
+    if (!session) return this.failedOpen(retry, gen);
     const line = await session.read(this.startMs);
     if (line == null || !isReady(line)) {
       this.keepLogs(session);
       session.close();
-      return this.failedOpen(retry);
+      return this.failedOpen(retry, gen);
+    }
+    // close() ran while this session was starting: do not keep the
+    // helper it meant to stop.
+    if (gen !== this.closeGen) {
+      this.keepLogs(session);
+      session.close();
+      return null;
     }
     this.slot = { session, usedAt: this.now() };
     this.armIdle();
     return this.slot;
   }
 
-  private failedOpen(retry: boolean): Promise<Slot | null> {
+  private failedOpen(retry: boolean, gen: number): Promise<Slot | null> {
+    if (gen !== this.closeGen) return Promise.resolve(null);
     if (!retry) {
       this.downUntil = this.now() + this.backoffMs;
       return Promise.resolve(null);
     }
-    return this.acquire(false);
+    return this.acquire(false, gen);
   }
 
   private spawn(): RvcSession | null {
