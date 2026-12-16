@@ -122,6 +122,15 @@ is entitled to assume it didn't happen.
 - Tests: the existing installed-python test in `tests/rvc-runtime.test.ts` only renamed its option (it already passed the engine dir itself — the opposite of production, which is why it missed the bug). A new wiring test in the same file lays a fake engine out the way the installer does (`<userData>/tts/rvc/{installed.json, python/, base-models/}`), constructs the helper with production's exact path expression, and asserts the spawn uses the installed python and base-model paths; it also pins the `chat.ts` call site to that expression. Verified failing on the pre-fix wiring: the spawn fell back to `python3`.
 - Not to undo: do not pass the `tts` parent folder as the helper's engine root again; `RvcRuntime`'s `root` option is the parent by design (it appends `rvc` itself) — the helper's `engineRoot` is not.
 
+## 2026-12-15 — Muse — Helper robustness fixes from the hardening audit (06-M1, L1, L2, L6, L7, I1-notes)
+
+- Branch `claude/audit-helper-robustness`, from main at `b976608` (#313). Not merged. Jay merges. Grok audits.
+- `rvc_index.py`: a deserialized index is bound-checked before anything materialises it — dimension ≤ 1024, ntotal ≤ 1,000,000, and ntotal × dimension ≤ 2^28 elements (≤ 1 GiB of fp32 from `reconstruct_n`). Over the ceiling raises `OSError("index bounds")`, which the existing callers already treat as "index not usable".
+- `rvc_helper.py`: the stdin loop caps a line at 1 MiB (mirrors `RVC_MAX_LINE_BYTES` on the TS side). An over-long line is drained to its newline, answered with the fixed generic failure, and the next line is served normally.
+- `engine.py`: `_clamp` resolves NaN/±inf to the parameter default (indexRate 0.5, protect 0.33 — the same defaults the TS normalisers use); the voice LRU identity uses `st_mtime_ns` from one `os.stat` (was whole-second mtime); `_oom` also matches ROCm/MPS phrasings and allocation-failure wording, anchored so generic errors still do not match; a failed HuBERT load is cached per process (keyed by the resolved base-model folder) and re-raised fast on later lines, cleared by `unload()` and by the CPU fallback.
+- Tests: six new checks in `helper/rvc/tests/test_protocol.py` (index bounds with a stubbed faiss — the real lib is not importable in Muse's VM, faked at the same `sys.modules` seam; over-long line resync; `_clamp` non-finite; LRU mtime_ns; `_oom` phrasings; HuBERT negative cache). Each verified failing on unmodified main and passing with the fix.
+- Not touched, on purpose: `rvc_safe_load.py` (sibling PR), the vendored tree, and 06-L4 (accepted/documented by the coordinator, no code change).
+
 ## 2026-12-16 — Grok — #311 merged, character-voice hardening claim cleared
 
 - Jay merged #311 as `7ee0184` ("Harden character voices and keep base models manual"). The WIP row for `cursor/character-voices-hardening-d66b` comes off in this change.
