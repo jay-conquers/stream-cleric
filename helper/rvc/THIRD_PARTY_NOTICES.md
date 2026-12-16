@@ -43,4 +43,4 @@ Re-checked 2026-12-16. [RVC WebUI issue #2506](https://github.com/RVC-Project/Re
 
 ## Packages the helper imports when a person sets it up
 
-These are not vendored and are not installed by CI. Their licenses apply when the runtime installs them: PyTorch, torchaudio, NumPy, SciPy, librosa, soundfile, faiss, and Transformers. The other engines stay on PyTorch 2.7.1.
+These are not vendored and are not installed by CI. Their licenses apply when the runtime installs them: PyTorch, torchaudio, NumPy, SciPy, librosa, soundfile, faiss, and Transformers. All shipped engines are on PyTorch 2.10.0 (the bump remediates CVE-2026-24747).

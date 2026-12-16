@@ -3,15 +3,17 @@
  *
  * Python is CPython 3.12.16 from python-build-standalone release 20261211.
  * The sha256 values are the GitHub release asset digests, checked against the
- * Linux archive on 2026-12-15. CPU and NVIDIA wheels are PyTorch 2.7.1, the
- * generation the vendored helper was written for. CUDA stays on the cu128
- * index from the plan. AMD is not that index: ROCm 7.2 plus PyTorch 2.9.1 is
- * the stack AMD lists for the Radeon RX 9070 XT, and those two wheels were
- * hashed from the files themselves.
+ * Linux archive on 2026-12-15. Every engine variant is PyTorch 2.10.0. The
+ * bump from 2.7.1 (CPU/NVIDIA) and 2.9.1 (AMD) remediates CVE-2026-24747
+ * (GHSA-63cw-57p8-fm3p, CVSS 8.8): a torch.load(weights_only=True) bypass
+ * affecting every PyTorch release up to 2.9.1, patched in 2.10.0. CUDA stays
+ * on the cu128 index. AMD is not that index: the ROCm 7.2.4 wheel of
+ * PyTorch 2.10.0 comes from repo.radeon.com (rocm-rel-7.2.4), and the AMD
+ * wheel hashes were computed from the files themselves.
  *
  * Package sizes besides the PyTorch wheel are the sum of one CPython 3.12
  * wheel per locked package, taken from the package index file sizes on
- * 2026-12-15. They are not estimates. A higher manylinux tag wins when a
+ * 2026-12-16. They are not estimates. A higher manylinux tag wins when a
  * package publishes more than one matching wheel.
  *
  * The HuBERT and RMVPE weights are not downloaded. Re-checked 2026-12-16:
@@ -120,20 +122,20 @@ export const RVC_PYTHON: Record<RvcPlatformKey, RvcFilePin> = {
 
 export const RVC_VARIANTS: Record<RvcPlatformKey, Partial<Record<RvcVariantId, RvcVariantPin>>> = {
   "linux-x64": {
-    cpu: variant("cpu", "cpu", "lock-linux-x64-cpu.txt", "PyTorch 2.7.1 for CPU", "https://download.pytorch.org/whl/cpu", "8f8b3cfc53010a4b4a3c7ecb88c212e9decc4f5eeb6af75c3c803937d2d60947", 175833687, "Other pinned packages", PYPI, 181817119),
-    cu128: variant("cu128", "cuda", "lock-linux-x64-cu128.txt", "PyTorch 2.7.1 for NVIDIA GPUs (CUDA 12.8)", "https://download.pytorch.org/whl/cu128", "0b64f7d0a6f2a739ed052ba959f7b67c677028c9566ce51997f9f90fe573ddaa", 1039245529, "Other pinned packages, including NVIDIA libraries", PYPI, 2935112728),
-    rocm: variant("rocm", "rocm", "lock-linux-x64-rocm.txt", "PyTorch 2.9.1 for AMD GPUs (ROCm 7.2)", "https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2/torch-2.9.1%2Brocm7.2.0.lw.git7e1940d4-cp312-cp312-linux_x86_64.whl", "199ba10a8b8b5a7eef64985bf87a41f0f4b28d49b1b861aa2768f6c5314c9b86", 1657810254, "Other pinned packages, including Triton", "https://pypi.org/simple and https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2/", 469366478),
+    cpu: variant("cpu", "cpu", "lock-linux-x64-cpu.txt", "PyTorch 2.10.0 for CPU", "https://download.pytorch.org/whl/cpu", "ee40b8a4b4b2cf0670c6fd4f35a7ef23871af956fecb238fbf5da15a72650b1d", 188943803, "Other pinned packages", PYPI, 181817119),
+    cu128: variant("cu128", "cuda", "lock-linux-x64-cu128.txt", "PyTorch 2.10.0 for NVIDIA GPUs (CUDA 12.8)", "https://download.pytorch.org/whl/cu128", "628e89bd5110ced7debee2a57c69959725b7fbc64eab81a39dd70e46c7e28ba5", 916856347, "Other pinned packages, including NVIDIA libraries", PYPI, 3384304591),
+    rocm: variant("rocm", "rocm", "lock-linux-x64-rocm.txt", "PyTorch 2.10.0 for AMD GPUs (ROCm 7.2.4)", "https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.4/torch-2.10.0%2Brocm7.2.4.lw.git3d3aa833-cp312-cp312-linux_x86_64.whl", "e3a4b7f11eacc4037bc405fbf8beacf2ce19cc135ad283bb653b93a127f379d0", 1647409999, "Other pinned packages, including Triton", "https://pypi.org/simple and https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.4/", 480270616),
   },
   "win-x64": {
-    cpu: variant("cpu", "cpu", "lock-win-x64-cpu.txt", "PyTorch 2.7.1 for CPU", "https://download.pytorch.org/whl/cpu", "0bc887068772233f532b51a3e8c8cfc682ae62bef74bf4e0c53526c8b9e4138f", 215985616, "Other pinned packages", PYPI, 151020799),
-    cu128: variant("cu128", "cuda", "lock-win-x64-cu128.txt", "PyTorch 2.7.1 for NVIDIA GPUs (CUDA 12.8)", "https://download.pytorch.org/whl/cu128", "2bb8c05d48ba815b316879a18195d53a6472a03e297d971e916753f8e1053d30", 3273024349, "Other pinned packages", PYPI, 151020799),
+    cpu: variant("cpu", "cpu", "lock-win-x64-cpu.txt", "PyTorch 2.10.0 for CPU", "https://download.pytorch.org/whl/cpu", "21cb5436978ef47c823b7a813ff0f8c2892e266cfe0f1d944879b5fba81bf4e1", 113671330, "Other pinned packages", PYPI, 150726316),
+    cu128: variant("cu128", "cuda", "lock-win-x64-cu128.txt", "PyTorch 2.10.0 for NVIDIA GPUs (CUDA 12.8)", "https://download.pytorch.org/whl/cu128", "fbde8f6a9ec8c76979a0d14df21c10b9e5cab6f0d106a73ca73e2179bc597cae", 2867409626, "Other pinned packages", PYPI, 150726316),
   },
   "mac-arm64": {
-    cpu: variant("cpu", "cpu", "lock-mac-arm64-cpu.txt", "PyTorch 2.7.1 for Apple Silicon", "https://download.pytorch.org/whl/cpu", "7b4f8b2b83bd08f7d399025a9a7b323bdbb53d20566f1e0d584689bb92d82f9a", 68578858, "Other pinned packages", PYPI, 121812121),
+    cpu: variant("cpu", "cpu", "lock-mac-arm64-cpu.txt", "PyTorch 2.10.0 for Apple Silicon", "https://download.pytorch.org/whl/cpu", "358bd7125cbec6e692d60618a5eec7f55a51b29e3652a849fd42af021d818023", 79404660, "Other pinned packages", PYPI, 121599884),
   },
 };
 
-export const RVC_TRITON_SHA256 = "73d435248c3a207fec6f5a7a2aba631c7079a61230ce4aaa8cde02e800024b47";
+export const RVC_TRITON_SHA256 = "8ba82af0d6f9a891f0edcd9a717de844c70e57c6836517d832172eb12f905260";
 
 /**
  * Discrete GPUs the pinned ROCm 7.2 Radeon wheel can target.

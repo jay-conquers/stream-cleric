@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Character voices (experimental) can convert a spoken line after the plain voice. The optional engine download is about 400 MB for CPU, and up to about 4 GB for a graphics-card engine. Stream Cleric does not download character voices, and it does not provide or link the generic base model files. If you already have them, choose I already have them. You are responsible for having the right to use every voice you load. A graphics-card engine that runs out of memory tries the CPU once, and that is logged once. The experimental DirectML graphics-card engine was removed before release, because its pinned PyTorch 2.4.1 sat in the CVE-2025-32434 range and no patched torch-directml exists. See [docs/tts.md](docs/tts.md).
+- The character-voice engines now download PyTorch 2.10.0 on every platform (previously 2.7.1, and 2.9.1 for AMD). The bump fixes CVE-2026-24747, a flaw in PyTorch's safe checkpoint loading that affected every PyTorch release up to 2.9.1.
 - Ask is a list of characters. Add a character asks for a name, how they talk, and a voice. Done saves that character. Hear it saves first, then speaks, and it is not posted to chat. A question with no name is answered by the first character in the list. Move up and Move down change that order. A default you already saved is moved to the front, and that character's aliases stay. The one-word `!askjeeves` command is gone. Viewers ask Jeeves with `!ask jeeves`, the same as any other character.
 
 ## 0.32.0

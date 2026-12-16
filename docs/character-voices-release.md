@@ -16,11 +16,13 @@ The supported path is a folder you already have. After the engine is installed, 
 
 CI does not download Python, PyTorch, or a voice model. Tests use a fake helper and synthetic files. A real install has not been run on Jay's computers.
 
+Every shipped engine is pinned to PyTorch 2.10.0. The bump from 2.7.1 (CPU/NVIDIA) and 2.9.1 (AMD) remediates CVE-2026-24747 (GHSA-63cw-57p8-fm3p), a `torch.load(weights_only=True)` bypass affecting every PyTorch release up to 2.9.1. No real engine install was run for the bump; the real-install pass below is still owed.
+
 | Engine | How it is chosen | Checked in CI | Still needs a real machine |
 |---|---|---|---|
 | CPU | Auto when no supported GPU is found. Linux x64, Windows x64, macOS arm64. | Variant choice and a fake install. The lock file contains the pinned torch hash. | Arch PC, a Windows PC, and the MacBook Air. |
 | NVIDIA CUDA 12.8 | Auto on Linux and Windows when compute capability is 7.5 or newer. | Choice from sample GPU text. Lock hash present. The wheel is not downloaded. | A Windows or Linux NVIDIA GPU, if one is available. |
-| AMD ROCm 7.2 | Auto on Linux for a discrete GPU on gfx1201, gfx1200, gfx1100, gfx1101, or gfx1030. | Choice from sample device text. Lock hash present. | The Arch PC and the Radeon RX 9070 XT. |
+| AMD ROCm 7.2.4 | Auto on Linux for a discrete GPU on gfx1201, gfx1200, gfx1100, gfx1101, or gfx1030. | Choice from sample device text. Lock hash present. | The Arch PC and the Radeon RX 9070 XT. |
 | Apple CPU and MPS | Auto on Apple Silicon. The CPU wheel includes MPS. | Choice sets the Apple GPU device. Lock hash present. | The MacBook Air. |
 | DirectML | Removed on Jay's decision on 2026-12-15. Its forced PyTorch 2.4.1 pin sits in the CVE-2025-32434 range and no torch-directml build exists for a patched PyTorch. | Not installed. | Do not treat this as a supported engine. |
 | Apple MLX | Not installed. | Not run. The helper is PyTorch, and the published speed figure is not from this Mac. | Do not treat this as a supported engine. |
