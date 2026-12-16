@@ -48,13 +48,8 @@ describe("character voice runtime choice", () => {
     expect(linuxCpu.ok && linuxCpu).toMatchObject({ ok: true, variant: { id: "cpu" }, device: "cpu" });
     if (linuxCpu.ok) expect(linuxCpu.plan.some((row) => /huggingface\.co/i.test(row.source))).toBe(false);
     expect(chooseRvcInstall(hw("linux", "x64", false, true), "auto")).toMatchObject({ ok: true, variant: { id: "rocm" }, device: "rocm" });
-    const windowsGpu = chooseRvcInstall(hw("win32", "x64", false, false), "directml");
-    expect(windowsGpu).toMatchObject({ ok: true, variant: { id: "directml" }, device: "directml", loadHint: RVC_GPU_LOAD_HINT });
-    if (windowsGpu.ok) expect(windowsGpu.note).toMatch(/experimental/);
+    expect(chooseRvcInstall(hw("win32", "x64", true, false), "auto")).toMatchObject({ ok: true, variant: { id: "cu128" }, device: "cuda", loadHint: RVC_GPU_LOAD_HINT });
     expect(chooseRvcInstall(hw("win32", "x64", false, true), "auto")).toMatchObject({ ok: true, variant: { id: "cpu" }, device: "cpu" });
-    const linuxGpu = chooseRvcInstall(hw("linux", "x64", false, false), "directml");
-    expect(linuxGpu).toMatchObject({ ok: true, variant: { id: "cpu" }, device: "cpu" });
-    if (linuxGpu.ok) expect(linuxGpu.note).toMatch(/Windows only/);
     expect(chooseRvcInstall(hw("darwin", "arm64", false, false), "auto")).toMatchObject({ ok: true, variant: { id: "cpu" }, device: "mps" });
     expect(chooseRvcInstall(hw("darwin", "arm64", false, false), "cpu")).toMatchObject({ ok: true, device: "cpu" });
     const windowsAmd = chooseRvcInstall(hw("win32", "x64", false, true), "rocm");
@@ -150,19 +145,19 @@ describe("character voice runtime install", () => {
     expect(fs.readFileSync(path.join(voices, "Narrator.pth"), "utf8")).toBe("voice");
   });
 
-  it("finishes a Windows GPU install on CPU when that engine does not start", async () => {
+  it("finishes an NVIDIA install on CPU when that engine does not start", async () => {
     const fixture = makeFixture();
     const archive = gzipSync(Buffer.concat([
       tarHeader("python/python.exe", Buffer.from("py")),
     ]));
     const python = { ...fixture.python, sha256: sha256(archive), bytes: archive.length };
-    fs.writeFileSync(path.join(fixture.root, "lock-win-x64-directml.txt"), "# test lock\n");
+    fs.writeFileSync(path.join(fixture.root, "lock-win-x64-cu128.txt"), "# test lock\n");
     const runtime = new RvcRuntime({
       ...optionsFor(fixture, path.join(fixture.root, "voices")),
       platform: "win32",
       arch: "x64",
-      hardware: hw("win32", "x64", false, false),
-      preference: () => "directml",
+      hardware: hw("win32", "x64", true, false),
+      preference: () => "cuda",
       pythonPins: { "win-x64": python },
       fetchImpl: (async (url: string) => {
         if (String(url).includes("python")) return new Response(new Uint8Array(archive));
@@ -171,7 +166,7 @@ describe("character voice runtime install", () => {
     });
     expect(await runtime.install("download")).toEqual({ ok: true });
     expect(runtime.view()).toMatchObject({ installed: true, device: "cpu" });
-    expect(runtime.view().note).toMatch(/Windows GPU was not available/);
+    expect(runtime.view().note).toMatch(/NVIDIA was selected/);
   });
 
   it("rejects a bad checksum and an offline download without leaving a partial install", async () => {

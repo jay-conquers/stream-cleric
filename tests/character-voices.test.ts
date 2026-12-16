@@ -76,8 +76,18 @@ describe("character voice ids and settings", () => {
     expect(normalizeCharacterVoiceId("Folder/Name")).toBe("Folder/Name");
     expect(normalizeCharacterPitch(-40)).toBe(-12);
     expect(normalizeCharacterIndexRate("nope")).toBe(0.5);
-    expect(normalizeCharacterDevice("directml")).toBe("directml");
+    expect(normalizeCharacterDevice("directml")).toBe("auto");
     expect(normalizeCharacterDevice("rocm")).toBe("rocm");
+  });
+
+  it("loads a saved directml device preference as auto", async () => {
+    const dir = tempDir();
+    const file = ttsSettingsPath(dir);
+    fs.writeFileSync(file, JSON.stringify({ characterDevice: "directml" }));
+    expect(loadTtsSettings(file).characterDevice).toBe("auto");
+    const saved = await saveTtsSettings(file, { ...loadTtsSettings(file), characterDevice: "directml" as never });
+    expect(saved.characterDevice).toBe("auto");
+    expect(loadTtsSettings(file).characterDevice).toBe("auto");
   });
 
   it("pairs a subfolder index only when it is unambiguous", () => {

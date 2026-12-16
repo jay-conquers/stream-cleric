@@ -8,11 +8,12 @@ As of this document, #290, #291, #292, and #294 are merged. The plan text below 
 
 1. **Base models (HuBERT/ContentVec, RMVPE).** Re-checked 2026-12-16. Upstream RVC WebUI issue #2506 is still open. The comments through 2026-12-11 ask the license question again. No maintainer has answered. The app does not download these files. The supported path is the folder a person already has. The app checks the pinned checksums and copies the files in. It does not fetch them.
 2. **Runtime install.** The runtime installs on first use, triggered by the user. It is never bundled in installers.
-3. **v1 hardware.** CPU everywhere. NVIDIA CUDA on Windows and Linux. **AMD ROCm on Linux is in v1** (Jay's PC is an AMD Radeon RX 9070 XT, RDNA4, 16 GB, on Arch Linux). Apple CPU/MPS on Mac (MacBook Air). Windows GPU (DirectML) is an experimental choice in PR 7 and is not selected automatically. MLX is not shipped.
+3. **v1 hardware.** CPU everywhere. NVIDIA CUDA on Windows and Linux. **AMD ROCm on Linux is in v1** (Jay's PC is an AMD Radeon RX 9070 XT, RDNA4, 16 GB, on Arch Linux). Apple CPU/MPS on Mac (MacBook Air). MLX is not shipped.
 4. **Too slow or failed.** If a character voice can't be produced in time, speak the plain voice and note it in the panel. Ask answers are never dropped because of RVC.
 5. **Voices folder.** Beside the sounds folder. Linux `~/Streaming/StreamCleric-Assets/Character Voices`. Windows and macOS use Music, then Documents. Changeable in settings.
 6. **Testing.** Jay will train a model on his own voice and keep it outside the repo. CI uses only synthetic structural fixtures. No third-party or branded models, names, or examples anywhere in code, UI, tests, or docs.
 7. **Rollout.** Ship as "Character voices (experimental)" in the next minor release, behind the setup step. Drop the label once PR 6 is proven on stream.
+8. **DirectML removed (Jay, Dec 15, 2026).** The experimental Windows GPU (DirectML) engine variant added in PR 7 is removed on Jay's decision on 2026-12-15. Its lock pinned PyTorch 2.4.1 (forced by torch-directml 0.2.5.dev240914), which sits in the CVE-2025-32434 range (the `weights_only` bypass fixed in PyTorch 2.6.0), and no torch-directml build exists for a patched PyTorch, so that variant could not be made safe. The device architecture (cpu/cuda/rocm/mps) stays shaped so a future Windows GPU backend can slot in. A saved `characterDevice` of `directml` now loads as `auto`.
 
 **Hard rule.** No in-app search, browsing, or downloading of character voice models. The app only supports the file types (`.pth` plus an optional `.index`, and zip bundles) in a watched folder, plus an import button that copies files in. Any valid model in the folder shows up automatically. The base models in decision 1 are generic weights, not character voices. As of the 2026-12-16 re-check they are not downloaded either.
 
@@ -77,7 +78,7 @@ What was kept: the synthesizer, HuBERT wrapper, RMVPE, and the conversion pipeli
 
 Checkpoints load only through `helper/rvc/rvc_safe_load.py`. That walk refuses any pickle global that is not on a fixed tensor allow-list, and the only `torch.load` call passes `weights_only=True`. A failure is a refusal. There is no second attempt. Node never unpickles. fp32 is used on every device until Phase 0 measures a half-precision path. A GPU out-of-memory error retries once on CPU.
 
-The helper reports `cpu`, `cuda:0`, `rocm:0`, `mps`, or `directml:0`. `directml:0` is only when that experimental engine was chosen. PyTorch still names a ROCm device `cuda:0` internally; `rocm:0` is only the protocol string. The Node-side budget miss uses the code `slow`, which the plan's helper error list did not name. A bad index is ignored (`indexOk: false`) and the line still converts. The Speech page row stays "Needs setup" after a successful inspection; the sample rate is stored beside it for a later PR. CI runs the fake helper and the Python safety checks. It does not install torch or download base models.
+The helper reports `cpu`, `cuda:0`, `rocm:0`, or `mps`. PyTorch still names a ROCm device `cuda:0` internally; `rocm:0` is only the protocol string. The Node-side budget miss uses the code `slow`, which the plan's helper error list did not name. A bad index is ignored (`indexOk: false`) and the line still converts. The Speech page row stays "Needs setup" after a successful inspection; the sample rate is stored beside it for a later PR. CI runs the fake helper and the Python safety checks. It does not install torch or download base models.
 
 Concrete limits used by the folder scanner (PR 1):
 
@@ -181,7 +182,7 @@ RVC WebUI issue #2506 is open. Decision 1 is the rule: user-clicked download of 
 
 | Platform | Backend | Notes |
 | --- | --- | --- |
-| Windows x64 | CPU, NVIDIA CUDA, and an experimental Windows GPU choice that is not automatic. | The PyPI Windows torch wheel is CPU-only. CUDA needs the PyTorch index. The experimental choice uses PyTorch 2.4.1. |
+| Windows x64 | CPU and NVIDIA CUDA. | The PyPI Windows torch wheel is CPU-only. CUDA needs the PyTorch index. |
 | Linux x64 | CPU, NVIDIA CUDA, and AMD ROCm in v1. | Jay's machine is an AMD Radeon RX 9070 XT (RDNA4, 16 GB) on Arch Linux. The ROCm wheel is large (about 4.5 GB for the 6.3 wheel measured for this plan). |
 | macOS arm64 | CPU and MPS. MLX is not shipped. | The Mac in use is a MacBook Air. MPS is correct and not fast on the published M3 Max figure (about 1.2× real time). Set `PYTORCH_ENABLE_MPS_FALLBACK=1`. |
 
@@ -251,7 +252,7 @@ Audio travels as temp WAV paths named `stream-cleric-rvc-*`, swept like speech W
 PR 3. Mirror `TtsLibrary.installPiper()`. Phases idle → downloading → checking → extracting → installing → ready / error. Retries, cancel, and an `installed.json` marker.
 
 - Python: python-build-standalone CPython 3.12, SHA-256 pinned in `src/shared/rvc-release.ts`.
-- Packages: `python -m pip install --require-hashes` with lock files. Variants: `cpu`, `cu128` (NVIDIA), `rocm` (Linux AMD), and `directml` (Windows, experimental, not automatic). The device is auto-picked and the user can change it. macOS uses the CPU wheel, which includes MPS. Auto never picks the Windows GPU engine.
+- Packages: `python -m pip install --require-hashes` with lock files. Variants: `cpu`, `cu128` (NVIDIA), and `rocm` (Linux AMD). The device is auto-picked and the user can change it. macOS uses the CPU wheel, which includes MPS.
 - Base models: decision 1, after the 2026-12-16 re-check. They are not downloaded. The person places them, and the app checks the pinned SHA-256 before copying them into `…/tts/rvc/base-models`. The helper reports "base models missing" until both exist.
 - Self-test: the helper's ready event. A real conversion is first tested when the user presses Hear it.
 - Uninstall: "Remove character voice engine" deletes `…/tts/rvc` only, never the voices folder.
@@ -296,7 +297,7 @@ Character voices are desktop-only. The hosted bot does not run them. When Speech
 | torch GPU | CUDA wheel plus NVIDIA libs; ROCm wheel is multi-GB and is a v1 variant | CUDA wheel | MPS is in the CPU wheel |
 | Base models | about 371 MB | same | same |
 
-GPU selection order: user override → CUDA (NVIDIA) → ROCm (Linux AMD) → MPS (macOS) → CPU. The Windows GPU engine is only used when the person picks it. On a graphics-card out-of-memory error the helper retries once on CPU, stays on CPU, and the app logs that once. MLX is not shipped.
+GPU selection order: user override → CUDA (NVIDIA) → ROCm (Linux AMD) → MPS (macOS) → CPU. On a graphics-card out-of-memory error the helper retries once on CPU, stays on CPU, and the app logs that once. MLX is not shipped.
 
 Gotchas: torch wheels need glibc ≥ 2.28; the AppImage is read-only so the runtime lives in app data. Antivirus may flag an embedded Python; spawn with `windowsHide` and keep paths short. Files the app writes itself should not carry a quarantine flag; confirm that on the MacBook Air. Set the MPS fallback environment variable.
 
@@ -311,7 +312,7 @@ All new fields are optional on load. `normalizeBuiltinTts()` supplies defaults s
 | `characterVoice` | string, `""` | Voice id, or empty for none. |
 | `characterPitch` | int −12..12, `0` | Semitones. |
 | `characterIndexRate` | number 0..1, `0.5` | Hidden under More voice. Tune in Phase 0. |
-| `characterDevice` | `auto`, `cpu`, `cuda`, `rocm`, `mps`, `directml` (default `auto`) | `directml` is the experimental Windows GPU choice. Auto does not select it. |
+| `characterDevice` | `auto`, `cpu`, `cuda`, `rocm`, `mps` (default `auto`) | A saved value that is no longer offered, such as `directml`, loads as `auto`. |
 | `characterVoicesDir` | string, `""` | Empty = per-OS default. |
 
 ### 7.2 ask.json
@@ -417,7 +418,7 @@ Acceptance: with a slow fake helper, alerts still play on time. A burst of Ask a
 
 CUDA and ROCm share one memory guard. A graphics-card out-of-memory error retries once on CPU, then stays on CPU. The panel says "Switched to CPU for this line" when that retry produces audio, or the plain-voice reason when it does not. The app log records that out-of-memory result once for the run, not again on the next line. Loading a voice or the base model no longer hides an out-of-memory error as a bad model file. The helper sets `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` when it is not already set. That applies to CUDA and to ROCm, which PyTorch still names as CUDA internally.
 
-Windows GPU (DirectML) is a manual engine choice on 64-bit Windows. It is not chosen automatically. If that engine cannot start, the install finishes on CPU and says so. An inspection that runs out of memory reports `oom`, the same code as a conversion. The package pin is PyTorch 2.4.1 plus torch-directml 0.2.5.dev240914, because that plugin does not install on the PyTorch 2.7.1 pin used by the other engines. Pitch still uses `rmvpe.pt`. The ONNX pitch branch in the vendored file stays off.
+Windows GPU (DirectML) was a manual engine choice on 64-bit Windows in PR 7. It was removed on Jay's decision on 2026-12-15 (decision 8 above): its package pin was PyTorch 2.4.1 plus torch-directml 0.2.5.dev240914, because that plugin does not install on the PyTorch 2.7.1 pin used by the other engines, and that 2.4.1 pin sits in the CVE-2025-32434 range with no patched torch-directml available. An inspection that runs out of memory reports `oom`, the same code as a conversion. Pitch still uses `rmvpe.pt`. The ONNX pitch branch in the vendored file stays off.
 
 Apple MLX is not shipped. ONNX is not shipped. The notes are under "PR 7 evaluations" below. Docs are `docs/tts.md`, a README line, and the changelog. Notices are `helper/rvc/THIRD_PARTY_NOTICES.md`. The release checklist is `docs/character-voices-release.md`.
 
@@ -435,7 +436,7 @@ CI never downloads Python, PyTorch, or a voice model. It uses the fake helper an
 | NVIDIA CUDA 12.8 | Linux x64 and Windows x64. Auto when the reported compute capability is 7.5 or newer. | Choice from sample `nvidia-smi` text. Lock hash present. | Not run. |
 | AMD ROCm 7.2 | Linux x64. Auto for a discrete GPU on gfx1201, gfx1200, gfx1100, gfx1101, or gfx1030. | Choice from sample KFD text. Lock hash present. | Not run on the Radeon RX 9070 XT. |
 | Apple CPU and MPS | macOS arm64. The CPU wheel includes MPS. Auto uses MPS. | Choice sets the device to `mps`. Lock hash present. | Not run on the MacBook Air. |
-| Windows GPU (experimental) | Windows x64 only, and only when chosen. Not automatic. PyTorch 2.4.1, because the plugin does not install on 2.7.1. | Choice test and the lock hash. The install is not executed. | Not run on a Windows graphics card. |
+| DirectML | Removed on 2026-12-15 (decision 8). Not installed. | None. | Not run. |
 | Apple MLX | Not installed. | None. | Not run. |
 | ONNX | Not installed. | None. | Not run. |
 
@@ -445,7 +446,7 @@ The helper is PyTorch. An MLX port would replace the synthesizer, HuBERT, pitch,
 
 ### ONNX
 
-The vendored pitch file can load an ONNX pitch weight on a DirectML device. That needs a second file, `rmvpe.onnx`, from the same upstream repo whose license is still unclear (issue #2506). A character voice file would still be a PyTorch checkpoint, and the index lookup would still be Python. The ONNX branch stays in the vendored file and is switched off. Pitch uses `rmvpe.pt` on every device, including the experimental Windows GPU engine.
+The vendored pitch file can load an ONNX pitch weight on a `privateuseone` device. That needs a second file, `rmvpe.onnx`, from the same upstream repo whose license is still unclear (issue #2506). A character voice file would still be a PyTorch checkpoint, and the index lookup would still be Python. The ONNX branch stays in the vendored file and is switched off. Pitch uses `rmvpe.pt` on every device.
 
 ### Base-model license
 
@@ -459,7 +460,7 @@ These replace the open questions. The short form is at the top of this file.
 
 1. **Base models.** User-clicked, one-time download of the two generic files from the upstream Hugging Face repo, pinned checksums, source shown, plus an "I already have them" folder. Re-check issue #2506 before the first public release. If that fails, manual folder only.
 2. **Install model.** First use, triggered by the user. Never bundled.
-3. **v1 hardware.** CPU everywhere, NVIDIA CUDA on Windows and Linux, AMD ROCm on Linux (RX 9070 XT, 16 GB, Arch), Apple CPU/MPS on the MacBook Air. DirectML and MLX wait for PR 7.
+3. **v1 hardware.** CPU everywhere, NVIDIA CUDA on Windows and Linux, AMD ROCm on Linux (RX 9070 XT, 16 GB, Arch), Apple CPU/MPS on the MacBook Air. MLX is not shipped. DirectML was removed on 2026-12-15 (decision 8).
 4. **Too slow.** Speak the plain voice and note it in the panel.
 5. **Folder.** Beside the sounds folder. Changeable in settings.
 6. **Test model.** Jay trains one on his own voice and keeps it outside the repo. CI uses synthetic structural fixtures only. No third-party or branded models, names, or examples in code, UI, tests, or docs.

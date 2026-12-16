@@ -291,7 +291,7 @@ def test_inspect_oom_and_budget() -> None:
 
 def test_oom_is_not_a_bad_model() -> None:
     sys.path.insert(0, str(ROOT))
-    from engine import _oom, _pick, _resolve_device
+    from engine import _oom, _pick
 
     class OutOfMemoryError(RuntimeError):
         pass
@@ -299,11 +299,9 @@ def test_oom_is_not_a_bad_model() -> None:
     assert _oom(OutOfMemoryError("cuda"))
     assert _oom(RuntimeError("CUDA out of memory"))
     assert not _oom(RuntimeError("bad checkpoint"))
-    assert _pick("directml", True, False, False, True) == "directml:0"
-    assert _pick("auto", True, False, False, True) == "cuda:0"
-    assert _pick("directml", False, False, False, False) is None
-    assert _resolve_device(None, "directml") == "cpu"
-    assert _resolve_device(None, "cuda") is None
+    assert _pick("auto", True, False, False) == "cuda:0"
+    assert _pick("cuda", False, False, False) is None
+    assert _pick("cpu", True, True, True) == "cpu"
     test_inspect_oom_and_budget()
 
 

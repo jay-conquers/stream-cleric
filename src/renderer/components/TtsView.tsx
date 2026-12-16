@@ -720,7 +720,7 @@ function CharacterVoiceList({
                     value={panel.builtin.characterDevice}
                     onChange={(event) => {
                       const value = event.target.value;
-                      const characterDevice = value === "cpu" || value === "cuda" || value === "rocm" || value === "mps" || value === "directml" ? value : "auto";
+                      const characterDevice = value === "cpu" || value === "cuda" || value === "rocm" || value === "mps" ? value : "auto";
                       void run(() => api()!.saveTtsSettings({ characterDevice }));
                     }}
                   >

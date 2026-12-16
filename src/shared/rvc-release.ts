@@ -33,7 +33,7 @@ export const RVC_PYTHON_VERSION = "3.12.16";
 export const RVC_PYTHON_RELEASE = "20261211";
 
 export type RvcPlatformKey = "linux-x64" | "win-x64" | "mac-arm64";
-export type RvcVariantId = "cpu" | "cu128" | "rocm" | "directml";
+export type RvcVariantId = "cpu" | "cu128" | "rocm";
 
 export interface RvcFilePin {
   label: string;
@@ -47,7 +47,7 @@ export interface RvcFilePin {
 export interface RvcVariantPin {
   id: RvcVariantId;
   /** Device the helper should prefer after this variant is installed. */
-  device: "cpu" | "cuda" | "rocm" | "mps" | "directml";
+  device: "cpu" | "cuda" | "rocm" | "mps";
   lock: string;
   torch: RvcFilePin;
   /** Sum of the other locked wheels. The torch wheel is not included. */
@@ -127,7 +127,6 @@ export const RVC_VARIANTS: Record<RvcPlatformKey, Partial<Record<RvcVariantId, R
   "win-x64": {
     cpu: variant("cpu", "cpu", "lock-win-x64-cpu.txt", "PyTorch 2.7.1 for CPU", "https://download.pytorch.org/whl/cpu", "0bc887068772233f532b51a3e8c8cfc682ae62bef74bf4e0c53526c8b9e4138f", 215985616, "Other pinned packages", PYPI, 151020799),
     cu128: variant("cu128", "cuda", "lock-win-x64-cu128.txt", "PyTorch 2.7.1 for NVIDIA GPUs (CUDA 12.8)", "https://download.pytorch.org/whl/cu128", "2bb8c05d48ba815b316879a18195d53a6472a03e297d971e916753f8e1053d30", 3273024349, "Other pinned packages", PYPI, 151020799),
-    directml: variant("directml", "directml", "lock-win-x64-directml.txt", "PyTorch 2.4.1 for Windows GPU (experimental)", "https://download.pytorch.org/whl/cpu", "3a570e5c553415cdbddfe679207327b3a3806b21c6adea14fba77684d1619e97", 201717875, "Other pinned packages, including the Windows GPU plugin", "https://pypi.org/simple and https://download.pytorch.org/whl/cpu", 176769942),
   },
   "mac-arm64": {
     cpu: variant("cpu", "cpu", "lock-mac-arm64-cpu.txt", "PyTorch 2.7.1 for Apple Silicon", "https://download.pytorch.org/whl/cpu", "7b4f8b2b83bd08f7d399025a9a7b323bdbb53d20566f1e0d584689bb92d82f9a", 68578858, "Other pinned packages", PYPI, 121812121),
@@ -182,7 +181,7 @@ export interface RvcChoice {
   platform: RvcPlatformKey;
   variant: RvcVariantPin;
   /** What the helper is asked to use. cpu when the person forced CPU on a Mac. */
-  device: "cpu" | "cuda" | "rocm" | "mps" | "directml";
+  device: "cpu" | "cuda" | "rocm" | "mps";
   note: string;
   /** One muted line about CPU or GPU cost. */
   loadHint: string;
@@ -269,7 +268,7 @@ export function chooseRvcInstall(hardware: RvcHardware, preference: CharacterDev
   const fellBack = picked.installCpu;
   const device = fellBack
     ? "cpu"
-    : picked.pin.device === "cuda" || picked.pin.device === "rocm" || picked.pin.device === "directml"
+    : picked.pin.device === "cuda" || picked.pin.device === "rocm"
       ? picked.pin.device
       : key === "mac-arm64" && preference !== "cpu"
         ? "mps"
@@ -293,7 +292,6 @@ function choiceList(key: RvcPlatformKey): CharacterRuntimeChoice[] {
   ];
   if (RVC_VARIANTS[key].cu128) choices.push({ id: "cuda", label: "NVIDIA GPU" });
   if (RVC_VARIANTS[key].rocm) choices.push({ id: "rocm", label: "AMD GPU" });
-  if (RVC_VARIANTS[key].directml) choices.push({ id: "directml", label: "Windows GPU (experimental)" });
   if (key === "mac-arm64") choices.push({ id: "mps", label: "Apple GPU" });
   return choices;
 }
@@ -309,7 +307,7 @@ function resolveVariant(
   cpu: RvcVariantPin,
   table: Partial<Record<RvcVariantId, RvcVariantPin>>,
   key: RvcPlatformKey,
-  wanted: "cpu" | "cuda" | "rocm" | "mps" | "directml",
+  wanted: "cpu" | "cuda" | "rocm" | "mps",
   hardware: RvcHardware,
 ): { pin: RvcVariantPin; note: string; installCpu: boolean } {
   if (wanted === "cpu") {
@@ -328,16 +326,12 @@ function resolveVariant(
     if (!hardware.amd) return { pin: table.rocm, note: "This AMD graphics chip is not supported by that engine. The download is large and may still run on the CPU.", installCpu: false };
     return { pin: table.rocm, note: "", installCpu: false };
   }
-  if (wanted === "directml") {
-    if (!table.directml) return { pin: cpu, note: "The Windows GPU engine installs on Windows only, so the CPU engine will be installed.", installCpu: true };
-    return { pin: table.directml, note: "This Windows GPU engine is experimental. It has not been tried on a real graphics card.", installCpu: false };
-  }
   if (key === "mac-arm64") return { pin: cpu, note: "", installCpu: false };
   return { pin: cpu, note: "Apple GPU engines install on Apple Silicon only, so the CPU engine will be installed.", installCpu: true };
 }
 
-function loadHintFor(device: "cpu" | "cuda" | "rocm" | "mps" | "directml", preference: CharacterDevice, hardware: RvcHardware): string {
-  if (device === "cuda" || device === "rocm" || device === "mps" || device === "directml") return RVC_GPU_LOAD_HINT;
+function loadHintFor(device: "cpu" | "cuda" | "rocm" | "mps", preference: CharacterDevice, hardware: RvcHardware): string {
+  if (device === "cuda" || device === "rocm" || device === "mps") return RVC_GPU_LOAD_HINT;
   if (preference === "cpu" && (hardware.nvidia || hardware.amd)) {
     return "Voices convert on the CPU. This uses a lot of CPU while speaking and can affect your game or stream.";
   }
@@ -424,12 +418,11 @@ function gpuNoteFor(caps: number[], nodes: KfdGpu[], nvidia: boolean, amd: boole
 }
 
 /** A running engine's device, without the `auto` preference. `cuda:0` is `cuda`. */
-export type RvcDeviceFamily = "cpu" | "cuda" | "rocm" | "mps" | "directml";
+export type RvcDeviceFamily = "cpu" | "cuda" | "rocm" | "mps";
 
 export function characterDeviceFamily(device: string): RvcDeviceFamily {
   if (device === "cuda" || device.startsWith("cuda")) return "cuda";
   if (device === "rocm" || device.startsWith("rocm")) return "rocm";
-  if (device === "directml" || device.startsWith("directml")) return "directml";
   if (device === "mps") return "mps";
   return "cpu";
 }
@@ -444,6 +437,5 @@ export function readyDeviceLabel(device: string): string {
   if (family === "cuda") return "Ready — running on an NVIDIA GPU.";
   if (family === "rocm") return "Ready — running on an AMD GPU.";
   if (family === "mps") return "Ready — running on an Apple GPU.";
-  if (family === "directml") return "Ready — running on a Windows GPU.";
   return "Ready — running on CPU.";
 }
