@@ -196,10 +196,27 @@ export class Helix {
    * Reading the queue takes the read or the manage unban-requests scope.
    */
   async listUnbanRequests(broadcasterId: string, moderatorId: string, status = "pending"): Promise<UnbanRequest[]> {
-    if (!/^\d+$/.test(broadcasterId) || !/^\d+$/.test(moderatorId)) return [];
+    return (await this.listUnbanRequestsPaged(broadcasterId, moderatorId, status)).items;
+  }
+
+  /**
+   * The paged walk behind listUnbanRequests, with the truncation signal the
+   * array form cannot carry (02-L3): `truncated` is true when the 10-page cap
+   * stopped the walk while Twitch still offered another page. Rows are
+   * deduped by id across pages, like listChatters — a row shifting across a
+   * page boundary appears once.
+   */
+  async listUnbanRequestsPaged(
+    broadcasterId: string,
+    moderatorId: string,
+    status = "pending",
+  ): Promise<{ items: UnbanRequest[]; truncated: boolean }> {
+    if (!/^\d+$/.test(broadcasterId) || !/^\d+$/.test(moderatorId)) return { items: [], truncated: false };
     const out: UnbanRequest[] = [];
+    const seen = new Set<string>();
     const cursors = new Set<string>();
     let cursor = "";
+    let truncated = false;
     for (let page = 0; page < 10; page += 1) {
       const query = new URLSearchParams({
         broadcaster_id: broadcasterId,
@@ -212,14 +229,20 @@ export class Helix {
       const rows = Array.isArray(json.data) ? json.data : [];
       for (const row of rows) {
         const parsed = unbanRequestFromRecord(asRecord(row), Date.now());
-        if (parsed) out.push(parsed);
+        if (!parsed || seen.has(parsed.id)) continue;
+        seen.add(parsed.id);
+        out.push(parsed);
       }
       const next = helixPageCursor(json);
       if (rows.length === 0 || !next || cursors.has(next)) break;
+      if (page === 9) {
+        truncated = true;
+        break;
+      }
       cursors.add(next);
       cursor = next;
     }
-    return sortUnbanRequests(out);
+    return { items: sortUnbanRequests(out), truncated };
   }
 
   /**
@@ -284,10 +307,17 @@ export class Helix {
    * until the cursor runs out; a repeated cursor stops the walk.
    */
   async listBlockedTerms(broadcasterId: string, moderatorId: string): Promise<BlockedTerm[]> {
-    if (!/^\d+$/.test(broadcasterId) || !/^\d+$/.test(moderatorId)) return [];
+    return (await this.listBlockedTermsPaged(broadcasterId, moderatorId)).items;
+  }
+
+  /** The paged walk behind listBlockedTerms, with dedupe by id and the 02-L3 truncation signal. */
+  async listBlockedTermsPaged(broadcasterId: string, moderatorId: string): Promise<{ items: BlockedTerm[]; truncated: boolean }> {
+    if (!/^\d+$/.test(broadcasterId) || !/^\d+$/.test(moderatorId)) return { items: [], truncated: false };
     const out: BlockedTerm[] = [];
+    const seen = new Set<string>();
     const cursors = new Set<string>();
     let cursor = "";
+    let truncated = false;
     for (let page = 0; page < 10; page += 1) {
       const query = new URLSearchParams({ broadcaster_id: broadcasterId, moderator_id: moderatorId, first: "100" });
       if (cursor) query.set("after", cursor);
@@ -295,14 +325,20 @@ export class Helix {
       const rows = Array.isArray(json.data) ? json.data : [];
       for (const row of rows) {
         const parsed = blockedTermFromRecord(asRecord(row), Date.now());
-        if (parsed) out.push(parsed);
+        if (!parsed || seen.has(parsed.id)) continue;
+        seen.add(parsed.id);
+        out.push(parsed);
       }
       const next = helixPageCursor(json);
       if (rows.length === 0 || !next || cursors.has(next)) break;
+      if (page === 9) {
+        truncated = true;
+        break;
+      }
       cursors.add(next);
       cursor = next;
     }
-    return sortBlockedTerms(out);
+    return { items: sortBlockedTerms(out), truncated };
   }
 
   /** Helix Add Blocked Term. A term already blocked comes back as-is. */

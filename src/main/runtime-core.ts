@@ -55,6 +55,7 @@ import { redactError } from "../shared/redact";
 import {
   RESOLUTION_TEXT_MAX,
   canManageUnbanRequests,
+  mergeUnbanRequests,
   upsertUnbanRequest,
   withoutUnbanRequest,
   type UnbanDecision,
@@ -67,7 +68,7 @@ import {
   chatSettingsPatchProblem,
   readChatSettingsPatch,
 } from "../shared/chat-settings";
-import { blockedTermProblem, canManageBlockedTerms, canReadBlockedTerms } from "../shared/blocked-terms";
+import { blockedTermProblem, canManageBlockedTerms, canReadBlockedTerms, sortBlockedTerms } from "../shared/blocked-terms";
 import type { LiveReadingsService } from "./live-readings-service";
 
 export class RuntimeCore {
@@ -108,15 +109,22 @@ export class RuntimeCore {
   protected hypeTrain: import("../shared/hype-train").HypeTrainView | null = null;
   /** Pending Twitch unban requests for the Bot panel queue. Private, like the mod log. */
   protected unbanRequests: import("../shared/unban-requests").UnbanRequest[] = [];
-  private unbanRefreshing = false;
+  private unbanRefreshPromise: Promise<void> | null = null;
+  private unbanRefreshDirty = false;
+  /** In-flight unban resolves by request id, so a double submit sends one PATCH (02-L6). */
+  private readonly resolvingUnbanRequests = new Map<string, Promise<void>>();
   /** Twitch chat settings as last read back from Helix. */
   protected chatSettings: import("../shared/chat-settings").ChatSettingsView | null = null;
   /** Twitch Shield Mode status as last read back or reported by EventSub. */
   protected shieldMode: import("../shared/chat-settings").ShieldModeView | null = null;
-  private chatSettingsRefreshing = false;
+  private chatSettingsRefreshPromise: Promise<void> | null = null;
+  private chatSettingsRefreshDirty = false;
   /** The channel's non-private Twitch blocked terms. Private, like the mod log. */
   protected blockedTerms: import("../shared/blocked-terms").BlockedTerm[] = [];
-  private blockedTermsRefreshing = false;
+  private blockedTermsRefreshPromise: Promise<void> | null = null;
+  private blockedTermsRefreshDirty = false;
+  /** In-flight blocked-term removes by term id, so a double submit sends one DELETE (02-L6). */
+  private readonly removingBlockedTerms = new Map<string, Promise<void>>();
   protected cheerThanks: { key: string; at: number }[] = [];
   protected roomId: string | null = null;
   protected lastAlertAt: number | null = null;
@@ -362,9 +370,11 @@ export class RuntimeCore {
         this.emit({ type: "shield-mode", shield: next });
       },
       onSubscribed: () => {
-        void this.refreshUnbanRequests();
-        void this.refreshChatSettings();
-        void this.refreshBlockedTerms();
+        // Refresh failures are logged inside each refresher; this fire-and-forget
+        // path must not turn them into unhandled rejections (02-M4).
+        void this.refreshUnbanRequests().catch(() => undefined);
+        void this.refreshChatSettings().catch(() => undefined);
+        void this.refreshBlockedTerms().catch(() => undefined);
       },
       onChannelUpdate: (update) => this.pushLive({ type: "channel-update", title: update.title, category: update.category }),
       log: this.log,
@@ -646,7 +656,36 @@ export class RuntimeCore {
    * scope there is nothing Twitch will show, so the queue just empties.
    */
   async refreshUnbanRequests(): Promise<void> {
-    if (this.unbanRefreshing) return;
+    if (this.unbanRefreshPromise) {
+      // A refresh requested while one is in flight is not dropped: it marks
+      // the loop dirty so a trailing run happens in finally-fashion (02-L4),
+      // and this caller waits for (and hears failures from) that run.
+      this.unbanRefreshDirty = true;
+      return this.unbanRefreshPromise;
+    }
+    const promise = this.runUnbanRefreshLoop();
+    this.unbanRefreshPromise = promise;
+    try {
+      await promise;
+    } finally {
+      if (this.unbanRefreshPromise === promise) this.unbanRefreshPromise = null;
+    }
+  }
+
+  private async runUnbanRefreshLoop(): Promise<void> {
+    let firstError: unknown = null;
+    do {
+      this.unbanRefreshDirty = false;
+      try {
+        await this.refreshUnbanRequestsOnce();
+      } catch (err) {
+        firstError ??= err;
+      }
+    } while (this.unbanRefreshDirty);
+    if (firstError) throw firstError;
+  }
+
+  private async refreshUnbanRequestsOnce(): Promise<void> {
     const auth = this.auth.state();
     const scopes = auth.scopes ?? [];
     if (!auth.userId || (!scopes.includes("moderator:read:unban_requests") && !canManageUnbanRequests(scopes))) {
@@ -655,14 +694,19 @@ export class RuntimeCore {
     }
     const ids = await this.modChannelIds();
     if (!ids) return;
-    this.unbanRefreshing = true;
+    const fetchStartedAt = Date.now();
+    const idsAtFetchStart = new Set(this.unbanRequests.map((request) => request.id));
     try {
-      const pending = await this.helix.listUnbanRequests(ids.broadcasterId, ids.moderatorId, "pending");
-      this.replaceUnbanRequests(pending);
+      const result = await this.helix.listUnbanRequestsPaged(ids.broadcasterId, ids.moderatorId, "pending");
+      if (result.truncated) this.log.error("unban request list truncated at the page cap", {});
+      // Merge, never replace: live creates/resolutions that landed during the
+      // fetch survive the seed (02-M1).
+      this.replaceUnbanRequests(mergeUnbanRequests(this.unbanRequests, result.items, idsAtFetchStart, fetchStartedAt));
     } catch (err) {
+      // Reads must be honest: log and propagate so the panel shows its error
+      // line instead of presenting stale state as truth (02-M4).
       this.log.error("unban request list failed", { message: redactError(err) });
-    } finally {
-      this.unbanRefreshing = false;
+      throw err;
     }
   }
 
@@ -672,6 +716,24 @@ export class RuntimeCore {
    * echo carries the same entry id, so the two reports fold into one.
    */
   async resolveUnbanRequest(requestId: unknown, decision: unknown, resolutionText?: unknown): Promise<void> {
+    // A second overlapping call for the same id joins the first instead of
+    // sending a second PATCH that Twitch rejects as already resolved (02-L6).
+    if (typeof requestId === "string" && requestId) {
+      const inFlight = this.resolvingUnbanRequests.get(requestId);
+      if (inFlight) return inFlight;
+      const promise = this.resolveUnbanRequestOnce(requestId, decision, resolutionText);
+      this.resolvingUnbanRequests.set(requestId, promise);
+      try {
+        await promise;
+      } finally {
+        if (this.resolvingUnbanRequests.get(requestId) === promise) this.resolvingUnbanRequests.delete(requestId);
+      }
+      return;
+    }
+    return this.resolveUnbanRequestOnce(requestId, decision, resolutionText);
+  }
+
+  private async resolveUnbanRequestOnce(requestId: unknown, decision: unknown, resolutionText?: unknown): Promise<void> {
     if (typeof requestId !== "string" || !requestId) throw new Error("That unban request is already gone.");
     if (decision !== "approved" && decision !== "denied") throw new Error("Choose approve or deny.");
     const note = typeof resolutionText === "string" ? resolutionText.trim() : "";
@@ -683,7 +745,7 @@ export class RuntimeCore {
     }
     const request = this.unbanRequests.find((entry) => entry.id === requestId);
     if (!request) {
-      void this.refreshUnbanRequests();
+      void this.refreshUnbanRequests().catch(() => undefined);
       throw new Error("That unban request is no longer pending. The queue was refreshed.");
     }
     const ids = await this.modChannelIds();
@@ -712,7 +774,33 @@ export class RuntimeCore {
    * shows a read-back, never the app's own last write.
    */
   async refreshChatSettings(): Promise<void> {
-    if (this.chatSettingsRefreshing) return;
+    if (this.chatSettingsRefreshPromise) {
+      this.chatSettingsRefreshDirty = true;
+      return this.chatSettingsRefreshPromise;
+    }
+    const promise = this.runChatSettingsRefreshLoop();
+    this.chatSettingsRefreshPromise = promise;
+    try {
+      await promise;
+    } finally {
+      if (this.chatSettingsRefreshPromise === promise) this.chatSettingsRefreshPromise = null;
+    }
+  }
+
+  private async runChatSettingsRefreshLoop(): Promise<void> {
+    let firstError: unknown = null;
+    do {
+      this.chatSettingsRefreshDirty = false;
+      try {
+        await this.refreshChatSettingsOnce();
+      } catch (err) {
+        firstError ??= err;
+      }
+    } while (this.chatSettingsRefreshDirty);
+    if (firstError) throw firstError;
+  }
+
+  private async refreshChatSettingsOnce(): Promise<void> {
     const auth = this.auth.state();
     if (!auth.userId) return;
     const scopes = auth.scopes ?? [];
@@ -721,7 +809,6 @@ export class RuntimeCore {
     if (!readSettings && !readShield) return;
     const ids = await this.modChannelIds();
     if (!ids) return;
-    this.chatSettingsRefreshing = true;
     try {
       if (readSettings) {
         const settings = await this.helix.getChatSettings(ids.broadcasterId, ids.moderatorId);
@@ -739,8 +826,7 @@ export class RuntimeCore {
       }
     } catch (err) {
       this.log.error("chat settings read failed", { message: redactError(err) });
-    } finally {
-      this.chatSettingsRefreshing = false;
+      throw err;
     }
   }
 
@@ -757,11 +843,23 @@ export class RuntimeCore {
     }
     const ids = await this.modChannelIds();
     if (!ids) throw new Error("Twitch is not ready yet. Try again in a moment.");
-    await this.helix.updateChatSettings(ids.broadcasterId, ids.moderatorId, patch);
-    const settings = await this.helix.getChatSettings(ids.broadcasterId, ids.moderatorId);
-    if (settings) {
-      this.chatSettings = settings;
-      this.emit({ type: "chat-settings", settings });
+    // The PATCH answer is Twitch's new state too (02-L5): keep it so a failed
+    // re-read does not turn a successful save into a reported failure.
+    const written = await this.helix.updateChatSettings(ids.broadcasterId, ids.moderatorId, patch);
+    let settings: import("../shared/chat-settings").ChatSettingsView | null = null;
+    let rereadFailed = false;
+    try {
+      settings = await this.helix.getChatSettings(ids.broadcasterId, ids.moderatorId);
+    } catch (err) {
+      rereadFailed = true;
+      this.log.error("chat settings re-read after save failed", { message: redactError(err) });
+    }
+    const shown = settings ?? written;
+    if (shown) {
+      this.chatSettings = shown;
+      this.emit({ type: "chat-settings", settings: shown });
+    } else if (rereadFailed) {
+      throw new Error("Chat settings were saved, but the updated settings could not be read back. Refresh to check.");
     }
   }
 
@@ -775,11 +873,21 @@ export class RuntimeCore {
     }
     const ids = await this.modChannelIds();
     if (!ids) throw new Error("Twitch is not ready yet. Try again in a moment.");
-    await this.helix.setShieldMode(ids.broadcasterId, ids.moderatorId, activeInput);
-    const shield = await this.helix.getShieldMode(ids.broadcasterId, ids.moderatorId);
-    if (shield) {
-      this.shieldMode = shield;
-      this.emit({ type: "shield-mode", shield });
+    const written = await this.helix.setShieldMode(ids.broadcasterId, ids.moderatorId, activeInput);
+    let shield: import("../shared/chat-settings").ShieldModeView | null = null;
+    let rereadFailed = false;
+    try {
+      shield = await this.helix.getShieldMode(ids.broadcasterId, ids.moderatorId);
+    } catch (err) {
+      rereadFailed = true;
+      this.log.error("shield mode re-read after change failed", { message: redactError(err) });
+    }
+    const shown = shield ?? written;
+    if (shown) {
+      this.shieldMode = shown;
+      this.emit({ type: "shield-mode", shield: shown });
+    } else if (rereadFailed) {
+      throw new Error("Shield Mode was changed, but its new status could not be read back. Refresh to check.");
     }
   }
 
@@ -789,7 +897,33 @@ export class RuntimeCore {
    * the list on screen is always Twitch's answer.
    */
   async refreshBlockedTerms(): Promise<void> {
-    if (this.blockedTermsRefreshing) return;
+    if (this.blockedTermsRefreshPromise) {
+      this.blockedTermsRefreshDirty = true;
+      return this.blockedTermsRefreshPromise;
+    }
+    const promise = this.runBlockedTermsRefreshLoop();
+    this.blockedTermsRefreshPromise = promise;
+    try {
+      await promise;
+    } finally {
+      if (this.blockedTermsRefreshPromise === promise) this.blockedTermsRefreshPromise = null;
+    }
+  }
+
+  private async runBlockedTermsRefreshLoop(): Promise<void> {
+    let firstError: unknown = null;
+    do {
+      this.blockedTermsRefreshDirty = false;
+      try {
+        await this.refreshBlockedTermsOnce();
+      } catch (err) {
+        firstError ??= err;
+      }
+    } while (this.blockedTermsRefreshDirty);
+    if (firstError) throw firstError;
+  }
+
+  private async refreshBlockedTermsOnce(): Promise<void> {
     const auth = this.auth.state();
     if (!auth.userId || !canReadBlockedTerms(auth.scopes)) {
       if (this.blockedTerms.length > 0) {
@@ -800,15 +934,14 @@ export class RuntimeCore {
     }
     const ids = await this.modChannelIds();
     if (!ids) return;
-    this.blockedTermsRefreshing = true;
     try {
-      const terms = await this.helix.listBlockedTerms(ids.broadcasterId, ids.moderatorId);
-      this.blockedTerms = terms;
-      this.emit({ type: "blocked-terms", terms });
+      const result = await this.helix.listBlockedTermsPaged(ids.broadcasterId, ids.moderatorId);
+      if (result.truncated) this.log.error("blocked term list truncated at the page cap", {});
+      this.blockedTerms = result.items;
+      this.emit({ type: "blocked-terms", terms: result.items });
     } catch (err) {
       this.log.error("blocked term list failed", { message: redactError(err) });
-    } finally {
-      this.blockedTermsRefreshing = false;
+      throw err;
     }
   }
 
@@ -824,12 +957,44 @@ export class RuntimeCore {
     }
     const ids = await this.modChannelIds();
     if (!ids) throw new Error("Twitch is not ready yet. Try again in a moment.");
-    await this.helix.addBlockedTerm(ids.broadcasterId, ids.moderatorId, textInput);
-    await this.refreshBlockedTerms();
+    // The POST answer is Twitch's new term too (02-L5): keep it so a failed
+    // re-read does not turn a successful add into a reported failure.
+    const written = await this.helix.addBlockedTerm(ids.broadcasterId, ids.moderatorId, textInput);
+    let rereadFailed = false;
+    try {
+      await this.refreshBlockedTerms();
+    } catch (err) {
+      rereadFailed = true;
+      this.log.error("blocked term re-read after add failed", { message: redactError(err) });
+    }
+    if (rereadFailed) {
+      if (written) {
+        this.blockedTerms = sortBlockedTerms([...this.blockedTerms.filter((term) => term.id !== written.id), written]);
+        this.emit({ type: "blocked-terms", terms: this.blockedTerms });
+      } else {
+        throw new Error("The term was blocked, but the updated blocked terms could not be read back. Refresh to check.");
+      }
+    }
   }
 
   /** Remove one blocked term from Twitch, then re-read the list. */
   async removeBlockedTerm(idInput: unknown): Promise<void> {
+    if (typeof idInput === "string" && idInput) {
+      const inFlight = this.removingBlockedTerms.get(idInput);
+      if (inFlight) return inFlight;
+      const promise = this.removeBlockedTermOnce(idInput);
+      this.removingBlockedTerms.set(idInput, promise);
+      try {
+        await promise;
+      } finally {
+        if (this.removingBlockedTerms.get(idInput) === promise) this.removingBlockedTerms.delete(idInput);
+      }
+      return;
+    }
+    return this.removeBlockedTermOnce(idInput);
+  }
+
+  private async removeBlockedTermOnce(idInput: unknown): Promise<void> {
     if (typeof idInput !== "string" || !idInput) throw new Error("That blocked term is already gone.");
     const auth = this.auth.state();
     if (!auth.userId) throw new Error("Log in to Twitch first.");
@@ -839,7 +1004,20 @@ export class RuntimeCore {
     const ids = await this.modChannelIds();
     if (!ids) throw new Error("Twitch is not ready yet. Try again in a moment.");
     await this.helix.removeBlockedTerm(ids.broadcasterId, ids.moderatorId, idInput);
-    await this.refreshBlockedTerms();
+    // The DELETE has no answer to fall back to, but its effect is known
+    // (02-L5): drop the term locally so a failed re-read does not turn a
+    // successful remove into a reported failure.
+    let rereadFailed = false;
+    try {
+      await this.refreshBlockedTerms();
+    } catch (err) {
+      rereadFailed = true;
+      this.log.error("blocked term re-read after remove failed", { message: redactError(err) });
+    }
+    if (rereadFailed) {
+      this.blockedTerms = this.blockedTerms.filter((term) => term.id !== idInput);
+      this.emit({ type: "blocked-terms", terms: this.blockedTerms });
+    }
   }
 
   /** Overridden once the hourly counts exist. A login change can start a poll. It cannot start Allow. */

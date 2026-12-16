@@ -49,6 +49,7 @@ export function BlockedTermsPanel({
   }
 
   async function remove(term: BlockedTerm): Promise<void> {
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {

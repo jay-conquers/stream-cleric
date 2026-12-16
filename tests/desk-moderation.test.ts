@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Runtime } from "../src/main/runtime";
 import { YOUTUBE_OAUTH_SCOPE } from "../src/shared/platform/youtube-oauth";
 import type { ChatMessage, ConnectionStatus } from "../src/shared/types";
-import { bodyOf, fetchRouter, json, noContent, type FetchHandler } from "./helpers/fetch-router";
+import { bodyOf, fetchRouter, json, noContent, until, type FetchHandler } from "./helpers/fetch-router";
 import { tempDir, writeJson } from "./helpers/bot";
 
 const MESSAGE = "11111111-1111-1111-1111-111111111111";
@@ -474,5 +474,211 @@ describe("desk mentions", () => {
     expect(calls.filter((call) => call.where.endsWith("/chat/chatters"))).toEqual([]);
     internals.acceptChat(chat({ username: "bee", displayName: "Bee", authorId: "8" }));
     expect(runtime.mentions("be").suggestions).toEqual([{ platform: "twitch", label: "Twitch", name: "Bee" }]);
+  });
+});
+
+describe("desk moderation audit fixes (02-M1/M4/L3-L6)", () => {
+  const unbanScopes = [
+    "chat:read",
+    "user:write:chat",
+    "moderator:manage:unban_requests",
+    "moderator:read:chatters",
+  ];
+  function unbanRow(id: string, createdAt = "2026-06-01T18:00:00Z") {
+    return { id, user_id: "99", user_login: `login-${id}`, user_name: `Name ${id}`, text: "", created_at: createdAt, status: "pending" };
+  }
+
+  it("propagates a 403 from a refresh instead of presenting stale state as truth (02-M4)", async () => {
+    let fail = false;
+    const handler: FetchHandler = async (request) => {
+      if (request.where.endsWith("/moderation/unban_requests") && request.method === "GET") {
+        if (fail) return json({ message: "the moderator scope is missing" }, 403);
+        return json({ data: [unbanRow("req-1")], pagination: {} });
+      }
+      return undefined;
+    };
+    const { runtime } = desk({ scopes: unbanScopes, handler });
+    await runtime.refreshUnbanRequests();
+    expect(runtime.snapshot().unbanRequests).toHaveLength(1);
+    fail = true;
+    await expect(runtime.refreshUnbanRequests()).rejects.toThrow(/moderator scope is missing/);
+    // The failed refresh does not clear the last good queue.
+    expect(runtime.snapshot().unbanRequests).toHaveLength(1);
+  });
+
+  it("merges the unban seed: a live create during the fetch survives and a row resolved during it does not resurrect (02-M1)", async () => {
+    let phase = 1;
+    const box: { runtime?: Runtime } = {};
+    const handler: FetchHandler = async (request) => {
+      if (request.where.endsWith("/moderation/unban_requests") && request.method === "GET") {
+        if (phase === 1) return json({ data: [unbanRow("req-old"), unbanRow("req-resolved"), unbanRow("req-gone")], pagination: {} });
+        // While this fetch is in flight, a live create lands and req-resolved is resolved.
+        const internals = box.runtime as unknown as { unbanRequests: unknown[] };
+        internals.unbanRequests = [
+          { id: "req-old", userId: "99", userLogin: "login-req-old", userName: "Name req-old", text: "", createdAt: Date.parse("2026-06-01T18:00:00Z") },
+          { id: "req-gone", userId: "99", userLogin: "login-req-gone", userName: "Name req-gone", text: "", createdAt: Date.parse("2026-06-01T18:00:00Z") },
+          { id: "req-live", userId: "97", userLogin: "live", userName: "Live", text: "", createdAt: Date.now() },
+        ];
+        return json({ data: [unbanRow("req-old"), unbanRow("req-resolved")], pagination: {} });
+      }
+      return undefined;
+    };
+    const { runtime } = desk({ scopes: unbanScopes, handler });
+    box.runtime = runtime;
+    await runtime.refreshUnbanRequests();
+    // All three rows share a created_at, so the queue orders them by id.
+    expect(runtime.snapshot().unbanRequests.map((entry) => entry.id)).toEqual(["req-gone", "req-old", "req-resolved"]);
+    phase = 2;
+    await runtime.refreshUnbanRequests();
+    expect(runtime.snapshot().unbanRequests.map((entry) => entry.id)).toEqual(["req-old", "req-live"]);
+  });
+
+  it("runs a trailing blocked-terms refresh requested while one is in flight (02-L4)", async () => {
+    let getCount = 0;
+    let releaseFirst: () => void = () => undefined;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const handler: FetchHandler = async (request) => {
+      if (request.where.endsWith("/moderation/blocked_terms") && request.method === "GET") {
+        getCount += 1;
+        if (getCount === 1) {
+          await firstGate;
+          return json({ data: [{ id: "term-1", text: "apple", created_at: "2026-06-01T18:00:00Z", expires_at: null }], pagination: {} });
+        }
+        return json({
+          data: [
+            { id: "term-1", text: "apple", created_at: "2026-06-01T18:00:00Z", expires_at: null },
+            { id: "term-2", text: "zebra", created_at: "2026-06-01T19:00:00Z", expires_at: null },
+          ],
+          pagination: {},
+        });
+      }
+      return undefined;
+    };
+    const scopes = ["chat:read", "moderator:manage:blocked_terms", "moderator:read:chatters"];
+    const { runtime, calls } = desk({ scopes, handler });
+    const first = runtime.refreshBlockedTerms();
+    await until(() => calls.some((call) => call.where.endsWith("/moderation/blocked_terms")), "first blocked-terms GET");
+    const second = runtime.refreshBlockedTerms();
+    releaseFirst();
+    await first;
+    await second;
+    expect(getCount).toBe(2);
+    expect(runtime.snapshot().blockedTerms.map((term) => term.text)).toEqual(["apple", "zebra"]);
+  });
+
+  it("uses the write response when the re-read fails, and says saved-but-unreadable when neither answers (02-L5)", async () => {
+    let failGets = false;
+    let emptyPatchAnswer = false;
+    const current = {
+      broadcaster_id: "42",
+      slow_mode: false,
+      slow_mode_wait_time: null as number | null,
+      follower_mode: false,
+      follower_mode_duration: null as number | null,
+      subscriber_mode: false,
+      emote_mode: false,
+      unique_chat_mode: false,
+      non_moderator_chat_delay: false,
+      non_moderator_chat_delay_duration: null as number | null,
+    };
+    const handler: FetchHandler = async (request) => {
+      if (request.where.endsWith("/chat/settings") && request.method === "GET") {
+        if (failGets) return json({ message: "boom" }, 500);
+        return json({ data: [current] });
+      }
+      if (request.where.endsWith("/chat/settings") && request.method === "PATCH") {
+        if (emptyPatchAnswer) return json({ data: [] });
+        return json({ data: [{ ...current, slow_mode: true, slow_mode_wait_time: 45 }] });
+      }
+      if (request.where.endsWith("/moderation/shield_mode") && request.method === "GET") {
+        if (failGets) return json({ message: "boom" }, 500);
+        return json({ data: [{ is_active: false, moderator_name: "", moderator_login: "", last_activated_at: "" }] });
+      }
+      if (request.where.endsWith("/moderation/shield_mode") && request.method === "PUT") {
+        return json({ data: [{ is_active: true, moderator_name: "Example", moderator_login: "examplechannel", last_activated_at: "2026-06-01T18:00:00Z" }] });
+      }
+      return undefined;
+    };
+    const scopes = ["chat:read", "moderator:manage:chat_settings", "moderator:manage:shield_mode", "moderator:read:chat_settings", "moderator:read:chatters"];
+    const { runtime } = desk({ scopes, handler });
+    failGets = true;
+    await runtime.updateChatSettings({ slowMode: true, slowModeWaitSeconds: 45 });
+    expect(runtime.snapshot().chatSettings).toMatchObject({ slowMode: true, slowModeWaitSeconds: 45 });
+    await runtime.setShieldMode(true);
+    expect(runtime.snapshot().shieldMode?.active).toBe(true);
+    emptyPatchAnswer = true;
+    await expect(runtime.updateChatSettings({ emoteMode: true })).rejects.toThrow(/were saved, but/);
+  });
+
+  it("keeps a blocked-term add/remove when the re-read fails, and says blocked-but-unreadable when neither answers (02-L5)", async () => {
+    let failGets = false;
+    let emptyPostAnswer = false;
+    const stored = new Map<string, { id: string; text: string }>([["term-1", { id: "term-1", text: "apple" }]]);
+    const handler: FetchHandler = async (request) => {
+      if (!request.where.endsWith("/moderation/blocked_terms")) return undefined;
+      if (request.method === "GET") {
+        if (failGets) return json({ message: "boom" }, 500);
+        return json({
+          data: [...stored.values()].map((term) => ({ ...term, created_at: "2026-06-01T18:00:00Z", expires_at: null })),
+          pagination: {},
+        });
+      }
+      if (request.method === "POST") {
+        if (emptyPostAnswer) return json({ data: [] });
+        const text = (bodyOf(request) as { text: string }).text;
+        stored.set("term-2", { id: "term-2", text });
+        return json({ data: [{ id: "term-2", text, created_at: "2026-06-01T19:00:00Z", expires_at: null }] });
+      }
+      if (request.method === "DELETE") {
+        stored.delete(request.query.get("id") ?? "");
+        return noContent();
+      }
+      return undefined;
+    };
+    const scopes = ["chat:read", "moderator:manage:blocked_terms", "moderator:read:chatters"];
+    const { runtime } = desk({ scopes, handler });
+    await runtime.refreshBlockedTerms();
+    expect(runtime.snapshot().blockedTerms.map((term) => term.text)).toEqual(["apple"]);
+
+    failGets = true;
+    // The POST applied on Twitch, so the add reports success from the write
+    // response even though the re-read fails.
+    await runtime.addBlockedTerm("zebra phrase");
+    expect(runtime.snapshot().blockedTerms.map((term) => term.text)).toEqual(["apple", "zebra phrase"]);
+    // Same for the DELETE: its known effect is applied locally.
+    await runtime.removeBlockedTerm("term-1");
+    expect(runtime.snapshot().blockedTerms.map((term) => term.text)).toEqual(["zebra phrase"]);
+
+    // With no write response to fall back to, the add says blocked-but-unreadable.
+    emptyPostAnswer = true;
+    await expect(runtime.addBlockedTerm("mystery term")).rejects.toThrow(/was blocked, but/);
+  });
+
+  it("sends exactly one PATCH for two overlapping resolves of the same request (02-L6)", async () => {
+    let patchCount = 0;
+    let releasePatch: () => void = () => undefined;
+    const patchGate = new Promise<void>((resolve) => { releasePatch = resolve; });
+    const handler: FetchHandler = async (request) => {
+      if (request.where.endsWith("/moderation/unban_requests") && request.method === "GET") {
+        return json({ data: [unbanRow("req-1")], pagination: {} });
+      }
+      if (request.where.endsWith("/moderation/unban_requests") && request.method === "PATCH") {
+        patchCount += 1;
+        await patchGate;
+        return json({ data: [{ id: "req-1", status: "approved" }] });
+      }
+      return undefined;
+    };
+    const { runtime, calls } = desk({ scopes: unbanScopes, handler });
+    await runtime.refreshUnbanRequests();
+    const first = runtime.resolveUnbanRequest("req-1", "approved");
+    await until(() => calls.some((call) => call.method === "PATCH"), "first resolve PATCH");
+    const second = runtime.resolveUnbanRequest("req-1", "approved");
+    releasePatch();
+    await first;
+    await second;
+    expect(patchCount).toBe(1);
+    expect(runtime.snapshot().unbanRequests).toEqual([]);
+    expect(runtime.snapshot().modLog).toHaveLength(1);
   });
 });

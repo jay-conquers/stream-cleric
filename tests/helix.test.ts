@@ -204,6 +204,60 @@ describe("helix stream info", () => {
     await expect(helix.listUnbanRequests("abc", "7")).resolves.toEqual([]);
   });
 
+  it("dedupes unban rows across pages and signals truncation at the page cap", async () => {
+    const dupeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("after=cursor-1")) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: "req-1", user_id: "99", user_login: "first", user_name: "First", text: "sorry", created_at: "2026-06-01T18:00:00Z" }],
+            pagination: {},
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [{ id: "req-1", user_id: "99", user_login: "first", user_name: "First", text: "sorry", created_at: "2026-06-01T18:00:00Z" }],
+          pagination: { cursor: "cursor-1" },
+        }),
+        { status: 200 },
+      );
+    };
+    const dupeHelix = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl: dupeFetch,
+    });
+    const deduped = await dupeHelix.listUnbanRequestsPaged("42", "7");
+    expect(deduped.items.map((entry) => entry.id)).toEqual(["req-1"]);
+    expect(deduped.truncated).toBe(false);
+
+    let pages = 0;
+    const endlessFetch: typeof fetch = async () => {
+      pages += 1;
+      return new Response(
+        JSON.stringify({
+          data: [{ id: `req-${pages}`, user_id: "99", user_login: "first", user_name: "First", text: "", created_at: "2026-06-01T18:00:00Z" }],
+          pagination: { cursor: `cursor-${pages}` },
+        }),
+        { status: 200 },
+      );
+    };
+    const endlessHelix = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl: endlessFetch,
+    });
+    const capped = await endlessHelix.listUnbanRequestsPaged("42", "7");
+    expect(pages).toBe(10);
+    expect(capped.truncated).toBe(true);
+    const cappedTerms = await endlessHelix.listBlockedTermsPaged("42", "7");
+    expect(cappedTerms.truncated).toBe(true);
+  });
+
   it("resolves an unban request with a PATCH of query parameters", async () => {
     const seen: { url: string; method: string }[] = [];
     const fetchImpl: typeof fetch = async (input, init) => {
