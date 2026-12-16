@@ -597,12 +597,19 @@ export function fillAlertTemplate(template: string, event: StreamEvent): string 
 
 export interface GiftHold {
   user: string;
+  /** The platform the gifts came from. Holds group per platform + user. */
+  platform: StreamPlatform;
   count: number;
   at: number;
   event: StreamEvent;
 }
 
-/** Group gifted subs from one person. The count is the sum of the events in the window. */
+/**
+ * Group gifted subs from one person on one platform. The count is the sum
+ * of the events in the window. The same display name on a different
+ * platform is a different person for grouping: their gifts must not merge
+ * into one alert carrying the other platform's event.
+ */
 export function addAlertGift(
   holds: readonly GiftHold[],
   event: StreamEvent,
@@ -612,13 +619,13 @@ export function addAlertGift(
   const ready = holds.filter((hold) => now - hold.at >= windowMs).map((hold) => withCount(hold));
   const open = holds.filter((hold) => now - hold.at < windowMs).map((hold) => ({ ...hold }));
   const user = event.actor.displayName || event.actor.login;
-  const existing = open.find((hold) => hold.user.toLowerCase() === user.toLowerCase());
+  const existing = open.find((hold) => hold.platform === event.platform && hold.user.toLowerCase() === user.toLowerCase());
   if (existing) {
     existing.count += event.count;
     existing.at = now;
     existing.event = event;
   } else {
-    open.push({ user, count: event.count, at: now, event });
+    open.push({ user, platform: event.platform, count: event.count, at: now, event });
   }
   return { holds: open, ready };
 }

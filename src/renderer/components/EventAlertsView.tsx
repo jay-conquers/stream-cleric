@@ -82,13 +82,15 @@ export function EventAlertsView({
       ? "live-pill off alert-overlay-status"
       : "live-pill alert-overlay-status";
 
-  async function save(next: AlertDefinition[]): Promise<string | null> {
+  async function save(next: AlertDefinition[], keepDrafts = false): Promise<string | null> {
     setBusy(true);
     setError("");
     try {
       const saved = await api()!.saveEventAlerts({ ...screen, migratedThankYous: true, migratedReactions: true, alerts: next });
       onChange(saved);
-      setDrafts(saved.alerts);
+      // A toggle-only persist (keepDrafts) must not reset the drafts: any
+      // other unsaved edits stay pending, with their dirty state intact.
+      if (!keepDrafts) setDrafts(saved.alerts);
       setSavedAlerts(saved.alerts);
       return null;
     } catch (err) {
@@ -112,7 +114,15 @@ export function EventAlertsView({
   function patch(kind: string, update: Partial<AlertDefinition>, persist = false): void {
     const next = drafts.map((alert) => (alert.kind === kind ? { ...alert, ...update } : alert));
     setDrafts(next);
-    if (persist) void save(next);
+    if (persist) {
+      // Persist only this change, applied to the last saved array — never
+      // the drafts. Toggling Enabled (the only persist caller) applies the
+      // saved definition's flag; every other field of every alert,
+      // including this alert's own mid-edit fields, stays unsaved until
+      // Save. The drafts keep the toggle, so the checkbox stays as shown.
+      const toPersist = savedAlerts.map((alert) => (alert.kind === kind ? { ...alert, ...update } : alert));
+      void save(toPersist, true);
+    }
   }
 
   // First run: every alert off. A wall of collapsed "(off)" rows buries the
