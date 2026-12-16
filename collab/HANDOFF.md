@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Hardening audit moderation runtime fixes (02-M1, 02-M4, 02-L3–L6), PR opened, not merged
+
+- Branch `claude/audit-moderation-runtime`, from main at `b976608`. Not merged. Jay merges. Grok audits.
+- 02-M4: `refreshUnbanRequests`/`refreshChatSettings`/`refreshBlockedTerms` now log and throw on Helix failure, so the panels' existing error lines show instead of stale state passing as truth; the fire-and-forget `onSubscribed` path catches to avoid unhandled rejections.
+- 02-M1: the unban seed is a merge (`mergeUnbanRequests` in `src/shared/unban-requests.ts`): Helix rows upsert by id, rows removed during the fetch are not resurrected, rows created during the fetch survive, and pre-fetch rows absent from Twitch's answer drop.
+- 02-L3: Helix unban/blocked-term paging dedupes by id; new `listUnbanRequestsPaged`/`listBlockedTermsPaged` return a `truncated` flag when the 10-page cap stops the walk, and the runtime logs truncation. The array-returning methods keep their signatures.
+- 02-L4: all three refreshers share a dirty-flag + trailing re-run loop; a refresh requested while one is in flight (e.g. the post-add/remove re-read) runs after it instead of being dropped.
+- 02-L5: `updateChatSettings`/`setShieldMode` keep the write response view; a failed re-read falls back to it, and only when neither answers does the call fail with a "saved, but could not be read back" message distinct from "not saved".
+- 02-L6: the runtime joins overlapping resolves/removes for the same id onto one in-flight Helix mutation; `BlockedTermsPanel.remove` now checks `busy` at entry.
+- Grok review follow-up (2026-12-16): blocked-term add/remove now mirror the 02-L5 chat-settings/Shield pattern — the write result is kept (the POST's returned term, or the known local removal for a DELETE), a failed re-read is logged and falls back to it instead of failing an action Twitch already applied, and only an add with no write response to show throws "blocked, but could not be read back". Also noted in `mergeUnbanRequests` that the `createdAt >= fetchStartedAt` check compares Twitch's timestamp to the local clock and is only a secondary signal; the id-set check does the real work. Still not merged. Jay merges.
+- Privacy: no moderation data (warnings, unban text, blocked terms) was routed to any overlay or new log surface; truncation logs carry no term/request content.
+- Not to undo: do not make the refreshes swallow errors again, do not turn the unban seed back into a full replace, and do not drop the trailing-refresh loop.
 ## 2026-12-16 — Muse — Hardening audit 01-L1/L3/L4/I1/I2: dashboard editor drafts, poll announce restore, layout parsing, setup titles, shared settings save
 
 - Branch `claude/audit-dashboard-renderer`, from main at `b976608` (#313). PR #334. Not merged. Jay merges.

@@ -52,6 +52,46 @@ export function withoutUnbanRequest(requests: readonly UnbanRequest[], id: strin
 }
 
 /**
+ * Merge a Helix seed into the live queue instead of replacing it (audit 02-M1).
+ * `idsAtFetchStart` is the set of ids the queue held when the fetch began.
+ * - A fetched row wins for ids still in the queue.
+ * - A fetched row whose id was in the queue at fetch start but is gone now was
+ *   resolved or withdrawn while the fetch was in flight — the stale snapshot
+ *   must not resurrect it.
+ * - A local row absent from the fetch is kept only when it arrived after the
+ *   fetch started (not in `idsAtFetchStart`, or created at/after
+ *   `fetchStartedAt`); a row that predates the fetch and is absent from
+ *   Twitch's answer is genuinely gone and is dropped.
+ *
+ * Note on the timestamp check below: `row.createdAt >= fetchStartedAt`
+ * compares Twitch's timestamp against the local clock, so clock skew could
+ * make it misfire either way. That is harmless — the `idsAtFetchStart`
+ * id-set check does the real work of deciding what arrived during the
+ * fetch; the timestamp comparison is only a secondary signal.
+ */
+export function mergeUnbanRequests(
+  current: readonly UnbanRequest[],
+  fetched: readonly UnbanRequest[],
+  idsAtFetchStart: ReadonlySet<string>,
+  fetchStartedAt: number,
+): UnbanRequest[] {
+  const currentIds = new Set(current.map((entry) => entry.id));
+  const fetchedIds = new Set(fetched.map((entry) => entry.id));
+  const merged: UnbanRequest[] = [];
+  for (const row of fetched) {
+    if (idsAtFetchStart.has(row.id) && !currentIds.has(row.id)) continue;
+    merged.push(row);
+  }
+  for (const row of current) {
+    if (fetchedIds.has(row.id)) continue;
+    // The id-set check does the real work; the createdAt comparison against
+    // the local clock is only a secondary signal (see the note above).
+    if (!idsAtFetchStart.has(row.id) || row.createdAt >= fetchStartedAt) merged.push(row);
+  }
+  return sortUnbanRequests(merged);
+}
+
+/**
  * One request from a record with the fields Helix Get Unban Requests and the
  * channel.unban_request.create event share. The record's id is the request id
  * the resolve call needs, kept verbatim.

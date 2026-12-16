@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canManageUnbanRequests,
+  mergeUnbanRequests,
   sortUnbanRequests,
   helixPageCursor,
   unbanRequestFromRecord,
@@ -25,6 +26,21 @@ describe("unban request queue model", () => {
     expect(replaced.find((entry) => entry.id === "c")?.text).toBe("updated words");
     expect(withoutUnbanRequest(replaced, "c").map((entry) => entry.id)).toEqual(["a", "b"]);
     expect(withoutUnbanRequest(replaced, "missing")).toHaveLength(3);
+  });
+
+  it("merges a seed instead of replacing: live creates survive, resolved rows stay gone, stale rows drop", () => {
+    const fetchStartedAt = 1_000;
+    const atStart = new Set(["old", "resolved", "gone"]);
+    // "live" was created during the fetch (not in the start set); "resolved" was
+    // removed from the live queue during the fetch but is in the stale snapshot.
+    const current = [request("old", 100), request("gone", 200), request("live", 900)];
+    const fetched = [request("old", 100, "fresher"), request("resolved", 300)];
+    const merged = mergeUnbanRequests(current, fetched, atStart, fetchStartedAt);
+    expect(merged.map((entry) => entry.id)).toEqual(["old", "live"]);
+    expect(merged.find((entry) => entry.id === "old")?.text).toBe("fresher");
+    // A row created at/after the fetch start is preserved even if it was in the start set.
+    const mergedLate = mergeUnbanRequests([request("old", 100), request("late", 1_500)], [request("old", 100)], new Set(["old", "late"]), fetchStartedAt);
+    expect(mergedLate.map((entry) => entry.id)).toEqual(["old", "late"]);
   });
 
   it("reads the manage scope and the resolution note rules", () => {
