@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ASK_SPEAK_FRESH_MS, XAI_CHAT_COMPLETIONS, newAskProfile, type AskChatLine, type AskProfile } from "../src/shared/ask-ai";
 import { ASK_KEY_MISSING, ASK_KEY_REFUSED } from "../src/shared/ask-desk";
 import { CHARACTER_VOICE_MISSING_NOTE } from "../src/shared/character-voice";
-import { AskService, type AskFetchResult, type AskServiceDeps } from "../src/main/ask-service";
+import { AskService, type AskClip, type AskFetchResult, type AskServiceDeps } from "../src/main/ask-service";
 import { expectPrivateMode } from "./expect-mode";
 
 const SECRET = "xai-secret-value-should-not-leak";
@@ -501,6 +501,45 @@ describe("ask desk", () => {
     await box.service.flush();
     expect(box.service.screen().profiles).toHaveLength(1);
   });
+
+  it("carries the freshness deadline into the speech queue, and a queue-side expiry posts the answer to chat and keeps the cooldown", async () => {
+    const batches: { clips: AskClip[]; onDone: () => void }[] = [];
+    const box = await profile(tmp(), { userCooldownMs: 120_000 }, {
+      speech: {
+        speak(clips, onDone) {
+          batches.push({ clips, onDone });
+        },
+      },
+    });
+    const start = Date.parse("2026-06-15T12:00:00.000Z");
+    await box.service.offer(line("ada", "!ask where"));
+    await box.service.flush();
+    // The intro readout is its own batch; finishing it hands the answer batch to the queue.
+    if (batches[0] && !batches[0].clips.some((clip) => clip.expiresAt !== undefined)) {
+      batches[0].onDone();
+      await box.service.flush();
+    }
+    const batch = batches.find((item) => item.clips.some((clip) => clip.expiresAt !== undefined));
+    expect(batch).toBeDefined();
+    if (!batch) return;
+    for (const clip of batch.clips) expect(clip.expiresAt).toBe(start + ASK_SPEAK_FRESH_MS);
+    const last = batch.clips[batch.clips.length - 1];
+    expect(typeof last?.onExpired).toBe("function");
+    for (const clip of batch.clips.slice(0, -1)) expect(clip.onExpired).toBeUndefined();
+    expect(box.posts).toEqual([]);
+    // The shared queue held the clips past the deadline: it drops them and calls back instead of speaking.
+    box.at(start + ASK_SPEAK_FRESH_MS + 1_000);
+    last?.onExpired?.();
+    batch.onDone();
+    await box.service.flush();
+    expect(box.posts).toEqual(["The dragon is east."]);
+    const calls = box.calls.length;
+    await box.service.offer(line("ada", "!ask again"));
+    await box.service.flush();
+    expect(box.calls).toHaveLength(calls);
+    await box.service.offer(line("cy", "!ask next"));
+    await box.service.flush();
+    expect(box.calls).toHaveLength(calls + 1);  });
 
   it("says no key is saved when a question is asked without one", async () => {
     const box = harness(tmp(), {

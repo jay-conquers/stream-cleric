@@ -21,6 +21,10 @@ export interface SpokenLine {
     cardX: number;
     cardY: number;
     onDone?: () => void;
+    /** Ask freshness deadline (04-M1). The line is not spoken after this time. Absent means it never expires. */
+    expiresAt?: number;
+    /** Called once, on the answer's last clip, when a clip is dropped for passing expiresAt. */
+    onExpired?: () => void;
   } & Partial<AskCharacterSetting>;
   /** Spoken with the alert that already holds the playback lock. The speech card stays hidden. */
   withAlert?: boolean;
@@ -159,6 +163,15 @@ export class BuiltinQueue {
     if (!this.current) return;
     this.stats.skipped += 1;
     this.note("skipped", this.current.platform, this.current.user, this.current.text);
+    this.current = null;
+    this.pump();
+  }
+
+  /** Drop the current line without playing it: an Ask line that passed its freshness deadline while queued. */
+  expireCurrent(): void {
+    if (!this.current) return;
+    this.stats.expired += 1;
+    this.note("expired", this.current.platform, this.current.user, this.current.text);
     this.current = null;
     this.pump();
   }

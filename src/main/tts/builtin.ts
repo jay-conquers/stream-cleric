@@ -336,7 +336,33 @@ export class BuiltinSpeech {
   private prefetchNext(): void {
     const next = this.queue.next();
     if (!next || next.id === this.speakingId) return;
+    // An already-stale Ask line is dropped when it becomes current; do not spend the prepare slot on it.
+    if (this.expired(next)) return;
     void this.prepare(next);
+  }
+
+  /** Only Ask lines carry a deadline. Every other line never expires this way. */
+  private expired(line: SpokenLine): boolean {
+    return line.ask?.expiresAt !== undefined && this.now() > line.ask.expiresAt;
+  }
+
+  /**
+   * A stale Ask line is not spoken (04-M1). The answer's onExpired hands it back
+   * to the Ask service, whose fallback posts it to chat as text; the normal
+   * completion callbacks still fire so the Ask pump is freed for the next answer.
+   */
+  private expire(line: SpokenLine): void {
+    const onExpired = line.ask?.onExpired;
+    const notify = line.ask?.onDone;
+    const done = line.onDone;
+    this.preparing.delete(line.id);
+    this.readyToPrefetch = false;
+    this.speakingId = "";
+    this.queue.expireCurrent();
+    onExpired?.();
+    notify?.();
+    done?.();
+    this.kick();
   }
 
   private async build(line: SpokenLine): Promise<PreparedLine> {
@@ -384,9 +410,19 @@ export class BuiltinSpeech {
   }
 
   private async speak(line: SpokenLine): Promise<void> {
+    // Freshness is judged when the line is dequeued, not when it was handed over (04-M1).
+    if (this.expired(line)) {
+      this.expire(line);
+      return;
+    }
     const prepared = await this.prepare(line);
     if (this.speakingId !== line.id) {
       this.dropStarting();
+      return;
+    }
+    // Synthesis or a character conversion can itself run past the deadline.
+    if (this.expired(line)) {
+      this.expire(line);
       return;
     }
     if (!prepared.ok) {
@@ -402,6 +438,12 @@ export class BuiltinSpeech {
       if (this.speakingId !== line.id) {
         this.lock.release();
         this.dropStarting();
+        return;
+      }
+      // The wait behind an alert can itself carry the line past its deadline.
+      if (this.expired(line)) {
+        this.lock.release();
+        this.expire(line);
         return;
       }
       this.speechLockHeld = true;
