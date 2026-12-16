@@ -367,13 +367,14 @@ export function eventFromHypeBegin(body: unknown, now = Date.now()): StreamEvent
 }
 
 /** Facts from channel.hype_train.progress version 2. A record alert is decided by the caller. */
-export function hypeProgress(body: unknown): { id: string; level: number } | null {
+export function hypeProgress(body: unknown): { id: string; level: number; allTimeHighLevel?: number } | null {
   const event = eventBody(body);
   if (!event) return null;
   const id = sanitizeEventText(event.id, 80);
   const level = positive(event.level);
   if (!id || level == null || level < 1) return null;
-  return { id, level };
+  const high = positive(event.all_time_high_level);
+  return high == null ? { id, level } : { id, level, allTimeHighLevel: high };
 }
 
 /** One new all-time-high level. `all_time_high_level` is the level that set the record. */

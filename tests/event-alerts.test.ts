@@ -327,6 +327,23 @@ describe("new twitch events", () => {
     expect(fillAlertTemplate("Level {all_time_high_level}.", record.record!)).toBe("Level 3.");
   });
 
+  it("seeds the record from a mid-flight progress payload that carries the all-time high", () => {
+    expect(hypeProgress({ id: "train-9", level: 3, all_time_high_level: 2 })).toEqual({ id: "train-9", level: 3, allTimeHighLevel: 2 });
+    const joined = hypeProgress({ id: "train-9", level: 3, all_time_high_level: 2 })!;
+    const noted = noteHypeProgress([], joined.id, joined.level, Date.now(), joined.allTimeHighLevel ?? null);
+    expect(noted.record?.kind).toBe("hype-train-record");
+    expect(hypeTrainView(noted.trains, "train-9")).toEqual({ id: "train-9", level: 3, allTimeHigh: 2, record: true });
+    const below = hypeProgress({ id: "train-10", level: 2, all_time_high_level: 3 })!;
+    const quiet = noteHypeProgress([], below.id, below.level, Date.now(), below.allTimeHighLevel ?? null);
+    expect(quiet.record).toBeNull();
+    expect(hypeTrainView(quiet.trains, "train-10")).toEqual({ id: "train-10", level: 2, allTimeHigh: 3, record: false });
+    // A begin's high, once known, is not overwritten by a later progress payload.
+    const begin = eventFromHypeBegin({ id: "train-11", broadcaster_user_login: "example", level: 1, all_time_high_level: 4 });
+    const started = noteHypeBegin([], begin!);
+    const progressed = noteHypeProgress(started.trains, "train-11", 2, Date.now(), 1);
+    expect(hypeTrainView(progressed.trains, "train-11")?.allTimeHigh).toBe(4);
+  });
+
   it("builds the dashboard hype train view and forgets the train when it ends", () => {
     const begin = eventFromHypeBegin({ id: "train-1", broadcaster_user_login: "example", level: 1, all_time_high_level: 2 });
     const started = noteHypeBegin([], begin!);

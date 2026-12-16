@@ -16,13 +16,13 @@ import {
   unbanRequestFromCreate,
   unbanResolutionFromEvent,
 } from "../../shared/parsers/eventsub-events";
-import { BITS_READ_SCOPE, CHARITY_SCOPE, GOALS_SCOPE, HYPE_TRAIN_SCOPE, MODERATE_READ_SCOPES } from "../../shared/scopes";
+import { BITS_READ_SCOPE, CHARITY_SCOPE, GOALS_SCOPE, HYPE_TRAIN_SCOPE, MODERATE_READ_SCOPES, UNBAN_REQUESTS_READ_SCOPE, WARNINGS_READ_SCOPE } from "../../shared/scopes";
 import type { AlertSubscriptions } from "../../shared/alerts";
 import { eventFromCharity, eventFromGoalBegin, eventFromGoalEnd, eventFromHypeBegin, hypeProgress, type StreamEvent } from "../../shared/stream-event";
 import { hypeTrainView, noteHypeBegin, noteHypeEnd, noteHypeProgress, type HypeTrainState, type HypeTrainView } from "../../shared/hype-train";
 import { redactError } from "../../shared/redact";
 import type { ChatMessage, ModAction } from "../../shared/types";
-import type { UnbanRequest } from "../../shared/unban-requests";
+import { UNBAN_REQUESTS_MANAGE_SCOPE, type UnbanRequest } from "../../shared/unban-requests";
 import { SHIELD_MODE_MANAGE_SCOPE, SHIELD_MODE_READ_SCOPE } from "../../shared/chat-settings";
 import { EventSubSocket } from "./eventsub-socket";
 
@@ -97,7 +97,7 @@ export class NoticeSocket {
 
   private emitHypeTrain(): void {
     const view = hypeTrainView(this.hypeTrains, this.hypeCurrent);
-    const key = view ? `${view.id}:${view.level}:${view.record}` : "";
+    const key = view ? `${view.id}:${view.level}:${view.record}:${view.allTimeHigh}` : "";
     if (key === this.lastHypeKey) return;
     this.lastHypeKey = key;
     this.deps.onHypeTrain?.(view);
@@ -116,6 +116,13 @@ export class NoticeSocket {
   retarget(): void {
     const next = this.deps.channel();
     if (next === this.channelKey && !this.socket.isStopped()) return;
+    if (next !== this.channelKey) {
+      // The old channel's train is not the new channel's: clear it the way
+      // stop() clears the current train, and publish the cleared state.
+      this.hypeTrains = [];
+      this.hypeCurrent = null;
+      this.emitHypeTrain();
+    }
     this.channelKey = next;
     if (this.socket.isStopped()) return;
     this.socket.open(TWITCH_EVENTSUB_URL);
@@ -210,7 +217,7 @@ export class NoticeSocket {
     if (type === "channel.hype_train.progress") {
       const progress = hypeProgress(body);
       if (!progress) return;
-      const noted = noteHypeProgress(this.hypeTrains, progress.id, progress.level);
+      const noted = noteHypeProgress(this.hypeTrains, progress.id, progress.level, Date.now(), progress.allTimeHighLevel ?? null);
       this.hypeTrains = noted.trains;
       if (!this.hypeCurrent) this.hypeCurrent = progress.id;
       this.emitHypeTrain();
@@ -276,6 +283,10 @@ export class NoticeSocket {
     if (missing.length > 0) {
       this.deps.onScopeProblem(`Log in again to grant ${missing.join("; ")}. Chat keeps working until you do.`);
     }
+    // Each topic is gated on the scope(s) it genuinely needs, so a token
+    // missing one scope degrades only its own feature. channel.moderate v2
+    // is the exception: Twitch rejects it unless every moderator read scope
+    // is present (see scopes.ts).
     if (missingMod.length === 0) {
       await this.trySubscribe(
         "channel.moderate",
@@ -284,39 +295,49 @@ export class NoticeSocket {
         sessionId,
         "Log in again to grant moderator read scopes. The private mod log needs them.",
       );
-      // Warnings ride the same read scopes. channel.moderate also carries a
-      // warn action; the mod log dedupes the two reports of one warning.
-      // Acknowledgements arrive only on their own topic.
+    } else {
+      this.deps.log.info("eventsub topic skipped: missing scopes", { type: "channel.moderate", feature: "private mod log", missingScopes: missingMod.join(", ") });
+    }
+    // Warnings need only moderator:read:warnings. channel.moderate also
+    // carries a warn action; the mod log dedupes the two reports of one
+    // warning. Acknowledgements arrive only on their own topic.
+    if (granted.has(WARNINGS_READ_SCOPE)) {
       await this.trySubscribe(
         "channel.warning.send",
         "1",
         { broadcaster_user_id: broadcasterId, moderator_user_id: auth.userId },
         sessionId,
-        "Log in again to grant moderator read scopes. The private mod log needs them.",
+        "Log in again to grant moderator:read:warnings. The private mod log needs it for warnings.",
       );
       await this.trySubscribe(
         "channel.warning.acknowledge",
         "1",
         { broadcaster_user_id: broadcasterId, moderator_user_id: auth.userId },
         sessionId,
-        "Log in again to grant moderator read scopes. The private mod log needs them.",
+        "Log in again to grant moderator:read:warnings. The private mod log needs it for warnings.",
       );
-      // Unban requests ride the same read scopes (the read or the manage
-      // unban-requests scope satisfies both topics).
+    } else {
+      this.deps.log.info("eventsub topic skipped: missing scope", { type: "channel.warning.send", feature: "warning notices", missingScope: WARNINGS_READ_SCOPE });
+    }
+    // Unban requests: the read or the manage unban-requests scope satisfies
+    // both topics (the same pair the Helix queue seed in runtime-core accepts).
+    if (granted.has(UNBAN_REQUESTS_READ_SCOPE) || granted.has(UNBAN_REQUESTS_MANAGE_SCOPE)) {
       await this.trySubscribe(
         "channel.unban_request.create",
         "1",
         { broadcaster_user_id: broadcasterId, moderator_user_id: auth.userId },
         sessionId,
-        "Log in again to grant moderator read scopes. The private mod log needs them.",
+        "Log in again to grant moderator:read:unban_requests. The unban request queue needs it.",
       );
       await this.trySubscribe(
         "channel.unban_request.resolve",
         "1",
         { broadcaster_user_id: broadcasterId, moderator_user_id: auth.userId },
         sessionId,
-        "Log in again to grant moderator read scopes. The private mod log needs them.",
+        "Log in again to grant moderator:read:unban_requests. The unban request queue needs it.",
       );
+    } else {
+      this.deps.log.info("eventsub topic skipped: missing scope", { type: "channel.unban_request.create", feature: "unban request queue", missingScope: UNBAN_REQUESTS_READ_SCOPE });
     }
     if (granted.has("user:read:chat")) {
       await this.trySubscribe(

@@ -23,6 +23,12 @@ export const MODERATE_READ_SCOPES = [
   "moderator:read:vips",
 ] as const;
 
+/** channel.warning.send / channel.warning.acknowledge need only this one read scope. */
+export const WARNINGS_READ_SCOPE = MODERATE_READ_SCOPES[5];
+
+/** The channel.unban_request topics are satisfied by this read scope or the manage one below. */
+export const UNBAN_REQUESTS_READ_SCOPE = MODERATE_READ_SCOPES[2];
+
 /** Taking action from the desk, not only reading channel.moderate. */
 export const MODERATE_MANAGE_SCOPES = [
   "moderator:manage:chat_messages",
