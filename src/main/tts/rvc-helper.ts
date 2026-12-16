@@ -168,7 +168,13 @@ export async function sweepLeftoverRvcWavs(dir = os.tmpdir(), olderThanMs = 60_0
   }
 }
 
-/** True when `file` is `root` or a real path inside it. A symlink that leaves `root` is false. */
+/**
+ * True when `file` is `root` or a real path inside it.
+ * A symlink at `file` itself is false, even when its target stays inside.
+ * A missing file is judged from the real path of the directory that does exist,
+ * so a temp folder reached through a symlink (macOS `/var` → `/private/var`)
+ * still accepts the output wav that conversion has not written yet.
+ */
 export function pathIsInside(root: string, file: string): boolean {
   if (!root || !file || file.includes("\0") || root.includes("\0")) return false;
   let base: string;
@@ -177,18 +183,34 @@ export function pathIsInside(root: string, file: string): boolean {
   } catch {
     return false;
   }
-  const resolved = path.resolve(file);
-  let target = resolved;
-  try {
-    if (fs.existsSync(resolved)) {
-      if (fs.lstatSync(resolved).isSymbolicLink()) return false;
-      target = fs.realpathSync(resolved);
-    }
-  } catch {
-    return false;
-  }
+  const target = canonicalPath(file);
+  if (!target) return false;
   const rel = path.relative(base, target);
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+/** The real path of `file`, or of the directory that exists plus the names still missing. */
+function canonicalPath(file: string): string | null {
+  const resolved = path.resolve(file);
+  try {
+    if (fs.existsSync(resolved)) {
+      if (fs.lstatSync(resolved).isSymbolicLink()) return null;
+      return fs.realpathSync(resolved);
+    }
+    const missing: string[] = [];
+    let current = resolved;
+    while (!fs.existsSync(current)) {
+      const parent = path.dirname(current);
+      if (parent === current) return null;
+      missing.push(path.basename(current));
+      current = parent;
+    }
+    let located = fs.realpathSync(current);
+    for (const name of missing.reverse()) located = path.join(located, name);
+    return located;
+  } catch {
+    return null;
+  }
 }
 
 export class RvcHelper {

@@ -52,6 +52,14 @@ describe("character voice helper", () => {
     expect(pathIsInside(root, path.join(root, "..", "outside.txt"))).toBe(false);
     fs.symlinkSync(outside, path.join(root, "link.pth"));
     expect(pathIsInside(root, path.join(root, "link.pth"))).toBe(false);
+    const real = path.join(dir, "real-tmp");
+    const link = path.join(dir, "link-tmp");
+    fs.mkdirSync(real);
+    fs.symlinkSync(real, link);
+    const missing = path.join(link, "stream-cleric-rvc-out-1-2-3.wav");
+    expect(pathIsInside(link, missing)).toBe(true);
+    expect(pathIsInside(real, missing)).toBe(true);
+    expect(pathIsInside(link, path.join(dir, "nope.wav"))).toBe(false);
   });
 
   it("serializes requests, restarts once, then backs off", async () => {
