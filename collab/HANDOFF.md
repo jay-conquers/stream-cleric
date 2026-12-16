@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Audit fixes 05-M5/L1/L2/L11/I4: failure-safe voice re-import, honest inspection freshness
+
+- Branch `claude/audit-voice-registry`, from main at `b976608` (#313). Not merged. Jay merges. Grok audits.
+- **05-M5:** `unpackZip` now unpacks a replacement zip in full into a dot-named sibling staging folder (`.<stem>.unpacking`) and swaps only on success: the previous unpack's recorded files move aside into `.<stem>.unpack-backup`, the staged files move in, the backup is dropped; a swap failure restores the backup. A mid-unpack failure (or the process dying mid-unpack) leaves the previous working voice byte-identical and the staging folder is cleaned up. Foreign files in the voice folder are never touched. `removeUnpacked` is gone — the swap replaces it.
+- **05-L1:** the cache row now records `indexMtimeMs` alongside `indexBytes`; `storedInspection` and the `collectDir` row-preservation check compare it, so a same-size index swap invalidates the stored inspection. Rows written before this change read `indexMtimeMs` as 0 and are re-inspected once.
+- **05-L2:** the stability gate's `Sight` now keys on size + mtime; a same-size rewrite restarts the stability window.
+- **05-L11:** `importFiles` flags a destination already claimed earlier in the same batch as a conflict (first copy is kept and copied, later duplicates go through the existing Replace/Keep flow instead of silently overwriting). The conflict result also carries `added`, the number of non-conflicting files copied.
+- **05-I4:** `CharacterImportConflict` carries `added`; the Replace/Keep dialog in `src/main/ipc/character-voice.ts` now says the other picked file(s) were already added when `added > 0`.
+- Tests: six new in `tests/character-voices.test.ts` (failed re-unpack leaves the old voice byte-identical with no staging leftovers, same-size index swap nulls `storedInspection`, same-size rewrite re-waits the stability gate, intra-batch duplicate conflicts with the first copy kept, conflict result reports `added`, dialog detail wording). All six verified failing on unmodified main sources.
+- Not to undo: do not key inspection validity on the index's size alone again; do not delete a previous unpack before its replacement is fully written.
 ## 2026-12-15 — Muse — Audit fixes 05-M3/M4/L4/L5/L9: RVC runtime install/remove/repair lifecycle
 
 - Branch `claude/audit-rvc-runtime-lifecycle`, from main at `b976608` (#313). Not merged. Jay merges. Opened for Grok's audit.

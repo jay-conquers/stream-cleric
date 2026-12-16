@@ -225,6 +225,49 @@ describe("character voice folder", () => {
     voices.registry.stop();
   });
 
+  it("keeps the previous working voice when a re-unpack fails midway", async () => {
+    const clock = new FakeClock();
+    const voices = makeVoices(clock, new FakeWatch());
+    const root = voices.folder;
+    const pthV1 = storedZip([{ name: "archive/data.pkl", data: Buffer.alloc(1100, 3) }]);
+    const pthV2 = storedZip([{ name: "archive/data.pkl", data: Buffer.alloc(1100, 4) }]);
+    const zipPath = path.join(root, "gamma.zip");
+    fs.writeFileSync(
+      zipPath,
+      storedZip([
+        { name: "model.pth", data: pthV1 },
+        { name: "extra.txt", data: Buffer.from("first note") },
+      ]),
+    );
+    age(zipPath, clock.now - 10_000);
+    voices.registry.start();
+    const dest = path.join(root, "gamma");
+    expect(fs.readFileSync(path.join(dest, "model.pth")).equals(pthV1)).toBe(true);
+    const markerBefore = fs.readFileSync(path.join(dest, ".stream-cleric-unpacked.json"), "utf8");
+    // The replacement's second entry is deflate garbage: listing and the
+    // size checks pass, but reading the member fails after the first entry
+    // has already been read — the midway failure that used to strand the
+    // folder with the old voice deleted and the new one half-written.
+    fs.writeFileSync(
+      zipPath,
+      storedZip([
+        { name: "model.pth", data: pthV2 },
+        { name: "extra.txt", data: Buffer.alloc(64, 0xff), uncompressed: 100, method: 8 },
+      ]),
+    );
+    age(zipPath, clock.now - 5_000);
+    await voices.registry.rescan();
+    clock.advance(2_000);
+    const listed = voices.registry.view();
+    expect(listed.lastNote).toBe("That archive is too large.");
+    expect(fs.readFileSync(path.join(dest, "model.pth")).equals(pthV1)).toBe(true);
+    expect(fs.readFileSync(path.join(dest, "extra.txt"), "utf8")).toBe("first note");
+    expect(fs.readFileSync(path.join(dest, ".stream-cleric-unpacked.json"), "utf8")).toBe(markerBefore);
+    expect(fs.readdirSync(root).filter((name) => name.includes("unpack"))).toEqual([]);
+    expect(listed.voices.map((voice) => voice.id)).toContain("gamma/model");
+    voices.registry.stop();
+  });
+
   it("deletes nothing from a folder an older unpack left behind", async () => {
     const voices = makeVoices();
     const root = voices.folder;
@@ -315,6 +358,82 @@ describe("character voice folder", () => {
     expect(voices.registry.view().voices.map((voice) => voice.id)).toContain("Robot");
     expect((await voices.registry.importFiles([other], true)).ok).toBe(true);
     expect(fs.readFileSync(path.join(voices.folder, "Narrator.pth")).equals(bytes)).toBe(true);
+  });
+
+  it("treats a same-size index swap as a new file the inspection never saw", async () => {
+    const voices = makeVoices();
+    const pth = path.join(voices.folder, "alpha.pth");
+    const index = path.join(voices.folder, "alpha.index");
+    writeModel(pth);
+    fs.writeFileSync(index, Buffer.alloc(32, 2));
+    age(pth);
+    age(index);
+    await voices.registry.rescan();
+    voices.registry.noteInspection("alpha", { sr: 48_000, version: "v2", f0: true, indexOk: true });
+    expect(voices.registry.storedInspection("alpha")).toEqual({ sr: 48_000, version: "v2", f0: true, indexOk: true });
+    // Same byte size, different index, newer mtime: the stored inspection
+    // was taken against the old index and must stop reading as current.
+    const inspectedMtime = fs.statSync(index).mtimeMs;
+    fs.writeFileSync(index, Buffer.alloc(32, 9));
+    expect(fs.statSync(index).mtimeMs).not.toBe(inspectedMtime);
+    expect(voices.registry.storedInspection("alpha")).toBeNull();
+    const cache = JSON.parse(fs.readFileSync(voices.cache, "utf8")) as { voices: Record<string, { indexMtimeMs?: number }> };
+    expect(cache.voices.alpha?.indexMtimeMs).toBe(inspectedMtime);
+  });
+
+  it("waits again when a file is rewritten at the same size", async () => {
+    const clock = new FakeClock();
+    const voices = makeVoices(clock, new FakeWatch());
+    const file = path.join(voices.folder, "alpha.pth");
+    writeModel(file);
+    age(file, clock.now - 500);
+    await voices.registry.rescan();
+    expect(voices.registry.view().voices).toEqual([]);
+    // A same-size rewrite (a re-exported model) bumps only the mtime. The
+    // stability gate used to compare sizes alone and list it mid-write.
+    fs.writeFileSync(file, storedZip([{ name: "archive/data.pkl", data: Buffer.alloc(1100, 2) }]));
+    expect(fs.statSync(file).size).toBe(modelBytes().length);
+    age(file, clock.now);
+    clock.advance(2_000);
+    await voices.registry.rescan();
+    expect(voices.registry.view().voices).toEqual([]);
+    clock.advance(2_000);
+    await voices.registry.rescan();
+    expect(voices.registry.view().voices.map((voice) => voice.id)).toEqual(["alpha"]);
+  });
+
+  it("flags two same-named files inside one import batch instead of overwriting", async () => {
+    const voices = makeVoices();
+    const dirA = path.join(voices.dir, "a");
+    const dirB = path.join(voices.dir, "b");
+    fs.mkdirSync(dirA);
+    fs.mkdirSync(dirB);
+    const first = path.join(dirA, "Narrator.pth");
+    const second = path.join(dirB, "Narrator.pth");
+    writeModel(first);
+    const otherBytes = storedZip([{ name: "archive/data.pkl", data: Buffer.alloc(1100, 2) }]);
+    fs.writeFileSync(second, otherBytes);
+    const result = await voices.registry.importFiles([first, second]);
+    expect(result).toMatchObject({ ok: false, conflicts: ["Narrator.pth"], added: 1 });
+    expect(fs.readFileSync(path.join(voices.folder, "Narrator.pth")).equals(modelBytes())).toBe(true);
+    expect((await voices.registry.importFiles([first, second], true)).ok).toBe(true);
+    expect(fs.readFileSync(path.join(voices.folder, "Narrator.pth")).equals(otherBytes)).toBe(true);
+  });
+
+  it("reports how many new files a conflicting import still added", async () => {
+    const voices = makeVoices();
+    const first = path.join(voices.dir, "Narrator.pth");
+    writeModel(first);
+    expect((await voices.registry.importFiles([first])).ok).toBe(true);
+    const otherDir = path.join(voices.dir, "other");
+    fs.mkdirSync(otherDir);
+    const other = path.join(otherDir, "Narrator.pth");
+    const robot = path.join(otherDir, "Robot.pth");
+    writeModel(other);
+    writeModel(robot);
+    const mixed = await voices.registry.importFiles([other, robot]);
+    expect(mixed).toMatchObject({ ok: false, conflicts: ["Narrator.pth"], added: 1 });
+    expect(voices.registry.view().voices.map((voice) => voice.id)).toContain("Robot");
   });
 
   it("does not spawn a process to scan", async () => {
@@ -499,6 +618,35 @@ describe("character voice channel", () => {
     expect(replaced).toEqual(["/tmp/Narrator.pth"]);
   });
 
+  it("says the other picked files were already added in the keep-existing prompt", async () => {
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>();
+    let prompt: { message?: string; detail?: string } = {};
+    const deps = {
+      ipc: { handle: (channel: string, fn: (event: unknown, ...args: unknown[]) => Promise<unknown>) => handlers.set(channel, fn) },
+      dialog: {
+        showOpenDialog: async () => ({ canceled: false, filePaths: ["/tmp/Narrator.pth", "/tmp/Robot.pth"] }),
+        showMessageBox: async (options: { message?: string; detail?: string }) => {
+          prompt = options;
+          return { response: 1 };
+        },
+      },
+      shell: { openPath: async () => "" },
+      runtime: {
+        characterVoices: async () => ({ characters: { folder: "/voices" } }),
+        importCharacterVoices: async () => {
+          throw new CharacterImportConflict(["Narrator.pth"], 1);
+        },
+      },
+    } as unknown as WindowIpc;
+    registerCharacterVoiceIpc(deps);
+    const handler = handlers.get("app:character-voice");
+    if (!handler) throw new Error("handler missing");
+    await handler({}, "import");
+    expect(prompt.message).toBe("Replace the voice file already in the folder?");
+    expect(prompt.detail).toContain("Narrator.pth");
+    expect(prompt.detail).toContain("The other file you picked was already added.");
+  });
+
   it("previews a voice id and a pitch, and refuses a path", async () => {
     const calls: string[] = [];
     const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>();
@@ -558,7 +706,7 @@ function age(file: string, when = Date.now() - 10_000): void {
   fs.utimesSync(file, stamp, stamp);
 }
 
-function storedZip(entries: { name: string; data: Buffer; uncompressed?: number; external?: number }[]): Buffer {
+function storedZip(entries: { name: string; data: Buffer; uncompressed?: number; external?: number; method?: number }[]): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
@@ -569,6 +717,7 @@ function storedZip(entries: { name: string; data: Buffer; uncompressed?: number;
     const header = Buffer.alloc(30 + name.length);
     header.writeUInt32LE(0x04034b50, 0);
     header.writeUInt16LE(20, 4);
+    header.writeUInt16LE(entry.method ?? 0, 8);
     header.writeUInt32LE(crc, 14);
     header.writeUInt32LE(entry.data.length, 18);
     header.writeUInt32LE(uncompressed, 22);
@@ -580,6 +729,7 @@ function storedZip(entries: { name: string; data: Buffer; uncompressed?: number;
     central.writeUInt32LE(0x02014b50, 0);
     central.writeUInt16LE(20, 4);
     central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(entry.method ?? 0, 10);
     central.writeUInt32LE(crc, 16);
     central.writeUInt32LE(entry.data.length, 20);
     central.writeUInt32LE(uncompressed, 24);

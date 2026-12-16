@@ -45,7 +45,12 @@ export function registerCharacterVoiceIpc(deps: WindowIpc): void {
           defaultId: 1,
           cancelId: 1,
           message: "Replace the voice file already in the folder?",
-          detail: err.conflicts.join("\n"),
+          // Keeping the existing file does not undo the rest of the pick:
+          // the non-conflicting files were already copied, so say so.
+          detail:
+            err.added > 0
+              ? `${err.conflicts.join("\n")}\n\n${err.added === 1 ? "The other file you picked was" : "The other files you picked were"} already added.`
+              : err.conflicts.join("\n"),
         });
         if (answer.response !== 0) return runtime.characterVoices("list");
         const names = new Set(err.conflicts);

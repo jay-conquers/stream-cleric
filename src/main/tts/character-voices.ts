@@ -38,11 +38,14 @@ const UNPACK_MARKER = ".stream-cleric-unpacked.json";
 /** The import found files that are already in the folder. New files are already copied. */
 export class CharacterImportConflict extends Error {
   readonly conflicts: readonly string[];
+  /** How many non-conflicting files from the same pick were already copied. */
+  readonly added: number;
 
-  constructor(conflicts: readonly string[]) {
+  constructor(conflicts: readonly string[], added = 0) {
     super("A voice file with that name is already in the folder.");
     this.name = "CharacterImportConflict";
     this.conflicts = conflicts;
+    this.added = added;
   }
 }
 const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
@@ -57,6 +60,7 @@ export interface CharacterVoiceHost {
 
 interface Sight {
   size: number;
+  mtimeMs: number;
   since: number;
 }
 
@@ -71,6 +75,7 @@ interface CacheRow {
   bytes: number;
   mtimeMs: number;
   indexBytes: number;
+  indexMtimeMs: number;
   status: "needs-setup" | "unsafe";
   note: string;
   sr?: number;
@@ -173,7 +178,7 @@ export class CharacterVoices {
   /**
    * The helper inspection already stored for one voice, when the files on
    * disk still match the cache row it was stored against (model size and
-   * mtime, index size). Null when the helper has to look again: no stored
+   * mtime, index size and mtime). Null when the helper has to look again: no stored
    * inspection, or the model or index changed since it was taken.
    */
   storedInspection(id: string): { sr: number; version: "v1" | "v2"; f0: boolean; indexOk: boolean } | null {
@@ -201,7 +206,7 @@ export class CharacterVoices {
       } catch {
         return null;
       }
-      if (index.size !== row.indexBytes) return null;
+      if (index.size !== row.indexBytes || index.mtimeMs !== row.indexMtimeMs) return null;
     } else if (row.indexBytes !== 0) {
       return null;
     }
@@ -247,23 +252,36 @@ export class CharacterVoices {
    * A bad file copies nothing. New names are copied before a same-name file is
    * reported, so the caller can ask only about the names that already exist.
    */
-  importFiles(sources: readonly string[], replace = false): Promise<{ ok: true } | { ok: false; error: string; conflicts?: string[] }> {
+  importFiles(
+    sources: readonly string[],
+    replace = false,
+  ): Promise<{ ok: true } | { ok: false; error: string; conflicts?: string[]; added?: number }> {
     const folder = this.ensureFolder();
-    const planned: { source: string; dest: string }[] = [];
+    const planned: { source: string; dest: string; duplicate: boolean; taken: boolean }[] = [];
     const conflicts: string[] = [];
+    const seen = new Set<string>();
     for (const source of sources) {
       const checked = this.checkImport(folder, source);
       if (!checked.ok) return Promise.resolve(checked);
-      if (fs.existsSync(checked.dest)) conflicts.push(path.basename(checked.dest));
-      planned.push(checked);
+      // A name counts as taken when it is already in the folder OR an
+      // earlier file in this same pick is headed for the same destination:
+      // without that, the later copy silently overwrote the earlier one
+      // and never went through the same-name question.
+      const duplicate = seen.has(checked.dest);
+      seen.add(checked.dest);
+      const taken = fs.existsSync(checked.dest);
+      if ((taken || duplicate) && !conflicts.includes(path.basename(checked.dest))) {
+        conflicts.push(path.basename(checked.dest));
+      }
+      planned.push({ ...checked, duplicate, taken });
     }
-    const copying = replace ? planned : planned.filter((item) => !conflicts.includes(path.basename(item.dest)));
+    const copying = replace ? planned : planned.filter((item) => !item.duplicate && !item.taken);
     for (const item of copying) {
       const partial = `${item.dest}.part`;
       fs.copyFileSync(item.source, partial);
       fs.renameSync(partial, item.dest);
       const copied = fs.statSync(item.dest);
-      this.sights.set(item.dest, { size: copied.size, since: this.now() - CHARACTER_STABLE_MS });
+      this.sights.set(item.dest, { size: copied.size, mtimeMs: copied.mtimeMs, since: this.now() - CHARACTER_STABLE_MS });
     }
     if (copying.length > 0) this.sync(true);
     if (conflicts.length > 0 && !replace) {
@@ -271,6 +289,7 @@ export class CharacterVoices {
         ok: false,
         error: "A voice file with that name is already in the folder.",
         conflicts,
+        added: copying.length,
       });
     }
     return Promise.resolve({ ok: true as const });
@@ -393,11 +412,18 @@ export class CharacterVoices {
         bytes: pth.size,
         mtimeMs: pth.mtimeMs,
         indexBytes: index?.size ?? 0,
+        indexMtimeMs: index?.mtimeMs ?? 0,
         status: row.status === "unsafe" ? "unsafe" : "needs-setup",
         note: row.note,
       };
       const prior = previous?.voices[id];
-      if (prior && prior.bytes === stored.bytes && prior.mtimeMs === stored.mtimeMs && prior.indexBytes === stored.indexBytes) {
+      if (
+        prior &&
+        prior.bytes === stored.bytes &&
+        prior.mtimeMs === stored.mtimeMs &&
+        prior.indexBytes === stored.indexBytes &&
+        prior.indexMtimeMs === stored.indexMtimeMs
+      ) {
         if (typeof prior.sr === "number") stored.sr = prior.sr;
         if (prior.version === "v1" || prior.version === "v2") stored.version = prior.version;
         if (typeof prior.f0 === "boolean") stored.f0 = prior.f0;
@@ -475,11 +501,12 @@ export class CharacterVoices {
   private stability(abs: string, size: number, mtimeMs: number): "stable" | "wait" {
     const now = this.now();
     const prev = this.sights.get(abs);
-    if (!prev || prev.size !== size) {
+    if (!prev || prev.size !== size || prev.mtimeMs !== mtimeMs) {
       // A file that has already sat still is listed on the first look.
-      // A size change, including the first look at a file that was just written, waits.
+      // A size or mtime change, including the first look at a file that was
+      // just written, waits: a same-size rewrite is still a rewrite.
       const settled = !prev && now - mtimeMs >= CHARACTER_STABLE_MS;
-      this.sights.set(abs, { size, since: settled ? now - CHARACTER_STABLE_MS : now });
+      this.sights.set(abs, { size, mtimeMs, since: settled ? now - CHARACTER_STABLE_MS : now });
       return settled ? "stable" : "wait";
     }
     if (now - prev.since >= CHARACTER_STABLE_MS) return "stable";
@@ -522,67 +549,140 @@ export class CharacterVoices {
       if (entry.uncompressed > maxOut || entry.compressed > maxOut) return { note: "That archive is too large." };
       planned.push({ entry, dest: child, maxOut });
     }
-    // Only the files the previous unpack recorded are removed. Anything
-    // else in the folder — including everything, when an older marker
-    // names no files — is the user's and stays.
-    if (previous) this.removeUnpacked(dest, markerPath, previous.files);
-    fs.mkdirSync(dest, { recursive: true });
+    // The replacement is unpacked in full into a sibling staging folder
+    // first. The previous unpack stays exactly where it is until every new
+    // file is safely written, so a failure mid-unpack (or the process dying
+    // mid-unpack) leaves the working voice untouched. The staging and
+    // backup folders are dot-named, so the scanner never lists them.
+    const staging = path.join(folder, `.${stem}.unpacking`);
+    const backup = path.join(folder, `.${stem}.unpack-backup`);
+    for (const scratch of [staging, backup]) {
+      try {
+        fs.rmSync(scratch, { recursive: true, force: true });
+      } catch {
+        // A leftover from a dead run; the writes below fail safe if it stays.
+      }
+    }
     const written: string[] = [];
     try {
       for (const item of planned) {
         const read = readZipMember(zip.abs, item.entry, item.maxOut);
         if (!read.ok) throw new Error(read.error);
-        fs.mkdirSync(path.dirname(item.dest), { recursive: true });
-        fs.writeFileSync(item.dest, read.bytes);
-        written.push(item.dest);
-        this.sights.set(item.dest, { size: read.bytes.length, since: this.now() - CHARACTER_STABLE_MS });
+        const staged = path.join(staging, path.relative(dest, item.dest));
+        fs.mkdirSync(path.dirname(staged), { recursive: true });
+        fs.writeFileSync(staged, read.bytes);
+        written.push(path.relative(dest, item.dest).split(path.sep).join("/"));
       }
-      const files = written.map((file) => path.relative(dest, file).split(path.sep).join("/"));
-      fs.writeFileSync(markerPath, JSON.stringify({ version: 1, ...identity, files }));
-      return { note: "" };
+      fs.mkdirSync(staging, { recursive: true });
+      fs.writeFileSync(path.join(staging, UNPACK_MARKER), JSON.stringify({ version: 1, ...identity, files: written }));
     } catch (err) {
-      for (const file of written) {
-        try {
-          fs.rmSync(file, { force: true });
-        } catch {
-          // Already gone.
-        }
+      try {
+        fs.rmSync(staging, { recursive: true, force: true });
+      } catch {
+        // Already gone.
       }
-      pruneEmptyDirs(dest, written);
       const message = err instanceof Error ? err.message : "";
       if (message === "That archive is too large." || message === "That archive is not a valid zip file.") return { note: message };
       return { note: "That archive could not be unpacked." };
     }
-  }
-
-  /**
-   * Remove exactly the files a previous unpack recorded in its marker,
-   * plus the marker itself, and prune directories they leave empty.
-   * A marker with no file list (written before the list existed) removes
-   * nothing but the marker: every file present counts as foreign.
-   */
-  private removeUnpacked(dest: string, markerPath: string, files: string[] | null): void {
-    const removed: string[] = [];
-    if (files) {
-      for (const rel of files) {
-        const target = safeChildPath(dest, rel);
-        if (!target || target === dest) continue;
+    // Swap: only the files the previous unpack recorded move aside (into
+    // the backup folder), the staged files move in, and the backup is
+    // dropped. Anything else in the folder — including everything, when
+    // an older marker names no files — is the user's and stays. If the
+    // swap itself fails, the backup moves back and the staged files go.
+    try {
+      if (!previous) {
+        fs.renameSync(staging, dest);
+      } else {
+        const movedOld: string[] = [];
+        const movedNew: string[] = [];
+        let markerAside = false;
         try {
-          const stat = fs.lstatSync(target);
-          if (!stat.isFile() && !stat.isSymbolicLink()) continue;
-          fs.rmSync(target, { force: true });
-          removed.push(target);
-        } catch {
-          // Already gone.
+          if (previous.files) {
+            for (const rel of previous.files) {
+              const target = safeChildPath(dest, rel);
+              if (!target || target === dest) continue;
+              let stat: fs.Stats;
+              try {
+                stat = fs.lstatSync(target);
+              } catch {
+                continue;
+              }
+              if (!stat.isFile() && !stat.isSymbolicLink()) continue;
+              const aside = path.join(backup, rel);
+              fs.mkdirSync(path.dirname(aside), { recursive: true });
+              fs.renameSync(target, aside);
+              movedOld.push(rel);
+            }
+          }
+          if (fs.existsSync(markerPath)) {
+            fs.mkdirSync(backup, { recursive: true });
+            fs.renameSync(markerPath, path.join(backup, UNPACK_MARKER));
+            markerAside = true;
+          }
+          for (const rel of written) {
+            const target = path.join(dest, rel);
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            fs.renameSync(path.join(staging, rel), target);
+            movedNew.push(rel);
+          }
+          fs.renameSync(path.join(staging, UNPACK_MARKER), markerPath);
+        } catch (swapErr) {
+          for (const rel of movedNew) {
+            try {
+              fs.rmSync(path.join(dest, rel), { force: true });
+            } catch {
+              // Already gone.
+            }
+          }
+          for (const rel of movedOld) {
+            const target = path.join(dest, rel);
+            try {
+              fs.mkdirSync(path.dirname(target), { recursive: true });
+              fs.renameSync(path.join(backup, rel), target);
+            } catch {
+              // Already back, or gone.
+            }
+          }
+          if (markerAside) {
+            try {
+              fs.renameSync(path.join(backup, UNPACK_MARKER), markerPath);
+            } catch {
+              // Already back, or gone.
+            }
+          }
+          throw swapErr;
         }
+        pruneEmptyDirs(
+          dest,
+          movedOld.map((rel) => path.join(dest, rel)),
+        );
+        fs.rmSync(backup, { recursive: true, force: true });
+        fs.rmSync(staging, { recursive: true, force: true });
+      }
+    } catch {
+      try {
+        fs.rmSync(staging, { recursive: true, force: true });
+      } catch {
+        // Already gone.
+      }
+      try {
+        fs.rmSync(backup, { recursive: true, force: true });
+      } catch {
+        // Already gone.
+      }
+      return { note: "That archive could not be unpacked." };
+    }
+    for (const rel of written) {
+      const target = path.join(dest, rel);
+      try {
+        const stat = fs.statSync(target);
+        this.sights.set(target, { size: stat.size, mtimeMs: stat.mtimeMs, since: this.now() - CHARACTER_STABLE_MS });
+      } catch {
+        // The scan right after this lists it on its own schedule.
       }
     }
-    try {
-      fs.rmSync(markerPath, { force: true });
-    } catch {
-      // The marker is this app's own file; a later scan rewrites it.
-    }
-    pruneEmptyDirs(dest, removed);
+    return { note: "" };
   }
 
   private bindWatchers(folder: string): void {
@@ -754,6 +854,9 @@ function readCache(file: string): VoiceCache | null {
         bytes: row.bytes,
         mtimeMs: row.mtimeMs,
         indexBytes: row.indexBytes,
+        // Rows written before the index mtime was recorded read as 0, which
+        // never matches a real index file, so those voices are re-inspected.
+        indexMtimeMs: typeof row.indexMtimeMs === "number" ? row.indexMtimeMs : 0,
         status: row.status,
         note: typeof row.note === "string" ? row.note : "",
       };

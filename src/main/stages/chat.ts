@@ -1118,7 +1118,7 @@ export class ChatOverlayEngine {
   importCharacterVoices(paths: readonly string[], replace = false): Promise<TtsPanel> {
     return this.voices.importFiles(paths, replace).then((result) => {
       if (!result.ok) {
-        if (result.conflicts?.length) throw new CharacterImportConflict(result.conflicts);
+        if (result.conflicts?.length) throw new CharacterImportConflict(result.conflicts, result.added ?? 0);
         throw new Error(result.error);
       }
       return this.panel();
