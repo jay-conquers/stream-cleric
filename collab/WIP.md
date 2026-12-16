@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Grok | cursor/character-voice-latency-69df | Character-voice latency: `src/main/tts/builtin.ts`, `src/main/tts/builtin-queue.ts`, `src/main/tts/character-voice-service.ts`, `src/main/tts/rvc-helper.ts`, `src/main/stages/chat.ts`, `helper/rvc/rvc_helper.py`, `helper/rvc/engine.py`. | PR 6: prefetch the next line, synthesis ahead of the presentation lock, one budget for inspect and convert, breaker note, helper priority and thread cap, temp sweep, Hear it cache, inspect on Ask accept and when a character line is queued | 2026-12-16 |

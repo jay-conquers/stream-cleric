@@ -12,6 +12,13 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-16 — Grok — #308 merged, character-voice latency claim cleared
+
+- Jay merged #308 as `513418d` ("Prepare the next character-voice line while the current one plays"). The squash includes the macOS temp-path fix: a missing output wav is judged from the real path of the temp directory, so `/var` → `/private/var` does not refuse the conversion.
+- The WIP row for `cursor/character-voice-latency-69df` comes off in this change.
+- Not to undo: do not hold the presentation lock during synthesis or conversion. Do not share the breaker tally between inspections and conversions. Do not cache a live line. Do not search, browse, or download character-voice models. Do not unpickle a `.pth` in Node.
+- Jay still needs a real run on the Arch PC (CPU and the RX 9070 XT), a Windows machine, and the MacBook Air, with a model he trained and kept outside the repo. The merge does not prove real-time factor, frame impact, or that a real file converts.
+
 ## 2026-12-16 — Grok — Character voices PR 6: latency and the queue
 
 - Branch `cursor/character-voice-latency-69df`. Based on main at `144109b` (#306), then merged main at `52fcc05` (#304). The PR 5 WIP row is off because that PR is on main. The #304 WIP row is off because that PR is on main. This row is the latency work. The latency change does not edit the Speech or Ask renderers. #304's unsaved bar came in with that merge.
