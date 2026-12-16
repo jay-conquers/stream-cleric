@@ -240,10 +240,26 @@ def test_thread_cap_keeps_an_override() -> None:
     assert nice < engine and cap < engine
 
 
+def test_oom_is_not_a_bad_model() -> None:
+    sys.path.insert(0, str(ROOT))
+    from engine import _oom, _pick
+
+    class OutOfMemoryError(RuntimeError):
+        pass
+
+    assert _oom(OutOfMemoryError("cuda"))
+    assert _oom(RuntimeError("CUDA out of memory"))
+    assert not _oom(RuntimeError("bad checkpoint"))
+    assert _pick("directml", True, False, False, True) == "directml:0"
+    assert _pick("auto", True, False, False, True) == "cuda:0"
+    assert _pick("directml", False, False, False, False) is None
+
+
 def _main() -> None:
     import tempfile
 
     test_thread_cap_keeps_an_override()
+    test_oom_is_not_a_bad_model()
     with tempfile.TemporaryDirectory() as raw:
         folder = Path(raw)
         test_protocol_paths(folder / "proto")

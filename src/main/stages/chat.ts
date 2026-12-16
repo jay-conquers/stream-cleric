@@ -1109,9 +1109,13 @@ export class ChatOverlayEngine {
     return this.panel();
   }
 
-  importCharacterVoices(paths: readonly string[]): Promise<TtsPanel> {
-    return this.voices.importFiles(paths).then((result) => {
-      if (!result.ok) throw new Error(result.error);
+  importCharacterVoices(paths: readonly string[], replace = false): Promise<TtsPanel> {
+    return this.voices.importFiles(paths, replace).then((result) => {
+      if (!result.ok) {
+        const error = new Error(result.error) as Error & { conflicts?: string[] };
+        if (result.conflicts?.length) error.conflicts = result.conflicts;
+        throw error;
+      }
       return this.panel();
     });
   }

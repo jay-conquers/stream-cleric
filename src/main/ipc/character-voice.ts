@@ -34,7 +34,22 @@ export function registerCharacterVoiceIpc(deps: WindowIpc): void {
         filters: [{ name: "Character voice", extensions: ["pth", "index", "zip"] }],
       });
       if (picked.canceled || picked.filePaths.length === 0) return runtime.characterVoices("list");
-      return runtime.importCharacterVoices(picked.filePaths);
+      try {
+        return await runtime.importCharacterVoices(picked.filePaths);
+      } catch (err) {
+        const conflicts = replaceNames(err);
+        if (conflicts.length === 0) throw err;
+        const answer = await dialog.showMessageBox({
+          type: "question",
+          buttons: ["Replace", "Keep the existing file"],
+          defaultId: 1,
+          cancelId: 1,
+          message: "Replace the voice file already in the folder?",
+          detail: conflicts.join("\n"),
+        });
+        if (answer.response !== 0) return runtime.characterVoices("list");
+        return runtime.importCharacterVoices(picked.filePaths, true);
+      }
     }
     if (op === "open-folder") {
       const panel = await runtime.characterVoices("open-folder");
@@ -44,6 +59,13 @@ export function registerCharacterVoiceIpc(deps: WindowIpc): void {
     }
     return runtime.characterVoices(op);
   });
+}
+
+function replaceNames(err: unknown): string[] {
+  if (!err || typeof err !== "object" || !("conflicts" in err)) return [];
+  const names = (err as { conflicts?: unknown }).conflicts;
+  if (!Array.isArray(names)) return [];
+  return names.filter((name): name is string => typeof name === "string" && name.length > 0 && !name.includes("/") && !name.includes("\\"));
 }
 
 function isOp(value: unknown): value is CharacterVoiceOp {

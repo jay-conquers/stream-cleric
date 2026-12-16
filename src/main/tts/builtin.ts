@@ -5,7 +5,7 @@ import { askUsesSpeechCard, resolveAskCharacterVoice } from "../../shared/ask-ai
 import { CHARACTER_ENGINE_FAILED, CHARACTER_STARTING_NOTE, normalizeCharacterIndexRate, normalizeCharacterPitch, normalizeCharacterVoiceId } from "../../shared/character-voice";
 import { layoutFor } from "./card";
 import type { TtsState } from "../../shared/tts";
-import { BuiltinQueue, type SpokenLine } from "./builtin-queue";
+import { BuiltinQueue, type SpeechOffer, type SpokenLine } from "./builtin-queue";
 import { loadTtsSettings, saveTtsSettings, ttsSettingsPath } from "./settings-file";
 import { PiperPool } from "./piper-pool";
 import { synthesizeLine, type SpeechProducer } from "./speak";
@@ -76,6 +76,8 @@ export class BuiltinSpeech {
   private readyToPrefetch = false;
   private readonly preparing = new Map<string, Promise<PreparedLine>>();
   private readonly previewCache: PreviewHit[] = [];
+  /** One out-of-memory line is logged. Later lines in this run are not. */
+  private oomLogged = false;
   private readonly voices = new PiperPool();
 
   constructor(
@@ -135,7 +137,7 @@ export class BuiltinSpeech {
     return this.characterNotice;
   }
 
-  offer(input: { platform: string; user: string; text: string; exempt?: boolean; alert?: boolean; withAlert?: boolean; onDone?: () => void; character?: SpokenLine["character"]; preview?: boolean }): { ok: true } | { ok: false; error: string } {
+  offer(input: SpeechOffer): { ok: true } | { ok: false; error: string } {
     const result = this.queue.offer(input, this.now());
     if (!result.ok) return { ok: false, error: result.reason };
     this.warmFor(input.character);
@@ -414,11 +416,16 @@ export class BuiltinSpeech {
     this.speakError = "";
     if (prepared.note !== null) this.characterNotice = prepared.note;
     if (prepared.voiceId && prepared.note !== null && (prepared.note !== "" || !prepared.applied)) {
-      this.log?.info("speech character voice", {
-        code: prepared.code ?? (prepared.applied ? "oom" : "internal"),
-        voiceId: prepared.voiceId,
-        characterApplied: prepared.applied,
-      });
+      const code = prepared.code ?? (prepared.applied ? "oom" : "internal");
+      const alreadyLogged = code === "oom" && this.oomLogged;
+      if (code === "oom") this.oomLogged = true;
+      if (!alreadyLogged) {
+        this.log?.info("speech character voice", {
+          code,
+          voiceId: prepared.voiceId,
+          characterApplied: prepared.applied,
+        });
+      }
     }
     this.log?.info("speech line", { engine: prepared.engine satisfies SpeechProducer, characterApplied: prepared.applied });
     this.playback.holdWav(line.id, prepared.wav);

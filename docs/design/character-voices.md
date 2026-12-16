@@ -6,19 +6,19 @@ As of this document, #290, #291, #292, and #294 are merged. The plan text below 
 
 ## Decisions (Jay, Dec 15, 2026)
 
-1. **Base models (HuBERT/ContentVec, RMVPE).** A one-time download the user clicks, from the upstream Hugging Face repo `lj1995/VoiceConversionWebUI`, with pinned checksums and the source shown, plus an "I already have them" folder option. The license is unclear upstream (RVC WebUI issue #2506), so it needs a re-check before the first public release. If that fails, ship the manual folder only.
+1. **Base models (HuBERT/ContentVec, RMVPE).** Re-checked 2026-12-16. Upstream RVC WebUI issue #2506 is still open. The comments through 2026-12-11 ask the license question again. No maintainer has answered. The app does not download these files. The supported path is the folder a person already has. The app checks the pinned checksums and copies the files in. It does not fetch them.
 2. **Runtime install.** The runtime installs on first use, triggered by the user. It is never bundled in installers.
-3. **v1 hardware.** CPU everywhere. NVIDIA CUDA on Windows and Linux. **AMD ROCm on Linux is in v1** (Jay's PC is an AMD Radeon RX 9070 XT, RDNA4, 16 GB, on Arch Linux). Apple CPU/MPS on Mac (MacBook Air). DirectML and MLX wait for PR 7.
+3. **v1 hardware.** CPU everywhere. NVIDIA CUDA on Windows and Linux. **AMD ROCm on Linux is in v1** (Jay's PC is an AMD Radeon RX 9070 XT, RDNA4, 16 GB, on Arch Linux). Apple CPU/MPS on Mac (MacBook Air). Windows GPU (DirectML) is an experimental choice in PR 7 and is not selected automatically. MLX is not shipped.
 4. **Too slow or failed.** If a character voice can't be produced in time, speak the plain voice and note it in the panel. Ask answers are never dropped because of RVC.
 5. **Voices folder.** Beside the sounds folder. Linux `~/Streaming/StreamCleric-Assets/Character Voices`. Windows and macOS use Music, then Documents. Changeable in settings.
 6. **Testing.** Jay will train a model on his own voice and keep it outside the repo. CI uses only synthetic structural fixtures. No third-party or branded models, names, or examples anywhere in code, UI, tests, or docs.
 7. **Rollout.** Ship as "Character voices (experimental)" in the next minor release, behind the setup step. Drop the label once PR 6 is proven on stream.
 
-**Hard rule.** No in-app search, browsing, or downloading of character voice models. The app only supports the file types (`.pth` plus an optional `.index`, and zip bundles) in a watched folder, plus an import button that copies files in. Any valid model in the folder shows up automatically. The base models in decision 1 are generic weights, not character voices, and they are the only download this feature may offer.
+**Hard rule.** No in-app search, browsing, or downloading of character voice models. The app only supports the file types (`.pth` plus an optional `.index`, and zip bundles) in a watched folder, plus an import button that copies files in. Any valid model in the folder shows up automatically. The base models in decision 1 are generic weights, not character voices. As of the 2026-12-16 re-check they are not downloaded either.
 
 ## Release checklist
 
-Before the first public release that includes character voices, re-check the HuBERT and RMVPE license. Upstream RVC WebUI issue #2506 is still open. If redistribution or download is refused, or the issue is still unanswered, ship the manual folder only and remove the download.
+Re-checked 2026-12-16. Upstream RVC WebUI issue #2506 is still open. No maintainer has answered, so the app does not download the HuBERT or RMVPE weights. The supported path is the folder a person already has. The longer checklist for the first public release is `docs/character-voices-release.md`.
 
 ## PR 3 pins
 
@@ -28,7 +28,7 @@ Recorded 2026-12-15. These are the installer pins. Phase 0 has still not measure
 - CPU and NVIDIA use PyTorch 2.7.1. NVIDIA stays on the cu128 index from the plan. That is the generation the vendored helper was written for.
 - AMD uses PyTorch 2.9.1+rocm7.2 and Triton 3.5.1 from `repo.radeon.com`. AMD's ROCm 7.2 support matrix lists the Radeon RX 9070 XT with PyTorch 2.9.1. The pytorch.org rocm7.2 index does not publish that 2.9.1 wheel. Those two wheel hashes were computed from the downloaded files.
 - The other packages are hash-pinned for each OS and variant in `helper/rvc/locks/`. The confirmation list uses the sum of one CPython 3.12 wheel per locked package, taken from the package index file sizes. Those sums are measured. They are not estimates.
-- Base models come from Hugging Face `lj1995/VoiceConversionWebUI` at commit `e6d0c1a17da07c33557852f9dfa2bd44cc75737d`: HuBERT `config.json`, `preprocessor_config.json`, and `pytorch_model.bin`, plus `rmvpe.pt`. The install records each file's sha256, size, and mtime. Opening the page compares size and mtime only. A mismatch says the base models need repair, and Repair hashes them again.
+- Base model checksums are still the files from Hugging Face `lj1995/VoiceConversionWebUI` at commit `e6d0c1a17da07c33557852f9dfa2bd44cc75737d`: HuBERT `config.json`, `preprocessor_config.json`, and `pytorch_model.bin`, plus `rmvpe.pt`. The app does not download them. A folder the person already has is checked against those checksums, then copied. The install records each file's sha256, size, and mtime. Opening the page compares size and mtime only. A mismatch says the base models need repair, and Repair hashes them again. Repair does not download replacements.
 - Before a download, the installer asks for 1.5 times the listed size in free space on that volume. A short disk stops before the download. A full disk during pip says the disk is full.
 - Replacing the engine renames the old tree to `rvc.old` first. If that rename is the last thing that happens, the next open puts `rvc.old` back. A leftover `rvc.old` is removed once the new tree is valid.
 
@@ -57,7 +57,7 @@ A missing file falls back to the plain voice. The Ask sheet says "That character
 
 Accepting a question for a character that will use a voice starts the helper before the provider call, so the answer's conversion is warm in the common case. Two characters with different voices share that helper. It stops when the Speech voice is cleared only if no Ask character still names a voice of its own. An empty Ask voice follows Speech, so it does not keep the helper running by itself.
 
-An overwrite confirm on import stays later. Copy log is still not a button. The cold-start budget is PR 6.
+A same-named import asks before it replaces the file. Copy log is still not a button. The cold-start budget landed in PR 6.
 
 ## PR 6 latency
 
@@ -77,7 +77,7 @@ What was kept: the synthesizer, HuBERT wrapper, RMVPE, and the conversion pipeli
 
 Checkpoints load only through `helper/rvc/rvc_safe_load.py`. That walk refuses any pickle global that is not on a fixed tensor allow-list, and the only `torch.load` call passes `weights_only=True`. A failure is a refusal. There is no second attempt. Node never unpickles. fp32 is used on every device until Phase 0 measures a half-precision path. A GPU out-of-memory error retries once on CPU.
 
-The helper reports `cpu`, `cuda:0`, `rocm:0`, or `mps`. PyTorch still names a ROCm device `cuda:0` internally; `rocm:0` is only the protocol string. The Node-side budget miss uses the code `slow`, which the plan's helper error list did not name. A bad index is ignored (`indexOk: false`) and the line still converts. The Speech page row stays "Needs setup" after a successful inspection; the sample rate is stored beside it for a later PR. CI runs the fake helper and the Python safety checks. It does not install torch or download base models.
+The helper reports `cpu`, `cuda:0`, `rocm:0`, `mps`, or `directml:0`. `directml:0` is only when that experimental engine was chosen. PyTorch still names a ROCm device `cuda:0` internally; `rocm:0` is only the protocol string. The Node-side budget miss uses the code `slow`, which the plan's helper error list did not name. A bad index is ignored (`indexOk: false`) and the line still converts. The Speech page row stays "Needs setup" after a successful inspection; the sample rate is stored beside it for a later PR. CI runs the fake helper and the Python safety checks. It does not install torch or download base models.
 
 Concrete limits used by the folder scanner (PR 1):
 
@@ -95,7 +95,7 @@ Add optional character voices to Stream Cleric: the user drops RVC voice-model f
 
 - No in-app search, browsing, or downloading of character voices. The app only supports the file types. Users get models themselves and are told, in the app, that they are responsible for having the rights to anything they load.
 - A local helper process (Python) starts only when a character voice is needed and stops after 5 minutes idle. It talks to the app over stdin/stdout as JSON lines, the same style the Piper pool already uses.
-- The helper is not bundled in the installers. A user-triggered "Set up character voices" step installs a pinned Python, a pinned set of packages, and the two generic base models, mirroring the existing "Install Piper" flow (`TtsLibrary.installPiper` with pinned SHA-256 checks).
+- The helper is not bundled in the installers. A user-triggered "Set up character voices" step installs a pinned Python and a pinned set of packages, mirroring the existing "Install Piper" flow (`TtsLibrary.installPiper` with pinned SHA-256 checks). The two generic base models are not downloaded. The person places them.
 - If anything fails (not set up, model unreadable, helper crash, too slow, out of memory) the line is spoken in the plain base voice and the Speech page shows a short reason. Ask answers are never dropped because of RVC.
 - Rollout is 7 cloud-agent-sized PRs after a no-app-changes Phase 0 spike. The spike measures real speed on Jay's machines and settles two unknowns: which RVC inference code to vendor, and whether community pth files load safely.
 
@@ -163,8 +163,8 @@ Findings that shape the design:
 | RVC WebUI | MIT. Current README targets Python 3.12 and loads HuBERT in Hugging Face format, not fairseq. Base models from `lj1995/VoiceConversionWebUI`. | Best source of the reference inference pipeline to vendor. |
 | Applio | MIT code and weights, plus a short Terms of Use. Inference CLI `python core.py infer`. More maintained than the original, heavier (Gradio, training). | Alternative vendoring base. |
 | tts-with-rvc | Heavy pins. | Poor shared environment. |
-| Apple MLX port | Fork of Applio. On an M3 Max, PyTorch MPS was about 1.2× real time and MLX about 10× real time for one published clip. | A later optimization for macOS only (PR 7). |
-| ONNX | The HF repo has `rmvpe.onnx`. Every user model would still need converting, and index retrieval still needs Python. | Not for v1. Revisit in PR 7. |
+| Apple MLX port | Fork of Applio. On an M3 Max, PyTorch MPS was about 1.2× real time and MLX about 10× real time for one published clip. | Not shipped. See PR 7 evaluations. |
+| ONNX | The HF repo has `rmvpe.onnx`. Every user model would still need converting, and index retrieval still needs Python. | Not shipped. See PR 7 evaluations. |
 
 PR 2 vendored the RVC WebUI inference subset named in "PR 2 helper choice" above. Pitch is RMVPE only, so pyworld, praat-parselmouth, and torchcrepe are not in the tree. Notices are in `helper/rvc/THIRD_PARTY_NOTICES.md`. Stream Cleric is AGPL-3.0-only; the MIT code stays MIT in that folder. Phase 0 can still swap the vendor through `helper/rvc/engine.py`.
 
@@ -181,9 +181,9 @@ RVC WebUI issue #2506 is open. Decision 1 is the rule: user-clicked download of 
 
 | Platform | Backend | Notes |
 | --- | --- | --- |
-| Windows x64 | CPU, NVIDIA CUDA. DirectML waits for PR 7. | The PyPI Windows torch wheel is CPU-only. CUDA needs the PyTorch index. |
+| Windows x64 | CPU, NVIDIA CUDA, and an experimental Windows GPU choice that is not automatic. | The PyPI Windows torch wheel is CPU-only. CUDA needs the PyTorch index. The experimental choice uses PyTorch 2.4.1. |
 | Linux x64 | CPU, NVIDIA CUDA, and AMD ROCm in v1. | Jay's machine is an AMD Radeon RX 9070 XT (RDNA4, 16 GB) on Arch Linux. The ROCm wheel is large (about 4.5 GB for the 6.3 wheel measured for this plan). |
-| macOS arm64 | CPU and MPS. MLX waits for PR 7. | The Mac in use is a MacBook Air. MPS is correct and not fast on the published M3 Max figure (about 1.2× real time). Set `PYTORCH_ENABLE_MPS_FALLBACK=1`. |
+| macOS arm64 | CPU and MPS. MLX is not shipped. | The Mac in use is a MacBook Air. MPS is correct and not fast on the published M3 Max figure (about 1.2× real time). Set `PYTORCH_ENABLE_MPS_FALLBACK=1`. |
 
 Speed numbers for CPU and CUDA still need the Phase 0 spike on the Arch PC (CPU and ROCm), the MacBook Air (CPU and MPS), and a Windows CPU runner. Do not promise a latency number before that. Keep lines short: published MPS figures were about 600 MB for 5 seconds of audio and about 2.5 GB for a 5-minute clip.
 
@@ -251,8 +251,8 @@ Audio travels as temp WAV paths named `stream-cleric-rvc-*`, swept like speech W
 PR 3. Mirror `TtsLibrary.installPiper()`. Phases idle → downloading → checking → extracting → installing → ready / error. Retries, cancel, and an `installed.json` marker.
 
 - Python: python-build-standalone CPython 3.12, SHA-256 pinned in `src/shared/rvc-release.ts`.
-- Packages: `python -m pip install --require-hashes` with lock files. Variants in v1: `cpu`, `cu128` (NVIDIA), `rocm` (Linux AMD). `directml` waits for PR 7. The device is auto-picked and the user can change it. macOS uses the CPU wheel, which includes MPS.
-- Base models: decision 1. Downloaded with pinned SHA-256 from the upstream Hugging Face repo, source shown, or placed by the user in `…/tts/rvc/base-models`. The helper reports "base models missing" until both exist. If the license re-check fails before public release, the download button goes away and only the folder remains.
+- Packages: `python -m pip install --require-hashes` with lock files. Variants: `cpu`, `cu128` (NVIDIA), `rocm` (Linux AMD), and `directml` (Windows, experimental, not automatic). The device is auto-picked and the user can change it. macOS uses the CPU wheel, which includes MPS. Auto never picks the Windows GPU engine.
+- Base models: decision 1, after the 2026-12-16 re-check. They are not downloaded. The person places them, and the app checks the pinned SHA-256 before copying them into `…/tts/rvc/base-models`. The helper reports "base models missing" until both exist.
 - Self-test: the helper's ready event. A real conversion is first tested when the user presses Hear it.
 - Uninstall: "Remove character voice engine" deletes `…/tts/rvc` only, never the voices folder.
 - Unsupported combinations (Linux arm64, Intel Mac, 32-bit) hide the setup button and say why.
@@ -296,7 +296,7 @@ Character voices are desktop-only. The hosted bot does not run them. When Speech
 | torch GPU | CUDA wheel plus NVIDIA libs; ROCm wheel is multi-GB and is a v1 variant | CUDA wheel | MPS is in the CPU wheel |
 | Base models | about 371 MB | same | same |
 
-GPU selection order: user override → CUDA (NVIDIA) → ROCm (Linux AMD) → MPS (macOS) → CPU. On a CUDA or ROCm out-of-memory error the helper retries once on CPU and reports it. DirectML (Windows AMD/Intel) waits for PR 7. MLX waits for PR 7.
+GPU selection order: user override → CUDA (NVIDIA) → ROCm (Linux AMD) → MPS (macOS) → CPU. The Windows GPU engine is only used when the person picks it. On a graphics-card out-of-memory error the helper retries once on CPU, stays on CPU, and the app logs that once. MLX is not shipped.
 
 Gotchas: torch wheels need glibc ≥ 2.28; the AppImage is read-only so the runtime lives in app data. Antivirus may flag an embedded Python; spawn with `windowsHide` and keep paths short. Files the app writes itself should not carry a quarantine flag; confirm that on the MacBook Air. Set the MPS fallback environment variable.
 
@@ -311,7 +311,7 @@ All new fields are optional on load. `normalizeBuiltinTts()` supplies defaults s
 | `characterVoice` | string, `""` | Voice id, or empty for none. |
 | `characterPitch` | int −12..12, `0` | Semitones. |
 | `characterIndexRate` | number 0..1, `0.5` | Hidden under More voice. Tune in Phase 0. |
-| `characterDevice` | `auto`, `cpu`, `cuda`, `rocm`, `mps` (default `auto`) | `rocm` is v1. DirectML is not a value until PR 7. |
+| `characterDevice` | `auto`, `cpu`, `cuda`, `rocm`, `mps`, `directml` (default `auto`) | `directml` is the experimental Windows GPU choice. Auto does not select it. |
 | `characterVoicesDir` | string, `""` | Empty = per-OS default. |
 
 ### 7.2 ask.json
@@ -415,9 +415,41 @@ Acceptance: with a slow fake helper, alerts still play on time. A burst of Ask a
 
 ### PR 7 — Hardening and extras
 
-CUDA polish and a GPU-memory guard. DirectML (Windows). Apple MLX evaluation. ONNX notes. Docs (`docs/tts.md`, README, CHANGELOG). Third-party notices. Release checklist. ROCm is already in v1 (PR 3), not this PR.
+CUDA and ROCm share one memory guard. A graphics-card out-of-memory error retries once on CPU, then stays on CPU. The panel says "Switched to CPU for this line" when that retry produces audio, or the plain-voice reason when it does not. The app log records that out-of-memory result once for the run, not again on the next line. Loading a voice or the base model no longer hides an out-of-memory error as a bad model file. The helper sets `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` when it is not already set. That applies to CUDA and to ROCm, which PyTorch still names as CUDA internally.
 
-Acceptance: the support matrix matches what was tested. Docs have no branded examples and include the rights wording. Release notes mention the optional large download.
+Windows GPU (DirectML) is a manual engine choice on 64-bit Windows. It is not chosen automatically. The package pin is PyTorch 2.4.1 plus torch-directml 0.2.5.dev240914, because that plugin does not install on the PyTorch 2.7.1 pin used by the other engines. Pitch still uses `rmvpe.pt`. The ONNX pitch branch in the vendored file stays off.
+
+Apple MLX is not shipped. ONNX is not shipped. The notes are under "PR 7 evaluations" below. Docs are `docs/tts.md`, a README line, and the changelog. Notices are `helper/rvc/THIRD_PARTY_NOTICES.md`. The release checklist is `docs/character-voices-release.md`.
+
+Acceptance: the support matrix matches what CI actually runs. Docs have no branded examples and include the rights wording. Release notes mention the optional large download.
+
+## PR 7 evaluations
+
+### Support matrix
+
+CI never downloads Python, PyTorch, or a voice model. It uses the fake helper and synthetic fixtures. None of these rows has been run on Jay's computers.
+
+| Engine | Install choice | What CI checks | Real hardware |
+|---|---|---|---|
+| CPU | Linux x64, Windows x64, macOS arm64. Auto when no supported GPU is found. | Variant choice and a fake install. The lock file contains the pinned torch hash. | Not run. |
+| NVIDIA CUDA 12.8 | Linux x64 and Windows x64. Auto when the reported compute capability is 7.5 or newer. | Choice from sample `nvidia-smi` text. Lock hash present. | Not run. |
+| AMD ROCm 7.2 | Linux x64. Auto for a discrete GPU on gfx1201, gfx1200, gfx1100, gfx1101, or gfx1030. | Choice from sample KFD text. Lock hash present. | Not run on the Radeon RX 9070 XT. |
+| Apple CPU and MPS | macOS arm64. The CPU wheel includes MPS. Auto uses MPS. | Choice sets the device to `mps`. Lock hash present. | Not run on the MacBook Air. |
+| Windows GPU (experimental) | Windows x64 only, and only when chosen. Not automatic. PyTorch 2.4.1, because the plugin does not install on 2.7.1. | Choice test and the lock hash. The install is not executed. | Not run on a Windows graphics card. |
+| Apple MLX | Not installed. | None. | Not run. |
+| ONNX | Not installed. | None. | Not run. |
+
+### Apple MLX
+
+The helper is PyTorch. An MLX port would replace the synthesizer, HuBERT, pitch, and the index lookup. The published MLX numbers are one clip on an M3 Max, from that project's author, and they are not a measurement on the MacBook Air. The vendored slice does not run under MLX. It does not clearly work here, so it is not shipped.
+
+### ONNX
+
+The vendored pitch file can load an ONNX pitch weight on a DirectML device. That needs a second file, `rmvpe.onnx`, from the same upstream repo whose license is still unclear (issue #2506). A character voice file would still be a PyTorch checkpoint, and the index lookup would still be Python. The ONNX branch stays in the vendored file and is switched off. Pitch uses `rmvpe.pt` on every device, including the experimental Windows GPU engine.
+
+### Base-model license
+
+Re-checked 2026-12-16 against RVC WebUI issue #2506. The issue is open. The two comments, from 2026-10-29 and 2026-12-11, repeat the question. Neither is an answer from a maintainer. The Hugging Face repo is tagged MIT and has no license file or model card for the weights. The app does not download them. A person who already has the HuBERT folder and `rmvpe.pt` uses **I already have them**. The app checks the pinned checksums.
 
 Suggested order: Phase 0, then PR 1 and PR 2 in parallel, then PR 3, PR 4, PR 5, PR 6, PR 7. PRs 1–5 ship as "Character voices (experimental)" behind the setup step. Nothing changes for anyone who never sets it up.
 

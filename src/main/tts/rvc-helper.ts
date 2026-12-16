@@ -691,6 +691,7 @@ function helperEnv(hubert: string, rmvpe: string): NodeJS.ProcessEnv {
     HF_HUB_DISABLE_TELEMETRY: "1",
     HF_DATASETS_OFFLINE: "1",
     PYTORCH_ENABLE_MPS_FALLBACK: "1",
+    PYTORCH_CUDA_ALLOC_CONF: process.env.PYTORCH_CUDA_ALLOC_CONF || "expandable_segments:True",
     PYTHONNOUSERSITE: "1",
     PYTHONUTF8: "1",
     STREAM_CLERIC_RVC_HUBERT: hubert,

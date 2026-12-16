@@ -44,7 +44,17 @@ describe("character voice runtime choice", () => {
       device: "cpu",
     });
     expect(chooseRvcInstall(hw("linux", "x64", true, true), "auto")).toMatchObject({ ok: true, variant: { id: "cu128" }, device: "cuda" });
+    const linuxCpu = chooseRvcInstall(hw("linux", "x64", false, false), "auto");
+    expect(linuxCpu.ok && linuxCpu).toMatchObject({ ok: true, variant: { id: "cpu" }, device: "cpu" });
+    if (linuxCpu.ok) expect(linuxCpu.plan.some((row) => /huggingface\.co/i.test(row.source))).toBe(false);
     expect(chooseRvcInstall(hw("linux", "x64", false, true), "auto")).toMatchObject({ ok: true, variant: { id: "rocm" }, device: "rocm" });
+    const windowsGpu = chooseRvcInstall(hw("win32", "x64", false, false), "directml");
+    expect(windowsGpu).toMatchObject({ ok: true, variant: { id: "directml" }, device: "directml", loadHint: RVC_GPU_LOAD_HINT });
+    if (windowsGpu.ok) expect(windowsGpu.note).toMatch(/experimental/);
+    expect(chooseRvcInstall(hw("win32", "x64", false, true), "auto")).toMatchObject({ ok: true, variant: { id: "cpu" }, device: "cpu" });
+    const linuxGpu = chooseRvcInstall(hw("linux", "x64", false, false), "directml");
+    expect(linuxGpu).toMatchObject({ ok: true, variant: { id: "cpu" }, device: "cpu" });
+    if (linuxGpu.ok) expect(linuxGpu.note).toMatch(/Windows only/);
     expect(chooseRvcInstall(hw("darwin", "arm64", false, false), "auto")).toMatchObject({ ok: true, variant: { id: "cpu" }, device: "mps" });
     expect(chooseRvcInstall(hw("darwin", "arm64", false, false), "cpu")).toMatchObject({ ok: true, device: "cpu" });
     const windowsAmd = chooseRvcInstall(hw("win32", "x64", false, true), "rocm");
@@ -127,9 +137,10 @@ describe("character voice runtime install", () => {
     const runtime = runtimeFor(fixture, voices);
     const result = await runtime.install("download");
     expect(result).toEqual({ ok: true });
-    expect(runtime.view()).toMatchObject({ phase: "ready", installed: true, baseModels: "ready", device: "cpu" });
+    expect(runtime.view()).toMatchObject({ phase: "ready", installed: true, baseModels: "missing", device: "cpu" });
+    expect(runtime.view().note).toMatch(/does not download the base models/);
     expect(fs.readFileSync(path.join(fixture.root, "rvc", "python", "bin", "python3"), "utf8")).toBe("py");
-    expect(fs.readFileSync(path.join(fixture.root, "rvc", "base-models", "hubert", "model.bin"), "utf8")).toBe("weights");
+    expect(fs.existsSync(path.join(fixture.root, "rvc", "base-models", "hubert", "model.bin"))).toBe(false);
     expect(fs.existsSync(path.join(fixture.root, "rvc.partial"))).toBe(false);
     expect(fixture.commands.some((command) => command.includes("python3") && command.includes("pip"))).toBe(true);
     expect(fixture.commands.some((command) => command.includes("helper.py"))).toBe(true);
@@ -294,6 +305,12 @@ describe("character voice runtime install", () => {
       }) as typeof fetch,
     });
     expect(await runtime.install("download")).toEqual({ ok: true });
+    expect(runtime.view().baseModels).toBe("missing");
+    const folder = path.join(fixture.root, "already");
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, "model.bin"), fixture.weights);
+    expect(await runtime.acceptBaseModels(folder)).toEqual({ ok: true });
+    expect(modelFetches).toBe(0);
     expect(runtime.view().baseModels).toBe("ready");
     const file = path.join(fixture.root, "rvc", "base-models", "hubert", "model.bin");
     const later = new Date(Date.now() + 60_000);
@@ -309,8 +326,9 @@ describe("character voice runtime install", () => {
     fs.writeFileSync(file, Buffer.alloc(fixture.weights.length, 7));
     expect(runtime.view().note).toMatch(/need repair/);
     expect(await runtime.install("repair")).toEqual({ ok: true });
-    expect(fs.readFileSync(file).equals(fixture.weights)).toBe(true);
-    expect(runtime.view().baseModels).toBe("ready");
+    expect(modelFetches).toBe(0);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(runtime.view().baseModels).toBe("missing");
   });
 
   it("unpacks a contained link and refuses one that leaves the archive", () => {

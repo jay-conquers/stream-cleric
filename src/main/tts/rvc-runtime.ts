@@ -1,26 +1,22 @@
 /**
  * User-triggered install of the character-voice engine.
  *
- * Python, the pinned packages, and the two generic base models are staged in
- * a temp directory and renamed into place only after the checksums and a
- * helper startup check succeed. Cancel, a bad checksum, or a lost connection
- * deletes that staging directory. The voices folder is never part of it.
+ * Python and the pinned packages are staged in a temp directory and renamed
+ * into place only after the checksums and a helper startup check succeed.
+ * The two generic base models are not downloaded. A person who already has
+ * them points the app at that folder. Cancel, a bad checksum, or a lost
+ * connection deletes the staging directory. The voices folder is never part of it.
  */
 
-import { createHash } from "node:crypto";
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { gunzipSync } from "node:zlib";
-import { chmodPrivate } from "../../shared/private-mode";
-import { safeChildPath } from "../../shared/safe-archive";
 import {
   RVC_BASE_MODELS,
+  RVC_BASE_MODELS_MANUAL_NOTE,
   RVC_PYTHON,
   type RvcPlatformKey,
   characterDeviceFamily,
   chooseRvcInstall,
-  describeGpuProbe,
   formatByteCount,
   loadHintForDevice,
   readyDeviceLabel,
@@ -30,8 +26,29 @@ import {
   type RvcHardware,
   type RvcVariantPin,
 } from "../../shared/rvc-release";
-import type { CharacterDevice, CharacterRuntimeDownload, CharacterVoicesPanel } from "../../shared/character-voice";
+import type { CharacterDevice, CharacterVoicesPanel } from "../../shared/character-voice";
+import { extractPythonArchive } from "./rvc-archive";
 import { rvcHelperScript } from "./rvc-helper";
+import {
+  commandEnv,
+  DISK_FULL,
+  detectRvcHardware,
+  deviceNote,
+  diskFullText,
+  downloadExact,
+  existingDir,
+  fail,
+  findProvided,
+  freeBytesOn,
+  hashText,
+  makeRunnable,
+  readyDevice,
+  replaceDir,
+  spawnRvcCommand,
+  stagingTmp,
+  stopOf,
+  type RvcCommand,
+} from "./rvc-install-support";
 import {
   baseModelsFresh,
   baseModelsNeedRepair,
@@ -44,12 +61,10 @@ import {
   type RvcMarker,
 } from "./rvc-installed";
 
-const ATTEMPTS = 3;
+export { extractPythonArchive } from "./rvc-archive";
+export { detectRvcHardware, spawnRvcCommand, type RvcCommand } from "./rvc-install-support";
 
-export interface RvcCommand {
-  kill(): void;
-  done: Promise<number | null>;
-}
+const ATTEMPTS = 3;
 
 export type RvcSpawn = (
   command: string,
@@ -151,9 +166,9 @@ export class RvcRuntime {
         device: found.marker.device,
         installed: true,
         baseModels: fresh ? "ready" : "missing",
-        note: [found.marker.note, drift, repair].filter(Boolean).join(" "),
+        note: [found.marker.note, drift, repair, fresh ? "" : RVC_BASE_MODELS_MANUAL_NOTE].filter(Boolean).join(" "),
         loadHint: loadHintForDevice(found.marker.device),
-        plan: fresh ? [] : this.basePlan(),
+        plan: [],
       });
     }
     if (!choice.ok) {
@@ -186,8 +201,7 @@ export class RvcRuntime {
     const choice = this.choice();
     if (!choice.ok) return { ok: false, error: choice.reason };
     const existing = readInstalledRvc(this.dir(), this.platform);
-    const models = existing ? baseModelsFresh(this.dir(), existing.marker, this.baseModels) : false;
-    if (mode !== "repair" && existing && (mode === "skip" || models)) return { ok: true };
+    if (mode !== "repair" && existing) return { ok: true };
     this.busy = true;
     this.cancelled = false;
     this.notice = "";
@@ -196,18 +210,11 @@ export class RvcRuntime {
       release = resolve;
     });
     try {
-      if (mode === "download" && existing && !models) {
-        this.assertFreeSpace(rvcPlanBytes(this.basePlan()));
-        await this.installBaseModels(this.dir(), "pinned");
-        this.live = { phase: "idle", message: "", received: 0, total: 0 };
-        return { ok: true };
-      }
       const keepModels = mode === "repair" && existing ? await this.rehashBaseModels(this.dir()) : false;
-      const downloadModels = mode !== "skip" && !keepModels;
-      this.assertFreeSpace(this.planBytes(choice, downloadModels));
+      this.assertFreeSpace(rvcPlanBytes(choice.plan));
       const held = keepModels ? await this.holdBaseModels() : "";
       try {
-        await this.installAll(choice, downloadModels, held);
+        await this.installAll(choice, held);
       } catch (err) {
         if (held) await this.restoreHeldBaseModels(held);
         throw err;
@@ -305,7 +312,7 @@ export class RvcRuntime {
     }
   }
 
-  private async installAll(choice: RvcChoice, withBaseModels: boolean, held = ""): Promise<void> {
+  private async installAll(choice: RvcChoice, held = ""): Promise<void> {
     const staging = this.staging();
     await fs.promises.rm(staging, { recursive: true, force: true });
     fs.mkdirSync(staging, { recursive: true });
@@ -315,14 +322,14 @@ export class RvcRuntime {
       await this.downloadPython(staging, choice);
       this.step("installing", "Installing the pinned packages…", 0, 0);
       await this.pipInstall(staging, choice.variant);
-      if (withBaseModels) await this.installBaseModels(staging, "pinned");
-      else if (held) fs.cpSync(held, path.join(staging, "base-models"), { recursive: true });
+      if (held) fs.cpSync(held, path.join(staging, "base-models"), { recursive: true });
       this.step("checking", "Starting the voice engine…", 0, 0);
+      const prefer = choice.device === "directml" ? "directml" : choice.device === "cpu" ? "cpu" : "auto";
       const started = await this.selfTest(
         path.join(staging, rvcPythonRelative(this.platform)),
         path.join(staging, "base-models", "hubert"),
         path.join(staging, "base-models", "rmvpe.pt"),
-        choice.device === "cpu" ? "cpu" : "auto",
+        prefer,
       );
       const note = deviceNote(choice.device, started);
       const marker: RvcMarker = {
@@ -332,8 +339,8 @@ export class RvcRuntime {
         pythonSha256: this.pythons[choice.platform].sha256,
         lock: choice.variant.lock,
         lockSha256: hashText(fs.readFileSync(this.lockPath(choice.variant), "utf8")),
-        baseModels: withBaseModels ? "pinned" : "missing",
-        baseFiles: withBaseModels ? recordBaseFiles(staging, this.baseModels) : [],
+        baseModels: "missing",
+        baseFiles: [],
         note,
       };
       writeMarker(staging, marker);
@@ -342,26 +349,6 @@ export class RvcRuntime {
       this.live = { phase: "idle", message: "", received: 0, total: 0 };
     } catch (err) {
       if (!committed) await fs.promises.rm(staging, { recursive: true, force: true });
-      throw err;
-    }
-  }
-
-  private async installBaseModels(root: string, how: "pinned" | "folder"): Promise<void> {
-    const partial = path.join(root, "base-models.partial");
-    await fs.promises.rm(partial, { recursive: true, force: true });
-    fs.mkdirSync(partial, { recursive: true });
-    try {
-      for (const pin of this.baseModels) {
-        this.throwIfCancelled();
-        const dest = path.join(partial, pin.dest);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        await this.downloadPin(pin, dest);
-      }
-      await replaceDir(partial, path.join(root, "base-models"));
-      const existing = readInstalledRvc(root, this.platform);
-      if (existing) writeMarker(root, { ...existing.marker, baseModels: how, baseFiles: recordBaseFiles(root, this.baseModels) });
-    } catch (err) {
-      await fs.promises.rm(partial, { recursive: true, force: true });
       throw err;
     }
   }
@@ -517,12 +504,6 @@ export class RvcRuntime {
     });
   }
 
-  private planBytes(choice: RvcChoice, downloadModels: boolean): number {
-    const total = rvcPlanBytes(choice.plan);
-    if (downloadModels) return total;
-    return Math.max(0, total - this.baseModels.reduce((sum, pin) => sum + pin.bytes, 0));
-  }
-
   private assertFreeSpace(bytes: number): void {
     const needed = Math.ceil(bytes * 1.5);
     const free = this.freeBytes(existingDir(this.dir()));
@@ -604,10 +585,6 @@ export class RvcRuntime {
     if (this.cancelled) throw fail("The install was cancelled. Nothing was installed.");
   }
 
-  private basePlan(): CharacterRuntimeDownload[] {
-    return this.baseModels.map((pin) => ({ label: pin.label, source: pin.url, bytes: pin.bytes }));
-  }
-
   private dir(): string {
     return path.join(this.root, "rvc");
   }
@@ -615,346 +592,4 @@ export class RvcRuntime {
   private staging(): string {
     return path.join(this.root, "rvc.partial");
   }
-}
-
-export function extractPythonArchive(bytes: Uint8Array, destDir: string): { ok: true } | { ok: false; error: string } {
-  let raw: Buffer;
-  try {
-    raw = gunzipSync(bytes);
-  } catch {
-    return { ok: false, error: "The Python archive could not be read. Nothing was installed." };
-  }
-  const planned: { dest: string; bytes: Uint8Array; link: string }[] = [];
-  let offset = 0;
-  let longName = "";
-  while (offset + 512 <= raw.length) {
-    const header = raw.subarray(offset, offset + 512);
-    offset += 512;
-    if (header.every((byte) => byte === 0)) break;
-    const size = parseOctal(header.subarray(124, 136));
-    if (size == null || size > raw.length) return { ok: false, error: "The Python archive could not be read. Nothing was installed." };
-    const type = header[156] ?? 0;
-    const prefix = tarText(header.subarray(345, 500));
-    const name = longName || (prefix ? `${prefix}/${tarText(header.subarray(0, 100))}` : tarText(header.subarray(0, 100)));
-    longName = "";
-    const data = raw.subarray(offset, offset + size);
-    offset += Math.ceil(size / 512) * 512;
-    if (type === 76) {
-      longName = new TextDecoder().decode(data).replace(/\0+$/, "");
-      continue;
-    }
-    if (type === 53 || !name) continue;
-    const dest = safeChildPath(destDir, name);
-    if (!dest) return { ok: false, error: "The Python archive contains a path that leaves the destination." };
-    if (type === 50) {
-      const link = tarText(header.subarray(157, 257));
-      if (!archiveLinkOk(name, link)) return { ok: false, error: "The Python archive contains a link that leaves the destination." };
-      planned.push({ dest, bytes: new Uint8Array(), link });
-      continue;
-    }
-    if (type !== 0 && type !== 48) continue;
-    planned.push({ dest, bytes: data, link: "" });
-  }
-  fs.mkdirSync(destDir, { recursive: true });
-  try {
-    for (const file of planned) {
-      fs.mkdirSync(path.dirname(file.dest), { recursive: true });
-      if (file.link) fs.symlinkSync(file.link, file.dest);
-      else fs.writeFileSync(file.dest, file.bytes);
-    }
-  } catch {
-    fs.rmSync(destDir, { recursive: true, force: true });
-    return { ok: false, error: "The Python archive could not be unpacked. Nothing was installed." };
-  }
-  return { ok: true };
-}
-
-export function detectRvcHardware(platform: NodeJS.Platform = process.platform, arch: string = process.arch): RvcHardware {
-  const facts = describeGpuProbe(queryNvidia(), readKfdNodes());
-  return { platform, arch, ...facts };
-}
-
-export function spawnRvcCommand(
-  command: string,
-  args: string[],
-  env: NodeJS.ProcessEnv,
-  hooks: { cwd: string; onStdout: (chunk: string) => void; onStderr: (chunk: string) => void },
-): RvcCommand | null {
-  let child: ChildProcess;
-  try {
-    child = spawn(command, args, {
-      cwd: hooks.cwd,
-      env,
-      windowsHide: true,
-      detached: process.platform !== "win32",
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-  } catch {
-    return null;
-  }
-  child.stdout?.on("data", (chunk: Buffer) => hooks.onStdout(chunk.toString("utf8")));
-  child.stderr?.on("data", (chunk: Buffer) => hooks.onStderr(chunk.toString("utf8")));
-  const done = new Promise<number | null>((resolve) => {
-    child.on("error", (err: NodeJS.ErrnoException) => {
-    if (err.code === "ENOSPC") hooks.onStderr("ENOSPC\n");
-    resolve(null);
-  });
-    child.on("close", (code) => resolve(code));
-  });
-  return {
-    done,
-    kill() {
-      const pid = child.pid;
-      if (pid && process.platform !== "win32") {
-        try {
-          process.kill(-pid, "SIGKILL");
-          return;
-        } catch {
-          // The process was not a group leader, or it has already exited.
-        }
-      }
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // Already exited.
-      }
-    },
-  };
-}
-
-function tarText(bytes: Uint8Array): string {
-  const end = bytes.indexOf(0);
-  const slice = end >= 0 ? bytes.subarray(0, end) : bytes;
-  return new TextDecoder().decode(slice).trim();
-}
-
-function parseOctal(bytes: Uint8Array): number | null {
-  const text = tarText(bytes).replace(/\s/g, "");
-  if (!text || !/^[0-7]+$/.test(text)) return null;
-  const value = parseInt(text, 8);
-  return Number.isFinite(value) ? value : null;
-}
-
-function archiveLinkOk(entryName: string, target: string): boolean {
-  if (!target || target.includes("\0")) return false;
-  const raw = target.replace(/\\/g, "/");
-  if (raw.startsWith("/") || /^[A-Za-z]:/.test(raw)) return false;
-  const dir = path.posix.dirname(entryName.replace(/\\/g, "/"));
-  const resolved = path.posix.normalize(path.posix.join(dir, raw));
-  return resolved.length > 0 && resolved !== ".." && !resolved.startsWith("../");
-}
-
-async function downloadExact(
-  url: string,
-  dest: string,
-  expected: string,
-  fetchImpl: typeof fetch,
-  signal: AbortSignal,
-  onProgress: (received: number, total: number) => void,
-): Promise<{ ok: true } | { ok: false; code: "offline" | "checksum" | "cancel" | "disk"; message: string }> {
-  const partial = `${dest}.partial`;
-  await fs.promises.rm(partial, { force: true });
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  let handle: fs.promises.FileHandle | null = null;
-  try {
-    const response = await fetchImpl(url, { signal });
-    if (!response.ok || !response.body) return { ok: false, code: "offline", message: OFFLINE };
-    const total = Number(response.headers.get("content-length") || 0);
-    handle = await fs.promises.open(partial, "w", 0o600);
-    const hash = createHash("sha256");
-    const reader = response.body.getReader();
-    let received = 0;
-    for (;;) {
-      if (signal.aborted) return { ok: false, code: "cancel", message: CANCELLED };
-      const step = await reader.read();
-      if (step.done) break;
-      hash.update(step.value);
-      await handle.write(step.value);
-      received += step.value.length;
-      onProgress(received, total);
-    }
-    await handle.close();
-    handle = null;
-    chmodPrivate(partial, 0o600);
-    if (hash.digest("hex") !== expected) {
-      await fs.promises.rm(partial, { force: true });
-      return { ok: false, code: "checksum", message: CHECKSUM };
-    }
-    await fs.promises.rename(partial, dest);
-    return { ok: true };
-  } catch (err) {
-    if (handle) await handle.close().catch(() => undefined);
-    await fs.promises.rm(partial, { force: true });
-    if (signal.aborted || (err instanceof Error && err.name === "AbortError")) return { ok: false, code: "cancel", message: CANCELLED };
-    const code = typeof err === "object" && err && "code" in err ? String(err.code) : "";
-    if (code === "ENOSPC") return { ok: false, code: "disk", message: DISK_FULL };
-    return { ok: false, code: "offline", message: OFFLINE };
-  }
-}
-
-async function replaceDir(staging: string, dest: string): Promise<void> {
-  const backup = `${dest}.old`;
-  await fs.promises.rm(backup, { recursive: true, force: true });
-  if (fs.existsSync(dest)) await fs.promises.rename(dest, backup);
-  try {
-    await fs.promises.rename(staging, dest);
-  } catch (err) {
-    if (fs.existsSync(backup) && !fs.existsSync(dest)) await fs.promises.rename(backup, dest).catch(() => undefined);
-    throw err;
-  }
-  await fs.promises.rm(backup, { recursive: true, force: true });
-}
-
-function findProvided(folder: string, dest: string): string | null {
-  const base = path.basename(dest);
-  const rels = [dest];
-  if (dest.startsWith("hubert/")) rels.push(`hubert_base/${base}`);
-  if (base === "rmvpe.pt") rels.push("rmvpe/rmvpe.pt");
-  rels.push(base);
-  const root = path.resolve(folder);
-  for (const rel of rels) {
-    const full = path.resolve(root, rel);
-    const fromRoot = path.relative(root, full);
-    if (fromRoot.startsWith("..") || path.isAbsolute(fromRoot)) continue;
-    try {
-      const stat = fs.lstatSync(full);
-      if (!stat.isFile()) continue;
-      return full;
-    } catch {
-      // The next layout is tried.
-    }
-  }
-  return null;
-}
-
-function makeRunnable(bin: string): void {
-  let names: string[] = [];
-  try {
-    names = fs.readdirSync(bin);
-  } catch {
-    return;
-  }
-  for (const name of names) {
-    const full = path.join(bin, name);
-    try {
-      if (fs.lstatSync(full).isSymbolicLink()) continue;
-      fs.chmodSync(full, 0o755);
-    } catch {
-      // A file that cannot be marked executable fails the startup check later.
-    }
-  }
-}
-
-function readyDevice(line: string): string | null {
-  try {
-    const msg = JSON.parse(line) as { event?: unknown; proto?: unknown; device?: unknown };
-    if (msg.event !== "ready" || msg.proto !== 1 || typeof msg.device !== "string") return null;
-    return msg.device;
-  } catch {
-    return null;
-  }
-}
-
-function deviceNote(asked: string, reported: string): string {
-  const got = characterDeviceFamily(reported);
-  if (asked === got) return "";
-  if (asked === "cuda") return "NVIDIA was selected, but the engine is running on CPU.";
-  if (asked === "rocm") return "AMD was selected, but the engine is running on CPU.";
-  if (asked === "mps") return "The Apple GPU was not available, so the engine is running on CPU.";
-  return "";
-}
-
-function hashText(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
-function stagingTmp(staging: string): string {
-  const dir = path.join(staging, "tmp");
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
-
-function commandEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { PYTHONNOUSERSITE: "1", PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1", ...extra };
-  for (const key of ["PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"]) {
-    if (process.env[key]) env[key] = process.env[key];
-  }
-  return env;
-}
-
-function queryNvidia(): string | null {
-  const result = spawnSync("nvidia-smi", ["--query-gpu=compute_cap,name", "--format=csv,noheader"], {
-    timeout: 1500,
-    windowsHide: true,
-    encoding: "utf8",
-  });
-  if (result.status !== 0 || typeof result.stdout !== "string") return null;
-  return result.stdout;
-}
-
-function readKfdNodes(): string[] {
-  const root = "/sys/class/kfd/kfd/topology/nodes";
-  let names: string[] = [];
-  try {
-    names = fs.readdirSync(root);
-  } catch {
-    return [];
-  }
-  const nodes: string[] = [];
-  for (const name of names) {
-    if (!/^\d+$/.test(name)) continue;
-    try {
-      nodes.push(fs.readFileSync(path.join(root, name, "properties"), "utf8"));
-    } catch {
-      // A node without a properties file is ignored.
-    }
-  }
-  return nodes;
-}
-
-const DISK_FULL = "The disk is full. Nothing was installed.";
-const OFFLINE = "Could not download the voice engine. Check the connection and try again. Nothing was installed.";
-const CHECKSUM = "The download did not match the pinned checksum. Nothing was installed.";
-const CANCELLED = "The install was cancelled. Nothing was installed.";
-
-class InstallStop extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "InstallStop";
-  }
-}
-
-function fail(message: string): InstallStop {
-  return new InstallStop(message);
-}
-
-function diskFullText(stderr: string): boolean {
-  return stderr.includes("ENOSPC") || /no space left on device/i.test(stderr);
-}
-
-function existingDir(dir: string): string {
-  let probe = dir;
-  while (!fs.existsSync(probe)) {
-    const parent = path.dirname(probe);
-    if (parent === probe) break;
-    probe = parent;
-  }
-  return probe;
-}
-
-function freeBytesOn(dir: string): number | null {
-  try {
-    const stat = fs.statfsSync(dir);
-    if (!Number.isFinite(stat.bavail) || !Number.isFinite(stat.bsize) || stat.bsize <= 0) return null;
-    return stat.bavail * stat.bsize;
-  } catch {
-    return null;
-  }
-}
-
-function stopOf(err: unknown): InstallStop {
-  if (err instanceof InstallStop) return err;
-  const code = typeof err === "object" && err && "code" in err ? String(err.code) : "";
-  if (code === "ENOSPC") return fail(DISK_FULL);
-  return fail("The voice engine could not be installed. Nothing was installed.");
 }

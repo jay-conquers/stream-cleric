@@ -1,5 +1,7 @@
 # Stream Cleric: checkpoints load through infer.weights. The demo block is omitted.
 # Upstream RVC WebUI 81eed5e8.
+# ONNX pitch stays off. That path needs a second weight file this app does not download.
+_ONNX_PITCH = False
 import os
 from typing import List, Optional, Tuple
 import numpy as np
@@ -509,7 +511,7 @@ class RMVPE:
         self.mel_extractor = MelSpectrogram(
             is_half, 128, 16000, 1024, 160, None, 30, 8000
         ).to(device)
-        if "privateuseone" in str(device):
+        if _ONNX_PITCH and "privateuseone" in str(device):
             import onnxruntime as ort
 
             ort_session = ort.InferenceSession(
@@ -545,7 +547,7 @@ class RMVPE:
             n_pad = 32 * ((n_frames - 1) // 32 + 1) - n_frames
             if n_pad > 0:
                 mel = F.pad(mel, (0, n_pad), mode="constant")
-            if "privateuseone" in str(self.device):
+            if _ONNX_PITCH and "privateuseone" in str(self.device):
                 onnx_input_name = self.model.get_inputs()[0].name
                 onnx_outputs_names = self.model.get_outputs()[0].name
                 hidden = self.model.run(
@@ -568,7 +570,7 @@ class RMVPE:
         audio = audio.float().to(self.device)
         if audio.dim() == 1:
             audio = audio.unsqueeze(0)
-        if "privateuseone" in str(self.device):
+        if _ONNX_PITCH and "privateuseone" in str(self.device):
             return self.mel_extractor(audio, center=center)
         return run_cuda_graph(
             self.mel_extractor,
@@ -595,10 +597,10 @@ class RMVPE:
         # torch.cuda.synchronize()
         # t2 = ttime()
         # print(234234,hidden.device.type)
-        if "privateuseone" not in str(self.device):
-            hidden = hidden.squeeze(0).cpu().numpy()
-        else:
+        if _ONNX_PITCH and "privateuseone" in str(self.device):
             hidden = hidden[0]
+        else:
+            hidden = hidden.squeeze(0).cpu().numpy()
         if self.is_half == True:
             hidden = hidden.astype("float32")
 

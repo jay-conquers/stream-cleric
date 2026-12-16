@@ -280,6 +280,30 @@ describe("character voice on a spoken line", () => {
     }
   });
 
+  it("logs an out-of-memory fallback once when later lines also fail", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-oom-"));
+    const log = new Logger(null);
+    let calls = 0;
+    const { speech, held } = await openSpeech(dir, { characterVoice: "Narrator" }, {
+      convert: async () => {
+        calls += 1;
+        return { error: "The voice engine ran out of memory.", code: "oom" };
+      },
+    }, log);
+    expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
+    await until(() => held.length === 1);
+    speech.done("");
+    expect(speech.offer({ platform: "test", user: "viewer", text: "again", exempt: true }).ok).toBe(true);
+    await until(() => held.length === 2);
+    const oom = log.lines.filter((line) => line.includes("\"code\":\"oom\""));
+    expect(oom).toHaveLength(1);
+    expect(calls).toBe(2);
+    expect(held[0]?.equals(baseWav)).toBe(true);
+    expect(held[1]?.equals(baseWav)).toBe(true);
+    expect(speech.lastCharacterNote()).toBe("The voice engine ran out of memory.");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it("plays the plain wav when conversion throws or the note contains a path", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-throw-"));
     const thrown = await openSpeech(dir, { characterVoice: "Narrator" }, {

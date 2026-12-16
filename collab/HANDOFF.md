@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-16 — Grok — Character voices PR 7: hardening, manual base models, experimental Windows GPU
+
+- Branch `cursor/character-voices-hardening-d66b`, from main at `513418d` (#308). Not merged. Jay merges. The leftover WIP row for `cursor/character-voice-latency-69df` is off because #308 is on main and that branch is gone. This row is the hardening work.
+- Re-checked RVC WebUI issue #2506 on 2026-12-16. It is still open. The comments (2026-10-29 and 2026-12-11) ask the license question again. No maintainer has answered. The app no longer downloads the HuBERT or RMVPE weights. **I already have them** checks the pinned checksums and copies the folder. Repair does not fetch replacements.
+- A graphics-card out-of-memory error retries once on CPU and then stays on CPU. Loading a voice or HuBERT no longer turns that error into a bad-model failure. The panel note is unchanged. The app log records `oom` once for that speech run, not on every later line. `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` is set when the helper starts, for CUDA and for ROCm.
+- Windows GPU (experimental) is a manual engine choice on 64-bit Windows. Auto does not pick it. The lock is PyTorch 2.4.1 plus torch-directml 0.2.5.dev240914, because that plugin does not install on the 2.7.1 pin. Pitch still uses `rmvpe.pt`. The ONNX pitch branch stays off. Apple MLX is not shipped. The notes are in `docs/design/character-voices.md` under "PR 7 evaluations" and in `docs/character-voices-release.md`.
+- `rvc-runtime.ts` is split into `rvc-archive.ts` and `rvc-install-support.ts`. The install steps are the same, except the base-model download is gone. A same-named import asks before it replaces the file. `SpeechOffer` is the one input type for `offer()`.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` within the 136 warning cap, `npm test` 1,461 passed. CI does not download Python, PyTorch, or a voice model.
+- Not to undo: do not download the base models while #2506 is unanswered. Do not search, browse, or download character-voice models. Do not unpickle a `.pth` in Node. Do not auto-select the Windows GPU engine. Do not turn the ONNX pitch branch on. Do not ship MLX on this evidence.
+- Jay still needs a real install, Hear it, and a spoken Ask answer on the Arch PC (CPU and the RX 9070 XT), a Windows machine (CPU, and NVIDIA if one is there), and the MacBook Air (CPU and Apple GPU), with a model he trained and kept outside the repo. The experimental Windows GPU row has not been tried on a graphics card. This does not prove speed or that a real file converts.
+
 ## 2026-12-16 — Grok — Character voices PR 6: latency and the queue
 
 - Branch `cursor/character-voice-latency-69df`. Based on main at `144109b` (#306), then merged main at `52fcc05` (#304). The PR 5 WIP row is off because that PR is on main. The #304 WIP row is off because that PR is on main. This row is the latency work. The latency change does not edit the Speech or Ask renderers. #304's unsaved bar came in with that merge.

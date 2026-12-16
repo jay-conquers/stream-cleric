@@ -695,10 +695,8 @@ function CharacterVoiceList({
             <button type="button" className="ghost" data-testid="character-runtime-cancel" onClick={() => void run(() => api()!.characterVoice("cancel-install"))}>Cancel</button>
           ) : runtime?.installed ? (
             <>
-              {runtime.baseModels === "missing" ? <CharacterRuntimePlan runtime={runtime} /> : null}
               {runtime.baseModels === "missing" ? (
                 <div className="form-actions">
-                  <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api()!.characterVoice("install"))}>Download base models</button>
                   <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.characterVoice("use-base-models"))}>I already have them</button>
                 </div>
               ) : null}
@@ -706,12 +704,12 @@ function CharacterVoiceList({
                 <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.characterVoice("repair"))}>Repair</button>
                 <button type="button" className="ghost" disabled={busy} data-testid="character-runtime-remove" onClick={() => void run(() => api()!.characterVoice("remove-runtime"))}>Remove character voice engine</button>
               </div>
-              <p className="form-note">Repair checks the base models and downloads the engine again. Remove deletes only the engine, not the voices folder.</p>
+              <p className="form-note">Repair checks the base models you added and downloads the engine again. It does not download base models. Remove deletes only the engine, not the voices folder.</p>
             </>
           ) : (
             <details data-testid="character-runtime-setup">
               <summary>Set up character voices</summary>
-              <p className="form-note">Character voices are off until set up. The download is the voice engine and two generic base models. Stream Cleric does not download character voices.</p>
+              <p className="form-note">Character voices are off until set up. The download is the voice engine. It can be about 1 GB or more. Stream Cleric does not download character voices or the base models. After the engine is installed, choose I already have them.</p>
               <CharacterRuntimePlan runtime={runtime} />
               {runtime?.note ? <p className="form-note">{runtime.note}</p> : null}
               {runtime?.loadHint ? <p className="form-note" data-testid="character-runtime-load">{runtime.loadHint}</p> : null}
@@ -722,7 +720,7 @@ function CharacterVoiceList({
                     value={panel.builtin.characterDevice}
                     onChange={(event) => {
                       const value = event.target.value;
-                      const characterDevice = value === "cpu" || value === "cuda" || value === "rocm" || value === "mps" ? value : "auto";
+                      const characterDevice = value === "cpu" || value === "cuda" || value === "rocm" || value === "mps" || value === "directml" ? value : "auto";
                       void run(() => api()!.saveTtsSettings({ characterDevice }));
                     }}
                   >

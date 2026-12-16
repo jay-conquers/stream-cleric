@@ -15,4 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Grok | cursor/character-voice-latency-69df | Character-voice latency: `src/main/tts/builtin.ts`, `src/main/tts/builtin-queue.ts`, `src/main/tts/character-voice-service.ts`, `src/main/tts/rvc-helper.ts`, `src/main/stages/chat.ts`, `helper/rvc/rvc_helper.py`, `helper/rvc/engine.py`. | PR 6: prefetch the next line, synthesis ahead of the presentation lock, one budget for inspect and convert, breaker note, helper priority and thread cap, temp sweep, Hear it cache, inspect on Ask accept and when a character line is queued | 2026-12-16 |
+| Grok | cursor/character-voices-hardening-d66b | Character-voice hardening: `src/main/tts/rvc-runtime.ts` and the split modules, `src/shared/rvc-release.ts`, `helper/rvc` (DirectML, OOM guard, notices), Speech/Ask import confirm, `docs/tts.md`, README, CHANGELOG, design doc. | PR 7: GPU memory guard, experimental DirectML, MLX and ONNX notes, runtime split, import confirm, duplicate offer type, manual base models, docs and release checklist | 2026-12-16 |

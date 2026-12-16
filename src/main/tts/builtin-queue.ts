@@ -34,6 +34,19 @@ export interface SpokenLine {
   onDone?: () => void;
 }
 
+/** One line offered to the speech queue. BuiltinSpeech.offer uses this same shape. */
+export interface SpeechOffer {
+  platform: string;
+  user: string;
+  text: string;
+  exempt?: boolean;
+  alert?: boolean;
+  withAlert?: boolean;
+  onDone?: () => void;
+  character?: SpokenLine["character"];
+  preview?: boolean;
+}
+
 /**
  * One queue for built-in speech. External mode uses an HTTP service instead.
  * The caller speaks `current` and then calls `finished`.
@@ -53,7 +66,7 @@ export class BuiltinQueue {
 
   constructor(private readonly settings: () => BuiltinTtsSettings) {}
 
-  offer(input: { platform: string; user: string; text: string; exempt?: boolean; alert?: boolean; withAlert?: boolean; onDone?: () => void; character?: SpokenLine["character"]; preview?: boolean }, nowMs: number): { ok: true; id: string } | { ok: false; reason: string } {
+  offer(input: SpeechOffer, nowMs: number): { ok: true; id: string } | { ok: false; reason: string } {
     this.dropOld(nowMs);
     const settings = this.settings();
     const userKey = input.user.trim().toLowerCase();

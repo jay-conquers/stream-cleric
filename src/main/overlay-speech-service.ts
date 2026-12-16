@@ -292,9 +292,9 @@ export class OverlaySpeechService {
     return this.overlay().previewCharacterVoice(input);
   }
 
-  importCharacterVoices(paths: readonly string[]): Promise<TtsPanel> {
+  importCharacterVoices(paths: readonly string[], replace = false): Promise<TtsPanel> {
     const files = paths.filter((item): item is string => typeof item === "string");
-    return this.overlay().importCharacterVoices(files);
+    return this.overlay().importCharacterVoices(files, replace);
   }
 
   installCharacterVoices(mode: "download" | "skip" | "repair"): Promise<TtsPanel> {

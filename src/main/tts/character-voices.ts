@@ -213,15 +213,25 @@ export class CharacterVoices {
 
   /**
    * Copy checked files into the folder. Every file is checked before any copy.
-   * A bad file copies nothing.
+   * A bad file copies nothing. A file that is already there is left in place
+   * unless replace is true.
    */
-  importFiles(sources: readonly string[]): Promise<{ ok: true } | { ok: false; error: string }> {
+  importFiles(sources: readonly string[], replace = false): Promise<{ ok: true } | { ok: false; error: string; conflicts?: string[] }> {
     const folder = this.ensureFolder();
     const planned: { source: string; dest: string }[] = [];
+    const conflicts: string[] = [];
     for (const source of sources) {
       const checked = this.checkImport(folder, source);
       if (!checked.ok) return Promise.resolve(checked);
+      if (fs.existsSync(checked.dest)) conflicts.push(path.basename(checked.dest));
       planned.push(checked);
+    }
+    if (conflicts.length > 0 && !replace) {
+      return Promise.resolve({
+        ok: false,
+        error: "A voice file with that name is already in the folder.",
+        conflicts,
+      });
     }
     for (const item of planned) {
       const partial = `${item.dest}.part`;

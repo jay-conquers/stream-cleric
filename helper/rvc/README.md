@@ -16,7 +16,7 @@ python -m pip install torch torchaudio numpy scipy librosa soundfile faiss-cpu t
 
 `requirements-dev.txt` names those packages. It is not a lock file. The app installs from `locks/`, which is hash-pinned per system. CI does not run that install.
 
-Put the two generic base models where you want them and point the helper at them. Stream Cleric does not download them in this step.
+Put the two generic base models where you want them and point the helper at them. Stream Cleric does not download them. The license question upstream is still unanswered, so the app only accepts a folder you already have.
 
 - `STREAM_CLERIC_RVC_HUBERT` — directory with the Transformers HuBERT `config.json` and weights
 - `STREAM_CLERIC_RVC_RMVPE` — path to `rmvpe.pt`
