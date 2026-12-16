@@ -61,7 +61,7 @@ import { electronUserDataDir } from "../../shared/paths";
 import { readVoiceInference } from "../../shared/piper-voices";
 import { TtsLibrary } from "../tts/delivery";
 import { CHARACTER_BASE_MODELS_NOTE, CHARACTER_ENGINE_FAILED, CHARACTER_PREVIEW_LINE, CHARACTER_SETUP_HINT, characterEngineReady } from "../../shared/character-voice";
-import { CharacterVoices } from "../tts/character-voices";
+import { CharacterImportConflict, CharacterVoices } from "../tts/character-voices";
 import { CharacterVoiceService, toCharacterOutcome } from "../tts/character-voice-service";
 import { RvcHelper } from "../tts/rvc-helper";
 import { RvcRuntime } from "../tts/rvc-runtime";
@@ -153,6 +153,7 @@ export class ChatOverlayEngine {
         else this.warmCharacterEngine();
       },
       ready: () => this.characterHelper.running(),
+      voiceIdentity: (voiceId: string) => this.characterService.fileIdentity(voiceId),
     });
     this.characterRuntime = new RvcRuntime({
       root: path.join(electronUserDataDir(), "tts"),
@@ -1109,12 +1110,11 @@ export class ChatOverlayEngine {
     return this.panel();
   }
 
-  importCharacterVoices(paths: readonly string[], replace = false, skipConflicts = false): Promise<TtsPanel> {
-    return this.voices.importFiles(paths, replace, skipConflicts).then((result) => {
+  importCharacterVoices(paths: readonly string[], replace = false): Promise<TtsPanel> {
+    return this.voices.importFiles(paths, replace).then((result) => {
       if (!result.ok) {
-        const error = new Error(result.error) as Error & { conflicts?: string[] };
-        if (result.conflicts?.length) error.conflicts = result.conflicts;
-        throw error;
+        if (result.conflicts?.length) throw new CharacterImportConflict(result.conflicts);
+        throw new Error(result.error);
       }
       return this.panel();
     });

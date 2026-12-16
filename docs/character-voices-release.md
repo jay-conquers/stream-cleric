@@ -4,7 +4,7 @@ Character voices (experimental) are optional. A person who never sets them up ke
 
 You are responsible for having the right to use every voice you load. Stream Cleric does not provide, search for, or download character voices.
 
-The engine download is optional. A CPU install is a few hundred megabytes. An NVIDIA or AMD install can be about 1 GB or more. The two generic base model files are not part of that download. They are a HuBERT folder and `rmvpe.pt` from the upstream Hugging Face repo `lj1995/VoiceConversionWebUI` at the pinned commit. The app does not fetch them.
+The engine download is optional: about 400 MB for CPU or the experimental Windows GPU, about 2.2 GB for AMD, and about 4 GB for NVIDIA. The two generic base model files are not part of that download. Stream Cleric does not provide or link them. If you already have them, choose I already have them.
 
 ## Base models
 

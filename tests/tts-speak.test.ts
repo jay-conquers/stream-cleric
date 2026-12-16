@@ -655,6 +655,42 @@ describe("character voice on a spoken line", () => {
     await until(() => calls === before + 1);
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  it("re-converts a hear-it preview when the voice file is replaced", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-cache-swap-"));
+    let calls = 0;
+    let identity = "100:1:50:1";
+    const { speech, held } = await openSpeech(dir, { characterVoice: "", characterPitch: 0, characterIndexRate: 0.5 }, {
+      convert: async () => {
+        calls += 1;
+        return { wav: convertedWav };
+      },
+      voiceIdentity: () => identity,
+    });
+    const preview = {
+      platform: "test",
+      user: "",
+      text: "hello",
+      exempt: true,
+      preview: true,
+      character: { voiceId: "Narrator", pitch: 5 },
+    };
+    expect(speech.offer(preview).ok).toBe(true);
+    await until(() => held.length === 1);
+    expect(calls).toBe(1);
+    speech.done("");
+    expect(speech.offer(preview).ok).toBe(true);
+    await until(() => held.length === 2);
+    expect(calls).toBe(1);
+    speech.done("");
+    // Same name, same settings, new file: the cached preview is the old voice.
+    identity = "240:2:50:1";
+    expect(speech.offer(preview).ok).toBe(true);
+    await until(() => held.length === 3);
+    expect(calls).toBe(2);
+    speech.done("");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });
 
 async function openSpeech(

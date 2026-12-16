@@ -150,6 +150,30 @@ describe("character voice runtime install", () => {
     expect(fs.readFileSync(path.join(voices, "Narrator.pth"), "utf8")).toBe("voice");
   });
 
+  it("finishes a Windows GPU install on CPU when that engine does not start", async () => {
+    const fixture = makeFixture();
+    const archive = gzipSync(Buffer.concat([
+      tarHeader("python/python.exe", Buffer.from("py")),
+    ]));
+    const python = { ...fixture.python, sha256: sha256(archive), bytes: archive.length };
+    fs.writeFileSync(path.join(fixture.root, "lock-win-x64-directml.txt"), "# test lock\n");
+    const runtime = new RvcRuntime({
+      ...optionsFor(fixture, path.join(fixture.root, "voices")),
+      platform: "win32",
+      arch: "x64",
+      hardware: hw("win32", "x64", false, false),
+      preference: () => "directml",
+      pythonPins: { "win-x64": python },
+      fetchImpl: (async (url: string) => {
+        if (String(url).includes("python")) return new Response(new Uint8Array(archive));
+        return new Response(new Uint8Array(fixture.weights));
+      }) as typeof fetch,
+    });
+    expect(await runtime.install("download")).toEqual({ ok: true });
+    expect(runtime.view()).toMatchObject({ installed: true, device: "cpu" });
+    expect(runtime.view().note).toMatch(/Windows GPU was not available/);
+  });
+
   it("rejects a bad checksum and an offline download without leaving a partial install", async () => {
     const bad = makeFixture();
     bad.fetch = async () => new Response(Uint8Array.from([1, 2, 3]));

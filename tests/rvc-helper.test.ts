@@ -202,6 +202,34 @@ describe("character voice helper", () => {
     await expect(waitDead(pid)).resolves.toBe(true);
   });
 
+  it("skips a long CPU retry when the line's budget is already spent", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "oom-budget.pth");
+    fs.writeFileSync(model, "voice");
+    const helper = new RvcHelper({
+      command: process.execPath,
+      script: path.join(process.cwd(), "tests", "fixtures", "rvc-fake-helper.mjs"),
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+    });
+    const input = path.join(tmp, "stream-cleric-rvc-in-7-8-9.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-7-8-9.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    const started = Date.now();
+    const tight = await helper.convert({ ...request(model, input, output, 0), timeoutMs: 100 });
+    expect(tight).toMatchObject({ ok: false, code: "oom" });
+    expect(Date.now() - started).toBeLessThan(500);
+    const slowStarted = Date.now();
+    const wide = await helper.convert({ ...request(model, input, output, 0), timeoutMs: 5_000 });
+    expect(wide).toMatchObject({ ok: false, code: "oom" });
+    expect(Date.now() - slowStarted).toBeGreaterThan(700);
+    helper.close();
+  });
+
   it("converts through the service without spawning for a scan, and cleans temp wavs", async () => {
     const dir = tempDir();
     const folder = path.join(dir, "voices");
@@ -291,6 +319,60 @@ describe("character voice helper", () => {
     expect(scripted.payloads[4]?.index).toBe(index);
     registry.stop();
     helper.close();
+  });
+
+  it("never sweeps a wav a conversion is still using", async () => {
+    const dir = tempDir();
+    const folder = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(folder);
+    fs.mkdirSync(tmp);
+    const model = path.join(folder, "Narrator.pth");
+    fs.writeFileSync(model, voiceZip());
+    const old = new Date(Date.now() - 10_000);
+    fs.utimesSync(model, old, old);
+    let now = Date.now();
+    let releaseConvert: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      releaseConvert = resolve;
+    });
+    let inputSeen = "";
+    const helper = {
+      bypassed: () => false,
+      missedBudget() {},
+      inspect: async () => ({ ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true }),
+      convert: async (input: { input: string; output: string }) => {
+        inputSeen = input.input;
+        await gate;
+        fs.writeFileSync(input.output, pcmWav(800, 40000));
+        return { ok: true as const, ms: 1, sr: 40000, device: "cpu", fellBack: false };
+      },
+    } as unknown as RvcHelper;
+    const registry = new CharacterVoices({
+      settings: () => ({ characterVoice: "", characterVoicesDir: folder }),
+      cacheFile: path.join(dir, "character-voices.json"),
+    });
+    const service = new CharacterVoiceService(registry, helper, () => now, () => tmp);
+    await registry.rescan();
+    const pending = service.convert(pcmWav(16000, 16000), "Narrator", 0);
+    for (let i = 0; i < 200 && !inputSeen; i += 1) await new Promise((r) => setTimeout(r, 5));
+    expect(inputSeen).not.toBe("");
+    expect(fs.existsSync(inputSeen)).toBe(true);
+    // A leftover from a crashed run, old enough to sweep.
+    const stale = path.join(tmp, "stream-cleric-rvc-in-9-9-1.wav");
+    fs.writeFileSync(stale, "old");
+    fs.utimesSync(stale, new Date(now - 120_000), new Date(now - 120_000));
+    // The clock jumps past the sweep threshold while the conversion is still
+    // running. A warm-up sweep takes the leftover and leaves the live input.
+    now += 120_000;
+    void service.warmInspection("Narrator");
+    for (let i = 0; i < 200 && fs.existsSync(stale); i += 1) await new Promise((r) => setTimeout(r, 5));
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(fs.existsSync(inputSeen)).toBe(true);
+    releaseConvert();
+    const converted = await pending;
+    expect("wav" in converted && converted.wav.length).toBeGreaterThan(44);
+    registry.stop();
   });
 
   it("counts a missed line budget toward the pause", () => {

@@ -53,7 +53,9 @@ class RvcEngine:
         self._dml = None
 
     def start(self) -> None:
-        os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+        # Pair with helperEnv in src/main/tts/rvc-helper.ts. An empty value counts as unset.
+        if not os.environ.get("PYTORCH_CUDA_ALLOC_CONF"):
+            os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
         os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
@@ -116,8 +118,13 @@ class RvcEngine:
         pitch: int,
         index_rate: float,
         protect: float,
+        budget_ms: float | None = None,
     ) -> dict[str, Any]:
+        import time
+
+        started = time.perf_counter()
         self._fell_back = False
+        oom: BaseException | None = None
         try:
             return self._convert(model, index, input_path, output_path, pitch, index_rate, protect)
         except Exception as err:
@@ -125,7 +132,13 @@ class RvcEngine:
                 if _oom(err):
                     raise OutOfMemory() from err
                 raise
+            oom = err
         self._to_cpu()
+        used_ms = (time.perf_counter() - started) * 1000
+        # A second attempt of about the same length will not finish inside the line's budget.
+        # The engine stays on CPU for the next line. A new process picks the GPU again.
+        if budget_ms is not None and budget_ms - used_ms < used_ms:
+            raise OutOfMemory() from oom
         try:
             result = self._convert(model, index, input_path, output_path, pitch, index_rate, protect)
         except Exception as err:

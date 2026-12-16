@@ -709,7 +709,7 @@ function CharacterVoiceList({
           ) : (
             <details data-testid="character-runtime-setup">
               <summary>Set up character voices</summary>
-              <p className="form-note">Character voices are off until set up. The download is the voice engine. It can be about 1 GB or more. Stream Cleric does not download character voices or the base models. After the engine is installed, choose I already have them.</p>
+              <p className="form-note">Character voices are off until set up. The download is the voice engine. It is about 400 MB for CPU, and up to about 4 GB for a graphics-card engine. Stream Cleric does not download character voices. It does not provide or link the base model files. If you already have them, choose I already have them after the engine is installed.</p>
               <CharacterRuntimePlan runtime={runtime} />
               {runtime?.note ? <p className="form-note">{runtime.note}</p> : null}
               {runtime?.loadHint ? <p className="form-note" data-testid="character-runtime-load">{runtime.loadHint}</p> : null}

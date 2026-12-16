@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-16 — Grok — Main merged into character-voice hardening; review notes finished
+
+- Still `cursor/character-voices-hardening-d66b`, PR #311. Merged `origin/main` at `5988d22` (#312). Not merged into main. Jay merges.
+- `SpeechOffer` is the queue offer type. `BuiltinOfferInput` is gone. `offerRaw` and `speakDirect` use a `Pick` of `SpeechOffer`. `present()` keeps the `oom` log once per voice and engine device, and uses `"noted"` when a successful line has a note and no code.
+- Hear it file identity and the in-flight wav sweep from #312 stay. A Windows GPU install that cannot start finishes on CPU with the existing note. An inspection out of memory reports `oom`. A conversion whose remaining budget cannot cover a second attempt switches to CPU and does not retry inside that request. A new helper process, including after the idle stop, picks the graphics card again.
+- New files in an import are copied before the confirm. Keep leaves the colliding names. Replace replaces only those. A zip whose folder is already there without an unpack marker says so instead of doing nothing.
+- The download size in the changelog, README, setup line, `docs/tts.md`, and the release checklist is about 400 MB for CPU and up to about 4 GB for a graphics-card engine. Those pages do not name a place to get the base model files. Stream Cleric does not provide or link them.
+- The `directml` device-union cleanup stays later. It is the same pattern as CUDA and ROCm, in TypeScript and in the helper.
+- Collab-only PRs #305, #307, #309, and #310 are folded in here. Their handoff entries are in this log and their WIP rows are gone. This branch supersedes those four pull requests.
+- Not to undo: do not download or link the base models while issue #2506 is unanswered. Do not key the Hear it cache by voice id alone. Do not sweep a temp wav a live conversion has registered. Do not auto-select the Windows GPU engine.
+
 ## 2026-12-16 — Grok — Review notes on character-voice hardening
 
 - Still `cursor/character-voices-hardening-d66b`, PR #311. Muse's review passed. Four notes are in this change.
@@ -32,6 +43,34 @@ is entitled to assume it didn't happen.
 - Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` within the 136 warning cap, `npm test` 1,461 passed. CI does not download Python, PyTorch, or a voice model.
 - Not to undo: do not download the base models while #2506 is unanswered. Do not search, browse, or download character-voice models. Do not unpickle a `.pth` in Node. Do not auto-select the Windows GPU engine. Do not turn the ONNX pitch branch on. Do not ship MLX on this evidence.
 - Jay still needs a real install, Hear it, and a spoken Ask answer on the Arch PC (CPU and the RX 9070 XT), a Windows machine (CPU, and NVIDIA if one is there), and the MacBook Air (CPU and Apple GPU), with a model he trained and kept outside the repo. The experimental Windows GPU row has not been tried on a graphics card. This does not prove speed or that a real file converts.
+
+## 2026-12-16 — Muse — Character-voice fixes from the #308 review
+
+- Branch `claude/character-voice-308-fixes`, based on main at `513418d` (#308). Fixes the findings from Muse's post-merge review of #308. Merged as `5988d22` (#312). The shared offer type is `SpeechOffer` on the hardening branch; the behavior is the same.
+- The Hear it cache key now carries the voice file's identity (model size and mtime, index size and mtime — the same identity `storedInspection` checks). `CharacterVoices.fileIdentity()` stats the located files; the bridge gains `voiceIdentity?`, wired in `chat.ts` to `CharacterVoiceService.fileIdentity()`. Replacing a `.pth` under the same name now misses the preview cache instead of replaying the old voice's conversion until restart. Live lines were never cached and are unchanged.
+- Sweeps can no longer take a wav a conversion is using. `CharacterVoiceService` registers each conversion's temp basenames in `activeWavs` before writing the input and unregisters in the `finally`; `sweepLeftoverRvcWavs` takes an optional keep set, passed at all three sweep sites. Before this, a slow helper start plus a long conversion could age an in-flight input past the 60 s sweep threshold while a concurrent warm-up or convert sweep ran.
+- Two review cleanups: the `offer()` input type is one shared `BuiltinOfferInput` exported from `builtin-queue.ts` (it was spelled out in both files, and #303/#306/#308 each edited both copies); and `present()`'s log code for an applied line whose outcome carries a note but no code is now `"noted"` instead of `"oom"` (a real OOM still arrives as the helper's own `"oom"` code, and the CPU fallback still maps to `"oom"` in `toCharacterOutcome` — those are untouched).
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 134 warnings / 0 errors, `npm test` 1,452 passed / 8 skipped — including two new tests: a replaced voice file re-converts its Hear it preview (`tests/tts-speak.test.ts`), and a sweep during a blocked conversion takes a stale leftover but not the live input (`tests/rvc-helper.test.ts`). Environment note: on a machine whose temp dir is a small tmpfs (Muse's VM has a 512 MB `/tmp`), the nine `tests/rvc-runtime.test.ts` install tests fail the free-space pre-check (needs ~1.14 GB); they pass with `TMPDIR` on a roomier filesystem, and the full-suite number above is from such a run. Pre-existing, unrelated to this change.
+- Not to undo: do not key the preview cache by voice id alone again; do not sweep a temp wav that a live conversion has registered.
+- Deliberately left for later, from the same review: the thread-cap rule living in three places (TypeScript plus two Python files — the Python copies are the standalone-helper fallback, so consolidation wants a design call), and prepared lines still synthesizing while the breaker is paused (the synthesis is the plain-voice fallback, so the only saving would be skipping a convert call that already short-circuits).
+
+## 2026-12-16 — Grok — #308 merged, character-voice latency claim cleared
+
+- Jay merged #308 as `513418d` ("Prepare the next character-voice line while the current one plays"). The squash includes the macOS temp-path fix: a missing output wav is judged from the real path of the temp directory, so `/var` → `/private/var` does not refuse the conversion.
+- The WIP row for `cursor/character-voice-latency-69df` comes off in this change.
+- Not to undo: do not hold the presentation lock during synthesis or conversion. Do not share the breaker tally between inspections and conversions. Do not cache a live line. Do not search, browse, or download character-voice models. Do not unpickle a `.pth` in Node.
+- Jay still needs a real run on the Arch PC (CPU and the RX 9070 XT), a Windows machine, and the MacBook Air, with a model he trained and kept outside the repo. The merge does not prove real-time factor, frame impact, or that a real file converts.
+
+## 2026-12-16 — Grok — #304 merged, unsaved-changes bar
+
+- Jay merged #304. Main is `52fcc05` ("Show unsaved changes before they are thrown away"). The WIP row for `cursor/unsaved-changes-bar-50b4` comes off in this change.
+- The bar is on Ask (including character voice and pitch), Alerts, and Bot → Chat settings. Speech was left alone while #303 was open; #303 is on main and still saves with Save voice. Overlay, Dashboard, and the main Settings form still write on their own.
+- Not to undo: do not drop the window-close prompt in front of the quit drain, do not treat object key order as a change, and do not let a second leave request replace the open dialog.
+
+## 2026-12-16 — Grok — #306 merged, Ask character voices
+
+- Jay merged #306 as `144109b` ("Add Ask character voices, pitch, and Hear it"). The WIP row for `cursor/ask-character-voices-6d13` comes off in this change.
+- Not to undo: do not bump `ASK_FILE_VERSION` for the new persona fields. Do not stop the helper on an empty Speech voice while an Ask character still names one. Do not clear a conversion-failure note on a plain line. Do not search, browse, or download character-voice models. Caching a voice inspection at question-accept time stays PR 6.
 
 ## 2026-12-16 — Grok — Character voices PR 6: latency and the queue
 
@@ -55,6 +94,12 @@ is entitled to assume it didn't happen.
 - Not to undo: do not stop the helper on an empty Speech voice while an Ask character still names one. Do not bump `ASK_FILE_VERSION` for the character-voice fields. Do not drop the unsaved bar from those two fields.
 
 ---
+
+## 2026-12-15 — Grok — #303 merged, Speech page character voice
+
+- Jay merged #303 on Dec 15 as `81e4607` ("Add the Speech page character voice, pitch, and Hear it"). The WIP row for `cursor/speech-character-voice-7b0c` comes off in this change.
+- Next is PR 5: Ask characters can have their own voice. Speech set to None must not stop a helper an Ask character is still using.
+- Not to undo: do not search, browse, or download character-voice models. Do not unpickle a `.pth` in Node. Do not play a failed conversion instead of the base wav.
 
 ## 2026-12-15 — Grok — Unsaved-changes review notes
 

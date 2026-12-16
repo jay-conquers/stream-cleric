@@ -41,6 +41,8 @@ interface LocatedVoice {
 export class CharacterVoiceService {
   private seq = 0;
   private readonly inflight = new Map<string, Promise<RvcInspected | RvcFailure>>();
+  /** Temp wavs a conversion is using right now. Sweeps must not take them, however old they look. */
+  private readonly activeWavs = new Set<string>();
 
   constructor(
     private readonly voices: CharacterVoices,
@@ -48,7 +50,12 @@ export class CharacterVoiceService {
     private readonly now: () => number = () => Date.now(),
     private readonly tmpDir: () => string = () => os.tmpdir(),
   ) {
-    void sweepLeftoverRvcWavs(this.tmpDir(), 60_000, this.now());
+    void sweepLeftoverRvcWavs(this.tmpDir(), 60_000, this.now(), this.activeWavs);
+  }
+
+  /** The voice file's current identity, for cache keys that must not survive a file swap. */
+  fileIdentity(voiceId: string): string {
+    return this.voices.fileIdentity(voiceId);
   }
 
   /**
@@ -60,7 +67,7 @@ export class CharacterVoiceService {
     if (this.helper.bypassed()) return Promise.resolve();
     const id = normalizeCharacterVoiceId(voiceId);
     if (!id) return Promise.resolve();
-    void sweepLeftoverRvcWavs(this.tmpDir(), 60_000, this.now());
+    void sweepLeftoverRvcWavs(this.tmpDir(), 60_000, this.now(), this.activeWavs);
     this.voices.view();
     if (this.voices.storedInspection(id)) return Promise.resolve();
     const located = this.voices.locate(id);
@@ -76,7 +83,7 @@ export class CharacterVoiceService {
   ): Promise<CharacterVoiceResult | RvcFailure> {
     const id = normalizeCharacterVoiceId(voiceId);
     if (!id) return { ok: false, code: "model", message: "That character voice file is not in your voices folder." };
-    await sweepLeftoverRvcWavs(this.tmpDir(), 60_000, this.now());
+    await sweepLeftoverRvcWavs(this.tmpDir(), 60_000, this.now(), this.activeWavs);
     this.voices.view();
     const located = this.voices.locate(id);
     if (!located) return { ok: false, code: "model", message: "That character voice file is not in your voices folder." };
@@ -97,6 +104,8 @@ export class CharacterVoiceService {
     const dir = this.tmpDir();
     const input = path.join(dir, `stream-cleric-rvc-in-${stamp}.wav`);
     const output = path.join(dir, `stream-cleric-rvc-out-${stamp}.wav`);
+    this.activeWavs.add(path.basename(input));
+    this.activeWavs.add(path.basename(output));
     await fs.promises.writeFile(input, wav);
     try {
       const converted = await this.helper.convert({
@@ -116,6 +125,8 @@ export class CharacterVoiceService {
     } finally {
       await fs.promises.rm(input, { force: true });
       await fs.promises.rm(output, { force: true });
+      this.activeWavs.delete(path.basename(input));
+      this.activeWavs.delete(path.basename(output));
     }
   }
 

@@ -115,7 +115,7 @@ export class BuiltinQueue {
   }
 
   /** Ask clips already passed the Ask filters. They do not take a chat-speech cooldown. */
-  offerRaw(input: { platform: string; user: string; text: string; display: string; ask?: SpokenLine["ask"]; preview?: boolean }, nowMs: number): string {
+  offerRaw(input: Pick<SpeechOffer, "platform" | "user" | "text" | "preview"> & { display: string; ask?: SpokenLine["ask"] }, nowMs: number): string {
     const line: SpokenLine = {
       id: `ask-${++this.seq}`,
       platform: input.platform,

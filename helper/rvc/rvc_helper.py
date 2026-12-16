@@ -165,6 +165,8 @@ def _convert(engine, args, message: dict) -> dict:
     import time
 
     started = time.perf_counter()
+    budget = message.get("budgetMs")
+    budget_ms = float(budget) if isinstance(budget, (int, float)) and not isinstance(budget, bool) and budget >= 0 else None
     result = engine.convert(
         model,
         index,
@@ -173,6 +175,7 @@ def _convert(engine, args, message: dict) -> dict:
         pitch,
         _number(message.get("indexRate", 0.5), 0.5),
         _number(message.get("protect", 0.33), 0.33),
+        budget_ms,
     )
     result["ms"] = int((time.perf_counter() - started) * 1000)
     return result

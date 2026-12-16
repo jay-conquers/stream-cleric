@@ -1,5 +1,6 @@
 import { ASK_CHARACTER_PLAIN } from "../../shared/ask-ai";
 import { normalizeCharacterPitch, normalizeCharacterVoiceId } from "../../shared/character-voice";
+import { CharacterImportConflict } from "../tts/character-voices";
 import type { WindowIpc } from "./types";
 import { handled } from "./guard";
 
@@ -37,18 +38,19 @@ export function registerCharacterVoiceIpc(deps: WindowIpc): void {
       try {
         return await runtime.importCharacterVoices(picked.filePaths);
       } catch (err) {
-        const conflicts = replaceNames(err);
-        if (conflicts.length === 0) throw err;
+        if (!(err instanceof CharacterImportConflict)) throw err;
         const answer = await dialog.showMessageBox({
           type: "question",
           buttons: ["Replace", "Keep the existing file"],
           defaultId: 1,
           cancelId: 1,
           message: "Replace the voice file already in the folder?",
-          detail: conflicts.join("\n"),
+          detail: err.conflicts.join("\n"),
         });
-        if (answer.response !== 0) return runtime.importCharacterVoices(picked.filePaths, false, true);
-        return runtime.importCharacterVoices(picked.filePaths, true);
+        if (answer.response !== 0) return runtime.characterVoices("list");
+        const names = new Set(err.conflicts);
+        const conflicting = picked.filePaths.filter((file) => names.has(baseName(file)));
+        return runtime.importCharacterVoices(conflicting, true);
       }
     }
     if (op === "open-folder") {
@@ -61,11 +63,9 @@ export function registerCharacterVoiceIpc(deps: WindowIpc): void {
   });
 }
 
-function replaceNames(err: unknown): string[] {
-  if (!err || typeof err !== "object" || !("conflicts" in err)) return [];
-  const names = (err as { conflicts?: unknown }).conflicts;
-  if (!Array.isArray(names)) return [];
-  return names.filter((name): name is string => typeof name === "string" && name.length > 0 && !name.includes("/") && !name.includes("\\"));
+function baseName(file: string): string {
+  const parts = file.split(/[/\\]/);
+  return parts[parts.length - 1] ?? file;
 }
 
 function isOp(value: unknown): value is CharacterVoiceOp {

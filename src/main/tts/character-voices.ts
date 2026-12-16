@@ -34,6 +34,17 @@ import {
 import { listZipFile, readZipMember, safeChildPath, type ZipEntryInfo } from "../../shared/safe-archive";
 
 const UNPACK_MARKER = ".stream-cleric-unpacked.json";
+
+/** The import found files that are already in the folder. New files are already copied. */
+export class CharacterImportConflict extends Error {
+  readonly conflicts: readonly string[];
+
+  constructor(conflicts: readonly string[]) {
+    super("A voice file with that name is already in the folder.");
+    this.name = "CharacterImportConflict";
+    this.conflicts = conflicts;
+  }
+}
 const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 
 export interface CharacterVoiceHost {
@@ -197,6 +208,26 @@ export class CharacterVoices {
     return { sr, version, f0, indexOk };
   }
 
+  /**
+   * The current on-disk identity of one voice: model size and mtime, index
+   * size and mtime. Empty when the voice is not in the folder or its file
+   * fails the structural check. This is the identity a stored inspection is
+   * checked against, so replacing a file changes it even under the same name.
+   */
+  fileIdentity(id: string): string {
+    const wanted = normalizeCharacterVoiceId(id);
+    if (!wanted) return "";
+    const located = this.locate(wanted);
+    if (!located || located.note) return "";
+    try {
+      const pth = fs.statSync(located.pth);
+      const index = located.index ? fs.statSync(located.index) : null;
+      return `${pth.size}:${pth.mtimeMs}:${index ? `${index.size}:${index.mtimeMs}` : ""}`;
+    } catch {
+      return "";
+    }
+  }
+
   /** Remember a helper inspection without changing the row the Speech page shows. */
   noteInspection(id: string, fields: { sr: number; version: string; f0: boolean; indexOk: boolean }): void {
     const wanted = normalizeCharacterVoiceId(id);
@@ -213,10 +244,10 @@ export class CharacterVoices {
 
   /**
    * Copy checked files into the folder. Every file is checked before any copy.
-   * A bad file copies nothing. A file that is already there is left in place
-   * unless replace is true. skipConflicts copies the new names and leaves the rest.
+   * A bad file copies nothing. New names are copied before a same-name file is
+   * reported, so the caller can ask only about the names that already exist.
    */
-  importFiles(sources: readonly string[], replace = false, skipConflicts = false): Promise<{ ok: true } | { ok: false; error: string; conflicts?: string[] }> {
+  importFiles(sources: readonly string[], replace = false): Promise<{ ok: true } | { ok: false; error: string; conflicts?: string[] }> {
     const folder = this.ensureFolder();
     const planned: { source: string; dest: string }[] = [];
     const conflicts: string[] = [];
@@ -226,22 +257,22 @@ export class CharacterVoices {
       if (fs.existsSync(checked.dest)) conflicts.push(path.basename(checked.dest));
       planned.push(checked);
     }
-    if (conflicts.length > 0 && !replace && !skipConflicts) {
-      return Promise.resolve({
-        ok: false,
-        error: "A voice file with that name is already in the folder.",
-        conflicts,
-      });
-    }
-    for (const item of planned) {
-      if (!replace && conflicts.includes(path.basename(item.dest))) continue;
+    const copying = replace ? planned : planned.filter((item) => !conflicts.includes(path.basename(item.dest)));
+    for (const item of copying) {
       const partial = `${item.dest}.part`;
       fs.copyFileSync(item.source, partial);
       fs.renameSync(partial, item.dest);
       const copied = fs.statSync(item.dest);
       this.sights.set(item.dest, { size: copied.size, since: this.now() - CHARACTER_STABLE_MS });
     }
-    this.sync(true);
+    if (copying.length > 0) this.sync(true);
+    if (conflicts.length > 0 && !replace) {
+      return Promise.resolve({
+        ok: false,
+        error: "A voice file with that name is already in the folder.",
+        conflicts,
+      });
+    }
     return Promise.resolve({ ok: true as const });
   }
 
@@ -466,7 +497,7 @@ export class CharacterVoices {
     if (fs.existsSync(dest)) {
       previous = readMarker(markerPath);
       // A folder with no marker was not unpacked by this app. Leave it alone.
-      if (!previous) return { note: "" };
+      if (!previous) return { note: "That archive was left alone. A folder with the same name is already there." };
       if (previous.bytes === identity.bytes && previous.mtimeMs === identity.mtimeMs) return { note: "" };
     }
     // The new archive is fully checked before anything on disk is touched,

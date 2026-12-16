@@ -53,6 +53,8 @@ export interface CharacterVoiceBridge {
   warm?(voiceId?: string): void;
   /** False while the helper process is still starting. */
   ready?(): boolean;
+  /** The voice file's current on-disk identity, so the Hear it cache key changes when the file is replaced. */
+  voiceIdentity?(voiceId: string): string;
 }
 
 export interface TtsPlayback {
@@ -76,8 +78,9 @@ export class BuiltinSpeech {
   private readyToPrefetch = false;
   private readonly preparing = new Map<string, Promise<PreparedLine>>();
   private readonly previewCache: PreviewHit[] = [];
-  /** The voice id whose out-of-memory result was already logged. A later line for that voice is not logged again. */
+  /** Voice and engine device whose out-of-memory result was already logged. */
   private oomLoggedFor = "";
+  private oomLoggedDevice = "";
   private readonly voices = new PiperPool();
 
   constructor(
@@ -146,7 +149,7 @@ export class BuiltinSpeech {
   }
 
   /** Speak Ask clips on this queue. Volume, gain, voice, and card position apply to these clips only. */
-  speakDirect(lines: Array<{ platform: string; user: string; text: string; display: string; ask?: SpokenLine["ask"]; preview?: boolean }>): string[] {
+  speakDirect(lines: Array<Pick<SpeechOffer, "platform" | "user" | "text" | "preview"> & { display: string; ask?: SpokenLine["ask"] }>): string[] {
     this.warmQueued(lines);
     const ids = lines.filter((line) => line.text.trim()).map((line) => this.queue.offerRaw(line, this.now()));
     this.kick();
@@ -340,7 +343,7 @@ export class BuiltinSpeech {
     const settings = this.clipSettings(line);
     const voiceId = normalizeCharacterVoiceId(line.character ? line.character.voiceId : settings.characterVoice);
     const pitch = normalizeCharacterPitch(line.character ? line.character.pitch : settings.characterPitch);
-    const key = line.preview ? previewKey(line, settings, voiceId, pitch) : "";
+    const key = line.preview ? previewKey(line, settings, voiceId, pitch, voiceId ? (this.bridge?.voiceIdentity?.(voiceId) ?? "") : "") : "";
     if (key) {
       const hit = this.takePreview(key);
       if (hit) return { ok: true, ...hit, settings };
@@ -416,9 +419,13 @@ export class BuiltinSpeech {
     this.speakError = "";
     if (prepared.note !== null) this.characterNotice = prepared.note;
     if (prepared.voiceId && prepared.note !== null && (prepared.note !== "" || !prepared.applied)) {
-      const code = prepared.code ?? (prepared.applied ? "oom" : "internal");
-      const alreadyLogged = code === "oom" && this.oomLoggedFor === prepared.voiceId;
-      if (code === "oom") this.oomLoggedFor = prepared.voiceId;
+      const device = settings.characterDevice;
+      const code = prepared.code ?? (prepared.applied ? "noted" : "internal");
+      const alreadyLogged = code === "oom" && this.oomLoggedFor === prepared.voiceId && this.oomLoggedDevice === device;
+      if (code === "oom") {
+        this.oomLoggedFor = prepared.voiceId;
+        this.oomLoggedDevice = device;
+      }
       if (!alreadyLogged) {
         this.log?.info("speech character voice", {
           code,
@@ -467,8 +474,8 @@ export class BuiltinSpeech {
   }
 }
 
-/** Hear it identity: the spoken text, the base voice, and the character voice. */
-function previewKey(line: SpokenLine, settings: BuiltinTtsSettings, voiceId: string, pitch: number): string {
+/** Hear it identity: the spoken text, the base voice, the character voice, and that file's current identity. */
+function previewKey(line: SpokenLine, settings: BuiltinTtsSettings, voiceId: string, pitch: number, fileIdentity: string): string {
   return JSON.stringify([
     line.text,
     settings.engine,
@@ -482,6 +489,7 @@ function previewKey(line: SpokenLine, settings: BuiltinTtsSettings, voiceId: str
     voiceId,
     pitch,
     normalizeCharacterIndexRate(settings.characterIndexRate),
+    fileIdentity,
   ]);
 }
 

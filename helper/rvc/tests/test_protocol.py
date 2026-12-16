@@ -240,6 +240,55 @@ def test_thread_cap_keeps_an_override() -> None:
     assert nice < engine and cap < engine
 
 
+def test_inspect_oom_and_budget() -> None:
+    sys.path.insert(0, str(ROOT))
+    import engine
+
+    class Engine(engine.RvcEngine):
+        def __init__(self) -> None:
+            super().__init__("cuda")
+            self.torch_device = "cuda:0"
+            self.calls = 0
+
+        def _convert(self, *args, **kwargs):
+            import time
+
+            time.sleep(0.01)
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("CUDA out of memory")
+            return {"sr": 40000, "device": "cpu", "fellBack": False}
+
+        def _to_cpu(self) -> None:
+            self.torch_device = "cpu"
+            self.report_device = "cpu"
+            self._fell_back = True
+
+    tight = Engine()
+    try:
+        tight.convert("m", "", "in", "out", 0, 0.5, 0.33, 0)
+        raise AssertionError("expected oom")
+    except engine.OutOfMemory:
+        pass
+    assert tight.calls == 1
+    assert tight.torch_device == "cpu"
+
+    wide = Engine()
+    result = wide.convert("m", "", "in", "out", 0, 0.5, 0.33, 60_000)
+    assert wide.calls == 2
+    assert result["fellBack"] is True
+
+    def boom(_path: str):
+        raise RuntimeError("CUDA out of memory")
+
+    engine.load_weights = boom
+    try:
+        engine.RvcEngine("cpu").inspect("voice.pth", "")
+        raise AssertionError("expected oom")
+    except engine.OutOfMemory:
+        pass
+
+
 def test_oom_is_not_a_bad_model() -> None:
     sys.path.insert(0, str(ROOT))
     from engine import _oom, _pick, _resolve_device
@@ -255,6 +304,7 @@ def test_oom_is_not_a_bad_model() -> None:
     assert _pick("directml", False, False, False, False) is None
     assert _resolve_device(None, "directml") == "cpu"
     assert _resolve_device(None, "cuda") is None
+    test_inspect_oom_and_budget()
 
 
 def _main() -> None:
