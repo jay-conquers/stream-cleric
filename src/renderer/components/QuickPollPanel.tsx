@@ -59,11 +59,32 @@ export function QuickPollPanel({
     if (!canStart) return;
     setBusy(true);
     setError("");
+    /**
+     * Starting turns chat announcements on first (the panel copy promises
+     * the question is posted). That flip is persisted immediately, so if
+     * the start then fails, the streamer's saved announce choice must be
+     * restored — otherwise a failed start silently leaves announcements
+     * on for the next poll. The restore only runs when this start is the
+     * one that turned announcements on: a start that found them already
+     * on must never turn them off. While the poll screen has not loaded
+     * yet (`polls` is null) the prior value is unknown, so announcements
+     * are still turned on to keep the copy's promise, but there is no
+     * known value to restore.
+     */
+    const turnedAnnounceOn = polls !== null && !polls.announce;
     try {
-      if (polls && !polls.announce) await onAnnounce(true);
+      if (!polls?.announce) await onAnnounce(true);
       await onStart({ question: question.trim(), options: cleaned, durationSec });
       setShowForm(false);
     } catch (err) {
+      if (turnedAnnounceOn) {
+        try {
+          await onAnnounce(false);
+        } catch {
+          // The start error is the one the streamer needs; a failed
+          // restore leaves announcements on, which the Polls page shows.
+        }
+      }
       setError(plainIpcError(err, "Could not start the poll."));
     } finally {
       setBusy(false);

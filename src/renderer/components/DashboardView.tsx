@@ -6,6 +6,7 @@ import {
   dashboardPanelShown,
   dashboardReadiness,
   dashboardSetup,
+  dashboardSetupTitles,
   defaultDashboardLayout,
   moveDashboardPanel,
   platformConnectionLabel,
@@ -154,7 +155,11 @@ export function DashboardView({
   const enabledAlertCount = eventAlerts?.alerts.filter((alert) => alert.enabled).length ?? 0;
   const alertsMuted = eventAlerts?.muted === true;
   const readiness = dashboardReadiness({ status, auth, enabledIds, bot, enabledAlertCount, alertsMuted });
-  const setupTitles = [stream?.title ?? "", status.youtube.title ?? "", kick.title];
+  const setupTitles = dashboardSetupTitles(enabledIds, {
+    twitch: stream?.title,
+    youtube: status.youtube.title,
+    kick: kick.title,
+  });
   const guide = dashboardSetup({
     status,
     auth,

@@ -116,8 +116,6 @@ function StreamInfoCard({
 }) {
   const [editing, setEditing] = useState(false);
   const [result, setResult] = useState<PlatformStreamResult | null>(null);
-  /** Remounts the editor whenever the channel's saved info changes, so its fields start from the saved values. */
-  const sourceKey = `${source.title}\n${source.gameId}\n${source.gameName}`;
 
   return (
     <article className="platform-card stream-card" data-testid={`dashboard-stream-card-${platform}`}>
@@ -131,7 +129,6 @@ function StreamInfoCard({
       </header>
       {editing ? (
         <StreamInfoEditor
-          key={sourceKey}
           platform={platform}
           source={source}
           onSearch={onSearch}
@@ -196,6 +193,31 @@ function StreamInfoEditor({
   const [error, setError] = useState<string | null>(null);
   const max = platform === "youtube" ? YOUTUBE_TITLE_MAX : platform === "kick" ? KICK_TITLE_MAX : TWITCH_TITLE_MAX;
   const hits = found.forQuery === query ? found.hits : [];
+
+  /**
+   * The draft is dirty once any field differs from the seed: the saved
+   * values the editor last agreed with. While it is dirty, a refresh of
+   * the saved stream info (the periodic poll, a channel.update event,
+   * another client) must not re-seed the fields — that would silently
+   * throw away what the streamer is typing. A clean editor still
+   * follows the saved values, so an external change shows up on its own
+   * and becomes the new seed. The sync runs during render (React's
+   * adjust-state-on-prop-change pattern) keyed on the saved values
+   * themselves, because the parent builds a fresh source object on
+   * every render.
+   */
+  const sourceKey = `${source.title}\n${source.gameId}\n${source.gameName}`;
+  const [seed, setSeed] = useState(source);
+  const [syncedKey, setSyncedKey] = useState(sourceKey);
+  if (sourceKey !== syncedKey) {
+    setSyncedKey(sourceKey);
+    if (title === seed.title && gameId === seed.gameId && gameName === seed.gameName) {
+      setSeed(source);
+      setTitle(source.title);
+      setGameId(source.gameId);
+      setGameName(source.gameName);
+    }
+  }
 
   useEffect(() => {
     if (platform === "youtube" || platform === "rumble" || query.trim().length < (platform === "kick" ? 3 : 2)) return;

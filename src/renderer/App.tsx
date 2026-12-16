@@ -6,7 +6,7 @@ import { defaultChatOverlayFile, overlayAuthorIdentity } from "../shared/chat-ov
 import type { RedeemSnapshot } from "../shared/redeems";
 import type { KickDeskState } from "../shared/kick/desk-state";
 import type { YoutubeDeskState } from "../shared/youtube/desk-state";
-import type { ActionsScreen } from "../shared/api";
+import type { ActionsScreen, SettingsPatch } from "../shared/api";
 import type { AlertsFile } from "../shared/alerts";
 import type { SoundTimersSnapshot } from "../shared/sound-timers";
 import type { PollDraft, PollScreen } from "../shared/polls";
@@ -120,9 +120,14 @@ export function App() {
   const [shieldMode, setShieldMode] = useState<ShieldModeView | null>(null);
   const [blockedTerms, setBlockedTerms] = useState<BlockedTerm[]>([]);
   const [modOpen, setModOpen] = useState(false);
-  const sendSeq = useRef(0);
-  const tabSeq = useRef(0);
-  const dashLayoutSeq = useRef(0);
+  /**
+   * One sequence for every settings save, whatever slice it touches.
+   * Each saver used to keep its own counter, so a slow save of one kind
+   * resolving after a faster save of another kind put its older
+   * full-settings snapshot back into renderer state (audit 01-I2).
+   * Sharing the counter makes any newer save supersede an in-flight one.
+   */
+  const settingsSaveSeq = useRef(0);
   const alertRef = useRef(defaultChatAlert());
   alertRef.current = settings?.chatAlert ?? alertRef.current;
   const [banner, setBanner] = useState(true);
@@ -325,49 +330,60 @@ export function App() {
     };
   }, [ready, view, platformKey, youtubeAccountId]);
 
-  async function saveTabs(next: TabSettings): Promise<void> {
-    if (!settings) return;
-    const seq = ++tabSeq.current;
-    const previous = settings.tabs;
-    setSettings((current) => (current ? { ...current, tabs: next } : current));
+  /**
+   * The one settings-save sequence the desk's savers share: apply the
+   * slice optimistically, save, adopt the full Settings main returns —
+   * unless a newer save (of any slice) has started since, in which case
+   * this save's snapshot is stale and is dropped. On failure, restore
+   * the slice's previous value when the saver has one, and toast.
+   */
+  async function saveSettingsSlice(input: {
+    patch: SettingsPatch;
+    apply: (current: Settings) => Settings;
+    restore?: (current: Settings) => Settings;
+    errorText: string;
+  }): Promise<void> {
+    const seq = ++settingsSaveSeq.current;
+    setSettings((current) => (current ? input.apply(current) : current));
     try {
-      const saved = await api()!.updateSettings({ tabs: next });
-      if (seq !== tabSeq.current) return;
+      const saved = await api()!.updateSettings(input.patch);
+      if (seq !== settingsSaveSeq.current) return;
       setSettings(saved);
     } catch (err) {
-      if (seq !== tabSeq.current) return;
-      setSettings((current) => (current ? { ...current, tabs: previous } : current));
-      setToast({ tone: "error", text: err instanceof Error ? err.message : "Could not hide that tab." });
+      if (seq !== settingsSaveSeq.current) return;
+      if (input.restore) setSettings((current) => (current ? input.restore!(current) : current));
+      setToast({ tone: "error", text: err instanceof Error ? err.message : input.errorText });
     }
+  }
+
+  async function saveTabs(next: TabSettings): Promise<void> {
+    if (!settings) return;
+    const previous = settings.tabs;
+    await saveSettingsSlice({
+      patch: { tabs: next },
+      apply: (current) => ({ ...current, tabs: next }),
+      restore: (current) => ({ ...current, tabs: previous }),
+      errorText: "Could not hide that tab.",
+    });
   }
 
   async function saveDashboardLayout(next: DashboardLayoutSettings): Promise<void> {
     if (!settings) return;
-    const seq = ++dashLayoutSeq.current;
     const previous = settings.dashboardLayout;
-    setSettings((current) => (current ? { ...current, dashboardLayout: next } : current));
-    try {
-      const saved = await api()!.updateSettings({ dashboardLayout: next });
-      if (seq !== dashLayoutSeq.current) return;
-      setSettings(saved);
-    } catch (err) {
-      if (seq !== dashLayoutSeq.current) return;
-      setSettings((current) => (current ? { ...current, dashboardLayout: previous } : current));
-      setToast({ tone: "error", text: err instanceof Error ? err.message : "Could not save the dashboard layout." });
-    }
+    await saveSettingsSlice({
+      patch: { dashboardLayout: next },
+      apply: (current) => ({ ...current, dashboardLayout: next }),
+      restore: (current) => ({ ...current, dashboardLayout: previous }),
+      errorText: "Could not save the dashboard layout.",
+    });
   }
 
   async function saveSendTargets(next: SendTargets): Promise<void> {
-    const seq = ++sendSeq.current;
-    setSettings((current) => (current ? { ...current, sendTargets: next } : current));
-    try {
-      const saved = await api()!.updateSettings({ sendTargets: next });
-      if (seq !== sendSeq.current) return;
-      setSettings(saved);
-    } catch (err) {
-      if (seq !== sendSeq.current) return;
-      setToast({ tone: "error", text: err instanceof Error ? err.message : "Could not save where chat is sent." });
-    }
+    await saveSettingsSlice({
+      patch: { sendTargets: next },
+      apply: (current) => ({ ...current, sendTargets: next }),
+      errorText: "Could not save where chat is sent.",
+    });
   }
 
   async function promptPlatformLogins(previous: PlatformSelection, next: PlatformSelection, confirm: boolean, twitchClientId: string): Promise<void> {
