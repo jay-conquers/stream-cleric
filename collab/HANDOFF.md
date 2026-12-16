@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-16 — Grok — #304 merged, unsaved-changes bar
+
+- Jay merged #304. Main is `52fcc05` ("Show unsaved changes before they are thrown away"). The WIP row for `cursor/unsaved-changes-bar-50b4` comes off in this change.
+- The bar is on Ask (including character voice and pitch), Alerts, and Bot → Chat settings. Speech was left alone while #303 was open; #303 is on main and still saves with Save voice. Overlay, Dashboard, and the main Settings form still write on their own.
+- Not to undo: do not drop the window-close prompt in front of the quit drain, do not treat object key order as a change, and do not let a second leave request replace the open dialog.
+
+---
+
 ## 2026-12-16 — Grok — #304 includes main through Ask character voices
 
 - Merged `origin/main` at `144109b` (#306, which includes #303) into `cursor/unsaved-changes-bar-50b4`. A normal merge commit. Not force-pushed. #304 is still not merged. Jay merges.

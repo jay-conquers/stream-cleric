@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Grok | cursor/unsaved-changes-bar-50b4 | Unsaved-changes bar: `UnsavedChangesBar.tsx`, `useDirtyDraft.ts`, `useUnsavedLeave.tsx`, Ask (including character voice and pitch), alerts, chat settings, window close. Main through #306 is merged in. | Sticky save bar after #303 and #306 | 2026-12-15 |
