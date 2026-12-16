@@ -12,6 +12,11 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-16 — Grok — #306 merged, Ask character voices
+
+- Jay merged #306 as `144109b` ("Add Ask character voices, pitch, and Hear it"). The WIP row for `cursor/ask-character-voices-6d13` comes off in this change.
+- Not to undo: do not bump `ASK_FILE_VERSION` for the new persona fields. Do not stop the helper on an empty Speech voice while an Ask character still names one. Do not clear a conversion-failure note on a plain line. Do not search, browse, or download character-voice models. Caching a voice inspection at question-accept time stays PR 6.
+
 ## 2026-12-16 — Grok — Ask character-voice review notes
 
 - Still `cursor/ask-character-voices-6d13`, PR #306. Muse's review passed. Four notes are in this change. The inspection warm-up stays PR 6.
