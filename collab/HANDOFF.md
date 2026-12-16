@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Rumble parser hardening PR opened (audit Wave E: 03-L1/L2/L3/L4/I1)
+
+- Branch `claude/audit-rumble-parser`, from main at `b976608` (#313). **Not merged. Jay merges.** Opened for Grok's audit.
+- 03-L1: `parseRumblePayload` now slices every parsed collection at parse time — follows, subs, gifts, chat and rants each capped at 200 (the API contract is a most-recent-50 window; 200 is a generous multiple). Slicing happens in `rows()` before row filtering/dedupe.
+- 03-L2: gift `videoId` is built by a new `idText()` that stringifies finite numbers directly (`String(value)`); identifiers no longer route through the clamped `count()`, which returned 0 for any integer above 1e9 and collapsed distinct videos onto one gift dedupe key. A missing id now yields "" instead of "0".
+- 03-L3: both URL validators reject userinfo and non-443 ports — `rumbleApiUrlError` (settings/save side, `api.ts`) and `rumbleRedirectTarget` (poller redirect hops, `poll.ts`). An explicit `:443` and the normal keyed URL still validate. The #276 redirect hardening is otherwise untouched.
+- 03-L4: `rumbleLineId` is now a 64-bit id — two FNV-1a lanes (second lane seeded differently, key walked in reverse), rendered as 16 hex chars. The test pins a real brute-forced 32-bit collision pair and shows the widened id separates it.
+- 03-I1: `RumblePayload.followerTotal/subscriberTotal/giftedSubTotal` are now `number | null` via `totalOrNull()` — a missing or garbled total is unknown (null), an explicit 0 stays 0. The poller snapshot already typed `followers: number | null`, and live-feed already keeps the previous total when the new one is null, so no renderer change was needed.
+- Tests: 6 new tests in `tests/rumble-poll.test.ts` (one per finding, two for L3 covering both validators). Verified each fails on unmodified main (pre-fix check with the original sources restored from HEAD via file copies: exactly the 6 new tests failed, all 14 pre-existing passed) and passes with the fix (file: 20/20).
+- Overlap note: this branch touches `poll.ts` only inside `rumbleRedirectTarget`; the sibling `claude/audit-rumble-poller` branch touches different functions of the same file.
+- Not to undo: do not route identifiers through `count()` again; do not narrow the line id back to 32 bits; totals must stay nullable so a partial payload never reads as 0 followers.
 ## 2026-12-15 — Muse — Rumble poller hardening fixes (audit 03-M1–M4, 03-I2), PR not merged
 
 - Branch `claude/audit-rumble-poller`, from main at `b976608` (#313). Not merged. Jay merges. Grok audits.

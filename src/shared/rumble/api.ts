@@ -65,9 +65,10 @@ export interface RumbleLivestream {
 
 export interface RumblePayload {
   userId: string;
-  followerTotal: number;
-  subscriberTotal: number;
-  giftedSubTotal: number;
+  /** Null when the payload omits the total — unknown, not zero. */
+  followerTotal: number | null;
+  subscriberTotal: number | null;
+  giftedSubTotal: number | null;
   follows: RumbleFollowItem[];
   subs: RumbleSubItem[];
   gifts: RumbleGiftItem[];
@@ -77,6 +78,19 @@ export interface RumblePayload {
 
 const NAME_MAX = 80;
 const TEXT_MAX = 1_000;
+
+/**
+ * Per-collection ceilings, applied at parse time. The API contract is a
+ * most-recent-50 window (see poll.ts), so 200 is a generous multiple of
+ * anything Rumble legitimately sends; the bound exists so a malformed or
+ * hostile payload cannot make one poll parse, dedupe and emit tens of
+ * thousands of rows.
+ */
+const FOLLOW_CEILING = 200;
+const SUB_CEILING = 200;
+const GIFT_CEILING = 200;
+const CHAT_CEILING = 200;
+const RANT_CEILING = 200;
 
 function text(value: unknown, max: number): string {
   return sanitizeEventText(value, max).trim();
@@ -88,15 +102,34 @@ function count(value: unknown): number {
   return number;
 }
 
+/** A total the payload actually states, or null when it omits/garbles one — missing is unknown, not zero. */
+function totalOrNull(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  const number = typeof value === "number" ? value : Number(value);
+  if (!Number.isInteger(number) || number < 0 || number > 1_000_000_000) return null;
+  return number;
+}
+
+/**
+ * An identifier as text. Numeric ids are stringified directly: routing an id
+ * through count() would clamp anything above 1e9 to 0 and collapse distinct
+ * ids onto one dedupe key.
+ */
+function idText(value: unknown): string {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return text(value, 40);
+}
+
 function at(value: unknown): number {
   if (typeof value !== "string") return 0;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function rows(value: unknown): Record<string, unknown>[] {
+function rows(value: unknown, limit?: number): Record<string, unknown>[] {
   if (!Array.isArray(value)) return [];
-  return value.filter((row): row is Record<string, unknown> => Boolean(asRecord(row)));
+  const bounded = limit === undefined ? value : value.slice(0, limit);
+  return bounded.filter((row): row is Record<string, unknown> => Boolean(asRecord(row)));
 }
 
 function badges(value: unknown): string[] {
@@ -120,7 +153,7 @@ export function parseRumblePayload(body: unknown): RumblePayload | null {
   if (!userId) return null;
 
   const followers = asRecord(root.followers);
-  const follows: RumbleFollowItem[] = rows(followers?.recent_followers)
+  const follows: RumbleFollowItem[] = rows(followers?.recent_followers, FOLLOW_CEILING)
     .map((row) => {
       const username = text(row.username, NAME_MAX);
       const followedOn = text(row.followed_on, 64);
@@ -130,7 +163,7 @@ export function parseRumblePayload(body: unknown): RumblePayload | null {
     .filter((item): item is RumbleFollowItem => item !== null);
 
   const subscribers = asRecord(root.subscribers);
-  const subs: RumbleSubItem[] = rows(subscribers?.recent_subscribers)
+  const subs: RumbleSubItem[] = rows(subscribers?.recent_subscribers, SUB_CEILING)
     .map((row) => {
       const username = text(row.username, NAME_MAX) || text(row.user, NAME_MAX);
       const subscribedOn = text(row.subscribed_on, 64);
@@ -140,7 +173,7 @@ export function parseRumblePayload(body: unknown): RumblePayload | null {
     .filter((item): item is RumbleSubItem => item !== null);
 
   const gifted = asRecord(root.gifted_subs);
-  const gifts: RumbleGiftItem[] = rows(gifted?.recent_gifted_subs)
+  const gifts: RumbleGiftItem[] = rows(gifted?.recent_gifted_subs, GIFT_CEILING)
     .map((row) => {
       const purchasedBy = text(row.purchased_by, NAME_MAX);
       const totalGifts = count(row.total_gifts);
@@ -149,7 +182,7 @@ export function parseRumblePayload(body: unknown): RumblePayload | null {
         purchasedBy,
         totalGifts,
         remainingGifts: count(row.remaining_gifts),
-        videoId: text(row.video_id, 40) || String(count(row.video_id)),
+        videoId: idText(row.video_id),
       };
     })
     .filter((item): item is RumbleGiftItem => item !== null);
@@ -172,10 +205,10 @@ export function parseRumblePayload(body: unknown): RumblePayload | null {
       likes: count(streamRow.likes),
       dislikes: count(streamRow.dislikes),
       watchingNow: Number.isInteger(watching) && watching >= 0 ? watching : null,
-      chat: rows(chat?.recent_messages)
+      chat: rows(chat?.recent_messages, CHAT_CEILING)
         .map(chatItem)
         .filter((item): item is RumbleChatItem => item !== null),
-      rants: rows(chat?.recent_rants)
+      rants: rows(chat?.recent_rants, RANT_CEILING)
         .map((row) => {
           const base = chatItem(row);
           if (!base) return null;
@@ -189,9 +222,9 @@ export function parseRumblePayload(body: unknown): RumblePayload | null {
 
   return {
     userId,
-    followerTotal: count(followers?.num_followers),
-    subscriberTotal: count(subscribers?.num_subscribers),
-    giftedSubTotal: count(gifted?.num_gifted_subs),
+    followerTotal: totalOrNull(followers?.num_followers),
+    subscriberTotal: totalOrNull(subscribers?.num_subscribers),
+    giftedSubTotal: totalOrNull(gifted?.num_gifted_subs),
     follows,
     subs,
     gifts,
@@ -225,6 +258,8 @@ export function rumbleApiUrlError(url: string): string | null {
     return "That does not look like a URL. Copy the full address from rumble.com/account/livestream-api.";
   }
   if (parsed.protocol !== "https:") return "The Rumble API URL starts with https:// — check what was pasted.";
+  if (parsed.username || parsed.password) return "That URL has credentials in it. Copy the address from rumble.com/account/livestream-api.";
+  if (parsed.port && parsed.port !== "443") return "That URL uses an unusual port. Copy the address from rumble.com/account/livestream-api.";
   if (parsed.hostname !== "rumble.com" && parsed.hostname !== "www.rumble.com") {
     return "That URL is not on rumble.com. Copy the address from rumble.com/account/livestream-api.";
   }
