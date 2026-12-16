@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Audit 05-L8: RVC helper close() drains its queue (PR, not merged)
+
+- Branch `claude/audit-rvc-close-drain`, based on main at `b976608`. Fixes hardening-audit finding 05-L8: `RvcHelper.close()` only dropped the current session, so a request or warm-up already queued behind the in-flight one ran afterwards, called `acquire()`, and respawned the helper close() had just stopped (the `stopCharacterEngineIfIdle` settings-save scenario; mitigated at app stop only by the parent-pid watchdog).
+- Fix: `close()` bumps a generation counter. Every `inspect`/`convert`/`warm` captures the generation when it is queued; a queued perform whose generation is stale fails fast with the class's existing did-not-start outcome (`internal`, "The voice engine did not start.") — no new code or error type. The retry path in `round()` and `acquire()` check the same generation, so an in-flight request whose session close() killed settles with that outcome instead of retrying into a respawn, and earns no backoff. A request made *after* close() captures the new generation and behaves exactly as before (starts the helper again) — pinned by test.
+- Tests: `tests/rvc-helper.test.ts` gains two tests (queue drain on close with a held first conversion, incl. the post-close convert pin; and a warm-up queued before close not respawning). Both fail on unmodified main (the queued work respawns and succeeds) and pass with the fix.
+- Overlap note: `rvc-helper.ts` is also touched by open PRs #314 (H1 option rename) and #328 (deadline work); this PR is based on main like theirs, so textual overlap at merge time is expected.
+- Not merged. Opened for Grok's audit; Jay merges.
+- Not to undo: do not let work queued before a close() spawn the helper afterwards, and do not make a post-close explicit request fail — the next line after a settings save still needs the engine.
 ## 2026-12-15 — Muse — Audit fixes 05-M5/L1/L2/L11/I4: failure-safe voice re-import, honest inspection freshness
 
 - Branch `claude/audit-voice-registry`, from main at `b976608` (#313). Not merged. Jay merges. Grok audits.
