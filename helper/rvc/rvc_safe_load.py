@@ -153,25 +153,47 @@ def load_weights(path: str | os.PathLike[str]):
         # An out-of-memory load is not an unsafe model. Re-raise it untouched
         # so engine.py's _oom classification can run its CPU fallback instead
         # of reporting the model as dangerous (audit 05-M1).
-        if _is_oom(err):
+        if is_oom(err):
             raise
         raise UnsafeModel() from err
 
 
-def _is_oom(err: BaseException) -> bool:
-    """Mirror engine._oom's recognition, plus the builtin MemoryError.
+# Allocation-failure wording only: a looser match would reclassify genuine
+# errors as OOM and trigger a pointless CPU retry.
+_OOM_PHRASES = (
+    "failed to allocate",
+    "cannot allocate memory",
+    "unable to allocate",
+    "memory allocation failed",
+)
 
-    Kept in step with engine._oom on purpose: the exception re-raised here is
-    classified there by the same type names and message text. torch surfaces
-    CUDA OOM as torch.cuda.OutOfMemoryError, a RuntimeError subclass whose
-    message carries the wording checked below.
+
+def is_oom(err: BaseException) -> bool:
+    """The one OOM recogniser, shared by this module and engine._oom.
+
+    This is the canonical implementation: engine imports it instead of
+    keeping a copy, so the two call sites cannot drift. The exception
+    re-raised by load_weights above is classified by the engine with this
+    same function. torch surfaces CUDA OOM as torch.cuda.OutOfMemoryError,
+    a RuntimeError subclass whose message carries the wording checked
+    below.
     """
+    # torch's OutOfMemoryError (and its CUDA subclass) plus Python's own
+    # MemoryError, raised by numpy/system allocations.
+    if type(err).__name__ in {"OutOfMemoryError", "CudaOutOfMemoryError", "MemoryError"}:
+        return True
     if isinstance(err, MemoryError):
         return True
-    if type(err).__name__ in {"OutOfMemoryError", "CudaOutOfMemoryError"}:
-        return True
     text = str(err).lower()
-    return "out of memory" in text or "outofmemory" in text
+    # Squash separators/spacing so "out of memory", "out_of_memory" and the
+    # ROCm "hipErrorOutOfMemory" style all match the one phrase. CUDA, ROCm
+    # and MPS ("MPS backend out of memory") all use this wording.
+    if "outofmemory" in text.replace("_", "").replace(" ", ""):
+        return True
+    return any(phrase in text for phrase in _OOM_PHRASES)
+
+
+_is_oom = is_oom
 
 
 def _read_checkpoint(path: str | os.PathLike[str]) -> bytes:

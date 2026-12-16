@@ -7,12 +7,13 @@ measures a half-precision path. This module imports torch only inside start().
 
 from __future__ import annotations
 
+import math
 import os
 from collections import OrderedDict
 from typing import Any
 
 from rvc_errors import AudioProblem, BaseModelsMissing, HelperError, ModelProblem, OutOfMemory
-from rvc_safe_load import load_weights
+from rvc_safe_load import is_oom, load_weights
 
 SR_NAMES = {"32k": 32000, "40k": 40000, "48k": 48000}
 # The WebUI form's usual mix. Not a measured latency.
@@ -48,6 +49,14 @@ class RvcEngine:
         self.devices: list[str] = ["cpu"]
         self._voices: OrderedDict[str, _Voice] = OrderedDict()
         self._hubert = None
+        # HuBERT load failures, keyed by the base-model folder and the file
+        # identity of the base models at the time of the failure: a
+        # missing/corrupt base model fails every line fast instead of paying
+        # the failed load again per line, but placing or fixing the files
+        # while the helper runs changes the identity and the next line
+        # retries. Cleared by unload() and by the CPU fallback (a device
+        # change may succeed).
+        self._hubert_failures: dict[str, tuple[tuple, BaseException]] = {}
         self._runtime = _Runtime("cpu")
         self._fell_back = False
 
@@ -144,6 +153,7 @@ class RvcEngine:
     def unload(self) -> None:
         self._voices.clear()
         self._hubert = None
+        self._hubert_failures.clear()
 
     def _convert(
         self,
@@ -162,8 +172,8 @@ class RvcEngine:
         audio = _read_wav(input_path)
         voice = self._voice(model)
         use_index = index if index and _index_ok(index, voice.version) else ""
-        rate = _clamp(index_rate, 0.0, 1.0)
-        guard = _clamp(protect, 0.0, 0.5)
+        rate = _clamp(index_rate, 0.0, 1.0, 0.5)
+        guard = _clamp(protect, 0.0, 0.5, 0.33)
         hubert = self._hubert_model()
         from infer.vc.pipeline import Pipeline
 
@@ -198,7 +208,8 @@ class RvcEngine:
         return {"sr": voice.sr, "device": self.report_device, "fellBack": self._fell_back}
 
     def _voice(self, model: str) -> _Voice:
-        ident = (model, os.path.getsize(model), int(os.path.getmtime(model)))
+        stat = os.stat(model)
+        ident = (model, stat.st_size, stat.st_mtime_ns)
         current = self._voices.get(model)
         if current is not None and current.ident == ident:
             self._voices.move_to_end(model)
@@ -250,6 +261,12 @@ class RvcEngine:
     def _hubert_model(self):
         if self._hubert is not None:
             return self._hubert
+        folder = os.environ.get("STREAM_CLERIC_RVC_HUBERT", "").strip()
+        key = os.path.realpath(folder) if folder else ""
+        identity = _base_model_identity()
+        cached = self._hubert_failures.get(key)
+        if cached is not None and cached[0] == identity:
+            raise cached[1]
         if not _base_models_present():
             raise BaseModelsMissing()
         from infer.hubert import load_hubert_model
@@ -257,14 +274,16 @@ class RvcEngine:
         try:
             self._hubert = load_hubert_model(self.torch_device, is_half=False)
         except FileNotFoundError as err:
-            raise BaseModelsMissing() from err
-        except HelperError:
-            raise
+            raise self._remember_hubert_failure(key, identity, BaseModelsMissing()) from err
+        except HelperError as err:
+            raise self._remember_hubert_failure(key, identity, err)
         except Exception as err:
-            if _oom(err):
-                raise
-            raise
+            raise self._remember_hubert_failure(key, identity, err)
         return self._hubert
+
+    def _remember_hubert_failure(self, key: str, identity: tuple, err: BaseException) -> BaseException:
+        self._hubert_failures[key] = (identity, err)
+        return err
 
     def _to_cpu(self) -> None:
         self.torch_device = "cpu"
@@ -272,6 +291,7 @@ class RvcEngine:
         self._runtime = _Runtime("cpu")
         self._voices.clear()
         self._hubert = None
+        self._hubert_failures.clear()
         self._fell_back = True
         try:
             import torch
@@ -354,6 +374,34 @@ def _index_ok(path: str, version: str) -> bool:
         return False
 
 
+def _base_model_identity() -> tuple:
+    """File identity (name, size, mtime_ns) of the base-model files.
+
+    Covers every file under the HuBERT folder plus the RMVPE file, so a
+    base model that is placed, replaced, or repaired while the helper runs
+    produces a different identity and invalidates a cached load failure.
+    """
+    parts: list[tuple[str, int, int]] = []
+    hubert = os.environ.get("STREAM_CLERIC_RVC_HUBERT", "").strip()
+    if hubert:
+        for root, _dirs, files in os.walk(hubert):
+            for name in files:
+                path = os.path.join(root, name)
+                try:
+                    stat = os.stat(path)
+                except OSError:
+                    continue
+                parts.append((os.path.relpath(path, hubert), stat.st_size, stat.st_mtime_ns))
+    rmvpe = os.environ.get("STREAM_CLERIC_RVC_RMVPE", "").strip()
+    if rmvpe:
+        try:
+            stat = os.stat(rmvpe)
+            parts.append((os.path.basename(rmvpe), stat.st_size, stat.st_mtime_ns))
+        except OSError:
+            pass
+    return tuple(sorted(parts))
+
+
 def _base_models_present() -> bool:
     hubert = os.environ.get("STREAM_CLERIC_RVC_HUBERT", "").strip()
     rmvpe = os.environ.get("STREAM_CLERIC_RVC_RMVPE", "").strip()
@@ -405,11 +453,18 @@ def _write_wav(path: str, rate: int, audio) -> None:
         handle.writeframes(clipped.tobytes())
 
 
-def _clamp(value: float, low: float, high: float) -> float:
+def _clamp(value: float, low: float, high: float, default: float | None = None) -> float:
+    # Mirrors the TS side (normalizeCharacterIndexRate / clampProtect): any
+    # non-finite value — NaN or an infinity, both of which comparisons would
+    # otherwise pass straight through — resolves to the parameter's default.
+    if default is None:
+        default = (low + high) / 2
     try:
         number = float(value)
     except (TypeError, ValueError):
-        return low
+        return default
+    if not math.isfinite(number):
+        return default
     if number < low:
         return low
     if number > high:
@@ -417,8 +472,7 @@ def _clamp(value: float, low: float, high: float) -> float:
     return number
 
 
-def _oom(err: BaseException) -> bool:
-    if type(err).__name__ in {"OutOfMemoryError", "CudaOutOfMemoryError"}:
-        return True
-    text = str(err).lower()
-    return "out of memory" in text or "outofmemory" in text
+# The canonical OOM recogniser lives in rvc_safe_load (this module already
+# depends on it for load_weights); _oom is that shared function, not a copy,
+# so the safe-load passthrough and the engine's CPU fallback cannot drift.
+_oom = is_oom

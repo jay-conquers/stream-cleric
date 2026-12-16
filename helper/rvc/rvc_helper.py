@@ -36,6 +36,12 @@ from rvc_safe_load import assert_allowed_pickle, checkpoint_pickle  # noqa: E402
 
 WAV_NAME = re.compile(r"^stream-cleric-rvc-(in|out)-\d+-\d+-\d+\.wav$")
 
+# Mirrors RVC_MAX_LINE_BYTES in src/main/tts/rvc-helper.ts: the TS side caps
+# the lines it reads from the helper at 1 MiB, so the helper caps the lines
+# it accepts at the same size. Counted in characters on the text stream;
+# a multibyte line is bounded to a few times this in bytes.
+MAX_LINE_CHARS = 1024 * 1024
+
 
 def lower_priority() -> None:
     """Run below normal so a conversion does not take the game or the encoder.
@@ -102,10 +108,21 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     _reply({"event": "ready", "proto": 1, "python": platform.python_version(), "torch": torch_version, "devices": devices, "device": device})
     while True:
-        line = sys.stdin.readline()
+        line = sys.stdin.readline(MAX_LINE_CHARS + 2)
         if line == "":
             return 0
+        if len(line) > MAX_LINE_CHARS and not line.endswith("\n"):
+            # Over-long line: drain the rest of it so the next read starts at
+            # a line boundary, answer with the fixed generic failure (an
+            # over-long line carries no parseable id), and keep serving.
+            while line and not line.endswith("\n"):
+                line = sys.stdin.readline(MAX_LINE_CHARS + 2)
+            _reply({"ok": False, "code": "internal", "message": "The voice engine failed."})
+            continue
         text = line.strip()
+        if len(text) > MAX_LINE_CHARS:
+            _reply({"ok": False, "code": "internal", "message": "The voice engine failed."})
+            continue
         if not text:
             continue
         try:
