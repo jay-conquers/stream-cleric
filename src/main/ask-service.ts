@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  ASK_CHARACTER_PLAIN,
   ASK_FILE_VERSION,
   ASK_SPEAK_FRESH_MS,
   applyProviderFailure,
@@ -33,6 +34,7 @@ import {
   resolveAskPersona,
   spendStatus,
   takeReady,
+  type AskCharacterSetting,
   type AskChatLine,
   type AskExchange,
   type AskFile,
@@ -58,7 +60,7 @@ import { jsonObject } from "../shared/record";
 const LOG_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
 const ECHO_MS = 120_000;
 
-export interface AskClip {
+export interface AskClip extends AskCharacterSetting {
   platform: string;
   user: string;
   spoken: string;
@@ -70,10 +72,6 @@ export interface AskClip {
   modelPath: string;
   cardX: number;
   cardY: number;
-  /** Empty follows the Speech page. "-" forces the plain voice. */
-  characterVoice: string;
-  /** Null follows the Speech page pitch. */
-  characterPitch: number | null;
 }
 
 export interface AskFetchResult {
@@ -959,7 +957,7 @@ function voiceNoteFor(profile: AskProfile, voices: readonly string[], characterI
   if (characterIds) {
     const missing = profile.personas.some((persona) => {
       const id = persona.characterVoice;
-      return id !== "" && id !== "-" && !characterIds.includes(id);
+      return id !== "" && id !== ASK_CHARACTER_PLAIN && !characterIds.includes(id);
     });
     if (missing) parts.push(CHARACTER_VOICE_MISSING_NOTE);
   }

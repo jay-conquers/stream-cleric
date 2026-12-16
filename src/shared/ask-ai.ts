@@ -86,10 +86,20 @@ export interface AskVariable {
 }
 
 /**
+ * The character-voice choice stored on a persona.
+ * Empty follows the Speech page. "-" forces the plain voice. Any other string is a voice id.
+ * A null pitch follows the Speech page pitch.
+ */
+export interface AskCharacterSetting {
+  characterVoice: string;
+  characterPitch: number | null;
+}
+
+/**
  * One character. A call sends this persona's prompt only.
  * Empty override fields use the profile. Joke, cranky, and walk-back start off.
  */
-export interface AskPersona {
+export interface AskPersona extends AskCharacterSetting {
   id: string;
   name: string;
   aliases: string[];
@@ -98,13 +108,6 @@ export interface AskPersona {
   voice: string;
   /** .onnx path. Empty uses the Speech page model. */
   voiceModel: string;
-  /**
-   * Character voice id. Empty follows the Speech page, including its character voice.
-   * "-" forces the plain voice. Anything else is a voice id from the voices folder.
-   */
-  characterVoice: string;
-  /** Semitones, −12..12. Null follows the Speech page pitch. */
-  characterPitch: number | null;
   /** Empty uses the profile model. */
   model: string;
   temperature: number | null;
@@ -276,7 +279,7 @@ export interface ProviderOutcome {
   status: "" | "auth" | "refusal" | "no-agent" | "missing";
 }
 
-export interface AskSpeechPlan {
+export interface AskSpeechPlan extends AskCharacterSetting {
   intro: string;
   answer: string;
   cardName: string;
@@ -289,10 +292,6 @@ export interface AskSpeechPlan {
   voice: string;
   /** Empty uses the Speech page model. */
   modelPath: string;
-  /** Empty follows the Speech page. "-" forces the plain voice. */
-  characterVoice: string;
-  /** Null follows the Speech page pitch. */
-  characterPitch: number | null;
 }
 
 export interface AskOutputPlan {
@@ -393,16 +392,12 @@ export function askUsesSpeechCard(cardX: number, cardY: number): boolean {
   return cardX === SPEECH_CARD_HOME.x && cardY === SPEECH_CARD_HOME.y;
 }
 
-export interface ResolvedAskPersona {
+export interface ResolvedAskPersona extends AskCharacterSetting {
   persona: AskPersona;
   model: string;
   temperature: number | null;
   voice: string;
   voiceModel: string;
-  /** Raw character voice: empty follows Speech, "-" is plain, otherwise a voice id. */
-  characterVoice: string;
-  /** Null follows the Speech page pitch. */
-  characterPitch: number | null;
   avoidPhrases: string[];
   cannedLines: string[];
   blockedAnswer: string;
@@ -416,7 +411,7 @@ export function resolveAskPersona(profile: AskProfile, persona: AskPersona): Res
     persona,
     model: persona.model.trim() || profile.model,
     temperature: persona.temperature ?? profile.temperature,
-    voice: persona.voice.trim() || profile.piperVoice.trim(),
+    voice: askBaseSpeaker(persona.voice, profile.piperVoice),
     voiceModel: persona.voiceModel.trim(),
     characterVoice: persona.characterVoice,
     characterPitch: persona.characterPitch,
@@ -426,6 +421,15 @@ export function resolveAskPersona(profile: AskProfile, persona: AskPersona): Res
     answerWords: persona.answerWords ?? profile.answerWords,
     varietyCount: persona.varietyCount ?? profile.varietyCount,
   };
+}
+
+/**
+ * The speaker an Ask line uses before the Speech page speaker.
+ * The character's speaker wins. An empty one uses the profile speaker.
+ * `clipSettings()` uses the Speech page speaker when this is empty too.
+ */
+export function askBaseSpeaker(personaVoice: string, profileVoice: string): string {
+  return personaVoice.trim() || profileVoice.trim();
 }
 
 /** "-" on a character forces the plain voice. It is not a voice id. */
@@ -441,7 +445,7 @@ export interface AskCharacterChoice {
  * "-" speaks the plain voice. Any other value is that voice id.
  */
 export function resolveAskCharacterVoice(
-  persona: { characterVoice: string; characterPitch: number | null },
+  persona: AskCharacterSetting,
   speech: { characterVoice: string; characterPitch: number },
 ): AskCharacterChoice {
   const pitch = persona.characterPitch == null

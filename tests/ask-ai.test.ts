@@ -21,6 +21,7 @@ import {
   limitAnswerWords,
   memorySlice,
   ASK_PROMPT_MAX,
+  askBaseSpeaker,
   askUsesSpeechCard,
   characterEngineStillNeeded,
   newAskProfile,
@@ -28,6 +29,7 @@ import {
   normalizeAskCharacterVoice,
   normalizeAskFile,
   resolveAskCharacterVoice,
+  resolveAskPersona,
   noteSpend,
   planFallbackChat,
   planOutput,
@@ -985,5 +987,13 @@ describe("ask character voices", () => {
     expect(characterEngineStillNeeded("", ["Robot"])).toBe(true);
     expect(characterEngineStillNeeded("", ["", "-"])).toBe(false);
     expect(characterEngineStillNeeded("", [])).toBe(false);
+    const host = profile({ piperVoice: "Studio" });
+    const plain = host.personas[0];
+    if (!plain) throw new Error("missing character");
+    expect(askBaseSpeaker("", "Studio")).toBe("Studio");
+    expect(askBaseSpeaker("Narrator", "Studio")).toBe("Narrator");
+    expect(askBaseSpeaker("  ", "  ")).toBe("");
+    expect(resolveAskPersona(host, { ...plain, voice: "" }).voice).toBe("Studio");
+    expect(resolveAskPersona(host, { ...plain, voice: "Narrator" }).voice).toBe("Narrator");
   });
 });

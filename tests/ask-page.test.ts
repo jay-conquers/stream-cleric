@@ -314,9 +314,10 @@ describe("Ask page", () => {
 
   it("hears an unsaved character voice and points at setup until the engine is ready", async () => {
     const profile = newAskProfile("ask");
+    profile.piperVoice = "Studio";
     const persona = profile.personas[0];
     if (!persona) throw new Error("missing character");
-    profile.personas = [{ ...persona, characterVoice: "Gone", characterPitch: null }];
+    profile.personas = [{ ...persona, voice: "", characterVoice: "Gone", characterPitch: null }];
     let screen = viewOf(profile, true);
     const previews: { voiceId?: string; pitch?: number; voice?: string; modelPath?: string }[] = [];
     const saves: AskProfile[] = [];
@@ -338,7 +339,7 @@ describe("Ask page", () => {
           { id: "Narrator", label: "Narrator", status: "ready", note: "" },
           { id: "Robot", label: "Robot", status: "ready", note: "" },
         ],
-        lastNote: "",
+        lastNote: "Character voice was too slow; used the plain voice.",
       },
     };
     window.streamCleric = {
@@ -370,6 +371,7 @@ describe("Ask page", () => {
     expect(page.textContent).toContain(CHARACTER_VOICE_MISSING_NOTE);
     expect(page.textContent).toContain("Gone (missing)");
     expect(page.textContent).toContain("Pitch follows the Speech page.");
+    expect(page.textContent).toContain("Character voice was too slow; used the plain voice.");
 
     await act(async () => {
       setControl(select, "Robot");
@@ -383,7 +385,7 @@ describe("Ask page", () => {
       page.querySelector<HTMLButtonElement>("[data-testid='ask-character-hear']")?.click();
     });
     expect(saves).toHaveLength(0);
-    expect(previews).toEqual([{ voiceId: "Robot", pitch: 5, voice: "", modelPath: "" }]);
+    expect(previews.at(-1)).toEqual({ voiceId: "Robot", pitch: 5, voice: "", profileVoice: "Studio", modelPath: "" });
     expect(page.textContent).not.toContain(CHARACTER_VOICE_MISSING_NOTE);
 
     const idle: TtsPanel = {

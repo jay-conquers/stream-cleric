@@ -15,4 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Grok | cursor/ask-character-voices-6d13 | Ask character voices: `src/shared/ask-ai.ts`, `src/main/ask-service.ts`, `src/main/tts/builtin.ts`, `src/main/stages/chat.ts`, `src/renderer/components/AskView.tsx`. Not the unsaved-changes bar (`cursor/unsaved-changes-bar-50b4`, PR #304). | PR 5 per-character voice, pitch, Hear it, missing-voice note, warm on accept, stop the helper only when nothing uses one | 2026-12-15 |
+| Grok | cursor/ask-character-voices-6d13 | Ask character voices: `src/shared/ask-ai.ts`, `src/main/ask-service.ts`, `src/main/tts/builtin.ts`, `src/main/stages/chat.ts`, `src/renderer/components/AskView.tsx`. Not the unsaved-changes bar (`cursor/unsaved-changes-bar-50b4`, PR #304). | PR 5, plus the #306 review notes: Ask failure note, shared Hear it speaker, keep the failure note, plain-voice constant, shared engine-ready check | 2026-12-15 |

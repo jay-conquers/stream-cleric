@@ -1,11 +1,7 @@
-import { characterVoiceStatusLabel, type CharacterVoiceView } from "../../shared/character-voice";
+import { characterEngineReady, characterVoiceStatusLabel, type CharacterVoiceView } from "../../shared/character-voice";
 import { SliderField } from "./SliderField";
 
-/** The engine and the base models are both ready, so a character voice can be chosen. */
-export function characterEngineReady(runtime: { installed?: boolean; baseModels?: string; phase?: string } | undefined): boolean {
-  if (!runtime?.installed || runtime.baseModels !== "ready") return false;
-  return runtime.phase === "ready";
-}
+export { characterEngineReady };
 
 function characterOptionLabel(voice: CharacterVoiceView): string {
   if (voice.status === "unsafe" || voice.status === "unsupported" || voice.status === "index-ignored") {

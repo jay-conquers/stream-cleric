@@ -279,11 +279,7 @@ export class BuiltinSpeech {
    * wav and leaves the reason on the panel. The log gets the code and the voice id.
    */
   private async applyCharacter(lineId: string, wav: Buffer, voiceId: string, pitch: number, indexRate: number): Promise<{ wav: Buffer; applied: boolean }> {
-    if (!voiceId) {
-      this.characterNotice = "";
-      return { wav, applied: false };
-    }
-    if (!this.bridge) return { wav, applied: false };
+    if (!voiceId || !this.bridge) return { wav, applied: false };
     if (this.bridge.ready && !this.bridge.ready()) this.characterNotice = CHARACTER_STARTING_NOTE;
     let outcome: CharacterVoiceOutcome;
     try {

@@ -1,3 +1,4 @@
+import { ASK_CHARACTER_PLAIN } from "../../shared/ask-ai";
 import { normalizeCharacterPitch, normalizeCharacterVoiceId } from "../../shared/character-voice";
 import type { WindowIpc } from "./types";
 import { handled } from "./guard";
@@ -53,14 +54,14 @@ function isOp(value: unknown): value is CharacterVoiceOp {
  * Hear it sends a voice id and a pitch. The voice id is not a file path.
  * An Ask character may also send its speaker name and its own voice file.
  */
-function previewRequest(payload: unknown): { voiceId: string; pitch: number; text: string; voice: string; modelPath: string } {
+function previewRequest(payload: unknown): { voiceId: string; pitch: number; text: string; voice: string; profileVoice: string; modelPath: string } {
   const row = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
   if (row.voiceId != null && typeof row.voiceId !== "string") throw new Error("That character voice is not available.");
   if (row.pitch != null && (typeof row.pitch !== "number" || !Number.isFinite(row.pitch))) throw new Error("That pitch is not available.");
   if (row.text != null && typeof row.text !== "string") throw new Error("That sample is not available.");
   const raw = typeof row.voiceId === "string" ? row.voiceId.trim().replace(/\\/g, "/").replace(/^\/+/, "") : "";
-  const voiceId = raw === "-" ? "" : normalizeCharacterVoiceId(raw);
-  if (raw !== "-" && raw !== voiceId) throw new Error("That character voice is not available.");
+  const voiceId = raw === ASK_CHARACTER_PLAIN ? "" : normalizeCharacterVoiceId(raw);
+  if (raw !== ASK_CHARACTER_PLAIN && raw !== voiceId) throw new Error("That character voice is not available.");
   const text = typeof row.text === "string" ? row.text : "";
   if (text.length > 500) throw new Error("That sample is too long.");
   return {
@@ -68,6 +69,7 @@ function previewRequest(payload: unknown): { voiceId: string; pitch: number; tex
     pitch: normalizeCharacterPitch(row.pitch),
     text,
     voice: previewSpeaker(row.voice),
+    profileVoice: previewSpeaker(row.profileVoice),
     modelPath: previewModel(row.modelPath),
   };
 }

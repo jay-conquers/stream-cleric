@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-16 — Grok — Ask character-voice review notes
+
+- Still `cursor/ask-character-voices-6d13`, PR #306. Muse's review passed. Four notes are in this change. The inspection warm-up stays PR 6.
+- The Ask sheet shows the same last character-voice note as the Speech page, and refreshes that panel while the sheet is open. A plain line no longer clears a previous failure note. The note stays until the next character-voice attempt.
+- Hear it sends the character's speaker and the profile speaker separately. `askBaseSpeaker()` is the same function the answer uses. An empty result still falls through to the Speech page speaker in `clipSettings()`.
+- Warming a voice inspection when a question is accepted stays PR 6. The accept path still only starts the helper process.
+- `"-"` is only `ASK_CHARACTER_PLAIN`. The raw voice and pitch pair is `AskCharacterSetting`. The helper warms only when `characterEngineReady` is true, the same check the dropdown uses.
+- Left as they were: caching an inspection at question-accept time (PR 6), a profile note that mentions any missing character voice, and canned lines warming from the queue instead of from accept.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 135 warnings (under the 136 cap), `npm test` 1,429 passed.
+
 ## 2026-12-15 — Grok — Character voices PR 5: Ask characters
 
 - Branch `cursor/ask-character-voices-6d13`. Based on main at `81e4607` (#303). The PR 4 WIP row is off because #303 is on main. This row is the Ask character voice work.

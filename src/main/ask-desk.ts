@@ -4,7 +4,7 @@
  * rules for the same command, and hands speech and chat back to the desk.
  */
 
-import type { AskChatLine, AskPersona } from "../shared/ask-ai";
+import type { AskCharacterSetting, AskChatLine } from "../shared/ask-ai";
 import type { ActionSayPlatform } from "../shared/action-say";
 import type { AskImportView, AskScreen } from "../shared/ask-desk";
 import type { ConfigGuard } from "../shared/config-guard";
@@ -21,7 +21,7 @@ interface AskOverlay {
   ttsSpeakers(): readonly string[];
   speakAsk(clips: AskClip[], onDone: () => void): void;
   characterVoiceIds(): readonly string[];
-  warmAskCharacter(persona: Pick<AskPersona, "characterVoice" | "characterPitch">): void;
+  warmAskCharacter(persona: AskCharacterSetting): void;
   stopCharacterEngineIfIdle(): void;
 }
 

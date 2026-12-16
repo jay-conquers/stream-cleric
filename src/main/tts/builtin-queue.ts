@@ -1,3 +1,4 @@
+import type { AskCharacterSetting } from "../../shared/ask-ai";
 import { screenTtsLine, type BuiltinTtsSettings } from "../../shared/tts-builtin";
 import type { TtsItem, TtsState } from "../../shared/tts";
 
@@ -19,12 +20,8 @@ export interface SpokenLine {
     modelPath?: string;
     cardX: number;
     cardY: number;
-    /** Empty follows the Speech page. "-" forces the plain voice. Omitted follows Speech. */
-    characterVoice?: string;
-    /** Null or omitted follows the Speech page pitch. */
-    characterPitch?: number | null;
     onDone?: () => void;
-  };
+  } & Partial<AskCharacterSetting>;
   /** Spoken with the alert that already holds the playback lock. The speech card stays hidden. */
   withAlert?: boolean;
   /** This line only. Hear it uses it so the unsaved dropdown and pitch are spoken. */

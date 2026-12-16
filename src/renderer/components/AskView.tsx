@@ -168,11 +168,17 @@ export function AskView({
     const load = api()?.ttsState;
     if (!load) return;
     let gone = false;
-    void load().then((panel) => {
-      if (!gone) setSpeech(panel);
-    }).catch(() => undefined);
+    let timer = 0;
+    const tick = (): void => {
+      void load().then((panel) => {
+        if (!gone) setSpeech(panel);
+      }).catch(() => undefined);
+    };
+    tick();
+    timer = window.setInterval(tick, document.visibilityState === "hidden" ? 4000 : 1000);
     return () => {
       gone = true;
+      window.clearInterval(timer);
     };
   }, [sheetOpen]);
 
@@ -357,6 +363,7 @@ export function AskView({
             />
             <AskCharacterVoice
               persona={persona}
+              profileVoice={sheet.draft.piperVoice}
               speech={speech}
               busy={busy}
               onChange={(partial) => patchPersona(setSheet, sheet.personaId, partial)}
@@ -915,6 +922,7 @@ function CharacterList({
 
 function AskCharacterVoice({
   persona,
+  profileVoice,
   speech,
   busy,
   onChange,
@@ -922,6 +930,8 @@ function AskCharacterVoice({
   run,
 }: {
   persona: AskPersona;
+  /** The profile speaker, used when this character does not set one. */
+  profileVoice: string;
   speech: TtsPanel | null;
   busy: boolean;
   onChange: (partial: Partial<AskPersona>) => void;
@@ -993,6 +1003,7 @@ function AskCharacterVoice({
               voiceId: heard.voiceId,
               pitch: heard.pitch,
               voice: persona.voice,
+              profileVoice,
               modelPath: persona.voiceModel,
             }));
           })}
@@ -1000,6 +1011,7 @@ function AskCharacterVoice({
           Hear it
         </button>
       ) : null}
+      {speech.characters?.lastNote ? <p className="form-note" data-testid="ask-character-note">{speech.characters.lastNote}</p> : null}
     </div>
   );
 }

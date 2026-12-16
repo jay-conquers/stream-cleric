@@ -436,6 +436,10 @@ describe("character voice on a spoken line", () => {
     expect(held[2]?.equals(convertedWav)).toBe(true);
     expect(held[3]?.equals(baseWav)).toBe(true);
     expect(speech.lastCharacterNote()).toBe("That character voice file is not in your voices folder.");
+    speech.speakDirect([ask("plain-after", "-", null)]);
+    speech.done("");
+    await until(() => held.length === 5);
+    expect(speech.lastCharacterNote()).toBe("That character voice file is not in your voices folder.");
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
