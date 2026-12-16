@@ -219,10 +219,14 @@ describe("character voice helper", () => {
     const input = path.join(tmp, "stream-cleric-rvc-in-7-8-9.wav");
     const output = path.join(tmp, "stream-cleric-rvc-out-7-8-9.wav");
     fs.writeFileSync(input, pcmWav(1600, 16000));
+    // Warm the helper first: this test pins the helper-side CPU-retry skip
+    // against budgetMs, not startup timing. Startup is charged to the line
+    // budget since audit 05-M2 and is covered by the delayed-ready test.
+    await expect(helper.inspect(model, "", 5_000)).resolves.toMatchObject({ ok: true });
     const started = Date.now();
-    const tight = await helper.convert({ ...request(model, input, output, 0), timeoutMs: 100 });
+    const tight = await helper.convert({ ...request(model, input, output, 0), timeoutMs: 900 });
     expect(tight).toMatchObject({ ok: false, code: "oom" });
-    expect(Date.now() - started).toBeLessThan(500);
+    expect(Date.now() - started).toBeLessThan(850);
     const slowStarted = Date.now();
     const wide = await helper.convert({ ...request(model, input, output, 0), timeoutMs: 5_000 });
     expect(wide).toMatchObject({ ok: false, code: "oom" });
@@ -683,6 +687,202 @@ describe("character voice helper", () => {
     helper.close();
   });
 
+  it("charges helper startup to the line budget instead of waiting for ready", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    let opened = 0;
+    const helper = new RvcHelper({
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        opened += 1;
+        return new DelayedReady(300);
+      },
+    });
+    const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    const started = Date.now();
+    const result = await helper.convert({ ...request(model, input, output, 0), timeoutMs: 60 });
+    const elapsed = Date.now() - started;
+    expect(result).toMatchObject({ ok: false, code: "slow" });
+    expect(elapsed).toBeLessThan(250);
+    expect(opened).toBeLessThanOrEqual(2);
+    helper.close();
+  });
+
+  it("keeps a slow cold start alive past the line budget so the next line reuses it", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    let opened = 0;
+    const sessions: DelayedReady[] = [];
+    const helper = new RvcHelper({
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        opened += 1;
+        const session = new DelayedReady(300);
+        sessions.push(session);
+        return session;
+      },
+    });
+    const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    // The ready line arrives at 300 ms: after this line's 60 ms budget,
+    // but well within the start budget. The line reports slow, yet the
+    // starting session must not be closed for it.
+    const first = await helper.convert({ ...request(model, input, output, 0), timeoutMs: 60 });
+    expect(first).toMatchObject({ ok: false, code: "slow" });
+    expect(opened).toBe(1);
+    expect(sessions[0]?.closed).toBe(false);
+    // The next line joins the same start instead of respawning, and
+    // converts once the helper finishes starting.
+    const second = await helper.convert({ ...request(model, input, output, 0), timeoutMs: 5_000 });
+    expect(second).toMatchObject({ ok: true, device: "cpu" });
+    expect(opened).toBe(1);
+    expect(helper.running()).toBe(true);
+    helper.close();
+  });
+
+  it("gives a retry only the remaining budget, and skips a retry when the budget is spent", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+
+    // Partially spent: the first session dies 70 ms into a 160 ms budget,
+    // so the retry's payload must carry only the remainder as budgetMs.
+    let opened = 0;
+    const sessions: Scripted[] = [];
+    const helper = new RvcHelper({
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        opened += 1;
+        if (opened === 1) return new DieAfter(70);
+        const session = new Scripted("ok");
+        sessions.push(session);
+        return session;
+      },
+    });
+    const retried = await helper.convert({ ...request(model, input, output, 0), timeoutMs: 160 });
+    expect(retried).toMatchObject({ ok: true });
+    const retryBudget = sessions[0]?.payloads[0]?.budgetMs ?? Number.NaN;
+    expect(retryBudget).toBeGreaterThan(0);
+    expect(retryBudget).toBeLessThan(130);
+    helper.close();
+
+    // Fully spent: the dying attempt consumes past the deadline (the fake
+    // clock jumps), so no second session is spawned at all.
+    let now = 5_000;
+    let openedSpent = 0;
+    const spent = new RvcHelper({
+      now: () => now,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        openedSpent += 1;
+        return openedSpent === 1
+          ? new DieAfter(0, () => {
+              now += 2_000;
+            })
+          : new Scripted("ok");
+      },
+    });
+    const spentResult = await spent.convert({ ...request(model, input, output, 0), timeoutMs: 1_000 });
+    expect(spentResult).toMatchObject({ ok: false, code: "slow" });
+    expect(openedSpent).toBe(1);
+    spent.close();
+  });
+
+  it("counts lines whose inspection burns the budget toward the breaker pause", async () => {
+    const made = await freshService(tempDir(), "Narrator");
+    let misses = 0;
+    let inspects = 0;
+    let converts = 0;
+    const helper = {
+      bypassed: () => misses >= 2,
+      missedBudget() {
+        misses += 1;
+      },
+      inspect: async () => {
+        inspects += 1;
+        return { ok: false as const, code: "slow" as const, message: RVC_SLOW_NOTE };
+      },
+      convert: async () => {
+        converts += 1;
+        return { ok: true as const, ms: 1, sr: 40000, device: "cpu", fellBack: false };
+      },
+    } as unknown as RvcHelper;
+    const service = new CharacterVoiceService(made.registry, helper, () => Date.now(), () => made.tmp);
+    const wav = pcmWav(16000, 16000);
+    await expect(service.convert(wav, "Narrator", 0)).resolves.toMatchObject({ ok: false, code: "slow" });
+    await expect(service.convert(wav, "Narrator", 0)).resolves.toMatchObject({ ok: false, code: "slow" });
+    expect(misses).toBe(2);
+    // After two such lines the breaker is open: the next line falls back
+    // at once, without another inspection spawn.
+    await expect(service.convert(wav, "Narrator", 0)).resolves.toMatchObject({ ok: false, code: "slow", message: RVC_BREAKER_NOTE });
+    expect(inspects).toBe(2);
+    expect(converts).toBe(0);
+    made.registry.stop();
+  });
+
+  it("cleans up the temp-wav registration when the temp write fails", async () => {
+    const dir = tempDir();
+    const folder = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(folder);
+    fs.mkdirSync(tmp);
+    const model = path.join(folder, "Narrator.pth");
+    fs.writeFileSync(model, voiceZip());
+    const old = new Date(Date.now() - 10_000);
+    fs.utimesSync(model, old, old);
+    const helper = {
+      bypassed: () => false,
+      missedBudget() {},
+      inspect: async () => ({ ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true }),
+      convert: async () => ({ ok: true as const, ms: 1, sr: 40000, device: "cpu", fellBack: false }),
+    } as unknown as RvcHelper;
+    const registry = new CharacterVoices({
+      settings: () => ({ characterVoice: "", characterVoicesDir: folder }),
+      cacheFile: path.join(dir, "character-voices.json"),
+    });
+    const service = new CharacterVoiceService(registry, helper, () => 424_242, () => tmp);
+    await registry.rescan();
+    // The first conversion's input path (a fixed clock makes its name
+    // predictable) is a dangling symlink, so the temp-wav write fails the
+    // way an ENOSPC or a vanished tmp dir would, while cleanup can still run.
+    const staleName = `stream-cleric-rvc-in-${process.pid}-424242-0.wav`;
+    const stale = path.join(tmp, staleName);
+    fs.symlinkSync(path.join(dir, "gone", "target.wav"), stale);
+    await expect(service.convert(pcmWav(16000, 16000), "Narrator", 0)).rejects.toThrow();
+    // The failed write's input name must not stay in the sweep keep-set:
+    // a stale file with that exact name is swept like any other leftover.
+    fs.rmSync(stale, { force: true });
+    fs.writeFileSync(stale, "old");
+    fs.utimesSync(stale, new Date(424_242 - 120_000), new Date(424_242 - 120_000));
+    await expect(service.convert(pcmWav(16000, 16000), "missing", 0)).resolves.toMatchObject({ ok: false, code: "model" });
+    expect(fs.existsSync(stale)).toBe(false);
+    registry.stop();
+  });
+
   it("does not wire the helper into speech or the page", () => {
     expect(fs.readFileSync("src/main/tts/builtin.ts", "utf8")).not.toContain("rvc-helper");
     expect(fs.readFileSync("src/main/tts/speak.ts", "utf8")).not.toContain("CharacterVoiceService");
@@ -705,7 +905,7 @@ class Scripted implements RvcSession {
   exited = false;
   closed = false;
   hold = false;
-  readonly payloads: Array<{ op?: string; pitch?: number; indexRate?: number; index?: string }> = [];
+  readonly payloads: Array<{ op?: string; pitch?: number; indexRate?: number; index?: string; budgetMs?: number }> = [];
   private lines: string[] = [];
   private waiters: Array<(line: string | null) => void> = [];
   private held: string | null = null;
@@ -719,8 +919,8 @@ class Scripted implements RvcSession {
   }
 
   write(line: string): void {
-    const msg = JSON.parse(line) as { id?: number; op?: string; pitch?: number; indexRate?: number; index?: string; output?: string };
-    this.payloads.push({ op: msg.op, pitch: msg.pitch, indexRate: msg.indexRate, index: msg.index });
+    const msg = JSON.parse(line) as { id?: number; op?: string; pitch?: number; indexRate?: number; index?: string; output?: string; budgetMs?: number };
+    this.payloads.push({ op: msg.op, pitch: msg.pitch, indexRate: msg.indexRate, index: msg.index, budgetMs: msg.budgetMs });
     if (this.mode === "die") {
       this.exited = true;
       this.push(null);
@@ -771,6 +971,94 @@ class Scripted implements RvcSession {
     const waiter = this.waiters.shift();
     if (waiter) waiter(line);
     else if (line != null) this.lines.push(line);
+  }
+}
+
+/** A session whose ready line arrives after a delay; reads honour their timeout like the real session. */
+class DelayedReady implements RvcSession {
+  readonly logs: string[] = [];
+  readonly pid = null;
+  exited = false;
+  closed = false;
+  private readyAt: number;
+  private readySent = false;
+  private lines: string[] = [];
+  private waiters: Array<(line: string | null) => void> = [];
+
+  constructor(delayMs: number) {
+    this.readyAt = Date.now() + delayMs;
+  }
+
+  write(line: string): void {
+    const msg = JSON.parse(line) as { id?: number; op?: string; output?: string };
+    if (msg.output) fs.writeFileSync(msg.output, pcmWav(800, 40000));
+    const body =
+      msg.op === "inspect"
+        ? { id: msg.id, ok: true, sr: 40000, version: "v2", f0: true, indexOk: true }
+        : { id: msg.id, ok: true, ms: 5, sr: 40000, device: "cpu" };
+    const waiter = this.waiters.shift();
+    if (waiter) waiter(JSON.stringify(body));
+    else this.lines.push(JSON.stringify(body));
+  }
+
+  async read(timeoutMs: number): Promise<string | null> {
+    if (!this.readySent) {
+      const wait = this.readyAt - Date.now();
+      if (wait > timeoutMs) {
+        await new Promise((resolve) => setTimeout(resolve, Math.max(1, timeoutMs)));
+        return null;
+      }
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      this.readySent = true;
+      return JSON.stringify({ event: "ready", proto: 1 });
+    }
+    if (this.lines.length > 0) return this.lines.shift() ?? null;
+    if (this.exited) return null;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(null), Math.max(1, timeoutMs));
+      this.waiters.push((line) => {
+        clearTimeout(timer);
+        resolve(line);
+      });
+    });
+  }
+
+  close(): void {
+    this.closed = true;
+    this.exited = true;
+    for (const waiter of this.waiters.splice(0)) waiter(null);
+  }
+}
+
+/** A session that answers ready at once, then dies on the request after a delay. */
+class DieAfter implements RvcSession {
+  readonly logs: string[] = [];
+  readonly pid = null;
+  exited = false;
+  closed = false;
+  private readySent = false;
+
+  constructor(
+    private readonly delayMs: number,
+    private readonly onDie?: () => void,
+  ) {}
+
+  write(): void {}
+
+  async read(): Promise<string | null> {
+    if (!this.readySent) {
+      this.readySent = true;
+      return JSON.stringify({ event: "ready", proto: 1 });
+    }
+    if (this.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.delayMs));
+    this.exited = true;
+    this.onDie?.();
+    return null;
+  }
+
+  close(): void {
+    this.closed = true;
+    this.exited = true;
   }
 }
 

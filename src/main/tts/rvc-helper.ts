@@ -106,6 +106,18 @@ interface Slot {
   usedAt: number;
 }
 
+/**
+ * A session that is still starting. It is owned here, not by any one
+ * request: its `done` settles when the ready line arrives (the session is
+ * promoted to the slot) or when the start fails (the session is closed
+ * and the failure is recorded for the next acquire to surface).
+ */
+interface Starting {
+  session: RvcSession;
+  since: number;
+  done: Promise<boolean>;
+}
+
 const FIXED: Record<RvcCode, string> = {
   oom: "The voice engine ran out of memory.",
   model: "That character voice could not be read.",
@@ -230,6 +242,9 @@ export class RvcHelper {
   private readonly breakerMs: number;
   private readonly startMs: number;
   private slot: Slot | null = null;
+  private starting: Starting | null = null;
+  /** When a detached start failed with no request waiting on it. The next acquire surfaces it as a failed start. */
+  private failedStartAt: number | null = null;
   private chain: Promise<void> = Promise.resolve();
   private pending = 0;
   private busy = 0;
@@ -268,7 +283,7 @@ export class RvcHelper {
     if (this.bypassed() || this.now() < this.downUntil) return;
     const gen = this.closeGen;
     void this.queue(
-      () => this.acquire(true, gen).then(() => undefined),
+      () => this.acquire(true, null, gen).then(() => undefined),
       () => undefined,
     );
   }
@@ -283,7 +298,7 @@ export class RvcHelper {
   }
 
   logTail(): string[] {
-    const live = this.slot?.session.logs ?? [];
+    const live = this.slot?.session.logs ?? this.starting?.session.logs ?? [];
     return [...this.savedLogs, ...live].slice(-40);
   }
 
@@ -348,6 +363,7 @@ export class RvcHelper {
     this.cancelIdle?.();
     this.cancelIdle = null;
     this.drop();
+    this.discardStarting();
   }
 
   /**
@@ -385,21 +401,46 @@ export class RvcHelper {
     this.cancelIdle?.();
     this.cancelIdle = null;
     try {
-      return await this.round(payload, timeoutMs, true, gen);
+      // One wall-clock deadline for the whole request: helper startup,
+      // the attempt, and any retry all draw from the same budget, so a
+      // slow start cannot earn the line a second full budget.
+      const deadline = this.now() + Math.max(1, timeoutMs);
+      return await this.round(payload, deadline, true, gen);
     } finally {
       this.busy -= 1;
       this.armIdle();
     }
   }
 
-  private async round(payload: Record<string, unknown>, timeoutMs: number, retry: boolean, gen: number): Promise<RvcInspected | RvcConverted | RvcFailure> {
-    const slot = await this.acquire(retry, gen);
-    if (!slot) return failure("internal", "The voice engine did not start.");
+  /** Milliseconds left on a request deadline, or null when there is none. */
+  private remaining(deadline: number | null): number | null {
+    if (deadline == null) return null;
+    return deadline - this.now();
+  }
+
+  private async round(payload: Record<string, unknown>, deadline: number, retry: boolean, gen: number): Promise<RvcInspected | RvcConverted | RvcFailure> {
+    const slot = await this.acquire(retry, deadline, gen);
+    if (!slot) {
+      const left = this.remaining(deadline);
+      if (left != null && left < 1) {
+        this.noteMiss(payload.op === "inspect" ? "inspect" : "convert");
+        return failure("slow");
+      }
+      return failure("internal", "The voice engine did not start.");
+    }
+    const leftBeforeSend = this.remaining(deadline);
+    if (leftBeforeSend != null && leftBeforeSend < 1) {
+      this.noteMiss(payload.op === "inspect" ? "inspect" : "convert");
+      return failure("slow");
+    }
     const id = this.seq;
     this.seq += 1;
     slot.usedAt = this.now();
-    slot.session.write(`${JSON.stringify({ id, ...payload })}\n`);
-    const line = await slot.session.read(Math.max(1, timeoutMs));
+    // The helper's own CPU-retry skip check keys off budgetMs, so it must
+    // see the time actually remaining after startup, not the original budget.
+    const sent = payload.op === "convert" && leftBeforeSend != null ? { ...payload, budgetMs: Math.floor(leftBeforeSend) } : payload;
+    slot.session.write(`${JSON.stringify({ id, ...sent })}\n`);
+    const line = await slot.session.read(Math.max(1, leftBeforeSend ?? 1));
     if (line == null) {
       const fatal = slot.session.protocolError ?? null;
       const dead = slot.session.exited;
@@ -417,7 +458,12 @@ export class RvcHelper {
         this.downUntil = this.now() + this.backoffMs;
         return failure("internal", "The voice engine did not start.");
       }
-      return this.round(payload, timeoutMs, false, gen);
+      const leftAfterDeath = this.remaining(deadline);
+      if (leftAfterDeath != null && leftAfterDeath < 1) {
+        this.noteMiss(payload.op === "inspect" ? "inspect" : "convert");
+        return failure("slow");
+      }
+      return this.round(payload, deadline, false, gen);
     }
     const parsed = parseReply(line, id, payload.op === "inspect");
     if (parsed == null) {
@@ -427,7 +473,12 @@ export class RvcHelper {
         this.downUntil = this.now() + this.backoffMs;
         return failure("internal", "The voice engine did not start.");
       }
-      return this.round(payload, timeoutMs, false, gen);
+      const leftAfterBadReply = this.remaining(deadline);
+      if (leftAfterBadReply != null && leftAfterBadReply < 1) {
+        this.noteMiss(payload.op === "inspect" ? "inspect" : "convert");
+        return failure("slow");
+      }
+      return this.round(payload, deadline, false, gen);
     }
     if (parsed.ok) {
       if (payload.op === "inspect") this.inspectMisses = 0;
@@ -437,39 +488,140 @@ export class RvcHelper {
     return parsed;
   }
 
-  private async acquire(retry: boolean, gen: number): Promise<Slot | null> {
+  /**
+   * Start the helper, or join the start already in flight. With a
+   * deadline (a line request), the wait is capped at the time remaining,
+   * so startup is charged to the line's budget; without one (warm-up),
+   * it keeps the full start wait. When the line's budget is the cap that
+   * runs out, the start is NOT killed: the session stays owned by
+   * `starting` and keeps starting against `startMs` in the background,
+   * so the next line finds it ready. This line still reports the miss
+   * (the caller sees no slot and a spent deadline, which it counts as
+   * `slow`). If the detached start later fails, the failure is recorded
+   * and the next acquire surfaces it the way a failed start does today:
+   * that acquire returns no slot and the backoff applies from the
+   * failure, rather than a fresh spawn silently papering over it.
+   */
+  private async acquire(retry: boolean, deadline: number | null, gen: number): Promise<Slot | null> {
     if (gen !== this.closeGen) return null;
     this.sweepIdle();
     if (this.now() < this.downUntil) return null;
     if (this.slot && !this.slot.session.exited) return this.slot;
     this.drop();
-    const session = this.spawn();
-    if (!session) return this.failedOpen(retry, gen);
-    const line = await session.read(this.startMs);
-    if (line == null || !isReady(line)) {
-      this.keepLogs(session);
-      session.close();
-      return this.failedOpen(retry, gen);
+    if (this.failedStartAt != null) {
+      const failedAt = this.failedStartAt;
+      this.failedStartAt = null;
+      if (this.now() < failedAt + this.backoffMs) {
+        this.downUntil = failedAt + this.backoffMs;
+        return null;
+      }
+      // The backoff was already served while the failure sat unreported.
     }
-    // close() ran while this session was starting: do not keep the
-    // helper it meant to stop.
-    if (gen !== this.closeGen) {
-      this.keepLogs(session);
-      session.close();
+    const leftBefore = this.remaining(deadline);
+    if (leftBefore != null && leftBefore < 1) return null;
+    let start = this.starting;
+    if (!start) {
+      const session = this.spawn();
+      if (!session) return this.failedOpen(retry, deadline, gen);
+      start = this.beginStart(session);
+    }
+    const startLeft = Math.max(1, this.startMs - (this.now() - start.since));
+    const left = this.remaining(deadline);
+    const waitMs = left != null ? Math.min(startLeft, Math.max(1, left)) : startLeft;
+    const outcome = await this.waitStart(start, waitMs);
+    if (outcome === "ready") return this.slot && !this.slot.session.exited ? this.slot : null;
+    if (outcome === "failed") {
+      // This acquire handles the failure itself, so it is not left
+      // recorded for the next one.
+      this.failedStartAt = null;
+      return this.failedOpen(retry, deadline, gen);
+    }
+    if (left != null && left <= startLeft) {
+      // The line's budget ran out, not the start budget: detach and let
+      // the start finish against startMs for the next line.
       return null;
     }
-    this.slot = { session, usedAt: this.now() };
-    this.armIdle();
-    return this.slot;
+    // The start budget was the binding cap, so the background start is
+    // about to settle as a failure; collect it and treat it as one.
+    const ready = await start.done;
+    if (ready) return this.slot && !this.slot.session.exited ? this.slot : null;
+    this.failedStartAt = null;
+    return this.failedOpen(retry, deadline, gen);
   }
 
-  private failedOpen(retry: boolean, gen: number): Promise<Slot | null> {
+  /**
+   * Own a freshly spawned session until it is ready. The ready-wait runs
+   * for the full `startMs` regardless of which request spawned it, so a
+   * request that stops waiting (its line budget expired) does not cut
+   * the start short. Exactly one of promotion, failure recording, or
+   * discard (via close) settles the session's ownership.
+   */
+  private beginStart(session: RvcSession): Starting {
+    const start: Starting = {
+      session,
+      since: this.now(),
+      done: Promise.resolve(false),
+    };
+    start.done = (async () => {
+      let line: string | null = null;
+      try {
+        line = await session.read(this.startMs);
+      } catch {
+        line = null;
+      }
+      if (this.starting !== start) return false;
+      this.starting = null;
+      if (line == null || !isReady(line)) {
+        this.keepLogs(session);
+        session.close();
+        this.failedStartAt = this.now();
+        return false;
+      }
+      this.slot = { session, usedAt: this.now() };
+      this.armIdle();
+      return true;
+    })();
+    this.starting = start;
+    return start;
+  }
+
+  /** Race a start against a wait, reporting how it ended. */
+  private waitStart(start: Starting, waitMs: number): Promise<"ready" | "failed" | "timeout"> {
+    return new Promise((resolve) => {
+      let settled = false;
+      const cancel = this.schedule(waitMs, () => {
+        if (settled) return;
+        settled = true;
+        resolve("timeout");
+      });
+      void start.done.then((ready) => {
+        if (settled) return;
+        settled = true;
+        cancel();
+        resolve(ready ? "ready" : "failed");
+      });
+    });
+  }
+
+  /** Close a still-starting session without recording a start failure. */
+  private discardStarting(): void {
+    if (!this.starting) return;
+    const start = this.starting;
+    this.starting = null;
+    this.keepLogs(start.session);
+    start.session.close();
+  }
+
+  private failedOpen(retry: boolean, deadline: number | null, gen: number): Promise<Slot | null> {
     if (gen !== this.closeGen) return Promise.resolve(null);
     if (!retry) {
-      this.downUntil = this.now() + this.backoffMs;
+      // A deadline that expired during startup is not a start failure:
+      // backing off would punish the next line for this line's budget.
+      const left = this.remaining(deadline);
+      if (left == null || left >= 1) this.downUntil = this.now() + this.backoffMs;
       return Promise.resolve(null);
     }
-    return this.acquire(false, gen);
+    return this.acquire(false, deadline, gen);
   }
 
   private spawn(): RvcSession | null {

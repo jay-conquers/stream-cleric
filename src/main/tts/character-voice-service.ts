@@ -93,7 +93,15 @@ export class CharacterVoiceService {
     if (duration == null) return { ok: false, code: "audio", message: "That audio could not be converted." };
     const deadline = this.now() + lineBudgetMs(duration);
     const inspected = await this.inspectionForLine(id, located, deadline);
-    if (!inspected.ok) return inspected;
+    if (!inspected.ok) {
+      // A line whose inspection burned the whole budget is a missed line,
+      // the same as one whose conversion did: it must count toward the
+      // two-miss pause, or a voice that always inspects slowly makes every
+      // line wait the full budget forever. (The helper still counts
+      // inspection misses separately; this is the line-level tally.)
+      if (inspected.code === "slow") this.helper.missedBudget();
+      return inspected;
+    }
     const left = deadline - this.now();
     if (left < 1) {
       this.helper.missedBudget();
@@ -106,8 +114,8 @@ export class CharacterVoiceService {
     const output = path.join(dir, `stream-cleric-rvc-out-${stamp}.wav`);
     this.activeWavs.add(path.basename(input));
     this.activeWavs.add(path.basename(output));
-    await fs.promises.writeFile(input, wav);
     try {
+      await fs.promises.writeFile(input, wav);
       const converted = await this.helper.convert({
         model: located.pth,
         index: inspected.indexOk ? located.index : "",
