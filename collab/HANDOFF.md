@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Chat-settings baseline diff + NaN guard (audit 02-M3, 04-area note)
+
+- Branch `claude/audit-chat-settings-baseline`, from main at `b976608`. Not merged. Jay merges. Opened for Grok's audit.
+- `ChatSettingsPanel.buildPatch()` now diffs the draft against the edit **baseline** (what the user saw when they started editing), not the live Helix read-back — a field the user never touched is never patched back when another moderator's change arrives mid-edit (audit 02-M3). Fields the user did touch still patch their value. After the baseline diff, any field Twitch already reports at the draft's value is dropped, which preserves the pinned "dirty draft that already matches Twitch counts as saved" behavior: that draft's baseline patch is non-empty but prunes to empty, so the existing empty-patch branch marks it saved without sending.
+- NaN guard (04-area small note): `save()` first runs a panel-level check of the two numeric boxes (slow wait, minimum follow time) while their mode is on; a blank, non-whole, or out-of-range value stops the save with a field-named message in the panel's existing error line, and `buildPatch()` only ever assigns parsed whole numbers — a NaN can never reach the patch.
+- Tests: three new cases in `tests/unsaved-changes.test.ts` (mid-edit external change patches only the edited field; cleared slow-wait names the field and sends nothing; cleared follow-time same). All three fail on the pre-fix panel and pass with the fix; the pinned already-matches-Twitch test stays green.
+- Overlap note: a sibling moderation PR also touches `ChatSettingsPanel.tsx` for refresh-error surfacing — different functions (`refresh()` vs `buildPatch()`/`save()`).
+- Not to undo: do not diff chat-settings saves against the live read-back again; do not let a raw text field reach the patch unparsed.
 ## 2026-12-15 — Muse — Audit fixes 04-M5 + 03-L5: alert toggle isolation and per-platform gift grouping
 
 - Branch `claude/audit-alerts-integrity`, from main at `b976608`. Not merged. Jay merges. Opened for Grok's audit.

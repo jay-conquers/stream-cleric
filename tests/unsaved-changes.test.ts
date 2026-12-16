@@ -599,6 +599,98 @@ describe("navigation guard", () => {
     expect(page.textContent).not.toContain("Nothing changed yet.");
     expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Saved");
   });
+
+  it("does not patch a field another moderator changed while a draft was dirty", async () => {
+    const initial: ChatSettingsView = {
+      slowMode: true,
+      slowModeWaitSeconds: 30,
+      followerMode: false,
+      followerModeDurationMinutes: 0,
+      subscriberMode: false,
+      emoteMode: false,
+      uniqueChatMode: false,
+      nonModeratorChatDelay: false,
+      nonModeratorChatDelaySeconds: null,
+    };
+    // Subscriber-only was turned on elsewhere after the draft was taken.
+    const moved: ChatSettingsView = { ...initial, subscriberMode: true };
+    const patches: unknown[] = [];
+    window.streamCleric = {
+      updateChatSettings: async (patch: unknown) => {
+        patches.push(patch);
+      },
+    } as unknown as StreamClericApi;
+    const page = await render(createElement(ChatSettingsPanel, { settings: initial, canManage: true }));
+    const wait = page.querySelector<HTMLInputElement>("input[aria-label='Slow mode wait, seconds']");
+    await act(async () => setControl(wait, "60"));
+    expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Unsaved changes");
+    await act(async () => {
+      root?.render(createElement(ChatSettingsPanel, { settings: moved, canManage: true }));
+    });
+    await act(async () => {
+      [...page.querySelectorAll("button")].find((node) => node.textContent === "Save chat settings")?.click();
+    });
+    // Only the slow-wait edit the user actually made is sent; the untouched
+    // subscriberMode keeps the other moderator's new value.
+    expect(patches).toEqual([{ slowMode: true, slowModeWaitSeconds: 60 }]);
+  });
+
+  it("names the slow mode wait instead of sending NaN when the box is cleared", async () => {
+    const settings: ChatSettingsView = {
+      slowMode: true,
+      slowModeWaitSeconds: 30,
+      followerMode: false,
+      followerModeDurationMinutes: 0,
+      subscriberMode: false,
+      emoteMode: false,
+      uniqueChatMode: false,
+      nonModeratorChatDelay: false,
+      nonModeratorChatDelaySeconds: null,
+    };
+    const patches: unknown[] = [];
+    window.streamCleric = {
+      updateChatSettings: async (patch: unknown) => {
+        patches.push(patch);
+      },
+    } as unknown as StreamClericApi;
+    const page = await render(createElement(ChatSettingsPanel, { settings, canManage: true }));
+    const wait = page.querySelector<HTMLInputElement>("input[aria-label='Slow mode wait, seconds']");
+    await act(async () => setControl(wait, ""));
+    await act(async () => {
+      [...page.querySelectorAll("button")].find((node) => node.textContent === "Save chat settings")?.click();
+    });
+    expect(patches).toEqual([]);
+    expect(page.textContent).toContain("Slow mode wait needs a whole number");
+    expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Unsaved changes");
+  });
+
+  it("names the minimum follow time instead of sending NaN when the box is cleared", async () => {
+    const settings: ChatSettingsView = {
+      slowMode: false,
+      slowModeWaitSeconds: 30,
+      followerMode: true,
+      followerModeDurationMinutes: 10,
+      subscriberMode: false,
+      emoteMode: false,
+      uniqueChatMode: false,
+      nonModeratorChatDelay: false,
+      nonModeratorChatDelaySeconds: null,
+    };
+    const patches: unknown[] = [];
+    window.streamCleric = {
+      updateChatSettings: async (patch: unknown) => {
+        patches.push(patch);
+      },
+    } as unknown as StreamClericApi;
+    const page = await render(createElement(ChatSettingsPanel, { settings, canManage: true }));
+    const minutes = page.querySelector<HTMLInputElement>("input[aria-label='Minimum follow time, minutes']");
+    await act(async () => setControl(minutes, ""));
+    await act(async () => {
+      [...page.querySelectorAll("button")].find((node) => node.textContent === "Save chat settings")?.click();
+    });
+    expect(patches).toEqual([]);
+    expect(page.textContent).toContain("Minimum follow time needs a whole number");
+  });
 });
 
 function mount(): HTMLDivElement {
