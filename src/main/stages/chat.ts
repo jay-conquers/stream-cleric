@@ -129,7 +129,9 @@ export class ChatOverlayEngine {
     });
     this.fonts = new FontLibrary(path.dirname(ctx.settings.file));
     this.characterHelper = new RvcHelper({
-      runtimeRoot: path.join(electronUserDataDir(), "tts"),
+      // The engine directory itself (installed.json + python/ live directly
+      // under tts/rvc, where RvcRuntime installs them) — not the tts parent.
+      engineRoot: path.join(electronUserDataDir(), "tts", "rvc"),
       voicesDir: () => this.voices.folder(),
       device: () => this.characterDevice(),
     });
