@@ -12,6 +12,30 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-16 — Grok — Ask character-voice review notes
+
+- Still `cursor/ask-character-voices-6d13`, PR #306. Muse's review passed. Four notes are in this change. The inspection warm-up stays PR 6.
+- The Ask sheet shows the same last character-voice note as the Speech page, and refreshes that panel while the sheet is open. A plain line no longer clears a previous failure note. The note stays until the next character-voice attempt.
+- Hear it sends the character's speaker and the profile speaker separately. `askBaseSpeaker()` is the same function the answer uses. An empty result still falls through to the Speech page speaker in `clipSettings()`.
+- Warming a voice inspection when a question is accepted stays PR 6. The accept path still only starts the helper process.
+- `"-"` is only `ASK_CHARACTER_PLAIN`. The raw voice and pitch pair is `AskCharacterSetting`. The helper warms only when `characterEngineReady` is true, the same check the dropdown uses.
+- Left as they were: caching an inspection at question-accept time (PR 6), a profile note that mentions any missing character voice, and canned lines warming from the queue instead of from accept.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 135 warnings (under the 136 cap), `npm test` 1,429 passed.
+
+## 2026-12-15 — Grok — Character voices PR 5: Ask characters
+
+- Branch `cursor/ask-character-voices-6d13`. Based on main at `81e4607` (#303). The PR 4 WIP row is off because #303 is on main. This row is the Ask character voice work.
+- #304 (`cursor/unsaved-changes-bar-50b4`) is still open and does not merge cleanly onto main. It edits the Ask sheet's save bar. This change does not touch that bar. `characterVoice` and `characterPitch` sit on the persona inside the sheet draft, so the current fingerprint and #304's whole-draft compare both treat them as unsaved.
+- No `ASK_FILE_VERSION` bump. An old ask.json (version 1, no voice fields) loads with `""` and `null`, which follow the Speech page. `"-"` forces the plain voice. A name is that voice id. A null pitch follows Speech. A number is that character's pitch, clamped to −12..12. An older app that re-saves ask.json still drops the new fields.
+- The values go through `ResolvedAskPersona`, `AskSpeechPlan`, `AskClip`, `SpokenLine.ask`, and `clipSettings()`. The character sheet, under Voice, has the dropdown, the pitch slider, and Hear it. Hear it uses the unsaved dropdown and slider, and the character's own speaker and voice file when those are set. It does not save. The rights note and the resource line are the Speech page's. Until the engine is ready the dropdown and the slider are disabled and the line says "Set up character voices to use this." External speech hides the section.
+- A missing file falls back to the plain voice. `voiceNoteFor()` says "That character voice file is not in your voices folder. The plain voice is used." The Speech panel keeps the converter's shorter reason.
+- Accepting a question for a character that will use a voice starts the helper before the provider request, so the answer's conversion is warm in the common case. Two different voices share that helper. A second model does not open a second process. The helper stops when the Speech voice is cleared only if no Ask character names a voice of its own. An empty Ask voice follows Speech and does not keep the helper running by itself.
+- Left for later, as Muse noted on #303: the cold-line double budget is PR 6, and a confirm before a same-name import overwrites a file stays later.
+- Verification: `npm run typecheck` and `npm run typecheck:packages` clean, `npm run lint` 135 warnings (under the 136 cap), `npm test` 1,429 passed. CI uses the fake helper. It does not download Python, PyTorch, or a voice model.
+- Not merged. Jay merges.
+- Not to undo: do not bump `ASK_FILE_VERSION` for these fields. Do not stop the helper on an empty Speech voice while an Ask character still names one. Do not search, browse, or download character-voice models. Do not unpickle a `.pth` in Node.
+- Jay still needs a real Hear it and a spoken Ask answer on the Arch PC (CPU and the RX 9070 XT), a Windows machine, and the MacBook Air, with a model he trained and kept outside the repo. This does not prove speed or that a real file converts.
+
 ## 2026-12-15 — Grok — Character voices PR 4: Speech page picker, pitch, Hear it
 
 - Branch `cursor/speech-character-voice-7b0c`. Rebased onto main at `b31f751` (#302). The WIP row is this branch. #302 had already cleared the installer row.

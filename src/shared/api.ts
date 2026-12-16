@@ -211,7 +211,7 @@ export interface StreamClericApi {
   ttsCommand(command: string, id?: string): Promise<TtsPanel>;
   ttsInject(payload: { platform?: string; user?: string; text?: string }): Promise<TtsPanel>;
   ttsLibrary(op: string, id?: string): Promise<TtsPanel>;
-  characterVoice(op: "list" | "rescan" | "open-folder" | "import" | "install" | "repair" | "cancel-install" | "remove-runtime" | "use-base-models" | "preview", payload?: { voiceId?: string; pitch?: number; text?: string }): Promise<TtsPanel>;
+  characterVoice(op: "list" | "rescan" | "open-folder" | "import" | "install" | "repair" | "cancel-install" | "remove-runtime" | "use-base-models" | "preview", payload?: { voiceId?: string; pitch?: number; text?: string; voice?: string; profileVoice?: string; modelPath?: string }): Promise<TtsPanel>;
   saveTtsSettings(patch: {
     baseUrl?: string;
     shortcuts?: boolean;

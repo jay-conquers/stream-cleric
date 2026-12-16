@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ASK_SPEAK_FRESH_MS, XAI_CHAT_COMPLETIONS, newAskProfile, type AskChatLine, type AskProfile } from "../src/shared/ask-ai";
 import { ASK_KEY_MISSING, ASK_KEY_REFUSED } from "../src/shared/ask-desk";
+import { CHARACTER_VOICE_MISSING_NOTE } from "../src/shared/character-voice";
 import { AskService, type AskFetchResult, type AskServiceDeps } from "../src/main/ask-service";
 import { expectPrivateMode } from "./expect-mode";
 
@@ -509,5 +510,74 @@ describe("ask desk", () => {
   it("does not treat a disabled profile's command as its own", async () => {
     const box = await profile(tmp(), { enabled: false });
     expect(box.service.owns("!ask hello", "twitch")).toBe(false);
+  });
+
+  it("warms the helper when a question is accepted and speaks each character's voice", async () => {
+    const order: string[] = [];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const clips: { user: string; characterVoice: string; characterPitch: number | null }[] = [];
+    const box = await profile(tmp(), { cooldownMs: 0, userCooldownMs: 0 }, {
+      fetchCompletion: async () => {
+        order.push("fetch");
+        await gate;
+        return { status: 200, json: answerBody("Hello there."), timedOut: false };
+      },
+      speech: {
+        speak(next, onDone) {
+          order.push("speak");
+          clips.push(...next.map((clip) => ({ user: clip.user, characterVoice: clip.characterVoice, characterPitch: clip.characterPitch })));
+          onDone();
+        },
+        warmCharacterVoice(persona) {
+          order.push(`warm:${persona.characterVoice}`);
+        },
+      },
+      characterVoices: () => ["Narrator", "Robot"],
+    });
+    const saved = box.service.screen().profiles[0]?.profile;
+    if (!saved) throw new Error("missing profile");
+    const jeeves = saved.personas[0];
+    if (!jeeves) throw new Error("missing character");
+    await box.service.save({
+      ...saved,
+      personas: [
+        { ...jeeves, characterVoice: "Narrator", characterPitch: 3 },
+        { ...jeeves, id: "host", name: "Host", prompt: "Host.", characterVoice: "Robot", characterPitch: null },
+      ],
+    });
+    const pending = box.service.offer(line("ada", "!ask where"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(order[0]).toBe("warm:Narrator");
+    expect(order.indexOf("warm:Narrator")).toBeLessThan(order.indexOf("fetch"));
+    release();
+    await pending;
+    await box.service.flush();
+    expect(clips.some((clip) => clip.user === "Jeeves" && clip.characterVoice === "Narrator" && clip.characterPitch === 3)).toBe(true);
+
+    order.length = 0;
+    clips.length = 0;
+    await box.service.offer(line("bea", "!ask host hello"));
+    await box.service.flush();
+    expect(order[0]).toBe("warm:Robot");
+    expect(clips.some((clip) => clip.user === "Host" && clip.characterVoice === "Robot" && clip.characterPitch === null)).toBe(true);
+    expect(box.service.screen().profiles[0]?.voiceNote).toBe("");
+  });
+
+  it("notes a character voice that is no longer in the folder", async () => {
+    const box = await profile(tmp(), {}, { characterVoices: () => ["Narrator"] });
+    const saved = box.service.screen().profiles[0]?.profile;
+    if (!saved?.personas[0]) throw new Error("missing profile");
+    await box.service.save({
+      ...saved,
+      personas: [{ ...saved.personas[0], characterVoice: "Gone" }],
+    });
+    expect(box.service.screen().profiles[0]?.voiceNote).toBe(CHARACTER_VOICE_MISSING_NOTE);
+    await box.service.save({
+      ...saved,
+      piperVoice: "Piper",
+      personas: [{ ...saved.personas[0], voice: "", voiceModel: "", characterVoice: "Narrator" }],
+    });
+    expect(box.service.screen().profiles[0]?.voiceNote).toBe("");
   });
 });

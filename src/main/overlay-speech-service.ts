@@ -288,7 +288,7 @@ export class OverlaySpeechService {
     return this.overlay().characterVoices(op);
   }
 
-  previewCharacterVoice(input: { voiceId: string; pitch: number; text?: string }): Promise<TtsPanel> {
+  previewCharacterVoice(input: { voiceId: string; pitch: number; text?: string; voice?: string; profileVoice?: string; modelPath?: string }): Promise<TtsPanel> {
     return this.overlay().previewCharacterVoice(input);
   }
 

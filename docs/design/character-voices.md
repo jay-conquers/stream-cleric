@@ -45,7 +45,19 @@ A real install still has to be run on Jay's machines. CI never downloads Python,
 
 ## PR 4 speech controls
 
-The Speech page's More voice section has the character-voice dropdown, the pitch slider, Hear it, Add character voice, Open voices folder, and Rescan. Hear it speaks with the dropdown and slider values that are not saved yet. Save voice writes them. A queued line with a character voice warms the helper, then conversion runs after the base wav. Any failure from section 8 plays that base wav and leaves the reason on the panel. The same wav is what the overlay and the local output device play. Copy log is not a button yet. Clearing the Speech character voice stops the helper. Ask characters are still PR 5, so that stop is only right until an Ask character can keep a voice of its own.
+The Speech page's More voice section has the character-voice dropdown, the pitch slider, Hear it, Add character voice, Open voices folder, and Rescan. Hear it speaks with the dropdown and slider values that are not saved yet. Save voice writes them. A queued line with a character voice warms the helper, then conversion runs after the base wav. Any failure from section 8 plays that base wav and leaves the reason on the panel. The same wav is what the overlay and the local output device play. Copy log is not a button yet.
+
+## PR 5 ask characters
+
+Each Ask character stores `characterVoice` and `characterPitch` on its persona. There is no `ask.json` version bump. An old file leaves both empty: `""` follows the Speech page character voice, and a null pitch follows the Speech page pitch. `"-"` forces the plain voice. Any other value is a voice id. Those two fields travel through `ResolvedAskPersona`, `AskSpeechPlan`, `AskClip`, and `SpokenLine.ask`. `clipSettings()` resolves them against the current Speech settings.
+
+The character sheet, under Voice, has the same dropdown, pitch slider, rights note, and resource line as the Speech page. The dropdown adds "Same as Speech page" and "Plain voice". Until the engine is set up, the dropdown and the slider are disabled and the line says "Set up character voices to use this." Hear it speaks the unsaved dropdown and slider, and the character's own speaker and voice file when those are set. It does not save the character.
+
+A missing file falls back to the plain voice. The Ask sheet says "That character voice file is not in your voices folder. The plain voice is used." The Speech panel keeps the shorter reason from the converter.
+
+Accepting a question for a character that will use a voice starts the helper before the provider call, so the answer's conversion is warm in the common case. Two characters with different voices share that helper. It stops when the Speech voice is cleared only if no Ask character still names a voice of its own. An empty Ask voice follows Speech, so it does not keep the helper running by itself.
+
+Cold-start budgets and an overwrite confirm on import stay later. Copy log is still not a button.
 
 ## PR 2 helper choice
 

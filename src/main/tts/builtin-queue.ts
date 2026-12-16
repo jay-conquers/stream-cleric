@@ -1,3 +1,4 @@
+import type { AskCharacterSetting } from "../../shared/ask-ai";
 import { screenTtsLine, type BuiltinTtsSettings } from "../../shared/tts-builtin";
 import type { TtsItem, TtsState } from "../../shared/tts";
 
@@ -20,7 +21,7 @@ export interface SpokenLine {
     cardX: number;
     cardY: number;
     onDone?: () => void;
-  };
+  } & Partial<AskCharacterSetting>;
   /** Spoken with the alert that already holds the playback lock. The speech card stays hidden. */
   withAlert?: boolean;
   /** This line only. Hear it uses it so the unsaved dropdown and pitch are spoken. */

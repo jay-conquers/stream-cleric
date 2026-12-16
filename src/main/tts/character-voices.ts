@@ -17,6 +17,7 @@ import {
   CHARACTER_STABLE_MS,
   CHARACTER_TEXT_MAX_BYTES,
   CHARACTER_WATCH_DEBOUNCE_MS,
+  CHARACTER_VOICE_MISSING_NOTE,
   CHARACTER_ZIP_MAX_ENTRIES,
   CHARACTER_ZIP_MAX_UNCOMPRESSED,
   characterVoiceIdFromRelative,
@@ -305,7 +306,7 @@ export class CharacterVoices {
         id: selected,
         label: `${selected} (missing)`,
         status: "missing",
-        note: "That character voice file is not in your voices folder. The plain voice is used.",
+        note: CHARACTER_VOICE_MISSING_NOTE,
       });
     }
     voices.sort((a, b) => a.id.localeCompare(b.id));

@@ -386,6 +386,62 @@ describe("character voice on a spoken line", () => {
     expect(held[0]?.equals(convertedWav)).toBe(true);
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  it("lets two ask characters use different voices without a second warm for a plain one", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-ask-character-"));
+    const seen: string[] = [];
+    let warmed = 0;
+    const { speech, held } = await openSpeech(dir, { characterVoice: "Narrator", characterPitch: 4 }, {
+      warm() { warmed += 1; },
+      convert: async (_wav, request) => {
+        seen.push(`${request.voiceId}:${request.pitch}`);
+        return request.voiceId === "Gone"
+          ? { error: "That character voice file is not in your voices folder.", code: "model" }
+          : { wav: convertedWav };
+      },
+    });
+    const ask = (user: string, characterVoice: string, characterPitch: number | null) => ({
+      platform: "twitch",
+      user,
+      text: `line ${user}`,
+      display: user,
+      ask: {
+        volume: null,
+        gainDb: null,
+        voice: "",
+        modelPath: "",
+        cardX: 50,
+        cardY: 8,
+        characterVoice,
+        characterPitch,
+      },
+    });
+    speech.speakDirect([
+      ask("follow", "", null),
+      ask("plain", "-", 2),
+      ask("own", "Robot", -3),
+      ask("gone", "Gone", 1),
+    ]);
+    await until(() => held.length === 1);
+    speech.done("");
+    await until(() => held.length === 2);
+    speech.done("");
+    await until(() => held.length === 3);
+    speech.done("");
+    await until(() => held.length === 4);
+    expect(seen).toEqual(["Narrator:4", "Robot:-3", "Gone:1"]);
+    expect(warmed).toBe(3);
+    expect(held[0]?.equals(convertedWav)).toBe(true);
+    expect(held[1]?.equals(baseWav)).toBe(true);
+    expect(held[2]?.equals(convertedWav)).toBe(true);
+    expect(held[3]?.equals(baseWav)).toBe(true);
+    expect(speech.lastCharacterNote()).toBe("That character voice file is not in your voices folder.");
+    speech.speakDirect([ask("plain-after", "-", null)]);
+    speech.done("");
+    await until(() => held.length === 5);
+    expect(speech.lastCharacterNote()).toBe("That character voice file is not in your voices folder.");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });
 
 async function openSpeech(

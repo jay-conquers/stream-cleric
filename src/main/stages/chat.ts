@@ -55,11 +55,12 @@ import { ttsSettingsPath } from "../tts/settings-file";
 import { jsonObject } from "../../shared/record";
 import { layoutFor, readCardImage } from "../tts/card";
 import { overlayAsset } from "../../shared/overlay-address";
-import { nextScales, ttsOverlayVolume, type BuiltinTtsSettings } from "../../shared/tts-builtin";
+import { nextScales, SPEECH_CARD_HOME, ttsOverlayVolume, type BuiltinTtsSettings } from "../../shared/tts-builtin";
+import { ASK_CHARACTER_PLAIN, askBaseSpeaker, characterEngineStillNeeded, normalizeAskFile, resolveAskCharacterVoice, type AskCharacterSetting } from "../../shared/ask-ai";
 import { electronUserDataDir } from "../../shared/paths";
 import { readVoiceInference } from "../../shared/piper-voices";
 import { TtsLibrary } from "../tts/delivery";
-import { CHARACTER_BASE_MODELS_NOTE, CHARACTER_ENGINE_FAILED, CHARACTER_PREVIEW_LINE, CHARACTER_SETUP_HINT } from "../../shared/character-voice";
+import { CHARACTER_BASE_MODELS_NOTE, CHARACTER_ENGINE_FAILED, CHARACTER_PREVIEW_LINE, CHARACTER_SETUP_HINT, characterEngineReady } from "../../shared/character-voice";
 import { CharacterVoices } from "../tts/character-voices";
 import { CharacterVoiceService, toCharacterOutcome } from "../tts/character-voice-service";
 import { RvcHelper } from "../tts/rvc-helper";
@@ -494,6 +495,8 @@ export class ChatOverlayEngine {
         modelPath: clip.modelPath,
         cardX: clip.cardX,
         cardY: clip.cardY,
+        characterVoice: clip.characterVoice,
+        characterPitch: clip.characterPitch,
         onDone: index === lines.length - 1 ? onDone : undefined,
       },
     })));
@@ -904,7 +907,7 @@ export class ChatOverlayEngine {
     }
     return this.replace(next).then(async (saved) => {
       await this.speech.save(speechPatch);
-      if ("characterVoice" in speechPatch && !this.speech.read().characterVoice) this.characterHelper.close();
+      if ("characterVoice" in speechPatch) this.stopCharacterEngineIfIdle();
       if ("characterVoicesDir" in speechPatch || "characterVoice" in speechPatch) void this.voices.rescan();
       if (patch.cardX !== undefined || patch.cardY !== undefined || patch.cardWidth !== undefined) {
         await this.layouts.followSpeech();
@@ -962,10 +965,41 @@ export class ChatOverlayEngine {
     return this.speech.read().characterDevice;
   }
 
-  /** Ask has no character voice yet. An empty Speech voice is the only one, so the helper can stop. */
+  /**
+   * Stop the helper when Speech is on the plain voice and no Ask character
+   * names one of its own. An empty Ask voice still follows Speech.
+   */
+  stopCharacterEngineIfIdle(): void {
+    const speechVoice = this.speech.read().characterVoice;
+    const askVoices = this.savedAskCharacterVoices();
+    if (askVoices === null) return;
+    if (characterEngineStillNeeded(speechVoice, askVoices)) return;
+    this.characterHelper.close();
+  }
+
+  /** Ids in the voices folder. A missing row the panel adds for Speech is not one of them. */
+  characterVoiceIds(): string[] {
+    return this.voices.view().voices.filter((voice) => voice.status !== "missing").map((voice) => voice.id);
+  }
+
+  /** Question accepted. Start the helper while the answer is generated, when this character will use a voice. */
+  warmAskCharacter(persona: AskCharacterSetting): void {
+    const choice = resolveAskCharacterVoice(persona, this.speech.read());
+    if (!choice.voiceId) return;
+    this.warmCharacterEngine();
+  }
+
+  private savedAskCharacterVoices(): string[] | null {
+    const file = path.join(path.dirname(this.ctx.settings.file), "ask.json");
+    if (!fs.existsSync(file)) return [];
+    const read = normalizeAskFile(readJsonFile(file));
+    if (read.status !== "ready") return null;
+    return read.file.profiles.flatMap((profile) => profile.personas.map((persona) => persona.characterVoice));
+  }
+
+  /** The engine is installed. Ask and Speech both call this before a line that needs a voice. */
   private warmCharacterEngine(): void {
-    const runtime = this.characterRuntime.view();
-    if (!runtime.installed || runtime.baseModels !== "ready") return;
+    if (!characterEngineReady(this.characterRuntime.view())) return;
     this.characterHelper.warm();
   }
 
@@ -1020,9 +1054,33 @@ export class ChatOverlayEngine {
     return panel;
   }
 
-  /** Hear it. The voice and pitch are the ones on screen, which may not be saved yet. */
-  previewCharacterVoice(input: { voiceId: string; pitch: number; text?: string }): Promise<TtsPanel> {
+  /**
+   * Hear it. The voice and pitch are the ones on screen, which may not be saved yet.
+   * An Ask character can also pass its own speaker and voice file.
+   */
+  previewCharacterVoice(input: { voiceId: string; pitch: number; text?: string; voice?: string; profileVoice?: string; modelPath?: string }): Promise<TtsPanel> {
     const text = input.text?.trim() || CHARACTER_PREVIEW_LINE;
+    const voice = askBaseSpeaker(input.voice ?? "", input.profileVoice ?? "");
+    const modelPath = input.modelPath?.trim() ?? "";
+    if (voice || modelPath) {
+      this.speech.speakDirect([{
+        platform: "twitch",
+        user: "",
+        text,
+        display: text,
+        ask: {
+          volume: null,
+          gainDb: null,
+          voice,
+          modelPath,
+          cardX: SPEECH_CARD_HOME.x,
+          cardY: SPEECH_CARD_HOME.y,
+          characterVoice: input.voiceId || ASK_CHARACTER_PLAIN,
+          characterPitch: input.pitch,
+        },
+      }]);
+      return this.panel();
+    }
     const result = this.speech.offer({
       platform: "twitch",
       user: "",

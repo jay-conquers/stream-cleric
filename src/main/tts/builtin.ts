@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import type { PresentationLock } from "../../shared/presentation-lock";
 import { readSpeakerMap, ttsOverlayVolume, type BuiltinTtsSettings } from "../../shared/tts-builtin";
-import { askUsesSpeechCard } from "../../shared/ask-ai";
+import { askUsesSpeechCard, resolveAskCharacterVoice } from "../../shared/ask-ai";
 import { CHARACTER_ENGINE_FAILED, CHARACTER_STARTING_NOTE, normalizeCharacterIndexRate, normalizeCharacterPitch, normalizeCharacterVoiceId } from "../../shared/character-voice";
 import { layoutFor } from "./card";
 import type { TtsState } from "../../shared/tts";
@@ -188,6 +188,7 @@ export class BuiltinSpeech {
     if (!ask) return this.settings;
     const volume = ask.volume == null ? this.settings.volume : Math.round(Math.min(1, Math.max(0, ask.volume)) * 100);
     const home = askUsesSpeechCard(ask.cardX, ask.cardY);
+    const character = this.resolvedCharacter(ask);
     return {
       ...this.settings,
       volume,
@@ -196,7 +197,26 @@ export class BuiltinSpeech {
       modelPath: ask.modelPath?.trim() ? ask.modelPath : this.settings.modelPath,
       cardX: home ? this.settings.cardX : ask.cardX,
       cardY: home ? this.settings.cardY : ask.cardY,
+      characterVoice: character.voiceId,
+      characterPitch: character.pitch,
     };
+  }
+
+  /** Ask "" follows Speech. Ask "-" is the plain voice. A name is that voice. */
+  private resolvedCharacter(ask?: SpokenLine["ask"]): { voiceId: string; pitch: number } {
+    if (!ask) {
+      return {
+        voiceId: normalizeCharacterVoiceId(this.settings.characterVoice),
+        pitch: normalizeCharacterPitch(this.settings.characterPitch),
+      };
+    }
+    return resolveAskCharacterVoice(
+      {
+        characterVoice: ask.characterVoice ?? "",
+        characterPitch: ask.characterPitch === undefined ? null : ask.characterPitch,
+      },
+      this.settings,
+    );
   }
 
   private release(line: SpokenLine, ok: boolean, failure = ""): void {
@@ -212,7 +232,11 @@ export class BuiltinSpeech {
 
   /** Load every model in this batch before the first line finishes, up to the pool cap. */
   private warmQueued(lines: readonly { ask?: SpokenLine["ask"] }[]): void {
-    this.warmFor();
+    const asks = lines.filter((line) => line.ask);
+    if (asks.length === 0) this.warmFor();
+    else {
+      for (const line of asks) this.warmFor(this.resolvedCharacter(line.ask));
+    }
     const settings = this.settings;
     if (!settings.piperBin || settings.engine === "espeak" || settings.engine === "system") return;
     const models = new Set<string>();

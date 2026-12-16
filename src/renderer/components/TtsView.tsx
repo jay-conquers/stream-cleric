@@ -7,7 +7,8 @@ import { SliderField } from "./SliderField";
 import { brand } from "../../shared/brand";
 import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
-import { CHARACTER_RIGHTS_NOTE, CHARACTER_SETUP_HINT, EMPTY_CHARACTER_VOICES, characterVoiceStatusLabel, type CharacterVoiceView } from "../../shared/character-voice";
+import { CHARACTER_RIGHTS_NOTE, CHARACTER_SETUP_HINT, EMPTY_CHARACTER_VOICES } from "../../shared/character-voice";
+import { CharacterVoicePicker, characterEngineReady } from "./CharacterVoicePicker";
 import { formatByteCount } from "../../shared/rvc-release";
 import { DEFAULT_BUILTIN_TTS, ttsSavePatch } from "../../shared/tts-builtin";
 import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
@@ -660,18 +661,6 @@ function PlatformToggles({
   );
 }
 
-function characterEngineReady(runtime: TtsPanel["characters"]["runtime"] | undefined): boolean {
-  if (!runtime?.installed || runtime.baseModels !== "ready") return false;
-  return runtime.phase === "ready";
-}
-
-function characterOptionLabel(voice: CharacterVoiceView): string {
-  if (voice.status === "unsafe" || voice.status === "unsupported" || voice.status === "index-ignored") {
-    return `${voice.label} — ${characterVoiceStatusLabel(voice.status)}`;
-  }
-  return voice.label;
-}
-
 function CharacterVoiceList({
   panel,
   busy,
@@ -695,8 +684,6 @@ function CharacterVoiceList({
   const working = phase === "downloading" || phase === "checking" || phase === "extracting" || phase === "installing";
   const percent = runtime && runtime.total && runtime.total > 0 ? Math.min(100, Math.round(((runtime.received ?? 0) / runtime.total) * 100)) : null;
   const ready = characterEngineReady(runtime);
-  const known = voices.some((voice) => voice.id === voiceId);
-  const selected = voices.find((voice) => voice.id === voiceId);
   return (
     <div data-testid="character-voices">
       <h3>Character voices (experimental)</h3>
@@ -749,20 +736,26 @@ function CharacterVoiceList({
               </div>
             </details>
           )}
-          <label>
-            Character voice
-            <select data-testid="character-voice" value={voiceId} disabled={!ready || busy} onChange={(event) => onVoice(event.target.value)}>
-              <option value="">None (plain voice)</option>
-              {voices.map((voice) => <option key={voice.id} value={voice.id}>{characterOptionLabel(voice)}</option>)}
-              {!known && voiceId ? <option value={voiceId}>{`${voiceId} (missing)`}</option> : null}
-            </select>
-          </label>
-          {!ready ? <p className="form-note" data-testid="character-setup-hint">{CHARACTER_SETUP_HINT}</p> : null}
-          <SliderField label="Pitch" min={-12} max={12} step={1} value={pitch} testId="character-pitch" disabled={!ready || busy} ariaValueText={`${pitch} semitones`} onDraft={onPitch} />
-          {selected && selected.status !== "needs-setup" && selected.note ? <p className="form-note">{selected.note}</p> : null}
-          {runtime?.installed && runtime.loadHint ? <p className="form-note" data-testid="character-runtime-load">{runtime.loadHint}</p> : null}
-          {voices.length === 0 ? <p className="form-note">No character voice files in this folder yet.</p> : null}
-          <p className="form-note" data-testid="character-rights">{CHARACTER_RIGHTS_NOTE}</p>
+          <CharacterVoicePicker
+            label="Character voice"
+            voices={voices}
+            voiceId={voiceId}
+            pitch={pitch}
+            disabled={!ready}
+            busy={busy}
+            leading={[{ value: "", label: "None (plain voice)" }]}
+            setupHint={ready ? "" : CHARACTER_SETUP_HINT}
+            loadHint={runtime?.installed && runtime.loadHint ? runtime.loadHint : ""}
+            emptyNote={voices.length === 0 ? "No character voice files in this folder yet." : ""}
+            rightsNote={CHARACTER_RIGHTS_NOTE}
+            selectTestId="character-voice"
+            pitchTestId="character-pitch"
+            setupTestId="character-setup-hint"
+            loadTestId="character-runtime-load"
+            rightsTestId="character-rights"
+            onVoice={onVoice}
+            onPitch={onPitch}
+          />
         </>
       )}
       <div className="form-actions">
