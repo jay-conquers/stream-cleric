@@ -100,7 +100,7 @@ export function dashboardReadiness(input: {
   items.push({
     id: "alerts",
     label: "Event alerts",
-    ok: enabledAlertCount > 0,
+    ok: enabledAlertCount > 0 && !alertsMuted,
     detail: alertsMuted ? `${alertCount} Muted from the dashboard.` : alertCount,
   });
 

@@ -58,6 +58,7 @@ export class RuntimeChat extends RuntimeCore {
       youtubeState: () => this.status.youtube.state,
       kickLive: () => this.kick.snapshot().live === true,
       onLive: () => this.hooks.live?.(),
+      onObsHealthStale: () => this.emit({ type: "obs-health", health: null }),
     });
   }
 

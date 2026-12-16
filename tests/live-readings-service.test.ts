@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FOLLOWER_REFRESH_MS } from "../src/shared/live-feed";
 import type { AuthState, ConnectionStatus, StreamInfo } from "../src/shared/types";
-import { LiveReadingsService, type LiveReadingsDeps } from "../src/main/live-readings-service";
+import { LiveReadingsService, OBS_HEALTH_STALE_MS, type LiveReadingsDeps } from "../src/main/live-readings-service";
 import type { ObsStreamSample } from "../src/shared/obs-connection";
 
 const LOGGED_OUT: AuthState = {
@@ -246,6 +246,28 @@ describe("obs stream health", () => {
     expect(service.noteObsHealth(null)).toBe(true);
     expect(service.obsHealth()).toBeNull();
     expect(service.noteObsHealth(null)).toBe(false);
+  });
+
+  it("clears the health when no fresh sample arrives within the staleness bound", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const onObsHealthStale = vi.fn();
+    const { service } = harness({ onObsHealthStale });
+    service.noteObsHealth(sample());
+    expect(service.obsHealth()).not.toBeNull();
+    vi.advanceTimersByTime(OBS_HEALTH_STALE_MS - 1);
+    expect(service.obsHealth()).not.toBeNull();
+    expect(onObsHealthStale).not.toHaveBeenCalled();
+    // A fresh sample re-arms the watchdog instead of inheriting the old deadline.
+    service.noteObsHealth(sample({ at: 6_000, bytes: 3_750_000 }));
+    vi.advanceTimersByTime(OBS_HEALTH_STALE_MS - 1);
+    expect(service.obsHealth()).not.toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(service.obsHealth()).toBeNull();
+    expect(onObsHealthStale).toHaveBeenCalledTimes(1);
+    // The watchdog fires once; it does not keep clearing an already-clear read.
+    vi.advanceTimersByTime(OBS_HEALTH_STALE_MS * 2);
+    expect(onObsHealthStale).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
   });
 
   it("restarts the bitrate read when the byte counter goes backwards", () => {

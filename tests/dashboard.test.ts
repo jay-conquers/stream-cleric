@@ -79,8 +79,22 @@ describe("dashboard readiness", () => {
       alertsMuted: true,
     });
     const alerts = ready.items.find((item) => item.id === "alerts");
-    expect(alerts?.ok).toBe(true);
     expect(alerts?.detail).toBe("2 alerts turned on. Muted from the dashboard.");
+  });
+
+  it("fails the alerts check while alerts are dashboard-muted, even with alerts turned on", () => {
+    const ready = dashboardReadiness({
+      status: status({ twitch: { state: "connected", detail: "Joined #examplechannel" } }),
+      auth: AUTH_IN,
+      enabledIds: ["twitch"],
+      bot: { connected: true, status: "Bot is connected." },
+      enabledAlertCount: 3,
+      alertsMuted: true,
+    });
+    const alerts = ready.items.find((item) => item.id === "alerts");
+    expect(alerts?.ok).toBe(false);
+    expect(ready.allOk).toBe(false);
+    expect(readinessSummary(ready)).not.toContain("ready to go live");
   });
 
   it("writes platform card states in words", () => {

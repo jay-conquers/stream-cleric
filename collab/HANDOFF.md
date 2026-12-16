@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-15 — Muse — Dashboard/OBS honesty fixes from the hardening audit (01-M2, 01-M3, 01-L2)
+
+- Branch `claude/audit-dashboard-honesty`, from main at `b976608`. Not merged. Jay merges. Grok audits afterwards.
+- 01-M2: `dashboardReadiness` — the "Event alerts" item is now `ok: enabledAlertCount > 0 && !alertsMuted`, so a dashboard mute no longer lets `readinessSummary` say "Everything is ready to go live" while mute suppresses playback. The existing muted-library test now expects the item not-ok; a new test covers muted-with-everything-else-passing.
+- 01-M3: `LiveReadingsService` arms a 15 s watchdog (`OBS_HEALTH_STALE_MS`, three 5 s poll cycles) on every OBS health sample; if no fresh sample arrives it clears the health via `noteObsHealth(null)` and the new optional `onObsHealthStale` dep lets `RuntimeChat` re-emit `obs-health: null`. `ObsClient` also feeds a `StreamStateChanged` stop into the health read at once as an idle sample. No renderer change: clearing in main fixes every consumer.
+- 01-L2: `ObsClient.pending` entries now carry a timestamp and are swept on each request once older than 30 s, so a socket that stays open while replies stop cannot grow the map all session (~720 poll entries/hour before). Normal-path behaviour is unchanged.
+- Tests: dashboard muted-alerts readiness, live-readings watchdog (fake timers, re-arm on fresh sample, fires once), obs-websocket StreamStateChanged stop sample and pending-map bound (unanswering stub socket, 2 minutes of polls).
+- Not to undo: do not let muted alerts pass readiness again; do not drop the health watchdog or the pending sweep without a measured replacement.
 ## 2026-12-15 — Muse — Rumble parser hardening PR opened (audit Wave E: 03-L1/L2/L3/L4/I1)
 
 - Branch `claude/audit-rumble-parser`, from main at `b976608` (#313). **Not merged. Jay merges.** Opened for Grok's audit.
