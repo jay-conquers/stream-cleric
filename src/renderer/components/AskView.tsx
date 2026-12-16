@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { allows, api } from "../api";
 import { CheckRow } from "./CheckRow";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { OverlayJump, type OverlayFocus } from "./OverlayJump";
@@ -9,10 +9,12 @@ import { useDirtyDraft } from "./useDirtyDraft";
 import { useUnsavedLeave } from "./useUnsavedLeave";
 import { SPEECH_CARD_HOME } from "../../shared/tts-builtin";
 import {
+  ASK_CHARACTER_PLAIN,
   SAMPLE_PERSONA,
   XAI_CHAT_COMPLETIONS,
   newAskPersona,
   newAskProfile,
+  resolveAskCharacterVoice,
   type AskAnswerer,
   type AskAudience,
   type AskNameRow,
@@ -28,7 +30,9 @@ import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-
 import { LIVE_VALUE_KEYS, liveValueLabel, type LiveValueKey } from "../../shared/live-snapshot";
 import type { AskProfileView, AskScreen } from "../../shared/ask-desk";
 import type { TtsPanel } from "../../shared/tts";
+import { CHARACTER_RIGHTS_NOTE, CHARACTER_SETUP_HINT, CHARACTER_VOICE_MISSING_NOTE } from "../../shared/character-voice";
 import { filterVoiceCatalog, voiceCatalogFacets, voiceLanguageName } from "../../shared/voice-catalog";
+import { CharacterVoicePicker, characterEngineReady } from "./CharacterVoicePicker";
 import { commandName } from "../../shared/values";
 import { useAsyncAction } from "./useAsyncAction";
 
@@ -128,11 +132,17 @@ export function AskView({
     const load = api()?.ttsState;
     if (!load) return;
     let gone = false;
-    void load().then((panel) => {
-      if (!gone) setSpeech(panel);
-    }).catch(() => undefined);
+    let timer = 0;
+    const tick = (): void => {
+      void load().then((panel) => {
+        if (!gone) setSpeech(panel);
+      }).catch(() => undefined);
+    };
+    tick();
+    timer = window.setInterval(tick, document.visibilityState === "hidden" ? 4000 : 1000);
     return () => {
       gone = true;
+      window.clearInterval(timer);
     };
   }, [sheetOpen]);
 
@@ -357,6 +367,15 @@ export function AskView({
             <CharacterVoice
               persona={persona}
               voices={voiceChoices(screen.voices, speech, persona.voice)}
+              speech={speech}
+              busy={busy}
+              onChange={(partial) => patchPersona(setSheet, sheet.personaId, partial)}
+              onSpeech={setSpeech}
+              run={run}
+            />
+            <AskCharacterVoice
+              persona={persona}
+              profileVoice={sheet.draft.piperVoice}
               speech={speech}
               busy={busy}
               onChange={(partial) => patchPersona(setSheet, sheet.personaId, partial)}
@@ -929,6 +948,102 @@ function CharacterList({
         ))}
       </ul>
     </section>
+  );
+}
+
+function AskCharacterVoice({
+  persona,
+  profileVoice,
+  speech,
+  busy,
+  onChange,
+  onSpeech,
+  run,
+}: {
+  persona: AskPersona;
+  /** The profile speaker, used when this character does not set one. */
+  profileVoice: string;
+  speech: TtsPanel | null;
+  busy: boolean;
+  onChange: (partial: Partial<AskPersona>) => void;
+  onSpeech: (panel: TtsPanel) => void;
+  run: (task: () => Promise<void>) => Promise<void>;
+}) {
+  if (!speech || speech.mode !== "builtin") return null;
+  if (!allows(api()?.capabilities, "localTts")) return null;
+  const runtime = speech.characters?.runtime;
+  const voices = (speech.characters?.voices ?? []).filter((voice) => voice.status !== "missing");
+  if (runtime?.unavailable) {
+    return (
+      <div data-testid="ask-character-voices">
+        <h3>Character voices (experimental)</h3>
+        <p className="form-note">{runtime.unavailable}</p>
+      </div>
+    );
+  }
+  const ready = characterEngineReady(runtime);
+  const choice = resolveAskCharacterVoice(persona, speech.builtin);
+  const inherited = persona.characterPitch == null;
+  const named = persona.characterVoice !== "" && persona.characterVoice !== ASK_CHARACTER_PLAIN;
+  const present = voices.some((voice) => voice.id === persona.characterVoice);
+  return (
+    <div data-testid="ask-character-voices">
+      <h3>Character voices (experimental)</h3>
+      <CharacterVoicePicker
+        label="Character voice"
+        voices={voices}
+        voiceId={persona.characterVoice}
+        pitch={String(inherited ? speech.builtin.characterPitch : persona.characterPitch)}
+        disabled={!ready}
+        busy={busy}
+        leading={[
+          { value: "", label: "Same as Speech page" },
+          { value: ASK_CHARACTER_PLAIN, label: "Plain voice" },
+        ]}
+        setupHint={ready ? "" : CHARACTER_SETUP_HINT}
+        loadHint={runtime?.installed && runtime.loadHint ? runtime.loadHint : ""}
+        emptyNote={voices.length === 0 ? "No character voice files in this folder yet." : ""}
+        rightsNote={CHARACTER_RIGHTS_NOTE}
+        selectTestId="ask-character-voice"
+        pitchTestId="ask-character-pitch"
+        setupTestId="ask-character-setup"
+        loadTestId="ask-character-load"
+        rightsTestId="ask-character-rights"
+        onVoice={(id) => onChange({ characterVoice: id })}
+        onPitch={(value) => onChange({ characterPitch: Number(value) })}
+      />
+      {inherited ? (
+        <p className="form-note" data-testid="ask-character-pitch-follow">Pitch follows the Speech page.</p>
+      ) : (
+        <button type="button" className="text-button" data-testid="ask-character-pitch-reset" onClick={() => onChange({ characterPitch: null })}>
+          Use the Speech page pitch
+        </button>
+      )}
+      {named && !present ? <p className="form-note" data-testid="ask-character-missing">{CHARACTER_VOICE_MISSING_NOTE}</p> : null}
+      {ready || choice.voiceId === "" ? (
+        <button
+          type="button"
+          className="ghost"
+          data-testid="ask-character-hear"
+          disabled={busy}
+          onClick={() => void run(async () => {
+            const bridge = api();
+            if (!bridge) return;
+            const heard = resolveAskCharacterVoice(persona, speech.builtin);
+            onSpeech(await bridge.characterVoice("preview", {
+              voiceId: heard.voiceId,
+              pitch: heard.pitch,
+              voice: persona.voice,
+              profileVoice,
+              modelPath: persona.voiceModel,
+            }));
+          })}
+        >
+          Hear it
+        </button>
+      ) : null}
+      {speech.characters?.lastNote ? <p className="form-note" data-testid="ask-character-note">{speech.characters.lastNote}</p> : null}
+    </div>
   );
 }
 

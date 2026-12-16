@@ -66,6 +66,7 @@ type OverlayDesk = Pick<
   | "inject"
   | "libraryOp"
   | "characterVoices"
+  | "previewCharacterVoice"
   | "importCharacterVoices"
   | "installCharacterVoices"
   | "cancelCharacterVoiceInstall"
@@ -285,6 +286,10 @@ export class OverlaySpeechService {
 
   characterVoices(op: "list" | "rescan" | "open-folder"): Promise<TtsPanel> {
     return this.overlay().characterVoices(op);
+  }
+
+  previewCharacterVoice(input: { voiceId: string; pitch: number; text?: string; voice?: string; profileVoice?: string; modelPath?: string }): Promise<TtsPanel> {
+    return this.overlay().previewCharacterVoice(input);
   }
 
   importCharacterVoices(paths: readonly string[]): Promise<TtsPanel> {

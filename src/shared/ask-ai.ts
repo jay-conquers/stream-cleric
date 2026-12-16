@@ -5,6 +5,7 @@
  */
 
 import { brand } from "./brand";
+import { normalizeCharacterPitch, normalizeCharacterVoiceId } from "./character-voice";
 import { SPEECH_CARD_HOME } from "./tts-builtin";
 import { scrubPublicText } from "./event-frame";
 import { LIVE_VALUE_KEYS, type LiveValueKey } from "./live-snapshot";
@@ -85,10 +86,20 @@ export interface AskVariable {
 }
 
 /**
+ * The character-voice choice stored on a persona.
+ * Empty follows the Speech page. "-" forces the plain voice. Any other string is a voice id.
+ * A null pitch follows the Speech page pitch.
+ */
+export interface AskCharacterSetting {
+  characterVoice: string;
+  characterPitch: number | null;
+}
+
+/**
  * One character. A call sends this persona's prompt only.
  * Empty override fields use the profile. Joke, cranky, and walk-back start off.
  */
-export interface AskPersona {
+export interface AskPersona extends AskCharacterSetting {
   id: string;
   name: string;
   aliases: string[];
@@ -268,7 +279,7 @@ export interface ProviderOutcome {
   status: "" | "auth" | "refusal" | "no-agent" | "missing";
 }
 
-export interface AskSpeechPlan {
+export interface AskSpeechPlan extends AskCharacterSetting {
   intro: string;
   answer: string;
   cardName: string;
@@ -346,6 +357,8 @@ export function newAskPersona(name: string, prompt = ""): AskPersona {
     prompt: text,
     voice: "",
     voiceModel: "",
+    characterVoice: "",
+    characterPitch: null,
     model: "",
     temperature: null,
     avoidPhrases: null,
@@ -379,7 +392,7 @@ export function askUsesSpeechCard(cardX: number, cardY: number): boolean {
   return cardX === SPEECH_CARD_HOME.x && cardY === SPEECH_CARD_HOME.y;
 }
 
-export interface ResolvedAskPersona {
+export interface ResolvedAskPersona extends AskCharacterSetting {
   persona: AskPersona;
   model: string;
   temperature: number | null;
@@ -398,14 +411,72 @@ export function resolveAskPersona(profile: AskProfile, persona: AskPersona): Res
     persona,
     model: persona.model.trim() || profile.model,
     temperature: persona.temperature ?? profile.temperature,
-    voice: persona.voice.trim() || profile.piperVoice.trim(),
+    voice: askBaseSpeaker(persona.voice, profile.piperVoice),
     voiceModel: persona.voiceModel.trim(),
+    characterVoice: persona.characterVoice,
+    characterPitch: persona.characterPitch,
     avoidPhrases: persona.avoidPhrases ?? profile.avoidPhrases,
     cannedLines: persona.cannedLines ?? profile.cannedLines,
     blockedAnswer: persona.blockedAnswer ?? profile.blockedAnswer,
     answerWords: persona.answerWords ?? profile.answerWords,
     varietyCount: persona.varietyCount ?? profile.varietyCount,
   };
+}
+
+/**
+ * The speaker an Ask line uses before the Speech page speaker.
+ * The character's speaker wins. An empty one uses the profile speaker.
+ * `clipSettings()` uses the Speech page speaker when this is empty too.
+ */
+export function askBaseSpeaker(personaVoice: string, profileVoice: string): string {
+  return personaVoice.trim() || profileVoice.trim();
+}
+
+/** "-" on a character forces the plain voice. It is not a voice id. */
+export const ASK_CHARACTER_PLAIN = "-";
+
+export interface AskCharacterChoice {
+  voiceId: string;
+  pitch: number;
+}
+
+/**
+ * Empty follows the Speech page character voice and, when pitch is null, its pitch.
+ * "-" speaks the plain voice. Any other value is that voice id.
+ */
+export function resolveAskCharacterVoice(
+  persona: AskCharacterSetting,
+  speech: { characterVoice: string; characterPitch: number },
+): AskCharacterChoice {
+  const pitch = persona.characterPitch == null
+    ? normalizeCharacterPitch(speech.characterPitch)
+    : normalizeCharacterPitch(persona.characterPitch);
+  if (persona.characterVoice === ASK_CHARACTER_PLAIN) return { voiceId: "", pitch };
+  const own = normalizeCharacterVoiceId(persona.characterVoice);
+  const voiceId = own || normalizeCharacterVoiceId(speech.characterVoice);
+  return { voiceId, pitch };
+}
+
+/** True while Speech or any Ask character still names a character voice. */
+export function characterEngineStillNeeded(speechVoice: string, askVoices: readonly string[]): boolean {
+  if (normalizeCharacterVoiceId(speechVoice)) return true;
+  return askVoices.some((voice) => voice !== "" && voice !== ASK_CHARACTER_PLAIN);
+}
+
+/** A saved character voice. "-" stays. Anything that is not a voice id becomes empty, which follows Speech. */
+export function normalizeAskCharacterVoice(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  if (text === ASK_CHARACTER_PLAIN) return ASK_CHARACTER_PLAIN;
+  return normalizeCharacterVoiceId(text);
+}
+
+/** Null follows the Speech page. A real number is clamped to −12..12. */
+export function normalizeAskCharacterPitch(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  const number = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
+  if (!Number.isFinite(number)) return null;
+  return normalizeCharacterPitch(number);
 }
 
 export function newAskProfile(id: string): AskProfile {
@@ -814,6 +885,8 @@ export function planOutput(
     personaName?: string;
     voice?: string;
     modelPath?: string;
+    characterVoice?: string;
+    characterPitch?: number | null;
   },
 ): AskOutputPlan {
   const name = scrubPublicText(input.displayName, 40) || "someone";
@@ -835,6 +908,8 @@ export function planOutput(
           gainDb: profile.gainDb,
           voice: input.voice ?? profile.piperVoice,
           modelPath: input.modelPath ?? "",
+          characterVoice: input.characterVoice ?? "",
+          characterPitch: input.characterPitch === undefined ? null : input.characterPitch,
         };
   if (profile.output === "audio") return { speech, chat: null };
   return { speech, chat: planFallbackChat(profile, input) };
@@ -1203,6 +1278,8 @@ function normalizePersona(raw: unknown): AskPersona | null {
     prompt,
     voice: textOf(row.voice, 80),
     voiceModel: textOf(row.voiceModel, 300),
+    characterVoice: normalizeAskCharacterVoice(row.characterVoice),
+    characterPitch: normalizeAskCharacterPitch(row.characterPitch),
     model: textOf(row.model, 80),
     temperature: optionalTemperature(row.temperature),
     avoidPhrases: Array.isArray(row.avoidPhrases) ? stringList(row.avoidPhrases, 20, 80) : null,

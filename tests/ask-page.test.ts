@@ -11,6 +11,10 @@ import { AskView } from "../src/renderer/components/AskView";
 import { newAskProfile, SAMPLE_PERSONA, type AskProfile } from "../src/shared/ask-ai";
 import type { AskImportView, AskScreen } from "../src/shared/ask-desk";
 import type { StreamClericApi } from "../src/shared/api";
+import { CHARACTER_RIGHTS_NOTE, CHARACTER_SETUP_HINT, CHARACTER_VOICE_MISSING_NOTE } from "../src/shared/character-voice";
+import { RVC_CPU_LOAD_HINT } from "../src/shared/rvc-release";
+import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
+import type { TtsPanel } from "../src/shared/tts";
 
 const SECRET = "xai-secret-value-should-not-leak";
 
@@ -306,5 +310,128 @@ describe("Ask page", () => {
     });
     expect(deleted).toBe("");
     expect(saved.at(-1)?.personas.map((persona) => persona.name)).toEqual(["Jeeves"]);
+  });
+
+  it("hears an unsaved character voice and points at setup until the engine is ready", async () => {
+    const profile = newAskProfile("ask");
+    profile.piperVoice = "Studio";
+    const persona = profile.personas[0];
+    if (!persona) throw new Error("missing character");
+    profile.personas = [{ ...persona, voice: "", characterVoice: "Gone", characterPitch: null }];
+    let screen = viewOf(profile, true);
+    const previews: { voiceId?: string; pitch?: number; voice?: string; modelPath?: string }[] = [];
+    const saves: AskProfile[] = [];
+    const ready: TtsPanel = {
+      baseUrl: "http://127.0.0.1:17761",
+      ok: true,
+      error: "",
+      state: null,
+      shortcuts: { enabled: false, supported: true, detail: "" },
+      mode: "builtin",
+      builtin: { ...DEFAULT_BUILTIN_TTS, characterVoice: "Narrator", characterPitch: 2 },
+      speakers: [],
+      library: { phase: "idle", received: 0, total: 0, message: "", installed: [] },
+      catalog: [],
+      characters: {
+        folder: "/voices",
+        runtime: { phase: "ready", message: "", device: "cpu", sizeMb: 1, installed: true, baseModels: "ready", loadHint: RVC_CPU_LOAD_HINT },
+        voices: [
+          { id: "Narrator", label: "Narrator", status: "ready", note: "" },
+          { id: "Robot", label: "Robot", status: "ready", note: "" },
+        ],
+        lastNote: "Character voice was too slow; used the plain voice.",
+      },
+    };
+    window.streamCleric = {
+      askScreen: async () => screen,
+      askSave: async (next: AskProfile) => {
+        saves.push(next);
+        screen = viewOf(next, true);
+        return screen;
+      },
+      askMemory: async () => screen,
+      ttsState: async () => ready,
+      characterVoice: async (_op: string, payload?: { voiceId?: string; pitch?: number; voice?: string; modelPath?: string }) => {
+        previews.push(payload ?? {});
+        return ready;
+      },
+    } as unknown as StreamClericApi;
+
+    const page = await render();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-edit-jeeves']")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const select = page.querySelector<HTMLSelectElement>("[data-testid='ask-character-voice']");
+    expect(select?.options[0]?.textContent).toBe("Same as Speech page");
+    expect(select?.options[1]?.textContent).toBe("Plain voice");
+    expect(page.textContent).toContain("Character voices (experimental)");
+    expect(page.textContent).toContain(CHARACTER_RIGHTS_NOTE);
+    expect(page.textContent).toContain(RVC_CPU_LOAD_HINT);
+    expect(page.textContent).toContain(CHARACTER_VOICE_MISSING_NOTE);
+    expect(page.textContent).toContain("Gone (missing)");
+    expect(page.textContent).toContain("Pitch follows the Speech page.");
+    expect(page.textContent).toContain("Character voice was too slow; used the plain voice.");
+
+    await act(async () => {
+      setControl(select, "Robot");
+    });
+    const pitch = page.querySelector<HTMLInputElement>("[data-testid='ask-character-pitch']");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(pitch, "5");
+      pitch?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-character-hear']")?.click();
+    });
+    expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Unsaved changes");
+    expect(saves).toHaveLength(0);
+    expect(previews.at(-1)).toEqual({ voiceId: "Robot", pitch: 5, voice: "", profileVoice: "Studio", modelPath: "" });
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='unsaved-save']")?.click();
+    });
+    expect(saves.at(-1)?.personas[0]?.characterVoice).toBe("Robot");
+    expect(saves.at(-1)?.personas[0]?.characterPitch).toBe(5);
+    expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Saved");
+    expect(page.textContent).not.toContain(CHARACTER_VOICE_MISSING_NOTE);
+
+    const idle: TtsPanel = {
+      ...ready,
+      characters: {
+        ...ready.characters,
+        runtime: { phase: "idle", message: "", device: "", sizeMb: 0 },
+        voices: [],
+      },
+    };
+    window.streamCleric = {
+      ...window.streamCleric,
+      ttsState: async () => idle,
+    } as unknown as StreamClericApi;
+    await act(async () => { root?.unmount(); });
+    host?.remove();
+    const closed = await render();
+    await act(async () => {
+      closed.querySelector<HTMLButtonElement>("[data-testid='ask-edit-jeeves']")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const waiting = closed.querySelector<HTMLSelectElement>("[data-testid='ask-character-voice']");
+    expect(waiting?.disabled).toBe(true);
+    expect(closed.textContent).toContain(CHARACTER_SETUP_HINT);
+    expect(closed.querySelector("[data-testid='ask-character-hear']")).toBeNull();
+    expect(closed.textContent).not.toContain(RVC_CPU_LOAD_HINT);
+
+    const external: TtsPanel = { ...ready, mode: "external" };
+    window.streamCleric = {
+      ...window.streamCleric,
+      ttsState: async () => external,
+    } as unknown as StreamClericApi;
+    await act(async () => { root?.unmount(); });
+    host?.remove();
+    const hidden = await render();
+    await act(async () => {
+      hidden.querySelector<HTMLButtonElement>("[data-testid='ask-edit-jeeves']")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(hidden.querySelector("[data-testid='ask-character-voices']")).toBeNull();
   });
 });

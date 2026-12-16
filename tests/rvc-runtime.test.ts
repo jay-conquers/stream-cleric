@@ -353,6 +353,42 @@ describe("character voice runtime card", () => {
     expect(html).toContain("https://example.test/python.tar.gz");
     expect(html).toContain(RVC_CPU_LOAD_HINT);
     expect(html).not.toContain("Hear it");
+    const ready = speechPanel({
+      phase: "ready",
+      message: "Ready — running on CPU.",
+      device: "cpu",
+      sizeMb: 1,
+      installed: true,
+      baseModels: "ready",
+      loadHint: RVC_CPU_LOAD_HINT,
+      plan: [],
+    });
+    ready.characters.voices = [{ id: "Narrator", label: "Narrator", status: "needs-setup", note: "Needs setup" }];
+    const using = renderToStaticMarkup(createElement(TtsView, { panel: ready }));
+    expect(using).toContain("None (plain voice)");
+    expect(using).toContain(">Narrator<");
+    expect(using).toContain("Hear it");
+    expect(using).toContain('data-testid="character-pitch"');
+    expect(using).toContain("Add character voice");
+    expect(using).toContain("Rescan");
+    expect(using).toContain("having the right to use every voice you load");
+    expect(using).toContain(RVC_CPU_LOAD_HINT);
+    expect(using).toContain("a lot of CPU");
+    const gpu = speechPanel({
+      phase: "ready",
+      message: "Ready — running on an NVIDIA GPU.",
+      device: "cuda",
+      sizeMb: 1,
+      installed: true,
+      baseModels: "ready",
+      loadHint: RVC_GPU_LOAD_HINT,
+      plan: [],
+    });
+    const gpuHtml = renderToStaticMarkup(createElement(TtsView, { panel: gpu }));
+    expect(gpuHtml).toContain(RVC_GPU_LOAD_HINT);
+    expect(gpuHtml).not.toContain("a lot of CPU");
+    const section = using.slice(using.indexOf('data-testid="character-voices"'));
+    expect(section).not.toContain('class="banner"');
     const voices = html.slice(html.indexOf('data-testid="character-voices"'));
     expect(voices).not.toContain('class="banner"');
     const blocked = renderToStaticMarkup(createElement(TtsView, {

@@ -15,4 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Grok | cursor/unsaved-changes-bar-50b4 | Unsaved-changes bar: `src/renderer/components/UnsavedChangesBar.tsx`, `useDirtyDraft.ts`, `useUnsavedLeave.tsx`, Ask, alerts, chat settings, window close in `src/main/index.ts` and `quit-saves.ts`. Not `TtsView.tsx` (PR #303). | Sticky save bar, discard, and leave guard | 2026-12-15 |
+| Grok | cursor/unsaved-changes-bar-50b4 | Unsaved-changes bar: `UnsavedChangesBar.tsx`, `useDirtyDraft.ts`, `useUnsavedLeave.tsx`, Ask (including character voice and pitch), alerts, chat settings, window close. Main through #306 is merged in. | Sticky save bar after #303 and #306 | 2026-12-15 |

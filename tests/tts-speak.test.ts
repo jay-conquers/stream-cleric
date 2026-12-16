@@ -5,8 +5,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { Logger } from "../src/main/logger";
-import { BuiltinSpeech } from "../src/main/tts/builtin";
+import { BuiltinSpeech, type CharacterVoiceBridge } from "../src/main/tts/builtin";
+import { toCharacterOutcome } from "../src/main/tts/character-voice-service";
 import { setSpeechProcessRunner, sweepLeftoverSpeechWavs, synthesizeLine, type ProcessRun } from "../src/main/tts/speak";
+import { saveTtsSettings, ttsSettingsPath } from "../src/main/tts/settings-file";
+import { CHARACTER_CPU_SWITCH_NOTE, CHARACTER_ENGINE_FAILED, CHARACTER_STARTING_NOTE } from "../src/shared/character-voice";
 import { TtsView } from "../src/renderer/components/TtsView";
 import { explainSpeechFailure } from "../src/shared/speech-failure";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
@@ -211,6 +214,255 @@ describe("piper playback", () => {
     expect(html).not.toContain(reason);
   });
 });
+
+const baseWav = Buffer.from("RIFF-base-voice-wav-bytes-0123456789");
+const convertedWav = Buffer.from("RIFF-character-voice-wav-0123456789");
+
+describe("character voice on a spoken line", () => {
+  it("maps a CPU retry to a note and keeps a helper error as the plain voice", () => {
+    const converted = toCharacterOutcome({ wav: convertedWav, sr: 40000, device: "cpu", fellBack: true, indexOk: true });
+    expect(converted).toMatchObject({ note: CHARACTER_CPU_SWITCH_NOTE, code: "oom" });
+    expect("wav" in converted && converted.wav.equals(convertedWav)).toBe(true);
+    expect(toCharacterOutcome({ ok: false, code: "slow", message: "Character voice was too slow; used the plain voice." })).toEqual({
+      error: "Character voice was too slow; used the plain voice.",
+      code: "slow",
+    });
+  });
+
+  it("plays the converted wav on the overlay and the output device", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-ok-"));
+    const log = new Logger(null);
+    const seen: { voiceId: string; pitch: number; indexRate: number }[] = [];
+    const { speech, held, local, shown } = await openSpeech(dir, { characterVoice: "Narrator", characterPitch: 2, characterIndexRate: 0.25 }, {
+      convert: async (_wav, request) => {
+        seen.push(request);
+        return { wav: convertedWav };
+      },
+    }, log);
+    expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
+    await until(() => held.length === 1);
+    expect(seen).toEqual([{ voiceId: "Narrator", pitch: 2, indexRate: 0.25 }]);
+    expect(held[0]?.equals(convertedWav)).toBe(true);
+    expect(local[0]?.equals(convertedWav)).toBe(true);
+    expect(shown.some((event) => event.type === "tts-show" && event.audio?.includes("/overlay/tts-audio/"))).toBe(true);
+    expect(log.lines.some((line) => line.includes("\"characterApplied\":true"))).toBe(true);
+    expect(speech.lastCharacterNote()).toBe("");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("speaks the plain wav and notes every engine failure", async () => {
+    const cases: { code: string; message: string }[] = [
+      { code: "oom", message: "The voice engine ran out of memory." },
+      { code: "model", message: "That character voice file is not in your voices folder." },
+      { code: "unsafe", message: "Unsafe or unsupported file." },
+      { code: "index", message: "That index could not be read." },
+      { code: "audio", message: "That audio could not be converted." },
+      { code: "internal", message: "The voice engine did not start." },
+      { code: "slow", message: "Character voice was too slow; used the plain voice." },
+      { code: "busy", message: "The voice engine is busy." },
+      { code: "protocol", message: "The voice engine sent a reply that was too long." },
+    ];
+    for (const item of cases) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-fail-"));
+      const log = new Logger(null);
+      const { speech, held, local } = await openSpeech(dir, { characterVoice: "Narrator" }, {
+        convert: async () => ({ error: item.message, code: item.code }),
+      }, log);
+      expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
+      await until(() => held.length === 1);
+      expect(held[0]?.equals(baseWav)).toBe(true);
+      expect(local[0]?.equals(baseWav)).toBe(true);
+      expect(speech.lastCharacterNote()).toBe(item.message);
+      expect(log.lines.some((line) => line.includes(`"code":"${item.code}"`) && line.includes("\"voiceId\":\"Narrator\""))).toBe(true);
+      expect(log.lines.join("\n")).not.toMatch(/[\\/]Users|[\\/]tmp/);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("plays the plain wav when conversion throws or the note contains a path", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-throw-"));
+    const thrown = await openSpeech(dir, { characterVoice: "Narrator" }, {
+      convert: async () => {
+        throw new Error("helper exploded");
+      },
+    });
+    expect(thrown.speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
+    await until(() => thrown.held.length === 1);
+    expect(thrown.held[0]?.equals(baseWav)).toBe(true);
+    expect(thrown.speech.lastCharacterNote()).toBe(CHARACTER_ENGINE_FAILED);
+    const logged = new Logger(null);
+    const pathed = await openSpeech(dir, { characterVoice: "Narrator" }, {
+      convert: async () => ({ error: "Could not read C:\\Users\\someone\\voice.pth", code: "model" }),
+    }, logged);
+    expect(pathed.speech.offer({ platform: "test", user: "viewer", text: "hello again", exempt: true }).ok).toBe(true);
+    await until(() => pathed.held.length === 1);
+    expect(pathed.held[0]?.equals(baseWav)).toBe(true);
+    expect(pathed.speech.lastCharacterNote()).toBe(CHARACTER_ENGINE_FAILED);
+    expect(logged.lines.join("\n")).not.toContain("Users");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("keeps the converted wav when the engine switches to CPU", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-cpu-"));
+    const { speech, held, local } = await openSpeech(dir, { characterVoice: "Narrator" }, {
+      convert: async () => ({ wav: convertedWav, note: CHARACTER_CPU_SWITCH_NOTE, code: "oom" }),
+    });
+    expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
+    await until(() => held.length === 1);
+    expect(held[0]?.equals(convertedWav)).toBe(true);
+    expect(local[0]?.equals(convertedWav)).toBe(true);
+    expect(speech.lastCharacterNote()).toBe(CHARACTER_CPU_SWITCH_NOTE);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("hears the unsaved voice and pitch without writing them", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-preview-"));
+    const seen: { voiceId: string; pitch: number }[] = [];
+    let during = "";
+    const { speech, held } = await openSpeech(dir, { characterVoice: "", characterPitch: 1 }, {
+      ready: () => false,
+      warm() { return undefined; },
+      convert: async (_wav, request) => {
+        during = speech.lastCharacterNote();
+        seen.push({ voiceId: request.voiceId, pitch: request.pitch });
+        return { wav: convertedWav };
+      },
+    });
+    const before = fs.readFileSync(ttsSettingsPath(dir), "utf8");
+    expect(speech.offer({
+      platform: "test",
+      user: "",
+      text: "hello",
+      exempt: true,
+      character: { voiceId: "Narrator", pitch: 5 },
+    }).ok).toBe(true);
+    await until(() => held.length === 1);
+    expect(seen).toEqual([{ voiceId: "Narrator", pitch: 5 }]);
+    expect(during).toBe(CHARACTER_STARTING_NOTE);
+    expect(speech.lastCharacterNote()).toBe("");
+    expect(held[0]?.equals(convertedWav)).toBe(true);
+    expect(fs.readFileSync(ttsSettingsPath(dir), "utf8")).toBe(before);
+    expect(speech.read().characterVoice).toBe("");
+    expect(speech.read().characterPitch).toBe(1);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("does not convert a plain preview, and warms a saved voice when the line is queued", async () => {
+    const plainDir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-plain-"));
+    let plainCalls = 0;
+    const plain = await openSpeech(plainDir, { characterVoice: "Narrator" }, {
+      warm() { plainCalls += 1; },
+      convert: async () => {
+        plainCalls += 1;
+        return { wav: convertedWav };
+      },
+    });
+    expect(plain.speech.offer({
+      platform: "test",
+      user: "",
+      text: "hello",
+      exempt: true,
+      character: { voiceId: "", pitch: 4 },
+    }).ok).toBe(true);
+    await until(() => plain.held.length === 1);
+    expect(plainCalls).toBe(0);
+    expect(plain.held[0]?.equals(baseWav)).toBe(true);
+    fs.rmSync(plainDir, { recursive: true, force: true });
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-warm-"));
+    let warmed = 0;
+    let calls = 0;
+    const { speech, held } = await openSpeech(dir, { characterVoice: "Narrator", engine: "espeak" }, {
+      warm() { warmed += 1; },
+      convert: async () => {
+        calls += 1;
+        return { wav: convertedWav };
+      },
+    });
+    speech.speakDirect([{ platform: "twitch", user: "Narrator", text: "Again.", display: "Again." }]);
+    await until(() => held.length === 1);
+    expect(warmed).toBe(1);
+    expect(calls).toBe(1);
+    expect(held[0]?.equals(convertedWav)).toBe(true);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("lets two ask characters use different voices without a second warm for a plain one", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-ask-character-"));
+    const seen: string[] = [];
+    let warmed = 0;
+    const { speech, held } = await openSpeech(dir, { characterVoice: "Narrator", characterPitch: 4 }, {
+      warm() { warmed += 1; },
+      convert: async (_wav, request) => {
+        seen.push(`${request.voiceId}:${request.pitch}`);
+        return request.voiceId === "Gone"
+          ? { error: "That character voice file is not in your voices folder.", code: "model" }
+          : { wav: convertedWav };
+      },
+    });
+    const ask = (user: string, characterVoice: string, characterPitch: number | null) => ({
+      platform: "twitch",
+      user,
+      text: `line ${user}`,
+      display: user,
+      ask: {
+        volume: null,
+        gainDb: null,
+        voice: "",
+        modelPath: "",
+        cardX: 50,
+        cardY: 8,
+        characterVoice,
+        characterPitch,
+      },
+    });
+    speech.speakDirect([
+      ask("follow", "", null),
+      ask("plain", "-", 2),
+      ask("own", "Robot", -3),
+      ask("gone", "Gone", 1),
+    ]);
+    await until(() => held.length === 1);
+    speech.done("");
+    await until(() => held.length === 2);
+    speech.done("");
+    await until(() => held.length === 3);
+    speech.done("");
+    await until(() => held.length === 4);
+    expect(seen).toEqual(["Narrator:4", "Robot:-3", "Gone:1"]);
+    expect(warmed).toBe(3);
+    expect(held[0]?.equals(convertedWav)).toBe(true);
+    expect(held[1]?.equals(baseWav)).toBe(true);
+    expect(held[2]?.equals(convertedWav)).toBe(true);
+    expect(held[3]?.equals(baseWav)).toBe(true);
+    expect(speech.lastCharacterNote()).toBe("That character voice file is not in your voices folder.");
+    speech.speakDirect([ask("plain-after", "-", null)]);
+    speech.done("");
+    await until(() => held.length === 5);
+    expect(speech.lastCharacterNote()).toBe("That character voice file is not in your voices folder.");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+async function openSpeech(
+  dir: string,
+  patch: Partial<typeof DEFAULT_BUILTIN_TTS>,
+  bridge: CharacterVoiceBridge | null,
+  log: Logger | null = null,
+) {
+  await saveTtsSettings(ttsSettingsPath(dir), { ...DEFAULT_BUILTIN_TTS, outputDeviceId: "speakers", ...patch });
+  const held: Buffer[] = [];
+  const local: Buffer[] = [];
+  const shown: { type?: string; audio?: string }[] = [];
+  const speech = new BuiltinSpeech(dir, {
+    broadcast(event) { shown.push(event as { type?: string; audio?: string }); },
+    overlayCount: () => 1,
+    holdWav(_id, wav) { held.push(wav); },
+    playLocal(_device, wav) { local.push(wav); },
+    audioPath: (id) => `/overlay/tts-audio/${id}`,
+  }, () => 1, log, async () => ({ wav: Buffer.from(baseWav), engine: "piper" }), null, bridge);
+  return { speech, held, local, shown };
+}
 
 async function until(ready: () => boolean): Promise<void> {
   const start = Date.now();

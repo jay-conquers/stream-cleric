@@ -1,6 +1,6 @@
 # Character voice helper
 
-This process converts a wav through a Retrieval-based Voice Conversion model. The app starts it on demand and talks JSON lines over stdin and stdout. It is not wired to the Speech page yet.
+This process converts a wav through a Retrieval-based Voice Conversion model. The app starts it when a line is queued with a character voice, then converts the base wav. If conversion fails, the app plays that base wav. It talks JSON lines over stdin and stdout.
 
 The installers ship this folder and nothing else from the feature. Python, PyTorch, and the base models are not in the installer.
 

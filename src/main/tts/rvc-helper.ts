@@ -229,6 +229,11 @@ export class RvcHelper {
     );
   }
 
+  /** True once the helper has said it is ready and has not exited. */
+  running(): boolean {
+    return this.slot != null && !this.slot.session.exited;
+  }
+
   bypassed(): boolean {
     return this.now() < this.bypassUntil;
   }

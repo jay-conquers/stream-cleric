@@ -82,6 +82,13 @@ describe("character voice helper", () => {
     expect(held.payloads[0]?.pitch).toBe(12);
     expect(opened).toBe(1);
 
+    const other = path.join(voices, "Other.pth");
+    fs.writeFileSync(other, "other");
+    const otherOut = path.join(tmp, "stream-cleric-rvc-out-1-2-5.wav");
+    const switched = await helper.convert(request(other, input, otherOut, -4));
+    expect(switched).toMatchObject({ ok: true });
+    expect(opened).toBe(1);
+
     opened = 0;
     const crashing = new RvcHelper({
       now: () => 5_000,
