@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-17 — Muse — v0.33.1 released: the #342/#340/#343 fix wave ships
+
+- Release v0.33.1 (bump commit `80475a9`, tag `v0.33.1`; release run 50082292831 — gate, appimage, windows, macos, publish all green; the macos job ran on the `jays-macbook-air` runner). Assets: `StreamCleric-0.33.1.AppImage`, `StreamCleric-0.33.1-win-x64.exe`, `StreamCleric-0.33.1-mac-arm64.dmg`, `latest.yml`, `latest-linux.yml`, `SHA256SUMS.txt` (no `latest-mac.yml`, by design). README downloads pointed at v0.33.1 in `c46efbe`.
+- Contents are exactly PRs #344–#346: the self-contained PyTorch 2.11.0 ROCm wheel for the Linux AMD character-voice engine (#342), the Show/Hide voices toggle on the Speech and Ask pages (#340), and the Ask intro hold — the intro fires at answer-ready or 2 s, whichever comes first (#343).
+- Gates before tagging, on the bump tree: `prepare-release --check-tag v0.33.1` ✓, `signing-plan --check` ✓, typecheck ×2 clean, lint 134 warnings / 0 errors, full tests on Muse's VM 1,577 passed / 8 skipped / 0 failed (the Mac checkouts counted 1,583 passed during the PR wave; zero failures in both, and the release workflow's own gate job ran the suite green).
+- What's next: the ROCm fix's in-app install retest on Jay's Arch PC — update the installed app to v0.33.1, run the character-voice engine install, and confirm the engine comes up in-app; then the Snake voice end to end (add the voice, Hear it, a live `!ask snake`). The engine has still never converted a voice against a real model on real hardware.
+- Not to undo: nothing in this release changes behaviour beyond the three fixes. The #342 diagnostics gap (the self-test discards the helper's stderr) remains a separate follow-up, deliberately not folded in.
+
 ## 2026-12-17 — Muse — Ask intro waits for the answer (or 2s) instead of firing into dead air (PR #346) — code by DeepSeek Flash via OpenCode
 
 - PR #346 (branch `fix/ask-intro-hold`, merged as `b7c66c9`): implements the locked decision on #343 — when a question arrives to an idle speech queue, its intro (question card + spoken readout) is held and fires at whichever comes first: the answer ready, or `ASK_INTRO_HOLD_MS = 2000` elapsed. The answer-ready path releases the hold immediately before the answer is spoken; every exit path (failure, expiry, speech-full, question end) cancels the timer, and a question gets no hold while another intro is already held. Queued/busy questions are untouched; `introAhead` is still set in exactly one place (`speakIntro`), and the freshness fallback (`ASK_SPEAK_FRESH_MS`) is preserved.
