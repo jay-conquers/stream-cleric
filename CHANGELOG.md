@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.33.1
+
+Dec 17, 2026. Three fixes from the first real test pass of 0.33.0.
+
+- Character voices on Linux with an AMD graphics card now install a self-contained PyTorch 2.11.0 (ROCm 7.2) engine. The 0.33.0 engine pinned AMD's lightweight wheel, which cannot start without a system ROCm install that stock desktops do not have, so the install failed its self-test and nothing was installed. The new wheel carries its ROCm libraries with it; no system ROCm is needed. The download is larger, about 6.2 GB.
+- The Show voices button on the Speech page and the Ask page now hides the Piper voice catalog again: it toggles between Show voices and Hide voices, and the loaded catalog is kept, so showing it again does not reload anything.
+- Ask's question intro now waits for the answer: when a question arrives and nothing is speaking, the intro card and spoken readout fire when the answer is ready, or after 2 seconds, whichever comes first, so a character voice has time to engage instead of the intro going out ahead of it. Queued questions are unchanged.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.33.1`. An Intel Mac build is not produced.
+
 ## 0.33.0
 
 Dec 16, 2026. Character voices arrive: Speech and Ask can speak in a converted voice, and a hardening wave lands underneath.
