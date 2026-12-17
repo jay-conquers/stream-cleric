@@ -262,7 +262,7 @@ PR 3. Mirror `TtsLibrary.installPiper()`. Phases idle → downloading → checki
 
 ### 5.6 Caching and latency
 
-- In the helper: HuBERT and RMVPE loaded once per helper lifetime. Voice model and index LRU of 2.
+- In the helper: HuBERT and RMVPE loaded once per helper lifetime. Voice model and index LRU of 3.
 - In Node: `character-voices.json` for validation results. The last 8 Hear it results may be cached in memory. Live chat lines are not cached.
 - Warm hints: when a `!ask` question is accepted for a character voice, start the helper while the model runs. On the Speech page, warm when a line with a character voice is queued.
 - Targets, to be replaced by Phase 0 measurements:

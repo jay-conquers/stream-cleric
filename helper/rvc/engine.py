@@ -1,7 +1,7 @@
 """Thin adapter over the vendored inference code.
 
 Pitch is RMVPE only. HuBERT and RMVPE stay loaded for the life of the process.
-Voice models are an LRU of two. fp32 is used on every device until Phase 0
+Voice models are an LRU of three. fp32 is used on every device until Phase 0
 measures a half-precision path. This module imports torch only inside start().
 """
 
@@ -48,6 +48,10 @@ class RvcEngine:
         self.report_device = "cpu"
         self.devices: list[str] = ["cpu"]
         self._voices: OrderedDict[str, _Voice] = OrderedDict()
+        # Voice idents whose full warm-up (synthesizer, HuBERT, RMVPE, one
+        # throwaway conversion) finished while they were loaded. Cleared with
+        # the models: unload() and the CPU fallback.
+        self._warmed: set[tuple[str, int, int]] = set()
         self._hubert = None
         # HuBERT load failures, keyed by the base-model folder and the file
         # identity of the base models at the time of the failure: a
@@ -110,6 +114,49 @@ class RvcEngine:
         described["indexOk"] = _index_ok(index, described["version"]) if index else True
         return described
 
+    def warmup(self, model: str, index: str, tmp: str) -> dict[str, Any]:
+        """Pay the cold path for one voice now, outside any line budget.
+
+        The voice (synthesizer build), HuBERT, RMVPE, and the pipeline's
+        first-run kernels are all loaded by one short throwaway conversion
+        through the same _convert path a line uses; its wav is discarded.
+        Idempotent for a voice that is still loaded and warm: a second call
+        returns at once. Failures use the usual codes and are not marked
+        warm, so a later call retries.
+        """
+        stat = os.stat(model)
+        ident = (model, stat.st_size, stat.st_mtime_ns)
+        current = self._voices.get(model)
+        if current is not None and current.ident == ident and ident in self._warmed:
+            return {"sr": current.sr, "device": self.report_device}
+        try:
+            self._warm(model, index, tmp)
+        except HelperError:
+            raise
+        except Exception as err:
+            if _oom(err):
+                raise OutOfMemory() from err
+            raise
+        voice = self._voices.get(model)
+        return {"sr": voice.sr if voice is not None else 0, "device": self.report_device}
+
+    def _warm(self, model: str, index: str, tmp: str) -> None:
+        if not _base_models_present():
+            raise BaseModelsMissing()
+        voice = self._voice(model)
+        self._hubert_model()
+        folder = _warm_folder(tmp)
+        try:
+            source = os.path.join(folder, "in.wav")
+            target = os.path.join(folder, "out.wav")
+            _write_tone(source)
+            # The same path a line takes, with the app's default index rate
+            # and protect. _convert validates and loads the index itself.
+            self._convert(model, index, source, target, 0, 0.5, 0.33)
+        finally:
+            _remove_folder(folder)
+        self._warmed.add(voice.ident)
+
     def convert(
         self,
         model: str,
@@ -152,6 +199,7 @@ class RvcEngine:
 
     def unload(self) -> None:
         self._voices.clear()
+        self._warmed.clear()
         self._hubert = None
         self._hubert_failures.clear()
 
@@ -217,7 +265,7 @@ class RvcEngine:
         loaded = self._load_voice(model, ident)
         self._voices[model] = loaded
         self._voices.move_to_end(model)
-        while len(self._voices) > 2:
+        while len(self._voices) > 3:
             self._voices.popitem(last=False)
         return loaded
 
@@ -290,6 +338,7 @@ class RvcEngine:
         self.report_device = "cpu"
         self._runtime = _Runtime("cpu")
         self._voices.clear()
+        self._warmed.clear()
         self._hubert = None
         self._hubert_failures.clear()
         self._fell_back = True
@@ -451,6 +500,44 @@ def _write_wav(path: str, rate: int, audio) -> None:
         handle.setsampwidth(2)
         handle.setframerate(rate)
         handle.writeframes(clipped.tobytes())
+
+
+WARM_TONE_RATE = 16000
+WARM_TONE_SECONDS = 0.4
+WARM_TONE_HZ = 220.0
+
+
+def _warm_folder(tmp: str) -> str:
+    """A fresh folder inside the helper's temp area, removed by the caller."""
+    import tempfile
+
+    return tempfile.mkdtemp(dir=tmp or None, prefix="stream-cleric-rvc-warmup-")
+
+
+def _remove_folder(folder: str) -> None:
+    import shutil
+
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def _write_tone(path: str) -> None:
+    """The throwaway warm-up input: a short 16 kHz sine.
+
+    Not silence: _read_wav refuses a near-silent wav as unreadable audio, and
+    a real line's audio is never silent either.
+    """
+    import math
+    import struct
+    import wave
+
+    frames = int(WARM_TONE_RATE * WARM_TONE_SECONDS)
+    step = 2.0 * math.pi * WARM_TONE_HZ / WARM_TONE_RATE
+    samples = [int(8000 * math.sin(step * index)) for index in range(frames)]
+    with wave.open(path, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(WARM_TONE_RATE)
+        handle.writeframes(struct.pack(f"<{frames}h", *samples))
 
 
 def _clamp(value: float, low: float, high: float, default: float | None = None) -> float:

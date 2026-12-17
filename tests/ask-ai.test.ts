@@ -12,6 +12,7 @@ import {
   askViewerLabel,
   applyProviderFailure,
   askLogLine,
+  assignedCharacterVoices,
   buildSystemMessage,
   chatCompletionBody,
   chatCompletionUrl,
@@ -1102,5 +1103,17 @@ describe("ask character voices", () => {
     expect(askBaseSpeaker("  ", "  ")).toBe("");
     expect(resolveAskPersona(host, { ...plain, voice: "" }).voice).toBe("Studio");
     expect(resolveAskPersona(host, { ...plain, voice: "Narrator" }).voice).toBe("Narrator");
+  });
+
+  it("picks the startup warm set: Speech first, then Ask's own, up to the pool", () => {
+    expect(assignedCharacterVoices("", [])).toEqual([]);
+    expect(assignedCharacterVoices("Narrator", [])).toEqual(["Narrator"]);
+    // An empty Ask voice follows Speech; "-" is the plain voice. Neither adds one.
+    expect(assignedCharacterVoices("", ["", "-", "../outside"])).toEqual([]);
+    // Speech's own voice keeps its place even when Ask names it again.
+    expect(assignedCharacterVoices("Narrator", ["Narrator", "Robot"])).toEqual(["Narrator", "Robot"]);
+    // The loaded pool is the cap; later voices warm on first use instead.
+    expect(assignedCharacterVoices("Narrator", ["Robot", "Guest", "Extra"])).toEqual(["Narrator", "Robot", "Guest"]);
+    expect(assignedCharacterVoices("", ["Robot", "Guest", "Extra", "Later"])).toEqual(["Robot", "Guest", "Extra"]);
   });
 });

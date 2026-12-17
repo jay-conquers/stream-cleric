@@ -23,6 +23,12 @@ export const RVC_BREAKER_MS = 2 * 60 * 1000;
 export const RVC_START_MS = 20_000;
 /** An inspection started before the line exists. It is not the line's playback budget. */
 export const RVC_INSPECT_WARM_MS = 30_000;
+/**
+ * The warm-up's hang guard, not a line budget. Nothing the listener waits on
+ * is charged to it: a cold engine pays the model loads once, here, before the
+ * first line. It caps a helper that has wedged so the queue can drain.
+ */
+export const RVC_WARMUP_MS = 120_000;
 export const RVC_SLOW_NOTE = "Character voice was too slow; used the plain voice.";
 export const RVC_BREAKER_NOTE = "Character voice is paused for a couple of minutes because it was too slow. The plain voice is used.";
 export const RVC_PROTO = 1;
@@ -59,6 +65,11 @@ export interface RvcConverted {
   sr: number;
   device: string;
   fellBack: boolean;
+}
+
+/** A finished warm-up. It carries no measurement: it is not a line. */
+export interface RvcWarmed {
+  ok: true;
 }
 
 export interface RvcSession {
@@ -251,6 +262,16 @@ export class RvcHelper {
   private downUntil = 0;
   private convertMisses = 0;
   private inspectMisses = 0;
+  /**
+   * Voice model paths whose full warm-up finished in the current session. A
+   * miss on a voice that is not here is a cold miss: the helper was still
+   * loading, not slow, so it must not move the breaker. Cleared wherever the
+   * session is dropped or replaced (`drop()`), because the loaded models go
+   * with it.
+   */
+  private readonly warmed = new Set<string>();
+  /** Warm-ups in flight, so repeated triggers share one run. */
+  private readonly warming = new Map<string, Promise<RvcWarmed | RvcFailure>>();
   private bypassUntil = 0;
   private cancelIdle: (() => void) | null = null;
   private savedLogs: string[] = [];
@@ -315,13 +336,44 @@ export class RvcHelper {
   }
 
   /**
-   * The line used its budget before a conversion could start.
-   * Two of these, or two slow conversions, pause character voices.
-   * A slow inspection does not call this.
+   * True once this voice's full warm-up finished in the current session.
+   * A drop or a restart forgets every voice: the models were discarded.
    */
-  missedBudget(): void {
+  isWarmed(model: string): boolean {
+    return this.warmed.has(model);
+  }
+
+  /**
+   * Run the full cold path for one voice with no line deadline: helper start,
+   * the synthesizer build, HuBERT, RMVPE, and one throwaway conversion. One
+   * run per voice per session; a second call for a warm voice returns at once.
+   * The only cap is RVC_WARMUP_MS, a hang guard.
+   *
+   * A failure is not remembered as warm, so a later trigger retries; it never
+   * counts as a budget miss and never moves the breaker.
+   */
+  warmup(model: string, index: string): Promise<RvcWarmed | RvcFailure> {
+    if (!pathIsInside(this.voicesDir(), model)) return Promise.resolve(failure("model"));
+    if (index && !pathIsInside(this.voicesDir(), index)) return Promise.resolve(failure("model"));
+    if (this.warmed.has(model)) return Promise.resolve({ ok: true });
+    const running = this.warming.get(model);
+    if (running) return running;
+    const job = this.runWarmup(model, index).finally(() => {
+      if (this.warming.get(model) === job) this.warming.delete(model);
+    });
+    this.warming.set(model, job);
+    return job;
+  }
+
+  /**
+   * True when `model` has finished warm-up in this session. Without a model
+   * the caller cannot be attributed to a voice, and the miss counts as it
+   * always has.
+   */
+  missedBudget(model?: string): void {
     if (this.bypassed()) return;
-    this.noteMiss("convert");
+    if (model != null && !this.isWarmed(model)) return;
+    this.noteMiss("convert", true);
   }
 
   async convert(input: {
@@ -366,6 +418,19 @@ export class RvcHelper {
     this.discardStarting();
   }
 
+  private async runWarmup(model: string, index: string): Promise<RvcWarmed | RvcFailure> {
+    const gen = this.closeGen;
+    const result = await this.queue(
+      () => this.perform({ op: "warmup", model, index }, RVC_WARMUP_MS, gen),
+      () => failure("busy"),
+    );
+    if (!result.ok) return result;
+    // A warm-up that outlived a close() warmed nothing of ours: the session
+    // it ran on is gone and the next request starts a fresh one.
+    if (gen === this.closeGen) this.warmed.add(model);
+    return { ok: true };
+  }
+
   /**
    * Serialize requests on the one helper. The queue is capped: past
    * RVC_QUEUE_MAX waiting requests a new one fails with `onFull` instead of
@@ -391,7 +456,7 @@ export class RvcHelper {
     );
   }
 
-  private async perform(payload: Record<string, unknown>, timeoutMs: number, gen: number): Promise<RvcInspected | RvcConverted | RvcFailure> {
+  private async perform(payload: Record<string, unknown>, timeoutMs: number, gen: number): Promise<RvcInspected | RvcConverted | RvcWarmed | RvcFailure> {
     // Queued before close(): fail fast with the same did-not-start outcome
     // a backed-off helper produces, instead of respawning what was stopped.
     if (gen !== this.closeGen) return failure("internal", "The voice engine did not start.");
@@ -418,19 +483,28 @@ export class RvcHelper {
     return deadline - this.now();
   }
 
-  private async round(payload: Record<string, unknown>, deadline: number, retry: boolean, gen: number): Promise<RvcInspected | RvcConverted | RvcFailure> {
+  private async round(
+    payload: Record<string, unknown>,
+    deadline: number,
+    retry: boolean,
+    gen: number,
+  ): Promise<RvcInspected | RvcConverted | RvcWarmed | RvcFailure> {
+    const kind = opKind(payload.op);
+    // A miss belongs to the state the request was issued against: a warm
+    // voice whose slow read drops the session is still a warm miss.
+    const warm = kind !== "warmup" && this.isWarmed(String(payload.model ?? ""));
     const slot = await this.acquire(retry, deadline, gen);
     if (!slot) {
       const left = this.remaining(deadline);
       if (left != null && left < 1) {
-        this.noteMiss(payload.op === "inspect" ? "inspect" : "convert");
+        this.noteMiss(kind, warm);
         return failure("slow");
       }
       return failure("internal", "The voice engine did not start.");
     }
     const leftBeforeSend = this.remaining(deadline);
     if (leftBeforeSend != null && leftBeforeSend < 1) {
-      this.noteMiss(payload.op === "inspect" ? "inspect" : "convert");
+      this.noteMiss(kind, warm);
       return failure("slow");
     }
     const id = this.seq;
@@ -447,7 +521,7 @@ export class RvcHelper {
       this.drop();
       if (fatal) return fatal;
       if (!dead) {
-        this.noteMiss(payload.op === "inspect" ? "inspect" : "convert");
+        this.noteMiss(kind, warm);
         return failure("slow");
       }
       // close() killed this session: a retry would respawn the helper it
@@ -460,12 +534,12 @@ export class RvcHelper {
       }
       const leftAfterDeath = this.remaining(deadline);
       if (leftAfterDeath != null && leftAfterDeath < 1) {
-        this.noteMiss(payload.op === "inspect" ? "inspect" : "convert");
+        this.noteMiss(kind, warm);
         return failure("slow");
       }
       return this.round(payload, deadline, false, gen);
     }
-    const parsed = parseReply(line, id, payload.op === "inspect");
+    const parsed = parseReply(line, id, kind);
     if (parsed == null) {
       this.drop();
       if (gen !== this.closeGen) return failure("internal", "The voice engine did not start.");
@@ -475,14 +549,14 @@ export class RvcHelper {
       }
       const leftAfterBadReply = this.remaining(deadline);
       if (leftAfterBadReply != null && leftAfterBadReply < 1) {
-        this.noteMiss(payload.op === "inspect" ? "inspect" : "convert");
+        this.noteMiss(kind, warm);
         return failure("slow");
       }
       return this.round(payload, deadline, false, gen);
     }
     if (parsed.ok) {
-      if (payload.op === "inspect") this.inspectMisses = 0;
-      else this.convertMisses = 0;
+      if (kind === "inspect") this.inspectMisses = 0;
+      if (kind === "convert") this.convertMisses = 0;
     }
     slot.usedAt = this.now();
     return parsed;
@@ -643,9 +717,13 @@ export class RvcHelper {
   /**
    * Misses are counted per request kind. The circuit breaker governs
    * converts — the lines a listener is waiting on — so a slow inspection
-   * is counted on its own tally and can never trip it.
+   * is counted on its own tally and can never trip it. A warm-up is not a
+   * line and has no budget to miss. A miss on a voice that never finished
+   * warm-up this session is cold: the helper was still loading the models,
+   * so the line never had a fair chance and nothing is counted.
    */
-  private noteMiss(kind: "inspect" | "convert"): void {
+  private noteMiss(kind: "inspect" | "convert" | "warmup", warm: boolean): void {
+    if (kind === "warmup" || !warm) return;
     if (kind === "inspect") {
       this.inspectMisses += 1;
       return;
@@ -677,6 +755,9 @@ export class RvcHelper {
 
   private drop(): void {
     if (!this.slot) return;
+    // Every loaded voice, HuBERT, and the RMVPE pipeline go with the session,
+    // so the next one starts cold again.
+    this.warmed.clear();
     this.keepLogs(this.slot.session);
     this.slot.session.close();
     this.slot = null;
@@ -911,7 +992,7 @@ function isReady(line: string): boolean {
   }
 }
 
-function parseReply(line: string, id: number, inspect: boolean): RvcInspected | RvcConverted | RvcFailure | null {
+function parseReply(line: string, id: number, kind: "inspect" | "convert" | "warmup"): RvcInspected | RvcConverted | RvcWarmed | RvcFailure | null {
   let msg: Record<string, unknown>;
   try {
     const parsed: unknown = JSON.parse(line);
@@ -923,13 +1004,18 @@ function parseReply(line: string, id: number, inspect: boolean): RvcInspected | 
   if (msg.id !== id) return null;
   if (msg.ok === false) return failure(codeOf(msg.code), typeof msg.message === "string" ? msg.message : undefined);
   if (msg.ok !== true) return null;
-  if (inspect) {
+  if (kind === "warmup") return { ok: true };
+  if (kind === "inspect") {
     const version = msg.version === "v1" || msg.version === "v2" ? msg.version : null;
     if (version == null || typeof msg.sr !== "number" || typeof msg.f0 !== "boolean" || typeof msg.indexOk !== "boolean") return null;
     return { ok: true, sr: msg.sr, version, f0: msg.f0, indexOk: msg.indexOk };
   }
   if (typeof msg.sr !== "number" || typeof msg.device !== "string") return null;
   return { ok: true, ms: typeof msg.ms === "number" ? msg.ms : 0, sr: msg.sr, device: msg.device, fellBack: msg.fellBack === true };
+}
+
+function opKind(value: unknown): "inspect" | "convert" | "warmup" {
+  return value === "inspect" || value === "warmup" ? value : "convert";
 }
 
 function codeOf(value: unknown): RvcCode {

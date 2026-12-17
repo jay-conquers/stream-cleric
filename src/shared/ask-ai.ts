@@ -5,7 +5,7 @@
  */
 
 import { brand } from "./brand";
-import { normalizeCharacterPitch, normalizeCharacterVoiceId } from "./character-voice";
+import { normalizeCharacterPitch, normalizeCharacterVoiceId, CHARACTER_VOICE_POOL } from "./character-voice";
 import { SPEECH_CARD_HOME } from "./tts-builtin";
 import { scrubPublicText } from "./event-frame";
 import { LIVE_VALUE_KEYS, type LiveValueKey } from "./live-snapshot";
@@ -472,6 +472,28 @@ export function normalizeAskCharacterVoice(value: unknown): string {
   const text = value.trim();
   if (text === ASK_CHARACTER_PLAIN) return ASK_CHARACTER_PLAIN;
   return normalizeCharacterVoiceId(text);
+}
+
+/**
+ * The voices worth warming when the app starts, in priority order: the Speech
+ * page's selection first, then each Ask character's own voice. An empty Ask
+ * voice follows Speech, and "-" is the plain voice, so neither adds one.
+ * Stops at the loaded pool; a voice assigned later warms on first use.
+ */
+export function assignedCharacterVoices(
+  speechVoice: string,
+  askVoices: readonly string[],
+  limit = CHARACTER_VOICE_POOL,
+): string[] {
+  const ids: string[] = [];
+  const add = (value: string): void => {
+    const id = normalizeCharacterVoiceId(value);
+    if (!id || id === ASK_CHARACTER_PLAIN || ids.includes(id) || ids.length >= limit) return;
+    ids.push(id);
+  };
+  add(speechVoice);
+  for (const voice of askVoices) add(voice);
+  return ids;
 }
 
 /** Null follows the Speech page. A real number is clamped to −12..12. */

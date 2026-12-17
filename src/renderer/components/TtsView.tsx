@@ -754,6 +754,7 @@ function CharacterVoiceList({
             onVoice={onVoice}
             onPitch={onPitch}
           />
+          <p className="form-note" data-testid="character-pool-note">Up to 3 voices stay loaded for instant use; others take a few seconds on first use.</p>
         </>
       )}
       <div className="form-actions">

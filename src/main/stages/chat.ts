@@ -56,7 +56,7 @@ import { jsonObject } from "../../shared/record";
 import { layoutFor, readCardImage } from "../tts/card";
 import { overlayAsset } from "../../shared/overlay-address";
 import { nextScales, SPEECH_CARD_HOME, ttsOverlayVolume, type BuiltinTtsSettings } from "../../shared/tts-builtin";
-import { ASK_CHARACTER_PLAIN, askBaseSpeaker, characterEngineStillNeeded, normalizeAskFile, resolveAskCharacterVoice, type AskCharacterSetting } from "../../shared/ask-ai";
+import { ASK_CHARACTER_PLAIN, askBaseSpeaker, assignedCharacterVoices, characterEngineStillNeeded, normalizeAskFile, resolveAskCharacterVoice, type AskCharacterSetting } from "../../shared/ask-ai";
 import { electronUserDataDir } from "../../shared/paths";
 import { readVoiceInference } from "../../shared/piper-voices";
 import { TtsLibrary } from "../tts/delivery";
@@ -372,6 +372,9 @@ export class ChatOverlayEngine {
     });
     this.ctx.log.info("chat overlay ready", { hash: this.page.hash });
     this.voices.start();
+    // Startup warms the voices that are already assigned, in the background:
+    // nothing here, and no line, waits on it.
+    this.warmAssignedVoices();
     this.applyShortcuts();
     const dir = path.dirname(this.ctx.settings.file);
     this.obs = new ObsClient({
@@ -1020,6 +1023,22 @@ export class ChatOverlayEngine {
     if (!characterEngineReady(this.characterRuntime.view())) return;
     this.warmCharacterEngine();
     void this.characterService.warmInspection(voiceId);
+  }
+
+  /**
+   * Startup: warm the voices that are already assigned, in priority order —
+   * the Speech page's selection first, then Ask characters' own voices — up
+   * to the helper's loaded pool. Fire-and-forget, the same way the on-demand
+   * warm swallows failures: startup and every line run without waiting on
+   * it. A voice assigned later warms through the on-demand path.
+   */
+  warmAssignedVoices(): void {
+    if (!characterEngineReady(this.characterRuntime.view())) return;
+    // An unreadable ask.json still leaves Speech's selection worth warming.
+    const askVoices = this.savedAskCharacterVoices() ?? [];
+    for (const voiceId of assignedCharacterVoices(this.speech.read().characterVoice, askVoices)) {
+      this.warmCharacterVoice(voiceId);
+    }
   }
 
   private async convertCharacter(wav: Buffer, request: CharacterVoiceRequest): Promise<CharacterVoiceOutcome> {

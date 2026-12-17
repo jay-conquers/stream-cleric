@@ -31,6 +31,7 @@ import {
   pairVoiceFiles,
 } from "../src/shared/character-voice";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
+import { newAskProfile } from "../src/shared/ask-ai";
 import type { TtsPanel } from "../src/shared/tts";
 
 const dirs: string[] = [];
@@ -473,6 +474,8 @@ describe("character voice folder", () => {
     expect(html).toContain("Set up character voices");
     expect(html).toContain("does not provide or link the base model files");
     expect(html).toContain("about 400 MB for CPU");
+    expect(html).toContain("Up to 3 voices stay loaded for instant use; others take a few seconds on first use.");
+    expect(html).toContain('data-testid="character-pool-note"');
     expect(html).not.toContain("huggingface.co");
     expect(html).toContain("Download and install");
     expect(html).toContain("Add character voice");
@@ -519,6 +522,60 @@ describe("character voice folder", () => {
     const characterLines = ctx.log.lines.filter((line) => line.includes("speech character voice"));
     expect(characterLines.some((line) => line.includes("\"code\":\"model\"") && line.includes("Narrator"))).toBe(true);
     expect(characterLines.join("\n")).not.toMatch(/[\\/]/);
+  });
+});
+
+describe("startup voice warm-up", () => {
+  function startupEngine(dir: string, ready: boolean, calls: string[], warmed: { count: number }): ChatOverlayEngine {
+    const first = newAskProfile("ask");
+    first.personas[0]!.characterVoice = "beta";
+    const duplicate = newAskProfile("host");
+    duplicate.personas[0]!.characterVoice = "alpha";
+    const plain = newAskProfile("plain");
+    plain.personas[0]!.characterVoice = "-";
+    const follows = newAskProfile("follows");
+    follows.personas[0]!.characterVoice = "";
+    const later = newAskProfile("later");
+    later.personas[0]!.characterVoice = "gamma";
+    const last = newAskProfile("last");
+    last.personas[0]!.characterVoice = "delta";
+    fs.writeFileSync(ttsSettingsPath(dir), JSON.stringify({ characterVoice: "alpha" }));
+    fs.writeFileSync(path.join(dir, "ask.json"), JSON.stringify({ v: 2, profiles: [first, duplicate, plain, follows, later, last] }));
+    const engine = new ChatOverlayEngine(fakeContext(dir));
+    engines.push(engine);
+    const internals = engine as unknown as {
+      characterRuntime: { view(): { phase: string; installed: boolean; baseModels: string } };
+      characterService: { warmInspection(id: string): Promise<void> };
+      characterHelper: { warm(): void };
+    };
+    internals.characterRuntime.view = () => ({ phase: ready ? "ready" : "idle", installed: ready, baseModels: ready ? "ready" : "missing" });
+    internals.characterHelper.warm = () => {
+      warmed.count += 1;
+    };
+    internals.characterService.warmInspection = async (id) => {
+      calls.push(id);
+    };
+    return engine;
+  }
+
+  it("warms Speech's voice first, then Ask's own, up to the loaded pool", () => {
+    const calls: string[] = [];
+    const warmed = { count: 0 };
+    const engine = startupEngine(tempDir(), true, calls, warmed);
+    engine.warmAssignedVoices();
+    // beta is Ask's own; alpha is Speech's (and Ask's duplicate); gamma is
+    // Ask's next. delta is past the pool and stays on the on-demand path.
+    expect(calls).toEqual(["alpha", "beta", "gamma"]);
+    expect(warmed.count).toBeGreaterThan(0);
+  });
+
+  it("does nothing until the engine is installed and ready", () => {
+    const calls: string[] = [];
+    const warmed = { count: 0 };
+    const engine = startupEngine(tempDir(), false, calls, warmed);
+    engine.warmAssignedVoices();
+    expect(calls).toEqual([]);
+    expect(warmed.count).toBe(0);
   });
 });
 

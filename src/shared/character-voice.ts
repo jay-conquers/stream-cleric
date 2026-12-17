@@ -27,6 +27,12 @@ export const CHARACTER_ZIP_MAX_UNCOMPRESSED = CHARACTER_PTH_MAX_BYTES + CHARACTE
 export const CHARACTER_STABLE_MS = 2_000;
 /** Watcher events collapse into one scan after this pause. */
 export const CHARACTER_WATCH_DEBOUNCE_MS = 500;
+/**
+ * How many voice models the helper keeps loaded at once, in use order. The
+ * voices folder and its registry stay unlimited; a voice outside the pool
+ * loads on its first line.
+ */
+export const CHARACTER_VOICE_POOL = 3;
 
 const SEGMENT = /^[A-Za-z0-9._ -]{1,80}$/;
 

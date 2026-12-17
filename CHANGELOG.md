@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## 0.33.5
+
+Dec 17, 2026. Character voices now warm up in the background, so the first line in a character voice plays in that voice instead of falling back to the plain voice.
+
+- Fixed character voices always falling back to the plain voice with "Character voice was too slow" on graphics-card installs. The first conversion in a session pays a one-time cost — loading the voice models and tuning the graphics card — that took longer than one line's time budget, and the app threw that work away every time, so each attempt started over and failed the same way. The app now warms voices up in the background with no line waiting on it: at startup it loads the voices that are assigned (the Speech page's selected voice first, then Ask characters' voices, up to three at once), and a conversion that is slow only because the engine was still loading no longer counts toward the pause that follows repeated slow lines.
+- The Speech page's Character voices section now notes that up to 3 voices stay loaded for instant use. Voices beyond that stay in the folder and still work; they take a few seconds on their first line.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.33.5`. An Intel Mac build is not produced.
+
+## 0.33.4
+
+Dec 17, 2026. One fix: character voice conversion on a graphics card works again.
+
+- Fixed character voice conversion always failing on a graphics card with "That character voice could not be read." The vendored RVC inference code imports a `configs` module for its GPU device selection that was never included in the vendored slice, so every conversion on an AMD or NVIDIA graphics card stopped before it started; only CPU conversion worked. The slice now carries the upstream device/dtype selection code from the same pinned commit, and GPU conversion runs as intended.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.33.4`. An Intel Mac build is not produced.
+
+## 0.33.3
+
+Dec 17, 2026. One fix: character voice models saved with ZIP64 records now load instead of being refused.
+
+- Fixed character voice models being rejected as "Unsafe format" with a note claiming the file was over the size limit, when the model's .pth file uses ZIP64 zip records — a container format PyTorch writes routinely, including for small models. A 55 MB model was refused against a 500 MB limit. The archive inspector now reads ZIP64 end-of-directory records and per-entry ZIP64 fields, and applies the same safety limits to the resolved values, so a model that is genuinely too large is still refused.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.33.3`. An Intel Mac build is not produced.
+
+## 0.33.2
+
+Dec 17, 2026. One fix: a banner appearing inside a page no longer blanks the page.
+
+- Fixed pages going blank when a banner appeared inside them — for example the "Approve YouTube for the bot account in the browser" banner while connecting a YouTube bot account in Settings, which left the whole Settings page empty and the flow impossible to complete. The window shell switched to its banner layout whenever any banner existed anywhere in the window; it now only does so for banners at the top level of the window, next to the header, which is what the layout was built for. In-view banners (account sign-ins, Ask, Polls, Redeems, Actions, Sound timers) no longer disturb the layout.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.33.2`. An Intel Mac build is not produced.
+
 ## 0.33.1
 
 Dec 17, 2026. Three fixes from the first real test pass of 0.33.0.

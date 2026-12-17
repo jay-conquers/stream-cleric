@@ -4,7 +4,8 @@
  * Speech calls this after the base wav exists. A missing file, an unsafe file,
  * or a helper error comes back as a code. The caller keeps the original wav.
  * Inspect and convert share one deadline, so a cold line cannot spend the
- * budget twice. An inspection started earlier is reused.
+ * budget twice. An inspection started earlier is reused, and the full
+ * warm-up it triggers is paid outside every line's budget.
  */
 
 import fs from "node:fs";
@@ -59,9 +60,12 @@ export class CharacterVoiceService {
   }
 
   /**
-   * Load a voice's checkpoint before the line that will use it.
-   * Ask calls this when a question is accepted. Speech calls it when the
-   * line is queued. A second call for the same voice waits on the first.
+   * Load a voice's checkpoint before the line that will use it, then pay the
+   * rest of the cold path (synthesizer, HuBERT, RMVPE, one throwaway
+   * conversion) with no line budget. Ask calls this when a question is
+   * accepted. Speech calls it when the line is queued. A second call for the
+   * same voice waits on the first inspection; the helper runs the warm-up
+   * once per voice per session.
    */
   warmInspection(voiceId: string): Promise<void> {
     if (this.helper.bypassed()) return Promise.resolve();
@@ -69,10 +73,31 @@ export class CharacterVoiceService {
     if (!id) return Promise.resolve();
     void sweepLeftoverRvcWavs(this.tmpDir(), 60_000, this.now(), this.activeWavs);
     this.voices.view();
-    if (this.voices.storedInspection(id)) return Promise.resolve();
     const located = this.voices.locate(id);
     if (!located || located.note) return Promise.resolve();
-    return this.inspectShared(id, located, RVC_INSPECT_WARM_MS).then(() => undefined, () => undefined);
+    const cached = this.voices.storedInspection(id);
+    if (cached) {
+      this.startWarmup(located, cached.indexOk);
+      return Promise.resolve();
+    }
+    return this.inspectShared(id, located, RVC_INSPECT_WARM_MS).then(
+      (result) => {
+        if (result.ok) this.startWarmup(located, result.indexOk);
+      },
+      () => undefined,
+    );
+  }
+
+  /**
+   * Fire-and-forget: the helper's serial queue runs a line's convert behind
+   * this warm-up, so the line pays only its own conversion. A failed warm-up
+   * is not a line and never counts toward the pause.
+   */
+  private startWarmup(located: LocatedVoice, indexOk: boolean): void {
+    void this.helper.warmup(located.pth, indexOk ? located.index : "").then(
+      () => undefined,
+      () => undefined,
+    );
   }
 
   async convert(
@@ -98,13 +123,15 @@ export class CharacterVoiceService {
       // the same as one whose conversion did: it must count toward the
       // two-miss pause, or a voice that always inspects slowly makes every
       // line wait the full budget forever. (The helper still counts
-      // inspection misses separately; this is the line-level tally.)
-      if (inspected.code === "slow") this.helper.missedBudget();
+      // inspection misses separately; this is the line-level tally.) A voice
+      // that has not finished warm-up this session is cold, and the helper
+      // ignores the miss for it.
+      if (inspected.code === "slow") this.helper.missedBudget(located.pth);
       return inspected;
     }
     const left = deadline - this.now();
     if (left < 1) {
-      this.helper.missedBudget();
+      this.helper.missedBudget(located.pth);
       return { ok: false, code: "slow", message: RVC_SLOW_NOTE };
     }
     const stamp = `${process.pid}-${this.now()}-${this.seq}`;

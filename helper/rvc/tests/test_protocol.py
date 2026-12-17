@@ -433,6 +433,39 @@ def test_voice_lru_uses_mtime_ns(tmp_path: Path) -> None:
     assert len(loads) == 2
 
 
+def test_voice_lru_holds_three(tmp_path: Path) -> None:
+    """The loaded pool is three: a fourth distinct voice evicts the least recently used."""
+    sys.path.insert(0, str(ROOT))
+    import engine
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    eng = engine.RvcEngine("cpu")
+    loads: list = []
+
+    def fake_load(model: str, ident):
+        loads.append(model)
+        return engine._Voice(ident, object(), 40000, "v2", True)
+
+    eng._load_voice = fake_load  # type: ignore[method-assign]
+    paths = []
+    for name in ("one", "two", "three", "four"):
+        path = tmp_path / f"{name}.pth"
+        path.write_bytes(b"12345678")
+        paths.append(str(path))
+    for index in range(3):
+        eng._voice(paths[index])
+    assert list(eng._voices) == paths[:3]
+    # Touching the oldest keeps it: after one, two, three, zero, the second
+    # is the least recently used and the fourth load evicts only it.
+    eng._voice(paths[0])
+    eng._voice(paths[3])
+    assert list(eng._voices) == [paths[2], paths[0], paths[3]]
+    assert len(loads) == 4
+    # Every remaining voice is still the one it loaded, not a reload.
+    eng._voice(paths[0])
+    assert len(loads) == 4
+
+
 def test_oom_phrasings() -> None:
     """06-L7: ROCm/MPS/allocation phrasings match; a generic error does not."""
     sys.path.insert(0, str(ROOT))
@@ -564,6 +597,162 @@ def test_hubert_failure_cache_invalidates_on_file_change(tmp_path: Path) -> None
                 os.environ[key] = value
 
 
+def test_engine_warmup(tmp_path: Path) -> None:
+    """Engine.warmup pays the cold path once: voice, HuBERT, one throwaway convert."""
+    sys.path.insert(0, str(ROOT))
+    import engine
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    voices = tmp_path / "voices"
+    tmp = tmp_path / "tmp"
+    voices.mkdir()
+    tmp.mkdir()
+    model = voices / "voice.pth"
+    model.write_bytes(b"12345678")
+    hubert = tmp_path / "hubert"
+    hubert.mkdir()
+    (hubert / "config.json").write_text("{}", encoding="utf-8")
+    rmvpe = tmp_path / "rmvpe.pt"
+    rmvpe.write_bytes(b"x")
+    saved_env = {key: os.environ.get(key) for key in ("STREAM_CLERIC_RVC_HUBERT", "STREAM_CLERIC_RVC_RMVPE")}
+    os.environ["STREAM_CLERIC_RVC_HUBERT"] = str(hubert)
+    os.environ["STREAM_CLERIC_RVC_RMVPE"] = str(rmvpe)
+    order: list = []
+
+    def fake_voice(path: str):
+        order.append("voice")
+        stat = os.stat(path)
+        loaded = engine._Voice((path, stat.st_size, stat.st_mtime_ns), object(), 40000, "v2", True)
+        eng._voices[path] = loaded
+        return loaded
+
+    def fake_hubert():
+        order.append("hubert")
+        return object()
+
+    def fake_convert(model_path, index, source, target, pitch, index_rate, protect):
+        order.append("convert")
+        with wave.open(source, "rb") as handle:
+            assert handle.getframerate() == 16000
+            assert handle.getnchannels() == 1
+            assert handle.getsampwidth() == 2
+            frames = handle.getnframes()
+            assert frames >= int(16000 * 0.05)
+            raw = handle.readframes(frames)
+        samples = [abs(int.from_bytes(raw[at : at + 2], "little", signed=True)) for at in range(0, len(raw), 2)]
+        assert max(samples) > 100, "the warm-up input must not be silent: _read_wav refuses it"
+        assert os.path.commonpath([str(tmp), source]) == str(tmp)
+        return {"sr": 40000, "device": "cpu", "fellBack": False}
+
+    eng = engine.RvcEngine("cpu")
+    eng._voice = fake_voice  # type: ignore[method-assign]
+    eng._hubert_model = fake_hubert  # type: ignore[method-assign]
+    eng._convert = fake_convert  # type: ignore[method-assign]
+    try:
+        assert eng.warmup(str(model), "", str(tmp)) == {"sr": 40000, "device": "cpu"}
+        assert order == ["voice", "hubert", "convert"]
+        # The throwaway wav and its folder are gone.
+        assert list(tmp.iterdir()) == []
+        # Idempotent while the voice stays loaded.
+        assert eng.warmup(str(model), "", str(tmp)) == {"sr": 40000, "device": "cpu"}
+        assert order == ["voice", "hubert", "convert"]
+        # unload() drops the models and the warm mark together.
+        eng.unload()
+        eng.warmup(str(model), "", str(tmp))
+        assert order.count("convert") == 2
+        # A failed warm-up is mapped and does not mark the voice warm.
+        def oom(*_args, **_kwargs):
+            raise RuntimeError("CUDA out of memory")
+
+        eng._convert = oom  # type: ignore[method-assign]
+        eng.unload()
+        try:
+            eng.warmup(str(model), "", str(tmp))
+            raise AssertionError("expected oom")
+        except engine.OutOfMemory:
+            pass
+        assert eng._warmed == set()
+        assert list(tmp.iterdir()) == []
+    finally:
+        for key, value in saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def test_warmup_op(tmp_path: Path) -> None:
+    """The warmup op drives the engine and maps a failure to its usual code."""
+    sys.path.insert(0, str(ROOT))
+    import contextlib
+    import io
+
+    import engine
+    import rvc_helper
+
+    voices = tmp_path / "voices"
+    tmp = tmp_path / "tmp"
+    voices.mkdir(parents=True)
+    tmp.mkdir()
+    good = voices / "plain.pth"
+    bad = voices / "bad.pth"
+    boom = voices / "boom.pth"
+    oom = voices / "oom.pth"
+    for path in (good, boom, oom):
+        _model(path, bad=False)
+    _model(bad, bad=True)
+    calls: list = []
+
+    class FakeEngine:
+        torch_version = "0"
+        devices = ["cpu"]
+        report_device = "cpu"
+
+        def __init__(self, prefer: str) -> None:
+            self.prefer = prefer
+
+        def start(self) -> None:
+            calls.append("start")
+
+        def warmup(self, model: str, index: str, folder: str) -> dict:
+            calls.append((os.path.basename(model), index, folder))
+            if os.path.basename(model) == "boom.pth":
+                raise engine.ModelProblem()
+            if os.path.basename(model) == "oom.pth":
+                raise engine.OutOfMemory()
+            return {"sr": 40000, "device": "cpu"}
+
+    lines = [
+        {"id": 1, "op": "warmup", "model": str(good), "index": ""},
+        {"id": 2, "op": "warmup", "model": str(boom), "index": ""},
+        {"id": 3, "op": "warmup", "model": str(oom), "index": ""},
+        {"id": 4, "op": "warmup", "model": str(bad), "index": ""},
+        {"id": 5, "op": "warmup", "model": str(tmp_path / "outside.pth"), "index": ""},
+        {"id": 6, "op": "shutdown"},
+    ]
+    saved = (engine.RvcEngine, rvc_helper.lower_priority, sys.stdin)
+    engine.RvcEngine = FakeEngine  # type: ignore[assignment]
+    rvc_helper.lower_priority = lambda: None  # type: ignore[assignment]
+    sys.stdin = io.StringIO("\n".join(json.dumps(item) for item in lines) + "\n")
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            code = rvc_helper.main(["--parent-pid", "0", "--device", "cpu", "--voices", str(voices), "--tmp", str(tmp)])
+    finally:
+        engine.RvcEngine, rvc_helper.lower_priority, sys.stdin = saved
+    replies = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert code == 0
+    assert replies[0]["event"] == "ready"
+    assert calls[0] == "start"
+    assert calls[1] == ("plain.pth", "", str(tmp))
+    assert replies[1] == {"id": 1, "ok": True, "sr": 40000, "device": "cpu"}
+    assert replies[2] == {"id": 2, "ok": False, "code": "model", "message": "That character voice could not be read."}
+    assert replies[3]["ok"] is False and replies[3]["code"] == "oom"
+    assert replies[4]["ok"] is False and replies[4]["code"] == "unsafe"
+    assert replies[5]["ok"] is False and "/" not in replies[5]["message"] and "\\" not in replies[5]["message"]
+    assert replies[6] == {"id": 6, "ok": True}
+
+
 def _main() -> None:
     import tempfile
 
@@ -580,8 +769,11 @@ def _main() -> None:
         test_index_bounds(folder / "index")
         test_overlong_line_is_refused_and_resyncs(folder / "long")
         test_voice_lru_uses_mtime_ns(folder / "lru")
+        test_voice_lru_holds_three(folder / "lru-three")
         test_hubert_failure_is_cached(folder / "hubert")
         test_hubert_failure_cache_invalidates_on_file_change(folder / "hubert2")
+        test_engine_warmup(folder / "warm-engine")
+        test_warmup_op(folder / "warm-op")
     print("protocol checks passed")
 
 

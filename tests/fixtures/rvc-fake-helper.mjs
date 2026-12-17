@@ -31,6 +31,10 @@ input.on("line", (line) => {
     process.stdout.write(`${JSON.stringify({ id: msg.id, ok: false, code: "model", message: "That character voice could not be read." })}\n`);
     return;
   }
+  if (msg.op === "warmup") {
+    process.stdout.write(`${JSON.stringify({ id: msg.id, ok: true, sr: 40000, device: "cpu" })}\n`);
+    return;
+  }
   if (msg.op === "inspect") {
     process.stdout.write(`${JSON.stringify({ id: msg.id, ok: true, sr: 40000, version: "v2", f0: true, indexOk: true })}\n`);
     return;

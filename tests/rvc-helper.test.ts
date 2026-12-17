@@ -146,7 +146,9 @@ describe("character voice helper", () => {
       tmpDir: () => tmp,
       open: () => {
         opened += 1;
-        const session = new Scripted(opened <= 2 ? "hang" : "ok");
+        // The first two sessions warm and then stall converts; later ones
+        // answer again so the test can show the pause ending.
+        const session = new Scripted("hang", { hangOps: opened <= 2 ? ["convert"] : [] });
         sessions.push(session);
         return session;
       },
@@ -155,7 +157,12 @@ describe("character voice helper", () => {
     const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
     fs.writeFileSync(input, pcmWav(1600, 16000));
     const slow = { ...request(model, input, output, 0), timeoutMs: 20 };
+    // A warm voice's slow lines count. A cold one's do not (same test below).
+    await expect(helper.warmup(model, "")).resolves.toMatchObject({ ok: true });
     expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow", message: RVC_SLOW_NOTE });
+    // The stalled read dropped the session, models and all: warm again.
+    expect(helper.isWarmed(model)).toBe(false);
+    await expect(helper.warmup(model, "")).resolves.toMatchObject({ ok: true });
     expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow", message: RVC_SLOW_NOTE });
     expect(helper.bypassed()).toBe(true);
     expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow", message: RVC_BREAKER_NOTE });
@@ -165,6 +172,206 @@ describe("character voice helper", () => {
     expect(await helper.convert(slow)).toMatchObject({ ok: true });
     clock.advance(RVC_IDLE_MS + 1);
     expect(sessions.at(-1)?.closed).toBe(true);
+    helper.close();
+  });
+
+  it("warms each voice once per session and forgets them when the session drops", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "One.pth");
+    const other = path.join(voices, "Two.pth");
+    fs.writeFileSync(model, "voice");
+    fs.writeFileSync(other, "voice");
+    let now = 1_000;
+    const clock = new ManualClock(
+      () => now,
+      (value) => {
+        now = value;
+      },
+    );
+    const sessions: Scripted[] = [];
+    const helper = new RvcHelper({
+      now: () => now,
+      schedule: (ms, fn) => clock.schedule(ms, fn),
+      idleMs: 1_000,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        const session = new Scripted("ok");
+        sessions.push(session);
+        return session;
+      },
+    });
+    await expect(helper.warmup(model, "")).resolves.toMatchObject({ ok: true });
+    expect(helper.isWarmed(model)).toBe(true);
+    expect(sessions[0]?.payloads.map((item) => item.op)).toEqual(["warmup"]);
+    // A second trigger for a warm voice does not queue another warm-up.
+    await expect(helper.warmup(model, "")).resolves.toMatchObject({ ok: true });
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]?.payloads).toHaveLength(1);
+    // The engine keeps up to three voices loaded: a second voice warms on the same session.
+    await expect(helper.warmup(other, "")).resolves.toMatchObject({ ok: true });
+    expect(helper.isWarmed(other)).toBe(true);
+    expect(sessions[0]?.payloads.map((item) => item.op)).toEqual(["warmup", "warmup"]);
+    // A voice outside the folder is refused like an inspection is.
+    await expect(helper.warmup(path.join(dir, "outside.pth"), "")).resolves.toMatchObject({ ok: false, code: "model" });
+    // The idle stop drops the session, models and all: every voice is cold again.
+    clock.advance(1_001);
+    expect(sessions[0]?.closed).toBe(true);
+    expect(helper.isWarmed(model)).toBe(false);
+    expect(helper.isWarmed(other)).toBe(false);
+    await expect(helper.warmup(model, "")).resolves.toMatchObject({ ok: true });
+    expect(sessions).toHaveLength(2);
+    expect(sessions[1]?.payloads.map((item) => item.op)).toEqual(["warmup"]);
+    helper.close();
+  });
+
+  it("keeps cold misses off the breaker and lets warm misses trip it", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    let opened = 0;
+    const helper = new RvcHelper({
+      now: () => 5_000,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        opened += 1;
+        return new Scripted("hang", { hangOps: ["convert"] });
+      },
+    });
+    const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    const slow = { ...request(model, input, output, 0), timeoutMs: 20 };
+    // Cold: the models were never loaded, so two slow converts are not misses.
+    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow", message: RVC_SLOW_NOTE });
+    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow", message: RVC_SLOW_NOTE });
+    expect(helper.bypassed()).toBe(false);
+    expect(opened).toBe(2);
+    // Warm: the same slow convert counts, and its drop forgets the warm-up.
+    await expect(helper.warmup(model, "")).resolves.toMatchObject({ ok: true });
+    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow", message: RVC_SLOW_NOTE });
+    expect(helper.bypassed()).toBe(false);
+    expect(helper.isWarmed(model)).toBe(false);
+    await expect(helper.warmup(model, "")).resolves.toMatchObject({ ok: true });
+    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow", message: RVC_SLOW_NOTE });
+    expect(helper.bypassed()).toBe(true);
+    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow", message: RVC_BREAKER_NOTE });
+    expect(opened).toBe(4);
+    helper.close();
+  });
+
+  it("does not count a failed warm-up as a miss and retries it on the next trigger", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    const sessions: Scripted[] = [];
+    const helper = new RvcHelper({
+      now: () => 5_000,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        const session = new Scripted("hang", { hangOps: ["convert"], failWarmup: true });
+        sessions.push(session);
+        return session;
+      },
+    });
+    const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    const slow = { ...request(model, input, output, 0), timeoutMs: 20 };
+    await expect(helper.warmup(model, "")).resolves.toMatchObject({ ok: false, code: "model" });
+    expect(helper.isWarmed(model)).toBe(false);
+    // The failure is not remembered: the next trigger runs the warm-up again.
+    await expect(helper.warmup(model, "")).resolves.toMatchObject({ ok: false, code: "model" });
+    expect(sessions[0]?.payloads.map((item) => item.op)).toEqual(["warmup", "warmup"]);
+    // And the voice stays cold, so its slow lines never move the breaker.
+    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow", message: RVC_SLOW_NOTE });
+    expect(await helper.convert(slow)).toMatchObject({ ok: false, code: "slow", message: RVC_SLOW_NOTE });
+    expect(helper.bypassed()).toBe(false);
+    helper.close();
+  });
+
+  it("ignores a service-level missed budget for a voice that is not warm", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    const helper = new RvcHelper({
+      now: () => 5_000,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => new Scripted("ok"),
+    });
+    helper.missedBudget(model);
+    helper.missedBudget(model);
+    expect(helper.bypassed()).toBe(false);
+    await expect(helper.warmup(model, "")).resolves.toMatchObject({ ok: true });
+    helper.missedBudget(model);
+    expect(helper.bypassed()).toBe(false);
+    helper.missedBudget(model);
+    expect(helper.bypassed()).toBe(true);
+    helper.close();
+  });
+
+  it("keeps the session and its warmed voices through a breaker pause", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "One.pth");
+    const other = path.join(voices, "Two.pth");
+    fs.writeFileSync(model, "voice");
+    fs.writeFileSync(other, "voice");
+    let opened = 0;
+    const sessions: Scripted[] = [];
+    const helper = new RvcHelper({
+      now: () => 5_000,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        opened += 1;
+        const session = new Scripted("ok");
+        sessions.push(session);
+        return session;
+      },
+    });
+    const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    await expect(helper.warmup(model, "")).resolves.toMatchObject({ ok: true });
+    // A line whose inspection burns the budget reports its miss at the
+    // service layer; it never touches the helper's session.
+    helper.missedBudget(model);
+    helper.missedBudget(model);
+    expect(helper.bypassed()).toBe(true);
+    // The pause gates new conversions, not warmth: the loaded voice stays.
+    expect(helper.running()).toBe(true);
+    expect(helper.isWarmed(model)).toBe(true);
+    expect(await helper.convert(request(model, input, output, 0))).toMatchObject({ ok: false, code: "slow", message: RVC_BREAKER_NOTE });
+    expect(opened).toBe(1);
+    expect(helper.running()).toBe(true);
+    expect(helper.isWarmed(model)).toBe(true);
+    // A warm-up is not a line, so it still runs during the pause.
+    await expect(helper.warmup(other, "")).resolves.toMatchObject({ ok: true });
+    expect(helper.isWarmed(other)).toBe(true);
+    expect(sessions[0]?.payloads.map((item) => item.op)).toEqual(["warmup", "warmup"]);
     helper.close();
   });
 
@@ -193,6 +400,8 @@ describe("character voice helper", () => {
     fs.writeFileSync(input, pcmWav(1600, 16000));
     const inspected = await helper.inspect(model, "", 2_000);
     expect(inspected).toMatchObject({ ok: true, sr: 40000, version: "v2", f0: true });
+    await expect(helper.warmup(model, "")).resolves.toMatchObject({ ok: true });
+    expect(helper.isWarmed(model)).toBe(true);
     const converted = await helper.convert(request(model, input, output, 1));
     expect(converted).toMatchObject({ ok: true, device: "cpu" });
     expect(fs.existsSync(output)).toBe(true);
@@ -345,6 +554,7 @@ describe("character voice helper", () => {
       bypassed: () => false,
       missedBudget() {},
       inspect: async () => ({ ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true }),
+      warmup: async () => ({ ok: true as const }),
       convert: async (input: { input: string; output: string }) => {
         inputSeen = input.input;
         await gate;
@@ -411,6 +621,7 @@ describe("character voice helper", () => {
       missedBudget() {
         misses += 1;
       },
+      warmup: async () => ({ ok: true as const }),
       inspect: async (_model: string, _index: string, timeoutMs: number) => {
         timeouts.push(timeoutMs);
         now += timeoutMs;
@@ -436,6 +647,7 @@ describe("character voice helper", () => {
     const warmHelper = {
       bypassed: () => false,
       missedBudget() {},
+      warmup: async () => ({ ok: true as const }),
       inspect: async (_model: string, _index: string, timeoutMs: number) => {
         seen.push(timeoutMs);
         return { ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true };
@@ -461,6 +673,7 @@ describe("character voice helper", () => {
     const splitHelper = {
       bypassed: () => false,
       missedBudget() {},
+      warmup: async () => ({ ok: true as const }),
       inspect: async (_model: string, _index: string, timeoutMs: number) => {
         split.push(timeoutMs);
         splitNow += 9_000;
@@ -490,6 +703,7 @@ describe("character voice helper", () => {
     const helper = {
       bypassed: () => false,
       missedBudget() {},
+      warmup: async () => ({ ok: true as const }),
       inspect: async () => {
         calls += 1;
         await gate;
@@ -507,6 +721,48 @@ describe("character voice helper", () => {
     await second;
     expect(calls).toBe(1);
     made.registry.stop();
+  });
+
+  it("kicks the voice warm-up after a successful inspection, and only then", async () => {
+    const made = await freshService(tempDir(), "Narrator");
+    const calls: string[] = [];
+    const helper = {
+      bypassed: () => false,
+      missedBudget() {},
+      inspect: async () => ({ ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true }),
+      warmup: async (model: string, index: string) => {
+        calls.push(`${path.basename(model)}|${index ? path.basename(index) : ""}`);
+        return { ok: true as const };
+      },
+      convert: async () => ({ ok: true as const, ms: 1, sr: 40000, device: "cpu", fellBack: false }),
+    } as unknown as RvcHelper;
+    const service = new CharacterVoiceService(made.registry, helper, () => Date.now(), () => made.tmp);
+    await service.warmInspection("Narrator");
+    expect(calls).toEqual(["Narrator.pth|"]);
+    // The stored inspection is reused, and the warm-up is still kicked: a
+    // dropped session must re-warm before this voice's next line.
+    await service.warmInspection("Narrator");
+    expect(calls).toEqual(["Narrator.pth|", "Narrator.pth|"]);
+    made.registry.stop();
+
+    // A failed inspection kicks nothing: there is no point warming a voice
+    // the helper could not even describe.
+    const broken = await freshService(tempDir(), "Broken");
+    const refused: string[] = [];
+    const failing = {
+      bypassed: () => false,
+      missedBudget() {},
+      inspect: async () => ({ ok: false as const, code: "model" as const, message: "That character voice could not be read." }),
+      warmup: async () => {
+        refused.push("warmup");
+        return { ok: true as const };
+      },
+      convert: async () => ({ ok: true as const, ms: 1, sr: 40000, device: "cpu", fellBack: false }),
+    } as unknown as RvcHelper;
+    const failingService = new CharacterVoiceService(broken.registry, failing, () => Date.now(), () => broken.tmp);
+    await failingService.warmInspection("Broken");
+    expect(refused).toEqual([]);
+    broken.registry.stop();
   });
 
   it("does not trip the circuit breaker when inspections time out", async () => {
@@ -812,16 +1068,22 @@ describe("character voice helper", () => {
     spent.close();
   });
 
-  it("counts lines whose inspection burns the budget toward the breaker pause", async () => {
+  it("reports a burned line budget with the voice and skips a cold voice", async () => {
     const made = await freshService(tempDir(), "Narrator");
+    const model = path.join(path.dirname(made.tmp), "voices", "Narrator.pth");
     let misses = 0;
     let inspects = 0;
     let converts = 0;
+    // The helper's real rule: a service-level miss only counts for a voice
+    // that finished warm-up. Here `warm` stands in for the helper's session set.
+    let warm = false;
     const helper = {
       bypassed: () => misses >= 2,
-      missedBudget() {
+      missedBudget(voice?: string) {
+        if (voice !== model || !warm) return;
         misses += 1;
       },
+      warmup: async () => ({ ok: true as const }),
       inspect: async () => {
         inspects += 1;
         return { ok: false as const, code: "slow" as const, message: RVC_SLOW_NOTE };
@@ -833,13 +1095,22 @@ describe("character voice helper", () => {
     } as unknown as RvcHelper;
     const service = new CharacterVoiceService(made.registry, helper, () => Date.now(), () => made.tmp);
     const wav = pcmWav(16000, 16000);
+    // Cold: a line whose inspection burns the budget is reported with the
+    // voice, and the helper ignores it, so the breaker stays shut.
     await expect(service.convert(wav, "Narrator", 0)).resolves.toMatchObject({ ok: false, code: "slow" });
+    await expect(service.convert(wav, "Narrator", 0)).resolves.toMatchObject({ ok: false, code: "slow" });
+    await expect(service.convert(wav, "Narrator", 0)).resolves.toMatchObject({ ok: false, code: "slow" });
+    expect(inspects).toBe(3);
+    expect(misses).toBe(0);
+    // Warm: the same lines now count, and two of them open the pause.
+    warm = true;
+    await expect(service.convert(wav, "Narrator", 0)).resolves.toMatchObject({ ok: false, code: "slow" });
+    expect(misses).toBe(1);
     await expect(service.convert(wav, "Narrator", 0)).resolves.toMatchObject({ ok: false, code: "slow" });
     expect(misses).toBe(2);
-    // After two such lines the breaker is open: the next line falls back
-    // at once, without another inspection spawn.
+    // After the pause opens: the next line falls back at once, no inspection.
     await expect(service.convert(wav, "Narrator", 0)).resolves.toMatchObject({ ok: false, code: "slow", message: RVC_BREAKER_NOTE });
-    expect(inspects).toBe(2);
+    expect(inspects).toBe(5);
     expect(converts).toBe(0);
     made.registry.stop();
   });
@@ -857,6 +1128,7 @@ describe("character voice helper", () => {
     const helper = {
       bypassed: () => false,
       missedBudget() {},
+      warmup: async () => ({ ok: true as const }),
       inspect: async () => ({ ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true }),
       convert: async () => ({ ok: true as const, ms: 1, sr: 40000, device: "cpu", fellBack: false }),
     } as unknown as RvcHelper;
@@ -896,6 +1168,8 @@ describe("character voice helper", () => {
     expect(safe.status, `${safe.stdout}\n${safe.stderr}`).toBe(0);
     const protocol = spawnSync("python3", ["helper/rvc/tests/test_protocol.py"], { encoding: "utf8" });
     expect(protocol.status, `${protocol.stdout}\n${protocol.stderr}`).toBe(0);
+    const configs = spawnSync("python3", ["helper/rvc/tests/test_rmvpe_configs.py"], { encoding: "utf8" });
+    expect(configs.status, `${configs.stdout}\n${configs.stderr}`).toBe(0);
   });
 });
 
@@ -905,12 +1179,20 @@ class Scripted implements RvcSession {
   exited = false;
   closed = false;
   hold = false;
-  readonly payloads: Array<{ op?: string; pitch?: number; indexRate?: number; index?: string; budgetMs?: number }> = [];
+  readonly payloads: Array<{ op?: string; model?: string; pitch?: number; indexRate?: number; index?: string; budgetMs?: number }> = [];
   private lines: string[] = [];
   private waiters: Array<(line: string | null) => void> = [];
   private held: string | null = null;
 
-  constructor(private readonly mode: "ok" | "die" | "hang" | "dead") {
+  /**
+   * `hangOps` narrows a "hang" session to those ops so one session can answer
+   * a warm-up and still stall a convert. `failWarmup` answers a warm-up with
+   * the model failure, the way a broken checkpoint would.
+   */
+  constructor(
+    private readonly mode: "ok" | "die" | "hang" | "dead",
+    private readonly opts: { hangOps?: readonly string[]; failWarmup?: boolean } = {},
+  ) {
     if (mode === "dead") {
       this.exited = true;
       return;
@@ -919,14 +1201,18 @@ class Scripted implements RvcSession {
   }
 
   write(line: string): void {
-    const msg = JSON.parse(line) as { id?: number; op?: string; pitch?: number; indexRate?: number; index?: string; output?: string; budgetMs?: number };
-    this.payloads.push({ op: msg.op, pitch: msg.pitch, indexRate: msg.indexRate, index: msg.index, budgetMs: msg.budgetMs });
+    const msg = JSON.parse(line) as { id?: number; op?: string; model?: string; pitch?: number; indexRate?: number; index?: string; output?: string; budgetMs?: number };
+    this.payloads.push({ op: msg.op, model: msg.model, pitch: msg.pitch, indexRate: msg.indexRate, index: msg.index, budgetMs: msg.budgetMs });
     if (this.mode === "die") {
       this.exited = true;
       this.push(null);
       return;
     }
-    if (this.mode === "hang") return;
+    if (this.mode === "hang" && (!this.opts.hangOps || this.opts.hangOps.includes(msg.op ?? ""))) return;
+    if (msg.op === "warmup" && this.opts.failWarmup) {
+      this.push(JSON.stringify({ id: msg.id, ok: false, code: "model", message: "That character voice could not be read." }));
+      return;
+    }
     if (msg.output) fs.writeFileSync(msg.output, pcmWav(800, 40000));
     const body =
       msg.op === "inspect"
