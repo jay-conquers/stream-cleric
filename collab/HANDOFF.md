@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-16 — Muse — v0.33.0 released; publish-job manifest bug found and fixed (PR #338)
+
+- Release: bump commit `71a2a1b` (the 8 release files), tag `v0.33.0`. First release run 49993256517: gate, appimage, windows, and macos all passed — the DMG was built on runner **jays-macbook-air** — but **publish failed** at the hash check with `latest.yml could not be read.`
+- Root cause: `scripts/prepare-release.mjs` `verifyManifest()` wrapped the manifest file read and `await import("js-yaml")` in a single try/catch. The publish job installs no dependencies by design (nothing a dependency ships may execute next to the publishing credential), and js-yaml is only a transitive dependency present after `npm ci`, so the import always failed in the publish job even though the manifest was present and valid. Proven by reproduction in a node_modules-free directory against the real artifacts of run 49993256517: pre-fix script fails with the exact publish error, fixed script passes and the written SHA256SUMS.txt verifies.
+- Fix: PR #338 (branch `claude/fix-prepare-release-manifest`, merged as `4ab66a8`): prepare-release.mjs now parses the flat electron-builder manifest format by hand, read and parse failures report distinctly, and every previous check (version, file list, bare-filename urls, SHA-512, size, path) keeps its semantics. The publish job stays dependency-free — no install step added. Gates on the branch: typecheck x2 clean, lint 134 warnings / 0 errors, tests 1,572 passed / 8 skipped. PR CI: the windows check leg flaked once on the rvc-helper timing-budget test (documented family) and passed on rerun.
+- Tag move: `v0.33.0` deleted at `71a2a1b` and recreated at `4ab66a8` (nothing had published under it). Second release run 49997167415: all five jobs succeeded, publish included; the macos job ran on `jays-macbook-air`. Release: https://github.com/jay-conquers/stream-cleric/releases/tag/v0.33.0 — assets: StreamCleric-0.33.0.AppImage, StreamCleric-0.33.0-win-x64.exe, StreamCleric-0.33.0-mac-arm64.dmg, latest.yml, latest-linux.yml, SHA256SUMS.txt (no latest-mac.yml, by design).
+- README downloads commit `dad9478` points the download table at v0.33.0.
+- Jay's waiver: the Arch PC voice-engine install test was waived for this release only, by Jay's explicit decision on 2026-12-16. That test is still owed before the next release.
+- Not to undo: keep the publish job dependency-free; do not reintroduce a YAML library (or any dependency) into prepare-release.mjs's manifest path.
+
+---
+
 ## 2026-12-16 — Muse — Mac runner Python 3.12 fix applied; macOS check leg green
 
 - Follow-up from the PR #337 entry below, now closed: installed user-level CPython 3.12.16 (python-build-standalone 20261215) at `~/python3.12` on the MacBook; `~/actions-runner/.path` is now `/Users/jaredmooring/python3.12/bin:/usr/bin:/bin:/usr/sbin:/sbin`; runner service restarted and verified online.
