@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { RvcHelper, type RvcSession } from "../src/main/tts/rvc-helper";
 import { rvcPythonRelative } from "../src/main/tts/rvc-installed";
 import { extractPythonArchive, RvcRuntime, type RvcCommand, type RvcSpawn } from "../src/main/tts/rvc-runtime";
-import { downloadExact } from "../src/main/tts/rvc-install-support";
+import { DISK_FULL_COPY, downloadExact } from "../src/main/tts/rvc-install-support";
 import { TtsView } from "../src/renderer/components/TtsView";
 import {
   RVC_BASE_MODEL_LICENSE_TODO,
@@ -233,6 +233,29 @@ describe("character voice runtime install", () => {
     expect(refused.ok).toBe(false);
     if (!refused.ok) expect(refused.error).toMatch(/do not match/);
     expect(fs.readFileSync(path.join(fixture.root, "rvc", "base-models", "hubert", "model.bin")).equals(fixture.weights)).toBe(true);
+  });
+
+  it("refuses to copy base models when the engine volume is short on space", async () => {
+    const fixture = makeFixture();
+    let free: number | null = 5_000_000_000;
+    const runtime = new RvcRuntime({
+      ...optionsFor(fixture, path.join(fixture.root, "voices")),
+      freeBytes: () => free,
+    });
+    expect(await runtime.install("skip")).toEqual({ ok: true });
+    const folder = path.join(fixture.root, "already");
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, "model.bin"), fixture.weights);
+    // One byte short of the models' pinned size: nothing may be copied.
+    free = fixture.base.bytes - 1;
+    expect(await runtime.acceptBaseModels(folder)).toEqual({ ok: false, error: DISK_FULL_COPY });
+    expect(fs.existsSync(path.join(fixture.root, "rvc", "base-models.partial"))).toBe(false);
+    expect(fs.existsSync(path.join(fixture.root, "rvc", "base-models"))).toBe(false);
+    expect(runtime.view().baseModels).toBe("missing");
+    // An unknown free-space answer must not block the copy.
+    free = null;
+    expect(await runtime.acceptBaseModels(folder)).toEqual({ ok: true });
+    expect(runtime.view().baseModels).toBe("ready");
   });
 
   it("refuses to remove the engine when that would touch the voices folder", async () => {

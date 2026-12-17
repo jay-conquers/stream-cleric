@@ -252,6 +252,7 @@ function readKfdNodes(): string[] {
 }
 
 export const DISK_FULL = "The disk is full. Nothing was installed.";
+export const DISK_FULL_COPY = "The disk is full. Nothing was copied.";
 const OFFLINE = "Could not download the voice engine. Check the connection and try again. Nothing was installed.";
 const CHECKSUM = "The download did not match the pinned checksum. Nothing was installed.";
 const OVERSIZE = "The download was larger than its pinned size. Nothing was installed.";
