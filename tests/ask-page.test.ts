@@ -500,4 +500,74 @@ describe("Ask page", () => {
     });
     expect(hidden.querySelector("[data-testid='ask-character-voices']")).toBeNull();
   });
+
+  it("collapses the character voice catalog without loading it again when reopened", async () => {
+    const empty: TtsPanel = {
+      baseUrl: "http://127.0.0.1:17761",
+      ok: true,
+      error: "",
+      state: null,
+      shortcuts: { enabled: false, supported: true, detail: "" },
+      mode: "builtin",
+      builtin: DEFAULT_BUILTIN_TTS,
+      speakers: [],
+      library: { phase: "idle", received: 0, total: 0, message: "", installed: [] },
+      catalog: [],
+      characters: { folder: "", runtime: { phase: "idle", message: "", device: "", sizeMb: 0 }, voices: [], lastNote: "" },
+    };
+    let speech = empty;
+    let catalogLoads = 0;
+    window.streamCleric = {
+      askScreen: async () => viewOf(newAskProfile("ask")),
+      ttsState: async () => speech,
+      ttsLibrary: async (op: string) => {
+        if (op === "catalog") {
+          catalogLoads += 1;
+          speech = {
+            ...speech,
+            catalog: [{
+              id: "en-amy",
+              name: "Amy",
+              language: "en_US",
+              languageName: "English",
+              quality: "medium",
+              speakers: ["amy"],
+            }],
+          };
+        }
+        return speech;
+      },
+    } as unknown as StreamClericApi;
+
+    const page = await render();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-edit-jeeves']")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const toggle = (): HTMLButtonElement | undefined =>
+      [...page.querySelectorAll("button")].find((button) => button.textContent === "Show voices" || button.textContent === "Hide voices");
+
+    expect(toggle()?.textContent).toBe("Show voices");
+    expect(page.textContent).not.toContain("Amy");
+
+    await act(async () => {
+      toggle()?.click();
+    });
+    expect(catalogLoads).toBe(1);
+    expect(toggle()?.textContent).toBe("Hide voices");
+    expect(page.textContent).toContain("Amy");
+
+    await act(async () => {
+      toggle()?.click();
+    });
+    expect(toggle()?.textContent).toBe("Show voices");
+    expect(page.textContent).not.toContain("Amy");
+
+    await act(async () => {
+      toggle()?.click();
+    });
+    expect(catalogLoads).toBe(1);
+    expect(toggle()?.textContent).toBe("Hide voices");
+    expect(page.textContent).toContain("Amy");
+  });
 });

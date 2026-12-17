@@ -1095,6 +1095,7 @@ function CharacterVoice({
   const [query, setQuery] = useState("");
   const [language, setLanguage] = useState("");
   const [quality, setQuality] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const [picked, setPicked] = useState<{ id: string; path: string } | null>(null);
   const catalog = speech?.catalog ?? [];
   const { languages, qualities } = voiceCatalogFacets(catalog);
@@ -1126,9 +1127,20 @@ function CharacterVoice({
         </select>
       </label>
       <div className="form-actions">
-        <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => library("catalog"))}>Show voices</button>
+        <button
+          type="button"
+          className="ghost"
+          disabled={busy}
+          onClick={() => {
+            const next = !expanded;
+            setExpanded(next);
+            if (next && catalog.length === 0) void run(() => library("catalog"));
+          }}
+        >
+          {expanded ? "Hide voices" : "Show voices"}
+        </button>
       </div>
-      {catalog.length > 0 && (
+      {expanded && catalog.length > 0 && (
         <>
           <div className="custom-offset">
             <label>Search<input value={query} onChange={(event) => setQuery(event.target.value)} /></label>
