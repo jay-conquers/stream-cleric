@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-17 — Muse — In-view banners no longer collapse the active view (PR #348) — code by DeepSeek Flash via OpenCode
+
+- PR #348 (branch `fix/shell-banner-layout`, merged as `a144bbc`): fixes #347 — the shell's banner layout rule in `src/renderer/styles.css` used a descendant `:has(.banner)`, so any in-view banner (e.g. the YouTube bot-login banner in Settings → Accounts) flipped `.shell` into its three-row banner layout and demoted the active view's section into the `auto` row; `.settings` (size containment via `container-type: size`) collapsed to 0px and the view vanished (CDP-measured against the live app: clientHeight 0 / scrollHeight 5504, DOM complete, no JS errors). The rule is now child-scoped (`:has(> .banner)`); the two banners the three-row mode exists for (App.tsx YouTube reconnect + chat setup) were verified as direct children of `.shell` before the change.
+- Regression test: "scopes the shell banner layout rule to direct-child banners" in `tests/desk-layout.test.ts`, verified failing against the old CSS.
+- Provenance: OpenCode pilot — diff written by DeepSeek V4.1 Flash via OpenCode on the MacBook ($0.0091 of Ollama Cloud pool across two runs; the first run was cut off by an SSH/Tailscale drop and resumed detached); Muse wrote the brief and audited every line.
+- Verification: gates on the branch — typecheck ×2 clean, lint 134 warnings / 0 errors, full tests 1,585 passed with the only failure the documented widget-registry browser flake (passed on rerun, 14/14). PR CI run 50115191961: all 7 jobs green.
+- Ships in v0.33.2 — see the release entry. The YouTube bot-account connect flow that this unblocks still needs its in-app retest with Jay.
+
 ## 2026-12-17 — Muse — v0.33.1 released: the #342/#340/#343 fix wave ships
 
 - Release v0.33.1 (bump commit `80475a9`, tag `v0.33.1`; release run 50082292831 — gate, appimage, windows, macos, publish all green; the macos job ran on the `jays-macbook-air` runner). Assets: `StreamCleric-0.33.1.AppImage`, `StreamCleric-0.33.1-win-x64.exe`, `StreamCleric-0.33.1-mac-arm64.dmg`, `latest.yml`, `latest-linux.yml`, `SHA256SUMS.txt` (no `latest-mac.yml`, by design). README downloads pointed at v0.33.1 in `c46efbe`.
