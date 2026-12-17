@@ -896,6 +896,8 @@ describe("character voice helper", () => {
     expect(safe.status, `${safe.stdout}\n${safe.stderr}`).toBe(0);
     const protocol = spawnSync("python3", ["helper/rvc/tests/test_protocol.py"], { encoding: "utf8" });
     expect(protocol.status, `${protocol.stdout}\n${protocol.stderr}`).toBe(0);
+    const configs = spawnSync("python3", ["helper/rvc/tests/test_rmvpe_configs.py"], { encoding: "utf8" });
+    expect(configs.status, `${configs.stdout}\n${configs.stderr}`).toBe(0);
   });
 });
 

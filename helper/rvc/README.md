@@ -41,8 +41,9 @@ The fake helper and these checks run under `npm test`:
 ```bash
 python3 helper/rvc/tests/test_safe_load.py
 python3 helper/rvc/tests/test_protocol.py
+python3 helper/rvc/tests/test_rmvpe_configs.py
 ```
 
-`pytest helper/rvc/tests` collects the same functions. Neither test imports torch.
+`pytest helper/rvc/tests` collects the same functions. No test here requires a real torch install.
 
 `--protocol-only` answers the protocol without the inference code. The app does not pass that flag.
