@@ -12,6 +12,23 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-17 — Muse — v0.33.4 released: GPU character-voice conversion works
+
+- Release v0.33.4 (bump commit `e9b1856`, tag `v0.33.4`; release run 50150039673 — gate, appimage, windows, macos, publish all green with no reruns; the macos job ran on the `jays-macbook-air` runner). Assets: `StreamCleric-0.33.4.AppImage`, `StreamCleric-0.33.4-win-x64.exe`, `StreamCleric-0.33.4-mac-arm64.dmg`, `latest.yml`, `latest-linux.yml`, `SHA256SUMS.txt` (no `latest-mac.yml`, by design). README downloads pointed at v0.33.4 in `7cd55a7`.
+- Contents: exactly PR #353 — the vendored RVC slice gains the `configs` device/dtype selection module, so RMVPE construction on GPU devices stops dying on `ModuleNotFoundError` (issue #352, closed by the PR).
+- Gates before tagging, on the bump tree: `prepare-release --check-tag v0.33.4` ✓, `signing-plan --check` ✓, typecheck ×2 clean, lint 134 warnings / 0 errors, full tests 1,597 passed / 0 failed.
+- What's next: Jay's GPU Hear-it test on v0.33.4 with the original ZIP64 SSNAKE.pth on his ROCm PC — the first real-hardware GPU conversion proof for the character-voice feature.
+- Not to undo: nothing in this release changes behaviour beyond the vendored-slice completion.
+
+## 2026-12-17 — Muse — Vendored configs module completes the RVC slice; the RMVPE GPU path loads (PR #353) — code by DeepSeek Flash via OpenCode
+
+- PR #353 (branch `fix/rmvpe-configs-vendor`, merged as `ab08f44`): fixes #352 — `infer/rmvpe.py` imports `configs.config` on its None-device and cuda-device branches, but the vendored slice never included the `configs/` package, so every GPU conversion (the engine maps ROCm to `cuda:0`) failed with `ModuleNotFoundError`, wrapped as "That character voice could not be read." The slice now carries the device/dtype selection parts of upstream `configs/config.py` from the same pinned commit `81eed5e8`: `get_device_dtype_sm` verbatim, the module-level `infer_device`/`infer_dtype` selection with the DirectML fallback, and the `configure_cuda_graph(infer_device)` call against the already-vendored `tools/cuda_graph.py`. The training/WebUI-only `Config` class, `get_training_dtype`, and the JSON model configs were not vendored — nothing in the slice references them. `configs/__init__.py` was added because the slice uses regular packages; upstream ships `configs` as a namespace package.
+- New tests: `helper/rvc/tests/test_rmvpe_configs.py` — fake-torch checks performing both of rmvpe.py's import statements and the upstream GPU rules (SM 9.0 / 16 GiB → cuda:0/fp16; SM 6.1 → cuda/fp32; SM 5.0 → cpu fallback). Verified failing on the pre-fix tree with `ModuleNotFoundError: No module named 'configs'` and passing with the fix. Wired into `tests/rvc-helper.test.ts` alongside the other two helper Python checks.
+- Provenance: OpenCode wave — diff written by DeepSeek V4.1 Flash via OpenCode on the MacBook ($0.0236 of Ollama Cloud pool, one run, no send-backs); Muse wrote the brief and audited every line.
+- Verification: gates on the branch — typecheck ×2 clean, lint 134 warnings / 0 errors, full tests 1,597 passed / 0 failed; all three helper Python checks green standalone. PR CI run 50148462940: all 7 jobs green.
+- Ships in v0.33.4 — see the release entry above.
+- Not to undo: `infer/rmvpe.py` and `engine.py` were deliberately left untouched — the fix completes the vendored slice rather than patching around the import, and the device/dtype decisions are upstream's. Do not "simplify" them.
+
 ## 2026-12-17 — Muse — v0.33.3 released: ZIP64 character-voice models load
 
 - Release v0.33.3 (bump commit `1b8e19b`, tag `v0.33.3`; release run 50129166183 — gate, appimage, windows, macos, publish all green with no reruns; the macos job ran on the `jays-macbook-air` runner). Assets: `StreamCleric-0.33.3.AppImage`, `StreamCleric-0.33.3-win-x64.exe`, `StreamCleric-0.33.3-mac-arm64.dmg`, `latest.yml`, `latest-linux.yml`, `SHA256SUMS.txt` (no `latest-mac.yml`, by design). README downloads pointed at v0.33.3 in `84aa712`.
