@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-17 — Muse — YouTube bot binding can no longer be overwritten by a racing token refresh (PR #357) — code by DeepSeek Flash via OpenCode
+
+- PR #357 (branch `fix/youtube-bot-refresh-identity`, merged as `c949dc8`): fixes #355 — `YoutubeDesk.freshToken()` picked its save destination by comparing the pre-refresh record against the current desk record after Google answered, with no in-flight dedupe. Concurrent refreshes at app relaunch raced, and the loser wrote the channel account's refreshed record over `bot-youtube-tokens.json`, silently rebinding the bot slot to the channel's identity (observed live 2026-12-17, both files rewritten in the same second at startup; the bot file held the channel identity).
+- Fix: the desk captures the token source (desk record vs bot-file fallback) before the refresh and writes back only to that slot; overlapping calls for a slot share one in-flight refresh. Refresh saves in both the desk and `BotState` verify the record's channelId against the destination slot's stored channelId and refuse on mismatch — binding kept, mismatched token unused, visible reconnect error (new `identity` auth kind in `youtube-oauth.ts`, surfaced via the desk's reconnect state and the bot's YouTube note). `BotState.saveYoutubeSession` takes the source captured at refresh start, so an account-mode flip mid-refresh can't cross-save either. `YoutubeDesk.state()` reports `YOUTUBE_SAME_CHANNEL_WARNING` when the channel and bot slots hold the same channel.
+- Gates: typecheck ×2 clean, lint 134 warnings / 0 errors, full tests 1,605 passed / 0 failed (8 new tests across desk-refresh, bot-service, account-desk-service). PR CI run 50159762849: all 7 jobs green, no reruns.
+- What's next: no release in this wave — the fix rides the next release Jay approves. The live proof is Jay's next token refresh with the bot connected as Stream Cleric (a scheduled binding re-check was already watching for a recurrence).
+- Not to undo: login and import saves intentionally remain able to bind a new channel — only refresh-driven saves are identity-checked. The desk's send-as-bot fallback (no desk login) is preserved, and its refresh still writes back to the bot file with the bot's identity.
+
 ## 2026-12-17 — Muse — v0.33.4 released: GPU character-voice conversion works
 
 - Release v0.33.4 (bump commit `e9b1856`, tag `v0.33.4`; release run 50150039673 — gate, appimage, windows, macos, publish all green with no reruns; the macos job ran on the `jays-macbook-air` runner). Assets: `StreamCleric-0.33.4.AppImage`, `StreamCleric-0.33.4-win-x64.exe`, `StreamCleric-0.33.4-mac-arm64.dmg`, `latest.yml`, `latest-linux.yml`, `SHA256SUMS.txt` (no `latest-mac.yml`, by design). README downloads pointed at v0.33.4 in `7cd55a7`.
