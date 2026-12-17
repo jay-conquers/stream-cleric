@@ -14,9 +14,9 @@ is entitled to assume it didn't happen.
 
 ## 2026-12-16 — Muse — Mac runner Python 3.12 fix applied; macOS check leg green
 
-- Follow-up from the PR #337 entry below, now closed: installed user-level CPython 3.12.16 (python-build-standalone 20261215) at  on the MacBook;  is now ; runner service restarted and verified online.
-- Verification: re-ran failed jobs of AppImage run 49989796240 on main — full run green; macOS check leg (job 154092847201) passed all 209 test files / 1,578 tests, including  (23 tests), with no  TypeError in the log.
-- Not to undo: keep the python3.12 bin dir first in the runner ; the Mac’s system python3 (3.9) cannot run .
+- Follow-up from the PR #337 entry below, now closed: installed user-level CPython 3.12.16 (python-build-standalone 20261215) at `~/python3.12` on the MacBook; `~/actions-runner/.path` is now `/Users/jaredmooring/python3.12/bin:/usr/bin:/bin:/usr/sbin:/sbin`; runner service restarted and verified online.
+- Verification: re-ran failed jobs of AppImage run 49989796240 on main — full run green; macOS check leg (job 154092847201) passed all 209 test files / 1,578 tests, including `tests/rvc-helper.test.ts` (23 tests), with no `str | None` TypeError in the log.
+- Not to undo: keep the python3.12 bin dir first in the runner `.path`; the Mac’s system python3 (3.9) cannot run `helper/rvc`.
 
 ## 2026-12-16 — Muse — macOS CI + DMG builds moved to Jay's MacBook Air self-hosted runner (PR #337, merged)
 
