@@ -221,7 +221,7 @@ describe("release workflow", () => {
     expect(dottedFlagSteps(jobBody(release, "gate"))).toEqual([]);
     expect(dottedFlagSteps(jobBody(release, "publish"))).toEqual([]);
     expect(jobBody(release, "appimage")).toContain("runs-on: ubuntu-latest");
-    expect(jobBody(release, "macos")).toContain("runs-on: macos-latest");
+    expect(jobBody(release, "macos")).toContain("runs-on: [self-hosted, macOS, ARM64, macbook-ci]");
     expect(release.match(/contents: write/g)).toEqual(["contents: write"]);
     expect(release.match(/GH_TOKEN/g)).toEqual(["GH_TOKEN"]);
     expect(release).toContain("GH_TOKEN: ${{ github.token }}");

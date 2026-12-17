@@ -135,7 +135,8 @@ jobs:
   macos:
     needs: gate
     if: ${{ needs.gate.outputs.version != '' }}
-    runs-on: macos-latest
+    # Self-hosted on Jay's MacBook Air (label macbook-ci), same as CI.
+    runs-on: [self-hosted, macOS, ARM64, macbook-ci]
     permissions:
       contents: read
       actions: write

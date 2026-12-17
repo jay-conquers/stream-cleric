@@ -132,7 +132,10 @@ describe("packaging scripts", () => {
     const workflow = readFileSync(path.join(root, ".github/workflows/appimage.yml"), "utf8");
     expect(pkg.scripts["typecheck:packages"]).toBe("tsc --noEmit -p tsconfig.packages.json");
     expect(workflow).toContain("npm run typecheck:packages");
-    expect(workflow).toContain("os: [ubuntu-latest, windows-latest, macos-latest]");
+    expect(workflow).toContain("- os: ubuntu-latest");
+    expect(workflow).toContain("- os: windows-latest");
+    expect(workflow).toContain("- os: macos-latest");
+    expect(workflow).toContain("runs-on: ${{ matrix.runs-on }}");
     expect(workflow).toContain("name: StreamCleric-AppImage");
     expect(workflow).toContain("./scripts/build-appimage.sh");
     expect(workflow).toContain("runs-on: windows-latest");
@@ -141,7 +144,7 @@ describe("packaging scripts", () => {
       "npx electron-builder --win nsis --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric",
     );
     expect(workflow).toContain("name: StreamCleric-Windows-NSIS");
-    expect(workflow).toContain("runs-on: macos-latest");
+    expect(workflow).toContain("runs-on: [self-hosted, macOS, ARM64, macbook-ci]");
     expect(workflow).toContain(
       "npx electron-builder --mac dmg --publish never -c.publish.provider=github -c.publish.owner=jay-conquers -c.publish.repo=stream-cleric",
     );
