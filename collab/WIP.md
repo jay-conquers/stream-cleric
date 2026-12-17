@@ -15,7 +15,6 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse | ci/macbook-self-hosted-macos | .github/workflows/appimage.yml, .github/workflows/release.yml, tests/desktop-platform.test.ts, tests/release-workflow.test.ts | Move macOS CI + DMG jobs onto the self-hosted runner on Jay's MacBook Air (jays-macbook-air, label macbook-ci) | 2026-12-16 |
 | Muse | claude/audit-notices-hype-scopes | src/main/twitch/notices.ts, src/shared/stream-event.ts, src/shared/hype-train.ts, src/shared/scopes.ts, tests/eventsub-sockets.test.ts, tests/event-alerts.test.ts | Hardening audit fixes 01-M1/M4/L5 + 02-M2: seed Hype Train record from progress payloads, clear hype on channel retarget, include allTimeHigh in hype dedup key, gate warning/unban EventSub topics per-scope | 2026-12-15 |
 | Muse | claude/audit-chat-settings-baseline | src/renderer/components/ChatSettingsPanel.tsx, tests/unsaved-changes.test.ts | Audit 02-M3: diff chat-settings saves against the edit baseline (not the live read-back) + keep NaN out of the patch (04-area note) with field-level errors | 2026-12-15 |
 | Muse | claude/audit-alerts-integrity | src/renderer/components/EventAlertsView.tsx, src/shared/alerts.ts, tests/unsaved-changes.test.ts, tests/event-alerts.test.ts | Audit fixes 04-M5 (alert Enabled toggle must not commit other drafts) and 03-L5 (gift grouping keyed by platform + user) | 2026-12-15 |

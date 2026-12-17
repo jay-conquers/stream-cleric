@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-16 — Muse — macOS CI + DMG builds moved to Jay's MacBook Air self-hosted runner (PR #337, merged)
+
+- Runner: actions/runner v2.339.1 installed at `~/actions-runner` on Jay's MacBook Air (M1), registered as repo runner **jays-macbook-air**, labels [self-hosted, macOS, ARM64, macbook-ci], running as a launchd user service, verified online. Security: repo fork-PR contributor approval set to `all_external_contributors` via the REST API, so outside contributors' workflow runs need maintainer approval before they can execute on the Mac.
+- PR #337 (branch `ci/macbook-self-hosted-macos`, merged as `688f20f`): appimage.yml's check matrix is now include-style (os name + runs-on per leg); the macOS leg and the macOS DMG jobs in appimage.yml **and** release.yml run on `[self-hosted, macOS, ARM64, macbook-ci]`. `matrix.os` values are unchanged, so job names and the lint/coverage conditions behave as before. Workflow-pinning tests updated (desktop-platform, release-workflow). Local gates: typecheck ×2 clean, lint 134 warnings / 0 errors, full tests 1,570 passed / 8 skipped.
+- Proof: PR run 49987413201 and post-merge main run 49988451803 both executed the `macOS DMG` job on runner `jays-macbook-air` → success, artifact `StreamCleric-macOS-DMG` (~124 MB) uploaded both times.
+- Known follow-up (do not re-diagnose): the macOS check leg currently fails one test — `tests/rvc-helper.test.ts` "does not wire the helper into speech or the page" — because the Mac's system `python3` is 3.9 and `helper/rvc` uses `str | None` (needs ≥3.10; the project targets Python 3.12). Fix: install a user-level Python 3.12 on the Mac, put its bin dir in `~/actions-runner/.path`, restart the runner service. Not yet applied — SSH to the Mac over the Tailscale proxy was unreachable for the second half of the evening (the runner itself stayed online and kept taking jobs). The widget-registry browser test also flaked once on the Mac (the documented CONTEXT.md flake, waived per standing rule).
+- Not to undo: don't move macOS jobs back to `macos-latest`. If the Mac is offline (travel/unplugged), the macOS legs queue until it returns — that is by design.
+
 ## 2026-12-15 — Muse — Audit fixes: Hype Train record seeding, hype clear on retarget, per-scope mod topic gating (PR, not merged)
 
 - Branch `claude/audit-notices-hype-scopes`, from main at `b976608`. Fixes hardening-audit findings 01-M1, 01-M4, 01-L5, 02-M2. Not merged. Jay merges.
