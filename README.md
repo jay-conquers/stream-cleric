@@ -6,14 +6,14 @@ Kick chat arrives through a relay you run. Hosted Kick is not available yet.
 
 ## Downloads
 
-[v0.33.4](https://github.com/jay-conquers/stream-cleric/releases/tag/v0.33.4) is the current public release. Installers are named `StreamCleric-<version>`.
+[v0.33.5](https://github.com/jay-conquers/stream-cleric/releases/tag/v0.33.5) is the current public release. Installers are named `StreamCleric-<version>`.
 
 | Platform | File |
 |---|---|
-| Linux x64 | [StreamCleric-0.33.4.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.4/StreamCleric-0.33.4.AppImage) |
-| Windows x64 (NSIS) | [StreamCleric-0.33.4-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.4/StreamCleric-0.33.4-win-x64.exe) |
-| macOS Apple Silicon (arm64) | [StreamCleric-0.33.4-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.4/StreamCleric-0.33.4-mac-arm64.dmg) |
-| Checksums | [SHA256SUMS.txt](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.4/SHA256SUMS.txt) |
+| Linux x64 | [StreamCleric-0.33.5.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.5/StreamCleric-0.33.5.AppImage) |
+| Windows x64 (NSIS) | [StreamCleric-0.33.5-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.5/StreamCleric-0.33.5-win-x64.exe) |
+| macOS Apple Silicon (arm64) | [StreamCleric-0.33.5-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.5/StreamCleric-0.33.5-mac-arm64.dmg) |
+| Checksums | [SHA256SUMS.txt](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.5/SHA256SUMS.txt) |
 
 macOS is Apple Silicon only. An Intel Mac build is not produced.
 
