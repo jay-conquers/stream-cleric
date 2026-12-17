@@ -7,7 +7,9 @@ import type { SettingsPatch } from "../src/shared/api";
 import type { BotSnapshot } from "../src/shared/bot-snapshot";
 import type { AuthState, ConnectionStatus, Settings } from "../src/shared/types";
 import type { YoutubeDeskState } from "../src/shared/youtube/desk-state";
-import { tempDir } from "./helpers/tmp";
+import { youtubeDesk, YOUTUBE_SAME_CHANNEL_WARNING } from "../src/main/youtube/desk";
+import { YOUTUBE_OAUTH_SCOPE } from "../src/shared/platform/youtube-oauth";
+import { tempDir, writeJson } from "./helpers/tmp";
 
 const LOGGED_OUT: AuthState = {
   loggedIn: false,
@@ -295,6 +297,36 @@ describe("account login", () => {
     expect(box.deps.ircSetChannel).toHaveBeenCalledWith("", { connect: false });
     expect(box.deps.ircStop).toHaveBeenCalledTimes(1);
     expect(box.deps.noticesStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("flags the same YouTube channel on the channel and bot slots", () => {
+    const dir = tempDir("cleric-accounts-same-channel-");
+    const channel = "UCsamechannel00000000001";
+    writeJson(dir, "youtube-tokens.json", {
+      clientId: "client.apps.googleusercontent.com",
+      accessToken: "ya29.DESK",
+      refreshToken: "refresh-desk",
+      expiresAt: Date.now() + 3_600_000,
+      scopes: [YOUTUBE_OAUTH_SCOPE],
+      channelId: channel,
+      title: "Example",
+    });
+    writeJson(dir, "bot-youtube-tokens.json", {
+      clientId: "client.apps.googleusercontent.com",
+      accessToken: "ya29.BOT",
+      refreshToken: "refresh-bot",
+      expiresAt: Date.now() + 3_600_000,
+      scopes: [YOUTUBE_OAUTH_SCOPE],
+      channelId: channel,
+      title: "Example",
+    });
+    const desk = youtubeDesk(dir);
+    const box = harness({ dir: () => dir, youtubeState: () => desk.state() });
+    expect(box.service.youtubeDeskState().status).toBe(YOUTUBE_SAME_CHANNEL_WARNING);
+    box.service.publishYoutube();
+    const published = box.events.filter((event) => (event as { type: string }).type === "youtube-desk") as { desk: YoutubeDeskState }[];
+    expect(published.at(-1)?.desk.status).toBe(YOUTUBE_SAME_CHANNEL_WARNING);
+    expect(box.status().youtube.accountChannelId).toBe(channel);
   });
 });
 

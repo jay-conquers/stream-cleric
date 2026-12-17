@@ -26,6 +26,13 @@ import type { Logger } from "../logger";
 
 export type { YoutubeDeskState };
 
+/** The channel login and the bot login are the same Google account. They must be two accounts. */
+export const YOUTUBE_SAME_CHANNEL_WARNING =
+  "The channel account and the bot account are the same YouTube channel. Connect the bot with a separate account so chat does not post as you.";
+
+/** Where a refresh read its tokens from. A refresh writes back only to this slot. */
+type RefreshSource = "desk" | "bot";
+
 const desks = new Map<string, YoutubeDesk>();
 
 /** The desk already opened for this folder, without creating one. */
@@ -61,6 +68,8 @@ export class YoutubeDesk {
   private fetchImpl: typeof fetch;
   private onChange: (() => void) | null = null;
   private authBlock: { kind: YoutubeAuthKind; message: string } | null = null;
+  /** Overlapping calls for the same slot share one Google refresh instead of racing each other. */
+  private refreshInFlight: { source: RefreshSource; token: Promise<string> } | null = null;
   private readonly repeat = createRepeatGate(YOUTUBE_REPEAT_LOG_MS);
 
   constructor(
@@ -121,11 +130,18 @@ export class YoutubeDesk {
       account: sender ? sender.title || sender.channelId : null,
       channelId: sender?.channelId || null,
       scopes: sender?.scopes ?? [],
-      status: reconnect?.message || this.note || (sender ? `Signed in as ${sender.title || sender.channelId}.` : "YouTube send is not connected."),
+      status: reconnect?.message || this.bindingWarning() || this.note || (sender ? `Signed in as ${sender.title || sender.channelId}.` : "YouTube send is not connected."),
       login: this.prompt ? { verificationUri: this.prompt.url, expiresAt: this.prompt.expiresAt } : null,
       purpose: this.purpose,
       reconnect,
     };
+  }
+
+  /** The desk login and the separate bot login must not be the same channel. */
+  private bindingWarning(): string {
+    const channel = this.tokens?.channelId ?? "";
+    const bot = this.store.loadYoutubeTokens()?.channelId ?? "";
+    return channel && bot && channel === bot ? YOUTUBE_SAME_CHANNEL_WARNING : "";
   }
 
   /**
@@ -394,7 +410,23 @@ export class YoutubeDesk {
       throw new YoutubeAuthError("scope");
     }
     if (tokens.expiresAt - Date.now() > 60_000) return tokens.accessToken;
+    // Capture the slot before Google answers. This is what keeps a desk refresh
+    // from ever landing in the bot token file, and the other way round.
+    const source: RefreshSource = this.tokens ? "desk" : "bot";
+    const inFlight = this.refreshInFlight;
+    if (inFlight?.source === source) return inFlight.token;
     if (this.authBlock) throw new YoutubeAuthError(this.authBlock.kind, this.authBlock.message);
+    const flight = this.refresh(tokens, source);
+    this.refreshInFlight = { source, token: flight };
+    try {
+      return await flight;
+    } finally {
+      if (this.refreshInFlight?.token === flight) this.refreshInFlight = null;
+    }
+  }
+
+  /** One Google refresh shared by every overlapping caller, saved back to the slot it read. */
+  private async refresh(tokens: YoutubeBotTokens, source: RefreshSource): Promise<string> {
     try {
       const next = await refreshYoutubeAccessToken(this.refreshClient(tokens), tokens.refreshToken, this.fetchImpl);
       const granted = next.scope.split(/\s+/).filter(Boolean);
@@ -409,19 +441,27 @@ export class YoutubeDesk {
         expiresAt: Date.now() + next.expiresIn * 1000,
         scopes: granted.length > 0 ? granted : tokens.scopes,
       };
-      const hadBlock = this.authBlock !== null;
-      if (this.tokens && this.tokens.channelId === tokens.channelId && this.tokens.accessToken === tokens.accessToken) this.replace(saved);
-      else {
-        this.authBlock = null;
-        // Bot token file. Not awaited, so a refresh still returns as soon as Google answers.
-        void this.store.saveYoutubeTokens(saved);
-      }
-      if (hadBlock) this.onChange?.();
+      this.saveRefreshed(source, saved);
+      this.onChange?.();
       return saved.accessToken;
     } catch (err) {
       if (err instanceof YoutubeAuthError) this.blockAuth(err.kind);
       throw err;
     }
+  }
+
+  /**
+   * A refresh may only write to the slot it read. A slot that now holds a
+   * different channel was rebound while Google answered, so keep it and refuse
+   * the token instead of overwriting the binding.
+   */
+  private saveRefreshed(source: RefreshSource, saved: YoutubeBotTokens): void {
+    const slot = source === "desk" ? this.tokens : this.store.loadYoutubeTokens();
+    if (!slot || slot.channelId !== saved.channelId) throw new YoutubeAuthError("identity");
+    this.authBlock = null;
+    if (source === "desk") this.replace(saved);
+    // Bot token file. Not awaited, so a refresh still returns as soon as Google answers.
+    else void this.store.saveYoutubeTokens(saved);
   }
 
   /** The client id stored on the token, with the secret that belongs to that same id. */

@@ -3,7 +3,7 @@ import { YOUTUBE_OAUTH_SCOPE } from "./youtube-scope";
 
 export { YOUTUBE_OAUTH_SCOPE };
 
-export type YoutubeAuthKind = "revoked" | "scope" | "client" | "missing";
+export type YoutubeAuthKind = "revoked" | "scope" | "client" | "missing" | "identity";
 
 export const YOUTUBE_AUTH_REVOKED =
   "This YouTube refresh token expired or was revoked. Reconnect YouTube. Reading chat keeps working.";
@@ -12,6 +12,9 @@ export const YOUTUBE_AUTH_SCOPE =
 export const YOUTUBE_AUTH_CLIENT = "Google rejected the client ID or secret for this YouTube login.";
 export const YOUTUBE_AUTH_MISSING =
   "This YouTube login has no refresh token. Reconnect once. Reading chat keeps working.";
+/** A refresh tried to write a different channel over a saved login. The binding was kept. */
+export const YOUTUBE_AUTH_IDENTITY =
+  "This YouTube login now belongs to a different channel than the one saved. Reconnect YouTube on that account.";
 
 export class YoutubeAuthError extends Error {
   readonly kind: YoutubeAuthKind;
@@ -27,6 +30,7 @@ export function youtubeAuthMessage(kind: YoutubeAuthKind): string {
   if (kind === "scope") return YOUTUBE_AUTH_SCOPE;
   if (kind === "client") return YOUTUBE_AUTH_CLIENT;
   if (kind === "missing") return YOUTUBE_AUTH_MISSING;
+  if (kind === "identity") return YOUTUBE_AUTH_IDENTITY;
   return YOUTUBE_AUTH_REVOKED;
 }
 
