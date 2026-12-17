@@ -32,6 +32,7 @@ import { rvcHelperScript } from "./rvc-helper";
 import {
   commandEnv,
   DISK_FULL,
+  DISK_FULL_COPY,
   detectRvcHardware,
   deviceNote,
   diskFullText,
@@ -326,6 +327,11 @@ export class RvcRuntime {
       if (digest !== pin.sha256) return { ok: false, error: "Those files do not match the pinned base models." };
       located.push({ pin, file });
     }
+    // The copy is 1:1, so the requirement is the pinned size of the files
+    // just verified. Like the install check, an unknown answer is not a no.
+    const needed = located.reduce((sum, item) => sum + item.pin.bytes, 0);
+    const free = this.freeBytes(existingDir(this.dir()));
+    if (free != null && free < needed) return { ok: false, error: DISK_FULL_COPY };
     const partial = path.join(this.dir(), "base-models.partial");
     await fs.promises.rm(partial, { recursive: true, force: true });
     try {
