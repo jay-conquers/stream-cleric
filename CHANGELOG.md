@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.33.4
+
+Dec 17, 2026. One fix: character voice conversion on a graphics card works again.
+
+- Fixed character voice conversion always failing on a graphics card with "That character voice could not be read." The vendored RVC inference code imports a `configs` module for its GPU device selection that was never included in the vendored slice, so every conversion on an AMD or NVIDIA graphics card stopped before it started; only CPU conversion worked. The slice now carries the upstream device/dtype selection code from the same pinned commit, and GPU conversion runs as intended.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.33.4`. An Intel Mac build is not produced.
+
 ## 0.33.3
 
 Dec 17, 2026. One fix: character voice models saved with ZIP64 records now load instead of being refused.
