@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-17 — Muse — v0.33.2 released: the #347 shell banner fix ships
+
+- Release v0.33.2 (bump commit `849d11a`, tag `v0.33.2`; release run 50116297293 — gate, appimage, windows, macos, publish all green with no reruns; the macos job ran on the `jays-macbook-air` runner). Assets: `StreamCleric-0.33.2.AppImage`, `StreamCleric-0.33.2-win-x64.exe`, `StreamCleric-0.33.2-mac-arm64.dmg`, `latest.yml`, `latest-linux.yml`, `SHA256SUMS.txt` (no `latest-mac.yml`, by design). README downloads pointed at v0.33.2 in the follow-up docs commit.
+- Contents: exactly PR #348 — the shell banner layout rule is child-scoped (`:has(> .banner)`), so in-view banners no longer collapse the active view to zero height (issue #347, closed by the PR).
+- Gates before tagging, on the bump tree: `prepare-release --check-tag v0.33.2` ✓, `signing-plan --check` ✓, typecheck ×2 clean, lint 134 warnings / 0 errors, full tests 1,586 passed / 0 failed.
+- What's next: with v0.33.2 installed, the YouTube bot-account connect flow is unblocked — connect the bot in Settings → Accounts (the approval banner is now visible), confirm the bot token lands on the Stream Cleric channel (UCSOk4Dt1wzcjO7nbX1h24xA), set YouTube posting to the bot, and add "Stream Cleric" to the overlay's Hidden users. Still also owed: the ROCm character-voice in-app install retest (carried over from v0.33.1).
+- Not to undo: the three-row shell layout is intentional for the two App.tsx shell-level banners; only its trigger scope changed.
+
 ## 2026-12-17 — Muse — In-view banners no longer collapse the active view (PR #348) — code by DeepSeek Flash via OpenCode
 
 - PR #348 (branch `fix/shell-banner-layout`, merged as `a144bbc`): fixes #347 — the shell's banner layout rule in `src/renderer/styles.css` used a descendant `:has(.banner)`, so any in-view banner (e.g. the YouTube bot-login banner in Settings → Accounts) flipped `.shell` into its three-row banner layout and demoted the active view's section into the `auto` row; `.settings` (size containment via `container-type: size`) collapsed to 0px and the view vanished (CDP-measured against the live app: clientHeight 0 / scrollHeight 5504, DOM complete, no JS errors). The rule is now child-scoped (`:has(> .banner)`); the two banners the three-row mode exists for (App.tsx YouTube reconnect + chat setup) were verified as direct children of `.shell` before the change.
