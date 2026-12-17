@@ -6,14 +6,14 @@ Kick chat arrives through a relay you run. Hosted Kick is not available yet.
 
 ## Downloads
 
-[v0.33.2](https://github.com/jay-conquers/stream-cleric/releases/tag/v0.33.2) is the current public release. Installers are named `StreamCleric-<version>`.
+[v0.33.3](https://github.com/jay-conquers/stream-cleric/releases/tag/v0.33.3) is the current public release. Installers are named `StreamCleric-<version>`.
 
 | Platform | File |
 |---|---|
-| Linux x64 | [StreamCleric-0.33.2.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.2/StreamCleric-0.33.2.AppImage) |
-| Windows x64 (NSIS) | [StreamCleric-0.33.2-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.2/StreamCleric-0.33.2-win-x64.exe) |
-| macOS Apple Silicon (arm64) | [StreamCleric-0.33.2-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.2/StreamCleric-0.33.2-mac-arm64.dmg) |
-| Checksums | [SHA256SUMS.txt](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.2/SHA256SUMS.txt) |
+| Linux x64 | [StreamCleric-0.33.3.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.3/StreamCleric-0.33.3.AppImage) |
+| Windows x64 (NSIS) | [StreamCleric-0.33.3-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.3/StreamCleric-0.33.3-win-x64.exe) |
+| macOS Apple Silicon (arm64) | [StreamCleric-0.33.3-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.3/StreamCleric-0.33.3-mac-arm64.dmg) |
+| Checksums | [SHA256SUMS.txt](https://github.com/jay-conquers/stream-cleric/releases/download/v0.33.3/SHA256SUMS.txt) |
 
 macOS is Apple Silicon only. An Intel Mac build is not produced.
 
@@ -31,9 +31,9 @@ sha256sum -c SHA256SUMS.txt       # Linux
 shasum -a 256 -c SHA256SUMS.txt   # macOS
 ```
 
-On Windows, `Get-FileHash .\StreamCleric-0.33.2-win-x64.exe -Algorithm SHA256` should match that file's line. Letter case does not matter.
+On Windows, `Get-FileHash .\StreamCleric-0.33.3-win-x64.exe -Algorithm SHA256` should match that file's line. Letter case does not matter.
 
-On Linux, `chmod +x StreamCleric-0.33.2.AppImage` and run it. If FUSE 2 is missing, install `fuse2`, or start with `APPIMAGE_EXTRACT_AND_RUN=1`.
+On Linux, `chmod +x StreamCleric-0.33.3.AppImage` and run it. If FUSE 2 is missing, install `fuse2`, or start with `APPIMAGE_EXTRACT_AND_RUN=1`.
 
 ## Features
 
