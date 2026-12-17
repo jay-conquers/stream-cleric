@@ -176,7 +176,10 @@ const ZIP_CENTRAL_MAX = 8 * 1024 * 1024;
 
 /**
  * Read a zip's central directory without inflating it.
- * Zip64, encryption, and a directory that claims to be huge are refused.
+ * ZIP64 end-of-central-directory records and per-entry ZIP64 extras are
+ * honored (PyTorch writes them even for small archives). Encryption, a
+ * malformed ZIP64 structure, and a directory that claims to be huge are
+ * refused.
  */
 export function listZipFile(file: string, limits: ZipListLimits): { ok: true; entries: ZipEntryInfo[] } | { ok: false; error: string } {
   let stat: fs.Stats;
@@ -195,10 +198,29 @@ export function listZipFile(file: string, limits: ZipListLimits): { ok: true; en
     fs.readSync(fd, tail, 0, tailLen, stat.size - tailLen);
     const eocdRel = findEocd(tail);
     if (eocdRel < 0) return { ok: false, error: "That archive is not a valid zip file." };
-    if (eocdRel >= 20 && tail.readUInt32LE(eocdRel - 20) === 0x07064b50) return { ok: false, error: "That archive is too large." };
-    const count = tail.readUInt16LE(eocdRel + 10);
-    const centralSize = tail.readUInt32LE(eocdRel + 12);
-    const centralOffset = tail.readUInt32LE(eocdRel + 16);
+    let count = tail.readUInt16LE(eocdRel + 10);
+    let centralSize = tail.readUInt32LE(eocdRel + 12);
+    let centralOffset = tail.readUInt32LE(eocdRel + 16);
+    if (eocdRel >= 20 && tail.readUInt32LE(eocdRel - 20) === 0x07064b50) {
+      // A ZIP64 locator sits just before the classic EOCD. Its record holds
+      // the true count/size/offset; there is no fallback to the classic
+      // fields (those are saturated placeholders in a real ZIP64 archive).
+      const recordOffset = tail.readBigUInt64LE(eocdRel - 20 + 8);
+      if (recordOffset > BigInt(Number.MAX_SAFE_INTEGER)) return { ok: false, error: "That archive is too large." };
+      const recordAt = Number(recordOffset);
+      const record = Buffer.alloc(56);
+      if (recordAt + 56 > stat.size || fs.readSync(fd, record, 0, 56, recordAt) !== 56 || record.readUInt32LE(0) !== 0x06064b50) {
+        return { ok: false, error: "That archive is not a valid zip file." };
+      }
+      const count64 = record.readBigUInt64LE(32);
+      const size64 = record.readBigUInt64LE(40);
+      const offset64 = record.readBigUInt64LE(48);
+      const safeMax = BigInt(Number.MAX_SAFE_INTEGER);
+      if (count64 > safeMax || size64 > safeMax || offset64 > safeMax) return { ok: false, error: "That archive is too large." };
+      count = Number(count64);
+      centralSize = Number(size64);
+      centralOffset = Number(offset64);
+    }
     if (count > limits.maxEntries) return { ok: false, error: "That archive has too many files." };
     if (centralSize > ZIP_CENTRAL_MAX || centralOffset > stat.size || centralSize > stat.size - centralOffset) {
       return { ok: false, error: "That archive is not a valid zip file." };
@@ -254,16 +276,30 @@ function parseCentral(view: Buffer, count: number, maxUncompressed: number): { o
     if (cursor + 46 > view.length || view.readUInt32LE(cursor) !== 0x02014b50) return { ok: false, error: "That archive is not a valid zip file." };
     const flags = view.readUInt16LE(cursor + 8);
     const method = view.readUInt16LE(cursor + 10);
-    const compressed = view.readUInt32LE(cursor + 20);
-    const uncompressed = view.readUInt32LE(cursor + 24);
+    let compressed = view.readUInt32LE(cursor + 20);
+    let uncompressed = view.readUInt32LE(cursor + 24);
     const nameLength = view.readUInt16LE(cursor + 28);
     const extraLength = view.readUInt16LE(cursor + 30);
     const commentLength = view.readUInt16LE(cursor + 32);
+    const diskStart = view.readUInt16LE(cursor + 34);
     const external = view.readUInt32LE(cursor + 38);
-    const localOffset = view.readUInt32LE(cursor + 42);
+    let localOffset = view.readUInt32LE(cursor + 42);
     const name = view.subarray(cursor + 46, cursor + 46 + nameLength).toString("utf8");
+    const extraStart = cursor + 46 + nameLength;
     cursor += 46 + nameLength + extraLength + commentLength;
-    if (compressed === 0xffffffff || uncompressed === 0xffffffff) return { ok: false, error: "That archive is too large." };
+    const need = {
+      uncompressed: uncompressed === 0xffffffff,
+      compressed: compressed === 0xffffffff,
+      localOffset: localOffset === 0xffffffff,
+      diskStart: diskStart === 0xffff,
+    };
+    if (need.uncompressed || need.compressed || need.localOffset || need.diskStart) {
+      const resolved = readZip64Extra(view, extraStart, extraStart + extraLength, need);
+      if (!resolved.ok) return resolved;
+      if (resolved.uncompressed !== undefined) uncompressed = resolved.uncompressed;
+      if (resolved.compressed !== undefined) compressed = resolved.compressed;
+      if (resolved.localOffset !== undefined) localOffset = resolved.localOffset;
+    }
     if (!name.endsWith("/")) {
       unpacked += uncompressed;
       if (unpacked > maxUncompressed) return { ok: false, error: "That archive is too large." };
@@ -271,6 +307,56 @@ function parseCentral(view: Buffer, count: number, maxUncompressed: number): { o
     entries.push({ name, method, flags, compressed, uncompressed, localOffset, external });
   }
   return { ok: true, entries };
+}
+
+/** Resolve the saturated classic fields from the entry's ZIP64 extra block (0x0001). */
+function readZip64Extra(
+  view: Buffer,
+  start: number,
+  end: number,
+  need: { uncompressed: boolean; compressed: boolean; localOffset: boolean; diskStart: boolean },
+): { ok: true; uncompressed?: number; compressed?: number; localOffset?: number } | { ok: false; error: string } {
+  const invalid = { ok: false, error: "That archive is not a valid zip file." } as const;
+  if (end > view.length || start > end) return invalid;
+  const values: { uncompressed?: number; compressed?: number; localOffset?: number } = {};
+  let cursor = start;
+  while (cursor + 4 <= end) {
+    const headerId = view.readUInt16LE(cursor);
+    const dataSize = view.readUInt16LE(cursor + 2);
+    const dataStart = cursor + 4;
+    const dataEnd = dataStart + dataSize;
+    if (dataEnd > end) return invalid;
+    if (headerId === 0x0001) {
+      let at = dataStart;
+      // ZIP64 values appear in a fixed order, each only for a saturated
+      // 32-bit counterpart. Read them in that order, bounds-checked.
+      const take = (key: "uncompressed" | "compressed" | "localOffset"): { ok: false; error: string } | null => {
+        if (at + 8 > dataEnd) return invalid;
+        const value = view.readBigUInt64LE(at);
+        at += 8;
+        if (value > BigInt(Number.MAX_SAFE_INTEGER)) return { ok: false, error: "That archive is too large." };
+        values[key] = Number(value);
+        return null;
+      };
+      if (need.uncompressed) {
+        const problem = take("uncompressed");
+        if (problem) return problem;
+      }
+      if (need.compressed) {
+        const problem = take("compressed");
+        if (problem) return problem;
+      }
+      if (need.localOffset) {
+        const problem = take("localOffset");
+        if (problem) return problem;
+      }
+      // The disk number is four bytes; the value is unused.
+      if (need.diskStart && at + 4 > dataEnd) return invalid;
+      return { ok: true, ...values };
+    }
+    cursor = dataEnd;
+  }
+  return invalid;
 }
 
 function readZipLocal(view: Buffer): { ok: true; files: ArchiveFile[] } | { ok: false; error: string } {
