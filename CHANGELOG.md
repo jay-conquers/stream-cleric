@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.33.3
+
+Dec 17, 2026. One fix: character voice models saved with ZIP64 records now load instead of being refused.
+
+- Fixed character voice models being rejected as "Unsafe format" with a note claiming the file was over the size limit, when the model's .pth file uses ZIP64 zip records — a container format PyTorch writes routinely, including for small models. A 55 MB model was refused against a 500 MB limit. The archive inspector now reads ZIP64 end-of-directory records and per-entry ZIP64 fields, and applies the same safety limits to the resolved values, so a model that is genuinely too large is still refused.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.33.3`. An Intel Mac build is not produced.
+
 ## 0.33.2
 
 Dec 17, 2026. One fix: a banner appearing inside a page no longer blanks the page.
