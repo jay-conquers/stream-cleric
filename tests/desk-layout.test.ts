@@ -21,6 +21,15 @@ describe("desk layout", () => {
     expect(css).not.toMatch(/grid-template-rows:\s*minmax\(0,\s*1fr\)/);
   });
 
+  it("scopes the shell banner layout rule to direct-child banners", () => {
+    const css = fs.readFileSync(cssPath, "utf8");
+    // The three-row shell layout is only for shell-level banners, so the
+    // exception must be scoped with a child combinator: in-view `.banner`
+    // elements must not demote the active view into the `auto` row.
+    expect(css).toMatch(/\.shell:not\(:has\(> \.banner\)\)\s*\{[^}]*grid-template-rows:\s*auto\s+minmax\(0,\s*1fr\)/s);
+    expect(css).not.toMatch(/:has\(\s*\.banner\s*\)/);
+  });
+
   it.skipIf(skipBrowserTest(found))("keeps chat in place with the mod log open and shows the Twitch viewer count", async () => {
     const css = fs.readFileSync(cssPath);
     const twitch = renderToStaticMarkup(createElement(StatusPill, {
