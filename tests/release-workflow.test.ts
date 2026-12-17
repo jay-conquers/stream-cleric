@@ -122,6 +122,32 @@ describe("prepare-release", () => {
     expect(fs.existsSync(path.join(mac.dir, "SHA256SUMS.txt"))).toBe(false);
   });
 
+  it("reports a missing manifest distinctly from a malformed one", () => {
+    const appVersion = version();
+    const missing = stage(appVersion);
+    fs.rmSync(path.join(missing.dir, "latest.yml"));
+    const unreadable = run(["--dir", missing.dir, "--expect-version", appVersion]);
+    expect(unreadable.status).toBe(1);
+    expect(unreadable.stderr).toMatch(/missing latest\.yml\./);
+    expect(fs.existsSync(path.join(missing.dir, "SHA256SUMS.txt"))).toBe(false);
+
+    const malformed = stage(appVersion);
+    fs.writeFileSync(path.join(malformed.dir, "latest.yml"), "version 0.33.0\nfiles are not a list\n");
+    const unparsable = run(["--dir", malformed.dir, "--expect-version", appVersion]);
+    expect(unparsable.status).toBe(1);
+    expect(unparsable.stderr).toMatch(/latest\.yml could not be parsed\./);
+    expect(fs.existsSync(path.join(malformed.dir, "SHA256SUMS.txt"))).toBe(false);
+  });
+
+  it("tolerates extra keys in a manifest file entry", () => {
+    const appVersion = version();
+    const { dir } = stage(appVersion);
+    const yml = path.join(dir, "latest.yml");
+    fs.writeFileSync(yml, fs.readFileSync(yml, "utf8").replace(/^(    size: \d+)$/m, "$1\n    blockMapSize: 42"));
+    const result = run(["--dir", dir, "--expect-version", appVersion]);
+    expect(result.status, result.stderr).toBe(0);
+  });
+
   it("refuses a mismatched path, an outside name, an extra file, and the wrong version", () => {
     const appVersion = version();
     const top = stage(appVersion);

@@ -99,16 +99,89 @@ function verifyChecksumText(dir, text, names) {
   if (seen.slice().sort().join("\n") !== expected.join("\n")) fail("SHA256SUMS.txt does not list each installer once.");
 }
 
-async function verifyManifest(dir, channelFile, installerName, version) {
-  let loaded;
+/**
+ * Parses the flat electron-builder update manifest by hand. The publish
+ * job runs this script with no node_modules at all (nothing a dependency
+ * ships may execute next to the publishing credential), so no YAML
+ * library may be involved. The manifest shape is small and stable:
+ * top-level `key: value` scalars plus one `files:` block list whose
+ * entries are `- key: value` followed by indented `key: value` lines.
+ * Anything outside that shape is a parse failure, reported as such.
+ */
+function parseManifestScalar(raw, channelFile) {
+  const value = raw.trim();
+  if (value.startsWith('"')) {
+    try {
+      const parsed = JSON.parse(value);
+      if (typeof parsed === "string") return parsed;
+    } catch {
+      // fall through to the parse failure below
+    }
+    fail(`${channelFile} could not be parsed.`);
+  }
+  if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
+    return value.slice(1, -1).replace(/''/g, "'");
+  }
+  if (/^-?\d+$/.test(value)) {
+    const number = Number(value);
+    if (Number.isSafeInteger(number)) return number;
+  }
+  if (value === "true") return true;
+  if (value === "false") return false;
+  if (value === "" || value === "null" || value === "~") return null;
+  return value;
+}
+
+function parseUpdateManifest(text, channelFile) {
+  const bad = () => fail(`${channelFile} could not be parsed.`);
+  const row = {};
+  let files = null;
+  let current = null;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const indent = rawLine.length - rawLine.trimStart().length;
+    const pair = /^([A-Za-z0-9_.-]+):(?:\s+(.*))?$/.exec(line);
+    if (indent === 0) {
+      current = null;
+      if (!pair) bad();
+      const [, key, value] = /** @type {RegExpExecArray} */ (pair);
+      if (key === "files") {
+        if (value !== undefined && value.trim() !== "") bad();
+        files = [];
+        row.files = files;
+      } else {
+        row[key] = value === undefined ? null : parseManifestScalar(value, channelFile);
+      }
+    } else if (files) {
+      let entryLine = line;
+      if (entryLine.startsWith("- ")) {
+        current = {};
+        files.push(current);
+        entryLine = entryLine.slice(2).trim();
+      }
+      const entryPair = /^([A-Za-z0-9_.-]+):(?:\s+(.*))?$/.exec(entryLine);
+      if (!entryPair) bad();
+      const [, key, value] = /** @type {RegExpExecArray} */ (entryPair);
+      if (!current) bad();
+      /** @type {Record<string, unknown>} */ (current)[key] =
+        value === undefined ? null : parseManifestScalar(value, channelFile);
+    } else {
+      bad();
+    }
+  }
+  return row;
+}
+
+function verifyManifest(dir, channelFile, installerName, version) {
+  let text;
   try {
-    const { load } = await import("js-yaml");
-    loaded = load(fs.readFileSync(path.join(dir, channelFile), "utf8"));
+    text = fs.readFileSync(path.join(dir, channelFile), "utf8");
   } catch {
     fail(`${channelFile} could not be read.`);
   }
-  if (!loaded || typeof loaded !== "object" || Array.isArray(loaded)) fail(`${channelFile} is not an update manifest.`);
-  const row = /** @type {Record<string, unknown>} */ (loaded);
+  const row = parseUpdateManifest(text, channelFile);
+  if (Object.keys(row).length === 0) fail(`${channelFile} is not an update manifest.`);
   if (row.version !== version) fail(`${channelFile} version is not ${version}.`);
   if (!Array.isArray(row.files)) fail(`${channelFile} has no file list.`);
   for (const entry of row.files) {
@@ -156,8 +229,8 @@ export async function prepareReleaseDirectory(dir, version) {
   for (const name of required) {
     if (!present.includes(name)) fail(`missing ${name}.`);
   }
-  await verifyManifest(dir, "latest.yml", names.nsis, version);
-  await verifyManifest(dir, "latest-linux.yml", names.appImage, version);
+  verifyManifest(dir, "latest.yml", names.nsis, version);
+  verifyManifest(dir, "latest-linux.yml", names.appImage, version);
   const text = checksumText(dir, installers);
   verifyChecksumText(dir, text, installers);
   const sums = path.join(dir, "SHA256SUMS.txt");
