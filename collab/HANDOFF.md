@@ -12,6 +12,23 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-17 — Muse — v0.33.3 released: ZIP64 character-voice models load
+
+- Release v0.33.3 (bump commit `1b8e19b`, tag `v0.33.3`; release run 50129166183 — gate, appimage, windows, macos, publish all green with no reruns; the macos job ran on the `jays-macbook-air` runner). Assets: `StreamCleric-0.33.3.AppImage`, `StreamCleric-0.33.3-win-x64.exe`, `StreamCleric-0.33.3-mac-arm64.dmg`, `latest.yml`, `latest-linux.yml`, `SHA256SUMS.txt` (no `latest-mac.yml`, by design). README downloads pointed at v0.33.3 in `84aa712`.
+- Contents: exactly PR #351 — the archive inspector now reads ZIP64 zip records, so PyTorch-saved character voice models load instead of being refused as "over the size limit" (issue #350, closed by the PR).
+- Gates before tagging, on the bump tree: `prepare-release --check-tag v0.33.3` ✓, `signing-plan --check` ✓, typecheck ×2 clean, lint 134 warnings / 0 errors, full tests 1,597 passed / 0 failed.
+- What's next: Jay's voice test on v0.33.3 with the original ZIP64 SSNAKE.pth (restored to the Character Voices folder): the voice should scan as Ready and Hear it should convert — the first real-hardware conversion proof for the character-voice feature.
+- Not to undo: the inspector's safety caps are unchanged — ZIP64 values are resolved first, then the same limits apply. Do not "simplify" the ZIP64 path by raising or dropping a cap.
+
+## 2026-12-17 — Muse — ZIP64 archives load in the character-voice inspector (PR #351) — code by DeepSeek Flash via OpenCode
+
+- PR #351 (branch `fix/zip64-archive-support`, merged as `82d2da3`): fixes #350 — `listZipFile` in `src/shared/safe-archive.ts` refused any archive with a ZIP64 end-of-central-directory locator as "That archive is too large.", which `pthProblem` surfaced as "This file is over the size limit." plus an "Unsafe format" flag. PyTorch writes ZIP64 records routinely (the live case: a 55 MB, 461-entry RVC model against the 500 MB cap). The inspector now reads the ZIP64 EOCD record for the true entry count / central size / offset, and `parseCentral` resolves saturated per-entry fields from the ZIP64 extra field (0x0001, spec order, disk number consumed when diskStart is saturated). Corrupt ZIP64 structures are refused as invalid archives, never mislabeled as size problems. `readZipMember` needed no change. All existing caps (file size, entry count, central size, uncompressed total, per-member) apply unchanged to the resolved values.
+- New tests: `tests/safe-archive.test.ts` — 11 tests over hand-built stored-method zip fixtures (saturated-classic ZIP64 EOCD, PyTorch-style agreeing ZIP64, per-entry extras incl. the disk-number case, over-cap refusals, malformed ZIP64, classic regression).
+- Provenance: OpenCode wave — diff written by DeepSeek V4.1 Flash via OpenCode on the MacBook ($0.0276 of Ollama Cloud pool, one run, no send-backs); Muse wrote the brief and audited every line.
+- Verification: gates on the branch — typecheck ×2 clean, lint 134 warnings / 0 errors, full tests 1,597 passed / 0 failed. PR CI run 50127790298: all 7 jobs green.
+- Ships in v0.33.3 — see the release entry above.
+- Not to undo: a present-but-corrupt ZIP64 record must stay a hard refusal — no fallback to the classic fields, which in a real ZIP64 archive are saturated placeholders.
+
 ## 2026-12-17 — Muse — v0.33.2 released: the #347 shell banner fix ships
 
 - Release v0.33.2 (bump commit `849d11a`, tag `v0.33.2`; release run 50116297293 — gate, appimage, windows, macos, publish all green with no reruns; the macos job ran on the `jays-macbook-air` runner). Assets: `StreamCleric-0.33.2.AppImage`, `StreamCleric-0.33.2-win-x64.exe`, `StreamCleric-0.33.2-mac-arm64.dmg`, `latest.yml`, `latest-linux.yml`, `SHA256SUMS.txt` (no `latest-mac.yml`, by design). README downloads pointed at v0.33.2 in the follow-up docs commit.
