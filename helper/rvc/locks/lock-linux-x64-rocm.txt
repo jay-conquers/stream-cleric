@@ -1,12 +1,16 @@
 # Hash-pinned character-voice packages for CPython 3.12 on Linux x64.
-# Generated 2026-12-16. The PyPI packages were resolved by uv 0.13.16.
-# Torch 2.10.0 and Triton 3.6.0 are the ROCm 7.2.4 wheels from repo.radeon.com.
-# The 2.10.0 bump remediates CVE-2026-24747 (GHSA-63cw-57p8-fm3p).
+# Generated 2026-12-17. The PyPI packages were resolved by uv 0.13.16.
+# Torch 2.11.0 is the self-contained ROCm 7.2 wheel from download.pytorch.org.
+# Triton 3.6.0 remains the ROCm 7.2.4 wheel from repo.radeon.com; triton-rocm
+# 3.6.0 (a Torch dependency) comes from download.pytorch.org. setuptools is
+# held below 82 for Torch 2.11. The CVE-2026-24747 fix from the 2.10.0 bump is
+# retained (2.11.0 is newer).
 # The sha256 values were computed from those exact files. CI does not install this file.
 --index-url https://pypi.org/simple
 
-torch @ https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.4/torch-2.10.0%2Brocm7.2.4.lw.git3d3aa833-cp312-cp312-linux_x86_64.whl#sha256=e3a4b7f11eacc4037bc405fbf8beacf2ce19cc135ad283bb653b93a127f379d0
+torch @ https://download.pytorch.org/whl/rocm7.2/torch-2.11.0%2Brocm7.2-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=8f02a36213288ab5921e277e13f5954cc62afe7cfa899b79d739d4ef2be6510b
 triton @ https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2.4/triton-3.6.0%2Brocm7.2.4.git4ed88892-cp312-cp312-linux_x86_64.whl#sha256=8ba82af0d6f9a891f0edcd9a717de844c70e57c6836517d832172eb12f905260
+triton-rocm @ https://download-r2.pytorch.org/whl/triton_rocm-3.6.0-cp312-cp312-linux_x86_64.whl#sha256=cff15082784c7056b0af9347770e034ab0a8ccbce0642723ddc8c8de1bd6af3f
 
 audioread==3.1.0 \
     --hash=sha256:1c4ab2f2972764c896a8ac61ac53e261c8d29f0c6ccd652f84e18f08a4cab190 \
@@ -1101,9 +1105,9 @@ scipy==1.17.1 \
     #   -r /tmp/rvc-locks/req.in
     #   librosa
     #   scikit-learn
-setuptools==84.2.1 \
-    --hash=sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc \
-    --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
+setuptools==81.0.0 \
+    --hash=sha256:487b53915f52501f0a79ccfd0c02c165ffe06631443a886740b91af4b7a5845a \
+    --hash=sha256:fdd925d5c5d9f62e4b74b30d6dd7828ce236fd6ed998a08d81de62ce5a6310d6
     # via torch
 soundfile==0.14.0 \
     --hash=sha256:0a6ae43c50c71b4e020cc55382925cb89451c1ed1a0c3d0f5d802da269226849 \
