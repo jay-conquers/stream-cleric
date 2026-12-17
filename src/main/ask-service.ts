@@ -10,6 +10,7 @@ import path from "node:path";
 import {
   ASK_CHARACTER_PLAIN,
   ASK_FILE_VERSION,
+  ASK_INTRO_HOLD_MS,
   ASK_SPEAK_FRESH_MS,
   applyProviderFailure,
   askLogLine,
@@ -160,6 +161,8 @@ export class AskService {
   private busy = false;
   /** Questions whose intro already played, so the answer must not say it again. */
   private introAhead = new Set<string>();
+  /** Held intro beats, by question id. Removed when the beat speaks or the question ends. */
+  private introHolds = new Map<string, ReturnType<typeof setTimeout>>();
   private inflight = 0;
   private tail: Promise<void> = Promise.resolve();
 
@@ -407,6 +410,9 @@ export class AskService {
       // finish path — including the now-async `pump()` a successful answer
       // ends in — must not surface as an unhandled rejection.
     } finally {
+      // A question that ended before its held intro spoke must not leave an
+      // orphaned intro timer behind.
+      this.cancelIntroHold(pending.id);
       this.inflight -= 1;
     }
   }
@@ -641,6 +647,7 @@ export class AskService {
       cost: noted.cost,
     });
     if (released.speechFull) {
+      this.cancelIntroHold(pending.id);
       this.introAhead.delete(pending.id);
       if (delivered) {
         // The cooldown was kept on the plan to post. If the post itself
@@ -655,10 +662,14 @@ export class AskService {
       this.postPlan(profile, pending, answer);
       return;
     }
+    // The answer may arrive inside the intro hold. Speak the held intro now so
+    // it still covers the answer, then hand the answer to the speech queue.
+    this.releaseIntroHold(profile, pending);
     await this.pump();
   }
 
   private fail(profile: AskProfile, pending: AskPending, question: string, outcome: ProviderOutcome, started: number): void {
+    this.cancelIntroHold(pending.id);
     this.introAhead.delete(pending.id);
     const applied = applyProviderFailure(this.memory, profile, pending.id, outcome);
     this.memory = applied.memory;
@@ -719,9 +730,13 @@ export class AskService {
       void this.deps.chat.post(plan.chat.text, item.platform).catch(() => undefined);
     }
     if (!plan.speech) {
+      this.cancelIntroHold(item.id);
       this.introAhead.delete(item.id);
       return;
     }
+    // Any intro hold belongs to a question that just became ready, so this
+    // pump either spoke it already or is about to include it with the answer.
+    this.cancelIntroHold(item.id);
     const clips = clipsFor(plan.speech, item.platform, this.introAhead.delete(item.id));
     if (clips.length === 0) return;
     // The handoff check above is not the last word (04-M1): the shared speech
@@ -752,6 +767,7 @@ export class AskService {
    * for one the speech queue drops at dequeue.
    */
   private async expireAnswer(profile: AskProfile, item: AskReady): Promise<void> {
+    this.cancelIntroHold(item.id);
     this.introAhead.delete(item.id);
     // Await the post: postFallback becomes async once the delivered-rule
     // fix lands, and the refund below must follow the observed delivery,
@@ -805,13 +821,39 @@ export class AskService {
     }], () => undefined);
   }
 
-  /** Speaks the question readout now when the speech queue is idle. A busy or queued answer keeps the intro for later. */
+  /**
+   * Holds the question readout briefly when the speech queue is idle, so it
+   * runs straight into the answer instead of leaving dead air in between.
+   * The intro fires at ASK_INTRO_HOLD_MS or when the answer is ready,
+   * whichever comes first. A busy or queued answer keeps the intro for later.
+   */
   private maybeSpeakIntro(profile: AskProfile, pending: AskPending): void {
     if (profile.output === "chat") return;
-    if (this.busy || this.memory.ready.length > 0 || this.introAhead.size > 0) return;
+    if (this.busy || this.memory.ready.length > 0 || this.introAhead.size > 0 || this.introHolds.size > 0) return;
     const speech = planOutput(profile, this.planInput(profile, pending, "")).speech;
     const intro = speech?.intro.trim() ?? "";
     if (!speech || !intro) return;
+    const timer = setTimeout(() => {
+      this.introHolds.delete(pending.id);
+      this.speakIntro(speech, pending);
+    }, ASK_INTRO_HOLD_MS);
+    // A short intro beat should not keep the app alive by itself.
+    timer.unref();
+    this.introHolds.set(pending.id, timer);
+  }
+
+  /** The answer arrived inside the hold: speak the held intro now, before the answer. */
+  private releaseIntroHold(profile: AskProfile, pending: AskPending): void {
+    if (!this.introHolds.has(pending.id)) return;
+    this.cancelIntroHold(pending.id);
+    const speech = planOutput(profile, this.planInput(profile, pending, "")).speech;
+    if (!speech) return;
+    this.speakIntro(speech, pending);
+  }
+
+  private speakIntro(speech: AskSpeechPlan, pending: AskPending): void {
+    const intro = speech.intro.trim();
+    if (!intro) return;
     this.introAhead.add(pending.id);
     this.busy = true;
     this.deps.speech.speak([{
@@ -831,6 +873,13 @@ export class AskService {
       this.busy = false;
       this.pumpSoon();
     });
+  }
+
+  private cancelIntroHold(id: string): void {
+    const timer = this.introHolds.get(id);
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    this.introHolds.delete(id);
   }
 
   private planInput(profile: AskProfile, pending: AskPending, answer: string) {

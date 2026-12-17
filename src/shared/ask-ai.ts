@@ -45,6 +45,8 @@ export const ASK_MEMORY_FACTS = 5;
 export const ASK_MEMORY_CHARS = 800;
 /** A ready answer that has waited longer than this is posted to chat as text instead of spoken. */
 export const ASK_SPEAK_FRESH_MS = 90_000;
+/** An idle question's intro beat waits at most this long for its answer before speaking ahead of it. */
+export const ASK_INTRO_HOLD_MS = 2_000;
 export const ASK_MEMORY_STORED = 100;
 
 const LIVE_KEYS = new Set<string>(LIVE_VALUE_KEYS);

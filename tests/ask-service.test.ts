@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { ASK_SPEAK_FRESH_MS, XAI_CHAT_COMPLETIONS, newAskProfile, type AskChatLine, type AskProfile } from "../src/shared/ask-ai";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ASK_INTRO_HOLD_MS, ASK_SPEAK_FRESH_MS, XAI_CHAT_COMPLETIONS, newAskProfile, type AskChatLine, type AskProfile } from "../src/shared/ask-ai";
 import { ASK_KEY_MISSING, ASK_KEY_REFUSED } from "../src/shared/ask-desk";
 import { CHARACTER_VOICE_MISSING_NOTE } from "../src/shared/character-voice";
 import { AskService, type AskClip, type AskFetchResult, type AskServiceDeps } from "../src/main/ask-service";
@@ -190,64 +190,142 @@ describe("ask desk", () => {
     expect(box.spoken.some((text) => text.includes("tower"))).toBe(true);
   });
 
-  it("speaks the intro as soon as an idle question is accepted, then the answer without repeating it", async () => {
-    const spoken: Array<{ text: string; voice: string }> = [];
-    const dones: Array<() => void> = [];
-    let resolveFetch: (result: AskFetchResult) => void = () => undefined;
-    const box = await profile(tmp(), { piperVoice: "alan" }, {
-      fetchCompletion: () => new Promise((resolve) => {
-        resolveFetch = resolve;
-      }),
-      speech: {
-        speak(clips, onDone) {
-          spoken.push(...clips.map((clip) => ({ text: clip.spoken, voice: clip.voice })));
-          dones.push(onDone);
+  it("holds an idle intro for two seconds when the answer is slow, then speaks it before the answer", async () => {
+    vi.useFakeTimers();
+    try {
+      const spoken: Array<{ text: string; voice: string }> = [];
+      const dones: Array<() => void> = [];
+      let resolveFetch: (result: AskFetchResult) => void = () => undefined;
+      const box = await profile(tmp(), { piperVoice: "alan" }, {
+        fetchCompletion: () => new Promise((resolve) => {
+          resolveFetch = resolve;
+        }),
+        speech: {
+          speak(clips, onDone) {
+            spoken.push(...clips.map((clip) => ({ text: clip.spoken, voice: clip.voice })));
+            dones.push(onDone);
+          },
         },
-      },
-    });
-    await box.service.offer(line("Ada", "!ask where is the dragon"));
-    expect(spoken).toEqual([{ text: "Ada asks, where is the dragon.", voice: "alan" }]);
-    resolveFetch({ status: 200, json: answerBody("The dragon is east."), timedOut: false });
-    await box.service.flush();
-    expect(spoken).toEqual([{ text: "Ada asks, where is the dragon.", voice: "alan" }]);
-    dones[0]?.();
-    await box.service.flush();
-    expect(spoken).toEqual([
-      { text: "Ada asks, where is the dragon.", voice: "alan" },
-      { text: "The dragon is east.", voice: "alan" },
-    ]);
+      });
+      await box.service.offer(line("Ada", "!ask where is the dragon"));
+      expect(spoken).toEqual([]);
+      await vi.advanceTimersByTimeAsync(ASK_INTRO_HOLD_MS - 1);
+      expect(spoken).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(spoken).toEqual([{ text: "Ada asks, where is the dragon.", voice: "alan" }]);
+      dones[0]?.();
+      resolveFetch({ status: 200, json: answerBody("The dragon is east."), timedOut: false });
+      const flushing = box.service.flush();
+      await vi.runAllTimersAsync();
+      await flushing;
+      expect(spoken).toEqual([
+        { text: "Ada asks, where is the dragon.", voice: "alan" },
+        { text: "The dragon is east.", voice: "alan" },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("does not speak an intro while an earlier question is still ahead", async () => {
-    const spoken: string[][] = [];
-    const dones: Array<() => void> = [];
-    const waiters: Array<(result: AskFetchResult) => void> = [];
-    const box = await profile(tmp(), {}, {
-      fetchCompletion: () => new Promise((resolve) => waiters.push(resolve)),
-      speech: {
-        speak(clips, onDone) {
-          spoken.push(clips.map((clip) => clip.spoken));
-          dones.push(onDone);
+  it("speaks a fast answer's intro when the answer is ready, without waiting out the hold or repeating it", async () => {
+    vi.useFakeTimers();
+    try {
+      const spoken: Array<{ text: string; voice: string }> = [];
+      const box = await profile(tmp(), { piperVoice: "alan" }, {
+        speech: {
+          speak(clips, onDone) {
+            spoken.push(...clips.map((clip) => ({ text: clip.spoken, voice: clip.voice })));
+            onDone();
+          },
         },
-      },
-    });
-    await box.service.offer(line("Ada", "!ask first"));
-    expect(spoken).toEqual([["Ada asks, first."]]);
-    await box.service.offer(line("Bea", "!ask second"));
-    expect(waiters).toHaveLength(2);
-    expect(spoken).toEqual([["Ada asks, first."]]);
-    waiters[0]?.({ status: 200, json: answerBody("answer-ada"), timedOut: false });
-    await box.service.flush();
-    expect(spoken).toEqual([["Ada asks, first."]]);
-    dones[0]?.();
-    await box.service.flush();
-    expect(spoken[1]).toEqual(["answer-ada"]);
-    waiters[1]?.({ status: 200, json: answerBody("answer-bea"), timedOut: false });
-    await box.service.flush();
-    expect(spoken).toHaveLength(2);
-    dones[1]?.();
-    await box.service.flush();
-    expect(spoken[2]).toEqual(["Bea asks, second.", "answer-bea"]);
+      });
+      await box.service.offer(line("Ada", "!ask where is the dragon"));
+      await vi.advanceTimersByTimeAsync(0);
+      const fast = [
+        { text: "Ada asks, where is the dragon.", voice: "alan" },
+        { text: "The dragon is east.", voice: "alan" },
+      ];
+      expect(spoken).toEqual(fast);
+      // The answer arrived first, so the hold timer is gone, not left to fire late.
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(ASK_INTRO_HOLD_MS);
+      expect(spoken).toEqual(fast);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not start a second intro hold while an earlier question is still ahead", async () => {
+    vi.useFakeTimers();
+    try {
+      const spoken: string[][] = [];
+      const dones: Array<() => void> = [];
+      const waiters: Array<(result: AskFetchResult) => void> = [];
+      const box = await profile(tmp(), {}, {
+        fetchCompletion: () => new Promise((resolve) => waiters.push(resolve)),
+        speech: {
+          speak(clips, onDone) {
+            spoken.push(clips.map((clip) => clip.spoken));
+            dones.push(onDone);
+          },
+        },
+      });
+      await box.service.offer(line("Ada", "!ask first"));
+      expect(spoken).toEqual([]);
+      expect(vi.getTimerCount()).toBe(1);
+      await box.service.offer(line("Bea", "!ask second"));
+      expect(waiters).toHaveLength(2);
+      expect(vi.getTimerCount()).toBe(1);
+      // The first answer arrives inside its hold: the intro speaks now, then the answer.
+      waiters[0]?.({ status: 200, json: answerBody("answer-ada"), timedOut: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(spoken).toEqual([["Ada asks, first."]]);
+      dones[0]?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(spoken[1]).toEqual(["answer-ada"]);
+      dones[1]?.();
+      await vi.advanceTimersByTimeAsync(0);
+      // Bea never got a hold, so her intro travels with her answer as before.
+      waiters[1]?.({ status: 200, json: answerBody("answer-bea"), timedOut: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(spoken[2]).toEqual(["Bea asks, second.", "answer-bea"]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves the busy path alone when a question arrives while answers are already speaking", async () => {
+    vi.useFakeTimers();
+    try {
+      const batches: Array<{ clips: AskClip[]; onDone: () => void }> = [];
+      const box = await profile(tmp(), {}, {
+        speech: {
+          speak(clips, onDone) {
+            batches.push({ clips, onDone });
+          },
+        },
+      });
+      await box.service.offer(line("Ada", "!ask first"));
+      await vi.advanceTimersByTimeAsync(0);
+      // The fast first answer speaks its intro first; its answer waits behind it.
+      expect(batches.map((batch) => batch.clips.map((clip) => clip.spoken))).toEqual([["Ada asks, first."]]);
+      await box.service.offer(line("Bea", "!ask second"));
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(batches).toHaveLength(1);
+      batches[0]?.onDone();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(batches[1]?.clips.map((clip) => clip.spoken)).toEqual(["The dragon is east."]);
+      batches[1]?.onDone();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(batches[2]?.clips.map((clip) => clip.spoken)).toEqual(["Bea asks, second.", "The dragon is east."]);
+      // No hold was introduced on the busy path, so nothing speaks late.
+      await vi.advanceTimersByTimeAsync(ASK_INTRO_HOLD_MS);
+      expect(batches).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not speak an intro for a chat-only profile", async () => {
