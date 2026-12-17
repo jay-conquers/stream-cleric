@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-17 — Muse — Base-model copy free-space check merged (PR #339) — code by DeepSeek Flash via OpenCode
+
+- PR #339 (branch `fix/rvc-base-models-free-space`, merged as `54a63c4`; WIP claim `3d21cee` cleared in the same bookkeeping commit as this entry): `copyBaseModels` in `src/main/tts/rvc-runtime.ts` now refuses before copying when the engine volume is short on space — it sums the pinned bytes of the just-verified files and compares against `freeBytes(existingDir(this.dir()))`, mirroring the install path's `assertFreeSpace`; a `null` (unknown) free-space answer still proceeds. This closes the last unfixed sub-point of hardening-audit item **05-L4**.
+- Provenance: the diff was produced by **DeepSeek V4.1 Flash via OpenCode** as the winning arm of the pilot Phase 6 smoke test (same brief run blind through Ember 1.1 / Flash / GLM 5.4; Flash fastest at 59s, no fix-up on smoke criteria). Muse reviewed it, re-verified, and ran the full flow at Jay's direction.
+- Wording decision (Flash's flag, Jay approved): the refusal does **not** reuse `DISK_FULL` ("Nothing was installed.") — on this path the engine is installed and only the copy is refused. New exported constant `DISK_FULL_COPY` = "The disk is full. Nothing was copied." in `rvc-install-support.ts`; `DISK_FULL` and the install path are unchanged. The new test asserts the exact `DISK_FULL_COPY` result, that nothing was copied (no `base-models`, no `.partial`), and that a null free-space answer lets the copy succeed.
+- Verification: local gates on the branch — typecheck ×2 clean, lint 134 warnings / 0 errors, full tests **1,573 passed / 8 skipped / 0 failed**. PR CI run 50004489687: all 7 jobs success, no flakes, no reruns.
+- Stale-claim flag (per protocol, not silently deleting): the `claude/audit-rvc-runtime-lifecycle` row dated 2026-12-15 still sits in `WIP.md` although its PR #322 merged on 2026-12-16; several other 2026-12-15 audit rows look likewise stale after the merge wave. Left in place for Jay/Grok to clear.
+
 ## 2026-12-16 — Muse — v0.33.0 released; publish-job manifest bug found and fixed (PR #338)
 
 - Release: bump commit `71a2a1b` (the 8 release files), tag `v0.33.0`. First release run 49993256517: gate, appimage, windows, and macos all passed — the DMG was built on runner **jays-macbook-air** — but **publish failed** at the hash check with `latest.yml could not be read.`
