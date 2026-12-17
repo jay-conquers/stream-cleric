@@ -12,6 +12,13 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-17 — Muse — "Show voices" can hide the catalog again in both panels (PR #345) — code by DeepSeek Flash via OpenCode
+
+- PR #345 (branch `fix/show-voices-toggle`, merged as `80d6444`): `TtsView` and `AskView` each get a per-panel `expanded` state; the button toggles between "Show voices" and "Hide voices", loads the catalog only when expanding with an empty one, and keeps it in state so reopening never refetches. Fixes #340 at both sites named in its scope-audit comment (the audit found exactly these two instances of the pattern).
+- Provenance: OpenCode pilot wave — diff written by DeepSeek V4.1 Flash via OpenCode on the MacBook (~2 min, $0.03 of Ollama Cloud pool value); Muse wrote the brief and audited every line.
+- Verification: gates on the branch — typecheck ×2 clean, lint 134 warnings / 0 errors, full tests 1,583 passed / 0 failed, including two new render tests (`tests/voice-catalog.test.ts`, `tests/ask-page.test.ts`) that drive the full load → hide → show cycle for both panels and assert the catalog loads exactly once. PR CI run 50077693527: all 7 jobs green.
+- Not to undo: the loaded catalog intentionally stays in state while hidden — the render gate is the `expanded` flag, not the catalog length; hiding must not throw the catalog away.
+
 ## 2026-12-17 — Muse — ROCm voice engine fixed: self-contained PyTorch 2.11.0 wheel (PR #344) — code by DeepSeek Flash via OpenCode
 
 - PR #344 (branch `fix/rocm-torch-211-self-contained`, merged as `29e4775`): the linux-x64 ROCm variant now pins the self-contained `torch 2.11.0+rocm7.2` wheel from download.pytorch.org instead of AMD's lightweight `.lw` wheel, which cannot import without a system ROCm install (issue #342, found in Jay's first real ROCm install test). Lock regenerated in the same uv hash-pinned format: `triton-rocm 3.6.0` added (a hard Torch 2.11 dependency on Linux; it is the package that provides the `triton` module in the proven environment), the repo.radeon.com Triton wheel stays (the `RVC_TRITON_SHA256` lock assertion still holds), setuptools held at 81.0.0 (Torch 2.11 requires <82). All other variants remain on PyTorch 2.10.0; the CVE-2026-24747 fix is retained (2.11.0 is newer).
