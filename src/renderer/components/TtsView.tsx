@@ -810,14 +810,26 @@ function VoiceBrowser({
   onPreview: (id: string) => void;
   onDelete: (id: string) => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const { languages, qualities } = voiceCatalogFacets(catalog);
   const shown = filterVoiceCatalog(catalog, query, language, quality);
   return (
     <div>
       <div className="form-actions">
-        <button type="button" className="ghost" disabled={busy} onClick={onCatalog}>Show voices</button>
+        <button
+          type="button"
+          className="ghost"
+          disabled={busy}
+          onClick={() => {
+            const next = !expanded;
+            setExpanded(next);
+            if (next && catalog.length === 0) onCatalog();
+          }}
+        >
+          {expanded ? "Hide voices" : "Show voices"}
+        </button>
       </div>
-      {catalog.length > 0 ? (
+      {expanded && catalog.length > 0 ? (
         <>
           <div className="custom-offset">
             <label>Search<input value={query} onChange={(event) => onQuery(event.target.value)} /></label>
