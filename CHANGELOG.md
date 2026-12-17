@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.33.2
+
+Dec 17, 2026. One fix: a banner appearing inside a page no longer blanks the page.
+
+- Fixed pages going blank when a banner appeared inside them — for example the "Approve YouTube for the bot account in the browser" banner while connecting a YouTube bot account in Settings, which left the whole Settings page empty and the flow impossible to complete. The window shell switched to its banner layout whenever any banner existed anywhere in the window; it now only does so for banners at the top level of the window, next to the header, which is what the layout was built for. In-view banners (account sign-ins, Ask, Polls, Redeems, Actions, Sound timers) no longer disturb the layout.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.33.2`. An Intel Mac build is not produced.
+
 ## 0.33.1
 
 Dec 17, 2026. Three fixes from the first real test pass of 0.33.0.
