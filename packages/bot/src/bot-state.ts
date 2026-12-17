@@ -2,7 +2,7 @@ import { brand, readBrandEnv } from "../../../src/shared/brand.ts";
 import type { BotPlatform } from "../../../src/shared/platform/bot-platform.ts";
 import { normalizeEnabledIds } from "../../../src/shared/platform/selection.ts";
 import { PlatformRegistry } from "../../../src/shared/platform/registry.ts";
-import { refreshYoutubeAccessToken, youtubeRefreshClient, type YoutubeOAuthClient } from "../../../src/shared/platform/youtube-oauth.ts";
+import { refreshYoutubeAccessToken, youtubeRefreshClient, YOUTUBE_AUTH_IDENTITY, type YoutubeOAuthClient } from "../../../src/shared/platform/youtube-oauth.ts";
 import type { NormalizedChatMessage } from "../../../src/shared/platform/types.ts";
 import { detectLive } from "../../../src/shared/youtube/page-reader.ts";
 import { DomainError } from "./errors.ts";
@@ -15,6 +15,9 @@ import { YoutubeChatPlatform } from "./platform/youtube-adapter.ts";
 import { BotStore, type BotTokens, type YoutubeBotTokens } from "./store.ts";
 import { HelixBot } from "./twitch.ts";
 import type { ChannelTokenBridge } from "./service.ts";
+
+/** The saved slot a YouTube session was read from. A refresh writes back only there. */
+type YoutubeSessionSource = "channel" | "bot";
 
 export class BotState {
   protected file: BotFile;
@@ -116,11 +119,7 @@ export class BotState {
       separateAccount: () => this.youtubeTokens,
       accountMode: () => this.file.accounts.youtube,
       note: () => this.youtubeNote,
-      setNote: (note) => {
-        if (this.youtubeNote === note) return;
-        this.youtubeNote = note;
-        this.noteSnapshot();
-      },
+      setNote: (note) => this.noteYoutube(note),
       google: () => this.google(),
       redirect: () => this.youtubeRedirect(),
       saveTokens: (tokens) => {
@@ -217,6 +216,9 @@ export class BotState {
     const tokens = this.youtubeSession();
     if (!tokens) throw new DomainError("Connect a YouTube account first.");
     if (tokens.expiresAt - Date.now() > 60_000) return tokens.accessToken;
+    // Capture the slot before Google answers. A mode flip during the refresh
+    // must not move this save into the other account's token file.
+    const source: YoutubeSessionSource = this.file.accounts.youtube === "channel" ? "channel" : "bot";
     const next = await refreshYoutubeAccessToken(this.youtubeRefreshClient(tokens.clientId), tokens.refreshToken, this.fetchImpl());
     const saved: YoutubeBotTokens = {
       ...tokens,
@@ -224,7 +226,7 @@ export class BotState {
       refreshToken: next.refreshToken,
       expiresAt: Date.now() + next.expiresIn * 1000,
     };
-    await this.saveYoutubeSession(saved);
+    await this.saveYoutubeSession(source, saved);
     return saved.accessToken;
   }
 
@@ -280,13 +282,30 @@ export class BotState {
   }
 
 
-  protected saveYoutubeSession(tokens: YoutubeBotTokens): Promise<void> {
-    if (this.file.accounts.youtube === "channel") {
+  /**
+   * A refresh writes only to the slot it read. If that slot now holds a
+   * different channel, keep the saved binding and refuse the token.
+   */
+  protected saveYoutubeSession(source: YoutubeSessionSource, tokens: YoutubeBotTokens): Promise<void> {
+    const slot = source === "channel" ? (this.bridge?.loadYoutube() ?? this.store.loadDeskYoutubeTokens()) : this.store.loadYoutubeTokens();
+    if (!slot || slot.channelId !== tokens.channelId) {
+      this.noteYoutube(YOUTUBE_AUTH_IDENTITY);
+      throw new DomainError(YOUTUBE_AUTH_IDENTITY);
+    }
+    if (source === "channel") {
       if (this.bridge) return Promise.resolve(this.bridge.saveYoutube(tokens));
       return this.store.saveDeskYoutubeTokens(tokens);
     }
     this.youtubeTokens = tokens;
     return this.store.saveYoutubeTokens(tokens);
+  }
+
+
+  /** The note the YouTube card shows for auth problems. */
+  protected noteYoutube(note: string): void {
+    if (this.youtubeNote === note) return;
+    this.youtubeNote = note;
+    this.noteSnapshot();
   }
 
 

@@ -24,9 +24,11 @@ import {
   twitchBotTokens,
   twitchChat,
   writeJson,
+  youtubeBotTokens,
   youtubeMessage,
   type BotFixture,
 } from "./helpers/bot";
+import { YOUTUBE_AUTH_IDENTITY } from "../src/shared/platform/youtube-oauth";
 import { expectPrivateMode } from "./expect-mode";
 
 const fixtures: BotFixture[] = [];
@@ -289,6 +291,53 @@ describe("youtube chat through the bot", () => {
     expect(bodyOf(fixture.sent("www.googleapis.com/youtube/v3/liveChat/bans", "POST")[1])).toEqual({
       snippet: { liveChatId: YT_CHAT, type: "permanent", bannedUserDetails: { channelId: "UCtroll00000000000000001" } },
     });
+  });
+
+  it("refreshes a bot-mode session only in the bot token file", async () => {
+    const fixture = bot({
+      youtube: true,
+      files: {
+        "bot-youtube-tokens.json": youtubeBotTokens({ accessToken: "ya29.OLD", expiresAt: 1 }),
+        "youtube-tokens.json": youtubeBotTokens({ channelId: YT_CHANNEL, accessToken: "ya29.DESK" }),
+      },
+      config: { commands: [command({ name: "yt", response: "hello {user}", platforms: "youtube" })] },
+    });
+    const deskFile = path.join(fixture.dir, "youtube-tokens.json");
+    const deskBefore = fs.readFileSync(deskFile, "utf8");
+    fixture.service.ingestYoutube(youtubeMessage({ authorId: "UCviewer0000000000000001", name: "Night Owl", text: "!yt" }));
+    await until(() => fixture.youtubeSays().length === 1, "youtube reply after refresh");
+    expect(readJson(fixture.dir, "bot-youtube-tokens.json")).toMatchObject({
+      accessToken: "ya29.NEWTOKEN",
+      refreshToken: "yt-refresh-NEW",
+      channelId: YT_BOT_CHANNEL,
+      title: "Cleric Bot",
+    });
+    expect(fs.readFileSync(deskFile, "utf8")).toBe(deskBefore);
+  });
+
+  it("refuses a bot-mode refresh save whose channel differs from the bot file", async () => {
+    const other = "UCotherchannel0000000001";
+    let dir = "";
+    let rebound = "";
+    const fixture = bot({
+      youtube: true,
+      files: { "bot-youtube-tokens.json": youtubeBotTokens({ accessToken: "ya29.OLD", expiresAt: 1 }) },
+      config: { commands: [command({ name: "yt", response: "hello {user}", platforms: "youtube" })] },
+      extra: (request) => {
+        if (request.where !== "oauth2.googleapis.com/token" || !dir) return undefined;
+        // A bot login on another channel lands while this refresh is in flight.
+        const tokens = youtubeBotTokens({ channelId: other, accessToken: "ya29.REBOUND" });
+        writeJson(dir, "bot-youtube-tokens.json", tokens);
+        rebound = fs.readFileSync(path.join(dir, "bot-youtube-tokens.json"), "utf8");
+        return json({ access_token: "ya29.RACE", refresh_token: "yt-refresh-NEW", expires_in: 3600 });
+      },
+    });
+    dir = fixture.dir;
+    fixture.service.ingestYoutube(youtubeMessage({ authorId: "UCviewer0000000000000001", name: "Night Owl", text: "!yt" }));
+    await until(() => fixture.logs.some((line) => line.includes(YOUTUBE_AUTH_IDENTITY)), "identity refusal");
+    expect(fixture.youtubeSays()).toEqual([]);
+    expect(fs.readFileSync(path.join(fixture.dir, "bot-youtube-tokens.json"), "utf8")).toBe(rebound);
+    expect(fixture.service.snapshot(0).platforms.find((item) => item.id === "youtube")?.status).toBe(YOUTUBE_AUTH_IDENTITY);
   });
 
   it("reads chat with its own page reader when headless", async () => {

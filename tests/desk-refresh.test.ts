@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import fs from "node:fs";
+import path from "node:path";
 import { act } from "react";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -18,7 +20,12 @@ import type { OverlayLayoutScreen, ResolvedLayout } from "../src/shared/overlay-
 import type { AppEvent, WithoutSeq } from "../src/shared/types";
 import type { YoutubeDeskState } from "../src/shared/youtube/desk-state";
 import { defaultBotFile, defaultShoutout } from "../packages/bot/src/model";
+import type { YoutubeBotTokens } from "../packages/bot/src/store";
 import { defaultThanks } from "../packages/bot/src/thanks";
+import { youtubeDesk, YOUTUBE_SAME_CHANNEL_WARNING } from "../src/main/youtube/desk";
+import { YOUTUBE_AUTH_IDENTITY, YOUTUBE_OAUTH_SCOPE } from "../src/shared/platform/youtube-oauth";
+import { sharedQuotaMeter } from "../src/shared/platform/youtube-quota";
+import { tempDir, writeJson } from "./helpers/tmp";
 
 const FONTS: { id: string; family: string }[] = [];
 
@@ -246,6 +253,145 @@ describe("renderer screens follow pushed updates", () => {
 });
 
 const listeners = new Set<(event: AppEvent) => void>();
+
+const DESK_CHANNEL = "UCdeskchannel00000000001";
+const BOT_CHANNEL = "UCbotchannel000000000001";
+
+describe("youtube desk token refresh", () => {
+  it("shares one refresh between overlapping calls and never writes the bot token file", async () => {
+    const dir = tempDir("cleric-yt-refresh-race-");
+    writeJson(dir, "google-client.json", { clientId: "client.apps.googleusercontent.com", clientSecret: "secret" });
+    writeJson(dir, "youtube-tokens.json", tokens({ channelId: DESK_CHANNEL, accessToken: "ya29.DESK-OLD", expiresAt: 1 }));
+    writeJson(dir, "bot-youtube-tokens.json", tokens({ channelId: BOT_CHANNEL, accessToken: "ya29.BOT", refreshToken: "refresh-bot", expiresAt: Date.now() + 3_600_000 }));
+    const botFile = path.join(dir, "bot-youtube-tokens.json");
+    let tokenCalls = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes("oauth2.googleapis.com/token")) {
+        tokenCalls += 1;
+        return json({ access_token: "ya29.DESK-NEW", expires_in: 3600, scope: YOUTUBE_OAUTH_SCOPE });
+      }
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer ya29.DESK-NEW");
+      if (url.includes("/videos")) return json({ items: [{ liveStreamingDetails: { concurrentViewers: "9" } }] });
+      if (url.includes("/channels")) return json({ items: [{ statistics: { subscriberCount: "40" } }] });
+      return json({});
+    };
+    resetQuota();
+    const desk = youtubeDesk(dir, { fetchImpl });
+    const botBefore = fs.readFileSync(botFile, "utf8");
+    await Promise.all([desk.concurrentViewers("livevideoli"), desk.channelSubscribers()]);
+    expect(tokenCalls).toBe(1);
+    expect(fs.readFileSync(botFile, "utf8")).toBe(botBefore);
+    const deskFile = path.join(dir, "youtube-tokens.json");
+    await expect.poll(() => (JSON.parse(fs.readFileSync(deskFile, "utf8")) as { accessToken: string }).accessToken).toBe("ya29.DESK-NEW");
+    const saved = JSON.parse(fs.readFileSync(deskFile, "utf8")) as { accessToken: string; channelId: string };
+    expect(saved).toMatchObject({ accessToken: "ya29.DESK-NEW", channelId: DESK_CHANNEL });
+    expect(desk.current()).toMatchObject({ accessToken: "ya29.DESK-NEW", channelId: DESK_CHANNEL });
+    expect(desk.state().reconnect).toBeNull();
+  });
+
+  it("refreshes the bot fallback in the bot token file without changing its identity", async () => {
+    const dir = tempDir("cleric-yt-refresh-fallback-");
+    writeJson(dir, "google-client.json", { clientId: "client.apps.googleusercontent.com", clientSecret: "secret" });
+    writeJson(dir, "bot-youtube-tokens.json", tokens({ channelId: BOT_CHANNEL, title: "Bot", accessToken: "ya29.BOT-OLD", refreshToken: "refresh-bot", expiresAt: 1 }));
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("oauth2.googleapis.com/token")) return json({ access_token: "ya29.BOT-NEW", expires_in: 3600, scope: YOUTUBE_OAUTH_SCOPE });
+      if (url.includes("/channels")) return json({ items: [{ statistics: { subscriberCount: "40" } }] });
+      return json({});
+    };
+    resetQuota();
+    const desk = youtubeDesk(dir, { fetchImpl });
+    await expect(desk.channelSubscribers()).resolves.toEqual({ status: "ok", count: 40 });
+    const botFile = path.join(dir, "bot-youtube-tokens.json");
+    await expect.poll(() => (JSON.parse(fs.readFileSync(botFile, "utf8")) as { accessToken: string }).accessToken).toBe("ya29.BOT-NEW");
+    expect(JSON.parse(fs.readFileSync(botFile, "utf8"))).toMatchObject({
+      accessToken: "ya29.BOT-NEW",
+      channelId: BOT_CHANNEL,
+      title: "Bot",
+    });
+    expect(fs.existsSync(path.join(dir, "youtube-tokens.json"))).toBe(false);
+    expect(desk.state().reconnect).toBeNull();
+  });
+
+  it("refuses a refresh save when the bot file was rebound while Google answered", async () => {
+    const dir = tempDir("cleric-yt-refresh-rebind-");
+    writeJson(dir, "google-client.json", { clientId: "client.apps.googleusercontent.com", clientSecret: "secret" });
+    writeJson(dir, "bot-youtube-tokens.json", tokens({ channelId: BOT_CHANNEL, accessToken: "ya29.BOT-OLD", refreshToken: "refresh-bot", expiresAt: 1 }));
+    const botFile = path.join(dir, "bot-youtube-tokens.json");
+    const rebound = tokens({ channelId: "UCotherchannel0000000001", accessToken: "ya29.REBOUND", refreshToken: "refresh-rebound", expiresAt: Date.now() + 3_600_000 });
+    const reboundBytes = `${JSON.stringify(rebound, null, 2)}\n`;
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (!url.includes("oauth2.googleapis.com/token")) return json({});
+      // A bot login on another channel lands while this refresh is in flight.
+      fs.writeFileSync(botFile, reboundBytes);
+      return json({ access_token: "ya29.RACE", expires_in: 3600, scope: YOUTUBE_OAUTH_SCOPE });
+    };
+    resetQuota();
+    const desk = youtubeDesk(dir, { fetchImpl });
+    await expect(desk.channelSubscribers()).resolves.toBeNull();
+    expect(fs.readFileSync(botFile, "utf8")).toBe(reboundBytes);
+    expect(desk.state().channelId).toBe("UCotherchannel0000000001");
+    expect(desk.state().reconnect?.message).toBe(YOUTUBE_AUTH_IDENTITY);
+  });
+
+  it("refuses a refresh save when the desk slot was rebound while Google answered", async () => {
+    const dir = tempDir("cleric-yt-refresh-desk-rebind-");
+    writeJson(dir, "google-client.json", { clientId: "client.apps.googleusercontent.com", clientSecret: "secret" });
+    writeJson(dir, "youtube-tokens.json", tokens({ channelId: DESK_CHANNEL, accessToken: "ya29.DESK-OLD", expiresAt: 1 }));
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetchImpl: typeof fetch = async (input) => {
+      if (!String(input).includes("oauth2.googleapis.com/token")) return json({});
+      await gate;
+      return json({ access_token: "ya29.RACE", expires_in: 3600, scope: YOUTUBE_OAUTH_SCOPE });
+    };
+    resetQuota();
+    const desk = youtubeDesk(dir, { fetchImpl });
+    const call = desk.concurrentViewers("livevideoli");
+    desk.replace(tokens({ channelId: "UCotherchannel0000000001", accessToken: "ya29.REBOUND", refreshToken: "refresh-rebound" }));
+    release();
+    await expect(call).resolves.toBeNull();
+    expect(desk.current()).toMatchObject({ channelId: "UCotherchannel0000000001", accessToken: "ya29.REBOUND" });
+    expect(desk.state().reconnect?.message).toBe(YOUTUBE_AUTH_IDENTITY);
+  });
+
+  it("warns when the channel account and the bot account are the same YouTube channel", () => {
+    const dir = tempDir("cleric-yt-same-channel-");
+    writeJson(dir, "youtube-tokens.json", tokens({ channelId: DESK_CHANNEL }));
+    writeJson(dir, "bot-youtube-tokens.json", tokens({ channelId: DESK_CHANNEL, accessToken: "ya29.BOT" }));
+    const desk = youtubeDesk(dir);
+    expect(desk.state().status).toBe(YOUTUBE_SAME_CHANNEL_WARNING);
+  });
+});
+
+function tokens(patch: Partial<YoutubeBotTokens> = {}): YoutubeBotTokens {
+  return {
+    clientId: "client.apps.googleusercontent.com",
+    accessToken: "ya29.DESK",
+    refreshToken: "refresh-desk",
+    expiresAt: Date.now() + 3_600_000,
+    scopes: [YOUTUBE_OAUTH_SCOPE],
+    channelId: DESK_CHANNEL,
+    title: "Example",
+    ...patch,
+  };
+}
+
+function resetQuota(): void {
+  const meter = sharedQuotaMeter();
+  meter.usedUnits = 0;
+  meter.consecutiveErrors = 0;
+  meter.quotaExceeded = false;
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
 
 function fakeApi(partial: Partial<StreamClericApi>): StreamClericApi {
   return {
