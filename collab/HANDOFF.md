@@ -12,6 +12,13 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-17 — Muse — Ask intro waits for the answer (or 2s) instead of firing into dead air (PR #346) — code by DeepSeek Flash via OpenCode
+
+- PR #346 (branch `fix/ask-intro-hold`, merged as `b7c66c9`): implements the locked decision on #343 — when a question arrives to an idle speech queue, its intro (question card + spoken readout) is held and fires at whichever comes first: the answer ready, or `ASK_INTRO_HOLD_MS = 2000` elapsed. The answer-ready path releases the hold immediately before the answer is spoken; every exit path (failure, expiry, speech-full, question end) cancels the timer, and a question gets no hold while another intro is already held. Queued/busy questions are untouched; `introAhead` is still set in exactly one place (`speakIntro`), and the freshness fallback (`ASK_SPEAK_FRESH_MS`) is preserved.
+- Provenance: OpenCode pilot wave — diff written by DeepSeek V4.1 Flash via OpenCode on the MacBook (~4 min, $0.04 of Ollama Cloud pool value); Muse wrote the brief and audited every line, including the timer-cleanup paths.
+- Verification: gates on the branch — typecheck ×2 clean, lint 134 warnings / 0 errors, full tests 1,583 passed / 0 failed. Reworked fake-timer tests in `tests/ask-service.test.ts` cover: intro at exactly 2,000 ms for a slow answer (and not at 1,999), intro at readiness for a fast answer with the hold timer provably gone afterwards, no second hold while one is pending, and no hold on the busy path. PR CI run 50077832323: all 7 jobs green.
+- Not to undo: never "simplify" this into delaying the answer — the hold applies to the intro only; a ready answer releases it instantly.
+
 ## 2026-12-17 — Muse — "Show voices" can hide the catalog again in both panels (PR #345) — code by DeepSeek Flash via OpenCode
 
 - PR #345 (branch `fix/show-voices-toggle`, merged as `80d6444`): `TtsView` and `AskView` each get a per-panel `expanded` state; the button toggles between "Show voices" and "Hide voices", loads the catalog only when expanding with an empty one, and keeps it in state so reopening never refetches. Fixes #340 at both sites named in its scope-audit comment (the audit found exactly these two instances of the pattern).
