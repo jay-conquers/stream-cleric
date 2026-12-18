@@ -285,11 +285,11 @@ function pageTitle(html: string): string {
 
 function decodeBasic(text: string): string {
   return text
-    .replace(/&amp;/g, "&")
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">");
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
 }
 
 export function findLiveChatRenderer(data: unknown): Record<string, unknown> | null {

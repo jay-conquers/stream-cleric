@@ -262,7 +262,6 @@ export class RvcHelper {
   private busy = 0;
   private downUntil = 0;
   private convertMisses = 0;
-  private inspectMisses = 0;
   /**
    * Voice model paths whose full warm-up finished in the current session. A
    * miss on a voice that is not here is a cold miss: the helper was still
@@ -587,7 +586,6 @@ export class RvcHelper {
       return this.round(payload, deadline, false, gen);
     }
     if (parsed.ok) {
-      if (kind === "inspect") this.inspectMisses = 0;
       if (kind === "convert") this.convertMisses = 0;
     }
     return parsed;
@@ -750,18 +748,15 @@ export class RvcHelper {
 
   /**
    * Misses are counted per request kind. The circuit breaker governs
-   * converts — the lines a listener is waiting on — so a slow inspection
-   * is counted on its own tally and can never trip it. A warm-up or eviction
-   * is not a line and has no budget to miss. A miss on a voice that never
-   * finished warm-up this session is cold: the helper was still loading the
-   * models, so the line never had a fair chance and nothing is counted.
+   * converts — the lines a listener is waiting on — so an inspection miss is
+   * simply not counted and can never trip it. A warm-up or eviction is not a
+   * line and has no budget to miss. A miss on a voice that never finished
+   * warm-up this session is cold: the helper was still loading the models, so
+   * the line never had a fair chance and nothing is counted.
    */
   private noteMiss(kind: "inspect" | "convert" | "warmup" | "evict", warm: boolean): void {
     if (kind === "warmup" || kind === "evict" || !warm) return;
-    if (kind === "inspect") {
-      this.inspectMisses += 1;
-      return;
-    }
+    if (kind === "inspect") return;
     this.convertMisses += 1;
     if (this.convertMisses >= 2) {
       this.convertMisses = 0;
