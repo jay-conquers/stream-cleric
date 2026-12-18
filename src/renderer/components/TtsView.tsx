@@ -755,7 +755,6 @@ function CharacterVoiceList({
             onPitch={onPitch}
           />
           <p className="form-note" data-testid="character-pool-note">Up to 3 voices stay loaded for instant use; others take a few seconds on first use.</p>
-          <p className="form-note" data-testid="character-warm-note">Keeping the voice engine warm uses about 0.5 GB of graphics memory (VRAM) while Stream Cleric is open, so the first character line is fast. It releases automatically after an hour with no character lines.</p>
         </>
       )}
       <div className="form-actions">

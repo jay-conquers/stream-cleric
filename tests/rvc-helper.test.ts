@@ -11,6 +11,7 @@ import {
   RVC_INSPECT_WARM_MS,
   RVC_SLOW_NOTE,
   RvcHelper,
+  helperEnv,
   lineBudgetMs,
   openRvcProcess,
   pathIsInside,
@@ -38,6 +39,36 @@ describe("character voice helper", () => {
     const wav = pcmWav(16000, 16000);
     expect(wavDurationSec(wav)).toBe(1);
     expect(wavDurationSec(Buffer.from("nope"))).toBeNull();
+  });
+
+  it("defaults MIOPEN_FIND_MODE to FAST when the environment leaves it unset", () => {
+    const saved = process.env.MIOPEN_FIND_MODE;
+    try {
+      delete process.env.MIOPEN_FIND_MODE;
+      expect(helperEnv("", "").MIOPEN_FIND_MODE).toBe("2");
+    } finally {
+      restoreEnv("MIOPEN_FIND_MODE", saved);
+    }
+  });
+
+  it("never overrides a user-provided MIOPEN_FIND_MODE", () => {
+    const saved = process.env.MIOPEN_FIND_MODE;
+    try {
+      process.env.MIOPEN_FIND_MODE = "3";
+      expect(helperEnv("", "").MIOPEN_FIND_MODE).toBe("3");
+    } finally {
+      restoreEnv("MIOPEN_FIND_MODE", saved);
+    }
+  });
+
+  it("treats an empty MIOPEN_FIND_MODE as unset", () => {
+    const saved = process.env.MIOPEN_FIND_MODE;
+    try {
+      process.env.MIOPEN_FIND_MODE = "";
+      expect(helperEnv("", "").MIOPEN_FIND_MODE).toBe("2");
+    } finally {
+      restoreEnv("MIOPEN_FIND_MODE", saved);
+    }
   });
 
   it("keeps paths inside the folder and refuses a symlink that leaves it", () => {
@@ -229,103 +260,6 @@ describe("character voice helper", () => {
     helper.close();
   });
 
-  it("evicts one voice but keeps the engine and the other voices warm", async () => {
-    const dir = tempDir();
-    const voices = path.join(dir, "voices");
-    const tmp = path.join(dir, "tmp");
-    fs.mkdirSync(voices);
-    fs.mkdirSync(tmp);
-    const one = path.join(voices, "One.pth");
-    const two = path.join(voices, "Two.pth");
-    fs.writeFileSync(one, "voice");
-    fs.writeFileSync(two, "voice");
-    const sessions: Scripted[] = [];
-    const helper = new RvcHelper({
-      now: () => 5_000,
-      voicesDir: () => voices,
-      tmpDir: () => tmp,
-      open: () => {
-        const session = new Scripted("ok");
-        sessions.push(session);
-        return session;
-      },
-    });
-    await expect(helper.warmup(one, "")).resolves.toMatchObject({ ok: true });
-    await expect(helper.warmup(two, "")).resolves.toMatchObject({ ok: true });
-    await expect(helper.evict(one)).resolves.toMatchObject({ ok: true });
-    expect(helper.isWarmed(one)).toBe(false);
-    expect(helper.isWarmed(two)).toBe(true);
-    expect(helper.running()).toBe(true);
-    expect(sessions).toHaveLength(1);
-    expect(sessions[0]?.payloads.map((item) => item.op)).toEqual(["warmup", "warmup", "evict"]);
-    // Evicting what is not loaded is a no-op success; the session stays up.
-    await expect(helper.evict(one)).resolves.toMatchObject({ ok: true });
-    expect(helper.running()).toBe(true);
-    // A voice outside the folder is refused like the other ops.
-    await expect(helper.evict(path.join(dir, "outside.pth"))).resolves.toMatchObject({ ok: false, code: "model" });
-    helper.close();
-  });
-
-  it("keeps one resident voice and drops a stand-in once it is warm", async () => {
-    const made = await freshService(tempDir(), "Narrator");
-    const folder = path.join(path.dirname(made.tmp), "voices");
-    const narrator = path.join(folder, "Narrator.pth");
-    const robot = path.join(folder, "Robot.pth");
-    fs.writeFileSync(robot, voiceZip());
-    const old = new Date(Date.now() - 10_000);
-    fs.utimesSync(robot, old, old);
-    await made.registry.rescan();
-    const sessions: Scripted[] = [];
-    const helper = new RvcHelper({
-      now: () => 5_000,
-      voicesDir: () => folder,
-      tmpDir: () => made.tmp,
-      open: () => {
-        const session = new Scripted("ok");
-        sessions.push(session);
-        return session;
-      },
-    });
-    const service = new CharacterVoiceService(made.registry, helper, () => Date.now(), () => made.tmp);
-    // The Speech selection is resident: exactly that voice is warmed.
-    await service.warmResident("Narrator");
-    expect(service.residentVoice()).toBe("Narrator");
-    expect(sessions[0]?.payloads.map((item) => item.op)).toEqual(["inspect", "warmup"]);
-    expect(sessions[0]?.payloads[1]?.model).toBe(narrator);
-    expect(helper.isWarmed(narrator)).toBe(true);
-    // A different resident replaces it, and only then is the old one evicted.
-    await service.warmResident("Robot");
-    expect(service.residentVoice()).toBe("Robot");
-    expect(sessions[0]?.payloads.map((item) => item.op)).toEqual(["inspect", "warmup", "inspect", "warmup", "evict"]);
-    expect(sessions[0]?.payloads[4]?.model).toBe(narrator);
-    expect(helper.isWarmed(narrator)).toBe(false);
-    expect(helper.isWarmed(robot)).toBe(true);
-    expect(helper.running()).toBe(true);
-    // With no Speech selection, the stand-in warms and is dropped: engine hot,
-    // no voice resident.
-    const standInSessions: Scripted[] = [];
-    const standIn = new RvcHelper({
-      now: () => 5_000,
-      voicesDir: () => folder,
-      tmpDir: () => made.tmp,
-      open: () => {
-        const session = new Scripted("ok");
-        standInSessions.push(session);
-        return session;
-      },
-    });
-    const standInService = new CharacterVoiceService(made.registry, standIn, () => Date.now(), () => made.tmp);
-    await standInService.warmStandIn("Robot");
-    expect(standInSessions[0]?.payloads.map((item) => item.op)).toEqual(["warmup", "evict"]);
-    expect(standInSessions[0]?.payloads[1]?.model).toBe(robot);
-    expect(standIn.isWarmed(robot)).toBe(false);
-    expect(standIn.running()).toBe(true);
-    expect(standInService.residentVoice()).toBe("");
-    made.registry.stop();
-    helper.close();
-    standIn.close();
-  });
-
   it("releases the warm engine after an hour without a line, and only a line restarts it", async () => {
     const dir = tempDir();
     const voices = path.join(dir, "voices");
@@ -395,7 +329,6 @@ describe("character voice helper", () => {
         return warm;
       },
       whenWarming: () => warm.then(() => undefined),
-      evict: async () => ({ ok: true as const }),
       convert: async (input: { timeoutMs: number; output: string }) => {
         seen.push(input.timeoutMs);
         fs.writeFileSync(input.output, pcmWav(800, 40000));
@@ -434,7 +367,6 @@ describe("character voice helper", () => {
         return warm;
       },
       whenWarming: () => warm.then(() => undefined),
-      evict: async () => ({ ok: true as const }),
       convert: async (input: { timeoutMs: number; output: string }) => {
         seen.push(input.timeoutMs);
         fs.writeFileSync(input.output, pcmWav(800, 40000));
@@ -1605,6 +1537,11 @@ class ManualClock {
     this.timers = this.timers.filter((item) => item.cancel || item.at > this.read());
     for (const item of due) item.fn();
   }
+}
+
+function restoreEnv(key: string, value: string | undefined): void {
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
 }
 
 function request(model: string, input: string, output: string, pitch: number) {

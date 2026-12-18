@@ -6,9 +6,7 @@
  * Inspect and convert share one deadline, so a cold line cannot spend the
  * budget twice. An inspection started earlier is reused, and the full
  * warm-up it triggers is paid outside every line's budget: a line whose voice
- * is still warming waits for that warm-up before its clock starts. One voice
- * at a time stays warm-resident; the engine and its shared models stay hot
- * until the helper's release timer stops it.
+ * is still warming waits for that warm-up before its clock starts.
  */
 
 import fs from "node:fs";
@@ -49,8 +47,6 @@ export class CharacterVoiceService {
   private readonly warmups = new Map<string, Promise<boolean>>();
   /** Temp wavs a conversion is using right now. Sweeps must not take them, however old they look. */
   private readonly activeWavs = new Set<string>();
-  /** The one voice kept warm-resident. Empty when none is designated. */
-  private resident = "";
 
   constructor(
     private readonly voices: CharacterVoices,
@@ -119,59 +115,6 @@ export class CharacterVoiceService {
     }
   }
 
-  /** True when this voice's files are in the folder and pass the structural check. */
-  locates(voiceId: string): boolean {
-    const id = normalizeCharacterVoiceId(voiceId);
-    if (!id) return false;
-    const located = this.locate(id);
-    return located !== null;
-  }
-
-  /** The voice this service keeps warm-resident. Empty when none is designated. */
-  residentVoice(): string {
-    return this.resident;
-  }
-
-  /**
-   * Warm this voice and keep it as the one resident voice. A different
-   * previous resident is dropped from the engine once the new voice is warm;
-   * HuBERT, the engine, and the conversion LRU are untouched. Failures leave
-   * the previous designation alone. Callers swallow the rejection.
-   */
-  async warmResident(voiceId: string): Promise<void> {
-    const id = normalizeCharacterVoiceId(voiceId);
-    if (!id) return;
-    const located = this.locate(id);
-    if (!located) return;
-    if (!(await this.warmSequence(id, located))) return;
-    const previous = this.resident;
-    this.resident = id;
-    if (previous && previous !== id) await this.evictVoice(previous);
-  }
-
-  /**
-   * Warm a voice that no line will use — the launch stand-in — and drop it
-   * once it is warm. The engine and its shared models stay hot; no voice stays
-   * resident. Failures are left to the caller to swallow.
-   */
-  async warmStandIn(voiceId: string): Promise<void> {
-    const id = normalizeCharacterVoiceId(voiceId);
-    if (!id) return;
-    const located = this.locate(id);
-    if (!located) return;
-    if (await this.warmSequence(id, located)) await this.helper.evict(located.pth);
-  }
-
-  /**
-   * Forget the resident designation. A voice that was resident is dropped so
-   * the engine stays hot without one; it never blocks the release timer.
-   */
-  clearResident(): void {
-    const previous = this.resident;
-    this.resident = "";
-    if (previous) void this.evictVoice(previous);
-  }
-
   /** Wait for an in-flight helper warm-up for this voice, if there is one. */
   whenWarming(voiceId: string): Promise<void> {
     const id = normalizeCharacterVoiceId(voiceId);
@@ -179,18 +122,6 @@ export class CharacterVoiceService {
     const located = this.voices.locate(id);
     if (!located) return Promise.resolve();
     return this.helper.whenWarming(located.pth);
-  }
-
-  private locate(id: string): LocatedVoice | null {
-    this.voices.view();
-    const located = this.voices.locate(id);
-    if (!located || located.note) return null;
-    return located;
-  }
-
-  private async evictVoice(voiceId: string): Promise<void> {
-    const located = this.locate(voiceId);
-    if (located) await this.helper.evict(located.pth);
   }
 
   async convert(

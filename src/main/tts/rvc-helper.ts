@@ -3,7 +3,7 @@
  *
  * It speaks JSON lines on stdin and stdout, the same shape as the Piper pool.
  * The process starts on the first request, keeps the shared engine models warm
- * and releases everything after an hour with no character-voice line, restarts
+ * and releases everything after five minutes with no character-voice line, restarts
  * once after a crash, and then stays down for a minute. Two slow conversions in a
  * row bypass the helper for two minutes; slow inspections are counted separately
  * and never trip that breaker. Scanning a voices folder never comes through here.
@@ -17,8 +17,8 @@ import path from "node:path";
 import { normalizeCharacterDevice, normalizeCharacterIndexRate, normalizeCharacterPitch } from "../../shared/character-voice";
 import { readInstalledRvc, rvcRuntimeRoot } from "./rvc-installed";
 
-/** With no character-voice line for this long, the helper unloads everything and stops. */
-export const RVC_RELEASE_MS = 60 * 60 * 1000;
+/** After five minutes with no character-voice line, the helper unloads everything and stops. */
+export const RVC_RELEASE_MS = 5 * 60 * 1000;
 export const RVC_BACKOFF_MS = 60 * 1000;
 export const RVC_BREAKER_MS = 2 * 60 * 1000;
 /** Plan target for a cold start. Phase 0 has not measured it. */
@@ -367,32 +367,6 @@ export class RvcHelper {
       () => undefined,
       () => undefined,
     );
-  }
-
-  /**
-   * Drop one voice's loaded model from the helper, leaving HuBERT, RMVPE, the
-   * other loaded voices, and the running session in place. Its warm mark goes
-   * too, so a later miss for it is a cold miss again.
-   *
-   * A warm-up already running for this voice is allowed to finish first:
-   * otherwise it would mark the voice warm again after the eviction. Evicting
-   * when the helper is not running warms nothing and starts nothing.
-   */
-  async evict(model: string): Promise<RvcWarmed | RvcFailure> {
-    if (!pathIsInside(this.voicesDir(), model)) return failure("model");
-    await this.whenWarming(model);
-    if (!this.running()) {
-      this.warmed.delete(model);
-      return { ok: true };
-    }
-    const gen = this.closeGen;
-    const result = await this.queue(
-      () => this.perform({ op: "evict", model }, RVC_WARMUP_MS, gen),
-      () => failure("busy"),
-    );
-    if (!result.ok) return result;
-    if (gen === this.closeGen) this.warmed.delete(model);
-    return { ok: true };
   }
 
   /**
@@ -1034,7 +1008,7 @@ function allocatorEnv(): Record<string, string> {
   return { PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True" };
 }
 
-function helperEnv(hubert: string, rmvpe: string): NodeJS.ProcessEnv {
+export function helperEnv(hubert: string, rmvpe: string): NodeJS.ProcessEnv {
   const cap = rvcThreadCap();
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -1050,6 +1024,12 @@ function helperEnv(hubert: string, rmvpe: string): NodeJS.ProcessEnv {
     STREAM_CLERIC_RVC_HUBERT: hubert,
     STREAM_CLERIC_RVC_RMVPE: rmvpe,
   };
+  // MIOpen's default exhaustive find mode re-runs a solver search for every new
+  // tensor shape. RVC conversion shapes vary with audio length, so each line
+  // paid ~20-45s of tuning against a ~10s line budget (issue #360). "2" (FAST)
+  // picks solvers from the database/heuristics instead. The variable is
+  // MIOpen-specific and ignored on non-AMD stacks. An empty value counts as unset.
+  if (!env.MIOPEN_FIND_MODE) env.MIOPEN_FIND_MODE = "2";
   for (const key of ["OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"]) {
     if (!env[key]) env[key] = cap;
   }
