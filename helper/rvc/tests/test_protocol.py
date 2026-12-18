@@ -151,7 +151,9 @@ def test_protocol_paths(tmp_path: Path) -> None:
         assert not unsafe_out.exists()
         unloaded = _send(proc, {"id": 14, "op": "unload"})
         assert unloaded["ok"] is True
-        closed = _send(proc, {"id": 15, "op": "shutdown"})
+        evicted = _send(proc, {"id": 15, "op": "evict", "model": str(good)})
+        assert evicted == {"id": 15, "ok": True}
+        closed = _send(proc, {"id": 16, "op": "shutdown"})
         assert closed["ok"] is True
         assert proc.wait(timeout=5) == 0
     finally:
@@ -597,6 +599,48 @@ def test_hubert_failure_cache_invalidates_on_file_change(tmp_path: Path) -> None
                 os.environ[key] = value
 
 
+def test_engine_evict(tmp_path: Path) -> None:
+    """evict drops one voice and its warm mark; HuBERT and the other voices stay."""
+    sys.path.insert(0, str(ROOT))
+    import engine
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    eng = engine.RvcEngine("cpu")
+    loads: list = []
+
+    def fake_load(model: str, ident):
+        loads.append(model)
+        return engine._Voice(ident, object(), 40000, "v2", True)
+
+    eng._load_voice = fake_load  # type: ignore[method-assign]
+    one_path = tmp_path / "one.pth"
+    two_path = tmp_path / "two.pth"
+    one_path.write_bytes(b"12345678")
+    two_path.write_bytes(b"12345678")
+    one = eng._voice(str(one_path))
+    two = eng._voice(str(two_path))
+    eng._warmed.update({one.ident, two.ident})
+    hubert = object()
+    eng._hubert = hubert
+
+    eng.evict(str(one_path))
+    assert list(eng._voices) == [str(two_path)]
+    assert one.ident not in eng._warmed
+    assert two.ident in eng._warmed
+    assert eng._hubert is hubert
+    assert len(loads) == 2
+    # Evicting a voice that is not loaded, or never was, is a no-op success.
+    eng.evict(str(one_path))
+    eng.evict(str(tmp_path / "never.pth"))
+    assert list(eng._voices) == [str(two_path)]
+    assert two.ident in eng._warmed
+    # Only the evicted voice reloads; the other one is still the same object.
+    eng._voice(str(one_path))
+    assert len(loads) == 3
+    eng._voice(str(two_path))
+    assert len(loads) == 3
+
+
 def test_engine_warmup(tmp_path: Path) -> None:
     """Engine.warmup pays the cold path once: voice, HuBERT, one throwaway convert."""
     sys.path.insert(0, str(ROOT))
@@ -753,6 +797,76 @@ def test_warmup_op(tmp_path: Path) -> None:
     assert replies[6] == {"id": 6, "ok": True}
 
 
+def test_evict_op(tmp_path: Path) -> None:
+    """The evict op drops one voice and keeps warmup a conversion-class op."""
+    sys.path.insert(0, str(ROOT))
+    import contextlib
+    import io
+
+    import engine
+    import rvc_helper
+
+    voices = tmp_path / "voices"
+    tmp = tmp_path / "tmp"
+    voices.mkdir(parents=True)
+    tmp.mkdir()
+    good = voices / "plain.pth"
+    missing = voices / "missing.pth"
+    _model(good, bad=False)
+    calls: list = []
+
+    class FakeEngine:
+        torch_version = "0"
+        devices = ["cpu"]
+        report_device = "cpu"
+
+        def __init__(self, prefer: str) -> None:
+            self.prefer = prefer
+
+        def start(self) -> None:
+            calls.append("start")
+
+        def warmup(self, model: str, index: str, folder: str) -> dict:
+            calls.append(("warmup", os.path.basename(model), index, folder))
+            return {"sr": 40000, "device": "cpu"}
+
+        def evict(self, model: str) -> None:
+            calls.append(("evict", os.path.basename(model)))
+
+    lines = [
+        {"id": 1, "op": "evict", "model": str(good)},
+        {"id": 2, "op": "evict", "model": str(tmp_path / "outside.pth")},
+        {"id": 3, "op": "evict", "model": str(missing)},
+        {"id": 4, "op": "warmup", "model": str(good), "index": ""},
+        {"id": 5, "op": "evict", "model": str(good)},
+        {"id": 6, "op": "shutdown"},
+    ]
+    saved = (engine.RvcEngine, rvc_helper.lower_priority, sys.stdin)
+    engine.RvcEngine = FakeEngine  # type: ignore[assignment]
+    rvc_helper.lower_priority = lambda: None  # type: ignore[assignment]
+    sys.stdin = io.StringIO("\n".join(json.dumps(item) for item in lines) + "\n")
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            code = rvc_helper.main(["--parent-pid", "0", "--device", "cpu", "--voices", str(voices), "--tmp", str(tmp)])
+    finally:
+        engine.RvcEngine, rvc_helper.lower_priority, sys.stdin = saved
+    replies = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert code == 0
+    assert replies[0]["event"] == "ready"
+    assert replies[1] == {"id": 1, "ok": True}
+    assert calls[1] == ("evict", "plain.pth")
+    # A path outside the voices folder is the generic refusal.
+    assert replies[2]["ok"] is False and replies[2]["code"] == "internal"
+    # A missing model is a model error, like inspect.
+    assert replies[3]["ok"] is False and replies[3]["code"] == "model"
+    assert replies[4] == {"id": 4, "ok": True, "sr": 40000, "device": "cpu"}
+    assert calls[2] == ("warmup", "plain.pth", "", str(tmp))
+    assert replies[5] == {"id": 5, "ok": True}
+    assert calls[3] == ("evict", "plain.pth")
+    assert replies[6] == {"id": 6, "ok": True}
+
+
 def _main() -> None:
     import tempfile
 
@@ -773,7 +887,9 @@ def _main() -> None:
         test_hubert_failure_is_cached(folder / "hubert")
         test_hubert_failure_cache_invalidates_on_file_change(folder / "hubert2")
         test_engine_warmup(folder / "warm-engine")
+        test_engine_evict(folder / "evict-engine")
         test_warmup_op(folder / "warm-op")
+        test_evict_op(folder / "evict-op")
     print("protocol checks passed")
 
 

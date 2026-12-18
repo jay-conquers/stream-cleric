@@ -97,7 +97,7 @@ Concrete limits used by the folder scanner (PR 1):
 Add optional character voices to Stream Cleric: the user drops RVC voice-model files (pth plus an optional index) into a folder the app watches. Any valid model appears in a Character voice dropdown. The normal voice picker is unchanged. A line is spoken by the base voice first (Piper, system voice, or espeak), and the finished WAV is then passed through RVC (Retrieval-based Voice Conversion) to sound like the chosen character. It works for the Speech page (`!tts` and alerts) and per Ask character (`!ask <name> <question>`).
 
 - No in-app search, browsing, or downloading of character voices. The app only supports the file types. Users get models themselves and are told, in the app, that they are responsible for having the rights to anything they load.
-- A local helper process (Python) starts only when a character voice is needed and stops after 5 minutes idle. It talks to the app over stdin/stdout as JSON lines, the same style the Piper pool already uses.
+- A local helper process (Python) starts only when a character voice is needed and keeps the shared engine models warm; after an hour with no character voice it unloads everything and stops. It talks to the app over stdin/stdout as JSON lines, the same style the Piper pool already uses.
 - The helper is not bundled in the installers. A user-triggered "Set up character voices" step installs a pinned Python and a pinned set of packages, mirroring the existing "Install Piper" flow (`TtsLibrary.installPiper` with pinned SHA-256 checks). The two generic base models are not downloaded. The person places them.
 - If anything fails (not set up, model unreadable, helper crash, too slow, out of memory) the line is spoken in the plain base voice and the Speech page shows a short reason. Ask answers are never dropped because of RVC.
 - Rollout is 7 cloud-agent-sized PRs after a no-app-changes Phase 0 spike. The spike measures real speed on Jay's machines and settles two unknowns: which RVC inference code to vendor, and whether community pth files load safely.
@@ -233,7 +233,7 @@ New seam in `BuiltinSpeech`: a constructor dependency `convertVoice?` (injectabl
 
 PR 2. `helper/rvc/rvc_helper.py` plus vendored code, shipped via `extraResources` so Python can read it outside asar. `src/main/tts/rvc-helper.ts` follows `PiperPool`: injectable session, serialized requests, idle sweep, kill on quit. Spawn with `child_process.spawn` (not `utilityProcess`), arguments as an array, `windowsHide: true`, own process group.
 
-- Start on first need or a warm hint. Stop after 5 minutes idle. Stop on quit and when the user switches to None everywhere. Restart once on crash, then back off for 60 seconds and use the plain voice.
+- Start on first need or a warm hint. Keep the engine warm with at most one resident voice; release after an hour with no character-voice line. Stop on quit and when the user switches to None everywhere. Restart once on crash, then back off for 60 seconds and use the plain voice.
 - The process runs below normal priority from startup, before torch is imported. Threads are capped at one third of the cores. `OMP_NUM_THREADS` overrides that cap. See PR 6.
 - No network: `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. No listening socket. Stdio only.
 

@@ -24,6 +24,7 @@ import {
   CHARACTER_RIGHTS_NOTE,
   CHARACTER_SETUP_HINT,
   CHARACTER_ZIP_MAX_ENTRIES,
+  launchWarmDecision,
   normalizeCharacterDevice,
   normalizeCharacterIndexRate,
   normalizeCharacterPitch,
@@ -476,6 +477,8 @@ describe("character voice folder", () => {
     expect(html).toContain("about 400 MB for CPU");
     expect(html).toContain("Up to 3 voices stay loaded for instant use; others take a few seconds on first use.");
     expect(html).toContain('data-testid="character-pool-note"');
+    expect(html).toContain('data-testid="character-warm-note"');
+    expect(html).toContain("Keeping the voice engine warm uses about 0.5 GB of graphics memory (VRAM) while Stream Cleric is open, so the first character line is fast. It releases automatically after an hour with no character lines.");
     expect(html).not.toContain("huggingface.co");
     expect(html).toContain("Download and install");
     expect(html).toContain("Add character voice");
@@ -525,57 +528,157 @@ describe("character voice folder", () => {
   });
 });
 
-describe("startup voice warm-up", () => {
-  function startupEngine(dir: string, ready: boolean, calls: string[], warmed: { count: number }): ChatOverlayEngine {
-    const first = newAskProfile("ask");
-    first.personas[0]!.characterVoice = "beta";
-    const duplicate = newAskProfile("host");
-    duplicate.personas[0]!.characterVoice = "alpha";
-    const plain = newAskProfile("plain");
-    plain.personas[0]!.characterVoice = "-";
-    const follows = newAskProfile("follows");
-    follows.personas[0]!.characterVoice = "";
-    const later = newAskProfile("later");
-    later.personas[0]!.characterVoice = "gamma";
-    const last = newAskProfile("last");
-    last.personas[0]!.characterVoice = "delta";
-    fs.writeFileSync(ttsSettingsPath(dir), JSON.stringify({ characterVoice: "alpha" }));
-    fs.writeFileSync(path.join(dir, "ask.json"), JSON.stringify({ v: 2, profiles: [first, duplicate, plain, follows, later, last] }));
+describe("launch voice decision", () => {
+  it("keeps the assigned voice resident when it locates", () => {
+    expect(launchWarmDecision("alpha", ["alpha", "beta"])).toEqual({ voiceId: "alpha", evict: false });
+  });
+
+  it("picks the first locatable stand-in when no voice is assigned", () => {
+    expect(launchWarmDecision("", ["beta", "gamma"])).toEqual({ voiceId: "beta", evict: true });
+    // An assigned voice that does not locate is not resident: a stand-in is
+    // warmed and dropped instead.
+    expect(launchWarmDecision("missing", ["beta"])).toEqual({ voiceId: "beta", evict: true });
+  });
+
+  it("warms nothing when no voice locates", () => {
+    expect(launchWarmDecision("", [])).toBeNull();
+    expect(launchWarmDecision("", ["../outside", ""])).toBeNull();
+    expect(launchWarmDecision("gone", [])).toBeNull();
+  });
+});
+
+describe("launch and settings voice warm-up", () => {
+  const readyView = { phase: "ready", installed: true, baseModels: "ready" };
+
+  function launchEngine(
+    dir: string,
+    runtimeReady: boolean,
+    calls: string[],
+    options: { characterVoice?: string; locatable?: readonly string[]; askVoices?: readonly string[] } = {},
+  ): ChatOverlayEngine {
+    fs.writeFileSync(ttsSettingsPath(dir), JSON.stringify({ characterVoice: options.characterVoice ?? "" }));
+    if (options.askVoices?.length) {
+      const profiles = options.askVoices.map((voiceId, index) => {
+        const profile = newAskProfile(index === 0 ? "ask" : `ask${index}`);
+        profile.personas[0]!.characterVoice = voiceId;
+        return profile;
+      });
+      fs.writeFileSync(path.join(dir, "ask.json"), JSON.stringify({ v: 2, profiles }));
+    }
     const engine = new ChatOverlayEngine(fakeContext(dir));
     engines.push(engine);
     const internals = engine as unknown as {
       characterRuntime: { view(): { phase: string; installed: boolean; baseModels: string } };
-      characterService: { warmInspection(id: string): Promise<void> };
-      characterHelper: { warm(): void };
+      characterVoiceIds(): string[];
+      characterService: {
+        locates(id: string): boolean;
+        warmResident(id: string): Promise<void>;
+        warmStandIn(id: string): Promise<void>;
+        clearResident(): void;
+      };
     };
-    internals.characterRuntime.view = () => ({ phase: ready ? "ready" : "idle", installed: ready, baseModels: ready ? "ready" : "missing" });
-    internals.characterHelper.warm = () => {
-      warmed.count += 1;
+    const locatable = [...(options.locatable ?? [])];
+    internals.characterRuntime.view = () => (runtimeReady ? readyView : { phase: "idle", installed: false, baseModels: "missing" });
+    internals.characterVoiceIds = () => locatable;
+    internals.characterService.locates = (id) => locatable.includes(id);
+    internals.characterService.warmResident = async (id) => {
+      calls.push(`resident:${id}`);
     };
-    internals.characterService.warmInspection = async (id) => {
-      calls.push(id);
+    internals.characterService.warmStandIn = async (id) => {
+      calls.push(`stand-in:${id}`);
     };
+    internals.characterService.clearResident = () => undefined;
     return engine;
   }
 
-  it("warms Speech's voice first, then Ask's own, up to the loaded pool", () => {
+  function recordWarm(engine: ChatOverlayEngine, calls: string[]): void {
+    const internals = engine as unknown as {
+      characterRuntime: { view(): { phase: string; installed: boolean; baseModels: string } };
+      characterService: { warmResident(id: string): Promise<void>; clearResident(): void };
+    };
+    internals.characterRuntime.view = () => readyView;
+    internals.characterService.warmResident = async (id) => {
+      calls.push(id);
+    };
+    internals.characterService.clearResident = () => {
+      calls.push("clear");
+    };
+  }
+
+  it("keeps the Speech voice resident and leaves Ask character voices alone", () => {
     const calls: string[] = [];
-    const warmed = { count: 0 };
-    const engine = startupEngine(tempDir(), true, calls, warmed);
-    engine.warmAssignedVoices();
-    // beta is Ask's own; alpha is Speech's (and Ask's duplicate); gamma is
-    // Ask's next. delta is past the pool and stays on the on-demand path.
-    expect(calls).toEqual(["alpha", "beta", "gamma"]);
-    expect(warmed.count).toBeGreaterThan(0);
+    const engine = launchEngine(tempDir(), true, calls, {
+      characterVoice: "alpha",
+      locatable: ["alpha", "beta", "gamma"],
+      askVoices: ["beta", "gamma", "delta"],
+    });
+    engine.warmLaunchVoice();
+    // The Ask characters naming beta, gamma, and delta no longer warm at launch.
+    expect(calls).toEqual(["resident:alpha"]);
+  });
+
+  it("warms a stand-in and drops it when no Speech voice is selected", () => {
+    const calls: string[] = [];
+    const engine = launchEngine(tempDir(), true, calls, { locatable: ["beta", "alpha"] });
+    engine.warmLaunchVoice();
+    expect(calls).toEqual(["stand-in:beta"]);
+  });
+
+  it("warms nothing when no voice locates", () => {
+    const calls: string[] = [];
+    const engine = launchEngine(tempDir(), true, calls, { characterVoice: "gone", locatable: [] });
+    engine.warmLaunchVoice();
+    expect(calls).toEqual([]);
   });
 
   it("does nothing until the engine is installed and ready", () => {
     const calls: string[] = [];
-    const warmed = { count: 0 };
-    const engine = startupEngine(tempDir(), false, calls, warmed);
-    engine.warmAssignedVoices();
+    const engine = launchEngine(tempDir(), false, calls, { characterVoice: "alpha", locatable: ["alpha"] });
+    engine.warmLaunchVoice();
     expect(calls).toEqual([]);
-    expect(warmed.count).toBe(0);
+  });
+
+  it("warms a newly registered voice as the resident, first in scan order", async () => {
+    const dir = tempDir();
+    const folder = path.join(dir, "voices");
+    fs.mkdirSync(folder);
+    fs.writeFileSync(ttsSettingsPath(dir), JSON.stringify({ characterVoicesDir: folder, characterVoice: "" }));
+    const engine = new ChatOverlayEngine(fakeContext(dir));
+    engines.push(engine);
+    const calls: string[] = [];
+    recordWarm(engine, calls);
+    await engine.characterVoices("list");
+    expect(calls).toEqual([]);
+    writeModel(path.join(folder, "beta.pth"));
+    writeModel(path.join(folder, "alpha.pth"));
+    age(path.join(folder, "beta.pth"));
+    age(path.join(folder, "alpha.pth"));
+    await engine.characterVoices("rescan");
+    // Two new voices appear; the first in the voices view order is warmed.
+    expect(calls).toEqual(["alpha"]);
+    // An import that registers a new voice warms it the same way.
+    calls.length = 0;
+    const picked = path.join(dir, "picked", "gamma.pth");
+    writeModel(picked);
+    await engine.importCharacterVoices([picked]);
+    expect(calls).toEqual(["gamma"]);
+  });
+
+  it("warms a voice chosen on the Speech page and clears the designation on None", async () => {
+    const dir = tempDir();
+    const folder = path.join(dir, "voices");
+    fs.mkdirSync(folder);
+    writeModel(path.join(folder, "alpha.pth"));
+    age(path.join(folder, "alpha.pth"));
+    fs.writeFileSync(ttsSettingsPath(dir), JSON.stringify({ characterVoicesDir: folder, characterVoice: "" }));
+    const engine = new ChatOverlayEngine(fakeContext(dir));
+    engines.push(engine);
+    const calls: string[] = [];
+    recordWarm(engine, calls);
+    await engine.saveTts({ characterVoice: "alpha" });
+    expect(calls).toEqual(["alpha"]);
+    await engine.saveTts({ characterVoice: "" });
+    expect(calls).toEqual(["alpha", "clear"]);
   });
 });
 

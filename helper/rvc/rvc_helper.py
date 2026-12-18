@@ -146,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
                 payload = {"ok": True, **_inspect(engine, args, message)}
             elif op == "warmup":
                 payload = {"ok": True, **_warmup(engine, args, message)}
+            elif op == "evict":
+                payload = {"ok": True, **_evict(engine, args, message)}
             elif op == "convert":
                 payload = {"ok": True, **_convert(engine, args, message)}
             else:
@@ -179,6 +181,15 @@ def _warmup(engine, args, message: dict) -> dict:
     if engine is None:
         return {"sr": 40000}
     return engine.warmup(model, index, args.tmp)
+
+
+def _evict(engine, args, message: dict) -> dict:
+    """Drop one voice's loaded model. HuBERT and the other voices stay."""
+    model = _inside(str(message.get("model", "")), args.voices)
+    _scan_file(model)
+    if engine is not None:
+        engine.evict(model)
+    return {}
 
 
 def _convert(engine, args, message: dict) -> dict:

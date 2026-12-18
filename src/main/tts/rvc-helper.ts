@@ -2,7 +2,8 @@
  * One Python helper for character voices.
  *
  * It speaks JSON lines on stdin and stdout, the same shape as the Piper pool.
- * The process starts on the first request, stops after five minutes idle, restarts
+ * The process starts on the first request, keeps the shared engine models warm
+ * and releases everything after an hour with no character-voice line, restarts
  * once after a crash, and then stays down for a minute. Two slow conversions in a
  * row bypass the helper for two minutes; slow inspections are counted separately
  * and never trip that breaker. Scanning a voices folder never comes through here.
@@ -16,7 +17,8 @@ import path from "node:path";
 import { normalizeCharacterDevice, normalizeCharacterIndexRate, normalizeCharacterPitch } from "../../shared/character-voice";
 import { readInstalledRvc, rvcRuntimeRoot } from "./rvc-installed";
 
-export const RVC_IDLE_MS = 5 * 60 * 1000;
+/** With no character-voice line for this long, the helper unloads everything and stops. */
+export const RVC_RELEASE_MS = 60 * 60 * 1000;
 export const RVC_BACKOFF_MS = 60 * 1000;
 export const RVC_BREAKER_MS = 2 * 60 * 1000;
 /** Plan target for a cold start. Phase 0 has not measured it. */
@@ -90,7 +92,7 @@ export interface RvcHelperOptions {
   open?: RvcSessionOpener;
   now?: () => number;
   schedule?: (ms: number, fn: () => void) => () => void;
-  idleMs?: number;
+  releaseMs?: number;
   backoffMs?: number;
   breakerMs?: number;
   startMs?: number;
@@ -114,7 +116,6 @@ export interface RvcHelperOptions {
 
 interface Slot {
   session: RvcSession;
-  usedAt: number;
 }
 
 /**
@@ -248,7 +249,7 @@ export class RvcHelper {
   private readonly open: RvcSessionOpener;
   private readonly now: () => number;
   private readonly schedule: (ms: number, fn: () => void) => () => void;
-  private readonly idleMs: number;
+  private readonly releaseMs: number;
   private readonly backoffMs: number;
   private readonly breakerMs: number;
   private readonly startMs: number;
@@ -273,7 +274,13 @@ export class RvcHelper {
   /** Warm-ups in flight, so repeated triggers share one run. */
   private readonly warming = new Map<string, Promise<RvcWarmed | RvcFailure>>();
   private bypassUntil = 0;
-  private cancelIdle: (() => void) | null = null;
+  private cancelRelease: (() => void) | null = null;
+  /**
+   * When the release clock last started: the helper became ready, a warm-up
+   * finished, or a conversion finished. 0 means there is nothing to release
+   * yet. Inspections never touch it.
+   */
+  private releaseSince = 0;
   private savedLogs: string[] = [];
   private seq = 1;
   /**
@@ -290,7 +297,7 @@ export class RvcHelper {
     this.open = options.open ?? openRvcProcess;
     this.now = options.now ?? (() => Date.now());
     this.schedule = options.schedule ?? defaultSchedule;
-    this.idleMs = options.idleMs ?? RVC_IDLE_MS;
+    this.releaseMs = options.releaseMs ?? RVC_RELEASE_MS;
     this.backoffMs = options.backoffMs ?? RVC_BACKOFF_MS;
     this.breakerMs = options.breakerMs ?? RVC_BREAKER_MS;
     this.startMs = options.startMs ?? RVC_START_MS;
@@ -341,6 +348,51 @@ export class RvcHelper {
    */
   isWarmed(model: string): boolean {
     return this.warmed.has(model);
+  }
+
+  /** True while a warm-up for this voice is queued or running. */
+  isWarming(model: string): boolean {
+    return this.warming.has(model);
+  }
+
+  /**
+   * Wait for an in-flight warm-up for this voice, if there is one. Settles
+   * whether that warm-up succeeded or failed; a caller that is not warming
+   * gets an already-settled promise.
+   */
+  whenWarming(model: string): Promise<void> {
+    const running = this.warming.get(model);
+    if (!running) return Promise.resolve();
+    return running.then(
+      () => undefined,
+      () => undefined,
+    );
+  }
+
+  /**
+   * Drop one voice's loaded model from the helper, leaving HuBERT, RMVPE, the
+   * other loaded voices, and the running session in place. Its warm mark goes
+   * too, so a later miss for it is a cold miss again.
+   *
+   * A warm-up already running for this voice is allowed to finish first:
+   * otherwise it would mark the voice warm again after the eviction. Evicting
+   * when the helper is not running warms nothing and starts nothing.
+   */
+  async evict(model: string): Promise<RvcWarmed | RvcFailure> {
+    if (!pathIsInside(this.voicesDir(), model)) return failure("model");
+    await this.whenWarming(model);
+    if (!this.running()) {
+      this.warmed.delete(model);
+      return { ok: true };
+    }
+    const gen = this.closeGen;
+    const result = await this.queue(
+      () => this.perform({ op: "evict", model }, RVC_WARMUP_MS, gen),
+      () => failure("busy"),
+    );
+    if (!result.ok) return result;
+    if (gen === this.closeGen) this.warmed.delete(model);
+    return { ok: true };
   }
 
   /**
@@ -412,8 +464,8 @@ export class RvcHelper {
 
   close(): void {
     this.closeGen += 1;
-    this.cancelIdle?.();
-    this.cancelIdle = null;
+    this.cancelRelease?.();
+    this.cancelRelease = null;
     this.drop();
     this.discardStarting();
   }
@@ -427,7 +479,11 @@ export class RvcHelper {
     if (!result.ok) return result;
     // A warm-up that outlived a close() warmed nothing of ours: the session
     // it ran on is gone and the next request starts a fresh one.
-    if (gen === this.closeGen) this.warmed.add(model);
+    if (gen === this.closeGen) {
+      this.warmed.add(model);
+      this.releaseSince = this.now();
+      this.armRelease();
+    }
     return { ok: true };
   }
 
@@ -463,8 +519,8 @@ export class RvcHelper {
     if (payload.op === "convert" && this.bypassed()) return failure("slow", RVC_BREAKER_NOTE);
     if (this.now() < this.downUntil) return failure("internal", "The voice engine did not start.");
     this.busy += 1;
-    this.cancelIdle?.();
-    this.cancelIdle = null;
+    this.cancelRelease?.();
+    this.cancelRelease = null;
     try {
       // One wall-clock deadline for the whole request: helper startup,
       // the attempt, and any retry all draw from the same budget, so a
@@ -473,7 +529,10 @@ export class RvcHelper {
       return await this.round(payload, deadline, true, gen);
     } finally {
       this.busy -= 1;
-      this.armIdle();
+      // Only a conversion restarts the release clock. An inspection neither
+      // resets it nor leaves a helper that was started for it without a timer.
+      if (payload.op === "convert") this.releaseSince = this.now();
+      this.armRelease();
     }
   }
 
@@ -509,7 +568,6 @@ export class RvcHelper {
     }
     const id = this.seq;
     this.seq += 1;
-    slot.usedAt = this.now();
     // The helper's own CPU-retry skip check keys off budgetMs, so it must
     // see the time actually remaining after startup, not the original budget.
     const sent = payload.op === "convert" && leftBeforeSend != null ? { ...payload, budgetMs: Math.floor(leftBeforeSend) } : payload;
@@ -558,7 +616,6 @@ export class RvcHelper {
       if (kind === "inspect") this.inspectMisses = 0;
       if (kind === "convert") this.convertMisses = 0;
     }
-    slot.usedAt = this.now();
     return parsed;
   }
 
@@ -578,7 +635,7 @@ export class RvcHelper {
    */
   private async acquire(retry: boolean, deadline: number | null, gen: number): Promise<Slot | null> {
     if (gen !== this.closeGen) return null;
-    this.sweepIdle();
+    this.releaseIfIdle();
     if (this.now() < this.downUntil) return null;
     if (this.slot && !this.slot.session.exited) return this.slot;
     this.drop();
@@ -651,8 +708,11 @@ export class RvcHelper {
         this.failedStartAt = this.now();
         return false;
       }
-      this.slot = { session, usedAt: this.now() };
-      this.armIdle();
+      this.slot = { session };
+      // A helper that has only started, with no warm-up or line yet, still
+      // releases after the same hour instead of living forever.
+      this.releaseSince = this.now();
+      this.armRelease();
       return true;
     })();
     this.starting = start;
@@ -717,13 +777,13 @@ export class RvcHelper {
   /**
    * Misses are counted per request kind. The circuit breaker governs
    * converts — the lines a listener is waiting on — so a slow inspection
-   * is counted on its own tally and can never trip it. A warm-up is not a
-   * line and has no budget to miss. A miss on a voice that never finished
-   * warm-up this session is cold: the helper was still loading the models,
-   * so the line never had a fair chance and nothing is counted.
+   * is counted on its own tally and can never trip it. A warm-up or eviction
+   * is not a line and has no budget to miss. A miss on a voice that never
+   * finished warm-up this session is cold: the helper was still loading the
+   * models, so the line never had a fair chance and nothing is counted.
    */
-  private noteMiss(kind: "inspect" | "convert" | "warmup", warm: boolean): void {
-    if (kind === "warmup" || !warm) return;
+  private noteMiss(kind: "inspect" | "convert" | "warmup" | "evict", warm: boolean): void {
+    if (kind === "warmup" || kind === "evict" || !warm) return;
     if (kind === "inspect") {
       this.inspectMisses += 1;
       return;
@@ -735,25 +795,38 @@ export class RvcHelper {
     }
   }
 
-  private sweepIdle(): void {
+  /**
+   * Release everything once the release clock has run out, or re-arm for the
+   * time left when it has not. The clock starts when the helper becomes ready,
+   * when a warm-up finishes, and on each conversion. An inspection never moves
+   * it, so looking at a voice cannot keep the engine alive.
+   */
+  private releaseIfIdle(): void {
+    if (this.releaseSince <= 0) return;
     if (!this.slot || this.busy > 0) return;
-    if (this.now() - this.slot.usedAt < this.idleMs) return;
-    this.drop();
-  }
-
-  private armIdle(): void {
-    this.cancelIdle?.();
-    if (!this.slot || this.busy > 0) {
-      this.cancelIdle = null;
+    if (this.now() - this.releaseSince < this.releaseMs) {
+      this.armRelease();
       return;
     }
-    this.cancelIdle = this.schedule(this.idleMs, () => {
-      this.cancelIdle = null;
-      this.sweepIdle();
+    // The effect of close(): the session is dropped and the process stops,
+    // which releases every loaded model and its graphics memory.
+    this.close();
+  }
+
+  private armRelease(): void {
+    this.cancelRelease?.();
+    this.cancelRelease = null;
+    if (this.releaseSince <= 0 || !this.slot || this.busy > 0) return;
+    const idleFor = this.now() - this.releaseSince;
+    if (idleFor >= this.releaseMs) return;
+    this.cancelRelease = this.schedule(this.releaseMs - idleFor, () => {
+      this.cancelRelease = null;
+      this.releaseIfIdle();
     });
   }
 
   private drop(): void {
+    this.releaseSince = 0;
     if (!this.slot) return;
     // Every loaded voice, HuBERT, and the RMVPE pipeline go with the session,
     // so the next one starts cold again.
@@ -992,7 +1065,7 @@ function isReady(line: string): boolean {
   }
 }
 
-function parseReply(line: string, id: number, kind: "inspect" | "convert" | "warmup"): RvcInspected | RvcConverted | RvcWarmed | RvcFailure | null {
+function parseReply(line: string, id: number, kind: "inspect" | "convert" | "warmup" | "evict"): RvcInspected | RvcConverted | RvcWarmed | RvcFailure | null {
   let msg: Record<string, unknown>;
   try {
     const parsed: unknown = JSON.parse(line);
@@ -1004,7 +1077,7 @@ function parseReply(line: string, id: number, kind: "inspect" | "convert" | "war
   if (msg.id !== id) return null;
   if (msg.ok === false) return failure(codeOf(msg.code), typeof msg.message === "string" ? msg.message : undefined);
   if (msg.ok !== true) return null;
-  if (kind === "warmup") return { ok: true };
+  if (kind === "warmup" || kind === "evict") return { ok: true };
   if (kind === "inspect") {
     const version = msg.version === "v1" || msg.version === "v2" ? msg.version : null;
     if (version == null || typeof msg.sr !== "number" || typeof msg.f0 !== "boolean" || typeof msg.indexOk !== "boolean") return null;
@@ -1014,8 +1087,9 @@ function parseReply(line: string, id: number, kind: "inspect" | "convert" | "war
   return { ok: true, ms: typeof msg.ms === "number" ? msg.ms : 0, sr: msg.sr, device: msg.device, fellBack: msg.fellBack === true };
 }
 
-function opKind(value: unknown): "inspect" | "convert" | "warmup" {
-  return value === "inspect" || value === "warmup" ? value : "convert";
+function opKind(value: unknown): "inspect" | "convert" | "warmup" | "evict" {
+  if (value === "inspect" || value === "warmup" || value === "evict") return value;
+  return "convert";
 }
 
 function codeOf(value: unknown): RvcCode {
