@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.33.7
+
+Dec 17, 2026. Character voice conversion on AMD graphics now finishes in time, and the voice engine no longer keeps itself warm in the background.
+
+- Fixed character voices always falling back to the plain voice on AMD (ROCm) graphics. The graphics library's default solver search ran again for every line, because each line's audio is a different length, and added tens of seconds per line - far longer than a line can wait. The voice helper now starts with the library's fast find mode, so even a first-time conversion at a new length takes a couple of seconds.
+- Removed the engine warm-keeping added in 0.33.6. The app no longer warms the voice engine at launch, keeps a selected voice loaded, or re-warms on chat activity, and the Speech settings note about graphics memory is gone. The engine starts when a character line needs it - for an Ask answer, loading starts when the question arrives, so it overlaps the answer being written - and it releases its graphics memory after five minutes with no character lines, down from an hour.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.33.7`. An Intel Mac build is not produced.
+
 ## 0.33.6
 
 Dec 17, 2026. Character voices warm the engine instead of loading every voice, and the YouTube bot account can no longer be silently replaced by the channel account when its sign-in refreshes.
