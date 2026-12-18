@@ -96,7 +96,7 @@ jobs:
           cache: npm
       - name: Build AppImage
         run: ./scripts/build-appimage.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: StreamCleric-AppImage
           path: release/StreamCleric-*.AppImage
@@ -130,7 +130,7 @@ jobs:
       - name: Require latest.yml and refuse latest-mac.yml
         shell: bash
         run: RELEASE_VERSION="$(node -e 'process.stdout.write(require("./package.json").version)')" node scripts/prepare-release.mjs --require-channel win
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: StreamCleric-Windows-NSIS
           path: release/StreamCleric-*-win-*.exe
@@ -164,7 +164,7 @@ jobs:
       - name: Require the DMG and refuse latest-mac.yml
         shell: bash
         run: RELEASE_VERSION="$(node -e 'process.stdout.write(require("./package.json").version)')" node scripts/prepare-release.mjs --require-channel mac
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: StreamCleric-macOS-DMG
           path: release/StreamCleric-*-mac-*.dmg
