@@ -7,7 +7,7 @@ import { CharacterVoices } from "../src/main/tts/character-voices";
 import { CharacterVoiceService } from "../src/main/tts/character-voice-service";
 import {
   RVC_BREAKER_NOTE,
-  RVC_IDLE_MS,
+  RVC_RELEASE_MS,
   RVC_INSPECT_WARM_MS,
   RVC_SLOW_NOTE,
   RvcHelper,
@@ -124,7 +124,7 @@ describe("character voice helper", () => {
     helper.close();
   });
 
-  it("opens the circuit breaker after two slow lines and stops when idle", async () => {
+  it("opens the circuit breaker after two slow lines and releases the engine when idle", async () => {
     const dir = tempDir();
     const voices = path.join(dir, "voices");
     const tmp = path.join(dir, "tmp");
@@ -141,7 +141,7 @@ describe("character voice helper", () => {
     const helper = new RvcHelper({
       now: () => now,
       schedule: (ms, fn) => clock.schedule(ms, fn),
-      idleMs: RVC_IDLE_MS,
+      releaseMs: RVC_RELEASE_MS,
       voicesDir: () => voices,
       tmpDir: () => tmp,
       open: () => {
@@ -170,7 +170,7 @@ describe("character voice helper", () => {
     now += 2 * 60 * 1000 + 1;
     expect(helper.bypassed()).toBe(false);
     expect(await helper.convert(slow)).toMatchObject({ ok: true });
-    clock.advance(RVC_IDLE_MS + 1);
+    clock.advance(RVC_RELEASE_MS + 1);
     expect(sessions.at(-1)?.closed).toBe(true);
     helper.close();
   });
@@ -196,7 +196,7 @@ describe("character voice helper", () => {
     const helper = new RvcHelper({
       now: () => now,
       schedule: (ms, fn) => clock.schedule(ms, fn),
-      idleMs: 1_000,
+      releaseMs: 1_000,
       voicesDir: () => voices,
       tmpDir: () => tmp,
       open: () => {
@@ -218,7 +218,7 @@ describe("character voice helper", () => {
     expect(sessions[0]?.payloads.map((item) => item.op)).toEqual(["warmup", "warmup"]);
     // A voice outside the folder is refused like an inspection is.
     await expect(helper.warmup(path.join(dir, "outside.pth"), "")).resolves.toMatchObject({ ok: false, code: "model" });
-    // The idle stop drops the session, models and all: every voice is cold again.
+    // The release stop drops the session, models and all: every voice is cold again.
     clock.advance(1_001);
     expect(sessions[0]?.closed).toBe(true);
     expect(helper.isWarmed(model)).toBe(false);
@@ -227,6 +227,232 @@ describe("character voice helper", () => {
     expect(sessions).toHaveLength(2);
     expect(sessions[1]?.payloads.map((item) => item.op)).toEqual(["warmup"]);
     helper.close();
+  });
+
+  it("evicts one voice but keeps the engine and the other voices warm", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const one = path.join(voices, "One.pth");
+    const two = path.join(voices, "Two.pth");
+    fs.writeFileSync(one, "voice");
+    fs.writeFileSync(two, "voice");
+    const sessions: Scripted[] = [];
+    const helper = new RvcHelper({
+      now: () => 5_000,
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        const session = new Scripted("ok");
+        sessions.push(session);
+        return session;
+      },
+    });
+    await expect(helper.warmup(one, "")).resolves.toMatchObject({ ok: true });
+    await expect(helper.warmup(two, "")).resolves.toMatchObject({ ok: true });
+    await expect(helper.evict(one)).resolves.toMatchObject({ ok: true });
+    expect(helper.isWarmed(one)).toBe(false);
+    expect(helper.isWarmed(two)).toBe(true);
+    expect(helper.running()).toBe(true);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]?.payloads.map((item) => item.op)).toEqual(["warmup", "warmup", "evict"]);
+    // Evicting what is not loaded is a no-op success; the session stays up.
+    await expect(helper.evict(one)).resolves.toMatchObject({ ok: true });
+    expect(helper.running()).toBe(true);
+    // A voice outside the folder is refused like the other ops.
+    await expect(helper.evict(path.join(dir, "outside.pth"))).resolves.toMatchObject({ ok: false, code: "model" });
+    helper.close();
+  });
+
+  it("keeps one resident voice and drops a stand-in once it is warm", async () => {
+    const made = await freshService(tempDir(), "Narrator");
+    const folder = path.join(path.dirname(made.tmp), "voices");
+    const narrator = path.join(folder, "Narrator.pth");
+    const robot = path.join(folder, "Robot.pth");
+    fs.writeFileSync(robot, voiceZip());
+    const old = new Date(Date.now() - 10_000);
+    fs.utimesSync(robot, old, old);
+    await made.registry.rescan();
+    const sessions: Scripted[] = [];
+    const helper = new RvcHelper({
+      now: () => 5_000,
+      voicesDir: () => folder,
+      tmpDir: () => made.tmp,
+      open: () => {
+        const session = new Scripted("ok");
+        sessions.push(session);
+        return session;
+      },
+    });
+    const service = new CharacterVoiceService(made.registry, helper, () => Date.now(), () => made.tmp);
+    // The Speech selection is resident: exactly that voice is warmed.
+    await service.warmResident("Narrator");
+    expect(service.residentVoice()).toBe("Narrator");
+    expect(sessions[0]?.payloads.map((item) => item.op)).toEqual(["inspect", "warmup"]);
+    expect(sessions[0]?.payloads[1]?.model).toBe(narrator);
+    expect(helper.isWarmed(narrator)).toBe(true);
+    // A different resident replaces it, and only then is the old one evicted.
+    await service.warmResident("Robot");
+    expect(service.residentVoice()).toBe("Robot");
+    expect(sessions[0]?.payloads.map((item) => item.op)).toEqual(["inspect", "warmup", "inspect", "warmup", "evict"]);
+    expect(sessions[0]?.payloads[4]?.model).toBe(narrator);
+    expect(helper.isWarmed(narrator)).toBe(false);
+    expect(helper.isWarmed(robot)).toBe(true);
+    expect(helper.running()).toBe(true);
+    // With no Speech selection, the stand-in warms and is dropped: engine hot,
+    // no voice resident.
+    const standInSessions: Scripted[] = [];
+    const standIn = new RvcHelper({
+      now: () => 5_000,
+      voicesDir: () => folder,
+      tmpDir: () => made.tmp,
+      open: () => {
+        const session = new Scripted("ok");
+        standInSessions.push(session);
+        return session;
+      },
+    });
+    const standInService = new CharacterVoiceService(made.registry, standIn, () => Date.now(), () => made.tmp);
+    await standInService.warmStandIn("Robot");
+    expect(standInSessions[0]?.payloads.map((item) => item.op)).toEqual(["warmup", "evict"]);
+    expect(standInSessions[0]?.payloads[1]?.model).toBe(robot);
+    expect(standIn.isWarmed(robot)).toBe(false);
+    expect(standIn.running()).toBe(true);
+    expect(standInService.residentVoice()).toBe("");
+    made.registry.stop();
+    helper.close();
+    standIn.close();
+  });
+
+  it("releases the warm engine after an hour without a line, and only a line restarts it", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
+    const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+    let now = 1_000;
+    const clock = new ManualClock(
+      () => now,
+      (value) => {
+        now = value;
+      },
+    );
+    const sessions: Scripted[] = [];
+    const helper = new RvcHelper({
+      now: () => now,
+      schedule: (ms, fn) => clock.schedule(ms, fn),
+      voicesDir: () => voices,
+      tmpDir: () => tmp,
+      open: () => {
+        const session = new Scripted("ok");
+        sessions.push(session);
+        return session;
+      },
+    });
+    await expect(helper.warmup(model, "")).resolves.toMatchObject({ ok: true });
+    const first = sessions[0]!;
+    clock.advance(RVC_RELEASE_MS - 1);
+    expect(first.closed).toBe(false);
+    // An inspection does not restart the clock: one more millisecond releases.
+    await expect(helper.inspect(model, "", 1_000)).resolves.toMatchObject({ ok: true });
+    clock.advance(1);
+    expect(first.closed).toBe(true);
+    expect(helper.running()).toBe(false);
+    // A conversion restarts the clock from its own completion.
+    await expect(helper.warmup(model, "")).resolves.toMatchObject({ ok: true });
+    const second = sessions[1]!;
+    clock.advance(RVC_RELEASE_MS - 5_000);
+    await expect(helper.convert(request(model, input, output, 0))).resolves.toMatchObject({ ok: true });
+    clock.advance(RVC_RELEASE_MS - 1);
+    expect(second.closed).toBe(false);
+    clock.advance(1);
+    expect(second.closed).toBe(true);
+    helper.close();
+  });
+
+  it("keeps a line's budget clock stopped while its voice is warming", async () => {
+    const made = await freshService(tempDir(), "Narrator");
+    let now = 1_000;
+    const seen: number[] = [];
+    let started = false;
+    let release: (value: { ok: true }) => void = () => undefined;
+    const warm = new Promise<{ ok: true }>((resolve) => {
+      release = resolve;
+    });
+    const helper = {
+      bypassed: () => false,
+      missedBudget() {},
+      inspect: async () => ({ ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true }),
+      warmup: () => {
+        started = true;
+        return warm;
+      },
+      whenWarming: () => warm.then(() => undefined),
+      evict: async () => ({ ok: true as const }),
+      convert: async (input: { timeoutMs: number; output: string }) => {
+        seen.push(input.timeoutMs);
+        fs.writeFileSync(input.output, pcmWav(800, 40000));
+        return { ok: true as const, ms: 1, sr: 40000, device: "cpu", fellBack: false };
+      },
+    } as unknown as RvcHelper;
+    const service = new CharacterVoiceService(made.registry, helper, () => now, () => made.tmp);
+    void service.warmInspection("Narrator");
+    for (let i = 0; i < 100 && !started; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(started).toBe(true);
+    const pending = service.convert(pcmWav(16000, 16000), "Narrator", 0);
+    // Two minutes pass while the warm-up runs. They are not the line's cost.
+    now += 120_000;
+    release({ ok: true });
+    const converted = await pending;
+    expect("wav" in converted).toBe(true);
+    expect(seen).toEqual([lineBudgetMs(1)]);
+    made.registry.stop();
+  });
+
+  it("gives a line its full budget when the warm-up failed", async () => {
+    const made = await freshService(tempDir(), "Narrator");
+    let now = 2_000;
+    const seen: number[] = [];
+    let started = false;
+    let release: (value: { ok: false; code: "model"; message: string }) => void = () => undefined;
+    const warm = new Promise<{ ok: false; code: "model"; message: string }>((resolve) => {
+      release = resolve;
+    });
+    const helper = {
+      bypassed: () => false,
+      missedBudget() {},
+      inspect: async () => ({ ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true }),
+      warmup: () => {
+        started = true;
+        return warm;
+      },
+      whenWarming: () => warm.then(() => undefined),
+      evict: async () => ({ ok: true as const }),
+      convert: async (input: { timeoutMs: number; output: string }) => {
+        seen.push(input.timeoutMs);
+        fs.writeFileSync(input.output, pcmWav(800, 40000));
+        return { ok: true as const, ms: 1, sr: 40000, device: "cpu", fellBack: false };
+      },
+    } as unknown as RvcHelper;
+    const service = new CharacterVoiceService(made.registry, helper, () => now, () => made.tmp);
+    void service.warmInspection("Narrator");
+    for (let i = 0; i < 100 && !started; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(started).toBe(true);
+    const pending = service.convert(pcmWav(16000, 16000), "Narrator", 0);
+    now += 120_000;
+    release({ ok: false, code: "model", message: "That character voice could not be read." });
+    const converted = await pending;
+    expect("wav" in converted).toBe(true);
+    // The failed warm-up leaves the line a full attempt, not a burned budget.
+    expect(seen).toEqual([lineBudgetMs(1)]);
+    made.registry.stop();
   });
 
   it("keeps cold misses off the breaker and lets warm misses trip it", async () => {
@@ -554,6 +780,7 @@ describe("character voice helper", () => {
       bypassed: () => false,
       missedBudget() {},
       inspect: async () => ({ ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true }),
+      whenWarming: async () => undefined,
       warmup: async () => ({ ok: true as const }),
       convert: async (input: { input: string; output: string }) => {
         inputSeen = input.input;
@@ -621,6 +848,7 @@ describe("character voice helper", () => {
       missedBudget() {
         misses += 1;
       },
+      whenWarming: async () => undefined,
       warmup: async () => ({ ok: true as const }),
       inspect: async (_model: string, _index: string, timeoutMs: number) => {
         timeouts.push(timeoutMs);
@@ -647,6 +875,7 @@ describe("character voice helper", () => {
     const warmHelper = {
       bypassed: () => false,
       missedBudget() {},
+      whenWarming: async () => undefined,
       warmup: async () => ({ ok: true as const }),
       inspect: async (_model: string, _index: string, timeoutMs: number) => {
         seen.push(timeoutMs);
@@ -673,6 +902,7 @@ describe("character voice helper", () => {
     const splitHelper = {
       bypassed: () => false,
       missedBudget() {},
+      whenWarming: async () => undefined,
       warmup: async () => ({ ok: true as const }),
       inspect: async (_model: string, _index: string, timeoutMs: number) => {
         split.push(timeoutMs);
@@ -703,6 +933,7 @@ describe("character voice helper", () => {
     const helper = {
       bypassed: () => false,
       missedBudget() {},
+      whenWarming: async () => undefined,
       warmup: async () => ({ ok: true as const }),
       inspect: async () => {
         calls += 1;
@@ -730,6 +961,7 @@ describe("character voice helper", () => {
       bypassed: () => false,
       missedBudget() {},
       inspect: async () => ({ ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true }),
+      whenWarming: async () => undefined,
       warmup: async (model: string, index: string) => {
         calls.push(`${path.basename(model)}|${index ? path.basename(index) : ""}`);
         return { ok: true as const };
@@ -753,6 +985,7 @@ describe("character voice helper", () => {
       bypassed: () => false,
       missedBudget() {},
       inspect: async () => ({ ok: false as const, code: "model" as const, message: "That character voice could not be read." }),
+      whenWarming: async () => undefined,
       warmup: async () => {
         refused.push("warmup");
         return { ok: true as const };
@@ -1083,6 +1316,7 @@ describe("character voice helper", () => {
         if (voice !== model || !warm) return;
         misses += 1;
       },
+      whenWarming: async () => undefined,
       warmup: async () => ({ ok: true as const }),
       inspect: async () => {
         inspects += 1;
@@ -1128,6 +1362,7 @@ describe("character voice helper", () => {
     const helper = {
       bypassed: () => false,
       missedBudget() {},
+      whenWarming: async () => undefined,
       warmup: async () => ({ ok: true as const }),
       inspect: async () => ({ ok: true as const, sr: 40000, version: "v2" as const, f0: true, indexOk: true }),
       convert: async () => ({ ok: true as const, ms: 1, sr: 40000, device: "cpu", fellBack: false }),

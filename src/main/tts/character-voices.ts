@@ -136,6 +136,14 @@ export class CharacterVoices {
     return this.panel;
   }
 
+  /**
+   * The ids the last scan registered, without scanning again. A row the panel
+   * adds for a missing Speech selection is not one of them.
+   */
+  registeredIds(): string[] {
+    return this.panel.voices.filter((voice) => voice.status !== "missing").map((voice) => voice.id);
+  }
+
   rescan(): Promise<CharacterVoicesPanel> {
     this.sync(true);
     return Promise.resolve(this.panel);

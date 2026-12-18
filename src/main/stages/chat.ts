@@ -56,11 +56,11 @@ import { jsonObject } from "../../shared/record";
 import { layoutFor, readCardImage } from "../tts/card";
 import { overlayAsset } from "../../shared/overlay-address";
 import { nextScales, SPEECH_CARD_HOME, ttsOverlayVolume, type BuiltinTtsSettings } from "../../shared/tts-builtin";
-import { ASK_CHARACTER_PLAIN, askBaseSpeaker, assignedCharacterVoices, characterEngineStillNeeded, normalizeAskFile, resolveAskCharacterVoice, type AskCharacterSetting } from "../../shared/ask-ai";
+import { ASK_CHARACTER_PLAIN, askBaseSpeaker, characterEngineStillNeeded, normalizeAskFile, resolveAskCharacterVoice, type AskCharacterSetting } from "../../shared/ask-ai";
 import { electronUserDataDir } from "../../shared/paths";
 import { readVoiceInference } from "../../shared/piper-voices";
 import { TtsLibrary } from "../tts/delivery";
-import { CHARACTER_BASE_MODELS_NOTE, CHARACTER_ENGINE_FAILED, CHARACTER_PREVIEW_LINE, CHARACTER_SETUP_HINT, characterEngineReady } from "../../shared/character-voice";
+import { CHARACTER_BASE_MODELS_NOTE, CHARACTER_ENGINE_FAILED, CHARACTER_PREVIEW_LINE, CHARACTER_SETUP_HINT, characterEngineReady, launchWarmDecision, normalizeCharacterVoiceId } from "../../shared/character-voice";
 import { CharacterImportConflict, CharacterVoices } from "../tts/character-voices";
 import { CharacterVoiceService, toCharacterOutcome } from "../tts/character-voice-service";
 import { RvcHelper } from "../tts/rvc-helper";
@@ -113,6 +113,8 @@ export class ChatOverlayEngine {
   private readonly packages: PackageDesk;
   private readonly widgets: WidgetHost;
   private registryOffers = new Map<string, RegistryEntry>();
+  /** One launch/chat-activity engine warm at a time, so a busy chat cannot spam it. */
+  private launchWarm = false;
 
   constructor(
     private readonly ctx: AppContext,
@@ -360,6 +362,7 @@ export class ChatOverlayEngine {
       onMessage: () => {
         this.pushAll();
         this.pushWidgetChat();
+        this.warmOnChatActivity();
       },
       onDelete: () => {
         this.pushAll();
@@ -372,9 +375,12 @@ export class ChatOverlayEngine {
     });
     this.ctx.log.info("chat overlay ready", { hash: this.page.hash });
     this.voices.start();
-    // Startup warms the voices that are already assigned, in the background:
-    // nothing here, and no line, waits on it.
-    this.warmAssignedVoices();
+    // Startup warms the engine in the background: the Speech-selected voice
+    // stays resident, or one stand-in voice is warmed and dropped so the
+    // engine is hot with no voice loaded. Ask characters' own voices are not
+    // warmed here; they warm when a question is accepted. Nothing here, and
+    // no line, waits on it.
+    this.warmLaunchVoice();
     this.applyShortcuts();
     const dir = path.dirname(this.ctx.settings.file);
     this.obs = new ObsClient({
@@ -922,7 +928,15 @@ export class ChatOverlayEngine {
     }
     return this.replace(next).then(async (saved) => {
       await this.speech.save(speechPatch);
-      if ("characterVoice" in speechPatch) this.stopCharacterEngineIfIdle();
+      if ("characterVoice" in speechPatch) {
+        this.stopCharacterEngineIfIdle();
+        // A voice chosen on the Speech page becomes the resident voice, in the
+        // background. Empty keeps the old close-when-nothing-needs-it path and
+        // clears the designation.
+        const selected = normalizeCharacterVoiceId(this.speech.read().characterVoice);
+        if (selected) this.warmResidentVoice(selected);
+        else this.characterService.clearResident();
+      }
       if ("characterVoicesDir" in speechPatch || "characterVoice" in speechPatch) void this.voices.rescan();
       if (patch.cardX !== undefined || patch.cardY !== undefined || patch.cardWidth !== undefined) {
         await this.layouts.followSpeech();
@@ -1026,19 +1040,53 @@ export class ChatOverlayEngine {
   }
 
   /**
-   * Startup: warm the voices that are already assigned, in priority order —
-   * the Speech page's selection first, then Ask characters' own voices — up
-   * to the helper's loaded pool. Fire-and-forget, the same way the on-demand
-   * warm swallows failures: startup and every line run without waiting on
-   * it. A voice assigned later warms through the on-demand path.
+   * Launch and chat-activity warm: keep the engine hot with at most one voice
+   * resident. The Speech selection stays resident when it locates; otherwise
+   * one registered voice is warmed and dropped. Nothing warms when no voice
+   * locates. Fire-and-forget, the same way the on-demand warm swallows
+   * failures: startup, chat, and every line run without waiting on it.
    */
-  warmAssignedVoices(): void {
+  warmLaunchVoice(): void {
+    if (this.launchWarm) return;
     if (!characterEngineReady(this.characterRuntime.view())) return;
-    // An unreadable ask.json still leaves Speech's selection worth warming.
-    const askVoices = this.savedAskCharacterVoices() ?? [];
-    for (const voiceId of assignedCharacterVoices(this.speech.read().characterVoice, askVoices)) {
-      this.warmCharacterVoice(voiceId);
-    }
+    const locatable = this.characterVoiceIds().filter((voiceId) => this.characterService.locates(voiceId));
+    const decision = launchWarmDecision(this.speech.read().characterVoice, locatable);
+    if (!decision) return;
+    this.launchWarm = true;
+    const work = decision.evict
+      ? this.characterService.warmStandIn(decision.voiceId)
+      : this.characterService.warmResident(decision.voiceId);
+    void work.then(
+      () => {
+        this.launchWarm = false;
+      },
+      () => {
+        this.launchWarm = false;
+      },
+    );
+  }
+
+  /**
+   * Chat traffic after the helper's hourly release warms the engine again,
+   * with the same resident/stand-in decision as launch. While the helper is
+   * running or a warm is already in flight this is a no-op, so a busy chat
+   * cannot spam starts.
+   */
+  private warmOnChatActivity(): void {
+    if (this.characterHelper.running()) return;
+    this.warmLaunchVoice();
+  }
+
+  /** Warm a chosen resident voice in the background. Failures are swallowed. */
+  private warmResidentVoice(voiceId: string): void {
+    if (!characterEngineReady(this.characterRuntime.view())) return;
+    void this.characterService.warmResident(voiceId).catch(() => undefined);
+  }
+
+  /** A rescan or import registered new ids: the first in view order becomes resident. */
+  private warmNewlyRegistered(before: ReadonlySet<string>): void {
+    const added = this.voices.registeredIds().find((voiceId) => !before.has(voiceId));
+    if (added) this.warmResidentVoice(added);
   }
 
   private async convertCharacter(wav: Buffer, request: CharacterVoiceRequest): Promise<CharacterVoiceOutcome> {
@@ -1133,16 +1181,24 @@ export class ChatOverlayEngine {
 
   characterVoices(op: "list" | "rescan" | "open-folder"): Promise<TtsPanel> {
     if (op === "open-folder") this.voices.ensureFolder();
-    if (op === "rescan" || op === "open-folder") return this.voices.rescan().then(() => this.panel());
+    if (op === "rescan" || op === "open-folder") {
+      const before = new Set(this.voices.registeredIds());
+      return this.voices.rescan().then(() => {
+        this.warmNewlyRegistered(before);
+        return this.panel();
+      });
+    }
     return this.panel();
   }
 
   importCharacterVoices(paths: readonly string[], replace = false): Promise<TtsPanel> {
+    const before = new Set(this.voices.registeredIds());
     return this.voices.importFiles(paths, replace).then((result) => {
       if (!result.ok) {
         if (result.conflicts?.length) throw new CharacterImportConflict(result.conflicts, result.added ?? 0);
         throw new Error(result.error);
       }
+      this.warmNewlyRegistered(before);
       return this.panel();
     });
   }

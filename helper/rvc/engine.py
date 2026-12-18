@@ -197,6 +197,17 @@ class RvcEngine:
         result["fellBack"] = True
         return result
 
+    def evict(self, model: str) -> None:
+        """Drop one loaded voice. HuBERT, RMVPE, and the other voices stay.
+
+        The voice's warm mark goes with it, so a later line for that voice is
+        cold again (its misses do not count). Evicting a voice that is not
+        loaded is a no-op success.
+        """
+        self._voices.pop(model, None)
+        for ident in [ident for ident in self._warmed if ident[0] == model]:
+            self._warmed.discard(ident)
+
     def unload(self) -> None:
         self._voices.clear()
         self._warmed.clear()
