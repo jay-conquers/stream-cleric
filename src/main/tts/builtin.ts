@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import type { PresentationLock } from "../../shared/presentation-lock";
-import { readSpeakerMap, ttsOverlayVolume, type BuiltinTtsSettings } from "../../shared/tts-builtin";
+import { readSpeakerMap, resolvedCharacterLengthScale, ttsOverlayVolume, type BuiltinTtsSettings } from "../../shared/tts-builtin";
 import { askUsesSpeechCard, resolveAskCharacterVoice } from "../../shared/ask-ai";
 import { CHARACTER_ENGINE_FAILED, CHARACTER_STARTING_NOTE, normalizeCharacterIndexRate, normalizeCharacterPitch, normalizeCharacterVoiceId } from "../../shared/character-voice";
 import { layoutFor } from "./card";
@@ -279,6 +279,7 @@ export class BuiltinSpeech {
       {
         characterVoice: ask.characterVoice ?? "",
         characterPitch: ask.characterPitch === undefined ? null : ask.characterPitch,
+        characterLengthScale: ask.characterLengthScale === undefined ? null : ask.characterLengthScale,
       },
       this.settings,
     );
@@ -386,9 +387,21 @@ export class BuiltinSpeech {
   }
 
   private async build(line: SpokenLine): Promise<PreparedLine> {
-    const settings = this.clipSettings(line);
-    const voiceId = normalizeCharacterVoiceId(line.character ? line.character.voiceId : settings.characterVoice);
-    const pitch = normalizeCharacterPitch(line.character ? line.character.pitch : settings.characterPitch);
+    const base = this.clipSettings(line);
+    const character = line.character
+      ? { voiceId: line.character.voiceId, pitch: line.character.pitch }
+      : this.resolvedCharacter(line.ask);
+    const voiceId = normalizeCharacterVoiceId(character.voiceId);
+    const pitch = normalizeCharacterPitch(character.pitch);
+    // A character line takes its pace before conversion. A line without one
+    // always keeps the base lengthScale.
+    const personaLengthScale = line.character
+      ? line.character.lengthScale ?? null
+      : line.ask
+        ? line.ask.characterLengthScale ?? null
+        : null;
+    const lengthScale = voiceId ? resolvedCharacterLengthScale(base, personaLengthScale) : base.lengthScale;
+    const settings = lengthScale === base.lengthScale ? base : { ...base, lengthScale };
     const key = line.preview ? previewKey(line, settings, voiceId, pitch, voiceId ? (this.bridge?.voiceIdentity?.(voiceId) ?? "") : "") : "";
     if (key) {
       const hit = this.takePreview(key);

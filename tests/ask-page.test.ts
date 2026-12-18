@@ -385,7 +385,7 @@ describe("Ask page", () => {
     if (!persona) throw new Error("missing character");
     profile.personas = [{ ...persona, voice: "", characterVoice: "Gone", characterPitch: null }];
     let screen = viewOf(profile, true);
-    const previews: { voiceId?: string; pitch?: number; voice?: string; modelPath?: string }[] = [];
+    const previews: { voiceId?: string; pitch?: number; lengthScale?: number | null; voice?: string; modelPath?: string }[] = [];
     const saves: AskProfile[] = [];
     const ready: TtsPanel = {
       baseUrl: "http://127.0.0.1:17761",
@@ -417,7 +417,7 @@ describe("Ask page", () => {
       },
       askMemory: async () => screen,
       ttsState: async () => ready,
-      characterVoice: async (_op: string, payload?: { voiceId?: string; pitch?: number; voice?: string; modelPath?: string }) => {
+      characterVoice: async (_op: string, payload?: { voiceId?: string; pitch?: number; lengthScale?: number | null; voice?: string; modelPath?: string }) => {
         previews.push(payload ?? {});
         return ready;
       },
@@ -447,17 +447,24 @@ describe("Ask page", () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(pitch, "5");
       pitch?.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    const pace = page.querySelector<HTMLInputElement>("[data-testid='ask-character-length-scale']");
+    expect(pace?.value).toBe("");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(pace, "0.8");
+      pace?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     await act(async () => {
       page.querySelector<HTMLButtonElement>("[data-testid='ask-character-hear']")?.click();
     });
     expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Unsaved changes");
     expect(saves).toHaveLength(0);
-    expect(previews.at(-1)).toEqual({ voiceId: "Robot", pitch: 5, voice: "", profileVoice: "Studio", modelPath: "" });
+    expect(previews.at(-1)).toEqual({ voiceId: "Robot", pitch: 5, lengthScale: 0.8, voice: "", profileVoice: "Studio", modelPath: "" });
     await act(async () => {
       page.querySelector<HTMLButtonElement>("[data-testid='unsaved-save']")?.click();
     });
     expect(saves.at(-1)?.personas[0]?.characterVoice).toBe("Robot");
     expect(saves.at(-1)?.personas[0]?.characterPitch).toBe(5);
+    expect(saves.at(-1)?.personas[0]?.characterLengthScale).toBe(0.8);
     expect(page.querySelector("[data-testid='unsaved-status']")?.textContent).toBe("Saved");
     expect(page.textContent).not.toContain(CHARACTER_VOICE_MISSING_NOTE);
 

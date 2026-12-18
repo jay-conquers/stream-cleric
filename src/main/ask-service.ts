@@ -818,6 +818,7 @@ export class AskService {
       cardY: profile.cardY,
       characterVoice: resolved.characterVoice,
       characterPitch: resolved.characterPitch,
+      characterLengthScale: resolved.characterLengthScale,
     }], () => undefined);
   }
 
@@ -869,6 +870,7 @@ export class AskService {
       cardY: speech.cardY,
       characterVoice: speech.characterVoice,
       characterPitch: speech.characterPitch,
+      characterLengthScale: speech.characterLengthScale,
     }], () => {
       this.busy = false;
       this.pumpSoon();
@@ -895,6 +897,7 @@ export class AskService {
       modelPath: resolved.voiceModel,
       characterVoice: resolved.characterVoice,
       characterPitch: resolved.characterPitch,
+      characterLengthScale: resolved.characterLengthScale,
     };
   }
 
@@ -1061,6 +1064,7 @@ function clipsFor(plan: AskSpeechPlan, platform: string, skipIntro: boolean): As
     cardY: plan.cardY,
     characterVoice: plan.characterVoice,
     characterPitch: plan.characterPitch,
+    characterLengthScale: plan.characterLengthScale,
   }));
 }
 

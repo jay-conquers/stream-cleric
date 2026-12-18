@@ -1012,6 +1012,8 @@ function AskCharacterVoice({
   const ready = characterEngineReady(runtime);
   const choice = resolveAskCharacterVoice(persona, speech.builtin);
   const inherited = persona.characterPitch == null;
+  const lengthInherited = persona.characterLengthScale == null;
+  const heardLengthScale = persona.characterLengthScale ?? speech.builtin.characterLengthScale ?? speech.builtin.lengthScale;
   const named = persona.characterVoice !== "" && persona.characterVoice !== ASK_CHARACTER_PLAIN;
   const present = voices.some((voice) => voice.id === persona.characterVoice);
   return (
@@ -1022,6 +1024,8 @@ function AskCharacterVoice({
         voices={voices}
         voiceId={persona.characterVoice}
         pitch={String(inherited ? speech.builtin.characterPitch : persona.characterPitch)}
+        lengthScale={lengthInherited ? "" : String(persona.characterLengthScale)}
+        lengthScalePlaceholder="Follow the Speech page"
         disabled={!ready}
         busy={busy}
         leading={[
@@ -1034,11 +1038,13 @@ function AskCharacterVoice({
         rightsNote={CHARACTER_RIGHTS_NOTE}
         selectTestId="ask-character-voice"
         pitchTestId="ask-character-pitch"
+        lengthScaleTestId="ask-character-length-scale"
         setupTestId="ask-character-setup"
         loadTestId="ask-character-load"
         rightsTestId="ask-character-rights"
         onVoice={(id) => onChange({ characterVoice: id })}
         onPitch={(value) => onChange({ characterPitch: Number(value) })}
+        onLengthScale={(value) => onChange({ characterLengthScale: value.trim() === "" ? null : Number(value) })}
       />
       {inherited ? (
         <p className="form-note" data-testid="ask-character-pitch-follow">Pitch follows the Speech page.</p>
@@ -1047,6 +1053,9 @@ function AskCharacterVoice({
           Use the Speech page pitch
         </button>
       )}
+      {lengthInherited ? (
+        <p className="form-note" data-testid="ask-character-length-scale-follow">Length scale follows the Speech page.</p>
+      ) : null}
       {named && !present ? <p className="form-note" data-testid="ask-character-missing">{CHARACTER_VOICE_MISSING_NOTE}</p> : null}
       {ready || choice.voiceId === "" ? (
         <button
@@ -1061,6 +1070,7 @@ function AskCharacterVoice({
             onSpeech(await bridge.characterVoice("preview", {
               voiceId: heard.voiceId,
               pitch: heard.pitch,
+              lengthScale: heardLengthScale,
               voice: persona.voice,
               profileVoice,
               modelPath: persona.voiceModel,

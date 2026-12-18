@@ -29,6 +29,7 @@ import {
   characterEngineStillNeeded,
   newAskProfile,
   normalizeExternalAnswer,
+  normalizeAskCharacterLengthScale,
   normalizeAskCharacterPitch,
   normalizeAskCharacterVoice,
   normalizeAskFile,
@@ -1073,6 +1074,7 @@ describe("ask character voices", () => {
       voiceModel: "",
       characterVoice: "",
       characterPitch: null,
+      characterLengthScale: null,
     });
     expect(resolveAskCharacterVoice(persona!, { characterVoice: "", characterPitch: 0 })).toEqual({ voiceId: "", pitch: 0 });
     expect(resolveAskCharacterVoice(persona!, { characterVoice: "Narrator", characterPitch: 4 })).toEqual({ voiceId: "Narrator", pitch: 4 });
@@ -1080,17 +1082,23 @@ describe("ask character voices", () => {
       v: 1,
       profiles: [{
         id: "ask",
-        personas: [{ id: "jeeves", name: "Jeeves", prompt: "Hello.", characterVoice: "-", characterPitch: 0 }, { id: "host", name: "Host", prompt: "Hi.", characterVoice: "Robot", characterPitch: 99 }],
+        personas: [{ id: "jeeves", name: "Jeeves", prompt: "Hello.", characterVoice: "-", characterPitch: 0 }, { id: "host", name: "Host", prompt: "Hi.", characterVoice: "Robot", characterPitch: 99, characterLengthScale: 0.8 }, { id: "snake", name: "Snake", prompt: "Hiss.", characterLengthScale: 5 }],
       }],
     });
     if (kept.status !== "ready") return;
-    expect(kept.file.profiles[0]?.personas[0]).toMatchObject({ characterVoice: "-", characterPitch: 0 });
-    expect(kept.file.profiles[0]?.personas[1]).toMatchObject({ characterVoice: "Robot", characterPitch: 12 });
+    expect(kept.file.profiles[0]?.personas[0]).toMatchObject({ characterVoice: "-", characterPitch: 0, characterLengthScale: null });
+    expect(kept.file.profiles[0]?.personas[1]).toMatchObject({ characterVoice: "Robot", characterPitch: 12, characterLengthScale: 0.8 });
+    expect(kept.file.profiles[0]?.personas[2]?.characterLengthScale).toBe(2);
     expect(resolveAskCharacterVoice(kept.file.profiles[0]!.personas[0]!, { characterVoice: "Narrator", characterPitch: 4 })).toEqual({ voiceId: "", pitch: 0 });
     expect(resolveAskCharacterVoice(kept.file.profiles[0]!.personas[1]!, { characterVoice: "Narrator", characterPitch: 4 })).toEqual({ voiceId: "Robot", pitch: 12 });
-    expect(resolveAskCharacterVoice({ characterVoice: "Robot", characterPitch: null }, { characterVoice: "Narrator", characterPitch: -2 })).toEqual({ voiceId: "Robot", pitch: -2 });
+    expect(resolveAskCharacterVoice({ characterVoice: "Robot", characterPitch: null, characterLengthScale: null }, { characterVoice: "Narrator", characterPitch: -2 })).toEqual({ voiceId: "Robot", pitch: -2 });
     expect(normalizeAskCharacterVoice("../outside")).toBe("");
     expect(normalizeAskCharacterPitch("nope")).toBeNull();
+    expect(normalizeAskCharacterLengthScale("")).toBeNull();
+    expect(normalizeAskCharacterLengthScale("nope")).toBeNull();
+    expect(normalizeAskCharacterLengthScale("0.75")).toBe(0.75);
+    expect(normalizeAskCharacterLengthScale(0.1)).toBe(0.5);
+    expect(normalizeAskCharacterLengthScale(9)).toBe(2);
     expect(characterEngineStillNeeded("Narrator", [])).toBe(true);
     expect(characterEngineStillNeeded("", ["Robot"])).toBe(true);
     expect(characterEngineStillNeeded("", ["", "-"])).toBe(false);

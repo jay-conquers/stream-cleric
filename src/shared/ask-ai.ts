@@ -6,7 +6,7 @@
 
 import { brand } from "./brand";
 import { normalizeCharacterPitch, normalizeCharacterVoiceId, CHARACTER_VOICE_POOL } from "./character-voice";
-import { SPEECH_CARD_HOME } from "./tts-builtin";
+import { SPEECH_CARD_HOME, normalizeCharacterLengthScale } from "./tts-builtin";
 import { scrubPublicText } from "./event-frame";
 import { LIVE_VALUE_KEYS, type LiveValueKey } from "./live-snapshot";
 import { redact } from "./redact";
@@ -92,10 +92,12 @@ export interface AskVariable {
  * The character-voice choice stored on a persona.
  * Empty follows the Speech page. "-" forces the plain voice. Any other string is a voice id.
  * A null pitch follows the Speech page pitch.
+ * A null length scale follows the Speech page character length scale.
  */
 export interface AskCharacterSetting {
   characterVoice: string;
   characterPitch: number | null;
+  characterLengthScale: number | null;
 }
 
 /**
@@ -362,6 +364,7 @@ export function newAskPersona(name: string, prompt = ""): AskPersona {
     voiceModel: "",
     characterVoice: "",
     characterPitch: null,
+    characterLengthScale: null,
     model: "",
     temperature: null,
     avoidPhrases: null,
@@ -418,6 +421,7 @@ export function resolveAskPersona(profile: AskProfile, persona: AskPersona): Res
     voiceModel: persona.voiceModel.trim(),
     characterVoice: persona.characterVoice,
     characterPitch: persona.characterPitch,
+    characterLengthScale: persona.characterLengthScale,
     avoidPhrases: persona.avoidPhrases ?? profile.avoidPhrases,
     cannedLines: persona.cannedLines ?? profile.cannedLines,
     blockedAnswer: persona.blockedAnswer ?? profile.blockedAnswer,
@@ -502,6 +506,11 @@ export function normalizeAskCharacterPitch(value: unknown): number | null {
   const number = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
   if (!Number.isFinite(number)) return null;
   return normalizeCharacterPitch(number);
+}
+
+/** Null follows the Speech page. A real number is clamped to 0.5..2 like lengthScale. */
+export function normalizeAskCharacterLengthScale(value: unknown): number | null {
+  return normalizeCharacterLengthScale(value);
 }
 
 export function newAskProfile(id: string): AskProfile {
@@ -930,6 +939,7 @@ export function planOutput(
     modelPath?: string;
     characterVoice?: string;
     characterPitch?: number | null;
+    characterLengthScale?: number | null;
   },
 ): AskOutputPlan {
   const name = scrubPublicText(input.displayName, 40) || "someone";
@@ -953,6 +963,7 @@ export function planOutput(
           modelPath: input.modelPath ?? "",
           characterVoice: input.characterVoice ?? "",
           characterPitch: input.characterPitch === undefined ? null : input.characterPitch,
+          characterLengthScale: input.characterLengthScale === undefined ? null : input.characterLengthScale,
         };
   if (profile.output === "audio") return { speech, chat: null };
   return { speech, chat: planFallbackChat(profile, input) };
@@ -1334,6 +1345,7 @@ function normalizePersona(raw: unknown): AskPersona | null {
     voiceModel: textOf(row.voiceModel, 300),
     characterVoice: normalizeAskCharacterVoice(row.characterVoice),
     characterPitch: normalizeAskCharacterPitch(row.characterPitch),
+    characterLengthScale: normalizeAskCharacterLengthScale(row.characterLengthScale),
     model: textOf(row.model, 80),
     temperature: optionalTemperature(row.temperature),
     avoidPhrases: Array.isArray(row.avoidPhrases) ? stringList(row.avoidPhrases, 20, 80) : null,

@@ -4,6 +4,8 @@ import { BuiltinQueue } from "../src/main/tts/builtin-queue";
 import {
   DEFAULT_BUILTIN_TTS,
   normalizeBuiltinTts,
+  normalizeCharacterLengthScale,
+  resolvedCharacterLengthScale,
   ttsBadgeLabel,
   ttsCardLayout,
   ttsOverlayVolume,
@@ -57,6 +59,8 @@ describe("built-in speech settings", () => {
       "--speaker",
       "2",
     ]);
+    const slower = piperArgs({ ...voice, lengthScale: 0.85 }, 2, "/tmp/line.wav");
+    expect(slower[slower.indexOf("--length_scale") + 1]).toBe("0.85");
   });
 
   it("rejects a Piper archive whose checksum does not match", () => {
@@ -77,6 +81,33 @@ describe("built-in speech settings", () => {
     expect(parseTtsChatCommand("!tts clear")).toEqual({ kind: "clear" });
     expect(parseTtsChatCommand("!TTS hello there")).toEqual({ kind: "say", text: "hello there" });
     expect(parseTtsChatCommand("hello")).toBeNull();
+  });
+});
+
+describe("character length scale", () => {
+  it("round-trips the Speech character scale and loads a missing one as null", () => {
+    expect(DEFAULT_BUILTIN_TTS.characterLengthScale).toBeNull();
+    expect(normalizeBuiltinTts({}).characterLengthScale).toBeNull();
+    expect(normalizeBuiltinTts({ characterLengthScale: 0.85 }).characterLengthScale).toBe(0.85);
+    expect(normalizeBuiltinTts({ characterLengthScale: "" }).characterLengthScale).toBeNull();
+    expect(normalizeBuiltinTts({ characterLengthScale: "nope" }).characterLengthScale).toBeNull();
+    expect(normalizeBuiltinTts({ characterLengthScale: 99 }).characterLengthScale).toBe(2);
+    expect(normalizeBuiltinTts({ characterLengthScale: 0.1 }).characterLengthScale).toBe(0.5);
+    expect(ttsSavePatch({ mode: "builtin", characterLengthScale: null }, ["characterLengthScale"])).toEqual({
+      mode: "builtin",
+      characterLengthScale: null,
+    });
+    expect(ttsSavePatch({ mode: "builtin", characterLengthScale: null }, [])).toEqual({ mode: "builtin" });
+    expect(normalizeCharacterLengthScale("0.75")).toBe(0.75);
+  });
+
+  it("resolves persona, then the Speech character scale, then the base scale", () => {
+    const base = { lengthScale: 1.15, characterLengthScale: null };
+    expect(resolvedCharacterLengthScale(base)).toBe(1.15);
+    expect(resolvedCharacterLengthScale({ ...base, characterLengthScale: 0.9 })).toBe(0.9);
+    expect(resolvedCharacterLengthScale({ ...base, characterLengthScale: 0.9 }, 0.75)).toBe(0.75);
+    expect(resolvedCharacterLengthScale({ ...base, characterLengthScale: 0.9 }, null)).toBe(0.9);
+    expect(resolvedCharacterLengthScale({ ...base, characterLengthScale: 0.9 }, 8)).toBe(2);
   });
 });
 

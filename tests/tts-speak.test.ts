@@ -137,6 +137,47 @@ describe("piper playback", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it("uses the character length scale for a character line and the base scale otherwise", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-tts-length-scale-"));
+    await saveTtsSettings(ttsSettingsPath(dir), {
+      ...DEFAULT_BUILTIN_TTS,
+      outputDeviceId: "speakers",
+      lengthScale: 1.15,
+      characterLengthScale: 0.9,
+      characterVoice: "Narrator",
+    });
+    const seen: number[] = [];
+    const speech = new BuiltinSpeech(dir, {
+      broadcast() {},
+      overlayCount: () => 1,
+      holdWav() {},
+      playLocal() {},
+      audioPath: () => "/overlay/tts-audio/1",
+    }, () => 1, null, async (_text, settings) => {
+      seen.push(settings.lengthScale);
+      return { wav: Buffer.alloc(44), engine: "piper" };
+    });
+    expect(speech.offer({ platform: "test", user: "viewer", text: "from the character", exempt: true }).ok).toBe(true);
+    await until(() => seen.length === 1);
+    expect(seen).toEqual([0.9]);
+    speech.done("");
+    await speech.save({ characterVoice: "" });
+    expect(speech.offer({ platform: "test", user: "viewer", text: "plain voice", exempt: true }).ok).toBe(true);
+    await until(() => seen.length === 2);
+    expect(seen[1]).toBe(1.15);
+    speech.done("");
+    speech.speakDirect([{
+      platform: "twitch",
+      user: "Snake",
+      text: "persona pace",
+      display: "persona pace",
+      ask: { volume: null, gainDb: null, voice: "", cardX: 50, cardY: 8, characterVoice: "Narrator", characterPitch: 0, characterLengthScale: 0.75 },
+    }]);
+    await until(() => seen.length === 3);
+    expect(seen[2]).toBe(0.75);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it("logs the engine that produced the line", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-tts-log-"));
     const log = new Logger(null);

@@ -28,10 +28,11 @@ export interface SpokenLine {
   } & Partial<AskCharacterSetting>;
   /** Spoken with the alert that already holds the playback lock. The speech card stays hidden. */
   withAlert?: boolean;
-  /** This line only. Hear it uses it so the unsaved dropdown and pitch are spoken. */
+  /** This line only. Hear it uses it so the unsaved dropdown, pitch, and pace are spoken. */
   character?: {
     voiceId: string;
     pitch: number;
+    lengthScale?: number | null;
   };
   /** Hear it. A repeated preview can reuse the last wav. A live line never sets this. */
   preview?: boolean;
@@ -111,7 +112,7 @@ export class BuiltinQueue {
       display: screened.display,
       at: nowMs,
       withAlert: input.withAlert === true,
-      character: input.character ? { voiceId: input.character.voiceId, pitch: input.character.pitch } : undefined,
+      character: input.character ? { voiceId: input.character.voiceId, pitch: input.character.pitch, lengthScale: input.character.lengthScale } : undefined,
       preview: input.preview === true,
       onDone: input.onDone,
     };

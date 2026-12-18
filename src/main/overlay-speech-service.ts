@@ -288,7 +288,7 @@ export class OverlaySpeechService {
     return this.overlay().characterVoices(op);
   }
 
-  previewCharacterVoice(input: { voiceId: string; pitch: number; text?: string; voice?: string; profileVoice?: string; modelPath?: string }): Promise<TtsPanel> {
+  previewCharacterVoice(input: { voiceId: string; pitch: number; lengthScale?: number | null; text?: string; voice?: string; profileVoice?: string; modelPath?: string }): Promise<TtsPanel> {
     return this.overlay().previewCharacterVoice(input);
   }
 
@@ -401,6 +401,7 @@ export class OverlaySpeechService {
       triggerPlatforms: row.triggerPlatforms && typeof row.triggerPlatforms === "object" ? row.triggerPlatforms as BuiltinTtsSettings["triggerPlatforms"] : undefined,
       characterVoice: typeof row.characterVoice === "string" ? row.characterVoice : undefined,
       characterPitch: number(row.characterPitch),
+      characterLengthScale: typeof row.characterLengthScale === "number" && Number.isFinite(row.characterLengthScale) ? row.characterLengthScale : row.characterLengthScale === null ? null : undefined,
       characterIndexRate: number(row.characterIndexRate),
       characterDevice: row.characterDevice === "auto" || row.characterDevice === "cpu" || row.characterDevice === "cuda" || row.characterDevice === "rocm" || row.characterDevice === "mps" ? row.characterDevice : undefined,
       characterVoicesDir: typeof row.characterVoicesDir === "string" ? row.characterVoicesDir : undefined,

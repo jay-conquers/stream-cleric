@@ -1,5 +1,6 @@
 import { ASK_CHARACTER_PLAIN } from "../../shared/ask-ai";
 import { normalizeCharacterPitch, normalizeCharacterVoiceId } from "../../shared/character-voice";
+import { normalizeCharacterLengthScale } from "../../shared/tts-builtin";
 import { CharacterImportConflict } from "../tts/character-voices";
 import type { WindowIpc } from "./types";
 import { handled } from "./guard";
@@ -78,13 +79,14 @@ function isOp(value: unknown): value is CharacterVoiceOp {
 }
 
 /**
- * Hear it sends a voice id and a pitch. The voice id is not a file path.
+ * Hear it sends a voice id, a pitch, and an optional length scale. The voice id is not a file path.
  * An Ask character may also send its speaker name and its own voice file.
  */
-function previewRequest(payload: unknown): { voiceId: string; pitch: number; text: string; voice: string; profileVoice: string; modelPath: string } {
+function previewRequest(payload: unknown): { voiceId: string; pitch: number; lengthScale: number | null; text: string; voice: string; profileVoice: string; modelPath: string } {
   const row = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
   if (row.voiceId != null && typeof row.voiceId !== "string") throw new Error("That character voice is not available.");
   if (row.pitch != null && (typeof row.pitch !== "number" || !Number.isFinite(row.pitch))) throw new Error("That pitch is not available.");
+  if (row.lengthScale != null && (typeof row.lengthScale !== "number" || !Number.isFinite(row.lengthScale))) throw new Error("That length scale is not available.");
   if (row.text != null && typeof row.text !== "string") throw new Error("That sample is not available.");
   const raw = typeof row.voiceId === "string" ? row.voiceId.trim().replace(/\\/g, "/").replace(/^\/+/, "") : "";
   const voiceId = raw === ASK_CHARACTER_PLAIN ? "" : normalizeCharacterVoiceId(raw);
@@ -94,6 +96,7 @@ function previewRequest(payload: unknown): { voiceId: string; pitch: number; tex
   return {
     voiceId,
     pitch: normalizeCharacterPitch(row.pitch),
+    lengthScale: normalizeCharacterLengthScale(row.lengthScale),
     text,
     voice: previewSpeaker(row.voice),
     profileVoice: previewSpeaker(row.profileVoice),
