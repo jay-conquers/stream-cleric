@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.33.6
+
+Dec 17, 2026. Character voices warm the engine instead of loading every voice, and the YouTube bot account can no longer be silently replaced by the channel account when its sign-in refreshes.
+
+- Changed how character voices warm up. The previous release loaded the assigned voices at startup and held them all in graphics memory — up to about 2 GB of VRAM for three voices. The app now warms only the shared voice engine at launch (about 0.5 GB of VRAM) and keeps just the Speech page's selected voice loaded; other voices load on their first line against the already-warm engine, so the first line is still fast. Selecting a voice, or adding one and rescanning, warms that voice in the background. After an hour with no character lines, the engine releases its graphics memory on its own; chat activity or a new line warms it again. The Speech page's Character voices section now states the graphics-memory cost. Lines are never charged for warm-up time.
+- Fixed the YouTube bot account binding not surviving a sign-in refresh. When the app relaunched, overlapping token refreshes could write the channel account's refreshed sign-in over the bot account's file, silently rebinding the bot to the channel account. A refresh now writes back only to the account it came from, and a save whose channel does not match the account on file is refused with a visible reconnect error instead of replacing the binding. The app also warns when the channel and bot slots hold the same channel.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.33.6`. An Intel Mac build is not produced.
+
 ## 0.33.5
 
 Dec 17, 2026. Character voices now warm up in the background, so the first line in a character voice plays in that voice instead of falling back to the plain voice.
