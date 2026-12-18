@@ -409,6 +409,7 @@ function BuiltinFields({
   const [templates, setTemplates] = useState(saved.templates);
   const [characterVoice, setCharacterVoice] = useState(saved.characterVoice);
   const [characterPitch, setCharacterPitch] = useState(String(saved.characterPitch));
+  const [characterLengthScale, setCharacterLengthScale] = useState(saved.characterLengthScale == null ? "" : String(saved.characterLengthScale));
   const [query, setQuery] = useState("");
   const [language, setLanguage] = useState("");
   const [quality, setQuality] = useState("");
@@ -439,6 +440,7 @@ function BuiltinFields({
     if (!skip.has("templates")) setTemplates(saved.templates);
     if (!skip.has("characterVoice")) setCharacterVoice(saved.characterVoice);
     if (!skip.has("characterPitch")) setCharacterPitch(String(saved.characterPitch));
+    if (!skip.has("characterLengthScale")) setCharacterLengthScale(saved.characterLengthScale == null ? "" : String(saved.characterLengthScale));
   }, [saved]);
 
   function touch(key: string): void {
@@ -478,6 +480,7 @@ function BuiltinFields({
           templates,
           characterVoice,
           characterPitch: Number(characterPitch),
+          characterLengthScale: characterLengthScale.trim() === "" ? null : Number(characterLengthScale),
         }, [...edited.current]);
         if (Object.keys(patch).every((key) => key === "mode")) return;
         void run(() => api()!.saveTtsSettings(patch));
@@ -544,8 +547,10 @@ function BuiltinFields({
               run={run}
               voiceId={characterVoice}
               pitch={characterPitch}
+              lengthScale={characterLengthScale}
               onVoice={(id) => { touch("characterVoice"); setCharacterVoice(id); }}
               onPitch={(value) => { touch("characterPitch"); setCharacterPitch(value); }}
+              onLengthScale={(value) => { touch("characterLengthScale"); setCharacterLengthScale(value); }}
             />
             </details>
           </div>
@@ -667,16 +672,20 @@ function CharacterVoiceList({
   run,
   voiceId,
   pitch,
+  lengthScale,
   onVoice,
   onPitch,
+  onLengthScale,
 }: {
   panel: TtsPanel;
   busy: boolean;
   run: (work: () => Promise<TtsPanel>) => Promise<void>;
   voiceId: string;
   pitch: string;
+  lengthScale: string;
   onVoice: (id: string) => void;
   onPitch: (value: string) => void;
+  onLengthScale: (value: string) => void;
 }) {
   const voices = panel.characters?.voices ?? [];
   const runtime = panel.characters?.runtime;
@@ -739,6 +748,7 @@ function CharacterVoiceList({
             voices={voices}
             voiceId={voiceId}
             pitch={pitch}
+            lengthScale={lengthScale}
             disabled={!ready}
             busy={busy}
             leading={[{ value: "", label: "None (plain voice)" }]}
@@ -748,17 +758,19 @@ function CharacterVoiceList({
             rightsNote={CHARACTER_RIGHTS_NOTE}
             selectTestId="character-voice"
             pitchTestId="character-pitch"
+            lengthScaleTestId="character-length-scale"
             setupTestId="character-setup-hint"
             loadTestId="character-runtime-load"
             rightsTestId="character-rights"
             onVoice={onVoice}
             onPitch={onPitch}
+            onLengthScale={onLengthScale}
           />
           <p className="form-note" data-testid="character-pool-note">Up to 3 voices stay loaded for instant use; others take a few seconds on first use.</p>
         </>
       )}
       <div className="form-actions">
-        {ready ? <button type="button" className="ghost" data-testid="character-hear" disabled={busy} onClick={() => void run(() => api()!.characterVoice("preview", { voiceId, pitch: Number(pitch) }))}>Hear it</button> : null}
+        {ready ? <button type="button" className="ghost" data-testid="character-hear" disabled={busy} onClick={() => void run(() => api()!.characterVoice("preview", { voiceId, pitch: Number(pitch), lengthScale: lengthScale.trim() === "" ? null : Number(lengthScale) }))}>Hear it</button> : null}
         {runtime?.unavailable ? null : <button type="button" className="ghost" data-testid="character-import" disabled={busy} onClick={() => void run(() => api()!.characterVoice("import"))}>Add character voice…</button>}
         <button type="button" className="ghost" data-testid="character-open-folder" disabled={busy} onClick={() => void run(() => api()!.characterVoice("open-folder"))}>Open voices folder</button>
         {runtime?.unavailable ? null : <button type="button" className="ghost" data-testid="character-rescan" disabled={busy} onClick={() => void run(() => api()!.characterVoice("rescan"))}>Rescan</button>}

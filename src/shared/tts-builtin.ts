@@ -144,6 +144,8 @@ export interface BuiltinTtsSettings {
   characterVoice: string;
   /** Semitones, from −12 to +12. */
   characterPitch: number;
+  /** Piper lengthScale for character lines. Null follows the base lengthScale. */
+  characterLengthScale: number | null;
   /** How strongly the index pulls the conversion. Hidden until the voice engine exists. */
   characterIndexRate: number;
   /** auto, cpu, cuda, rocm, or mps. The engine is not installed by this field. */
@@ -198,6 +200,10 @@ export function defaultTriggerPlatforms(): Record<TtsTrigger, PlatformFlags> {
 
 /** Home of the speech card. Ask uses this place unless a character saves another one. */
 export const SPEECH_CARD_HOME = { x: 50, y: 8 } as const;
+
+/** Piper's lengthScale range. The base voice and a character's own pace share it. */
+export const LENGTH_SCALE_MIN = 0.5;
+export const LENGTH_SCALE_MAX = 2;
 
 export const DEFAULT_BUILTIN_TTS: BuiltinTtsSettings = {
   mode: "builtin",
@@ -286,6 +292,7 @@ export const DEFAULT_BUILTIN_TTS: BuiltinTtsSettings = {
   triggerPlatforms: defaultTriggerPlatforms(),
   characterVoice: "",
   characterPitch: 0,
+  characterLengthScale: null,
   characterIndexRate: 0.5,
   characterDevice: "auto",
   characterVoicesDir: "",
@@ -298,7 +305,7 @@ export function normalizeBuiltinTts(value: unknown): BuiltinTtsSettings {
     piperBin: cleanPath(row.piperBin),
     modelPath: cleanPath(row.modelPath),
     speakerName: cleanLabel(row.speakerName, 80),
-    lengthScale: clampNum(row.lengthScale, 0.5, 2, DEFAULT_BUILTIN_TTS.lengthScale),
+    lengthScale: clampNum(row.lengthScale, LENGTH_SCALE_MIN, LENGTH_SCALE_MAX, DEFAULT_BUILTIN_TTS.lengthScale),
     noiseScale: clampNum(row.noiseScale, 0, 1, DEFAULT_BUILTIN_TTS.noiseScale),
     noiseW: clampNum(row.noiseW, 0, 1, DEFAULT_BUILTIN_TTS.noiseW),
     sentenceSilence: clampNum(row.sentenceSilence, 0, 2, DEFAULT_BUILTIN_TTS.sentenceSilence),
@@ -380,10 +387,32 @@ export function normalizeBuiltinTts(value: unknown): BuiltinTtsSettings {
     triggerPlatforms: readTriggerPlatforms(row.triggerPlatforms),
     characterVoice: normalizeCharacterVoiceId(row.characterVoice),
     characterPitch: normalizeCharacterPitch(row.characterPitch),
+    characterLengthScale: normalizeCharacterLengthScale(row.characterLengthScale),
     characterIndexRate: normalizeCharacterIndexRate(row.characterIndexRate),
     characterDevice: normalizeCharacterDevice(row.characterDevice),
     characterVoicesDir: normalizeCharacterVoicesDir(row.characterVoicesDir),
   };
+}
+
+/** Null means the base voice. A real number is clamped to the same range as lengthScale. */
+export function normalizeCharacterLengthScale(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  const numeric = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
+  if (!Number.isFinite(numeric)) return null;
+  return clampNum(numeric, LENGTH_SCALE_MIN, LENGTH_SCALE_MAX, DEFAULT_BUILTIN_TTS.lengthScale);
+}
+
+/**
+ * The lengthScale one character line uses before conversion. A persona override
+ * wins, then the Speech page's character scale, then the base scale. Lines
+ * without a character voice use the base scale and never call this.
+ */
+export function resolvedCharacterLengthScale(
+  settings: Pick<BuiltinTtsSettings, "lengthScale" | "characterLengthScale">,
+  personaLengthScale: number | null = null,
+): number {
+  const value = personaLengthScale ?? settings.characterLengthScale ?? settings.lengthScale;
+  return clampNum(value, LENGTH_SCALE_MIN, LENGTH_SCALE_MAX, settings.lengthScale);
 }
 
 /** speaker_id_map values are Piper speaker indexes. Names are the keys. */
@@ -896,6 +925,7 @@ const TTS_TOUCH_KEYS = new Set<string>([
   "raidDelaySec",
   "characterVoice",
   "characterPitch",
+  "characterLengthScale",
   "characterIndexRate",
   "characterDevice",
   "characterVoicesDir",

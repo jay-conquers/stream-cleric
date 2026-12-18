@@ -507,6 +507,7 @@ export class ChatOverlayEngine {
         cardY: clip.cardY,
         characterVoice: clip.characterVoice,
         characterPitch: clip.characterPitch,
+        characterLengthScale: clip.characterLengthScale,
         onDone: index === lines.length - 1 ? onDone : undefined,
         expiresAt: clip.expiresAt,
         onExpired: clip.onExpired,
@@ -1080,10 +1081,11 @@ export class ChatOverlayEngine {
    * Hear it. The voice and pitch are the ones on screen, which may not be saved yet.
    * An Ask character can also pass its own speaker and voice file.
    */
-  previewCharacterVoice(input: { voiceId: string; pitch: number; text?: string; voice?: string; profileVoice?: string; modelPath?: string }): Promise<TtsPanel> {
+  previewCharacterVoice(input: { voiceId: string; pitch: number; lengthScale?: number | null; text?: string; voice?: string; profileVoice?: string; modelPath?: string }): Promise<TtsPanel> {
     const text = input.text?.trim() || CHARACTER_PREVIEW_LINE;
     const voice = askBaseSpeaker(input.voice ?? "", input.profileVoice ?? "");
     const modelPath = input.modelPath?.trim() ?? "";
+    const lengthScale = input.lengthScale === undefined ? null : input.lengthScale;
     if (voice || modelPath) {
       this.speech.speakDirect([{
         platform: "twitch",
@@ -1100,6 +1102,7 @@ export class ChatOverlayEngine {
           cardY: SPEECH_CARD_HOME.y,
           characterVoice: input.voiceId || ASK_CHARACTER_PLAIN,
           characterPitch: input.pitch,
+          characterLengthScale: lengthScale,
         },
       }]);
       return this.panel();
@@ -1110,7 +1113,7 @@ export class ChatOverlayEngine {
       text,
       exempt: true,
       preview: true,
-      character: { voiceId: input.voiceId, pitch: input.pitch },
+      character: { voiceId: input.voiceId, pitch: input.pitch, lengthScale },
     });
     return this.panel().then((panel) => (result.ok ? panel : { ...panel, error: result.error }));
   }

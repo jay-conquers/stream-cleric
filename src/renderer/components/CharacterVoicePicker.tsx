@@ -19,6 +19,8 @@ export function CharacterVoicePicker({
   voices,
   voiceId,
   pitch,
+  lengthScale,
+  lengthScalePlaceholder = "Same as the base voice",
   disabled,
   busy,
   leading,
@@ -28,16 +30,20 @@ export function CharacterVoicePicker({
   rightsNote,
   selectTestId,
   pitchTestId,
+  lengthScaleTestId,
   setupTestId,
   loadTestId,
   rightsTestId,
   onVoice,
   onPitch,
+  onLengthScale,
 }: {
   label: string;
   voices: readonly CharacterVoiceView[];
   voiceId: string;
   pitch: string;
+  lengthScale: string;
+  lengthScalePlaceholder?: string;
   disabled: boolean;
   busy: boolean;
   leading: readonly { value: string; label: string }[];
@@ -47,11 +53,13 @@ export function CharacterVoicePicker({
   rightsNote: string;
   selectTestId: string;
   pitchTestId: string;
+  lengthScaleTestId: string;
   setupTestId: string;
   loadTestId: string;
   rightsTestId: string;
   onVoice: (id: string) => void;
   onPitch: (value: string) => void;
+  onLengthScale: (value: string) => void;
 }) {
   const known = leading.some((item) => item.value === voiceId) || voices.some((voice) => voice.id === voiceId);
   const selected = voices.find((voice) => voice.id === voiceId);
@@ -67,6 +75,21 @@ export function CharacterVoicePicker({
       </label>
       {setupHint ? <p className="form-note" data-testid={setupTestId}>{setupHint}</p> : null}
       <SliderField label="Pitch" min={-12} max={12} step={1} value={pitch} testId={pitchTestId} disabled={disabled || busy} ariaValueText={`${pitch} semitones`} onDraft={onPitch} />
+      <label>
+        Length scale
+        <input
+          type="number"
+          min={0.5}
+          max={2}
+          step={0.05}
+          inputMode="decimal"
+          data-testid={lengthScaleTestId}
+          value={lengthScale}
+          placeholder={lengthScalePlaceholder}
+          disabled={disabled || busy}
+          onChange={(event) => onLengthScale(event.target.value)}
+        />
+      </label>
       {selected && selected.status !== "needs-setup" && selected.note ? <p className="form-note">{selected.note}</p> : null}
       {loadHint ? <p className="form-note" data-testid={loadTestId}>{loadHint}</p> : null}
       {emptyNote ? <p className="form-note">{emptyNote}</p> : null}
