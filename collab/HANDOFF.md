@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-17 \u2014 Muse \u2014 v0.33.7 released: MIOpen find-mode fix for character voices on ROCm (issue #360)
+
+- Release v0.33.7 (bump commit `6bbfaa3`; tag `v0.33.7` points at it; release run 50235194346 \u2014 gate, appimage, windows, macos, publish all green with no reruns; the macos job ran on the `jays-macbook-air` runner). Assets: `StreamCleric-0.33.7.AppImage`, `StreamCleric-0.33.7-win-x64.exe`, `StreamCleric-0.33.7-mac-arm64.dmg`, `latest.yml`, `latest-linux.yml`, `SHA256SUMS.txt` (no `latest-mac.yml`, by design). README downloads pointed at v0.33.7 in `d54aaf3` (link labels corrected in `c4d3da3`).
+- Contents: PR #361 only (merged as `1bf455d` after Muse's personal full-diff read of all 752 diff lines). The RVC helper now defaults `MIOPEN_FIND_MODE=2` in its spawn environment, without overriding a value the user already set: MIOpen's default exhaustive find mode was re-running a solver search for every new tensor shape, and RVC shapes vary with audio length, so every character-voice line on AMD/ROCm paid ~20\u201345s of tuning against a ~10s budget \u2014 the real cause behind #354/#358, which no warm-up design could pre-pay. The #359 launch warm-keeping is removed (no launch warm, no resident voice, no chat-activity re-warm, the Speech settings VRAM note deleted); the idle release is back to 5 minutes; queue-time load start is kept.
+- Artifact-content gate: the published AppImage was downloaded (sha256 `fff00f8c4815e4b5b534199241e569b36ab2b4eec14ddde387b24051c1887ea8` matches SHA256SUMS.txt), extracted, and grepped \u2014 `app.asar` contains `MIOPEN_FIND_MODE` and `"version": "0.33.7"`, and does NOT contain `character-warm-note` or the old VRAM note text. The shipped binary provably carries the fix.
+- Gates before tagging, on the bump tree: `prepare-release --check-tag v0.33.7` \u2713, `signing-plan --check` \u2713, typecheck \u00d72 clean, lint 134 warnings / 0 errors, full tests 1,610 passed / 8 skipped / 0 failed.
+- What's next: Jay's Hear-it test on v0.33.7 is the acceptance proof for #360 (a first character line on the RX 9070 XT should now convert in ~2s; standalone proof on his machine: warmup 3.4s, first-time-shape conversions 1.7\u20132.6s). The WIP row for `fix/miopen-find-mode` is cleared by this entry's commit.
+
 ## 2026-12-17 — Muse — v0.33.6 released: engine-only warm-up (issue #358) + YouTube bot binding fix (issue #355)
 
 - Release v0.33.6 (bump commit `6f172b7`; tag `v0.33.6` points at it; release run 50214755604 — gate, appimage, windows, macos, publish all green with no reruns; the macos job ran on the `jays-macbook-air` runner). Assets: `StreamCleric-0.33.6.AppImage`, `StreamCleric-0.33.6-win-x64.exe`, `StreamCleric-0.33.6-mac-arm64.dmg`, `latest.yml`, `latest-linux.yml`, `SHA256SUMS.txt` (no `latest-mac.yml`, by design). README downloads pointed at v0.33.6 in `71074b4`.
