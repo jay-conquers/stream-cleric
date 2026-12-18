@@ -1,0 +1,22 @@
+name: Semgrep
+
+# Deterministic SAST layer (overseer-tooling adoption). Runs on PRs and fails
+# ONLY on ERROR-severity findings so the signal stays worth reading; WARNING
+# findings are visible in the job log/annotations but do not block.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    name: Semgrep CE (ERROR severity gate)
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan (p/typescript + p/security-audit, ERROR only)
+        run: semgrep scan --config p/typescript --config p/security-audit --severity ERROR --error --metrics=off --exclude node_modules --exclude dist --exclude release
