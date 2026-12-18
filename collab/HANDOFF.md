@@ -12,6 +12,15 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-18 — Muse — v0.34.0 released: per-voice speed control (issue #362) + voice library no longer hijacks the Speech voice (issue #363)
+
+- Release v0.34.0 (bump commit `9875bea`; tag `v0.34.0` points at it; release run 50252988915 — gate, appimage, windows, macos, publish all green with no reruns; the macos job ran on the `jays-macbook-air` runner). Assets: `StreamCleric-0.34.0.AppImage`, `StreamCleric-0.34.0-win-x64.exe`, `StreamCleric-0.34.0-mac-arm64.dmg`, `latest.yml`, `latest-linux.yml`, `SHA256SUMS.txt` (no `latest-mac.yml`, by design). README downloads pointed at v0.34.0 in `f449435`.
+- Contents: PR #364 (per-voice speed control, closes #362) and PR #365 (voice library Preview/Download fix, closes #363) — entries below. Jay authorized both merges and this minor release on 2026-12-18 before bed, so he can keep testing in the morning.
+- Artifact-content gate: the published AppImage was downloaded (sha256 `3e53faa88262bf9131749b50cc1e81fef63405f680aa0ba7b097f6625afd3091` matches SHA256SUMS.txt), extracted, and grepped — `app.asar` contains `characterLengthScale` (22 hits), `use-voice` (2 hits), and `"version": "0.34.0"`. The shipped binary provably carries both changes.
+- Gates before tagging, on the bump tree: `prepare-release --check-tag v0.34.0` ✓, `signing-plan --check` ✓, typecheck ×2 clean, lint 134 warnings / 0 errors, full tests 1,616 passed / 8 skipped / 0 failed.
+- CI note: the post-merge main run at `ff30554` (50251693544) finished red on the documented rvc-helper real-timer flake ("charges helper startup to the line budget instead of waiting for ready", expected 'slow' got 'internal', ubuntu leg) — the same tolerated signature as before; the successor main runs and the release run's own gate job are green. Issue #366 separately tracks the intermittent bot-http-api YouTube-login state flake.
+- What's next: Jay's morning test pass — set Snake's persona length scale to slow him down (Jeeves keeps the base pace), and confirm previewing/downloading voices no longer changes the Speech page voice.
+
 ## 2026-12-18 — Muse — Voice library Preview/Download no longer replace the global Speech voice (PR #365, issue #363)
 
 - PR #365 (branch `fix/voice-library-preview-select`, merged as `ff30554`): fixes #363 — the shared voice library's Preview and Download buttons routed through `useVoice`, whose last step saved the candidate as the global Speech model (tts.json `modelPath`). The Ask persona editor embeds the same library list, so previewing a candidate base voice for one character silently rewired the base voice for all speech — observed live twice on v0.33.7 (ryan-low, then ryan-high; both times the Speech modelPath tracked the persona editor's last preview exactly).
