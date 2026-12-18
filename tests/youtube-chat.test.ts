@@ -144,6 +144,15 @@ describe("youtube page extraction", () => {
     });
   });
 
+  it("decodes a doubly-escaped page title exactly once", () => {
+    const page = (title: string) => `<title>${title} - YouTube</title>
+      <script>var ytInitialPlayerResponse = {"videoDetails":{"videoId":"livevideoli","title":"","isLive":true},"playabilityStatus":{"status":"OK"}};</script>`;
+
+    expect(detectLiveFromHtml(page("Tom &amp;lt; Jerry"))?.title).toBe("Tom &lt; Jerry");
+    expect(detectLiveFromHtml(page("Fish &lt; Chips"))?.title).toBe("Fish < Chips");
+    expect(detectLiveFromHtml(page("Tom &amp; Jerry"))?.title).toBe("Tom & Jerry");
+  });
+
   it("does not treat a bare video id on an offline channel page as live", () => {
     const html = `<title>Example Channel - YouTube</title><script>"videoId":"abcdefghijk"</script>`;
     expect(detectLiveFromHtml(html)).toBeNull();
