@@ -192,11 +192,11 @@ export class TtsLibrary {
     return path.join(this.voicesDir(), id);
   }
 
-  private installed(): { id: string; label: string }[] {
+  private installed(): { id: string; label: string; path?: string }[] {
     try {
       return fs.readdirSync(this.voicesDir(), { withFileTypes: true })
         .filter((entry) => entry.isDirectory() && /^[A-Za-z0-9._-]{1,80}$/.test(entry.name))
-        .map((entry) => ({ id: entry.name, label: entry.name }));
+        .map((entry) => ({ id: entry.name, label: entry.name, path: this.modelFile(entry.name) ?? "" }));
     } catch {
       return [];
     }

@@ -508,7 +508,8 @@ function BuiltinFields({
             onLanguage={setLanguage}
             onQuality={setQuality}
             onCatalog={() => void run(() => api()!.ttsLibrary("catalog"))}
-            onDownload={(id) => void run(() => api()!.ttsLibrary("download-voice", id))}
+            // Download is this page's explicit selection: it saves the voice as the global Speech voice.
+            onDownload={(id) => void run(() => api()!.ttsLibrary("use-voice", id))}
             onPreview={(id) => void run(() => api()!.ttsLibrary("preview", id))}
             onDelete={(id) => void run(() => api()!.ttsLibrary("delete-voice", id))}
           />
