@@ -166,33 +166,6 @@ export function normalizeCharacterIndexRate(value: unknown): number {
   return Math.round(Math.max(0, Math.min(1, numeric)) * 100) / 100;
 }
 
-/** The launch warm-up decision for one voice. */
-export interface CharacterLaunchWarm {
-  voiceId: string;
-  /** True when the voice is only a stand-in: drop it once warm, leaving the engine hot with no voice. */
-  evict: boolean;
-}
-
-/**
- * Which single voice the launch warm-up loads, given the Speech selection and
- * the registered voices that locate cleanly, in view order.
- *
- * The Speech voice stays resident when it is one of them. Otherwise the first
- * registered voice is warmed as a stand-in and dropped once warm. No voice to
- * warm means no warm-up at all.
- */
-export function launchWarmDecision(speechVoice: unknown, registered: readonly string[]): CharacterLaunchWarm | null {
-  const ids: string[] = [];
-  for (const value of registered) {
-    const id = normalizeCharacterVoiceId(value);
-    if (id && !ids.includes(id)) ids.push(id);
-  }
-  const assigned = normalizeCharacterVoiceId(speechVoice);
-  if (assigned && ids.includes(assigned)) return { voiceId: assigned, evict: false };
-  if (ids.length > 0) return { voiceId: ids[0], evict: true };
-  return null;
-}
-
 export function normalizeCharacterDevice(value: unknown): CharacterDevice {
   if (value === "cpu" || value === "cuda" || value === "rocm" || value === "mps") return value;
   return "auto";
