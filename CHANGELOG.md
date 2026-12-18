@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.34.0
+
+Dec 18, 2026. Character voices get their own speed control, and previewing or downloading a voice in the library no longer changes your main Speech voice.
+
+- Added per-voice speed control for character voices. The Speech page's Character voices section has a character length scale, and each Ask character can override it with its own. A character line uses the character's own pace when one is set, then the Speech page's character pace, then the regular voice pace. Plain lines always keep the regular pace, and voices you already have set up sound exactly as before until you set a pace.
+- Fixed the voice library changing your main Speech voice by itself. Previewing or downloading a voice - including from an Ask character's editor, which shows the same library - silently saved that voice as the Speech page's voice, so auditioning a voice for one character changed every voice. Preview now plays the sample in that voice for that line only and saves nothing, and Download only saves the file. Picking a voice on the Speech page still sets it as your voice, as an explicit choice.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.34.0`. An Intel Mac build is not produced.
+
 ## 0.33.7
 
 Dec 17, 2026. Character voice conversion on AMD graphics now finishes in time, and the voice engine no longer keeps itself warm in the background.
