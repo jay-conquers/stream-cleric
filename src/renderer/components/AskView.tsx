@@ -1116,7 +1116,12 @@ function CharacterVoice({
     if (!bridge?.ttsLibrary) return;
     const panel = await bridge.ttsLibrary(op, id);
     onSpeech(panel);
-    if (id && panel.builtin.modelPath) setPicked({ id, path: panel.builtin.modelPath });
+    if (id) {
+      // A downloaded voice is now on disk without touching the Speech model, so
+      // take its path from the installed list rather than the saved Speech voice.
+      const path = panel.library.installed.find((item) => item.id === id)?.path ?? "";
+      if (path) setPicked({ id, path });
+    }
   }
 
   return (

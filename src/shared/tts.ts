@@ -49,7 +49,7 @@ export interface TtsLibraryView {
   received: number;
   total: number;
   message: string;
-  installed: { id: string; label: string }[];
+  installed: { id: string; label: string; path?: string }[];
 }
 
 export interface TtsVoiceChoice {

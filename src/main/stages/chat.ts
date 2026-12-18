@@ -1167,7 +1167,8 @@ export class ChatOverlayEngine {
       return this.finishLibrary(result);
     }
     if (op === "catalog") return this.finishLibrary(await this.library.loadCatalog());
-    if (op === "download-voice") return this.finishLibrary(await this.useVoice(id, false));
+    if (op === "use-voice") return this.finishLibrary(await this.useVoice(id, false));
+    if (op === "download-voice") return this.finishLibrary(await this.ensureVoice(id));
     if (op === "delete-voice") {
       const current = this.speech.read().modelPath;
       const result = await this.library.deleteVoice(id);
@@ -1175,11 +1176,33 @@ export class ChatOverlayEngine {
       return this.finishLibrary(result);
     }
     if (op === "preview") {
-      if (id) {
-        const ready = await this.useVoice(id, false);
-        if (!ready.ok) return this.finishLibrary(ready);
+      if (!id) return this.inject({ platform: "twitch", user: "", text: CHARACTER_PREVIEW_LINE, exempt: true });
+      const ready = await this.ensureVoice(id);
+      if (!ready.ok) return this.finishLibrary(ready);
+      // Preview is transient: the candidate model rides this line only. If the
+      // external service is in use it cannot take a per-line model, so fall back
+      // to a normal preview line without selecting anything.
+      if (this.speech.read().mode !== "builtin") {
+        return this.inject({ platform: "twitch", user: "", text: CHARACTER_PREVIEW_LINE, exempt: true });
       }
-      return this.inject({ platform: "twitch", user: "", text: CHARACTER_PREVIEW_LINE, exempt: true });
+      const speaker = this.library.voice(id)?.speakers[0] ?? "";
+      this.speech.speakDirect([{
+        platform: "twitch",
+        user: "",
+        text: CHARACTER_PREVIEW_LINE,
+        display: CHARACTER_PREVIEW_LINE,
+        preview: true,
+        ask: {
+          volume: null,
+          gainDb: null,
+          voice: speaker,
+          modelPath: ready.modelPath,
+          cardX: SPEECH_CARD_HOME.x,
+          cardY: SPEECH_CARD_HOME.y,
+          characterVoice: ASK_CHARACTER_PLAIN,
+        },
+      }]);
+      return this.panel();
     }
     if (op === "reset-scales") {
       const settings = this.speech.read();
@@ -1251,9 +1274,16 @@ export class ChatOverlayEngine {
     return panel;
   }
 
-  private async useVoice(id: string, reset: boolean): Promise<{ ok: true; modelPath: string } | { ok: false; error: string }> {
+  /** Download a voice if it is not on disk. Never changes saved speech settings. */
+  private async ensureVoice(id: string): Promise<{ ok: true; modelPath: string } | { ok: false; error: string }> {
     const existing = this.library.modelFile(id);
-    const ready = existing ? { ok: true as const, modelPath: existing } : await this.library.downloadVoice(id);
+    if (existing) return { ok: true, modelPath: existing };
+    return this.library.downloadVoice(id);
+  }
+
+  /** Explicitly select a voice on the Speech page: save the model and its scales. */
+  private async useVoice(id: string, reset: boolean): Promise<{ ok: true; modelPath: string } | { ok: false; error: string }> {
+    const ready = await this.ensureVoice(id);
     if (!ready.ok && ready.error === "already") return { ok: true, modelPath: this.speech.read().modelPath };
     if (!ready.ok) return ready;
     const settings = this.speech.read();
