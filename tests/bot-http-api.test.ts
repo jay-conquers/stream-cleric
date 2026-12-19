@@ -269,7 +269,17 @@ describe("bot http api", () => {
     expect(done.text).toContain("YouTube is connected. You can close this window.");
     await until(() => fs.existsSync(path.join(dir, "bot-youtube-tokens.json")), "youtube tokens");
     expect(readJson(dir, "bot-youtube-tokens.json")).toMatchObject({ channelId: YT_BOT_CHANNEL, title: "Cleric Bot", refreshToken: "yt-refresh-NEW", clientId: "web.apps.googleusercontent.com" });
-    const after = await call(port, { path: "/api/state", headers: auth });
+    // The callback answers as soon as it accepts the code; the token exchange
+    // then clears the pending prompt on its own chain. The tokens file lands
+    // before that happens, so wait on the state the completed login leaves
+    // behind rather than assuming the clearing already ran.
+    let after = await call(port, { path: "/api/state", headers: auth });
+    const deadline = Date.now() + 3_000;
+    while (after.json.youtubeLogin !== null) {
+      if (Date.now() > deadline) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      after = await call(port, { path: "/api/state", headers: auth });
+    }
     expect(after.json).toMatchObject({ youtubeLogin: null });
     expect(after.json.platforms[1]).toMatchObject({ separateAccount: "Cleric Bot" });
     expect((await call(port, { method: "POST", path: "/api/youtube/logout", headers: auth })).json.platforms[1].separateAccount).toBeNull();
