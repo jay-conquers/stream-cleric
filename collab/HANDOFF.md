@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-19 — Muse — Twitch pinned messages (PR #394, issue #246)
+
+- PR #394 (branch `feat/twitch-pinned-messages`, commit `c4a4e47`, merged as `4b3daf9`): closes #246. Pin/unpin Twitch chat messages from the chat view + current-pin banner, via Helix PUT/GET/DELETE `/chat/pins`. Improvement program wave 2.
+- Scope finding: `moderator:manage:chat_messages` and `moderator:read:chat_messages` were already in `REQUIRED_SCOPES` (`src/shared/scopes.ts`) — no OAuth change, existing logins need no re-connect. No-scope tokens degrade gracefully: no read scope → no Helix call and the banner stays hidden; read-but-no-manage → banner works, pin/unpin controls show the reconnect state; a Helix 403 maps to that same state. Nothing forces re-login or clears tokens.
+- Helix surface re-verified against current Twitch docs before building (endpoints GA since May 2026; `duration_seconds` 30–1800; one pin replaces another; PUT 409 = same message already pinned → treated as success; DELETE 404 = already gone → success).
+- No EventSub pin topic exists, so no subscription and no polling — pin state refreshes on connect and after our own pin/unpin; pins made in Twitch's own UI surface at the next connect. PATCH update-duration deliberately unwired (unpin + pin instead). Duration presets: until stream end + 1/5/10/30 min, matching the timeout-preset pattern.
+- Message ids needed no threading: `parseIrcLine` already keeps the IRC `id` as `ChatMessage.id` through to the UI; a UUID guard in `src/shared/twitch-pins.ts` rejects fallback ids for pinning. The banner also renders in the dashboard chat column (same `ChatFeed`).
+- Verification: typecheck ×2 clean, lint 0 errors / 134 warnings, full suite 214 files / 1,663 passed (12 new tests: request shape, duration omitted vs set, 403 reconnect state, banner state from GET, empty-clears, replace, unpin restore). PR CI 13/13 non-skipped checks green (CodeRabbit skipped, triage-only), no flakes — neither fixed class (#379/#366) recurred.
+- Provenance: OpenCode wave — DeepSeek V4.1 Flash via Ollama Cloud, one run, no send-backs, $0.1599 of pool; brief-template-v2 brief (`~/workspace/waves/brief-twitch-pins-246.md`); Muse audited the full diff personally before merge.
+- WIP sweep in this commit: this wave's row removed, plus all 20 remaining 2026-12-15 hardening-audit rows. Evidence they're stale: every claimed branch is absent from the remote (deleted after merge), and the hardening program closed Dec 16, 2026 with all 22 fix PRs (#314–#335) merged. Per the board's own rule this entry is the flag rather than a silent deletion; the rows' stories live in the Dec 15–16 HANDOFF entries and the audit report (`~/workspace/projects/stream-cleric-hardening-audit-2026-12-15/REPORT.md`).
+- What's next: improvement program wave 3 — first-run setup series (#341, #387, #388, #349). #246 rides the next release Jay calls; no release cut for it alone.
+
 ## 2026-12-19 — Muse — CI flake determinism: #379 + #366 fixed (PR #393)
 
 - PR #393 (branch `fix/ci-flake-determinism`, commit `d948477`, merged as `1c8b1eb`): closes #379 and #366. Test files only (+35/−5), no product changes. Improvement program wave 1.
