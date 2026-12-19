@@ -12,6 +12,13 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-19 — Muse — v0.35.0 released: character-voice engine switch (#385) + Ask chat-backup controls (#381) + Ask sheet declutter (#383)
+
+- Tag `v0.35.0` on main `5309730` (bump commit; the CHANGELOG entry covers all three changes). Release run 50461234289: gate / windows / appimage / macos / publish all green in ~10 minutes, no flakes. Assets: `StreamCleric-0.35.0.AppImage`, `StreamCleric-0.35.0-win-x64.exe`, `StreamCleric-0.35.0-mac-arm64.dmg`, `SHA256SUMS.txt`, `latest.yml`, `latest-linux.yml`.
+- Artifact-content gate PASSED: the downloaded AppImage's sha256 matches SHA256SUMS (`afcb9616…`), and the extracted `app.asar` contains `characterVoiceEngineEnabled` (×11), the GPU headroom note, the reworded too-slow note, and the engine-off note — the shipped build carries PR #386's code, not stale bytes.
+- Contents: PR #386 (engine on/off switch, issue #385), PR #382 (Ask chat-backup controls, issues #381/#378), PR #384 (Ask sheet declutter, issue #383) — see the three entries below for details. Jay approved the bundle on the Dec 18 voice call.
+- This commit points the README downloads at v0.35.0.
+
 ## 2026-12-18 — Muse — Character-voice engine on/off switch (PR #386, issue #385)
 
 - PR #386 (branch `feat/character-voice-switch`, commit `f169e3b`, merged as `934b1b8`): closes #385. A persisted `characterVoiceEngineEnabled` flag (default on; only an explicit stored false disables) shared by three surfaces: the Tonight dashboard panel (TonightStrip — no character-voice panel exists on the dashboard, so the toggle sits with the other mid-stream switches, per the brief's fallback), the Ask sheet's boxed Character voices sub-panel, and the Speech page's character-voice section. The dashboard polls the same TTS panel the other surfaces read, so the three never disagree.
