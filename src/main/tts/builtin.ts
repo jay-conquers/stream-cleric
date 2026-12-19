@@ -30,6 +30,8 @@ interface PreparedReady {
   applied: boolean;
   note: string | null;
   code?: string;
+  /** The conversion layer says this line cannot be spoken in its character voice. */
+  cannotSpeak?: boolean;
   voiceId: string;
   settings: BuiltinTtsSettings;
 }
@@ -43,8 +45,8 @@ export interface CharacterVoiceRequest {
 }
 
 export type CharacterVoiceOutcome =
-  | { wav: Buffer; note?: string; code?: string }
-  | { error: string; code: string };
+  | { wav: Buffer; note?: string; code?: string; cannotSpeak?: boolean }
+  | { error: string; code: string; cannotSpeak?: boolean };
 
 /** Injectable stand-in for the voice engine. Tests pass this. Speech does not spawn Python itself. */
 export interface CharacterVoiceBridge {
@@ -135,9 +137,14 @@ export class BuiltinSpeech {
     return this.speakError;
   }
 
-  /** Why the last character voice fell back to the plain voice. Empty after a converted line. */
+  /** Why the last character line was not converted. Empty after a converted line. */
   lastCharacterNote(): string {
     return this.characterNotice;
+  }
+
+  /** Show a one-line character-voice note in the panel. The next converted line clears it. */
+  noteCharacter(message: string): void {
+    this.characterNotice = message;
   }
 
   offer(input: SpeechOffer): { ok: true } | { ok: false; error: string } {
@@ -386,6 +393,27 @@ export class BuiltinSpeech {
     this.kick();
   }
 
+  /**
+   * Drop a line whose conversion cannot speak it, and tell the Ask desk so it
+   * can post the answer as text. Other character-voice call sites keep the
+   * plain voice: only a line carrying the callback comes through here.
+   */
+  private suppress(line: SpokenLine, prepared: PreparedReady): void {
+    const onCannotSpeak = line.ask?.onCannotSpeak;
+    const notify = line.ask?.onDone;
+    const done = line.onDone;
+    if (prepared.note !== null) this.characterNotice = prepared.note;
+    this.preparing.delete(line.id);
+    this.readyToPrefetch = false;
+    this.speakingId = "";
+    this.queue.expireCurrent();
+    void Promise.resolve(onCannotSpeak?.()).finally(() => {
+      notify?.();
+      done?.();
+      this.kick();
+    });
+  }
+
   private async build(line: SpokenLine): Promise<PreparedLine> {
     const base = this.clipSettings(line);
     const character = line.character
@@ -418,7 +446,7 @@ export class BuiltinSpeech {
     if (key && spoken.wav.length > 0 && (voiceId === "" || spoken.applied)) {
       this.rememberPreview({ key, wav: spoken.wav, engine: result.engine, applied: spoken.applied, note: spoken.note, code: spoken.code, voiceId });
     }
-    return { ok: true, wav: spoken.wav, engine: result.engine, applied: spoken.applied, note: spoken.note, code: spoken.code, voiceId, settings };
+    return { ok: true, wav: spoken.wav, engine: result.engine, applied: spoken.applied, note: spoken.note, code: spoken.code, cannotSpeak: spoken.cannotSpeak, voiceId, settings };
   }
 
   /**
@@ -426,7 +454,7 @@ export class BuiltinSpeech {
    * wav. The panel note is applied when the line plays, so a prepared line
    * does not overwrite the one the listener is hearing.
    */
-  private async applyCharacter(lineId: string, wav: Buffer, voiceId: string, pitch: number, indexRate: number): Promise<{ wav: Buffer; applied: boolean; note: string | null; code?: string }> {
+  private async applyCharacter(lineId: string, wav: Buffer, voiceId: string, pitch: number, indexRate: number): Promise<{ wav: Buffer; applied: boolean; note: string | null; code?: string; cannotSpeak?: boolean }> {
     if (!voiceId || !this.bridge) return { wav, applied: false, note: null };
     if (this.speakingId === lineId && this.bridge.ready && !this.bridge.ready()) this.characterNotice = CHARACTER_STARTING_NOTE;
     let outcome: CharacterVoiceOutcome;
@@ -439,7 +467,7 @@ export class BuiltinSpeech {
       return { wav: outcome.wav, applied: true, note: outcome.note ? panelNote(outcome.note) : "", code: outcome.code };
     }
     const failure = "error" in outcome ? outcome : { error: CHARACTER_ENGINE_FAILED, code: "internal" };
-    return { wav, applied: false, note: panelNote(failure.error), code: failure.code };
+    return { wav, applied: false, note: panelNote(failure.error), code: failure.code, cannotSpeak: failure.cannotSpeak === true };
   }
 
   private async speak(line: SpokenLine): Promise<void> {
@@ -462,6 +490,12 @@ export class BuiltinSpeech {
       this.speakError = prepared.error;
       this.log?.error("speech line failed", { engine: prepared.settings.engine, detail: prepared.error.slice(0, 200) });
       this.release(line, false, prepared.error);
+      return;
+    }
+    // The Ask desk asked to be told when the conversion layer cannot speak
+    // this answer. Suppress the plain-voice substitute and let it post text.
+    if (prepared.cannotSpeak && line.ask?.onCannotSpeak) {
+      this.suppress(line, prepared);
       return;
     }
     this.readyToPrefetch = true;

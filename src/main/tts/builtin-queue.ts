@@ -25,6 +25,8 @@ export interface SpokenLine {
     expiresAt?: number;
     /** Called once, on the answer's last clip, when a clip is dropped for passing expiresAt. */
     onExpired?: () => void;
+    /** Called once, on the answer's last clip, when the conversion layer says it cannot speak the line. */
+    onCannotSpeak?: () => void | Promise<void>;
   } & Partial<AskCharacterSetting>;
   /** Spoken with the alert that already holds the playback lock. The speech card stays hidden. */
   withAlert?: boolean;

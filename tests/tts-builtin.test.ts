@@ -84,6 +84,25 @@ describe("built-in speech settings", () => {
   });
 });
 
+describe("character voice engine switch", () => {
+  it("defaults on and only an explicit stored false disables it", () => {
+    expect(DEFAULT_BUILTIN_TTS.characterVoiceEngineEnabled).toBe(true);
+    expect(normalizeBuiltinTts({}).characterVoiceEngineEnabled).toBe(true);
+    expect(normalizeBuiltinTts({ characterVoiceEngineEnabled: true }).characterVoiceEngineEnabled).toBe(true);
+    expect(normalizeBuiltinTts({ characterVoiceEngineEnabled: false }).characterVoiceEngineEnabled).toBe(false);
+    expect(normalizeBuiltinTts({ characterVoiceEngineEnabled: "false" }).characterVoiceEngineEnabled).toBe(true);
+    expect(normalizeBuiltinTts({ characterVoiceEngineEnabled: 0 }).characterVoiceEngineEnabled).toBe(true);
+  });
+
+  it("writes the switch only when the form touched it", () => {
+    expect(ttsSavePatch({ mode: "builtin", characterVoiceEngineEnabled: false }, ["characterVoiceEngineEnabled"])).toEqual({
+      mode: "builtin",
+      characterVoiceEngineEnabled: false,
+    });
+    expect(ttsSavePatch({ mode: "builtin", characterVoiceEngineEnabled: false }, [])).toEqual({ mode: "builtin" });
+  });
+});
+
 describe("character length scale", () => {
   it("round-trips the Speech character scale and loads a missing one as null", () => {
     expect(DEFAULT_BUILTIN_TTS.characterLengthScale).toBeNull();

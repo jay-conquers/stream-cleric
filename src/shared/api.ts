@@ -306,6 +306,7 @@ export interface StreamClericApi {
     characterIndexRate?: number;
     characterDevice?: BuiltinTtsSettings["characterDevice"];
     characterVoicesDir?: string;
+    characterVoiceEngineEnabled?: boolean;
   }): Promise<TtsPanel>;
   botState(): Promise<BotSnapshot>;
   botLogin(): Promise<BotSnapshot>;

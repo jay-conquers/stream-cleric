@@ -890,19 +890,19 @@ export function releaseAsk(
   profile: AskProfile,
   pendingId: string,
   answer: string,
-  options: { delivered?: boolean } = {},
+  options: { delivered?: boolean; textOnly?: boolean } = {},
 ): { memory: AskMemory; speechFull: boolean } {
   const item = memory.pending.find((row) => row.id === pendingId && row.profileId === profile.id);
   if (!item) return { memory, speechFull: false };
   const pending = memory.pending.filter((row) => row.id !== item.id);
   const waiting = memory.ready.filter((row) => row.profileId === profile.id);
-  if (profile.output !== "chat" && waiting.length >= profile.pendingCap) {
+  if (!options.textOnly && profile.output !== "chat" && waiting.length >= profile.pendingCap) {
     const kept = options.delivered ? memory : refundAskUser(memory, profile.id, item.userKey);
     return { memory: { ...kept, pending }, speechFull: true };
   }
   const persona = askPersona(profile, item.personaId);
   const remembered = remember(memory, profile.id, persona.id, answer, resolveAskPersona(profile, persona).varietyCount);
-  if (profile.output === "chat") return { memory: { ...remembered, pending }, speechFull: false };
+  if (profile.output === "chat" || options.textOnly) return { memory: { ...remembered, pending }, speechFull: false };
   const next: AskReady = { ...item, answer };
   return { memory: { ...remembered, pending, ready: [...memory.ready, next] }, speechFull: false };
 }
@@ -991,7 +991,9 @@ export function planOutput(
  * The chat copy of an answer, whatever the profile's output mode. Speech
  * delivery uses it for chat and both modes; the desk also uses it when an
  * answer cannot be spoken fresh (queue full, or waited past the profile's
- * chat-backup wait), so the asker still gets the answer as text. This only
+ * chat-backup wait), so the asker still gets the answer as text. A template
+ * always wins. With no template and a persona name, the default attribution
+ * is `Name: "answer"`; without one it stays the bare answer. This only
  * builds the text: whether an Out loud profile posts it is the desk's call
  * (profile.chatBackup).
  */
@@ -1011,7 +1013,8 @@ export function planFallbackChat(
   const answer = scrubPublicText(input.answer, 2_000);
   const test = input.platform === "test";
   const template = profile.chatTemplate.trim();
-  const raw = template ? fillSpeech(template, name, question, answer, personaName) : answer;
+  const attributed = !template && personaName && answer ? `${personaName}: "${answer}"` : answer;
+  const raw = template ? fillSpeech(template, name, question, answer, personaName) : attributed;
   const limit = input.platform === "test" ? CHAT_LIMIT.twitch : CHAT_LIMIT[input.platform];
   const text = scrubPublicText(raw, limit);
   if (!text) return null;

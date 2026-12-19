@@ -595,6 +595,39 @@ describe("Ask output, spend, and logs", () => {
     expect(long && long.text.length).toBeLessThanOrEqual(200);
   });
 
+  it("attributes a no-template fallback post to the persona's own name, and a template still wins", () => {
+    const input = { displayName: "Ada", question: "what is this", answer: "It is chess.", platform: "twitch" as const };
+    expect(planFallbackChat(profile(), { ...input, personaName: "Jeeves" })).toEqual({
+      text: 'Jeeves: "It is chess."',
+      post: true,
+    });
+    expect(planFallbackChat(profile({ chatTemplate: "{persona}: {answer}" }), { ...input, personaName: "Jeeves" })).toEqual({
+      text: "Jeeves: It is chess.",
+      post: true,
+    });
+    // No persona name keeps the old bare answer.
+    expect(planFallbackChat(profile(), input)).toEqual({ text: "It is chess.", post: true });
+  });
+
+  it("scrubs the composed attribution and keeps the platform chat limit", () => {
+    const input = { displayName: "Ada", question: "what is this", answer: "It is chess.", platform: "twitch" as const };
+    const messy = planFallbackChat(profile(), {
+      ...input,
+      personaName: "Je\nrves",
+      answer: 'He said "hi"\nnext',
+    });
+    expect(messy?.text).toBe('Jerves: "He said "hi"next"');
+
+    const long = planFallbackChat(profile(), {
+      ...input,
+      personaName: "Jeeves",
+      answer: "word ".repeat(200),
+      platform: "youtube",
+    });
+    expect(long?.text.startsWith('Jeeves: "')).toBe(true);
+    expect(long?.text.length).toBeLessThanOrEqual(200);
+  });
+
   it("refunds the user cooldown when the speech list is full and still posts a chat-only answer", () => {
     const config = profile({ cooldownMs: 0, userCooldownMs: 50_000, pendingCap: 5 });
     let memory = emptyAskMemory();

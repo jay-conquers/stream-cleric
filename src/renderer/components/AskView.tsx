@@ -30,7 +30,7 @@ import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-
 import { LIVE_VALUE_KEYS, liveValueLabel, type LiveValueKey } from "../../shared/live-snapshot";
 import type { AskProfileView, AskScreen } from "../../shared/ask-desk";
 import type { TtsPanel } from "../../shared/tts";
-import { CHARACTER_RIGHTS_NOTE, CHARACTER_SETUP_HINT, CHARACTER_VOICE_MISSING_NOTE } from "../../shared/character-voice";
+import { CHARACTER_GPU_NOTE, CHARACTER_RIGHTS_NOTE, CHARACTER_SETUP_HINT, CHARACTER_VOICE_MISSING_NOTE } from "../../shared/character-voice";
 import { filterVoiceCatalog, voiceCatalogFacets, voiceLanguageName } from "../../shared/voice-catalog";
 import { CharacterVoicePicker, characterEngineReady } from "./CharacterVoicePicker";
 import { commandName } from "../../shared/values";
@@ -1046,6 +1046,20 @@ function AskCharacterVoice({
     return (
       <div className="sub-panel" data-testid="ask-character-voices">
         <h3>Character voices (experimental)</h3>
+        <CheckRow
+          id="ask-character-engine-enabled"
+          testId="ask-character-engine-enabled"
+          checked={speech.builtin.characterVoiceEngineEnabled !== false}
+          disabled={busy}
+          onChange={(on) => void run(async () => {
+            const bridge = api();
+            if (!bridge) return;
+            onSpeech(await bridge.saveTtsSettings({ characterVoiceEngineEnabled: on }));
+          })}
+        >
+          Character voice engine
+        </CheckRow>
+        <p className="form-note" data-testid="ask-character-gpu-note">{CHARACTER_GPU_NOTE}</p>
         <p className="form-note">{runtime.unavailable}</p>
       </div>
     );
@@ -1060,6 +1074,20 @@ function AskCharacterVoice({
   return (
     <div className="sub-panel" data-testid="ask-character-voices">
       <h3>Character voices (experimental)</h3>
+      <CheckRow
+        id="ask-character-engine-enabled"
+        testId="ask-character-engine-enabled"
+        checked={speech.builtin.characterVoiceEngineEnabled !== false}
+        disabled={busy}
+        onChange={(on) => void run(async () => {
+          const bridge = api();
+          if (!bridge) return;
+          onSpeech(await bridge.saveTtsSettings({ characterVoiceEngineEnabled: on }));
+        })}
+      >
+        Character voice engine
+      </CheckRow>
+      <p className="form-note" data-testid="ask-character-gpu-note">{CHARACTER_GPU_NOTE}</p>
       <CharacterVoicePicker
         label="Character voice"
         voices={voices}

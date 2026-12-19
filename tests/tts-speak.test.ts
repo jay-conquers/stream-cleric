@@ -266,9 +266,10 @@ describe("character voice on a spoken line", () => {
     const converted = toCharacterOutcome({ wav: convertedWav, sr: 40000, device: "cpu", fellBack: true, indexOk: true });
     expect(converted).toMatchObject({ note: CHARACTER_CPU_SWITCH_NOTE, code: "oom" });
     expect("wav" in converted && converted.wav.equals(convertedWav)).toBe(true);
-    expect(toCharacterOutcome({ ok: false, code: "slow", message: "Character voice was too slow; used the plain voice." })).toEqual({
-      error: "Character voice was too slow; used the plain voice.",
+    expect(toCharacterOutcome({ ok: false, code: "slow", message: "Character voice was too slow; the answer goes to chat as text." })).toEqual({
+      error: "Character voice was too slow; the answer goes to chat as text.",
       code: "slow",
+      cannotSpeak: true,
     });
   });
 
@@ -301,7 +302,7 @@ describe("character voice on a spoken line", () => {
       { code: "index", message: "That index could not be read." },
       { code: "audio", message: "That audio could not be converted." },
       { code: "internal", message: "The voice engine did not start." },
-      { code: "slow", message: "Character voice was too slow; used the plain voice." },
+      { code: "slow", message: "Character voice was too slow; the answer goes to chat as text." },
       { code: "busy", message: "The voice engine is busy." },
       { code: "protocol", message: "The voice engine sent a reply that was too long." },
     ];
