@@ -30,6 +30,8 @@ interface PreparedReady {
   applied: boolean;
   note: string | null;
   code?: string;
+  /** Raw helper output behind a failure note. Shown only in a collapsed details block. */
+  detail?: string;
   /** The conversion layer says this line cannot be spoken in its character voice. */
   cannotSpeak?: boolean;
   voiceId: string;
@@ -46,7 +48,7 @@ export interface CharacterVoiceRequest {
 
 export type CharacterVoiceOutcome =
   | { wav: Buffer; note?: string; code?: string; cannotSpeak?: boolean }
-  | { error: string; code: string; cannotSpeak?: boolean };
+  | { error: string; code: string; cannotSpeak?: boolean; detail?: string };
 
 /** Injectable stand-in for the voice engine. Tests pass this. Speech does not spawn Python itself. */
 export interface CharacterVoiceBridge {
@@ -75,6 +77,7 @@ export class BuiltinSpeech {
   private speakingId = "";
   private speakError = "";
   private characterNotice = "";
+  private characterDetail = "";
   private speechLockHeld = false;
   /** True after the current line's audio exists and before playback ends. Later offers can prepare the next line. */
   private readyToPrefetch = false;
@@ -142,9 +145,15 @@ export class BuiltinSpeech {
     return this.characterNotice;
   }
 
+  /** The helper output behind the note, when there is one. Empty otherwise. */
+  lastCharacterDetail(): string {
+    return this.characterDetail;
+  }
+
   /** Show a one-line character-voice note in the panel. The next converted line clears it. */
-  noteCharacter(message: string): void {
+  noteCharacter(message: string, detail = ""): void {
     this.characterNotice = message;
+    this.characterDetail = detail;
   }
 
   offer(input: SpeechOffer): { ok: true } | { ok: false; error: string } {
@@ -402,7 +411,7 @@ export class BuiltinSpeech {
     const onCannotSpeak = line.ask?.onCannotSpeak;
     const notify = line.ask?.onDone;
     const done = line.onDone;
-    if (prepared.note !== null) this.characterNotice = prepared.note;
+    if (prepared.note !== null) this.noteCharacter(prepared.note, prepared.detail ?? "");
     this.preparing.delete(line.id);
     this.readyToPrefetch = false;
     this.speakingId = "";
@@ -446,7 +455,7 @@ export class BuiltinSpeech {
     if (key && spoken.wav.length > 0 && (voiceId === "" || spoken.applied)) {
       this.rememberPreview({ key, wav: spoken.wav, engine: result.engine, applied: spoken.applied, note: spoken.note, code: spoken.code, voiceId });
     }
-    return { ok: true, wav: spoken.wav, engine: result.engine, applied: spoken.applied, note: spoken.note, code: spoken.code, cannotSpeak: spoken.cannotSpeak, voiceId, settings };
+    return { ok: true, wav: spoken.wav, engine: result.engine, applied: spoken.applied, note: spoken.note, code: spoken.code, detail: spoken.detail, cannotSpeak: spoken.cannotSpeak, voiceId, settings };
   }
 
   /**
@@ -454,7 +463,7 @@ export class BuiltinSpeech {
    * wav. The panel note is applied when the line plays, so a prepared line
    * does not overwrite the one the listener is hearing.
    */
-  private async applyCharacter(lineId: string, wav: Buffer, voiceId: string, pitch: number, indexRate: number): Promise<{ wav: Buffer; applied: boolean; note: string | null; code?: string; cannotSpeak?: boolean }> {
+  private async applyCharacter(lineId: string, wav: Buffer, voiceId: string, pitch: number, indexRate: number): Promise<{ wav: Buffer; applied: boolean; note: string | null; code?: string; detail?: string; cannotSpeak?: boolean }> {
     if (!voiceId || !this.bridge) return { wav, applied: false, note: null };
     if (this.speakingId === lineId && this.bridge.ready && !this.bridge.ready()) this.characterNotice = CHARACTER_STARTING_NOTE;
     let outcome: CharacterVoiceOutcome;
@@ -467,7 +476,7 @@ export class BuiltinSpeech {
       return { wav: outcome.wav, applied: true, note: outcome.note ? panelNote(outcome.note) : "", code: outcome.code };
     }
     const failure = "error" in outcome ? outcome : { error: CHARACTER_ENGINE_FAILED, code: "internal" };
-    return { wav, applied: false, note: panelNote(failure.error), code: failure.code, cannotSpeak: failure.cannotSpeak === true };
+    return { wav, applied: false, note: panelNote(failure.error), code: failure.code, detail: failure.detail, cannotSpeak: failure.cannotSpeak === true };
   }
 
   private async speak(line: SpokenLine): Promise<void> {
@@ -526,7 +535,7 @@ export class BuiltinSpeech {
   private present(line: SpokenLine, prepared: PreparedReady): void {
     const settings = prepared.settings;
     this.speakError = "";
-    if (prepared.note !== null) this.characterNotice = prepared.note;
+    if (prepared.note !== null) this.noteCharacter(prepared.note, prepared.detail ?? "");
     if (prepared.voiceId && prepared.note !== null && (prepared.note !== "" || !prepared.applied)) {
       const device = settings.characterDevice;
       const code = prepared.code ?? (prepared.applied ? "noted" : "internal");

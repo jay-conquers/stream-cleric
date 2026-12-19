@@ -495,6 +495,18 @@ img { max-width: 100%; }
   background: var(--bg-hot);
 }
 .setup-step-copy { display: grid; gap: 1px; margin-right: auto; }
+.character-setup-steps li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 8px; align-items: start; }
+.character-setup-steps li.is-current { padding: 10px 12px; }
+.character-step-head { display: flex; align-items: center; gap: 8px; }
+.character-step-body { grid-column: 2; display: grid; gap: 8px; min-width: 0; }
+.character-step-body .form-note { margin: 0; }
+.character-step-body ul { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.character-step-body pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.character-step-body .form-error { margin: 0; }
+.setup-progress { height: 8px; border-radius: 999px; background: var(--row); overflow: hidden; }
+.setup-progress > span { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width 120ms linear; }
+.path-text { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.more-disclosure pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 .poll-question { margin: 0; font-weight: 600; font-size: 14px; }
 .poll-live, .poll-result { display: grid; gap: 10px; }
 .poll-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }

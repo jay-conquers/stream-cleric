@@ -26,7 +26,7 @@ import {
   type RvcHardware,
   type RvcVariantPin,
 } from "../../shared/rvc-release";
-import type { CharacterDevice, CharacterVoicesPanel } from "../../shared/character-voice";
+import type { CharacterBaseModelCheck, CharacterDevice, CharacterVoicesPanel } from "../../shared/character-voice";
 import { extractPythonArchive } from "./rvc-archive";
 import { rvcHelperScript } from "./rvc-helper";
 import {
@@ -124,6 +124,8 @@ export class RvcRuntime {
   private readonly hardwareSource: RvcHardware | (() => RvcHardware) | null;
   private live: Live = { phase: "idle", message: "", received: 0, total: 0 };
   private notice = "";
+  private detail = "";
+  private baseChecks: CharacterBaseModelCheck[] = [];
   private busy = false;
   private cancelled = false;
   private abort: AbortController | null = null;
@@ -199,6 +201,9 @@ export class RvcRuntime {
         note: "",
         received: 0,
         total: 0,
+        baseChecks: this.baseChecks,
+        detail: this.detail,
+        failure: this.notice || undefined,
       };
     }
     return this.frame(choice, {
@@ -222,6 +227,8 @@ export class RvcRuntime {
     this.busy = true;
     this.cancelled = false;
     this.notice = "";
+    this.detail = "";
+    this.baseChecks = [];
     let release = (): void => undefined;
     this.pending = new Promise((resolve) => {
       release = resolve;
@@ -255,6 +262,7 @@ export class RvcRuntime {
     } catch (err) {
       const stop = stopOf(err);
       this.notice = stop.message;
+      this.detail = stop.detail;
       this.live = { phase: "idle", message: "", received: 0, total: 0 };
       return { ok: false, error: stop.message };
     } finally {
@@ -288,6 +296,8 @@ export class RvcRuntime {
       await fs.promises.rm(target, { recursive: true, force: true });
     }
     this.notice = "";
+    this.detail = "";
+    this.baseChecks = [];
     this.live = { phase: "idle", message: "", received: 0, total: 0 };
     return { ok: true };
   }
@@ -299,6 +309,8 @@ export class RvcRuntime {
   async acceptBaseModels(folder: string): Promise<{ ok: true } | { ok: false; error: string }> {
     if (this.busy) return { ok: false, error: "already" };
     this.busy = true;
+    this.notice = "";
+    this.detail = "";
     let release = (): void => undefined;
     this.pending = new Promise((resolve) => {
       release = resolve;
@@ -311,21 +323,68 @@ export class RvcRuntime {
     }
   }
 
-  private async copyBaseModels(folder: string): Promise<{ ok: true } | { ok: false; error: string }> {
-    const existing = readInstalledRvc(this.dir(), this.platform);
-    if (!existing) return { ok: false, error: "Set up the voice engine first." };
+  private async checkBaseModels(folder: string): Promise<{ checks: CharacterBaseModelCheck[]; located: { pin: RvcFilePin; file: string }[] }> {
+    const checks: CharacterBaseModelCheck[] = [];
     const located: { pin: RvcFilePin; file: string }[] = [];
     for (const pin of this.baseModels) {
       const file = findProvided(folder, pin.dest);
-      if (!file) return { ok: false, error: "That folder does not contain the pinned base models." };
+      if (!file) {
+        checks.push({
+          label: pin.label,
+          dest: pin.dest,
+          bytes: pin.bytes,
+          status: "missing",
+          note: `Not found. Look for ${pin.dest}.`,
+        });
+        continue;
+      }
       let digest = "";
       try {
         digest = await hashFile(file);
       } catch {
-        return { ok: false, error: "That folder does not contain the pinned base models." };
+        checks.push({
+          label: pin.label,
+          dest: pin.dest,
+          bytes: pin.bytes,
+          status: "missing",
+          note: `Found ${pin.dest}, but it could not be read.`,
+        });
+        continue;
       }
-      if (digest !== pin.sha256) return { ok: false, error: "Those files do not match the pinned base models." };
+      if (digest !== pin.sha256) {
+        checks.push({
+          label: pin.label,
+          dest: pin.dest,
+          bytes: pin.bytes,
+          status: "mismatch",
+          note: `Found ${pin.dest}, but its checksum does not match.`,
+        });
+        continue;
+      }
       located.push({ pin, file });
+      checks.push({
+        label: pin.label,
+        dest: pin.dest,
+        bytes: pin.bytes,
+        status: "verified",
+        note: `Found and checked ${pin.dest}.`,
+      });
+    }
+    return { checks, located };
+  }
+
+  private async copyBaseModels(folder: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    const existing = readInstalledRvc(this.dir(), this.platform);
+    if (!existing) return { ok: false, error: "Set up the voice engine first." };
+    const { checks, located } = await this.checkBaseModels(folder);
+    this.baseChecks = checks;
+    const missing = checks.filter((check) => check.status === "missing");
+    const mismatch = checks.filter((check) => check.status === "mismatch");
+    if (missing.length > 0 || mismatch.length > 0) {
+      const parts: string[] = [];
+      if (missing.length > 0) parts.push(`That folder does not contain the pinned base models. Missing: ${missing.map((check) => check.dest).join(", ")}.`);
+      if (mismatch.length > 0) parts.push(`Those files do not match the pinned base models: ${mismatch.map((check) => check.dest).join(", ")}.`);
+      return { ok: false, error: parts.join(" ") };
     }
     // The copy is 1:1, so the requirement is the pinned size of the files
     // just verified. Like the install check, an unknown answer is not a no.
@@ -351,7 +410,9 @@ export class RvcRuntime {
       return { ok: true };
     } catch (err) {
       await fs.promises.rm(partial, { recursive: true, force: true });
-      return { ok: false, error: stopOf(err).message };
+      const stop = stopOf(err);
+      this.detail = stop.detail;
+      return { ok: false, error: stop.message };
     }
   }
 
@@ -442,13 +503,14 @@ export class RvcRuntime {
     const installed = await this.run(python, ["-I", "-m", "pip", "install", "--require-hashes", "--no-cache-dir", "--disable-pip-version-check", "--no-warn-script-location", "-r", lock], staging);
     if (this.cancelled) throw fail("The install was cancelled. Nothing was installed.");
     if (installed.code !== 0) {
-      if (diskFullText(installed.stderr)) throw fail(DISK_FULL);
-      throw fail("The pinned packages did not install. Check the connection and try again. Nothing was installed.");
+      if (diskFullText(installed.stderr)) throw fail(DISK_FULL, installed.stderr.trim());
+      throw fail("The pinned packages did not install. Check the connection and try again. Nothing was installed.", installed.stderr.trim());
     }
   }
 
   private async selfTest(python: string, hubert: string, rmvpe: string, prefer: string): Promise<string> {
     let text = "";
+    let stderr = "";
     let notify: () => void = () => undefined;
     const arrived = new Promise<void>((resolve) => {
       notify = resolve;
@@ -481,7 +543,9 @@ export class RvcRuntime {
         text += chunk;
         if (text.includes("\n")) notify();
       },
-      onStderr: () => undefined,
+      onStderr: (chunk) => {
+        stderr = `${stderr}${chunk}`.slice(-4096);
+      },
     });
     if (!child) throw fail("The voice engine did not start. Nothing was installed.");
     this.child = child;
@@ -495,7 +559,7 @@ export class RvcRuntime {
     const line = text.split("\n")[0] ?? "";
     const device = readyDevice(line);
     child.kill();
-    if (!device) throw fail("The voice engine did not start. Nothing was installed.");
+    if (!device) throw fail("The voice engine did not start. Nothing was installed.", stderr.trim());
     return device;
   }
 
@@ -680,6 +744,9 @@ export class RvcRuntime {
       note: patch.note ?? (choice.ok ? choice.note : ""),
       loadHint: patch.loadHint ?? (choice.ok ? choice.loadHint : ""),
       choices: choice.ok ? choice.choices : [],
+      baseChecks: patch.baseChecks ?? this.baseChecks,
+      detail: patch.detail ?? this.detail,
+      failure: patch.failure ?? (this.notice || undefined),
     };
   }
 

@@ -20,6 +20,7 @@ import { loadTtsSettings, saveTtsSettings, ttsSettingsPath } from "../src/main/t
 import { TtsView } from "../src/renderer/components/TtsView";
 import {
   characterEngineReady,
+  characterSetupBlocker,
   CHARACTER_PTH_MAX_BYTES,
   CHARACTER_RIGHTS_NOTE,
   CHARACTER_SETUP_HINT,
@@ -473,11 +474,11 @@ describe("character voice folder", () => {
     expect(html).toContain("None (plain voice)");
     expect(html).toContain(">alpha<");
     expect(html).toContain("gone (missing)");
-    expect(html).toContain(CHARACTER_SETUP_HINT);
+    expect(html).toContain(characterSetupBlocker(panel.characters.runtime));
     expect(html).toContain(CHARACTER_RIGHTS_NOTE);
     expect(html).toContain("Set up character voices");
     expect(html).toContain("does not provide or link the base model files");
-    expect(html).toContain("about 400 MB for CPU");
+    expect(html).toContain("engine files: Python, PyTorch, and the pinned packages");
     expect(html).toContain("Up to 3 voices stay loaded for instant use; others take a few seconds on first use.");
     expect(html).toContain('data-testid="character-pool-note"');
     expect(html).not.toContain("huggingface.co");
@@ -488,6 +489,32 @@ describe("character voice folder", () => {
     const external: TtsPanel = { ...panel, mode: "external" };
     const hidden = renderToStaticMarkup(createElement(TtsView, { panel: external }));
     expect(hidden).not.toContain('data-testid="character-voices"');
+  });
+
+  it("confirms an import by name and says when an index did not land", async () => {
+    const dir = tempDir();
+    const folder = path.join(dir, "voices");
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(dir, "tts.json"), JSON.stringify({ characterVoicesDir: folder }));
+    const sourceDir = path.join(dir, "incoming");
+    fs.mkdirSync(sourceDir);
+    const source = path.join(sourceDir, "Narrator.pth");
+    writeModel(source);
+    const engine = new ChatOverlayEngine(fakeContext(dir));
+    engines.push(engine);
+
+    const added = await engine.importCharacterVoices([source]);
+    expect(added.error).toBe("");
+    expect(added.characters.lastNote).toContain("Added Narrator.pth");
+    expect(added.characters.lastNote).toContain("No index was added");
+    expect(added.characters.voices.map((voice) => voice.id)).toContain("Narrator");
+
+    const bad = path.join(sourceDir, "notes.txt");
+    fs.writeFileSync(bad, "not a voice");
+    const refused = await engine.importCharacterVoices([bad]);
+    expect(refused.error).toContain("Choose a .pth, .index, or .zip file.");
+    expect(refused.characters.lastNote).toContain("Nothing was added");
+    expect(refused.characters.lastNote).toContain("Choose a .pth, .index, or .zip file.");
   });
 
   it("previews an unsaved pitch without saving it, and speaks the plain wav when the engine is not set up", async () => {

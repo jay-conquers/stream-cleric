@@ -7,9 +7,9 @@ import { SliderField } from "./SliderField";
 import { brand } from "../../shared/brand";
 import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
-import { CHARACTER_GPU_NOTE, CHARACTER_RIGHTS_NOTE, CHARACTER_SETUP_HINT, EMPTY_CHARACTER_VOICES } from "../../shared/character-voice";
+import { CHARACTER_GPU_NOTE, CHARACTER_RIGHTS_NOTE, EMPTY_CHARACTER_VOICES, characterSetupBlocker } from "../../shared/character-voice";
 import { CharacterVoicePicker, characterEngineReady } from "./CharacterVoicePicker";
-import { formatByteCount } from "../../shared/rvc-release";
+import { RVC_BASE_MODELS, RVC_BASE_MODELS_MANUAL_NOTE, formatByteCount, rvcBaseModelLayouts, rvcBaseModelsBytes } from "../../shared/rvc-release";
 import { DEFAULT_BUILTIN_TTS, ttsSavePatch } from "../../shared/tts-builtin";
 import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
 import { filterVoiceCatalog, voiceCatalogFacets, voiceLanguageName } from "../../shared/voice-catalog";
@@ -164,6 +164,12 @@ export function TtsView({
       {panel.error ? (
         <div className="banner" data-testid="tts-error">
           <p>{panel.mode === "builtin" ? explainSpeechFailure(panel.error) || panel.error : panel.error}</p>
+          {panel.characters?.runtime.detail ? (
+            <details className="more-disclosure" data-testid="tts-error-details">
+              <summary>Error details</summary>
+              <pre>{panel.characters.runtime.detail}</pre>
+            </details>
+          ) : null}
         </div>
       ) : null}
 
@@ -497,23 +503,25 @@ function BuiltinFields({
               <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsLibrary("install-piper"))}>Try again</button>
             </div>
           ) : null}
-          <VoiceBrowser
-            catalog={panel.catalog}
-            installed={library.installed.map((item) => item.id)}
-            query={query}
-            language={language}
-            quality={quality}
-            busy={busy}
-            onQuery={setQuery}
-            onLanguage={setLanguage}
-            onQuality={setQuality}
-            onCatalog={() => void run(() => api()!.ttsLibrary("catalog"))}
-            // Download is this page's explicit selection: it saves the voice as the global Speech voice.
-            onDownload={(id) => void run(() => api()!.ttsLibrary("use-voice", id))}
-            onPreview={(id) => void run(() => api()!.ttsLibrary("preview", id))}
-            onDelete={(id) => void run(() => api()!.ttsLibrary("delete-voice", id))}
-          />
-          <details>
+          <div id="tts-voice-list">
+            <VoiceBrowser
+              catalog={panel.catalog}
+              installed={library.installed.map((item) => item.id)}
+              query={query}
+              language={language}
+              quality={quality}
+              busy={busy}
+              onQuery={setQuery}
+              onLanguage={setLanguage}
+              onQuality={setQuality}
+              onCatalog={() => void run(() => api()!.ttsLibrary("catalog"))}
+              // Download is this page's explicit selection: it saves the voice as the global Speech voice.
+              onDownload={(id) => void run(() => api()!.ttsLibrary("use-voice", id))}
+              onPreview={(id) => void run(() => api()!.ttsLibrary("preview", id))}
+              onDelete={(id) => void run(() => api()!.ttsLibrary("delete-voice", id))}
+            />
+          </div>
+          <details id="tts-base-voice">
             <summary>Use a voice file…</summary>
             <p className="form-note">Built-in speech downloads Piper the first time it is turned on, then a voice from the list. The speaker name is a name from speaker_id_map.</p>
             {library.phase === "ready" && saved.piperBin ? <p className="form-note">{library.message || "Piper is ready."}</p> : null}
@@ -690,10 +698,41 @@ function CharacterVoiceList({
 }) {
   const voices = panel.characters?.voices ?? [];
   const runtime = panel.characters?.runtime;
+  const folder = panel.characters?.folder ?? "";
   const phase = runtime?.phase ?? "idle";
   const working = phase === "downloading" || phase === "checking" || phase === "extracting" || phase === "installing";
   const percent = runtime && runtime.total && runtime.total > 0 ? Math.min(100, Math.round(((runtime.received ?? 0) / runtime.total) * 100)) : null;
+  const received = runtime?.received ?? 0;
+  const total = runtime?.total ?? 0;
   const ready = characterEngineReady(runtime);
+  const installed = runtime?.installed === true;
+  const baseReady = runtime?.baseModels === "ready";
+  const baseChecks = runtime?.baseChecks ?? [];
+  const blocker = characterSetupBlocker(runtime);
+  const planBytes = (runtime?.plan ?? []).reduce((sum, row) => sum + row.bytes, 0);
+  const sizeText = planBytes > 0
+    ? `This computer downloads ${formatByteCount(planBytes)} of engine files: Python, PyTorch, and the pinned packages. The installed folder is larger than the download.`
+    : "The engine download size is checked on this computer before it starts.";
+  const installFailed = !working && Boolean(runtime?.failure);
+  const baseVoiceChosen = panel.builtin.engine !== "piper" || Boolean(panel.builtin.modelPath) || panel.library.installed.length > 0;
+  const voicesState: SetupStepState = voices.length > 0 ? "done" : baseReady ? "current" : "blocked";
+  const baseVoiceState: SetupStepState = baseVoiceChosen ? "done" : voices.length > 0 ? "current" : "blocked";
+  const engineState: SetupStepState = installed ? "done" : working ? "current" : "current";
+  const baseState: SetupStepState = baseReady ? "done" : installed ? "current" : "blocked";
+  const hearState: SetupStepState = ready ? "current" : "blocked";
+  const setupRef = useRef<HTMLDetailsElement | null>(null);
+
+  function openSetup(): void {
+    const node = setupRef.current;
+    if (!node) return;
+    node.open = true;
+    node.scrollIntoView?.({ block: "start" });
+  }
+
+  function jumpToStep(testId: string): void {
+    document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.scrollIntoView?.({ block: "start" });
+  }
+
   return (
     <div data-testid="character-voices">
       <h3>Character voices (experimental)</h3>
@@ -709,51 +748,206 @@ function CharacterVoiceList({
       <p className="form-note" data-testid="character-gpu-note">{CHARACTER_GPU_NOTE}</p>
       {runtime?.unavailable ? <p className="form-note">{runtime.unavailable}</p> : (
         <>
-          {runtime?.message ? <p className="form-note" data-testid="character-runtime-message">{runtime.message}{percent !== null ? ` ${percent}%` : ""}</p> : null}
-          {runtime?.installed && runtime.note ? <p className="form-note">{runtime.note}</p> : null}
-          {working ? (
-            <button type="button" className="ghost" data-testid="character-runtime-cancel" onClick={() => void run(() => api()!.characterVoice("cancel-install"))}>Cancel</button>
-          ) : runtime?.installed ? (
-            <>
-              {runtime.baseModels === "missing" ? (
-                <div className="form-actions">
-                  <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.characterVoice("use-base-models"))}>I already have them</button>
+          <details className="more-disclosure" data-testid="character-runtime-setup" open={!ready} ref={setupRef}>
+            <summary>Set up character voices</summary>
+            <ol className="setup-steps character-setup-steps">
+              <li className={setupStepClass(engineState)} data-state={engineState} data-testid="character-step-engine">
+                <div className="character-step-head">
+                  <span className="check-mark" aria-hidden="true">{setupStepMark(engineState)}</span>
+                  <span className="check-label">1. Install the voice engine</span>
                 </div>
-              ) : null}
-              <div className="form-actions">
-                <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.characterVoice("repair"))}>Repair</button>
-                <button type="button" className="ghost" disabled={busy} data-testid="character-runtime-remove" onClick={() => void run(() => api()!.characterVoice("remove-runtime"))}>Remove character voice engine</button>
-              </div>
-              <p className="form-note">Repair checks the base models you added and downloads the engine again. It does not download base models. Remove deletes only the engine, not the voices folder.</p>
-            </>
-          ) : (
-            <details data-testid="character-runtime-setup">
-              <summary>Set up character voices</summary>
-              <p className="form-note">Character voices are off until set up. The download is the voice engine. It is about 400 MB for CPU, and up to about 4 GB for a graphics-card engine. Stream Cleric does not download character voices. It does not provide or link the base model files. If you already have them, choose I already have them after the engine is installed.</p>
-              <CharacterRuntimePlan runtime={runtime} />
-              {runtime?.note ? <p className="form-note">{runtime.note}</p> : null}
-              {runtime?.loadHint ? <p className="form-note" data-testid="character-runtime-load">{runtime.loadHint}</p> : null}
-              {runtime?.choices && runtime.choices.length > 1 ? (
-                <label>
-                  Engine
-                  <select
-                    value={panel.builtin.characterDevice}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      const characterDevice = value === "cpu" || value === "cuda" || value === "rocm" || value === "mps" ? value : "auto";
-                      void run(() => api()!.saveTtsSettings({ characterDevice }));
-                    }}
-                  >
-                    {runtime.choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
-                  </select>
-                </label>
-              ) : null}
-              <div className="form-actions">
-                <button type="button" className="primary" disabled={busy} data-testid="character-runtime-install" onClick={() => void run(() => api()!.characterVoice("install"))}>Download and install</button>
-                <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.characterVoice("use-base-models"))}>I already have the base models</button>
-              </div>
-            </details>
-          )}
+                <div className="character-step-body">
+                  {working ? (
+                    <>
+                      <div
+                        className="setup-progress"
+                        role="progressbar"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={percent ?? 0}
+                        data-testid="character-runtime-progress"
+                      >
+                        <span style={{ width: `${percent ?? 0}%` }} />
+                      </div>
+                      <p className="form-note" data-testid="character-runtime-progress-text">
+                        {runtime?.message}{percent !== null ? ` ${percent}%` : ""}
+                        {total > 0 ? ` — ${formatByteCount(received)} of ${formatByteCount(total)}` : received > 0 ? ` — ${formatByteCount(received)}` : ""}
+                      </p>
+                      <div className="form-actions">
+                        <button type="button" className="ghost" data-testid="character-runtime-cancel" onClick={() => void run(() => api()!.characterVoice("cancel-install"))}>Cancel</button>
+                      </div>
+                    </>
+                  ) : null}
+                  {installFailed ? (
+                    <div className="form-error" role="alert" data-testid="character-runtime-failure">
+                      <p>{runtime?.failure}</p>
+                      <p>{installed ? "The engine is still installed. Repair did not finish; try again when the connection and free space are ready." : "The engine is not installed. The installer starts over; it does not resume a partial download. Check the connection and the free space, then try again."}</p>
+                    </div>
+                  ) : null}
+                  {!installed && !working ? (
+                    <>
+                      <p className="form-note">Character voices are off until set up. {sizeText}</p>
+                      <p className="form-note">Stream Cleric does not download character voices. It does not provide or link the base model files. The base models are a separate step.</p>
+                      {runtime?.loadHint ? <p className="form-note" data-testid="character-runtime-load">{runtime.loadHint}</p> : null}
+                      <CharacterRuntimePlan runtime={runtime} />
+                      <div className="form-actions">
+                        <button type="button" className="primary" disabled={busy} data-testid="character-runtime-install" onClick={() => void run(() => api()!.characterVoice("install"))}>Download and install</button>
+                      </div>
+                    </>
+                  ) : null}
+                  {installed && !working ? (
+                    <>
+                      <p className="form-note" data-testid="character-runtime-message">{runtime?.message || "Installed."}</p>
+                      {runtime?.note ? <p className="form-note">{runtime.note}</p> : null}
+                      {runtime?.loadHint ? <p className="form-note" data-testid="character-runtime-load">{runtime.loadHint}</p> : null}
+                      <CharacterDeviceChoice panel={panel} runtime={runtime} run={run} />
+                      <div className="form-actions">
+                        <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.characterVoice("repair"))}>Repair</button>
+                        <button type="button" className="ghost" disabled={busy} data-testid="character-runtime-remove" onClick={() => void run(() => api()!.characterVoice("remove-runtime"))}>Remove character voice engine</button>
+                      </div>
+                      <p className="form-note">Repair checks the base models you added and downloads the engine again. It does not download base models. Remove deletes only the engine, not the voices folder.</p>
+                    </>
+                  ) : null}
+                  {runtime?.detail ? (
+                    <details className="more-disclosure" data-testid="character-error-details">
+                      <summary>Error details</summary>
+                      <pre>{runtime.detail}</pre>
+                    </details>
+                  ) : null}
+                </div>
+              </li>
+              <li className={setupStepClass(baseState)} data-state={baseState} data-testid="character-step-base-models">
+                <div className="character-step-head">
+                  <span className="check-mark" aria-hidden="true">{setupStepMark(baseState)}</span>
+                  <span className="check-label">2. Add the base models</span>
+                </div>
+                <div className="character-step-body">
+                  {baseState === "blocked" ? (
+                    <p className="form-note">
+                      Blocked by step 1: install the voice engine first.{" "}
+                      <button type="button" className="text-button" onClick={() => jumpToStep("character-step-engine")}>Go to step 1</button>
+                    </p>
+                  ) : null}
+                  <p className="form-note">{RVC_BASE_MODELS_MANUAL_NOTE}</p>
+                  <p className="form-note">These four pinned files total {formatByteCount(rvcBaseModelsBytes())}. Hover a checksum to see the full value.</p>
+                  <ul className="check-list" data-testid="character-base-model-files">
+                    {RVC_BASE_MODELS.map((pin) => (
+                      <li key={pin.dest}>
+                        <span className="check-mark" aria-hidden="true">•</span>
+                        <span className="setup-step-copy">
+                          <span className="check-label">{pin.dest}</span>
+                          <span className="check-detail">{formatByteCount(pin.bytes)} · <code title={pin.sha256}>sha256 {pin.sha256.slice(0, 12)}…</code></span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="form-note">Accepted folder layouts:</p>
+                  <ul data-testid="character-base-model-layouts">
+                    {rvcBaseModelLayouts().map((layout) => (
+                      <li key={layout.title}><strong>{layout.title}:</strong> <code>{layout.paths.join(", ")}</code></li>
+                    ))}
+                  </ul>
+                  <div className="form-actions">
+                    <button type="button" className="ghost" disabled={!installed || busy} data-testid="character-use-base-models" onClick={() => void run(() => api()!.characterVoice("use-base-models"))}>I already have the base models</button>
+                  </div>
+                  {baseChecks.length > 0 ? (
+                    <>
+                      <p className="form-note">This folder:</p>
+                      <ul className="check-list" data-testid="character-base-model-checks">
+                        {baseChecks.map((check) => (
+                          <li key={check.dest} data-status={check.status} className={check.status === "verified" ? "ok" : ""}>
+                            <span className="check-mark" aria-hidden="true">{check.status === "verified" ? "✓" : "✗"}</span>
+                            <span className="setup-step-copy">
+                              <span className="check-label">{check.dest} — {baseCheckLabel(check.status)}</span>
+                              <span className="check-detail">{check.note}</span>
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : (
+                    <p className="form-note">Choose the folder to see each file's state.</p>
+                  )}
+                  <p className="form-note">Extra files in the folder are ignored.</p>
+                  {baseReady ? <p className="form-note">The base models are in place. The character voice dropdown is available below.</p> : null}
+                </div>
+              </li>
+              <li className={setupStepClass(voicesState)} data-state={voicesState} data-testid="character-step-voices">
+                <div className="character-step-head">
+                  <span className="check-mark" aria-hidden="true">{setupStepMark(voicesState)}</span>
+                  <span className="check-label">3. Add character voice files</span>
+                </div>
+                <div className="character-step-body">
+                  {voicesState === "blocked" ? (
+                    <p className="form-note">
+                      Blocked by step 2: add the base models first.{" "}
+                      <button type="button" className="text-button" onClick={() => jumpToStep("character-step-base-models")}>Go to step 2</button>
+                    </p>
+                  ) : null}
+                  <p className="form-note">
+                    Voices folder: {folder ? <code className="path-text" title={folder}>{folder}</code> : "shown after setup."}
+                  </p>
+                  <div className="form-actions">
+                    {runtime?.unavailable ? null : <button type="button" className="ghost" data-testid="character-import" disabled={busy} onClick={() => void run(() => api()!.characterVoice("import"))}>Add character voice…</button>}
+                    <button type="button" className="ghost" data-testid="character-open-folder" disabled={busy} onClick={() => void run(() => api()!.characterVoice("open-folder"))}>Open voices folder</button>
+                    {runtime?.unavailable ? null : <button type="button" className="ghost" data-testid="character-rescan" disabled={busy} onClick={() => void run(() => api()!.characterVoice("rescan"))}>Rescan</button>}
+                  </div>
+                  <p className="form-note">Add a .pth file, its matching .index, or a .zip. A voice added without an index still works at the default index rate.</p>
+                </div>
+              </li>
+              <li className={setupStepClass(baseVoiceState)} data-state={baseVoiceState} data-testid="character-step-base-voice">
+                <div className="character-step-head">
+                  <span className="check-mark" aria-hidden="true">{setupStepMark(baseVoiceState)}</span>
+                  <span className="check-label">4. Pick the base voice</span>
+                </div>
+                <div className="character-step-body">
+                  {baseVoiceState === "blocked" ? (
+                    <p className="form-note">
+                      Blocked by step 3: add a character voice first.{" "}
+                      <button type="button" className="text-button" onClick={() => jumpToStep("character-step-voices")}>Go to step 3</button>
+                    </p>
+                  ) : null}
+                  <p className="form-note">The base voice is the plain voice above. Character conversion keeps its accent and delivery.</p>
+                  {baseVoiceChosen ? (
+                    <p className="form-note">A base voice is chosen.</p>
+                  ) : (
+                    <>
+                      <p className="form-note">No base voice is chosen yet. Pick one in the voice list above, or choose a voice file.</p>
+                      <button
+                        type="button"
+                        className="ghost"
+                        onClick={() => {
+                          const details = document.querySelector<HTMLDetailsElement>("#tts-base-voice");
+                          if (details) details.open = true;
+                          document.getElementById("tts-base-voice")?.scrollIntoView?.({ block: "center" });
+                        }}
+                      >
+                        Choose a base voice
+                      </button>
+                    </>
+                  )}
+                </div>
+              </li>
+              <li className={setupStepClass(hearState)} data-state={hearState} data-testid="character-step-hear">
+                <div className="character-step-head">
+                  <span className="check-mark" aria-hidden="true">{setupStepMark(hearState)}</span>
+                  <span className="check-label">5. Hear a sample</span>
+                </div>
+                <div className="character-step-body">
+                  {ready ? (
+                    <button type="button" className="ghost" data-testid="character-hear" disabled={busy} onClick={() => void run(() => api()!.characterVoice("preview", { voiceId, pitch: Number(pitch), lengthScale: lengthScale.trim() === "" ? null : Number(lengthScale) }))}>Hear it</button>
+                  ) : (
+                    <p className="form-note">
+                      Blocked until the engine and base models are ready.{" "}
+                      <button type="button" className="text-button" onClick={() => jumpToStep(installed ? "character-step-base-models" : "character-step-engine")}>
+                        {installed ? "Go to step 2" : "Go to step 1"}
+                      </button>
+                    </p>
+                  )}
+                </div>
+              </li>
+            </ol>
+          </details>
           <CharacterVoicePicker
             label="Character voice"
             voices={voices}
@@ -763,7 +957,8 @@ function CharacterVoiceList({
             disabled={!ready}
             busy={busy}
             leading={[{ value: "", label: "None (plain voice)" }]}
-            setupHint={ready ? "" : CHARACTER_SETUP_HINT}
+            setupHint={ready ? "" : blocker}
+            setupAction={ready ? undefined : { label: "Go to setup", onClick: openSetup }}
             loadHint={runtime?.installed && runtime.loadHint ? runtime.loadHint : ""}
             emptyNote={voices.length === 0 ? "No character voice files in this folder yet." : ""}
             rightsNote={CHARACTER_RIGHTS_NOTE}
@@ -780,14 +975,61 @@ function CharacterVoiceList({
           <p className="form-note" data-testid="character-pool-note">Up to 3 voices stay loaded for instant use; others take a few seconds on first use.</p>
         </>
       )}
-      <div className="form-actions">
-        {ready ? <button type="button" className="ghost" data-testid="character-hear" disabled={busy} onClick={() => void run(() => api()!.characterVoice("preview", { voiceId, pitch: Number(pitch), lengthScale: lengthScale.trim() === "" ? null : Number(lengthScale) }))}>Hear it</button> : null}
-        {runtime?.unavailable ? null : <button type="button" className="ghost" data-testid="character-import" disabled={busy} onClick={() => void run(() => api()!.characterVoice("import"))}>Add character voice…</button>}
-        <button type="button" className="ghost" data-testid="character-open-folder" disabled={busy} onClick={() => void run(() => api()!.characterVoice("open-folder"))}>Open voices folder</button>
-        {runtime?.unavailable ? null : <button type="button" className="ghost" data-testid="character-rescan" disabled={busy} onClick={() => void run(() => api()!.characterVoice("rescan"))}>Rescan</button>}
-      </div>
       {panel.characters?.lastNote ? <p className="form-note" data-testid="character-note">{panel.characters.lastNote}</p> : null}
+      {panel.characters?.lastDetail ? (
+        <details className="more-disclosure" data-testid="character-note-details">
+          <summary>Error details</summary>
+          <pre>{panel.characters.lastDetail}</pre>
+        </details>
+      ) : null}
     </div>
+  );
+}
+
+type SetupStepState = "done" | "current" | "blocked";
+
+function setupStepClass(state: SetupStepState): string {
+  if (state === "done") return "ok";
+  if (state === "current") return "todo is-current";
+  return "todo";
+}
+
+function setupStepMark(state: SetupStepState): string {
+  if (state === "done") return "✓";
+  if (state === "current") return "○";
+  return "—";
+}
+
+function baseCheckLabel(status: "verified" | "missing" | "mismatch"): string {
+  if (status === "verified") return "verified";
+  if (status === "missing") return "missing";
+  return "hash mismatch";
+}
+
+function CharacterDeviceChoice({
+  panel,
+  runtime,
+  run,
+}: {
+  panel: TtsPanel;
+  runtime: TtsPanel["characters"]["runtime"] | undefined;
+  run: (work: () => Promise<TtsPanel>) => Promise<void>;
+}) {
+  if (!runtime?.choices || runtime.choices.length <= 1) return null;
+  return (
+    <label>
+      Engine
+      <select
+        value={panel.builtin.characterDevice}
+        onChange={(event) => {
+          const value = event.target.value;
+          const characterDevice = value === "cpu" || value === "cuda" || value === "rocm" || value === "mps" ? value : "auto";
+          void run(() => api()!.saveTtsSettings({ characterDevice }));
+        }}
+      >
+        {runtime.choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+      </select>
+    </label>
   );
 }
 

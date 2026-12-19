@@ -34,6 +34,7 @@ export function CharacterVoicePicker({
   setupTestId,
   loadTestId,
   rightsTestId,
+  setupAction,
   onVoice,
   onPitch,
   onLengthScale,
@@ -57,6 +58,7 @@ export function CharacterVoicePicker({
   setupTestId: string;
   loadTestId: string;
   rightsTestId: string;
+  setupAction?: { label: string; onClick: () => void };
   onVoice: (id: string) => void;
   onPitch: (value: string) => void;
   onLengthScale: (value: string) => void;
@@ -73,7 +75,19 @@ export function CharacterVoicePicker({
           {!known && voiceId ? <option value={voiceId}>{`${voiceId} (missing)`}</option> : null}
         </select>
       </label>
-      {setupHint ? <p className="form-note" data-testid={setupTestId}>{setupHint}</p> : null}
+      {setupHint ? (
+        <p className="form-note" data-testid={setupTestId}>
+          {setupHint}
+          {setupAction ? (
+            <>
+              {" "}
+              <button type="button" className="text-button" onClick={setupAction.onClick}>
+                {setupAction.label}
+              </button>
+            </>
+          ) : null}
+        </p>
+      ) : null}
       <SliderField label="Pitch" min={-12} max={12} step={1} value={pitch} testId={pitchTestId} disabled={disabled || busy} ariaValueText={`${pitch} semitones`} onDraft={onPitch} />
       <label>
         Length scale
