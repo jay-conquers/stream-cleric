@@ -45,6 +45,9 @@ export const ASK_MEMORY_FACTS = 5;
 export const ASK_MEMORY_CHARS = 800;
 /** A ready answer that has waited longer than this is posted to chat as text instead of spoken. */
 export const ASK_SPEAK_FRESH_MS = 90_000;
+/** Bounds on the Out loud chat-backup wait, in seconds. The default is ASK_SPEAK_FRESH_MS. */
+export const ASK_CHAT_BACKUP_MIN_SEC = 5;
+export const ASK_CHAT_BACKUP_MAX_SEC = 3_600;
 /** An idle question's intro beat waits at most this long for its answer before speaking ahead of it. */
 export const ASK_INTRO_HOLD_MS = 2_000;
 export const ASK_MEMORY_STORED = 100;
@@ -152,6 +155,10 @@ export interface AskProfile {
   pendingCap: number;
   maxQuestionChars: number;
   output: AskOutput;
+  /** Out loud only: post the answer to chat when it waited too long to be spoken. */
+  chatBackup: boolean;
+  /** Seconds an Out loud answer may wait before the backup post. Clamped to 5..3600. */
+  chatBackupAfterSec: number;
   introTemplate: string;
   chatTemplate: string;
   cardShowAnswer: boolean;
@@ -525,6 +532,8 @@ export function newAskProfile(id: string): AskProfile {
     pendingCap: 5,
     maxQuestionChars: 400,
     output: "audio",
+    chatBackup: true,
+    chatBackupAfterSec: ASK_SPEAK_FRESH_MS / 1_000,
     introTemplate: DEFAULT_INTRO,
     chatTemplate: "",
     cardShowAnswer: false,
@@ -571,6 +580,15 @@ export function newAskProfile(id: string): AskProfile {
     webhookUrl: "",
     webhookWait: true,
   };
+}
+
+/**
+ * How long an Out loud answer may wait before it is posted to chat instead, in
+ * milliseconds. The one definition of the threshold: the desk's staleness check
+ * and the speech queue's clip deadline both use it.
+ */
+export function speakFreshMs(profile: AskProfile): number {
+  return profile.chatBackupAfterSec * 1_000;
 }
 
 /** A newer file is refused whole. Callers keep the bytes on disk. */
@@ -972,8 +990,10 @@ export function planOutput(
 /**
  * The chat copy of an answer, whatever the profile's output mode. Speech
  * delivery uses it for chat and both modes; the desk also uses it when an
- * answer cannot be spoken fresh (queue full, or waited past
- * ASK_SPEAK_FRESH_MS), so the asker still gets the answer as text.
+ * answer cannot be spoken fresh (queue full, or waited past the profile's
+ * chat-backup wait), so the asker still gets the answer as text. This only
+ * builds the text: whether an Out loud profile posts it is the desk's call
+ * (profile.chatBackup).
  */
 export function planFallbackChat(
   profile: AskProfile,
@@ -1257,6 +1277,8 @@ function normalizeProfile(raw: unknown): AskProfile | null {
     pendingCap: clampInt(row.pendingCap, 1, 20, base.pendingCap),
     maxQuestionChars: clampInt(row.maxQuestionChars, 1, 2_000, base.maxQuestionChars),
     output: row.output === "chat" || row.output === "both" ? row.output : "audio",
+    chatBackup: row.chatBackup !== false,
+    chatBackupAfterSec: clampInt(row.chatBackupAfterSec, ASK_CHAT_BACKUP_MIN_SEC, ASK_CHAT_BACKUP_MAX_SEC, base.chatBackupAfterSec),
     introTemplate: textOf(row.introTemplate, 200) || base.introTemplate,
     chatTemplate: textOf(row.chatTemplate, 200),
     cardShowAnswer: row.cardShowAnswer === true,

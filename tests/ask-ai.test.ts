@@ -5,6 +5,7 @@ import {
   ASK_MEMORY_EXCHANGES,
   ASK_MEMORY_FACTS,
   ASK_NEWER_MESSAGE,
+  ASK_SPEAK_FRESH_MS,
   DEFAULT_CANNED,
   DEFAULT_PREFILTER,
   SAMPLE_PERSONA,
@@ -36,6 +37,7 @@ import {
   resolveAskCharacterVoice,
   resolveAskPersona,
   noteSpend,
+  speakFreshMs,
   planFallbackChat,
   planOutput,
   readChatCompletion,
@@ -120,6 +122,56 @@ describe("Ask profile defaults", () => {
     expect(source).not.toMatch(/obadiah|decapi/i);
     expect(source).not.toContain("LEGACY_ASK_COMMAND");
     expect(source).toContain(XAI_CHAT_COMPLETIONS);
+  });
+});
+
+describe("Ask chat backup", () => {
+  function parsed(row: Record<string, unknown>): AskProfile {
+    const read = normalizeAskFile({ v: 2, profiles: [{ id: "ask", command: "ask", ...row }] });
+    expect(read.status).toBe("ready");
+    if (read.status !== "ready") throw new Error("expected a readable file");
+    const found = read.file.profiles[0];
+    if (!found) throw new Error("expected a profile");
+    return found;
+  }
+
+  it("defaults a legacy profile to backup on with a 90-second wait", () => {
+    const legacy = parsed({});
+    expect(legacy.chatBackup).toBe(true);
+    expect(legacy.chatBackupAfterSec).toBe(90);
+    expect(speakFreshMs(legacy)).toBe(ASK_SPEAK_FRESH_MS);
+    const made = newAskProfile("ask");
+    expect(made.chatBackup).toBe(true);
+    expect(made.chatBackupAfterSec).toBe(90);
+    expect(speakFreshMs(made)).toBe(90_000);
+  });
+
+  it("persists an explicit false and a custom wait through save and load", () => {
+    const saved = parsed({ chatBackup: false, chatBackupAfterSec: 37 });
+    expect(saved.chatBackup).toBe(false);
+    expect(saved.chatBackupAfterSec).toBe(37);
+    expect(speakFreshMs(saved)).toBe(37_000);
+    // Saving writes the profile as-is; loading those bytes back keeps both fields.
+    const reloaded = parsed(JSON.parse(JSON.stringify(saved)) as Record<string, unknown>);
+    expect(reloaded.chatBackup).toBe(false);
+    expect(reloaded.chatBackupAfterSec).toBe(37);
+    // Only an explicit stored false turns the backup off.
+    expect(parsed({ chatBackup: true }).chatBackup).toBe(true);
+    expect(parsed({ chatBackup: "false" }).chatBackup).toBe(true);
+    expect(parsed({ chatBackup: 0 }).chatBackup).toBe(true);
+    expect(parsed({ chatBackup: null }).chatBackup).toBe(true);
+  });
+
+  it("clamps a hand-edited wait into 5..3600 seconds and defaults an unusable one to 90", () => {
+    expect(parsed({ chatBackupAfterSec: 5 }).chatBackupAfterSec).toBe(5);
+    expect(parsed({ chatBackupAfterSec: 3_600 }).chatBackupAfterSec).toBe(3_600);
+    expect(parsed({ chatBackupAfterSec: 0 }).chatBackupAfterSec).toBe(5);
+    expect(parsed({ chatBackupAfterSec: -30 }).chatBackupAfterSec).toBe(5);
+    expect(parsed({ chatBackupAfterSec: 99_999 }).chatBackupAfterSec).toBe(3_600);
+    expect(parsed({ chatBackupAfterSec: "abc" }).chatBackupAfterSec).toBe(90);
+    expect(parsed({ chatBackupAfterSec: Number.NaN }).chatBackupAfterSec).toBe(90);
+    expect(parsed({ chatBackupAfterSec: null }).chatBackupAfterSec).toBe(90);
+    expect(speakFreshMs(parsed({ chatBackupAfterSec: 0 }))).toBe(5_000);
   });
 });
 

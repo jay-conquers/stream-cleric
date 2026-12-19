@@ -577,4 +577,49 @@ describe("Ask page", () => {
     expect(toggle()?.textContent).toBe("Hide voices");
     expect(page.textContent).toContain("Amy");
   });
+
+  it("shows the chat backup controls only in Out loud mode, and keeps their values across modes", async () => {
+    const screen = viewOf({ ...newAskProfile("ask"), chatBackup: false, chatBackupAfterSec: 37 });
+    window.streamCleric = {
+      askScreen: async () => screen,
+      askSave: async () => screen,
+      askDelete: async () => screen,
+      askMemory: async () => screen,
+    } as unknown as StreamClericApi;
+
+    const page = await render();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-edit-jeeves']")?.click();
+    });
+
+    const backup = (): HTMLInputElement | null => page.querySelector<HTMLInputElement>("[data-testid='ask-chat-backup']");
+    const seconds = (): HTMLInputElement | null => page.querySelector<HTMLInputElement>("[data-testid='ask-chat-backup-sec']");
+    expect(backup()?.checked).toBe(false);
+    expect(seconds()?.value).toBe("37");
+    expect(seconds()?.disabled).toBe(true);
+    expect(page.textContent).toContain("Post in chat if the speech queue is backed up");
+    expect(page.textContent).toContain("Backup after (seconds)");
+
+    await act(async () => {
+      backup()?.click();
+    });
+    expect(backup()?.checked).toBe(true);
+    expect(seconds()?.disabled).toBe(false);
+
+    for (const mode of ["chat", "both"]) {
+      await act(async () => {
+        setControl(page.querySelector("[data-testid='ask-output']"), mode);
+      });
+      expect(backup()).toBeNull();
+      expect(seconds()).toBeNull();
+      expect(page.textContent).not.toContain("Post in chat if the speech queue is backed up");
+    }
+
+    // Back to Out loud: the settings were kept while the controls were hidden.
+    await act(async () => {
+      setControl(page.querySelector("[data-testid='ask-output']"), "audio");
+    });
+    expect(backup()?.checked).toBe(true);
+    expect(seconds()?.value).toBe("37");
+  });
 });
