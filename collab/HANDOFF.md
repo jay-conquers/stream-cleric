@@ -12,6 +12,21 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-19 — Muse — Character-voice setup: install progress + sequenced wizard (PR #395, issues #341 + #387)
+
+- PR #395 (branch `feat/character-voice-setup`, commit `d261e6e`, merged as 95a0f2f): closes #341 and #387. Improvement program wave 3a. Presentation and sequencing only — the setup machinery already worked; what failed was signposting.
+- What changed: the Speech setup card is now a 5-step sequence (install engine → base models → add voices → pick a base voice → Hear it) with done/current/blocked states. Install shows stage text, a determinate progress bar, and received/total bytes from the runtime's existing counters; size text is derived from the active plan rows (RVC_PYTHON + pinned variant packages), not the old hardcoded "~400 MB / ~4 GB". A failed install/repair renders in the card (what/why/next) with the underlying exception in a collapsed details block. The base-model step lists the 4 pinned files with sizes, full hashes, and accepted layouts derived from RVC_BASE_MODELS dest fields, with per-file verified / missing / hash-mismatch states from the existing findProvided + hashFile path; extras are ignored explicitly. The voice dropdown/pitch/length controls name their real blocker and jump to the clearing step; the voices folder path is stated in text. Voice imports always end in feedback ("Added <name>", partial names the missing index, failure says why). The engine device switcher is available after install, and assigning a character voice with no base voice prompts with the accent-carry warning (existing persona voice/model fields).
+- Don't undo: no install pins, wheel URLs, lock hashes, variant selection, or device probe order changed — rvc-release.ts gained only derived helpers computed from the existing pins. No conversion or engine on/off (#385) behavior changed. Base-model policy untouched: the app shows names/sizes/hashes/layout only; it never downloads, links, or fetches the files.
+- Verification: typecheck ×2 clean, lint 0 errors / 134 warnings, full suite 214 files / 1,670 passed (new tests: per-file base-model fixtures from the pins — all-verified/one-missing/one-hash-mismatch — disabled-reason per blocker, import feedback, download progress to view, install-failure details, helper exception details, base-voice prompt). PR CI 14/14 green (13 SUCCESS, CodeRabbit skipped triage-only).
+- Provenance: OpenCode wave — DeepSeek V4.1 Flash via Ollama Cloud, one run, no send-backs, $0.2041 of pool; brief-template-v2 brief (~/workspace/waves/brief-setup-wizard-341-387.md); Muse audited the full diff personally before merge.
+- WIP: this wave's claim row removed in the same post-merge pass.
+- What's next: improvement program wave 3b — account connection clarity (#388) + YouTube Brand Account 404 (#349).
+
+## 2026-12-19 — Muse — Dependabot grouped minor-and-patch bumps merged (PR #376)
+
+- PR #376 merged as 5b9e344 after a refresh: the branch was stale (based on Dec 18 main) and Dependabot refused `rebase` (branch had been edited by a non-Dependabot commit); `recreate` rebuilt it in place on current main (new head 142f2c2), CI 12/12 green. The 7 bumps were audited by Muse before merge (diff is package.json + lockfile only): Electron 45.4.1→45.7.0, @modelcontextprotocol/server 2.4.0→2.5.0, oxlint 1.98→1.99, Vite 8.4.4, puppeteer-core 26.2.0, @types/react, @vitejs/plugin-react. Note: oxlint 1.98's breaking bare `--no-ignore` change does not touch this repo's lint script.
+- Standing routine (Jay, 2026-12-19): for Dependabot PRs, branch freshness is Muse's job — trigger rebase/recreate when behind, wait for CI, merge only when green.
+
 ## 2026-12-19 — Muse — Twitch pinned messages (PR #394, issue #246)
 
 - PR #394 (branch `feat/twitch-pinned-messages`, commit `c4a4e47`, merged as `4b3daf9`): closes #246. Pin/unpin Twitch chat messages from the chat view + current-pin banner, via Helix PUT/GET/DELETE `/chat/pins`. Improvement program wave 2.

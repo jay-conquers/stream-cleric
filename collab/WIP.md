@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse (coordinator: OpenCode Flash) | feat/character-voice-setup | src/main/tts/rvc-runtime.ts, src/main/tts/rvc-install-support.ts, src/shared/rvc-release.ts, character-voice IPC + Speech/TtsView setup surfaces, tests | Wave 3a improvement program: #341 install progress + #387 sequenced setup flow, named blockers, per-file base-model checklist | 2026-12-19 |
