@@ -31,8 +31,8 @@ export const RVC_INSPECT_WARM_MS = 30_000;
  * first line. It caps a helper that has wedged so the queue can drain.
  */
 export const RVC_WARMUP_MS = 120_000;
-export const RVC_SLOW_NOTE = "Character voice was too slow; used the plain voice.";
-export const RVC_BREAKER_NOTE = "Character voice is paused for a couple of minutes because it was too slow. The plain voice is used.";
+export const RVC_SLOW_NOTE = "Character voice was too slow; the answer goes to chat as text.";
+export const RVC_BREAKER_NOTE = "Character voice is paused for a couple of minutes because it was too slow. Answers go to chat as text.";
 export const RVC_PROTO = 1;
 export const RVC_PROTECT = 0.33;
 export const RVC_WAV_NAME = /^stream-cleric-rvc-(?:in|out)-\d+-\d+-\d+\.wav$/;

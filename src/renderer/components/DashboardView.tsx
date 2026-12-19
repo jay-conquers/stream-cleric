@@ -26,6 +26,7 @@ import { platformLabel } from "../../shared/platform/selection";
 import type { StreamEditRequest, StreamEditResult } from "../../shared/stream-edit";
 import type { AuthState, CategoryHit, ChatMessage, ConnectionStatus, ModAction, StreamInfo } from "../../shared/types";
 import { api } from "../api";
+import type { TtsPanel } from "../../shared/tts";
 import { ChatFeed } from "./ChatFeed";
 import { EventsPanel } from "./EventsPanel";
 import { ModAttentionPanel } from "./ModAttentionPanel";
@@ -134,6 +135,9 @@ export function DashboardView({
   /** Null follows the stream: expanded before going live, slim bar while live. */
   const [expandedChoice, setExpandedChoice] = useState<boolean | null>(null);
   const [editing, setEditing] = useState(false);
+  const [ttsPanel, setTtsPanel] = useState<TtsPanel | null>(null);
+  const [ttsBusy, setTtsBusy] = useState(false);
+  const [ttsError, setTtsError] = useState("");
 
   useEffect(() => {
     let stop = false;
@@ -151,6 +155,49 @@ export function DashboardView({
       unsubscribe?.();
     };
   }, []);
+
+  // The engine switch is shared with the Ask sheet and the Speech page. Poll
+  // the same panel those surfaces read so all three never disagree.
+  useEffect(() => {
+    const load = api()?.ttsState;
+    if (!load) return;
+    let gone = false;
+    let timer = 0;
+    const tick = (): void => {
+      void load().then((next) => {
+        if (!gone) setTtsPanel(next);
+      }).catch(() => undefined);
+    };
+    const arm = (): void => {
+      window.clearInterval(timer);
+      timer = window.setInterval(tick, document.visibilityState === "hidden" ? 4000 : 1000);
+    };
+    tick();
+    arm();
+    document.addEventListener("visibilitychange", arm);
+    return () => {
+      gone = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", arm);
+    };
+  }, []);
+
+  function toggleCharacterEngine(on: boolean): void {
+    const bridge = api();
+    if (!bridge) return;
+    setTtsBusy(true);
+    setTtsError("");
+    void bridge.saveTtsSettings({ characterVoiceEngineEnabled: on }).then(
+      (next) => {
+        setTtsPanel(next);
+        setTtsBusy(false);
+      },
+      (err: unknown) => {
+        setTtsError(plainIpcError(err, "Could not change the character voice engine."));
+        setTtsBusy(false);
+      },
+    );
+  }
 
   const enabledAlertCount = eventAlerts?.alerts.filter((alert) => alert.enabled).length ?? 0;
   const alertsMuted = eventAlerts?.muted === true;
@@ -204,6 +251,10 @@ export function DashboardView({
         eventAlerts={eventAlerts}
         onAlertsChange={onAlertsChange}
         hypeTrain={hypeTrain}
+        characterEngineOn={ttsPanel ? ttsPanel.builtin.characterVoiceEngineEnabled !== false : undefined}
+        characterEngineBusy={ttsBusy}
+        characterEngineError={ttsError}
+        onToggleCharacterEngine={toggleCharacterEngine}
       />
     ),
     readiness: (

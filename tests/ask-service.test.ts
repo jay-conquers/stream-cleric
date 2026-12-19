@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ASK_INTRO_HOLD_MS, ASK_SPEAK_FRESH_MS, XAI_CHAT_COMPLETIONS, newAskProfile, type AskChatLine, type AskProfile } from "../src/shared/ask-ai";
+import { ASK_INTRO_HOLD_MS, ASK_SPEAK_FRESH_MS, XAI_CHAT_COMPLETIONS, newAskPersona, newAskProfile, type AskChatLine, type AskProfile } from "../src/shared/ask-ai";
 import { ASK_KEY_MISSING, ASK_KEY_REFUSED } from "../src/shared/ask-desk";
 import { CHARACTER_VOICE_MISSING_NOTE } from "../src/shared/character-voice";
 import { AskService, type AskClip, type AskFetchResult, type AskServiceDeps } from "../src/main/ask-service";
@@ -24,6 +24,7 @@ function line(user: string, text: string): AskChatLine {
 function harness(dir: string, patch: Partial<AskServiceDeps> = {}) {
   const spoken: string[] = [];
   const posts: string[] = [];
+  const warmed: string[] = [];
   const calls: { url: string; apiKey: string; body: Record<string, unknown> }[] = [];
   let now = Date.parse("2026-06-15T12:00:00.000Z");
   const deps: AskServiceDeps = {
@@ -42,6 +43,9 @@ function harness(dir: string, patch: Partial<AskServiceDeps> = {}) {
         spoken.push(...clips.map((clip) => clip.spoken));
         onDone();
       },
+      warmCharacterVoice(persona) {
+        warmed.push(persona.id);
+      },
     },
     chat: {
       post: async (text) => {
@@ -51,7 +55,7 @@ function harness(dir: string, patch: Partial<AskServiceDeps> = {}) {
     conflicts: () => ({ hooks: ["Jeeves hook"], actions: ["Ask rule"] }),
     ...patch,
   };
-  return { service: new AskService(deps), spoken, posts, calls, at: (value: number) => { now = value; } };
+  return { service: new AskService(deps), spoken, posts, warmed, calls, at: (value: number) => { now = value; } };
 }
 
 async function profile(dir: string, patch: Partial<AskProfile> = {}, deps: Partial<AskServiceDeps> = {}) {
@@ -183,11 +187,77 @@ describe("ask desk", () => {
     await box.service.save({ ...both, output: "both" });
     await box.service.offer(line("bea", "!ask where is the castle"));
     await box.service.flush();
-    expect(box.posts).toEqual(["The dragon is east."]);
+    expect(box.posts).toEqual(['Jeeves: "The dragon is east."']);
 
     await box.service.test(both.id, "where is the tower");
-    expect(box.posts).toEqual(["The dragon is east."]);
+    expect(box.posts).toEqual(['Jeeves: "The dragon is east."']);
     expect(box.spoken.some((text) => text.includes("tower"))).toBe(true);
+  });
+
+  it("posts a character persona's answer as text with no speech when the engine is off, and keeps that asker's cooldown", async () => {
+    const personas = [{ ...newAskPersona("Jeeves"), characterVoice: "Robot" }];
+    const box = await profile(tmp(), { userCooldownMs: 120_000, personas }, {
+      characterEngine: {
+        enabled: () => false,
+        voiceFor: (persona) => (persona.characterVoice === "-" ? "" : persona.characterVoice),
+      },
+    });
+    await box.service.offer(line("ada", "!ask where is the dragon"));
+    await box.service.flush();
+    expect(box.posts).toEqual(['Jeeves: "The dragon is east."']);
+    expect(box.spoken).toEqual([]);
+    expect(box.warmed).toEqual([]);
+    const calls = box.calls.length;
+    await box.service.offer(line("ada", "!ask again"));
+    await box.service.flush();
+    expect(box.calls).toHaveLength(calls);
+  });
+
+  it("still speaks a plain-voice persona while the engine is off", async () => {
+    const personas = [{ ...newAskPersona("Jeeves"), characterVoice: "-" }];
+    const box = await profile(tmp(), { personas }, {
+      characterEngine: {
+        enabled: () => false,
+        voiceFor: (persona) => (persona.characterVoice === "-" ? "" : persona.characterVoice),
+      },
+    });
+    await box.service.offer(line("ada", "!ask where is the dragon"));
+    await box.service.flush();
+    expect(box.posts).toEqual([]);
+    expect(box.spoken.join(" ")).toContain("The dragon is east.");
+    expect(box.spoken.join(" ")).toContain("ada asks");
+    expect(box.warmed).toEqual(["jeeves"]);
+  });
+
+  it("posts a character answer to chat instead of speaking the plain voice when conversion cannot speak it", async () => {
+    const personas = [{ ...newAskPersona("Jeeves"), characterVoice: "Robot" }];
+    const box = await profile(tmp(), { personas }, {
+      characterEngine: {
+        enabled: () => true,
+        voiceFor: (persona) => (persona.characterVoice === "-" ? "" : persona.characterVoice),
+      },
+      speech: {
+        speak(clips, onDone) {
+          if (clips.every((clip) => clip.spoken.includes(" asks, "))) {
+            box.spoken.push(...clips.map((clip) => clip.spoken));
+            onDone();
+            return;
+          }
+          const last = clips[clips.length - 1];
+          if (last?.onCannotSpeak) {
+            void Promise.resolve(last.onCannotSpeak()).finally(onDone);
+            return;
+          }
+          box.spoken.push(...clips.map((clip) => clip.spoken));
+          onDone();
+        },
+      },
+    });
+    await box.service.offer(line("ada", "!ask where is the dragon"));
+    await box.service.flush();
+    await box.service.flush();
+    expect(box.posts).toEqual(['Jeeves: "The dragon is east."']);
+    expect(box.spoken.join(" ")).not.toContain("The dragon is east.");
   });
 
   it("holds an idle intro for two seconds when the answer is slow, then speaks it before the answer", async () => {
@@ -333,7 +403,7 @@ describe("ask desk", () => {
     await box.service.offer(line("ada", "!ask where"));
     await box.service.flush();
     expect(box.spoken).toEqual([]);
-    expect(box.posts).toEqual(["The dragon is east."]);
+    expect(box.posts).toEqual(['Jeeves: "The dragon is east."']);
   });
 
   it("does not speak an answer that would overflow the speech list, posts it to chat instead, and keeps that person's cooldown", async () => {
@@ -366,7 +436,7 @@ describe("ask desk", () => {
     await box.service.flush();
     expect(spoken.join(" ")).toContain("answer-one");
     expect(spoken.join(" ")).not.toContain("answer-four");
-    expect(box.posts).toContain("answer-four");
+    expect(box.posts).toContain('Jeeves: "answer-four"');
     await send("dee", "five");
     expect(waiters).toHaveLength(4);
     await send("eve", "six");
@@ -405,7 +475,7 @@ describe("ask desk", () => {
     await box.service.flush();
     waiters[3]?.({ status: 200, json: answerBody("answer-four"), timedOut: false });
     await box.service.flush();
-    expect(attempts).toContain("answer-four");
+    expect(attempts).toContain('Jeeves: "answer-four"');
     expect(spoken.join(" ")).not.toContain("answer-four");
     await send("dee", "five");
     expect(waiters).toHaveLength(5);
@@ -436,7 +506,7 @@ describe("ask desk", () => {
     await box.service.flush();
     waiters[3]?.({ status: 200, json: answerBody("answer-four"), timedOut: false });
     await box.service.flush();
-    expect(box.posts).toContain("answer-four");
+    expect(box.posts).toContain('Jeeves: "answer-four"');
     await send("dee", "five");
     expect(waiters).toHaveLength(4);
     await send("eve", "six");
@@ -497,7 +567,7 @@ describe("ask desk", () => {
     box.at(Date.parse("2026-06-15T12:00:00.000Z") + ASK_SPEAK_FRESH_MS + 1_000);
     dones[1]?.();
     await box.service.flush();
-    expect(box.posts).toEqual(["The dragon is east."]);
+    expect(box.posts).toEqual(['Jeeves: "The dragon is east."']);
     expect(spoken).toHaveLength(spokenBefore);
     const calls = box.calls.length;
     await box.service.offer(line("bea", "!ask again"));
@@ -537,7 +607,7 @@ describe("ask desk", () => {
     box.at(Date.parse("2026-06-15T12:00:00.000Z") + ASK_SPEAK_FRESH_MS + 1_000);
     dones[1]?.();
     await box.service.flush();
-    expect(attempts).toEqual(["The dragon is east."]);
+    expect(attempts).toEqual(['Jeeves: "The dragon is east."']);
     expect(spoken).toHaveLength(spokenBefore);
     const calls = box.calls.length;
     await box.service.offer(line("bea", "!ask again"));
@@ -647,7 +717,7 @@ describe("ask desk", () => {
     box.at(start + 13_000);
     dones[2]?.();
     await box.service.flush();
-    expect(box.posts).toEqual(["answer-3"]);
+    expect(box.posts).toEqual(['Jeeves: "answer-3"']);
     expect(spoken).toHaveLength(spokenBefore);
   });
 
@@ -755,7 +825,7 @@ describe("ask desk", () => {
     last?.onExpired?.();
     batch.onDone();
     await box.service.flush();
-    expect(box.posts).toEqual(["The dragon is east."]);
+    expect(box.posts).toEqual(['Jeeves: "The dragon is east."']);
     const calls = box.calls.length;
     await box.service.offer(line("ada", "!ask again"));
     await box.service.flush();

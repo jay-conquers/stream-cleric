@@ -4,7 +4,8 @@
  * rules for the same command, and hands speech and chat back to the desk.
  */
 
-import type { AskCharacterSetting, AskChatLine } from "../shared/ask-ai";
+import { ASK_CHARACTER_PLAIN, resolveAskCharacterVoice, type AskCharacterSetting, type AskChatLine } from "../shared/ask-ai";
+import { normalizeCharacterVoiceId } from "../shared/character-voice";
 import type { ActionSayPlatform } from "../shared/action-say";
 import type { AskImportView, AskScreen } from "../shared/ask-desk";
 import type { ConfigGuard } from "../shared/config-guard";
@@ -17,7 +18,7 @@ import type { Logger } from "./logger";
 
 interface AskOverlay {
   liveValues(): Partial<Record<string, string>>;
-  readTts(): { blockedWords: readonly string[] };
+  readTts(): { blockedWords: readonly string[]; characterVoice: string; characterPitch: number; characterVoiceEngineEnabled: boolean };
   ttsSpeakers(): readonly string[];
   speakAsk(clips: AskClip[], onDone: () => void): void;
   characterVoiceIds(): readonly string[];
@@ -159,6 +160,14 @@ export class AskDesk {
       },
       voices: () => this.deps.chat()?.ttsSpeakers() ?? [],
       characterVoices: () => this.deps.chat()?.characterVoiceIds() ?? null,
+      characterEngine: {
+        enabled: () => this.deps.chat()?.readTts().characterVoiceEngineEnabled !== false,
+        voiceFor: (persona) => {
+          const chat = this.deps.chat();
+          if (!chat) return persona.characterVoice === ASK_CHARACTER_PLAIN ? "" : normalizeCharacterVoiceId(persona.characterVoice);
+          return resolveAskCharacterVoice(persona, chat.readTts()).voiceId;
+        },
+      },
       onProfiles: () => {
         this.deps.chat()?.stopCharacterEngineIfIdle();
       },

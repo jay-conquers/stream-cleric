@@ -41,6 +41,49 @@ describe("ask speech clips", () => {
   });
 });
 
+describe("ask conversion cannot speak", () => {
+  it("does not play the plain voice when the conversion layer reports a slow character line, and tells the desk once", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-ask-slow-"));
+    await saveTtsSettings(ttsSettingsPath(dir), { ...DEFAULT_BUILTIN_TTS });
+    const events: { type?: string; text?: string }[] = [];
+    let cannotSpeak = 0;
+    let done = 0;
+    const speech = new BuiltinSpeech(dir, {
+      broadcast(event) {
+        events.push(event as { type?: string; text?: string });
+      },
+      overlayCount: () => 0,
+      holdWav() {},
+      playLocal() {},
+      audioPath: (id) => `/overlay/tts-audio/${id}`,
+    }, () => 1, null, async () => ({ wav: Buffer.alloc(44), engine: "espeak" }), null, {
+      convert: async () => ({ error: "Character voice was too slow; the answer goes to chat as text.", code: "slow", cannotSpeak: true }),
+    });
+    speech.speakDirect([{
+      platform: "twitch",
+      user: "Jeeves",
+      text: "The dragon is east.",
+      display: "The dragon is east.",
+      ask: {
+        volume: null,
+        gainDb: null,
+        voice: "",
+        cardX: 50,
+        cardY: 8,
+        characterVoice: "Robot",
+        characterPitch: 0,
+        onCannotSpeak: () => { cannotSpeak += 1; },
+        onDone: () => { done += 1; },
+      },
+    }]);
+    await until(() => done === 1);
+    expect(cannotSpeak).toBe(1);
+    expect(events.some((event) => event.type === "tts-show" && event.text?.includes("dragon"))).toBe(false);
+    expect(speech.lastCharacterNote()).toContain("chat as text");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
 describe("ask freshness at dequeue (04-M1)", () => {
   function rig(now: () => number, bridge: CharacterVoiceBridge | null = null) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-ask-fresh-"));

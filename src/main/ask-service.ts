@@ -79,6 +79,16 @@ export interface AskClip extends AskCharacterSetting {
   expiresAt?: number;
   /** Set on the answer's last clip only. The speech queue calls it when a clip is dropped as stale. */
   onExpired?: () => void;
+  /** Set on the answer's last clip only. The conversion layer cannot speak it in that voice. */
+  onCannotSpeak?: () => void | Promise<void>;
+}
+
+/** The Speech page's engine state, shared with Ask routing. */
+export interface AskCharacterEngine {
+  /** False only when the streamer switched the engine off. */
+  enabled: () => boolean;
+  /** The character voice this persona's answer would use. Empty is the plain voice. */
+  voiceFor: (persona: AskPersona) => string;
 }
 
 export interface AskFetchResult {
@@ -102,6 +112,8 @@ export interface AskServiceDeps {
   };
   /** Voice ids in the folder. Null means the list is unknown, so a missing file is not guessed. */
   characterVoices?: () => readonly string[] | null;
+  /** The persistent character-voice engine switch and each persona's resolved voice. */
+  characterEngine?: AskCharacterEngine;
   /** After ask.json is written. The desk stops the helper when nothing still uses a character voice. */
   onProfiles?: (profiles: readonly AskProfile[]) => void;
   chat: { post: (text: string, platform: string) => Promise<void> };
@@ -395,7 +407,9 @@ export class AskService {
         if (decision.speak) this.speakCanned(profile, decision.speak, line.platform, decision.personaId);
         return;
       }
-      if (profile.output !== "chat") this.deps.speech.warmCharacterVoice?.(decision.persona);
+      if (profile.output !== "chat" && !this.answerEngineOff(profile, decision.pending)) {
+        this.deps.speech.warmCharacterVoice?.(decision.persona);
+      }
       void this.complete(profile, decision.pending, decision.question, this.deps.now());
       return;
     }
@@ -627,8 +641,9 @@ export class AskService {
   private async succeed(profile: AskProfile, pending: AskPending, question: string, answer: string, usage: ProviderUsage, started: number): Promise<void> {
     const noted = noteSpend(this.memory, profile, usage);
     this.memory = noted.memory;
+    const engineOff = this.answerEngineOff(profile, pending);
     const delivered = this.fallbackText(profile, pending, answer) !== "";
-    const released = releaseAsk(this.memory, profile, pending.id, answer, { delivered });
+    const released = releaseAsk(this.memory, profile, pending.id, answer, { delivered, textOnly: engineOff });
     this.memory = released.memory;
     this.statuses[profile.id] = "";
     if (profile.memoryEnabled) this.rememberExchange(profile, pending, answer);
@@ -662,6 +677,19 @@ export class AskService {
       this.postPlan(profile, pending, answer);
       return;
     }
+    if (engineOff) {
+      // Off means no speech at all, intro included. Both keeps today's primary
+      // chat copy; Out loud uses the same fallback post as a stale answer.
+      this.cancelIntroHold(pending.id);
+      this.introAhead.delete(pending.id);
+      if (profile.output === "both") {
+        this.postPlan(profile, pending, answer);
+        return;
+      }
+      const posted = await this.postFallback(profile, pending, answer);
+      if (!posted) this.memory = refundAskUser(this.memory, profile.id, pending.userKey);
+      return;
+    }
     // The answer may arrive inside the intro hold. Speak the held intro now so
     // it still covers the answer, then hand the answer to the speech queue.
     this.releaseIntroHold(profile, pending);
@@ -689,6 +717,20 @@ export class AskService {
     if (!plan.chat?.post || !plan.chat.text) return;
     this.rememberEcho(plan.chat.text);
     void this.deps.chat.post(plan.chat.text, pending.platform).catch(() => undefined);
+  }
+
+  /** True when this answer's persona would use a character voice. */
+  private answerUsesCharacterVoice(pending: AskPending, profile: AskProfile): boolean {
+    const persona = askPersona(profile, pending.personaId);
+    const voice = this.deps.characterEngine?.voiceFor(persona);
+    if (voice !== undefined) return voice.trim() !== "";
+    return persona.characterVoice !== "" && persona.characterVoice !== ASK_CHARACTER_PLAIN;
+  }
+
+  /** True when the persona needs the engine and the saved switch is off. */
+  private answerEngineOff(profile: AskProfile, pending: AskPending): boolean {
+    if (this.deps.characterEngine?.enabled() !== false) return false;
+    return this.answerUsesCharacterVoice(pending, profile);
   }
 
   /** Chat text for an answer that cannot be spoken. Empty means nothing will be sent. */
@@ -754,6 +796,9 @@ export class AskService {
         clip.onExpired = () => {
           void this.afterGate(() => this.expireAnswer(profile, item)).catch(() => undefined);
         };
+        // A too-slow or breaker-paused conversion is delivered the same way
+        // as a stale answer: the full answer goes to chat, never the plain voice.
+        clip.onCannotSpeak = () => this.afterGate(() => this.expireAnswer(profile, item)).catch(() => undefined);
       }
     });
     this.busy = true;
@@ -835,6 +880,7 @@ export class AskService {
    */
   private maybeSpeakIntro(profile: AskProfile, pending: AskPending): void {
     if (profile.output === "chat") return;
+    if (this.answerEngineOff(profile, pending)) return;
     if (this.busy || this.memory.ready.length > 0 || this.introAhead.size > 0 || this.introHolds.size > 0) return;
     const speech = planOutput(profile, this.planInput(profile, pending, "")).speech;
     const intro = speech?.intro.trim() ?? "";

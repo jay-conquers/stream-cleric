@@ -59,6 +59,8 @@ describe("character voice ids and settings", () => {
     expect(loaded.characterIndexRate).toBe(0.5);
     expect(loaded.characterDevice).toBe("auto");
     expect(loaded.characterVoicesDir).toBe("");
+    // Additive switch: a file written before it existed loads as enabled.
+    expect(loaded.characterVoiceEngineEnabled).toBe(true);
     const saved = await saveTtsSettings(file, {
       ...loaded,
       characterVoice: "Folder/Name",
@@ -66,11 +68,14 @@ describe("character voice ids and settings", () => {
       characterIndexRate: 2,
       characterDevice: "rocm",
       characterVoicesDir: "/voices",
+      characterVoiceEngineEnabled: false,
     });
     expect(saved.characterVoice).toBe("Folder/Name");
     expect(saved.characterPitch).toBe(12);
     expect(saved.characterIndexRate).toBe(1);
     expect(saved.characterDevice).toBe("rocm");
+    expect(saved.characterVoiceEngineEnabled).toBe(false);
+    expect(loadTtsSettings(file).characterVoiceEngineEnabled).toBe(false);
     expect(loadTtsSettings(file).piperBin).toBe("/opt/piper/piper");
     expect(normalizeCharacterVoiceId("../Name")).toBe("");
     expect(normalizeCharacterVoiceId("A/B/C")).toBe("");

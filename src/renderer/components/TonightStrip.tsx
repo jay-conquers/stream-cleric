@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { withAlertsMuted, type AlertsFile } from "../../shared/alerts";
+import { CHARACTER_GPU_SHORT_NOTE } from "../../shared/character-voice";
 import type { ActionsScreen } from "../../shared/api";
 import { formatDuration, tonightStats } from "../../shared/dashboard";
 import { plainIpcError } from "../../shared/ipc-error";
@@ -27,6 +28,10 @@ export function TonightStrip({
   eventAlerts,
   onAlertsChange,
   hypeTrain,
+  characterEngineOn,
+  characterEngineBusy,
+  characterEngineError,
+  onToggleCharacterEngine,
 }: {
   status: ConnectionStatus;
   stream: StreamInfo | null;
@@ -38,6 +43,11 @@ export function TonightStrip({
   onAlertsChange: (next: AlertsFile) => void;
   /** Live Hype Train read. Omitted or null renders no indicator. */
   hypeTrain?: HypeTrainView | null;
+  /** Undefined while the speech panel loads, so the switch does not guess. */
+  characterEngineOn?: boolean;
+  characterEngineBusy?: boolean;
+  characterEngineError?: string;
+  onToggleCharacterEngine?: (on: boolean) => void;
 }) {
   const stats = tonightStats({ status, stream, enabledIds });
   const [now, setNow] = useState(() => Date.now());
@@ -102,15 +112,30 @@ export function TonightStrip({
         <CheckRow id="tonight-all-alerts" checked={alertsOn} disabled={!eventAlerts || alertsBusy} onChange={toggleAlerts}>
           All alerts
         </CheckRow>
+        <CheckRow
+          id="tonight-character-engine"
+          testId="tonight-character-engine"
+          checked={characterEngineOn === true}
+          disabled={characterEngineOn === undefined || characterEngineBusy === true || !onToggleCharacterEngine}
+          onChange={(on) => onToggleCharacterEngine?.(on)}
+        >
+          Character voice engine
+        </CheckRow>
         {actions?.paused && actions.enabled !== true ? <span className="form-note">Actions paused after too many in one minute.</span> : null}
         {alertsError ? (
           <span className="form-note error" role="alert">
             {alertsError}
           </span>
         ) : null}
+        {characterEngineError ? (
+          <span className="form-note error" role="alert">
+            {characterEngineError}
+          </span>
+        ) : null}
       </div>
       <p className="switch-note">Run actions turns custom actions on or off.</p>
       <p className="switch-note">All alerts mutes the overlay. It does not change which alerts you left on.</p>
+      <p className="switch-note">{CHARACTER_GPU_SHORT_NOTE}</p>
     </section>
   );
 }

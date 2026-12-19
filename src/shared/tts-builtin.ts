@@ -152,6 +152,8 @@ export interface BuiltinTtsSettings {
   characterDevice: CharacterDevice;
   /** Empty uses the per-OS folder beside the sounds folder. */
   characterVoicesDir: string;
+  /** On by default. Off stops the helper and sends character-voiced Ask answers to chat text. */
+  characterVoiceEngineEnabled: boolean;
 }
 
 export interface PlatformFlags {
@@ -296,6 +298,7 @@ export const DEFAULT_BUILTIN_TTS: BuiltinTtsSettings = {
   characterIndexRate: 0.5,
   characterDevice: "auto",
   characterVoicesDir: "",
+  characterVoiceEngineEnabled: true,
 };
 
 export function normalizeBuiltinTts(value: unknown): BuiltinTtsSettings {
@@ -391,6 +394,8 @@ export function normalizeBuiltinTts(value: unknown): BuiltinTtsSettings {
     characterIndexRate: normalizeCharacterIndexRate(row.characterIndexRate),
     characterDevice: normalizeCharacterDevice(row.characterDevice),
     characterVoicesDir: normalizeCharacterVoicesDir(row.characterVoicesDir),
+    // Additive field: only an explicit stored false disables the engine.
+    characterVoiceEngineEnabled: row.characterVoiceEngineEnabled !== false,
   };
 }
 
@@ -929,6 +934,7 @@ const TTS_TOUCH_KEYS = new Set<string>([
   "characterIndexRate",
   "characterDevice",
   "characterVoicesDir",
+  "characterVoiceEngineEnabled",
 ]);
 
 export function ttsSavePatch(form: Partial<BuiltinTtsSettings>, edited: readonly string[]): Partial<BuiltinTtsSettings> {

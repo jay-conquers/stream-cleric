@@ -60,7 +60,7 @@ import { ASK_CHARACTER_PLAIN, askBaseSpeaker, characterEngineStillNeeded, normal
 import { electronUserDataDir } from "../../shared/paths";
 import { readVoiceInference } from "../../shared/piper-voices";
 import { TtsLibrary } from "../tts/delivery";
-import { CHARACTER_BASE_MODELS_NOTE, CHARACTER_ENGINE_FAILED, CHARACTER_PREVIEW_LINE, CHARACTER_SETUP_HINT, characterEngineReady } from "../../shared/character-voice";
+import { CHARACTER_BASE_MODELS_NOTE, CHARACTER_ENGINE_FAILED, CHARACTER_ENGINE_OFF_NOTE, CHARACTER_PREVIEW_LINE, CHARACTER_SETUP_HINT, characterEngineReady, normalizeCharacterVoiceId } from "../../shared/character-voice";
 import { CharacterImportConflict, CharacterVoices } from "../tts/character-voices";
 import { CharacterVoiceService, toCharacterOutcome } from "../tts/character-voice-service";
 import { RvcHelper } from "../tts/rvc-helper";
@@ -511,6 +511,7 @@ export class ChatOverlayEngine {
         onDone: index === lines.length - 1 ? onDone : undefined,
         expiresAt: clip.expiresAt,
         onExpired: clip.onExpired,
+        onCannotSpeak: clip.onCannotSpeak,
       },
     })));
     if (ids.length === 0) onDone();
@@ -920,7 +921,11 @@ export class ChatOverlayEngine {
     }
     return this.replace(next).then(async (saved) => {
       await this.speech.save(speechPatch);
-      if ("characterVoice" in speechPatch) {
+      if (speechPatch.characterVoiceEngineEnabled === false) {
+        // The switch is the kill switch: free the graphics card now.
+        this.characterHelper.close();
+      }
+      if ("characterVoice" in speechPatch || "characterVoiceEngineEnabled" in speechPatch) {
         // A voice change may leave nothing that needs the engine.
         this.stopCharacterEngineIfIdle();
       }
@@ -981,11 +986,21 @@ export class ChatOverlayEngine {
     return this.speech.read().characterDevice;
   }
 
+  /** The streamer's persistent engine switch. Absent loads as enabled. */
+  private characterEngineEnabled(): boolean {
+    return this.speech.read().characterVoiceEngineEnabled !== false;
+  }
+
   /**
-   * Stop the helper when Speech is on the plain voice and no Ask character
-   * names one of its own. An empty Ask voice still follows Speech.
+   * Stop the helper when the switch is off, or when Speech is on the plain
+   * voice and no Ask character names one of its own. An empty Ask voice still
+   * follows Speech.
    */
   stopCharacterEngineIfIdle(): void {
+    if (!this.characterEngineEnabled()) {
+      this.characterHelper.close();
+      return;
+    }
     const speechVoice = this.speech.read().characterVoice;
     const askVoices = this.savedAskCharacterVoices();
     if (askVoices === null) return;
@@ -1013,20 +1028,23 @@ export class ChatOverlayEngine {
     return read.file.profiles.flatMap((profile) => profile.personas.map((persona) => persona.characterVoice));
   }
 
-  /** The engine is installed. Ask and Speech both call this before a line that needs a voice. */
+  /** The engine is installed and switched on. Ask and Speech both call this before a line that needs a voice. */
   private warmCharacterEngine(): void {
+    if (!this.characterEngineEnabled()) return;
     if (!characterEngineReady(this.characterRuntime.view())) return;
     this.characterHelper.warm();
   }
 
   /** Start the helper and cache the inspection. The service skips a file that is not in the folder. */
   private warmCharacterVoice(voiceId: string): void {
+    if (!this.characterEngineEnabled()) return;
     if (!characterEngineReady(this.characterRuntime.view())) return;
     this.warmCharacterEngine();
     void this.characterService.warmInspection(voiceId);
   }
 
   private async convertCharacter(wav: Buffer, request: CharacterVoiceRequest): Promise<CharacterVoiceOutcome> {
+    if (!this.characterEngineEnabled()) return { error: CHARACTER_ENGINE_OFF_NOTE, code: "off", cannotSpeak: true };
     const runtime = this.characterRuntime.view();
     if (runtime.unavailable) return { error: runtime.unavailable, code: "model" };
     if (!characterEngineReady(runtime)) {
@@ -1082,6 +1100,11 @@ export class ChatOverlayEngine {
    * An Ask character can also pass its own speaker and voice file.
    */
   previewCharacterVoice(input: { voiceId: string; pitch: number; lengthScale?: number | null; text?: string; voice?: string; profileVoice?: string; modelPath?: string }): Promise<TtsPanel> {
+    // Off means off: a character-voice preview is a conversion, so it waits.
+    if (!this.characterEngineEnabled() && normalizeCharacterVoiceId(input.voiceId)) {
+      this.speech.noteCharacter(CHARACTER_ENGINE_OFF_NOTE);
+      return this.panel();
+    }
     const text = input.text?.trim() || CHARACTER_PREVIEW_LINE;
     const voice = askBaseSpeaker(input.voice ?? "", input.profileVoice ?? "");
     const modelPath = input.modelPath?.trim() ?? "";

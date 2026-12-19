@@ -93,8 +93,17 @@ export const EMPTY_CHARACTER_VOICES: CharacterVoicesPanel = {
 /** Under the dropdown. The app does not fetch character voices. */
 export const CHARACTER_RIGHTS_NOTE = "Character voices are converted on your computer from files you add. You are responsible for having the right to use every voice you load. Stream Cleric does not provide, search for, or download character voices.";
 
+/** The calm graphics-card line in the character-voice block. Not a popup or banner. */
+export const CHARACTER_GPU_NOTE = "Character voices run on your graphics card. Leave it some headroom. If your game or stream starts to stutter, switch the engine off and those characters will answer in chat text instead.";
+
+/** The shorter version beside the dashboard engine switch. */
+export const CHARACTER_GPU_SHORT_NOTE = "Runs on your graphics card. If your game or stream stutters, switch the engine off.";
+
 /** Beside the dropdown until the engine and base models are ready. */
 export const CHARACTER_SETUP_HINT = "Set up character voices to use this.";
+
+/** The saved engine switch is off, so nothing reaches the helper or the plain voice. */
+export const CHARACTER_ENGINE_OFF_NOTE = "The character voice engine is off. Turn it back on to use character voices.";
 
 /** A saved voice id whose file is no longer in the folder. The plain voice plays. */
 export const CHARACTER_VOICE_MISSING_NOTE = "That character voice file is not in your voices folder. The plain voice is used.";

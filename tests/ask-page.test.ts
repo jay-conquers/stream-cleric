@@ -405,7 +405,7 @@ describe("Ask page", () => {
           { id: "Narrator", label: "Narrator", status: "ready", note: "" },
           { id: "Robot", label: "Robot", status: "ready", note: "" },
         ],
-        lastNote: "Character voice was too slow; used the plain voice.",
+        lastNote: "Character voice was too slow; the answer goes to chat as text.",
       },
     };
     window.streamCleric = {
@@ -437,7 +437,7 @@ describe("Ask page", () => {
     expect(page.textContent).toContain(CHARACTER_VOICE_MISSING_NOTE);
     expect(page.textContent).toContain("Gone (missing)");
     expect(page.textContent).toContain("Pitch follows the Speech page.");
-    expect(page.textContent).toContain("Character voice was too slow; used the plain voice.");
+    expect(page.textContent).toContain("Character voice was too slow; the answer goes to chat as text.");
 
     await act(async () => {
       setControl(select, "Robot");

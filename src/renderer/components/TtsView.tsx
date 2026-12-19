@@ -7,7 +7,7 @@ import { SliderField } from "./SliderField";
 import { brand } from "../../shared/brand";
 import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
-import { CHARACTER_RIGHTS_NOTE, CHARACTER_SETUP_HINT, EMPTY_CHARACTER_VOICES } from "../../shared/character-voice";
+import { CHARACTER_GPU_NOTE, CHARACTER_RIGHTS_NOTE, CHARACTER_SETUP_HINT, EMPTY_CHARACTER_VOICES } from "../../shared/character-voice";
 import { CharacterVoicePicker, characterEngineReady } from "./CharacterVoicePicker";
 import { formatByteCount } from "../../shared/rvc-release";
 import { DEFAULT_BUILTIN_TTS, ttsSavePatch } from "../../shared/tts-builtin";
@@ -697,6 +697,16 @@ function CharacterVoiceList({
   return (
     <div data-testid="character-voices">
       <h3>Character voices (experimental)</h3>
+      <CheckRow
+        id="character-engine-enabled"
+        testId="character-engine-enabled"
+        checked={panel.builtin.characterVoiceEngineEnabled !== false}
+        disabled={busy}
+        onChange={(on) => void run(() => api()!.saveTtsSettings({ characterVoiceEngineEnabled: on }))}
+      >
+        Character voice engine
+      </CheckRow>
+      <p className="form-note" data-testid="character-gpu-note">{CHARACTER_GPU_NOTE}</p>
       {runtime?.unavailable ? <p className="form-note">{runtime.unavailable}</p> : (
         <>
           {runtime?.message ? <p className="form-note" data-testid="character-runtime-message">{runtime.message}{percent !== null ? ` ${percent}%` : ""}</p> : null}

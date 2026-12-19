@@ -253,8 +253,8 @@ export class CharacterVoiceService {
 }
 
 /** A converted wav, or the plain-voice reason. `fellBack` becomes the CPU note. */
-export function toCharacterOutcome(result: CharacterVoiceResult | RvcFailure): { wav: Buffer; note?: string; code?: string } | { error: string; code: string } {
-  if (!("wav" in result)) return { error: result.message, code: result.code };
+export function toCharacterOutcome(result: CharacterVoiceResult | RvcFailure): { wav: Buffer; note?: string; code?: string } | { error: string; code: string; cannotSpeak?: boolean } {
+  if (!("wav" in result)) return { error: result.message, code: result.code, cannotSpeak: result.code === "slow" };
   if (result.fellBack) return { wav: result.wav, note: CHARACTER_CPU_SWITCH_NOTE, code: "oom" };
   return { wav: result.wav };
 }

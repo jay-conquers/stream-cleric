@@ -10,10 +10,13 @@ import { describe, expect, it } from "vitest";
 import {
   ASK_FILE_VERSION,
   limitAnswerWords,
+  newAskProfile,
   normalizeAskFile,
+  planFallbackChat,
   type AskPersona,
   type AskProfile,
 } from "../src/shared/ask-ai";
+import { scrubPublicText } from "../src/shared/event-frame";
 
 /** Numbers at and beyond both edges of a range, plus the values that break naive coercion. */
 function boundaryNumber(min: number, max: number): fc.Arbitrary<number> {
@@ -350,6 +353,68 @@ describe("normalizeAskFile property tests", () => {
       fc.property(answerText, fc.integer({ min: -20, max: 0 }), (text, limit) => {
         const output = limitAnswerWords(text, limit);
         expect(wordCount(output), `limit ${limit}, text ${JSON.stringify(text)}, output ${JSON.stringify(output)}`).toBeLessThanOrEqual(1);
+      }),
+    );
+  });
+});
+
+describe("planFallbackChat attribution property tests", () => {
+  const boundaryText = fc.oneof(
+    fc.string({ maxLength: 120 }),
+    fc.constantFrom(
+      "",
+      " ",
+      "\n\t",
+      '"quoted"',
+      "a\nb\tc",
+      "Jeeves",
+      "x".repeat(120),
+      "https://example.com/secret",
+      "C:\\Users\\someone\\voice.pth",
+      "/home/someone/voice.pth",
+    ),
+  );
+
+  it("composes the persona attribution before the existing scrub and chat limit", () => {
+    fc.assert(
+      fc.property(boundaryText, boundaryText, (rawName, rawAnswer) => {
+        const profile: AskProfile = newAskProfile("ask");
+        const result = planFallbackChat(profile, {
+          displayName: "Ada",
+          question: "what is this",
+          answer: rawAnswer,
+          personaName: rawName,
+          platform: "twitch",
+        });
+        const name = scrubPublicText(rawName, 40);
+        const answer = scrubPublicText(rawAnswer, 2_000);
+        const composed = name && answer ? `${name}: "${answer}"` : answer;
+        const expected = scrubPublicText(composed, 450);
+        expect(result?.text ?? null, `name ${JSON.stringify(rawName)}, answer ${JSON.stringify(rawAnswer)}`).toBe(expected || null);
+      }),
+    );
+  });
+
+  it("keeps a streamer template ahead of the attribution default", () => {
+    fc.assert(
+      fc.property(boundaryText, boundaryText, (rawName, rawAnswer) => {
+        const profile: AskProfile = { ...newAskProfile("ask"), chatTemplate: "{persona}: {answer}" };
+        const result = planFallbackChat(profile, {
+          displayName: "Ada",
+          question: "what is this",
+          answer: rawAnswer,
+          personaName: rawName,
+          platform: "twitch",
+        });
+        const name = scrubPublicText(rawName, 40);
+        const answer = scrubPublicText(rawAnswer, 2_000);
+        const filled = "{persona}: {answer}"
+          .replaceAll("{persona}", name)
+          .replaceAll("{answer}", answer)
+          .replace(/\s+/g, " ")
+          .trim();
+        const expected = scrubPublicText(filled, 450);
+        expect(result?.text ?? null).toBe(expected || null);
       }),
     );
   });
