@@ -98,6 +98,42 @@ export const RVC_BASE_MODELS: readonly RvcFilePin[] = [
 
 export const RVC_BASE_MODEL_COMMIT = "e6d0c1a17da07c33557852f9dfa2bd44cc75737d";
 
+export interface RvcBaseModelLayout {
+  title: string;
+  paths: string[];
+}
+
+/**
+ * Accepted folder layouts, derived from the pinned `dest` fields rather than
+ * written out a second time. Extra files in the folder are ignored.
+ */
+export function rvcBaseModelLayouts(): RvcBaseModelLayout[] {
+  const dests = RVC_BASE_MODELS.map((pin) => pin.dest);
+  const hubert = dests.filter((dest) => dest.startsWith("hubert/"));
+  const rmvpe = dests.find((dest) => dest.split("/").pop() === "rmvpe.pt") ?? "";
+  const rmvpeInFolder = rmvpe ? `rmvpe/${rmvpe.split("/").pop()}` : "";
+  const root = dests.map((dest) => dest.split("/").pop() ?? dest);
+  const hubertBase = hubert.map((dest) => `hubert_base/${dest.split("/").pop() ?? dest}`);
+  const layouts: RvcBaseModelLayout[] = [
+    { title: "The pinned layout", paths: dests },
+    { title: "Files from the RVC WebUI folder", paths: [...hubertBase, rmvpe].filter(Boolean) },
+    { title: "RMVPE in its own folder", paths: [...hubert, rmvpeInFolder].filter(Boolean) },
+    { title: "Everything at the folder root", paths: root },
+  ];
+  const seen = new Set<string>();
+  return layouts.filter((layout) => {
+    const key = layout.paths.join("|");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return layout.paths.length > 0;
+  });
+}
+
+/** Total pinned size of the four base-model files. Derived, never a second copy. */
+export function rvcBaseModelsBytes(): number {
+  return RVC_BASE_MODELS.reduce((sum, pin) => sum + pin.bytes, 0);
+}
+
 const PYPI = "https://pypi.org/simple";
 
 export const RVC_PYTHON: Record<RvcPlatformKey, RvcFilePin> = {

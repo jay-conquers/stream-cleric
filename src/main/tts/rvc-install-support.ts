@@ -259,14 +259,17 @@ const OVERSIZE = "The download was larger than its pinned size. Nothing was inst
 const CANCELLED = "The install was cancelled. Nothing was installed.";
 
 class InstallStop extends Error {
-  constructor(message: string) {
+  readonly detail: string;
+
+  constructor(message: string, detail = "") {
     super(message);
     this.name = "InstallStop";
+    this.detail = detail;
   }
 }
 
-export function fail(message: string): InstallStop {
-  return new InstallStop(message);
+export function fail(message: string, detail = ""): InstallStop {
+  return new InstallStop(message, detail);
 }
 
 export function diskFullText(stderr: string): boolean {
@@ -296,6 +299,7 @@ export function freeBytesOn(dir: string): number | null {
 export function stopOf(err: unknown): InstallStop {
   if (err instanceof InstallStop) return err;
   const code = typeof err === "object" && err && "code" in err ? String(err.code) : "";
-  if (code === "ENOSPC") return fail(DISK_FULL);
-  return fail("The voice engine could not be installed. Nothing was installed.");
+  const detail = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  if (code === "ENOSPC") return fail(DISK_FULL, detail);
+  return fail("The voice engine could not be installed. Nothing was installed.", detail);
 }

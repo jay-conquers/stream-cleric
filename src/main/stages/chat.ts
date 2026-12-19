@@ -60,7 +60,7 @@ import { ASK_CHARACTER_PLAIN, askBaseSpeaker, characterEngineStillNeeded, normal
 import { electronUserDataDir } from "../../shared/paths";
 import { readVoiceInference } from "../../shared/piper-voices";
 import { TtsLibrary } from "../tts/delivery";
-import { CHARACTER_BASE_MODELS_NOTE, CHARACTER_ENGINE_FAILED, CHARACTER_ENGINE_OFF_NOTE, CHARACTER_PREVIEW_LINE, CHARACTER_SETUP_HINT, characterEngineReady, normalizeCharacterVoiceId } from "../../shared/character-voice";
+import { CHARACTER_BASE_MODELS_NOTE, CHARACTER_ENGINE_FAILED, CHARACTER_ENGINE_OFF_NOTE, CHARACTER_PREVIEW_LINE, CHARACTER_SETUP_HINT, characterEngineReady, characterVoiceIdFromRelative, normalizeCharacterVoiceId } from "../../shared/character-voice";
 import { CharacterImportConflict, CharacterVoices } from "../tts/character-voices";
 import { CharacterVoiceService, toCharacterOutcome } from "../tts/character-voice-service";
 import { RvcHelper } from "../tts/rvc-helper";
@@ -1061,7 +1061,7 @@ export class ChatOverlayEngine {
   private characterPanel(): TtsPanel["characters"] {
     const voices = this.voices.view();
     const spoken = this.speech.lastCharacterNote();
-    return { ...voices, lastNote: spoken || voices.lastNote, runtime: this.characterRuntime.view() };
+    return { ...voices, lastNote: spoken || voices.lastNote, lastDetail: spoken ? this.speech.lastCharacterDetail() : voices.lastDetail, runtime: this.characterRuntime.view() };
   }
 
   async panel(): Promise<TtsPanel> {
@@ -1152,15 +1152,41 @@ export class ChatOverlayEngine {
   importCharacterVoices(paths: readonly string[], replace = false): Promise<TtsPanel> {
     return this.voices.importFiles(paths, replace).then((result) => {
       if (!result.ok) {
-        if (result.conflicts?.length) throw new CharacterImportConflict(result.conflicts, result.added ?? 0);
-        throw new Error(result.error);
+        if (result.conflicts?.length) {
+          if (result.added && result.added > 0) {
+            this.voices.announce(`Added ${result.added === 1 ? "1 file" : `${result.added} files`}; kept the existing ${result.conflicts.join(", ")}.`);
+          }
+          throw new CharacterImportConflict(result.conflicts, result.added ?? 0);
+        }
+        this.voices.announce(`Nothing was added. ${result.error}`);
+        return this.panel().then((panel) => ({ ...panel, error: result.error }));
       }
+      this.voices.announce(this.importNote(result.added));
       return this.panel();
     });
   }
 
-  installCharacterVoices(mode: "download" | "skip" | "repair"): Promise<TtsPanel> {
-    return this.characterRuntime.install(mode).then(() => this.panel());
+  /** What landed, and what the scanner still needs for a voice that arrived without an index. */
+  private importNote(added: readonly string[]): string {
+    if (added.length === 0) return "";
+    const names = added.join(", ");
+    const missingIndex: string[] = [];
+    for (const name of added) {
+      if (!name.toLowerCase().endsWith(".pth")) continue;
+      const id = characterVoiceIdFromRelative(name);
+      const located = id ? this.voices.locate(id) : null;
+      if (located && !located.index) missingIndex.push(name);
+    }
+    const tail = missingIndex.length === 0
+      ? ""
+      : ` No index was added for ${missingIndex.join(", ")}; ${missingIndex.length === 1 ? "that voice uses" : "those voices use"} the default index rate.`;
+    return `Added ${names}.${tail}`;
+  }
+
+  async installCharacterVoices(mode: "download" | "skip" | "repair"): Promise<TtsPanel> {
+    const result = await this.characterRuntime.install(mode);
+    const panel = await this.panel();
+    return result.ok ? panel : { ...panel, error: result.error };
   }
 
   cancelCharacterVoiceInstall(): Promise<TtsPanel> {
@@ -1175,11 +1201,10 @@ export class ChatOverlayEngine {
     });
   }
 
-  acceptCharacterBaseModels(folder: string): Promise<TtsPanel> {
-    return this.characterRuntime.acceptBaseModels(folder).then((result) => {
-      if (!result.ok) throw new Error(result.error);
-      return this.panel();
-    });
+  async acceptCharacterBaseModels(folder: string): Promise<TtsPanel> {
+    const result = await this.characterRuntime.acceptBaseModels(folder);
+    const panel = await this.panel();
+    return result.ok ? panel : { ...panel, error: result.error };
   }
 
   async libraryOp(op: string, id = ""): Promise<TtsPanel> {

@@ -24,9 +24,11 @@ import {
   chooseRvcInstall,
   describeGpuProbe,
   gfxNameFromKfd,
+  formatByteCount,
   type RvcFilePin,
   type RvcHardware,
 } from "../src/shared/rvc-release";
+import { characterSetupBlocker } from "../src/shared/character-voice";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
 import type { TtsPanel } from "../src/shared/tts";
 
@@ -518,6 +520,151 @@ describe("pinned download", () => {
   });
 });
 
+describe("base model checklist and setup states", () => {
+  it("reports all four pinned files as verified, missing, or hash-mismatched", async () => {
+    const pins = baseFixturePins();
+    const fixture = makeFixture();
+    const runtime = new RvcRuntime({
+      ...optionsFor(fixture, path.join(fixture.root, "voices")),
+      baseModels: pins.map((item) => item.pin),
+    });
+    expect(await runtime.install("skip")).toEqual({ ok: true });
+
+    const all = path.join(fixture.root, "all");
+    writeBaseModels(all, pins);
+    expect(await runtime.acceptBaseModels(all)).toEqual({ ok: true });
+    expect(runtime.view().baseChecks?.map((check) => check.status)).toEqual(["verified", "verified", "verified", "verified"]);
+
+    const broken = path.join(fixture.root, "broken");
+    writeBaseModels(broken, pins, { missing: pins[1]?.pin.dest, wrong: pins[3]?.pin.dest });
+    const refused = await runtime.acceptBaseModels(broken);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(refused.error).toContain(pins[1]?.pin.dest);
+      expect(refused.error).toContain(pins[3]?.pin.dest);
+      expect(refused.error).toMatch(/do not match/);
+    }
+    const checks = runtime.view().baseChecks ?? [];
+    expect(checks.find((check) => check.dest === pins[1]?.pin.dest)?.status).toBe("missing");
+    expect(checks.find((check) => check.dest === pins[3]?.pin.dest)?.status).toBe("mismatch");
+    expect(checks.filter((check) => check.status === "verified")).toHaveLength(2);
+    expect(checks.find((check) => check.dest === pins[1]?.pin.dest)?.note).toMatch(/Not found/);
+    expect(checks.find((check) => check.dest === pins[3]?.pin.dest)?.note).toMatch(/checksum does not match/);
+
+    const panel = speechPanel(runtime.view());
+    panel.characters.folder = broken;
+    const html = renderToStaticMarkup(createElement(TtsView, { panel }));
+    expect(html).toContain('data-testid="character-base-model-checks"');
+    expect(html).toContain('data-status="verified"');
+    expect(html).toContain('data-status="missing"');
+    expect(html).toContain('data-status="mismatch"');
+    expect(html).toContain("hash mismatch");
+    expect(html).toContain(pins[3]?.pin.dest ?? "");
+  });
+
+  it("surfaces received and total bytes from the runtime while downloading", async () => {
+    const fixture = makeFixture();
+    let push: (chunk: Uint8Array) => void = () => undefined;
+    fixture.fetch = ((url: string, init?: RequestInit) => {
+      if (String(url).includes("python")) {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            push = (chunk) => controller.enqueue(chunk);
+            const abort = () => controller.error(Object.assign(new Error("aborted"), { name: "AbortError" }));
+            if (init?.signal?.aborted) abort();
+            else init?.signal?.addEventListener("abort", abort);
+          },
+        });
+        return Promise.resolve(new Response(body, { headers: { "content-length": String(fixture.python.bytes) } }));
+      }
+      return Promise.resolve(new Response(new Uint8Array(fixture.weights)));
+    }) as typeof fetch;
+    const runtime = runtimeFor(fixture, path.join(fixture.root, "voices"));
+    const running = runtime.install("download");
+    await waitFor(() => runtime.view().phase === "downloading", "the download stage");
+    const half = fixture.archive.subarray(0, Math.max(1, Math.floor(fixture.archive.length / 2)));
+    push(half);
+    await waitFor(() => (runtime.view().received ?? 0) === half.length, "byte progress");
+    const view = runtime.view();
+    expect(view.received).toBe(half.length);
+    expect(view.total).toBe(fixture.python.bytes);
+
+    const panel = speechPanel(view);
+    const html = renderToStaticMarkup(createElement(TtsView, { panel }));
+    expect(html).toContain('data-testid="character-runtime-progress"');
+    expect(html).toContain('data-testid="character-runtime-progress-text"');
+    const percent = Math.round((half.length / fixture.python.bytes) * 100);
+    expect(html).toContain(`${percent}%`);
+    expect(html).toContain(`${formatByteCount(half.length)} of ${formatByteCount(fixture.python.bytes)}`);
+
+    runtime.cancel();
+    const result = await running;
+    expect(result.ok).toBe(false);
+  });
+
+  it("renders an install failure and its exception detail in the card", () => {
+    const panel = speechPanel({
+      phase: "idle",
+      message: "The pinned packages did not install. Check the connection and try again. Nothing was installed.",
+      failure: "The pinned packages did not install. Check the connection and try again. Nothing was installed.",
+      device: "cpu",
+      sizeMb: 1,
+      installed: false,
+      baseModels: "missing",
+      plan: [{ label: "Python 3.12.16", source: "https://example.test/python.tar.gz", bytes: 12 }],
+      loadHint: RVC_CPU_LOAD_HINT,
+      detail: "ModuleNotFoundError: No module named 'configs'",
+    });
+    panel.characters.lastNote = "That character voice could not be read.";
+    panel.characters.lastDetail = "ModuleNotFoundError: No module named 'configs'";
+    const html = renderToStaticMarkup(createElement(TtsView, { panel }));
+    expect(html).toContain('data-testid="character-runtime-failure"');
+    expect(html).toContain("The engine is not installed. The installer starts over");
+    expect(html).toContain('data-testid="character-error-details"');
+    expect(html).toContain('data-testid="character-note-details"');
+    expect(html).toContain("ModuleNotFoundError: No module named &#x27;configs&#x27;");
+  });
+
+  it("names the real blocker beside the disabled voice control", () => {
+    expect(characterSetupBlocker(undefined)).toBe("Set up character voices to use this.");
+    expect(characterSetupBlocker({ phase: "idle" })).toMatch(/Waiting on the voice engine/);
+    expect(characterSetupBlocker({ phase: "ready", installed: true, baseModels: "missing" })).toMatch(/Waiting on base models/);
+    expect(characterSetupBlocker({ phase: "downloading", installed: true, baseModels: "ready" })).toMatch(/install to finish/);
+    expect(characterSetupBlocker({ phase: "ready", installed: true, baseModels: "ready" })).toBe("");
+
+    const engineMissing = speechPanel({ phase: "idle", message: "", device: "", sizeMb: 0 });
+    const engineHtml = renderToStaticMarkup(createElement(TtsView, { panel: engineMissing }));
+    expect(engineHtml).toContain('data-testid="character-setup-hint"');
+    expect(engineHtml).toContain("Waiting on the voice engine");
+
+    const baseMissing = speechPanel({
+      phase: "ready",
+      message: "Ready — running on CPU.",
+      device: "cpu",
+      sizeMb: 0,
+      installed: true,
+      baseModels: "missing",
+    });
+    const baseHtml = renderToStaticMarkup(createElement(TtsView, { panel: baseMissing }));
+    expect(baseHtml).toContain("Waiting on base models");
+    expect(baseHtml).toMatch(/data-state="done" data-testid="character-step-engine"/);
+    expect(baseHtml).toMatch(/data-state="current" data-testid="character-step-base-models"/);
+
+    const ready = speechPanel({
+      phase: "ready",
+      message: "Ready — running on CPU.",
+      device: "cpu",
+      sizeMb: 0,
+      installed: true,
+      baseModels: "ready",
+      choices: [{ id: "auto", label: "This computer" }, { id: "cpu", label: "CPU" }],
+    });
+    const readyHtml = renderToStaticMarkup(createElement(TtsView, { panel: ready }));
+    expect(readyHtml).not.toContain('data-testid="character-setup-hint"');
+    expect(readyHtml).toContain('data-testid="character-step-hear"');
+  });
+});
+
 describe("character voice runtime card", () => {
   it("shows the download confirmation and hides setup on an unsupported computer", () => {
     const panel = speechPanel({
@@ -722,6 +869,35 @@ interface Fixture {
   fetch: typeof fetch;
   commands: string[];
   spawn: RvcSpawn;
+}
+
+function baseFixturePins(): { pin: RvcFilePin; bytes: Buffer }[] {
+  return RVC_BASE_MODELS.map((pin, index) => {
+    const bytes = Buffer.from(`base model fixture ${index} ${pin.dest}`);
+    return { pin: { ...pin, bytes: bytes.length, sha256: sha256(bytes) }, bytes };
+  });
+}
+
+function writeBaseModels(
+  folder: string,
+  pins: readonly { pin: RvcFilePin; bytes: Buffer }[],
+  options: { missing?: string; wrong?: string } = {},
+): void {
+  fs.mkdirSync(folder, { recursive: true });
+  for (const item of pins) {
+    if (item.pin.dest === options.missing) continue;
+    const dest = path.join(folder, item.pin.dest.split("/").join(path.sep));
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, item.pin.dest === options.wrong ? Buffer.from("not the pinned bytes") : item.bytes);
+  }
+}
+
+async function waitFor(check: () => boolean, label: string): Promise<void> {
+  const start = Date.now();
+  while (!check()) {
+    if (Date.now() - start > 2_000) throw new Error(`timed out waiting for ${label}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
 }
 
 function makeFixture(): Fixture {

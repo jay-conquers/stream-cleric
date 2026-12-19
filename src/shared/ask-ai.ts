@@ -449,6 +449,19 @@ export function askBaseSpeaker(personaVoice: string, profileVoice: string): stri
 /** "-" on a character forces the plain voice. It is not a voice id. */
 export const ASK_CHARACTER_PLAIN = "-";
 
+/** True when a character voice is assigned but nothing supplies its base voice. */
+export function askNeedsBaseVoice(
+  persona: { characterVoice: string; voice: string; voiceModel: string },
+  profileVoice: string,
+): boolean {
+  const named = persona.characterVoice !== "" && persona.characterVoice !== ASK_CHARACTER_PLAIN;
+  if (!named) return false;
+  return !askBaseSpeaker(persona.voice, profileVoice) && !persona.voiceModel.trim();
+}
+
+/** The base voice's accent and delivery carry through conversion. */
+export const ASK_BASE_VOICE_WARNING = "Choose a base voice for this character. Its accent and delivery carry through the character-voice conversion.";
+
 export interface AskCharacterChoice {
   voiceId: string;
   pitch: number;

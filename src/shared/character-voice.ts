@@ -60,6 +60,18 @@ export interface CharacterRuntimeChoice {
   label: string;
 }
 
+/** One pinned base-model file, checked against the bytes the app expects. */
+export type CharacterBaseModelStatus = "verified" | "missing" | "mismatch";
+
+export interface CharacterBaseModelCheck {
+  label: string;
+  dest: string;
+  bytes: number;
+  status: CharacterBaseModelStatus;
+  /** Specific to this file: found and checked, not found, or the bytes differ. */
+  note: string;
+}
+
 export interface CharacterVoicesPanel {
   folder: string;
   runtime: {
@@ -78,9 +90,17 @@ export interface CharacterVoicesPanel {
     /** One short line about CPU or GPU cost. Not a dialog. */
     loadHint?: string;
     choices?: CharacterRuntimeChoice[];
+    /** The last folder check, one row per pinned base-model file. */
+    baseChecks?: CharacterBaseModelCheck[];
+    /** The underlying exception text for a setup failure, shown collapsed. */
+    detail?: string;
+    /** A failed install or repair, kept apart from the ready message. */
+    failure?: string;
   };
   voices: CharacterVoiceView[];
   lastNote: string;
+  /** Raw helper output behind lastNote, when there is one. */
+  lastDetail?: string;
 }
 
 export const EMPTY_CHARACTER_VOICES: CharacterVoicesPanel = {
@@ -112,6 +132,29 @@ export const CHARACTER_VOICE_MISSING_NOTE = "That character voice file is not in
 export function characterEngineReady(runtime: { installed?: boolean; baseModels?: string; phase?: string } | undefined): boolean {
   if (!runtime?.installed || runtime.baseModels !== "ready") return false;
   return runtime.phase === "ready";
+}
+
+/**
+ * The sentence beside a disabled character-voice control. It names the real
+ * blocker instead of the generic setup line, so the person knows which step
+ * clears it. Empty when the control is usable.
+ */
+export function characterSetupBlocker(runtime: {
+  unavailable?: string;
+  installed?: boolean;
+  baseModels?: string;
+  phase?: string;
+  message?: string;
+} | undefined): string {
+  if (!runtime) return CHARACTER_SETUP_HINT;
+  if (runtime.unavailable) return runtime.unavailable;
+  if (runtime.phase === "downloading" || runtime.phase === "extracting" || runtime.phase === "installing" || runtime.phase === "checking") {
+    return "Waiting on the voice engine install to finish.";
+  }
+  if (!runtime.installed) return "Waiting on the voice engine. Install it in step 1.";
+  if (runtime.baseModels !== "ready") return "Waiting on base models. Add them in step 2.";
+  if (runtime.phase !== "ready") return "Waiting on the voice engine to start.";
+  return "";
 }
 
 /** Hear it, while the helper process is still starting. */

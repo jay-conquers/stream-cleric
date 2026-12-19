@@ -9,9 +9,11 @@ import { useDirtyDraft } from "./useDirtyDraft";
 import { useUnsavedLeave } from "./useUnsavedLeave";
 import { SPEECH_CARD_HOME } from "../../shared/tts-builtin";
 import {
+  ASK_BASE_VOICE_WARNING,
   ASK_CHARACTER_PLAIN,
   SAMPLE_PERSONA,
   XAI_CHAT_COMPLETIONS,
+  askNeedsBaseVoice,
   newAskPersona,
   newAskProfile,
   resolveAskCharacterVoice,
@@ -30,7 +32,7 @@ import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-
 import { LIVE_VALUE_KEYS, liveValueLabel, type LiveValueKey } from "../../shared/live-snapshot";
 import type { AskProfileView, AskScreen } from "../../shared/ask-desk";
 import type { TtsPanel } from "../../shared/tts";
-import { CHARACTER_GPU_NOTE, CHARACTER_RIGHTS_NOTE, CHARACTER_SETUP_HINT, CHARACTER_VOICE_MISSING_NOTE } from "../../shared/character-voice";
+import { CHARACTER_GPU_NOTE, CHARACTER_RIGHTS_NOTE, CHARACTER_VOICE_MISSING_NOTE, characterSetupBlocker } from "../../shared/character-voice";
 import { filterVoiceCatalog, voiceCatalogFacets, voiceLanguageName } from "../../shared/voice-catalog";
 import { CharacterVoicePicker, characterEngineReady } from "./CharacterVoicePicker";
 import { commandName } from "../../shared/values";
@@ -1101,7 +1103,7 @@ function AskCharacterVoice({
           { value: "", label: "Same as Speech page" },
           { value: ASK_CHARACTER_PLAIN, label: "Plain voice" },
         ]}
-        setupHint={ready ? "" : CHARACTER_SETUP_HINT}
+        setupHint={ready ? "" : characterSetupBlocker(runtime)}
         loadHint={runtime?.installed && runtime.loadHint ? runtime.loadHint : ""}
         emptyNote={voices.length === 0 ? "No character voice files in this folder yet." : ""}
         rightsNote={CHARACTER_RIGHTS_NOTE}
@@ -1126,6 +1128,22 @@ function AskCharacterVoice({
         <p className="form-note" data-testid="ask-character-length-scale-follow">Length scale follows the Speech page.</p>
       ) : null}
       {named && !present ? <p className="form-note" data-testid="ask-character-missing">{CHARACTER_VOICE_MISSING_NOTE}</p> : null}
+      {askNeedsBaseVoice(persona, profileVoice) ? (
+        <div className="form-note" data-testid="ask-base-voice-prompt">
+          <p>{ASK_BASE_VOICE_WARNING}</p>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => {
+              const field = document.querySelector<HTMLSelectElement>('[data-testid="ask-persona-voice"]');
+              field?.focus();
+              field?.scrollIntoView?.({ block: "center" });
+            }}
+          >
+            Choose a base voice
+          </button>
+        </div>
+      ) : null}
       {ready || choice.voiceId === "" ? (
         <button
           type="button"
@@ -1150,6 +1168,12 @@ function AskCharacterVoice({
         </button>
       ) : null}
       {speech.characters?.lastNote ? <p className="form-note" data-testid="ask-character-note">{speech.characters.lastNote}</p> : null}
+      {speech.characters?.lastDetail ? (
+        <details className="more-disclosure" data-testid="ask-character-note-details">
+          <summary>Error details</summary>
+          <pre>{speech.characters.lastDetail}</pre>
+        </details>
+      ) : null}
     </div>
   );
 }

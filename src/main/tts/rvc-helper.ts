@@ -51,6 +51,8 @@ export interface RvcFailure {
   ok: false;
   code: RvcCode;
   message: string;
+  /** Raw helper output behind a friendly message. Shown only in a collapsed details block. */
+  detail?: string;
 }
 
 export interface RvcInspected {

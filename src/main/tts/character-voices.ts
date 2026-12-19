@@ -100,6 +100,7 @@ export class CharacterVoices {
   private cancelDebounce: (() => void) | null = null;
   private cancelStability: (() => void) | null = null;
   private started = false;
+  private announced = "";
   private panel: CharacterVoicesPanel = {
     folder: "",
     runtime: { phase: "idle", message: "", device: "", sizeMb: 0 },
@@ -121,6 +122,7 @@ export class CharacterVoices {
 
   stop(): void {
     this.started = false;
+    this.announced = "";
     this.cancelDebounce?.();
     this.cancelDebounce = null;
     this.cancelStability?.();
@@ -133,6 +135,7 @@ export class CharacterVoices {
   view(): CharacterVoicesPanel {
     if (!this.boundFolder) this.sync(false);
     else if (this.boundFolder !== this.folder() || (this.handles.length === 0 && this.isDirectory(this.folder()))) this.sync(true);
+    if (this.announced) this.panel = { ...this.panel, lastNote: this.announced };
     return this.panel;
   }
 
@@ -145,8 +148,15 @@ export class CharacterVoices {
   }
 
   rescan(): Promise<CharacterVoicesPanel> {
+    this.announced = "";
     this.sync(true);
     return Promise.resolve(this.panel);
+  }
+
+  /** Replace the note under the list without scanning again. Import feedback uses this. */
+  announce(note: string): void {
+    this.announced = note;
+    this.panel = { ...this.panel, lastNote: note };
   }
 
   /** Create the folder when a person asks to open it. Scanning alone does not. */
@@ -263,7 +273,7 @@ export class CharacterVoices {
   importFiles(
     sources: readonly string[],
     replace = false,
-  ): Promise<{ ok: true } | { ok: false; error: string; conflicts?: string[]; added?: number }> {
+  ): Promise<{ ok: true; added: string[] } | { ok: false; error: string; conflicts?: string[]; added?: number }> {
     const folder = this.ensureFolder();
     const planned: { source: string; dest: string; duplicate: boolean; taken: boolean }[] = [];
     const conflicts: string[] = [];
@@ -300,7 +310,7 @@ export class CharacterVoices {
         added: copying.length,
       });
     }
-    return Promise.resolve({ ok: true as const });
+    return Promise.resolve({ ok: true as const, added: copying.map((item) => path.basename(item.dest)) });
   }
 
   private checkImport(folder: string, source: string): { ok: true; source: string; dest: string } | { ok: false; error: string } {

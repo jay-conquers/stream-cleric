@@ -353,6 +353,19 @@ describe("character voice on a spoken line", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it("keeps the helper's raw output behind a collapsed detail", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-detail-"));
+    const detail = "ModuleNotFoundError: No module named 'configs'";
+    const { speech, held } = await openSpeech(dir, { characterVoice: "Narrator" }, {
+      convert: async () => ({ error: "That character voice could not be read.", code: "model", detail }),
+    });
+    expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
+    await until(() => held.length === 1);
+    expect(speech.lastCharacterNote()).toBe("That character voice could not be read.");
+    expect(speech.lastCharacterDetail()).toBe(detail);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it("plays the plain wav when conversion throws or the note contains a path", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-character-throw-"));
     const thrown = await openSpeech(dir, { characterVoice: "Narrator" }, {

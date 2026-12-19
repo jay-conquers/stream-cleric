@@ -8,10 +8,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { AskImportPanel } from "../src/renderer/components/AskImportPanel";
 import { AskView } from "../src/renderer/components/AskView";
-import { newAskProfile, SAMPLE_PERSONA, type AskProfile } from "../src/shared/ask-ai";
+import { ASK_BASE_VOICE_WARNING, newAskProfile, SAMPLE_PERSONA, type AskProfile } from "../src/shared/ask-ai";
 import type { AskImportView, AskScreen } from "../src/shared/ask-desk";
 import type { StreamClericApi } from "../src/shared/api";
-import { CHARACTER_RIGHTS_NOTE, CHARACTER_SETUP_HINT, CHARACTER_VOICE_MISSING_NOTE } from "../src/shared/character-voice";
+import { CHARACTER_RIGHTS_NOTE, CHARACTER_VOICE_MISSING_NOTE, characterSetupBlocker } from "../src/shared/character-voice";
 import { RVC_CPU_LOAD_HINT } from "../src/shared/rvc-release";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
 import type { TtsPanel } from "../src/shared/tts";
@@ -489,7 +489,7 @@ describe("Ask page", () => {
     });
     const waiting = closed.querySelector<HTMLSelectElement>("[data-testid='ask-character-voice']");
     expect(waiting?.disabled).toBe(true);
-    expect(closed.textContent).toContain(CHARACTER_SETUP_HINT);
+    expect(closed.textContent).toContain(characterSetupBlocker(idle.characters.runtime));
     expect(closed.querySelector("[data-testid='ask-character-hear']")).toBeNull();
     expect(closed.textContent).not.toContain(RVC_CPU_LOAD_HINT);
 
@@ -506,6 +506,46 @@ describe("Ask page", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(hidden.querySelector("[data-testid='ask-character-voices']")).toBeNull();
+  });
+
+  it("prompts for a base voice when a character voice has none", async () => {
+    const profile = newAskProfile("ask");
+    profile.piperVoice = "";
+    const persona = profile.personas[0];
+    if (!persona) throw new Error("missing character");
+    profile.personas = [{ ...persona, voice: "", voiceModel: "", characterVoice: "Robot" }];
+    const ready: TtsPanel = {
+      baseUrl: "http://127.0.0.1:17761",
+      ok: true,
+      error: "",
+      state: null,
+      shortcuts: { enabled: false, supported: true, detail: "" },
+      mode: "builtin",
+      builtin: DEFAULT_BUILTIN_TTS,
+      speakers: [],
+      library: { phase: "idle", received: 0, total: 0, message: "", installed: [] },
+      catalog: [],
+      characters: {
+        folder: "/voices",
+        runtime: { phase: "ready", message: "", device: "cpu", sizeMb: 1, installed: true, baseModels: "ready", loadHint: "" },
+        voices: [{ id: "Robot", label: "Robot", status: "ready", note: "" }],
+        lastNote: "",
+      },
+    };
+    window.streamCleric = {
+      askScreen: async () => viewOf(profile, true),
+      ttsState: async () => ready,
+    } as unknown as StreamClericApi;
+
+    const page = await render();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-edit-jeeves']")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const prompt = page.querySelector("[data-testid='ask-base-voice-prompt']");
+    expect(prompt?.textContent).toContain(ASK_BASE_VOICE_WARNING);
+    expect(prompt?.textContent).toContain("Choose a base voice");
+    expect(page.querySelector<HTMLSelectElement>("[data-testid='ask-persona-voice']")?.value).toBe("");
   });
 
   it("collapses the character voice catalog without loading it again when reopened", async () => {

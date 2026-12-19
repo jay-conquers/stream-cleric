@@ -158,7 +158,7 @@ export class CharacterVoiceService {
       // that has not finished warm-up this session is cold, and the helper
       // ignores the miss for it.
       if (inspected.code === "slow") this.helper.missedBudget(located.pth);
-      return inspected;
+      return this.withDetail(inspected);
     }
     const left = deadline - this.now();
     if (left < 1) {
@@ -184,7 +184,7 @@ export class CharacterVoiceService {
         protect: 0.33,
         timeoutMs: Math.floor(left),
       });
-      if (!converted.ok) return converted;
+      if (!converted.ok) return this.withDetail(converted);
       const out = await fs.promises.readFile(output).catch(() => Buffer.alloc(0));
       if (out.length < 44) return { ok: false, code: "audio", message: "That audio could not be converted." };
       return { wav: out, sr: converted.sr, device: converted.device, fellBack: converted.fellBack, indexOk: inspected.indexOk };
@@ -194,6 +194,14 @@ export class CharacterVoiceService {
       this.activeWavs.delete(path.basename(input));
       this.activeWavs.delete(path.basename(output));
     }
+  }
+
+  /** Attach the helper's raw output behind the friendly failure, without changing the message. */
+  private withDetail(failure: RvcFailure): RvcFailure {
+    if (failure.detail) return failure;
+    const tail = (this.helper as { logTail?: () => string[] }).logTail?.() ?? [];
+    const detail = tail.filter(Boolean).slice(-4).join("\n").slice(-2_000).trim();
+    return detail ? { ...failure, detail } : failure;
   }
 
   /**
@@ -253,8 +261,16 @@ export class CharacterVoiceService {
 }
 
 /** A converted wav, or the plain-voice reason. `fellBack` becomes the CPU note. */
-export function toCharacterOutcome(result: CharacterVoiceResult | RvcFailure): { wav: Buffer; note?: string; code?: string } | { error: string; code: string; cannotSpeak?: boolean } {
-  if (!("wav" in result)) return { error: result.message, code: result.code, cannotSpeak: result.code === "slow" };
+export function toCharacterOutcome(result: CharacterVoiceResult | RvcFailure): { wav: Buffer; note?: string; code?: string } | { error: string; code: string; cannotSpeak?: boolean; detail?: string } {
+  if (!("wav" in result)) {
+    const outcome: { error: string; code: string; cannotSpeak?: boolean; detail?: string } = {
+      error: result.message,
+      code: result.code,
+      cannotSpeak: result.code === "slow",
+    };
+    if (result.detail) outcome.detail = result.detail;
+    return outcome;
+  }
   if (result.fellBack) return { wav: result.wav, note: CHARACTER_CPU_SWITCH_NOTE, code: "oom" };
   return { wav: result.wav };
 }
