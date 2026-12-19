@@ -476,8 +476,8 @@ export function AskView({
             </button>
           </div>
 
-          <details data-testid="ask-more">
-            <summary>More for this character</summary>
+          <details className="more-disclosure" data-testid="ask-sec-who-can-ask">
+            <summary>Who can ask</summary>
             <label>
               Other names viewers can type
               <span className="field-help">Comma separated. Viewers type !{sheet.draft.command || "ask"} and one of these, the same as the character's name.</span>
@@ -529,6 +529,10 @@ export function AskView({
                 </CheckRow>
               ))}
             </fieldset>
+          </details>
+
+          <details className="more-disclosure" data-testid="ask-sec-say-it">
+            <summary>Say it</summary>
             <label>
               Say it
               <select data-testid="ask-output" value={sheet.draft.output} onChange={(event) => patchDraft(setSheet, { output: event.target.value as AskOutput })}>
@@ -600,7 +604,10 @@ export function AskView({
             }}>
               Forget everything
             </button>
-            <h3>What they can mention</h3>
+          </details>
+
+          <details className="more-disclosure" data-testid="ask-sec-mentions">
+            <summary>What they can mention</summary>
             {MENTION_GROUPS.map((group) => (
               <fieldset key={group.legend}>
                 <legend>{group.legend}</legend>
@@ -650,9 +657,8 @@ export function AskView({
             )}
           </details>
 
-          <details data-testid="ask-even-more">
-            <summary>Even more</summary>
-            <h3>This character</h3>
+          <details className="more-disclosure" data-testid="ask-sec-this-character">
+            <summary>This character</summary>
             <label>
               Model
               <input value={persona.model} placeholder="Blank uses the command model" onChange={(event) => patchPersona(setSheet, sheet.personaId, { model: event.target.value })} />
@@ -682,7 +688,10 @@ export function AskView({
             <OptionalNumber label="Answer words" value={persona.answerWords} onChange={(answerWords) => patchPersona(setSheet, sheet.personaId, { answerWords: answerWords === null ? null : Math.round(answerWords) })} />
             <OptionalNumber label="History window" hint="Blank uses the command window." value={persona.varietyCount} onChange={(varietyCount) => patchPersona(setSheet, sheet.personaId, { varietyCount: varietyCount === null ? null : Math.round(varietyCount) })} />
 
-            <h3>Who answers</h3>
+          </details>
+
+          <details className="more-disclosure" data-testid="ask-sec-who-answers">
+            <summary>Who answers</summary>
             <label>
               Answerer
               <select
@@ -723,7 +732,10 @@ export function AskView({
               </>
             )}
 
-            <h3>Provider</h3>
+          </details>
+
+          <details className="more-disclosure" data-testid="ask-sec-provider">
+            <summary>Provider</summary>
             <label>
               Preset
               <select data-testid="ask-preset" value={sheet.draft.preset} onChange={(event) => {
@@ -761,7 +773,10 @@ export function AskView({
             <NumberInput label="Timeout (seconds)" value={Math.round(sheet.draft.timeoutMs / 1000)} onChange={(seconds) => patchDraft(setSheet, { timeoutMs: seconds * 1000 })} />
             <NumberInput label="Retries" value={sheet.draft.retries} onChange={(retries) => patchDraft(setSheet, { retries })} />
 
-            <h3>Spend</h3>
+          </details>
+
+          <details className="more-disclosure" data-testid="ask-sec-spend">
+            <summary>Spend</summary>
             {view && <p data-testid="ask-spend">{spendLine(view)}</p>}
             {view?.status && <p data-testid="ask-status">{view.status}</p>}
             <OptionalNumber label="Credit (dollars)" value={sheet.draft.credit} onChange={(credit) => patchDraft(setSheet, { credit })} />
@@ -773,7 +788,10 @@ export function AskView({
               Skip questions once the estimate reaches the warning amount
             </CheckRow>
 
-            <h3>Filters</h3>
+          </details>
+
+          <details className="more-disclosure" data-testid="ask-sec-filters">
+            <summary>Filters</summary>
             <Lines label="Pre-filter" testId="ask-prefilter" value={sheet.draft.prefilter} onChange={(prefilter) => patchDraft(setSheet, { prefilter })} />
             <Lines label="Canned lines" value={sheet.draft.cannedLines} onChange={(cannedLines) => patchDraft(setSheet, { cannedLines })} />
             <label>
@@ -792,14 +810,20 @@ export function AskView({
             </label>
             {view?.voiceNote && <p>{view.voiceNote}</p>}
 
-            <h3>Answer card</h3>
+          </details>
+
+          <details className="more-disclosure" data-testid="ask-sec-answer-card">
+            <summary>Answer card</summary>
             <p className="form-note">These numbers apply only when they are not {SPEECH_CARD_HOME.x} and {SPEECH_CARD_HOME.y}. Otherwise the Speech widget places the card. Blank volume uses Overlay → Audio.</p>
             <NumberInput label="Card X" testId="ask-card-x" value={sheet.draft.cardX} onChange={(cardX) => patchDraft(setSheet, { cardX })} />
             <NumberInput label="Card Y" testId="ask-card-y" value={sheet.draft.cardY} onChange={(cardY) => patchDraft(setSheet, { cardY })} />
             <OptionalNumber label="Volume" hint="Blank uses the volume on Overlay → Audio." value={sheet.draft.volume} onChange={(volume) => patchDraft(setSheet, { volume })} />
             <OptionalNumber label="Loudness" hint="Blank uses the speech voice." value={sheet.draft.gainDb} onChange={(gainDb) => patchDraft(setSheet, { gainDb })} />
 
-            <h3>Log</h3>
+          </details>
+
+          <details className="more-disclosure" data-testid="ask-sec-log">
+            <summary>Log</summary>
             <CheckRow checked={sheet.draft.logEnabled} onChange={(checked) => patchDraft(setSheet, { logEnabled: checked })}>
               Keep a private daily log
             </CheckRow>
@@ -808,7 +832,10 @@ export function AskView({
             </CheckRow>
             <NumberInput label="Capture seconds" value={sheet.draft.captureSec} onChange={(captureSec) => patchDraft(setSheet, { captureSec })} />
 
-            <h3>Limits</h3>
+          </details>
+
+          <details className="more-disclosure" data-testid="ask-sec-limits">
+            <summary>Limits</summary>
             <NumberInput label="Cooldown (seconds)" value={Math.round(sheet.draft.cooldownMs / 1000)} onChange={(seconds) => patchDraft(setSheet, { cooldownMs: seconds * 1000 })} />
             <NumberInput label="Per-person cooldown (seconds)" value={Math.round(sheet.draft.userCooldownMs / 1000)} onChange={(seconds) => patchDraft(setSheet, { userCooldownMs: seconds * 1000 })} />
             <NumberInput label="Waiting answers" value={sheet.draft.pendingCap} onChange={(pendingCap) => patchDraft(setSheet, { pendingCap })} />
@@ -1017,7 +1044,7 @@ function AskCharacterVoice({
   const voices = (speech.characters?.voices ?? []).filter((voice) => voice.status !== "missing");
   if (runtime?.unavailable) {
     return (
-      <div data-testid="ask-character-voices">
+      <div className="sub-panel" data-testid="ask-character-voices">
         <h3>Character voices (experimental)</h3>
         <p className="form-note">{runtime.unavailable}</p>
       </div>
@@ -1031,7 +1058,7 @@ function AskCharacterVoice({
   const named = persona.characterVoice !== "" && persona.characterVoice !== ASK_CHARACTER_PLAIN;
   const present = voices.some((voice) => voice.id === persona.characterVoice);
   return (
-    <div data-testid="ask-character-voices">
+    <div className="sub-panel" data-testid="ask-character-voices">
       <h3>Character voices (experimental)</h3>
       <CharacterVoicePicker
         label="Character voice"

@@ -117,7 +117,7 @@ describe("Ask page", () => {
     expect(persona?.value).toBe("");
     expect(persona?.placeholder).toBe(SAMPLE_PERSONA);
     expect(page.querySelector("[data-testid='ask-primary']")?.textContent).not.toContain("Card X");
-    expect(page.querySelector("[data-testid='ask-even-more']")?.textContent).toContain("Card X");
+    expect(page.querySelector("[data-testid='ask-sec-answer-card']")?.textContent).toContain("Card X");
     expect(page.textContent).not.toContain("twitch.game");
     expect(page.textContent).toContain("What you're playing");
     expect(page.textContent).not.toContain("Character budget");
@@ -621,5 +621,96 @@ describe("Ask page", () => {
     });
     expect(backup()?.checked).toBe(true);
     expect(seconds()?.value).toBe("37");
+  });
+
+  it("splits the old mega-expanders into eleven closed per-section expanders", async () => {
+    window.streamCleric = {
+      askScreen: async () => viewOf(newAskProfile("ask")),
+    } as unknown as StreamClericApi;
+
+    const page = await render();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-edit-jeeves']")?.click();
+    });
+
+    const sections: [string, string][] = [
+      ["ask-sec-who-can-ask", "Who can ask"],
+      ["ask-sec-say-it", "Say it"],
+      ["ask-sec-mentions", "What they can mention"],
+      ["ask-sec-this-character", "This character"],
+      ["ask-sec-who-answers", "Who answers"],
+      ["ask-sec-provider", "Provider"],
+      ["ask-sec-spend", "Spend"],
+      ["ask-sec-filters", "Filters"],
+      ["ask-sec-answer-card", "Answer card"],
+      ["ask-sec-log", "Log"],
+      ["ask-sec-limits", "Limits"],
+    ];
+    for (const [testId, summary] of sections) {
+      const details = page.querySelector<HTMLDetailsElement>(`[data-testid='${testId}']`);
+      expect(details, testId).not.toBeNull();
+      expect(details?.open, testId).toBe(false);
+      expect(details?.querySelector("summary")?.textContent, testId).toBe(summary);
+    }
+
+    // The old mega-expanders are gone, and their contents sit inside successors.
+    expect(page.querySelector("[data-testid='ask-more']")).toBeNull();
+    expect(page.querySelector("[data-testid='ask-even-more']")).toBeNull();
+    const sayIt = page.querySelector("[data-testid='ask-sec-say-it']");
+    expect(sayIt?.contains(page.querySelector("[data-testid='ask-output']"))).toBe(true);
+    expect(sayIt?.contains(page.querySelector("[data-testid='ask-chat-backup']"))).toBe(true);
+    const filters = page.querySelector("[data-testid='ask-sec-filters']");
+    expect(filters?.contains(page.querySelector("[data-testid='ask-prefilter']"))).toBe(true);
+    const card = page.querySelector("[data-testid='ask-sec-answer-card']");
+    expect(card?.contains(page.querySelector("[data-testid='ask-card-x']"))).toBe(true);
+
+    // No collapsible content leaked into the always-visible primary area.
+    const primary = page.querySelector("[data-testid='ask-primary']");
+    expect(primary?.querySelector("[data-testid='ask-output']")).toBeNull();
+    expect(primary?.querySelector("[data-testid='ask-prefilter']")).toBeNull();
+  });
+
+  it("boxes the character-voice block as a sub-panel in the primary area", async () => {
+    const ready: TtsPanel = {
+      baseUrl: "http://127.0.0.1:17761",
+      ok: true,
+      error: "",
+      state: null,
+      shortcuts: { enabled: false, supported: true, detail: "" },
+      mode: "builtin",
+      builtin: DEFAULT_BUILTIN_TTS,
+      speakers: [],
+      library: { phase: "idle", received: 0, total: 0, message: "", installed: [] },
+      catalog: [],
+      characters: {
+        folder: "/voices",
+        runtime: { phase: "ready", message: "", device: "cpu", sizeMb: 1, installed: true, baseModels: "ready", loadHint: "" },
+        voices: [{ id: "Narrator", label: "Narrator", status: "ready", note: "" }],
+        lastNote: "",
+      },
+    };
+    window.streamCleric = {
+      askScreen: async () => viewOf(newAskProfile("ask")),
+      ttsState: async () => ready,
+    } as unknown as StreamClericApi;
+
+    const page = await render();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-edit-jeeves']")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const block = page.querySelector("[data-testid='ask-character-voices']");
+    expect(block?.classList.contains("sub-panel")).toBe(true);
+    expect(page.querySelector("[data-testid='ask-primary']")?.contains(block)).toBe(true);
+
+    // The pitch and length-scale controls render inside the box, not the base form.
+    await act(async () => {
+      setControl(page.querySelector("[data-testid='ask-character-voice']"), "Narrator");
+    });
+    const pitch = page.querySelector("[data-testid='ask-character-pitch']");
+    const pace = page.querySelector("[data-testid='ask-character-length-scale']");
+    expect(block?.contains(pitch)).toBe(true);
+    expect(block?.contains(pace)).toBe(true);
   });
 });
