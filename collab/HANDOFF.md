@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-19 — Muse — CI flake determinism: #379 + #366 fixed (PR #393)
+
+- PR #393 (branch `fix/ci-flake-determinism`, commit `d948477`, merged as `1c8b1eb`): closes #379 and #366. Test files only (+35/−5), no product changes. Improvement program wave 1.
+- #379 root cause: `RvcHelper.perform()` classifies slow vs internal off a wall-clock deadline computed in truncated whole milliseconds; the timer can fire ~1 ms before the `Date.now()` deadline, so loaded CI runners flipped the classification. Both startup-budget tests now run on fake timers (the suite's established pattern) and drive the 60 ms budget / 300 ms ready line explicitly; budget values unchanged; `useRealTimers` restored in `afterEach`.
+- #366 root cause: the YouTube OAuth callback responds when the code is accepted, but `finish()` clears the login prompt later on its promise chain — and `save()` writes the tokens file before `prompt = null`. The test waited only for the file, then raced the clear. It now polls `/api/state` until `youtubeLogin` is null (3 s deadline; the same poll pattern the Twitch device-login test in that file uses). Verified a test-ordering artifact, not a product bug: every settle path of `finish()` ends with `prompt === null`, so production never strands a stale login prompt.
+- Verification: 20× loop over both affected files passed 20/20 twice independently (54 tests per run); negative proofs (break the budget classification / skip the prompt clear) fail the new tests in the reported shapes and were reverted after proving. Gates: typecheck ×2 clean, lint 0 errors / 134 warnings, full suite 213 files / 1,651 passed — identical to main's baseline. PR CI 14/14 green, neither flake class recurred.
+- Provenance: OpenCode wave — DeepSeek V4.1 Flash via Ollama Cloud, one run, no send-backs, $0.0375 of pool; brief-template-v2 brief (`~/workspace/waves/brief-flakes-379-366.md`); Muse audited the full diff personally before merge.
+- WIP: this wave's claim row removed in this commit, along with the two stale 2026-12-15 rows (`claude/audit-rvc-deadline`, `claude/audit-rvc-close-drain`) whose hardening-audit work completed long ago — flagged by the wave coordinator rather than silently deleted, cleared here.
+- What's next: improvement program wave 2 — Twitch pinned messages (#246).
+
 ## 2026-12-19 — Muse — v0.35.0 released: character-voice engine switch (#385) + Ask chat-backup controls (#381) + Ask sheet declutter (#383)
 
 - Tag `v0.35.0` on main `5309730` (bump commit; the CHANGELOG entry covers all three changes). Release run 50461234289: gate / windows / appimage / macos / publish all green in ~10 minutes, no flakes. Assets: `StreamCleric-0.35.0.AppImage`, `StreamCleric-0.35.0-win-x64.exe`, `StreamCleric-0.35.0-mac-arm64.dmg`, `SHA256SUMS.txt`, `latest.yml`, `latest-linux.yml`.
