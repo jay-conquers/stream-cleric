@@ -12,6 +12,13 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-19 — Muse — v0.36.0 released: Twitch pins (#246) + character-voice setup (#341/#387) + connection clarity (#388/#349) + wave-4 polish (#390/#389/#391/#397) + flake fixes (#379/#366)
+
+- Tag `v0.36.0` on main `0e1e4e6` (bump commit; the CHANGELOG entry covers the bundle). Release run 50500604734: gate / macos / appimage / windows / publish all green, no flakes. Assets: `StreamCleric-0.36.0.AppImage`, `StreamCleric-0.36.0-win-x64.exe`, `StreamCleric-0.36.0-mac-arm64.dmg`, `SHA256SUMS.txt`, `latest.yml`, `latest-linux.yml`.
+- Artifact-content gate PASSED: the downloaded AppImage's sha256 matches SHA256SUMS (`d126e7e6…`), and the extracted `app.asar` contains `ask-activity` (×4), `LOOPBACK_APPROVAL_MESSAGE` (×4), `twitch-pins`, the double-play and virtual-sink copy, and `YOUTUBE_NO_CHANNEL_MESSAGE` — the shipped build carries the improvement-program waves, not stale bytes.
+- Contents: PR #393 (flake determinism, issues #379/#366), PR #394 (Twitch pins, issue #246), PR #395 (character-voice setup, issues #341/#387), PR #396 (connection clarity, issues #388/#349), PR #398 (wave-4 polish, issues #390/#389/#391/#397), PR #376 (Dependabot grouped bumps) — see the entries below for details. The whole Dec 19 improvement program, approved by Jay ("hit them all") and released at his word.
+- This commit points the README downloads at v0.36.0.
+
 ## 2026-12-19 — Muse — Wave 4 polish: Ask activity, audio routing visibility, Speech declutter (PR #398, issues #390 + #389 + #391 + #397)
 
 - PR #398 (branch `feat/wave4-polish`, commit `2e1ffc6`, merged as d3dba9f): closes #390, #389, #391, #397. Improvement program wave 4 of 4 — the program's last wave; only the #392 fp16 spike remains.
