@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.36.0
+
+Dec 19, 2026. You can pin Twitch chat messages from the app, the dashboard now shows what happened to recent Ask questions, setting up character voices explains itself, connecting an account says exactly which account it connected, and the Speech page is tidier and names where your speech actually plays.
+
+- Added Twitch pinned messages. Pin and unpin chat messages from the app, see the current pin, and pick from duration presets. The permissions were already requested, so no re-connect is needed.
+- Added a Recent Ask panel on the dashboard. It shows the last 10 Ask outcomes — spoken, posted to chat, or rejected with the reason — so a question turned away by the per-user cooldown no longer looks like nothing happened. It also notes when an Ask profile is audio-only with chat backup off, the setup where a muted overlay means viewers see no answer.
+- Improved the character-voice setup card. It is now a sequenced card with named blockers, an install progress bar with real byte counts, a per-file checklist for the base models (verified, missing, or hash mismatch), import confirmations, a post-install device switcher, and install failures explained in the card instead of vanishing.
+- Improved account connections. Channel and bot connect flows are separate, clearly labelled cards; a finished flow names the account it connected as and flags the other slot if it is still empty; the browser page no longer claims "connected" before the identity check passes; if the browser cannot open, you get a copyable URL; and approving a YouTube bot sign-in with a Google identity that has no channel now explains to pick the Brand Account instead of showing a bare "HTTP 404".
+- Improved the Speech page. Sections are collapsible like the Ask sheet, and the Output section shows the effective device ("Plays on: System default (…)"), warns about overlay double-play only when a local device is selected, and flags likely virtual or capture outputs that may be inaudible in the room.
+- Under the hood: test-suite flake fixes (deterministic waits instead of wall-clock deadlines) and grouped dependency updates. No settings changed, except the dashboard's default panel order now includes the Recent Ask panel.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.36.0`. An Intel Mac build is not produced.
+
 ## 0.35.0
 
 Dec 19, 2026. Character voices get an off switch for when your graphics card needs the room, a character answer that cannot be spoken in its own voice now arrives as chat text instead of the wrong voice, the Ask chat backup is yours to tune, and the Ask character sheet is tidier.
