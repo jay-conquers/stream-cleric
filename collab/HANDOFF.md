@@ -12,6 +12,19 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-19 — Muse — Wave 4 polish: Ask activity, audio routing visibility, Speech declutter (PR #398, issues #390 + #389 + #391 + #397)
+
+- PR #398 (branch `feat/wave4-polish`, commit `2e1ffc6`, merged as d3dba9f): closes #390, #389, #391, #397. Improvement program wave 4 of 4 — the program's last wave; only the #392 fp16 spike remains.
+- #390: the ask service keeps a bounded in-process ring (last 10) of Ask outcomes — question (truncated), persona, spoken via overlay / posted to chat (freshness fallback or engine-off text path) / rejected + reason (cooldown, queue full, blocked) — surfaced on the dashboard as the `ask-activity` panel (registered in the modular panel system; default layout order updated, fixtures follow). Plus a setup-check note when an enabled Ask profile is audio-only with chat backup off. In-app state only: no files, no disk log, no network.
+- #389 (display/copy only): the Speech Output section shows the effective output device (selected device, or "System default (<resolved name>)"); a calm form-note warns about overlay double-play only when a local device is selected; a conservative name-heuristic flag marks likely virtual/capture sinks as possibly inaudible in the room; Speech copy names the overlay browser strip as the primary audio path.
+- #391 (presentation only): Speech page sections are now `more-disclosure` expanders, collapsed by default, stable ids `tts-sec-*`; character voices use the Ask sheet's boxed sub-panel.
+- #397 (test-only): `tests/rvc-runtime.test.ts` progress test no longer waits on a hard 2,000 ms wall-clock deadline — condition-based wait with a 30,000 ms bound, per the PR #393 pattern; assertions unchanged.
+- Don't undo: no settings semantics/defaults/persistence changes (the dashboard default panel order is the one deliberate exception, fixture-covered); playback routing behavior untouched; the activity ring observes #385/#381 outcomes, it does not change them; no new dependencies.
+- Verification: typecheck ×2 clean, lint 0 errors / 135 warnings, suite 218 files / 1,694 passed on the build run; coordinator re-run 217/218 with the sole failure being the waived widget-registry macOS browser timeout (collab/CONTEXT.md standing rule). rvc-runtime file: 10/10 consecutive runs green. PR CI 13/14 — the macOS job's only failure was the same waived widget-registry browser timeout; everything else green, merged under the standing rule.
+- Provenance: OpenCode wave — DeepSeek V4.1 Flash via Ollama Cloud, one run, no send-backs, $0.1220 of pool (session ses_d715ccfc3ffeRsdwoWaNTr0WL5); brief-template-v2 brief (~/workspace/waves/brief-wave4-polish-391-389-390.md); Muse audited the full diff personally before merge.
+- WIP: this wave's claim row removed in the same post-merge pass.
+- What's next: #392 fp16 measurement spike on the Arch PC (numbers first; enabling only on Jay's go-ahead) — the improvement program's last item.
+
 ## 2026-12-19 — Muse — Account connection clarity + Brand Account 404 (PR #396, issues #388 + #349)
 
 - PR #396 (branch `feat/connection-clarity`, commit `6b948a4`, merged as 608ca01): closes #388 and #349. Improvement program wave 3b.
