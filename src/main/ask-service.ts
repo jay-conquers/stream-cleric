@@ -52,7 +52,7 @@ import {
   type ProviderUsage,
 } from "../shared/ask-ai";
 import { readAskImport, type AskImportPreview } from "../shared/ask-import";
-import { ASK_KEY_MISSING, ASK_KEY_REFUSED, ASK_REFUSAL, ASK_VOICE_MISSING, type AskImportView, type AskScreen } from "../shared/ask-desk";
+import { ASK_KEY_MISSING, ASK_KEY_REFUSED, ASK_REFUSAL, ASK_VOICE_MISSING, ASK_ACTIVITY_LIMIT, type AskActivityEntry, type AskImportView, type AskScreen } from "../shared/ask-desk";
 import { CHARACTER_VOICE_MISSING_NOTE } from "../shared/character-voice";
 import { type AskQuestionCard, type AskSeam } from "./ask-board";
 import { callAskWebhook, type AskWebhookCall, type AskWebhookResult } from "./ask-webhook";
@@ -177,6 +177,9 @@ export class AskService {
   private introHolds = new Map<string, ReturnType<typeof setTimeout>>();
   private inflight = 0;
   private tail: Promise<void> = Promise.resolve();
+  /** Bounded in-memory outcomes for the dashboard feed. Never written to disk. */
+  private activity: AskActivityEntry[] = [];
+  private activitySeq = 0;
 
   constructor(private readonly deps: AskServiceDeps) {
     this.read = normalizeAskFile(readJson(this.askPath()));
@@ -205,6 +208,7 @@ export class AskService {
       voices: [...voices],
       message: this.read.status === "newer" ? this.read.message : "",
       missingFile: !fs.existsSync(this.askPath()),
+      activity: [...this.activity].reverse(),
     };
   }
 
@@ -404,6 +408,7 @@ export class AskService {
       }
       if (decision.type === "skip") {
         this.writeLog(profile, line.platform, line.displayName, { result: decision.reason, question: line.text });
+        this.skippedActivity(profile, line, decision.reason, decision.personaId);
         if (decision.speak) this.speakCanned(profile, decision.speak, line.platform, decision.personaId);
         return;
       }
@@ -670,11 +675,15 @@ export class AskService {
         // not-delivered branch does.
         const posted = await this.postFallback(profile, pending, answer);
         if (!posted) this.memory = refundAskUser(this.memory, profile.id, pending.userKey);
+        this.noteActivity(this.activityRow(profile, pending, posted ? "posted" : "rejected", "speech queue full"));
+      } else {
+        this.noteActivity(this.activityRow(profile, pending, "rejected", "speech queue full"));
       }
       return;
     }
     if (profile.output === "chat") {
       this.postPlan(profile, pending, answer);
+      this.noteActivity(this.activityRow(profile, pending, "posted"));
       return;
     }
     if (engineOff) {
@@ -684,15 +693,18 @@ export class AskService {
       this.introAhead.delete(pending.id);
       if (profile.output === "both") {
         this.postPlan(profile, pending, answer);
+        this.noteActivity(this.activityRow(profile, pending, "posted", "engine off"));
         return;
       }
       const posted = await this.postFallback(profile, pending, answer);
       if (!posted) this.memory = refundAskUser(this.memory, profile.id, pending.userKey);
+      this.noteActivity(this.activityRow(profile, pending, posted ? "posted" : "rejected", posted ? "engine off" : "no chat backup"));
       return;
     }
     // The answer may arrive inside the intro hold. Speak the held intro now so
     // it still covers the answer, then hand the answer to the speech queue.
     this.releaseIntroHold(profile, pending);
+    this.noteActivity(this.activityRow(profile, pending, "spoken"));
     await this.pump();
   }
 
@@ -710,6 +722,7 @@ export class AskService {
       question,
       latencyMs: Math.max(0, this.deps.now() - started),
     });
+    this.noteActivity(this.activityRow(profile, { ...pending, question }, "rejected", outcome.status || "error"));
   }
 
   private postPlan(profile: AskProfile, pending: AskPending, answer: string): void {
@@ -833,6 +846,12 @@ export class AskService {
     if (!delivered) {
       this.memory = refundAskUser(this.memory, profile.id, item.userKey);
     }
+    this.noteActivity(this.activityRow(
+      profile,
+      { id: item.id, question: item.question, personaName: item.personaName },
+      delivered ? "posted" : "rejected",
+      delivered ? "chat backup" : "no chat backup",
+    ));
   }
 
   private pumpSoon(): void {
@@ -950,6 +969,47 @@ export class AskService {
       characterPitch: resolved.characterPitch,
       characterLengthScale: resolved.characterLengthScale,
     };
+  }
+
+  /** Add or replace one feed row. The ring keeps only the newest outcomes. */
+  private noteActivity(entry: AskActivityEntry): void {
+    const index = this.activity.findIndex((item) => item.id === entry.id);
+    if (index >= 0) {
+      this.activity[index] = entry;
+      return;
+    }
+    this.activity.push(entry);
+    if (this.activity.length > ASK_ACTIVITY_LIMIT) {
+      this.activity.splice(0, this.activity.length - ASK_ACTIVITY_LIMIT);
+    }
+  }
+
+  private activityRow(
+    profile: AskProfile,
+    pending: Pick<AskPending, "id" | "question" | "personaName">,
+    outcome: AskActivityEntry["outcome"],
+    reason = "",
+  ): AskActivityEntry {
+    return {
+      id: pending.id,
+      at: this.deps.now(),
+      question: this.scrub(profile.id, pending.question),
+      persona: pending.personaName,
+      outcome,
+      reason,
+    };
+  }
+
+  private skippedActivity(profile: AskProfile, line: AskChatLine, reason: string, personaId?: string): void {
+    const persona = askPersona(profile, personaId);
+    this.noteActivity({
+      id: `skip:${profile.id}:${this.activitySeq++}`,
+      at: this.deps.now(),
+      question: this.scrub(profile.id, line.text),
+      persona: persona.name,
+      outcome: "rejected",
+      reason,
+    });
   }
 
   private replyHelp(profile: AskProfile, chat: AskChatLine, text: string): void {

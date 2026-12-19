@@ -236,7 +236,7 @@ export function formatRelativeTime(timestamp: number, now: number): string {
  * for existing users, and a saved id that no longer exists is dropped.
  */
 
-export type DashboardPanelId = "tonight" | "stream-health" | "readiness" | "mod-log" | "stream-info" | "events" | "quick-poll";
+export type DashboardPanelId = "tonight" | "stream-health" | "readiness" | "ask-activity" | "mod-log" | "stream-info" | "events" | "quick-poll";
 
 export interface DashboardPanelDef {
   id: DashboardPanelId;
@@ -248,6 +248,7 @@ export const DASHBOARD_PANELS: readonly DashboardPanelDef[] = [
   { id: "tonight", label: "Tonight" },
   { id: "stream-health", label: "Stream health" },
   { id: "readiness", label: "Readiness" },
+  { id: "ask-activity", label: "Ask activity" },
   { id: "mod-log", label: "Mod attention" },
   { id: "stream-info", label: "Stream info" },
   { id: "events", label: "Quick actions & events" },

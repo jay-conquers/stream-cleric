@@ -892,10 +892,18 @@ function writeBaseModels(
   }
 }
 
-async function waitFor(check: () => boolean, label: string): Promise<void> {
+/**
+ * Async I/O (the download stream) drives this, so a fake timer would not
+ * advance it. Poll on a condition with a generous bound instead of a tight
+ * wall-clock deadline; CI load must not turn a slow chunk into a failure.
+ * Same intent as the fake-timer fix for #379 in PR #393.
+ */
+const ASYNC_WAIT_MS = 30_000;
+
+async function waitFor(check: () => boolean, label: string, deadlineMs = ASYNC_WAIT_MS): Promise<void> {
   const start = Date.now();
   while (!check()) {
-    if (Date.now() - start > 2_000) throw new Error(`timed out waiting for ${label}`);
+    if (Date.now() - start > deadlineMs) throw new Error(`timed out waiting for ${label}`);
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }

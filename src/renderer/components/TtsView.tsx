@@ -15,6 +15,8 @@ import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
 import { filterVoiceCatalog, voiceCatalogFacets, voiceLanguageName } from "../../shared/voice-catalog";
 import { OverlayJump, type OverlayFocus } from "./OverlayJump";
 import { PathField } from "./SpeechCardSettings";
+import { SpeechOutputRouting } from "./SpeechOutputRouting";
+import { SPEECH_OVERLAY_ROUTE_NOTE } from "../../shared/audio-output";
 
 const EMPTY: TtsPanel = {
   baseUrl: "http://127.0.0.1:17761",
@@ -493,7 +495,8 @@ function BuiltinFields({
       }}
     >
       {desktop ? (
-        <>
+        <details className="more-disclosure" id="tts-sec-voice" data-testid="tts-sec-voice">
+          <summary>Voice</summary>
           {library.phase === "downloading" || library.phase === "checking" || library.phase === "extracting" ? (
             <p className="form-note">{library.message}{library.total > 0 ? ` ${Math.min(100, Math.round((library.received / library.total) * 100))}%` : ""}</p>
           ) : null}
@@ -528,10 +531,6 @@ function BuiltinFields({
             <PathField label="Piper program" value={piperBin} onChange={(value) => { touch("piperBin"); setPiperBin(value); }} kind="piper" />
             <PathField label="Voice file" value={modelPath} onChange={(value) => { touch("modelPath"); setModelPath(value); }} kind="voice" />
           </details>
-        </>
-      ) : null}
-      {desktop ? (
-        <>
           <label>
             Speaker
             {panel.speakers.length > 0 ? (
@@ -550,17 +549,6 @@ function BuiltinFields({
             <SliderField label="Noise" min={0} max={1} step={0.05} value={noiseW} valueClassName="voice-value" onDraft={(next) => { touch("noiseW"); setNoiseW(next); }} />
             <SliderField label="Pause between sentences" min={0} max={2} step={0.05} value={sentenceSilence} valueClassName="voice-value" onDraft={(next) => { touch("sentenceSilence"); setSentenceSilence(next); }} />
             <SliderField label="Loudness" min={-20} max={20} step={1} value={gainDb} valueClassName="voice-value" onDraft={(next) => { touch("gainDb"); setGainDb(next); }} onCommit={(value) => commit({ gainDb: value }, "gainDb")} />
-            <CharacterVoiceList
-              panel={panel}
-              busy={busy}
-              run={run}
-              voiceId={characterVoice}
-              pitch={characterPitch}
-              lengthScale={characterLengthScale}
-              onVoice={(id) => { touch("characterVoice"); setCharacterVoice(id); }}
-              onPitch={(value) => { touch("characterPitch"); setCharacterPitch(value); }}
-              onLengthScale={(value) => { touch("characterLengthScale"); setCharacterLengthScale(value); }}
-            />
             </details>
           </div>
           <button
@@ -571,6 +559,27 @@ function BuiltinFields({
           >
             Reset to voice defaults
           </button>
+        </details>
+      ) : null}
+      {desktop ? (
+        <details className="more-disclosure" id="tts-sec-character" data-testid="tts-sec-character">
+          <summary>Character voices</summary>
+          <CharacterVoiceList
+            panel={panel}
+            busy={busy}
+            run={run}
+            voiceId={characterVoice}
+            pitch={characterPitch}
+            lengthScale={characterLengthScale}
+            onVoice={(id) => { touch("characterVoice"); setCharacterVoice(id); }}
+            onPitch={(value) => { touch("characterPitch"); setCharacterPitch(value); }}
+            onLengthScale={(value) => { touch("characterLengthScale"); setCharacterLengthScale(value); }}
+          />
+        </details>
+      ) : null}
+      {desktop ? (
+        <details className="more-disclosure" id="tts-sec-output" data-testid="tts-sec-output">
+          <summary>Output &amp; engine</summary>
           <AlertOutputPicker
             deviceId={outputDeviceId}
             onDeviceId={(id) => {
@@ -584,6 +593,7 @@ function BuiltinFields({
               void run(() => api()!.saveTtsSettings({ outputDeviceId: id }));
             }}
           />
+          <SpeechOutputRouting deviceId={outputDeviceId} />
           <label>
             Engine
             <select
@@ -595,61 +605,69 @@ function BuiltinFields({
               <option value="espeak">espeak-ng</option>
             </select>
           </label>
-        </>
+        </details>
       ) : null}
-      <section className="tts-card-link" data-testid="tts-card-link">
-        <h3>On the overlay</h3>
-        <p className="form-note">The speech card's look, size, and placement are on the Speech widget.</p>
-        <OverlayJump pane="layout" widgetType="builtin.speech" testId="tts-open-card" onOpen={onOpenOverlay}>
-          Open the Speech widget
-        </OverlayJump>
-        <p className="form-note">Speech volume is on Overlay → Audio. Gain above is added on top of that level. Leave the output device empty to play only through the overlay. A chosen device also plays the line at full level.</p>
-        <OverlayJump pane="audio" testId="tts-open-audio" onOpen={onOpenOverlay}>
-          Open Overlay → Audio
-        </OverlayJump>
-      </section>
-      <label className="stacked-field pronunciations">
-        Pronunciations
-        <textarea value={words} onChange={(event) => { touch("pronunciations"); setWords(event.target.value); }} placeholder={"word=spoken"} rows={4} />
-      </label>
-      <section data-testid="speech-blocked-words">
-        <h3>Skip lines containing</h3>
+      <details className="more-disclosure" id="tts-sec-overlay" data-testid="tts-card-link">
+        <summary>On the overlay</summary>
+        <section className="tts-card-link">
+          <p className="form-note">The speech card's look, size, and placement are on the Speech widget.</p>
+          <OverlayJump pane="layout" widgetType="builtin.speech" testId="tts-open-card" onOpen={onOpenOverlay}>
+            Open the Speech widget
+          </OverlayJump>
+          <p className="form-note">{SPEECH_OVERLAY_ROUTE_NOTE} Speech volume is on Overlay → Audio. Gain above is added on top of that level.</p>
+          <OverlayJump pane="audio" testId="tts-open-audio" onOpen={onOpenOverlay}>
+            Open Overlay → Audio
+          </OverlayJump>
+        </section>
+      </details>
+      <details className="more-disclosure" id="tts-sec-pronunciations" data-testid="tts-sec-pronunciations">
+        <summary>Pronunciations</summary>
+        <label className="stacked-field pronunciations">
+          Pronunciations
+          <textarea value={words} onChange={(event) => { touch("pronunciations"); setWords(event.target.value); }} placeholder={"word=spoken"} rows={4} />
+        </label>
+      </details>
+      <details className="more-disclosure" id="tts-sec-filters" data-testid="speech-blocked-words">
+        <summary>Skip lines</summary>
         <p className="form-note">
           {shared ? blockedWordsNote("speech", shared.speech, shared.words.length) : "Blocked words are listed on Bot → Moderation."}
         </p>
         <button type="button" className="text-button" data-testid="open-bot-moderation" onClick={() => onOpenBot?.()}>
           Open Bot → Moderation
         </button>
-      </section>
-      <p className="form-note">Spoken lines and chat replies for follows, subs, tips, and stream start are on Events → Alerts.</p>
-      {onOpenEvents ? (
-        <button type="button" className="ghost" data-testid="open-events-alerts" onClick={onOpenEvents}>
-          Open Events → Alerts
-        </button>
-      ) : null}
-      <section data-testid="tts-audience">
-        <h3 id="tts-audience-heading">Who can use !tts</h3>
-          <select
-            aria-labelledby="tts-audience-heading"
-            data-testid="tts-command-audience"
-            value={saved.commandAudience}
-            onChange={(event) => {
-              const commandAudience = event.target.value === "subs" || event.target.value === "vips" || event.target.value === "mods" ? event.target.value : "everyone";
-              void run(() => api()!.saveTtsSettings({ commandAudience }));
-            }}
-          >
-            <option value="everyone">Everyone</option>
-            <option value="subs">Subscribers</option>
-            <option value="vips">VIPs</option>
-            <option value="mods">Moderators</option>
-          </select>
+      </details>
+      <details className="more-disclosure" id="tts-sec-events" data-testid="tts-sec-events">
+        <summary>Events</summary>
+        <p className="form-note">Spoken lines and chat replies for follows, subs, tips, and stream start are on Events → Alerts.</p>
+        {onOpenEvents ? (
+          <button type="button" className="ghost" data-testid="open-events-alerts" onClick={onOpenEvents}>
+            Open Events → Alerts
+          </button>
+        ) : null}
+      </details>
+      <details className="more-disclosure" id="tts-sec-audience" data-testid="tts-audience">
+        <summary>Who can use !tts</summary>
+        <select
+          aria-label="Who can use !tts"
+          data-testid="tts-command-audience"
+          value={saved.commandAudience}
+          onChange={(event) => {
+            const commandAudience = event.target.value === "subs" || event.target.value === "vips" || event.target.value === "mods" ? event.target.value : "everyone";
+            void run(() => api()!.saveTtsSettings({ commandAudience }));
+          }}
+        >
+          <option value="everyone">Everyone</option>
+          <option value="subs">Subscribers</option>
+          <option value="vips">VIPs</option>
+          <option value="mods">Moderators</option>
+        </select>
         <PlatformToggles
           flags={saved.triggerPlatforms.command}
           disabled={busy}
           onChange={(flags) => void run(() => api()!.saveTtsSettings({ triggerPlatforms: { ...saved.triggerPlatforms, command: flags } }))}
         />
         <p className="form-note">Mods can type !tts skip, !tts clear, or !tts followed by a line. The combined /overlay page plays the audio and shows the card. /overlay/tts is an extra page, not required. Save keeps a Piper path, voice file, speaker, or font you did not clear.</p>
-      </section>
+      </details>
       <button type="submit" className="primary" disabled={busy}>Save voice</button>
     </form>
   );
@@ -734,7 +752,7 @@ function CharacterVoiceList({
   }
 
   return (
-    <div data-testid="character-voices">
+    <div className="sub-panel" data-testid="character-voices">
       <h3>Character voices (experimental)</h3>
       <CheckRow
         id="character-engine-enabled"

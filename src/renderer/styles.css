@@ -247,10 +247,11 @@ img { max-width: 100%; }
    page padding and centered column or its content sits flush to the edge. */
 .ask-page { max-width: 980px; width: 100%; margin: 0 auto; padding: 22px 18px 48px; }
 /* The character-voice feature is boxed so its heading, picker, scales, and
-   Hear it button read as one block instead of loose base-form fields. New
-   class, scoped to the Ask sheet; theme variables keep it distinct in both
-   light and dark. */
-.ask-page .sub-panel {
+   Hear it button read as one block instead of loose base-form fields. The Ask
+   sheet and the Speech page use the same box; theme variables keep it distinct
+   in both light and dark. */
+.ask-page .sub-panel,
+.tts-page .sub-panel {
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 12px;
@@ -448,8 +449,17 @@ img { max-width: 100%; }
 .dash-slot-label { font-weight: 600; margin-right: auto; }
 .dash-slot-toggle { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .mod-attention .private-tag { color: var(--private); font-size: 11px; font-weight: 800; }
+[data-testid="dashboard-ask-activity"] .private-tag { color: var(--private); font-size: 11px; font-weight: 800; }
 .mod-attention-note { margin: 0; color: var(--muted); font-size: 13px; }
 .mod-attention-list { list-style: none; margin: 0; padding: 0; }
+.ask-activity-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ask-activity { display: flex; align-items: baseline; gap: 10px; font-size: 13px; }
+.ask-activity-time { color: var(--faint); font-size: 12px; white-space: nowrap; }
+.ask-activity-question { color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-activity-persona { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.ask-activity-outcome { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.ask-activity.is-spoken .ask-activity-outcome { color: var(--ok-ink); }
+.ask-activity.is-rejected .ask-activity-outcome { color: var(--danger-ink); }
 .stream-health-note { margin: 0; color: var(--faint); font-size: 12px; }
 .stream-health-read { color: var(--muted); font-size: 12px; }
 .dashboard-note { margin: 0; color: var(--muted); }
