@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-18 — Muse — Ask chat-backup controls (PR #382, issue #381) + @types/node 26 rider (issue #378)
+
+- PR #382 (branch `feat/ask-chat-backup-controls`, commit `37e7b74`, merged as `4c0c578`): closes #381 and #378. The Ask profile editor gains, in Out loud mode only, a "Post in chat if the speech queue is backed up" switch (profile field `chatBackup`, default on) and a "Backup after (seconds)" field (`chatBackupAfterSec`, default 90, clamped 5..3600). Legacy profiles without the fields behave exactly as before.
+- Implementation shape: `speakFreshMs(profile)` in `src/shared/ask-ai.ts` is the one threshold definition (the desk's pump staleness check and the speech clips' `expiresAt` both use it). The switch gates the desk's shared `fallbackText` path in `src/main/ask-service.ts`, so it covers both the stale-answer post and the speech-full post in Out loud mode; the chat / Both primary copies are never gated. With the post suppressed, the pre-existing no-text cooldown refund applies (`expireAnswer` itself untouched).
+- Rider: `@types/node` ^22.19.1 → ^26.6.12; `tests/helpers/raw-ws.ts` gained two `(chunk: Buffer)` annotations (typing-only, behavior identical). Before/after proof reproduced independently: the bumped tree without the fix fails typecheck at exactly `raw-ws.ts(70,24)` and `(154,46)`, nowhere else.
+- Provenance: OpenCode wave — diff written by DeepSeek V4.1 Flash via OpenCode on the MacBook (one run, no send-backs, $0.0589 of Ollama Cloud pool); brief-template-v2 brief; Muse audited the full diff personally before merge. Gates (coordinator's independent Mac rerun): typecheck ×2 clean, lint 0 errors / 134 warnings, full tests 213 files / 1,639 passed, including new parse/clamp, backup-off, custom-threshold, and UI tests. PR CI: all 14 checks green with no reruns. CodeRabbit nudged per the standing routine (triage-only; merges never held for it).
+- What's next: ships in the next release (not yet cut). This entry's commit also clears the merged WIP rows for this branch and for `chore/stryker-mutation-testing`, `test/fast-check-property-tests`, and `fix/codeql-verified-findings`.
+
 ## 2026-12-18 — Muse — v0.34.0 released: per-voice speed control (issue #362) + voice library no longer hijacks the Speech voice (issue #363)
 
 - Release v0.34.0 (bump commit `9875bea`; tag `v0.34.0` points at it; release run 50252988915 — gate, appimage, windows, macos, publish all green with no reruns; the macos job ran on the `jays-macbook-air` runner). Assets: `StreamCleric-0.34.0.AppImage`, `StreamCleric-0.34.0-win-x64.exe`, `StreamCleric-0.34.0-mac-arm64.dmg`, `latest.yml`, `latest-linux.yml`, `SHA256SUMS.txt` (no `latest-mac.yml`, by design). README downloads pointed at v0.34.0 in `f449435`.
