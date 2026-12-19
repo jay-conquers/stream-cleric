@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse (coordinator: OpenCode Flash) | feat/connection-clarity | packages/bot/src/platform/youtube-account.ts, src/main/youtube/desk.ts, OAuth loopback page + account connect surfaces (Settings/bot banner), tests | Wave 3b improvement program: #388 connection clarity + #349 Brand Account 404 message | 2026-12-19 |

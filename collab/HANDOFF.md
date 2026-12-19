@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-19 — Muse — Account connection clarity + Brand Account 404 (PR #396, issues #388 + #349)
+
+- PR #396 (branch `feat/connection-clarity`, commit `6b948a4`, merged as 608ca01): closes #388 and #349. Improvement program wave 3b.
+- What changed: YouTube's `channelNotFound` identity case (approved Google identity with no channel — the Brand Account case) now fails the login with the actionable message ("Google approved an identity that has no YouTube channel. If your channel is a Brand Account, start again and choose the Brand Account (your channel name) in Google's account chooser instead of your email identity.") instead of a bare "HTTP 404"; only that case maps, all other errors surface as before. The OAuth loopback pages (YouTube, Kick, bot public callback) say "approval received" when the code arrives and only claim "connected" after the app verifies the identity. A completed flow confirms in-app as "connected as <name>" for that slot, and when the platform's other slot is still empty it says so plainly and names the action for it. Channel and bot connect actions are separate labelled cards that state which account each connects. When the host cannot open a browser, every connect flow shows the URL to copy (shared external-open helper).
+- Don't undo: no OAuth scope changes, no token storage/format changes, no identity-request changes. The YouTube bot verify-and-refuse binding rules (#355) are untouched — messages, declaration ordering, and layout only. Login prompt lifecycle semantics (the #366 fix) are pinned by the bot-http-api tests.
+- Verification: typecheck ×2 clean, lint 0 errors / 135 warnings, full suite 215 files / 1,678 passed (new tests/youtube-connection-clarity.test.ts pins the 404 mapping, loopback wording, cross-slot note, and open-failure URL). PR CI 14/14 green after one rerun — the first ubuntu run flaked on the wave-3a rvc-runtime progress test's hard 2s wall-clock deadline (unrelated to this diff; fragility filed as issue #397).
+- Provenance: OpenCode wave — DeepSeek V4.1 Flash via Ollama Cloud, one run, no send-backs; spend UNRECORDED (the first coordinator wedged before logging it; see the stall note in the spend ledger). Brief-template-v2 brief (~/workspace/waves/brief-connection-clarity-388-349.md); Muse audited the full diff personally before merge. (Coordinator note: the first coordinator wedged on a hung blocking-SSH gate run and was replaced; the finisher re-ran all gates detached per the new rule in AGENTS.md.)
+- WIP: this wave's claim row removed in the same post-merge pass.
+- What's next: improvement program wave 4 — Speech declutter (#391), audio routing (#389), Ask activity line (#390), plus the #397 flake-fix rider; then the fp16 measurement spike (#392).
+
 ## 2026-12-19 — Muse — Character-voice setup: install progress + sequenced wizard (PR #395, issues #341 + #387)
 
 - PR #395 (branch `feat/character-voice-setup`, commit `d261e6e`, merged as 95a0f2f): closes #341 and #387. Improvement program wave 3a. Presentation and sequencing only — the setup machinery already worked; what failed was signposting.
