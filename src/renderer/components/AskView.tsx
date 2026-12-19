@@ -477,7 +477,7 @@ export function AskView({
           </div>
 
           <details className="more-disclosure" data-testid="ask-sec-who-can-ask">
-            <summary>Who can ask</summary>
+            <summary>Command &amp; who can ask</summary>
             <label>
               Other names viewers can type
               <span className="field-help">Comma separated. Viewers type !{sheet.draft.command || "ask"} and one of these, the same as the character's name.</span>

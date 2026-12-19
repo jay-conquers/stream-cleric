@@ -634,7 +634,7 @@ describe("Ask page", () => {
     });
 
     const sections: [string, string][] = [
-      ["ask-sec-who-can-ask", "Who can ask"],
+      ["ask-sec-who-can-ask", "Command & who can ask"],
       ["ask-sec-say-it", "Say it"],
       ["ask-sec-mentions", "What they can mention"],
       ["ask-sec-this-character", "This character"],
