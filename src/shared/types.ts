@@ -275,6 +275,7 @@ export type AppEvent =
   | { seq: number; type: "blocked-terms"; terms: import("./blocked-terms").BlockedTerm[] }
   | { seq: number; type: "twitch-pin"; pin: import("./twitch-pins").TwitchPinState }
   | { seq: number; type: "toast"; tone: "error" | "ok"; text: string }
+  | { seq: number; type: "external-open-failed"; url: string }
   | { seq: number; type: "tts-play-local"; deviceId: string; wavBase64: string }
   | { seq: number; type: "chat-alert" }
   | { seq: number; type: "sound-timers"; soundTimers: SoundTimersSnapshot }

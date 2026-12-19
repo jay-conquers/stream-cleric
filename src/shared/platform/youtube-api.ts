@@ -16,6 +16,14 @@ import { asRecord } from "../record";
 
 const API = "https://www.googleapis.com/youtube/v3";
 
+/**
+ * `myChannel()` found an approved Google identity with no YouTube channel.
+ * A Brand Account channel is hidden from the email identity, so the login
+ * has to be started again from Google's account chooser.
+ */
+export const YOUTUBE_NO_CHANNEL_MESSAGE =
+  "Google approved an identity that has no YouTube channel. If your channel is a Brand Account, start again and choose the Brand Account (your channel name) in Google's account chooser instead of your email identity.";
+
 export class YoutubeApiError extends Error {
   constructor(
     readonly status: number,
@@ -450,6 +458,7 @@ export function isChatClosedError(err: unknown): boolean {
 
 function publicMessage(status: number, reason: string, detail: string): string {
   const safe = safeYoutubeDetail(detail);
+  if (reason === "channelNotFound") return YOUTUBE_NO_CHANNEL_MESSAGE;
   if (reason === "quotaExceeded" || status === 429) return "YouTube quota is used up for today.";
   if (reason === "liveChatEnded" || reason === "liveChatDisabled" || reason === "liveChatNotFound" || /live chat is not active/i.test(safe)) {
     return safe || "That YouTube live chat is not active. It may be an upcoming or finished broadcast.";

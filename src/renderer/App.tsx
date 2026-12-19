@@ -53,6 +53,7 @@ import { BrandMark, Wordmark, GearIcon, PinIcon } from "./components/icons";
 import { StatusPill } from "./components/StatusPill";
 import { DeskTabs } from "./components/DeskTabs";
 import { FirstRunPlatforms } from "./components/PlatformPicker";
+import { openExternalOrFallback } from "./external-open";
 import type { SettingsFocus } from "./settings-form";
 
 function brandTitle(name: string) {
@@ -136,6 +137,7 @@ export function App() {
   const [youtubeDesk, setYoutubeDesk] = useState<YoutubeDeskState | null>(null);
   const [kickDesk, setKickDesk] = useState<KickDeskState | null>(null);
   const [kickPreview, setKickPreview] = useState<{ title: string; categoryId: string; categoryName: string; live: boolean } | null>(null);
+  const [openFallback, setOpenFallback] = useState<string | null>(null);
   const platformKey = settings?.platforms.enabled.join(",") ?? "";
   const youtubeAccountId = status?.youtube.accountChannelId ?? "";
 
@@ -186,6 +188,7 @@ export function App() {
       else if (event.type === "stream") setStream(event.stream);
       else if (event.type === "redeems") setRedeems(event.redeems);
       else if (event.type === "toast") setToast({ tone: event.tone, text: event.text });
+      else if (event.type === "external-open-failed") setOpenFallback(event.url);
       else if (event.type === "tts-play-local") void playLocalWav(event.wavBase64, event.deviceId);
       else if (event.type === "sound-timers") setSoundTimers(event.soundTimers);
       else if (event.type === "polls") setPolls(event.screen);
@@ -448,13 +451,24 @@ export function App() {
     if (/Google client ID/i.test(message)) openSettingsField("platforms", "settings-google-client-id");
   }
 
+  /** Every connect flow uses the same fallback when the host has no browser to open. */
+  async function openExternal(url: string): Promise<void> {
+    const bridge = api();
+    if (!bridge) {
+      setOpenFallback(url);
+      return;
+    }
+    const failed = await openExternalOrFallback((target) => bridge.openExternal(target), url);
+    if (failed) setOpenFallback(failed);
+  }
+
   async function reconnectYoutube(): Promise<void> {
     const bridge = api();
     if (!bridge) return;
     try {
       const desk = await bridge.youtubeConnect();
       setYoutubeDesk(desk);
-      if (desk.login?.verificationUri) await bridge.openExternal(desk.login.verificationUri);
+      if (desk.login?.verificationUri) await openExternal(desk.login.verificationUri);
     } catch (err) {
       noteYoutubeConnectError(err);
     }
@@ -465,7 +479,7 @@ export function App() {
     if (!bridge) return;
     try {
       const url = await bridge.allowOptionalCount(which);
-      if (url) await bridge.openExternal(url);
+      if (url) await openExternal(url);
     } catch (err) {
       setToast({ tone: "error", text: err instanceof Error ? err.message : "That permission did not start." });
     }
@@ -762,6 +776,17 @@ export function App() {
         </div>
       ) : null}
 
+      {openFallback ? (
+        <div className="banner" data-testid="app-open-external-fallback">
+          <p>
+            A browser could not be opened. Copy this address into one: <code>{openFallback}</code>
+          </p>
+          <button type="button" onClick={() => setOpenFallback(null)}>
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
       {banner && twitchOn && !auth.clientIdSet && shownView === "desk" && (
         <div className="banner">
           <p>{chatSetupBanner(settings.twitchChannel)}</p>
@@ -880,7 +905,7 @@ export function App() {
               try {
                 const desk = await api()!.youtubeConnect();
                 setYoutubeDesk(desk);
-                if (desk.login?.verificationUri) await api()!.openExternal(desk.login.verificationUri);
+                if (desk.login?.verificationUri) await openExternal(desk.login.verificationUri);
               } catch (err) {
                 noteYoutubeConnectError(err);
               }
@@ -1025,7 +1050,7 @@ export function App() {
       {login && twitchOn && (
         <LoginDialog
           login={login}
-          onOpen={() => void api()?.openExternal(login.verificationUri)}
+          onOpen={() => api()!.openExternal(login.verificationUri)}
           onCancel={() => void api()?.cancelLogin()}
         />
       )}
