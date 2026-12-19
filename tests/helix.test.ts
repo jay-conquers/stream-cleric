@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChannelPatch, followerTotal, Helix } from "../src/main/twitch/helix";
+import { buildChannelPatch, followerTotal, Helix, HelixPinError } from "../src/main/twitch/helix";
 
 describe("helix stream info", () => {
   it("validates title, category, and tags before they are sent", () => {
@@ -521,6 +521,119 @@ describe("helix stream info", () => {
       fetchImpl: async () => new Response(JSON.stringify({ total: 0, data: [{ user_id: "11111" }] })),
     });
     await expect(zero.getSubscriberTotal("42")).resolves.toEqual({ kind: "ok", count: 0 });
+  });
+
+  it("pins with and without a duration, and treats already-pinned as success", async () => {
+    const seen: { url: string; method: string; body?: string }[] = [];
+    let status = 204;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      seen.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+      return new Response(null, { status });
+    };
+    const helix = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl,
+    });
+    const id = "11111111-1111-1111-1111-111111111111";
+    await helix.pinChatMessage("42", "7", id);
+    await helix.pinChatMessage("42", "7", id, 300);
+    expect(seen[0]?.method).toBe("PUT");
+    expect(seen[0]?.url).toContain("/chat/pins?");
+    expect(seen[0]?.url).toContain("broadcaster_id=42");
+    expect(seen[0]?.url).toContain("moderator_id=7");
+    expect(seen[0]?.url).toContain(`message_id=${id}`);
+    expect(seen[0]?.url).not.toContain("duration_seconds");
+    expect(seen[1]?.url).toContain("duration_seconds=300");
+    expect(seen[0]?.body).toBeUndefined();
+    expect(seen[1]?.body).toBeUndefined();
+
+    await expect(helix.pinChatMessage("42", "7", id, 5)).rejects.toThrow(/30 seconds to 30 minutes/);
+    await expect(helix.pinChatMessage("42", "7", id, 1801)).rejects.toThrow(/30 seconds to 30 minutes/);
+    expect(seen).toHaveLength(2);
+
+    status = 409;
+    await expect(helix.pinChatMessage("42", "7", id)).resolves.toBeUndefined();
+  });
+
+  it("reads the current pin, parses its message and sender, and clears on an empty list", async () => {
+    let body: unknown = {
+      data: [
+        {
+          message_id: "11111111-1111-1111-1111-111111111111",
+          broadcaster_id: "42",
+          sender_user_id: "99",
+          sender_user_login: "viewer",
+          sender_user_name: "Viewer",
+          pinned_by_user_id: "7",
+          pinned_by_user_login: "mod",
+          pinned_by_user_name: "Mod",
+          message: { text: "hello pinned", fragments: [] },
+          starts_at: "2026-12-19T01:00:00Z",
+          ends_at: null,
+          updated_at: "2026-12-19T01:00:00Z",
+        },
+      ],
+    };
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify(body), { status: 200 });
+    };
+    const helix = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl,
+    });
+    const pin = await helix.getPinnedChatMessage("42", "7");
+    expect(urls[0]).toContain("/chat/pins?");
+    expect(urls[0]).toContain("broadcaster_id=42");
+    expect(urls[0]).toContain("moderator_id=7");
+    expect(pin).toMatchObject({ messageId: "11111111-1111-1111-1111-111111111111", text: "hello pinned", authorName: "Viewer", endsAt: null });
+    body = { data: [] };
+    await expect(helix.getPinnedChatMessage("42", "7")).resolves.toBeNull();
+  });
+
+  it("unpins by query id, and maps 403, 404, and 429 to readable pin reasons", async () => {
+    const seen: { url: string; method: string }[] = [];
+    let status = 204;
+    let message = "";
+    const fetchImpl: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), method: init?.method ?? "GET" });
+      return new Response(message ? JSON.stringify({ message }) : null, { status });
+    };
+    const helix = new Helix({
+      clientId: () => "client1234567890",
+      getToken: async () => "access-TESTTOKEN",
+      refresh: async () => undefined,
+      fetchImpl,
+    });
+    await helix.unpinChatMessage("42", "7", "11111111-1111-1111-1111-111111111111");
+    expect(seen[0]?.method).toBe("DELETE");
+    expect(seen[0]?.url).toContain("broadcaster_id=42");
+    expect(seen[0]?.url).toContain("moderator_id=7");
+    expect(seen[0]?.url).toContain("message_id=11111111-1111-1111-1111-111111111111");
+
+    status = 403;
+    const denied = await helix.unpinChatMessage("42", "7", "11111111-1111-1111-1111-111111111111").catch((err: unknown) => err);
+    expect(denied).toBeInstanceOf(HelixPinError);
+    expect(denied).toMatchObject({ kind: "permission", status: 403 });
+    expect((denied as Error).message).toMatch(/Reconnect Twitch to enable pinning/);
+
+    status = 404;
+    await expect(helix.unpinChatMessage("42", "7", "11111111-1111-1111-1111-111111111111")).resolves.toBeUndefined();
+
+    status = 429;
+    message = "slow down";
+    const limited = await helix.pinChatMessage("42", "7", "11111111-1111-1111-1111-111111111111").catch((err: unknown) => err);
+    expect(limited).toMatchObject({ kind: "rate", status: 429 });
+    expect((limited as Error).message).toMatch(/rate limiting/);
   });
 
   it("reads one follower and does not treat a refused request as not following", async () => {

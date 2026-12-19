@@ -8,13 +8,21 @@ import {
   type DeskModerationAction,
   type ModerationOffer,
 } from "../../shared/moderation";
+import { PIN_DURATION_PRESETS } from "../../shared/twitch-pins";
 import type { ChatMessage } from "../../shared/types";
+
+export interface PinMenuAction {
+  enabled: boolean;
+  reason: string;
+  onPin: (durationSeconds: number | null) => Promise<void>;
+}
 
 export function ModMenu({
   message,
   offer,
   x,
   y,
+  pin,
   onModerate,
   onClose,
 }: {
@@ -22,6 +30,7 @@ export function ModMenu({
   offer: ModerationOffer;
   x: number;
   y: number;
+  pin?: PinMenuAction;
   onModerate: (command: { action: DeskModerationAction; seconds?: number; reason?: string }) => Promise<void>;
   onClose: () => void;
 }) {
@@ -67,6 +76,24 @@ export function ModMenu({
     void run("timeout", seconds);
   }
 
+  async function runPin(durationSeconds: number | null): Promise<void> {
+    if (!pin) return;
+    if (!pin.enabled) {
+      setError(pin.reason);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await pin.onPin(durationSeconds);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That pin did not work.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function sendWarn(): Promise<void> {
     if (!offer.warn.enabled) {
       setError(offer.warn.reason);
@@ -105,6 +132,33 @@ export function ModMenu({
       <button type="button" role="menuitem" disabled={busy || !offer.delete.enabled} title={offer.delete.reason} onClick={() => void run("delete")}>
         Delete message
       </button>
+      {pin ? (
+        <div className="mod-pin" role="group" aria-label="Pin message">
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy || !pin.enabled}
+            title={pin.reason}
+            onClick={() => void runPin(null)}
+          >
+            Pin until stream ends
+          </button>
+          <div className="mod-timeouts" role="group" aria-label="Pin for">
+            {PIN_DURATION_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                disabled={busy || !pin.enabled}
+                title={pin.reason}
+                onClick={() => void runPin(preset.seconds)}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+          {!pin.enabled && pin.reason ? <p className="mod-note">{pin.reason}</p> : null}
+        </div>
+      ) : null}
       <div className="mod-timeouts" role="group" aria-label="Timeout">
         {TIMEOUT_PRESETS.map((preset) => (
           <button
