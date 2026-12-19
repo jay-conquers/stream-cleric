@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CharacterVoices } from "../src/main/tts/character-voices";
 import { CharacterVoiceService } from "../src/main/tts/character-voice-service";
 import {
@@ -24,6 +24,7 @@ import {
 const dirs: string[] = [];
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
   dirs.length = 0;
 });
@@ -1109,6 +1110,10 @@ describe("character voice helper", () => {
   });
 
   it("charges helper startup to the line budget instead of waiting for ready", async () => {
+    // Controlled clock: the budget's expiry and the helper's ready line are
+    // both milestones on the fake timeline, so the classification cannot
+    // flip on runner load or sub-millisecond timer drift.
+    vi.useFakeTimers();
     const dir = tempDir();
     const voices = path.join(dir, "voices");
     const tmp = path.join(dir, "tmp");
@@ -1129,7 +1134,11 @@ describe("character voice helper", () => {
     const output = path.join(tmp, "stream-cleric-rvc-out-1-2-3.wav");
     fs.writeFileSync(input, pcmWav(1600, 16000));
     const started = Date.now();
-    const result = await helper.convert({ ...request(model, input, output, 0), timeoutMs: 60 });
+    const pending = helper.convert({ ...request(model, input, output, 0), timeoutMs: 60 });
+    // Let the request reach its budget timer, then spend exactly the budget.
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(60);
+    const result = await pending;
     const elapsed = Date.now() - started;
     expect(result).toMatchObject({ ok: false, code: "slow" });
     expect(elapsed).toBeLessThan(250);
@@ -1138,6 +1147,9 @@ describe("character voice helper", () => {
   });
 
   it("keeps a slow cold start alive past the line budget so the next line reuses it", async () => {
+    // Same controlled clock as the budget test above: the 60 ms line budget
+    // and the 300 ms ready line are ordered explicitly, never by wall time.
+    vi.useFakeTimers();
     const dir = tempDir();
     const voices = path.join(dir, "voices");
     const tmp = path.join(dir, "tmp");
@@ -1163,13 +1175,20 @@ describe("character voice helper", () => {
     // The ready line arrives at 300 ms: after this line's 60 ms budget,
     // but well within the start budget. The line reports slow, yet the
     // starting session must not be closed for it.
-    const first = await helper.convert({ ...request(model, input, output, 0), timeoutMs: 60 });
+    const firstPending = helper.convert({ ...request(model, input, output, 0), timeoutMs: 60 });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(60);
+    const first = await firstPending;
     expect(first).toMatchObject({ ok: false, code: "slow" });
     expect(opened).toBe(1);
     expect(sessions[0]?.closed).toBe(false);
     // The next line joins the same start instead of respawning, and
     // converts once the helper finishes starting.
-    const second = await helper.convert({ ...request(model, input, output, 0), timeoutMs: 5_000 });
+    const secondPending = helper.convert({ ...request(model, input, output, 0), timeoutMs: 5_000 });
+    await vi.advanceTimersByTimeAsync(0);
+    // Advance the remaining 240 ms to the ready line's arrival.
+    await vi.advanceTimersByTimeAsync(240);
+    const second = await secondPending;
     expect(second).toMatchObject({ ok: true, device: "cpu" });
     expect(opened).toBe(1);
     expect(helper.running()).toBe(true);
