@@ -27,6 +27,8 @@ import type { StreamEditRequest, StreamEditResult } from "../../shared/stream-ed
 import type { AuthState, CategoryHit, ChatMessage, ConnectionStatus, ModAction, StreamInfo } from "../../shared/types";
 import { api } from "../api";
 import type { TtsPanel } from "../../shared/tts";
+import type { AskScreen } from "../../shared/ask-desk";
+import { AskActivityPanel } from "./AskActivityPanel";
 import { ChatFeed, type ChatPinControls } from "./ChatFeed";
 import { EventsPanel } from "./EventsPanel";
 import { ModAttentionPanel } from "./ModAttentionPanel";
@@ -140,6 +142,7 @@ export function DashboardView({
   const [ttsPanel, setTtsPanel] = useState<TtsPanel | null>(null);
   const [ttsBusy, setTtsBusy] = useState(false);
   const [ttsError, setTtsError] = useState("");
+  const [askScreen, setAskScreen] = useState<AskScreen | null>(null);
 
   useEffect(() => {
     let stop = false;
@@ -173,6 +176,32 @@ export function DashboardView({
     const arm = (): void => {
       window.clearInterval(timer);
       timer = window.setInterval(tick, document.visibilityState === "hidden" ? 4000 : 1000);
+    };
+    tick();
+    arm();
+    document.addEventListener("visibilitychange", arm);
+    return () => {
+      gone = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", arm);
+    };
+  }, []);
+
+  // Ask outcomes live in the main process. Poll the existing Ask screen so the
+  // feed reflects the same in-process ring the Ask page sees.
+  useEffect(() => {
+    const load = api()?.askScreen;
+    if (!load) return;
+    let gone = false;
+    let timer = 0;
+    const tick = (): void => {
+      void load().then((next) => {
+        if (!gone) setAskScreen(next);
+      }).catch(() => undefined);
+    };
+    const arm = (): void => {
+      window.clearInterval(timer);
+      timer = window.setInterval(tick, document.visibilityState === "hidden" ? 5000 : 2000);
     };
     tick();
     arm();
@@ -323,6 +352,7 @@ export function DashboardView({
         ) : null}
       </section>
     ),
+    "ask-activity": <AskActivityPanel screen={askScreen} />,
     "mod-log": <ModAttentionPanel modLog={modLog} onOpenModLog={onOpenModLog} unbanCount={unbanCount} />,
     "stream-info": (
       <StreamInfoCards

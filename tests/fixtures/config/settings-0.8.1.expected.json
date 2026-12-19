@@ -61,6 +61,7 @@
       "tonight",
       "stream-health",
       "readiness",
+      "ask-activity",
       "mod-log",
       "stream-info",
       "events",
