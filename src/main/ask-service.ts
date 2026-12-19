@@ -11,7 +11,6 @@ import {
   ASK_CHARACTER_PLAIN,
   ASK_FILE_VERSION,
   ASK_INTRO_HOLD_MS,
-  ASK_SPEAK_FRESH_MS,
   applyProviderFailure,
   askLogLine,
   askPersona,
@@ -34,6 +33,7 @@ import {
   refundAskUser,
   releaseAsk,
   resolveAskPersona,
+  speakFreshMs,
   spendStatus,
   takeReady,
   type AskCharacterSetting,
@@ -693,6 +693,10 @@ export class AskService {
 
   /** Chat text for an answer that cannot be spoken. Empty means nothing will be sent. */
   private fallbackText(profile: AskProfile, pending: AskPending, answer: string): string {
+    // In Out loud mode the chat copy exists only as the backup, so the
+    // profile's switch can silence it. In chat and Both the chat copy is the
+    // primary output, so the switch never gates it.
+    if (profile.output === "audio" && !profile.chatBackup) return "";
     const chat = planFallbackChat(profile, this.planInput(profile, pending, answer));
     return chat?.post && chat.text ? chat.text : "";
   }
@@ -719,7 +723,7 @@ export class AskService {
     this.memory = taken.memory;
     const item = taken.item;
     if (!item || !profile) return;
-    if (this.deps.now() - item.at > ASK_SPEAK_FRESH_MS) {
+    if (this.deps.now() - item.at > speakFreshMs(profile)) {
       await this.expireAnswer(profile, item);
       await this.pump();
       return;
@@ -743,7 +747,7 @@ export class AskService {
     // queue can hold these clips behind alerts and other lines for minutes.
     // Every clip carries the same deadline, and the last clip carries the way
     // back, so a clip dropped as stale at dequeue lands in expireAnswer.
-    const expiresAt = item.at + ASK_SPEAK_FRESH_MS;
+    const expiresAt = item.at + speakFreshMs(profile);
     clips.forEach((clip, index) => {
       clip.expiresAt = expiresAt;
       if (index === clips.length - 1) {
@@ -761,7 +765,8 @@ export class AskService {
 
   /**
    * An answer that can no longer be spoken fresh is posted to chat as text
-   * instead. The asker's cooldown is kept when that post goes out, and
+   * instead, unless the Out loud profile has its chat backup off (then it is
+   * dropped). The asker's cooldown is kept when that post goes out, and
    * refunded when there is no text to post — the same delivered rule the
    * speech-full fallback uses. Runs for a stale answer found at handoff and
    * for one the speech queue drops at dequeue.

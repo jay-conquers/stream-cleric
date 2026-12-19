@@ -575,6 +575,110 @@ describe("ask desk", () => {
     expect(box.calls).toHaveLength(calls + 1);
   });
 
+  it("drops a stale answer with no chat post when the chat backup is off, and refunds the asker", async () => {
+    const spoken: string[] = [];
+    const dones: Array<() => void> = [];
+    const box = await profile(tmp(), { userCooldownMs: 120_000, chatBackup: false }, {
+      speech: {
+        speak(clips, onDone) {
+          spoken.push(...clips.map((clip) => clip.spoken));
+          dones.push(onDone);
+        },
+      },
+    });
+    await box.service.offer(line("ada", "!ask first"));
+    await box.service.flush();
+    dones[0]?.();
+    await box.service.flush();
+    await box.service.offer(line("bea", "!ask second"));
+    await box.service.flush();
+    expect(spoken.join(" ")).toContain("dragon");
+    const spokenBefore = spoken.length;
+    box.at(Date.parse("2026-06-15T12:00:00.000Z") + ASK_SPEAK_FRESH_MS + 1_000);
+    dones[1]?.();
+    await box.service.flush();
+    expect(box.posts).toEqual([]);
+    expect(spoken).toHaveLength(spokenBefore);
+    // Nothing was delivered, so the cooldown is refunded: bea can ask again at once.
+    const calls = box.calls.length;
+    await box.service.offer(line("bea", "!ask again"));
+    await box.service.flush();
+    expect(box.calls).toHaveLength(calls + 1);
+  });
+
+  it("falls back at the profile's custom wait instead of 90 seconds", async () => {
+    const spoken: string[] = [];
+    const dones: Array<() => void> = [];
+    const batches: AskClip[][] = [];
+    let answers = 0;
+    const box = await profile(tmp(), { chatBackupAfterSec: 5 }, {
+      fetchCompletion: async () => {
+        answers += 1;
+        return { status: 200, json: answerBody(`answer-${answers}`), timedOut: false };
+      },
+      speech: {
+        speak(clips, onDone) {
+          batches.push(clips);
+          spoken.push(...clips.map((clip) => clip.spoken));
+          dones.push(onDone);
+        },
+      },
+    });
+    const start = Date.parse("2026-06-15T12:00:00.000Z");
+    await box.service.offer(line("ada", "!ask first"));
+    await box.service.flush();
+    dones[0]?.();
+    await box.service.flush();
+    // The second answer is ready while the first answer's clips are still queued.
+    await box.service.offer(line("bea", "!ask second"));
+    await box.service.flush();
+    // Three seconds old: still inside the 5-second wait, so it speaks.
+    box.at(start + 3_000);
+    dones[1]?.();
+    await box.service.flush();
+    const second = batches.find((clips) => clips.some((clip) => clip.spoken.includes("answer-2")));
+    expect(second).toBeDefined();
+    for (const clip of second ?? []) expect(clip.expiresAt).toBe(start + 5_000);
+    expect(box.posts).toEqual([]);
+    const spokenBefore = spoken.length;
+    // Ten seconds old, past the 5-second wait: posted to chat, not spoken.
+    await box.service.offer(line("cy", "!ask third"));
+    await box.service.flush();
+    box.at(start + 13_000);
+    dones[2]?.();
+    await box.service.flush();
+    expect(box.posts).toEqual(["answer-3"]);
+    expect(spoken).toHaveLength(spokenBefore);
+  });
+
+  it("keeps a full speech queue silent when the chat backup is off, and refunds the asker", async () => {
+    const waiters: Array<(result: AskFetchResult) => void> = [];
+    const box = await profile(tmp(), { pendingCap: 2, userCooldownMs: 120_000, chatBackup: false }, {
+      speech: {
+        speak(clips, onDone) {
+          if (clips.every((clip) => clip.spoken.includes(" asks, "))) onDone();
+        },
+      },
+      fetchCompletion: () => new Promise((resolve) => waiters.push(resolve)),
+    });
+    const send = (user: string, text: string) => box.service.offer(line(user, `!ask ${text}`));
+    await send("ann", "one");
+    await send("ben", "two");
+    waiters[0]?.({ status: 200, json: answerBody("answer-one"), timedOut: false });
+    waiters[1]?.({ status: 200, json: answerBody("answer-two"), timedOut: false });
+    await box.service.flush();
+    await send("cy", "three");
+    await send("dee", "four");
+    waiters[2]?.({ status: 200, json: answerBody("answer-three"), timedOut: false });
+    await box.service.flush();
+    waiters[3]?.({ status: 200, json: answerBody("answer-four"), timedOut: false });
+    await box.service.flush();
+    expect(box.posts).toEqual([]);
+    // The full queue dropped dee's answer with no post, so dee may ask again.
+    await send("dee", "five");
+    expect(waiters).toHaveLength(5);
+  });
+
   it("survives a speech failure inside the async pump instead of leaking an unhandled rejection", async () => {
     const spoken: string[] = [];
     const box = await profile(tmp(), {}, {

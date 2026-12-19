@@ -8,6 +8,7 @@ export function CheckRow({
   id,
   title,
   setting,
+  testId,
   children,
 }: {
   checked: boolean;
@@ -17,6 +18,8 @@ export function CheckRow({
   title?: string;
   /** settings.json key, or a dotted key, for the control this row edits. */
   setting?: string;
+  /** data-testid on the checkbox, so tests can find the control itself. */
+  testId?: string;
   children: ReactNode;
 }) {
   return (
@@ -24,6 +27,7 @@ export function CheckRow({
       <input
         id={id}
         data-setting={setting}
+        data-testid={testId}
         type="checkbox"
         checked={checked}
         disabled={disabled}

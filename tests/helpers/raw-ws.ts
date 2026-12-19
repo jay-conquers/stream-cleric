@@ -66,7 +66,10 @@ export class RawWs {
       socket.on("close", () => resolve());
     });
     socket.on("error", () => undefined);
-    socket.on("data", (chunk) => {
+    // Node 26 types the data event as `string | NonSharedBuffer` because a
+    // socket could have setEncoding; this helper never does, so chunks are
+    // always Buffers.
+    socket.on("data", (chunk: Buffer) => {
       this.chunks.push(chunk);
       for (const wake of this.waiters) wake();
     });
@@ -151,7 +154,7 @@ export function rawExchange(port: number, request: string, timeoutMs = 5000): Pr
       resolve({ data: Buffer.concat(chunks), closed: false });
     }, timeoutMs);
     socket.on("connect", () => socket.write(request));
-    socket.on("data", (chunk) => chunks.push(chunk));
+    socket.on("data", (chunk: Buffer) => chunks.push(chunk));
     socket.on("error", () => undefined);
     socket.on("close", () => {
       clearTimeout(timer);

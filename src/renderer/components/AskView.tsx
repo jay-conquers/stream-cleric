@@ -537,6 +537,20 @@ export function AskView({
                 <option value="both">Both</option>
               </select>
             </label>
+            {sheet.draft.output === "audio" && (
+              <>
+                <CheckRow testId="ask-chat-backup" checked={sheet.draft.chatBackup} onChange={(checked) => patchDraft(setSheet, { chatBackup: checked })}>
+                  Post in chat if the speech queue is backed up
+                </CheckRow>
+                <NumberInput
+                  label="Backup after (seconds)"
+                  testId="ask-chat-backup-sec"
+                  value={sheet.draft.chatBackupAfterSec}
+                  disabled={!sheet.draft.chatBackup}
+                  onChange={(chatBackupAfterSec) => patchDraft(setSheet, { chatBackupAfterSec })}
+                />
+              </>
+            )}
             <label>
               Intro line
               <span className="field-help">The usual line is {"{name} asks, {question}."}</span>
@@ -1232,13 +1246,14 @@ function spendLine(view: AskProfileView): string {
   return view.spend.warn ? `${base} The estimate has reached the warning amount.` : base;
 }
 
-function NumberInput({ label, value, onChange, testId }: { label: string; value: number; onChange: (value: number) => void; testId?: string }) {
+function NumberInput({ label, value, onChange, testId, disabled }: { label: string; value: number; onChange: (value: number) => void; testId?: string; disabled?: boolean }) {
   return (
     <label>
       {label}
       <input
         type="number"
         data-testid={testId}
+        disabled={disabled}
         value={Number.isFinite(value) ? value : 0}
         onChange={(event) => {
           const next = Number(event.target.value);
