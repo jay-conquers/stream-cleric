@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.35.0
+
+Dec 19, 2026. Character voices get an off switch for when your graphics card needs the room, a character answer that cannot be spoken in its own voice now arrives as chat text instead of the wrong voice, the Ask chat backup is yours to tune, and the Ask character sheet is tidier.
+
+- Added a character voice engine switch. It lives on the Dashboard's Tonight panel, in the Ask sheet's Character voices box, and on the Speech page — one saved setting in all three places, and off stays off until you turn it back on. Switching it off stops the voice engine and frees your graphics card. Characters who need the engine answer in chat text instead, posted as `Name: "their answer"`, and plain-voice characters keep speaking as normal. Character voices run on your graphics card, so if a game or your stream starts to stutter, this is the switch to reach for.
+- A character answer whose conversion runs too slowly now goes to chat as text too, instead of being spoken in the plain voice.
+- Ask profiles in Out loud mode get a "Post in chat if the speech queue is backed up" switch and a "Backup after (seconds)" setting, so you decide whether an answer that waits too long is posted as text and how long it may wait first. Profiles you already have behave exactly as before until you change them.
+- The Ask character sheet is reorganized: the character-voice controls sit in their own box, and the long tail of settings is split into labeled sections that start closed.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.35.0`. An Intel Mac build is not produced.
+
 ## 0.34.0
 
 Dec 18, 2026. Character voices get their own speed control, and previewing or downloading a voice in the library no longer changes your main Speech voice.
