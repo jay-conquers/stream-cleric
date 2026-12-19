@@ -12,6 +12,13 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-18 — Muse — Ask sheet declutter: boxed character-voice block + per-section expanders (PR #384, issue #383)
+
+- PR #384 (branch `feat/ask-sheet-sections`, commits `f602d97` + `6993cb2`, merged as `afde4a3`): closes #383. Presentation-only restructure of the Ask character sheet (Jay's design pick, 2026-12-18): the character-voice block (`ask-character-voices`, both renders) is boxed in a new `.ask-page .sub-panel` class (border + `var(--bg-hot)` background, theme variables only), and the two mega-expanders (`ask-more`, `ask-even-more`) are split into eleven per-section `more-disclosure` expanders, all closed by default: `ask-sec-who-can-ask`, `ask-sec-say-it`, `ask-sec-mentions`, `ask-sec-this-character`, `ask-sec-who-answers`, `ask-sec-provider`, `ask-sec-spend`, `ask-sec-filters`, `ask-sec-answer-card`, `ask-sec-log`, `ask-sec-limits`. Every field, binding, and testid survived; boundaries verified element-by-element (each old expander's contents sit in exactly one successor, in order).
+- One deliberate label call: the first section also holds the command's aliases / Enabled / Command (they topped the old "More" block), so Muse's audit touch-up (`6993cb2`) named its summary "Command & who can ask" instead of "Who can ask".
+- Provenance: OpenCode wave — DeepSeek V4.1 Flash, one run, no send-backs, $0.0410 of pool; brief-template-v2 brief; Muse audited the full diff personally. Gates (coordinator's independent Mac rerun): typecheck ×2 clean, lint 0 errors / 134 warnings, full tests 213 files / 1,641 passed. Exactly one pre-existing test changed (the permitted retarget `ask-even-more` → `ask-sec-answer-card`); two tests added (eleven closed expanders + containment; sub-panel box with pitch/length inside), negative-proven against pre-change code. PR CI: all 13 checks green on the final head, no reruns. CodeRabbit nudged per the standing routine (triage-only).
+- What's next: ships in the next release (not yet cut). Jay's eyeball pass on the released sheet is the verdict; if the pattern feels right, it may extend to other long pages (Speech first) in a later wave. This entry's commit clears the `feat/ask-sheet-sections` WIP row.
+
 ## 2026-12-18 — Muse — Ask chat-backup controls (PR #382, issue #381) + @types/node 26 rider (issue #378)
 
 - PR #382 (branch `feat/ask-chat-backup-controls`, commit `37e7b74`, merged as `4c0c578`): closes #381 and #378. The Ask profile editor gains, in Out loud mode only, a "Post in chat if the speech queue is backed up" switch (profile field `chatBackup`, default on) and a "Backup after (seconds)" field (`chatBackupAfterSec`, default 90, clamped 5..3600). Legacy profiles without the fields behave exactly as before.
