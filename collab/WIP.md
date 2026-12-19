@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Muse (coordinator: OpenCode Flash) | feat/wave4-polish | ask-service + dashboard/Speech renderer surfaces, tests/rvc-runtime.test.ts | Wave 4 improvement program: #390 Ask activity feed, #389 audio routing visibility, #391 Speech declutter, #397 test rider | 2026-12-19 |
