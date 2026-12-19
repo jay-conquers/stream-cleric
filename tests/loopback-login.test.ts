@@ -4,11 +4,12 @@ import { describe, expect, it } from "vitest";
 import type { KickTokens } from "../src/shared/kick/account";
 import { KickConnection } from "../src/shared/kick/connection";
 import { KICK_OAUTH_PATH, KICK_OAUTH_PORT } from "../src/shared/kick/oauth";
+import { LOOPBACK_APPROVAL_MESSAGE } from "../src/shared/platform/connection-clarity";
 import { waitForLoopbackCode } from "../src/shared/loopback-login";
 
 const copy = {
   title: "Kick",
-  granted: "Kick is connected. You can close this window.",
+  granted: LOOPBACK_APPROVAL_MESSAGE,
   denied: "Kick did not grant access. You can close this window.",
   cancelled: "The Kick login was cancelled.",
   timedOut: "The Kick login timed out. Start it again.",
@@ -38,7 +39,7 @@ describe("loopback login", () => {
     }).catch(() => null);
     if (v6) {
       expect(v6.status).toBe(200);
-      expect(await v6.text()).toContain("Kick is connected");
+      expect(await v6.text()).toContain("Approval received");
       await expect(pending).resolves.toEqual({ code: "from-v6", state });
       return;
     }

@@ -5,6 +5,8 @@ import { KICK_RELAY_DOCS_URL } from "../../../shared/kick/docs";
 import { kickRelayStatus } from "../../../shared/kick/protocol";
 import { TWITCH_SCOPE_REASONS, youtubeChannelIdFromInput } from "../../settings-form";
 import type { YoutubeDeskState } from "../../../shared/youtube/desk-state";
+import { connectionSlotNote, connectedAsLabel } from "../../../shared/platform/connection-clarity";
+import { OpenExternalFallback, useExternalOpen } from "../../external-open";
 import { CheckRow } from "../CheckRow";
 import { ObsConnectionForm } from "../ObsConnectionForm";
 import { OptionalCountPrompt } from "../OptionalCountPrompt";
@@ -81,10 +83,11 @@ export function AccountsSection() {
                   </Field>
                   <div className="account">
                     <h4>Account</h4>
+                    <p className="count">Connects your Twitch channel account for chat and moderation.</p>
                     {auth.loggedIn ? (
                       <>
                         <p>
-                          Logged in as <strong>{auth.login}</strong>
+                          Channel connected as <strong>{auth.login}</strong>.
                         </p>
                         {auth.missingScopes.includes("bits:read") && (
                           <p className="form-error" data-testid="twitch-cheer-scope">
@@ -130,6 +133,7 @@ export function AccountsSection() {
                   </CheckRow>
                   {twitchCountNote ? <OptionalCountPrompt note={twitchCountNote} onAllow={onAllowCount} /> : null}
                   <TwitchBotAccount
+                    channelConnected={auth.loggedIn}
                     login={botSnap?.login ?? null}
                     botLogin={botSnap?.botLogin ?? null}
                     busy={busy}
@@ -345,7 +349,7 @@ export function AccountsSection() {
                     )}
                   </div>
                   <div className="count">
-                    {kickDesk?.loggedIn ? `Signed in as ${kickDesk.account || "your Kick account"}.` : "Not signed in."}{" "}
+                    {kickDesk?.loggedIn ? `Connected as ${kickDesk.account || "your Kick account"}.` : "Not signed in."}{" "}
                     <details className="more-disclosure">
                       <summary>What Kick can do</summary>
                       <p>Kick posts as this account. A separate bot account, channel points, follow age, and shoutouts are not available on Kick.</p>
@@ -640,7 +644,8 @@ function YoutubeGoogleClient() {
 }
 
 
-function TwitchBotAccount({
+export function TwitchBotAccount({
+  channelConnected,
   login,
   botLogin,
   busy,
@@ -649,6 +654,7 @@ function TwitchBotAccount({
   onConnect,
   onLogout,
 }: {
+  channelConnected: boolean;
   login: { userCode: string; verificationUri: string } | null;
   botLogin: string | null;
   busy: boolean;
@@ -657,22 +663,27 @@ function TwitchBotAccount({
   onConnect: () => void;
   onLogout: () => void;
 }) {
+  const external = useExternalOpen();
+  const slotNote = connectionSlotNote(channelConnected, Boolean(botLogin));
   return (
-    <div data-testid="twitch-bot-account">
+    <div className="account-slot" data-testid="twitch-bot-account">
       <h4>Bot account</h4>
+      <p className="count">Connects a separate Twitch account for posting and moderation. Use the bot account, not your channel account.</p>
       <p className="count" data-testid="twitch-bot-status">
-        {botLogin ? `Bot account: ${botLogin}` : "Bot account: not connected."}
+        {botLogin ? connectedAsLabel("bot", botLogin) : "Bot account: not connected."}
       </p>
       {login ? (
         <div className="banner">
           <p>
             Approve <strong>{login.userCode}</strong>. Use the bot account, not your channel account.
           </p>
-          <button type="button" className="primary" onClick={() => void api()?.openExternal(login.verificationUri)}>
+          <button type="button" className="primary" onClick={() => external.open(login.verificationUri)}>
             Open Twitch
           </button>
         </div>
       ) : null}
+      {slotNote ? <p className="count" data-testid="twitch-slot-note">{slotNote}</p> : null}
+      <OpenExternalFallback url={external.failedUrl} />
       {!canConnect ? <p className="count">Connect stays off until the client ID below is saved.</p> : null}
       <div className="tts-actions">
         <button type="button" className="primary" disabled={busy || !canConnect} aria-label="Connect Twitch bot account" onClick={onConnect}>
@@ -687,7 +698,7 @@ function TwitchBotAccount({
   );
 }
 
-function YoutubeAccounts({
+export function YoutubeAccounts({
   desk,
   botAccount,
   botLogin,
@@ -708,46 +719,62 @@ function YoutubeAccounts({
   onConnectBot: () => void;
   onLogoutBot: () => void;
 }) {
+  const external = useExternalOpen();
+  const channelConnected = desk?.connected === true;
+  const botConnected = Boolean(botAccount);
+  const slotNote = connectionSlotNote(channelConnected, botConnected);
+  const channelDetail = desk?.status && !/^Signed in as /i.test(desk.status) ? ` ${desk.status}` : "";
   return (
     <div data-testid="youtube-accounts">
-      <h4>Channel account</h4>
-      <p className="count" data-testid="youtube-channel-status">
-        {desk?.connected ? `Channel account: ${desk.account || "connected"}.` : "Channel account: not connected."}
-        {desk?.status ? ` ${desk.status}` : ""}
-      </p>
-      {desk?.login && desk.purpose === "desk" ? (
-        <div className="banner">
-          <p>Approve YouTube for the channel account in the browser.</p>
-          <button type="button" className="primary" onClick={() => void api()?.openExternal(desk.login!.verificationUri)}>
-            Open Google
+      <div className="account-slot" data-testid="youtube-channel-slot">
+        <h4>Channel account</h4>
+        <p className="count">Connects the Google account for the YouTube channel you stream on.</p>
+        <p className="count" data-testid="youtube-channel-status">
+          {channelConnected ? connectedAsLabel("channel", desk?.account ?? null) : "Channel account: not connected."}
+          {channelConnected ? channelDetail : desk?.status ? ` ${desk.status}` : ""}
+        </p>
+        {desk?.login && desk.purpose === "desk" ? (
+          <div className="banner">
+            <p>Approve YouTube for the channel account in the browser.</p>
+            <button type="button" className="primary" onClick={() => external.open(desk.login!.verificationUri)}>
+              Open Google
+            </button>
+          </div>
+        ) : null}
+        <div className="tts-actions">
+          <button type="button" className="primary" disabled={busy} aria-label="Connect YouTube channel account" onClick={onConnect}>
+            {desk?.reconnect ? "Reconnect" : "Connect channel account"}
+          </button>
+          <button type="button" className="ghost" disabled={busy || !desk?.connected} aria-label="Log out of YouTube" onClick={onLogout}>
+            Log out channel
           </button>
         </div>
-      ) : null}
-      {botLogin ? (
-        <div className="banner">
-          <p>Approve YouTube for the bot account in the browser.</p>
-          <button type="button" className="primary" onClick={() => void api()?.openExternal(botLogin.verificationUri)}>
-            Open Google
-          </button>
-        </div>
-      ) : null}
-      <div className="tts-actions">
-        <button type="button" className="primary" disabled={busy} aria-label="Connect YouTube channel account" onClick={onConnect}>
-          {desk?.reconnect ? "Reconnect" : "Connect channel account"}
-        </button>
-        <button type="button" className="ghost" disabled={busy || !desk?.connected} aria-label="Log out of YouTube" onClick={onLogout}>
-          Log out channel
-        </button>
-        <button type="button" className="primary" disabled={busy} aria-label="Connect YouTube bot account" onClick={onConnectBot}>
-          Connect bot account
-        </button>
-        <button type="button" className="ghost" disabled={busy || !botAccount} aria-label="Log out of the YouTube bot" onClick={onLogoutBot}>
-          Log out bot account
-        </button>
       </div>
-      <p className="count" data-testid="youtube-bot-status">
-        {botAccount ? `Bot account: ${botAccount}` : "Bot account: not connected."}
-      </p>
+      <div className="account-slot" data-testid="youtube-bot-slot">
+        <h4>Bot account</h4>
+        <p className="count">Connects a separate Google account for chat posts and moderation. Use a bot account, not your channel account.</p>
+        <p className="count" data-testid="youtube-bot-status">
+          {botConnected ? connectedAsLabel("bot", botAccount) : "Bot account: not connected."}
+        </p>
+        {botLogin ? (
+          <div className="banner">
+            <p>Approve YouTube for the bot account in the browser.</p>
+            <button type="button" className="primary" onClick={() => external.open(botLogin.verificationUri)}>
+              Open Google
+            </button>
+          </div>
+        ) : null}
+        <div className="tts-actions">
+          <button type="button" className="primary" disabled={busy} aria-label="Connect YouTube bot account" onClick={onConnectBot}>
+            Connect bot account
+          </button>
+          <button type="button" className="ghost" disabled={busy || !botConnected} aria-label="Log out of the YouTube bot" onClick={onLogoutBot}>
+            Log out bot account
+          </button>
+        </div>
+      </div>
+      {slotNote ? <p className="count" data-testid="youtube-slot-note">{slotNote}</p> : null}
+      <OpenExternalFallback url={external.failedUrl} />
       {error ? <p className="form-error" data-testid="youtube-accounts-error">{error}</p> : null}
     </div>
   );

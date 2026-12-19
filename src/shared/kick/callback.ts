@@ -1,4 +1,5 @@
 import { waitForLoopbackCode, type LoopbackCode } from "../loopback-login.ts";
+import { LOOPBACK_APPROVAL_MESSAGE } from "../platform/connection-clarity.ts";
 import { KICK_OAUTH_PATH, KICK_OAUTH_PORT } from "./oauth.ts";
 
 export type KickCallback = LoopbackCode;
@@ -19,7 +20,7 @@ export function waitForKickCallback(options: {
     signal: options.signal,
     onListening: options.onListening,
     title: "Kick",
-    granted: "Kick is connected. You can close this window.",
+    granted: LOOPBACK_APPROVAL_MESSAGE,
     denied: "Kick did not grant access. You can close this window.",
     cancelled: "The Kick login was cancelled.",
     timedOut: "The Kick login timed out. Start it again.",

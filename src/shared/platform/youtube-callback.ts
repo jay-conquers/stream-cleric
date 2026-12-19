@@ -1,4 +1,5 @@
 import { waitForLoopbackCode, type LoopbackCode } from "../loopback-login.ts";
+import { LOOPBACK_APPROVAL_MESSAGE } from "./connection-clarity.ts";
 import { YOUTUBE_OAUTH_PATH, YOUTUBE_OAUTH_PORT } from "./youtube-oauth.ts";
 
 export type YoutubeCallback = LoopbackCode;
@@ -19,7 +20,7 @@ export function waitForYoutubeCallback(options: {
     signal: options.signal,
     onListening: options.onListening,
     title: "YouTube",
-    granted: "YouTube is connected. You can close this window.",
+    granted: LOOPBACK_APPROVAL_MESSAGE,
     denied: "Google did not grant access. You can close this window.",
     cancelled: "The YouTube login was cancelled.",
     timedOut: "The YouTube login timed out. Start it again.",

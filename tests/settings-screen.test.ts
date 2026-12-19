@@ -394,7 +394,7 @@ describe("settings screen sections", () => {
   it("shows Log out, and the missing-scope warning, for a Twitch account that is already signed in", () => {
     const signedIn = htmlFor(settings, LOGGED_IN);
     const platforms = section(signedIn, "platforms");
-    expect(platforms).toContain("Logged in as");
+    expect(platforms).toContain("Channel connected as");
     expect(platforms).toContain("examplechannel");
     expect(platforms).toContain("Log in again to allow the missing permission.");
     expect(platforms).not.toContain("Reconnect Twitch to enable cheer events.");

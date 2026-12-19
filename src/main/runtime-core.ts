@@ -208,7 +208,11 @@ export class RuntimeCore {
       actionEvents: () => this.actionsAreOn() || this.host.chat?.eventAlerts.subscriptions().kick === true,
       onStatus: (state, detail) => this.publishKick(state, detail),
       onLoginUrl: (url) => {
-        if (deps.openExternal) void deps.openExternal(url);
+        if (!deps.openExternal) return;
+        void deps.openExternal(url).catch((err: unknown) => {
+          this.emit({ type: "external-open-failed", url });
+          this.log.error("could not open the browser", { message: redactError(err) });
+        });
       },
     });
     this.rumble = new RumblePoller({
@@ -233,6 +237,7 @@ export class RuntimeCore {
       log: this.log,
       fetchImpl: deps.fetchImpl,
       openBrowser: deps.openExternal,
+      onBrowserFailed: (url) => this.emit({ type: "external-open-failed", url }),
       onChange: () => {
         this.emit({ type: "auth", auth: this.auth.state() });
         this.emit({ type: "login", login: this.auth.prompt });

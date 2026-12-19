@@ -266,7 +266,8 @@ describe("bot http api", () => {
     expect(wrong.text).toContain("That YouTube login was not waiting. Start it again from Stream Cleric.");
     const done = await call(port, { path: `/youtube/callback?code=c&state=${state}`, host: "bot.example.com" });
     expect(done.status).toBe(200);
-    expect(done.text).toContain("YouTube is connected. You can close this window.");
+    expect(done.text).toContain("Approval received");
+    expect(done.text).not.toContain("is connected");
     await until(() => fs.existsSync(path.join(dir, "bot-youtube-tokens.json")), "youtube tokens");
     expect(readJson(dir, "bot-youtube-tokens.json")).toMatchObject({ channelId: YT_BOT_CHANNEL, title: "Cleric Bot", refreshToken: "yt-refresh-NEW", clientId: "web.apps.googleusercontent.com" });
     // The callback answers as soon as it accepts the code; the token exchange

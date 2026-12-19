@@ -43,6 +43,8 @@ export class TwitchAuth {
       log: Logger;
       fetchImpl?: typeof fetch;
       openBrowser?: (url: string) => Promise<void>;
+      /** Called when the host cannot open a browser, so the window can show the address to copy. */
+      onBrowserFailed?: (url: string) => void;
       onChange: () => void;
     },
   ) {}
@@ -136,6 +138,7 @@ export class TwitchAuth {
           await this.deps.openBrowser(device.verification_uri);
         } catch (err) {
           this.deps.log.error("could not open the browser", { message: redactError(err) });
+          this.deps.onBrowserFailed?.(device.verification_uri);
         }
       }
       const token = await this.poll(clientId, device, controller.signal);

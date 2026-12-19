@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import { brand, readBrandEnv } from "../../../src/shared/brand.ts";
+import { LOOPBACK_APPROVAL_MESSAGE } from "../../../src/shared/platform/connection-clarity.ts";
 import { secretsMatch } from "../../../src/shared/kick/signature.ts";
 import { redact, redactError } from "../../../src/shared/redact.ts";
 import { DomainError } from "./errors.ts";
@@ -141,7 +142,7 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       const state = url.searchParams.get("state") ?? "";
       const error = url.searchParams.get("error") ?? "";
       const accepted = service.acceptYoutubeCallback({ code, state, error });
-      const page = accepted && !error ? "YouTube is connected. You can close this window." : `That YouTube login was not waiting. Start it again from ${brand.displayName}.`;
+      const page = accepted && !error ? LOOPBACK_APPROVAL_MESSAGE : `That YouTube login was not waiting. Start it again from ${brand.displayName}.`;
       res.writeHead(accepted ? 200 : 400, { ...baseHeaders(), "Content-Type": "text/html; charset=utf-8" });
       res.end(`<!doctype html><title>YouTube</title><p>${page}</p>`);
       return;
