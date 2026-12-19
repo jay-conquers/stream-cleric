@@ -12,6 +12,11 @@ export function registerChatIpc(deps: WindowIpc): void {
     return runtime.sendChat(text, asDestinations(destinations));
   });
   on("app:moderate", (command) => runtime.moderate(command));
+  on("app:pin-twitch-message", (messageId, durationSeconds) =>
+    runtime.pinTwitchMessage(messageId, durationSeconds ?? null),
+  );
+  on("app:unpin-twitch-message", (messageId) => runtime.unpinTwitchMessage(messageId));
+  on("app:refresh-twitch-pin", () => runtime.refreshTwitchPin());
   on("app:refresh-unban-requests", () => runtime.refreshUnbanRequests());
   on("app:resolve-unban-request", (requestId, decision, resolutionText) =>
     runtime.resolveUnbanRequest(requestId, decision, resolutionText),

@@ -29,6 +29,7 @@ import type { OptionalCountSettings } from "./optional-counts";
 import type { PlatformSelection } from "./platform/selection";
 import type { MentionRoster } from "./mentions";
 import type { ModerationCommand } from "./moderation";
+import type { TwitchPinState } from "./twitch-pins";
 import type { StreamEditRequest, StreamEditResult } from "./stream-edit";
 import type { UpdateScreen } from "./app-update";
 import type { McpAuditView, McpGrants, McpOptOut, McpPublicState } from "./mcp";
@@ -80,6 +81,12 @@ export interface StreamClericApi {
   onEvent(listener: (event: AppEvent) => void): () => void;
   sendChat(text: string, destinations?: { twitch?: boolean; youtube?: boolean; kick?: boolean }): Promise<void>;
   moderate(command: ModerationCommand): Promise<void>;
+  /** Pin one Twitch chat message; null duration pins until the stream ends. */
+  pinTwitchMessage(messageId: string, durationSeconds: number | null): Promise<TwitchPinState>;
+  /** Unpin the current Twitch pin. Omit the id to unpin whatever is current. */
+  unpinTwitchMessage(messageId?: string): Promise<TwitchPinState>;
+  /** Re-read the channel's current Twitch pin from Helix. */
+  refreshTwitchPin(): Promise<TwitchPinState>;
   /** Reload the pending Twitch unban request queue from Helix. */
   refreshUnbanRequests(): Promise<void>;
   /** Approve or deny one pending Twitch unban request, with an optional note to the requester. */

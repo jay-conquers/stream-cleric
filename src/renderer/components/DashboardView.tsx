@@ -27,7 +27,7 @@ import type { StreamEditRequest, StreamEditResult } from "../../shared/stream-ed
 import type { AuthState, CategoryHit, ChatMessage, ConnectionStatus, ModAction, StreamInfo } from "../../shared/types";
 import { api } from "../api";
 import type { TtsPanel } from "../../shared/tts";
-import { ChatFeed } from "./ChatFeed";
+import { ChatFeed, type ChatPinControls } from "./ChatFeed";
 import { EventsPanel } from "./EventsPanel";
 import { ModAttentionPanel } from "./ModAttentionPanel";
 import { QuickPollPanel } from "./QuickPollPanel";
@@ -58,6 +58,7 @@ export function DashboardView({
   enabledIds,
   offerFor,
   onModerate,
+  pin,
   composer,
   status,
   auth,
@@ -90,6 +91,7 @@ export function DashboardView({
   enabledIds: readonly string[];
   offerFor: (message: ChatMessage) => ModerationOffer;
   onModerate: (message: ChatMessage, command: { action: DeskModerationAction; seconds?: number; reason?: string }) => Promise<void>;
+  pin?: ChatPinControls;
   composer: ReactNode;
   status: ConnectionStatus;
   auth: AuthState;
@@ -421,7 +423,7 @@ export function DashboardView({
         )}
       </section>
       <section className="chat-column dashboard-chat">
-        <ChatFeed messages={messages} enabledIds={enabledIds} offerFor={offerFor} onModerate={onModerate} />
+        <ChatFeed messages={messages} enabledIds={enabledIds} offerFor={offerFor} onModerate={onModerate} pin={pin} />
         {composer}
       </section>
     </div>

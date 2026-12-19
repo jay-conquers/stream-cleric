@@ -40,6 +40,9 @@ const GROUPS: Record<string, readonly string[]> = {
   chat: [
     "app:send-chat",
     "app:moderate",
+    "app:pin-twitch-message",
+    "app:unpin-twitch-message",
+    "app:refresh-twitch-pin",
     "app:refresh-unban-requests",
     "app:resolve-unban-request",
     "app:refresh-chat-settings",
@@ -249,7 +252,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(183);
+    expect(seen.size).toBe(186);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

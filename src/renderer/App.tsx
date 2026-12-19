@@ -37,6 +37,7 @@ import type { HypeTrainView } from "../shared/hype-train";
 import { canManageUnbanRequests, type UnbanRequest } from "../shared/unban-requests";
 import { canManageChatSettings, canManageShieldMode, type ChatSettingsView, type ShieldModeView } from "../shared/chat-settings";
 import { canManageBlockedTerms, type BlockedTerm } from "../shared/blocked-terms";
+import { emptyTwitchPinState, type TwitchPinState } from "../shared/twitch-pins";
 import { eventsPaneFromView, rememberOnStream, resolveDeskView, setTabShown, type BotPane, type DeskNav, type DeskView, type EventsPane, type TabSettings } from "../shared/desk-tabs";
 import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, type PlatformSelection } from "../shared/platform/selection";
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
@@ -119,6 +120,7 @@ export function App() {
   const [chatSettings, setChatSettings] = useState<ChatSettingsView | null>(null);
   const [shieldMode, setShieldMode] = useState<ShieldModeView | null>(null);
   const [blockedTerms, setBlockedTerms] = useState<BlockedTerm[]>([]);
+  const [twitchPin, setTwitchPin] = useState<TwitchPinState>(emptyTwitchPinState);
   const [modOpen, setModOpen] = useState(false);
   /**
    * One sequence for every settings save, whatever slice it touches.
@@ -166,6 +168,7 @@ export function App() {
       else if (event.type === "chat-settings") setChatSettings(event.settings);
       else if (event.type === "shield-mode") setShieldMode(event.shield);
       else if (event.type === "blocked-terms") setBlockedTerms(event.terms);
+      else if (event.type === "twitch-pin") setTwitchPin(event.pin);
       else if (event.type === "chat-delete") {
         setMessages((current) => current.map((message) => (message.id === event.id ? { ...message, deleted: true } : message)));
       } else if (event.type === "chat-clear") {
@@ -210,6 +213,7 @@ export function App() {
         setChatSettings(snap.chatSettings ?? null);
         setShieldMode(snap.shieldMode ?? null);
         setBlockedTerms(snap.blockedTerms ?? []);
+        setTwitchPin(snap.twitchPin ?? emptyTwitchPinState());
         setStatus(snap.status);
         setAuth(snap.auth);
         setCountNotices(snap.optionalCountNotices ?? defaultOptionalNotices());
@@ -545,6 +549,22 @@ export function App() {
   const handleModerate = async (message: ChatMessage, command: { action: DeskModerationAction; seconds?: number; reason?: string }): Promise<void> => {
     await api()!.moderate({ ...command, messageId: message.id });
   };
+
+  const pinControls = twitchOn && shownChannel && status.twitch.state === "connected"
+    ? {
+        state: twitchPin,
+        onPin: async (message: ChatMessage, durationSeconds: number | null): Promise<void> => {
+          const next = await api()!.pinTwitchMessage(message.id, durationSeconds);
+          setTwitchPin(next);
+          if (!next.canManage && next.reconnect) setToast({ tone: "error", text: next.reconnect });
+        },
+        onUnpin: async (): Promise<void> => {
+          const next = await api()!.unpinTwitchMessage();
+          setTwitchPin(next);
+          if (!next.canManage && next.reconnect) setToast({ tone: "error", text: next.reconnect });
+        },
+      }
+    : undefined;
 
   const youtubeStreamCtx = {
     loggedIn: youtubeDesk?.connected === true && !status.youtube.reconnectMessage,
@@ -942,6 +962,7 @@ export function App() {
           enabledIds={enabledIds}
           offerFor={offerFor}
           onModerate={handleModerate}
+          pin={pinControls}
           composer={composer}
           status={status}
           auth={auth}
@@ -979,7 +1000,7 @@ export function App() {
       ) : (
         <div className="workspace">
           <section className={modOpen ? "chat-column with-mod" : "chat-column"}>
-            <ChatFeed messages={messages} enabledIds={enabledIds} offerFor={offerFor} onModerate={handleModerate} />
+            <ChatFeed messages={messages} enabledIds={enabledIds} offerFor={offerFor} onModerate={handleModerate} pin={pinControls} />
             {modOpen ? (
               <ModLogPanel
                 actions={modLog}

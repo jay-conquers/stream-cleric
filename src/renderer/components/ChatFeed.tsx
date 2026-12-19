@@ -4,20 +4,34 @@ import { chatLinksOpenable, splitChatLinks } from "../../shared/chat-link";
 import { api } from "../api";
 import { emptyFeedCopy, platformLabel, type PlatformSelection } from "../../shared/platform/selection";
 import type { DeskModerationAction, ModerationOffer } from "../../shared/moderation";
+import {
+  PIN_RECONNECT_TEXT,
+  pinnableTwitchMessageId,
+  type PinnedChatMessage,
+  type TwitchPinState,
+} from "../../shared/twitch-pins";
 import type { ChatMessage, EmoteSegment, Segment } from "../../shared/types";
 import { TwitchMark, YouTubeMark } from "./icons";
-import { ModMenu } from "./ModMenu";
+import { ModMenu, type PinMenuAction } from "./ModMenu";
+
+export interface ChatPinControls {
+  state: TwitchPinState;
+  onPin: (message: ChatMessage, durationSeconds: number | null) => Promise<void>;
+  onUnpin: () => Promise<void>;
+}
 
 export function ChatFeed({
   messages,
   enabledIds,
   offerFor,
   onModerate,
+  pin,
 }: {
   messages: ChatMessage[];
   enabledIds?: readonly string[];
   offerFor?: (message: ChatMessage) => ModerationOffer;
   onModerate?: (message: ChatMessage, command: { action: DeskModerationAction; seconds?: number; reason?: string }) => Promise<void>;
+  pin?: ChatPinControls;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -90,8 +104,32 @@ export function ChatFeed({
     setPending(0);
   }
 
+  function pinAction(message: ChatMessage): PinMenuAction | undefined {
+    if (!pin || message.platform !== "twitch") return undefined;
+    const reason = !pin.state.canManage
+      ? pin.state.reconnect || PIN_RECONNECT_TEXT
+      : !pinnableTwitchMessageId(message.id)
+        ? "This line has no Twitch message id to pin."
+        : pin.state.pin?.messageId === message.id
+          ? "That message is already pinned."
+          : "";
+    return {
+      enabled: reason === "",
+      reason,
+      onPin: (durationSeconds) => pin.onPin(message, durationSeconds),
+    };
+  }
+
   return (
     <div className="feed-wrap">
+      {pin?.state.pin ? (
+        <PinnedMessageBanner
+          key={pin.state.pin.messageId}
+          pin={pin.state.pin}
+          canManage={pin.state.canManage}
+          onUnpin={pin.onUnpin}
+        />
+      ) : null}
       <div className="feed" ref={scroller} onScroll={onScroll} data-testid="chat-feed">
         {shown.length === 0 ? (
           <div className="empty">
@@ -116,6 +154,7 @@ export function ChatFeed({
             offer={offerFor(menu.message)}
             x={menu.x}
             y={menu.y}
+            pin={pinAction(menu.message)}
             onModerate={(command) => onModerate(menu.message, command)}
             onClose={() => setMenu(null)}
           />
@@ -126,6 +165,60 @@ export function ChatFeed({
           {pending} new · jump to latest
         </button>
       )}
+    </div>
+  );
+}
+
+function PinnedMessageBanner({
+  pin,
+  canManage,
+  onUnpin,
+}: {
+  pin: PinnedChatMessage;
+  canManage: boolean;
+  onUnpin: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const author = pin.authorName || pin.authorLogin || "Unknown";
+  const text = pin.text || "This message is no longer available.";
+  const until = pin.endsAt ? "Pinned" : "Pinned until stream ends";
+
+  async function unpin(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      await onUnpin();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That unpin did not work.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="pinned-banner" data-testid="twitch-pin-banner" role="status">
+      <span className="pinned-banner-mark" aria-hidden="true">
+        PIN
+      </span>
+      <div className="pinned-banner-copy">
+        <span className="pinned-banner-label">
+          {until} · {author}
+        </span>
+        <span className="pinned-banner-text" title={text}>
+          {text}
+        </span>
+        {error ? (
+          <span className="form-error" role="alert">
+            {error}
+          </span>
+        ) : null}
+      </div>
+      {canManage ? (
+        <button type="button" className="text-button pinned-banner-unpin" disabled={busy} onClick={() => void unpin()}>
+          Unpin
+        </button>
+      ) : null}
     </div>
   );
 }

@@ -638,12 +638,40 @@ img { max-width: 100%; }
   white-space: nowrap;
 }
 .toggle-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px 12px; }
-.feed-wrap { position: relative; min-height: 0; }
+.feed-wrap { position: relative; min-height: 0; display: flex; flex-direction: column; }
 .feed {
-  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
   padding: 8px 0 16px;
 }
+.pinned-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-hot);
+  color: var(--ink);
+}
+.pinned-banner-mark {
+  flex: none;
+  margin-top: 2px;
+  padding: 0 5px;
+  border: 1px solid var(--gold-line);
+  border-radius: 5px;
+  color: var(--gold-ink);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+.pinned-banner-copy { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
+.pinned-banner-label { color: var(--muted); font-size: 11px; font-weight: 700; }
+.pinned-banner-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.pinned-banner-copy .form-error { margin: 0; font-size: 12px; }
+.pinned-banner-unpin { flex: none; }
+.mod-pin { display: grid; gap: 4px; margin-top: 2px; padding-top: 4px; border-top: 1px solid var(--line); }
 .feed::-webkit-scrollbar { width: 10px; }
 .feed::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 99px; }
 .empty {

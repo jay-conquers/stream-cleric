@@ -19,6 +19,12 @@ import {
   type ShieldModeView,
 } from "../../shared/chat-settings";
 import { blockedTermFromRecord, blockedTermProblem, sortBlockedTerms, type BlockedTerm } from "../../shared/blocked-terms";
+import {
+  PIN_RECONNECT_TEXT,
+  readPinDuration,
+  pinnedMessageFromRecord,
+  type PinnedChatMessage,
+} from "../../shared/twitch-pins";
 import { redact } from "../../shared/redact";
 import type { CategoryHit, StreamInfo, StreamUpdate } from "../../shared/types";
 import { asRecord } from "../../shared/record";
@@ -38,6 +44,20 @@ interface HelixDeps {
 export class HelixHttpError extends Error {
   constructor(
     message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * A pin request Twitch refused, already translated for the desk.
+ * `permission` is the 403 reconnect state; it is not a hard failure.
+ */
+export class HelixPinError extends Error {
+  constructor(
+    message: string,
+    readonly kind: "permission" | "missing" | "rate" | "other",
     readonly status: number,
   ) {
     super(message);
@@ -150,6 +170,66 @@ export class Helix {
       message_id: messageId,
     });
     await this.request("DELETE", `/moderation/chat?${query.toString()}`);
+  }
+
+  /**
+   * Helix Get Pinned Chat Message. Only one mod-pinned message can be current
+   * per channel, so the first row is the whole answer. No row means no pin.
+   */
+  async getPinnedChatMessage(broadcasterId: string, moderatorId: string): Promise<PinnedChatMessage | null> {
+    const query = new URLSearchParams({ broadcaster_id: broadcasterId, moderator_id: moderatorId });
+    try {
+      const json = await this.request("GET", `/chat/pins?${query.toString()}`);
+      return pinnedMessageFromRecord(first(json));
+    } catch (err) {
+      throw pinError(err);
+    }
+  }
+
+  /**
+   * Helix Pin Chat Message. Omitting duration_seconds pins until the stream
+   * ends. Pinning a different message replaces the current pin. A 409 means
+   * the same message is already pinned, which is the end state we wanted.
+   */
+  async pinChatMessage(
+    broadcasterId: string,
+    moderatorId: string,
+    messageId: string,
+    durationSecondsInput: number | null = null,
+  ): Promise<void> {
+    const id = messageId.trim();
+    if (!id) throw new Error("Choose a message to pin.");
+    const duration = readPinDuration(durationSecondsInput);
+    if (!duration.ok) throw new Error(duration.problem);
+    const query = new URLSearchParams({
+      broadcaster_id: broadcasterId,
+      moderator_id: moderatorId,
+      message_id: id,
+    });
+    if (duration.seconds !== null) query.set("duration_seconds", String(duration.seconds));
+    try {
+      await this.request("PUT", `/chat/pins?${query.toString()}`);
+    } catch (err) {
+      if (err instanceof HelixHttpError && err.status === 409) return;
+      throw pinError(err);
+    }
+  }
+
+  /** Helix Unpin Chat Message. A 404 means it is already gone, which is fine. */
+  async unpinChatMessage(broadcasterId: string, moderatorId: string, messageId: string): Promise<void> {
+    const id = messageId.trim();
+    if (!id) throw new Error("Choose a pinned message to unpin.");
+    const query = new URLSearchParams({
+      broadcaster_id: broadcasterId,
+      moderator_id: moderatorId,
+      message_id: id,
+    });
+    try {
+      await this.request("DELETE", `/chat/pins?${query.toString()}`);
+    } catch (err) {
+      if (err instanceof HelixHttpError && err.status === 404) return;
+      throw pinError(err);
+    }
   }
 
   /** Timeout when durationSeconds is set. Ban when it is null. */
@@ -615,6 +695,18 @@ export function buildRewardBody(title: string, cost: number, enabled: boolean): 
     throw new Error("Cost must be a whole number from 1 to 10000000.");
   }
   return { title: name, cost, is_enabled: enabled };
+}
+
+/** Turn the pin endpoints' status codes into the sentences the desk shows. */
+function pinError(err: unknown): HelixPinError {
+  if (err instanceof HelixPinError) return err;
+  if (err instanceof HelixHttpError) {
+    if (err.status === 403) return new HelixPinError(PIN_RECONNECT_TEXT, "permission", err.status);
+    if (err.status === 404) return new HelixPinError("That message is no longer in the chat.", "missing", err.status);
+    if (err.status === 429) return new HelixPinError("Twitch is rate limiting pin changes. Try again in a moment.", "rate", err.status);
+    return new HelixPinError(err.message, "other", err.status);
+  }
+  return new HelixPinError(err instanceof Error ? err.message : "Twitch could not change the pinned message. Try again.", "other", 0);
 }
 
 function parseReward(value: unknown): TwitchReward | null {

@@ -273,6 +273,7 @@ export type AppEvent =
   | { seq: number; type: "chat-settings"; settings: import("./chat-settings").ChatSettingsView | null }
   | { seq: number; type: "shield-mode"; shield: import("./chat-settings").ShieldModeView | null }
   | { seq: number; type: "blocked-terms"; terms: import("./blocked-terms").BlockedTerm[] }
+  | { seq: number; type: "twitch-pin"; pin: import("./twitch-pins").TwitchPinState }
   | { seq: number; type: "toast"; tone: "error" | "ok"; text: string }
   | { seq: number; type: "tts-play-local"; deviceId: string; wavBase64: string }
   | { seq: number; type: "chat-alert" }
@@ -308,6 +309,8 @@ export interface AppSnapshot {
   shieldMode: import("./chat-settings").ShieldModeView | null;
   /** The channel's non-private Twitch blocked terms. Private; never included in overlay frames. */
   blockedTerms: import("./blocked-terms").BlockedTerm[];
+  /** The channel's current Twitch pin and whether this login can read or change it. */
+  twitchPin: import("./twitch-pins").TwitchPinState;
   status: ConnectionStatus;
   auth: AuthState;
   settings: Settings;

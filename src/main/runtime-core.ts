@@ -33,7 +33,7 @@ import { DeskHost } from "./desk-host";
 import { defaultChatOverlayFile } from "../shared/chat-overlay";
 import { TokenStore } from "./tokens";
 import { BadgeCatalog } from "./twitch/badges";
-import { Helix } from "./twitch/helix";
+import { Helix, HelixPinError } from "./twitch/helix";
 import { TwitchIrc } from "./twitch/irc";
 import { NoticeSocket } from "./twitch/notices";
 import { TwitchAuth } from "./twitch/oauth";
@@ -70,6 +70,17 @@ import {
   readChatSettingsPatch,
 } from "../shared/chat-settings";
 import { blockedTermProblem, canManageBlockedTerms, canReadBlockedTerms, sortBlockedTerms } from "../shared/blocked-terms";
+import {
+  PIN_LOGIN_TEXT,
+  PIN_RECONNECT_TEXT,
+  canManageTwitchPins,
+  canReadTwitchPins,
+  emptyTwitchPinState,
+  pinnableTwitchMessageId,
+  readPinDuration,
+  type PinnedChatMessage,
+  type TwitchPinState,
+} from "../shared/twitch-pins";
 import type { LiveReadingsService } from "./live-readings-service";
 
 export class RuntimeCore {
@@ -126,6 +137,10 @@ export class RuntimeCore {
   private blockedTermsRefreshDirty = false;
   /** In-flight blocked-term removes by term id, so a double submit sends one DELETE (02-L6). */
   private readonly removingBlockedTerms = new Map<string, Promise<void>>();
+  /** The channel's current Twitch pin, as last read from Helix. Null when none is pinned. */
+  protected twitchPin: TwitchPinState = emptyTwitchPinState();
+  private twitchPinRefreshPromise: Promise<TwitchPinState> | null = null;
+  private twitchPinRefreshDirty = false;
   protected cheerThanks: { key: string; at: number }[] = [];
   protected roomId: string | null = null;
   protected lastAlertAt: number | null = null;
@@ -231,6 +246,9 @@ export class RuntimeCore {
           void this.refreshViewers();
           this.armViewerPoll();
           this.armChatterPoll();
+          void this.refreshTwitchPin().catch((err: unknown) => {
+            this.log.error("twitch pin read after login failed", { message: redactError(err) });
+          });
         } else {
           this.notices.stop();
           this.setTwitchViewers(null);
@@ -239,6 +257,7 @@ export class RuntimeCore {
             this.disarmViewerPoll();
             this.disarmStreamPoll();
           }
+          void this.refreshTwitchPin().catch(() => undefined);
         }
         this.noteOptionalCounts();
       },
@@ -269,6 +288,9 @@ export class RuntimeCore {
         void this.emotes.loadChannel(roomId);
         void this.badges.loadChannel(roomId);
         void this.loadTwitchEmotes(roomId);
+        void this.refreshTwitchPin().catch((err: unknown) => {
+          this.log.error("initial twitch pin read failed", { message: redactError(err) });
+        });
       },
       onStatus: (state, detail) => {
         if (!this.twitchOn()) return;
@@ -376,6 +398,7 @@ export class RuntimeCore {
         void this.refreshUnbanRequests().catch(() => undefined);
         void this.refreshChatSettings().catch(() => undefined);
         void this.refreshBlockedTerms().catch(() => undefined);
+        void this.refreshTwitchPin().catch(() => undefined);
       },
       onChannelUpdate: (update) => this.pushLive({ type: "channel-update", title: update.title, category: update.category }),
       log: this.log,
@@ -613,6 +636,7 @@ export class RuntimeCore {
       chatSettings: this.chatSettings ? { ...this.chatSettings } : null,
       shieldMode: this.shieldMode ? { ...this.shieldMode } : null,
       blockedTerms: this.blockedTerms.map((term) => ({ ...term })),
+      twitchPin: this.twitchPin,
       status: this.status,
       auth: this.auth.state(),
       settings: this.settings.load(),
@@ -767,6 +791,176 @@ export class RuntimeCore {
       reason: note,
       summary: `${actor || "You"} ${decision} ${target}'s unban request.${note ? ` Note: ${note}` : ""}`,
     });
+  }
+
+  /**
+   * Read the channel's current pin from Helix. Runs on chat connect, when the
+   * login changes, and after our own pin or unpin. Twitch has no EventSub
+   * topic for pin changes, so this is never polled.
+   */
+  async refreshTwitchPin(): Promise<TwitchPinState> {
+    if (this.twitchPinRefreshPromise) {
+      this.twitchPinRefreshDirty = true;
+      return this.twitchPinRefreshPromise;
+    }
+    const promise = this.runTwitchPinRefreshLoop();
+    this.twitchPinRefreshPromise = promise;
+    try {
+      return await promise;
+    } finally {
+      if (this.twitchPinRefreshPromise === promise) this.twitchPinRefreshPromise = null;
+    }
+  }
+
+  private async runTwitchPinRefreshLoop(): Promise<TwitchPinState> {
+    let firstError: unknown = null;
+    do {
+      this.twitchPinRefreshDirty = false;
+      try {
+        await this.refreshTwitchPinOnce();
+      } catch (err) {
+        firstError ??= err;
+      }
+    } while (this.twitchPinRefreshDirty);
+    if (firstError) throw firstError;
+    return this.twitchPin;
+  }
+
+  private async refreshTwitchPinOnce(): Promise<void> {
+    const auth = this.auth.state();
+    const scopes = auth.scopes ?? [];
+    const canRead = canReadTwitchPins(scopes);
+    const canManage = canManageTwitchPins(scopes);
+    const reconnect = canManage ? "" : PIN_RECONNECT_TEXT;
+    if (!this.twitchOn() || !auth.loggedIn || !auth.userId) {
+      this.replaceTwitchPin({ pin: null, canRead, canManage, reconnect: auth.loggedIn ? reconnect : PIN_LOGIN_TEXT });
+      return;
+    }
+    // A token without the read or manage scope gets no banner and no call.
+    if (!canRead) {
+      this.replaceTwitchPin({ pin: null, canRead: false, canManage, reconnect });
+      return;
+    }
+    const ids = await this.modChannelIds();
+    if (!ids) {
+      this.replaceTwitchPin({ pin: this.twitchPin.pin, canRead, canManage, reconnect });
+      return;
+    }
+    try {
+      const pin = await this.helix.getPinnedChatMessage(ids.broadcasterId, ids.moderatorId);
+      this.replaceTwitchPin({ pin, canRead, canManage, reconnect });
+    } catch (err) {
+      if (err instanceof HelixPinError && err.kind === "permission") {
+        this.replaceTwitchPin({ pin: null, canRead: false, canManage: false, reconnect: PIN_RECONNECT_TEXT });
+        return;
+      }
+      this.log.error("twitch pin read failed", { message: redactError(err) });
+      throw err;
+    }
+  }
+
+  /**
+   * Pin one chat message as the signed-in moderator, then read the channel's
+   * pin back. A token without the manage scope gets the reconnect state
+   * instead of a throw, so the desk never strands an older login.
+   */
+  async pinTwitchMessage(messageIdInput: unknown, durationInput: unknown = null): Promise<TwitchPinState> {
+    const messageId = typeof messageIdInput === "string" ? messageIdInput.trim() : "";
+    if (!messageId) throw new Error("Choose a message to pin.");
+    if (!pinnableTwitchMessageId(messageId)) throw new Error("That line has no Twitch message id to pin.");
+    const duration = readPinDuration(durationInput);
+    if (!duration.ok) throw new Error(duration.problem);
+    const auth = this.auth.state();
+    if (!auth.loggedIn || !auth.userId) return this.setPinProblem(PIN_LOGIN_TEXT);
+    if (!canManageTwitchPins(auth.scopes ?? [])) return this.setPinProblem(PIN_RECONNECT_TEXT);
+    if (!this.twitchOn()) throw new Error("Turn Twitch on to pin messages.");
+    const ids = await this.modChannelIds();
+    if (!ids) return this.setPinProblem("Twitch chat is not connected yet.");
+    try {
+      await this.helix.pinChatMessage(ids.broadcasterId, ids.moderatorId, messageId, duration.seconds);
+    } catch (err) {
+      if (err instanceof HelixPinError && err.kind === "permission") return this.setPinProblem(err.message);
+      this.log.error("twitch pin failed", { message: redactError(err) });
+      throw err;
+    }
+    try {
+      await this.refreshTwitchPin();
+    } catch {
+      // The pin landed even if the read-back did not. Keep a local banner.
+      this.replaceTwitchPin({ pin: this.pinnedFromMessage(messageId, duration.seconds), canRead: true, canManage: true, reconnect: "" });
+    }
+    return this.twitchPin;
+  }
+
+  /**
+   * Unpin the current message as the signed-in moderator. The banner clears
+   * as soon as Twitch accepts the DELETE; a failed DELETE leaves it in place.
+   * The read-back then reflects a replacement pin or an empty room.
+   */
+  async unpinTwitchMessage(messageIdInput?: unknown): Promise<TwitchPinState> {
+    const messageId = typeof messageIdInput === "string" && messageIdInput.trim()
+      ? messageIdInput.trim()
+      : this.twitchPin.pin?.messageId ?? "";
+    if (!messageId) return this.twitchPin;
+    if (!pinnableTwitchMessageId(messageId)) throw new Error("That line has no Twitch message id to unpin.");
+    const auth = this.auth.state();
+    if (!auth.loggedIn || !auth.userId) return this.setPinProblem(PIN_LOGIN_TEXT);
+    if (!canManageTwitchPins(auth.scopes ?? [])) return this.setPinProblem(PIN_RECONNECT_TEXT);
+    if (!this.twitchOn()) throw new Error("Turn Twitch on to unpin messages.");
+    const ids = await this.modChannelIds();
+    if (!ids) return this.setPinProblem("Twitch chat is not connected yet.");
+    try {
+      await this.helix.unpinChatMessage(ids.broadcasterId, ids.moderatorId, messageId);
+    } catch (err) {
+      if (err instanceof HelixPinError && err.kind === "permission") return this.setPinProblem(err.message);
+      this.log.error("twitch unpin failed", { message: redactError(err) });
+      throw err;
+    }
+    this.replaceTwitchPin({ ...this.twitchPin, pin: null });
+    try {
+      await this.refreshTwitchPin();
+    } catch {
+      // Keep the cleared banner. The next connect read will correct it.
+    }
+    return this.twitchPin;
+  }
+
+  private setPinProblem(reason: string): TwitchPinState {
+    const auth = this.auth.state();
+    const next: TwitchPinState = {
+      pin: this.twitchPin.pin,
+      canRead: canReadTwitchPins(auth.scopes ?? []),
+      canManage: false,
+      reconnect: reason,
+    };
+    this.replaceTwitchPin(next);
+    return next;
+  }
+
+  private replaceTwitchPin(next: TwitchPinState): void {
+    this.twitchPin = next;
+    this.emit({ type: "twitch-pin", pin: next });
+  }
+
+  /** A best-effort banner when the pin succeeded but the read-back did not. */
+  private pinnedFromMessage(messageId: string, durationSeconds: number | null): PinnedChatMessage | null {
+    const message = this.bus.messages.find((item) => item.id === messageId && item.platform === "twitch");
+    if (!message) return null;
+    const auth = this.auth.state();
+    const now = new Date();
+    return {
+      messageId,
+      text: message.plainText,
+      authorId: message.authorId ?? "",
+      authorLogin: message.username,
+      authorName: message.displayName || message.username,
+      pinnedById: auth.userId ?? "",
+      pinnedByLogin: auth.login ?? "",
+      pinnedByName: auth.login ?? "",
+      startsAt: now.toISOString(),
+      endsAt: durationSeconds === null ? null : new Date(now.getTime() + durationSeconds * 1000).toISOString(),
+      updatedAt: now.toISOString(),
+    };
   }
 
   /**

@@ -649,6 +649,7 @@ export class RuntimeChat extends RuntimeCore {
       if (this.auth.prompt) this.auth.cancel();
       this.status = { ...this.status, twitch: { state: "idle", detail: "Twitch is off.", viewers: null } };
       this.emit({ type: "status", status: this.status });
+      void this.refreshTwitchPin().catch(() => undefined);
       this.pushLive({ type: "twitch-logout" });
     }
     if (youtube) {
