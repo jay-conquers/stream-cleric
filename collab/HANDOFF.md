@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-20 — Muse — Fly runbook: substrate guardrails added (own domain, env-only config, one provisioning seam)
+
+- What changed: `deploy/fly/README.md` gained a "Guardrails" section after the cost block, plus a pointer in step 3 (main commit `bf6b19d`). Docs only — no code changed, gates not applicable.
+- The guardrails: (1) the public URL is a custom domain under `streamcleric.com` from day one, never `*.fly.dev` — at migration only DNS moves, and the Twitch OAuth redirect never needs re-registering; (2) config stays env-only and state stays in the three volume files, with nothing Fly-specific in bot code (the `deploy/self-host/` docker-compose stack is the portability proof); (3) signup provisioning goes behind one internal function, so a substrate swap touches one seam; (4) per-user isolation survives any move — per-user containers, not a shared bot process.
+- Why: Jay is planning day-one hosted launches for both Stream Cleric and Cantrip Companions under Cantrip Labs and asked whether the eventual Fly → multi-tenant VPS migration would be difficult. The readiness check (2026-12-20) found the codebase's only Fly reference outside `deploy/fly/` is one test fixture string; per-user state is the three files; tokens are not machine-bound. Verdict: low-to-moderate difficulty, one-time platform work, incremental per user with rollback.
+- Don't undo: the fly.dev addresses in the steps are shorthand for the public URL — the Guardrails section governs at launch. The substrate trigger stands: re-run the Fly-vs-VPS decision at roughly $150/month combined infra spend, or when Companions' voice hosting has stood up the VPS tooling, whichever comes first.
+- What's next: nothing deployed; hosting setup waits on the LLC and then follows this runbook.
+
 ## 2026-12-19 — Muse — v0.36.0 released: Twitch pins (#246) + character-voice setup (#341/#387) + connection clarity (#388/#349) + wave-4 polish (#390/#389/#391/#397) + flake fixes (#379/#366)
 
 - Tag `v0.36.0` on main `0e1e4e6` (bump commit; the CHANGELOG entry covers the bundle). Release run 50500604734: gate / macos / appimage / windows / publish all green, no flakes. Assets: `StreamCleric-0.36.0.AppImage`, `StreamCleric-0.36.0-win-x64.exe`, `StreamCleric-0.36.0-mac-arm64.dmg`, `SHA256SUMS.txt`, `latest.yml`, `latest-linux.yml`.

@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse | docs/fly-runbook-guardrails | deploy/fly/README.md, collab/ | Adding substrate guardrails (own domain, env-only config, provisioning seam) per Jay's approval | 2026-12-20 |
