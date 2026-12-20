@@ -11,6 +11,17 @@ Expected cost, from [Fly's pricing page](https://fly.io/pricing/):
 - A dedicated IPv4 is **not** included and is not used. The `*.fly.dev` hostname is HTTPS already.
 - After a credit card is added, Fly's free plan includes **$5 of usage every month**. This one machine plus the 1 GB volume fits inside that $5 if they are the only Fly resources. Past $5, Fly bills the overage. Do not turn auto-stop on. A stopped machine drops the Twitch chat connection.
 
+## Guardrails: Fly is the launch substrate, not the permanent home
+
+Fly is where hosted Stream Cleric launches. The plan of record is to move to per-user containers on multi-tenant VPS hosting once combined Cantrip Labs infrastructure spend makes it worth it (roughly $150/month, or sooner if Cantrip Companions' voice hosting has already stood up the VPS tooling). That move is only cheap if these rules hold from the first deployment:
+
+- **The public URL is our own domain, never `*.fly.dev`.** Attach a custom domain under `streamcleric.com` to the Fly app and use that address everywhere this runbook uses the fly.dev address — `STREAMCLERIC_BOT_PUBLIC_URL`, the Twitch OAuth redirect, the portal links, and the Server URL in the desktop app. Fly is then invisible to users, mods, and Twitch: at migration only DNS moves, the URL and the registered redirect never change, and nobody has to log in again.
+- **Configuration stays env-only, and state stays in the three volume files** (`bot.json`, `bot-tokens.json`, `bot-secrets.json`). Nothing Fly-specific — no Fly env vars, no Fly APIs, no fly.dev names — goes into the bot's code. The bot must keep running unchanged under the `deploy/self-host/` docker-compose stack; that stack is the portability proof. (Checked 2026-12-20: the codebase's only Fly reference outside this folder is one test fixture string.)
+- **Provisioning goes through one seam.** When signup automation is built, creating a user's instance (machine, volume, secrets) happens behind a single internal function. A substrate swap then rewrites that one function instead of hunting Fly calls through the codebase.
+- **Per-user isolation survives the move.** One user's bot, files, and tokens stay separate from every other user's on any substrate; the VPS design is per-user containers, not one shared bot process.
+
+Follow the steps below with those rules in mind; where a step shows a fly.dev address, read it as the public URL.
+
 ## 1. Install flyctl
 
 On Arch Linux:
@@ -45,6 +56,8 @@ fly apps create stream-cleric --config deploy/fly/fly.toml
 ```
 
 `fly launch` would also create the app, but it asks questions and can deploy. Do not use it. `fly apps create` only reserves the name.
+
+Attach the custom domain from the Guardrails section before step 7; the fly.dev address is for testing only.
 
 ## 4. Create the volume
 
