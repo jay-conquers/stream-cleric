@@ -4,7 +4,7 @@
  * clamp changes there, this table must change with it.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   LENGTH_SCALE_MAX,
