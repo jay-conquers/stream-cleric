@@ -288,8 +288,8 @@ const answerText = fc.oneof(
 );
 
 describe("normalizeAskFile property tests", () => {
-  it("normalizeAskFile output re-normalizes to itself (idempotent)", () => {
-    fc.assert(
+  it("normalizeAskFile output re-normalizes to itself (idempotent)", async () => {
+    await fc.assert(
       fc.property(askFileInput, (raw) => {
         const first = normalizeAskFile(raw);
         if (first.status !== "ready") return;
@@ -298,9 +298,9 @@ describe("normalizeAskFile property tests", () => {
     );
   });
 
-  it("ask profile/persona clamped fields stay in range after normalization", () => {
+  it("ask profile/persona clamped fields stay in range after normalization", async () => {
     for (const { field, min, max, nullable } of PROFILE_CLAMPS) {
-      fc.assert(
+      await fc.assert(
         fc.property(outOfRangeValue(min, max), (value) => {
           const profile = readProfile({ [field]: value });
           expectWithinRange(profile[field as keyof AskProfile], min, max, `profile ${field} for input ${String(value)}`, nullable);
@@ -309,7 +309,7 @@ describe("normalizeAskFile property tests", () => {
     }
 
     for (const { field, min, max, nullable } of PERSONA_CLAMPS) {
-      fc.assert(
+      await fc.assert(
         fc.property(outOfRangeValue(min, max), (value) => {
           const persona = readPersona({ [field]: value });
           expectWithinRange(persona[field as keyof AskPersona], min, max, `persona ${field} for input ${String(value)}`, nullable);
@@ -317,7 +317,7 @@ describe("normalizeAskFile property tests", () => {
       );
     }
 
-    fc.assert(
+    await fc.assert(
       fc.property(outOfRangeValue(0, 1), (weight) => {
         const persona = readPersona({ variables: [{ key: "mood", weight, hint: "hint" }] });
         const variable = persona.variables[0];
@@ -328,7 +328,7 @@ describe("normalizeAskFile property tests", () => {
 
     // `nonNegative` has no upper clamp: only the floor and finiteness are promised.
     for (const field of ["cooldownMs", "userCooldownMs"] as const) {
-      fc.assert(
+      await fc.assert(
         fc.property(outOfRangeValue(0, 120_000), (value) => {
           const profile = readProfile({ [field]: value });
           const actual = profile[field];
@@ -339,8 +339,8 @@ describe("normalizeAskFile property tests", () => {
     }
   });
 
-  it("limitAnswerWords never returns more words than the limit", () => {
-    fc.assert(
+  it("limitAnswerWords never returns more words than the limit", async () => {
+    await fc.assert(
       fc.property(answerText, fc.integer({ min: 1, max: 200 }), (text, limit) => {
         const output = limitAnswerWords(text, limit);
         expect(wordCount(output), `limit ${limit}, text ${JSON.stringify(text)}, output ${JSON.stringify(output)}`).toBeLessThanOrEqual(limit);
@@ -348,8 +348,8 @@ describe("normalizeAskFile property tests", () => {
     );
   });
 
-  it("limitAnswerWords floors a zero or negative limit at one word", () => {
-    fc.assert(
+  it("limitAnswerWords floors a zero or negative limit at one word", async () => {
+    await fc.assert(
       fc.property(answerText, fc.integer({ min: -20, max: 0 }), (text, limit) => {
         const output = limitAnswerWords(text, limit);
         expect(wordCount(output), `limit ${limit}, text ${JSON.stringify(text)}, output ${JSON.stringify(output)}`).toBeLessThanOrEqual(1);
@@ -375,8 +375,8 @@ describe("planFallbackChat attribution property tests", () => {
     ),
   );
 
-  it("composes the persona attribution before the existing scrub and chat limit", () => {
-    fc.assert(
+  it("composes the persona attribution before the existing scrub and chat limit", async () => {
+    await fc.assert(
       fc.property(boundaryText, boundaryText, (rawName, rawAnswer) => {
         const profile: AskProfile = newAskProfile("ask");
         const result = planFallbackChat(profile, {
@@ -395,8 +395,8 @@ describe("planFallbackChat attribution property tests", () => {
     );
   });
 
-  it("keeps a streamer template ahead of the attribution default", () => {
-    fc.assert(
+  it("keeps a streamer template ahead of the attribution default", async () => {
+    await fc.assert(
       fc.property(boundaryText, boundaryText, (rawName, rawAnswer) => {
         const profile: AskProfile = { ...newAskProfile("ask"), chatTemplate: "{persona}: {answer}" };
         const result = planFallbackChat(profile, {
