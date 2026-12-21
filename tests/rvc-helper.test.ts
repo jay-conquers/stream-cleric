@@ -42,6 +42,47 @@ describe("character voice helper", () => {
     expect(wavDurationSec(Buffer.from("nope"))).toBeNull();
   });
 
+  it("spawns the helper with the normalized precision flag", async () => {
+    const dir = tempDir();
+    const voices = path.join(dir, "voices");
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(voices);
+    fs.mkdirSync(tmp);
+    const model = path.join(voices, "Name.pth");
+    fs.writeFileSync(model, "voice");
+    const input = path.join(tmp, "stream-cleric-rvc-in-1-2-3.wav");
+    fs.writeFileSync(input, pcmWav(1600, 16000));
+
+    let line = 0;
+    async function precisionArg(precision?: () => string): Promise<string> {
+      const spawned: string[][] = [];
+      const helper = new RvcHelper({
+        now: () => 5_000,
+        voicesDir: () => voices,
+        tmpDir: () => tmp,
+        ...(precision ? { precision } : {}),
+        open: (_command, args) => {
+          spawned.push(args);
+          return new Scripted("ok");
+        },
+      });
+      line += 1;
+      const output = path.join(tmp, `stream-cleric-rvc-out-1-2-${line}.wav`);
+      await expect(helper.convert(request(model, input, output, 0))).resolves.toMatchObject({ ok: true });
+      helper.close();
+      const args = spawned[0] ?? [];
+      return args[args.indexOf("--precision") + 1] ?? "";
+    }
+
+    // Only an exact "fp16" reaches the helper; fp32, garbage, and no callback are fp32.
+    expect(await precisionArg(() => "fp16")).toBe("fp16");
+    expect(await precisionArg(() => "fp32")).toBe("fp32");
+    expect(await precisionArg(() => "FP16")).toBe("fp32");
+    expect(await precisionArg(() => "half")).toBe("fp32");
+    expect(await precisionArg(() => "")).toBe("fp32");
+    expect(await precisionArg()).toBe("fp32");
+  });
+
   it("defaults MIOPEN_FIND_MODE to FAST when the environment leaves it unset", () => {
     const saved = process.env.MIOPEN_FIND_MODE;
     try {
@@ -1356,6 +1397,8 @@ describe("character voice helper", () => {
     expect(protocol.status, `${protocol.stdout}\n${protocol.stderr}`).toBe(0);
     const configs = spawnSync("python3", ["helper/rvc/tests/test_rmvpe_configs.py"], { encoding: "utf8" });
     expect(configs.status, `${configs.stdout}\n${configs.stderr}`).toBe(0);
+    const precision = spawnSync("python3", ["helper/rvc/tests/test_precision.py"], { encoding: "utf8" });
+    expect(precision.status, `${precision.stdout}\n${precision.stderr}`).toBe(0);
   });
 });
 

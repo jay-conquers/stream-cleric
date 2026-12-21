@@ -62,6 +62,8 @@ describe("character voice ids and settings", () => {
     expect(loaded.characterVoicesDir).toBe("");
     // Additive switch: a file written before it existed loads as enabled.
     expect(loaded.characterVoiceEngineEnabled).toBe(true);
+    // Additive precision: a file written before it existed loads as fp32.
+    expect(loaded.characterVoicePrecision).toBe("fp32");
     const saved = await saveTtsSettings(file, {
       ...loaded,
       characterVoice: "Folder/Name",
@@ -70,13 +72,17 @@ describe("character voice ids and settings", () => {
       characterDevice: "rocm",
       characterVoicesDir: "/voices",
       characterVoiceEngineEnabled: false,
+      characterVoicePrecision: "fp16",
     });
     expect(saved.characterVoice).toBe("Folder/Name");
     expect(saved.characterPitch).toBe(12);
     expect(saved.characterIndexRate).toBe(1);
     expect(saved.characterDevice).toBe("rocm");
     expect(saved.characterVoiceEngineEnabled).toBe(false);
+    expect(saved.characterVoicePrecision).toBe("fp16");
     expect(loadTtsSettings(file).characterVoiceEngineEnabled).toBe(false);
+    // The chosen precision survives a restart alongside the other fields.
+    expect(loadTtsSettings(file).characterVoicePrecision).toBe("fp16");
     expect(loadTtsSettings(file).piperBin).toBe("/opt/piper/piper");
     expect(normalizeCharacterVoiceId("../Name")).toBe("");
     expect(normalizeCharacterVoiceId("A/B/C")).toBe("");

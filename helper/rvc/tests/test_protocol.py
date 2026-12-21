@@ -751,9 +751,11 @@ def test_warmup_op(tmp_path: Path) -> None:
         torch_version = "0"
         devices = ["cpu"]
         report_device = "cpu"
+        effective_precision = "fp32"
 
-        def __init__(self, prefer: str) -> None:
+        def __init__(self, prefer: str, precision: str = "fp32") -> None:
             self.prefer = prefer
+            self.precision = precision
 
         def start(self) -> None:
             calls.append("start")
@@ -819,9 +821,11 @@ def test_evict_op(tmp_path: Path) -> None:
         torch_version = "0"
         devices = ["cpu"]
         report_device = "cpu"
+        effective_precision = "fp32"
 
-        def __init__(self, prefer: str) -> None:
+        def __init__(self, prefer: str, precision: str = "fp32") -> None:
             self.prefer = prefer
+            self.precision = precision
 
         def start(self) -> None:
             calls.append("start")

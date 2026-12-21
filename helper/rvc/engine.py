@@ -1,8 +1,9 @@
 """Thin adapter over the vendored inference code.
 
 Pitch is RMVPE only. HuBERT and RMVPE stay loaded for the life of the process.
-Voice models are an LRU of three. fp32 is used on every device until Phase 0
-measures a half-precision path. This module imports torch only inside start().
+Voice models are an LRU of three. Precision follows the stored setting: fp32 by
+default, fp16 only when asked and the helper landed on a CUDA or ROCm GPU, so
+CPU and MPS always run fp32. This module imports torch only inside start().
 """
 
 from __future__ import annotations
@@ -21,14 +22,22 @@ RMS_MIX = 0.25
 
 
 class _Runtime:
-    def __init__(self, device: str):
+    def __init__(self, device: str, is_half: bool = False):
         self.device = device
-        self.is_half = False
-        # fp32 window from the upstream device config.
-        self.x_pad = 1
-        self.x_query = 6
-        self.x_center = 38
-        self.x_max = 41
+        self.is_half = is_half
+        if is_half:
+            # Half-precision window from the upstream device config, the same
+            # one the #392 spike measured.
+            self.x_pad = 3
+            self.x_query = 10
+            self.x_center = 60
+            self.x_max = 65
+        else:
+            # fp32 window from the upstream device config.
+            self.x_pad = 1
+            self.x_query = 6
+            self.x_center = 38
+            self.x_max = 41
 
 
 class _Voice:
@@ -41,8 +50,10 @@ class _Voice:
 
 
 class RvcEngine:
-    def __init__(self, prefer: str):
+    def __init__(self, prefer: str, precision: str = "fp32"):
         self.prefer = prefer if prefer in {"auto", "cpu", "cuda", "rocm", "mps"} else "auto"
+        # Only the exact stored string asks for half precision.
+        self.precision = "fp16" if precision == "fp16" else "fp32"
         self.torch_version = ""
         self.torch_device = "cpu"
         self.report_device = "cpu"
@@ -100,7 +111,14 @@ class RvcEngine:
             raise RuntimeError("device missing")
         self.report_device = chosen
         self.torch_device = "cuda:0" if chosen.startswith("rocm") or chosen.startswith("cuda") else chosen
-        self._runtime = _Runtime(self.torch_device)
+        # Half precision needs both the request and the GPU device: CPU and
+        # MPS resolve to fp32 whatever the setting says.
+        self._runtime = _Runtime(self.torch_device, self.precision == "fp16" and self.torch_device == "cuda:0")
+
+    @property
+    def effective_precision(self) -> str:
+        """What actually loaded: fp16 only when the runtime window is half."""
+        return "fp16" if self._runtime.is_half else "fp32"
 
     def inspect(self, model: str, index: str) -> dict[str, Any]:
         try:
@@ -304,11 +322,11 @@ class RvcEngine:
                 ("v2", True): SynthesizerTrnMs768NSFsid,
                 ("v2", False): SynthesizerTrnMs768NSFsid_nono,
             }
-            net = classes[(described["version"], described["f0"])](*config, is_half=False)
+            net = classes[(described["version"], described["f0"])](*config, is_half=self._runtime.is_half)
             if hasattr(net, "enc_q"):
                 del net.enc_q
             net.load_state_dict(weight, strict=False)
-            net = net.float().eval().to(self.torch_device)
+            net = (net.half() if self._runtime.is_half else net.float()).eval().to(self.torch_device)
         except HelperError:
             raise
         except Exception as err:
@@ -331,7 +349,7 @@ class RvcEngine:
         from infer.hubert import load_hubert_model
 
         try:
-            self._hubert = load_hubert_model(self.torch_device, is_half=False)
+            self._hubert = load_hubert_model(self.torch_device, is_half=self._runtime.is_half)
         except FileNotFoundError as err:
             raise self._remember_hubert_failure(key, identity, BaseModelsMissing()) from err
         except HelperError as err:

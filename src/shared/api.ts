@@ -314,6 +314,7 @@ export interface StreamClericApi {
     characterDevice?: BuiltinTtsSettings["characterDevice"];
     characterVoicesDir?: string;
     characterVoiceEngineEnabled?: boolean;
+    characterVoicePrecision?: BuiltinTtsSettings["characterVoicePrecision"];
   }): Promise<TtsPanel>;
   botState(): Promise<BotSnapshot>;
   botLogin(): Promise<BotSnapshot>;
