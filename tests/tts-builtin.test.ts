@@ -103,6 +103,34 @@ describe("character voice engine switch", () => {
   });
 });
 
+describe("character voice precision", () => {
+  it("defaults to fp32 and only an exact stored fp16 asks for half precision", () => {
+    expect(DEFAULT_BUILTIN_TTS.characterVoicePrecision).toBe("fp32");
+    expect(normalizeBuiltinTts({}).characterVoicePrecision).toBe("fp32");
+    expect(normalizeBuiltinTts({ characterVoicePrecision: "fp16" }).characterVoicePrecision).toBe("fp16");
+    expect(normalizeBuiltinTts({ characterVoicePrecision: "fp32" }).characterVoicePrecision).toBe("fp32");
+    // Garbage never reaches the helper as fp16.
+    expect(normalizeBuiltinTts({ characterVoicePrecision: "FP16" }).characterVoicePrecision).toBe("fp32");
+    expect(normalizeBuiltinTts({ characterVoicePrecision: " fp16" }).characterVoicePrecision).toBe("fp32");
+    expect(normalizeBuiltinTts({ characterVoicePrecision: "half" }).characterVoicePrecision).toBe("fp32");
+    expect(normalizeBuiltinTts({ characterVoicePrecision: 16 }).characterVoicePrecision).toBe("fp32");
+    expect(normalizeBuiltinTts({ characterVoicePrecision: true }).characterVoicePrecision).toBe("fp32");
+    expect(normalizeBuiltinTts({ characterVoicePrecision: null }).characterVoicePrecision).toBe("fp32");
+  });
+
+  it("writes the precision only when the form touched it", () => {
+    expect(ttsSavePatch({ mode: "builtin", characterVoicePrecision: "fp16" }, ["characterVoicePrecision"])).toEqual({
+      mode: "builtin",
+      characterVoicePrecision: "fp16",
+    });
+    expect(ttsSavePatch({ mode: "builtin", characterVoicePrecision: "fp16" }, [])).toEqual({ mode: "builtin" });
+    expect(ttsSavePatch({ mode: "builtin", characterVoicePrecision: "fp32" }, ["characterVoicePrecision", "characterPitch"])).toEqual({
+      mode: "builtin",
+      characterVoicePrecision: "fp32",
+    });
+  });
+});
+
 describe("character length scale", () => {
   it("round-trips the Speech character scale and loads a missing one as null", () => {
     expect(DEFAULT_BUILTIN_TTS.characterLengthScale).toBeNull();

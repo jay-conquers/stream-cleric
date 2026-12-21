@@ -134,6 +134,7 @@ export class ChatOverlayEngine {
       engineRoot: path.join(electronUserDataDir(), "tts", "rvc"),
       voicesDir: () => this.voices.folder(),
       device: () => this.characterDevice(),
+      precision: () => this.speech.read().characterVoicePrecision,
     });
     this.characterService = new CharacterVoiceService(this.voices, this.characterHelper);
     this.speech = new BuiltinSpeech(path.dirname(ctx.settings.file), {
@@ -923,6 +924,11 @@ export class ChatOverlayEngine {
       await this.speech.save(speechPatch);
       if (speechPatch.characterVoiceEngineEnabled === false) {
         // The switch is the kill switch: free the graphics card now.
+        this.characterHelper.close();
+      }
+      if ("characterVoicePrecision" in speechPatch) {
+        // Precision is chosen when the models load, so the next conversion
+        // spawns a helper with the new flag. There is no mid-line swap.
         this.characterHelper.close();
       }
       if ("characterVoice" in speechPatch || "characterVoiceEngineEnabled" in speechPatch) {

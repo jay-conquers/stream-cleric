@@ -14,7 +14,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
 import path from "node:path";
-import { normalizeCharacterDevice, normalizeCharacterIndexRate, normalizeCharacterPitch } from "../../shared/character-voice";
+import { normalizeCharacterDevice, normalizeCharacterIndexRate, normalizeCharacterPitch, normalizeCharacterPrecision } from "../../shared/character-voice";
 import { readInstalledRvc, rvcRuntimeRoot } from "./rvc-installed";
 
 /** After five minutes with no character-voice line, the helper unloads everything and stops. */
@@ -110,6 +110,8 @@ export interface RvcHelperOptions {
   engineRoot?: string;
   script?: string;
   device?: () => string;
+  /** The stored characterVoicePrecision. Only "fp16" reaches the helper. */
+  precision?: () => string;
   voicesDir?: () => string;
   tmpDir?: () => string;
   hubertDir?: () => string;
@@ -736,7 +738,7 @@ export class RvcHelper {
     const installed = this.options.command ? null : readInstalledRvc(this.options.engineRoot ?? rvcRuntimeRoot());
     const command = this.options.command ?? installed?.python ?? process.env.STREAM_CLERIC_RVC_PYTHON ?? "python3";
     const script = this.options.script ?? rvcHelperScript();
-    const args = [script, "--parent-pid", String(process.pid), "--device", normalizeCharacterDevice(this.device()), "--voices", this.voicesDir(), "--tmp", this.tmpDir()];
+    const args = [script, "--parent-pid", String(process.pid), "--device", normalizeCharacterDevice(this.device()), "--precision", normalizeCharacterPrecision(this.precision()), "--voices", this.voicesDir(), "--tmp", this.tmpDir()];
     const hubert = this.hubertDir(installed?.hubert ?? "");
     const rmvpe = this.rmvpePath(installed?.rmvpe ?? "");
     if (hubert) args.push("--hubert", hubert);
@@ -813,6 +815,10 @@ export class RvcHelper {
 
   private device(): string {
     return this.options.device?.() ?? "auto";
+  }
+
+  private precision(): string {
+    return this.options.precision?.() ?? "fp32";
   }
 
   private voicesDir(): string {

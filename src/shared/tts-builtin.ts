@@ -4,9 +4,11 @@ import {
   normalizeCharacterDevice,
   normalizeCharacterIndexRate,
   normalizeCharacterPitch,
+  normalizeCharacterPrecision,
   normalizeCharacterVoiceId,
   normalizeCharacterVoicesDir,
   type CharacterDevice,
+  type CharacterPrecision,
 } from "./character-voice";
 import { fontIdOf } from "./font-file";
 import { clampInt } from "./values";
@@ -154,6 +156,11 @@ export interface BuiltinTtsSettings {
   characterVoicesDir: string;
   /** On by default. Off stops the helper and sends character-voiced Ask answers to chat text. */
   characterVoiceEngineEnabled: boolean;
+  /**
+   * fp32 by default. fp16 asks the helper for half precision, which only a
+   * CUDA or ROCm helper can use; CPU and MPS run fp32 whatever this says.
+   */
+  characterVoicePrecision: CharacterPrecision;
 }
 
 export interface PlatformFlags {
@@ -299,6 +306,7 @@ export const DEFAULT_BUILTIN_TTS: BuiltinTtsSettings = {
   characterDevice: "auto",
   characterVoicesDir: "",
   characterVoiceEngineEnabled: true,
+  characterVoicePrecision: "fp32",
 };
 
 export function normalizeBuiltinTts(value: unknown): BuiltinTtsSettings {
@@ -396,6 +404,8 @@ export function normalizeBuiltinTts(value: unknown): BuiltinTtsSettings {
     characterVoicesDir: normalizeCharacterVoicesDir(row.characterVoicesDir),
     // Additive field: only an explicit stored false disables the engine.
     characterVoiceEngineEnabled: row.characterVoiceEngineEnabled !== false,
+    // Additive field: only an exact "fp16" is half precision; anything else is fp32.
+    characterVoicePrecision: normalizeCharacterPrecision(row.characterVoicePrecision),
   };
 }
 
@@ -935,6 +945,7 @@ const TTS_TOUCH_KEYS = new Set<string>([
   "characterDevice",
   "characterVoicesDir",
   "characterVoiceEngineEnabled",
+  "characterVoicePrecision",
 ]);
 
 export function ttsSavePatch(form: Partial<BuiltinTtsSettings>, edited: readonly string[]): Partial<BuiltinTtsSettings> {

@@ -79,6 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--parent-pid", type=int, default=0)
     parser.add_argument("--device", default="auto")
+    parser.add_argument("--precision", default="fp32")
     parser.add_argument("--voices", default="")
     parser.add_argument("--tmp", default="")
     parser.add_argument("--hubert", default="")
@@ -94,19 +95,21 @@ def main(argv: list[str] | None = None) -> int:
     torch_version = ""
     devices = ["cpu"]
     device = "cpu"
+    precision = "fp32"
     if not args.protocol_only:
         try:
             from engine import RvcEngine
 
-            engine = RvcEngine(args.device)
+            engine = RvcEngine(args.device, args.precision)
             engine.start()
             torch_version = engine.torch_version
             devices = list(engine.devices)
             device = engine.report_device
+            precision = engine.effective_precision
         except Exception:
             sys.stderr.write("engine did not start\n")
             return 1
-    _reply({"event": "ready", "proto": 1, "python": platform.python_version(), "torch": torch_version, "devices": devices, "device": device})
+    _reply({"event": "ready", "proto": 1, "python": platform.python_version(), "torch": torch_version, "devices": devices, "device": device, "precision": precision})
     while True:
         line = sys.stdin.readline(MAX_LINE_CHARS + 2)
         if line == "":

@@ -38,6 +38,9 @@ const SEGMENT = /^[A-Za-z0-9._ -]{1,80}$/;
 
 export type CharacterDevice = "auto" | "cpu" | "cuda" | "rocm" | "mps";
 
+/** fp32 is the default. fp16 only applies to a CUDA/ROCm helper. */
+export type CharacterPrecision = "fp32" | "fp16";
+
 export type CharacterVoiceStatus = "ready" | "needs-setup" | "unsafe" | "unsupported" | "index-ignored" | "missing";
 
 export type CharacterRuntimePhase = "idle" | "downloading" | "checking" | "extracting" | "installing" | "ready" | "error";
@@ -221,6 +224,25 @@ export function normalizeCharacterIndexRate(value: unknown): number {
 export function normalizeCharacterDevice(value: unknown): CharacterDevice {
   if (value === "cpu" || value === "cuda" || value === "rocm" || value === "mps") return value;
   return "auto";
+}
+
+/** Only the exact stored string "fp16" asks for half precision; anything else is the fp32 default. */
+export function normalizeCharacterPrecision(value: unknown): CharacterPrecision {
+  return value === "fp16" ? "fp16" : "fp32";
+}
+
+/** The note beside the precision control when this computer cannot run fp16. */
+export const CHARACTER_PRECISION_CPU_NOTE = "fp16 needs a CUDA or ROCm graphics card. Elsewhere the voice engine runs fp32.";
+
+/**
+ * Whether the saved device choice and the engine's chosen device can run fp16.
+ * fp16 needs a CUDA or ROCm GPU; a CPU or MPS helper always runs fp32. An
+ * unknown device (empty) is not treated as CPU: the helper's ready reply
+ * reports the precision that actually loaded.
+ */
+export function characterPrecisionAvailable(preference: CharacterDevice, runtimeDevice: string): boolean {
+  if (preference === "cpu") return false;
+  return runtimeDevice !== "cpu" && runtimeDevice !== "mps";
 }
 
 export function normalizeCharacterVoicesDir(value: unknown): string {

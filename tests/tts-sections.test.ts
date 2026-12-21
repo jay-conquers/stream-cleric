@@ -7,6 +7,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
+import { CHARACTER_PRECISION_CPU_NOTE } from "../src/shared/character-voice";
 import type { TtsPanel } from "../src/shared/tts";
 import { TtsView } from "../src/renderer/components/TtsView";
 
@@ -43,12 +44,12 @@ describe("Speech page sections", () => {
     host = null;
   });
 
-  async function render(): Promise<HTMLDivElement> {
+  async function render(view: TtsPanel = panel()): Promise<HTMLDivElement> {
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
     await act(async () => {
-      root?.render(createElement(TtsView, { panel: panel() }));
+      root?.render(createElement(TtsView, { panel: view }));
     });
     return host;
   }
@@ -72,6 +73,34 @@ describe("Speech page sections", () => {
       expect(details?.open, id).toBe(false);
       expect(details?.querySelector("summary")?.textContent, id).toBe(summary);
     }
+  });
+
+  it("shows the precision control with both options and the CPU gating note", async () => {
+    // The fixture's runtime reports a CPU device, so fp16 cannot apply here.
+    const page = await render();
+    const precision = page.querySelector<HTMLSelectElement>("[data-testid='character-precision']");
+    expect(precision).not.toBeNull();
+    expect(precision?.disabled).toBe(true);
+    expect([...(precision?.options ?? [])].map((option) => option.value)).toEqual(["fp32", "fp16"]);
+    expect([...(precision?.options ?? [])].map((option) => option.textContent)).toEqual([
+      "fp32 (best fidelity)",
+      "fp16 (less VRAM, for GPU-heavy games)",
+    ]);
+    const note = page.querySelector("[data-testid='character-precision-cpu-note']");
+    expect(note?.textContent).toBe(CHARACTER_PRECISION_CPU_NOTE);
+    expect(CHARACTER_PRECISION_CPU_NOTE).toContain("CUDA or ROCm");
+    expect(CHARACTER_PRECISION_CPU_NOTE).toContain("runs fp32");
+  });
+
+  it("enables the precision control on a CUDA or ROCm machine", async () => {
+    const gpu = panel();
+    gpu.builtin = { ...gpu.builtin, characterDevice: "cuda", characterVoicePrecision: "fp16" };
+    gpu.characters = { ...gpu.characters, runtime: { ...gpu.characters.runtime, device: "cuda" } };
+    const page = await render(gpu);
+    const precision = page.querySelector<HTMLSelectElement>("[data-testid='character-precision']");
+    expect(precision?.disabled).toBe(false);
+    expect(precision?.value).toBe("fp16");
+    expect(page.querySelector("[data-testid='character-precision-cpu-note']")).toBeNull();
   });
 
   it("boxes the character-voice block as a sub-panel inside its section", async () => {

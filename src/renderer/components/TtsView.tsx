@@ -7,7 +7,7 @@ import { SliderField } from "./SliderField";
 import { brand } from "../../shared/brand";
 import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
-import { CHARACTER_GPU_NOTE, CHARACTER_RIGHTS_NOTE, EMPTY_CHARACTER_VOICES, characterSetupBlocker } from "../../shared/character-voice";
+import { CHARACTER_GPU_NOTE, CHARACTER_PRECISION_CPU_NOTE, CHARACTER_RIGHTS_NOTE, EMPTY_CHARACTER_VOICES, characterPrecisionAvailable, characterSetupBlocker } from "../../shared/character-voice";
 import { CharacterVoicePicker, characterEngineReady } from "./CharacterVoicePicker";
 import { RVC_BASE_MODELS, RVC_BASE_MODELS_MANUAL_NOTE, formatByteCount, rvcBaseModelLayouts, rvcBaseModelsBytes } from "../../shared/rvc-release";
 import { DEFAULT_BUILTIN_TTS, ttsSavePatch } from "../../shared/tts-builtin";
@@ -727,6 +727,7 @@ function CharacterVoiceList({
   const baseReady = runtime?.baseModels === "ready";
   const baseChecks = runtime?.baseChecks ?? [];
   const blocker = characterSetupBlocker(runtime);
+  const precisionAvailable = characterPrecisionAvailable(panel.builtin.characterDevice, runtime?.device ?? "");
   const planBytes = (runtime?.plan ?? []).reduce((sum, row) => sum + row.bytes, 0);
   const sizeText = planBytes > 0
     ? `This computer downloads ${formatByteCount(planBytes)} of engine files: Python, PyTorch, and the pinned packages. The installed folder is larger than the download.`
@@ -764,6 +765,22 @@ function CharacterVoiceList({
         Character voice engine
       </CheckRow>
       <p className="form-note" data-testid="character-gpu-note">{CHARACTER_GPU_NOTE}</p>
+      <label>
+        Precision
+        <select
+          data-testid="character-precision"
+          value={panel.builtin.characterVoicePrecision}
+          disabled={busy || !precisionAvailable}
+          onChange={(event) => {
+            const characterVoicePrecision = event.target.value === "fp16" ? "fp16" : "fp32";
+            void run(() => api()!.saveTtsSettings({ characterVoicePrecision }));
+          }}
+        >
+          <option value="fp32">fp32 (best fidelity)</option>
+          <option value="fp16">fp16 (less VRAM, for GPU-heavy games)</option>
+        </select>
+      </label>
+      {precisionAvailable ? null : <p className="form-note" data-testid="character-precision-cpu-note">{CHARACTER_PRECISION_CPU_NOTE}</p>}
       {runtime?.unavailable ? <p className="form-note">{runtime.unavailable}</p> : (
         <>
           <details className="more-disclosure" data-testid="character-runtime-setup" open={!ready} ref={setupRef}>

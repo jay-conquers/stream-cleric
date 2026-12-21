@@ -10,6 +10,7 @@ import {
   LENGTH_SCALE_MAX,
   LENGTH_SCALE_MIN,
   normalizeBuiltinTts,
+  ttsSavePatch,
   type BuiltinTtsSettings,
 } from "../src/shared/tts-builtin";
 
@@ -177,6 +178,7 @@ const ttsRecord = fc.record(
     characterIndexRate: wildNumber,
     characterDevice: fc.constantFrom("auto", "cpu", "cuda", "rocm", "mps", "gpu", 0),
     characterVoicesDir: wildString,
+    characterVoicePrecision: fc.constantFrom("fp32", "fp16", "FP16", " fp16", "", 0, null, true),
   },
   { requiredKeys: [] },
 );
@@ -282,6 +284,19 @@ describe("normalizeBuiltinTts property tests", () => {
           expect(() => normalizeBuiltinTts(input)).not.toThrow();
         },
       ),
+    );
+  });
+
+  it("round-trips characterVoicePrecision without disturbing other fields", () => {
+    fc.assert(
+      fc.property(ttsRecord, fc.constantFrom("fp16" as const, "fp32" as const), (record, chosen) => {
+        const loaded = normalizeBuiltinTts(record);
+        const patch = ttsSavePatch({ ...loaded, characterVoicePrecision: chosen }, ["characterVoicePrecision"]);
+        expect(patch.characterVoicePrecision).toBe(chosen);
+        const saved = normalizeBuiltinTts({ ...loaded, ...patch });
+        expect(saved.characterVoicePrecision).toBe(chosen);
+        expect({ ...saved, characterVoicePrecision: loaded.characterVoicePrecision }).toEqual(loaded);
+      }),
     );
   });
 
