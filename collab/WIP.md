@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse (wave 399-fp16) | feat/399-fp16-toggle | Speech settings + RVC helper: src/shared/tts-builtin.ts, src/main/tts/rvc-helper.ts, src/main/stages/chat.ts, src/renderer/components/TtsView.tsx, helper/rvc/ | Issue #399 fp32/fp16 precision toggle (OpenCode build, Muse coordinating) | 2026-12-21 |
