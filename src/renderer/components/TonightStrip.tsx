@@ -8,6 +8,7 @@ import type { HypeTrainView } from "../../shared/hype-train";
 import type { ConnectionStatus, StreamInfo } from "../../shared/types";
 import { api } from "../api";
 import { CheckRow } from "./CheckRow";
+import { CharacterEngineSwitch } from "./CharacterVoicePicker";
 
 /**
  * The dashboard's tonight strip: how long the stream has been up, who is
@@ -112,15 +113,13 @@ export function TonightStrip({
         <CheckRow id="tonight-all-alerts" checked={alertsOn} disabled={!eventAlerts || alertsBusy} onChange={toggleAlerts}>
           All alerts
         </CheckRow>
-        <CheckRow
+        <CharacterEngineSwitch
           id="tonight-character-engine"
           testId="tonight-character-engine"
           checked={characterEngineOn === true}
           disabled={characterEngineOn === undefined || characterEngineBusy === true || !onToggleCharacterEngine}
-          onChange={(on) => onToggleCharacterEngine?.(on)}
-        >
-          Character voice engine
-        </CheckRow>
+          onToggle={(on) => onToggleCharacterEngine?.(on)}
+        />
         {actions?.paused && actions.enabled !== true ? <span className="form-note">Actions paused after too many in one minute.</span> : null}
         {alertsError ? (
           <span className="form-note error" role="alert">
