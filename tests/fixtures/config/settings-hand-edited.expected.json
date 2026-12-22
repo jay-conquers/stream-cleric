@@ -68,5 +68,9 @@
       "quick-poll"
     ],
     "hidden": []
+  },
+  "highlights": {
+    "sourceFolder": "",
+    "whisperModel": "small"
   }
 }

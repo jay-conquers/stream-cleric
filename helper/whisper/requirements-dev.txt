@@ -1,0 +1,4 @@
+# Transcription helper — protocol and test dependencies only. The runtime
+# packages (faster-whisper, CTranslate2) are pinned in src/shared/whisper-release.ts
+# and installed into the app data dir by the helper, never here.
+pytest

@@ -1,0 +1,437 @@
+/**
+ * One Python helper for transcription, mirroring the RVC helper's shape.
+ *
+ * It speaks JSON lines on stdin/stdout. The process starts on the first
+ * transcription, downloads the whisper model into the app data dir on first
+ * use, and stays warm for later runs. Model-download and audio failures are
+ * typed. The module imports no Electron, so a later headless seam can reuse it.
+ */
+
+import { type ChildProcess, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { electronUserDataDir } from "../../shared/paths";
+import type { ShortlistSegment, ShortlistWord } from "../../shared/highlights-shortlist";
+import { isWhisperModel } from "../../shared/whisper-release";
+
+export const WHISPER_PROTO = 1;
+/** One protocol line may not pass this. A helper that sends more is flooding, not answering. */
+export const WHISPER_MAX_LINE_BYTES = 1024 * 1024;
+/** Ready-line wait. A cold start may pull the model, so this is generous. */
+export const WHISPER_START_MS = 120_000;
+export const WHISPER_STDERR_TAIL_BYTES = 8 * 1024;
+
+export type WhisperCode = "model" | "audio" | "internal" | "protocol" | "unsafe" | "busy";
+
+export interface WhisperFailure {
+  ok: false;
+  code: WhisperCode;
+  message: string;
+}
+
+export interface WhisperTranscribed {
+  ok: true;
+  segments: ShortlistSegment[];
+}
+
+export interface WhisperProgress {
+  phase: "model" | "transcribe";
+}
+
+export interface WhisperSession {
+  write(line: string): void;
+  read(timeoutMs: number): Promise<string | null>;
+  readonly exited: boolean;
+  readonly logs: readonly string[];
+  readonly pid: number | null;
+  readonly protocolError?: WhisperFailure | null;
+  close(): void;
+}
+
+export type WhisperSessionOpener = (command: string, args: string[], env: NodeJS.ProcessEnv) => WhisperSession | null;
+
+export interface WhisperHelperOptions {
+  open?: WhisperSessionOpener;
+  now?: () => number;
+  startMs?: number;
+  command?: string;
+  script?: string;
+  /** Model download root under the app data dir. Empty uses `whisperModelsRoot()`. */
+  downloadRoot?: string;
+}
+
+export function whisperModelsRoot(): string {
+  return path.join(electronUserDataDir(), "whisper");
+}
+
+const FIXED: Record<WhisperCode, string> = {
+  model: "The transcription model could not be downloaded. Check the connection and try again.",
+  audio: "That recording could not be transcribed.",
+  internal: "Transcription failed.",
+  protocol: "The transcription helper sent a reply that was too long.",
+  unsafe: "Unsafe or unsupported file.",
+  busy: "Transcription is busy.",
+};
+
+const CODES = new Set<WhisperCode>(["model", "audio", "internal", "protocol", "unsafe", "busy"]);
+
+export class WhisperHelper {
+  private readonly open: WhisperSessionOpener;
+  private readonly now: () => number;
+  private readonly startMs: number;
+  private slot: WhisperSession | null = null;
+  private chain: Promise<unknown> = Promise.resolve();
+  private seq = 1;
+  private closeGen = 0;
+
+  constructor(options: WhisperHelperOptions = {}) {
+    this.open = options.open ?? openWhisperProcess;
+    this.now = options.now ?? (() => Date.now());
+    this.startMs = options.startMs ?? WHISPER_START_MS;
+    this.options = options;
+  }
+
+  private readonly options: WhisperHelperOptions;
+
+  running(): boolean {
+    return this.slot != null && !this.slot.exited;
+  }
+
+  transcribe(input: { audio: string; model: string }, onProgress?: (progress: WhisperProgress) => void, signal?: AbortSignal): Promise<WhisperTranscribed | WhisperFailure> {
+    if (!isWhisperModel(input.model)) return Promise.resolve(failure("internal"));
+    const gen = this.closeGen;
+    const run = this.chain.then(() => this.perform(input, onProgress, gen, signal));
+    this.chain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  close(): void {
+    this.closeGen += 1;
+    this.drop();
+  }
+
+  private async perform(input: { audio: string; model: string }, onProgress: ((progress: WhisperProgress) => void) | undefined, gen: number, signal: AbortSignal | undefined): Promise<WhisperTranscribed | WhisperFailure> {
+    if (gen !== this.closeGen || signal?.aborted) return failure("internal");
+    const slot = await this.acquire(gen);
+    if (!slot) return failure("internal");
+    if (signal?.aborted) {
+      this.drop();
+      return failure("internal");
+    }
+    const id = this.seq;
+    this.seq += 1;
+    slot.write(`${JSON.stringify({ id, op: "transcribe", audio: input.audio, model: input.model })}\n`);
+    // The protocol has no cancel message, so an abort closes the helper for
+    // this request (mirroring the RVC helper's close semantics): the process
+    // is killed and the next request respawns a fresh session.
+    const onAbort = () => this.drop();
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      for (;;) {
+        if (signal?.aborted) {
+          this.drop();
+          return failure("internal");
+        }
+        const line = await slot.read(this.startMs);
+        if (line == null) {
+          const fatal = slot.protocolError ?? null;
+          const dead = slot.exited;
+          this.drop();
+          if (fatal) return fatal;
+          if (!dead) return failure("internal");
+          return failure("internal");
+        }
+        const parsed = parseReply(line, id);
+        if (parsed === null) continue; // not ours yet (e.g. a late ready line)
+        if (parsed.kind === "progress") {
+          onProgress?.(parsed.progress);
+          continue;
+        }
+        return parsed.result;
+      }
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  private async acquire(gen: number): Promise<WhisperSession | null> {
+    if (gen !== this.closeGen) return null;
+    if (this.slot && !this.slot.exited) return this.slot;
+    this.drop();
+    const session = this.spawn();
+    if (!session) return null;
+    const ready = await waitReady(session, this.now, this.startMs);
+    if (!ready) {
+      session.close();
+      return null;
+    }
+    this.slot = session;
+    return session;
+  }
+
+  private spawn(): WhisperSession | null {
+    const command = this.options.command ?? process.env.STREAM_CLERIC_WHISPER_PYTHON ?? "python3";
+    const script = this.options.script ?? whisperHelperScript();
+    const args = [script, "--parent-pid", String(process.pid), "--download-root", this.downloadRoot()];
+    try {
+      return this.open(command, args, helperEnv());
+    } catch {
+      return null;
+    }
+  }
+
+  private downloadRoot(): string {
+    return this.options.downloadRoot ?? whisperModelsRoot();
+  }
+
+  private drop(): void {
+    if (!this.slot) return;
+    this.slot.close();
+    this.slot = null;
+  }
+}
+
+type Reply = { kind: "progress"; progress: WhisperProgress } | { kind: "result"; result: WhisperTranscribed | WhisperFailure };
+
+function parseReply(line: string, id: number): Reply | null {
+  let msg: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(line);
+    if (!parsed || typeof parsed !== "object") return null;
+    msg = parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (msg.id !== id) return null;
+  if (msg.event === "progress") {
+    const phase = msg.phase === "model" || msg.phase === "transcribe" ? msg.phase : "transcribe";
+    return { kind: "progress", progress: { phase } };
+  }
+  if (msg.ok === false) return { kind: "result", result: failure(codeOf(msg.code), typeof msg.message === "string" ? msg.message : undefined) };
+  if (msg.ok !== true) return null;
+  const segments = parseSegments(msg.segments);
+  if (!segments) return null;
+  return { kind: "result", result: { ok: true, segments } };
+}
+
+function parseSegments(value: unknown): ShortlistSegment[] | null {
+  if (!Array.isArray(value)) return null;
+  const segments: ShortlistSegment[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    const row = item as Record<string, unknown>;
+    if (typeof row.start !== "number" || typeof row.end !== "number" || typeof row.text !== "string") return null;
+    const words: ShortlistWord[] = [];
+    if (row.words !== undefined) {
+      if (!Array.isArray(row.words)) return null;
+      for (const word of row.words) {
+        if (!word || typeof word !== "object" || Array.isArray(word)) return null;
+        const w = word as Record<string, unknown>;
+        if (typeof w.start !== "number" || typeof w.end !== "number" || typeof w.word !== "string") return null;
+        words.push({ start: w.start, end: w.end, word: w.word });
+      }
+    }
+    segments.push({ start: row.start, end: row.end, text: row.text, words });
+  }
+  return segments;
+}
+
+function codeOf(value: unknown): WhisperCode {
+  return typeof value === "string" && CODES.has(value as WhisperCode) ? (value as WhisperCode) : "internal";
+}
+
+function failure(code: WhisperCode, message?: string): WhisperFailure {
+  return { ok: false, code, message: publicMessage(code, message) };
+}
+
+function publicMessage(code: WhisperCode, message: string | undefined): string {
+  const fallback = FIXED[code];
+  if (!message) return fallback;
+  const text = message.trim();
+  if (!text || text.length > 160 || /[\\/]/.test(text) || text.includes("\0")) return fallback;
+  return text;
+}
+
+export function whisperHelperScript(): string {
+  const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath ?? "";
+  if (resources) {
+    const packaged = path.join(resources, "whisper", "whisper_helper.py");
+    try {
+      if (fs.existsSync(packaged)) return packaged;
+    } catch {
+      // The resources directory is unreadable. The checkout path is next.
+    }
+  }
+  const here = helperHere();
+  const candidates = [path.resolve(here, "../../../helper/whisper/whisper_helper.py"), path.resolve(here, "../../helper/whisper/whisper_helper.py")];
+  return candidates.find((file) => fs.existsSync(file)) ?? candidates[0] ?? "";
+}
+
+export function openWhisperProcess(command: string, args: string[], env: NodeJS.ProcessEnv): WhisperSession | null {
+  let child: ChildProcess;
+  try {
+    child = spawn(command, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+      detached: true,
+      env,
+    });
+  } catch {
+    return null;
+  }
+  let buffer = "";
+  const waiters: Array<(line: string | null) => void> = [];
+  const lines: string[] = [];
+  const logs: string[] = [];
+  let exited = false;
+  let stderr = "";
+  let protocolError: WhisperFailure | null = null;
+  const push = (line: string) => {
+    if (protocolError) return;
+    const waiter = waiters.shift();
+    if (waiter) {
+      waiter(line);
+      return;
+    }
+    lines.push(line);
+  };
+  const flush = () => {
+    let index = buffer.indexOf("\n");
+    while (index >= 0) {
+      const line = buffer.slice(0, index).replace(/\r$/, "");
+      buffer = buffer.slice(index + 1);
+      if (exceedsLineCap(line)) {
+        overflow();
+        return;
+      }
+      push(line);
+      if (protocolError) return;
+      index = buffer.indexOf("\n");
+    }
+    if (exceedsLineCap(buffer)) overflow();
+  };
+  const overflow = () => {
+    if (protocolError) return;
+    protocolError = failure("protocol");
+    killChild(child);
+    fail();
+  };
+  child.stdout?.on("data", (chunk: Buffer) => {
+    buffer += chunk.toString("utf8");
+    flush();
+  });
+  child.stderr?.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString("utf8");
+    let index = stderr.indexOf("\n");
+    while (index >= 0) {
+      const line = stderr.slice(0, index).replace(/\r$/, "");
+      logs.push(line.length > WHISPER_STDERR_TAIL_BYTES ? line.slice(-WHISPER_STDERR_TAIL_BYTES) : line);
+      if (logs.length > 40) logs.shift();
+      stderr = stderr.slice(index + 1);
+      index = stderr.indexOf("\n");
+    }
+    if (stderr.length > WHISPER_STDERR_TAIL_BYTES) stderr = stderr.slice(-WHISPER_STDERR_TAIL_BYTES);
+  });
+  const fail = () => {
+    if (exited) return;
+    exited = true;
+    flush();
+    for (const waiter of waiters.splice(0)) waiter(null);
+  };
+  child.on("error", fail);
+  child.on("close", fail);
+  return {
+    pid: child.pid ?? null,
+    get exited() {
+      return exited;
+    },
+    get protocolError() {
+      return protocolError;
+    },
+    logs,
+    write(line: string) {
+      if (exited) return;
+      child.stdin?.write(line);
+    },
+    read(timeoutMs: number) {
+      if (lines.length > 0) return Promise.resolve(lines.shift() ?? null);
+      if (exited) return Promise.resolve(null);
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          const at = waiters.indexOf(finish);
+          if (at >= 0) waiters.splice(at, 1);
+          resolve(null);
+        }, Math.max(1, timeoutMs));
+        const finish = (line: string | null) => {
+          clearTimeout(timer);
+          resolve(line);
+        };
+        waiters.push(finish);
+      });
+    },
+    close() {
+      killChild(child);
+      fail();
+    },
+  };
+}
+
+function waitReady(session: WhisperSession, now: () => number, startMs: number): Promise<boolean> {
+  const deadline = now() + startMs;
+  const step = async (): Promise<boolean> => {
+    const line = await session.read(Math.min(startMs, Math.max(1, deadline - now())));
+    if (line == null) return false;
+    if (isReady(line)) return true;
+    return now() < deadline ? step() : false;
+  };
+  return step();
+}
+
+function isReady(line: string): boolean {
+  try {
+    const msg = JSON.parse(line) as { event?: unknown; proto?: unknown };
+    return msg.event === "ready" && msg.proto === WHISPER_PROTO;
+  } catch {
+    return false;
+  }
+}
+
+function exceedsLineCap(text: string): boolean {
+  if (text.length <= WHISPER_MAX_LINE_BYTES / 4) return false;
+  return Buffer.byteLength(text, "utf8") > WHISPER_MAX_LINE_BYTES;
+}
+
+function killChild(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid && process.platform !== "win32") {
+    try {
+      process.kill(-pid, "SIGKILL");
+      return;
+    } catch {
+      // Not a group leader, or already gone.
+    }
+  }
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    // Already exited.
+  }
+}
+
+export function helperEnv(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    HF_HUB_DISABLE_TELEMETRY: "1",
+    PYTHONNOUSERSITE: "1",
+    PYTHONUTF8: "1",
+  };
+}
+
+function helperHere(): string {
+  if (typeof __dirname === "string") return __dirname;
+  return path.dirname(fileURLToPath(import.meta.url));
+}

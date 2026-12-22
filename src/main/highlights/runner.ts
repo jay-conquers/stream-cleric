@@ -1,0 +1,369 @@
+/**
+ * The highlights job runner. It advances a run through the pipeline (source →
+ * transcribe → scan → shortlist), checkpoints the manifest after every
+ * transition and on progress heartbeats, and always lands a delivery report —
+ * success, partial, failed, cancelled, or interrupted. Silence is the one
+ * outcome that must not happen.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { buildShortlist } from "../../shared/highlights-shortlist";
+import type { ShortlistLoudness, ShortlistSegment, ShortlistSilence } from "../../shared/highlights-shortlist";
+import { mapSignalsToRecording, parseHighlightSignals, signalsOverlapRecording } from "../../shared/highlights-signals";
+import type { HighlightsSettings, JobManifest, RunReport } from "../../shared/highlights";
+import { HEARTBEAT_MS, type HighlightsJobStore } from "./job-store";
+import type { MediaRunner } from "./media";
+import { transcriptionPrepArgs } from "./media";
+import { scanSignals } from "./scan";
+import type { WhisperHelper } from "./whisper-helper";
+
+export interface HighlightsRunnerDeps {
+  store: HighlightsJobStore;
+  media: MediaRunner;
+  whisper: WhisperHelper;
+  settings: () => HighlightsSettings;
+  /** Recording-relative zero for signals. Default derives from the file's birth/mtime. */
+  sourceStartMs?: (sourcePath: string) => number;
+  now?: () => number;
+  schedule?: (ms: number, fn: () => void) => () => void;
+  /** Live-hang budget for a single step. A step over this aborts its child and fails. */
+  stepTimeoutMs?: number;
+}
+
+const DEFAULT_STEP_TIMEOUT_MS = 30 * 60 * 1000;
+
+type WorkStep = "source" | "transcribe" | "scan" | "shortlist";
+
+class StepError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StepError";
+  }
+}
+
+export function signalsPathFor(sourcePath: string): string {
+  return `${sourcePath}.signals.json`;
+}
+
+export class HighlightsRunner {
+  private readonly store: HighlightsJobStore;
+  private readonly media: MediaRunner;
+  private readonly whisper: WhisperHelper;
+  private readonly settings: () => HighlightsSettings;
+  private readonly sourceStart: (sourcePath: string) => number;
+  private readonly now: () => number;
+  private readonly schedule: (ms: number, fn: () => void) => () => void;
+  private readonly stepTimeoutMs: number;
+  private readonly controllers = new Map<string, AbortController>();
+
+  constructor(deps: HighlightsRunnerDeps) {
+    this.store = deps.store;
+    this.media = deps.media;
+    this.whisper = deps.whisper;
+    this.settings = deps.settings;
+    this.sourceStart = deps.sourceStartMs ?? defaultSourceStart;
+    this.now = deps.now ?? (() => Date.now());
+    this.schedule = deps.schedule ?? defaultSchedule;
+    this.stepTimeoutMs = deps.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
+  }
+
+  startRun(sourcePath: string): Promise<JobManifest> {
+    const controller = new AbortController();
+    const startMs = this.sourceStart(sourcePath);
+    return this.store.createRun(sourcePath, startMs).then((manifest) => {
+      this.controllers.set(manifest.runId, controller);
+      return this.execute(manifest, controller.signal).finally(() => {
+        this.controllers.delete(manifest.runId);
+      });
+    });
+  }
+
+  /** Re-run the failed step and continue. Implemented even though no UI drives it yet. */
+  retryStep(runId: string): Promise<JobManifest> {
+    const manifest = this.store.read(runId);
+    if (!manifest) return Promise.reject(new Error("That run could not be found."));
+    if (!manifest.report) return this.resume(manifest);
+    const failed = (Object.keys(manifest.steps) as WorkStep[]).find((step) => manifest.steps[step].status === "failed");
+    if (!failed) return Promise.resolve(manifest);
+    const controller = new AbortController();
+    this.controllers.set(runId, controller);
+    const resumed: JobManifest = { ...manifest, report: undefined, step: failed, steps: { ...manifest.steps, [failed]: { status: "pending" } } };
+    return this.execute(resumed, controller.signal).finally(() => {
+      this.controllers.delete(runId);
+    });
+  }
+
+  cancel(runId: string): Promise<JobManifest> {
+    this.controllers.get(runId)?.abort();
+    const manifest = this.store.read(runId);
+    if (!manifest) return Promise.reject(new Error("That run could not be found."));
+    if (manifest.report) return Promise.resolve(manifest);
+    return this.finish(manifest, {}, "cancelled", "This run was cancelled.", manifest.step, "Cancelled by the user.");
+  }
+
+  private resume(manifest: JobManifest): Promise<JobManifest> {
+    const controller = new AbortController();
+    this.controllers.set(manifest.runId, controller);
+    return this.execute(manifest, controller.signal).finally(() => {
+      this.controllers.delete(manifest.runId);
+    });
+  }
+
+  private async execute(manifest: JobManifest, signal: AbortSignal): Promise<JobManifest> {
+    let current: JobManifest = { ...manifest };
+    const artifacts: Record<string, string> = manifest.report?.artifacts ? { ...manifest.report.artifacts } : {};
+    const work: WorkStep[] = ["source", "transcribe", "scan", "shortlist"];
+    for (const step of work) {
+      if (signal.aborted) return this.finish(current, artifacts, "cancelled", "This run was cancelled.", step, "Cancelled by the user.");
+      if (current.steps[step].status === "done") continue;
+      const result = await this.runStep(current, step, signal);
+      if (result.artifact) artifacts[step] = result.artifact;
+      current = result.manifest;
+      if (current.report) {
+        // Carry the artifacts of steps that finished before this one failed.
+        const report = { ...current.report, artifacts: { ...current.report.artifacts, ...artifacts } };
+        current = { ...current, report };
+        await this.store.write(current);
+        return current;
+      }
+    }
+    const quiet = readCandidates(path.join(this.store.dirOf(current.runId), "candidates.json")) === 0;
+    const summary = quiet
+      ? "The run finished. The stream was quiet, so there are no candidates."
+      : "The run finished and produced its shortlist.";
+    return this.finish(current, artifacts, "success", summary, undefined, "");
+  }
+
+  private async runStep(manifest: JobManifest, step: WorkStep, runSignal: AbortSignal): Promise<{ manifest: JobManifest; artifact?: string }> {
+    const started = this.now();
+    const runId = manifest.runId;
+    // Per-step controller: the step's timeout (and a step failure) abort this
+    // so the step's child work (ffmpeg, the whisper helper) actually stops,
+    // rather than only rejecting the runner's promise. The run-level cancel
+    // signal is forwarded onto it too.
+    const stepController = new AbortController();
+    const forwardRunAbort = () => stepController.abort();
+    if (runSignal.aborted) stepController.abort();
+    else runSignal.addEventListener("abort", forwardRunAbort, { once: true });
+
+    let current: JobManifest = {
+      ...manifest,
+      step,
+      heartbeat: started,
+      steps: { ...manifest.steps, [step]: { status: "running", startedAt: started } },
+    };
+    await this.store.write(current);
+
+    let stopHeartbeat: (() => void) | null = null;
+    try {
+      stopHeartbeat = this.armHeartbeat(runId);
+      const artifact = await this.withTimeout(step, () => this.performStep(step, runId, stepController.signal), stepController);
+      const now = this.now();
+      const done: JobManifest = {
+        ...current,
+        step,
+        heartbeat: now,
+        steps: { ...current.steps, [step]: { status: "done", startedAt: started, endedAt: now } },
+      };
+      await this.store.write(done);
+      return { manifest: done, artifact };
+    } catch (err) {
+      if (runSignal.aborted) {
+        const finished = await this.finish(current, manifest.report?.artifacts ?? {}, "cancelled", "This run was cancelled.", step, "Cancelled by the user.");
+        return { manifest: finished };
+      }
+      const reason = err instanceof Error ? err.message : "The step failed.";
+      const finished = await this.finish(current, manifest.report?.artifacts ?? {}, "failed", `The run failed at the ${step} step.`, step, reason);
+      return { manifest: finished };
+    } finally {
+      // Stop any lingering child work whether the step succeeded, failed, or
+      // timed out; the controller is per-step and never reused.
+      stepController.abort();
+      runSignal.removeEventListener("abort", forwardRunAbort);
+      stopHeartbeat?.();
+    }
+  }
+
+  private async performStep(step: WorkStep, runId: string, signal: AbortSignal): Promise<string | undefined> {
+    const manifest = this.store.read(runId);
+    const sourcePath = manifest?.sourcePath ?? "";
+    const dir = this.store.dirOf(runId);
+    if (step === "source") {
+      const probe = await this.media.probe(sourcePath);
+      if (!probe.ok) throw new StepError(probe.message);
+      if (probe.info.durationMs <= 0) throw new StepError("The recording has no duration.");
+      if (!probe.info.hasAudio) throw new StepError("The recording has no audio track.");
+      const artifact = path.join(dir, "probe.json");
+      writeArtifact(artifact, probe.info);
+      return artifact;
+    }
+    if (step === "transcribe") {
+      const wav = path.join(dir, "audio.wav");
+      const prep = await this.media.run("ffmpeg", transcriptionPrepArgs(sourcePath, wav), { signal });
+      if (!prep.ok) throw new StepError(prep.message);
+      if (prep.code !== 0) throw new StepError("The recording could not be transcribed.");
+      const transcribed = await this.whisper.transcribe({ audio: wav, model: this.settings().whisperModel }, undefined, signal);
+      if (!transcribed.ok) throw new StepError(transcribed.message);
+      const artifact = path.join(dir, "transcript.json");
+      writeArtifact(artifact, { segments: transcribed.segments });
+      return artifact;
+    }
+    if (step === "scan") {
+      const wav = path.join(dir, "audio.wav");
+      const scanned = await scanSignals(this.media, sourcePath, wav, signal);
+      if (!scanned.ok) throw new StepError(scanned.message);
+      const artifact = path.join(dir, "scan.json");
+      writeArtifact(artifact, scanned.result);
+      return artifact;
+    }
+    const transcript = readSegments(path.join(dir, "transcript.json"));
+    const scan = readScan(path.join(dir, "scan.json"));
+    const durationMs = readDuration(path.join(dir, "probe.json"));
+    const signals = readSignals(sourcePath, manifest?.sourceStartMs ?? 0, durationMs);
+    const candidates = buildShortlist({
+      loudness: scan?.peaks ?? [],
+      silence: scan?.silence ?? [],
+      scenes: scan?.scenes ?? [],
+      transcript,
+      signals,
+    });
+    const artifact = path.join(dir, "candidates.json");
+    writeArtifact(artifact, { candidates, quiet: candidates.length === 0 });
+    return artifact;
+  }
+
+  private withTimeout(step: WorkStep, work: () => Promise<string | undefined>, controller: AbortController): Promise<string | undefined> {
+    return new Promise<string | undefined>((resolve, reject) => {
+      if (controller.signal.aborted) {
+        reject(new StepError("Cancelled by the user."));
+        return;
+      }
+      const onAbort = () => reject(new StepError("Cancelled by the user."));
+      controller.signal.addEventListener("abort", onAbort, { once: true });
+      const timer = this.schedule(this.stepTimeoutMs, () => {
+        // Reject first so the timeout reason wins, then abort the step's
+        // controller so its child work (ffmpeg, whisper) is actually stopped.
+        reject(new StepError(`The ${step} step timed out.`));
+        controller.abort();
+      });
+      void work().then(
+        (value) => {
+          controller.signal.removeEventListener("abort", onAbort);
+          timer();
+          resolve(value);
+        },
+        (err: unknown) => {
+          controller.signal.removeEventListener("abort", onAbort);
+          timer();
+          reject(err);
+        },
+      );
+    });
+  }
+
+  /** Touch the manifest heartbeat on an interval so a live run never looks stale. */
+  private armHeartbeat(runId: string): () => void {
+    let cancelled = false;
+    const tick = () => {
+      if (cancelled) return;
+      const manifest = this.store.read(runId);
+      if (manifest && !manifest.report) {
+        void this.store.write({ ...manifest, heartbeat: this.now() }).catch(() => undefined);
+      }
+      if (!cancelled) this.schedule(HEARTBEAT_MS, tick);
+    };
+    this.schedule(HEARTBEAT_MS, tick);
+    return () => {
+      cancelled = true;
+    };
+  }
+
+  private finish(manifest: JobManifest, artifacts: Record<string, string>, status: RunReport["status"], summary: string, failedStep: JobManifest["step"] | undefined, reason: string): Promise<JobManifest> {
+    const now = this.now();
+    const report: RunReport = {
+      status,
+      summary,
+      artifacts,
+      finishedAt: now,
+    };
+    if (failedStep) {
+      report.failedStep = failedStep;
+      report.reason = reason;
+    }
+    const done: JobManifest = {
+      ...manifest,
+      heartbeat: now,
+      report,
+      ...(failedStep ? { steps: { ...manifest.steps, [failedStep]: { ...manifest.steps[failedStep], status: "failed" as const, endedAt: now, detail: reason } } } : {}),
+    };
+    return this.store.write(done).then(() => this.store.read(done.runId) ?? done);
+  }
+}
+
+function defaultSourceStart(sourcePath: string): number {
+  try {
+    const stat = fs.statSync(sourcePath);
+    return Math.round(stat.birthtimeMs || stat.mtimeMs);
+  } catch {
+    return Date.now();
+  }
+}
+
+function defaultSchedule(ms: number, fn: () => void): () => void {
+  const timer = setTimeout(fn, ms);
+  timer.unref?.();
+  return () => clearTimeout(timer);
+}
+
+function writeArtifact(file: string, value: unknown): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(value));
+}
+
+function readSegments(file: string): ShortlistSegment[] {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { segments?: ShortlistSegment[] };
+    return parsed.segments ?? [];
+  } catch {
+    return [];
+  }
+}
+
+function readScan(file: string): { peaks: ShortlistLoudness[]; silence: ShortlistSilence[]; scenes: number[]; durationMs?: number } | null {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8")) as never;
+  } catch {
+    return null;
+  }
+}
+
+function readCandidates(file: string): number {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { candidates?: unknown[] };
+    return Array.isArray(parsed.candidates) ? parsed.candidates.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function readSignals(sourcePath: string, sourceStartMs: number, durationMs: number): { buckets: number[]; events: { atSec: number; kind: string; magnitude?: number }[] } | undefined {
+  try {
+    const text = fs.readFileSync(signalsPathFor(sourcePath), "utf8");
+    const signals = parseHighlightSignals(text);
+    if (!signals) return undefined;
+    if (!signalsOverlapRecording(signals, sourceStartMs, durationMs / 1000)) return undefined;
+    return mapSignalsToRecording(signals, sourceStartMs);
+  } catch {
+    return undefined;
+  }
+}
+
+function readDuration(file: string): number {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { durationMs?: number };
+    return typeof parsed.durationMs === "number" ? parsed.durationMs : 0;
+  } catch {
+    return 0;
+  }
+}

@@ -249,6 +249,10 @@ const api: StreamClericApi = {
   pollsShowGraph: (on) => invoke("app:polls-show-graph", on),
   pollsGraphStyle: (style) => invoke("app:polls-graph-style", style),
   pollsRerun: (id) => invoke("app:polls-rerun", id),
+  highlightsStartRun: (sourcePath) => invoke("app:highlights-start", sourcePath),
+  highlightsListRuns: () => invoke("app:highlights-list"),
+  highlightsGetRun: (runId) => invoke("app:highlights-get", runId),
+  highlightsCancelRun: (runId) => invoke("app:highlights-cancel", runId),
 };
 
 contextBridge.exposeInMainWorld(brand.bridgeGlobal, api);

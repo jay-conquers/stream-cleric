@@ -220,6 +220,12 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:polls-graph-style",
     "app:polls-rerun",
   ],
+  highlights: [
+    "app:highlights-start",
+    "app:highlights-list",
+    "app:highlights-get",
+    "app:highlights-cancel",
+  ],
 };
 
 const WINDOW_CHANNELS = [
@@ -252,7 +258,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(186);
+    expect(seen.size).toBe(190);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

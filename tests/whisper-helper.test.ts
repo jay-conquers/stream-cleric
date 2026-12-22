@@ -1,0 +1,235 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  WhisperHelper,
+  openWhisperProcess,
+  whisperHelperScript,
+  type WhisperSession,
+} from "../src/main/highlights/whisper-helper";
+
+const dirs: string[] = [];
+
+afterEach(() => {
+  vi.useRealTimers();
+  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  dirs.length = 0;
+});
+
+function tempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-whisper-"));
+  dirs.push(dir);
+  return dir;
+}
+
+const SEGMENTS = [
+  { start: 0, end: 1.2, text: "hello there", words: [{ start: 0, end: 0.5, word: "hello" }, { start: 0.5, end: 1.2, word: "there" }] },
+];
+
+/** A scripted session: emits ready, then answers transcribe with fixed segments. */
+class Scripted implements WhisperSession {
+  readonly logs: string[] = [];
+  readonly pid = null;
+  exited = false;
+  closed = false;
+  private lines: string[] = [];
+  private waiters: Array<(line: string | null) => void> = [];
+
+  constructor(private readonly mode: "ok" | "die" | "badreply" = "ok") {
+    if (mode === "die") {
+      this.exited = true;
+      return;
+    }
+    this.lines.push(JSON.stringify({ event: "ready", proto: 1 }));
+  }
+
+  write(line: string): void {
+    const msg = JSON.parse(line) as { id?: number; op?: string };
+    if (this.mode === "die") {
+      this.exited = true;
+      this.push(null);
+      return;
+    }
+    if (this.mode === "badreply") {
+      this.push(JSON.stringify({ id: (msg.id ?? 0) + 100, ok: true, segments: [] }));
+      this.push(JSON.stringify({ id: msg.id, ok: true, segments: SEGMENTS }));
+      return;
+    }
+    this.push(JSON.stringify({ id: msg.id, event: "progress", phase: "model" }));
+    this.push(JSON.stringify({ id: msg.id, ok: true, segments: SEGMENTS }));
+  }
+
+  read(timeoutMs: number): Promise<string | null> {
+    if (this.lines.length > 0) return Promise.resolve(this.lines.shift() ?? null);
+    if (this.exited) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        const at = this.waiters.indexOf(finish);
+        if (at >= 0) this.waiters.splice(at, 1);
+        resolve(null);
+      }, Math.max(1, timeoutMs));
+      const finish = (line: string | null) => {
+        clearTimeout(timer);
+        resolve(line);
+      };
+      this.waiters.push(finish);
+    });
+  }
+
+  close(): void {
+    this.closed = true;
+    this.exited = true;
+    for (const waiter of this.waiters.splice(0)) waiter(null);
+  }
+
+  private push(line: string | null): void {
+    const waiter = this.waiters.shift();
+    if (waiter) waiter(line);
+    else if (line != null) this.lines.push(line);
+  }
+}
+
+function waitDead(pid: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const tick = () => {
+      try {
+        process.kill(pid, 0);
+        if (Date.now() - started > 2_000) resolve(false);
+        else setTimeout(tick, 20);
+      } catch {
+        resolve(true);
+      }
+    };
+    tick();
+  });
+}
+
+describe("whisper helper", () => {
+  it("routes a reply by id and returns word-level segments, forwarding progress", async () => {
+    const helper = new WhisperHelper({ open: () => new Scripted("ok") });
+    const progress: string[] = [];
+    const result = await helper.transcribe({ audio: "/tmp/audio.wav", model: "small" }, (p) => progress.push(p.phase));
+    expect(result).toMatchObject({ ok: true });
+    expect(result.ok && result.segments).toEqual(SEGMENTS);
+    expect(progress).toEqual(["model"]);
+    helper.close();
+  });
+
+  it("fails the pending request with a protocol failure when a reply line is too long", async () => {
+    const dir = tempDir();
+    const script = path.join(dir, "flooding-whisper.mjs");
+    fs.writeFileSync(
+      script,
+      [
+        'process.stdout.write(JSON.stringify({ event: "ready", proto: 1 }) + "\\n");',
+        'process.stdin.on("data", () => { process.stdout.write("x".repeat(2 * 1024 * 1024) + "\\n"); });',
+      ].join("\n"),
+    );
+    let pid = 0;
+    const helper = new WhisperHelper({
+      command: process.execPath,
+      script,
+      open: (command, args, env) => {
+        const session = openWhisperProcess(command, args, env);
+        pid = session?.pid ?? 0;
+        return session;
+      },
+    });
+    const result = await helper.transcribe({ audio: "/tmp/audio.wav", model: "small" });
+    expect(result).toMatchObject({ ok: false, code: "protocol" });
+    expect(pid).toBeGreaterThan(0);
+    await expect(waitDead(pid)).resolves.toBe(true);
+    helper.close();
+  });
+
+  it("fails the pending request when the helper exits mid-request", async () => {
+    const helper = new WhisperHelper({ open: () => new Scripted("die") });
+    const result = await helper.transcribe({ audio: "/tmp/audio.wav", model: "small" });
+    expect(result).toMatchObject({ ok: false, code: "internal" });
+    helper.close();
+  });
+
+  it("ignores replies whose id does not match and keeps reading", async () => {
+    // A wrong-id reply arrives first; the client ignores it and resolves the correct-id reply that follows.
+    const helper = new WhisperHelper({ open: () => new Scripted("badreply") });
+    const result = await helper.transcribe({ audio: "/tmp/audio.wav", model: "small" });
+    expect(result).toMatchObject({ ok: true });
+    expect(result.ok && result.segments).toEqual(SEGMENTS);
+    helper.close();
+  });
+
+  it("serializes requests on one helper and reuses the session", async () => {
+    let opened = 0;
+    const session = new Scripted("ok");
+    const helper = new WhisperHelper({
+      open: () => {
+        opened += 1;
+        return session;
+      },
+    });
+    await helper.transcribe({ audio: "/tmp/a.wav", model: "small" });
+    await helper.transcribe({ audio: "/tmp/b.wav", model: "base" });
+    expect(opened).toBe(1);
+    expect(session.closed).toBe(false);
+    helper.close();
+    expect(session.closed).toBe(true);
+  });
+
+  it("refuses a non-model name without spawning", () => {
+    let opened = 0;
+    const helper = new WhisperHelper({
+      open: () => {
+        opened += 1;
+        return new Scripted("ok");
+      },
+    });
+    void helper.transcribe({ audio: "/tmp/a.wav", model: "huge" });
+    expect(opened).toBe(0);
+    helper.close();
+  });
+
+  it("closes the session when a transcription request's signal aborts", async () => {
+    let closed = false;
+    let resolveRead: ((line: string | null) => void) | null = null;
+    let readySent = false;
+    const session: WhisperSession = {
+      logs: [],
+      pid: null,
+      exited: false,
+      protocolError: null,
+      write() {},
+      read() {
+        if (!readySent) {
+          readySent = true;
+          return Promise.resolve(JSON.stringify({ event: "ready", proto: 1 }));
+        }
+        return new Promise<string | null>((resolve) => {
+          resolveRead = resolve;
+        });
+      },
+      close() {
+        closed = true;
+        resolveRead?.(null);
+      },
+    };
+    const helper = new WhisperHelper({ open: () => session });
+    const controller = new AbortController();
+    const pending = helper.transcribe({ audio: "/tmp/a.wav", model: "small" }, undefined, controller.signal);
+    // Let it acquire the session, send the request, and settle into the read.
+    for (let i = 0; i < 50 && resolveRead == null; i += 1) await new Promise((r) => setTimeout(r, 5));
+    expect(resolveRead).not.toBeNull();
+    controller.abort();
+    const result = await pending;
+    expect(result).toMatchObject({ ok: false });
+    expect(closed).toBe(true);
+  });
+
+  it("points at the packaged whisper helper and runs the python protocol tests", () => {
+    expect(fs.existsSync(whisperHelperScript())).toBe(true);
+    const protocol = spawnSync("python3", ["helper/whisper/tests/test_protocol.py"], { encoding: "utf8" });
+    expect(protocol.status, `${protocol.stdout}\n${protocol.stderr}`).toBe(0);
+  });
+});

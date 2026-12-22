@@ -8,6 +8,7 @@ import type { DashboardLayoutSettings } from "./dashboard";
 import type { DeskNav } from "./desk-tabs";
 import type { SoundTimersSnapshot } from "./sound-timers";
 import type { PlatformSelection } from "./platform/selection";
+import type { HighlightsSettings } from "./highlights";
 
 export type { FeedToggles, NoticeKind } from "./feed-toggles";
 
@@ -157,6 +158,12 @@ export interface Settings {
    * and always shows.
    */
   dashboardLayout: DashboardLayoutSettings;
+  /**
+   * Automatic-highlights settings. Additive: absent keys fill in from the
+   * defaults, and no existing key changes meaning. This wave stores the source
+   * folder and whisper model only.
+   */
+  highlights: HighlightsSettings;
   /**
    * Last page opened from a top-bar group. Missing opens Overlay for On stream.
    * Older files omit this. A saved Channel points name is read as Events.

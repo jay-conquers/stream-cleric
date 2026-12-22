@@ -27,6 +27,15 @@ extraResources:
       - "!tests/**"
       - "!**/.pytest_cache/**"
       - "!requirements-dev.txt"
+  - from: helper/whisper
+    to: whisper
+    filter:
+      - "**/*"
+      - "!**/__pycache__/**"
+      - "!**/*.pyc"
+      - "!tests/**"
+      - "!**/.pytest_cache/**"
+      - "!requirements-dev.txt"
 extraMetadata:
   main: dist/main/index.cjs
 linux:
