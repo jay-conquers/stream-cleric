@@ -199,3 +199,62 @@ describe("assistant token settings", () => {
     expect(host.querySelector<HTMLInputElement>("#settings-mcp-grant-moderation-tok-1")?.checked).toBe(false);
   });
 });
+
+describe("assistant surface demotion", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    delete window.streamCleric;
+  });
+
+  function mount(state: McpPublicState): Promise<void> {
+    window.streamCleric = {
+      mcpState: async () => state,
+      mcpSetEnabled: async () => state,
+      mcpGenerate: async () => ({ secret: "", state }),
+      mcpRevoke: async () => state,
+      mcpSetGrants: async () => state,
+      mcpSetOptOut: async () => state,
+      mcpAudit: async () => [],
+      mcpAuditClear: async () => [],
+    } as unknown as StreamClericApi;
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    return act(async () => {
+      root?.render(createElement(McpSettings, { overlayPort: 4777 }));
+    });
+  }
+
+  it("demotes the block behind the Advanced disclosure when MCP is off with no tokens", async () => {
+    await mount({ enabled: false, tokens: [] });
+    const details = host?.querySelector("[data-testid='mcp-advanced']");
+    expect(details).toBeTruthy();
+    expect(details?.querySelector("summary")?.textContent).toBe("Advanced — Assistants (Developer)");
+    // The enable switch stays reachable inside the disclosure.
+    expect(details?.querySelector("#settings-mcp-enabled")).toBeTruthy();
+    // Nothing renders the block open: the switch is not a direct child of the block.
+    expect(host?.querySelector("[data-testid='settings-mcp'] > #settings-mcp-enabled")).toBeNull();
+  });
+
+  it("renders the block open when MCP is enabled", async () => {
+    await mount({ enabled: true, tokens: [] });
+    expect(host?.querySelector("[data-testid='mcp-advanced']")).toBeNull();
+    expect(host?.querySelector("#settings-mcp-enabled")).toBeTruthy();
+  });
+
+  it("renders the block open when a token exists even though MCP is disabled", async () => {
+    await mount({
+      enabled: false,
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut() }],
+    });
+    expect(host?.querySelector("[data-testid='mcp-advanced']")).toBeNull();
+    expect(host?.querySelector("#settings-mcp-enabled")).toBeTruthy();
+    expect(host?.querySelector("[data-testid='settings-mcp-revoke-tok-1']")).toBeTruthy();
+  });
+});
