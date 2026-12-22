@@ -66,16 +66,18 @@ function SourceRow({ file, selected, onSelect }: { file: HighlightsSourceFile; s
   return (
     <button
       type="button"
-      className={selected ? "highlight-source on" : "highlight-source"}
       data-testid={`highlight-source-${file.name}`}
       aria-pressed={selected}
       onClick={onSelect}
     >
-      <strong>{file.name}</strong>
-      <span>{formatSize(file.sizeBytes)} · {formatWhen(file.modifiedAt)}</span>
+      <span className="setup-step-copy">
+        <strong>{file.name}</strong>
+        <span className="count">{formatSize(file.sizeBytes)} · {formatWhen(file.modifiedAt)}</span>
+      </span>
       {file.hasSignals ? (
-        <span className="highlight-badge signals" data-testid={`highlight-signals-${file.name}`}>Session signals</span>
+        <span className="chip" data-testid={`highlight-signals-${file.name}`}>Session signals</span>
       ) : null}
+      {selected ? <span className="chip">Selected</span> : null}
     </button>
   );
 }
@@ -106,9 +108,12 @@ export function HighlightRunCard({
   const failedStep = run.report?.status === "failed" ? run.report.failedStep : undefined;
   const retryable = run.status === "failed" || run.status === "interrupted";
   return (
-    <li className={selected ? "highlight-run on" : "highlight-run"}>
+    <li>
       <button type="button" className="highlight-run-main" aria-pressed={selected} onClick={onSelect}>
-        <strong>{baseName(run.sourcePath)}</strong>
+        <span className="chips">
+          <strong>{baseName(run.sourcePath)}</strong>
+          {selected ? <span className="chip">Selected</span> : null}
+        </span>
         <span className="count">
           {formatWhen(run.createdAt)} · {HIGHLIGHT_STEP_LABELS[run.step]} · {STATUS_LABELS[run.status]}
         </span>
@@ -130,7 +135,7 @@ export function HighlightRunCard({
           </span>
         ) : null}
       </button>
-      <div className="highlight-run-actions">
+      <div className="tts-item-actions">
         {running ? (
           <button
             type="button"
@@ -183,38 +188,40 @@ export function HighlightCandidateCard({
   const image = candidate.thumbnail ? bytesToDataUrl(candidate.thumbnail) : "";
   const key = Math.round(candidate.startSec);
   return (
-    <article className={picked ? "highlight-card picked" : "highlight-card"} data-testid="highlight-candidate">
-      {image ? <img className="highlight-thumb" src={image} alt="" /> : <div className="highlight-thumb none" aria-hidden="true" />}
-      <div className="highlight-card-body">
-        <header>
-          <strong>{formatCandidateRange(candidate.startSec, candidate.endSec)}</strong>
-          <span className="count">Score {candidate.score.toFixed(2)}</span>
-        </header>
-        {badges.length > 0 ? (
-          <div className="highlight-badges">
-            {badges.map((badge) => (
-              <span key={badge.id} className={`highlight-badge ${badge.id}`} data-testid={`candidate-badge-${badge.id}`}>
-                {badge.label}
-              </span>
-            ))}
+    <li data-testid="highlight-candidate">
+      <div className="file-row">
+        {image ? <img className="highlight-thumb" src={image} alt="" /> : <span className="highlight-thumb none" aria-hidden="true" />}
+        <div className="tts-card-settings">
+          <header className="dash-panel-head">
+            <strong>{formatCandidateRange(candidate.startSec, candidate.endSec)}</strong>
+            <span className="count">Score {candidate.score.toFixed(2)}</span>
+          </header>
+          {badges.length > 0 ? (
+            <div className="chips">
+              {badges.map((badge) => (
+                <span key={badge.id} className="chip" data-testid={`candidate-badge-${badge.id}`}>
+                  {badge.label}
+                </span>
+              ))}
+            </div>
+          ) : null}
+          <p className="form-note">{candidate.transcript || "No transcript here."}</p>
+          <div className="tts-item-actions">
+            <button
+              type="button"
+              className={picked ? "primary" : "ghost"}
+              data-testid={`candidate-pick-${key}`}
+              onClick={onPick}
+            >
+              {picked ? "Unpick" : "Pick"}
+            </button>
+            <button type="button" className="ghost" data-testid={`candidate-reject-${key}`} onClick={onReject}>
+              Reject
+            </button>
           </div>
-        ) : null}
-        <p className="highlight-excerpt">{candidate.transcript || "No transcript here."}</p>
-        <div className="highlight-card-actions">
-          <button
-            type="button"
-            className={picked ? "primary" : "ghost"}
-            data-testid={`candidate-pick-${key}`}
-            onClick={onPick}
-          >
-            {picked ? "Unpick" : "Pick"}
-          </button>
-          <button type="button" className="ghost" data-testid={`candidate-reject-${key}`} onClick={onReject}>
-            Reject
-          </button>
         </div>
       </div>
-    </article>
+    </li>
   );
 }
 
@@ -263,8 +270,8 @@ function ThumbnailOption({ runId, option, name, chosen, busy, onChoose }: {
     };
   }, [runId, name]);
   return (
-    <div className="highlight-thumbnail-option" data-testid={`highlight-thumbnail-${option}`}>
-      {src ? <img className="highlight-thumb" src={src} alt="" /> : <div className="highlight-thumb none" aria-hidden="true" />}
+    <div className="tts-card-settings" data-testid={`highlight-thumbnail-${option}`}>
+      {src ? <img className="highlight-thumb" src={src} alt="" /> : <span className="highlight-thumb none" aria-hidden="true" />}
       <button type="button" className={chosen ? "primary" : "ghost"} data-testid={`highlight-thumbnail-choose-${option}`} disabled={busy} onClick={onChoose}>
         {chosen ? "Chosen" : "Choose"}
       </button>
@@ -363,8 +370,8 @@ function HighlightReviewSection({ runId, onRendered }: { runId: string; onRender
   const optionB = review.thumbnails["option-b"];
 
   return (
-    <section className="highlight-review" data-testid="highlight-review">
-      <header className="highlight-section-head">
+    <section className="dash-panel" data-testid="highlight-review">
+      <header className="dash-panel-head">
         <h3>Review</h3>
         <span className="count" data-testid="highlight-review-state">{stateLabel[review.state]}</span>
       </header>
@@ -387,7 +394,7 @@ function HighlightReviewSection({ runId, onRendered }: { runId: string; onRender
       {review.renderError ? <p className="form-error">{review.renderError}</p> : null}
 
       {review.state === "in-review" ? (
-        <div className="highlight-review-actions">
+        <div className="tts-item-actions">
           <button type="button" className="primary" data-testid="highlight-review-approve" disabled={busy !== ""} onClick={() => run("approve")}>
             {busy === "approve" ? "Rendering…" : "Approve"}
           </button>
@@ -404,33 +411,34 @@ function HighlightReviewSection({ runId, onRendered }: { runId: string; onRender
       ) : null}
 
       {review.state === "rendered" && review.outputs ? (
-        <div className="highlight-review-outputs" data-testid="highlight-review-outputs">
-          <h4>Final outputs</h4>
+        <div data-testid="highlight-review-outputs">
+          <strong>Final outputs</strong>
           {review.outputs.reel ? (
             <p data-testid="highlight-review-output-reel">Reel: {review.outputs.reel}</p>
           ) : null}
         </div>
       ) : null}
 
-      <div className="highlight-thumbnails" data-testid="highlight-thumbnails">
-        <h4>Thumbnails</h4>
-        <label>
+      <div className="tts-card-settings" data-testid="highlight-thumbnails">
+        <strong>Thumbnails</strong>
+        <label className="stacked-field">
           Reel title
           <input data-testid="highlight-thumbnail-title-reel" value={reelLine} onChange={(event) => setReelLine(event.currentTarget.value)} />
         </label>
-        <label>
+        <label className="stacked-field">
           VOD title
           <input data-testid="highlight-thumbnail-title-vod" value={vodLine} onChange={(event) => setVodLine(event.currentTarget.value)} />
         </label>
-        <div className="highlight-thumbnail-logo">
+        <details className="more-disclosure">
+          <summary>Advanced — Logo</summary>
           <button type="button" className="ghost" data-testid="highlight-thumbnail-logo" onClick={pickLogo}>Choose logo…</button>
           {logoPath ? <span className="count" data-testid="highlight-thumbnail-logo-name">{logoPath}</span> : null}
-        </div>
+        </details>
         <button type="button" className="primary" data-testid="highlight-thumbnail-generate" disabled={busy !== ""} onClick={generateThumbnails}>
           {busy === "thumbnails" ? "Generating…" : "Generate thumbnails"}
         </button>
         {optionA || optionB ? (
-          <div className="highlight-thumbnail-options" data-testid="highlight-thumbnail-options">
+          <div className="file-row" data-testid="highlight-thumbnail-options">
             {optionA ? (
               <ThumbnailOption runId={runId} option="option-a" name="option-a.jpg" chosen={review.chosenThumbnail === "option-a"} busy={busy !== ""} onChoose={() => chooseThumbnail("option-a")} />
             ) : null}
@@ -742,11 +750,11 @@ export function HighlightsView({
   }
 
   return (
-    <section className="panel highlights-page" data-testid="highlights">
-      <header className="highlights-head">
+    <section className="panel tts-page" data-testid="highlights">
+      <header className="panel-head">
         <h2>Highlights</h2>
-        <p className="form-note">Point Highlights at a recording. It transcribes it, scans the audio, and offers the moments worth cutting. No model or API key is involved.</p>
       </header>
+      <p className="form-note">Point Highlights at a recording. It transcribes it, scans the audio, and offers the moments worth cutting. No model or API key is involved.</p>
 
       {autoOfferOpen ? (
         <div className="banner" role="status" data-testid="highlights-auto-prepare-offer">
@@ -771,8 +779,8 @@ export function HighlightsView({
         </div>
       ) : null}
 
-      <div className="highlight-settings" data-testid="highlights-settings">
-        <label>
+      <div className="settings-block" data-testid="highlights-settings">
+        <label className="stacked-field">
           Recordings folder
           <input
             key={highlights.sourceFolder}
@@ -792,41 +800,47 @@ export function HighlightsView({
         <button type="button" className="ghost" data-testid="highlights-browse" disabled={busy === "browse"} onClick={() => void browse()}>
           Browse…
         </button>
-        <label>
-          Whisper model
-          <select
-            data-testid="highlights-model"
-            value={highlights.whisperModel}
-            onChange={(event) => {
-              const next = event.target.value === "base" ? "base" : "small";
-              void onSaveHighlights({ ...highlights, whisperModel: next }).catch((err: unknown) => {
-                setError(plainIpcError(err, "The model could not be saved."));
-              });
-            }}
-          >
-            <option value="small">Small (better accuracy)</option>
-            <option value="base">Base (faster)</option>
-          </select>
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            data-testid="highlights-auto-prepare"
-            checked={highlights.autoPrepare}
-            onChange={(event) => {
-              const next = event.currentTarget.checked;
-              void onSaveHighlights({ ...highlights, autoPrepare: next }).catch((err: unknown) => {
-                setError(plainIpcError(err, "The auto-prepare setting could not be saved."));
-              });
-            }}
-          />
-          Prepare highlights automatically when a recording stops
-        </label>
+        <details className="more-disclosure">
+          <summary>Advanced — Transcription</summary>
+          <label>
+            Whisper model
+            <select
+              data-testid="highlights-model"
+              value={highlights.whisperModel}
+              onChange={(event) => {
+                const next = event.target.value === "base" ? "base" : "small";
+                void onSaveHighlights({ ...highlights, whisperModel: next }).catch((err: unknown) => {
+                  setError(plainIpcError(err, "The model could not be saved."));
+                });
+              }}
+            >
+              <option value="small">Small (better accuracy)</option>
+              <option value="base">Base (faster)</option>
+            </select>
+          </label>
+        </details>
+        <details className="more-disclosure">
+          <summary>Advanced — Automation</summary>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              data-testid="highlights-auto-prepare"
+              checked={highlights.autoPrepare}
+              onChange={(event) => {
+                const next = event.currentTarget.checked;
+                void onSaveHighlights({ ...highlights, autoPrepare: next }).catch((err: unknown) => {
+                  setError(plainIpcError(err, "The auto-prepare setting could not be saved."));
+                });
+              }}
+            />
+            Prepare highlights automatically when a recording stops
+          </label>
+        </details>
         {saveNote ? <span className="count" data-testid="highlights-save-note">{saveNote}</span> : null}
       </div>
 
-      <section className="highlight-sources" data-testid="highlights-sources">
-        <header className="highlight-section-head">
+      <section className="dash-panel" data-testid="highlights-sources">
+        <header className="dash-panel-head">
           <h3>Recordings</h3>
           <button type="button" className="ghost" data-testid="highlights-refresh-sources" onClick={loadSources}>Refresh</button>
         </header>
@@ -846,7 +860,7 @@ export function HighlightsView({
           </div>
         ) : (
           <>
-            <ul className="highlight-source-list">
+            <ul className="hits">
               {sources.files.map((file) => (
                 <li key={file.path}>
                   <SourceRow file={file} selected={selectedSource === file.path} onSelect={() => setSelectedSource(file.path)} />
@@ -867,8 +881,8 @@ export function HighlightsView({
         )}
       </section>
 
-      <section className="highlight-runs" data-testid="highlights-runs">
-        <header className="highlight-section-head">
+      <section className="dash-panel" data-testid="highlights-runs">
+        <header className="dash-panel-head">
           <h3>Runs</h3>
         </header>
         {listError ? <p className="form-note" data-testid="highlights-list-error">{listError}</p> : null}
@@ -877,7 +891,7 @@ export function HighlightsView({
         ) : runs.length === 0 ? (
           <p className="form-note" data-testid="highlights-no-runs">No analyses yet. Pick a recording above and start one.</p>
         ) : (
-          <ul className="highlight-run-list">
+          <ul className="tts-list">
             {runs.map((run) => (
               <HighlightRunCard
                 key={run.runId}
@@ -895,8 +909,8 @@ export function HighlightsView({
         )}
       </section>
 
-      <section className="highlight-shortlist" data-testid="highlights-shortlist">
-        <header className="highlight-section-head">
+      <section className="dash-panel" data-testid="highlights-shortlist">
+        <header className="dash-panel-head">
           <h3>Moments</h3>
         </header>
         {!selectedRun ? (
@@ -922,38 +936,16 @@ export function HighlightsView({
         ) : activeCandidates === null ? (
           <p className="count">Loading the shortlist…</p>
         ) : activeCandidates.candidates.length === 0 ? (
-          <div className="highlight-quiet" data-testid="highlights-quiet">
+          <div className="alerts-empty" data-testid="highlights-quiet">
             <strong>This stream was quiet.</strong>
             <p className="form-note">No moments stood out enough to cut. That is a result, not an error — pick another recording or choose a different model and run it again.</p>
           </div>
         ) : (
           <>
-            {picks.length > 0 ? (
-              <div className="highlight-picks" data-testid="highlight-picks">
-                <header className="highlight-section-head">
-                  <h4>Picks · {picks.length}</h4>
-                  <span className="form-note">Saved to this run for rendering.</span>
-                </header>
-                <ol>
-                  {picks.map((pick, index) => (
-                    <li key={`${index}-${pick.startSec}`} data-testid={`highlight-pick-${index}`}>
-                      <span className="highlight-pick-range">{index + 1}. {formatCandidateRange(pick.startSec, pick.endSec)}</span>
-                      <span className="highlight-pick-controls">
-                        <button type="button" className="ghost" data-testid={`highlight-pick-up-${index}`} disabled={index === 0} onClick={() => movePick(index, -1)}>Up</button>
-                        <button type="button" className="ghost" data-testid={`highlight-pick-down-${index}`} disabled={index === picks.length - 1} onClick={() => movePick(index, 1)}>Down</button>
-                        <button type="button" className="ghost" data-testid={`highlight-pick-in-earlier-${index}`} onClick={() => nudge(index, "start", -5)}>In −5s</button>
-                        <button type="button" className="ghost" data-testid={`highlight-pick-in-later-${index}`} onClick={() => nudge(index, "start", 5)}>In +5s</button>
-                        <button type="button" className="ghost" data-testid={`highlight-pick-out-earlier-${index}`} onClick={() => nudge(index, "end", -5)}>Out −5s</button>
-                        <button type="button" className="ghost" data-testid={`highlight-pick-out-later-${index}`} onClick={() => nudge(index, "end", 5)}>Out +5s</button>
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            ) : (
+            {picks.length === 0 ? (
               <p className="form-note" data-testid="highlights-no-picks">No picks yet. Pick the moments worth cutting below.</p>
-            )}
-            <div className="highlight-candidate-list">
+            ) : null}
+            <ul className="tts-list">
               {visibleCandidates.map((candidate) => (
                 <HighlightCandidateCard
                   key={`${candidate.startSec}-${candidate.endSec}`}
@@ -963,9 +955,9 @@ export function HighlightsView({
                   onReject={() => rejectCandidate(candidate)}
                 />
               ))}
-            </div>
+            </ul>
             {visibleCandidates.length === 0 ? (
-              <div className="highlight-quiet" data-testid="highlights-all-rejected">
+              <div className="alerts-empty" data-testid="highlights-all-rejected">
                 <p className="form-note">Every card was rejected.</p>
                 <button
                   type="button"
@@ -979,6 +971,31 @@ export function HighlightsView({
                 >
                   Show them again
                 </button>
+              </div>
+            ) : null}
+            {picks.length > 0 ? (
+              <div data-testid="highlight-picks">
+                <header className="dash-panel-head">
+                  <p className="dash-slot-label">Picks · {picks.length}</p>
+                </header>
+                <ol className="tts-list">
+                  {picks.map((pick, index) => (
+                    <li key={`${index}-${pick.startSec}`} data-testid={`highlight-pick-${index}`}>
+                      <span>{index + 1}. {formatCandidateRange(pick.startSec, pick.endSec)}</span>
+                      <details className="more-disclosure">
+                        <summary>Adjust clip</summary>
+                        <div className="tts-item-actions">
+                          <button type="button" className="ghost" data-testid={`highlight-pick-up-${index}`} disabled={index === 0} onClick={() => movePick(index, -1)}>Up</button>
+                          <button type="button" className="ghost" data-testid={`highlight-pick-down-${index}`} disabled={index === picks.length - 1} onClick={() => movePick(index, 1)}>Down</button>
+                          <button type="button" className="ghost" data-testid={`highlight-pick-in-earlier-${index}`} onClick={() => nudge(index, "start", -5)}>In −5s</button>
+                          <button type="button" className="ghost" data-testid={`highlight-pick-in-later-${index}`} onClick={() => nudge(index, "start", 5)}>In +5s</button>
+                          <button type="button" className="ghost" data-testid={`highlight-pick-out-earlier-${index}`} onClick={() => nudge(index, "end", -5)}>Out −5s</button>
+                          <button type="button" className="ghost" data-testid={`highlight-pick-out-later-${index}`} onClick={() => nudge(index, "end", 5)}>Out +5s</button>
+                        </div>
+                      </details>
+                    </li>
+                  ))}
+                </ol>
               </div>
             ) : null}
             <p className="form-note">Clip length stays between 10 and 90 seconds. Picks save as you change them.</p>
