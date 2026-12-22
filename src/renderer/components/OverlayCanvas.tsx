@@ -661,8 +661,9 @@ export function OverlayCanvas({
             </div>
           );
         })}
-        <details className="more-disclosure">
-          <summary>Packages</summary>
+        <details className="more-disclosure" data-testid="packages-advanced">
+          <summary>Advanced — Packages</summary>
+        <p className="form-note" data-testid="packages-sandbox-note">Packages are third-party plug-ins that run sandboxed in the overlay. Import a file or folder, or install from a registry URL.</p>
         <button type="button" className="ghost" data-testid="import-package" disabled={!onImportFile} onClick={() => void onImportFile?.()}>Import package</button>
         <button type="button" className="ghost" data-testid="import-folder" disabled={!onImportFolder} onClick={() => void onImportFolder?.()}>Import folder</button>
         <label>

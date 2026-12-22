@@ -260,6 +260,37 @@ describe("widget registries", () => {
     expect(html).not.toContain(ZIP_URL);
   });
 
+  it("keeps the registry update notice open while framing Packages as the Advanced sandbox surface", () => {
+    const html = renderToStaticMarkup(createElement(OverlayCanvas, {
+      ...canvasProps(),
+      registryUpdates: [{
+        id: "example.goal-bar",
+        installed: "1.2.0",
+        version: "1.3.0",
+        author: "Ada",
+        license: "MIT",
+        attribution: "Art by Ada",
+      }],
+      onCheckRegistries: async () => undefined,
+      onReviewUpdate: async () => undefined,
+    }));
+    const disclosureAt = html.indexOf('data-testid="packages-advanced"');
+    const updateAt = html.indexOf('data-testid="update-example.goal-bar"');
+    const reviewAt = html.indexOf('data-testid="review-update-example.goal-bar"');
+    const importAt = html.indexOf('data-testid="import-package"');
+    expect(disclosureAt).toBeGreaterThanOrEqual(0);
+    expect(html).toContain(">Advanced — Packages<");
+    expect(html).toContain('data-testid="packages-sandbox-note"');
+    expect(html).toContain("run sandboxed in the overlay");
+    // The update notice and its Review update sit openly above the disclosure.
+    expect(updateAt).toBeGreaterThanOrEqual(0);
+    expect(reviewAt).toBeGreaterThanOrEqual(0);
+    expect(updateAt).toBeLessThan(disclosureAt);
+    expect(reviewAt).toBeLessThan(disclosureAt);
+    // The import controls stay inside the disclosure.
+    expect(importAt).toBeGreaterThan(disclosureAt);
+  });
+
   it.skipIf(skipBrowserTest(found))("checks, reviews, and confirms from the library in a browser", async () => {
     const root = path.resolve(".");
     const built = await esbuild.build({

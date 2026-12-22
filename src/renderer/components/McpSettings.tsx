@@ -46,9 +46,12 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
   const shown = filterMcpAudit(audit, { label: tokenFilter, tool: toolFilter, result: outcomeFilter });
   const tokenNames = unique(audit.map((entry) => entry.label));
   const toolNames = unique(audit.map((entry) => entry.tool));
+  // A live token is a working credential even when the mode switch is off, so
+  // any token keeps the surface open. Only "off and no tokens" demotes it.
+  const inUse = state.enabled || state.tokens.length > 0;
 
-  return (
-    <div className="settings-block" data-testid="settings-mcp">
+  const content = (
+    <>
       <p className="count">
         Let an app on this computer read the stream. Nothing works until you turn this on.
       </p>
@@ -334,6 +337,17 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
         </button>
       </div>
       {error ? <p className="count">{error}</p> : null}
+    </>
+  );
+
+  return (
+    <div className="settings-block" data-testid="settings-mcp">
+      {inUse ? content : (
+        <details className="more-disclosure" data-testid="mcp-advanced">
+          <summary>Advanced — Assistants (Developer)</summary>
+          {content}
+        </details>
+      )}
     </div>
   );
 }
