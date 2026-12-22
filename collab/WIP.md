@@ -15,4 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse | feat/407-stream-info-absorbed | src/renderer/components/StreamInfoView.tsx, StreamInfoCards.tsx, DashboardView.tsx, App.tsx, src/shared/desk-tabs.ts, styles.css, desk/dashboard/stream-info tests | Simplification T1.5 (#407): stream info page absorbed into the Dashboard panel; Stream tab retires with a legacy alias | 2026-12-21 |
+| Muse | feat/408-polls-absorbed | src/renderer/components/PollsView.tsx, QuickPollPanel.tsx (delete), DashboardView.tsx, EventsPanel.tsx, App.tsx, src/shared/desk-tabs.ts, styles.css, poll/desk tests | Simplification T1.6 (#408): polls page absorbed into the dashboard Quick poll panel; Polls tab retires with a legacy alias | 2026-12-21 |
