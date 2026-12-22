@@ -9,7 +9,7 @@ import type { ObsConnectionPublic } from "../../../shared/obs-connection";
 import type { OptionalCountNotices } from "../../../shared/optional-counts";
 import type { AuthState, ConnectionStatus, Settings } from "../../../shared/types";
 import type { YoutubeDeskState } from "../../../shared/youtube/desk-state";
-import type { SettingsFormDraft, SettingsSectionId } from "../../settings-form";
+import type { SettingsFocus, SettingsFormDraft, SettingsSectionId } from "../../settings-form";
 import type { CountEditorNote } from "../OptionalCountPrompt";
 import type { OverlayFocus } from "../OverlayJump";
 
@@ -60,6 +60,8 @@ export interface SettingsViewModel {
   twitchBotError: string | null;
   youtubeError: string | null;
   setError: Dispatch<SetStateAction<string | null>>;
+  /** The field a settings deep link or an in-view "open" action names, so a folded credential renders its input. */
+  focusTarget: SettingsFocus | null;
   saved: boolean;
   busy: boolean;
   botMode: "embedded" | "server";
@@ -69,6 +71,8 @@ export interface SettingsViewModel {
   botToken: string;
   setBotToken: Dispatch<SetStateAction<string>>;
   botTokenSet: boolean;
+  /** True once a server URL is saved. The draft `botUrl` alone cannot say so. */
+  botUrlSet: boolean;
   botNote: string | null;
   botSnap: BotSnapshot | null;
   setBotSnap: Dispatch<SetStateAction<BotSnapshot | null>>;

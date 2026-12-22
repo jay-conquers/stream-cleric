@@ -12,7 +12,7 @@ import { ObsConnectionForm } from "../ObsConnectionForm";
 import { OptionalCountPrompt } from "../OptionalCountPrompt";
 import { PlatformPicker } from "../PlatformPicker";
 import { QuotaMeter } from "../bot-editors";
-import { Field, blockEnter } from "./fields";
+import { CredentialField, Field, blockEnter } from "./fields";
 import { useSettingsView } from "./settings-context";
 import { SettingsSection } from "./fields";
 
@@ -50,7 +50,7 @@ function TwitchAppRecipeBody({ saved, children }: { saved: boolean; children: Re
 
 export function AccountsSection() {
   const vm = useSettingsView();
-  const { auth, botMode, botNote, botSnap, botToken, botTokenSet, botUrl, busy, changePlatform, channel, cipherAvailable, clientId, connectTwitchBot, connectYoutubeBot, connectYoutubeChannel, fieldError, focusField, kickClientId, kickClientSecret, kickDesk, kickOn, kickSecret, kickUrl, logoutTwitchBot, logoutYoutubeBot, logoutYoutubeChannel, obs, onAllowCount, onKickDeskChange, onLogin, onLogout, onOpenConsole, onSave, rumbleOn, saveBotConnection, saveObs, setBotMode, setBotSnap, setBotToken, setBotUrl, setChannel, setClientId, setError, setKickClientId, setKickClientSecret, setKickSecret, setKickUrl, setYoutube, settings, stageDraft, status, twitchBotError, twitchCountNote, twitchOn, youtube, youtubeCountNote, youtubeDesk, youtubeError, youtubeOn } = vm;
+  const { auth, botMode, botNote, botSnap, botToken, botTokenSet, botUrl, botUrlSet, busy, changePlatform, channel, cipherAvailable, clientId, connectTwitchBot, connectYoutubeBot, connectYoutubeChannel, fieldError, focusField, kickClientId, kickClientSecret, kickDesk, kickOn, kickSecret, kickUrl, logoutTwitchBot, logoutYoutubeBot, logoutYoutubeChannel, obs, onAllowCount, onKickDeskChange, onLogin, onLogout, onOpenConsole, onSave, rumbleOn, saveBotConnection, saveObs, setBotMode, setBotSnap, setBotToken, setBotUrl, setChannel, setClientId, setError, setKickClientId, setKickClientSecret, setKickSecret, setKickUrl, setYoutube, settings, stageDraft, status, twitchBotError, twitchCountNote, twitchOn, youtube, youtubeCountNote, youtubeDesk, youtubeError, youtubeOn } = vm;
   return (
     <SettingsSection id="platforms">
               <p className="count">
@@ -154,21 +154,29 @@ export function AccountsSection() {
                   />
                   <div className="register">
                     <h4>Twitch app</h4>
-                    <Field id="settings-client-id" label="Twitch client ID" error={fieldError("twitchClientId")}>
-                      <input
-                        id="settings-client-id"
-                        data-testid="settings-client-id"
-                        data-setting="twitchClientId"
-                        value={clientId}
-                        spellCheck={false}
-                        autoCapitalize="off"
-                        placeholder="From the Twitch developer console"
-                        onChange={(event) => {
-                          setClientId(event.target.value);
-                          stageDraft({ twitchClientId: event.target.value });
-                        }}
-                      />
-                    </Field>
+                    <CredentialField
+                      key={settings.twitchClientId}
+                      id="settings-client-id"
+                      label="Twitch client ID"
+                      saved={settings.twitchClientId.trim() !== ""}
+                      error={fieldError("twitchClientId")}
+                    >
+                      <Field id="settings-client-id" label="Twitch client ID" error={fieldError("twitchClientId")}>
+                        <input
+                          id="settings-client-id"
+                          data-testid="settings-client-id"
+                          data-setting="twitchClientId"
+                          value={clientId}
+                          spellCheck={false}
+                          autoCapitalize="off"
+                          placeholder="From the Twitch developer console"
+                          onChange={(event) => {
+                            setClientId(event.target.value);
+                            stageDraft({ twitchClientId: event.target.value });
+                          }}
+                        />
+                      </Field>
+                    </CredentialField>
                     <TwitchAppRecipe savedClientId={settings.twitchClientId}>
                       <summary>Register the Twitch app</summary>
                       <p>Do this once, as the channel account, at the Twitch developer console. Create a new app. Do not reuse a Firebot client.</p>
@@ -279,30 +287,43 @@ export function AccountsSection() {
                     Open the relay address
                   </button>
                   <h4>Kick app</h4>
-                  <Field id="settings-kick-client-id" label="Kick client ID">
-                    <input
-                      id="settings-kick-client-id"
-                      data-setting="kickClient.clientId"
-                      value={kickClientId || kickDesk?.clientId || ""}
-                      spellCheck={false}
-                      placeholder="From your Kick developer app"
-                      onKeyDown={blockEnter}
-                      onChange={(event) => setKickClientId(event.target.value)}
-                    />
-                  </Field>
-                  <Field id="settings-kick-client-secret" label="Kick client secret">
-                    <input
-                      id="settings-kick-client-secret"
-                      data-setting="kickClient.clientSecret"
-                      type="password"
-                      value={kickClientSecret}
-                      spellCheck={false}
-                      autoComplete="off"
-                      placeholder={kickDesk?.clientSecretSet ? "Saved. Leave blank to keep it." : "From your Kick developer app"}
-                      onKeyDown={blockEnter}
-                      onChange={(event) => setKickClientSecret(event.target.value)}
-                    />
-                  </Field>
+                  <CredentialField
+                    key={kickDesk?.clientId ?? ""}
+                    id="settings-kick-client-id"
+                    label="Kick client ID"
+                    saved={Boolean(kickDesk?.clientId.trim())}
+                  >
+                    <Field id="settings-kick-client-id" label="Kick client ID">
+                      <input
+                        id="settings-kick-client-id"
+                        data-setting="kickClient.clientId"
+                        value={kickClientId || kickDesk?.clientId || ""}
+                        spellCheck={false}
+                        placeholder="From your Kick developer app"
+                        onKeyDown={blockEnter}
+                        onChange={(event) => setKickClientId(event.target.value)}
+                      />
+                    </Field>
+                  </CredentialField>
+                  <CredentialField
+                    id="settings-kick-client-secret"
+                    label="Kick client secret"
+                    saved={kickDesk?.clientSecretSet === true}
+                  >
+                    <Field id="settings-kick-client-secret" label="Kick client secret">
+                      <input
+                        id="settings-kick-client-secret"
+                        data-setting="kickClient.clientSecret"
+                        type="password"
+                        value={kickClientSecret}
+                        spellCheck={false}
+                        autoComplete="off"
+                        placeholder={kickDesk?.clientSecretSet ? "Saved. Leave blank to keep it." : "From your Kick developer app"}
+                        onKeyDown={blockEnter}
+                        onChange={(event) => setKickClientSecret(event.target.value)}
+                      />
+                    </Field>
+                  </CredentialField>
                   <button
                     type="button"
                     className="ghost"
@@ -392,32 +413,46 @@ export function AccountsSection() {
                     Self-hosting instructions
                   </a>
                 </p>
-                <Field id="settings-kick-relay-url" label="Relay address" error={fieldError("kickRelayUrl")}>
-                  <input
-                    id="settings-kick-relay-url"
-                    data-setting="kickRelayUrl"
-                    value={kickUrl}
-                    spellCheck={false}
-                    placeholder="wss://relay.example.com/v1/events"
-                    onChange={(event) => {
-                      setKickUrl(event.target.value);
-                      stageDraft({ kickRelayUrl: event.target.value });
-                    }}
-                  />
-                </Field>
-                <Field id="settings-kick-relay-secret" label="Relay secret">
-                  <input
-                    id="settings-kick-relay-secret"
-                    data-setting="kickRelay.secret"
-                    type="password"
-                    value={kickSecret}
-                    spellCheck={false}
-                    autoComplete="off"
-                    placeholder={kickDesk?.relaySecretSet ? "Saved. Leave blank to keep it." : "At least 16 characters"}
-                    onKeyDown={blockEnter}
-                    onChange={(event) => setKickSecret(event.target.value)}
-                  />
-                </Field>
+                <CredentialField
+                  key={settings.kickRelayUrl}
+                  id="settings-kick-relay-url"
+                  label="Relay address"
+                  saved={settings.kickRelayUrl.trim() !== ""}
+                  error={fieldError("kickRelayUrl")}
+                >
+                  <Field id="settings-kick-relay-url" label="Relay address" error={fieldError("kickRelayUrl")}>
+                    <input
+                      id="settings-kick-relay-url"
+                      data-setting="kickRelayUrl"
+                      value={kickUrl}
+                      spellCheck={false}
+                      placeholder="wss://relay.example.com/v1/events"
+                      onChange={(event) => {
+                        setKickUrl(event.target.value);
+                        stageDraft({ kickRelayUrl: event.target.value });
+                      }}
+                    />
+                  </Field>
+                </CredentialField>
+                <CredentialField
+                  id="settings-kick-relay-secret"
+                  label="Relay secret"
+                  saved={kickDesk?.relaySecretSet === true}
+                >
+                  <Field id="settings-kick-relay-secret" label="Relay secret">
+                    <input
+                      id="settings-kick-relay-secret"
+                      data-setting="kickRelay.secret"
+                      type="password"
+                      value={kickSecret}
+                      spellCheck={false}
+                      autoComplete="off"
+                      placeholder={kickDesk?.relaySecretSet ? "Saved. Leave blank to keep it." : "At least 16 characters"}
+                      onKeyDown={blockEnter}
+                      onChange={(event) => setKickSecret(event.target.value)}
+                    />
+                  </Field>
+                </CredentialField>
                 <button
                   type="button"
                   className="ghost"
@@ -461,34 +496,41 @@ export function AccountsSection() {
                         <option value="server">On a server I run</option>
                       </select>
                     </Field>
-                    <Field id="settings-bot-url" label="Server URL">
-                      <input
-                        id="settings-bot-url"
-                        data-setting="botLink.serverUrl"
-                        value={botUrl}
-                        onKeyDown={blockEnter}
-                        onChange={(event) => setBotUrl(event.target.value)}
-                        placeholder="https://bot.example.com"
-                        spellCheck={false}
-                      />
-                    </Field>
-                    <Field id="settings-bot-token" label="Admin token">
-                      <input
-                        id="settings-bot-token"
-                        data-setting="botLink.adminToken"
-                        type="password"
-                        value={botToken}
-                        autoComplete="off"
-                        onKeyDown={blockEnter}
-                        onChange={(event) => setBotToken(event.target.value)}
-                        placeholder={botTokenSet ? "Saved. Type a new one to replace it." : "Admin token"}
-                        spellCheck={false}
-                      />
-                    </Field>
-                    <button type="button" className="primary" disabled={busy} onClick={() => void saveBotConnection()}>
-                      Save bot connection
-                    </button>
-                    {botNote ? <p className="saved">{botNote}</p> : null}
+                    <CredentialField
+                      id="settings-bot-connection"
+                      label="Server connection"
+                      saved={botUrlSet && botTokenSet}
+                      focusIds={["settings-bot-url", "settings-bot-token"]}
+                    >
+                      <Field id="settings-bot-url" label="Server URL">
+                        <input
+                          id="settings-bot-url"
+                          data-setting="botLink.serverUrl"
+                          value={botUrl}
+                          onKeyDown={blockEnter}
+                          onChange={(event) => setBotUrl(event.target.value)}
+                          placeholder="https://bot.example.com"
+                          spellCheck={false}
+                        />
+                      </Field>
+                      <Field id="settings-bot-token" label="Admin token">
+                        <input
+                          id="settings-bot-token"
+                          data-setting="botLink.adminToken"
+                          type="password"
+                          value={botToken}
+                          autoComplete="off"
+                          onKeyDown={blockEnter}
+                          onChange={(event) => setBotToken(event.target.value)}
+                          placeholder={botTokenSet ? "Saved. Type a new one to replace it." : "Admin token"}
+                          spellCheck={false}
+                        />
+                      </Field>
+                      <button type="button" className="primary" disabled={busy} onClick={() => void saveBotConnection()}>
+                        Save bot connection
+                      </button>
+                      {botNote ? <p className="saved">{botNote}</p> : null}
+                    </CredentialField>
                   </>
                 ) : null}
                 <p className="count">If you run the bot on a server, the admin token is the same value as {brand.envPrefix}_BOT_API_KEY.</p>
@@ -575,6 +617,8 @@ function RumbleSettings({ busy, detail }: { busy: boolean; detail: string }) {
 
 function YoutubeGoogleClient() {
   const [clientId, setClientId] = useState("");
+  // The saved ID, apart from the draft, decides whether the unit is set.
+  const [savedClientId, setSavedClientId] = useState("");
   const [secret, setSecret] = useState("");
   const [secretSet, setSecretSet] = useState(false);
   const [fromEnv, setFromEnv] = useState(false);
@@ -584,6 +628,7 @@ function YoutubeGoogleClient() {
   useEffect(() => {
     void api()?.botState().then((state) => {
       setClientId(state.googleClientId);
+      setSavedClientId(state.googleClientId);
       setSecretSet(state.googleClientSecretSet);
       setFromEnv(state.googleClientFromEnv);
       setPoll(state.youtubeApiPoll);
@@ -594,40 +639,48 @@ function YoutubeGoogleClient() {
     <div data-testid="youtube-google-client">
       <h4>Google</h4>
       <p className="count">Copy this redirect into Google: http://127.0.0.1:4799/youtube/callback</p>
-      <Field id="settings-google-client-id" label="Google client ID">
-        <input
-          id="settings-google-client-id"
-          value={clientId}
-          spellCheck={false}
-          autoComplete="off"
-          placeholder={fromEnv ? "Using the client ID from the environment." : "apps.googleusercontent.com"}
-          onChange={(event) => setClientId(event.target.value)}
-        />
-      </Field>
-      <Field id="settings-google-client-secret" label="Google client secret">
-        <input
-          id="settings-google-client-secret"
-          type="password"
-          value={secret}
-          autoComplete="off"
-          placeholder={secretSet ? "A secret is already stored" : "Paste the client secret"}
-          onChange={(event) => setSecret(event.target.value)}
-        />
-      </Field>
-      <button
-        type="button"
-        className="ghost"
-        onClick={() => {
-          void api()?.botSaveGoogleClient({ clientId, clientSecret: secret }).then(() => {
-            setSecret("");
-            setSecretSet(true);
-            setNote("Saved");
-          }).catch((err: unknown) => setNote(err instanceof Error ? err.message : "Could not save the Google client."));
-        }}
+      <CredentialField
+        id="settings-google-client"
+        label="Google client"
+        saved={(savedClientId.trim() !== "" || fromEnv) && secretSet}
+        focusIds={["settings-google-client-id"]}
       >
-        Save Google client
-      </button>
-      {note ? <p className="count">{note}</p> : null}
+        <Field id="settings-google-client-id" label="Google client ID">
+          <input
+            id="settings-google-client-id"
+            value={clientId}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder={fromEnv ? "Using the client ID from the environment." : "apps.googleusercontent.com"}
+            onChange={(event) => setClientId(event.target.value)}
+          />
+        </Field>
+        <Field id="settings-google-client-secret" label="Google client secret">
+          <input
+            id="settings-google-client-secret"
+            type="password"
+            value={secret}
+            autoComplete="off"
+            placeholder={secretSet ? "A secret is already stored" : "Paste the client secret"}
+            onChange={(event) => setSecret(event.target.value)}
+          />
+        </Field>
+        <button
+          type="button"
+          className="ghost"
+          onClick={() => {
+            void api()?.botSaveGoogleClient({ clientId, clientSecret: secret }).then(() => {
+              setSecret("");
+              setSecretSet(true);
+              setSavedClientId(clientId);
+              setNote("Saved");
+            }).catch((err: unknown) => setNote(err instanceof Error ? err.message : "Could not save the Google client."));
+          }}
+        >
+          Save Google client
+        </button>
+        {note ? <p className="count">{note}</p> : null}
+      </CredentialField>
       <details className="more-disclosure">
         <summary>More</summary>
         <CheckRow id="settings-youtube-api-poll" checked={poll} onChange={(checked) => {

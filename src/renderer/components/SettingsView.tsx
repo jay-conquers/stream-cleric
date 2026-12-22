@@ -106,19 +106,26 @@ export function SettingsView({
   const [botUrl, setBotUrl] = useState("");
   const [botToken, setBotToken] = useState("");
   const [botTokenSet, setBotTokenSet] = useState(false);
+  const [botUrlSet, setBotUrlSet] = useState(false);
   const [botNote, setBotNote] = useState<string | null>(null);
   const [botSnap, setBotSnap] = useState<BotSnapshot | null>(null);
   const [obs, setObs] = useState<ObsConnectionPublic | null>(null);
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(focusTarget?.section ?? "platforms");
   const [seenFocus, setSeenFocus] = useState(focusTarget?.token ?? 0);
+  // A focus asked for inside Settings ("Open the relay address", a connect error)
+  // opens a folded credential the same way a deep link from App does.
+  const [fieldFocus, setFieldFocus] = useState<SettingsFocus | null>(null);
   if (focusTarget && focusTarget.token !== seenFocus) {
     setSeenFocus(focusTarget.token);
     setActiveSection(focusTarget.section);
+    // A new deep link from App supersedes it.
+    setFieldFocus(null);
   }
   const rootRef = useRef<HTMLElement>(null);
 
   function focusField(section: SettingsSectionId, elementId: string): void {
     setActiveSection(section);
+    setFieldFocus({ section, elementId, token: Date.now() });
     window.setTimeout(() => {
       const el = document.getElementById(elementId);
       el?.scrollIntoView({ block: "center" });
@@ -246,6 +253,7 @@ export function SettingsView({
     void api()?.botLink().then((link) => {
       setBotMode(link.mode);
       setBotUrl(link.serverUrl);
+      setBotUrlSet(link.serverUrl.trim() !== "");
       setBotTokenSet(link.tokenSet);
     });
   }, []);
@@ -305,6 +313,7 @@ export function SettingsView({
       });
       setBotMode(savedLink.mode);
       setBotUrl(savedLink.serverUrl);
+      setBotUrlSet(savedLink.serverUrl.trim() !== "");
       setBotToken("");
       setBotTokenSet(savedLink.tokenSet);
       setBotNote(
@@ -545,8 +554,8 @@ export function SettingsView({
     youtube, setYoutube, kickUrl, setKickUrl, kickSecret, setKickSecret, kickClientId,
     setKickClientId, kickClientSecret, setKickClientSecret, port, setPort, feed, alert,
     error, setError, twitchBotError, youtubeError, saved, busy, botMode, setBotMode, botUrl, setBotUrl, botToken, setBotToken,
-    botTokenSet, botNote, botSnap, setBotSnap, obs, twitchOn, youtubeOn, kickOn, rumbleOn,
-    twitchCountNote, youtubeCountNote, fieldError, focusField, stageDraft, stageAlert,
+    botTokenSet, botUrlSet, botNote, botSnap, setBotSnap, obs, twitchOn, youtubeOn, kickOn, rumbleOn,
+    twitchCountNote, youtubeCountNote, fieldError, focusField, focusTarget: fieldFocus ?? focusTarget, stageDraft, stageAlert,
     updateAlert, setEmote, setNotice, changePlatform, changeTab, chooseAppearance,
     saveBotConnection, saveObs, connectTwitchBot, logoutTwitchBot, connectYoutubeChannel,
     logoutYoutubeChannel, connectYoutubeBot, logoutYoutubeBot,

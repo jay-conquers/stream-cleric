@@ -95,8 +95,18 @@ describe("settings autosave", () => {
     return input;
   }
 
+  /** A credential this fixture has saved stands as a Set row until Show / change brings its input back. */
+  async function reveal(id: string): Promise<void> {
+    await act(async () => {
+      host?.querySelector<HTMLButtonElement>(`[data-testid="${id}-show"]`)?.click();
+    });
+  }
+
   it("saves the form fields when the field blurs, on Enter, on a click elsewhere, and on a section change", async () => {
     await mount();
+    // The Twitch client ID and the relay address are saved in this fixture, so both start folded.
+    await reveal("settings-client-id");
+    await reveal("settings-kick-relay-url");
     await act(async () => {
       typeInto(field("settings-client-id"), "client0987654321");
       typeInto(field("settings-twitch-channel"), "otherchannel");

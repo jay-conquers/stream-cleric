@@ -1120,6 +1120,17 @@ code {
   color: var(--tab);
   box-shadow: inset 0 -2px 0 var(--gold-line);
 }
+/* A saved credential stands as one compact row, sized like the label it replaces,
+   until Show / change brings its input back. */
+.credential-set {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.credential-hide { justify-self: start; }
 .tab-picker { display: grid; gap: 8px; }
 .tab-menu-host { position: fixed; width: 0; height: 0; }
 .tab-menu {
