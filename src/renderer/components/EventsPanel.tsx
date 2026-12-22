@@ -14,17 +14,22 @@ import type { ChatMessage } from "../../shared/types";
  * Stream info is a panel on this dashboard, not a page of its own. Its
  * button hands the jump to `onOpenStreamInfo`, which puts that panel in
  * view; without that it only makes sure the dashboard is open.
+ *
+ * Polls is a panel here too, and its button jumps the same way through
+ * `onOpenPolls`.
  */
 export function EventsPanel({
   messages,
   overlayUrl,
   onOpenView,
   onOpenStreamInfo,
+  onOpenPolls,
 }: {
   messages: ChatMessage[];
   overlayUrl: string;
   onOpenView: (view: DeskView) => void;
   onOpenStreamInfo?: () => void;
+  onOpenPolls?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const events = recentEvents(messages);
@@ -52,7 +57,7 @@ export function EventsPanel({
         <button type="button" className="ghost" onClick={() => (onOpenStreamInfo ? onOpenStreamInfo() : onOpenView("dashboard"))}>
           Stream info
         </button>
-        <button type="button" className="ghost" onClick={() => onOpenView("polls")}>
+        <button type="button" className="ghost" onClick={() => (onOpenPolls ? onOpenPolls() : onOpenView("dashboard"))}>
           Polls
         </button>
         <button type="button" className="ghost" onClick={() => onOpenView("events")}>

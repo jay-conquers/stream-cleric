@@ -29,6 +29,7 @@ export function PollsView({
   onShowGraph,
   onRerun,
   onOpenOverlay,
+  embedded = false,
 }: {
   screen: PollScreen | null;
   /** Fixed clock for a test. The page ticks on its own when this is omitted. */
@@ -40,6 +41,13 @@ export function PollsView({
   onShowGraph: (on: boolean) => Promise<void>;
   onRerun: (id: string) => Promise<void>;
   onOpenOverlay?: (focus: OverlayFocus) => void;
+  /**
+   * The dashboard's Quick poll panel is this same editor, the one the retired
+   * Polls page showed. Embedded, the root section carries an `embedded` class
+   * so the page padding and its own scroll region drop away. Everything inside
+   * it renders identically.
+   */
+  embedded?: boolean;
 }) {
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", ""]);
@@ -64,7 +72,7 @@ export function PollsView({
   }
 
   return (
-    <section className="polls" data-testid="polls">
+    <section className={embedded ? "polls embedded" : "polls"} data-testid="polls">
       <header>
         <h2>Polls</h2>
         <p className="form-note">

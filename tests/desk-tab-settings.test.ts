@@ -34,6 +34,8 @@ describe("settings tab and Chat", () => {
 
     // Stream info is a dashboard panel now: its tab is gone from the bar.
     expect(host?.querySelector('[data-testid="desk-tab-stream"]')).toBeNull();
+    // Polls is a dashboard panel now too: its tab is gone from the bar as well.
+    expect(host?.querySelector('[data-testid="desk-tab-polls"]')).toBeNull();
     await act(async () => {
       button("desk-tab-bot").click();
       button("desk-tab-dashboard").click();

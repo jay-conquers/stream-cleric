@@ -20,11 +20,16 @@
  * Stream info used to be a tab of its own. It is the dashboard's Stream info
  * panel now, so that tab is gone. A saved hidden list that still names it
  * loads with no effect, and an old link to that page opens the dashboard.
+ *
+ * Polls used to be a tab of its own too. It is the dashboard's Quick poll
+ * panel now, so that tab is gone the same way: a saved hidden list that still
+ * names it loads with no effect, and an old link to that page opens the
+ * dashboard.
  */
 
 import { isPlatformEnabled, platformLabel, type PlatformSelection } from "./platform/selection";
 
-export type DeskView = "dashboard" | "desk" | "settings" | "events" | "sound-timers" | "polls" | "chat" | "tts" | "ask" | "bot";
+export type DeskView = "dashboard" | "desk" | "settings" | "events" | "sound-timers" | "chat" | "tts" | "ask" | "bot";
 
 /** Pages inside the Events panel. Alerts is the one that opens first. */
 export type EventsPane = "alerts" | "channel-points" | "actions";
@@ -89,7 +94,6 @@ export const DESK_TABS: readonly DeskTab[] = [
   { id: "dashboard", label: "Dashboard", view: "dashboard", locked: false },
   { id: "events", label: "Events", view: "events", locked: false },
   { id: "sound-timers", label: "Sound timers", view: "sound-timers", locked: false },
-  { id: "polls", label: "Polls", view: "polls", locked: false },
   { id: "overlay", label: "Overlay", view: "chat", locked: false },
   { id: "tts", label: "Speech", view: "tts", locked: false },
   { id: "ask", label: "Ask", view: "ask", locked: false },
@@ -105,7 +109,6 @@ export const DESK_TABS: readonly DeskTab[] = [
 export const GROUPS: { id: string; label: string; ids: string[] }[] = [
   { id: "dashboard", label: "Dashboard", ids: ["dashboard"] },
   { id: "chat", label: "Chat", ids: ["chat"] },
-  { id: "polls", label: "Polls", ids: ["polls"] },
   { id: "on-stream", label: "On stream", ids: ["events", "sound-timers", "overlay", "tts", "ask"] },
   { id: "bot", label: "Bot", ids: ["bot"] },
 ];
@@ -150,7 +153,7 @@ export function navFromPatch(current: DeskNav | undefined, patch: unknown): Desk
   return parseNav(patch);
 }
 
-/** Remember an On stream page. Chat, Polls, Bot, the dashboard, and Settings are left as they were. */
+/** Remember an On stream page. Chat, Bot, the dashboard, and Settings are left as they were. */
 export function rememberOnStream(current: DeskNav | undefined, view: DeskView): DeskNav | undefined {
   if (!ON_STREAM_VIEWS.has(view)) return current;
   if (current?.onStream === view) return current;
@@ -287,8 +290,9 @@ export function platformGateNote(tab: DeskTab, tabs: TabSettings | undefined, pl
 
 /**
  * Settings stays open. A hidden or platform-gated panel falls back to Chat.
- * `stream` is the old Stream info page; it is the dashboard's panel now, so
- * that name opens the dashboard the way the old Events names open Events.
+ * `stream` is the old Stream info page and `polls` the old Polls page; both
+ * are panels on the dashboard now, so those names open the dashboard the way
+ * the old Events names open Events.
  */
 export function resolveDeskView(
   view: string,
@@ -296,7 +300,7 @@ export function resolveDeskView(
   platforms: PlatformSelection | undefined,
 ): DeskView {
   if (view === "settings") return "settings";
-  const page = view === "stream" ? "dashboard" : view;
+  const page = view === "stream" || view === "polls" ? "dashboard" : view;
   const pane = eventsPaneFromView(page);
   const tab = DESK_TABS.find((entry) => entry.view === (pane ? "events" : page));
   if (tab && tabInBar(tabs, platforms, tab.id)) return tab.view;
