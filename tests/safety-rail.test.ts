@@ -338,8 +338,13 @@ describe("the shared blocked-words list", () => {
 describe("jumps to Safety", () => {
   it("wire every old link to Bot → Moderation to the rail's section, in the desk", () => {
     const app = fs.readFileSync("src/renderer/App.tsx", "utf8");
-    // Speech's and Ask's blocked-words links open the rail at its filters.
-    expect(app.match(/onOpenSafety=\{\(\) => openSafety\("filters"\)\}/g)).toHaveLength(2);
+    // Speech's and Ask's blocked-words links open the rail at its filters. The desk hands that
+    // one jump to the Voice area, which passes it to the Speech tab and the Ask tab.
+    expect(app.match(/onOpenSafety=\{\(\) => openSafety\("filters"\)\}/g)).toHaveLength(1);
+    const voice = fs.readFileSync("src/renderer/components/VoiceView.tsx", "utf8");
+    expect(voice.match(/onOpenSafety=\{onOpenSafety\}/g)).toHaveLength(2);
+    expect(app).not.toContain("<TtsView");
+    expect(app).not.toContain("<AskView");
     // The dashboard's mod attention jump opens it at the mod log.
     expect(app).toContain('onOpenModLog={() => openSafety("mod-log")}');
     // Bot's pointer opens the rail with no section named.

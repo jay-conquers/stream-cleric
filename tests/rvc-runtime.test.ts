@@ -10,7 +10,7 @@ import { RvcHelper, type RvcSession } from "../src/main/tts/rvc-helper";
 import { rvcPythonRelative } from "../src/main/tts/rvc-installed";
 import { extractPythonArchive, RvcRuntime, type RvcCommand, type RvcSpawn } from "../src/main/tts/rvc-runtime";
 import { DISK_FULL_COPY, downloadExact } from "../src/main/tts/rvc-install-support";
-import { TtsView } from "../src/renderer/components/TtsView";
+import { VoiceView } from "../src/renderer/components/VoiceView";
 import {
   RVC_BASE_MODEL_LICENSE_TODO,
   RVC_BASE_MODELS,
@@ -38,6 +38,11 @@ afterEach(() => {
   for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
   dirs.length = 0;
 });
+
+/** The Speech tab of the Voice area as the desk shows it. The character-voice setup is the Voice area's, above the tabs. */
+function speechPage(panel: TtsPanel): string {
+  return renderToStaticMarkup(createElement(VoiceView, { tab: "speech", onTab: () => undefined, panel }));
+}
 
 describe("character voice runtime choice", () => {
   it("picks CPU, NVIDIA, AMD, and Apple, and explains an unsupported computer", () => {
@@ -553,7 +558,7 @@ describe("base model checklist and setup states", () => {
 
     const panel = speechPanel(runtime.view());
     panel.characters.folder = broken;
-    const html = renderToStaticMarkup(createElement(TtsView, { panel }));
+    const html = speechPage(panel);
     expect(html).toContain('data-testid="character-base-model-checks"');
     expect(html).toContain('data-status="verified"');
     expect(html).toContain('data-status="missing"');
@@ -590,7 +595,7 @@ describe("base model checklist and setup states", () => {
     expect(view.total).toBe(fixture.python.bytes);
 
     const panel = speechPanel(view);
-    const html = renderToStaticMarkup(createElement(TtsView, { panel }));
+    const html = speechPage(panel);
     expect(html).toContain('data-testid="character-runtime-progress"');
     expect(html).toContain('data-testid="character-runtime-progress-text"');
     const percent = Math.round((half.length / fixture.python.bytes) * 100);
@@ -617,7 +622,7 @@ describe("base model checklist and setup states", () => {
     });
     panel.characters.lastNote = "That character voice could not be read.";
     panel.characters.lastDetail = "ModuleNotFoundError: No module named 'configs'";
-    const html = renderToStaticMarkup(createElement(TtsView, { panel }));
+    const html = speechPage(panel);
     expect(html).toContain('data-testid="character-runtime-failure"');
     expect(html).toContain("The engine is not installed. The installer starts over");
     expect(html).toContain('data-testid="character-error-details"');
@@ -633,7 +638,7 @@ describe("base model checklist and setup states", () => {
     expect(characterSetupBlocker({ phase: "ready", installed: true, baseModels: "ready" })).toBe("");
 
     const engineMissing = speechPanel({ phase: "idle", message: "", device: "", sizeMb: 0 });
-    const engineHtml = renderToStaticMarkup(createElement(TtsView, { panel: engineMissing }));
+    const engineHtml = speechPage(engineMissing);
     expect(engineHtml).toContain('data-testid="character-setup-hint"');
     expect(engineHtml).toContain("Waiting on the voice engine");
 
@@ -645,7 +650,7 @@ describe("base model checklist and setup states", () => {
       installed: true,
       baseModels: "missing",
     });
-    const baseHtml = renderToStaticMarkup(createElement(TtsView, { panel: baseMissing }));
+    const baseHtml = speechPage(baseMissing);
     expect(baseHtml).toContain("Waiting on base models");
     expect(baseHtml).toMatch(/data-state="done" data-testid="character-step-engine"/);
     expect(baseHtml).toMatch(/data-state="current" data-testid="character-step-base-models"/);
@@ -659,7 +664,7 @@ describe("base model checklist and setup states", () => {
       baseModels: "ready",
       choices: [{ id: "auto", label: "This computer" }, { id: "cpu", label: "CPU" }],
     });
-    const readyHtml = renderToStaticMarkup(createElement(TtsView, { panel: ready }));
+    const readyHtml = speechPage(ready);
     expect(readyHtml).not.toContain('data-testid="character-setup-hint"');
     expect(readyHtml).toContain('data-testid="character-step-hear"');
   });
@@ -679,7 +684,7 @@ describe("character voice runtime card", () => {
       loadHint: RVC_CPU_LOAD_HINT,
       choices: [{ id: "auto", label: "This computer" }, { id: "cpu", label: "CPU" }],
     });
-    const html = renderToStaticMarkup(createElement(TtsView, { panel }));
+    const html = speechPage(panel);
     expect(html).toContain('data-testid="character-runtime-setup"');
     expect(html).toContain("Download and install");
     expect(html).toContain("I already have the base models");
@@ -698,7 +703,7 @@ describe("character voice runtime card", () => {
       plan: [],
     });
     ready.characters.voices = [{ id: "Narrator", label: "Narrator", status: "needs-setup", note: "Needs setup" }];
-    const using = renderToStaticMarkup(createElement(TtsView, { panel: ready }));
+    const using = speechPage(ready);
     expect(using).toContain("None (plain voice)");
     expect(using).toContain(">Narrator<");
     expect(using).toContain("Hear it");
@@ -718,16 +723,14 @@ describe("character voice runtime card", () => {
       loadHint: RVC_GPU_LOAD_HINT,
       plan: [],
     });
-    const gpuHtml = renderToStaticMarkup(createElement(TtsView, { panel: gpu }));
+    const gpuHtml = speechPage(gpu);
     expect(gpuHtml).toContain(RVC_GPU_LOAD_HINT);
     expect(gpuHtml).not.toContain("a lot of CPU");
     const section = using.slice(using.indexOf('data-testid="character-voices"'));
     expect(section).not.toContain('class="banner"');
     const voices = html.slice(html.indexOf('data-testid="character-voices"'));
     expect(voices).not.toContain('class="banner"');
-    const blocked = renderToStaticMarkup(createElement(TtsView, {
-      panel: speechPanel({ phase: "idle", message: "", device: "", sizeMb: 0, unavailable: "Character voices need an Apple Silicon Mac.", installed: false, plan: [] }),
-    }));
+    const blocked = speechPage(speechPanel({ phase: "idle", message: "", device: "", sizeMb: 0, unavailable: "Character voices need an Apple Silicon Mac.", installed: false, plan: [] }));
     expect(blocked).toContain("Apple Silicon");
     expect(blocked).not.toContain('data-testid="character-runtime-setup"');
   });

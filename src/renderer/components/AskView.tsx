@@ -7,24 +7,21 @@ import { PathField } from "./SpeechCardSettings";
 import { UnsavedChangesBar } from "./UnsavedChangesBar";
 import { useDirtyDraft } from "./useDirtyDraft";
 import { useUnsavedLeave } from "./useUnsavedLeave";
-import { VoiceCatalogBrowser } from "./VoiceCatalogBrowser";
+import { VoiceProviderPanel } from "./VoiceProviderPanel";
 import { SPEECH_CARD_HOME } from "../../shared/tts-builtin";
 import {
   ASK_BASE_VOICE_WARNING,
   ASK_CHARACTER_PLAIN,
   SAMPLE_PERSONA,
-  XAI_CHAT_COMPLETIONS,
   askNeedsBaseVoice,
   newAskPersona,
   newAskProfile,
   resolveAskCharacterVoice,
-  type AskAnswerer,
   type AskAudience,
   type AskNameRow,
   type AskOutput,
   type AskPersona,
   type AskPlatform,
-  type AskPreset,
   type AskProfile,
   type AskRegular,
   type AskVariable,
@@ -32,9 +29,9 @@ import {
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
 import { LIVE_VALUE_KEYS, liveValueLabel, type LiveValueKey } from "../../shared/live-snapshot";
 import type { AskProfileView, AskScreen } from "../../shared/ask-desk";
-import type { TtsPanel } from "../../shared/tts";
+import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
 import { CHARACTER_GPU_NOTE, CHARACTER_RIGHTS_NOTE, CHARACTER_VOICE_MISSING_NOTE, characterSetupBlocker } from "../../shared/character-voice";
-import { CharacterEngineSwitch, CharacterVoicePicker, characterEngineReady } from "./CharacterVoicePicker";
+import { CharacterVoicePicker, characterEngineReady } from "./CharacterVoicePicker";
 import { commandName } from "../../shared/values";
 import { useAsyncAction } from "./useAsyncAction";
 
@@ -71,12 +68,19 @@ export function AskView({
   onOpenSafety,
   onOpenOverlay,
   sharedBlocked,
+  onRegisterVoiceUse,
 }: {
   initial?: AskScreen;
   /** Opens the Safety rail on the Chat view, where the shared blocked-words list is edited. */
   onOpenSafety?: () => void;
   onOpenOverlay?: (focus: OverlayFocus) => void;
   sharedBlocked?: SharedBlockedWords | null;
+  /**
+   * The Voice area's shared catalogue hands a voice to the character on the
+   * sheet through this. The sheet gives it the handler while a character is
+   * open and takes it back with null when none is.
+   */
+  onRegisterVoiceUse?: (use: ((voice: TtsVoiceChoice, modelPath: string) => void) | null) => void;
 }) {
   const [screen, setScreen] = useState<AskScreen>(initial ?? EMPTY);
   const [sheet, setSheet] = useState<SheetState | null>(null);
@@ -329,6 +333,24 @@ export function AskView({
   const persona = sheet?.draft.personas.find((item) => item.id === sheet.personaId) ?? null;
   const view = screen.profiles.find((item) => item.profile.id === sheet?.draft.id) ?? null;
   const locked = Boolean(screen.message);
+  const sheetPersonaId = sheet?.personaId;
+  // The one thing of the character the catalogue's Use reads. Kept apart so the sheet
+  // hands the catalogue a new handler only when this changes, not on every keystroke.
+  const sheetVoiceModel = persona?.voiceModel ?? "";
+
+  useEffect(() => {
+    if (!onRegisterVoiceUse) return;
+    if (sheetPersonaId === undefined) {
+      onRegisterVoiceUse(null);
+      return;
+    }
+    // Use writes only this character's voice fields, the way it did on this page.
+    onRegisterVoiceUse((voice, modelPath) => patchPersona(setSheet, sheetPersonaId, {
+      voice: voice.speakers[0] ?? "",
+      voiceModel: modelPath || sheetVoiceModel,
+    }));
+    return () => onRegisterVoiceUse(null);
+  }, [onRegisterVoiceUse, sheetPersonaId, sheetVoiceModel]);
 
   return (
     <section className="settings ask-page" data-testid="ask-page">
@@ -412,11 +434,7 @@ export function AskView({
             <CharacterVoice
               persona={persona}
               voices={voiceChoices(screen.voices, speech, persona.voice)}
-              speech={speech}
-              busy={busy}
               onChange={(partial) => patchPersona(setSheet, sheet.personaId, partial)}
-              onSpeech={setSpeech}
-              run={run}
             />
             <AskCharacterVoice
               persona={persona}
@@ -693,90 +711,14 @@ export function AskView({
 
           </details>
 
-          <details className="more-disclosure" data-testid="ask-sec-who-answers">
-            <summary>Who answers</summary>
-            <label>
-              Answerer
-              <select
-                data-testid="ask-answerer"
-                value={sheet.draft.answerer}
-                onChange={(event) => {
-                  const answerer = event.target.value as AskAnswerer;
-                  patchDraft(setSheet, answerer === "webhook" ? { answerer, webhookWait: true } : { answerer });
-                }}
-              >
-                <option value="builtin">Stream Cleric asks the AI</option>
-                <option value="mcp">An assistant answers</option>
-                <option value="webhook">My website answers</option>
-              </select>
-            </label>
-            <p className="count">An assistant answers with ask_reply. A website that waits must return {"{ \"answer\": \"...\" }"}.</p>
-            {sheet.draft.answerer === "webhook" && (
-              <>
-                <label>
-                  Webhook URL
-                  <input data-testid="ask-webhook-url" value={sheet.draft.webhookUrl} onChange={(event) => patchDraft(setSheet, { webhookUrl: event.target.value })} />
-                </label>
-                <CheckRow checked={sheet.draft.webhookWait} onChange={(checked) => patchDraft(setSheet, { webhookWait: checked })}>
-                  Wait for the answer
-                </CheckRow>
-                <p className="count">The body is signed. Ordinary action webhooks stay a five-second call and drop the body.</p>
-                <p data-testid="ask-hook-status">{view?.hookSaved ? "A webhook secret is saved." : "No webhook secret yet."}</p>
-                <label>
-                  Webhook secret
-                  <input
-                    type="password"
-                    data-testid="ask-hook"
-                    autoComplete="off"
-                    value={sheet.hookSecret}
-                    onChange={(event) => setSheet((current) => current ? { ...current, hookSecret: event.target.value } : current)}
-                  />
-                </label>
-              </>
-            )}
-
-          </details>
-
-          <details className="more-disclosure" data-testid="ask-sec-provider">
-            <summary>Provider</summary>
-            <label>
-              Preset
-              <select data-testid="ask-preset" value={sheet.draft.preset} onChange={(event) => {
-                const preset = event.target.value as AskPreset;
-                patchDraft(setSheet, preset === "xai" ? { preset, baseUrl: XAI_CHAT_COMPLETIONS, useMaxCompletionTokens: true } : { preset });
-              }}>
-                <option value="xai">xAI</option>
-                <option value="custom">Custom OpenAI-compatible</option>
-              </select>
-            </label>
-            <label>
-              Base URL
-              <input
-                data-testid="ask-base-url"
-                value={sheet.draft.preset === "xai" ? XAI_CHAT_COMPLETIONS : sheet.draft.baseUrl}
-                readOnly={sheet.draft.preset === "xai"}
-                onChange={(event) => patchDraft(setSheet, { baseUrl: event.target.value })}
-              />
-            </label>
-            <label>
-              Model
-              <input data-testid="ask-model" value={sheet.draft.model} onChange={(event) => patchDraft(setSheet, { model: event.target.value })} />
-            </label>
-            <OptionalNumber label="Temperature" hint="Blank leaves the provider default. A character can override it." value={sheet.draft.temperature} onChange={(temperature) => patchDraft(setSheet, { temperature })} />
-            <label>
-              Reasoning effort
-              <input value={sheet.draft.reasoningEffort} placeholder="Blank leaves it off" onChange={(event) => patchDraft(setSheet, { reasoningEffort: event.target.value })} />
-            </label>
-            <NumberInput label="Max output tokens" value={sheet.draft.maxOutputTokens} onChange={(maxOutputTokens) => patchDraft(setSheet, { maxOutputTokens })} />
-            {sheet.draft.preset === "custom" && (
-              <CheckRow checked={sheet.draft.useMaxCompletionTokens} onChange={(checked) => patchDraft(setSheet, { useMaxCompletionTokens: checked })}>
-                Send max_completion_tokens
-              </CheckRow>
-            )}
-            <NumberInput label="Timeout (seconds)" value={Math.round(sheet.draft.timeoutMs / 1000)} onChange={(seconds) => patchDraft(setSheet, { timeoutMs: seconds * 1000 })} />
-            <NumberInput label="Retries" value={sheet.draft.retries} onChange={(retries) => patchDraft(setSheet, { retries })} />
-
-          </details>
+          <VoiceProviderPanel
+            scope="ask"
+            profile={sheet.draft}
+            hookSaved={view?.hookSaved}
+            hookSecret={sheet.hookSecret}
+            onProfile={(partial) => patchDraft(setSheet, partial)}
+            onHookSecret={(value) => setSheet((current) => current ? { ...current, hookSecret: value } : current)}
+          />
 
           <details className="more-disclosure" data-testid="ask-sec-spend">
             <summary>Spend</summary>
@@ -1049,17 +991,6 @@ function AskCharacterVoice({
     return (
       <div className="sub-panel" data-testid="ask-character-voices">
         <h3>Character voices (experimental)</h3>
-        <CharacterEngineSwitch
-          id="ask-character-engine-enabled"
-          testId="ask-character-engine-enabled"
-          checked={speech.builtin.characterVoiceEngineEnabled !== false}
-          disabled={busy}
-          onToggle={(on) => void run(async () => {
-            const bridge = api();
-            if (!bridge) return;
-            onSpeech(await bridge.saveTtsSettings({ characterVoiceEngineEnabled: on }));
-          })}
-        />
         <p className="form-note" data-testid="ask-character-gpu-note">{CHARACTER_GPU_NOTE}</p>
         <p className="form-note">{runtime.unavailable}</p>
       </div>
@@ -1075,17 +1006,6 @@ function AskCharacterVoice({
   return (
     <div className="sub-panel" data-testid="ask-character-voices">
       <h3>Character voices (experimental)</h3>
-      <CharacterEngineSwitch
-        id="ask-character-engine-enabled"
-        testId="ask-character-engine-enabled"
-        checked={speech.builtin.characterVoiceEngineEnabled !== false}
-        disabled={busy}
-        onToggle={(on) => void run(async () => {
-          const bridge = api();
-          if (!bridge) return;
-          onSpeech(await bridge.saveTtsSettings({ characterVoiceEngineEnabled: on }));
-        })}
-      />
       <p className="form-note" data-testid="ask-character-gpu-note">{CHARACTER_GPU_NOTE}</p>
       <CharacterVoicePicker
         label="Character voice"
@@ -1175,39 +1095,20 @@ function AskCharacterVoice({
   );
 }
 
+/**
+ * The base voice of one character: the Speech voice, a speaker that is named
+ * here, or a voice file of its own. The voice catalogue it used to browse here
+ * is the Voice area's, above the tabs, and its Use hands a voice to this character.
+ */
 function CharacterVoice({
   persona,
   voices,
-  speech,
-  busy,
   onChange,
-  onSpeech,
-  run,
 }: {
   persona: AskPersona;
   voices: readonly string[];
-  speech: TtsPanel | null;
-  busy: boolean;
   onChange: (partial: Partial<AskPersona>) => void;
-  onSpeech: (panel: TtsPanel) => void;
-  run: (task: () => Promise<void>) => Promise<void>;
 }) {
-  const [picked, setPicked] = useState<{ id: string; path: string } | null>(null);
-  const catalog = speech?.catalog ?? [];
-
-  async function library(op: string, id = ""): Promise<void> {
-    const bridge = api();
-    if (!bridge?.ttsLibrary) return;
-    const panel = await bridge.ttsLibrary(op, id);
-    onSpeech(panel);
-    if (id) {
-      // A downloaded voice is now on disk without touching the Speech model, so
-      // take its path from the installed list rather than the saved Speech voice.
-      const path = panel.library.installed.find((item) => item.id === id)?.path ?? "";
-      if (path) setPicked({ id, path });
-    }
-  }
-
   return (
     <div>
       <label>
@@ -1225,25 +1126,6 @@ function CharacterVoice({
           {voices.map((voice) => <option key={voice} value={voice}>{voice}</option>)}
         </select>
       </label>
-      <VoiceCatalogBrowser
-        catalog={catalog}
-        busy={busy}
-        onLoadCatalog={() => void run(() => library("catalog"))}
-        renderActions={(voice) => (
-          <div className="tts-actions">
-            <button type="button" className="ghost" disabled={busy} onClick={() => onChange({
-              voice: voice.speakers[0] ?? "",
-              voiceModel: picked?.id === voice.id ? picked.path : persona.voiceModel,
-            })}>
-              Use
-            </button>
-            <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => library("preview", voice.id))}>Preview</button>
-            <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => library("download-voice", voice.id))}>
-              Download
-            </button>
-          </div>
-        )}
-      />
       <details>
         <summary>Use a different voice file</summary>
         <PathField
@@ -1253,7 +1135,7 @@ function CharacterVoice({
           onChange={(voiceModel) => onChange({ voiceModel })}
         />
       </details>
-      <p className="count">Preview plays a short sample. Download saves the voice on this computer. Each queued answer keeps the voice it was given.</p>
+      <p className="count">Preview plays a short sample in the voice catalogue above. Download there saves the voice on this computer. Each queued answer keeps the voice it was given.</p>
     </div>
   );
 }

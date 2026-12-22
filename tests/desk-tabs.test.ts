@@ -20,8 +20,11 @@ import {
   platformGateNote,
   resolveDeskView,
   tabInBar,
+  voiceTabFromView,
   type DeskTab,
   type DeskView,
+  type VoiceTab,
+  VOICE_TABS,
 } from "../src/shared/desk-tabs";
 import type { PlatformSelection } from "../src/shared/platform/selection";
 
@@ -46,12 +49,19 @@ function bar(view: DeskView, platforms: PlatformSelection = BOTH): string {
 
 describe("desk tab rules", () => {
   it("lists Chat first and locks it, then the other panels", () => {
-    expect(DESK_TABS.map((tab) => tab.id)).toEqual(["chat", "dashboard", "events", "overlay", "tts", "ask", "bot"]);
+    expect(DESK_TABS.map((tab) => tab.id)).toEqual(["chat", "dashboard", "events", "overlay", "voice", "bot"]);
     expect(DESK_TABS.find((tab) => tab.id === "dashboard")).toMatchObject({ label: "Dashboard", view: "dashboard", locked: false });
     expect(tabInBar(BOTH, "events")).toBe(true);
     expect(DESK_TABS[0]).toMatchObject({ label: "Chat", view: "desk", locked: true });
     // The Events tab is the merged page. Its id and view keep the saved names.
     expect(DESK_TABS.find((tab) => tab.id === "events")).toMatchObject({ label: "Alerts & sounds", view: "events", locked: false });
+    // Speech and Ask are the two tabs of Voice now: neither is a tab or a view of its own.
+    expect(DESK_TABS.find((tab) => tab.id === "voice")).toMatchObject({ label: "Voice", view: "voice", locked: false });
+    expect(DESK_TABS.some((tab) => tab.id === "tts" || tab.id === "ask")).toBe(false);
+    expect(DESK_TABS.map((tab) => tab.view)).not.toContain("tts");
+    expect(DESK_TABS.map((tab) => tab.view)).not.toContain("ask");
+    expect(VOICE_TABS.map((tab) => tab.id)).toEqual(["speech", "ask"]);
+    expect(VOICE_TABS.map((tab) => tab.label)).toEqual(["Speech", "Ask"]);
     // Sound timers is a group of Alerts & sounds now: it has no tab of its own.
     expect(DESK_TABS.some((tab) => tab.id === "sound-timers")).toBe(false);
     expect(DESK_TABS.map((tab) => tab.view)).not.toContain("sound-timers");
@@ -84,7 +94,7 @@ describe("desk tab rules", () => {
     // Chat is locked: it is the main panel.
     expect(tabInBar(BOTH, "chat")).toBe(true);
     // Settings is the gear, not a panel. The retired tabs have no button.
-    for (const id of ["settings", "nope", "", "stream", "polls", "sound-timers", "redeems", "actions"]) {
+    for (const id of ["settings", "nope", "", "stream", "polls", "sound-timers", "redeems", "actions", "tts", "ask"]) {
       expect(tabInBar(BOTH, id), id).toBe(false);
       expect(tabInBar(YOUTUBE_ONLY, id), id).toBe(false);
     }
@@ -128,7 +138,7 @@ describe("desk tab rules", () => {
         expect(resolveDeskView(name, YOUTUBE_ONLY), name).toBe("desk");
       }
       // A platform choice changes only the gated panels.
-      expect(tabInBar(YOUTUBE_ONLY, "ask")).toBe(true);
+      expect(tabInBar(YOUTUBE_ONLY, "voice")).toBe(true);
       expect(tabInBar(YOUTUBE_ONLY, "chat")).toBe(true);
       const off = bar("desk", YOUTUBE_ONLY);
       expect(off).not.toContain('data-testid="desk-tab-bot"');
@@ -151,14 +161,14 @@ describe("desk tab rules", () => {
     // With no saved choice only Twitch is on.
     expect(platformGateNote(gated, undefined)).toBe("Hidden while YouTube is off.");
     expect(platformGateNote(gated, TWITCH_ONLY)).toBe("Hidden while YouTube is off.");
-    const open: DeskTab = { id: "open", label: "Open", view: "ask", locked: false };
+    const open: DeskTab = { id: "open", label: "Open", view: "voice", locked: false };
     expect(platformGateNote(open, YOUTUBE_ONLY)).toBe("");
     expect(platformGateNote(open, undefined)).toBe("");
   });
 
   it("falls back to Chat for a name that is not an open panel", () => {
     expect(resolveDeskView("bot", BOTH)).toBe("bot");
-    expect(resolveDeskView("tts", BOTH)).toBe("tts");
+    expect(resolveDeskView("voice", BOTH)).toBe("voice");
     // The overlay page is the Chat panel's second view.
     expect(resolveDeskView("chat", BOTH)).toBe("chat");
     expect(resolveDeskView("desk", BOTH)).toBe("desk");
@@ -191,6 +201,25 @@ describe("desk tab rules", () => {
     expect(resolveDeskView("sound-timers", BOTH)).toBe("events");
     expect(resolveDeskView("sound-timers", YOUTUBE_ONLY)).toBe("events");
     expect(resolveDeskView("background-sounds", BOTH)).toBe("events");
+  });
+
+  it("opens Voice for the old Speech and Ask page names, on the tab each one was", () => {
+    // Speech and Ask are tabs of Voice now, so a stale link to either page lands on Voice.
+    for (const platforms of [BOTH, YOUTUBE_ONLY, TWITCH_ONLY, undefined]) {
+      expect(resolveDeskView("tts", platforms), "tts").toBe("voice");
+      expect(resolveDeskView("speech", platforms), "speech").toBe("voice");
+      expect(resolveDeskView("ask", platforms), "ask").toBe("voice");
+      expect(resolveDeskView("voice", platforms), "voice").toBe("voice");
+    }
+    // The old Speech names are the Speech tab, and Ask is the Ask tab. `voice` names no tab.
+    expect(voiceTabFromView("tts")).toBe("speech");
+    expect(voiceTabFromView("speech")).toBe("speech");
+    expect(voiceTabFromView("ask")).toBe("ask");
+    expect(voiceTabFromView("voice")).toBeNull();
+    expect(voiceTabFromView("events")).toBeNull();
+    expect(voiceTabFromView("constructor")).toBeNull();
+    const tabs: VoiceTab[] = ["speech", "ask"];
+    expect(tabs).toEqual(VOICE_TABS.map((tab) => tab.id));
   });
 });
 
@@ -311,12 +340,19 @@ describe("desk tab window", () => {
     // Polls has no tab, so none can light up or sit on the row under On stream.
     expect(open).not.toContain('data-testid="desk-tab-polls"');
     expect(open).toContain("Overlay");
-    expect(open).toContain("Speech");
+    // Voice is one tab where Speech and Ask used to sit. Neither is on the row now.
+    expect(open).toContain("Voice");
+    expect(open).not.toContain(">Speech<");
+    expect(open).not.toContain(">Ask<");
+    expect(open).not.toContain('data-testid="desk-tab-tts"');
+    expect(open).not.toContain('data-testid="desk-tab-ask"');
+    expect(open).toContain('data-testid="desk-tab-voice"');
     expect(open.indexOf('data-testid="desk-tab-events"')).toBeLessThan(open.indexOf('data-testid="desk-tab-overlay"'));
+    expect(open.indexOf('data-testid="desk-tab-overlay"')).toBeLessThan(open.indexOf('data-testid="desk-tab-voice"'));
 
-    const elsewhere = bar("tts");
+    const elsewhere = bar("voice");
     expect(elsewhere).toMatch(/data-testid="desk-tab-chat"[^>]*class="text-button"/);
-    expect(elsewhere).toMatch(/data-testid="desk-tab-tts"[^>]*class="text-button on"/);
+    expect(elsewhere).toMatch(/data-testid="desk-tab-voice"[^>]*class="text-button on"/);
     expect(elsewhere).not.toMatch(/data-testid="desk-tab-chat"[^>]*class="text-button on"/);
 
     const settings = bar("settings");
@@ -383,13 +419,16 @@ describe("desk tab window", () => {
       expect(placed, tab.id).toContain(tab.id);
     }
     const onStream = GROUPS.find((group) => group.id === "on-stream");
-    expect(onStream?.ids).toEqual(["events", "overlay", "tts", "ask"]);
+    expect(onStream?.ids).toEqual(["events", "overlay", "voice"]);
     expect(onStream?.ids).not.toContain("redeems");
     expect(onStream?.ids).not.toContain("event-alerts");
     expect(onStream?.ids).not.toContain("actions");
     // Sound timers is a group of Alerts & sounds now, so it left the row with its tab.
     expect(onStream?.ids).not.toContain("sound-timers");
     expect(onStream?.ids).not.toContain("polls");
+    // Speech and Ask are tabs of Voice, so neither is on the row as a tab of its own.
+    expect(onStream?.ids).not.toContain("tts");
+    expect(onStream?.ids).not.toContain("ask");
     // Polls is the dashboard's panel now: it has no group of its own.
     expect(GROUPS.find((group) => group.id === "polls")).toBeUndefined();
     expect(GROUPS.map((group) => group.id)).toEqual(["dashboard", "chat", "on-stream", "bot"]);
@@ -402,7 +441,7 @@ describe("desk tab window", () => {
 });
 
 describe("on stream landing", () => {
-  const visible = ["events", "overlay", "tts", "ask"];
+  const visible = ["events", "overlay", "voice"];
 
   it("opens Overlay when nothing is saved, and not the old Channel points page", () => {
     expect(parseNav(undefined)).toBeUndefined();
@@ -414,7 +453,6 @@ describe("on stream landing", () => {
   });
 
   it("restores the last On stream page and reads an old Channel points name as Events", () => {
-    expect(parseNav({ onStream: "tts" })).toEqual({ onStream: "tts" });
     expect(parseNav({ onStream: "redeems" })).toEqual({ onStream: "events" });
     expect(parseNav({ onStream: "channel-points" })).toEqual({ onStream: "events" });
     // The old Sound timers page is Events now, under both of its old names.
@@ -422,18 +460,22 @@ describe("on stream landing", () => {
     expect(parseNav({ onStream: "sound-timers" })).toEqual({ onStream: "events" });
     expect(parseNav({ onStream: "sound-timers" })).toEqual(parseNav({ onStream: "events" }));
     expect(parseNav({ onStream: "overlay" })).toEqual({ onStream: "chat" });
-    expect(viewForGroup("on-stream", visible, { onStream: "tts" })).toBe("tts");
-    expect(viewForGroup("on-stream", visible, { onStream: "ask" })).toBe("ask");
+    // A saved Speech or Ask page is Voice now, and the tab it was stays remembered.
+    expect(parseNav({ onStream: "tts" })).toEqual({ onStream: "voice", voiceTab: "speech" });
+    expect(parseNav({ onStream: "ask" })).toEqual({ onStream: "voice", voiceTab: "ask" });
+    expect(viewForGroup("on-stream", visible, { onStream: "voice" })).toBe("voice");
+    expect(viewForGroup("on-stream", visible, { onStream: "voice", voiceTab: "ask" })).toBe("voice");
     expect(viewForGroup("on-stream", visible, { onStream: "events" })).toBe("events");
-    expect(rememberOnStream(undefined, "tts")).toEqual({ onStream: "tts" });
-    expect(rememberOnStream({ onStream: "tts" }, "desk")).toEqual({ onStream: "tts" });
-    expect(rememberOnStream({ onStream: "tts" }, "tts")).toEqual({ onStream: "tts" });
-    expect(navFromPatch({ onStream: "ask" }, undefined)).toEqual({ onStream: "ask" });
-    expect(navFromPatch({ onStream: "ask" }, { onStream: "speech" })).toEqual({ onStream: "tts" });
-    expect(viewForGroup("on-stream", ["events", "tts", "ask"], undefined)).toBe("events");
-    expect(viewForGroup("on-stream", ["events", "overlay", "tts"], { onStream: "ask" })).toBe("chat");
-    expect(viewForGroup("on-stream", ["events", "tts"], { onStream: "ask" })).toBe("events");
-    expect(viewForGroup("bot", ["bot"], { onStream: "tts" })).toBe("bot");
+    expect(rememberOnStream(undefined, "voice")).toEqual({ onStream: "voice" });
+    expect(rememberOnStream({ onStream: "voice" }, "desk")).toEqual({ onStream: "voice" });
+    expect(rememberOnStream({ onStream: "voice" }, "voice")).toEqual({ onStream: "voice" });
+    expect(navFromPatch({ onStream: "voice", voiceTab: "ask" }, undefined)).toEqual({ onStream: "voice", voiceTab: "ask" });
+    expect(navFromPatch({ onStream: "voice", voiceTab: "ask" }, { onStream: "speech" })).toEqual({ onStream: "voice", voiceTab: "speech" });
+    expect(viewForGroup("on-stream", ["events", "voice"], undefined)).toBe("events");
+    // The rule reads the page as the file loads it: a saved Ask page is Voice on the Ask tab.
+    expect(viewForGroup("on-stream", ["events", "overlay", "voice"], parseNav({ onStream: "ask" }))).toBe("voice");
+    expect(viewForGroup("on-stream", ["events"], parseNav({ onStream: "ask" }))).toBe("events");
+    expect(viewForGroup("bot", ["bot"], { onStream: "voice" })).toBe("bot");
     // The Stream info group is gone with its tab.
     expect(viewForGroup("channel", ["stream"], undefined)).toBeNull();
   });

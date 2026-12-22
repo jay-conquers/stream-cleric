@@ -3,11 +3,12 @@ import { act } from "react";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { AskImportPanel } from "../src/renderer/components/AskImportPanel";
 import { AskView } from "../src/renderer/components/AskView";
+import { VoiceView } from "../src/renderer/components/VoiceView";
 import { ASK_BASE_VOICE_WARNING, newAskProfile, SAMPLE_PERSONA, type AskProfile } from "../src/shared/ask-ai";
 import type { AskImportView, AskScreen } from "../src/shared/ask-desk";
 import type { StreamClericApi } from "../src/shared/api";
@@ -47,11 +48,20 @@ describe("Ask page", () => {
   });
 
   async function render(): Promise<HTMLDivElement> {
+    return mount(createElement(AskView));
+  }
+
+  /** The Ask tab inside the Voice area, where the voice catalogue lives now: above the tabs, shared with Speech. */
+  async function renderVoice(): Promise<HTMLDivElement> {
+    return mount(createElement(VoiceView, { tab: "ask", onTab: () => undefined }));
+  }
+
+  async function mount(element: ReactElement): Promise<HTMLDivElement> {
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
     await act(async () => {
-      root?.render(createElement(AskView));
+      root?.render(element);
     });
     return host;
   }
@@ -586,7 +596,7 @@ describe("Ask page", () => {
       },
     } as unknown as StreamClericApi;
 
-    const page = await render();
+    const page = await renderVoice();
     await act(async () => {
       page.querySelector<HTMLButtonElement>("[data-testid='ask-edit-jeeves']")?.click();
       await new Promise((resolve) => setTimeout(resolve, 0));

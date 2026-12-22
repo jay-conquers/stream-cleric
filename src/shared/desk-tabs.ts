@@ -26,11 +26,26 @@
  * Sound timers used to be a tab of its own as well. It is one group of the
  * Alerts & sounds page (the Events tab) now, so that tab is gone the same way,
  * and an old link to that page opens Alerts & sounds on its Sound timers group.
+ *
+ * Speech and Ask used to be two tabs of their own. They are two tabs of one
+ * Voice panel now, so neither is a tab or a view any more. An old link to either
+ * one, and a saved On stream page that names one, opens Voice on that tab.
  */
 
 import { isPlatformEnabled, platformLabel, type PlatformSelection } from "./platform/selection";
 
-export type DeskView = "dashboard" | "desk" | "settings" | "events" | "chat" | "tts" | "ask" | "bot";
+export type DeskView = "dashboard" | "desk" | "settings" | "events" | "chat" | "voice" | "bot";
+
+/**
+ * The two tabs of the Voice area. Speech was the top bar's `tts` tab and Ask
+ * its `ask` tab; the remembered one is `voiceTab` on the saved On stream page.
+ */
+export type VoiceTab = "speech" | "ask";
+
+export const VOICE_TABS: readonly { id: VoiceTab; label: string }[] = [
+  { id: "speech", label: "Speech" },
+  { id: "ask", label: "Ask" },
+];
 
 /** Three groups of the Alerts & sounds page, the ones a link from the Bot panel can open. */
 export type EventsPane = "alerts" | "channel-points" | "actions";
@@ -101,6 +116,25 @@ export function eventsPaneFromView(view: string): EventsFilter | null {
   return LEGACY_EVENT_FILTERS[view] ?? null;
 }
 
+/**
+ * Older names of the two Voice tabs, and the tab names themselves. `tts` is the
+ * id the Speech tab had, `ask` the id the Ask tab had, and `speech` a name a
+ * hand-written link may use.
+ */
+const LEGACY_VOICE_TABS = new Map<string, VoiceTab>([
+  ["speech", "speech"],
+  ["tts", "speech"],
+  ["ask", "ask"],
+]);
+
+/**
+ * The Voice tab an old page name names: Speech, or Ask. Null for any other
+ * name. `voice` names the whole panel and no tab, so it is null too.
+ */
+export function voiceTabFromView(view: string): VoiceTab | null {
+  return LEGACY_VOICE_TABS.get(view) ?? null;
+}
+
 export interface DeskTab {
   id: string;
   label: string;
@@ -117,8 +151,7 @@ export const DESK_TABS: readonly DeskTab[] = [
   { id: "dashboard", label: "Dashboard", view: "dashboard", locked: false },
   { id: "events", label: "Alerts & sounds", view: "events", locked: false },
   { id: "overlay", label: "Overlay", view: "chat", locked: false },
-  { id: "tts", label: "Speech", view: "tts", locked: false },
-  { id: "ask", label: "Ask", view: "ask", locked: false },
+  { id: "voice", label: "Voice", view: "voice", locked: false },
   { id: "bot", label: "Bot", view: "bot", locked: false },
 ];
 
@@ -131,18 +164,27 @@ export const DESK_TABS: readonly DeskTab[] = [
 export const GROUPS: { id: string; label: string; ids: string[] }[] = [
   { id: "dashboard", label: "Dashboard", ids: ["dashboard"] },
   { id: "chat", label: "Chat", ids: ["chat"] },
-  { id: "on-stream", label: "On stream", ids: ["events", "overlay", "tts", "ask"] },
+  { id: "on-stream", label: "On stream", ids: ["events", "overlay", "voice"] },
   { id: "bot", label: "Bot", ids: ["bot"] },
 ];
 
-/** Last On stream page. Missing opens Overlay. Stored as `nav` in settings.json. */
+/**
+ * Last On stream page. Missing opens Overlay. Stored as `nav` in settings.json.
+ * `voiceTab` is the Voice tab that was open last. It is kept whatever the last
+ * On stream page was, so returning to Voice opens the tab that was left.
+ */
 export interface DeskNav {
   onStream?: DeskView;
+  /** The Voice tab to open when Voice is the page. Missing is Speech. */
+  voiceTab?: VoiceTab;
 }
 
-const ON_STREAM_VIEWS = new Set<DeskView>(["events", "chat", "tts", "ask"]);
+const ON_STREAM_VIEWS = new Set<DeskView>(["events", "chat", "voice"]);
 
-/** Older page names for the On stream row. The event pages and the old Sound timers page are Events now. */
+/**
+ * Older page names for the On stream row. The event pages and the old Sound
+ * timers page are Events now. Speech (`tts`) and Ask are tabs of Voice now.
+ */
 const LEGACY_ON_STREAM: Record<string, DeskView> = {
   events: "events",
   alerts: "events",
@@ -155,18 +197,29 @@ const LEGACY_ON_STREAM: Record<string, DeskView> = {
   "background-sounds": "events",
   overlay: "chat",
   chat: "chat",
-  tts: "tts",
-  speech: "tts",
-  ask: "ask",
+  voice: "voice",
+  tts: "voice",
+  speech: "voice",
+  ask: "voice",
 };
 
+/**
+ * The saved On stream page. A page name from before a merge is read as the page
+ * it is now. A saved Speech or Ask page is Voice, and the tab it names is kept:
+ * `tts` and `speech` are the Speech tab, `ask` the Ask tab. A tab saved beside
+ * `voice` in `voiceTab` is read the same way. The tab is kept whatever the page
+ * is, so it is still there when Voice is opened again. A broken value is
+ * dropped, and a page that is not an On stream page names nothing.
+ */
 export function parseNav(saved: unknown): DeskNav | undefined {
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) return undefined;
-  const raw = (saved as Record<string, unknown>).onStream;
+  const row = saved as Record<string, unknown>;
+  const raw = row.onStream;
   if (typeof raw !== "string") return undefined;
   const view = LEGACY_ON_STREAM[raw];
   if (!view || !ON_STREAM_VIEWS.has(view)) return undefined;
-  return { onStream: view };
+  const tab = voiceTabFromView(raw) ?? (typeof row.voiceTab === "string" ? voiceTabFromView(row.voiceTab) : null);
+  return tab ? { onStream: view, voiceTab: tab } : { onStream: view };
 }
 
 /** Keep the saved page when a settings patch does not mention it. A broken value is dropped. */
@@ -175,11 +228,17 @@ export function navFromPatch(current: DeskNav | undefined, patch: unknown): Desk
   return parseNav(patch);
 }
 
-/** Remember an On stream page. Chat, Bot, the dashboard, and Settings are left as they were. */
-export function rememberOnStream(current: DeskNav | undefined, view: DeskView): DeskNav | undefined {
+/**
+ * Remember an On stream page. Chat, Bot, the dashboard, and Settings are left as
+ * they were. For Voice, `tab` is the tab to open. Without one the tab remembered
+ * before is kept, so opening Voice by its bar button returns to the tab that was
+ * left. The remembered tab is kept for the other On stream pages as well.
+ */
+export function rememberOnStream(current: DeskNav | undefined, view: DeskView, tab?: VoiceTab): DeskNav | undefined {
   if (!ON_STREAM_VIEWS.has(view)) return current;
-  if (current?.onStream === view) return current;
-  return { onStream: view };
+  const voiceTab = tab ?? current?.voiceTab;
+  if (current?.onStream === view && (view !== "voice" || (current.voiceTab ?? "speech") === (voiceTab ?? "speech"))) return current;
+  return voiceTab ? { onStream: view, voiceTab } : { onStream: view };
 }
 
 function tabView(id: string): DeskView | undefined {
@@ -219,7 +278,9 @@ export function viewForGroup(groupId: string, visibleIds: readonly string[], nav
  * of them left the others showing. A panel that was never merged, the dashboard,
  * is its own one group. `joined` are tabs that left the bar later by moving onto
  * that panel as one group or panel of it; a list that named one of them hid
- * that tab only, never the panel it joined.
+ * that tab only, never the panel it joined. Voice comes from Speech (`tts`)
+ * and Ask the same way Events comes from its three panels: it counts as hidden
+ * only when both of those tabs were.
  */
 const MERGED_PANELS: readonly {
   id: string;
@@ -236,6 +297,7 @@ const MERGED_PANELS: readonly {
     joined: ["sound-timers", "background-sounds"],
   },
   { id: "dashboard", groups: [["dashboard"]], joined: ["stream", "polls"] },
+  { id: "voice", groups: [["tts"], ["ask"]], joined: [] },
 ];
 
 /** Every old id the table knows, the groups and the tabs that joined. */
@@ -316,11 +378,13 @@ export function platformGateNote(tab: DeskTab, platforms: PlatformSelection | un
  * `stream` is the old Stream info page and `polls` the old Polls page; both
  * are panels on the dashboard now, so those names open the dashboard the way
  * the old Events names open Events. `sound-timers` is the old Sound timers
- * page, a group of Events now, so it opens Events the same way.
+ * page, a group of Events now, so it opens Events the same way. `tts`,
+ * `speech`, and `ask` are the old Speech and Ask pages, two tabs of Voice now,
+ * so each opens Voice; `voiceTabFromView` says which tab.
  */
 export function resolveDeskView(view: string, platforms: PlatformSelection | undefined): DeskView {
   if (view === "settings") return "settings";
-  const page = view === "stream" || view === "polls" ? "dashboard" : view;
+  const page = view === "stream" || view === "polls" ? "dashboard" : voiceTabFromView(view) ? "voice" : view;
   const pane = eventsPaneFromView(page);
   const tab = DESK_TABS.find((entry) => entry.view === (pane ? "events" : page));
   if (tab && tabInBar(platforms, tab.id)) return tab.view;

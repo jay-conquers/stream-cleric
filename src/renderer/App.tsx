@@ -23,8 +23,7 @@ import { EventsView } from "./components/EventsView";
 import { plainIpcError } from "../shared/ipc-error";
 import { SettingsView } from "./components/SettingsView";
 import { DeskProvider } from "./components/DeskContext";
-import { TtsView } from "./components/TtsView";
-import { AskView } from "./components/AskView";
+import { VoiceView } from "./components/VoiceView";
 import { allowAskLeave } from "./ask-leave";
 import { BotView } from "./components/BotView";
 import { SafetyRail, type SafetySection } from "./components/SafetyRail";
@@ -37,7 +36,7 @@ import { canManageUnbanRequests, type UnbanRequest } from "../shared/unban-reque
 import { canManageChatSettings, canManageShieldMode, type ChatSettingsView, type ShieldModeView } from "../shared/chat-settings";
 import { canManageBlockedTerms, type BlockedTerm } from "../shared/blocked-terms";
 import { emptyTwitchPinState, type TwitchPinState } from "../shared/twitch-pins";
-import { botAnchorFrom, eventsPaneFromView, rememberOnStream, resolveDeskView, type BotPane, type DeskNav, type DeskView, type EventsFilter } from "../shared/desk-tabs";
+import { botAnchorFrom, eventsPaneFromView, rememberOnStream, resolveDeskView, voiceTabFromView, type BotPane, type DeskNav, type DeskView, type EventsFilter, type VoiceTab } from "../shared/desk-tabs";
 import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, type PlatformSelection } from "../shared/platform/selection";
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
 import { kickLink, twitchLink, youtubeLink, type SendTargets } from "../shared/send-targets";
@@ -288,9 +287,25 @@ export function App() {
       setView("events");
       return;
     }
+    // Speech and Ask are tabs of Voice now. A view name from before that opens Voice on that tab.
+    const tab = voiceTabFromView(view);
+    if (tab) {
+      setView("voice");
+      const base = nav ?? settings.nav;
+      const remembered = rememberOnStream(base, "voice", tab);
+      // The same save `keepNav` makes, written out here: the lint rule that guards refs
+      // misreads an effect that calls a function touching one, so the effect does it itself.
+      if (remembered && remembered !== base) {
+        navRef.current = remembered;
+        setNav(remembered);
+        setSettings((current) => (current ? { ...current, nav: remembered } : current));
+        void api()?.updateSettings({ nav: remembered }).catch(() => undefined);
+      }
+      return;
+    }
     const next = resolveDeskView(view, settings.platforms);
     if (next !== view) setView(next);
-  }, [view, settings]);
+  }, [view, settings, nav]);
 
   useEffect(() => {
     if (!toast) return;
@@ -412,29 +427,50 @@ export function App() {
     }
   }
 
+  /** Remembers an On stream page in the desk and in the file. */
+  function keepNav(remembered: DeskNav): void {
+    navRef.current = remembered;
+    setNav(remembered);
+    setSettings((current) => (current ? { ...current, nav: remembered } : current));
+    void api()?.updateSettings({ nav: remembered }).catch(() => undefined);
+  }
+
   /**
    * `preselect` is a jump to one group of Alerts & sounds. Opening the page
    * any other way shows every group, whatever chip was chosen last; a click on
    * its own tab while it is already open keeps the chip in use.
+   * `tab` is the tab of Voice to show. Without one, Voice opens the tab that
+   * was left.
    */
+  function showView(next: DeskView, preselect?: EventsFilter, tab?: VoiceTab): void {
+    setView(next);
+    if (next === "events" && (preselect !== undefined || view !== "events")) setEventsFilter(preselect ?? "all");
+    if (!settings) return;
+    const base = navRef.current ?? settings.nav;
+    const remembered = rememberOnStream(base, next, next === "voice" ? tab : undefined);
+    if (!remembered || remembered === base) return;
+    keepNav(remembered);
+  }
+
   function openView(next: DeskView, preselect?: EventsFilter): void {
-    const go = (): void => {
-      setView(next);
-      if (next === "events" && (preselect !== undefined || view !== "events")) setEventsFilter(preselect ?? "all");
-      if (!settings) return;
-      const base = navRef.current ?? settings.nav;
-      const remembered = rememberOnStream(base, next);
-      if (remembered === base) return;
-      navRef.current = remembered;
-      setNav(remembered);
-      setSettings((current) => (current ? { ...current, nav: remembered } : current));
-      void api()?.updateSettings({ nav: remembered }).catch(() => undefined);
-    };
     if (next === view) {
-      go();
+      showView(next, preselect);
       return;
     }
-    allowAskLeave(go);
+    allowAskLeave(() => showView(next, preselect));
+  }
+
+  /** Opens Voice on a tab, from a link anywhere in the desk. A dirty Ask sheet is asked about first. */
+  function openVoice(tab?: VoiceTab): void {
+    allowAskLeave(() => showView("voice", undefined, tab));
+  }
+
+  /**
+   * Switches tabs inside Voice. The Voice page has already asked a dirty Ask
+   * sheet, since the sheet is on the tab that is being left.
+   */
+  function selectVoiceTab(tab: VoiceTab): void {
+    showView("voice", undefined, tab);
   }
 
   function openSettingsField(section: SettingsFocus["section"], elementId: string): void {
@@ -571,9 +607,10 @@ export function App() {
     });
   }
 
+  /** A jump to Who can use !tts. It is on the Speech tab of Voice. */
   function openSpeechAudience(): void {
     setSpeechAudience((current) => current + 1);
-    openView("tts");
+    openVoice("speech");
   }
   const twitchOn = isPlatformEnabled(settings.platforms, "twitch");
   const youtubeOn = isPlatformEnabled(settings.platforms, "youtube");
@@ -875,16 +912,16 @@ export function App() {
             setSettings(saved);
           }}
         />
-      ) : shownView === "tts" ? (
-        <TtsView
+      ) : shownView === "voice" ? (
+        <VoiceView
+          tab={(nav ?? settings.nav)?.voiceTab ?? "speech"}
+          onTab={selectVoiceTab}
           enabledIds={enabledIds}
           onOpenOverlay={openOverlay}
           onOpenEvents={() => openEvents("alerts")}
           onOpenSafety={() => openSafety("filters")}
           audienceToken={speechAudience}
         />
-      ) : shownView === "ask" ? (
-        <AskView onOpenSafety={() => openSafety("filters")} onOpenOverlay={openOverlay} />
       ) : shownView === "bot" ? (
         <BotView
           enabledIds={enabledIds}
@@ -894,7 +931,7 @@ export function App() {
           onOpenOverlay={openOverlay}
           onOpenEvents={openEvents}
           onOpenSpeech={openSpeechAudience}
-          onOpenAsk={() => openView("ask")}
+          onOpenAsk={() => openVoice("ask")}
           onOpenSafety={() => openSafety()}
         />
       ) : shownView === "events" ? (

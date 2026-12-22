@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
 import { CHARACTER_PRECISION_CPU_NOTE } from "../src/shared/character-voice";
 import type { TtsPanel } from "../src/shared/tts";
-import { TtsView } from "../src/renderer/components/TtsView";
+import { VoiceView } from "../src/renderer/components/VoiceView";
 
 function panel(): TtsPanel {
   return {
@@ -60,22 +60,24 @@ describe("Speech page sections", () => {
     host = null;
   });
 
+  /** The Speech tab of Voice, as the desk shows it: the shared Voice block above the tabs, then the Speech page. */
   async function render(view: TtsPanel = panel()): Promise<HTMLDivElement> {
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
     await act(async () => {
-      root?.render(createElement(TtsView, { panel: view }));
+      root?.render(createElement(VoiceView, { tab: "speech", onTab: () => undefined, panel: view }));
     });
     return host;
   }
 
   it("renders every section as a closed expander with a stable id", async () => {
     const page = await render();
+    // Character voices is the Voice area's shared block now. It sits above the tabs, once, for Speech and Ask.
     const sections: [string, string][] = [
-      ["tts-sec-voice", "Voice"],
       ["tts-sec-character", "Character voices"],
-      ["tts-sec-output", "Output & engine"],
+      ["tts-sec-voice", "Voice"],
+      ["tts-sec-output", "Output device"],
       ["tts-sec-overlay", "On the overlay"],
       ["tts-sec-pronunciations", "Pronunciations"],
       ["tts-sec-filters", "Skip lines"],
@@ -89,6 +91,9 @@ describe("Speech page sections", () => {
       expect(details?.open, id).toBe(false);
       expect(details?.querySelector("summary")?.textContent, id).toBe(summary);
     }
+    // One of each. The Speech page does not carry a second character-voice section.
+    expect(page.querySelectorAll('[data-testid="tts-sec-character"]')).toHaveLength(1);
+    expect(page.querySelectorAll('[data-testid="tts-sec-voice"]')).toHaveLength(1);
   });
 
   it("shows the precision control with both options and the CPU gating note", async () => {
@@ -138,7 +143,7 @@ describe("Speech page sections", () => {
     expect(audience?.open).toBe(false);
   });
 
-  it("pins the live strip above every configuration section, outside any disclosure", async () => {
+  it("pins the live strip above every configuration section of the Speech tab, outside any disclosure", async () => {
     const page = await render(livePanel());
     const strip = page.querySelector("[data-testid='tts-live-strip']");
     expect(strip).not.toBeNull();
@@ -146,6 +151,20 @@ describe("Speech page sections", () => {
     const voice = page.querySelector("#tts-sec-voice");
     expect(voice).not.toBeNull();
     expect(strip!.compareDocumentPosition(voice!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Every section of the Speech page comes after the strip. The one block above
+    // it is the Voice area's shared setup, which is above the tabs and belongs to neither tab.
+    for (const id of ["tts-sec-voice", "tts-sec-output", "tts-sec-overlay", "tts-sec-pronunciations", "tts-sec-filters", "tts-sec-events", "tts-sec-audience"]) {
+      const section = page.querySelector(`#${id}`);
+      expect(section, id).not.toBeNull();
+      expect(strip!.compareDocumentPosition(section!) & Node.DOCUMENT_POSITION_FOLLOWING, id).toBeTruthy();
+    }
+    const shared = page.querySelector("[data-testid='voice-shared']");
+    const tabs = page.querySelector("[data-testid='voice-tabs']");
+    expect(shared).not.toBeNull();
+    expect(tabs).not.toBeNull();
+    expect(shared!.compareDocumentPosition(tabs!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(tabs!.compareDocumentPosition(strip!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(page.querySelector("#tts-sec-character")!.closest('[data-testid="voice-shared"]')).not.toBeNull();
     expect(strip?.querySelector(".tts-now")?.textContent).toContain("Now playing");
     expect(strip?.querySelector(".tts-actions")).not.toBeNull();
     expect(strip?.querySelector(".tts-columns")).not.toBeNull();

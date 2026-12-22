@@ -6,7 +6,7 @@ import { act } from "react";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { TtsView } from "../src/renderer/components/TtsView";
+import { VoiceView } from "../src/renderer/components/VoiceView";
 import type { StreamClericApi } from "../src/shared/api";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
 import type { TtsPanel, TtsVoiceChoice } from "../src/shared/tts";
@@ -85,7 +85,7 @@ describe("Speech voice catalog toggle", () => {
     document.body.append(host);
     root = createRoot(host);
     await act(async () => {
-      root?.render(createElement(TtsView));
+      root?.render(createElement(VoiceView, { tab: "speech", onTab: () => undefined }));
     });
     const toggle = (): HTMLButtonElement | undefined =>
       [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Show voices" || button.textContent === "Hide voices");

@@ -40,7 +40,7 @@ describe("no Hide tab on the desk's pages", () => {
   it("opens nothing on Shift+F10 or on a right-click, and the page still opens", async () => {
     const opened: DeskView[] = [];
     mount("chat", (view) => opened.push(view));
-    const tab = host!.querySelector<HTMLButtonElement>('[data-testid="desk-tab-tts"]');
+    const tab = host!.querySelector<HTMLButtonElement>('[data-testid="desk-tab-voice"]');
     expect(tab).not.toBeNull();
     expect(tab?.getAttribute("aria-keyshortcuts")).toBeNull();
     expect(tab?.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true }))).toBe(true);
@@ -54,11 +54,11 @@ describe("no Hide tab on the desk's pages", () => {
     await act(async () => {
       tab?.click();
     });
-    expect(opened).toEqual(["tts"]);
+    expect(opened).toEqual(["voice"]);
   });
 
   it("has no Hide tab menu anywhere in the bar", () => {
-    for (const view of ["desk", "dashboard", "events", "chat", "tts", "ask", "bot", "settings"] as const) {
+    for (const view of ["desk", "dashboard", "events", "chat", "voice", "bot", "settings"] as const) {
       mount(view);
       expect(host!.querySelector(".tab-menu"), view).toBeNull();
       expect(host!.querySelector(".tab-menu-host"), view).toBeNull();

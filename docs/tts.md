@@ -1,6 +1,6 @@
 # Speech
 
-The Speech page, under On stream, has two modes.
+The Speech tab of the Voice area, under On stream, has two modes.
 
 **Built-in** speaks with a Piper program and a `.onnx` voice on this computer. A successful Piper run is what plays. espeak is used only when Piper is not selected or did not write audio. The app log records `speech line` with `engine` `piper` or `fallback` for each line that played. **External service** uses an external TTS service over HTTP.
 

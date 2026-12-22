@@ -170,21 +170,39 @@ describe("legacy hidden lists at load", () => {
     const file = loadLegacy({ bot: false, tts: false }, { nav: { onStream: "tts" } });
     expectListNotKept(file.loaded);
     const mapping = parseLegacyTabs({ bot: false, tts: false });
-    expect(mapping).toEqual(["tts", "bot"]);
-    // Speech was hidden, so the remembered Speech page lands on Overlay.
-    expect(resolveLegacyNav({ onStream: "tts" }, mapping)).toEqual({ onStream: "chat" });
-    expect(file.loaded.nav).toEqual({ onStream: "chat" });
+    // Speech and Ask are tabs of one Voice panel now, so Voice counts as hidden
+    // only when both of them were. Speech alone was hidden and Ask still showed,
+    // so Voice shows: the remembered Speech page is Voice on the Speech tab,
+    // and it stays.
+    expect(mapping).toEqual(["bot"]);
+    expect(resolveLegacyNav({ onStream: "voice", voiceTab: "speech" }, mapping)).toEqual({ onStream: "voice", voiceTab: "speech" });
+    expect(file.loaded.nav).toEqual({ onStream: "voice", voiceTab: "speech" });
     expectEveryTabInBar(file.loaded);
     expectFileUnwritten(file);
     await expectKeyDroppedAfterSave(file);
-    expect(savedFile(file.dir)).toMatchObject({ nav: { onStream: "chat" } });
+    expect(savedFile(file.dir)).toMatchObject({ nav: { onStream: "voice", voiceTab: "speech" } });
+
+    // With Speech and Ask both hidden, Voice was hidden, so the remembered Speech page lands on Overlay.
+    const both = loadLegacy({ bot: false, tts: false, ask: false }, { nav: { onStream: "tts" } });
+    const bothMapping = parseLegacyTabs({ bot: false, tts: false, ask: false });
+    expect(bothMapping).toEqual(["voice", "bot"]);
+    expect(resolveLegacyNav({ onStream: "voice", voiceTab: "speech" }, bothMapping)).toEqual({ onStream: "chat" });
+    expect(both.loaded.nav).toEqual({ onStream: "chat" });
+    expectEveryTabInBar(both.loaded);
+    expectFileUnwritten(both);
+    await expectKeyDroppedAfterSave(both);
+    expect(savedFile(both.dir)).toMatchObject({ nav: { onStream: "chat" } });
 
     // The old event panels in the hand-written form follow the three-of-three rule too.
     expect(parseLegacyTabs({ "event-alerts": false, redeems: false, actions: false })).toEqual(["events"]);
     expect(parseLegacyTabs({ "event-alerts": false, actions: false, bot: false })).toEqual(["bot"]);
     // A `hidden` list, even an empty one, is the whole list when both forms are present.
     expect(parseLegacyTabs({ hidden: [], bot: false })).toEqual([]);
-    expect(parseLegacyTabs({ hidden: ["ask"], bot: false })).toEqual(["ask"]);
+    // Ask alone was hidden and Speech still showed, so Voice shows.
+    expect(parseLegacyTabs({ hidden: ["ask"], bot: false })).toEqual([]);
+    // Both hidden hides Voice. The `hidden` list is the whole list, so `bot` outside it is not read.
+    expect(parseLegacyTabs({ hidden: ["tts", "ask"], bot: false })).toEqual(["voice"]);
+    expect(parseLegacyTabs({ hidden: ["tts", "ask", "bot"] })).toEqual(["voice", "bot"]);
 
     // A hand-written map that also names Chat and a retired tab hides only the panels that exist.
     const mixed = loadLegacy({ chat: false, overlay: false, stream: false }, { nav: { onStream: "chat" } });
@@ -201,8 +219,8 @@ describe("legacy hidden lists at load", () => {
     expectListNotKept(file.loaded);
     const mapping = parseLegacyTabs({ hidden: ["nope", "bot"] });
     expect(mapping).toEqual(["bot"]);
-    expect(resolveLegacyNav({ onStream: "tts" }, mapping)).toEqual({ onStream: "tts" });
-    expect(file.loaded.nav).toEqual({ onStream: "tts" });
+    expect(resolveLegacyNav({ onStream: "voice", voiceTab: "speech" }, mapping)).toEqual({ onStream: "voice", voiceTab: "speech" });
+    expect(file.loaded.nav).toEqual({ onStream: "voice", voiceTab: "speech" });
     expectEveryTabInBar(file.loaded);
     expectFileUnwritten(file);
     await expectKeyDroppedAfterSave(file);
@@ -245,11 +263,12 @@ describe("legacy hidden lists at load", () => {
       const file = loadLegacy(value, { nav: { onStream: "tts" } });
       expectListNotKept(file.loaded);
       expect(parseLegacyTabs(value), name).toEqual([]);
-      // Nothing is hidden, so the remembered page stays as it was saved.
-      expect(file.loaded.nav, name).toEqual({ onStream: "tts" });
+      // Nothing is hidden, so the remembered page stays as it was saved. The old
+      // Speech page is Voice now, on its Speech tab.
+      expect(file.loaded.nav, name).toEqual({ onStream: "voice", voiceTab: "speech" });
       expectEveryTabInBar(file.loaded);
       await expectKeyDroppedAfterSave(file);
-      expect(savedFile(file.dir), name).toMatchObject({ nav: { onStream: "tts" } });
+      expect(savedFile(file.dir), name).toMatchObject({ nav: { onStream: "voice", voiceTab: "speech" } });
     }
     // Only the strings in a list count.
     expect(parseLegacyTabs({ hidden: ["bot", 1, false, "nope"] })).toEqual(["bot"]);
@@ -266,30 +285,33 @@ describe("legacy hidden lists at load", () => {
     // There is no page the list left alone to resolve to, so the remembered page
     // stays as it was saved. Every one of them shows now.
     const all = loadLegacy({ hidden: ["events", "overlay", "tts", "ask"] }, { nav: { onStream: "tts" } });
-    expect(all.loaded.nav).toEqual({ onStream: "tts" });
+    // Speech and Ask were both hidden, so Voice was hidden with them: every On stream page is.
+    expect(parseLegacyTabs({ hidden: ["events", "overlay", "tts", "ask"] })).toEqual(["events", "overlay", "voice"]);
+    expect(all.loaded.nav).toEqual({ onStream: "voice", voiceTab: "speech" });
     expectEveryTabInBar(all.loaded);
     await expectKeyDroppedAfterSave(all);
-    expect(savedFile(all.dir)).toMatchObject({ nav: { onStream: "tts" } });
+    expect(savedFile(all.dir)).toMatchObject({ nav: { onStream: "voice", voiceTab: "speech" } });
   });
 
   it("moves the remembered page off a hidden page, one page at a time", () => {
     // The rule mirrors the On stream group: the remembered page, else Overlay,
     // else the first page the list left alone.
     expect(resolveLegacyNav(undefined, ["overlay"])).toBeUndefined();
-    expect(resolveLegacyNav({ onStream: "ask" }, [])).toEqual({ onStream: "ask" });
+    expect(resolveLegacyNav({ onStream: "voice", voiceTab: "ask" }, [])).toEqual({ onStream: "voice", voiceTab: "ask" });
     // Overlay was hidden too, so the first page left alone is Events.
     expect(resolveLegacyNav({ onStream: "chat" }, ["overlay"])).toEqual({ onStream: "events" });
-    expect(resolveLegacyNav({ onStream: "chat" }, ["overlay", "events"])).toEqual({ onStream: "tts" });
-    expect(resolveLegacyNav({ onStream: "chat" }, ["overlay", "events", "tts"])).toEqual({ onStream: "ask" });
-    expect(resolveLegacyNav({ onStream: "tts" }, ["events", "overlay", "tts", "bot"])).toEqual({ onStream: "ask" });
+    expect(resolveLegacyNav({ onStream: "chat" }, ["overlay", "events"])).toEqual({ onStream: "voice" });
+    // Nothing is left, so the remembered page stays as it was saved.
+    expect(resolveLegacyNav({ onStream: "chat" }, ["overlay", "events", "voice"])).toEqual({ onStream: "chat" });
+    expect(resolveLegacyNav({ onStream: "voice", voiceTab: "speech" }, ["events", "overlay", "voice", "bot"])).toEqual({ onStream: "voice", voiceTab: "speech" });
     // The list is in tab ids. A remembered page is only ever moved by the panel it is.
-    expect(resolveLegacyNav({ onStream: "ask" }, ["bot", "dashboard"])).toEqual({ onStream: "ask" });
+    expect(resolveLegacyNav({ onStream: "voice", voiceTab: "ask" }, ["bot", "dashboard"])).toEqual({ onStream: "voice", voiceTab: "ask" });
     // Only an On stream page is remembered. Any other name is left alone, whatever the list says.
     expect(resolveLegacyNav({ onStream: "bot" }, ["bot"])).toEqual({ onStream: "bot" });
     expect(resolveLegacyNav({ onStream: "desk" }, ["events", "overlay"])).toEqual({ onStream: "desk" });
     // A list from a file never reaches this as anything but strings, and a name that
     // is not a panel hides nothing.
-    expect(resolveLegacyNav({ onStream: "tts" }, ["nope"])).toEqual({ onStream: "tts" });
+    expect(resolveLegacyNav({ onStream: "voice" }, ["nope"])).toEqual({ onStream: "voice" });
   });
 
   it("resolves the remembered page at load and keeps it across later saves", async () => {
@@ -445,13 +467,15 @@ describe("a legacy file in the desk", () => {
     await act(async () => {
       page.querySelector<HTMLButtonElement>('[data-testid="desk-group-on-stream"]')?.click();
     });
-    for (const testId of ["desk-tab-events", "desk-tab-overlay", "desk-tab-tts", "desk-tab-ask"]) {
+    for (const testId of ["desk-tab-events", "desk-tab-overlay", "desk-tab-voice"]) {
       expect(page.querySelector(`[data-testid="${testId}"]`), testId).not.toBeNull();
     }
+    expect(page.querySelector('[data-testid="desk-tab-tts"]')).toBeNull();
+    expect(page.querySelector('[data-testid="desk-tab-ask"]')).toBeNull();
     expect(active(page, "desk-tab-events")).toBe(true);
 
     // A right-click, or Shift+F10, on a page opens nothing: there is no Hide tab.
-    const speech = page.querySelector<HTMLButtonElement>('[data-testid="desk-tab-tts"]');
+    const speech = page.querySelector<HTMLButtonElement>('[data-testid="desk-tab-voice"]');
     expect(speech).not.toBeNull();
     expect(speech?.getAttribute("aria-keyshortcuts")).toBeNull();
     expect(speech?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))).toBe(true);
@@ -465,9 +489,9 @@ describe("a legacy file in the desk", () => {
       speech?.click();
       await flushDurableWrites();
     });
-    expect(active(page, "desk-tab-tts")).toBe(true);
+    expect(active(page, "desk-tab-voice")).toBe(true);
     expect(savedFile(file.dir)).not.toHaveProperty("tabs");
-    expect(savedFile(file.dir)).toMatchObject({ nav: { onStream: "tts" } });
+    expect(savedFile(file.dir)).toMatchObject({ nav: { onStream: "voice" } });
 
     // Settings → App has no Panels picker. The rest of App is there.
     await act(async () => {
