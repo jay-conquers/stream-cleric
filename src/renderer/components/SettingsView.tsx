@@ -6,7 +6,6 @@ import type { YoutubeDeskState } from "../../shared/youtube/desk-state";
 import { brand } from "../../shared/brand";
 import type { FeedToggles, NoticeKind } from "../../shared/feed-toggles";
 import { defaultChatAlert, type ChatAlertSettings } from "../../shared/chat-alert";
-import { setTabShown } from "../../shared/desk-tabs";
 import { isPlatformEnabled, enableKick, requestPlatformToggle } from "../../shared/platform/selection";
 import type { KickDeskState } from "../../shared/kick/desk-state";
 import { KickRelayDialog } from "./KickRelayNotice";
@@ -492,16 +491,6 @@ export function SettingsView({
     }
   }
 
-  async function changeTab(id: string, shown: boolean): Promise<void> {
-    setError(null);
-    setSaved(false);
-    try {
-      await onSave({ tabs: setTabShown(settings.tabs, id, shown) });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save that tab.");
-    }
-  }
-
   function scrollToSection(id: SettingsSectionId): void {
     const node = document.getElementById(`settings-section-${id}`);
     const scroller = rootRef.current;
@@ -556,7 +545,7 @@ export function SettingsView({
     error, setError, twitchBotError, youtubeError, saved, busy, botMode, setBotMode, botUrl, setBotUrl, botToken, setBotToken,
     botTokenSet, botUrlSet, botNote, botSnap, setBotSnap, obs, twitchOn, youtubeOn, kickOn, rumbleOn,
     twitchCountNote, youtubeCountNote, fieldError, focusField, focusTarget: fieldFocus ?? focusTarget, stageDraft, stageAlert,
-    updateAlert, setEmote, setNotice, changePlatform, changeTab, chooseAppearance,
+    updateAlert, setEmote, setNotice, changePlatform, chooseAppearance,
     saveBotConnection, saveObs, connectTwitchBot, logoutTwitchBot, connectYoutubeChannel,
     logoutYoutubeChannel, connectYoutubeBot, logoutYoutubeBot,
   };

@@ -9,7 +9,6 @@ import { SettingsView } from "../src/renderer/components/SettingsView";
 import { SETTINGS_SECTIONS, TWITCH_SCOPE_REASONS, settingsErrorField, settingsFormDirty, settingsFormFromSettings, settingsFormPatch, youtubeChannelIdFromInput } from "../src/renderer/settings-form";
 import { defaultChatAlert } from "../src/shared/chat-alert";
 import { NOTICE_KINDS, NOTICE_LABELS, defaultFeed } from "../src/shared/feed-toggles";
-import { CHAT_ALWAYS_NOTE } from "../src/shared/desk-tabs";
 import { KICK_RELAY_DOCS_URL } from "../src/shared/kick/docs";
 import { overlayEndpoint } from "../src/shared/overlay-address";
 import type { AuthState, ConnectionStatus, Settings } from "../src/shared/types";
@@ -167,10 +166,17 @@ describe("settings screen sections", () => {
   it("keeps every existing control in Accounts, Chat, App, and Integrations", () => {
     const platforms = section(html, "platforms");
     const chat = section(html, "chat");
-    const tabs = block(html, "tabs");
     const alerts = block(html, "alerts");
     const app = section(html, "app");
     const bot = block(html, "bot");
+
+    // Panels used to be a list of the top bar here. Panels cannot be hidden any
+    // more, so App has no such block and nothing in Settings edits a panel list.
+    expect(html).not.toContain('data-testid="settings-block-tabs"');
+    expect(html).not.toContain('data-testid="tab-picker"');
+    expect(html).not.toContain('data-setting="tabs"');
+    expect(html).not.toContain('id="tab-chat"');
+    expect(html).not.toContain("Panels");
 
     expect(platforms).toContain('data-setting="platforms"');
     expect(platforms).toContain('data-testid="platform-picker"');
@@ -257,12 +263,6 @@ describe("settings screen sections", () => {
     expect(bot).toContain("STREAMCLERIC_BOT_API_KEY");
     expect(chat).not.toContain("youtube.force-ssl");
 
-    expect(tabs).toContain('data-setting="tabs"');
-    expect(tabs).toContain('data-testid="tab-picker"');
-    expect(tabs).toContain(CHAT_ALWAYS_NOTE);
-    expect(tabs).toMatch(/id="tab-chat"[^>]*disabled/);
-    expect(tabs).not.toContain('id="tab-settings"');
-
     expect(alerts).toContain("Message sound");
     expect(alerts).toContain("Play a sound for new messages");
     expect(alerts).toContain("Also play for follows, subs, and raids");
@@ -297,9 +297,6 @@ describe("settings screen sections", () => {
     expect(tips).not.toContain('type="password"');
     expect(alerts).not.toContain('id="settings-actions-enabled"');
     expect(alerts).not.toContain("Run actions");
-    expect(tabs).toContain('id="tab-events"');
-    expect(tabs).not.toContain('id="tab-actions"');
-    expect(tabs).toContain("does not turn Run actions off");
 
     expect(html).not.toContain('data-testid="settings-block-moderation"');
     expect(html).not.toContain('id="settings-mod-log"');
@@ -308,7 +305,7 @@ describe("settings screen sections", () => {
 
     expect(app).toContain('data-testid="settings-version"');
     expect(app).toContain("0.14.2");
-    expect(app).toContain('data-testid="settings-block-tabs"');
+    expect(app).not.toContain('data-testid="settings-block-tabs"');
     expect(html).not.toContain('data-setting="autoImportFirebot"');
     expect(app).not.toContain("Import Firebot reward files on startup");
     expect(app).not.toContain('data-testid="import-panel"');
@@ -454,7 +451,7 @@ describe("settings screen sections", () => {
     expect(platforms).not.toContain("This login is missing a permission. Log out and log in again to grant it.");
   });
 
-  it("hides Twitch and Kick controls when those platforms are off, and still locks Chat", async () => {
+  it("hides Twitch and Kick controls when those platforms are off", async () => {
     const youtubeOnly = htmlFor(
       await loadSettings({
         platforms: { confirmed: true, enabled: ["youtube"], kickAcknowledged: false },
@@ -477,8 +474,9 @@ describe("settings screen sections", () => {
     expect(youtubeOnly).not.toContain('data-setting="kickRelayUrl"');
     expect(youtubeOnly).toContain("Save relay secret");
     expect(youtubeOnly).toContain('data-testid="tips-relay"');
-    expect(youtubeOnly).toContain('id="tab-chat"');
-    expect(youtubeOnly).toMatch(/id="tab-chat"[^>]*disabled/);
+    // A platform choice does not bring back a panel list either.
+    expect(youtubeOnly).not.toContain('data-testid="settings-block-tabs"');
+    expect(youtubeOnly).not.toContain('id="tab-chat"');
     expect(section(youtubeOnly, "integrations")).not.toContain("Overlay port");
     expect(section(youtubeOnly, "integrations")).toContain("From an older setup");
     expect(section(youtubeOnly, "chat")).not.toContain("Save bot connection");
@@ -609,11 +607,14 @@ describe("settings form keys", () => {
     expect(file).not.toHaveProperty("botLink");
   });
 
-  it("still saves platforms, tabs, the Kick relay, the Kick app, and the bot link through the same calls", () => {
+  it("still saves platforms, the Kick relay, the Kick app, and the bot link through the same calls", () => {
     const source = readSettingsSource();
     expect(source).toContain("settingsFormPatch");
     expect(source).toContain("onSave({ platforms: result.next })");
-    expect(source).toContain("onSave({ tabs: setTabShown(settings.tabs, id, shown) })");
+    // Panels cannot be hidden any more: nothing in Settings saves a panel list.
+    expect(source).not.toContain("setTabShown");
+    expect(source).not.toContain("settings.tabs");
+    expect(source).not.toContain("changeTab");
     expect(source).toContain("onSave({ platforms: enableKick(settings.platforms) })");
     expect(source).toContain("requestPlatformToggle");
     expect(source).toContain("KickRelayDialog");

@@ -1,35 +1,31 @@
 /**
- * Which panels appear in the desk's top bar.
+ * Which panels appear in the desk's top bar, and where a remembered view lands.
  *
- * The saved value is `settings.tabs` in settings.json. A missing key, an empty
- * list, or a file from 0.10.0 or earlier shows every tab. Chat is the main
- * panel and is always shown. The dashboard is the landing panel; hiding its
- * tab makes the desk open on Chat instead. Settings stays in the bar so a
- * hidden tab can be turned back on; it is not part of this list.
+ * Every panel shows. Chat is the main panel, the dashboard is the panel the desk
+ * lands on, and Settings stays in the bar. A panel tied to a platform stays out
+ * of the bar while that platform is off in the platform picker. That is the only
+ * thing that takes a button off the bar. Settings is not part of this list.
  *
- * Hiding a tab removes its button. If that panel is open, the desk returns
- * to Chat. The bot, platform connections, overlays, and a headless bot keep
- * running. None of them read this setting.
+ * Streamers could hide panels (`settings.tabs`). That is retired. A file from an
+ * older build may still carry the list, and `parseLegacyTabs` reads it once, when
+ * the file loads, for the migration below. The list is not a setting any more:
+ * it hides nothing, and the next save leaves the key out.
  *
- * Channel points, Alerts, and Actions used to be separate panels. They are
- * one Events panel now. A saved hidden list that names all three of those
- * old ids hides Events. A list that names only some of them still shows Events.
- * Channel points inside Events stays off while Twitch is off. That does not
- * change the saved hidden list.
+ * Channel points, Alerts, and Actions used to be separate panels. They are one
+ * Alerts & sounds panel now. For that migration, a legacy hidden list that names
+ * all three of those old ids hid Events, and one that names only some of them
+ * did not. Channel points inside Events stays off while Twitch is off. That is
+ * the page's own check, not a saved list.
  *
  * Stream info used to be a tab of its own. It is the dashboard's Stream info
- * panel now, so that tab is gone. A saved hidden list that still names it
- * loads with no effect, and an old link to that page opens the dashboard.
+ * panel now, so that tab is gone. An old link to that page opens the dashboard.
  *
- * Polls used to be a tab of its own too. It is the dashboard's Quick poll
- * panel now, so that tab is gone the same way: a saved hidden list that still
- * names it loads with no effect, and an old link to that page opens the
- * dashboard.
+ * Polls used to be a tab of its own too. It is the dashboard's Quick poll panel
+ * now, so that tab is gone the same way.
  *
  * Sound timers used to be a tab of its own as well. It is one group of the
- * Alerts & sounds page (the Events tab) now, so that tab is gone the same
- * way: a saved hidden list that still names it loads with no effect, and an
- * old link to that page opens Alerts & sounds on its Sound timers group.
+ * Alerts & sounds page (the Events tab) now, so that tab is gone the same way,
+ * and an old link to that page opens Alerts & sounds on its Sound timers group.
  */
 
 import { isPlatformEnabled, platformLabel, type PlatformSelection } from "./platform/selection";
@@ -105,24 +101,14 @@ export function eventsPaneFromView(view: string): EventsFilter | null {
   return LEGACY_EVENT_FILTERS[view] ?? null;
 }
 
-/** Old panel ids, grouped. Events is hidden only when every group was hidden. */
-const EVENT_PREDECESSORS: readonly (readonly string[])[] = [
-  ["alerts", "event-alerts"],
-  ["channel-points", "channelpoints", "redeems"],
-  ["actions"],
-];
-
 export interface DeskTab {
   id: string;
   label: string;
   /** Renderer view. Chat uses the desk. The chat overlay uses "chat". */
   view: DeskView;
-  /** Locked tabs are always shown and are never stored in `hidden`. */
+  /** Chat is locked: it is the main panel, and no saved list could name it. */
   locked: boolean;
-  /**
-   * When set, the platform picker also hides this tab while that platform is off.
-   * The saved `hidden` list is left as the user set it.
-   */
+  /** When set, the platform picker keeps this tab out of the bar while that platform is off. */
   platform?: string;
 }
 
@@ -137,10 +123,10 @@ export const DESK_TABS: readonly DeskTab[] = [
 ];
 
 /**
- * Top-bar groups, in bar order. A hideable tab missing from every group never gets a button.
+ * Top-bar groups, in bar order. A tab missing from every group never gets a button.
  * On stream opens the last page used there. With none saved, it opens Overlay.
- * That group used to open its first page, which was Channel points.
- * Group ids and tab ids stay as they are so a saved hidden list still matches.
+ * Group ids and tab ids stay as they are, so a legacy hidden list still names
+ * the panel it hid when its file loads.
  */
 export const GROUPS: { id: string; label: string; ids: string[] }[] = [
   { id: "dashboard", label: "Dashboard", ids: ["dashboard"] },
@@ -202,7 +188,7 @@ function tabView(id: string): DeskView | undefined {
 
 /**
  * Page a top-bar group opens. On stream uses the last page when that page is still in the bar.
- * Otherwise it opens Overlay. A hidden Overlay falls through to the first page still showing.
+ * Otherwise it opens Overlay. An Overlay that is not in the bar falls through to the first page still showing.
  */
 export function viewForGroup(groupId: string, visibleIds: readonly string[], nav: DeskNav | undefined): DeskView | null {
   const group = GROUPS.find((item) => item.id === groupId);
@@ -218,95 +204,98 @@ export function viewForGroup(groupId: string, visibleIds: readonly string[], nav
   return tabView(first) ?? null;
 }
 
-/** Tab ids the user hid, in bar order. Chat is never included. Empty shows every tab. */
-export interface TabSettings {
-  hidden: string[];
-}
+/**
+ * Legacy-load migration for the retired tab show/hide system.
+ *
+ * A settings file from an older build may still carry `tabs`, the list of panels
+ * the streamer had hidden. It is read once, when that file loads, and for one
+ * thing: `resolveLegacyNav` moves the remembered On stream page off a panel the
+ * list had hidden. The list is not kept, it hides nothing, and the next save
+ * leaves the key out.
+ *
+ * The table says which old ids each panel came from. `groups` are ids that were
+ * separate tabs at the same time and are one panel now; the panel counts as
+ * hidden only when every one of those groups was hidden, because hiding some
+ * of them left the others showing. A panel that was never merged, the dashboard,
+ * is its own one group. `joined` are tabs that left the bar later by moving onto
+ * that panel as one group or panel of it; a list that named one of them hid
+ * that tab only, never the panel it joined.
+ */
+const MERGED_PANELS: readonly {
+  id: string;
+  groups: readonly [readonly string[], ...(readonly string[])[]];
+  joined: readonly string[];
+}[] = [
+  {
+    id: "events",
+    groups: [
+      ["alerts", "event-alerts"],
+      ["channel-points", "channelpoints", "redeems"],
+      ["actions"],
+    ],
+    joined: ["sound-timers", "background-sounds"],
+  },
+  { id: "dashboard", groups: [["dashboard"]], joined: ["stream", "polls"] },
+];
 
-export const TABS_SUMMARY =
-  "Choose what shows in the bar. Chat and Settings stay. Hiding a panel does not turn the feature off.";
+/** Every old id the table knows, the groups and the tabs that joined. */
+const OLD_TAB_IDS: readonly string[] = MERGED_PANELS.flatMap((panel) => [...panel.groups.flat(), ...panel.joined]);
 
-export const CHAT_ALWAYS_NOTE = "Chat always shows.";
-
-export function defaultTabs(): TabSettings {
-  return { hidden: [] };
-}
-
-/** One sentence per tab that a platform can also hide. Empty when none can. */
-export function tabsPlatformSummary(catalog: readonly DeskTab[] = DESK_TABS): string {
-  return catalog
-    .filter((tab) => tab.platform)
-    .map((tab) => {
-      const name = platformLabel(tab.platform ?? "");
-      return `${tab.label} stays hidden while ${name} is off, unless you also hide it here.`;
-    })
-    .join(" ");
-}
-
+/** Panels a saved list could hide, in bar order. Chat is the main panel and is never in a list. */
 const HIDEABLE_IDS = DESK_TABS.filter((tab) => !tab.locked).map((tab) => tab.id);
 
 function migrateHiddenIds(ids: readonly string[]): string[] {
   const present = new Set(ids);
-  const groups = EVENT_PREDECESSORS.map((group) => group.some((id) => present.has(id)));
-  const stripped = ids.filter((id) => !EVENT_PREDECESSORS.some((group) => group.includes(id)));
-  if (groups.every(Boolean)) stripped.push("events");
-  return stripped;
+  const merged = MERGED_PANELS.filter((panel) => panel.groups.every((group) => group.some((id) => present.has(id))));
+  const kept = ids.filter((id) => !OLD_TAB_IDS.includes(id));
+  return [...kept, ...merged.map((panel) => panel.id)];
 }
 
-function normalizeHidden(ids: readonly string[]): TabSettings {
-  const migrated = migrateHiddenIds(ids);
-  const wanted = new Set(migrated.filter((id) => HIDEABLE_IDS.includes(id)));
-  return { hidden: HIDEABLE_IDS.filter((id) => wanted.has(id)) };
+function normalizeHidden(ids: readonly string[]): string[] {
+  const migrated = new Set(migrateHiddenIds(ids));
+  return HIDEABLE_IDS.filter((id) => migrated.has(id));
 }
 
 /**
- * Accept `{ hidden: string[] }` or a hand-written `{ bot: false, tts: false }`.
- * Chat, unknown ids, and a missing or broken value show every tab.
- * When `hidden` is an array it is the whole list, including an empty one.
+ * Legacy-load migration. The panels a saved `tabs` value says the streamer had
+ * hidden, in bar order. It takes `{ hidden: string[] }` or a hand-written
+ * `{ bot: false, tts: false }`. Chat, an id that is not a panel, a tab that joined
+ * another panel, and a missing or broken value hide nothing. When `hidden` is an
+ * array it is the whole list, including an empty one.
  */
-export function parseTabs(saved: unknown): TabSettings {
-  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return defaultTabs();
+export function parseLegacyTabs(saved: unknown): string[] {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return [];
   const row = saved as Record<string, unknown>;
   if (Array.isArray(row.hidden)) {
     return normalizeHidden(row.hidden.filter((id): id is string => typeof id === "string"));
   }
   const hidden = DESK_TABS.filter((tab) => !tab.locked && row[tab.id] === false).map((tab) => tab.id);
-  const legacy = EVENT_PREDECESSORS.flat().filter((id) => row[id] === false);
-  return normalizeHidden([...hidden, ...legacy]);
+  const old = OLD_TAB_IDS.filter((id) => row[id] === false);
+  return normalizeHidden([...hidden, ...old]);
 }
 
-/** Omit the field to keep the current list. A provided value replaces it. */
-export function tabsFromPatch(current: TabSettings | undefined, patch: unknown): TabSettings {
-  if (patch === undefined) return parseTabs(current ?? defaultTabs());
-  return parseTabs(patch);
+/**
+ * Legacy-load migration. The remembered On stream page, once the panels a saved
+ * hidden list had hidden are taken as out of the bar. The rule is the On stream
+ * group's own (see `viewForGroup`): the remembered page when the list did not
+ * hide it, else Overlay when the list did not hide Overlay, else the first page
+ * the list left alone. A list that hid every page of the group leaves the
+ * remembered page as it was saved. The platform picker is not consulted here;
+ * it keeps deciding at the bar.
+ */
+export function resolveLegacyNav(nav: DeskNav | undefined, legacyHidden: readonly string[]): DeskNav | undefined {
+  const page = nav?.onStream;
+  // Only an On stream page is remembered here. Anything else is not this list's to move.
+  if (!page || !ON_STREAM_VIEWS.has(page)) return nav;
+  const shown = (GROUPS.find((group) => group.id === "on-stream")?.ids ?? []).filter((id) => !legacyHidden.includes(id));
+  if (shown.some((id) => tabView(id) === page)) return nav;
+  const landing = shown.includes("overlay") ? "chat" : tabView(shown[0] ?? "");
+  if (!landing) return nav;
+  return { onStream: landing };
 }
 
-/** Check a tab on or off. Chat and unknown ids stay as they are. */
-export function setTabShown(current: TabSettings | undefined, id: string, shown: boolean): TabSettings {
-  const tabs = parseTabs(current ?? defaultTabs());
-  const tab = DESK_TABS.find((entry) => entry.id === id);
-  if (!tab || tab.locked) return tabs;
-  const hidden = new Set(tabs.hidden);
-  if (shown) hidden.delete(id);
-  else hidden.add(id);
-  return normalizeHidden([...hidden]);
-}
-
-/** The user's checkbox. Chat is always checked. This ignores the platform picker. */
-export function tabChosen(tabs: TabSettings | undefined, id: string): boolean {
-  const tab = DESK_TABS.find((entry) => entry.id === id);
-  if (!tab) return false;
-  if (tab.locked) return true;
-  return !parseTabs(tabs ?? defaultTabs()).hidden.includes(id);
-}
-
-/** True when the button belongs in the bar: the user left it on, and its platform is on. */
-export function tabInBar(
-  tabs: TabSettings | undefined,
-  platforms: PlatformSelection | undefined,
-  id: string,
-): boolean {
-  if (!tabChosen(tabs, id)) return false;
+/** True when the button belongs in the bar: it is a panel, and its platform is on when it has one. */
+export function tabInBar(platforms: PlatformSelection | undefined, id: string): boolean {
   const tab = DESK_TABS.find((entry) => entry.id === id);
   if (!tab) return false;
   if (tab.platform && !isPlatformEnabled(platforms, tab.platform)) return false;
@@ -317,29 +306,23 @@ export function tabInBar(
  * Short note for a tab the platform picker is currently hiding.
  * Empty when the platform is on, or when this tab has no platform gate.
  */
-export function platformGateNote(tab: DeskTab, tabs: TabSettings | undefined, platforms: PlatformSelection | undefined): string {
+export function platformGateNote(tab: DeskTab, platforms: PlatformSelection | undefined): string {
   if (!tab.platform || isPlatformEnabled(platforms, tab.platform)) return "";
-  const name = platformLabel(tab.platform);
-  if (parseTabs(tabs ?? defaultTabs()).hidden.includes(tab.id)) return `Stays hidden after ${name} is turned back on.`;
-  return `Hidden while ${name} is off.`;
+  return `Hidden while ${platformLabel(tab.platform)} is off.`;
 }
 
 /**
- * Settings stays open. A hidden or platform-gated panel falls back to Chat.
+ * Settings stays open. A panel whose platform is off falls back to Chat.
  * `stream` is the old Stream info page and `polls` the old Polls page; both
  * are panels on the dashboard now, so those names open the dashboard the way
  * the old Events names open Events. `sound-timers` is the old Sound timers
  * page, a group of Events now, so it opens Events the same way.
  */
-export function resolveDeskView(
-  view: string,
-  tabs: TabSettings | undefined,
-  platforms: PlatformSelection | undefined,
-): DeskView {
+export function resolveDeskView(view: string, platforms: PlatformSelection | undefined): DeskView {
   if (view === "settings") return "settings";
   const page = view === "stream" || view === "polls" ? "dashboard" : view;
   const pane = eventsPaneFromView(page);
   const tab = DESK_TABS.find((entry) => entry.view === (pane ? "events" : page));
-  if (tab && tabInBar(tabs, platforms, tab.id)) return tab.view;
+  if (tab && tabInBar(platforms, tab.id)) return tab.view;
   return "desk";
 }

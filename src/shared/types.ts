@@ -5,7 +5,7 @@ import type { FeedToggles, NoticeKind } from "./feed-toggles";
 import type { SendTargets } from "./send-targets";
 import type { ChatAlertSettings } from "./chat-alert";
 import type { DashboardLayoutSettings } from "./dashboard";
-import type { DeskNav, TabSettings } from "./desk-tabs";
+import type { DeskNav } from "./desk-tabs";
 import type { SoundTimersSnapshot } from "./sound-timers";
 import type { PlatformSelection } from "./platform/selection";
 
@@ -150,11 +150,6 @@ export interface Settings {
    * Turning one on does not start a login.
    */
   optionalCounts: OptionalCountSettings;
-  /**
-   * Panels removed from the top bar. Missing on older files, which show every tab.
-   * Chat is never listed. This does not stop the bot, a connection, or an overlay.
-   */
-  tabs: TabSettings;
   /**
    * The dashboard's panel order and which panels are turned off.
    * Missing on older files, which use the default layout. Turning a

@@ -230,8 +230,7 @@ export function formatRelativeTime(timestamp: number, now: number): string {
  * platform is connected it is the page and the panels stay off.
  *
  * The saved value is `settings.dashboardLayout` in settings.json: an
- * ordered list of panel ids plus a hidden list, following the
- * `settings.tabs` precedent. Resolving merges the saved value with the
+ * ordered list of panel ids plus a hidden list. Resolving merges the saved value with the
  * registry, so a panel added by an update appears in its default place
  * for existing users, and a saved id that no longer exists is dropped.
  */

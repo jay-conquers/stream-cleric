@@ -8,7 +8,7 @@ import { defaultFeed, mergeFeed } from "../shared/feed-toggles";
 import { defaultSendTargets, mergeSendTargets } from "../shared/send-targets";
 import { defaultChatAlert, mergeChatAlert } from "../shared/chat-alert";
 import { dashboardLayoutFromPatch, defaultDashboardLayout } from "../shared/dashboard";
-import { defaultTabs, navFromPatch, tabsFromPatch } from "../shared/desk-tabs";
+import { navFromPatch, parseLegacyTabs, resolveLegacyNav } from "../shared/desk-tabs";
 import { normalizeRelayUrl } from "../shared/kick/protocol";
 import { overlayPortError } from "../shared/overlay-address";
 import {
@@ -36,7 +36,6 @@ export const DEFAULT_SETTINGS: Settings = {
   sendTargets: defaultSendTargets(),
   chatAlert: defaultChatAlert(),
   platforms: defaultPlatformSelection(),
-  tabs: defaultTabs(),
   dashboardLayout: defaultDashboardLayout(),
   appearance: "dark",
   updateCheck: true,
@@ -86,6 +85,14 @@ export class SettingsStore {
         ...merged,
         platforms: { confirmed: selection.confirmed, enabled: [...selection.enabled], kickAcknowledged: selection.kickAcknowledged },
       };
+      // Tab show/hide is retired. A file from an older build may still carry its list
+      // of hidden panels (`tabs`). The list is read here, once, to move the remembered
+      // On stream page off a panel that list had hidden. It is not carried into these
+      // settings, so it hides nothing and the next save leaves the key out.
+      if (Object.prototype.hasOwnProperty.call(record, "tabs")) {
+        const nav = resolveLegacyNav(merged.nav, parseLegacyTabs(record.tabs));
+        if (nav) next.nav = nav;
+      }
       if (!keyPresent) {
         // The file already loaded. A slow or failed migration write must not turn that into a backup.
         void this.keepLatest(next, writePrivateJson(this.file, next)).catch(() => undefined);
@@ -164,7 +171,6 @@ export function mergeSettings(current: Settings, patch: Partial<Settings>): Sett
     sendTargets: mergeSendTargets(current.sendTargets, patch.sendTargets),
     chatAlert: mergeChatAlert(current.chatAlert, patch.chatAlert),
     platforms: selectionFromPatch(current.platforms ?? defaultPlatformSelection(), patch.platforms),
-    tabs: tabsFromPatch(current.tabs ?? defaultTabs(), patch.tabs),
     dashboardLayout: dashboardLayoutFromPatch(current.dashboardLayout ?? defaultDashboardLayout(), patch.dashboardLayout),
     appearance: appearanceFrom(patch.appearance !== undefined ? patch.appearance : current.appearance),
     updateCheck: typeof patch.updateCheck === "boolean" ? patch.updateCheck : current.updateCheck !== false,
