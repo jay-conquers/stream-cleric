@@ -1,0 +1,149 @@
+import { describe, expect, it } from "vitest";
+import {
+  concatArgs,
+  concatList,
+  escapeDrawtext,
+  intermediateArgs,
+  loudnormApplyArgs,
+  loudnormMeasureArgs,
+  parseLoudnormJson,
+  poolArgs,
+  thumbnailArgs,
+  thumbnailOptionMidpoints,
+} from "../src/shared/highlights-render";
+import { loudnormTwoPass } from "../src/main/highlights/render";
+import type { MediaRunner } from "../src/main/highlights/media";
+
+describe("highlights render arg builders", () => {
+  it("cuts a pick to the uniform intermediate spec (H.264 + AAC, 1080p cap, faststart)", () => {
+    const args = intermediateArgs("/src.mp4", 10, 40, "/out/preview.mp4");
+    expect(args).toContain("libx264");
+    expect(args).toContain("aac");
+    expect(args).toContain("+faststart");
+    expect(args[args.indexOf("-ss") + 1]).toBe("10.000");
+    expect(args[args.indexOf("-t") + 1]).toBe("30.000");
+    const vf = args[args.indexOf("-vf") + 1];
+    expect(vf).toContain("min(1920,iw)");
+    expect(vf).toContain("min(1080,ih)");
+  });
+
+  it("builds a concat list in order with escaped paths", () => {
+    expect(concatList(["/a/intermediate-0.mp4", "/a/intermediate-1.mp4"])).toBe(
+      "file '/a/intermediate-0.mp4'\nfile '/a/intermediate-1.mp4'\n",
+    );
+    expect(concatList(["/a/it's.mp4"])).toBe("file '/a/it'\\''s.mp4'\n");
+  });
+
+  it("concats with the demuxer and copy codec", () => {
+    const args = concatArgs("/list.txt", "/out/reel.mp4");
+    expect(args).toEqual(["-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "/list.txt", "-c", "copy", "-movflags", "+faststart", "/out/reel.mp4"]);
+  });
+
+  it("measures loudnorm with print_format=json in pass 1", () => {
+    const args = loudnormMeasureArgs("/reel.mp4");
+    expect(args.join(" ")).toContain("print_format=json");
+    expect(args.join(" ")).toContain("loudnorm=I=-14:TP=-1:LRA=11");
+  });
+
+  it("parses the measured values from loudnorm's JSON block", () => {
+    const stderr = 'noise\n  {\n    "input_i" : "-14.50",\n    "input_tp" : "-1.20",\n    "input_lra" : "10.00",\n    "input_thresh" : "-24.50",\n    "output_i" : "-14.00",\n    "target_offset" : "0.10"\n  }\n';
+    const measured = parseLoudnormJson(stderr);
+    expect(measured).toEqual({ i: -14.5, tp: -1.2, lra: 10, thresh: -24.5, offset: 0.1 });
+    expect(parseLoudnormJson("no json here")).toBeNull();
+  });
+
+  it("applies the measured values in pass 2", () => {
+    const args = loudnormApplyArgs("/reel.mp4", { i: -14.5, tp: -1.2, lra: 10, thresh: -24.5, offset: 0.1 }, "/out/reel.mp4");
+    const af = args[args.indexOf("-af") + 1];
+    expect(af).toContain("measured_I=-14.5");
+    expect(af).toContain("measured_TP=-1.2");
+    expect(af).toContain("measured_LRA=10");
+    expect(af).toContain("measured_thresh=-24.5");
+    expect(af).toContain("offset=0.1");
+    expect(af).toContain("linear=true");
+    expect(args).toContain("aac");
+  });
+
+  it("cuts a pool clip to the 800×450 / 60 fps / yuv420p / AAC 48 kHz / loudnorm −29 spec", () => {
+    const args = poolArgs("/src.mp4", 10, 40, "/pool/clip.mp4");
+    expect(args.join(" ")).toContain("scale=800:450");
+    expect(args.join(" ")).toContain("pad=800:450");
+    expect(args).toContain("60");
+    expect(args).toContain("yuv420p");
+    expect(args.join(" ")).toContain("loudnorm=I=-29:TP=-9:LRA=11");
+    expect(args).toContain("48000");
+    expect(args).toContain("aac");
+  });
+
+  it("builds a 1280×720 thumbnail with a gradient, two drawtext lines, and no logo by default", () => {
+    const args = thumbnailArgs("/src.mp4", 20, "/out/option-a.jpg", { line1: "Big moment", line2: "Full VOD", fontPath: "/fonts/NotoSans.ttf", logoPath: null });
+    const fc = args[args.indexOf("-filter_complex") + 1];
+    expect(fc).toContain("scale=1280:720");
+    expect(fc).toContain("gradients");
+    expect(fc).toContain("drawtext");
+    expect(fc).toContain("Big moment");
+    expect(fc).toContain("Full VOD");
+    expect(fc).toContain("/fonts/NotoSans.ttf");
+  });
+
+  it("overlays a logo top-right at a fixed relative size when supplied", () => {
+    const args = thumbnailArgs("/src.mp4", 20, "/out/option-a.jpg", { line1: "A", line2: "B", fontPath: "/f.ttf", logoPath: "/logo.png" });
+    expect(args).toContain("/logo.png");
+    const fc = args[args.indexOf("-filter_complex") + 1];
+    expect(fc).toContain("overlay=W-w-32:32");
+    expect(fc).toContain("[1:v]scale=w=256:h=-2");
+  });
+
+  it("escapes drawtext metacharacters in user titles", () => {
+    expect(escapeDrawtext("a:b,c'd")).toBe("a\\:b\\,c\\'d");
+  });
+
+  it("picks the first pick's midpoint and the highest-scored pick's midpoint", () => {
+    const picks = [
+      { startSec: 0, endSec: 20 },
+      { startSec: 40, endSec: 60 },
+    ];
+    const candidates = [
+      { startSec: 0, endSec: 20, score: 0.3 },
+      { startSec: 40, endSec: 60, score: 0.9 },
+    ];
+    expect(thumbnailOptionMidpoints(picks, candidates)).toEqual({ a: 10, b: 50 });
+  });
+});
+
+describe("highlights two-pass loudnorm", () => {
+  function fakeMedia(stderr: string): MediaRunner {
+    const runs: string[][] = [];
+    const media = {
+      runs,
+      run: async (binary: string, args: string[]) => {
+        runs.push([binary, ...args]);
+        // Pass 1 (measure) returns the JSON; pass 2 (apply) succeeds.
+        if (args.join(" ").includes("print_format=json")) return { ok: true as const, code: 0, stdout: "", stderr };
+        return { ok: true as const, code: 0, stdout: "", stderr: "" };
+      },
+    } as unknown as MediaRunner & { runs: string[][] };
+    return media;
+  }
+
+  it("carries pass 1's measured values into pass 2's args", async () => {
+    const media = fakeMedia('  { "input_i" : "-15.00", "input_tp" : "-2.00", "input_lra" : "9.00", "input_thresh" : "-25.00", "target_offset" : "0.50" } ');
+    const result = await loudnormTwoPass(media, "/reel.mp4", "/out/reel.mp4");
+    expect(result.ok).toBe(true);
+    const calls = (media as unknown as { runs: string[][] }).runs;
+    expect(calls).toHaveLength(2);
+    const pass2 = calls[1]?.join(" ");
+    expect(pass2).toContain("measured_I=-15");
+    expect(pass2).toContain("measured_TP=-2");
+    expect(pass2).toContain("measured_LRA=9");
+    expect(pass2).toContain("measured_thresh=-25");
+    expect(pass2).toContain("offset=0.5");
+  });
+
+  it("fails with a structured error when pass 1 prints no measurement", async () => {
+    const media = fakeMedia("no json");
+    const result = await loudnormTwoPass(media, "/reel.mp4", "/out/reel.mp4");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.message).toMatch(/measured/i);
+  });
+});

@@ -1,0 +1,94 @@
+/**
+ * `review.json` storage. The file is the review/approval state's durable home
+ * beside a run's other artifacts, written with the durable-write pattern. A
+ * bad file reads as a fresh draft rather than breaking the run page.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { enqueueDurableWrite } from "../../shared/durable-write";
+import {
+  defaultReview,
+  HIGHLIGHTS_REVIEW_FILE,
+  parseReview,
+  type HighlightsReview,
+  type HighlightsReviewView,
+} from "../../shared/highlights-review";
+
+export function reviewPath(runDir: string): string {
+  return path.join(runDir, HIGHLIGHTS_REVIEW_FILE);
+}
+
+export function readReview(runDir: string): HighlightsReview {
+  try {
+    const parsed = parseReview(JSON.parse(fs.readFileSync(reviewPath(runDir), "utf8")));
+    return parsed ?? defaultReview();
+  } catch {
+    return defaultReview();
+  }
+}
+
+export async function writeReview(runDir: string, review: HighlightsReview, now = Date.now()): Promise<HighlightsReview> {
+  const next: HighlightsReview = { ...review, updatedAt: now };
+  await enqueueDurableWrite(reviewPath(runDir), Buffer.from(JSON.stringify(next)));
+  return next;
+}
+
+const MEDIA_MIME: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+};
+
+function listMp4(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir).filter((name) => name.endsWith(".mp4")).sort();
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Assemble the review screen's view from the run directory. Preview and pool
+ * names come straight off disk; a missing file or folder is an empty list, so
+ * the page never breaks on a half-written render.
+ */
+export function buildReviewView(runId: string, runDir: string, review: HighlightsReview): HighlightsReviewView {
+  const reel = path.join(runDir, "reel.mp4");
+  const pool = listMp4(path.join(runDir, "pool")).map((name) => path.join(runDir, "pool", name));
+  const previews = listMp4(path.join(runDir, "previews"));
+  const optionA = fs.existsSync(path.join(runDir, "thumbnails", "option-a.jpg")) ? path.join(runDir, "thumbnails", "option-a.jpg") : null;
+  const optionB = fs.existsSync(path.join(runDir, "thumbnails", "option-b.jpg")) ? path.join(runDir, "thumbnails", "option-b.jpg") : null;
+  return {
+    runId,
+    state: review.state,
+    reelTitleLine: review.reelTitleLine,
+    vodTitleLine: review.vodTitleLine,
+    previews,
+    outputs: fs.existsSync(reel) || pool.length > 0 ? { reel: fs.existsSync(reel) ? reel : "", pool } : null,
+    chosenThumbnail: review.chosenThumbnail ?? null,
+    thumbnails: { "option-a": optionA, "option-b": optionB },
+  };
+}
+
+/**
+ * Read one run artifact's bytes for playback. Only files inside `previews/`,
+ * `pool/`, or `thumbnails/`, or `reel.mp4` at the run root, are served; the
+ * basename must be a plain filename, so a traversal never escapes the run.
+ */
+export function readRunMedia(runDir: string, fileName: string): { mime: string; bytes: Uint8Array } | null {
+  const base = path.basename(fileName);
+  if (base !== fileName || !base) return null;
+  const ext = path.extname(base).toLowerCase();
+  const mime = MEDIA_MIME[ext];
+  if (!mime) return null;
+  const allowed: string[] = [path.join(runDir, "reel.mp4")];
+  for (const sub of ["previews", "pool", "thumbnails"]) allowed.push(path.join(runDir, sub, base));
+  const target = allowed.find((candidate) => path.basename(candidate) === base && fs.existsSync(candidate));
+  if (!target) return null;
+  try {
+    return { mime, bytes: new Uint8Array(fs.readFileSync(target)) };
+  } catch {
+    return null;
+  }
+}

@@ -231,6 +231,14 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:highlights-candidates",
     "app:highlights-selection-get",
     "app:highlights-selection-set",
+    "app:highlights-review",
+    "app:highlights-review-start",
+    "app:highlights-review-approve",
+    "app:highlights-review-reject",
+    "app:highlights-review-render",
+    "app:highlights-media-read",
+    "app:highlights-thumbnail-generate",
+    "app:highlights-thumbnail-choose",
   ],
 };
 
@@ -264,7 +272,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(196);
+    expect(seen.size).toBe(204);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

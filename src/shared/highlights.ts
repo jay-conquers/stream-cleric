@@ -12,10 +12,15 @@ export interface HighlightsSettings {
   sourceFolder: string;
   /** Whisper model used for transcription. */
   whisperModel: "small" | "base";
+  /**
+   * Folder the render phase also copies pool clips into. Empty (the default)
+   * means no export; a live pool is never written or rotated automatically.
+   */
+  poolExportFolder: string;
 }
 
 export function defaultHighlights(): HighlightsSettings {
-  return { sourceFolder: "", whisperModel: "small" };
+  return { sourceFolder: "", whisperModel: "small", poolExportFolder: "" };
 }
 
 export function highlightsFromPatch(current: HighlightsSettings | undefined, patch: unknown): HighlightsSettings {
@@ -23,7 +28,8 @@ export function highlightsFromPatch(current: HighlightsSettings | undefined, pat
   const row = patch && typeof patch === "object" && !Array.isArray(patch) ? (patch as Record<string, unknown>) : {};
   const sourceFolder = typeof row.sourceFolder === "string" ? row.sourceFolder.trim() : base.sourceFolder;
   const whisperModel = row.whisperModel === "base" || row.whisperModel === "small" ? row.whisperModel : base.whisperModel;
-  return { sourceFolder, whisperModel };
+  const poolExportFolder = typeof row.poolExportFolder === "string" ? row.poolExportFolder.trim() : base.poolExportFolder;
+  return { sourceFolder, whisperModel, poolExportFolder };
 }
 
 /** Every pipeline step. This wave implements through `shortlist`; the rest exist in the type only. */

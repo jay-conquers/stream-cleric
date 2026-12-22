@@ -15,6 +15,7 @@ import {
   type HighlightPick,
   type HighlightsSelection,
 } from "../../shared/highlights-selection";
+import type { HighlightsReviewView } from "../../shared/highlights-review";
 import { plainIpcError } from "../../shared/ipc-error";
 import { api } from "../api";
 
@@ -201,6 +202,233 @@ export function HighlightCandidateCard({
         </div>
       </div>
     </article>
+  );
+}
+
+/** One preview segment, fetched as bytes and played through a blob URL. */
+function ReviewPreview({ runId, name }: { runId: string; name: string }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const bridge = api();
+    if (!bridge) return;
+    let cancelled = false;
+    bridge.highlightsMediaRead(runId, name).then((media) => {
+      if (cancelled || !media) return;
+      const src = media.bytes instanceof Uint8Array ? media.bytes : new Uint8Array(media.bytes);
+      const copy = new Uint8Array(src.length);
+      copy.set(src);
+      setUrl(URL.createObjectURL(new Blob([copy.buffer as ArrayBuffer], { type: media.mime })));
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [runId, name]);
+  if (!url) return <div className="highlight-preview none" data-testid="highlight-preview" />;
+  return <video className="highlight-preview" data-testid="highlight-preview" src={url} controls />;
+}
+
+/** One thumbnail option, fetched as bytes and shown as an image. */
+function ThumbnailOption({ runId, option, name, chosen, busy, onChoose }: {
+  runId: string;
+  option: "option-a" | "option-b";
+  name: string;
+  chosen: boolean;
+  busy: boolean;
+  onChoose: () => void;
+}) {
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    const bridge = api();
+    if (!bridge) return;
+    let cancelled = false;
+    bridge.highlightsMediaRead(runId, name).then((media) => {
+      if (cancelled || !media) return;
+      setSrc(bytesToDataUrl(media));
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [runId, name]);
+  return (
+    <div className="highlight-thumbnail-option" data-testid={`highlight-thumbnail-${option}`}>
+      {src ? <img className="highlight-thumb" src={src} alt="" /> : <div className="highlight-thumb none" aria-hidden="true" />}
+      <button type="button" className={chosen ? "primary" : "ghost"} data-testid={`highlight-thumbnail-choose-${option}`} disabled={busy} onClick={onChoose}>
+        {chosen ? "Chosen" : "Choose"}
+      </button>
+    </div>
+  );
+}
+
+/** The review/approval surface for a run that has picks. */
+function HighlightReviewSection({ runId }: { runId: string }) {
+  const [review, setReview] = useState<HighlightsReviewView | null>(null);
+  const [reviewError, setReviewError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [reelLine, setReelLine] = useState("");
+  const [vodLine, setVodLine] = useState("");
+  const [logoPath, setLogoPath] = useState("");
+
+  const apply = useCallback((view: HighlightsReviewView) => {
+    setReview(view);
+    setReelLine(view.reelTitleLine);
+    setVodLine(view.vodTitleLine);
+    setReviewError("");
+  }, []);
+
+  const load = useCallback(() => {
+    const bridge = api();
+    if (!bridge) return;
+    void bridge.highlightsReview(runId).then(apply).catch((err: unknown) => {
+      setReviewError(plainIpcError(err, "The review could not be loaded."));
+    });
+  }, [runId, apply]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  function run(action: "start" | "approve" | "reject" | "render"): void {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy(action);
+    setReviewError("");
+    const call = action === "start"
+      ? bridge.highlightsReviewStart(runId)
+      : action === "approve"
+        ? bridge.highlightsReviewApprove(runId)
+        : action === "reject"
+          ? bridge.highlightsReviewReject(runId)
+          : bridge.highlightsReviewRender(runId);
+    void call.then(apply).catch((err: unknown) => {
+      setReviewError(plainIpcError(err, "That could not be done."));
+    }).finally(() => setBusy(""));
+  }
+
+  function generateThumbnails(): void {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy("thumbnails");
+    setReviewError("");
+    void bridge.highlightsThumbnailGenerate(runId, { reelTitleLine: reelLine, vodTitleLine: vodLine, logoPath }).then(apply).catch((err: unknown) => {
+      setReviewError(plainIpcError(err, "The thumbnails could not be generated."));
+    }).finally(() => setBusy(""));
+  }
+
+  function chooseThumbnail(option: "option-a" | "option-b"): void {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy(`choose-${option}`);
+    void bridge.highlightsThumbnailChoose(runId, option).then(apply).catch((err: unknown) => {
+      setReviewError(plainIpcError(err, "That thumbnail could not be chosen."));
+    }).finally(() => setBusy(""));
+  }
+
+  function pickLogo(): void {
+    const bridge = api();
+    if (!bridge) return;
+    void bridge.pickMediaFile("image").then((file) => {
+      if (file) setLogoPath(file);
+    }).catch(() => undefined);
+  }
+
+  if (!review) {
+    return <p className="count" data-testid="highlight-review-loading">Loading the review…</p>;
+  }
+
+  const stateLabel: Record<HighlightsReviewView["state"], string> = {
+    draft: "Draft — pick and preview before approving.",
+    "in-review": "In review — approve or reject the cut.",
+    approved: "Approved — rendering the reel and pool clips.",
+    rendered: "Rendered.",
+  };
+
+  const optionA = review.thumbnails["option-a"];
+  const optionB = review.thumbnails["option-b"];
+
+  return (
+    <section className="highlight-review" data-testid="highlight-review">
+      <header className="highlight-section-head">
+        <h3>Review</h3>
+        <span className="count" data-testid="highlight-review-state">{stateLabel[review.state]}</span>
+      </header>
+
+      {reviewError ? <p className="form-error" data-testid="highlight-review-error">{reviewError}</p> : null}
+
+      {review.state === "draft" ? (
+        <button type="button" className="primary" data-testid="highlight-review-start" disabled={busy !== ""} onClick={() => run("start")}>
+          {busy === "start" ? "Rendering previews…" : "Start review"}
+        </button>
+      ) : null}
+
+      {review.previews.length > 0 ? (
+        <div className="highlight-previews" data-testid="highlight-previews">
+          {review.previews.map((name) => <ReviewPreview key={name} runId={runId} name={name} />)}
+        </div>
+      ) : null}
+
+      {review.reviewError ? <p className="form-error">{review.reviewError}</p> : null}
+      {review.renderError ? <p className="form-error">{review.renderError}</p> : null}
+
+      {review.state === "in-review" ? (
+        <div className="highlight-review-actions">
+          <button type="button" className="primary" data-testid="highlight-review-approve" disabled={busy !== ""} onClick={() => run("approve")}>
+            {busy === "approve" ? "Rendering…" : "Approve"}
+          </button>
+          <button type="button" className="ghost" data-testid="highlight-review-reject" disabled={busy !== ""} onClick={() => run("reject")}>
+            Reject
+          </button>
+        </div>
+      ) : null}
+
+      {review.state === "approved" && review.renderError ? (
+        <button type="button" className="primary" data-testid="highlight-review-render" disabled={busy !== ""} onClick={() => run("render")}>
+          {busy === "render" ? "Rendering…" : "Render again"}
+        </button>
+      ) : null}
+
+      {review.state === "rendered" && review.outputs ? (
+        <div className="highlight-review-outputs" data-testid="highlight-review-outputs">
+          <h4>Final outputs</h4>
+          {review.outputs.reel ? (
+            <p data-testid="highlight-review-output-reel">Reel: {review.outputs.reel}</p>
+          ) : null}
+          {review.outputs.pool.length > 0 ? (
+            <ul data-testid="highlight-review-output-pool">
+              {review.outputs.pool.map((clip) => <li key={clip}>{clip}</li>)}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="highlight-thumbnails" data-testid="highlight-thumbnails">
+        <h4>Thumbnails</h4>
+        <label>
+          Reel title
+          <input data-testid="highlight-thumbnail-title-reel" value={reelLine} onChange={(event) => setReelLine(event.currentTarget.value)} />
+        </label>
+        <label>
+          VOD title
+          <input data-testid="highlight-thumbnail-title-vod" value={vodLine} onChange={(event) => setVodLine(event.currentTarget.value)} />
+        </label>
+        <div className="highlight-thumbnail-logo">
+          <button type="button" className="ghost" data-testid="highlight-thumbnail-logo" onClick={pickLogo}>Choose logo…</button>
+          {logoPath ? <span className="count" data-testid="highlight-thumbnail-logo-name">{logoPath}</span> : null}
+        </div>
+        <button type="button" className="primary" data-testid="highlight-thumbnail-generate" disabled={busy !== ""} onClick={generateThumbnails}>
+          {busy === "thumbnails" ? "Generating…" : "Generate thumbnails"}
+        </button>
+        {optionA || optionB ? (
+          <div className="highlight-thumbnail-options" data-testid="highlight-thumbnail-options">
+            {optionA ? (
+              <ThumbnailOption runId={runId} option="option-a" name="option-a.jpg" chosen={review.chosenThumbnail === "option-a"} busy={busy !== ""} onChoose={() => chooseThumbnail("option-a")} />
+            ) : null}
+            {optionB ? (
+              <ThumbnailOption runId={runId} option="option-b" name="option-b.jpg" chosen={review.chosenThumbnail === "option-b"} busy={busy !== ""} onChoose={() => chooseThumbnail("option-b")} />
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </section>
   );
 }
 
@@ -651,6 +879,8 @@ export function HighlightsView({
           </>
         )}
       </section>
+
+      {selectedRunId && picks.length > 0 ? <HighlightReviewSection runId={selectedRunId} /> : null}
     </section>
   );
 }

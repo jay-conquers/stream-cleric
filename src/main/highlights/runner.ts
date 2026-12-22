@@ -12,10 +12,13 @@ import { buildShortlist } from "../../shared/highlights-shortlist";
 import type { ShortlistLoudness, ShortlistSegment, ShortlistSilence } from "../../shared/highlights-shortlist";
 import { mapSignalsToRecording, parseHighlightSignals, signalsOverlapRecording } from "../../shared/highlights-signals";
 import type { HighlightsSettings, JobManifest, RunReport } from "../../shared/highlights";
+import { concatList, intermediateArgs, poolArgs } from "../../shared/highlights-render";
 import { HEARTBEAT_MS, type HighlightsJobStore } from "./job-store";
 import type { MediaRunner } from "./media";
 import { transcriptionPrepArgs } from "./media";
+import { concatReel, loudnormTwoPass } from "./render";
 import { scanSignals } from "./scan";
+import { readSelection } from "./selection";
 import type { WhisperHelper } from "./whisper-helper";
 import type { WhisperInstallFailure, WhisperInstallProgress } from "./whisper-runtime";
 
@@ -42,7 +45,7 @@ export interface HighlightsRunnerDeps {
 
 const DEFAULT_STEP_TIMEOUT_MS = 30 * 60 * 1000;
 
-type WorkStep = "source" | "transcribe" | "scan" | "shortlist";
+type WorkStep = "source" | "transcribe" | "scan" | "shortlist" | "review" | "render";
 
 class StepError extends Error {
   constructor(message: string) {
@@ -95,7 +98,8 @@ export class HighlightsRunner {
     const manifest = this.store.read(runId);
     if (!manifest) return Promise.reject(new Error("That run could not be found."));
     if (!manifest.report) return this.resume(manifest);
-    const failed = (Object.keys(manifest.steps) as WorkStep[]).find((step) => manifest.steps[step].status === "failed");
+    const linear: WorkStep[] = ["source", "transcribe", "scan", "shortlist"];
+    const failed = linear.find((step) => manifest.steps[step].status === "failed");
     if (!failed) return Promise.resolve(manifest);
     const controller = new AbortController();
     this.controllers.set(runId, controller);
@@ -111,6 +115,97 @@ export class HighlightsRunner {
     if (!manifest) return Promise.reject(new Error("That run could not be found."));
     if (manifest.report) return Promise.resolve(manifest);
     return this.finish(manifest, {}, "cancelled", "This run was cancelled.", manifest.step, "Cancelled by the user.");
+  }
+
+  /**
+   * Run the `review` step: render each pick to a playable preview. The service
+   * has already moved the review state to `in-review`; this only advances the
+   * step records.
+   */
+  startReview(runId: string): Promise<JobManifest> {
+    return this.runPostStep(runId, "review");
+  }
+
+  /**
+   * Run the `render` step: assemble the reel and cut the pool clips. On
+   * success the delivery report gains the reel and pool artifacts; the service
+   * moves the review state to `rendered`. A failure leaves the step failed and
+   * the run's success report untouched, so it can be retried.
+   */
+  renderFinal(runId: string): Promise<JobManifest> {
+    return this.runPostStep(runId, "render");
+  }
+
+  private runPostStep(runId: string, step: "review" | "render"): Promise<JobManifest> {
+    const manifest = this.store.read(runId);
+    if (!manifest) return Promise.reject(new Error("That run could not be found."));
+    const controller = new AbortController();
+    this.controllers.set(runId, controller);
+    return this.executePostStep(manifest, step, controller.signal).finally(() => {
+      this.controllers.delete(runId);
+    });
+  }
+
+  private async executePostStep(manifest: JobManifest, step: "review" | "render", runSignal: AbortSignal): Promise<JobManifest> {
+    const started = this.now();
+    const runId = manifest.runId;
+    // Same per-step controller as `runStep`: the timeout and a step failure
+    // abort the step's real child work, and the run-level cancel is forwarded.
+    const stepController = new AbortController();
+    const forwardRunAbort = () => stepController.abort();
+    if (runSignal.aborted) stepController.abort();
+    else runSignal.addEventListener("abort", forwardRunAbort, { once: true });
+
+    let current: JobManifest = {
+      ...manifest,
+      step,
+      heartbeat: started,
+      steps: { ...manifest.steps, [step]: { status: "running", startedAt: started } },
+    };
+    await this.store.write(current);
+
+    let stopHeartbeat: (() => void) | null = null;
+    try {
+      stopHeartbeat = this.armHeartbeat(runId);
+      const artifact = await this.withTimeout(step, () => this.performStep(step, runId, stepController.signal), stepController);
+      const now = this.now();
+      const done: JobManifest = {
+        ...current,
+        step,
+        heartbeat: now,
+        steps: { ...current.steps, [step]: { status: "done", startedAt: started, endedAt: now } },
+      };
+      if (step === "render" && artifact) done.report = this.renderReport(current, artifact);
+      await this.store.write(done);
+      return done;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "The step failed.";
+      const failed: JobManifest = {
+        ...current,
+        heartbeat: this.now(),
+        steps: { ...current.steps, [step]: { status: "failed" as const, startedAt: started, endedAt: this.now(), detail: reason } },
+      };
+      await this.store.write(failed);
+      return failed;
+    } finally {
+      stepController.abort();
+      runSignal.removeEventListener("abort", forwardRunAbort);
+      stopHeartbeat?.();
+    }
+  }
+
+  /** The render step's success report: the reel and pool artifacts. */
+  private renderReport(manifest: JobManifest, reelPath: string): RunReport {
+    const dir = this.store.dirOf(manifest.runId);
+    const artifacts: Record<string, string> = manifest.report?.artifacts ? { ...manifest.report.artifacts } : {};
+    artifacts.reel = reelPath;
+    artifacts.pool = path.join(dir, "pool");
+    return {
+      status: "success",
+      summary: "The run finished and rendered its reel and pool clips.",
+      artifacts,
+      finishedAt: this.now(),
+    };
   }
 
   private resume(manifest: JobManifest): Promise<JobManifest> {
@@ -200,6 +295,12 @@ export class HighlightsRunner {
     const manifest = this.store.read(runId);
     const sourcePath = manifest?.sourcePath ?? "";
     const dir = this.store.dirOf(runId);
+    if (step === "review") {
+      return this.renderPreviews(sourcePath, dir, signal);
+    }
+    if (step === "render") {
+      return this.renderFinalStep(sourcePath, dir, signal);
+    }
     if (step === "source") {
       const probe = await this.media.probe(sourcePath);
       if (!probe.ok) throw new StepError(probe.message);
@@ -249,6 +350,71 @@ export class HighlightsRunner {
     const artifact = path.join(dir, "candidates.json");
     writeArtifact(artifact, { candidates, quiet: candidates.length === 0 });
     return artifact;
+  }
+
+  /** The `review` step: render each pick to a playable preview. */
+  private async renderPreviews(sourcePath: string, dir: string, signal: AbortSignal): Promise<string> {
+    const selection = readSelection(dir);
+    const previewsDir = path.join(dir, "previews");
+    fs.mkdirSync(previewsDir, { recursive: true });
+    for (let index = 0; index < selection.picks.length; index += 1) {
+      const pick = selection.picks[index];
+      if (!pick) continue;
+      const out = path.join(previewsDir, `preview-${index}.mp4`);
+      const result = await this.media.run("ffmpeg", intermediateArgs(sourcePath, pick.startSec, pick.endSec, out), { signal });
+      if (!result.ok) throw new StepError(result.message);
+      if (result.code !== 0) throw new StepError("A preview could not be rendered.");
+    }
+    return previewsDir;
+  }
+
+  /** The `render` step: reel (concat + two-pass loudnorm) and the pool clips. */
+  private async renderFinalStep(sourcePath: string, dir: string, signal: AbortSignal): Promise<string> {
+    const selection = readSelection(dir);
+    const reelDir = path.join(dir, "reel");
+    fs.mkdirSync(reelDir, { recursive: true });
+    const intermediates: string[] = [];
+    for (let index = 0; index < selection.picks.length; index += 1) {
+      const pick = selection.picks[index];
+      if (!pick) continue;
+      const out = path.join(reelDir, `intermediate-${index}.mp4`);
+      const result = await this.media.run("ffmpeg", intermediateArgs(sourcePath, pick.startSec, pick.endSec, out), { signal });
+      if (!result.ok) throw new StepError(result.message);
+      if (result.code !== 0) throw new StepError("A clip could not be cut for the reel.");
+      intermediates.push(out);
+    }
+    const listPath = path.join(reelDir, "concat.txt");
+    fs.writeFileSync(listPath, concatList(intermediates));
+    const concatOut = path.join(reelDir, "concat.mp4");
+    const assembled = await concatReel(this.media, listPath, concatOut, signal);
+    if (!assembled.ok) throw new StepError(assembled.message);
+    const reelPath = path.join(dir, "reel.mp4");
+    const loud = await loudnormTwoPass(this.media, concatOut, reelPath, signal);
+    if (!loud.ok) throw new StepError(loud.message);
+
+    const poolDir = path.join(dir, "pool");
+    fs.mkdirSync(poolDir, { recursive: true });
+    for (let index = 0; index < selection.picks.length; index += 1) {
+      const pick = selection.picks[index];
+      if (!pick) continue;
+      const out = path.join(poolDir, `clip-${index}.mp4`);
+      const result = await this.media.run("ffmpeg", poolArgs(sourcePath, pick.startSec, pick.endSec, out), { signal });
+      if (!result.ok) throw new StepError(result.message);
+      if (result.code !== 0) throw new StepError("A pool clip could not be rendered.");
+    }
+    const exportFolder = this.settings().poolExportFolder;
+    if (exportFolder) {
+      try {
+        fs.mkdirSync(exportFolder, { recursive: true });
+        for (const name of fs.readdirSync(poolDir)) {
+          if (!name.endsWith(".mp4")) continue;
+          fs.copyFileSync(path.join(poolDir, name), path.join(exportFolder, name));
+        }
+      } catch {
+        // A copy failure must not fail the render; the pool clips already live in the run dir.
+      }
+    }
+    return reelPath;
   }
 
   /** Record install progress on the running step so a long first install never looks hung. */

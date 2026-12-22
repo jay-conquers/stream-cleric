@@ -259,6 +259,14 @@ const api: StreamClericApi = {
   highlightsCandidates: (runId) => invoke("app:highlights-candidates", runId),
   highlightsSelection: (runId) => invoke("app:highlights-selection-get", runId),
   highlightsSaveSelection: (runId, input) => invoke("app:highlights-selection-set", runId, input),
+  highlightsReview: (runId) => invoke("app:highlights-review", runId),
+  highlightsReviewStart: (runId, lines) => invoke("app:highlights-review-start", runId, lines),
+  highlightsReviewApprove: (runId) => invoke("app:highlights-review-approve", runId),
+  highlightsReviewReject: (runId) => invoke("app:highlights-review-reject", runId),
+  highlightsReviewRender: (runId) => invoke("app:highlights-review-render", runId),
+  highlightsMediaRead: (runId, fileName) => invoke("app:highlights-media-read", runId, fileName),
+  highlightsThumbnailGenerate: (runId, input) => invoke("app:highlights-thumbnail-generate", runId, input),
+  highlightsThumbnailChoose: (runId, option) => invoke("app:highlights-thumbnail-choose", runId, option),
 };
 
 contextBridge.exposeInMainWorld(brand.bridgeGlobal, api);
