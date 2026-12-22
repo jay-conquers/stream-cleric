@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { DeskTabs } from "../src/renderer/components/DeskTabs";
-import { defaultTabs, type DeskView } from "../src/shared/desk-tabs";
+import type { DeskView } from "../src/shared/desk-tabs";
 import type { PlatformSelection } from "../src/shared/platform/selection";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -77,10 +77,8 @@ describe("settings tab and Chat", () => {
     act(() => {
       root?.render(createElement(DeskTabs, {
         view,
-        tabs: defaultTabs(),
         platforms: BOTH,
         onOpen,
-        onHide: () => undefined,
       }));
     });
   }

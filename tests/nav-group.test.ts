@@ -13,11 +13,9 @@ import type { PlatformSelection } from "../src/shared/platform/selection";
 const BOTH: PlatformSelection = { confirmed: true, enabled: ["twitch", "youtube"] };
 
 function Harness({
-  hidden = [],
   initialNav,
   initialView = "desk",
 }: {
-  hidden?: string[];
   initialNav?: DeskNav;
   initialView?: DeskView;
 }) {
@@ -30,9 +28,7 @@ function Harness({
     createElement(DeskTabs, {
       view,
       nav,
-      tabs: { hidden },
       platforms: BOTH,
-      onHide: () => undefined,
       onOpen: (next: DeskView) => {
         setOpens((current) => [...current, next]);
         setView(next);
@@ -53,7 +49,7 @@ describe("top bar group memory", () => {
     host = null;
   });
 
-  async function render(props: { hidden?: string[]; initialNav?: DeskNav; initialView?: DeskView } = {}): Promise<HTMLDivElement> {
+  async function render(props: { initialNav?: DeskNav; initialView?: DeskView } = {}): Promise<HTMLDivElement> {
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -102,18 +98,12 @@ describe("top bar group memory", () => {
     expect(page.querySelector("[data-opens]")?.getAttribute("data-opens")).toBe("chat,tts,desk,tts");
   });
 
-  it("uses a saved page, and falls back to the first visible page when Overlay is hidden", async () => {
+  it("uses a saved page", async () => {
+    // A page a retired hidden list had hidden is moved off it once, when the file
+    // loads; that is the legacy-load migration in desk-tab-migration.test.ts.
     const saved = await render({ initialNav: { onStream: "ask" } });
     await click(saved, "desk-group-on-stream");
     expect(current(saved, "desk-tab-ask")).toBe(true);
     expect(current(saved, "desk-tab-overlay")).toBe(false);
-
-    act(() => root?.unmount());
-    host?.remove();
-    const hidden = await render({ hidden: ["overlay"] });
-    await click(hidden, "desk-group-on-stream");
-    expect(current(hidden, "desk-tab-events")).toBe(true);
-    expect(hidden.querySelector("[data-testid='desk-tab-overlay']")).toBeNull();
-    expect(hidden.querySelector("[data-opens]")?.getAttribute("data-opens")).toBe("events");
   });
 });

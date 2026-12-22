@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest";
 import { DeskTabs } from "../src/renderer/components/DeskTabs";
 import { GearIcon, PinIcon } from "../src/renderer/components/icons";
 import { StatusPill } from "../src/renderer/components/StatusPill";
-import { defaultTabs } from "../src/shared/desk-tabs";
 import type { PlatformSelection } from "../src/shared/platform/selection";
 import { launchBrowser, prepareBrowserTest, skipBrowserTest } from "./helpers/browser";
 
@@ -35,10 +34,8 @@ function brand(): ReactNode {
 function header(...pills: ReactNode[]): string {
   return renderToStaticMarkup(createElement(DeskTabs, {
     view: "desk",
-    tabs: defaultTabs(),
     platforms: BOTH,
     onOpen: () => undefined,
-    onHide: () => undefined,
     leading: createElement(Fragment, null, brand(), createElement("div", { className: "pills" }, ...pills)),
     before: createElement("button", { type: "button", className: "icon-button", title: "Keep Stream Cleric above other windows" },
       createElement(PinIcon, null),

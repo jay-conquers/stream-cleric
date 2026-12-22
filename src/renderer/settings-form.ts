@@ -136,7 +136,7 @@ export function settingsErrorField(message: string | null | undefined): string |
 /**
  * Payload for the Settings form's Save button.
  * Keys match settings.json. Trimming matches the form that shipped before 0.14.0.
- * Platforms, tabs, the Kick secret, the Kick app, and the bot link save on their own.
+ * Platforms, the Kick secret, the Kick app, and the bot link save on their own.
  * autoImportFirebot stays in settings.json. This form does not write it.
  * The overlay port editor is on Overlay, next to the browser-source URL.
  * This patch still sends the saved port so a settings save does not clear it.

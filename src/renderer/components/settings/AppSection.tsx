@@ -1,12 +1,10 @@
-import { TABS_SUMMARY } from "../../../shared/desk-tabs";
-import { TabPicker } from "../DeskTabs";
 import { UpdateSettings } from "../UpdateSettings";
 import { useSettingsView } from "./settings-context";
 import { SettingsSection } from "./fields";
 
 export function AppSection() {
   const vm = useSettingsView();
-  const { changeTab, chooseAppearance, onOpenRelease, onUpdateAction, settings, updateScreen, version } = vm;
+  const { chooseAppearance, onOpenRelease, onUpdateAction, settings, updateScreen, version } = vm;
   return (
     <SettingsSection id="app">
               <fieldset className="appearance-picker">
@@ -35,13 +33,6 @@ export function AppSection() {
               </fieldset>
               <h4>Updates</h4>
               <UpdateSettings version={version} screen={updateScreen} onAction={onUpdateAction} onOpenRelease={onOpenRelease} />
-              <div data-testid="settings-block-tabs">
-                <h4>Panels</h4>
-                <p className="count">{TABS_SUMMARY}</p>
-                <div data-setting="tabs">
-                  <TabPicker tabs={settings.tabs} platforms={settings.platforms} onToggle={(id, shown) => void changeTab(id, shown)} />
-                </div>
-              </div>
     </SettingsSection>
   );
 }

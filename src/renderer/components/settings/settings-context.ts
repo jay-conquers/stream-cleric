@@ -91,7 +91,6 @@ export interface SettingsViewModel {
   setEmote: (key: keyof FeedToggles["emotes"], checked: boolean) => void;
   setNotice: (key: NoticeKind, checked: boolean) => void;
   changePlatform: (id: string, on: boolean) => Promise<void>;
-  changeTab: (id: string, shown: boolean) => Promise<void>;
   chooseAppearance: (value: Appearance) => Promise<void>;
   saveBotConnection: () => Promise<void>;
   saveObs: (patch: { host?: string; port?: number; password?: string; connect?: boolean; allowRemote?: boolean }) => Promise<void>;

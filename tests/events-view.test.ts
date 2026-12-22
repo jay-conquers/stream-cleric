@@ -13,7 +13,7 @@ import { EventsView } from "../src/renderer/components/EventsView";
 import type { OverlayFocus } from "../src/renderer/components/OverlayJump";
 import { defaultAlertsFile } from "../src/shared/alerts";
 import type { ActionsScreen, StreamClericApi } from "../src/shared/api";
-import { defaultTabs, eventsPaneFromView, resolveDeskView, type EventsFilter } from "../src/shared/desk-tabs";
+import { eventsPaneFromView, resolveDeskView, type EventsFilter } from "../src/shared/desk-tabs";
 import type { PlatformSelection } from "../src/shared/platform/selection";
 import type { RedeemSnapshot } from "../src/shared/redeems";
 import type { SoundTimerInput, SoundTimersSnapshot } from "../src/shared/sound-timers";
@@ -474,12 +474,11 @@ describe("Alerts & sounds chips", () => {
 describe("jump preselects", () => {
   it("lands on the page with Sound timers for its old page name, and with Alerts for openEvents(\"alerts\")", () => {
     // An old link to the Sound timers page names its group now, and the desk
-    // resolves that page to Events whether the old tab was hidden or not.
+    // resolves that page to Events.
     expect(eventsPaneFromView("sound-timers")).toBe("sound-timers");
     expect(eventsPaneFromView("background-sounds")).toBe("sound-timers");
-    expect(resolveDeskView("sound-timers", defaultTabs(), BOTH)).toBe("events");
-    expect(resolveDeskView("sound-timers", { hidden: ["sound-timers"] }, BOTH)).toBe("events");
-    expect(resolveDeskView("sound-timers", { hidden: ["events"] }, BOTH)).toBe("desk");
+    expect(resolveDeskView("sound-timers", BOTH)).toBe("events");
+    expect(resolveDeskView("background-sounds", BOTH)).toBe("events");
     const timers = page({ filter: "sound-timers" });
     expect(pressed(timers, "sound-timers")).toBe(true);
     expect(timers).toContain(GROUPS["sound-timers"]);

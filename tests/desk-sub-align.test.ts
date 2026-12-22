@@ -8,7 +8,6 @@ import { DeskTabs } from "../src/renderer/components/DeskTabs";
 import { GearIcon, PinIcon } from "../src/renderer/components/icons";
 import { RedeemsView } from "../src/renderer/components/RedeemsView";
 import { StatusPill } from "../src/renderer/components/StatusPill";
-import { defaultTabs } from "../src/shared/desk-tabs";
 import type { RedeemSnapshot } from "../src/shared/redeems";
 import type { PlatformSelection } from "../src/shared/platform/selection";
 import { launchBrowser, prepareBrowserTest, skipBrowserTest } from "./helpers/browser";
@@ -37,10 +36,8 @@ const QUIET: RedeemSnapshot = {
 function deskHtml(): string {
   const tabs = renderToStaticMarkup(createElement(DeskTabs, {
     view: "events",
-    tabs: defaultTabs(),
     platforms: BOTH,
     onOpen: () => undefined,
-    onHide: () => undefined,
     leading: createElement(Fragment, null,
       createElement("div", { className: "brand" },
         createElement("img", { src: "/icon.png", alt: "" }),

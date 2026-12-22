@@ -441,7 +441,6 @@ describe("the Bot page in the desk", () => {
 
   const SETTINGS = {
     platforms: { confirmed: true, enabled: ["twitch"], kickAcknowledged: false },
-    tabs: { hidden: [] },
     nav: undefined,
     feed: { modLog: true },
     appearance: "dark",

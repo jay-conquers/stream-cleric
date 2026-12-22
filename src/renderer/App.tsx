@@ -37,7 +37,7 @@ import { canManageUnbanRequests, type UnbanRequest } from "../shared/unban-reque
 import { canManageChatSettings, canManageShieldMode, type ChatSettingsView, type ShieldModeView } from "../shared/chat-settings";
 import { canManageBlockedTerms, type BlockedTerm } from "../shared/blocked-terms";
 import { emptyTwitchPinState, type TwitchPinState } from "../shared/twitch-pins";
-import { botAnchorFrom, eventsPaneFromView, rememberOnStream, resolveDeskView, setTabShown, type BotPane, type DeskNav, type DeskView, type EventsFilter, type TabSettings } from "../shared/desk-tabs";
+import { botAnchorFrom, eventsPaneFromView, rememberOnStream, resolveDeskView, type BotPane, type DeskNav, type DeskView, type EventsFilter } from "../shared/desk-tabs";
 import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, type PlatformSelection } from "../shared/platform/selection";
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
 import { kickLink, twitchLink, youtubeLink, type SendTargets } from "../shared/send-targets";
@@ -288,7 +288,7 @@ export function App() {
       setView("events");
       return;
     }
-    const next = resolveDeskView(view, settings.tabs, settings.platforms);
+    const next = resolveDeskView(view, settings.platforms);
     if (next !== view) setView(next);
   }, [view, settings]);
 
@@ -370,17 +370,6 @@ export function App() {
       if (input.restore) setSettings((current) => (current ? input.restore!(current) : current));
       setToast({ tone: "error", text: err instanceof Error ? err.message : input.errorText });
     }
-  }
-
-  async function saveTabs(next: TabSettings): Promise<void> {
-    if (!settings) return;
-    const previous = settings.tabs;
-    await saveSettingsSlice({
-      patch: { tabs: next },
-      apply: (current) => ({ ...current, tabs: next }),
-      restore: (current) => ({ ...current, tabs: previous }),
-      errorText: "Could not hide that tab.",
-    });
   }
 
   async function saveDashboardLayout(next: DashboardLayoutSettings): Promise<void> {
@@ -530,7 +519,7 @@ export function App() {
     );
   }
 
-  const shownView = resolveDeskView(view, settings.tabs, settings.platforms);
+  const shownView = resolveDeskView(view, settings.platforms);
 
   /** Jump to one group of Alerts & sounds: what the dashboard, the overlay, Speech, and the Bot panel link to. */
   function openEvents(filter: EventsFilter): void {
@@ -756,11 +745,9 @@ export function App() {
       <header className="topbar">
         <DeskTabs
           view={shownView}
-          tabs={settings.tabs}
           platforms={settings.platforms}
           nav={nav ?? settings.nav}
           onOpen={openView}
-          onHide={(id) => void saveTabs(setTabShown(settings.tabs, id, false))}
           leading={(
             <>
               <div className="brand">
