@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse (structural coordinator) | feat/413-tab-retirement | src/shared/desk-tabs.ts, src/renderer/App.tsx, src/renderer/components/DeskTabs.tsx, src/renderer/components/settings/AppSection.tsx, settings-form/api patch surface, desk/settings tests | Simplification S3 (#413): retire tab show/hide; saved hidden lists honoured in migration (Decision 4A) | 2026-12-22 |

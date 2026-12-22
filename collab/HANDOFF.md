@@ -12,6 +12,45 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-22 — Muse — Simplification S3: tab show/hide retired (PR #424, issue #413)
+
+- **Merged as a359e4f (PR #424).** Decision 4A: the tab show/hide system is
+  retired outright. Removed: right-click Hide tab (plus the SubNav
+  context-menu prop whose only consumer it was, and its Shift+F10 hint), the
+  Panels picker in Settings → App (TabPicker), and the live machinery —
+  `setTabShown`, `tabChosen`, `tabsFromPatch`, `TABS_SUMMARY`,
+  `CHAT_ALWAYS_NOTE`, `defaultTabs`, `tabsPlatformSummary`. `tabs` is out of
+  `Settings`, `SettingsPatch`, the IPC patch parser, and the save merge, so
+  any save leaves the key out.
+- **Migration (the named gate):** a legacy `tabs` value is read once at load
+  (`SettingsStore.load`) via `parseLegacyTabs` — `{hidden:[...]}` and the
+  hand-written `{bot:false}` forms both parse; broken values read as
+  nothing-hidden and never throw. `resolveLegacyNav` moves the remembered
+  On stream page off a panel the list had hidden, using the On stream
+  group's own landing rule and the merged-panel table (a merged panel counts
+  as hidden only when every predecessor group was hidden; tabs that joined a
+  panel — sound timers, stream info, polls — hid only themselves). The
+  resolved `nav.onStream` is what later saves persist; load itself never
+  writes the file.
+- **Platform gating behaviourally unchanged:** `resolveDeskView`,
+  `tabInBar`, `platformGateNote` only lost their `tabs` input. Testid/
+  data-setting/id literal set comparison vs HEAD: exactly five gone, all
+  from the removed picker/menu, none added.
+- **Tests:** new `tests/desk-tab-migration.test.ts` (13 tests; 12 fail on
+  pre-change code, the 13th is the platform-gating invariance test that must
+  pass both ways); desk-tabs / hide-tab-keyboard / settings-screen /
+  nav-group / events-view re-pinned; config golden fixtures no longer list
+  `tabs`. Gates (coordinator re-ran independently): typecheck ×2 clean,
+  lint 0 errors / 135 warnings, 224 files / 1,806 tests passed; PR CI all
+  green incl. macOS DMG on the self-hosted runner.
+- **Provenance:** OpenCode wave, GLM 5.4 via Ollama Cloud, one run, no
+  send-backs, **$4.5574 pool** (session `ses_d634dafb2ffe2WUGBObYKEvxSK`).
+  Coordinator touch-ups in the same PR: README + `docs/architecture.md`
+  stale Panels/Hide-tab passages rewritten; a `settings.tabs` precedent
+  citation in `src/shared/dashboard.ts` removed.
+- Structural program: S2 ✓, S3 ✓. Remaining: S1 Voice merge (#411), S4
+  hosted entry-point demotion (#414).
+
 ## 2026-12-22 — Muse — Simplification S2: slim Bot destination (PR #422, issue #412)
 
 - PR #422 (branch `feat/412-bot-slim`, merged as c78d86d): closes #412. Decision 2B of the simplification audit: Bot stays a destination and is now ONE page — Commands sections, then Automation sections, then the moderation pointer card. The `SubNav` pane switcher is gone (T1.1 had already moved moderation itself to the Chat Safety rail).
