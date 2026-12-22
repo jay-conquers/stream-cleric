@@ -103,7 +103,7 @@ describe("one models request", () => {
     const { fetchImpl, calls } = fetchRouter((request) =>
       request.where === "api.meta.example/v1/models" ? json({ object: "list", data: [{ id: "muse-ember-1.1" }, { id: "muse-ember-1.1-pro" }] }) : undefined,
     );
-    const ids = await fetchModelList({ url: modelsListUrl(META_ENDPOINT), apiKey: FAKE_KEY, timeoutMs: 1_000, fetchImpl });
+    const ids = await fetchModelList({ chatCompletionsUrl: META_ENDPOINT, apiKey: FAKE_KEY, timeoutMs: 1_000, fetchImpl });
     expect(ids).toEqual(["muse-ember-1.1", "muse-ember-1.1-pro"]);
     expect(calls).toHaveLength(1);
     expect(calls[0]?.method).toBe("GET");
@@ -114,14 +114,14 @@ describe("one models request", () => {
 
   it("is an empty list on a non-200 answer", async () => {
     const { fetchImpl } = fetchRouter(() => json({ error: { message: `bad key ${FAKE_KEY}` } }, 401));
-    expect(await fetchModelList({ url: modelsListUrl(META_ENDPOINT), apiKey: FAKE_KEY, timeoutMs: 1_000, fetchImpl })).toEqual([]);
+    expect(await fetchModelList({ chatCompletionsUrl: META_ENDPOINT, apiKey: FAKE_KEY, timeoutMs: 1_000, fetchImpl })).toEqual([]);
   });
 
   it("is an empty list when the answer is not the list, or cannot be read", async () => {
     const odd = fetchRouter(() => json({ error: "not a list" }));
-    expect(await fetchModelList({ url: modelsListUrl(META_ENDPOINT), apiKey: FAKE_KEY, timeoutMs: 1_000, fetchImpl: odd.fetchImpl })).toEqual([]);
+    expect(await fetchModelList({ chatCompletionsUrl: META_ENDPOINT, apiKey: FAKE_KEY, timeoutMs: 1_000, fetchImpl: odd.fetchImpl })).toEqual([]);
     const unreadable = fetchRouter(() => new Response("<html>gateway</html>", { status: 200 }));
-    expect(await fetchModelList({ url: modelsListUrl(META_ENDPOINT), apiKey: FAKE_KEY, timeoutMs: 1_000, fetchImpl: unreadable.fetchImpl })).toEqual([]);
+    expect(await fetchModelList({ chatCompletionsUrl: META_ENDPOINT, apiKey: FAKE_KEY, timeoutMs: 1_000, fetchImpl: unreadable.fetchImpl })).toEqual([]);
   });
 
   it("is an empty list when the provider does not answer in time", async () => {
@@ -132,7 +132,7 @@ describe("one models request", () => {
         reject(new Error("aborted"));
       }, { once: true });
     });
-    expect(await fetchModelList({ url: modelsListUrl(META_ENDPOINT), apiKey: FAKE_KEY, timeoutMs: 20, fetchImpl: hanging })).toEqual([]);
+    expect(await fetchModelList({ chatCompletionsUrl: META_ENDPOINT, apiKey: FAKE_KEY, timeoutMs: 20, fetchImpl: hanging })).toEqual([]);
     expect(aborted).toBe(true);
   });
 
@@ -140,12 +140,13 @@ describe("one models request", () => {
     const offline: typeof fetch = async () => {
       throw new Error("offline");
     };
-    expect(await fetchModelList({ url: modelsListUrl(META_ENDPOINT), apiKey: FAKE_KEY, timeoutMs: 1_000, fetchImpl: offline })).toEqual([]);
+    expect(await fetchModelList({ chatCompletionsUrl: META_ENDPOINT, apiKey: FAKE_KEY, timeoutMs: 1_000, fetchImpl: offline })).toEqual([]);
   });
 
-  it("makes no request without a URL to ask", async () => {
+  it("makes no request without a URL to ask, or without a key to send", async () => {
     const { fetchImpl, calls } = fetchRouter(() => json({ data: [{ id: "never" }] }));
-    expect(await fetchModelList({ url: "", apiKey: FAKE_KEY, timeoutMs: 1_000, fetchImpl })).toEqual([]);
+    expect(await fetchModelList({ chatCompletionsUrl: "", apiKey: FAKE_KEY, timeoutMs: 1_000, fetchImpl })).toEqual([]);
+    expect(await fetchModelList({ chatCompletionsUrl: META_ENDPOINT, apiKey: " ", timeoutMs: 1_000, fetchImpl })).toEqual([]);
     expect(calls).toHaveLength(0);
   });
 

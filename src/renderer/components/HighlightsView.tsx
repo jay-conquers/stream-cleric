@@ -100,8 +100,26 @@ function ModelLinkField({
 }) {
   const [connectionId, setConnectionId] = useState(link.connectionId);
   const [model, setModel] = useState(link.model);
+  // The provider's model IDs for one connection (#456). They belong to that
+  // connection: a list read for another one is not offered.
+  const [modelList, setModelList] = useState<{ connectionId: string; ids: string[] }>({ connectionId: "", ids: [] });
   const chosen = connections.find((item) => item.id === connectionId) ?? connections[0] ?? null;
   const selectedId = chosen?.id ?? "";
+  const suggestions = modelList.connectionId === selectedId ? modelList.ids : [];
+
+  // While the list loads, or when the provider did not answer, there is simply
+  // nothing to suggest and the field is the text box it always was.
+  useEffect(() => {
+    const bridge = api();
+    if (!bridge) return;
+    let cancelled = false;
+    void bridge.highlightsModels?.(selectedId).then((ids) => {
+      if (!cancelled) setModelList({ connectionId: selectedId, ids: Array.isArray(ids) ? ids : [] });
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId]);
 
   function save(nextConnectionId: string, nextModel: string): void {
     const nextLink: HighlightsModelLink = { connectionId: nextConnectionId, model: nextModel.trim() };
@@ -137,6 +155,7 @@ function ModelLinkField({
         Model
         <input
           data-testid={`${prefix}-model`}
+          list={`${prefix}-model-options`}
           value={model}
           placeholder={chosen?.model || "The connection's model"}
           onChange={(event) => setModel(event.currentTarget.value)}
@@ -148,6 +167,11 @@ function ModelLinkField({
             }
           }}
         />
+        <datalist id={`${prefix}-model-options`} data-testid={`${prefix}-model-options`}>
+          {suggestions.map((id) => (
+            <option key={id} value={id} />
+          ))}
+        </datalist>
       </label>
       {chosen && !chosen.hasKey ? (
         <span className="form-note" data-testid={`${prefix}-no-key`}>

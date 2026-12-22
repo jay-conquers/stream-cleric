@@ -24,6 +24,7 @@ import {
 } from "../../shared/highlights-proposal";
 import { fetchChatCompletion } from "../ask-service";
 import { HighlightsJobStore, runsRoot, viewFromManifest } from "./job-store";
+import { fetchModelList } from "./models";
 import { HighlightsRunner } from "./runner";
 import { MediaRunner } from "./media";
 import { readCandidates } from "./candidates";
@@ -47,6 +48,8 @@ export interface HighlightsServiceOptions {
   connections?: HighlightsConnections;
   /** One chat-completions POST. Ask's client is the default; tests inject a fake. */
   fetchCompletion?: typeof fetchChatCompletion;
+  /** One GET, for a connection's models list (#456). Tests inject a fake. */
+  fetchImpl?: typeof fetch;
   now?: () => number;
   log?: (message: string) => void;
 }
@@ -64,6 +67,9 @@ export class HighlightsService {
   private readonly settings: () => HighlightsSettings;
   private readonly connections: HighlightsConnections;
   private readonly fetchCompletion: typeof fetchChatCompletion;
+  private readonly fetchImpl: typeof fetch;
+  /** Each connection's model IDs, read once a session (#456). */
+  private readonly modelLists = new Map<string, Promise<string[]>>();
   private readonly now: () => number;
 
   constructor(options: HighlightsServiceOptions) {
@@ -76,6 +82,7 @@ export class HighlightsService {
     this.settings = options.settings;
     this.connections = options.connections ?? NO_CONNECTIONS;
     this.fetchCompletion = options.fetchCompletion ?? fetchChatCompletion;
+    this.fetchImpl = options.fetchImpl ?? fetch;
     this.now = options.now ?? Date.now;
   }
 
@@ -145,6 +152,33 @@ export class HighlightsService {
   /** The usable Ask connections. Summaries only: no key, no endpoint. */
   listConnections(): HighlightsConnectionSummary[] {
     return this.connections.list();
+  }
+
+  /**
+   * The model IDs a connection's provider offers, for the Model field's
+   * suggestions (#456). The connection is resolved the way every model call
+   * resolves it, so an empty id follows the shared default. No connection, no
+   * saved key, or a provider that does not answer is an empty list, never an
+   * error. A connection's list is read once a session; an empty one is not
+   * kept, so the next ask tries the provider again. The key and the endpoint
+   * stay here: the caller gets model ID strings.
+   */
+  listModels(connectionId: string): Promise<string[]> {
+    const connection = this.connections.resolve(connectionId);
+    if (!connection || !connection.apiKey.trim()) return Promise.resolve([]);
+    let list = this.modelLists.get(connection.id);
+    if (!list) {
+      list = fetchModelList({
+        chatCompletionsUrl: connection.endpoint,
+        apiKey: connection.apiKey,
+        fetchImpl: this.fetchImpl,
+      }).then((ids) => {
+        if (ids.length === 0) this.modelLists.delete(connection.id);
+        return ids;
+      });
+      this.modelLists.set(connection.id, list);
+    }
+    return list;
   }
 
   /** The persisted model drafts for this run. A missing or broken file is an empty proposal. */
