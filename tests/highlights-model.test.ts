@@ -333,8 +333,8 @@ describe("ask connection reader", () => {
         { id: "grok", command: "ask", answerer: "builtin", enabled: true, model: "grok-4", preset: "xai" },
         { id: "ember", command: "ask", answerer: "builtin", enabled: true, model: "muse-ember-1.1", preset: "custom", baseUrl: "https://api.meta.example/v1/chat/completions" },
         { id: "ollama", command: "ask", answerer: "builtin", enabled: true, model: "llama3", preset: "custom", baseUrl: " http://localhost:11434/v1/chat/completions " },
-        { id: "no-url", command: "nourl", answerer: "builtin", enabled: true, model: "m", preset: "custom", baseUrl: "" },
-        { id: "bad-url", command: "bad", answerer: "builtin", enabled: true, model: "m", preset: "custom", baseUrl: "meta.example/v1 (no scheme)" },
+        { id: "nourl", command: "nourl", answerer: "builtin", enabled: true, model: "m", preset: "custom", baseUrl: "" },
+        { id: "badurl", command: "bad", answerer: "builtin", enabled: true, model: "m", preset: "custom", baseUrl: "meta.example/v1 (no scheme)" },
       ],
     }));
 
@@ -347,8 +347,8 @@ describe("ask connection reader", () => {
       // A port is part of the host: it is what tells one local server from another.
       ["ollama", "localhost:11434"],
       // 3. No base URL to read a host from: the chat command.
-      ["no-url", "nourl"],
-      ["bad-url", "bad"],
+      ["nourl", "nourl"],
+      ["badurl", "bad"],
     ]);
     // The label is the host and nothing more of the endpoint.
     expect(JSON.stringify(rows.map((row) => row.label))).not.toMatch(/https?:|\/v1|completions/);

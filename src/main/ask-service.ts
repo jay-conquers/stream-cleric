@@ -14,6 +14,7 @@ import {
   applyProviderFailure,
   askLogLine,
   askPersona,
+  askProviderLabel,
   buildSystemMessage,
   chatCompletionBody,
   chatCompletionUrl,
@@ -129,7 +130,11 @@ const EMPTY_USAGE: ProviderUsage = { promptTokens: 0, completionTokens: 0, reaso
 /** One Ask profile that can answer over chat completions, with its saved key read in the main process. */
 export interface AskConnection {
   id: string;
-  /** The command the Ask UI shows, without the leading `!`. */
+  /**
+   * The provider this connection talks to, for a feature that lists
+   * connections: the preset's provider, else the host of the base URL, else
+   * the chat command. Ask's own screen keeps showing the command.
+   */
   label: string;
   model: string;
   /** The full chat-completions URL, resolved the way AskService resolves it. */
@@ -153,7 +158,7 @@ export function readAskConnections(dir: string): AskConnection[] {
     if (!profile.enabled || profile.answerer !== "builtin") continue;
     connections.push({
       id: profile.id,
-      label: profile.command || profile.id,
+      label: askProviderLabel(profile) || profile.command || profile.id,
       model: profile.model,
       endpoint: chatCompletionUrl(profile),
       apiKey: keys[profile.id] ?? "",
