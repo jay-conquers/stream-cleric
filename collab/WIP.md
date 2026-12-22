@@ -15,4 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse | feat/406-alerts-sounds | src/renderer/components/EventsView.tsx, App.tsx, src/shared/desk-tabs.ts, DeskTabs.tsx, styles.css, events/sound-timer/desk tests | Simplification T1.4 (#406): Events panes + Sound timers merge into one Alerts & sounds page with filter chips | 2026-12-22 |
+| Muse | feat/403-safety-rail | src/renderer/components/SafetyRail.tsx (new), App.tsx, BotView.tsx, DashboardView.tsx, AskView.tsx, TtsView.tsx, styles.css, moderation/bot/chat tests | Simplification T1.1 (#403): moderation consolidates onto a Chat Safety rail; Bot loses the Moderation pane (Decision 2 = B) | 2026-12-22 |
