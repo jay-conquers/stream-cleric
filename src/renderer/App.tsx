@@ -37,7 +37,7 @@ import { canManageUnbanRequests, type UnbanRequest } from "../shared/unban-reque
 import { canManageChatSettings, canManageShieldMode, type ChatSettingsView, type ShieldModeView } from "../shared/chat-settings";
 import { canManageBlockedTerms, type BlockedTerm } from "../shared/blocked-terms";
 import { emptyTwitchPinState, type TwitchPinState } from "../shared/twitch-pins";
-import { eventsPaneFromView, rememberOnStream, resolveDeskView, setTabShown, type BotPane, type DeskNav, type DeskView, type EventsFilter, type TabSettings } from "../shared/desk-tabs";
+import { botAnchorFrom, eventsPaneFromView, rememberOnStream, resolveDeskView, setTabShown, type BotPane, type DeskNav, type DeskView, type EventsFilter, type TabSettings } from "../shared/desk-tabs";
 import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, type PlatformSelection } from "../shared/platform/selection";
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
 import { kickLink, twitchLink, youtubeLink, type SendTargets } from "../shared/send-targets";
@@ -93,8 +93,9 @@ export function App() {
   const navRef = useRef<DeskNav | undefined>(undefined);
   /** The open group of Alerts & sounds. `all` is the page's default; a jump to one group picks its chip. */
   const [eventsFilter, setEventsFilter] = useState<EventsFilter>("all");
-  const [botPane, setBotPane] = useState<BotPane>("commands");
+  /** The section of the Bot page a link names, until the page has put it in view. */
   const [botAnchor, setBotAnchor] = useState<string | null>(null);
+  const clearBotAnchor = useCallback(() => setBotAnchor(null), []);
   const [speechAudience, setSpeechAudience] = useState(0);
   const [redeems, setRedeems] = useState<RedeemSnapshot | null>(null);
   const [chatOverlay, setChatOverlay] = useState<ChatOverlayFile>(defaultChatOverlayFile());
@@ -554,10 +555,15 @@ export function App() {
     setFocusQuickPoll(true);
   }
 
+  /**
+   * Bot is one page. A link that still names one of its old panes lands on the
+   * part of the page that pane held: `botAnchorFrom` says which section, the
+   * page scrolls there and hands the anchor back (`clearBotAnchor`), and the
+   * next link fires again.
+   */
   function openBot(pane: BotPane, anchor?: string): void {
     allowAskLeave(() => {
-      setBotPane(pane);
-      setBotAnchor(anchor ?? null);
+      setBotAnchor(botAnchorFrom(pane, anchor));
       setView("bot");
     });
   }
@@ -895,8 +901,8 @@ export function App() {
       ) : shownView === "bot" ? (
         <BotView
           enabledIds={enabledIds}
-          pane={botPane}
           anchor={botAnchor}
+          onAnchorHandled={clearBotAnchor}
           onPane={openBot}
           onOpenOverlay={openOverlay}
           onOpenEvents={openEvents}

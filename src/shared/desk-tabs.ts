@@ -47,18 +47,33 @@ export type EventsPane = "alerts" | "channel-points" | "actions";
 export type EventsFilter = "all" | EventsPane | "sound-timers";
 
 /**
- * Pages inside the Bot panel. Commands is the one that opens first.
- *
- * `moderation` is no longer in the sub-nav: moderation is the Safety rail on
- * the Chat view now. The name stays so an old value lands on Bot's pointer to
- * the rail, and never on a blank page.
+ * The pages the Bot panel used to switch between. Bot is one page now: the
+ * command sections, then the automation sections, with a pointer to Chat →
+ * Safety at the end. Nothing shows a pane any more. The names stay only so an
+ * old link that still names one lands on the part of the page that pane held;
+ * `botAnchorFrom` says which part, and App's `openBot` is where a link hands
+ * one in.
  */
 export type BotPane = "commands" | "automation" | "moderation";
 
-export const BOT_PANES: readonly { id: BotPane; label: string }[] = [
-  { id: "commands", label: "Commands" },
-  { id: "automation", label: "Automation" },
-];
+/**
+ * Where on the Bot page a link that names one of the old panes lands, as the
+ * `data-bot-anchor` the page scrolls to. Null names no section: a link that
+ * opens Bot lands at the top of the page, and Bot stays where it is when it
+ * is already open.
+ *
+ * Commands is the top of the page, or the section `anchor` names. Automation
+ * is the section `anchor` names, or the start of its sections. Moderation is
+ * the page's pointer to Chat → Safety; the filters an old link may still
+ * name are on the Safety rail now, not on Bot. A name that was never a pane
+ * lands at the top.
+ */
+export function botAnchorFrom(pane: string, anchor?: string | null): string | null {
+  if (pane === "automation") return anchor || "automation";
+  if (pane === "moderation") return "moderation";
+  if (pane === "commands") return anchor || null;
+  return null;
+}
 
 export const EVENTS_FILTERS: readonly { id: EventsFilter; label: string }[] = [
   { id: "all", label: "All" },

@@ -3,14 +3,13 @@ import { useEffect, useRef, useState } from "react";
 import { brand } from "../../shared/brand";
 import type { BotSnapshot } from "../../shared/api";
 import { defaultShoutout, defaultThanks, type ShoutoutSettings } from "../../shared/bot-model";
-import { BOT_PANES, type BotPane, type EventsPane } from "../../shared/desk-tabs";
+import type { BotPane, EventsPane } from "../../shared/desk-tabs";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import { checksFromTarget, targetFromChecks } from "../../shared/platform/target";
 import { BotHooks } from "./bot-hooks";
 import { BotLibrary } from "./bot-library";
 import type { OverlayFocus } from "./OverlayJump";
 import { PlatformChecks, botConnectionTone, commandAudienceLabel, platformLabel } from "./bot-editors";
-import { SubNav } from "./SubNav";
 
 /** The snapshot shown until the bot's first answer arrives. The Safety rail's filters editor starts from the same one. */
 export const IDLE_BOT: BotSnapshot = {
@@ -49,10 +48,14 @@ export const IDLE_BOT: BotSnapshot = {
   shoutout: defaultShoutout(),
 };
 
+/**
+ * Bot is one page: the command sections, then the automation sections, then a
+ * pointer to where moderation moved. A link names a section with `anchor`.
+ */
 export function BotView({
   enabledIds,
-  pane = "commands",
   anchor = null,
+  onAnchorHandled,
   onPane,
   onOpenOverlay,
   onOpenEvents,
@@ -61,14 +64,21 @@ export function BotView({
   onOpenSafety,
 }: {
   enabledIds?: readonly string[];
-  pane?: BotPane;
+  /** The section a link names, by its `data-bot-anchor`. The page scrolls to it and hands it back. */
   anchor?: string | null;
+  /** The page put `anchor` in view, or found it is not on the page. The host can let the anchor go. */
+  onAnchorHandled?: () => void;
+  /**
+   * Asks the host to open one of Bot's old pane names at an anchor. The page
+   * has no panes; the host (App's `openBot`) turns the name into a section of
+   * this page and hands it back as `anchor`.
+   */
   onPane?: (pane: BotPane, anchor?: string) => void;
   onOpenOverlay?: (focus: OverlayFocus) => void;
   onOpenEvents?: (pane: EventsPane) => void;
   onOpenSpeech?: () => void;
   onOpenAsk?: () => void;
-  /** Opens the Safety rail on the Chat view. The pointer on the old Moderation pane uses it. */
+  /** Opens the Safety rail on the Chat view. The page's pointer to where moderation moved uses it. */
   onOpenSafety?: () => void;
 }) {
   const enabled = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
@@ -106,6 +116,7 @@ export function BotView({
   const [hookId, setHookId] = useState("");
   const [hookNote, setHookNote] = useState("");
   const extrasReady = useRef(false);
+  const root = useRef<HTMLElement>(null);
 
   const botToken = useRef(0);
 
@@ -155,11 +166,17 @@ export function BotView({
     };
   }, []);
 
+  // A link that names a section of this page (the Shoutouts jump, an old link
+  // to the Automation pane or to Moderation) puts that section in view, then
+  // hands it back, so the next link to the same section fires again. Every
+  // section is always on the page, so the one a cold switch to Bot names is
+  // there on the first render, before the bot's first answer.
   useEffect(() => {
     if (!anchor) return;
-    const node = document.querySelector(`[data-bot-anchor="${anchor}"]`);
+    const node = root.current?.querySelector(`[data-bot-anchor="${anchor}"]`);
     if (node && "scrollIntoView" in node) node.scrollIntoView({ block: "start" });
-  }, [anchor, pane]);
+    onAnchorHandled?.();
+  }, [anchor, onAnchorHandled]);
 
   async function run(work: () => Promise<BotSnapshot>): Promise<boolean> {
     setBusy(true);
@@ -207,7 +224,7 @@ export function BotView({
   }
 
   return (
-    <section className="bot-page">
+    <section className="bot-page" ref={root}>
       <header className="redeem-bar">
         <div>
           <h2>Bot</h2>
@@ -218,23 +235,13 @@ export function BotView({
       </header>
       <p className="form-note" data-testid="bot-status">{state.status}</p>
       {error ? <p className="form-error">{error}</p> : null}
-      <SubNav
-        label="Bot"
-        className="bot-sub"
-        testId="bot-sub"
-        items={BOT_PANES}
-        value={pane}
-        itemTestId={(id) => `bot-pane-${id}`}
-        onChange={openPane}
-      />
 
-      {pane === "commands" ? (
-      <>
       <section className="bot-card" data-testid="other-chat-commands">
         <h3>Other chat commands</h3>
-        <p className="form-note">Custom commands, !quote, and chat hooks are edited on this page. These open commands that are set on their own pages.</p>
+        <p className="form-note">Custom commands, !quote, and chat hooks are edited on this page. Shoutouts is further down this page; the rest open the page that owns them.</p>
         <div className="tts-actions">
-          <button type="button" className="text-button" data-testid="jump-shoutout" onClick={() => openPane("automation", "shoutouts")}>
+          {/* Shoutouts is further down this page. Without Twitch it is not on the page at all, and the jump lands where the automation sections start. */}
+          <button type="button" className="text-button" data-testid="jump-shoutout" onClick={() => openPane("automation", showTwitch ? "shoutouts" : undefined)}>
             !so · Shoutouts
           </button>
           <button type="button" className="text-button" data-testid="jump-tts" onClick={() => onOpenSpeech?.()}>
@@ -418,36 +425,32 @@ export function BotView({
           </button>
         ) : null}
       </div>
-      </>
-      ) : null}
 
-      {pane === "automation" ? (
-      <BotLibrary
-        part="automation"
-        state={state}
-        busy={busy}
-        run={run}
-        setError={setError}
-        shoutout={shoutout}
-        setShoutout={setShoutout}
-        quoteImport={quoteImport}
-        setQuoteImport={setQuoteImport}
-        blockedWords={state.filters.blacklist}
-        onOpenEvents={() => onOpenEvents?.("alerts")}
-        filtersReady={state.status !== "Starting the bot…"}
-        enabledIds={enabled}
-        onOpenOverlay={onOpenOverlay}
-      />
-      ) : null}
+      <div className="bot-group" data-bot-anchor="automation">
+        <BotLibrary
+          part="automation"
+          state={state}
+          busy={busy}
+          run={run}
+          setError={setError}
+          shoutout={shoutout}
+          setShoutout={setShoutout}
+          quoteImport={quoteImport}
+          setQuoteImport={setQuoteImport}
+          blockedWords={state.filters.blacklist}
+          onOpenEvents={() => onOpenEvents?.("alerts")}
+          filtersReady={state.status !== "Starting the bot…"}
+          enabledIds={enabled}
+          onOpenOverlay={onOpenOverlay}
+        />
+      </div>
 
-      {pane === "moderation" ? (
-      <section className="bot-card" data-testid="bot-moderation-moved">
+      <section className="bot-card" data-testid="bot-moderation-moved" data-bot-anchor="moderation">
         <p>Moderation moved. Shield mode, chat settings, blocked terms, unban requests, and the mod log now live in Chat → Safety.</p>
         <button type="button" className="ghost" data-testid="bot-open-safety" onClick={() => onOpenSafety?.()}>
           Open Safety
         </button>
       </section>
-      ) : null}
     </section>
   );
 }
