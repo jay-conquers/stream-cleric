@@ -191,6 +191,80 @@ export function TtsView({
           External service
         </button>
       </div> : null}
+      {desktop ? (
+        <section className="tts-live" data-testid="tts-live-strip">
+          {down || !state ? (
+            <p className="tts-wait">The queue, now playing, and recent log show up when the external service answers.</p>
+          ) : (
+            <>
+              <article className="tts-now">
+                <h3>Now playing</h3>
+                {state.current && platformVisible(state.current.platform, selection) ? <Line platform={state.current.platform} user={state.current.user} text={state.current.text} /> : <p>Idle</p>}
+              </article>
+
+              <div className="tts-actions">
+                <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api()!.ttsCommand("skip"))}>
+                  Skip
+                </button>
+                <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsCommand("clear"))}>
+                  Clear
+                </button>
+                <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsCommand(state.paused ? "resume" : "pause"))}>
+                  {state.paused ? "Resume" : "Pause"}
+                </button>
+                <button
+                  type="button"
+                  className={state.hold ? "text-button on" : "ghost"}
+                  aria-pressed={state.hold}
+                  disabled={busy}
+                  onClick={() => void run(() => api()!.ttsCommand(state.hold ? "hold-off" : "hold-on"))}
+                >
+                  {state.hold ? "Holding for approval" : "Hold for approval"}
+                </button>
+                <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsCommand("approve-next"))}>
+                  Approve next
+                </button>
+              </div>
+
+              <div className="tts-columns">
+                <section>
+                  <h3>Queue</h3>
+                  {state.queue.length === 0 ? <p className="form-note">The play queue is empty.</p> : (
+                    <ul className="tts-list">
+                      {state.queue.filter((item) => platformVisible(item.platform, selection)).map((item) => (
+                        <li key={`q-${item.id}`}>
+                          <Line platform={item.platform} user={item.user} text={item.text} />
+                          <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsCommand("remove", item.id))}>Remove</button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+                <section>
+                  <h3>Waiting for approval</h3>
+                  {state.pending.length === 0 ? <p className="form-note">Nothing is waiting for approval.</p> : (
+                    <ul className="tts-list">
+                      {state.pending.filter((item) => platformVisible(item.platform, selection)).map((item) => (
+                        <li key={`p-${item.id}`}>
+                          <Line platform={item.platform} user={item.user} text={item.text} />
+                          <div className="tts-item-actions">
+                            <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api()!.ttsCommand("approve", item.id))}>
+                              Approve
+                            </button>
+                            <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsCommand("reject", item.id))}>
+                              Reject
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              </div>
+            </>
+          )}
+        </section>
+      ) : null}
       {panel.mode === "builtin" ? <BuiltinFields panel={panel} busy={busy} run={run} onOpenOverlay={onOpenOverlay} onOpenEvents={onOpenEvents} onOpenBot={onOpenBot} shared={shared} /> : null}
       {desktop && panel.mode === "external" ? (
       <form
@@ -212,7 +286,7 @@ export function TtsView({
 
       {desktop ? (
         <details className="more-disclosure">
-          <summary>Queue and shortcuts</summary>
+          <summary>Shortcuts and status</summary>
           <CheckRow
             checked={panel.shortcuts.enabled}
             disabled={busy}
@@ -221,9 +295,7 @@ export function TtsView({
             Global shortcuts
           </CheckRow>
           <p className="form-note">{panel.shortcuts.detail}</p>
-          {down || !state ? (
-            <p className="tts-wait">The queue, now playing, and recent log show up when the external service answers.</p>
-          ) : (
+          {down || !state ? null : (
             <>
           <dl className="tts-status">
             {enabled.includes("twitch") ? <div><dt>Twitch</dt><dd>{state.status.twitch || "—"}</dd></div> : null}
@@ -231,71 +303,6 @@ export function TtsView({
             {enabled.includes("youtube") ? <div><dt>YouTube subs</dt><dd>{state.status.youtube_subs || "—"}</dd></div> : null}
             <div><dt>OBS pages listening</dt><dd>{state.overlays_connected}</dd></div>
           </dl>
-
-          <article className="tts-now">
-            <h3>Now playing</h3>
-            {state.current && platformVisible(state.current.platform, selection) ? <Line platform={state.current.platform} user={state.current.user} text={state.current.text} /> : <p>Idle</p>}
-          </article>
-
-          <div className="tts-actions">
-            <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api()!.ttsCommand("skip"))}>
-              Skip
-            </button>
-            <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsCommand("clear"))}>
-              Clear
-            </button>
-            <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsCommand(state.paused ? "resume" : "pause"))}>
-              {state.paused ? "Resume" : "Pause"}
-            </button>
-            <button
-              type="button"
-              className={state.hold ? "text-button on" : "ghost"}
-              aria-pressed={state.hold}
-              disabled={busy}
-              onClick={() => void run(() => api()!.ttsCommand(state.hold ? "hold-off" : "hold-on"))}
-            >
-              {state.hold ? "Holding for approval" : "Hold for approval"}
-            </button>
-            <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsCommand("approve-next"))}>
-              Approve next
-            </button>
-          </div>
-
-          <div className="tts-columns">
-            <section>
-              <h3>Queue</h3>
-              {state.queue.length === 0 ? <p className="form-note">The play queue is empty.</p> : (
-                <ul className="tts-list">
-                  {state.queue.filter((item) => platformVisible(item.platform, selection)).map((item) => (
-                    <li key={`q-${item.id}`}>
-                      <Line platform={item.platform} user={item.user} text={item.text} />
-                      <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsCommand("remove", item.id))}>Remove</button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-            <section>
-              <h3>Waiting for approval</h3>
-              {state.pending.length === 0 ? <p className="form-note">Nothing is waiting for approval.</p> : (
-                <ul className="tts-list">
-                  {state.pending.filter((item) => platformVisible(item.platform, selection)).map((item) => (
-                    <li key={`p-${item.id}`}>
-                      <Line platform={item.platform} user={item.user} text={item.text} />
-                      <div className="tts-item-actions">
-                        <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api()!.ttsCommand("approve", item.id))}>
-                          Approve
-                        </button>
-                        <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsCommand("reject", item.id))}>
-                          Reject
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          </div>
 
           <dl className="tts-stats">
             <div><dt>Accepted</dt><dd>{state.stats.accepted}</dd></div>
