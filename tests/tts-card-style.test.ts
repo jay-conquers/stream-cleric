@@ -192,16 +192,17 @@ describe("speech card controls", () => {
       saved: DEFAULT_BUILTIN_TTS,
       run: async (work) => { await work(); },
     }));
-    expect(inputValue(plain, "tts-fill-opacity")).toBe("100");
-    expect(inputValue(plain, "tts-plate-radius")).toBe("8");
-    expect(inputValue(plain, "tts-badge-size")).toBe("12");
-    expect(inputValue(plain, "tts-line-height")).toBe("1.25");
-    expect(selectValue(plain, "tts-shadow")).toBe("soft");
-    expect(selectValue(plain, "tts-motion-style")).toBe("smooth");
-    expect(checked(plain, "tts-width-fit")).toBe(false);
-    expect(checked(plain, "tts-outline")).toBe(false);
-    expect(plain).not.toContain("data-testid=\"tts-outline-width\"");
-    expect(plain).not.toContain("data-testid=\"tts-shadow-offset\"");
+    const plainDeep = advanced(plain);
+    expect(inputValue(plainDeep, "tts-fill-opacity")).toBe("100");
+    expect(inputValue(plainDeep, "tts-plate-radius")).toBe("8");
+    expect(inputValue(plainDeep, "tts-badge-size")).toBe("12");
+    expect(inputValue(plainDeep, "tts-line-height")).toBe("1.25");
+    expect(selectValue(plainDeep, "tts-shadow")).toBe("soft");
+    expect(selectValue(plainDeep, "tts-motion-style")).toBe("smooth");
+    expect(checked(plainDeep, "tts-width-fit")).toBe(false);
+    expect(checked(plainDeep, "tts-outline")).toBe(false);
+    expect(plainDeep).not.toContain("data-testid=\"tts-outline-width\"");
+    expect(plainDeep).not.toContain("data-testid=\"tts-shadow-offset\"");
     expect(plain).toContain('data-testid="tts-preview-badge"');
     expect(plain).toContain("#111111");
     expect(plain).toContain('data-motion="smooth"');
@@ -236,15 +237,16 @@ describe("speech card controls", () => {
       },
       run: async (work) => { await work(); },
     }));
-    expect(inputValue(custom, "tts-fill-opacity")).toBe("40");
-    expect(inputValue(custom, "tts-plate-radius")).toBe("0");
-    expect(inputValue(custom, "tts-badge-size")).toBe("20");
-    expect(inputValue(custom, "tts-line-height")).toBe("1.5");
-    expect(selectValue(custom, "tts-shadow")).toBe("hard");
-    expect(selectValue(custom, "tts-motion-style")).toBe("stepped");
-    expect(checked(custom, "tts-width-fit")).toBe(true);
-    expect(custom).toContain("data-testid=\"tts-outline-width\"");
-    expect(custom).toContain("data-testid=\"tts-shadow-offset\"");
+    const customDeep = advanced(custom);
+    expect(inputValue(customDeep, "tts-fill-opacity")).toBe("40");
+    expect(inputValue(customDeep, "tts-plate-radius")).toBe("0");
+    expect(inputValue(customDeep, "tts-badge-size")).toBe("20");
+    expect(inputValue(customDeep, "tts-line-height")).toBe("1.5");
+    expect(selectValue(customDeep, "tts-shadow")).toBe("hard");
+    expect(selectValue(customDeep, "tts-motion-style")).toBe("stepped");
+    expect(checked(customDeep, "tts-width-fit")).toBe(true);
+    expect(customDeep).toContain("data-testid=\"tts-outline-width\"");
+    expect(customDeep).toContain("data-testid=\"tts-shadow-offset\"");
     const style = cardStyle(custom);
     expect(boxStyle(custom)).toContain("fit-content");
     expect(style).toContain("rgba(28, 28, 31, 0.4)");
@@ -254,6 +256,51 @@ describe("speech card controls", () => {
     expect(custom).toContain("#abcdef");
     expect(style).toMatch(/line-height:\s*1\.5/);
     expect(custom).toContain('data-motion="stepped"');
+  });
+});
+
+describe("speech card advanced disclosure", () => {
+  it("keeps the everyday fields on the surface and the styling behind a closed Advanced", () => {
+    const html = renderToStaticMarkup(createElement(SpeechCardSettings, {
+      saved: DEFAULT_BUILTIN_TTS,
+      run: async (work) => { await work(); },
+    }));
+    const page = document.createElement("div");
+    page.innerHTML = html;
+    const deep = page.querySelector<HTMLDetailsElement>('[data-testid="tts-card-advanced"]');
+    expect(deep, "tts-card-advanced").not.toBeNull();
+    expect(deep?.tagName).toBe("DETAILS");
+    expect(deep?.className).toContain("more-disclosure");
+    expect(deep?.open).toBe(false);
+    expect(deep?.hasAttribute("open")).toBe(false);
+    expect(deep?.querySelector("summary")?.textContent).toBe("Advanced");
+
+    const surface = ["Show the card", "Text size", "Text color", "Horizontal", "From top", "Width"];
+    for (const text of surface) {
+      const field = labelField(page, text);
+      expect(field, text).not.toBeNull();
+      expect(field?.closest("details"), text).toBeNull();
+    }
+    expect(page.querySelector('[data-testid="tts-card-x"]')?.closest("details")).toBeNull();
+    expect(page.querySelector('[data-testid="tts-card-y"]')?.closest("details")).toBeNull();
+
+    for (const text of ["Card image", "Colored plate", "Shadow", "Platform badge"]) {
+      const field = labelField(deep!, text);
+      expect(field, text).not.toBeNull();
+      expect(field?.closest("details"), text).toBe(deep);
+    }
+    for (const testId of ["tts-fill-opacity", "tts-shadow", "tts-badge-size"]) {
+      const field = page.querySelector(`[data-testid="${testId}"]`);
+      expect(field, testId).not.toBeNull();
+      expect(field?.closest("details"), testId).toBe(deep);
+    }
+
+    // Nothing but the six everyday controls sits outside the disclosure.
+    const outside = [...page.querySelectorAll("input, select")].filter((node) => !deep?.contains(node));
+    for (const control of outside) {
+      const label = control.closest("label")?.textContent?.trim() ?? "";
+      expect(surface.some((text) => label.startsWith(text)), label).toBe(true);
+    }
   });
 });
 
@@ -390,6 +437,19 @@ function boxStyle(html: string): string {
   const tag = html.match(/<div\b[^>]*data-testid="tts-preview-box"[^>]*>/)?.[0];
   if (!tag) throw new Error("missing preview box");
   return tag;
+}
+
+function advanced(html: string): string {
+  const start = html.indexOf('data-testid="tts-card-advanced"');
+  if (start < 0) throw new Error("missing tts-card-advanced");
+  const end = html.indexOf("</details>", start);
+  if (end < 0) throw new Error("unterminated tts-card-advanced");
+  return html.slice(start, end);
+}
+
+function labelField(root: ParentNode, text: string): HTMLElement | null {
+  const label = [...root.querySelectorAll("label")].find((node) => node.textContent?.trim().startsWith(text));
+  return label ?? null;
 }
 
 class TtsSocket {
