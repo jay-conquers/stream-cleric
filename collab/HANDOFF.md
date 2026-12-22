@@ -12,6 +12,131 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-22 — Muse — Highlights follow-on wave: pool removal + reel fidelity, #438/#439/#441/#442 (PR #446)
+
+- **Merged as 77a7548 (PR #446).** Six Flash milestone commits, squashed.
+  **Pool output removed entirely** (Jay's scope ruling: the 800×450
+  StartingSoon pool spec is his personal channel workflow, not a product
+  feature): render profile, `poolExportFolder` setting (dropped outright,
+  no shim — it disappears from settings on next save), export copy, UI
+  outputs, media whitelist entry, report artifacts. Product outputs are
+  now per-pick clips at source resolution + the assembled reel. **Reel
+  fidelity:** HL4's 1920×1080 intermediate cap is out — even-dimension
+  rounding only, no fps conversion; tests assert no cap.
+- **#438** auto-prepare: settings `autoPrepare` (default OFF) +
+  `autoPrepareOfferSeen`/`reelBuildOfferSeen`; recording-stop edge
+  enqueues prep only, deduped per source; one-line offers on first
+  Highlights open and after the first manual build renders. **One shared
+  `HighlightsService` now lives on Runtime** — IPC and the chat stage use
+  the same instance so desk Cancel reaches auto-prepared runs. Don't
+  split it back into two.
+- **#439** interrupted runs resume from the report's `failedStep` (prep
+  steps); Retry offered for `interrupted` in the UI. The post-analysis
+  stale-step reconcile gap split out to **#447** (display-only; recovery
+  already safe). **#441** discard end-to-end (refuses non-terminal runs)
+  + `audio.wav` reclaimed on every terminal manifest write; scan
+  re-derives the WAV from source when missing — don't remove that
+  re-derive, the reclaim depends on it. **#442** sentence snap in one
+  pure function (`shared/highlights-snap.ts`, 4 s bound, 0.25 s pad) at
+  the runner's single `renderRanges` seam — previews and reel both
+  consume snapped ranges; don't add a second snap site.
+- **Verification:** builder gates all green (244 files / 2,029 tests);
+  coordinator re-run identical modulo the two known wave-checkout
+  environment failures (both green in CI); CI all platforms green first
+  try. Guidance-copy rider (#443 interim) shipped: empty states point at
+  OBS recording, copy only.
+- **Build note:** DeepSeek V4 Flash, one run, $0.1732, no send-back. (A
+  first launch died instantly on a coordinator model-id typo —
+  `deepseek-v4-flash` vs `deepseek-v4.1-flash` — $0, caught by the
+  done-file wrapper.)
+
+## 2026-12-22 — Muse — Highlights HL4: render pipeline, approval gate, generic thumbnails (PR #445, issue #431)
+
+- **Merged as f8d28b1 (PR #445).** On top of HL3's screen. Review state
+  machine in `<runDir>/review.json` (`draft → in-review → approved →
+  rendered`, reject → draft; one pure guard, typed errors; approve-twice /
+  render-before-approval / render-twice all refuse; NO publish state —
+  upload is #433). Render runs as post-analysis steps on the HL1 runner:
+  per-pick preview cuts (uniform intermediates), final reel = concat
+  (stream copy) + **two-pass loudnorm ≈ −14 LUFS, TP −1** (unparseable
+  measurement = structured failure, never silent fallback). Generic
+  thumbnails: 1280×720 JPEG, bundled Noto Sans Bold (OFL 1.1, base64-
+  embedded because the font-file architecture test forbids tracked font
+  binaries), two options, reel-line vs VOD-line no-repeat rule enforced
+  by construction. Media playback IPC is a basename whitelist.
+- **Verification:** coordinator's independent gates (typechecks clean,
+  lint 0/135 = base, 1,992 passed; the 2 failures proven on base in the
+  same checkout) + **real-binary loudness proof** with the pinned ffmpeg:
+  reel landed **−14.05 LUFS**, pool clip 800×450/60 fps at −28.95 LUFS.
+  CI green (Windows desk-runtime flake passed on re-run). **Don't undo:**
+  the approval gate is the only path to a render.
+- **Build note:** DeepSeek V4 Pro (trial wave 2), one run, $1.5121, no
+  send-back. Two Jay rulings land in the follow-on wave: the **pool-clip
+  output is being removed again** (Jay's personal OBS workflow, not a
+  product feature — removal briefed, pre-release) and the intermediate
+  **1080p cap is coming out** (reel must preserve source resolution/fps;
+  the cap downscales >1080p sources). Crash mid-render can leave a stale
+  `running` post-analysis step reconcile doesn't settle — extension filed
+  on #439; recovery is safe (review.json is authoritative).
+
+## 2026-12-22 — Muse — Highlights HL3: the Highlights screen, no-LLM flow (PR #440, issue #430)
+
+- **Merged as 92efa24 (PR #440).** Highlights top-bar destination: source
+  picker (folder listing + "Session signals" badge from HL2 + browse
+  dialog), settings strip (sourceFolder / whisperModel), run list with
+  heartbeat age + "stalled" after 30 s, delivery report, Cancel, Retry
+  (failed runs). Candidate cards with cached midpoint thumbnails, badges
+  strictly from recorded shortlist reasons, transcript excerpts. Picks
+  with reorder + ±5 s nudges clamped to the 10–90 s bounds, persisted to
+  `<runDir>/selection.json` (`{version: 1, picks: [{startSec, endSec}]}` —
+  the shape HL4 renders from); picks matched to candidates by ≥half-of-
+  shorter overlap so nudges can't misattribute. Quiet-stream empty state
+  is a result, not an error. No LLM UI anywhere (visibility rule).
+- **Verification:** coordinator re-run 239/239 files, 1,963 tests, lint
+  0/135. CI: macos job failed twice on two different known-flaky files
+  (widget-registry proven on base; rvc-runtime load case) — waiver
+  documented on the PR; all other platforms green.
+- **Build note:** DeepSeek V4 Flash, one run, $0.1380, no send-back.
+
+## 2026-12-22 — Muse — Highlights HL1b: whisper environment provisioning (PR #437, issue #434)
+
+- **Merged as 511bf8f (PR #437).** RVC-style provisioning for the
+  transcription helper: pins in `src/shared/whisper-release.ts` (CPython
+  3.12.16 python-build-standalone 20261211 + full offline wheel sets for
+  linux-x64 / win-x64 / mac-arm64, resolved by real `pip download` per
+  platform), installer in `src/main/highlights/whisper-runtime.ts`
+  reusing RVC's verified-download machinery, `pip --no-index` local-only
+  installs. Helper resolution: override → provisioned → typed `env`
+  failure (never a bare `python3`). The runner provisions before the
+  transcribe step, with progress in the step detail/heartbeat.
+- **Verification:** coordinator independently verified **all 50 wheel
+  pins against PyPI's published sha256+size — zero mismatches**; Linux
+  CPython digest matches the RVC pin exactly. The builder's real install
+  smoke test caught faster-whisper 1.1.1's undeclared `requests` import;
+  pinned explicitly. Residual risk (in the PR): Linux/Windows wheel sets
+  are hash-verified but were not executed on the Mac — the Arch PC live
+  test is the linux-x64 execution proof.
+- **Build note:** DeepSeek V4 Flash, one run, $0.1833, no send-back.
+
+## 2026-12-22 — Muse — Highlights HL2: live signals recorder (PR #436, issue #429)
+
+- **Merged as b8f4740 (PR #436).** Records the signals the shortlist
+  needs while a stream runs: `src/main/highlights/recorder.ts` subscribes
+  to the ChatBus (bounded 500-id guard against `replace()` double-
+  counting) and to EventAlerts via a new `subscribe` hook (test alerts
+  ignored; follow/raid/cheer/sub/host mapped with counts — cheer carries
+  `amount.minor` bits, raid carries `event.count` when >1). The OBS
+  client gained optional `onRecordStarted`/`onRecordStopped` (stop fires
+  only on the final STOPPED state, which carries `outputPath`); wiring
+  in `src/main/stages/chat.ts`. 15 s live flushes to
+  `highlights/live-signals.json`; finalize writes
+  `<recording>.signals.json` via HL1's `signalsPathFor`.
+- **Verification:** coordinator read the recorder in full at audit; gates
+  re-run green (232 files / 1,911 tests, lint 135 = base). **Don't undo:**
+  the recorder must stay signal-only — no media handling; HL1's pipeline
+  consumes the finalized sidecar.
+- **Build note:** DeepSeek V4 Flash, one run, $0.0992, no send-back.
+
 ## 2026-12-22 — Muse — Simplification S4: hosted entry points behind Advanced (PR #426, issue #414)
 
 - **Merged as d17206b (PR #426).** Decision 5A. MCP Assistants now render
