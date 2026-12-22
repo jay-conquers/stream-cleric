@@ -15,4 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse | feat/403-safety-rail | src/renderer/components/SafetyRail.tsx (new), App.tsx, BotView.tsx, DashboardView.tsx, AskView.tsx, TtsView.tsx, styles.css, moderation/bot/chat tests | Simplification T1.1 (#403): moderation consolidates onto a Chat Safety rail; Bot loses the Moderation pane (Decision 2 = B) | 2026-12-22 |
+| Muse | feat/409-voice-dedupe | src/renderer/components/VoiceCatalogBrowser.tsx (new), TtsView.tsx, AskView.tsx, CharacterVoicePicker.tsx, voice/ask/tts tests | Simplification T1.7 (#409): one shared voice catalogue browser + one engine-switch editor for Speech and Ask (UI dedupe only, gated on the write-semantics check) | 2026-12-22 |
