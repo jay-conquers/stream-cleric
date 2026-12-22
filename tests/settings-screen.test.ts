@@ -194,13 +194,17 @@ describe("settings screen sections", () => {
     expect(platforms).toContain("You run the relay yourself for now.");
     expect(platforms).toContain("What Kick can do");
     expect(platforms).toContain(KICK_RELAY_DOCS_URL);
-    expect(platforms).toContain('data-setting="kickRelayUrl"');
+    // The fixture saves the relay address, so it stands as a Set row and its input stays out of the surface.
+    expect(platforms).toContain('data-testid="settings-kick-relay-url-set"');
+    expect(platforms).not.toContain('data-setting="kickRelayUrl"');
     expect(platforms).toContain('data-setting="kickRelay.secret"');
-    expect((platforms.match(/data-setting="kickRelayUrl"/g) ?? []).length).toBe(1);
+    expect((platforms.match(/data-testid="settings-kick-relay-url-set"/g) ?? []).length).toBe(1);
     expect(platforms).toContain("Save relay secret");
     expect(platforms).toContain('aria-label="Log in to Kick"');
     expect(platforms).toContain("Not signed in.");
-    expect(platforms).toContain('data-testid="settings-client-id"');
+    // The fixture saves the Twitch client ID too: a Set row, not its input.
+    expect(platforms).toContain('data-testid="settings-client-id-set"');
+    expect(platforms).not.toContain('data-testid="settings-client-id"');
     expect(platforms).toContain("Register the Twitch app");
     expect(platforms).not.toContain("The Twitch client ID is under More");
     expect(platforms).not.toContain('data-testid="open-twitch-client-id"');
@@ -319,7 +323,7 @@ describe("settings screen sections", () => {
     const integrations = section(html, "integrations");
     expect(integrations).not.toContain("Tokens stay in the config folder");
     expect(platforms).toContain("STREAMCLERIC_BOT_API_KEY");
-    expect(platforms).toContain('data-setting="twitchClientId"');
+    expect(platforms).not.toContain('data-setting="twitchClientId"');
     expect(platforms).toContain("Twitch client ID");
     expect(platforms).toContain("Open Twitch developer console");
     expect(platforms).toContain("What Twitch will ask you to allow");
@@ -389,6 +393,21 @@ describe("settings screen sections", () => {
     expect(recipe).toContain("open");
     expect(platforms).toContain("Register the Twitch app");
     expect(platforms).toContain("Do not reuse a Firebot client.");
+    // With no client ID saved the input stands in the surface: no Set row, no Show / change.
+    expect(platforms).toContain('data-testid="settings-client-id"');
+    expect(platforms).toContain('data-setting="twitchClientId"');
+    expect(platforms).not.toContain('data-testid="settings-client-id-set"');
+  });
+
+  it("keeps an unset credential inline instead of a Set row", async () => {
+    const platforms = section(htmlFor(await loadSettings({ twitchClientId: "", kickRelayUrl: "" })), "platforms");
+    expect(platforms).toContain('data-testid="settings-client-id"');
+    expect(platforms).toContain('data-setting="twitchClientId"');
+    expect(platforms).toContain('data-setting="kickRelayUrl"');
+    expect(platforms).not.toContain('data-testid="settings-client-id-set"');
+    expect(platforms).not.toContain('data-testid="settings-kick-relay-url-set"');
+    expect(platforms).not.toContain("Show / change");
+    expect(platforms).not.toContain("Set ✓");
   });
 
   it("shows Log out, and the missing-scope warning, for a Twitch account that is already signed in", () => {
@@ -453,7 +472,9 @@ describe("settings screen sections", () => {
     expect(youtubeOnly).toContain('data-setting="youtubeChannelId"');
     expect(youtubeOnly).toContain('aria-label="Connect YouTube channel account"');
     expect(youtubeOnly).toContain('aria-label="Log out of YouTube"');
-    expect(youtubeOnly).toContain('data-setting="kickRelayUrl"');
+    // The saved relay address stands as its Set row while Kick is off.
+    expect(youtubeOnly).toContain('data-testid="settings-kick-relay-url-set"');
+    expect(youtubeOnly).not.toContain('data-setting="kickRelayUrl"');
     expect(youtubeOnly).toContain("Save relay secret");
     expect(youtubeOnly).toContain('data-testid="tips-relay"');
     expect(youtubeOnly).toContain('id="tab-chat"');
@@ -474,7 +495,9 @@ describe("settings screen sections", () => {
     );
     const accounts = section(twitchOnly, "platforms");
     expect(accounts).toContain('data-testid="tips-relay"');
-    expect(accounts).toContain('data-setting="kickRelayUrl"');
+    // The saved relay address stands as its Set row, in exactly one place.
+    expect(accounts).toContain('data-testid="settings-kick-relay-url-set"');
+    expect(accounts).not.toContain('data-setting="kickRelayUrl"');
     expect(accounts).toContain('data-setting="kickRelay.secret"');
     expect(accounts).toContain("Save relay secret");
     expect(accounts).toContain("Kick can stay off.");
@@ -483,7 +506,7 @@ describe("settings screen sections", () => {
     expect(accounts).not.toContain('aria-label="Log in to Kick"');
     expect(accounts).toContain('aria-label="Connect Twitch bot account"');
     expect(accounts).not.toContain('aria-label="Connect YouTube channel account"');
-    expect((accounts.match(/data-setting="kickRelayUrl"/g) ?? []).length).toBe(1);
+    expect((accounts.match(/data-testid="settings-kick-relay-url-set"/g) ?? []).length).toBe(1);
 
     const both = section(html, "platforms");
     const kick = both.slice(both.indexOf('data-testid="kick-settings"'), both.indexOf('data-testid="tips-relay"'));
