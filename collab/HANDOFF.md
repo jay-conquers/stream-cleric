@@ -12,6 +12,15 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-22 — Muse — Highlights HL5 BYOK LLM plug (#432, PR #453) merged; v0.37.1
+
+- **PR #453 merged (246467d).** Highlights can now use a model the user already configured for Ask. Selection proposes the starting picks from the shortlist with a reason per pick; Titling drafts title and thumbnail-line options. Drafts persist in `<runDir>/proposal.json`; a proposal only ever becomes the starting selection — the review/approval state machine is unchanged, and nothing renders from a proposal without the user's approval.
+- **Connections are Ask's — do not build a second store.** `readAskConnections` in `src/main/ask-service.ts` reads ask.json/ask-keys.json (enabled `builtin` profiles only, URL resolved by `chatCompletionUrl`); Highlights settings gained `selectionModel`/`titlingModel` `{connectionId, model}` slots (empty connectionId = first enabled builtin profile; empty model = the profile's own model). Keys and endpoints never leave the main process — the renderer receives `{id, label, model, hasKey}` summaries only, and run files carry label + model name only.
+- **Failure honesty:** no connection, no saved key, HTTP error, timeout, unparseable reply, or zero valid picks → a plain error where the action was taken; `selection.json` and `proposal.json` are left untouched. Nothing is ever labelled a model proposal that the model did not produce.
+- **Wave record:** Flash (ollama-cloud/deepseek-v4.1-flash), one run, $0.1951, no send-backs; session ses_d620912d1ffelzfOMg4MiTyxqv. Gates re-run by the coordinator: typecheck ×2 clean, lint 0 errors / 135 warnings, tests 2,063/2,064 (the one failure, tests/rvc-helper.test.ts, is the system Python 3.9 environment issue; tests/widget-registry.test.ts is the documented macOS flake — both reproduced on unmodified 4929e60).
+- **v0.37.1** (this release) is the patch that carries HL5, cut the same morning so Jay can point Highlights Selection/Titling at Ember 1.1 on his existing Meta Ask connection for his Dec 22 stream test. Configure: Highlights → Advanced — Model help → Connection + Model (`Ember 1.1`) per feature.
+- **Next for Highlights:** #451 export bundle (its title-options file reads the titling drafts now persisted in proposal.json), then #443 Twitch clip-pull and #444 auto-delete. HL6 upload (#433) remains deferred.
+
 ## 2026-12-22 — Muse — Highlights style pass (#450, PR #452) + plist audit fix (PR #449), v0.37.0 released
 
 - **v0.37.0 published Dec 22, 2026** (tag re-pointed once, see below).

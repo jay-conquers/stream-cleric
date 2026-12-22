@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse wave | feat/432-highlights-llm-plug | highlights LLM plug — shared/highlights*.ts, main/highlights, HighlightsView, ask-service reader | HL5 BYOK selection + titling (#432) | 2026-12-22 |
