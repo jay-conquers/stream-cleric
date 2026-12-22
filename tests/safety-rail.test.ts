@@ -327,11 +327,10 @@ describe("the shared blocked-words list", () => {
         return Promise.resolve(SHARED);
       },
     } as unknown as StreamClericApi;
-    for (const pane of ["commands", "automation", "moderation"] as const) {
-      const html = renderToStaticMarkup(createElement(BotView, { pane }));
-      expect(html, pane).not.toContain("Words this app blocks");
-      expect(html, pane).not.toContain("Bot chat filters");
-    }
+    // Bot is one page with every section on it, so one render covers the whole page.
+    const html = renderToStaticMarkup(createElement(BotView));
+    expect(html).not.toContain("Words this app blocks");
+    expect(html).not.toContain("Bot chat filters");
     expect(fs.readFileSync("src/renderer/components/BotView.tsx", "utf8")).not.toContain("saveBlockedWords");
   });
 });

@@ -222,14 +222,14 @@ describe("saved bot config", () => {
 
 describe("bot settings screen", () => {
   it("shows keyword, quote, shoutout, and thank-you controls", () => {
-    const commands = renderToStaticMarkup(createElement(BotView));
-    expect(commands).toContain("No commands yet");
-    expect(commands).toContain("Add command");
-    expect(commands).not.toContain(">Keywords<");
-    expect(commands).toContain("Import quotes");
-    const automation = renderToStaticMarkup(createElement(BotView, { pane: "automation" }));
-    expect(automation).toContain("Thank viewers in chat");
-    expect(automation).toContain("Shoutout line");
-    expect(automation).toContain("own shoutout when the bot is a moderator.");
+    // Bot is one page now: the command controls and the automation controls are on the same render.
+    const page = renderToStaticMarkup(createElement(BotView));
+    expect(page).toContain("No commands yet");
+    expect(page).toContain("Add command");
+    expect(page).not.toContain(">Keywords<");
+    expect(page).toContain("Import quotes");
+    expect(page).toContain("Thank viewers in chat");
+    expect(page).toContain("Shoutout line");
+    expect(page).toContain("own shoutout when the bot is a moderator.");
   });
 });
