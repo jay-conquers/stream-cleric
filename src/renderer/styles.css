@@ -427,7 +427,7 @@ img { max-width: 100%; }
   display: flex;
   flex-direction: column;
 }
-.chat-column > .mod-toggle,
+.chat-column > .safety-toggle,
 .chat-column > .composer {
   flex: 0 0 auto;
 }
@@ -435,10 +435,36 @@ img { max-width: 100%; }
   flex: 1 1 auto;
   min-height: 0;
 }
-.chat-column.with-mod > .mod-log {
-  flex: 0 0 190px;
-  height: 190px;
+/*
+  The Chat view with the Safety rail open uses the dashboard's two-column
+  idiom: the feed column, then a rail of its own beside it. The rail's title
+  and Shield mode stay put; the rest of it scrolls inside the rail. No window
+  width closes or hides the rail. Only the Safety toggle under the feed does.
+*/
+.workspace.with-safety {
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 340px);
 }
+.safety-rail {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+}
+.safety-head, .safety-pinned { flex: 0 0 auto; }
+.safety-head { padding: 10px 14px 2px; }
+.safety-title { margin: 0; font-size: 18px; }
+.safety-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.safety-rules-title { margin: 0; padding: 10px 14px 2px; font-size: 13px; letter-spacing: 0.04em; color: var(--muted); }
+/* The filters cards sit flush in the Bot page's padded column; here the rail pads them to line up with the panels. */
+.safety-filters { padding: 0 14px 12px; }
+/* The rail is a third of the width the panels were laid out for. Rows that ran across it wrap instead of running off it. */
+.safety-rail header, .safety-rail .chat-settings .settings-row { flex-wrap: wrap; }
+.safety-rail .custom-offset { grid-template-columns: minmax(0, 1fr); }
 .workspace.dashboard {
   grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
 }
@@ -548,7 +574,7 @@ img { max-width: 100%; }
 .hype-train-record { color: var(--gold-ink); font-weight: 700; }
 .platform-card .stream-card-title { margin: 8px 0 0; font-weight: 600; color: var(--text); font-size: 14px; }
 .platform-card .stream-card-game { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
-.mod-toggle {
+.safety-toggle {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -874,6 +900,7 @@ img { max-width: 100%; }
 .composer textarea:focus, .stream-page textarea:focus, .stream-page input:focus, .settings input:focus,
 .overlay-form input:focus, .overlay-form textarea:focus, .overlay-form select:focus,
 .bot-page input:focus, .bot-page textarea:focus, .bot-page select:focus,
+.safety-rail input:focus, .safety-rail textarea:focus, .safety-rail select:focus,
 .tts-page input:focus, .tts-page select:focus, .reward-editor input:focus, .reward-editor select:focus,
 .create-reward input:focus {
   border-color: var(--link);
@@ -1299,6 +1326,7 @@ label.check-row {
 .stream-page input[type="checkbox"],
 .tts-page input[type="checkbox"],
 .bot-page input[type="checkbox"],
+.safety-rail input[type="checkbox"],
 .redeems input[type="checkbox"],
 .sound-timers input[type="checkbox"] {
   width: 16px;
@@ -1432,7 +1460,8 @@ label.stacked-field textarea { resize: vertical; }
 .chat-link { text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .timer-editor { display: grid; gap: 8px; padding: 8px 0 12px; border-bottom: 1px solid var(--line); }
 .bot-card h3, .bot-card p { margin: 0; }
-.bot-card textarea, .bot-page input, .bot-page select { width: 100%; border: 1px solid var(--line); background: var(--input); border-radius: 10px; padding: 8px 10px; }
+/* The Safety rail holds the panels that used to sit inside .bot-page, so its fields take that page's field styling too. */
+.bot-card textarea, .bot-page input, .bot-page select, .safety-rail input, .safety-rail select { width: 100%; border: 1px solid var(--line); background: var(--input); border-radius: 10px; padding: 8px 10px; }
 .redeem-bar { min-width: 0; }
 .overlay-layout {
   min-width: 0;

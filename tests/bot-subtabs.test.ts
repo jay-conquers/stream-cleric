@@ -15,7 +15,7 @@ import { Composer } from "../src/renderer/components/Composer";
 import { TtsView } from "../src/renderer/components/TtsView";
 import { newAskProfile } from "../src/shared/ask-ai";
 import type { SharedBlockedWords } from "../src/shared/blocked-words";
-import type { BotPane } from "../src/shared/desk-tabs";
+import { BOT_PANES, type BotPane } from "../src/shared/desk-tabs";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
 import type { TtsPanel } from "../src/shared/tts";
 import { twitchLink, youtubeLink } from "../src/shared/send-targets";
@@ -35,14 +35,22 @@ function bot(pane: BotPane, anchor: string | null = null): string {
   return renderToStaticMarkup(createElement(BotView, {
     pane,
     anchor,
-    initialShared: SHARED,
     onPane: () => undefined,
     onOpenEvents: () => undefined,
     onOpenSpeech: () => undefined,
     onOpenAsk: () => undefined,
-    modLog: { actions: [], enabled: true, twitchMissingReadScopes: false, youtubeConnected: false },
   }));
 }
+
+const MODERATION_PANELS = [
+  'data-testid="shield-mode"',
+  'data-testid="chat-settings"',
+  'data-testid="blocked-terms"',
+  'data-testid="unban-queue"',
+  'data-testid="mod-log"',
+  'data-testid="bot-filters"',
+  'data-testid="bot-activity"',
+];
 
 describe("Bot sub-tabs", () => {
   let root: Root | null = null;
@@ -55,12 +63,13 @@ describe("Bot sub-tabs", () => {
     host = null;
   });
 
-  it("opens on Commands and jumps to Automation, Speech, Ask, and custom actions", () => {
+  it("offers only Commands and Automation, opens on Commands, and jumps to Speech, Ask, and custom actions", () => {
+    expect(BOT_PANES.map((pane) => pane.id)).toEqual(["commands", "automation"]);
     const html = bot("commands");
     expect(html).toContain('data-testid="bot-sub"');
     expect(html).toContain('data-testid="bot-pane-commands"');
     expect(html).toContain('data-testid="bot-pane-automation"');
-    expect(html).toContain('data-testid="bot-pane-moderation"');
+    expect(html).not.toContain('data-testid="bot-pane-moderation"');
     expect(html).toMatch(/data-testid="bot-pane-commands"[^>]*class="text-button on"/);
     expect(html).toContain('data-testid="other-chat-commands"');
     expect(html).toContain("edited on this page");
@@ -79,7 +88,7 @@ describe("Bot sub-tabs", () => {
     expect(html).not.toContain("Post as me");
   });
 
-  it("puts timers and shoutouts on Automation, and filters plus the mod log on Moderation", () => {
+  it("puts timers and shoutouts on Automation, and leaves the moderation tools out of Bot", () => {
     const automation = bot("automation", "shoutouts");
     expect(automation).toMatch(/data-testid="bot-pane-automation"[^>]*class="text-button on"/);
     expect(automation).toContain('data-testid="shoutouts"');
@@ -94,25 +103,39 @@ describe("Bot sub-tabs", () => {
     expect(automation).toContain("Chat timers");
     expect(automation).not.toContain('data-testid="bot-commands"');
     expect(automation).not.toContain('data-testid="bot-filters"');
+    for (const panel of MODERATION_PANELS) expect(automation).not.toContain(panel);
+    expect(bot("commands")).not.toContain('data-testid="bot-activity"');
+  });
 
+  it("shows a pointer to Chat → Safety on the old Moderation pane, and no moderation panel", () => {
+    // "moderation" is still a pane name, so an old value lands here instead of on a blank page.
     const moderation = bot("moderation", "filters");
-    expect(moderation).toMatch(/data-testid="bot-pane-moderation"[^>]*class="text-button on"/);
-    expect(moderation).toContain('data-testid="bot-filters"');
-    expect(moderation).toContain('data-bot-anchor="filters"');
-    expect(moderation).toContain('id="blocked-toggle-bot"');
-    expect(moderation).toContain('id="blocked-toggle-speech"');
-    expect(moderation).toContain('id="blocked-toggle-ask"');
-    expect(moderation).toContain("Bot chat filters");
-    expect(moderation).toContain("Speech skips lines containing these words");
-    expect(moderation).toContain("Ask filters");
-    expect(moderation).toContain("Twitch blocked terms");
-    expect(moderation).toContain("Words this app blocks");
-    expect(moderation).toContain("Chat shows this same log.");
-    expect(moderation).not.toContain("moderator:manage:blocked_terms");
-    expect(moderation).toContain('data-testid="bot-activity"');
-    expect(moderation).toContain('data-testid="mod-log"');
-    expect(moderation).not.toContain('data-testid="jump-shoutout"');
-    expect(moderation).not.toContain("<summary>Connection</summary>");
+    expect(moderation).toContain('data-testid="bot-moderation-moved"');
+    expect(moderation).toContain("Moderation moved. Shield mode, chat settings, blocked terms, unban requests, and the mod log now live in Chat → Safety.");
+    expect(moderation).toContain('data-testid="bot-open-safety"');
+    expect(moderation).toContain("Open Safety");
+    // The page around the pointer is still Bot: its header, status, and sub-nav.
+    expect(moderation).toContain('data-testid="bot-connection"');
+    expect(moderation).toContain('data-testid="bot-status"');
+    expect(moderation).toContain('data-testid="bot-sub"');
+    for (const panel of MODERATION_PANELS) expect(moderation).not.toContain(panel);
+    // The sub-nav no longer has a button for this pane, so none of them reads as the current one.
+    expect(moderation).not.toContain('data-testid="bot-pane-moderation"');
+    expect(moderation).not.toMatch(/data-testid="bot-pane-[^"]*"[^>]*class="text-button on"/);
+  });
+
+  it("opens the Safety rail from the pointer", async () => {
+    const opened: number[] = [];
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(createElement(BotView, { pane: "moderation", onOpenSafety: () => opened.push(1) }));
+    });
+    await act(async () => {
+      host?.querySelector<HTMLButtonElement>('[data-testid="bot-open-safety"]')?.click();
+    });
+    expect(opened).toEqual([1]);
   });
 
   it("follows a sub-tab click and routes the old YouTube bot link to Settings", async () => {
@@ -123,14 +146,14 @@ describe("Bot sub-tabs", () => {
     await act(async () => {
       root?.render(createElement(BotView, {
         pane: "commands",
-        initialShared: SHARED,
         onPane: (pane) => panes.push(pane),
       }));
     });
+    expect(host.querySelector('[data-testid="bot-pane-moderation"]')).toBeNull();
     await act(async () => {
-      host?.querySelector<HTMLButtonElement>('[data-testid="bot-pane-moderation"]')?.click();
+      host?.querySelector<HTMLButtonElement>('[data-testid="bot-pane-automation"]')?.click();
     });
-    expect(panes).toEqual(["moderation"]);
+    expect(panes).toEqual(["automation"]);
 
     const composer = renderToStaticMarkup(createElement(Composer, {
       channel: "examplechannel",
@@ -165,7 +188,7 @@ describe("command audience labels", () => {
 });
 
 describe("Speech and Ask blocked-word links", () => {
-  it("replaces the Speech word box and the Ask word box with a link to Moderation", () => {
+  it("replaces the Speech word box and the Ask word box with a link to Chat → Safety", () => {
     const speech = renderToStaticMarkup(createElement(TtsView, {
       panel: {
         baseUrl: "http://127.0.0.1:17761",
@@ -183,8 +206,9 @@ describe("Speech and Ask blocked-word links", () => {
       sharedBlocked: SHARED,
     }));
     expect(speech).toContain('data-testid="speech-blocked-words"');
-    expect(speech).toContain('data-testid="open-bot-moderation"');
-    expect(speech).toContain("Open Bot → Moderation");
+    expect(speech).toContain('data-testid="open-safety-filters"');
+    expect(speech).toContain("Open Chat → Safety");
+    expect(speech).not.toContain("Bot → Moderation");
     expect(speech).not.toContain("Lines you already saved were copied there.");
     expect(speech).toContain("Speech is not skipping blocked words.");
     expect(speech).toContain('data-testid="tts-audience"');
@@ -207,7 +231,9 @@ describe("Speech and Ask blocked-word links", () => {
       },
     }));
     expect(ask).toContain('data-testid="ask-blocked-note"');
-    expect(ask).toContain('data-testid="ask-open-moderation"');
+    expect(ask).toContain('data-testid="ask-open-safety-filters"');
+    expect(ask).toContain("Open Chat → Safety");
+    expect(ask).not.toContain("Bot → Moderation");
     expect(ask).toContain("Ask filters 2 shared blocked words.");
     expect(ask).not.toMatch(/Blocked words<textarea/);
     const askSource = fs.readFileSync("src/renderer/components/AskView.tsx", "utf8");

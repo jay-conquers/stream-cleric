@@ -68,12 +68,13 @@ interface SheetState {
  */
 export function AskView({
   initial,
-  onOpenBot,
+  onOpenSafety,
   onOpenOverlay,
   sharedBlocked,
 }: {
   initial?: AskScreen;
-  onOpenBot?: () => void;
+  /** Opens the Safety rail on the Chat view, where the shared blocked-words list is edited. */
+  onOpenSafety?: () => void;
   onOpenOverlay?: (focus: OverlayFocus) => void;
   sharedBlocked?: SharedBlockedWords | null;
 }) {
@@ -376,7 +377,7 @@ export function AskView({
           <button type="button" className="primary" data-testid="ask-add" disabled={busy || locked} onClick={addCharacter}>
             Add a character
           </button>
-          <BlockedNote shared={shared} onOpen={onOpenBot} />
+          <BlockedNote shared={shared} onOpen={onOpenSafety} />
           <p className="count">An old answer config is imported from Settings → Integrations.</p>
         </>
       )}
@@ -636,7 +637,7 @@ export function AskView({
               Line to say when a question is blocked
               <input value={sheet.draft.blockedAnswer} onChange={(event) => patchDraft(setSheet, { blockedAnswer: event.target.value })} />
             </label>
-            <BlockedNote shared={shared} onOpen={onOpenBot} />
+            <BlockedNote shared={shared} onOpen={onOpenSafety} />
             <button type="button" className="danger" data-testid="ask-delete" disabled={busy || locked} onClick={() => {
               const label = persona.name.trim() || "this character";
               setConfirming({ message: `Delete ${label}? Viewers will not be able to ask them.`, yes: confirmDeletePersona });
@@ -869,10 +870,10 @@ function BlockedNote({ shared, onOpen }: { shared: SharedBlockedWords | null; on
   return (
     <section data-testid="ask-blocked-note">
       <p className="form-note">
-        {shared ? blockedWordsNote("ask", shared.ask, shared.words.length) : "Blocked words are listed on Bot → Moderation."}
+        {shared ? blockedWordsNote("ask", shared.ask, shared.words.length) : "Blocked words are listed on Chat → Safety."}
       </p>
-      <button type="button" className="text-button" data-testid="ask-open-moderation" onClick={() => onOpen?.()}>
-        Open Bot → Moderation
+      <button type="button" className="text-button" data-testid="ask-open-safety-filters" onClick={() => onOpen?.()}>
+        Open Chat → Safety
       </button>
     </section>
   );
