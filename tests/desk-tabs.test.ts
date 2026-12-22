@@ -47,7 +47,7 @@ function sourceFiles(dir: string): string[] {
 
 describe("desk tab rules", () => {
   it("lists Chat first and locks it, then the panels that can be hidden", () => {
-    expect(DESK_TABS.map((tab) => tab.id)).toEqual(["chat", "dashboard", "events", "sound-timers", "polls", "overlay", "tts", "ask", "bot"]);
+    expect(DESK_TABS.map((tab) => tab.id)).toEqual(["chat", "dashboard", "events", "sound-timers", "overlay", "tts", "ask", "bot"]);
     expect(DESK_TABS.find((tab) => tab.id === "dashboard")).toMatchObject({ label: "Dashboard", view: "dashboard", locked: false });
     expect(tabInBar(defaultTabs(), BOTH, "events")).toBe(true);
     expect(DESK_TABS[0]).toMatchObject({ label: "Chat", view: "desk", locked: true });
@@ -56,6 +56,9 @@ describe("desk tab rules", () => {
     // Stream info is the dashboard's panel now: it has no tab of its own.
     expect(DESK_TABS.some((tab) => tab.id === "stream")).toBe(false);
     expect(DESK_TABS.map((tab) => tab.view)).not.toContain("stream");
+    // Polls is the dashboard's panel now too: it has no tab of its own either.
+    expect(DESK_TABS.some((tab) => tab.id === "polls")).toBe(false);
+    expect(DESK_TABS.map((tab) => tab.view)).not.toContain("polls");
     expect(DESK_TABS.find((tab) => tab.id === "overlay")).toMatchObject({ label: "Overlay", view: "chat" });
     expect(defaultTabs()).toEqual({ hidden: [] });
     expect(TABS_SUMMARY).toMatch(/Chat and Settings stay/);
@@ -103,6 +106,20 @@ describe("desk tab rules", () => {
     expect(tabInBar({ hidden: ["stream"] }, BOTH, "stream")).toBe(false);
   });
 
+  it("drops the retired Polls tab from a hidden list without error", () => {
+    // Polls used to be a tab. A list that still names it loads as if it did not.
+    expect(parseTabs({ hidden: ["polls"] })).toEqual({ hidden: [] });
+    expect(parseTabs({ hidden: ["bot", "polls", "tts"] })).toEqual({ hidden: ["tts", "bot"] });
+    expect(tabsFromPatch({ hidden: ["polls"] }, undefined)).toEqual({ hidden: [] });
+    expect(tabsFromPatch({ hidden: ["polls"] }, { hidden: ["bot", "polls"] })).toEqual({ hidden: ["bot"] });
+    expect(setTabShown(defaultTabs(), "polls", false)).toEqual({ hidden: [] });
+    expect(setTabShown({ hidden: ["bot"] }, "polls", false)).toEqual({ hidden: ["bot"] });
+    expect(tabChosen({ hidden: ["polls"] }, "polls")).toBe(false);
+    expect(tabInBar({ hidden: ["polls"] }, BOTH, "polls")).toBe(false);
+    // A hand-written boolean map that names it is dropped the same way.
+    expect(parseTabs({ polls: false, bot: false })).toEqual({ hidden: ["bot"] });
+  });
+
   it("treats a missing or broken value as every tab shown", () => {
     for (const value of [undefined, null, [], "bot", 7, {}, { hidden: "bot" }, { hidden: [1, false] }]) {
       expect(parseTabs(value)).toEqual({ hidden: [] });
@@ -141,8 +158,9 @@ describe("desk tab rules", () => {
     expect(resolveDeskView("desk", { hidden: ["chat", "bot"] }, BOTH)).toBe("desk");
     expect(resolveDeskView("settings", { hidden: ["bot", "tts", "stream", "overlay", "redeems"] }, YOUTUBE_ONLY)).toBe("settings");
     expect(resolveDeskView("nope", { hidden: [] }, BOTH)).toBe("desk");
-    expect(resolveDeskView("polls", { hidden: [] }, BOTH)).toBe("polls");
-    expect(resolveDeskView("polls", { hidden: ["polls"] }, BOTH)).toBe("desk");
+    // Polls is a dashboard panel now, so its old name opens the dashboard; a list hiding the old tab changes nothing.
+    expect(resolveDeskView("polls", { hidden: [] }, BOTH)).toBe("dashboard");
+    expect(resolveDeskView("polls", { hidden: ["polls"] }, BOTH)).toBe("dashboard");
     expect(resolveDeskView("dashboard", { hidden: [] }, BOTH)).toBe("dashboard");
     expect(resolveDeskView("dashboard", { hidden: ["dashboard"] }, BOTH)).toBe("desk");
   });
@@ -154,6 +172,15 @@ describe("desk tab rules", () => {
     expect(resolveDeskView("stream", { hidden: ["bot", "tts"] }, BOTH)).toBe("dashboard");
     // Like the old Events names, it still respects a tab the streamer hid.
     expect(resolveDeskView("stream", { hidden: ["dashboard"] }, BOTH)).toBe("desk");
+  });
+
+  it("opens the dashboard for the old Polls page name", () => {
+    // Polls is a panel on the dashboard now, so a stale link to its page lands there.
+    expect(resolveDeskView("polls", defaultTabs(), BOTH)).toBe("dashboard");
+    expect(resolveDeskView("polls", undefined, YOUTUBE_ONLY)).toBe("dashboard");
+    expect(resolveDeskView("polls", { hidden: ["bot", "tts", "polls"] }, BOTH)).toBe("dashboard");
+    // Like the old Events names, it still respects a tab the streamer hid.
+    expect(resolveDeskView("polls", { hidden: ["dashboard"] }, BOTH)).toBe("desk");
   });
 });
 
@@ -231,6 +258,28 @@ describe("desk tab storage", () => {
     expect(JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")).tabs).toEqual({ hidden: ["bot"] });
     expect(new SettingsStore(dir).load().tabs).toEqual({ hidden: ["bot"] });
   });
+
+  it("loads a saved file that hides the Polls tab, and hides nothing extra", async () => {
+    const dir = tempDir();
+    writeJson(dir, "settings.json", {
+      twitchChannel: "examplechannel",
+      platforms: { confirmed: true, enabled: ["twitch", "youtube"] },
+      tabs: { hidden: ["polls", "bot"] },
+    });
+    const before = fs.readFileSync(path.join(dir, "settings.json"), "utf8");
+    const store = new SettingsStore(dir);
+    const loaded = store.load();
+    // The retired name is inert: only the panel that still exists stays hidden.
+    expect(loaded.tabs).toEqual({ hidden: ["bot"] });
+    expect(loaded.platforms).toEqual({ confirmed: true, enabled: ["twitch", "youtube"], kickAcknowledged: false });
+    // Loading only reads: the retired name is dropped in memory, and the file is left as it was.
+    expect(fs.readFileSync(path.join(dir, "settings.json"), "utf8")).toBe(before);
+    const saved = await store.update({ alwaysOnTop: true });
+    expect(saved.tabs).toEqual({ hidden: ["bot"] });
+    expect(saved.alwaysOnTop).toBe(true);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")).tabs).toEqual({ hidden: ["bot"] });
+    expect(new SettingsStore(dir).load().tabs).toEqual({ hidden: ["bot"] });
+  });
 });
 
 const AUTH: AuthState = { loggedIn: false, login: null, userId: null, scopes: [], missingScopes: [], clientIdSet: false };
@@ -248,11 +297,14 @@ describe("desk tab window", () => {
       createElement(DeskTabs, { view: "desk", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
     );
     expect(html.indexOf('data-testid="desk-tab-chat"')).toBeGreaterThan(-1);
-    expect(html.indexOf('data-testid="desk-tab-chat"')).toBeLessThan(html.indexOf('data-testid="desk-tab-polls"'));
-    expect(html.indexOf('data-testid="desk-tab-polls"')).toBeLessThan(html.indexOf('data-testid="desk-group-on-stream"'));
+    // Polls no longer sits between them: Chat still comes first, ahead of the On stream group.
+    expect(html.indexOf('data-testid="desk-tab-chat"')).toBeLessThan(html.indexOf('data-testid="desk-group-on-stream"'));
     expect(html).toMatch(/data-testid="desk-tab-chat"[^>]*class="text-button on"/);
     expect(html).toContain(">Chat<");
-    expect(html).toContain(">Polls<");
+    // Polls is a dashboard panel now: no tab and no group of its own.
+    expect(html).not.toContain(">Polls<");
+    expect(html).not.toContain('data-testid="desk-tab-polls"');
+    expect(html).not.toContain('data-testid="desk-group-polls"');
     expect(html).toContain(">On stream<");
     expect(html).toContain(">Bot<");
     // Stream info is a dashboard panel now: no tab and no group of its own.
@@ -279,8 +331,8 @@ describe("desk tab window", () => {
     expect(open).not.toContain('data-testid="desk-tab-actions"');
     expect(open).toContain("Sound timers");
     expect(open).not.toContain("Background sounds");
-    expect(open).not.toContain('data-testid="desk-tab-polls" class="text-button on"');
-    expect(open.slice(open.indexOf('data-testid="desk-sub"'))).not.toContain(">Polls<");
+    // Polls has no tab, so none can light up or sit on the row under On stream.
+    expect(open).not.toContain('data-testid="desk-tab-polls"');
     expect(open).toContain("Overlay");
     expect(open).toContain("Speech");
     expect(open.indexOf('data-testid="desk-tab-events"')).toBeLessThan(open.indexOf('data-testid="desk-tab-sound-timers"'));
@@ -300,11 +352,14 @@ describe("desk tab window", () => {
     expect(settings).not.toMatch(/data-testid="desk-tab-bot"[^>]*class="text-button on"/);
     expect(settings).not.toMatch(/data-testid="desk-tab-dashboard"[^>]*class="text-button on"/);
 
-    const polls = renderToStaticMarkup(
-      createElement(DeskTabs, { view: "polls", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
+    // Polls is the dashboard's panel now: opening it is opening the dashboard,
+    // which lights that tab and shows no second row.
+    const dashboard = renderToStaticMarkup(
+      createElement(DeskTabs, { view: "dashboard", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
     );
-    expect(polls).toMatch(/data-testid="desk-tab-polls"[^>]*class="text-button on"/);
-    expect(polls).not.toContain('data-testid="desk-sub"');
+    expect(dashboard).toMatch(/data-testid="desk-tab-dashboard"[^>]*class="text-button on"/);
+    expect(dashboard).not.toContain('data-testid="desk-sub"');
+    expect(dashboard).not.toContain('data-testid="desk-tab-polls"');
   });
 
   it("drops a hidden panel, and drops Redeems while Twitch is off without forgetting the checkbox", () => {
@@ -380,6 +435,8 @@ describe("desk tab window", () => {
     expect(html).not.toContain('id="tab-stream"');
     expect(html).not.toContain(">Stream info<");
     expect(html).not.toContain(">Channel<");
+    expect(html).not.toContain('id="tab-polls"');
+    expect(html).not.toContain(">Polls<");
     expect(html).toContain('id="tab-overlay"');
     expect(html).toContain('id="tab-tts"');
     expect(html).toContain('id="tab-bot"');
@@ -416,10 +473,12 @@ describe("desk tab window", () => {
     expect(onStream?.ids).not.toContain("event-alerts");
     expect(onStream?.ids).not.toContain("actions");
     expect(onStream?.ids).not.toContain("polls");
-    expect(GROUPS.find((group) => group.id === "polls")?.ids).toEqual(["polls"]);
-    expect(GROUPS.map((group) => group.id)).toEqual(["dashboard", "chat", "polls", "on-stream", "bot"]);
+    // Polls is the dashboard's panel now: it has no group of its own.
+    expect(GROUPS.find((group) => group.id === "polls")).toBeUndefined();
+    expect(GROUPS.map((group) => group.id)).toEqual(["dashboard", "chat", "on-stream", "bot"]);
     // Stream info has no group either: every group id and tab id still matches a saved list.
     expect(GROUPS.flatMap((group) => group.ids)).not.toContain("stream");
+    expect(GROUPS.flatMap((group) => group.ids)).not.toContain("polls");
     expect(GROUPS.find((group) => group.id === "dashboard")?.ids).toEqual(["dashboard"]);
   });
 });

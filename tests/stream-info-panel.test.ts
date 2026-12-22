@@ -277,6 +277,9 @@ describe("jumps to Stream info", () => {
       onPollEnd: () => Promise.resolve(),
       onPollCancel: () => Promise.resolve(),
       onPollAnnounce: () => Promise.resolve(),
+      onPollShowGraph: () => Promise.resolve(),
+      onPollRerun: () => Promise.resolve(),
+      onOpenPolls: () => undefined,
     };
     return { ...base, ...patch };
   }

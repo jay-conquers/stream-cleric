@@ -82,6 +82,8 @@ describe("top bar group memory", () => {
     expect(page.textContent).toContain("Sound timers");
     // Stream info had a group of its own; it is a dashboard panel now.
     expect(page.textContent).not.toContain("Stream info");
+    // Polls had a group of its own; it is a dashboard panel now.
+    expect(page.textContent).not.toContain("Polls");
     expect(page.textContent).not.toContain("Background sounds");
 
     await click(page, "desk-tab-tts");

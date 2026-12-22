@@ -518,17 +518,7 @@ img { max-width: 100%; }
 .path-text { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .more-disclosure pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 .poll-question { margin: 0; font-weight: 600; font-size: 14px; }
-.poll-live, .poll-result { display: grid; gap: 10px; }
-.poll-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.poll-bars li { display: flex; align-items: center; gap: 10px; font-size: 13px; }
-.poll-option-label { flex: 0 0 34%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.poll-bar-track { flex: 1 1 auto; height: 8px; border-radius: 999px; background: var(--row); overflow: hidden; }
-.poll-bar-fill { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
-.poll-option-votes { color: var(--muted); white-space: nowrap; }
-.poll-form { display: grid; gap: 10px; }
-.poll-form label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
-.poll-form-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.poll-durations { display: flex; gap: 6px; border: 0; margin: 0; padding: 0; }
+.poll-live { display: grid; gap: 10px; }
 .quick-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .recent-events { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .recent-events li { display: flex; align-items: baseline; gap: 10px; font-size: 13px; }
@@ -2063,6 +2053,17 @@ label.stacked-field textarea { resize: vertical; }
 .mcp-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .polls { display: grid; gap: 14px; max-width: 760px; width: 100%; margin: 0 auto; padding: 16px 18px 32px; min-height: 0; overflow: auto; }
 .polls h2, .polls h3, .polls p { margin: 0; }
+/*
+  The dashboard's Quick poll panel embeds the same editor the Polls page used.
+  Embedded, it is no longer a page of its own: it drops the page padding and
+  its own scroll region, so the panel column scrolls it with its neighbours,
+  and its title takes the size of the other panels' titles.
+*/
+.polls.embedded {
+  overflow: visible;
+  padding: 0;
+}
+.polls.embedded h2 { font-size: 15px; }
 /* Same bordered field treatment as Settings/Speech: without it the poll
    inputs render as borderless slabs that read as disabled. */
 .polls label:not(.check-row) { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }

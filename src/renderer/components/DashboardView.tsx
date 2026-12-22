@@ -32,7 +32,8 @@ import { AskActivityPanel } from "./AskActivityPanel";
 import { ChatFeed, type ChatPinControls } from "./ChatFeed";
 import { EventsPanel } from "./EventsPanel";
 import { ModAttentionPanel } from "./ModAttentionPanel";
-import { QuickPollPanel } from "./QuickPollPanel";
+import type { OverlayFocus } from "./OverlayJump";
+import { PollsView } from "./PollsView";
 import { SetupGuide } from "./SetupGuide";
 import { StreamHealthPanel } from "./StreamHealthPanel";
 import { RumbleStreamCard } from "./StreamInfoCards";
@@ -96,6 +97,12 @@ export function DashboardView({
   onPollEnd,
   onPollCancel,
   onPollAnnounce,
+  onPollShowGraph,
+  onPollRerun,
+  onOpenOverlay,
+  onOpenPolls,
+  focusQuickPoll = false,
+  onQuickPollFocusHandled,
   focusSetupStep = false,
   onSetupFocusHandled,
 }: {
@@ -150,6 +157,16 @@ export function DashboardView({
   onPollEnd: () => Promise<void>;
   onPollCancel: () => Promise<void>;
   onPollAnnounce: (on: boolean) => Promise<void>;
+  /** The panel's graph switch and its Recent polls "Run again": the handlers the Polls page used. */
+  onPollShowGraph: (on: boolean) => Promise<void>;
+  onPollRerun: (id: string) => Promise<void>;
+  /** The panel's "Customize graph look" link opens the overlay's Poll widget. */
+  onOpenOverlay?: (focus: OverlayFocus) => void;
+  /** A jump to the polls panel from inside the dashboard: Quick actions. */
+  onOpenPolls: () => void;
+  /** True after a jump to the polls panel, until `onQuickPollFocusHandled` clears it. */
+  focusQuickPoll?: boolean;
+  onQuickPollFocusHandled?: () => void;
   /** After Skip on the platform picker, focus the first setup step. */
   focusSetupStep?: boolean;
   onSetupFocusHandled?: () => void;
@@ -166,6 +183,7 @@ export function DashboardView({
   const [ttsError, setTtsError] = useState("");
   const [askScreen, setAskScreen] = useState<AskScreen | null>(null);
   const streamInfoRef = useRef<HTMLElement | null>(null);
+  const quickPollRef = useRef<HTMLElement | null>(null);
   /**
    * The setup guide is the whole dashboard until a platform connects, and it
    * hides every panel. Its sign-in and title steps open Stream info, which is
@@ -187,6 +205,20 @@ export function DashboardView({
     // The jump still counts as handled, so the next one fires again.
     onStreamInfoFocusHandled?.();
   }, [focusStreamInfo, onStreamInfoFocusHandled]);
+
+  // A jump to the polls panel (Quick actions) puts the panel in view and moves
+  // the keyboard to it, then hands the flag back.
+  useEffect(() => {
+    if (!focusQuickPoll) return;
+    const panel = quickPollRef.current;
+    if (panel) {
+      panel.scrollIntoView?.({ block: "start" });
+      panel.focus({ preventScroll: true });
+    }
+    // A panel the streamer turned off under Edit layout has nothing to focus.
+    // The jump still counts as handled, so the next one fires again.
+    onQuickPollFocusHandled?.();
+  }, [focusQuickPoll, onQuickPollFocusHandled]);
 
   useEffect(() => {
     let stop = false;
@@ -431,16 +463,24 @@ export function DashboardView({
         ) : null}
       </section>
     ),
-    events: <EventsPanel messages={messages} overlayUrl={status.overlay.urls.combined} onOpenView={onOpenView} onOpenStreamInfo={onOpenStreamInfo} />,
+    events: <EventsPanel messages={messages} overlayUrl={status.overlay.urls.combined} onOpenView={onOpenView} onOpenStreamInfo={onOpenStreamInfo} onOpenPolls={onOpenPolls} />,
+    // The panel is the one polls editor, the same one the retired Polls page
+    // showed. The compact launcher is gone: presets, the custom duration, the
+    // graph controls, and Recent polls are all here now.
     "quick-poll": (
-      <QuickPollPanel
-        polls={polls}
-        onStart={onPollStart}
-        onEnd={onPollEnd}
-        onCancel={onPollCancel}
-        onAnnounce={onPollAnnounce}
-        onOpenPolls={() => onOpenView("polls")}
-      />
+      <section className="dash-panel" data-testid="dashboard-quick-poll" tabIndex={-1} ref={quickPollRef}>
+        <PollsView
+          embedded
+          screen={polls}
+          onStart={onPollStart}
+          onEnd={onPollEnd}
+          onCancel={onPollCancel}
+          onAnnounce={onPollAnnounce}
+          onShowGraph={onPollShowGraph}
+          onRerun={onPollRerun}
+          onOpenOverlay={onOpenOverlay}
+        />
+      </section>
     ),
   };
 

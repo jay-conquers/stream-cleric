@@ -6,9 +6,9 @@ import { act } from "react";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { QuickPollPanel } from "../src/renderer/components/QuickPollPanel";
+import { PollsView } from "../src/renderer/components/PollsView";
 import { StreamInfoView } from "../src/renderer/components/StreamInfoView";
-import type { PollScreen } from "../src/shared/polls";
+import type { PollDraft, PollScreen } from "../src/shared/polls";
 import type { AuthState, StreamInfo } from "../src/shared/types";
 
 const AUTH_IN: AuthState = { loggedIn: true, login: "examplechannel", userId: "123", scopes: [], missingScopes: [], clientIdSet: true };
@@ -101,7 +101,15 @@ describe("dashboard stream info editor drafts (01-L1)", () => {
   });
 });
 
-describe("quick poll announce restore (01-L3)", () => {
+/**
+ * The dashboard's Quick poll panel is the full polls editor now. Its Start
+ * sends the draft and leaves the chat announcement setting alone: the choice
+ * is the panel's own "Announce in chat" row, which follows the engine. The
+ * compact launcher it replaced turned announcements on first and put them
+ * back when a start failed; that behaviour retired with the launcher, so the
+ * tests that pinned it are re-pinned here to the editor's own contract.
+ */
+describe("the polls editor in the dashboard panel leaves announcements to its own switch (01-L3)", () => {
   let root: Root | null = null;
   let host: HTMLDivElement | null = null;
 
@@ -116,43 +124,65 @@ describe("quick poll announce restore (01-L3)", () => {
     return { announce, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] };
   }
 
-  async function renderAndStart(handlers: {
+  interface Handlers {
     polls: PollScreen | null;
-    onStart: () => Promise<void>;
+    onStart?: (draft: PollDraft) => Promise<void>;
     onAnnounce: (on: boolean) => Promise<void>;
-  }): Promise<HTMLDivElement> {
+  }
+
+  /** The editor the way the dashboard's Quick poll panel mounts it. */
+  function editor(handlers: Handlers) {
+    return createElement(PollsView, {
+      embedded: true,
+      screen: handlers.polls,
+      onStart: handlers.onStart ?? (() => Promise.resolve()),
+      onEnd: () => Promise.resolve(),
+      onCancel: () => Promise.resolve(),
+      onAnnounce: handlers.onAnnounce,
+      onShowGraph: () => Promise.resolve(),
+      onRerun: () => Promise.resolve(),
+    });
+  }
+
+  async function mount(handlers: Handlers): Promise<HTMLDivElement> {
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
     await act(async () => {
-      root?.render(
-        createElement(QuickPollPanel, {
-          polls: handlers.polls,
-          onStart: handlers.onStart,
-          onEnd: () => Promise.resolve(),
-          onCancel: () => Promise.resolve(),
-          onAnnounce: handlers.onAnnounce,
-          onOpenPolls: () => undefined,
-        }),
-      );
-    });
-    const inputs = host.querySelectorAll("input");
-    await act(async () => {
-      setValue(inputs[0], "What next?");
-      setValue(inputs[1], "King's Field");
-      setValue(inputs[2], "SaGa");
-    });
-    const form = host.querySelector("form");
-    if (!form) throw new Error("poll form did not render");
-    await act(async () => {
-      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      root?.render(editor(handlers));
     });
     return host;
   }
 
-  it("restores the announce setting when the start fails after turning it on", async () => {
+  function field(page: ParentNode, testId: string): HTMLInputElement {
+    const input = page.querySelector<HTMLInputElement>(`[data-testid="${testId}"]`);
+    if (!input) throw new Error(`no ${testId} field`);
+    return input;
+  }
+
+  /** Types a question and two options and presses Start. */
+  async function renderAndStart(handlers: Required<Handlers>): Promise<{ page: HTMLDivElement; start: HTMLButtonElement }> {
+    const page = await mount(handlers);
+    await act(async () => {
+      setValue(field(page, "poll-question"), "What next?");
+      setValue(field(page, "poll-option-0"), "King's Field");
+      setValue(field(page, "poll-option-1"), "SaGa");
+    });
+    const start = page.querySelector<HTMLButtonElement>('[data-testid="poll-start"]');
+    if (!start) throw new Error("the editor did not render");
+    await act(async () => {
+      start.click();
+    });
+    return { page, start };
+  }
+
+  function announceRow(page: HTMLDivElement): HTMLInputElement | null {
+    return page.querySelector<HTMLInputElement>("#poll-announce");
+  }
+
+  it("leaves announcements off when a start fails, because it never turned them on", async () => {
     const announceCalls: boolean[] = [];
-    const page = await renderAndStart({
+    const { page } = await renderAndStart({
       polls: screen(false),
       onAnnounce: (on) => {
         announceCalls.push(on);
@@ -160,13 +190,15 @@ describe("quick poll announce restore (01-L3)", () => {
       },
       onStart: () => Promise.reject(new Error("A poll is already running.")),
     });
-    expect(announceCalls).toEqual([true, false]);
-    expect(page.textContent).toContain("A poll is already running.");
+    // Nothing was flipped, so there is nothing to put back: the setting stays as it was.
+    expect(announceCalls).toEqual([]);
+    expect(announceRow(page)?.checked).toBe(false);
+    expect(page.querySelector('[data-testid="poll-error"]')?.textContent).toBe("A poll is already running.");
   });
 
-  it("never turns announcements off when they were already on and the start fails", async () => {
+  it("leaves announcements on when they were already on and the start fails", async () => {
     const announceCalls: boolean[] = [];
-    await renderAndStart({
+    const { page } = await renderAndStart({
       polls: screen(true),
       onAnnounce: (on) => {
         announceCalls.push(on);
@@ -175,12 +207,14 @@ describe("quick poll announce restore (01-L3)", () => {
       onStart: () => Promise.reject(new Error("A poll is already running.")),
     });
     expect(announceCalls).toEqual([]);
+    expect(announceRow(page)?.checked).toBe(true);
+    expect(page.querySelector('[data-testid="poll-error"]')?.textContent).toBe("A poll is already running.");
   });
 
-  it("still turns announcements on when the poll screen has not loaded yet", async () => {
+  it("cannot start while the poll screen has not loaded yet, so it announces nothing", async () => {
     const announceCalls: boolean[] = [];
     let started = false;
-    await renderAndStart({
+    const { start } = await renderAndStart({
       polls: null,
       onAnnounce: (on) => {
         announceCalls.push(on);
@@ -191,20 +225,49 @@ describe("quick poll announce restore (01-L3)", () => {
         return Promise.resolve();
       },
     });
-    expect(announceCalls).toEqual([true]);
-    expect(started).toBe(true);
+    // The engine's state is unknown until the screen loads: Start stays off, and the announcement row with it.
+    expect(start.disabled).toBe(true);
+    expect(started).toBe(false);
+    expect(announceCalls).toEqual([]);
   });
 
-  it("leaves announcements on after a successful start", async () => {
+  it("sends the typed draft on a successful start and leaves announcements off", async () => {
     const announceCalls: boolean[] = [];
-    await renderAndStart({
+    const drafts: PollDraft[] = [];
+    const { page } = await renderAndStart({
       polls: screen(false),
       onAnnounce: (on) => {
         announceCalls.push(on);
         return Promise.resolve();
       },
-      onStart: () => Promise.resolve(),
+      onStart: (draft) => {
+        drafts.push(draft);
+        return Promise.resolve();
+      },
     });
-    expect(announceCalls).toEqual([true]);
+    expect(drafts).toEqual([{ question: "What next?", options: ["King's Field", "SaGa"], durationSec: 60 }]);
+    expect(announceCalls).toEqual([]);
+    expect(announceRow(page)?.checked).toBe(false);
+  });
+
+  it("shows Announce in chat following the engine, and saves only an explicit change", async () => {
+    const announceCalls: boolean[] = [];
+    const onAnnounce = (on: boolean): Promise<void> => {
+      announceCalls.push(on);
+      return Promise.resolve();
+    };
+    const off = await mount({ polls: screen(false), onAnnounce });
+    expect(announceRow(off)?.checked).toBe(false);
+    act(() => root?.unmount());
+    host?.remove();
+
+    const on = await mount({ polls: screen(true), onAnnounce });
+    // On by default because the engine has it on; nothing is saved until the streamer touches the row.
+    expect(announceRow(on)?.checked).toBe(true);
+    expect(announceCalls).toEqual([]);
+    await act(async () => {
+      announceRow(on)?.click();
+    });
+    expect(announceCalls).toEqual([false]);
   });
 });

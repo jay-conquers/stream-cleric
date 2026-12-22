@@ -46,7 +46,6 @@ import { defaultChatAlert } from "../shared/chat-alert";
 import { playChatChime } from "./chat-sound";
 import { playSoundTimerClip, stopSoundTimerClip } from "./sound-timer-audio";
 import { SoundTimersView } from "./components/SoundTimersView";
-import { PollsView } from "./components/PollsView";
 import { DashboardView } from "./components/DashboardView";
 import { BrandMark, Wordmark, GearIcon, PinIcon } from "./components/icons";
 import { StatusPill } from "./components/StatusPill";
@@ -106,6 +105,9 @@ export function App() {
   /** Raised by a jump to Stream info; the dashboard puts its panel in view, then clears it. */
   const [focusStreamInfo, setFocusStreamInfo] = useState(false);
   const clearStreamInfoFocus = useCallback(() => setFocusStreamInfo(false), []);
+  /** Raised by a jump to Polls; the dashboard puts its panel in view, then clears it. */
+  const [focusQuickPoll, setFocusQuickPoll] = useState(false);
+  const clearQuickPollFocus = useCallback(() => setFocusQuickPoll(false), []);
   const [version, setVersion] = useState("");
   const [updateScreen, setUpdateScreen] = useState<UpdateScreen | null>(null);
   const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | null>(null);
@@ -533,6 +535,15 @@ export function App() {
     setFocusStreamInfo(true);
   }
 
+  /**
+   * Polls is a panel on the dashboard. A jump to it from anywhere in the desk
+   * opens the dashboard and asks it to put the panel in view.
+   */
+  function openPolls(): void {
+    openView("dashboard");
+    setFocusQuickPoll(true);
+  }
+
   function openBot(pane: BotPane, anchor?: string): void {
     allowAskLeave(() => {
       setBotPane(pane);
@@ -621,6 +632,14 @@ export function App() {
 
   async function announcePoll(on: boolean): Promise<void> {
     setPolls(await api()!.pollsAnnounce(on));
+  }
+
+  async function showPollGraph(on: boolean): Promise<void> {
+    setPolls(await api()!.pollsShowGraph(on));
+  }
+
+  async function rerunPoll(id: string): Promise<void> {
+    setPolls(await api()!.pollsRerun(id));
   }
 
   function toggleActions(enabled: boolean): void {
@@ -851,21 +870,6 @@ export function App() {
         <AskView onOpenBot={() => openBot("moderation", "filters")} onOpenOverlay={openOverlay} />
       ) : shownView === "sound-timers" ? (
         <SoundTimersView state={soundTimers} onChange={setSoundTimers} onOpenOverlay={openOverlay} />
-      ) : shownView === "polls" ? (
-        <PollsView
-          screen={polls}
-          onStart={startPoll}
-          onEnd={endPoll}
-          onCancel={cancelPoll}
-          onAnnounce={announcePoll}
-          onShowGraph={async (on) => {
-            setPolls(await api()!.pollsShowGraph(on));
-          }}
-          onOpenOverlay={openOverlay}
-          onRerun={async (id) => {
-            setPolls(await api()!.pollsRerun(id));
-          }}
-        />
       ) : shownView === "bot" ? (
         <BotView
           enabledIds={enabledIds}
@@ -1001,6 +1005,10 @@ export function App() {
           onOpenStreamInfo={openStreamInfo}
           focusStreamInfo={focusStreamInfo}
           onStreamInfoFocusHandled={clearStreamInfoFocus}
+          onOpenPolls={openPolls}
+          focusQuickPoll={focusQuickPoll}
+          onQuickPollFocusHandled={clearQuickPollFocus}
+          onOpenOverlay={openOverlay}
           actions={actions}
           onToggleActions={toggleActions}
           onAlertsChange={setEventAlerts}
@@ -1025,6 +1033,8 @@ export function App() {
           onPollEnd={endPoll}
           onPollCancel={cancelPoll}
           onPollAnnounce={announcePoll}
+          onPollShowGraph={showPollGraph}
+          onPollRerun={rerunPoll}
         />
       ) : (
         <div className="workspace">

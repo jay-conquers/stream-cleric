@@ -229,12 +229,18 @@ describe("poll service", () => {
   });
 });
 
-describe("poll page", () => {
+/**
+ * The Polls page is the dashboard's Quick poll panel now. The editor is
+ * rendered the way that panel mounts it (embedded); what it shows is the
+ * same, and every test id the page had is still there.
+ */
+describe("poll editor in the dashboard panel", () => {
   it("shows the live counts and the vote instructions", () => {
     const poll = new PollSession();
     poll.start(draft, 0, "live");
     poll.cast({ platform: "twitch", userId: "1", text: "!b" });
     const html = renderToStaticMarkup(createElement(PollsView, {
+      embedded: true,
       screen: poll.screen(),
       now: 12_000,
       onStart: async () => undefined,
@@ -244,7 +250,7 @@ describe("poll page", () => {
       onShowGraph: async () => undefined,
       onRerun: async () => undefined,
     }));
-    expect(html).toContain('data-testid="polls"');
+    expect(html).toContain('<section class="polls embedded" data-testid="polls">');
     expect(html).toContain("!a");
     expect(html).toContain("0:18 left");
     expect(html).toContain('data-testid="poll-count-B"');

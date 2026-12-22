@@ -31,7 +31,6 @@ import { EventsPanel } from "../src/renderer/components/EventsPanel";
 import { ModAttentionPanel } from "../src/renderer/components/ModAttentionPanel";
 import { StreamHealthPanel } from "../src/renderer/components/StreamHealthPanel";
 import type { ObsStreamHealth } from "../src/shared/obs-connection";
-import { QuickPollPanel } from "../src/renderer/components/QuickPollPanel";
 import { SetupGuide } from "../src/renderer/components/SetupGuide";
 import { TonightStrip } from "../src/renderer/components/TonightStrip";
 import { DashboardView } from "../src/renderer/components/DashboardView";
@@ -218,6 +217,9 @@ function dashboardProps(patch: Partial<DashboardProps> = {}): DashboardProps {
     onPollEnd: () => Promise.resolve(),
     onPollCancel: () => Promise.resolve(),
     onPollAnnounce: () => Promise.resolve(),
+    onPollShowGraph: () => Promise.resolve(),
+    onPollRerun: () => Promise.resolve(),
+    onOpenPolls: () => undefined,
   };
   return { ...base, ...patch };
 }
@@ -227,6 +229,8 @@ function dashboardHtml(patch: Partial<DashboardProps> = {}): string {
 }
 
 const PANEL = 'data-testid="dashboard-stream-info"';
+/** The Quick poll panel's own marker: it holds the polls editor now. */
+const POLL_PANEL = 'data-testid="dashboard-quick-poll"';
 
 describe("dashboard stream info panel", () => {
   it("holds the full editor: a card per enabled platform, with the Twitch tags and the shared-title switch", () => {
@@ -663,10 +667,13 @@ describe("first-run setup guide", () => {
     expect(first).toContain("composer");
     // The Stream info panel is a panel like the others: the guide keeps it off the page too.
     expect(first).not.toContain(PANEL);
+    // So is the Quick poll panel, which holds the polls editor now.
+    expect(first).not.toContain(POLL_PANEL);
 
     const desk = dashboardHtml({ status: status({ twitch: { state: "offline", detail: "Chat is connected." } }), stream: null });
     expect(desk).not.toContain("first stream ready");
-    expect(desk).toContain("Quick poll");
+    // Both panels are back on the page once a platform keeps the desk past the guide.
+    expect(desk).toContain(POLL_PANEL);
     expect(desk).toContain("All alerts");
     expect(desk).toContain("Before you go live");
     expect(desk).toContain("Not live");
@@ -712,42 +719,66 @@ const POLL_SCREEN: PollScreen = {
   history: [],
 };
 
+/**
+ * The Quick poll panel is the full polls editor now, the one the retired Polls
+ * page showed. The compact launcher it replaced (1/5/10 minutes, an "Open
+ * Polls" button) is gone, so these pin the editor inside the panel instead.
+ */
 describe("quick poll panel", () => {
-  const handlers = {
-    onStart: () => Promise.resolve(),
-    onEnd: () => Promise.resolve(),
-    onCancel: () => Promise.resolve(),
-    onAnnounce: () => Promise.resolve(),
-    onOpenPolls: () => undefined,
-  };
-
-  it("shows the compact launcher with 1/5/10 minute durations when no poll is running", () => {
-    const html = renderToStaticMarkup(createElement(QuickPollPanel, { polls: null, ...handlers }));
-    expect(html).toContain("Quick poll");
-    expect(html).toContain("1 min");
-    expect(html).toContain("5 min");
-    expect(html).toContain("10 min");
-    expect(html).toContain("!a, !b");
-    expect(html).toContain("Start poll");
+  it("holds the full editor when no poll is running: the presets, a custom duration, and the graph switch", () => {
+    const html = dashboardHtml({ polls: null });
+    expect(html.match(/data-testid="dashboard-quick-poll"/g)).toHaveLength(1);
+    const panel = html.slice(html.indexOf(POLL_PANEL));
+    // The draft form, with every quick choice the Polls page offered and a custom time.
+    expect(panel).toContain('class="polls embedded"');
+    expect(panel).toContain('data-testid="poll-question"');
+    expect(panel).toContain('data-testid="poll-option-0"');
+    expect(panel).toContain('data-testid="poll-option-1"');
+    expect(panel).toContain('data-testid="poll-add-option"');
+    expect(panel).toContain('data-testid="poll-presets"');
+    for (const preset of [30, 60, 120, 300]) expect(panel).toContain(`data-testid="poll-preset-${preset}"`);
+    expect(panel).toContain('data-testid="poll-seconds"');
+    // The graph controls and the announcement switch, which the launcher did not have.
+    expect(panel).toContain('data-testid="poll-graph"');
+    expect(panel).toContain('id="poll-show-graph"');
+    expect(panel).toContain('data-testid="poll-graph-link"');
+    expect(panel).toContain('id="poll-announce"');
+    expect(panel).toContain("!a");
+    expect(panel).toContain('data-testid="poll-start"');
+    // The launcher is gone with its 10-minute choice, its own Start poll button, and its way out to a Polls page.
+    expect(panel).not.toContain("10 min");
+    expect(panel).not.toContain("Start poll");
+    expect(panel).not.toContain("Open Polls");
   });
 
-  it("shows live bars and the end controls while a poll runs", () => {
-    const html = renderToStaticMarkup(createElement(QuickPollPanel, { polls: POLL_SCREEN, ...handlers }));
-    expect(html).toContain("What should we play next?");
-    expect(html).toContain("King&#x27;s Field");
-    expect(html).toContain("75%");
-    expect(html).toContain("4 votes");
-    expect(html).toContain("End poll");
+  it("shows live counts and the end controls while a poll runs", () => {
+    const html = dashboardHtml({ polls: POLL_SCREEN });
+    const panel = html.slice(html.indexOf(POLL_PANEL));
+    expect(panel).toContain("What should we play next?");
+    expect(panel).toContain("King&#x27;s Field");
+    expect(panel).toContain("75%");
+    expect(panel).toContain("4 votes");
+    expect(panel).toContain('data-testid="poll-live"');
+    expect(panel).toContain('data-testid="poll-count-A"');
+    expect(panel).toContain('data-testid="poll-end"');
+    expect(panel).toContain("End poll");
+    expect(panel).toContain('data-testid="poll-cancel"');
   });
 
-  it("shows the result sentence once the poll has ended", () => {
+  it("shows the result sentence once the poll has ended, beside the draft form", () => {
     const ended: PollScreen = {
       ...POLL_SCREEN,
       active: { ...POLL_SCREEN.active!, status: "ended", endedAt: Date.now(), winnerLetters: ["A"] },
     };
-    const html = renderToStaticMarkup(createElement(QuickPollPanel, { polls: ended, ...handlers }));
-    expect(html).toContain("wins");
-    expect(html).toContain("Start a new poll");
+    const html = dashboardHtml({ polls: ended });
+    const panel = html.slice(html.indexOf(POLL_PANEL));
+    expect(panel).toContain('data-testid="poll-result"');
+    expect(panel).toContain("wins");
+    // The form is back for the next poll right away, the way the page showed it: there is no "Start a new poll" step.
+    expect(panel).toContain('data-testid="poll-question"');
+    expect(panel).toContain('data-testid="poll-start"');
+    expect(panel).not.toContain("Start a new poll");
+    expect(panel).not.toContain('data-testid="poll-end"');
   });
 });
 
