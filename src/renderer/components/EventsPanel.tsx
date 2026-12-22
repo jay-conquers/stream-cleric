@@ -10,15 +10,21 @@ import type { ChatMessage } from "../../shared/types";
  * copy of every tool. The events feed reads the notice lines already in
  * the unified chat feed (follows, subs, raids, cheers, redemptions), so
  * there is no second event store to keep in sync.
+ *
+ * Stream info is a panel on this dashboard, not a page of its own. Its
+ * button hands the jump to `onOpenStreamInfo`, which puts that panel in
+ * view; without that it only makes sure the dashboard is open.
  */
 export function EventsPanel({
   messages,
   overlayUrl,
   onOpenView,
+  onOpenStreamInfo,
 }: {
   messages: ChatMessage[];
   overlayUrl: string;
   onOpenView: (view: DeskView) => void;
+  onOpenStreamInfo?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const events = recentEvents(messages);
@@ -43,7 +49,7 @@ export function EventsPanel({
         <h3>Quick actions</h3>
       </div>
       <div className="quick-actions">
-        <button type="button" className="ghost" onClick={() => onOpenView("stream")}>
+        <button type="button" className="ghost" onClick={() => (onOpenStreamInfo ? onOpenStreamInfo() : onOpenView("dashboard"))}>
           Stream info
         </button>
         <button type="button" className="ghost" onClick={() => onOpenView("polls")}>

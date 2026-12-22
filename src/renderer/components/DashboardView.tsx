@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AlertsFile } from "../../shared/alerts";
 import type { ActionsScreen, BotSnapshot } from "../../shared/api";
 import {
@@ -35,9 +35,9 @@ import { ModAttentionPanel } from "./ModAttentionPanel";
 import { QuickPollPanel } from "./QuickPollPanel";
 import { SetupGuide } from "./SetupGuide";
 import { StreamHealthPanel } from "./StreamHealthPanel";
-import { StreamInfoCards } from "./StreamInfoCards";
+import { RumbleStreamCard } from "./StreamInfoCards";
 import { TonightStrip } from "./TonightStrip";
-import type { KickStreamContext, YoutubeStreamContext } from "./StreamInfoView";
+import { StreamInfoView, type KickStreamContext, type YoutubeStreamContext } from "./StreamInfoView";
 import type { DeskModerationAction, ModerationOffer } from "../../shared/moderation";
 
 const PLATFORM_IDS = ["twitch", "youtube", "kick", "rumble"] as const;
@@ -53,7 +53,8 @@ const PLATFORM_IDS = ["twitch", "youtube", "kick", "rumble"] as const;
  * `shared/dashboard.ts`, rendered in the streamer's saved order minus the
  * ones they turned off (Edit layout, top right). The chat column is not a
  * panel and never moves or hides. The setup guide is not a panel either.
- * Until a platform is connected it is the page, and the panels stay off.
+ * Until a platform is connected it is the page, and the panels stay off —
+ * except that a guide step which opens Stream info brings that one panel up.
  */
 export function DashboardView({
   messages,
@@ -70,6 +71,15 @@ export function DashboardView({
   kick,
   onSaveStream,
   onSearchCategories,
+  chatChannel,
+  onStreamLogin,
+  onStreamOpenSettings,
+  onOpenExternal,
+  onYoutubeLogin,
+  onKickLogin,
+  onOpenStreamInfo,
+  focusStreamInfo = false,
+  onStreamInfoFocusHandled,
   actions,
   onToggleActions,
   onAlertsChange,
@@ -103,6 +113,18 @@ export function DashboardView({
   kick: KickStreamContext;
   onSaveStream: (request: StreamEditRequest) => Promise<StreamEditResult>;
   onSearchCategories: (query: string, platform?: "twitch" | "kick") => Promise<CategoryHit[]>;
+  /** The channel the desk reads chat as. The Stream info editor warns when the Twitch login differs. */
+  chatChannel: string;
+  onStreamLogin: () => void;
+  onStreamOpenSettings: () => void;
+  onOpenExternal?: (url: string) => void;
+  onYoutubeLogin?: () => void;
+  onKickLogin?: () => void;
+  /** A jump to the Stream info panel from inside the dashboard: Quick actions, or the setup guide. */
+  onOpenStreamInfo: () => void;
+  /** True after a jump to the Stream info panel, until `onStreamInfoFocusHandled` clears it. */
+  focusStreamInfo?: boolean;
+  onStreamInfoFocusHandled?: () => void;
   actions: ActionsScreen | null;
   onToggleActions: (enabled: boolean) => void;
   onAlertsChange: (next: AlertsFile) => void;
@@ -143,6 +165,28 @@ export function DashboardView({
   const [ttsBusy, setTtsBusy] = useState(false);
   const [ttsError, setTtsError] = useState("");
   const [askScreen, setAskScreen] = useState<AskScreen | null>(null);
+  const streamInfoRef = useRef<HTMLElement | null>(null);
+  /**
+   * The setup guide is the whole dashboard until a platform connects, and it
+   * hides every panel. Its sign-in and title steps open Stream info, which is
+   * a panel on this dashboard now: a jump from the guide brings that one panel
+   * up beside it, and it stays until the guide steps aside.
+   */
+  const [guideShowsStreamInfo, setGuideShowsStreamInfo] = useState(false);
+
+  // A jump to the Stream info panel (Quick actions, the setup guide) puts the
+  // panel in view and moves the keyboard to it, then hands the flag back.
+  useEffect(() => {
+    if (!focusStreamInfo) return;
+    const panel = streamInfoRef.current;
+    if (panel) {
+      panel.scrollIntoView?.({ block: "start" });
+      panel.focus({ preventScroll: true });
+    }
+    // A panel the streamer turned off under Edit layout has nothing to focus.
+    // The jump still counts as handled, so the next one fires again.
+    onStreamInfoFocusHandled?.();
+  }, [focusStreamInfo, onStreamInfoFocusHandled]);
 
   useEffect(() => {
     let stop = false;
@@ -249,6 +293,13 @@ export function DashboardView({
   const guideOwnsPage = guide.show;
   const expanded = expandedChoice ?? !readiness.anyLive;
   const testAlert = eventAlerts?.alerts.find((alert) => alert.enabled) ?? null;
+  const anyPlatformOn = PLATFORM_IDS.some((id) => enabledIds.includes(id));
+
+  /** The setup guide hides every panel, so its Stream info steps bring that panel up before jumping to it. */
+  function openStreamInfoFromGuide(): void {
+    setGuideShowsStreamInfo(true);
+    onOpenStreamInfo();
+  }
 
   function sendTestAlert(): void {
     if (!testAlert) return;
@@ -354,19 +405,33 @@ export function DashboardView({
     ),
     "ask-activity": <AskActivityPanel screen={askScreen} />,
     "mod-log": <ModAttentionPanel modLog={modLog} onOpenModLog={onOpenModLog} unbanCount={unbanCount} />,
-    "stream-info": (
-      <StreamInfoCards
-        enabledIds={enabledIds}
-        auth={auth}
-        stream={stream}
-        youtube={youtube}
-        kick={kick}
-        rumble={{ title: status.rumble.title ?? "", categoryName: status.rumble.category ?? "" }}
-        onSave={onSaveStream}
-        onSearch={onSearchCategories}
-      />
+    // The panel is the one Stream info editor, the same one the retired page
+    // showed. With no platform on it shows nothing at all, the same as the
+    // compact cards it replaces.
+    "stream-info": !anyPlatformOn ? null : (
+      <section className="dash-panel" data-testid="dashboard-stream-info" tabIndex={-1} ref={streamInfoRef}>
+        <StreamInfoView
+          embedded
+          auth={auth}
+          stream={stream}
+          chatChannel={chatChannel}
+          enabledIds={enabledIds}
+          youtube={youtube}
+          kick={kick}
+          onSave={onSaveStream}
+          onSearch={onSearchCategories}
+          onLogin={onStreamLogin}
+          onOpenSettings={onStreamOpenSettings}
+          onOpenExternal={onOpenExternal}
+          onYoutubeLogin={onYoutubeLogin}
+          onKickLogin={onKickLogin}
+        />
+        {enabledIds.includes("rumble") ? (
+          <RumbleStreamCard rumble={{ title: status.rumble.title ?? "", categoryName: status.rumble.category ?? "" }} />
+        ) : null}
+      </section>
     ),
-    events: <EventsPanel messages={messages} overlayUrl={status.overlay.urls.combined} onOpenView={onOpenView} />,
+    events: <EventsPanel messages={messages} overlayUrl={status.overlay.urls.combined} onOpenView={onOpenView} onOpenStreamInfo={onOpenStreamInfo} />,
     "quick-poll": (
       <QuickPollPanel
         polls={polls}
@@ -397,12 +462,16 @@ export function DashboardView({
 
         <SetupGuide
           setup={guide}
-          onOpenView={onOpenView}
+          // A guide step that names the dashboard means its Stream info panel:
+          // the guide is already on the dashboard, so Open brings that panel up.
+          onOpenView={(next) => (next === "dashboard" ? openStreamInfoFromGuide() : onOpenView(next))}
           focusFirstStep={focusSetupStep}
           onFocusHandled={onSetupFocusHandled}
         />
 
-        {guideOwnsPage ? null : editing ? (
+        {guideOwnsPage ? (
+          guideShowsStreamInfo && dashboardPanelShown(layout, "stream-info") ? panelNodes["stream-info"] : null
+        ) : editing ? (
           <>
             <div className="dash-layout-bar" data-testid="dashboard-layout-editor">
               <p className="dashboard-note">
@@ -444,7 +513,7 @@ export function DashboardView({
                     ↓
                   </button>
                 </div>
-                {panelNodes[id] ?? <p className="dashboard-note">Not showing right now — OBS is not connected.</p>}
+                {panelNodes[id] ?? (id === "stream-health" ? <p className="dashboard-note">Not showing right now — OBS is not connected.</p> : null)}
               </div>
             ))}
           </>

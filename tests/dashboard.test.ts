@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
@@ -33,7 +33,6 @@ import { StreamHealthPanel } from "../src/renderer/components/StreamHealthPanel"
 import type { ObsStreamHealth } from "../src/shared/obs-connection";
 import { QuickPollPanel } from "../src/renderer/components/QuickPollPanel";
 import { SetupGuide } from "../src/renderer/components/SetupGuide";
-import { StreamInfoCards } from "../src/renderer/components/StreamInfoCards";
 import { TonightStrip } from "../src/renderer/components/TonightStrip";
 import { DashboardView } from "../src/renderer/components/DashboardView";
 import { defaultAlertsFile, withAlertsMuted } from "../src/shared/alerts";
@@ -181,43 +180,180 @@ const STREAM: StreamInfo = {
   startedAt: "2026-12-14T02:00:00.000Z",
 };
 
-describe("dashboard stream info cards", () => {
-  it("shows each enabled platform's current title and category with an edit button when editing is allowed", () => {
-    const html = renderToStaticMarkup(
-      createElement(StreamInfoCards, {
-        enabledIds: ["twitch", "youtube", "kick"],
-        auth: AUTH_IN,
-        stream: STREAM,
-        youtube: { loggedIn: true, scopes: [], title: "SaGa prep stream" },
-        kick: { loggedIn: true, scopes: ["channel:write"], title: "Kick hangout", categoryId: "1", categoryName: "Just Chatting" },
-        onSave: () => Promise.resolve({ results: [], stream: null }),
-        onSearch: () => Promise.resolve([]),
-      }),
-    );
-    expect(html).toContain("The run continues");
-    expect(html).toContain("King&#x27;s Field II");
-    expect(html).toContain("SaGa prep stream");
-    expect(html).toContain("YouTube Studio");
-    expect(html).toContain("Kick hangout");
-    expect(html).toContain("Just Chatting");
-    expect(html.match(/>Edit</g)?.length).toBe(3);
+type DashboardProps = ComponentProps<typeof DashboardView>;
+const BLOCKED = { enabled: false, reason: "" };
+
+/** A connected Twitch desk with every panel on, plus whatever a test overrides. */
+function dashboardProps(patch: Partial<DashboardProps> = {}): DashboardProps {
+  const base: DashboardProps = {
+    messages: [],
+    enabledIds: ["twitch"],
+    offerFor: () => ({ delete: BLOCKED, timeout: BLOCKED, ban: BLOCKED, unban: BLOCKED, warn: BLOCKED }),
+    onModerate: () => Promise.resolve(),
+    composer: createElement("p", null, "composer"),
+    status: status({ twitch: { state: "offline", detail: "" } }),
+    auth: AUTH_IN,
+    eventAlerts: defaultAlertsFile(),
+    stream: STREAM,
+    youtube: { loggedIn: false, scopes: [], title: "" },
+    kick: { loggedIn: false, scopes: [], title: "", categoryId: "", categoryName: "" },
+    onSaveStream: () => Promise.resolve({ stream: null, results: [] }),
+    onSearchCategories: () => Promise.resolve([]),
+    chatChannel: "examplechannel",
+    onStreamLogin: () => undefined,
+    onStreamOpenSettings: () => undefined,
+    onOpenStreamInfo: () => undefined,
+    actions: null,
+    onToggleActions: () => undefined,
+    onAlertsChange: () => undefined,
+    onOpenView: () => undefined,
+    layout: undefined,
+    onLayoutChange: () => undefined,
+    modLog: { actions: [], enabled: false, twitchMissingReadScopes: false, youtubeConnected: false },
+    onOpenModLog: () => undefined,
+    obsHealth: null,
+    hypeTrain: null,
+    polls: null,
+    onPollStart: () => Promise.resolve(),
+    onPollEnd: () => Promise.resolve(),
+    onPollCancel: () => Promise.resolve(),
+    onPollAnnounce: () => Promise.resolve(),
+  };
+  return { ...base, ...patch };
+}
+
+function dashboardHtml(patch: Partial<DashboardProps> = {}): string {
+  return renderToStaticMarkup(createElement(DashboardView, dashboardProps(patch)));
+}
+
+const PANEL = 'data-testid="dashboard-stream-info"';
+
+describe("dashboard stream info panel", () => {
+  it("holds the full editor: a card per enabled platform, with the Twitch tags and the shared-title switch", () => {
+    const html = dashboardHtml({
+      enabledIds: ["twitch", "youtube", "kick"],
+      youtube: { loggedIn: true, scopes: [], title: "SaGa prep stream", videoId: "abcdefghijk" },
+      kick: { loggedIn: true, scopes: ["channel:write"], title: "Kick hangout", categoryId: "1", categoryName: "Just Chatting" },
+    });
+    expect(html.match(/data-testid="dashboard-stream-info"/g)).toHaveLength(1);
+    const panel = html.slice(html.indexOf(PANEL));
+    expect(panel).toContain('data-testid="stream-info"');
+    expect(panel).toContain('data-platform="twitch"');
+    expect(panel).toContain('data-platform="youtube"');
+    expect(panel).toContain('data-platform="kick"');
+    expect(panel).toContain("The run continues");
+    expect(panel).toContain("SaGa prep stream");
+    expect(panel).toContain("Kick hangout");
+    // The editor's own controls are all there: title, category search, tags, and Studio.
+    expect(panel).toContain('data-testid="stream-panel"');
+    expect(panel).toContain('data-testid="stream-title"');
+    expect(panel).toContain('data-testid="category-search"');
+    expect(panel).toContain('id="tag-input"');
+    expect(panel).toContain('data-testid="kick-category"');
+    expect(panel).toContain('data-testid="youtube-game-note"');
+    expect(panel).toContain('data-testid="youtube-studio"');
+    // With more than one platform on, one title can go to all of them.
+    expect(panel).toContain('data-testid="apply-all"');
+    expect(panel).toContain("Use the same title everywhere");
+    expect(panel).not.toContain('data-testid="shared-title"');
+    // The compact cards are gone with their Edit buttons; nothing of them is left behind.
+    for (const platform of ["twitch", "youtube", "kick"]) {
+      expect(html).not.toContain(`data-testid="dashboard-stream-card-${platform}"`);
+    }
+    expect(html).not.toContain(">Edit<");
+    expect(html).not.toContain("What each channel says right now");
+    expect(html).not.toContain("Log in again from Stream info");
   });
 
-  it("shows the sign-in note instead of an edit button when a platform cannot be edited", () => {
-    const html = renderToStaticMarkup(
-      createElement(StreamInfoCards, {
-        enabledIds: ["twitch"],
+  it("offers no shared title with a single platform", () => {
+    const html = dashboardHtml();
+    const panel = html.slice(html.indexOf(PANEL));
+    expect(panel).not.toContain('data-testid="apply-all"');
+    expect(panel).not.toContain("Use the same title everywhere");
+    expect(panel).toContain('data-testid="stream-panel"');
+  });
+
+  it("keeps the login actions the page had: the sign-in lock, and Log in again where a scope is missing", () => {
+    // Signed out of Twitch while YouTube keeps the desk past the first-run guide,
+    // so the panels (this one included) are on the page.
+    const signedOut = (patch: Partial<DashboardProps> = {}) =>
+      dashboardHtml({
+        enabledIds: ["twitch", "youtube"],
+        status: status({ youtube: { state: "connected", detail: "" } }),
         auth: AUTH_OUT,
         stream: null,
-        youtube: { loggedIn: false, scopes: [], title: "" },
-        kick: { loggedIn: false, scopes: [], title: "", categoryId: "", categoryName: "" },
-        onSave: () => Promise.resolve({ results: [], stream: null }),
-        onSearch: () => Promise.resolve([]),
-      }),
-    );
-    expect(html).toContain("No title set.");
-    expect(html).toContain("Sign in on Twitch");
-    expect(html).not.toContain(">Edit<");
+        ...patch,
+      });
+    const locked = signedOut({ chatChannel: "" });
+    expect(locked).toContain("Set a Twitch channel in Settings to read chat.");
+    expect(locked).toContain("Log in with Twitch");
+    expect(locked).not.toContain('data-testid="stream-title"');
+    expect(signedOut()).toContain("Log in to edit the title. Reading chat already works.");
+    expect(signedOut({ auth: { ...AUTH_OUT, clientIdSet: false } })).toContain("Add client ID");
+
+    const scopes = dashboardHtml({
+      enabledIds: ["twitch", "youtube", "kick"],
+      auth: { ...AUTH_IN, missingScopes: ["channel:manage:broadcast"] },
+      youtube: { loggedIn: true, scopes: ["https://www.googleapis.com/auth/youtube.readonly"], title: "" },
+      kick: { loggedIn: true, scopes: [], title: "", categoryId: "", categoryName: "" },
+    });
+    expect(scopes).toContain('data-testid="twitch-scope"');
+    expect(scopes).toContain('data-testid="youtube-scope"');
+    expect(scopes).toContain('data-testid="kick-scope"');
+    expect(scopes.match(/>Log in again</g)).toHaveLength(3);
+
+    const signedOutElsewhere = dashboardHtml({
+      enabledIds: ["youtube", "kick"],
+      youtube: { loggedIn: false, scopes: [], title: "" },
+      kick: { loggedIn: false, scopes: [], title: "", categoryId: "", categoryName: "" },
+    });
+    expect(signedOutElsewhere).toContain("Connect YouTube");
+    expect(signedOutElsewhere).toContain("Log in with Kick");
+    expect(signedOutElsewhere).not.toContain('data-testid="twitch-scope"');
+  });
+
+  it("keeps Rumble read-only, below the editor", () => {
+    const card = 'data-testid="dashboard-stream-card-rumble"';
+    const rumbleLive = (category: string): ConnectionStatus => ({
+      ...status(),
+      rumble: { state: "live", detail: "", title: "Rumble rumble", category },
+    });
+    const beside = dashboardHtml({ enabledIds: ["twitch", "rumble"], status: rumbleLive("Gaming") });
+    expect(beside).toContain(card);
+    expect(beside).toContain("Rumble rumble");
+    expect(beside).toContain("Gaming");
+    expect(beside).toContain("Rumble is read-only");
+    // The card sits after the editor, not inside one of its forms.
+    expect(beside.indexOf('data-testid="stream-info"')).toBeLessThan(beside.indexOf(card));
+    expect(beside.indexOf('data-testid="stream-panel"')).toBeLessThan(beside.indexOf(card));
+    // Rumble gets no editor of its own.
+    expect(beside).not.toContain('data-platform="rumble"');
+
+    // With Rumble as the only platform the panel still shows: the editor's note, then the card.
+    const alone = dashboardHtml({ enabledIds: ["rumble"], status: rumbleLive("") });
+    expect(alone).toContain(PANEL);
+    expect(alone).toContain('data-testid="stream-info"');
+    expect(alone).toContain("Turn a platform on in Settings to edit its title and category.");
+    expect(alone).toContain(card);
+    expect(alone).toContain("No category set.");
+    expect(alone).not.toContain('data-testid="stream-panel"');
+  });
+
+  it("shows nothing at all while no platform is on, as the compact cards did", () => {
+    const html = dashboardHtml({ enabledIds: [] });
+    expect(html).not.toContain(PANEL);
+    expect(html).not.toContain('data-testid="stream-info"');
+    expect(html).not.toContain("Turn a platform on in Settings");
+  });
+
+  it("stays off when the streamer turned the panel off, and is one focus target otherwise", () => {
+    const html = dashboardHtml({ layout: setDashboardPanelShown(undefined, "stream-info", false) });
+    expect(html).not.toContain(PANEL);
+    expect(html).not.toContain('data-testid="stream-info"');
+    // Every other panel is still there, so hiding this one hides only this one.
+    expect(html).toContain('data-testid="dashboard-events"');
+    // The panel takes the keyboard as a whole when a jump puts it in view.
+    expect(dashboardHtml()).toMatch(/<section class="dash-panel" data-testid="dashboard-stream-info" tabindex="-1">/);
   });
 });
 
@@ -518,54 +654,17 @@ describe("first-run setup guide", () => {
   });
 
   it("lets the setup guide own the dashboard until a platform is connected", () => {
-    const blocked = { enabled: false, reason: "" };
-    const shared = {
-      messages: [],
-      enabledIds: ["twitch"],
-      offerFor: () => ({ delete: blocked, timeout: blocked, ban: blocked, unban: blocked, warn: blocked }),
-      onModerate: () => Promise.resolve(),
-      composer: createElement("p", null, "composer"),
-      youtube: { loggedIn: false, scopes: [] as string[], title: "" },
-      kick: { loggedIn: false, scopes: [] as string[], title: "", categoryId: "", categoryName: "" },
-      onSaveStream: () => Promise.resolve({ stream: null, results: [] }),
-      onSearchCategories: () => Promise.resolve([]),
-      actions: null,
-      onToggleActions: () => undefined,
-      onAlertsChange: () => undefined,
-      onOpenView: () => undefined,
-      layout: undefined,
-      onLayoutChange: () => undefined,
-      modLog: { actions: [], enabled: false, twitchMissingReadScopes: false, youtubeConnected: false },
-      onOpenModLog: () => undefined,
-      obsHealth: null,
-      hypeTrain: null,
-      polls: null,
-      onPollStart: () => Promise.resolve(),
-      onPollEnd: () => Promise.resolve(),
-      onPollCancel: () => Promise.resolve(),
-      onPollAnnounce: () => Promise.resolve(),
-    };
-    const first = renderToStaticMarkup(createElement(DashboardView, {
-      ...shared,
-      status: status({ twitch: { state: "offline", detail: "" } }),
-      auth: AUTH_OUT,
-      eventAlerts: defaultAlertsFile(),
-      stream: null,
-    }));
+    const first = dashboardHtml({ auth: AUTH_OUT, stream: null });
     expect(first).toContain("first stream ready");
     expect(first).not.toContain("Quick poll");
     expect(first).not.toContain("All alerts");
     expect(first).not.toContain("Edit layout");
     expect(first).not.toContain("Before you go live");
     expect(first).toContain("composer");
+    // The Stream info panel is a panel like the others: the guide keeps it off the page too.
+    expect(first).not.toContain(PANEL);
 
-    const desk = renderToStaticMarkup(createElement(DashboardView, {
-      ...shared,
-      status: status({ twitch: { state: "offline", detail: "Chat is connected." } }),
-      auth: AUTH_IN,
-      eventAlerts: defaultAlertsFile(),
-      stream: null,
-    }));
+    const desk = dashboardHtml({ status: status({ twitch: { state: "offline", detail: "Chat is connected." } }), stream: null });
     expect(desk).not.toContain("first stream ready");
     expect(desk).toContain("Quick poll");
     expect(desk).toContain("All alerts");
@@ -573,6 +672,20 @@ describe("first-run setup guide", () => {
     expect(desk).toContain("Not live");
     expect(desk).not.toContain(">offline<");
     expect(desk.indexOf("Send test alert")).toBeLessThan(desk.indexOf("check-list"));
+  });
+
+  it("sends the guide's sign-in and title steps to Stream info on the dashboard, not to a page of its own", () => {
+    const untouched = dashboardSetup({
+      status: status(),
+      auth: AUTH_OUT,
+      enabledIds: ["twitch"],
+      bot: null,
+      enabledAlertCount: 0,
+      titles: [""],
+    });
+    expect(untouched.steps.find((step) => step.id === "connect")?.view).toBe("dashboard");
+    expect(untouched.steps.find((step) => step.id === "title")?.view).toBe("dashboard");
+    expect(untouched.steps.map((step) => step.view)).not.toContain("stream");
   });
 });
 

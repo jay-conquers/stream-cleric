@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { QuickPollPanel } from "../src/renderer/components/QuickPollPanel";
-import { StreamInfoCards } from "../src/renderer/components/StreamInfoCards";
+import { StreamInfoView } from "../src/renderer/components/StreamInfoView";
 import type { PollScreen } from "../src/shared/polls";
 import type { AuthState, StreamInfo } from "../src/shared/types";
 
@@ -43,15 +43,20 @@ describe("dashboard stream info editor drafts (01-L1)", () => {
     host = null;
   });
 
-  function cards(title: string) {
-    return createElement(StreamInfoCards, {
-      enabledIds: ["twitch"],
+  /** The dashboard's Stream info panel: the full editor, embedded, with Twitch on and signed in. */
+  function editor(title: string) {
+    return createElement(StreamInfoView, {
+      embedded: true,
       auth: AUTH_IN,
       stream: stream(title),
+      chatChannel: "examplechannel",
+      enabledIds: ["twitch"],
       youtube: { loggedIn: false, scopes: [], title: "" },
       kick: { loggedIn: false, scopes: [], title: "", categoryId: "", categoryName: "" },
       onSave: () => Promise.resolve({ results: [], stream: null }),
       onSearch: () => Promise.resolve([]),
+      onLogin: () => undefined,
+      onOpenSettings: () => undefined,
     });
   }
 
@@ -60,17 +65,14 @@ describe("dashboard stream info editor drafts (01-L1)", () => {
     document.body.append(host);
     root = createRoot(host);
     await act(async () => {
-      root?.render(cards(title));
+      root?.render(editor(title));
     });
     return host;
   }
 
+  /** The editor is always open in the panel, so the draft is the Twitch title field. */
   async function openEditor(page: HTMLDivElement): Promise<HTMLTextAreaElement> {
-    const edit = [...page.querySelectorAll("button")].find((button) => button.textContent === "Edit");
-    await act(async () => {
-      edit?.click();
-    });
-    const area = page.querySelector("textarea");
+    const area = page.querySelector<HTMLTextAreaElement>('textarea[data-testid="stream-title"]');
     if (!area) throw new Error("editor did not open");
     return area;
   }
@@ -83,16 +85,17 @@ describe("dashboard stream info editor drafts (01-L1)", () => {
     });
     // The periodic refresh lands with a different saved title.
     await act(async () => {
-      root?.render(cards("Changed elsewhere"));
+      root?.render(editor("Changed elsewhere"));
     });
     expect(page.querySelector("textarea")?.value).toBe("Typed but unsaved");
   });
 
   it("re-seeds a clean editor when the saved stream info changes", async () => {
     const page = await render("Original title");
+    expect(page.querySelector("textarea")?.value).toBe("Original title");
     await openEditor(page);
     await act(async () => {
-      root?.render(cards("Changed elsewhere"));
+      root?.render(editor("Changed elsewhere"));
     });
     expect(page.querySelector("textarea")?.value).toBe("Changed elsewhere");
   });

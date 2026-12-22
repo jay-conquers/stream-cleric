@@ -24,7 +24,6 @@ import { EventsView } from "./components/EventsView";
 import { plainIpcError } from "../shared/ipc-error";
 import { SettingsView } from "./components/SettingsView";
 import { DeskProvider } from "./components/DeskContext";
-import { StreamInfoView } from "./components/StreamInfoView";
 import { TtsView } from "./components/TtsView";
 import { AskView } from "./components/AskView";
 import { allowAskLeave } from "./ask-leave";
@@ -104,6 +103,9 @@ export function App() {
   const [setupError, setSetupError] = useState<string | null>(null);
   const [focusSetupStep, setFocusSetupStep] = useState(false);
   const clearSetupFocus = useCallback(() => setFocusSetupStep(false), []);
+  /** Raised by a jump to Stream info; the dashboard puts its panel in view, then clears it. */
+  const [focusStreamInfo, setFocusStreamInfo] = useState(false);
+  const clearStreamInfoFocus = useCallback(() => setFocusStreamInfo(false), []);
   const [version, setVersion] = useState("");
   const [updateScreen, setUpdateScreen] = useState<UpdateScreen | null>(null);
   const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | null>(null);
@@ -316,7 +318,7 @@ export function App() {
 
   useEffect(() => {
     const bridge = api();
-    if (!ready || (view !== "stream" && view !== "dashboard") || !bridge) return;
+    if (!ready || view !== "dashboard" || !bridge) return;
     const kickOnNow = platformKey.split(",").includes("kick");
     let cancel = false;
     void bridge.youtubeDeskState().then((desk) => {
@@ -520,6 +522,15 @@ export function App() {
   function openEvents(pane: EventsPane): void {
     setEventsPane(pane);
     openView("events");
+  }
+
+  /**
+   * Stream info is a panel on the dashboard. A jump to it from anywhere in the
+   * desk opens the dashboard and asks it to put the panel in view.
+   */
+  function openStreamInfo(): void {
+    openView("dashboard");
+    setFocusStreamInfo(true);
   }
 
   function openBot(pane: BotPane, anchor?: string): void {
@@ -887,38 +898,6 @@ export function App() {
             canManage: twitchOn && canManageBlockedTerms(auth.scopes),
           }}
         />
-      ) : shownView === "stream" ? (
-        <StreamInfoView
-          auth={auth}
-          stream={stream}
-          chatChannel={shownChannel}
-          enabledIds={enabledIds}
-          youtube={youtubeStreamCtx}
-          kick={kickStreamCtx}
-          onSearch={searchCategories}
-          onSave={saveStreamInfo}
-          onLogin={() => void loginFlow()}
-          onOpenSettings={() => openSettingsField("platforms", "settings-client-id")}
-          onOpenExternal={(url) => void api()?.openExternal(url)}
-          onYoutubeLogin={() => {
-            void (async () => {
-              try {
-                const desk = await api()!.youtubeConnect();
-                setYoutubeDesk(desk);
-                if (desk.login?.verificationUri) await openExternal(desk.login.verificationUri);
-              } catch (err) {
-                noteYoutubeConnectError(err);
-              }
-            })();
-          }}
-          onKickLogin={() => {
-            void (async () => {
-              const desk = await api()!.kickConnect();
-              setKickDesk(desk);
-              setKickPreview(await api()!.kickStream());
-            })();
-          }}
-        />
       ) : shownView === "events" ? (
         <EventsView
           pane={eventsPane}
@@ -997,6 +976,31 @@ export function App() {
           kick={kickStreamCtx}
           onSaveStream={saveStreamInfo}
           onSearchCategories={searchCategories}
+          chatChannel={shownChannel}
+          onStreamLogin={() => void loginFlow()}
+          onStreamOpenSettings={() => openSettingsField("platforms", "settings-client-id")}
+          onOpenExternal={(url) => void api()?.openExternal(url)}
+          onYoutubeLogin={() => {
+            void (async () => {
+              try {
+                const desk = await api()!.youtubeConnect();
+                setYoutubeDesk(desk);
+                if (desk.login?.verificationUri) await openExternal(desk.login.verificationUri);
+              } catch (err) {
+                noteYoutubeConnectError(err);
+              }
+            })();
+          }}
+          onKickLogin={() => {
+            void (async () => {
+              const desk = await api()!.kickConnect();
+              setKickDesk(desk);
+              setKickPreview(await api()!.kickStream());
+            })();
+          }}
+          onOpenStreamInfo={openStreamInfo}
+          focusStreamInfo={focusStreamInfo}
+          onStreamInfoFocusHandled={clearStreamInfoFocus}
           actions={actions}
           onToggleActions={toggleActions}
           onAlertsChange={setEventAlerts}

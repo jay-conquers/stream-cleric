@@ -459,7 +459,11 @@ export interface SetupStep {
   label: string;
   detail: string;
   done: boolean;
-  /** The desk page where this step gets done. */
+  /**
+   * The desk page where this step gets done. `dashboard` is this dashboard's
+   * Stream info panel, which holds the sign-in buttons and the title; the
+   * guide is on the dashboard already, so Open brings that panel into view.
+   */
   view: DeskView;
 }
 
@@ -511,7 +515,7 @@ export function dashboardSetup(input: {
       label: "Sign in and connect a platform",
       detail: "Chat, events and viewers all come from the platforms you connect.",
       done: anyConnected,
-      view: "stream",
+      view: "dashboard",
     },
     {
       id: "bot",
@@ -532,7 +536,7 @@ export function dashboardSetup(input: {
       label: "Set your stream title",
       detail: "Say what tonight is, on every channel you stream to.",
       done: titles.some((title) => title.trim().length > 0),
-      view: "stream",
+      view: "dashboard",
     },
   ];
   return { steps, show: !anyConnected };
