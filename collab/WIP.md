@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Muse | docs/readme-0.37.2 | README.md | README refresh for v0.37.2: Highlights + Rumble sections, version/download links, top-bar description | 2026-12-22 |

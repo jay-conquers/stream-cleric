@@ -1,19 +1,19 @@
 # Stream Cleric
 
-Stream Cleric is a free, open-source desktop app for Twitch, YouTube, and Kick. One window covers multi-platform chat and mod tools, a chat bot, channel-point alerts, and OBS browser-source overlays. The bot can also run headless on a server you control.
+Stream Cleric is a free, open-source desktop app for Twitch, YouTube, and Kick, with read-only Rumble chat. One window covers multi-platform chat and mod tools, a chat bot, channel-point alerts, OBS browser-source overlays, and a highlights builder that turns a stream recording into a reel. The bot can also run headless on a server you control.
 
 Kick chat arrives through a relay you run. Hosted Kick is not available yet.
 
 ## Downloads
 
-[v0.36.0](https://github.com/jay-conquers/stream-cleric/releases/tag/v0.36.0) is the current public release. Installers are named `StreamCleric-<version>`.
+[v0.37.2](https://github.com/jay-conquers/stream-cleric/releases/tag/v0.37.2) is the current public release. Installers are named `StreamCleric-<version>`.
 
 | Platform | File |
 |---|---|
 | Linux x64 | [StreamCleric-0.37.2.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.37.2/StreamCleric-0.37.2.AppImage) |
-| Windows x64 (NSIS) | [StreamCleric-0.36.0-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.36.0/StreamCleric-0.36.0-win-x64.exe) |
-| macOS Apple Silicon (arm64) | [StreamCleric-0.36.0-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.36.0/StreamCleric-0.36.0-mac-arm64.dmg) |
-| Checksums | [SHA256SUMS.txt](https://github.com/jay-conquers/stream-cleric/releases/download/v0.36.0/SHA256SUMS.txt) |
+| Windows x64 (NSIS) | [StreamCleric-0.37.2-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.37.2/StreamCleric-0.37.2-win-x64.exe) |
+| macOS Apple Silicon (arm64) | [StreamCleric-0.37.2-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.37.2/StreamCleric-0.37.2-mac-arm64.dmg) |
+| Checksums | [SHA256SUMS.txt](https://github.com/jay-conquers/stream-cleric/releases/download/v0.37.2/SHA256SUMS.txt) |
 
 macOS is Apple Silicon only. An Intel Mac build is not produced.
 
@@ -31,13 +31,14 @@ sha256sum -c SHA256SUMS.txt       # Linux
 shasum -a 256 -c SHA256SUMS.txt   # macOS
 ```
 
-On Windows, `Get-FileHash .\StreamCleric-0.33.4-win-x64.exe -Algorithm SHA256` should match that file's line. Letter case does not matter.
+On Windows, `Get-FileHash .\StreamCleric-0.37.2-win-x64.exe -Algorithm SHA256` should match that file's line. Letter case does not matter.
 
-On Linux, `chmod +x StreamCleric-0.33.4.AppImage` and run it. If FUSE 2 is missing, install `fuse2`, or start with `APPIMAGE_EXTRACT_AND_RUN=1`.
+On Linux, `chmod +x StreamCleric-0.37.2.AppImage` and run it. If FUSE 2 is missing, install `fuse2`, or start with `APPIMAGE_EXTRACT_AND_RUN=1`.
 
 ## Features
 
 - **Chat and mod tools** for Twitch, YouTube, and Kick. Click or right-click a message to delete, time out, ban, or unban. A private mod log stays in Stream Cleric. The Safety rail beside Chat holds it, next to Shield mode and the unban queue. Settings does not have a separate switch. It is never posted to chat or drawn on an overlay. Viewer counts sit on each platform's status. Subs, raids, cheers, follows, and YouTube Super Chats can show in the column. Each kind has a switch and defaults to on.
+- **Rumble** chat joins the same chat column, read-only. Rumble's official API offers no chat posting or moderation, so Rumble messages appear in chat, on the Dashboard's Rumble card, and in live values for overlays and actions — and that is all they do. The bot never posts to Rumble.
 - **Emotes** from Twitch, YouTube, and Kick. BetterTTV, FrankerFaceZ, and 7TV are on by default for Twitch and YouTube, each with its own switch. They are not applied to Kick.
 - **Message sound** for new viewer messages, under Settings → Chat. **Play a sound for new messages** stays off until you turn it on. It plays while the window is in the background, and skips your own messages, the bot, duplicates, and chat history. Pick **System default** or another output, then **Refresh devices** and **Test sound**. An unplugged device falls back to the system default. Use an output OBS does not capture. The sound stays in the app. Overlay has one volume mixer for Chat beep, Alerts, Speech, and Sound timers. Those four play through the one `/overlay` browser source. A reward and an action still have their own level.
 - **Bot** is one page: Commands, then Automation. Commands holds custom commands, quotes, and chat hooks, and lists the other chat commands. Automation holds timers and shoutouts. Moderation — one blocked-word list, with a switch for Bot, Speech, and Ask, plus the other chat filters, bot activity, and the private mod log — lives in Chat → Safety. Built-ins include `!followage`, `!accountage`, `!so`, `!quote`, and `!cmds`. Thank-you lines for follows, subs, gifts, cheers, raids, and redeems are on Events → Alerts. Each command, timer, and the filter set can target Twitch, YouTube, Kick, or a combination. A command with no platform target runs on Twitch. A timer can run live, offline, or both. Who posts is on Settings → Accounts & connections. Kick posts as the account you signed in with. The bot runs inside the app or as its own process.
@@ -45,6 +46,7 @@ On Linux, `chmod +x StreamCleric-0.33.4.AppImage` and run it. If FUSE 2 is missi
 - **Overlay layout.** The Overlay page, under On stream, can turn the layout editor on for that same `/overlay` source. It does not add a second browser source. The address, the volume mixer, scene switching, widgets, preview tests, and packages are on that page.
 - **Voice** is under On stream, with two tabs: Speech and Ask. The Speech tab is the speech page. Built-in speech uses Piper in the app. External service is the other mode. The page shows the voice, speed, and Send a test line. More voice holds the extra sliders, and Character voices (experimental). That download is optional: about 400 MB for CPU, and up to about 4 GB for a graphics-card engine. Stream Cleric does not download character voices. Queue and shortcuts, Card, and Thank-yous are their own disclosures. Use an external service only when you want that instead.
 - **Ask** is the Voice area's second tab. Viewers type `!ask`, a character name, and a question: `!ask jeeves What are you doing today?` If they leave the name off, the first character in the list answers. `!ask` on its own lists the names. Each character has its own prompt and its own voice. A queued answer keeps the voice it was given. Add a character asks for a name, how they talk, and a voice, then Done saves. Everything else is under More for this character. Memory is off until you turn it on.
+- **Highlights** turns a stream recording into a reel. Point it at the folder your recordings are in and pick a recording. It transcribes the recording on your own machine, scans the audio along with the chat and alert signals the app saved while you streamed, and offers the moments worth cutting. You approve the picks and the order; cuts land on sentence boundaries, and the clips and the reel render at the recording's own resolution. Highlights uploads nothing. It works with no model connected. If you connect one under Advanced — Model help, using the same connection Ask uses and your own key, it can propose picks by meaning instead of volume alone and draft titles for the reel. Selection and titling can each use a different model.
 - **Stream info** (a panel on the Dashboard) edits the title on every platform that is on. Twitch and Kick also edit the category. YouTube has no game field, so the game title stays in YouTube Studio. A **YouTube Studio** button beside the title opens the current livestream, the channel's livestreaming page, or Studio home. **Use the same title everywhere** can apply a title to every enabled platform. A failure on one platform does not stop the others.
 - **Actions.** Off until you turn on **Run actions** at the top of Events. A follow, subscription, cheer, raid, channel-point redeem, YouTube paid chat, chat command, or tip can post through the bot, play on the alert overlay, or call an address you choose. Ko-fi and Fourthwall tips use the relay you already run. Their tokens stay on the relay. Custom actions are a page inside Events, next to Alerts and Channel points.
 - **Bot commands.** A saved command has Edit beside Delete. Edit opens the same form, and Save command writes that command. Built-in commands stay listed under the list.
@@ -53,7 +55,7 @@ On Linux, `chmod +x StreamCleric-0.33.4.AppImage` and run it. If FUSE 2 is missi
 
 A new install asks which platforms you use. Twitch starts checked. YouTube and Kick stay off until you select them. Turning Kick on waits until you tick **I understand**. If Twitch is on and there is no client ID yet, the next card is Set up Twitch. It lists the developer-console steps and asks you to paste the client ID. Skip for now leaves that for Settings. Stream Cleric never asks for a Twitch client secret on that card.
 
-The top bar is Chat, On stream, and Bot. Settings is the gear. Chat opens the live chat and stays highlighted while that view is open. Escape returns to Chat. On stream opens a second row: Alerts & sounds, Overlay, and Voice. Voice holds the Speech and Ask tabs, one shared voice catalogue, and one character-voice setup. Clicking On stream opens the last page used there. With none saved, it opens Overlay. Alerts & sounds holds Alerts, Channel points, Custom actions, and Sound timers, with filter chips to show one group at a time. Channel points stays off that page while Twitch is off. Panels cannot be hidden; one tied to a platform leaves the bar only while that platform is off.
+The top bar is Dashboard, Chat, On stream, Highlights, and Bot. Settings is the gear. Chat opens the live chat and stays highlighted while that view is open. Escape returns to Chat. On stream opens a second row: Alerts & sounds, Overlay, and Voice. Voice holds the Speech and Ask tabs, one shared voice catalogue, and one character-voice setup. Clicking On stream opens the last page used there. With none saved, it opens Overlay. Alerts & sounds holds Alerts, Channel points, Custom actions, and Sound timers, with filter chips to show one group at a time. Channel points stays off that page while Twitch is off. Panels cannot be hidden; one tied to a platform leaves the bar only while that platform is off.
 
 Settings lists Accounts & connections, Chat, App, and Integrations. Account fields, the chat channel, the YouTube channel, the Kick relay address, and the overlay port save when you leave the field, press Enter, change section, leave Settings, or close the window. A Saved note appears under the section list. There is no Save settings button. Save bot connection, Save Google client, Save relay secret, Save Kick app, and Save OBS connection stay as their own buttons, because each stores a secret or a connection.
 
@@ -118,6 +120,10 @@ Kick events are webhooks, so they need a public HTTPS address. The Docker relay,
 The relay address and secret are on Settings → Accounts & connections → Tips relay. Kick does not have to be on. Leaving the address saves it. **Save relay secret** stores the secret only. Ko-fi and Fourthwall use that same relay. With Kick on, the Kick card does not repeat those fields. The Kick app is on the Kick card: paste the client ID and secret, then **Save Kick app**, then **Log in**. The login includes `channel:write`, which Channel uses for the Kick title and category. That call does not use the relay.
 
 Once connected you can read chat, send as the signed-in account, and delete, time out, ban, or unban. A Kick timeout is 1 minute to 7 days, in whole minutes. Kick does not include channel-point redeems, a separate bot account, `!followage`, `!accountage`, `!so`, a viewer list beyond people who spoke this session, or follows, subscriptions, gifted subscriptions, and Kicks gifts in the chat column. Turning Kick off stops its connections and leaves the login saved.
+
+### Rumble
+
+Turn Rumble on in Settings and paste the keyed chat URL Rumble provides for your channel into the Rumble card. Stream Cleric reads the chat from Rumble's official API. There is no Rumble sign-in, and support is read-only by design: the official API has no chat posting or moderation to connect to.
 
 ### OBS overlays
 
@@ -231,7 +237,7 @@ npm run build:win
 npm run build:mac
 ```
 
-`npm run lint` checks the TypeScript, React, and Electron sources for problems typecheck does not catch. `npm run build:appimage` writes `release/StreamCleric-0.36.0.AppImage` on Linux. `npm run build:win` packages the unsigned x64 NSIS installer on Windows. `npm run build:mac` packages the unsigned Apple Silicon DMG on macOS. `npm run dev` starts Vite and Electron from source. Tests do not contact Twitch, YouTube, or Kick.
+`npm run lint` checks the TypeScript, React, and Electron sources for problems typecheck does not catch. `npm run build:appimage` writes `release/StreamCleric-0.37.2.AppImage` on Linux. `npm run build:win` packages the unsigned x64 NSIS installer on Windows. `npm run build:mac` packages the unsigned Apple Silicon DMG on macOS. `npm run dev` starts Vite and Electron from source. Tests do not contact Twitch, YouTube, Kick, or Rumble.
 
 After an AppImage build, `./scripts/install-local.sh` copies it to `~/Applications/StreamCleric.AppImage` and writes `stream-cleric.desktop`.
 
