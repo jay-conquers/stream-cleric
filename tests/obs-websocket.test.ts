@@ -292,6 +292,62 @@ describe("obs-websocket protocol", () => {
     client.stop();
   });
 
+  it("surfaces a stopped recording's outputPath, and null when OBS names none", () => {
+    const starts: number[] = [];
+    const stopped: Array<string | null> = [];
+    const sockets: FakeSocket[] = [];
+    const client = new ObsClient({
+      load: () => ({ host: "127.0.0.1", port: 4455, password: "", connect: true, allowRemote: false }),
+      open: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+      onProgram: () => undefined,
+      onScenes: () => undefined,
+      onStudio: () => undefined,
+      onConnection: () => undefined,
+      onNotice: () => undefined,
+      onRename: () => undefined,
+      onRecordStarted: () => starts.push(1),
+      onRecordStopped: (outputPath) => stopped.push(outputPath),
+    });
+    client.start();
+    const socket = sockets[0];
+    if (!socket) throw new Error("missing socket");
+    socket.receive({ op: 0, d: { rpcVersion: 1 } });
+    socket.receive({ op: 2, d: { negotiatedRpcVersion: 1 } });
+    socket.receive({
+      op: 4,
+      d: { eventType: "RecordStateChanged", eventData: { outputActive: true, outputState: "OBS_WEBSOCKET_OUTPUT_STARTED" } },
+    });
+    expect(starts).toHaveLength(1);
+    socket.receive({
+      op: 4,
+      d: { eventType: "RecordStateChanged", eventData: { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPING" } },
+    });
+    expect(stopped).toEqual([]);
+    socket.receive({
+      op: 4,
+      d: {
+        eventType: "RecordStateChanged",
+        eventData: { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED", outputPath: "/tmp/capture.mkv" },
+      },
+    });
+    expect(stopped).toEqual(["/tmp/capture.mkv"]);
+    socket.receive({
+      op: 4,
+      d: { eventType: "RecordStateChanged", eventData: { outputActive: true, outputState: "OBS_WEBSOCKET_OUTPUT_STARTED" } },
+    });
+    expect(starts).toHaveLength(2);
+    socket.receive({
+      op: 4,
+      d: { eventType: "RecordStateChanged", eventData: { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED" } },
+    });
+    expect(stopped).toEqual(["/tmp/capture.mkv", null]);
+    client.stop();
+  });
+
   it("does not open a socket until Connect is on, and a rejected password does not rewrite the layout", () => {
     const dir = tempDir("cleric-obs-reject-");
     fs.writeFileSync(path.join(dir, "overlay-layout.json"), "{\"version\":1,\"keep\":true}\n");

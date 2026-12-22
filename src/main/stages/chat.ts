@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ServerResponse } from "node:http";
 import type { ChatOverlayFile } from "../../shared/chat-overlay";
+import { MAX_CHAT_MESSAGES } from "../../shared/defaults";
 import { filterEnabled } from "../../shared/platform/selection";
 import {
   chatBoxRect,
@@ -48,6 +49,7 @@ import { TtsClient } from "../tts/client";
 import { BuiltinSpeech, type CharacterVoiceOutcome, type CharacterVoiceRequest } from "../tts/builtin";
 import { describeAlertOverlay } from "../../shared/alert-overlay";
 import { EventAlerts } from "../event-alerts";
+import { SessionSignalsRecorder, signalFromStreamEvent } from "../highlights/recorder";
 import { PresentationLock } from "../../shared/presentation-lock";
 import type { AskClip } from "../ask-service";
 import { fontCatalogBody, FontLibrary, serveInstalledFont } from "../font-library";
@@ -102,6 +104,11 @@ export class ChatOverlayEngine {
   private recent: StreamEvent[] = [];
   private goalChain: Promise<void> = Promise.resolve();
   private readonly widgetTimers = new Map<string, { elapsedMs: number; running: boolean; at: number }>();
+  private readonly signals: SessionSignalsRecorder;
+  private signalsChat: (() => void) | null = null;
+  private signalsEvents: (() => void) | null = null;
+  /** The bus re-notifies on replace; a replaced line is not a second chat message. */
+  private readonly signalChatIds = new Set<string>();
   private obs: ObsClient | null = null;
   private obsScenes: ObsSceneInfo[] = [];
   private obsStudio = false;
@@ -178,6 +185,12 @@ export class ChatOverlayEngine {
       say: (platform, text) => {
         ctx.host.bot?.service.postEventThank(platform, text);
       },
+      log: ctx.log,
+    });
+    // The live signals writer sits where chat, alerts, and OBS are all
+    // reachable. Its file lives beside the other highlights state.
+    this.signals = new SessionSignalsRecorder({
+      configDir: path.dirname(ctx.settings.file),
       log: ctx.log,
     });
     this.layouts = new OverlayLayouts({
@@ -371,6 +384,20 @@ export class ChatOverlayEngine {
         this.pushWidgetChat(username ?? "");
       },
     });
+    this.signalsChat = this.ctx.chat.subscribe({
+      // Receipt time in the main process is the bucket time. The bus dedupes
+      // pushes; the id guard also skips its replace re-notification.
+      onMessage: (message) => {
+        if (this.signalChatIds.has(message.id)) return;
+        this.signalChatIds.add(message.id);
+        if (this.signalChatIds.size > MAX_CHAT_MESSAGES) {
+          const oldest = this.signalChatIds.values().next().value;
+          if (oldest) this.signalChatIds.delete(oldest);
+        }
+        this.signals.noteChatMessage(this.signals.now());
+      },
+    });
+    this.signalsEvents = this.eventAlerts.subscribe((event) => this.noteSignalEvent(event));
     this.ctx.log.info("chat overlay ready", { hash: this.page.hash });
     this.voices.start();
     this.applyShortcuts();
@@ -396,6 +423,8 @@ export class ChatOverlayEngine {
         this.publishObs();
       },
       onOutput: (output) => this.ctx.noteObsOutput?.(output),
+      onRecordStarted: () => this.startSignals(),
+      onRecordStopped: (outputPath) => this.stopSignals(outputPath),
       onStreamHealth: (sample) => this.ctx.noteObsStreamHealth?.(sample),
       onNotice: (notice) => {
         this.obsNotice = notice;
@@ -416,6 +445,12 @@ export class ChatOverlayEngine {
     this.timer = null;
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.signalsChat?.();
+    this.signalsChat = null;
+    this.signalChatIds.clear();
+    this.signalsEvents?.();
+    this.signalsEvents = null;
+    this.signals.dispose();
     this.removeOpen?.();
     this.removeClose?.();
     this.removeText?.();
@@ -738,6 +773,26 @@ export class ChatOverlayEngine {
     }
     this.widgetTimers.set(widgetId, next);
     this.ctx.server.sendLayout({ type: "timers", rows: this.timerRows() }, "all");
+  }
+
+  /** A recording is on. A reconnect is still the same recording, so it does not reset the session. */
+  private startSignals(): void {
+    if (this.signals.isRecording()) return;
+    this.signals.startSession(this.signals.now());
+  }
+
+  private stopSignals(outputPath: string | null): void {
+    void this.signals.stopSession(outputPath);
+  }
+
+  /** One accepted StreamEvent for the live signals file. It never reaches the alert path's failure mode. */
+  private noteSignalEvent(event: StreamEvent): void {
+    try {
+      const signal = signalFromStreamEvent(event);
+      if (signal) this.signals.noteEvent(event.at, signal.kind, signal.magnitude);
+    } catch {
+      // Signals are an enhancement; recording, chat, and alerts continue.
+    }
   }
 
   /** Scrubbed stream events for the event list, goals, and uptime. Nothing is written as a log. */
