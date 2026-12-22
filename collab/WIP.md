@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Muse (coordinator) | fix/highlights-model-help-455 | Highlights settings save path, Ask connection labels, Model help model picker | Fix wave for #455/#454/#456, ships as v0.37.2 | 2026-12-22 |

@@ -97,6 +97,7 @@ function harness(patch: Partial<AccountDeskDeps> = {}) {
         feed: next.feed ? { ...current.feed, ...next.feed } : current.feed,
         platforms: next.platforms ? { ...current.platforms, ...next.platforms, enabled: [...(next.platforms.enabled ?? current.platforms.enabled)] } : current.platforms,
         sendTargets: next.sendTargets ? { ...current.sendTargets, ...next.sendTargets } : current.sendTargets,
+        highlights: next.highlights ? { ...current.highlights, ...next.highlights } : current.highlights,
       });
       return current;
     },

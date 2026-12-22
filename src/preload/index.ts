@@ -261,6 +261,7 @@ const api: StreamClericApi = {
   highlightsSelection: (runId) => invoke("app:highlights-selection-get", runId),
   highlightsSaveSelection: (runId, input) => invoke("app:highlights-selection-set", runId, input),
   highlightsConnections: () => invoke("app:highlights-connections"),
+  highlightsModels: (connectionId) => invoke("app:highlights-models", connectionId),
   highlightsProposal: (runId) => invoke("app:highlights-proposal", runId),
   highlightsProposeSelection: (runId) => invoke("app:highlights-propose-selection", runId),
   highlightsDraftTitles: (runId) => invoke("app:highlights-draft-titles", runId),

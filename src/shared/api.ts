@@ -36,7 +36,7 @@ import type { McpAuditView, McpGrants, McpOptOut, McpPublicState } from "./mcp";
 import type { AskProfile } from "./ask-ai";
 import type { AskImportView, AskScreen } from "./ask-desk";
 import type { PollDraft, PollScreen } from "./polls";
-import type { HighlightsConnectionSummary, HighlightsSettings, HighlightsRunView, HighlightsSourceListing } from "./highlights";
+import type { HighlightsConnectionSummary, HighlightsPatch, HighlightsRunView, HighlightsSourceListing } from "./highlights";
 import type { HighlightsCandidatesView } from "./highlights-candidates";
 import type { HighlightPick, HighlightsSelection } from "./highlights-selection";
 import type { HighlightsProposal, ProposeSelectionResult } from "./highlights-proposal";
@@ -64,7 +64,7 @@ export interface SettingsPatch {
   chatAlert?: ChatAlertSettings;
   platforms?: PlatformSelection;
   dashboardLayout?: DashboardLayoutSettings;
-  highlights?: HighlightsSettings;
+  highlights?: HighlightsPatch;
   nav?: DeskNav;
   appearance?: Appearance;
   optionalCounts?: OptionalCountSettings;
@@ -417,6 +417,12 @@ export interface StreamClericApi {
   highlightsSaveSelection(runId: string, input: { picks: HighlightPick[] }): Promise<HighlightsSelection>;
   /** Usable Ask connections, as summaries. No key or endpoint ever reaches the window. */
   highlightsConnections(): Promise<HighlightsConnectionSummary[]>;
+  /**
+   * The model IDs a connection's provider offers, for the Model field's
+   * suggestions. Empty while the provider has not answered and when it did
+   * not; never an error. No key or endpoint ever reaches the window.
+   */
+  highlightsModels(connectionId: string): Promise<string[]>;
   /** The model drafts saved on the run. A missing file is an empty proposal. */
   highlightsProposal(runId: string): Promise<HighlightsProposal>;
   /** Ask the model to propose the starting picks from the run's shortlist. */

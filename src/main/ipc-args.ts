@@ -22,6 +22,10 @@ export function asSettingsPatch(value: unknown): SettingsPatch {
     patch.dashboardLayout = row.dashboardLayout as SettingsPatch["dashboardLayout"];
   }
   if (row.nav && typeof row.nav === "object" && !Array.isArray(row.nav)) patch.nav = row.nav as SettingsPatch["nav"];
+  // The Highlights page saves through this key alone; the store merges it field by field.
+  if (row.highlights && typeof row.highlights === "object" && !Array.isArray(row.highlights)) {
+    patch.highlights = row.highlights as SettingsPatch["highlights"];
+  }
   if (row.appearance === "dark" || row.appearance === "light" || row.appearance === "system") {
     patch.appearance = appearanceFrom(row.appearance);
   }

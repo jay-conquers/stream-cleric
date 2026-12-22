@@ -704,6 +704,25 @@ export function chatCompletionUrl(profile: AskProfile): string {
   return profile.baseUrl.trim();
 }
 
+/** The provider a named preset stands for, named as the Ask screen's Preset menu names it. A custom preset names none. */
+const PRESET_PROVIDERS: Partial<Record<AskPreset, string>> = { xai: "xAI" };
+
+/**
+ * The name another feature gives the provider a profile talks to: the
+ * provider a named preset stands for, else the host of the base URL
+ * `chatCompletionUrl` resolves, else an empty string. A summary learns the
+ * host and nothing else of the endpoint (#454).
+ */
+export function askProviderLabel(profile: AskProfile): string {
+  const provider = PRESET_PROVIDERS[profile.preset];
+  if (provider) return provider;
+  try {
+    return new URL(chatCompletionUrl(profile)).host;
+  } catch {
+    return "";
+  }
+}
+
 /** Chat completions body. The viewer text is the user turn. There is no tools field. */
 export function chatCompletionBody(
   profile: AskProfile,

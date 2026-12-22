@@ -30,7 +30,7 @@ import { SafetyRail, type SafetySection } from "./components/SafetyRail";
 import { brand } from "../shared/brand";
 import { moderationOffer, youtubeModLogConnected, type DeskModerationAction } from "../shared/moderation";
 import type { DashboardLayoutSettings } from "../shared/dashboard";
-import type { HighlightsSettings } from "../shared/highlights";
+import type { HighlightsPatch } from "../shared/highlights";
 import type { ObsStreamHealth } from "../shared/obs-connection";
 import type { HypeTrainView } from "../shared/hype-train";
 import { canManageUnbanRequests, type UnbanRequest } from "../shared/unban-requests";
@@ -408,11 +408,17 @@ export function App() {
     });
   }
 
-  async function saveHighlightsSettings(next: HighlightsSettings): Promise<void> {
+  /**
+   * A Highlights control saves the field it changed (`HighlightsPatch`), not
+   * the whole block. The patch names only that field, so a save built before
+   * another one landed cannot carry that field's older value back and undo
+   * it (#455); the store merges whatever fields arrive.
+   */
+  async function saveHighlightsSettings(patch: HighlightsPatch): Promise<void> {
     const previous = settings?.highlights;
     await saveSettingsSlice({
-      patch: { highlights: next },
-      apply: (current) => ({ ...current, highlights: next }),
+      patch: { highlights: patch },
+      apply: (current) => ({ ...current, highlights: { ...current.highlights, ...patch } }),
       restore: previous ? (current) => ({ ...current, highlights: previous }) : undefined,
       errorText: "Could not save the highlights settings.",
     });

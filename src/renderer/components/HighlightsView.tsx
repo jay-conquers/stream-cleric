@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HighlightsConnectionSummary, HighlightsModelLink, HighlightsRunView, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing } from "../../shared/highlights";
+import type { HighlightsConnectionSummary, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing } from "../../shared/highlights";
 import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS } from "../../shared/highlights";
 import {
   candidateBadges,
@@ -87,7 +87,6 @@ function ModelLinkField({
   which,
   link,
   connections,
-  highlights,
   onSave,
   onError,
 }: {
@@ -96,21 +95,36 @@ function ModelLinkField({
   which: "selectionModel" | "titlingModel";
   link: HighlightsModelLink;
   connections: readonly HighlightsConnectionSummary[];
-  highlights: HighlightsSettings;
-  onSave: (next: HighlightsSettings) => Promise<void>;
+  onSave: (patch: HighlightsPatch) => Promise<void>;
   onError: (message: string) => void;
 }) {
   const [connectionId, setConnectionId] = useState(link.connectionId);
   const [model, setModel] = useState(link.model);
+  // The provider's model IDs for one connection (#456). They belong to that
+  // connection: a list read for another one is not offered.
+  const [modelList, setModelList] = useState<{ connectionId: string; ids: string[] }>({ connectionId: "", ids: [] });
   const chosen = connections.find((item) => item.id === connectionId) ?? connections[0] ?? null;
   const selectedId = chosen?.id ?? "";
+  const suggestions = modelList.connectionId === selectedId ? modelList.ids : [];
+
+  // While the list loads, or when the provider did not answer, there is simply
+  // nothing to suggest and the field is the text box it always was.
+  useEffect(() => {
+    const bridge = api();
+    if (!bridge) return;
+    let cancelled = false;
+    void bridge.highlightsModels?.(selectedId).then((ids) => {
+      if (!cancelled) setModelList({ connectionId: selectedId, ids: Array.isArray(ids) ? ids : [] });
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId]);
 
   function save(nextConnectionId: string, nextModel: string): void {
     const nextLink: HighlightsModelLink = { connectionId: nextConnectionId, model: nextModel.trim() };
-    const next = which === "selectionModel"
-      ? { ...highlights, selectionModel: nextLink }
-      : { ...highlights, titlingModel: nextLink };
-    void onSave(next).catch((err: unknown) => {
+    const patch: HighlightsPatch = which === "selectionModel" ? { selectionModel: nextLink } : { titlingModel: nextLink };
+    void onSave(patch).catch((err: unknown) => {
       onError(plainIpcError(err, "The model help setting could not be saved."));
     });
   }
@@ -141,6 +155,7 @@ function ModelLinkField({
         Model
         <input
           data-testid={`${prefix}-model`}
+          list={`${prefix}-model-options`}
           value={model}
           placeholder={chosen?.model || "The connection's model"}
           onChange={(event) => setModel(event.currentTarget.value)}
@@ -152,6 +167,11 @@ function ModelLinkField({
             }
           }}
         />
+        <datalist id={`${prefix}-model-options`} data-testid={`${prefix}-model-options`}>
+          {suggestions.map((id) => (
+            <option key={id} value={id} />
+          ))}
+        </datalist>
       </label>
       {chosen && !chosen.hasKey ? (
         <span className="form-note" data-testid={`${prefix}-no-key`}>
@@ -171,7 +191,7 @@ function ModelHelp({
 }: {
   connections: readonly HighlightsConnectionSummary[];
   highlights: HighlightsSettings;
-  onSave: (next: HighlightsSettings) => Promise<void>;
+  onSave: (patch: HighlightsPatch) => Promise<void>;
   onError: (message: string) => void;
 }) {
   return (
@@ -183,8 +203,8 @@ function ModelHelp({
         </p>
       ) : (
         <>
-          <ModelLinkField key={`selection-${highlights.selectionModel.connectionId}-${highlights.selectionModel.model}`} feature="Selection" prefix="highlights-selection" which="selectionModel" link={highlights.selectionModel} connections={connections} highlights={highlights} onSave={onSave} onError={onError} />
-          <ModelLinkField key={`titling-${highlights.titlingModel.connectionId}-${highlights.titlingModel.model}`} feature="Titling" prefix="highlights-titling" which="titlingModel" link={highlights.titlingModel} connections={connections} highlights={highlights} onSave={onSave} onError={onError} />
+          <ModelLinkField key={`selection-${highlights.selectionModel.connectionId}-${highlights.selectionModel.model}`} feature="Selection" prefix="highlights-selection" which="selectionModel" link={highlights.selectionModel} connections={connections} onSave={onSave} onError={onError} />
+          <ModelLinkField key={`titling-${highlights.titlingModel.connectionId}-${highlights.titlingModel.model}`} feature="Titling" prefix="highlights-titling" which="titlingModel" link={highlights.titlingModel} connections={connections} onSave={onSave} onError={onError} />
         </>
       )}
     </details>
@@ -669,7 +689,7 @@ export function HighlightsView({
   onSaveHighlights,
 }: {
   highlights: HighlightsSettings;
-  onSaveHighlights: (next: HighlightsSettings) => Promise<void>;
+  onSaveHighlights: (patch: HighlightsPatch) => Promise<void>;
 }) {
   const [now, setNow] = useState(() => Date.now());
   const [sources, setSources] = useState<HighlightsSourceListing | null>(null);
@@ -707,7 +727,7 @@ export function HighlightsView({
   useEffect(() => {
     if (!autoOfferOpen || autoOfferSeenSaved.current || highlights.autoPrepareOfferSeen) return;
     autoOfferSeenSaved.current = true;
-    void onSaveHighlights({ ...highlights, autoPrepareOfferSeen: true }).catch((err: unknown) => {
+    void onSaveHighlights({ autoPrepareOfferSeen: true }).catch((err: unknown) => {
       setError(plainIpcError(err, "The offer could not be saved."));
     });
   }, [autoOfferOpen, highlights, onSaveHighlights]);
@@ -827,7 +847,7 @@ export function HighlightsView({
     if (reelOfferHandled.current || highlights.autoPrepare || highlights.reelBuildOfferSeen) return;
     reelOfferHandled.current = true;
     setReelOfferOpen(true);
-    void onSaveHighlights({ ...highlights, reelBuildOfferSeen: true }).catch((err: unknown) => {
+    void onSaveHighlights({ reelBuildOfferSeen: true }).catch((err: unknown) => {
       setError(plainIpcError(err, "The offer could not be saved."));
     });
   }, [highlights, onSaveHighlights]);
@@ -846,7 +866,7 @@ export function HighlightsView({
     if (trimmed === highlights.sourceFolder) return;
     setSaveNote("Saving…");
     try {
-      await onSaveHighlights({ ...highlights, sourceFolder: trimmed });
+      await onSaveHighlights({ sourceFolder: trimmed });
       setSaveNote("Saved");
     } catch (err) {
       setSaveNote("");
@@ -877,7 +897,7 @@ export function HighlightsView({
     if (which === "auto") setAutoOfferOpen(false);
     else setReelOfferOpen(false);
     const seen = which === "auto" ? { autoPrepareOfferSeen: true } : { reelBuildOfferSeen: true };
-    void onSaveHighlights({ ...highlights, autoPrepare: true, ...seen }).catch((err: unknown) => {
+    void onSaveHighlights({ autoPrepare: true, ...seen }).catch((err: unknown) => {
       setError(plainIpcError(err, "Auto-prepare could not be enabled."));
     });
   }
@@ -886,7 +906,7 @@ export function HighlightsView({
     if (which === "auto") setAutoOfferOpen(false);
     else setReelOfferOpen(false);
     const seen = which === "auto" ? { autoPrepareOfferSeen: true } : { reelBuildOfferSeen: true };
-    void onSaveHighlights({ ...highlights, ...seen }).catch((err: unknown) => {
+    void onSaveHighlights(seen).catch((err: unknown) => {
       setError(plainIpcError(err, "The offer could not be dismissed."));
     });
   }
@@ -1073,7 +1093,7 @@ export function HighlightsView({
               value={highlights.whisperModel}
               onChange={(event) => {
                 const next = event.target.value === "base" ? "base" : "small";
-                void onSaveHighlights({ ...highlights, whisperModel: next }).catch((err: unknown) => {
+                void onSaveHighlights({ whisperModel: next }).catch((err: unknown) => {
                   setError(plainIpcError(err, "The model could not be saved."));
                 });
               }}
@@ -1092,7 +1112,7 @@ export function HighlightsView({
               checked={highlights.autoPrepare}
               onChange={(event) => {
                 const next = event.currentTarget.checked;
-                void onSaveHighlights({ ...highlights, autoPrepare: next }).catch((err: unknown) => {
+                void onSaveHighlights({ autoPrepare: next }).catch((err: unknown) => {
                   setError(plainIpcError(err, "The auto-prepare setting could not be saved."));
                 });
               }}

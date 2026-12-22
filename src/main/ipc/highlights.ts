@@ -40,6 +40,8 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
     return service.saveSelection(runId(id), picks);
   });
   on("app:highlights-connections", () => service.listConnections());
+  // The Model field's suggestions (#456). Anything that is not a connection id gets an empty list, not an error.
+  on("app:highlights-models", (connectionId) => (typeof connectionId === "string" ? service.listModels(connectionId) : Promise.resolve([])));
   on("app:highlights-proposal", (id) => service.readProposal(runId(id)));
   on("app:highlights-propose-selection", (id) => service.proposeSelection(runId(id)));
   on("app:highlights-draft-titles", (id) => service.draftTitles(runId(id)));

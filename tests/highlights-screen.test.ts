@@ -8,7 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { HighlightCandidateCard, HighlightsView } from "../src/renderer/components/HighlightsView";
-import { defaultHighlights, type HighlightsSettings, type HighlightsRunView } from "../src/shared/highlights";
+import { defaultHighlights, type HighlightsPatch, type HighlightsSettings, type HighlightsRunView } from "../src/shared/highlights";
 import type { HighlightsCandidateView, HighlightsCandidatesView } from "../src/shared/highlights-candidates";
 import type { StreamClericApi } from "../src/shared/api";
 
@@ -113,6 +113,33 @@ describe("Highlights view", () => {
     return host;
   }
 
+  async function choose(page: HTMLElement, testId: string, value: string): Promise<void> {
+    await act(async () => {
+      const select = page.querySelector<HTMLSelectElement>(`[data-testid="${testId}"]`);
+      if (!select) return;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
+  /** Type into a field, then leave it, which is what saves it. */
+  async function typeAndLeave(page: HTMLElement, testId: string, value: string): Promise<void> {
+    const input = page.querySelector<HTMLInputElement>(`[data-testid="${testId}"]`);
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      if (!input) return;
+      setValue?.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input?.dispatchEvent(new Event("focusout", { bubbles: true }));
+    });
+  }
+
+  function suggestions(page: HTMLElement, testId: string): string[] {
+    return [...page.querySelectorAll<HTMLOptionElement>(`[data-testid="${testId}"] option`)].map((option) => option.value);
+  }
+
   it("asks for a recordings folder before listing anything", async () => {
     window.streamCleric = bridge({});
     const page = await mount(createElement(HighlightsView, {
@@ -124,8 +151,8 @@ describe("Highlights view", () => {
   });
 
   it("offers auto-prepare on first open and dismiss marks it seen", async () => {
-    const saved: HighlightsSettings[] = [];
-    const save = async (next: HighlightsSettings) => {
+    const saved: HighlightsPatch[] = [];
+    const save = async (next: HighlightsPatch) => {
       saved.push(next);
     };
     window.streamCleric = bridge({});
@@ -139,13 +166,12 @@ describe("Highlights view", () => {
       page.querySelector<HTMLButtonElement>('[data-testid="highlights-auto-prepare-dismiss"]')?.click();
     });
 
-    expect(saved.at(-1)?.autoPrepare).toBe(false);
-    expect(saved.at(-1)?.autoPrepareOfferSeen).toBe(true);
+    expect(saved.at(-1)).toEqual({ autoPrepareOfferSeen: true });
     expect(page.querySelector('[data-testid="highlights-auto-prepare-offer"]')).toBeNull();
   });
 
   it("enables auto-prepare from the first-open offer", async () => {
-    const saved: HighlightsSettings[] = [];
+    const saved: HighlightsPatch[] = [];
     window.streamCleric = bridge({});
     const page = await mount(createElement(HighlightsView, {
       highlights: HIGHLIGHTS,
@@ -186,7 +212,7 @@ describe("Highlights view", () => {
   });
 
   it("offers auto-prepare after the first rendered reel and marks it seen", async () => {
-    const saved: HighlightsSettings[] = [];
+    const saved: HighlightsPatch[] = [];
     window.streamCleric = bridge({
       highlightsListRuns: async () => [run({
         status: "success",
@@ -220,8 +246,7 @@ describe("Highlights view", () => {
       page.querySelector<HTMLButtonElement>('[data-testid="highlights-reel-dismiss"]')?.click();
     });
 
-    expect(saved.at(-1)?.autoPrepare).toBe(false);
-    expect(saved.at(-1)?.reelBuildOfferSeen).toBe(true);
+    expect(saved.at(-1)).toEqual({ reelBuildOfferSeen: true });
     expect(page.querySelector('[data-testid="highlights-reel-offer"]')).toBeNull();
   });
 
@@ -426,7 +451,7 @@ describe("Highlights view", () => {
   });
 
   it("saves a chosen connection and model through the existing highlights settings flow", async () => {
-    const saves: HighlightsSettings[] = [];
+    const saves: HighlightsPatch[] = [];
     window.streamCleric = bridge({
       highlightsConnections: async () => [{ id: "meta", label: "meta", model: "profile-model", hasKey: true }],
     });
@@ -459,6 +484,86 @@ describe("Highlights view", () => {
     }
     expect(saves.at(-1)?.selectionModel).toEqual({ connectionId: "meta", model: "Ember 1.1" });
   });
+
+  // #456: the Model field offers the connection's own model IDs and still takes free text.
+  it("offers the connection's model IDs as suggestions, and fetches again when the connection changes", async () => {
+    const asked: string[] = [];
+    window.streamCleric = bridge({
+      highlightsConnections: async () => [
+        { id: "meta", label: "api.meta.example", model: "muse-ember-1.1", hasKey: true },
+        { id: "local", label: "localhost:11434", model: "llama3", hasKey: true },
+      ],
+      highlightsModels: async (connectionId: string) => {
+        asked.push(connectionId);
+        return connectionId === "local" ? ["llama3", "llama3.1"] : ["muse-ember-1.1", "muse-ember-1.1-pro"];
+      },
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: HIGHLIGHTS,
+      onSaveHighlights: async () => undefined,
+    }));
+
+    // Both fields follow the shared connection to start, and each asks for its list once.
+    expect(asked).toEqual(["meta", "meta"]);
+    expect(suggestions(page, "highlights-selection-model-options")).toEqual(["muse-ember-1.1", "muse-ember-1.1-pro"]);
+    expect(suggestions(page, "highlights-titling-model-options")).toEqual(["muse-ember-1.1", "muse-ember-1.1-pro"]);
+
+    await choose(page, "highlights-selection-connection", "local");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(asked).toEqual(["meta", "meta", "local"]);
+    expect(suggestions(page, "highlights-selection-model-options")).toEqual(["llama3", "llama3.1"]);
+    // The other field follows the other connection and keeps its own list.
+    expect(suggestions(page, "highlights-titling-model-options")).toEqual(["muse-ember-1.1", "muse-ember-1.1-pro"]);
+  });
+
+  it("saves free text that is not one of the suggestions, exactly as typed", async () => {
+    const saves: HighlightsPatch[] = [];
+    window.streamCleric = bridge({
+      highlightsConnections: async () => [{ id: "meta", label: "api.meta.example", model: "muse-ember-1.1", hasKey: true }],
+      highlightsModels: async () => ["muse-ember-1.1", "muse-ember-1.1-pro"],
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: HIGHLIGHTS,
+      onSaveHighlights: async (patch) => {
+        saves.push(patch);
+      },
+    }));
+    expect(suggestions(page, "highlights-selection-model-options")).toEqual(["muse-ember-1.1", "muse-ember-1.1-pro"]);
+
+    await typeAndLeave(page, "highlights-selection-model", "muse-ember-2.0-rc1");
+    expect(saves.at(-1)).toEqual({ selectionModel: { connectionId: "meta", model: "muse-ember-2.0-rc1" } });
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlights-selection-model"]')?.value).toBe("muse-ember-2.0-rc1");
+  });
+
+  const MODEL_FIELD_CASES: ReadonlyArray<[string, () => Promise<string[]>]> = [
+    ["while the list loads", () => new Promise<string[]>(() => undefined)],
+    ["after a failed fetch", async () => []],
+  ];
+  for (const [when, answer] of MODEL_FIELD_CASES) {
+    it(`leaves the Model field as it was ${when}`, async () => {
+      window.streamCleric = bridge({
+        highlightsConnections: async () => [{ id: "meta", label: "api.meta.example", model: "muse-ember-1.1", hasKey: true }],
+        highlightsModels: answer,
+      });
+      const saves: HighlightsPatch[] = [];
+      const page = await mount(createElement(HighlightsView, {
+        highlights: HIGHLIGHTS,
+        onSaveHighlights: async (patch) => {
+          saves.push(patch);
+        },
+      }));
+      const field = page.querySelector<HTMLInputElement>('[data-testid="highlights-selection-model"]');
+      // The connection's own model stays the placeholder, there is nothing to suggest, and free text saves.
+      expect(field?.placeholder).toBe("muse-ember-1.1");
+      expect(page.querySelector('[data-testid="highlights-selection-model-options"]')).not.toBeNull();
+      expect(suggestions(page, "highlights-selection-model-options")).toEqual([]);
+
+      await typeAndLeave(page, "highlights-selection-model", "muse-ember-1.1-pro");
+      expect(saves.at(-1)).toEqual({ selectionModel: { connectionId: "meta", model: "muse-ember-1.1-pro" } });
+    });
+  }
 
   it("drafts title options and fills the existing title fields when one is chosen", async () => {
     const proposal = {
