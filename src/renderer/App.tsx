@@ -15,7 +15,6 @@ import type { AppEvent, AuthState, ChatMessage, ConnectionStatus, LoginPrompt, M
 import type { StreamEditRequest, StreamEditResult } from "../shared/stream-edit";
 import { defaultOptionalNotices, type OptionalCountNotices } from "../shared/optional-counts";
 import { ChatFeed } from "./components/ChatFeed";
-import { ModLogPanel } from "./components/ModLogPanel";
 import { ChatOverlayView } from "./components/ChatOverlayView";
 import { type OverlayFocus } from "./components/OverlayJump";
 import { Composer } from "./components/Composer";
@@ -28,6 +27,7 @@ import { TtsView } from "./components/TtsView";
 import { AskView } from "./components/AskView";
 import { allowAskLeave } from "./ask-leave";
 import { BotView } from "./components/BotView";
+import { SafetyRail, type SafetySection } from "./components/SafetyRail";
 import { brand } from "../shared/brand";
 import { moderationOffer, youtubeModLogConnected, type DeskModerationAction } from "../shared/moderation";
 import type { DashboardLayoutSettings } from "../shared/dashboard";
@@ -126,7 +126,11 @@ export function App() {
   const [shieldMode, setShieldMode] = useState<ShieldModeView | null>(null);
   const [blockedTerms, setBlockedTerms] = useState<BlockedTerm[]>([]);
   const [twitchPin, setTwitchPin] = useState<TwitchPinState>(emptyTwitchPinState);
-  const [modOpen, setModOpen] = useState(false);
+  /** The Safety rail beside the Chat feed. It opens with the desk; only the Chat toggle closes it. */
+  const [safetyOpen, setSafetyOpen] = useState(true);
+  /** Raised by a jump to one section of the Safety rail; the rail puts that section in view, then clears it. */
+  const [safetyFocus, setSafetyFocus] = useState<SafetySection | null>(null);
+  const clearSafetyFocus = useCallback(() => setSafetyFocus(null), []);
   /**
    * One sequence for every settings save, whatever slice it touches.
    * Each saver used to keep its own counter, so a slow save of one kind
@@ -558,6 +562,20 @@ export function App() {
     });
   }
 
+  /**
+   * Safety is a rail on the Chat view. A jump to it from anywhere in the desk
+   * (a blocked-words link on Speech or Ask, the dashboard's mod attention
+   * panel, Bot's pointer) opens the Chat view with the rail open, and asks
+   * the rail to put the named section in view.
+   */
+  function openSafety(section?: SafetySection): void {
+    allowAskLeave(() => {
+      setView("desk");
+      setSafetyOpen(true);
+      setSafetyFocus(section ?? null);
+    });
+  }
+
   function openSpeechAudience(): void {
     setSpeechAudience((current) => current + 1);
     openView("tts");
@@ -869,11 +887,11 @@ export function App() {
           enabledIds={enabledIds}
           onOpenOverlay={openOverlay}
           onOpenEvents={() => openEvents("alerts")}
-          onOpenBot={() => openBot("moderation", "filters")}
+          onOpenSafety={() => openSafety("filters")}
           audienceToken={speechAudience}
         />
       ) : shownView === "ask" ? (
-        <AskView onOpenBot={() => openBot("moderation", "filters")} onOpenOverlay={openOverlay} />
+        <AskView onOpenSafety={() => openSafety("filters")} onOpenOverlay={openOverlay} />
       ) : shownView === "bot" ? (
         <BotView
           enabledIds={enabledIds}
@@ -884,27 +902,7 @@ export function App() {
           onOpenEvents={openEvents}
           onOpenSpeech={openSpeechAudience}
           onOpenAsk={() => openView("ask")}
-          modLog={{
-            actions: modLog,
-            enabled: settings.feed.modLog,
-            enabledIds,
-            twitchMissingReadScopes: twitchOn && twitchLoginMissesReadScopes(auth),
-            youtubeConnected: youtubeOn && youtubeModLogConnected(status.youtube.state),
-          }}
-          unbanQueue={{
-            requests: unbanRequests,
-            canResolve: twitchOn && canManageUnbanRequests(auth.scopes),
-          }}
-          modSettings={{
-            settings: chatSettings,
-            shield: shieldMode,
-            canManageSettings: twitchOn && canManageChatSettings(auth.scopes),
-            canManageShield: twitchOn && canManageShieldMode(auth.scopes),
-          }}
-          blockedTerms={{
-            terms: blockedTerms,
-            canManage: twitchOn && canManageBlockedTerms(auth.scopes),
-          }}
+          onOpenSafety={() => openSafety()}
         />
       ) : shownView === "events" ? (
         <EventsView
@@ -1031,7 +1029,7 @@ export function App() {
             twitchMissingReadScopes: twitchOn && twitchLoginMissesReadScopes(auth),
             youtubeConnected: youtubeOn && youtubeModLogConnected(status.youtube.state),
           }}
-          onOpenModLog={() => openBot("moderation")}
+          onOpenModLog={() => openSafety("mod-log")}
           unbanCount={unbanRequests.length}
           obsHealth={obsHealth}
           hypeTrain={hypeTrain}
@@ -1044,26 +1042,55 @@ export function App() {
           onPollRerun={rerunPoll}
         />
       ) : (
-        <div className="workspace">
-          <section className={modOpen ? "chat-column with-mod" : "chat-column"}>
+        <div className={safetyOpen ? "workspace with-safety" : "workspace"}>
+          <section className="chat-column">
             <ChatFeed messages={messages} enabledIds={enabledIds} offerFor={offerFor} onModerate={handleModerate} pin={pinControls} />
-            {modOpen ? (
-              <ModLogPanel
-                actions={modLog}
-                enabled={settings.feed.modLog}
-                enabledIds={enabledIds}
-                twitchMissingReadScopes={twitchOn && twitchLoginMissesReadScopes(auth)}
-                youtubeConnected={youtubeOn && youtubeModLogConnected(status.youtube.state)}
-              />
-            ) : null}
-            <div className="mod-toggle">
-              <button type="button" className={modOpen ? "text-button on" : "text-button"} onClick={() => setModOpen((open) => !open)}>
-                {modOpen ? "Hide mod log" : "Mod log"}
+            <div className="safety-toggle">
+              <button
+                type="button"
+                className={safetyOpen ? "text-button on" : "text-button"}
+                data-testid="safety-toggle"
+                onClick={() => {
+                  // Closing takes the rail's panels away. Leaving Bot → Moderation used to ask before
+                  // dropping an unsaved Chat settings edit, so the toggle asks the same way.
+                  if (safetyOpen) allowAskLeave(() => setSafetyOpen(false));
+                  else setSafetyOpen(true);
+                }}
+              >
+                {safetyOpen ? "Hide Safety" : "Safety"}
               </button>
-              <span>Private to {brand.displayName}. Never posted to chat. Bot → Moderation shows this same log.</span>
+              <span>Private to {brand.displayName}. Never posted to chat.</span>
             </div>
             {composer}
           </section>
+          {safetyOpen ? (
+            <SafetyRail
+              enabledIds={enabledIds}
+              modLog={{
+                actions: modLog,
+                enabled: settings.feed.modLog,
+                enabledIds,
+                twitchMissingReadScopes: twitchOn && twitchLoginMissesReadScopes(auth),
+                youtubeConnected: youtubeOn && youtubeModLogConnected(status.youtube.state),
+              }}
+              unbanQueue={{
+                requests: unbanRequests,
+                canResolve: twitchOn && canManageUnbanRequests(auth.scopes),
+              }}
+              modSettings={{
+                settings: chatSettings,
+                shield: shieldMode,
+                canManageSettings: twitchOn && canManageChatSettings(auth.scopes),
+                canManageShield: twitchOn && canManageShieldMode(auth.scopes),
+              }}
+              blockedTerms={{
+                terms: blockedTerms,
+                canManage: twitchOn && canManageBlockedTerms(auth.scopes),
+              }}
+              focus={safetyFocus}
+              onFocusHandled={clearSafetyFocus}
+            />
+          ) : null}
         </div>
       )}
 

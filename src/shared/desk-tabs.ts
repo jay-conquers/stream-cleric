@@ -46,13 +46,18 @@ export type EventsPane = "alerts" | "channel-points" | "actions";
  */
 export type EventsFilter = "all" | EventsPane | "sound-timers";
 
-/** Pages inside the Bot panel. Commands is the one that opens first. */
+/**
+ * Pages inside the Bot panel. Commands is the one that opens first.
+ *
+ * `moderation` is no longer in the sub-nav: moderation is the Safety rail on
+ * the Chat view now. The name stays so an old value lands on Bot's pointer to
+ * the rail, and never on a blank page.
+ */
 export type BotPane = "commands" | "automation" | "moderation";
 
 export const BOT_PANES: readonly { id: BotPane; label: string }[] = [
   { id: "commands", label: "Commands" },
   { id: "automation", label: "Automation" },
-  { id: "moderation", label: "Moderation" },
 ];
 
 export const EVENTS_FILTERS: readonly { id: EventsFilter; label: string }[] = [

@@ -43,7 +43,7 @@ export function TtsView({
   panel: seeded,
   onOpenOverlay,
   onOpenEvents,
-  onOpenBot,
+  onOpenSafety,
   sharedBlocked,
   audienceToken = 0,
 }: {
@@ -51,7 +51,8 @@ export function TtsView({
   panel?: TtsPanel;
   onOpenOverlay?: (focus: OverlayFocus) => void;
   onOpenEvents?: () => void;
-  onOpenBot?: () => void;
+  /** Opens the Safety rail on the Chat view, where the shared blocked-words list is edited. */
+  onOpenSafety?: () => void;
   sharedBlocked?: SharedBlockedWords | null;
   /** Changes when a jump should scroll to Who can use !tts. */
   audienceToken?: number;
@@ -265,7 +266,7 @@ export function TtsView({
           )}
         </section>
       ) : null}
-      {panel.mode === "builtin" ? <BuiltinFields panel={panel} busy={busy} run={run} onOpenOverlay={onOpenOverlay} onOpenEvents={onOpenEvents} onOpenBot={onOpenBot} shared={shared} /> : null}
+      {panel.mode === "builtin" ? <BuiltinFields panel={panel} busy={busy} run={run} onOpenOverlay={onOpenOverlay} onOpenEvents={onOpenEvents} onOpenSafety={onOpenSafety} shared={shared} /> : null}
       {desktop && panel.mode === "external" ? (
       <form
         className="tts-address"
@@ -394,7 +395,7 @@ function BuiltinFields({
   run,
   onOpenOverlay,
   onOpenEvents,
-  onOpenBot,
+  onOpenSafety,
   shared,
 }: {
   panel: TtsPanel;
@@ -402,7 +403,7 @@ function BuiltinFields({
   run: (work: () => Promise<TtsPanel>) => Promise<void>;
   onOpenOverlay?: (focus: OverlayFocus) => void;
   onOpenEvents?: () => void;
-  onOpenBot?: () => void;
+  onOpenSafety?: () => void;
   shared: SharedBlockedWords | null;
 }) {
   const saved = panel.builtin;
@@ -637,10 +638,10 @@ function BuiltinFields({
       <details className="more-disclosure" id="tts-sec-filters" data-testid="speech-blocked-words">
         <summary>Skip lines</summary>
         <p className="form-note">
-          {shared ? blockedWordsNote("speech", shared.speech, shared.words.length) : "Blocked words are listed on Bot → Moderation."}
+          {shared ? blockedWordsNote("speech", shared.speech, shared.words.length) : "Blocked words are listed on Chat → Safety."}
         </p>
-        <button type="button" className="text-button" data-testid="open-bot-moderation" onClick={() => onOpenBot?.()}>
-          Open Bot → Moderation
+        <button type="button" className="text-button" data-testid="open-safety-filters" onClick={() => onOpenSafety?.()}>
+          Open Chat → Safety
         </button>
       </details>
       <details className="more-disclosure" id="tts-sec-events" data-testid="tts-sec-events">

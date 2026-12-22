@@ -3,26 +3,17 @@ import { useEffect, useRef, useState } from "react";
 import { brand } from "../../shared/brand";
 import type { BotSnapshot } from "../../shared/api";
 import { defaultShoutout, defaultThanks, type ShoutoutSettings } from "../../shared/bot-model";
-import type { SharedBlockedWords } from "../../shared/blocked-words";
 import { BOT_PANES, type BotPane, type EventsPane } from "../../shared/desk-tabs";
 import { visiblePlatforms } from "../../shared/platform/selection";
 import { checksFromTarget, targetFromChecks } from "../../shared/platform/target";
-import type { ModAction } from "../../shared/types";
 import { BotHooks } from "./bot-hooks";
 import { BotLibrary } from "./bot-library";
-import { ModLogPanel } from "./ModLogPanel";
-import { UnbanQueuePanel } from "./UnbanQueuePanel";
-import { ChatSettingsPanel } from "./ChatSettingsPanel";
-import { ShieldModePanel } from "./ShieldModePanel";
-import { BlockedTermsPanel } from "./BlockedTermsPanel";
-import type { UnbanRequest } from "../../shared/unban-requests";
-import type { ChatSettingsView, ShieldModeView } from "../../shared/chat-settings";
-import type { BlockedTerm } from "../../shared/blocked-terms";
 import type { OverlayFocus } from "./OverlayJump";
 import { PlatformChecks, botConnectionTone, commandAudienceLabel, platformLabel } from "./bot-editors";
 import { SubNav } from "./SubNav";
 
-const EMPTY: BotSnapshot = {
+/** The snapshot shown until the bot's first answer arrives. The Safety rail's filters editor starts from the same one. */
+export const IDLE_BOT: BotSnapshot = {
   connected: false,
   status: "Starting the bot…",
   botLogin: null,
@@ -67,11 +58,7 @@ export function BotView({
   onOpenEvents,
   onOpenSpeech,
   onOpenAsk,
-  modLog,
-  unbanQueue,
-  modSettings,
-  blockedTerms,
-  initialShared = null,
+  onOpenSafety,
 }: {
   enabledIds?: readonly string[];
   pane?: BotPane;
@@ -81,34 +68,13 @@ export function BotView({
   onOpenEvents?: (pane: EventsPane) => void;
   onOpenSpeech?: () => void;
   onOpenAsk?: () => void;
-  modLog?: {
-    actions: ModAction[];
-    enabled: boolean;
-    enabledIds?: readonly string[];
-    twitchMissingReadScopes: boolean;
-    youtubeConnected: boolean;
-  };
-  unbanQueue?: {
-    requests: UnbanRequest[];
-    canResolve: boolean;
-  };
-  modSettings?: {
-    settings: ChatSettingsView | null;
-    shield: ShieldModeView | null;
-    canManageSettings: boolean;
-    canManageShield: boolean;
-  };
-  blockedTerms?: {
-    terms: BlockedTerm[];
-    canManage: boolean;
-  };
-  /** Skips the first load in tests. */
-  initialShared?: SharedBlockedWords | null;
+  /** Opens the Safety rail on the Chat view. The pointer on the old Moderation pane uses it. */
+  onOpenSafety?: () => void;
 }) {
   const enabled = enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const showTwitch = enabled.includes("twitch");
   const showYoutube = enabled.includes("youtube");
-  const [state, setState] = useState<BotSnapshot>(EMPTY);
+  const [state, setState] = useState<BotSnapshot>(IDLE_BOT);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [response, setResponse] = useState("");
@@ -118,7 +84,6 @@ export function BotView({
   const [cooldown, setCooldown] = useState("5");
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<"embedded" | "server">("embedded");
-  const [shared, setShared] = useState<SharedBlockedWords | null>(initialShared);
   const showKick = enabled.includes("kick");
   const [commandTwitch, setCommandTwitch] = useState(showTwitch || (!showYoutube && !showKick));
   const [commandYoutube, setCommandYoutube] = useState(showYoutube && !showTwitch && !showKick);
@@ -160,20 +125,6 @@ export function BotView({
     if (bot === botToken.current) takeBot(next);
   }
 
-  async function saveShared(next: SharedBlockedWords): Promise<void> {
-    const bridge = api();
-    if (!bridge) return;
-    setBusy(true);
-    setError(null);
-    try {
-      setShared(await bridge.saveBlockedWords({ ...next, migrated: true }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Blocked words were not saved.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   useEffect(() => {
     let stop = false;
     let timer = 0;
@@ -184,10 +135,6 @@ export function BotView({
         takeBot(event.snapshot);
       }
     });
-    const loadBlocked = api()?.blockedWords;
-    if (loadBlocked) void loadBlocked().then((next) => {
-      if (!stop) setShared(next);
-    }).catch(() => undefined);
     void api()?.botLink().then((link) => {
       if (stop) return;
       setMode(link.mode);
@@ -494,39 +441,12 @@ export function BotView({
       ) : null}
 
       {pane === "moderation" ? (
-      <>
-      {showTwitch ? (
-        <>
-          <ShieldModePanel shield={modSettings?.shield ?? null} canManage={modSettings?.canManageShield ?? false} />
-          <ChatSettingsPanel settings={modSettings?.settings ?? null} canManage={modSettings?.canManageSettings ?? false} />
-          <BlockedTermsPanel terms={blockedTerms?.terms ?? []} canManage={blockedTerms?.canManage ?? false} />
-        </>
-      ) : null}
-      <BotLibrary
-        part="moderation"
-        state={state}
-        busy={busy}
-        run={run}
-        setError={setError}
-        shoutout={shoutout}
-        setShoutout={setShoutout}
-        quoteImport={quoteImport}
-        setQuoteImport={setQuoteImport}
-        blockedWords={state.filters.blacklist}
-        filtersReady={state.status !== "Starting the bot…"}
-        enabledIds={enabled}
-        shared={shared}
-        onShared={(next) => void saveShared({ ...next, migrated: true })}
-      />
-      {showTwitch ? <UnbanQueuePanel requests={unbanQueue?.requests ?? []} canResolve={unbanQueue?.canResolve ?? false} /> : null}
-      <ModLogPanel
-        actions={modLog?.actions ?? []}
-        enabled={modLog?.enabled ?? true}
-        enabledIds={modLog?.enabledIds ?? enabled}
-        twitchMissingReadScopes={modLog?.twitchMissingReadScopes ?? false}
-        youtubeConnected={modLog?.youtubeConnected ?? false}
-      />
-      </>
+      <section className="bot-card" data-testid="bot-moderation-moved">
+        <p>Moderation moved. Shield mode, chat settings, blocked terms, unban requests, and the mod log now live in Chat → Safety.</p>
+        <button type="button" className="ghost" data-testid="bot-open-safety" onClick={() => onOpenSafety?.()}>
+          Open Safety
+        </button>
+      </section>
       ) : null}
     </section>
   );
