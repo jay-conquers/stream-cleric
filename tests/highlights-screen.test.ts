@@ -59,6 +59,13 @@ function bridge(overrides: Partial<StreamClericApi>): StreamClericApi {
       picks: input.picks,
       updatedAt: 1,
     }),
+    highlightsConnections: async () => [],
+    highlightsProposal: async () => ({ version: 1 }),
+    highlightsProposeSelection: async () => ({
+      selection: { version: 1, picks: [], updatedAt: 1 },
+      proposal: { version: 1 },
+    }),
+    highlightsDraftTitles: async () => ({ version: 1 }),
     highlightsReview: async () => ({
       runId: "run-1",
       state: "draft",
@@ -373,6 +380,128 @@ describe("Highlights view", () => {
     });
     expect(saves.at(-1)).toEqual([{ startSec: 30, endSec: 65 }]);
     expect(page.querySelector('[data-testid="highlight-pick-0"]')?.textContent).toContain("0:30 – 1:05");
+  });
+
+  it("states plainly when no model connection exists, with no propose button", async () => {
+    window.streamCleric = bridge({});
+    const page = await mount();
+    expect(page.querySelector('[data-testid="highlights-model-note"]')?.textContent).toContain("No model connection is set up yet.");
+    expect(page.querySelector('[data-testid="highlights-model-help"]')).not.toBeNull();
+    expect(page.querySelector('[data-testid="highlights-propose-picks"]')).toBeNull();
+  });
+
+  it("shows each proposed pick's reason after a successful model call", async () => {
+    const proposal = {
+      version: 1 as const,
+      selection: {
+        connectionLabel: "meta",
+        model: "Ember 1.1",
+        createdAt: 2,
+        picks: [{ startSec: 30, endSec: 60, reason: "the joke lands" }],
+      },
+    };
+    window.streamCleric = bridge({
+      highlightsConnections: async () => [{ id: "meta", label: "meta", model: "profile-model", hasKey: true }],
+      highlightsListRuns: async () => [run({
+        status: "success",
+        report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: Date.now() },
+      })],
+      highlightsCandidates: async () => candidates([candidate()]),
+      highlightsProposeSelection: async () => ({
+        selection: { version: 1, picks: [{ startSec: 30, endSec: 60 }], updatedAt: 2 },
+        proposal,
+      }),
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: { ...HIGHLIGHTS, selectionModel: { connectionId: "meta", model: "Ember 1.1" } },
+      onSaveHighlights: async () => undefined,
+    }));
+    const button = page.querySelector<HTMLButtonElement>('[data-testid="highlights-propose-picks"]');
+    expect(button?.textContent).toContain("Propose picks with model");
+    await act(async () => {
+      button?.click();
+    });
+    expect(page.querySelector('[data-testid="highlight-pick-0"]')?.textContent).toContain("the joke lands");
+    expect(page.querySelector('[data-testid="highlights-proposal-source"]')?.textContent).toContain("meta");
+  });
+
+  it("saves a chosen connection and model through the existing highlights settings flow", async () => {
+    const saves: HighlightsSettings[] = [];
+    window.streamCleric = bridge({
+      highlightsConnections: async () => [{ id: "meta", label: "meta", model: "profile-model", hasKey: true }],
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: HIGHLIGHTS,
+      onSaveHighlights: async (next) => {
+        saves.push(next);
+      },
+    }));
+    const select = page.querySelector<HTMLSelectElement>('[data-testid="highlights-selection-connection"]');
+    expect(select?.options[0]?.textContent).toContain("Shared connection — meta");
+    if (select) {
+      await act(async () => {
+        select.value = "meta";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    }
+    expect(saves.at(-1)?.selectionModel).toEqual({ connectionId: "meta", model: "" });
+
+    const input = page.querySelector<HTMLInputElement>('[data-testid="highlights-selection-model"]');
+    if (input) {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      await act(async () => {
+        setValue?.call(input, "Ember 1.1");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        input.dispatchEvent(new Event("focusout", { bubbles: true }));
+      });
+    }
+    expect(saves.at(-1)?.selectionModel).toEqual({ connectionId: "meta", model: "Ember 1.1" });
+  });
+
+  it("drafts title options and fills the existing title fields when one is chosen", async () => {
+    const proposal = {
+      version: 1 as const,
+      titling: {
+        connectionLabel: "meta",
+        model: "Ember 1.1",
+        createdAt: 3,
+        titles: ["The Run"],
+        reelThumbnailLines: ["Big finish"],
+        vodThumbnailLines: ["Full VOD"],
+      },
+    };
+    window.streamCleric = bridge({
+      highlightsConnections: async () => [{ id: "meta", label: "meta", model: "profile-model", hasKey: true }],
+      highlightsListRuns: async () => [run({
+        status: "success",
+        report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: Date.now() },
+      })],
+      highlightsCandidates: async () => candidates([candidate()]),
+      highlightsSelection: async () => ({ version: 1, picks: [{ startSec: 30, endSec: 60 }], updatedAt: 1 }),
+      highlightsDraftTitles: async () => proposal,
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: { ...HIGHLIGHTS, titlingModel: { connectionId: "meta", model: "Ember 1.1" } },
+      onSaveHighlights: async () => undefined,
+    }));
+    const button = page.querySelector<HTMLButtonElement>('[data-testid="highlights-draft-titles"]');
+    expect(button?.textContent).toContain("Draft titles with model");
+    await act(async () => {
+      button?.click();
+    });
+    const title = page.querySelector<HTMLButtonElement>('[data-testid="highlights-title-option-0"]');
+    expect(title?.textContent).toBe("The Run");
+    await act(async () => {
+      title?.click();
+    });
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlight-thumbnail-title-vod"]')?.value).toBe("The Run");
+    const reel = page.querySelector<HTMLButtonElement>('[data-testid="highlights-reel-line-option-0"]');
+    await act(async () => {
+      reel?.click();
+    });
+    expect(page.querySelector<HTMLInputElement>('[data-testid="highlight-thumbnail-title-reel"]')?.value).toBe("Big finish");
   });
 
   it("renders badges only for the reasons the candidate has, and no image when extraction failed", () => {

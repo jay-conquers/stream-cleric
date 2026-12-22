@@ -39,6 +39,10 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
     const picks = input && typeof input === "object" && !Array.isArray(input) ? (input as { picks?: unknown }).picks : undefined;
     return service.saveSelection(runId(id), picks);
   });
+  on("app:highlights-connections", () => service.listConnections());
+  on("app:highlights-proposal", (id) => service.readProposal(runId(id)));
+  on("app:highlights-propose-selection", (id) => service.proposeSelection(runId(id)));
+  on("app:highlights-draft-titles", (id) => service.draftTitles(runId(id)));
   on("app:highlights-review", (id) => service.getReview(runId(id)));
   on("app:highlights-review-start", (id, lines) => service.startReview(runId(id), lines as { reelTitleLine?: unknown; vodTitleLine?: unknown } | undefined));
   on("app:highlights-review-approve", (id) => service.approve(runId(id)));

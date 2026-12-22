@@ -126,6 +126,42 @@ export interface AskServiceDeps {
 
 const EMPTY_USAGE: ProviderUsage = { promptTokens: 0, completionTokens: 0, reasoningTokens: 0 };
 
+/** One Ask profile that can answer over chat completions, with its saved key read in the main process. */
+export interface AskConnection {
+  id: string;
+  /** The command the Ask UI shows, without the leading `!`. */
+  label: string;
+  model: string;
+  /** The full chat-completions URL, resolved the way AskService resolves it. */
+  endpoint: string;
+  /** The key from ask-keys.json, or empty. Never leaves the main process. */
+  apiKey: string;
+}
+
+/**
+ * The Ask profiles Highlights may use. One reader keeps the ask.json and
+ * ask-keys.json rules in the one place that already owns them; callers get
+ * connections, never a second parser. Disabled profiles and the MCP/webhook
+ * answerers are not connections.
+ */
+export function readAskConnections(dir: string): AskConnection[] {
+  const read = normalizeAskFile(readJson(path.join(dir, "ask.json")));
+  if (read.status !== "ready") return [];
+  const keys = readSecretMap(path.join(dir, "ask-keys.json"), "keys");
+  const connections: AskConnection[] = [];
+  for (const profile of read.file.profiles) {
+    if (!profile.enabled || profile.answerer !== "builtin") continue;
+    connections.push({
+      id: profile.id,
+      label: profile.command || profile.id,
+      model: profile.model,
+      endpoint: chatCompletionUrl(profile),
+      apiKey: keys[profile.id] ?? "",
+    });
+  }
+  return connections;
+}
+
 interface PendingImport {
   preview: AskImportPreview;
   secret: string;

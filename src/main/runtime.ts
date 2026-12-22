@@ -21,6 +21,7 @@ import { OverlaySpeechService } from "./overlay-speech-service";
 import { RedeemImportService } from "./redeem-import-service";
 import { RuntimeBot } from "./runtime-bot";
 import { HighlightsService } from "./highlights/service";
+import { askHighlightsConnections } from "./highlights/connections";
 
 export class Runtime extends RuntimeBot {
   private readonly overlaySpeech = new OverlaySpeechService({
@@ -90,6 +91,7 @@ export class Runtime extends RuntimeBot {
       this.highlightsService = new HighlightsService({
         configDir: path.dirname(this.settings.file),
         settings: () => this.settings.load().highlights,
+        connections: askHighlightsConnections(() => path.dirname(this.settings.file)),
         log: (message) => this.log.warn(message),
       });
     }

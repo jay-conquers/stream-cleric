@@ -6,17 +6,30 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { HighlightsRunView, HighlightsSettings, HighlightsSourceListing } from "../../shared/highlights";
+import type { HighlightsConnectionSummary, HighlightsModelLink, HighlightsRunView, HighlightsSettings, HighlightsSourceListing } from "../../shared/highlights";
 import type { HighlightsCandidatesView } from "../../shared/highlights-candidates";
 import { parsePicks, type HighlightsSelection } from "../../shared/highlights-selection";
 import { foldTitleLine, transitionReview, type HighlightsReviewView } from "../../shared/highlights-review";
 import { thumbnailOptionMidpoints } from "../../shared/highlights-render";
-import type { ShortlistCandidate } from "../../shared/highlights-shortlist";
+import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
+import {
+  buildSelectionPrompt,
+  buildTitlingPrompt,
+  completionText,
+  HIGHLIGHTS_LLM_TIMEOUT_MS,
+  parseSelectionReply,
+  parseTitlingReply,
+  type HighlightsProposal,
+  type ProposeSelectionResult,
+} from "../../shared/highlights-proposal";
+import { fetchChatCompletion } from "../ask-service";
 import { HighlightsJobStore, runsRoot, viewFromManifest } from "./job-store";
 import { HighlightsRunner } from "./runner";
 import { MediaRunner } from "./media";
 import { readCandidates } from "./candidates";
+import type { HighlightsConnection, HighlightsConnections } from "./connections";
 import { readSelection, writeSelection } from "./selection";
+import { readProposal as readRunProposal, writeSelectionProposal, writeTitlingProposal } from "./proposal";
 import { buildReviewView, readReview, readRunMedia, writeReview } from "./review";
 import { renderThumbnail } from "./render";
 import { thumbnailFontPath } from "./thumbnail-font";
@@ -30,14 +43,28 @@ export interface HighlightsServiceOptions {
   media?: MediaRunner;
   whisper?: WhisperHelper;
   runtime?: WhisperRuntime;
+  /** The shared Ask connections. The wiring layer supplies the live resolver. */
+  connections?: HighlightsConnections;
+  /** One chat-completions POST. Ask's client is the default; tests inject a fake. */
+  fetchCompletion?: typeof fetchChatCompletion;
+  now?: () => number;
   log?: (message: string) => void;
 }
+
+/** A service with no Ask connections refuses both model calls with a plain reason. */
+const NO_CONNECTIONS: HighlightsConnections = {
+  list: () => [],
+  resolve: () => null,
+};
 
 export class HighlightsService {
   private readonly store: HighlightsJobStore;
   private readonly runner: HighlightsRunner;
   private readonly media: MediaRunner;
   private readonly settings: () => HighlightsSettings;
+  private readonly connections: HighlightsConnections;
+  private readonly fetchCompletion: typeof fetchChatCompletion;
+  private readonly now: () => number;
 
   constructor(options: HighlightsServiceOptions) {
     this.store = new HighlightsJobStore({ root: runsRoot(options.configDir), log: options.log });
@@ -47,6 +74,9 @@ export class HighlightsService {
     this.runner = new HighlightsRunner({ store: this.store, media, whisper, runtime, settings: options.settings });
     this.media = media;
     this.settings = options.settings;
+    this.connections = options.connections ?? NO_CONNECTIONS;
+    this.fetchCompletion = options.fetchCompletion ?? fetchChatCompletion;
+    this.now = options.now ?? Date.now;
   }
 
   startRun(sourcePath: string): Promise<HighlightsRunView> {
@@ -110,6 +140,122 @@ export class HighlightsService {
   saveSelection(runId: string, picks: unknown): Promise<HighlightsSelection> {
     this.requireRun(runId);
     return writeSelection(this.store.dirOf(runId), parsePicks(picks));
+  }
+
+  /** The usable Ask connections. Summaries only: no key, no endpoint. */
+  listConnections(): HighlightsConnectionSummary[] {
+    return this.connections.list();
+  }
+
+  /** The persisted model drafts for this run. A missing or broken file is an empty proposal. */
+  readProposal(runId: string): HighlightsProposal {
+    this.requireRun(runId);
+    return readRunProposal(this.store.dirOf(runId));
+  }
+
+  /**
+   * Ask the model to choose the starting picks from the run's shortlist. The
+   * picks become selection.json only after the whole reply validates; a
+   * provider error, a timeout, an unreadable reply, or zero valid picks leaves
+   * both selection.json and proposal.json exactly as they were.
+   */
+  async proposeSelection(runId: string): Promise<ProposeSelectionResult> {
+    this.requireRun(runId);
+    const dir = this.store.dirOf(runId);
+    const candidates = readCandidateList(dir);
+    if (candidates.length === 0) throw new Error("This run has no shortlist to choose from.");
+    const manifest = this.store.read(runId);
+    const target = this.modelTarget(this.settings().selectionModel, "Selection");
+    const transcript = readTranscript(dir);
+    const prompt = buildSelectionPrompt({
+      candidates,
+      transcript,
+      sourceName: manifest ? path.basename(manifest.sourcePath) : undefined,
+    });
+    const reply = await this.callModel(target.connection, target.model, prompt);
+    const picks = parseSelectionReply(reply, candidates);
+    if (picks.length === 0) {
+      throw new Error("The model did not return a usable pick. The shortlist is unchanged.");
+    }
+    const now = this.now();
+    const selection = await writeSelection(dir, picks.map((pick) => ({ startSec: pick.startSec, endSec: pick.endSec })), now);
+    const proposal = await writeSelectionProposal(dir, {
+      connectionLabel: target.connection.label,
+      model: target.model,
+      picks,
+    }, now);
+    return { selection, proposal };
+  }
+
+  /**
+   * Ask the model for title and thumbnail-line drafts from the current picks.
+   * A draft is written to proposal.json only after the reply validates.
+   */
+  async draftTitles(runId: string): Promise<HighlightsProposal> {
+    this.requireRun(runId);
+    const dir = this.store.dirOf(runId);
+    const picks = readSelection(dir).picks;
+    if (picks.length === 0) throw new Error("Pick the moments to cut before drafting titles.");
+    const manifest = this.store.read(runId);
+    if (!manifest) throw new Error("That run could not be found.");
+    const target = this.modelTarget(this.settings().titlingModel, "Titling");
+    const prompt = buildTitlingPrompt({
+      sourceName: path.basename(manifest.sourcePath),
+      picks,
+      transcript: readTranscript(dir),
+    });
+    const reply = await this.callModel(target.connection, target.model, prompt);
+    const draft = parseTitlingReply(reply);
+    if (!draft) throw new Error("The model did not return usable titles. The run is unchanged.");
+    return writeTitlingProposal(dir, {
+      connectionLabel: target.connection.label,
+      model: target.model,
+      titles: draft.titles,
+      reelThumbnailLines: draft.reelThumbnailLines,
+      vodThumbnailLines: draft.vodThumbnailLines,
+    }, this.now());
+  }
+
+  /** Resolve one feature's connection and model, or refuse with a plain reason before any network call. */
+  private modelTarget(link: HighlightsModelLink, feature: string): { connection: HighlightsConnection; model: string } {
+    const connection = this.connections.resolve(link.connectionId);
+    if (!connection) {
+      throw new Error("No model connection is set up yet. Add one under Voice → Ask, or keep using the shortlist without a model.");
+    }
+    if (!connection.apiKey.trim()) {
+      throw new Error(`The Ask connection "${connection.label}" has no saved key. Add one under Voice → Ask.`);
+    }
+    const model = link.model.trim() || connection.model.trim();
+    if (!model) throw new Error(`Set a model name for ${feature} in the Highlights settings.`);
+    return { connection, model };
+  }
+
+  /** One POST through Ask's client. The reply text, or a plain reason. No key or endpoint in the message. */
+  private async callModel(connection: HighlightsConnection, model: string, prompt: { system: string; user: string }): Promise<string> {
+    const result = await this.fetchCompletion({
+      url: connection.endpoint,
+      apiKey: connection.apiKey,
+      body: {
+        model,
+        messages: [
+          { role: "system", content: prompt.system },
+          { role: "user", content: prompt.user },
+        ],
+        temperature: 0.4,
+      },
+      timeoutMs: HIGHLIGHTS_LLM_TIMEOUT_MS,
+    });
+    if (result.timedOut) throw new Error("The model did not answer in time. The heuristic shortlist is still here.");
+    if (result.status === null || result.status === 0) {
+      throw new Error("The model could not be reached. Check the connection under Voice → Ask.");
+    }
+    if (result.status < 200 || result.status >= 300) {
+      if (result.status === 401) throw new Error("The connection refused the saved key. Update it under Voice → Ask.");
+      throw new Error(`The model connection returned an error (HTTP ${result.status}).`);
+    }
+    const text = completionText(result.json).trim();
+    if (!text) throw new Error("The model returned an empty reply. The run is unchanged.");
+    return text;
   }
 
   private requireRun(runId: string): void {
@@ -259,6 +405,25 @@ function readCandidateList(dir: string): ShortlistCandidate[] {
   try {
     const parsed = JSON.parse(fs.readFileSync(path.join(dir, "candidates.json"), "utf8")) as { candidates?: ShortlistCandidate[] };
     return Array.isArray(parsed.candidates) ? parsed.candidates : [];
+  } catch {
+    return [];
+  }
+}
+
+function readTranscript(dir: string): ShortlistSegment[] {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(dir, "transcript.json"), "utf8")) as { segments?: unknown };
+    if (!Array.isArray(parsed.segments)) return [];
+    const segments: ShortlistSegment[] = [];
+    for (const item of parsed.segments) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const row = item as Record<string, unknown>;
+      if (typeof row.start !== "number" || !Number.isFinite(row.start)) continue;
+      if (typeof row.end !== "number" || !Number.isFinite(row.end)) continue;
+      if (typeof row.text !== "string") continue;
+      segments.push({ start: row.start, end: row.end, text: row.text, words: [] });
+    }
+    return segments;
   } catch {
     return [];
   }

@@ -74,6 +74,14 @@
     "whisperModel": "small",
     "autoPrepare": false,
     "autoPrepareOfferSeen": false,
-    "reelBuildOfferSeen": false
+    "reelBuildOfferSeen": false,
+    "selectionModel": {
+      "connectionId": "",
+      "model": ""
+    },
+    "titlingModel": {
+      "connectionId": "",
+      "model": ""
+    }
   }
 }
