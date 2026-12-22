@@ -3,23 +3,15 @@
  *
  * These produce ffmpeg argument arrays (never a shell) and the small parsers
  * that go with them, so the recipes are testable without ffmpeg — the same
- * shape as HL1's scan arg builders. The loudness and pool numbers here are the
- * product defaults; the channel-branding asset set from STYLE.md is not
- * shipped, so the thumbnail title is generic text over the frame.
+ * shape as HL1's scan arg builders. The loudness numbers here are the product
+ * defaults; the channel-branding asset set from STYLE.md is not shipped, so
+ * the thumbnail title is generic text over the frame.
  */
 
 /** The reel's two-pass loudnorm target: ≈ −14 LUFS integrated, TP −1. */
 export const REEL_LOUDNORM_I = -14;
 export const REEL_LOUDNORM_TP = -1;
 export const REEL_LOUDNORM_LRA = 11;
-
-/** Pool-clip spec: 800×450 at 60 fps, loudnorm I = −29, TP = −9. */
-export const POOL_WIDTH = 800;
-export const POOL_HEIGHT = 450;
-export const POOL_FPS = 60;
-export const POOL_LOUDNORM_I = -29;
-export const POOL_LOUDNORM_TP = -9;
-export const POOL_LOUDNORM_LRA = 11;
 
 export const THUMBNAIL_WIDTH = 1280;
 export const THUMBNAIL_HEIGHT = 720;
@@ -32,13 +24,17 @@ function duration(startSec: number, endSec: number): string {
   return Math.max(0, endSec - startSec).toFixed(3);
 }
 
-/** Scale that keeps the source resolution and only caps it at 1080p. */
-const CAP_1080P = "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
+/**
+ * Keep the source resolution; round odd width/height down by at most one pixel
+ * because H.264/yuv420p requires even dimensions. No scaling cap and no frame
+ * rate conversion — the reel preserves the recording's resolution and fps.
+ */
+const EVEN_DIMENSIONS = "scale=w='trunc(iw/2)*2':h='trunc(ih/2)*2'";
 
 /**
- * Cut one pick to the uniform intermediate spec: H.264 + AAC, source
- * resolution up to 1080p, `faststart`. Used for both the review previews and
- * the reel's concat inputs, so the two always match.
+ * Cut one pick to the uniform intermediate spec: H.264 + AAC at the source
+ * resolution (even dimensions only), `faststart`. Used for both the review
+ * previews and the reel's concat inputs, so the two always match.
  */
 export function intermediateArgs(source: string, startSec: number, endSec: number, out: string): string[] {
   return [
@@ -53,7 +49,7 @@ export function intermediateArgs(source: string, startSec: number, endSec: numbe
     "-i",
     source,
     "-vf",
-    CAP_1080P,
+    EVEN_DIMENSIONS,
     "-c:v",
     "libx264",
     "-preset",
@@ -144,45 +140,6 @@ export function loudnormApplyArgs(input: string, measured: LoudnormMeasured, out
     "192k",
     "-ar",
     "48000",
-    "-movflags",
-    "+faststart",
-    out,
-  ];
-}
-
-/** Cut one pick to the pool spec: 800×450, 60 fps, H.264/yuv420p, AAC 48 kHz, loudnorm I = −29. */
-export function poolArgs(source: string, startSec: number, endSec: number, out: string): string[] {
-  return [
-    "-y",
-    "-hide_banner",
-    "-loglevel",
-    "error",
-    "-ss",
-    sec(startSec),
-    "-t",
-    duration(startSec, endSec),
-    "-i",
-    source,
-    "-vf",
-    `scale=${POOL_WIDTH}:${POOL_HEIGHT}:force_original_aspect_ratio=decrease,pad=${POOL_WIDTH}:${POOL_HEIGHT}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`,
-    "-r",
-    String(POOL_FPS),
-    "-c:v",
-    "libx264",
-    "-preset",
-    "veryfast",
-    "-crf",
-    "23",
-    "-pix_fmt",
-    "yuv420p",
-    "-af",
-    `loudnorm=I=${POOL_LOUDNORM_I}:TP=${POOL_LOUDNORM_TP}:LRA=${POOL_LOUDNORM_LRA}`,
-    "-c:a",
-    "aac",
-    "-ar",
-    "48000",
-    "-b:a",
-    "128k",
     "-movflags",
     "+faststart",
     out,

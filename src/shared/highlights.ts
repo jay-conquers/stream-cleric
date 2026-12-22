@@ -13,14 +13,25 @@ export interface HighlightsSettings {
   /** Whisper model used for transcription. */
   whisperModel: "small" | "base";
   /**
-   * Folder the render phase also copies pool clips into. Empty (the default)
-   * means no export; a live pool is never written or rotated automatically.
+   * Start a prep run (source → transcribe → scan → shortlist) automatically
+   * when an OBS recording stops. Off by default, including for files written
+   * before this key existed. Render and approval never auto-run.
    */
-  poolExportFolder: string;
+  autoPrepare: boolean;
+  /** The first-open offer to enable auto-prepare has been shown. */
+  autoPrepareOfferSeen: boolean;
+  /** The after-first-reel offer to enable auto-prepare has been shown. */
+  reelBuildOfferSeen: boolean;
 }
 
 export function defaultHighlights(): HighlightsSettings {
-  return { sourceFolder: "", whisperModel: "small", poolExportFolder: "" };
+  return {
+    sourceFolder: "",
+    whisperModel: "small",
+    autoPrepare: false,
+    autoPrepareOfferSeen: false,
+    reelBuildOfferSeen: false,
+  };
 }
 
 export function highlightsFromPatch(current: HighlightsSettings | undefined, patch: unknown): HighlightsSettings {
@@ -28,8 +39,10 @@ export function highlightsFromPatch(current: HighlightsSettings | undefined, pat
   const row = patch && typeof patch === "object" && !Array.isArray(patch) ? (patch as Record<string, unknown>) : {};
   const sourceFolder = typeof row.sourceFolder === "string" ? row.sourceFolder.trim() : base.sourceFolder;
   const whisperModel = row.whisperModel === "base" || row.whisperModel === "small" ? row.whisperModel : base.whisperModel;
-  const poolExportFolder = typeof row.poolExportFolder === "string" ? row.poolExportFolder.trim() : base.poolExportFolder;
-  return { sourceFolder, whisperModel, poolExportFolder };
+  const autoPrepare = typeof row.autoPrepare === "boolean" ? row.autoPrepare : base.autoPrepare === true;
+  const autoPrepareOfferSeen = typeof row.autoPrepareOfferSeen === "boolean" ? row.autoPrepareOfferSeen : base.autoPrepareOfferSeen === true;
+  const reelBuildOfferSeen = typeof row.reelBuildOfferSeen === "boolean" ? row.reelBuildOfferSeen : base.reelBuildOfferSeen === true;
+  return { sourceFolder, whisperModel, autoPrepare, autoPrepareOfferSeen, reelBuildOfferSeen };
 }
 
 /** Every pipeline step. This wave implements through `shortlist`; the rest exist in the type only. */

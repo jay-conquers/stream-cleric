@@ -400,8 +400,10 @@ export interface StreamClericApi {
   highlightsListRuns(): Promise<HighlightsRunView[]>;
   highlightsGetRun(runId: string): Promise<HighlightsRunView>;
   highlightsCancelRun(runId: string): Promise<HighlightsRunView>;
-  /** Re-run the step a failed run stopped on, then continue. */
+  /** Re-run the step a failed or interrupted run stopped on, then continue. */
   highlightsRetryRun(runId: string): Promise<HighlightsRunView>;
+  /** Remove a terminal run's directory and manifest. Cancel a running run first. */
+  highlightsDiscardRun(runId: string): Promise<void>;
   /** Video files in the remembered recordings folder, plus a note when it cannot be read. */
   highlightsSources(): Promise<HighlightsSourceListing>;
   /** Native folder dialog. The chosen path is not saved here; the caller saves it. */
@@ -422,7 +424,7 @@ export interface StreamClericApi {
   highlightsReviewReject(runId: string): Promise<HighlightsReviewView>;
   /** Re-run the final render from `approved` (a retry after a failed render). */
   highlightsReviewRender(runId: string): Promise<HighlightsReviewView>;
-  /** Read a preview, reel, or pool clip's bytes for playback. */
+  /** Read a preview or reel file's bytes for playback. */
   highlightsMediaRead(runId: string, fileName: string): Promise<{ mime: string; bytes: Uint8Array } | null>;
   /** Generate the two thumbnail options from the title lines and an optional logo. */
   highlightsThumbnailGenerate(runId: string, input: { reelTitleLine: string; vodTitleLine: string; logoPath?: string }): Promise<HighlightsReviewView>;

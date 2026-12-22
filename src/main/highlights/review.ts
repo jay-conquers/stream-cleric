@@ -49,13 +49,12 @@ function listMp4(dir: string): string[] {
 }
 
 /**
- * Assemble the review screen's view from the run directory. Preview and pool
- * names come straight off disk; a missing file or folder is an empty list, so
- * the page never breaks on a half-written render.
+ * Assemble the review screen's view from the run directory. Preview names come
+ * straight off disk; a missing file or folder is an empty list, so the page
+ * never breaks on a half-written render.
  */
 export function buildReviewView(runId: string, runDir: string, review: HighlightsReview): HighlightsReviewView {
   const reel = path.join(runDir, "reel.mp4");
-  const pool = listMp4(path.join(runDir, "pool")).map((name) => path.join(runDir, "pool", name));
   const previews = listMp4(path.join(runDir, "previews"));
   const optionA = fs.existsSync(path.join(runDir, "thumbnails", "option-a.jpg")) ? path.join(runDir, "thumbnails", "option-a.jpg") : null;
   const optionB = fs.existsSync(path.join(runDir, "thumbnails", "option-b.jpg")) ? path.join(runDir, "thumbnails", "option-b.jpg") : null;
@@ -65,16 +64,16 @@ export function buildReviewView(runId: string, runDir: string, review: Highlight
     reelTitleLine: review.reelTitleLine,
     vodTitleLine: review.vodTitleLine,
     previews,
-    outputs: fs.existsSync(reel) || pool.length > 0 ? { reel: fs.existsSync(reel) ? reel : "", pool } : null,
+    outputs: fs.existsSync(reel) ? { reel } : null,
     chosenThumbnail: review.chosenThumbnail ?? null,
     thumbnails: { "option-a": optionA, "option-b": optionB },
   };
 }
 
 /**
- * Read one run artifact's bytes for playback. Only files inside `previews/`,
- * `pool/`, or `thumbnails/`, or `reel.mp4` at the run root, are served; the
- * basename must be a plain filename, so a traversal never escapes the run.
+ * Read one run artifact's bytes for playback. Only files inside `previews/` or
+ * `thumbnails/`, or `reel.mp4` at the run root, are served; the basename must
+ * be a plain filename, so a traversal never escapes the run.
  */
 export function readRunMedia(runDir: string, fileName: string): { mime: string; bytes: Uint8Array } | null {
   const base = path.basename(fileName);
@@ -83,7 +82,7 @@ export function readRunMedia(runDir: string, fileName: string): { mime: string; 
   const mime = MEDIA_MIME[ext];
   if (!mime) return null;
   const allowed: string[] = [path.join(runDir, "reel.mp4")];
-  for (const sub of ["previews", "pool", "thumbnails"]) allowed.push(path.join(runDir, sub, base));
+  for (const sub of ["previews", "thumbnails"]) allowed.push(path.join(runDir, sub, base));
   const target = allowed.find((candidate) => path.basename(candidate) === base && fs.existsSync(candidate));
   if (!target) return null;
   try {

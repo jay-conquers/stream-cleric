@@ -7,7 +7,8 @@ import { HighlightsRunner } from "../src/main/highlights/runner";
 import type { MediaRunner } from "../src/main/highlights/media";
 import type { WhisperHelper } from "../src/main/highlights/whisper-helper";
 import type { WhisperInstallProgress } from "../src/main/highlights/whisper-runtime";
-import type { JobManifest } from "../src/shared/highlights";
+import { defaultHighlights, type JobManifest } from "../src/shared/highlights";
+import { HIGHLIGHTS_SELECTION_FILE } from "../src/shared/highlights-selection";
 
 const dirs: string[] = [];
 
@@ -98,6 +99,32 @@ describe("highlights job store", () => {
     expect(store.read(finished.runId)?.report?.status).toBe("success");
   });
 
+  it("discards a run by removing its directory, manifest, and artifacts", async () => {
+    const root = tempDir();
+    const store = makeStore(root, 1_000);
+    const manifest = await store.createRun("/tmp/good.mp4", 0);
+    fs.writeFileSync(path.join(store.dirOf(manifest.runId), "audio.wav"), "fake");
+    expect(store.read(manifest.runId)).not.toBeNull();
+
+    store.discardRun(manifest.runId);
+
+    expect(fs.existsSync(store.dirOf(manifest.runId))).toBe(false);
+    expect(store.listRuns().runs).toEqual([]);
+  });
+
+  it("reclaims the prep WAV when reconcile marks a run interrupted", async () => {
+    const now = 100_000;
+    const store = makeStore(tempDir(), now);
+    const manifest = await store.createRun("/tmp/crashed.mp4", 0);
+    fs.writeFileSync(path.join(store.dirOf(manifest.runId), "audio.wav"), "fake");
+    await store.write({ ...manifest, step: "scan", heartbeat: now - HEARTBEAT_STALE_MS - 1 });
+
+    expect(await store.reconcileInterruptedRuns()).toBe(1);
+
+    expect(store.read(manifest.runId)?.report?.status).toBe("interrupted");
+    expect(fs.existsSync(path.join(store.dirOf(manifest.runId), "audio.wav"))).toBe(false);
+  });
+
   it("lists runs and skips a corrupted manifest without throwing", async () => {
     const root = tempDir();
     const store = makeStore(root, 1_000);
@@ -144,7 +171,7 @@ describe("highlights runner", () => {
       store,
       media: fakeMedia(),
       whisper: fakeWhisper(),
-      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
+      settings: () => defaultHighlights(),
       now: () => 1_000,
     });
     const final = await runner.startRun("/tmp/rec.mp4");
@@ -157,6 +184,29 @@ describe("highlights runner", () => {
     expect(final.report?.summary).toMatch(/quiet/i);
   });
 
+  it("reclaims the prep WAV when a run reaches its terminal success report", async () => {
+    const root = tempDir();
+    const store = makeStore(root, 1_000);
+    const media = fakeMedia();
+    (media as { run: typeof media.run }).run = async (_binary, args) => {
+      const out = args[args.length - 1];
+      if (typeof out === "string" && out.endsWith("audio.wav")) fs.writeFileSync(out, "fake wav");
+      return { ok: true as const, code: 0, stdout: "", stderr: "" };
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media,
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => 1_000,
+    });
+
+    const final = await runner.startRun("/tmp/rec.mp4");
+    expect(final.report?.status).toBe("success");
+    expect(fs.existsSync(path.join(store.dirOf(final.runId), "audio.wav"))).toBe(false);
+    expect(fs.existsSync(path.join(store.dirOf(final.runId), "transcript.json"))).toBe(true);
+  });
+
   it("fails at the source step with a reason when the recording has no audio", async () => {
     const root = tempDir();
     const store = makeStore(root, 1_000);
@@ -164,7 +214,7 @@ describe("highlights runner", () => {
       store,
       media: fakeMedia({ hasAudio: false }),
       whisper: fakeWhisper(),
-      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
+      settings: () => defaultHighlights(),
       now: () => 1_000,
     });
     const final = await runner.startRun("/tmp/rec.mp4");
@@ -181,13 +231,56 @@ describe("highlights runner", () => {
       store,
       media: fakeMedia({ durationMs: 0 }),
       whisper: fakeWhisper(),
-      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
+      settings: () => defaultHighlights(),
       now: () => 1_000,
     });
     const final = await runner.startRun("/tmp/rec.mp4");
     expect(final.report?.status).toBe("failed");
     expect(final.report?.failedStep).toBe("source");
     expect(final.report?.reason).toMatch(/no duration/i);
+  });
+
+  it("snaps the picked ranges before rendering previews", async () => {
+    const root = tempDir();
+    const store = makeStore(root, 1_000);
+    const calls: string[][] = [];
+    const media = fakeMedia();
+    (media as { run: typeof media.run }).run = async (_binary, args) => {
+      calls.push(args);
+      return { ok: true as const, code: 0, stdout: "", stderr: "" };
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media,
+      whisper: fakeWhisper(),
+      settings: () => defaultHighlights(),
+      now: () => 1_000,
+    });
+    const final = await runner.startRun("/tmp/rec.mp4");
+    const runDir = store.dirOf(final.runId);
+    // Known sentences at 0–5, 5–12, and 20–30; the proposed pick lands mid-sentence.
+    fs.writeFileSync(path.join(runDir, "transcript.json"), JSON.stringify({
+      segments: [
+        { start: 0, end: 5, text: "First.", words: [] },
+        { start: 5, end: 12, text: "Second.", words: [] },
+        { start: 20, end: 30, text: "Third.", words: [] },
+      ],
+    }));
+    fs.writeFileSync(path.join(runDir, "scan.json"), JSON.stringify({ peaks: [], silence: [], scenes: [] }));
+    fs.writeFileSync(path.join(runDir, "probe.json"), JSON.stringify({ durationMs: 60_000 }));
+    fs.writeFileSync(path.join(runDir, HIGHLIGHTS_SELECTION_FILE), JSON.stringify({
+      version: 1,
+      picks: [{ startSec: 3, endSec: 27 }],
+      updatedAt: 1,
+    }));
+    calls.length = 0;
+
+    const reviewed = await runner.startReview(final.runId);
+
+    expect(reviewed.steps.review.status).toBe("done");
+    const preview = calls.find((args) => args.includes("-ss"));
+    expect(preview?.[preview.indexOf("-ss") + 1]).toBe("0.000");
+    expect(preview?.[preview.indexOf("-t") + 1]).toBe("30.250");
   });
 
   it("cancels a run into a terminal cancelled state", async () => {
@@ -212,7 +305,7 @@ describe("highlights runner", () => {
       store,
       media,
       whisper: fakeWhisper(),
-      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
+      settings: () => defaultHighlights(),
       now: () => 1_000,
       stepTimeoutMs: 60_000,
     });
@@ -250,7 +343,7 @@ describe("highlights runner", () => {
       store,
       media,
       whisper: fakeWhisper(),
-      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
+      settings: () => defaultHighlights(),
       now: () => 1_000,
       stepTimeoutMs: 20,
     });
@@ -268,7 +361,7 @@ describe("highlights runner", () => {
       store,
       media: fakeMedia(),
       whisper: fakeWhisper(),
-      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
+      settings: () => defaultHighlights(),
       now: () => 1_000,
     });
     const failed = await runner.startRun("/tmp/rec.mp4");
@@ -276,6 +369,63 @@ describe("highlights runner", () => {
     // No failed step to retry: retryStep returns the manifest unchanged.
     const again = await runner.retryStep(failed.runId);
     expect(again.report?.status).toBe("success");
+  });
+
+  it("resumes an interrupted run at its reported step without re-running completed steps", async () => {
+    const now = 100_000;
+    const root = tempDir();
+    const store = makeStore(root, now);
+    // Crash-shaped manifest: source finished, transcribe in flight, heartbeat stale, no report.
+    const crashed = await store.createRun("/tmp/rec.mp4", 0);
+    await store.write({
+      ...crashed,
+      step: "transcribe",
+      heartbeat: now - HEARTBEAT_STALE_MS - 1,
+      steps: {
+        ...crashed.steps,
+        source: { status: "done", startedAt: 1, endedAt: 2 },
+        transcribe: { status: "running", startedAt: 3 },
+      },
+    });
+    expect(await store.reconcileInterruptedRuns()).toBe(1);
+    const reconciled = store.read(crashed.runId);
+    expect(reconciled?.report?.status).toBe("interrupted");
+    expect(reconciled?.report?.failedStep).toBe("transcribe");
+    // Reconcile only writes the report; the in-flight step is still `running` for retry to recognise.
+    expect(reconciled?.steps.transcribe.status).toBe("running");
+
+    let probes = 0;
+    let transcriptions = 0;
+    const media = fakeMedia();
+    (media as { probe: typeof media.probe }).probe = async () => {
+      probes += 1;
+      return {
+        ok: true as const,
+        info: { durationMs: 30_000, width: 1920, height: 1080, fps: 30, hasAudio: true, hasVideo: true },
+      };
+    };
+    const whisper = {
+      transcribe: async () => {
+        transcriptions += 1;
+        return { ok: true as const, segments: [] };
+      },
+    } as unknown as WhisperHelper;
+    const runner = new HighlightsRunner({
+      store,
+      media,
+      whisper,
+      settings: () => defaultHighlights(),
+      now: () => now,
+    });
+
+    const resumed = await runner.retryStep(crashed.runId);
+    expect(probes).toBe(0);
+    expect(transcriptions).toBe(1);
+    expect(resumed.report?.status).toBe("success");
+    expect(resumed.steps.source.status).toBe("done");
+    expect(resumed.steps.transcribe.status).toBe("done");
+    expect(resumed.steps.scan.status).toBe("done");
+    expect(resumed.steps.shortlist.status).toBe("done");
   });
 });
 
@@ -302,7 +452,7 @@ describe("highlights runner whisper provisioning", () => {
       media: fakeMedia(),
       whisper,
       runtime,
-      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
+      settings: () => defaultHighlights(),
       now: () => 1_000,
     });
     const final = await runner.startRun("/tmp/rec.mp4");
@@ -328,7 +478,7 @@ describe("highlights runner whisper provisioning", () => {
       media: fakeMedia(),
       whisper: fakeWhisper(),
       runtime,
-      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
+      settings: () => defaultHighlights(),
       now: () => 1_000,
     });
     const final = await runner.startRun("/tmp/rec.mp4");
@@ -356,7 +506,7 @@ describe("highlights runner whisper provisioning", () => {
       media: fakeMedia(),
       whisper,
       runtime,
-      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
+      settings: () => defaultHighlights(),
       now: () => 1_000,
     });
     const final = await runner.startRun("/tmp/rec.mp4");

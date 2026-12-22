@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { registerHighlightsIpc } from "../src/main/ipc/highlights";
 import type { WindowIpc } from "../src/main/ipc/types";
 import { emptySteps } from "../src/main/highlights/job-store";
+import { HighlightsService } from "../src/main/highlights/service";
 import { defaultHighlights, type JobManifest } from "../src/shared/highlights";
 
 type Handler = (event: unknown, ...args: unknown[]) => Promise<unknown>;
@@ -22,12 +23,12 @@ function tempDir(): string {
   return dir;
 }
 
-function harness() {
+function harness(tweak?: (manifest: JobManifest) => JobManifest) {
   const configDir = tempDir();
   const runId = "run-1";
   const runDir = path.join(configDir, "highlights", "runs", runId);
   fs.mkdirSync(runDir, { recursive: true });
-  const manifest: JobManifest = {
+  const base: JobManifest = {
     version: 1,
     runId,
     sourcePath: "/recordings/stream.mp4",
@@ -39,8 +40,13 @@ function harness() {
     heartbeat: 2_000,
     report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: 2_000 },
   };
+  const manifest = tweak ? tweak(base) : base;
   fs.writeFileSync(path.join(runDir, "job.json"), JSON.stringify(manifest));
 
+  const service = new HighlightsService({
+    configDir,
+    settings: () => defaultHighlights(),
+  });
   const handlers = new Map<string, Handler>();
   const deps = {
     ipc: {
@@ -55,6 +61,7 @@ function harness() {
         load: () => ({ highlights: defaultHighlights() }),
       },
       log: { warn: () => undefined },
+      highlights: () => service,
     },
     requireUpdates: () => {
       throw new Error("no updates in this harness");
@@ -101,5 +108,53 @@ describe("highlights selection IPC", () => {
     const { handler } = harness();
     await expect(handler("app:highlights-selection-get")({}, "missing")).rejects.toThrow("That run could not be found.");
     await expect(handler("app:highlights-selection-set")({}, "missing", { picks: [] })).rejects.toThrow("That run could not be found.");
+  });
+
+  it("discards a terminal run through app:highlights-discard", async () => {
+    const { runId, runDir, handler } = harness();
+
+    await handler("app:highlights-discard")({}, runId);
+
+    expect(fs.existsSync(runDir)).toBe(false);
+    await expect(handler("app:highlights-list")({})).resolves.toEqual([]);
+  });
+
+  it("resumes an interrupted run through app:highlights-retry", async () => {
+    const { runId, runDir, handler } = harness((base) => ({
+      ...base,
+      step: "shortlist",
+      steps: {
+        ...base.steps,
+        source: { status: "done" },
+        transcribe: { status: "done" },
+        scan: { status: "done" },
+        shortlist: { status: "running" },
+      },
+      report: {
+        status: "interrupted",
+        summary: "This run was interrupted before it finished.",
+        artifacts: {},
+        finishedAt: 2_000,
+        failedStep: "shortlist",
+        reason: "The app stopped while the shortlist step was running.",
+      },
+    }));
+    fs.writeFileSync(path.join(runDir, "probe.json"), JSON.stringify({ durationMs: 30_000 }));
+    fs.writeFileSync(path.join(runDir, "transcript.json"), JSON.stringify({ segments: [] }));
+    fs.writeFileSync(path.join(runDir, "scan.json"), JSON.stringify({ peaks: [], silence: [], scenes: [] }));
+
+    const view = await handler("app:highlights-retry")({}, runId) as {
+      status: string;
+      step: string;
+      report?: { status: string };
+    };
+    expect(view.status).toBe("success");
+    expect(view.step).toBe("shortlist");
+    expect(view.report?.status).toBe("success");
+    const stored = JSON.parse(fs.readFileSync(path.join(runDir, "job.json"), "utf8")) as JobManifest;
+    expect(stored.steps.source.status).toBe("done");
+    expect(stored.steps.transcribe.status).toBe("done");
+    expect(stored.steps.scan.status).toBe("done");
+    expect(stored.steps.shortlist.status).toBe("done");
   });
 });

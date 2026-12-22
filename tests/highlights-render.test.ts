@@ -7,7 +7,6 @@ import {
   loudnormApplyArgs,
   loudnormMeasureArgs,
   parseLoudnormJson,
-  poolArgs,
   thumbnailArgs,
   thumbnailOptionMidpoints,
 } from "../src/shared/highlights-render";
@@ -15,7 +14,7 @@ import { loudnormTwoPass } from "../src/main/highlights/render";
 import type { MediaRunner } from "../src/main/highlights/media";
 
 describe("highlights render arg builders", () => {
-  it("cuts a pick to the uniform intermediate spec (H.264 + AAC, 1080p cap, faststart)", () => {
+  it("cuts a pick to the uniform intermediate spec at source resolution (H.264 + AAC, even dimensions, faststart)", () => {
     const args = intermediateArgs("/src.mp4", 10, 40, "/out/preview.mp4");
     expect(args).toContain("libx264");
     expect(args).toContain("aac");
@@ -23,8 +22,14 @@ describe("highlights render arg builders", () => {
     expect(args[args.indexOf("-ss") + 1]).toBe("10.000");
     expect(args[args.indexOf("-t") + 1]).toBe("30.000");
     const vf = args[args.indexOf("-vf") + 1];
-    expect(vf).toContain("min(1920,iw)");
-    expect(vf).toContain("min(1080,ih)");
+    // The source resolution is preserved; only odd dimensions round down 1px.
+    expect(vf).toContain("trunc(iw/2)*2");
+    expect(vf).toContain("trunc(ih/2)*2");
+    expect(vf).not.toContain("min(1920,iw)");
+    expect(vf).not.toContain("min(1080,ih)");
+    // No frame-rate conversion and no dimension cap anywhere in the recipe.
+    expect(args).not.toContain("-r");
+    expect(args.join(" ")).not.toMatch(/\bfps=|\bmin\(/);
   });
 
   it("builds a concat list in order with escaped paths", () => {
@@ -61,17 +66,6 @@ describe("highlights render arg builders", () => {
     expect(af).toContain("measured_thresh=-24.5");
     expect(af).toContain("offset=0.1");
     expect(af).toContain("linear=true");
-    expect(args).toContain("aac");
-  });
-
-  it("cuts a pool clip to the 800×450 / 60 fps / yuv420p / AAC 48 kHz / loudnorm −29 spec", () => {
-    const args = poolArgs("/src.mp4", 10, 40, "/pool/clip.mp4");
-    expect(args.join(" ")).toContain("scale=800:450");
-    expect(args.join(" ")).toContain("pad=800:450");
-    expect(args).toContain("60");
-    expect(args).toContain("yuv420p");
-    expect(args.join(" ")).toContain("loudnorm=I=-29:TP=-9:LRA=11");
-    expect(args).toContain("48000");
     expect(args).toContain("aac");
   });
 

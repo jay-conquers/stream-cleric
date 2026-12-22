@@ -8,11 +8,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { HighlightCandidateCard, HighlightsView } from "../src/renderer/components/HighlightsView";
-import type { HighlightsSettings, HighlightsRunView } from "../src/shared/highlights";
+import { defaultHighlights, type HighlightsSettings, type HighlightsRunView } from "../src/shared/highlights";
 import type { HighlightsCandidateView, HighlightsCandidatesView } from "../src/shared/highlights-candidates";
 import type { StreamClericApi } from "../src/shared/api";
 
-const HIGHLIGHTS: HighlightsSettings = { sourceFolder: "/recordings", whisperModel: "small", poolExportFolder: "" };
+const HIGHLIGHTS: HighlightsSettings = { ...defaultHighlights(), sourceFolder: "/recordings" };
 
 function run(overrides: Partial<HighlightsRunView> = {}): HighlightsRunView {
   return {
@@ -51,6 +51,7 @@ function bridge(overrides: Partial<StreamClericApi>): StreamClericApi {
     highlightsStartRun: async () => run(),
     highlightsCancelRun: async () => run(),
     highlightsRetryRun: async () => run(),
+    highlightsDiscardRun: async () => undefined,
     highlightsCandidates: async () => candidates([]),
     highlightsSelection: async () => ({ version: 1, picks: [], updatedAt: 0 }),
     highlightsSaveSelection: async (_runId: string, input: { picks: { startSec: number; endSec: number }[] }) => ({
@@ -108,11 +109,113 @@ describe("Highlights view", () => {
   it("asks for a recordings folder before listing anything", async () => {
     window.streamCleric = bridge({});
     const page = await mount(createElement(HighlightsView, {
-      highlights: { sourceFolder: "", whisperModel: "small", poolExportFolder: "" },
+      highlights: defaultHighlights(),
       onSaveHighlights: async () => undefined,
     }));
     expect(page.querySelector('[data-testid="highlights-no-folder"]')?.textContent).toContain("Choose the folder your recordings are in.");
     expect(page.querySelector('[data-testid="highlights-start"]')).toBeNull();
+  });
+
+  it("offers auto-prepare on first open and dismiss marks it seen", async () => {
+    const saved: HighlightsSettings[] = [];
+    const save = async (next: HighlightsSettings) => {
+      saved.push(next);
+    };
+    window.streamCleric = bridge({});
+    const page = await mount(createElement(HighlightsView, {
+      highlights: HIGHLIGHTS,
+      onSaveHighlights: save,
+    }));
+    expect(page.querySelector('[data-testid="highlights-auto-prepare-offer"]')).not.toBeNull();
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-auto-prepare-dismiss"]')?.click();
+    });
+
+    expect(saved.at(-1)?.autoPrepare).toBe(false);
+    expect(saved.at(-1)?.autoPrepareOfferSeen).toBe(true);
+    expect(page.querySelector('[data-testid="highlights-auto-prepare-offer"]')).toBeNull();
+  });
+
+  it("enables auto-prepare from the first-open offer", async () => {
+    const saved: HighlightsSettings[] = [];
+    window.streamCleric = bridge({});
+    const page = await mount(createElement(HighlightsView, {
+      highlights: HIGHLIGHTS,
+      onSaveHighlights: async (next) => {
+        saved.push(next);
+      },
+    }));
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-auto-prepare-enable"]')?.click();
+    });
+
+    expect(saved.at(-1)?.autoPrepare).toBe(true);
+    expect(saved.at(-1)?.autoPrepareOfferSeen).toBe(true);
+    expect(page.querySelector('[data-testid="highlights-auto-prepare-offer"]')).toBeNull();
+  });
+
+  it("never shows the first-open offer after it is seen or when the flag is on", async () => {
+    window.streamCleric = bridge({});
+    const seen = await mount(createElement(HighlightsView, {
+      highlights: { ...defaultHighlights(), sourceFolder: "/recordings", autoPrepareOfferSeen: true },
+      onSaveHighlights: async () => undefined,
+    }));
+    expect(seen.querySelector('[data-testid="highlights-auto-prepare-offer"]')).toBeNull();
+
+    act(() => root?.unmount());
+    host?.remove();
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(createElement(HighlightsView, {
+        highlights: { ...defaultHighlights(), sourceFolder: "/recordings", autoPrepare: true },
+        onSaveHighlights: async () => undefined,
+      }));
+    });
+    expect(host.querySelector('[data-testid="highlights-auto-prepare-offer"]')).toBeNull();
+  });
+
+  it("offers auto-prepare after the first rendered reel and marks it seen", async () => {
+    const saved: HighlightsSettings[] = [];
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [run({
+        status: "success",
+        report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: Date.now() },
+      })],
+      highlightsCandidates: async () => candidates([candidate()]),
+      highlightsSelection: async () => ({ version: 1, picks: [{ startSec: 30, endSec: 60 }], updatedAt: 1 }),
+      highlightsReview: async () => ({
+        runId: "run-1",
+        state: "rendered",
+        reelTitleLine: "",
+        vodTitleLine: "",
+        previews: [],
+        outputs: { reel: "/runs/run-1/reel.mp4" },
+        chosenThumbnail: null,
+        thumbnails: { "option-a": null, "option-b": null },
+      }),
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: { ...defaultHighlights(), sourceFolder: "/recordings", autoPrepareOfferSeen: true },
+      onSaveHighlights: async (next) => {
+        saved.push(next);
+      },
+    }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(page.querySelector('[data-testid="highlights-reel-offer"]')).not.toBeNull();
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-reel-dismiss"]')?.click();
+    });
+
+    expect(saved.at(-1)?.autoPrepare).toBe(false);
+    expect(saved.at(-1)?.reelBuildOfferSeen).toBe(true);
+    expect(page.querySelector('[data-testid="highlights-reel-offer"]')).toBeNull();
   });
 
   it("lists recordings with a session-signals badge and shows a running run", async () => {
@@ -175,6 +278,59 @@ describe("Highlights view", () => {
       page.querySelector<HTMLButtonElement>('[data-testid="highlight-retry-run-1"]')?.click();
     });
     expect(retried).toBe("run-1");
+  });
+
+  it("offers Retry for an interrupted run and shows its resume note", async () => {
+    let retried = "";
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [run({
+        status: "interrupted",
+        step: "transcribe",
+        report: {
+          status: "interrupted",
+          summary: "This run was interrupted before it finished.",
+          artifacts: {},
+          finishedAt: Date.now(),
+          failedStep: "transcribe",
+          reason: "The app stopped while the transcribe step was running.",
+        },
+      })],
+      highlightsRetryRun: async (runId: string) => {
+        retried = runId;
+        return run({ runId });
+      },
+    });
+    const page = await mount();
+    const retry = page.querySelector<HTMLButtonElement>('[data-testid="highlight-retry-run-1"]');
+    expect(retry?.textContent).toBe("Retry");
+    expect(page.querySelector('[data-testid="highlights-stopped-note"]')?.textContent).toContain("Retry is on the run above.");
+    await act(async () => {
+      retry?.click();
+    });
+    expect(retried).toBe("run-1");
+  });
+
+  it("asks before discarding a terminal run and removes it from the list", async () => {
+    let discarded = "";
+    window.streamCleric = bridge({
+      highlightsListRuns: async () => [run({
+        status: "success",
+        report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: Date.now() },
+      })],
+      highlightsDiscardRun: async (runId: string) => {
+        discarded = runId;
+      },
+    });
+    const page = await mount();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlight-discard-run-1"]')?.click();
+    });
+    expect(page.textContent).toContain("Discard this run?");
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="confirm-dialog-confirm"]')?.click();
+    });
+    expect(discarded).toBe("run-1");
+    expect(page.querySelector('[data-testid="highlight-discard-run-1"]')).toBeNull();
   });
 
   it("presents a quiet stream as an outcome, not an error", async () => {

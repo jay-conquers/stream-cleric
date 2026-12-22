@@ -7,9 +7,11 @@ import {
   parseSceneTimes,
   parseSilenceSpans,
   rmsWindowsFromWav,
+  scanSignals,
   sceneArgs,
   silenceArgs,
 } from "../src/main/highlights/scan";
+import type { MediaRunner } from "../src/main/highlights/media";
 
 const SILENCE_STDERR = [
   "[silencedetect @ 0x7f8b2c] silence_start: 5.2",
@@ -136,5 +138,36 @@ describe("RMS loudness", () => {
     const file = path.join(dir, "garbage.wav");
     fs.writeFileSync(file, "not a wav at all");
     expect(rmsWindowsFromWav(file)).toEqual([]);
+  });
+
+  it("re-derives a reclaimed WAV from the source before scanning", async () => {
+    const sampleRate = 16_000;
+    const calls: string[][] = [];
+    const media = {
+      run: async (_binary: string, args: string[]) => {
+        calls.push(args);
+        if (args.includes("-ar") && args.includes("16000")) {
+          const out = args[args.length - 1];
+          if (out) fs.writeFileSync(out, wavFromMono(burstFixture(sampleRate), sampleRate));
+          return { ok: true as const, code: 0, stdout: "", stderr: "" };
+        }
+        if (args.includes("-af")) return { ok: true as const, code: 0, stdout: "", stderr: SILENCE_STDERR };
+        if (args.includes("-vf")) return { ok: true as const, code: 0, stdout: "", stderr: SCENE_STDERR };
+        return { ok: true as const, code: 0, stdout: "", stderr: "" };
+      },
+    } as unknown as MediaRunner;
+    const wav = path.join(tempDir(), "audio.wav");
+    expect(fs.existsSync(wav)).toBe(false);
+
+    const result = await scanSignals(media, "/recordings/stream.mp4", wav);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.result.peaks).toHaveLength(5);
+      expect(result.result.peaks[3]!.db).toBeGreaterThan(result.result.peaks[0]!.db + 20);
+      expect(result.result.silence).toEqual([{ start: 5.2, end: 6.1 }, { start: 30.0, end: 33.5 }]);
+    }
+    expect(fs.existsSync(wav)).toBe(true);
+    expect(calls[0]?.join(" ")).toContain("-ar 16000");
   });
 });
