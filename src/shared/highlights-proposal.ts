@@ -234,6 +234,7 @@ export function buildSelectionPrompt(input: {
     "- Build a story order: the hook first, the payoff last.",
     "- Keep the set modest: a reel is a handful of clips. Usually 3 to 7, never more than 10.",
     "- For each pick, use the candidate's number exactly as shown.",
+    "- Start and end on a sentence boundary when one is close, so the clip opens and closes cleanly.",
     "- Start and end may move by at most 5 seconds inside or outside the candidate's own window.",
     "- A clip must be at least 10 seconds and at most 90 seconds long.",
     "- The reason is one short line, in plain language, without quotes.",

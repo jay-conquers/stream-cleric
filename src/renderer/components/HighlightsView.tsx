@@ -105,11 +105,6 @@ function ModelLinkField({
   const chosen = connections.find((item) => item.id === connectionId) ?? connections[0] ?? null;
   const selectedId = chosen?.id ?? "";
 
-  useEffect(() => {
-    setConnectionId(link.connectionId);
-    setModel(link.model);
-  }, [link.connectionId, link.model]);
-
   function save(nextConnectionId: string, nextModel: string): void {
     const nextLink: HighlightsModelLink = { connectionId: nextConnectionId, model: nextModel.trim() };
     const next = which === "selectionModel"
@@ -148,6 +143,7 @@ function ModelLinkField({
           data-testid={`${prefix}-model`}
           value={model}
           placeholder={chosen?.model || "The connection's model"}
+          onChange={(event) => setModel(event.currentTarget.value)}
           onBlur={(event) => save(selectedId, event.currentTarget.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
@@ -187,8 +183,8 @@ function ModelHelp({
         </p>
       ) : (
         <>
-          <ModelLinkField feature="Selection" prefix="highlights-selection" which="selectionModel" link={highlights.selectionModel} connections={connections} highlights={highlights} onSave={onSave} onError={onError} />
-          <ModelLinkField feature="Titling" prefix="highlights-titling" which="titlingModel" link={highlights.titlingModel} connections={connections} highlights={highlights} onSave={onSave} onError={onError} />
+          <ModelLinkField key={`selection-${highlights.selectionModel.connectionId}-${highlights.selectionModel.model}`} feature="Selection" prefix="highlights-selection" which="selectionModel" link={highlights.selectionModel} connections={connections} highlights={highlights} onSave={onSave} onError={onError} />
+          <ModelLinkField key={`titling-${highlights.titlingModel.connectionId}-${highlights.titlingModel.model}`} feature="Titling" prefix="highlights-titling" which="titlingModel" link={highlights.titlingModel} connections={connections} highlights={highlights} onSave={onSave} onError={onError} />
         </>
       )}
     </details>
@@ -721,13 +717,8 @@ export function HighlightsView({
   useEffect(() => {
     const bridge = api();
     if (!bridge) return;
-    const pending = bridge.highlightsConnections?.();
-    if (!pending) {
-      setConnections([]);
-      return;
-    }
     let cancelled = false;
-    void pending.then((rows) => {
+    void bridge.highlightsConnections().then((rows) => {
       if (cancelled) return;
       setConnections(rows);
       setConnectionsError("");
