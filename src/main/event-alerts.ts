@@ -52,6 +52,7 @@ export class EventAlerts {
   private chain: Promise<void> = Promise.resolve();
   private gifts: GiftHold[] = [];
   private giftTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly listeners = new Set<(event: StreamEvent) => void>();
 
   constructor(
     private readonly deps: {
@@ -82,12 +83,29 @@ export class EventAlerts {
     return alertSubscriptions(this.file);
   }
 
+  /**
+   * Extra listeners on the event-acceptance path, mirroring ChatBus.subscribe.
+   * The recorder uses this to see every StreamEvent, whether or not an alert
+   * matches. A listener failure never affects the alert.
+   */
+  subscribe(listener: (event: StreamEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
   offerChat(message: ChatMessage): void {
     const event = eventFromChatMessage(message);
     if (event) this.offer(event);
   }
 
   offer(event: StreamEvent): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch {
+        // Signals are an enhancement; alerts still run.
+      }
+    }
     const alert = this.file.alerts.find((item) => alertMatches(item, event));
     if (!alert) return;
     if (alert.kind === "gift") {

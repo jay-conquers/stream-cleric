@@ -37,6 +37,10 @@ export interface ObsClientDeps {
   onStudio: (enabled: boolean) => void;
   onConnection: (connected: boolean) => void;
   onOutput?: (output: { streaming: boolean; recording: boolean } | null) => void;
+  /** A recording became active. Optional; existing consumers are untouched. */
+  onRecordStarted?: () => void;
+  /** A recording stopped. The path OBS reported for the finished file, or null when it named none. */
+  onRecordStopped?: (outputPath: string | null) => void;
   /** Full stream-status counters from each GetStreamStatus reply. Null when the socket is down. */
   onStreamHealth?: (sample: ObsStreamSample | null) => void;
   onNotice: (notice: string) => void;
@@ -242,7 +246,14 @@ export class ObsClient {
       this.noteStream(outputLive(body));
       this.noteStreamHealth(body);
     }
-    else if (requestType === "GetRecordStatus" && outputAnswered(body)) this.noteRecord(outputLive(body));
+    else if (requestType === "GetRecordStatus" && outputAnswered(body)) {
+      const live = outputLive(body);
+      const wasRecording = this.recording === true;
+      this.noteRecord(live);
+      // The status reply can be the first sight of a recording already in
+      // progress (app start or reconnect), so it is a start edge too.
+      if (live && !wasRecording) this.deps.onRecordStarted?.();
+    }
   }
 
   private onEvent(data: Record<string, unknown>): void {
@@ -272,7 +283,15 @@ export class ObsClient {
       return;
     }
     if (eventType === "RecordStateChanged") {
-      if (outputAnswered(body)) this.noteRecord(outputLive(body));
+      if (outputAnswered(body)) {
+        const live = outputLive(body);
+        const wasRecording = this.recording === true;
+        this.noteRecord(live);
+        if (live && !wasRecording) this.deps.onRecordStarted?.();
+        // Stopping is not stopped: OBS names the finished file on the final
+        // STOPPED event, so only that transition reaches the new callback.
+        if (!live && recordStopped(body)) this.deps.onRecordStopped?.(recordOutputPath(body));
+      }
       return;
     }
     if (eventType === "SceneNameChanged") {
@@ -387,6 +406,16 @@ function outputLive(body: Record<string, unknown>): boolean {
   const state = typeof body.outputState === "string" ? body.outputState : "";
   if (ACTIVE_OUTPUT.has(state)) return true;
   return body.outputActive === true;
+}
+
+/** Only the final stopped state names a finished recording; stopping does not. */
+function recordStopped(body: Record<string, unknown>): boolean {
+  if (body.outputState === "OBS_WEBSOCKET_OUTPUT_STOPPED") return true;
+  return typeof body.outputState !== "string" && body.outputActive === false;
+}
+
+function recordOutputPath(body: Record<string, unknown>): string | null {
+  return typeof body.outputPath === "string" && body.outputPath ? body.outputPath : null;
 }
 
 function programScene(body: Record<string, unknown>): ObsProgramScene | null {
