@@ -36,9 +36,10 @@ import type { McpAuditView, McpGrants, McpOptOut, McpPublicState } from "./mcp";
 import type { AskProfile } from "./ask-ai";
 import type { AskImportView, AskScreen } from "./ask-desk";
 import type { PollDraft, PollScreen } from "./polls";
-import type { HighlightsSettings, HighlightsRunView, HighlightsSourceListing } from "./highlights";
+import type { HighlightsConnectionSummary, HighlightsSettings, HighlightsRunView, HighlightsSourceListing } from "./highlights";
 import type { HighlightsCandidatesView } from "./highlights-candidates";
 import type { HighlightPick, HighlightsSelection } from "./highlights-selection";
+import type { HighlightsProposal, ProposeSelectionResult } from "./highlights-proposal";
 import type { HighlightsReviewView } from "./highlights-review";
 import type {
   AppEvent,
@@ -414,6 +415,14 @@ export interface StreamClericApi {
   highlightsSelection(runId: string): Promise<HighlightsSelection>;
   /** Replace the ordered picks. The main process stamps `updatedAt`. */
   highlightsSaveSelection(runId: string, input: { picks: HighlightPick[] }): Promise<HighlightsSelection>;
+  /** Usable Ask connections, as summaries. No key or endpoint ever reaches the window. */
+  highlightsConnections(): Promise<HighlightsConnectionSummary[]>;
+  /** The model drafts saved on the run. A missing file is an empty proposal. */
+  highlightsProposal(runId: string): Promise<HighlightsProposal>;
+  /** Ask the model to propose the starting picks from the run's shortlist. */
+  highlightsProposeSelection(runId: string): Promise<ProposeSelectionResult>;
+  /** Ask the model to draft titles and thumbnail lines from the current picks. */
+  highlightsDraftTitles(runId: string): Promise<HighlightsProposal>;
   /** The review screen's view: state, previews, outputs, and thumbnails. */
   highlightsReview(runId: string): Promise<HighlightsReviewView>;
   /** Move the run to `in-review` and render its previews. */

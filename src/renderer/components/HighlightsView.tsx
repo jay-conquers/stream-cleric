@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HighlightsRunView, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing } from "../../shared/highlights";
+import type { HighlightsConnectionSummary, HighlightsModelLink, HighlightsRunView, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing } from "../../shared/highlights";
 import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS } from "../../shared/highlights";
 import {
   candidateBadges,
@@ -15,6 +15,7 @@ import {
   type HighlightPick,
   type HighlightsSelection,
 } from "../../shared/highlights-selection";
+import { emptyProposal, type HighlightsProposal } from "../../shared/highlights-proposal";
 import type { HighlightsReviewView } from "../../shared/highlights-review";
 import { plainIpcError } from "../../shared/ipc-error";
 import { api } from "../api";
@@ -59,6 +60,139 @@ function bytesToDataUrl(thumbnail: { mime: string; bytes: Uint8Array }): string 
     binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
   }
   return `data:${thumbnail.mime};base64,${btoa(binary)}`;
+}
+
+interface ResolvedModelTarget {
+  connection: HighlightsConnectionSummary | null;
+  /** The feature's model name, or the connection's own model when the field is empty. */
+  model: string;
+}
+
+/** The shared/default connection is the first one Ask would use. A stale id follows that default. */
+function resolveModelTarget(connections: readonly HighlightsConnectionSummary[], link: HighlightsModelLink): ResolvedModelTarget {
+  const connection = connections.find((item) => item.id === link.connectionId) ?? connections[0] ?? null;
+  return { connection, model: link.model.trim() || connection?.model.trim() || "" };
+}
+
+/** The proposal's reason for a pick, matched by its saved times. */
+function reasonForPick(proposal: HighlightsProposal | null, pick: HighlightPick): string {
+  const picked = proposal?.selection?.picks.find((item) => item.startSec === pick.startSec && item.endSec === pick.endSec);
+  return picked?.reason ?? "";
+}
+
+/** One feature's connection and model choice in Advanced — Model help. */
+function ModelLinkField({
+  feature,
+  prefix,
+  which,
+  link,
+  connections,
+  highlights,
+  onSave,
+  onError,
+}: {
+  feature: string;
+  prefix: string;
+  which: "selectionModel" | "titlingModel";
+  link: HighlightsModelLink;
+  connections: readonly HighlightsConnectionSummary[];
+  highlights: HighlightsSettings;
+  onSave: (next: HighlightsSettings) => Promise<void>;
+  onError: (message: string) => void;
+}) {
+  const [connectionId, setConnectionId] = useState(link.connectionId);
+  const [model, setModel] = useState(link.model);
+  const chosen = connections.find((item) => item.id === connectionId) ?? connections[0] ?? null;
+  const selectedId = chosen?.id ?? "";
+
+  useEffect(() => {
+    setConnectionId(link.connectionId);
+    setModel(link.model);
+  }, [link.connectionId, link.model]);
+
+  function save(nextConnectionId: string, nextModel: string): void {
+    const nextLink: HighlightsModelLink = { connectionId: nextConnectionId, model: nextModel.trim() };
+    const next = which === "selectionModel"
+      ? { ...highlights, selectionModel: nextLink }
+      : { ...highlights, titlingModel: nextLink };
+    void onSave(next).catch((err: unknown) => {
+      onError(plainIpcError(err, "The model help setting could not be saved."));
+    });
+  }
+
+  return (
+    <div className="tts-card-settings" data-testid={`${prefix}-model-help`}>
+      <strong>{feature}</strong>
+      <label className="stacked-field">
+        Connection
+        <select
+          data-testid={`${prefix}-connection`}
+          value={selectedId}
+          onChange={(event) => {
+            const next = event.currentTarget.value;
+            setConnectionId(next);
+            save(next, model);
+          }}
+        >
+          <option value="">Shared connection — {connections[0]?.label ?? "Ask"}</option>
+          {connections.map((connection) => (
+            <option key={connection.id} value={connection.id}>
+              {connection.label}{connection.hasKey ? "" : " (no key saved)"}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="stacked-field">
+        Model
+        <input
+          data-testid={`${prefix}-model`}
+          value={model}
+          placeholder={chosen?.model || "The connection's model"}
+          onBlur={(event) => save(selectedId, event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              save(selectedId, event.currentTarget.value);
+            }
+          }}
+        />
+      </label>
+      {chosen && !chosen.hasKey ? (
+        <span className="form-note" data-testid={`${prefix}-no-key`}>
+          This connection has no saved key. Add one under Voice → Ask.
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** The Advanced — Model help disclosure. With no usable connection it is one plain note, not dead controls. */
+function ModelHelp({
+  connections,
+  highlights,
+  onSave,
+  onError,
+}: {
+  connections: readonly HighlightsConnectionSummary[];
+  highlights: HighlightsSettings;
+  onSave: (next: HighlightsSettings) => Promise<void>;
+  onError: (message: string) => void;
+}) {
+  return (
+    <details className="more-disclosure" data-testid="highlights-model-help">
+      <summary>Advanced — Model help</summary>
+      {connections.length === 0 ? (
+        <p className="form-note" data-testid="highlights-model-note">
+          No model connection is set up yet. Add one under Voice → Ask: open a character, then add a key under Try it. Everything on this page works without one.
+        </p>
+      ) : (
+        <>
+          <ModelLinkField feature="Selection" prefix="highlights-selection" which="selectionModel" link={highlights.selectionModel} connections={connections} highlights={highlights} onSave={onSave} onError={onError} />
+          <ModelLinkField feature="Titling" prefix="highlights-titling" which="titlingModel" link={highlights.titlingModel} connections={connections} highlights={highlights} onSave={onSave} onError={onError} />
+        </>
+      )}
+    </details>
+  );
 }
 
 /** One source file row. Clicking it chooses the recording the next run analyzes. */
@@ -280,9 +414,22 @@ function ThumbnailOption({ runId, option, name, chosen, busy, onChoose }: {
 }
 
 /** The review/approval surface for a run that has picks. */
-function HighlightReviewSection({ runId, onRendered }: { runId: string; onRendered?: () => void }) {
+function HighlightReviewSection({
+  runId,
+  proposal,
+  onProposal,
+  canDraftTitles,
+  onRendered,
+}: {
+  runId: string;
+  proposal: HighlightsProposal | null;
+  onProposal: (proposal: HighlightsProposal) => void;
+  canDraftTitles: boolean;
+  onRendered?: () => void;
+}) {
   const [review, setReview] = useState<HighlightsReviewView | null>(null);
   const [reviewError, setReviewError] = useState("");
+  const [titlingError, setTitlingError] = useState("");
   const [busy, setBusy] = useState("");
   const [reelLine, setReelLine] = useState("");
   const [vodLine, setVodLine] = useState("");
@@ -335,6 +482,16 @@ function HighlightReviewSection({ runId, onRendered }: { runId: string; onRender
     setReviewError("");
     void bridge.highlightsThumbnailGenerate(runId, { reelTitleLine: reelLine, vodTitleLine: vodLine, logoPath }).then(apply).catch((err: unknown) => {
       setReviewError(plainIpcError(err, "The thumbnails could not be generated."));
+    }).finally(() => setBusy(""));
+  }
+
+  function draftTitles(): void {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy("titles");
+    setTitlingError("");
+    void bridge.highlightsDraftTitles(runId).then(onProposal).catch((err: unknown) => {
+      setTitlingError(plainIpcError(err, "The titles could not be drafted."));
     }).finally(() => setBusy(""));
   }
 
@@ -429,6 +586,65 @@ function HighlightReviewSection({ runId, onRendered }: { runId: string; onRender
           VOD title
           <input data-testid="highlight-thumbnail-title-vod" value={vodLine} onChange={(event) => setVodLine(event.currentTarget.value)} />
         </label>
+        {canDraftTitles ? (
+          <button type="button" className="primary" data-testid="highlights-draft-titles" disabled={busy !== ""} onClick={draftTitles}>
+            {busy === "titles" ? "Drafting titles…" : "Draft titles with model"}
+          </button>
+        ) : null}
+        {titlingError ? <p className="form-error" data-testid="highlights-titling-error">{titlingError}</p> : null}
+        {proposal?.titling ? (
+          <div className="tts-card-settings" data-testid="highlights-title-options">
+            <strong>Model drafts</strong>
+            <p className="form-note">
+              Drafted with {proposal.titling.connectionLabel} · {proposal.titling.model}. Choose a line to fill the title fields.
+            </p>
+            <span className="dash-slot-label">Title options (VOD title)</span>
+            <div className="chips">
+              {proposal.titling.titles.map((title, index) => (
+                <button
+                  key={`title-${index}`}
+                  type="button"
+                  className="chip"
+                  data-testid={`highlights-title-option-${index}`}
+                  aria-pressed={vodLine === title}
+                  onClick={() => setVodLine(title)}
+                >
+                  {title}
+                </button>
+              ))}
+            </div>
+            <span className="dash-slot-label">Reel thumbnail lines</span>
+            <div className="chips">
+              {proposal.titling.reelThumbnailLines.map((line, index) => (
+                <button
+                  key={`reel-${index}`}
+                  type="button"
+                  className="chip"
+                  data-testid={`highlights-reel-line-option-${index}`}
+                  aria-pressed={reelLine === line}
+                  onClick={() => setReelLine(line)}
+                >
+                  {line}
+                </button>
+              ))}
+            </div>
+            <span className="dash-slot-label">VOD thumbnail lines</span>
+            <div className="chips">
+              {proposal.titling.vodThumbnailLines.map((line, index) => (
+                <button
+                  key={`vod-${index}`}
+                  type="button"
+                  className="chip"
+                  data-testid={`highlights-vod-line-option-${index}`}
+                  aria-pressed={vodLine === line}
+                  onClick={() => setVodLine(line)}
+                >
+                  {line}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
         <details className="more-disclosure">
           <summary>Advanced — Logo</summary>
           <button type="button" className="ghost" data-testid="highlight-thumbnail-logo" onClick={pickLogo}>Choose logo…</button>
@@ -478,6 +694,10 @@ export function HighlightsView({
   const [autoOfferOpen, setAutoOfferOpen] = useState(() => !highlights.autoPrepare && !highlights.autoPrepareOfferSeen);
   const [reelOfferOpen, setReelOfferOpen] = useState(false);
   const [saveNote, setSaveNote] = useState("");
+  const [connections, setConnections] = useState<HighlightsConnectionSummary[] | null>(null);
+  const [connectionsError, setConnectionsError] = useState("");
+  const [proposal, setProposal] = useState<HighlightsProposal | null>(null);
+  const [proposeError, setProposeError] = useState("");
   const folderInput = useRef<HTMLInputElement | null>(null);
   const selectedRunRef = useRef<string | null>(null);
   const selectionSeq = useRef(0);
@@ -495,6 +715,31 @@ export function HighlightsView({
       setError(plainIpcError(err, "The offer could not be saved."));
     });
   }, [autoOfferOpen, highlights, onSaveHighlights]);
+
+  // The Ask connections are read once per visit. A profile or key saved later is
+  // picked up by the service on the next call; the next visit shows it here.
+  useEffect(() => {
+    const bridge = api();
+    if (!bridge) return;
+    const pending = bridge.highlightsConnections?.();
+    if (!pending) {
+      setConnections([]);
+      return;
+    }
+    let cancelled = false;
+    void pending.then((rows) => {
+      if (cancelled) return;
+      setConnections(rows);
+      setConnectionsError("");
+    }).catch((err: unknown) => {
+      if (cancelled) return;
+      setConnections([]);
+      setConnectionsError(plainIpcError(err, "The model connections could not be read."));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   /** The user's choice while it is still in the list; otherwise the newest run. */
   const selectedRunId = chosenRunId && runs?.some((run) => run.runId === chosenRunId)
@@ -567,11 +812,18 @@ export function HighlightsView({
     setCandidatesErrorRunId(null);
     setCandidates(null);
     setSelection(null);
+    setProposal(null);
+    setProposeError("");
     setSelectionRunId(runId);
-    void Promise.all([bridge.highlightsCandidates(runId), bridge.highlightsSelection(runId)]).then(([view, saved]) => {
+    void Promise.all([
+      bridge.highlightsCandidates(runId),
+      bridge.highlightsSelection(runId),
+      bridge.highlightsProposal?.(runId)?.catch(() => emptyProposal()) ?? Promise.resolve(emptyProposal()),
+    ]).then(([view, saved, savedProposal]) => {
       if (selectedRunRef.current !== runId) return;
       setCandidates(view);
       setSelection(saved);
+      setProposal(savedProposal ?? emptyProposal());
       setSelectionRunId(runId);
     }).catch((err: unknown) => {
       if (selectedRunRef.current !== runId) return;
@@ -725,6 +977,27 @@ export function HighlightsView({
   const picks = activeSelection?.picks ?? [];
   const durationSec = activeCandidates?.durationSec ?? 0;
   const visibleCandidates = activeCandidates?.candidates.filter((candidate) => !rejected.includes(`${candidate.startSec}-${candidate.endSec}`)) ?? [];
+  const selectionTarget = resolveModelTarget(connections ?? [], highlights.selectionModel);
+  const titlingTarget = resolveModelTarget(connections ?? [], highlights.titlingModel);
+
+  function proposeSelection(): void {
+    const bridge = api();
+    if (!bridge || !selectedRunId) return;
+    const runId = selectedRunId;
+    setBusy("propose");
+    setProposeError("");
+    void bridge.highlightsProposeSelection(runId).then((result) => {
+      if (selectedRunRef.current !== runId) return;
+      setSelection(result.selection);
+      setSelectionRunId(runId);
+      setProposal(result.proposal);
+    }).catch((err: unknown) => {
+      if (selectedRunRef.current !== runId) return;
+      setProposeError(plainIpcError(err, "The model could not propose picks."));
+    }).finally(() => {
+      setBusy("");
+    });
+  }
 
   function pickCandidate(candidate: HighlightsCandidateView): void {
     if (!selectedRunId) return;
@@ -754,7 +1027,7 @@ export function HighlightsView({
       <header className="panel-head">
         <h2>Highlights</h2>
       </header>
-      <p className="form-note">Point Highlights at a recording. It transcribes it, scans the audio, and offers the moments worth cutting. No model or API key is involved.</p>
+      <p className="form-note">Point Highlights at a recording. It transcribes it, scans the audio, and offers the moments worth cutting. A model is optional.</p>
 
       {autoOfferOpen ? (
         <div className="banner" role="status" data-testid="highlights-auto-prepare-offer">
@@ -836,6 +1109,18 @@ export function HighlightsView({
             Prepare highlights automatically when a recording stops
           </label>
         </details>
+        {connections === null ? (
+          <p className="count" data-testid="highlights-model-loading">Reading the model connections…</p>
+        ) : connectionsError ? (
+          <p className="form-error" data-testid="highlights-model-error">{connectionsError}</p>
+        ) : (
+          <ModelHelp
+            connections={connections}
+            highlights={highlights}
+            onSave={onSaveHighlights}
+            onError={setError}
+          />
+        )}
         {saveNote ? <span className="count" data-testid="highlights-save-note">{saveNote}</span> : null}
       </div>
 
@@ -942,6 +1227,14 @@ export function HighlightsView({
           </div>
         ) : (
           <>
+            {selectionTarget.connection?.hasKey ? (
+              <div className="tts-item-actions">
+                <button type="button" className="primary" data-testid="highlights-propose-picks" disabled={busy !== ""} onClick={proposeSelection}>
+                  {busy === "propose" ? "Asking the model…" : "Propose picks with model"}
+                </button>
+              </div>
+            ) : null}
+            {proposeError ? <p className="form-error" data-testid="highlights-propose-error">{proposeError}</p> : null}
             {picks.length === 0 ? (
               <p className="form-note" data-testid="highlights-no-picks">No picks yet. Pick the moments worth cutting below.</p>
             ) : null}
@@ -978,23 +1271,32 @@ export function HighlightsView({
                 <header className="dash-panel-head">
                   <p className="dash-slot-label">Picks · {picks.length}</p>
                 </header>
+                {proposal?.selection ? (
+                  <p className="form-note" data-testid="highlights-proposal-source">
+                    Proposed with {proposal.selection.connectionLabel} · {proposal.selection.model}. Edit the picks as you like.
+                  </p>
+                ) : null}
                 <ol className="tts-list">
-                  {picks.map((pick, index) => (
-                    <li key={`${index}-${pick.startSec}`} data-testid={`highlight-pick-${index}`}>
-                      <span>{index + 1}. {formatCandidateRange(pick.startSec, pick.endSec)}</span>
-                      <details className="more-disclosure">
-                        <summary>Adjust clip</summary>
-                        <div className="tts-item-actions">
-                          <button type="button" className="ghost" data-testid={`highlight-pick-up-${index}`} disabled={index === 0} onClick={() => movePick(index, -1)}>Up</button>
-                          <button type="button" className="ghost" data-testid={`highlight-pick-down-${index}`} disabled={index === picks.length - 1} onClick={() => movePick(index, 1)}>Down</button>
-                          <button type="button" className="ghost" data-testid={`highlight-pick-in-earlier-${index}`} onClick={() => nudge(index, "start", -5)}>In −5s</button>
-                          <button type="button" className="ghost" data-testid={`highlight-pick-in-later-${index}`} onClick={() => nudge(index, "start", 5)}>In +5s</button>
-                          <button type="button" className="ghost" data-testid={`highlight-pick-out-earlier-${index}`} onClick={() => nudge(index, "end", -5)}>Out −5s</button>
-                          <button type="button" className="ghost" data-testid={`highlight-pick-out-later-${index}`} onClick={() => nudge(index, "end", 5)}>Out +5s</button>
-                        </div>
-                      </details>
-                    </li>
-                  ))}
+                  {picks.map((pick, index) => {
+                    const reason = reasonForPick(proposal, pick);
+                    return (
+                      <li key={`${index}-${pick.startSec}`} data-testid={`highlight-pick-${index}`}>
+                        <span>{index + 1}. {formatCandidateRange(pick.startSec, pick.endSec)}</span>
+                        {reason ? <span className="form-note" data-testid={`highlight-pick-reason-${index}`}>{reason}</span> : null}
+                        <details className="more-disclosure">
+                          <summary>Adjust clip</summary>
+                          <div className="tts-item-actions">
+                            <button type="button" className="ghost" data-testid={`highlight-pick-up-${index}`} disabled={index === 0} onClick={() => movePick(index, -1)}>Up</button>
+                            <button type="button" className="ghost" data-testid={`highlight-pick-down-${index}`} disabled={index === picks.length - 1} onClick={() => movePick(index, 1)}>Down</button>
+                            <button type="button" className="ghost" data-testid={`highlight-pick-in-earlier-${index}`} onClick={() => nudge(index, "start", -5)}>In −5s</button>
+                            <button type="button" className="ghost" data-testid={`highlight-pick-in-later-${index}`} onClick={() => nudge(index, "start", 5)}>In +5s</button>
+                            <button type="button" className="ghost" data-testid={`highlight-pick-out-earlier-${index}`} onClick={() => nudge(index, "end", -5)}>Out −5s</button>
+                            <button type="button" className="ghost" data-testid={`highlight-pick-out-later-${index}`} onClick={() => nudge(index, "end", 5)}>Out +5s</button>
+                          </div>
+                        </details>
+                      </li>
+                    );
+                  })}
                 </ol>
               </div>
             ) : null}
@@ -1003,7 +1305,15 @@ export function HighlightsView({
         )}
       </section>
 
-      {selectedRunId && picks.length > 0 ? <HighlightReviewSection runId={selectedRunId} onRendered={noteReelRendered} /> : null}
+      {selectedRunId && picks.length > 0 ? (
+        <HighlightReviewSection
+          runId={selectedRunId}
+          proposal={proposal}
+          onProposal={setProposal}
+          canDraftTitles={Boolean(titlingTarget.connection?.hasKey)}
+          onRendered={noteReelRendered}
+        />
+      ) : null}
 
       {discardRunId ? (
         <ConfirmDialog

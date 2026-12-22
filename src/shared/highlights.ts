@@ -6,6 +6,17 @@
  * single-sourced between the job store (main) and the future desk UI (#430).
  */
 
+/**
+ * One feature's model choice. The connection is an Ask profile (see
+ * `src/shared/ask-ai.ts`); the model is a plain provider model name. An empty
+ * connection follows the shared default, and an empty model follows the
+ * connection's own model.
+ */
+export interface HighlightsModelLink {
+  connectionId: string;
+  model: string;
+}
+
 /** Settings block. Additive: absent keys fill in from the defaults. */
 export interface HighlightsSettings {
   /** Folder the HL2 recorder (#429) writes recordings into. Empty = not configured. */
@@ -22,6 +33,10 @@ export interface HighlightsSettings {
   autoPrepareOfferSeen: boolean;
   /** The after-first-reel offer to enable auto-prepare has been shown. */
   reelBuildOfferSeen: boolean;
+  /** The connection and model used to propose the starting picks. */
+  selectionModel: HighlightsModelLink;
+  /** The connection and model used to draft titles and thumbnail lines. */
+  titlingModel: HighlightsModelLink;
 }
 
 export function defaultHighlights(): HighlightsSettings {
@@ -31,18 +46,40 @@ export function defaultHighlights(): HighlightsSettings {
     autoPrepare: false,
     autoPrepareOfferSeen: false,
     reelBuildOfferSeen: false,
+    selectionModel: { connectionId: "", model: "" },
+    titlingModel: { connectionId: "", model: "" },
   };
 }
 
 export function highlightsFromPatch(current: HighlightsSettings | undefined, patch: unknown): HighlightsSettings {
-  const base = current ?? defaultHighlights();
+  const fallback = defaultHighlights();
+  const base = current ?? fallback;
   const row = patch && typeof patch === "object" && !Array.isArray(patch) ? (patch as Record<string, unknown>) : {};
   const sourceFolder = typeof row.sourceFolder === "string" ? row.sourceFolder.trim() : base.sourceFolder;
   const whisperModel = row.whisperModel === "base" || row.whisperModel === "small" ? row.whisperModel : base.whisperModel;
   const autoPrepare = typeof row.autoPrepare === "boolean" ? row.autoPrepare : base.autoPrepare === true;
   const autoPrepareOfferSeen = typeof row.autoPrepareOfferSeen === "boolean" ? row.autoPrepareOfferSeen : base.autoPrepareOfferSeen === true;
   const reelBuildOfferSeen = typeof row.reelBuildOfferSeen === "boolean" ? row.reelBuildOfferSeen : base.reelBuildOfferSeen === true;
-  return { sourceFolder, whisperModel, autoPrepare, autoPrepareOfferSeen, reelBuildOfferSeen };
+  const selectionModel = modelLinkFromPatch(row.selectionModel, base.selectionModel ?? fallback.selectionModel);
+  const titlingModel = modelLinkFromPatch(row.titlingModel, base.titlingModel ?? fallback.titlingModel);
+  return { sourceFolder, whisperModel, autoPrepare, autoPrepareOfferSeen, reelBuildOfferSeen, selectionModel, titlingModel };
+}
+
+function modelLinkFromPatch(value: unknown, base: HighlightsModelLink): HighlightsModelLink {
+  const row = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const connectionId = typeof row.connectionId === "string" ? row.connectionId.trim() : base.connectionId;
+  const model = typeof row.model === "string" ? row.model.trim() : base.model;
+  return { connectionId, model };
+}
+
+/** The renderer's view of one usable Ask connection. Never carries a key or endpoint. */
+export interface HighlightsConnectionSummary {
+  id: string;
+  /** The Ask command's user-facing name. */
+  label: string;
+  /** The profile's own model, used when the feature's model field is empty. */
+  model: string;
+  hasKey: boolean;
 }
 
 /** Every pipeline step. This wave implements through `shortlist`; the rest exist in the type only. */
