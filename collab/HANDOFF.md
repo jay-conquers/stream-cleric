@@ -12,6 +12,39 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-22 — Muse — Highlights style pass (#450, PR #452) + plist audit fix (PR #449), v0.37.0 released
+
+- **v0.37.0 published Dec 22, 2026** (tag re-pointed once, see below).
+  The highlights release: HL1–HL4 + follow-ons. Post-publish verified:
+  SHA256SUMS match GitHub digests, latest-linux.yml at 0.37.0, and the
+  AppImage's bundle contains the highlights code + whisper helper
+  resources and zero `poolExportFolder` (artifact-content gate).
+- **PR #449 (merged 158b3aa):** the first v0.37.0 tag failed the release
+  gate's audit step on a NEW advisory, GHSA-rwwr-mcmf-whxp in
+  `plist` <5.0.1 (electron-builder tooling only). Fix is an npm
+  `overrides` pin to plist 5.2.2 — **don't remove the override** until
+  electron-builder's own tree clears the advisory; the dated tar
+  allowlist (to 2027-03-13) is untouched. The unpublished tag was
+  deleted and re-created on the fixed main; nothing ever published
+  under the first tag attempt.
+- **PR #452 (merged cc68fcc), issue #450:** presentation-only pass on
+  the Highlights page. Cut the duplicate picks-persistence note;
+  demoted Whisper model → `Advanced — Transcription`, auto-prepare →
+  `Advanced — Automation`, per-pick nudges → per-pick `Adjust clip`,
+  logo picker → `Advanced — Logo`; bespoke `highlight-*` CSS went
+  45 rules → 7 justified media/button survivors, everything else is
+  shared classes now. All 74 data-testids and every behaviour
+  preserved; no settings/IPC changes. Reason badges lost their
+  per-reason colors for the shared `chip` — Jay's Wednesday pass is
+  the venue to revisit that trade if he wants the colors back.
+- **Still open in Highlights:** #432 (HL5 BYOK plug, per-feature LLM
+  ruling is on the issue), #433 (HL6 upload), #443 (Twitch clip-pull),
+  #444 (auto-delete after posting, opportunistic sweep design),
+  #447 (reconcile stale post-analysis steps, display-only), #451
+  (export bundle: reel + thumbnails + title-options file to a
+  discoverable folder, with reveal — outputs currently land in
+  `<configDir>/highlights/runs/<runId>/`).
+
 ## 2026-12-22 — Muse — Highlights follow-on wave: pool removal + reel fidelity, #438/#439/#441/#442 (PR #446)
 
 - **Merged as 77a7548 (PR #446).** Six Flash milestone commits, squashed.
