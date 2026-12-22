@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse | feat/405-speech-live-strip | src/renderer/components/TtsView.tsx (+ styles.css, tests/tts-sections.test.ts) | Simplification T1.3 (#405): Speech live-ops strip above configuration | 2026-12-21 |

@@ -12,6 +12,15 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-21 — Muse — Simplification T1.3: Speech live-ops strip above configuration (PR #415, issue #405)
+
+- PR #415 (branch `feat/405-speech-live-strip`, merged as af242d1): closes #405. First wave of the simplification audit's first tranche (report: ~/workspace/projects/stream-cleric-simplification-audit-2026-12-21.md). Pure render-order change in `src/renderer/components/TtsView.tsx`: Now playing, the transport actions (Skip/Clear/Pause/Hold/Approve next), and the Queue + Waiting-for-approval columns moved out of the collapsed "Queue and shortcuts" `<details>` into an always-visible `<section className="tts-live" data-testid="tts-live-strip">` placed after the mode toggle and before all configuration, in both builtin and external modes. The disclosure keeps the shortcuts toggle, status, stats, and Recent, renamed "Shortcuts and status" (the only copy change). With no state, the strip shows the existing waiting note and no transport buttons render.
+- Don't undo: no settings keys, defaults, persistence, IPC, or `ttsCommand` verbs changed; `platformVisible` filtering and every existing `data-testid`/section id preserved; the test-line form did not move. No `styles.css` change was needed (the section inherits the page grid gap).
+- Verification: typecheck ×2 clean, lint 0 errors / 135 warnings, full suite 218 files / 1,703 passed — coordinator re-ran every gate independently after auditing the full diff. New tests in `tests/tts-sections.test.ts` pin the strip's placement (outside any details, before #tts-sec-voice), the renamed disclosure, and the no-state waiting note. PR CI: all checks green except CodeRabbit (triage-only per standing rule, still pending at merge).
+- Provenance: OpenCode wave — DeepSeek V4.1 Flash via Ollama Cloud, one run, no send-backs, $0.0251 of pool (session ses_d63d7507bffeEE8DPcvaq9gXY3; 89,444 in / 14,301 out / 1,024,972 cache-read tokens); brief-template-v2 brief (`~/workspace/waves/brief-405-speech-reorder.md`); Muse audited the full diff personally before merge.
+- WIP: this wave's claim row removed in this same post-merge pass.
+- What's next: tranche wave 2 — credentials out of the standing Settings surface (#404).
+
 ## 2026-12-21 — Muse — Character-voice fp32/fp16 precision toggle (PR #402, issue #399)
 
 - PR #402 (branch `feat/399-fp16-toggle`, merged as a6285f1): closes #399. A persisted `characterVoicePrecision` setting (fp32 | fp16, default fp32) now sits beside the #385 engine switch in Speech settings — the toggle the #392 spike earned (fp16 measured clean on the RX 9070 XT: no NaNs, spectral correlation 0.999, ~0.45 GB less torch peak VRAM, blind-indistinguishable).
