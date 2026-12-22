@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.37.1
+
+Dec 22, 2026. Highlights can now ask a model for help — your model, on your own key. Point it at the same connection you already use for Ask and it will propose the cut and draft your titles. You still review and approve everything.
+
+- Added optional model help for Highlights. Under Advanced — Model help, point Selection and Titling at any Ask connection and name a model (or leave the field empty to use the connection's own). "Propose picks with model" drafts the starting cut from the shortlist with a reason for each pick; "Draft titles with model" offers title and thumbnail-line options that fill the review fields.
+- Nothing about Highlights requires a model: none is configured by default, every step still works by hand, and if the model is unreachable or its reply can't be used, your shortlist is left exactly as it was and the page says why.
+
 ## 0.37.0
 
 Dec 22, 2026. Stream Cleric can now build highlight reels from your own recordings: it transcribes the stream, shortlists the moments worth a second look from loudness, chat, and event signals, and renders a reel — but only after you review and approve the cut. Nothing publishes itself.
