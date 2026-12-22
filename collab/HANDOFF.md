@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-22 — Muse — Highlights settings fix wave (#455, #454, #456, PR #457) merged; v0.37.2
+
+- **PR #457 merged (b1c4dd7).** Same-day fix release for the three HL5 defects Jay found live on v0.37.1; ships as **v0.37.2**.
+- **#455 root cause — remember this one:** `asSettingsPatch` in `src/main/ipc-args.ts` is an allowlist, and `highlights` was never added to it when HL1 put the slice into Settings (the sanitizer was last touched in #413, before HL1). Every Highlights save became an empty patch — the store merged nothing and rewrote the unchanged file. **When a new Settings slice ships, its key must join the `asSettingsPatch` allowlist in the same change.** Proven by a new suite (`tests/highlights-settings-persist.test.ts`, real Runtime + on-disk store + real `<App />`) failing 10/10 on base 3312be6. Behind it sat a second defect: the folder picker's save carried a pre-picker snapshot, so Highlights controls now save only the field they changed (`HighlightsPatch` in `src/shared/highlights.ts`, merged field by field by the store; `SettingsStore.update`/`mergeSettings` take the `SettingsUpdate` type).
+- **#454:** connection labels are provider names now — `askProviderLabel` in `src/shared/ask-ai.ts`: the preset's provider ("xAI"), else the base URL's host, else the chat command. Ask has no Meta preset, so a Meta connection (custom preset) shows its API host. Ask's own UI unchanged.
+- **#456:** `app:highlights-models` IPC (channel count 209 → 210) lists a connection's models — OpenAI-compatible `GET /models` in the main process with the saved key, session-cached per connection, empty results not cached, every failure a silent empty list. The Model field is a combobox (`datalist`); free text still saves exactly as typed. Key and endpoint never leave main; summaries now carry the label (provider or host) by design.
+- **Wave record:** GLM 5.4 (ollama-cloud/glm-5.4), one run, no send-backs, $5.55 at Ollama's meter; session ses_d60a2b571ffeX4DDDpkU291j3D. Gates re-run by the coordinator: typecheck ×2 clean, lint 0 errors / 135 warnings, suite 2,101/2,101 on the Mac; PR CI green on all platforms (the Ubuntu job's one failure was the known rvc-runtime download flake, green on re-run).
+
 ## 2026-12-22 — Muse — Highlights HL5 BYOK LLM plug (#432, PR #453) merged; v0.37.1
 
 - **PR #453 merged (246467d).** Highlights can now use a model the user already configured for Ask. Selection proposes the starting picks from the shortlist with a reason per pick; Titling drafts title and thumbnail-line options. Drafts persist in `<runDir>/proposal.json`; a proposal only ever becomes the starting selection — the review/approval state machine is unchanged, and nothing renders from a proposal without the user's approval.
