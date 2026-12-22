@@ -262,7 +262,8 @@ img { max-width: 100%; }
    sheet and the Speech page use the same box; theme variables keep it distinct
    in both light and dark. */
 .ask-page .sub-panel,
-.tts-page .sub-panel {
+.tts-page .sub-panel,
+.voice-shared .sub-panel {
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 12px;
@@ -901,7 +902,7 @@ img { max-width: 100%; }
 .overlay-form input:focus, .overlay-form textarea:focus, .overlay-form select:focus,
 .bot-page input:focus, .bot-page textarea:focus, .bot-page select:focus,
 .safety-rail input:focus, .safety-rail textarea:focus, .safety-rail select:focus,
-.tts-page input:focus, .tts-page select:focus, .reward-editor input:focus, .reward-editor select:focus,
+.tts-page input:focus, .tts-page select:focus, .voice-shared input:focus, .voice-shared select:focus, .reward-editor input:focus, .reward-editor select:focus,
 .create-reward input:focus {
   border-color: var(--link);
 }
@@ -1405,6 +1406,27 @@ label.check-row {
 /* Speech is a form page: its content sits in the same centered column as
    Settings instead of stretching the full window width. */
 .tts-page > * { max-width: 980px; width: 100%; margin-inline: auto; }
+/* Voice is one page over two tabs. Its shell owns the scroll and the page
+   padding, so the Speech and Ask bodies sit inside it as plain columns. */
+.voice-page {
+  min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: auto;
+  padding: 16px 18px 32px;
+  display: grid;
+  grid-auto-rows: max-content;
+  gap: 12px;
+  align-content: start;
+}
+.voice-page > * { max-width: 980px; width: 100%; margin-inline: auto; }
+.voice-page .tts-page,
+.voice-page .ask-page { padding: 0; overflow: visible; min-height: auto; }
+/* The tab row, in the place the Bot page's sub-navigation had. */
+.voice-sub { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; }
+/* The shared block above the tabs: one catalogue, one character-voice setup. */
+.voice-shared { display: grid; grid-auto-rows: max-content; gap: 12px; align-content: start; }
+.voice-shared > .count { margin: 0; }
 /* A label and its box stack. An inline textarea sits on the same line as its
    caption and the caption lands inside the box. */
 label.stacked-field {
@@ -1453,7 +1475,7 @@ label.stacked-field textarea { resize: vertical; }
   align-items: start;
 }
 .overlay-form, .tts-address, .tts-builtin, .tts-test { display: grid; gap: 10px; align-content: start; }
-.overlay-form select, .overlay-form input, .overlay-form textarea, .tts-page input, .tts-page select {
+.overlay-form select, .overlay-form input, .overlay-form textarea, .tts-page input, .tts-page select, .voice-shared input, .voice-shared select {
   width: 100%;
   border: 1px solid var(--line);
   background: var(--input);

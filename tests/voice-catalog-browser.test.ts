@@ -8,9 +8,8 @@ import path from "node:path";
 import { createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { AskView } from "../src/renderer/components/AskView";
 import { CharacterEngineSwitch } from "../src/renderer/components/CharacterVoicePicker";
-import { TtsView } from "../src/renderer/components/TtsView";
+import { VoiceView } from "../src/renderer/components/VoiceView";
 import { VoiceCatalogBrowser } from "../src/renderer/components/VoiceCatalogBrowser";
 import { newAskProfile, type AskProfile } from "../src/shared/ask-ai";
 import type { AskScreen } from "../src/shared/ask-desk";
@@ -165,9 +164,14 @@ function askBridge(saves: AskProfile[]): { ops: string[][]; ttsSaves: unknown[] 
   return { ops, ttsSaves: base.saves };
 }
 
-/** The Ask page with a character open and its voice catalogue browser showing. */
+/** The Voice area on a tab. The catalogue and the engine switch are its shared block, above the tabs. */
+function voiceArea(tab: "speech" | "ask"): ReactElement {
+  return createElement(VoiceView, { tab, onTab: () => undefined });
+}
+
+/** The Voice area on the Ask tab with a character open and its voice catalogue showing. */
 async function openCharacterVoiceBrowser(): Promise<HTMLElement> {
-  const page = await mount(createElement(AskView));
+  const page = await mount(voiceArea("ask"));
   await click(page.querySelector<HTMLElement>("[data-testid='ask-edit-jeeves']"));
   await click(toggle(page));
   expect(toggle(page)?.textContent).toBe("Hide voices");
@@ -333,9 +337,26 @@ describe("character engine switch", () => {
 });
 
 describe("voice catalogue write contract", () => {
+  it("keeps one catalogue row action set per tab: Use is offered on Ask only while a character is open", async () => {
+    const saves: AskProfile[] = [];
+    const api = askBridge(saves);
+    const page = await mount(voiceArea("ask"));
+    await click(toggle(page));
+    // No character is open, so there is nobody to give a voice to. The row can still be heard and fetched.
+    expect(button(rowNamed(page, "Amy")!, "Use")).toBeUndefined();
+    expect(button(rowNamed(page, "Amy")!, "Download")).toBeDefined();
+    expect(button(rowNamed(page, "Amy")!, "Delete")).toBeUndefined();
+
+    await click(page.querySelector<HTMLElement>("[data-testid='ask-edit-jeeves']"));
+    expect(button(rowNamed(page, "Amy")!, "Use")).toBeDefined();
+    await click(button(rowNamed(page, "Amy")!, "Use"));
+    expect(page.querySelector<HTMLSelectElement>("[data-testid='ask-persona-voice']")?.value).toBe("amy");
+    expect(api.ops).toEqual([]);
+    expect(api.ttsSaves).toEqual([]);
+  });
   it("Speech: Download selects the voice for the whole Speech page and never only fetches it", async () => {
     const api = fakeBridge(speechPanel);
-    const page = await mount(createElement(TtsView));
+    const page = await mount(voiceArea("speech"));
     await click(toggle(page));
     expect(api.ops).toEqual([]);
 
@@ -418,9 +439,11 @@ describe("voice catalogue write contract", () => {
     expect(api.ttsSaves).toEqual([]);
   });
 
-  it("the engine switch on each page keeps saving the one shared engine setting", async () => {
+  it("the one engine switch saves the one shared engine setting, from either tab", async () => {
     const speech = fakeBridge(speechPanel);
-    const page = await mount(createElement(TtsView));
+    const page = await mount(voiceArea("speech"));
+    // Exactly one switch on the Speech tab, and it is the shared block's.
+    expect(page.querySelectorAll("[data-testid='character-engine-enabled']")).toHaveLength(1);
     await click(page.querySelector<HTMLElement>("input[data-testid='character-engine-enabled']"));
     expect(speech.saves).toEqual([{ characterVoiceEngineEnabled: false }]);
     unmount();
@@ -430,9 +453,15 @@ describe("voice catalogue write contract", () => {
       askSave: async (profile: AskProfile) => askScreen(profile),
       askMemory: async () => askScreen(),
     });
-    const editor = await mount(createElement(AskView));
+    const editor = await mount(voiceArea("ask"));
     await click(editor.querySelector<HTMLElement>("[data-testid='ask-edit-jeeves']"));
-    await click(editor.querySelector<HTMLElement>("input[data-testid='ask-character-engine-enabled']"));
+    // The Ask sheet has no engine switch of its own any more. The one switch is the shared block's, above the tabs.
+    expect(editor.querySelector("[data-testid='ask-character-engine-enabled']")).toBeNull();
+    const switches = editor.querySelectorAll("[data-testid='character-engine-enabled']");
+    expect(switches).toHaveLength(1);
+    expect(editor.querySelector("[data-testid='voice-shared']")?.contains(switches[0]!)).toBe(true);
+    expect(editor.querySelector("[data-testid='ask-sheet']")?.contains(switches[0]!)).toBe(false);
+    await click(switches[0] as HTMLElement);
     expect(ask.saves).toEqual([{ characterVoiceEngineEnabled: false }]);
     expect(ask.ops).toEqual([]);
   });
@@ -452,10 +481,19 @@ describe("one voice catalogue browser, one engine switch", () => {
     expect(files).toEqual(["src/renderer/components/VoiceCatalogBrowser.tsx"]);
   });
 
-  it("renders the engine switch in Speech and Ask through the shared switch", () => {
-    for (const file of ["src/renderer/components/TtsView.tsx", "src/renderer/components/AskView.tsx"]) {
+  it("mounts the voice catalogue browser once, in the Voice area's shared block", () => {
+    const files = sources("src/renderer/components").filter((file) => fs.readFileSync(file, "utf8").includes("<VoiceCatalogBrowser"));
+    expect(files).toEqual(["src/renderer/components/VoiceView.tsx"]);
+  });
+
+  it("renders the engine switch through the shared switch, once in the Voice area", () => {
+    const files = sources("src/renderer/components").filter((file) => fs.readFileSync(file, "utf8").includes("<CharacterEngineSwitch"));
+    // The Voice area's one switch is the shared character setup's. The other is the dashboard's Tonight strip,
+    // which reads and writes the same one setting from the dashboard.
+    expect(files).toEqual(["src/renderer/components/CharacterVoiceSetup.tsx", "src/renderer/components/TonightStrip.tsx"]);
+    for (const file of ["src/renderer/components/TtsView.tsx", "src/renderer/components/AskView.tsx", "src/renderer/components/CharacterVoiceSetup.tsx"]) {
       const text = fs.readFileSync(file, "utf8");
-      expect(text, file).toContain("<CharacterEngineSwitch");
+      // The label is the shared switch's; no page writes it out by hand.
       expect(text, file).not.toContain("Character voice engine");
     }
   });

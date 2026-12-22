@@ -17,7 +17,7 @@ import type { AppContext } from "../src/main/stages/types";
 import { CharacterImportConflict, CharacterVoices } from "../src/main/tts/character-voices";
 import { setSpeechProcessRunner } from "../src/main/tts/speak";
 import { loadTtsSettings, saveTtsSettings, ttsSettingsPath } from "../src/main/tts/settings-file";
-import { TtsView } from "../src/renderer/components/TtsView";
+import { VoiceView } from "../src/renderer/components/VoiceView";
 import {
   characterEngineReady,
   characterSetupBlocker,
@@ -45,6 +45,11 @@ afterEach(async () => {
   for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
   dirs.length = 0;
 });
+
+/** The Speech tab of the Voice area as the desk shows it. The character-voice setup is the Voice area's, above the tabs. */
+function speechPage(panel: TtsPanel): string {
+  return renderToStaticMarkup(createElement(VoiceView, { tab: "speech", onTab: () => undefined, panel }));
+}
 
 describe("character voice ids and settings", () => {
   it("keeps an older tts.json and clamps the new fields", async () => {
@@ -474,7 +479,7 @@ describe("character voice folder", () => {
     expect(panel.characters.runtime.phase).toBe("idle");
     expect(panel.characters.voices.map((voice) => voice.id).sort()).toEqual(["alpha", "gone"]);
     expect(panel.characters.voices.find((voice) => voice.id === "gone")?.label).toBe("gone (missing)");
-    const html = renderToStaticMarkup(createElement(TtsView, { panel }));
+    const html = speechPage(panel);
     expect(html).toContain('data-testid="character-voices"');
     expect(html).toContain("Character voices (experimental)");
     expect(html).toContain("None (plain voice)");
@@ -493,7 +498,7 @@ describe("character voice folder", () => {
     expect(html).toContain("Rescan");
     expect(html).not.toContain("Hear it");
     const external: TtsPanel = { ...panel, mode: "external" };
-    const hidden = renderToStaticMarkup(createElement(TtsView, { panel: external }));
+    const hidden = speechPage(external);
     expect(hidden).not.toContain('data-testid="character-voices"');
   });
 
@@ -573,6 +578,8 @@ describe("character voice wording", () => {
       "src/renderer/components/TtsView.tsx",
       "src/renderer/components/AskView.tsx",
       "src/renderer/components/CharacterVoicePicker.tsx",
+      "src/renderer/components/CharacterVoiceSetup.tsx",
+      "src/renderer/components/VoiceView.tsx",
       "src/shared/ask-ai.ts",
       "src/main/ask-service.ts",
       "src/shared/rvc-release.ts",

@@ -85,25 +85,29 @@ describe("top bar group memory", () => {
     expect(page.textContent).not.toContain("Polls");
     expect(page.textContent).not.toContain("Background sounds");
 
-    await click(page, "desk-tab-tts");
-    expect(current(page, "desk-tab-tts")).toBe(true);
+    // Speech and Ask are the tabs of Voice now: one tab where the Speech tab was.
+    await click(page, "desk-tab-voice");
+    expect(current(page, "desk-tab-voice")).toBe(true);
 
     await click(page, "desk-tab-chat");
     expect(page.querySelector("[data-testid='desk-sub']")).toBeNull();
 
     await click(page, "desk-group-on-stream");
-    expect(current(page, "desk-tab-tts")).toBe(true);
+    expect(current(page, "desk-tab-voice")).toBe(true);
     expect(current(page, "desk-tab-events")).toBe(false);
     expect(current(page, "desk-tab-overlay")).toBe(false);
-    expect(page.querySelector("[data-opens]")?.getAttribute("data-opens")).toBe("chat,tts,desk,tts");
+    expect(page.querySelector("[data-testid='desk-sub']")?.textContent).toContain("Voice");
+    expect(page.querySelector("[data-testid='desk-sub']")?.textContent).not.toContain("Speech");
+    expect(page.querySelector("[data-testid='desk-sub']")?.textContent).not.toContain("Ask");
+    expect(page.querySelector("[data-opens]")?.getAttribute("data-opens")).toBe("chat,voice,desk,voice");
   });
 
   it("uses a saved page", async () => {
     // A page a retired hidden list had hidden is moved off it once, when the file
     // loads; that is the legacy-load migration in desk-tab-migration.test.ts.
-    const saved = await render({ initialNav: { onStream: "ask" } });
+    const saved = await render({ initialNav: { onStream: "voice", voiceTab: "ask" } });
     await click(saved, "desk-group-on-stream");
-    expect(current(saved, "desk-tab-ask")).toBe(true);
+    expect(current(saved, "desk-tab-voice")).toBe(true);
     expect(current(saved, "desk-tab-overlay")).toBe(false);
   });
 });

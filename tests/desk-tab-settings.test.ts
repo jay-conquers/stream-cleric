@@ -62,7 +62,11 @@ describe("settings tab and Chat", () => {
     // Sound timers is a group of that page now, so it has no button on the row.
     expect(host?.querySelector('[data-testid="desk-tab-sound-timers"]')).toBeNull();
     expect(host?.textContent).not.toContain("Sound timers");
-    expect(host?.querySelectorAll('[data-testid="desk-sub"] button')).toHaveLength(4);
+    // The row is Alerts & sounds, Overlay, and Voice. Speech and Ask are tabs of Voice, not buttons of their own.
+    expect(host?.querySelectorAll('[data-testid="desk-sub"] button')).toHaveLength(3);
+    expect(host?.textContent).toContain("Voice");
+    expect(host?.textContent).not.toContain("Speech");
+    expect(host?.textContent).not.toContain("Ask");
     await act(async () => {
       tab.click();
     });

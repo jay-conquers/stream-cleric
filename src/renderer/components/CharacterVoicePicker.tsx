@@ -64,7 +64,9 @@ export function CharacterVoicePicker({
   setupAction,
   onVoice,
   onPitch,
+  onPitchCommit,
   onLengthScale,
+  onLengthScaleCommit,
 }: {
   label: string;
   voices: readonly CharacterVoiceView[];
@@ -88,7 +90,11 @@ export function CharacterVoicePicker({
   setupAction?: { label: string; onClick: () => void };
   onVoice: (id: string) => void;
   onPitch: (value: string) => void;
+  /** The pitch once the slider is let go. Without one every move of the slider is the host's to keep. */
+  onPitchCommit?: (value: number) => void;
   onLengthScale: (value: string) => void;
+  /** The length scale once its box is left. Without one the host keeps each change as it comes. */
+  onLengthScaleCommit?: (value: string) => void;
 }) {
   const known = leading.some((item) => item.value === voiceId) || voices.some((voice) => voice.id === voiceId);
   const selected = voices.find((voice) => voice.id === voiceId);
@@ -115,7 +121,18 @@ export function CharacterVoicePicker({
           ) : null}
         </p>
       ) : null}
-      <SliderField label="Pitch" min={-12} max={12} step={1} value={pitch} testId={pitchTestId} disabled={disabled || busy} ariaValueText={`${pitch} semitones`} onDraft={onPitch} />
+      <SliderField
+        label="Pitch"
+        min={-12}
+        max={12}
+        step={1}
+        value={pitch}
+        testId={pitchTestId}
+        disabled={disabled || busy}
+        ariaValueText={`${pitch} semitones`}
+        onDraft={onPitch}
+        onCommit={onPitchCommit}
+      />
       <label>
         Length scale
         <input
@@ -129,6 +146,8 @@ export function CharacterVoicePicker({
           placeholder={lengthScalePlaceholder}
           disabled={disabled || busy}
           onChange={(event) => onLengthScale(event.target.value)}
+          onBlur={onLengthScaleCommit ? (event) => onLengthScaleCommit(event.target.value) : undefined}
+          onKeyDown={onLengthScaleCommit ? (event) => { if (event.key === "Enter") onLengthScaleCommit(event.currentTarget.value); } : undefined}
         />
       </label>
       {selected && selected.status !== "needs-setup" && selected.note ? <p className="form-note">{selected.note}</p> : null}
