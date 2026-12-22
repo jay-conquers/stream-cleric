@@ -320,8 +320,38 @@ describe("ask connection reader", () => {
 
     const rows = readAskConnections(dir);
     expect(rows.map((row) => row.id)).toEqual(["meta", "local"]);
-    expect(rows[0]).toMatchObject({ label: "meta", model: "ember", endpoint: "https://api.x.ai/v1/chat/completions", apiKey: FAKE_KEY });
-    expect(rows[1]).toMatchObject({ endpoint: "https://local.test/chat", apiKey: "" });
+    expect(rows[0]).toMatchObject({ label: "xAI", model: "ember", endpoint: "https://api.x.ai/v1/chat/completions", apiKey: FAKE_KEY });
+    expect(rows[1]).toMatchObject({ label: "local.test", endpoint: "https://local.test/chat", apiKey: "" });
+  });
+
+  // #454: the Highlights connection menu names the provider a connection talks to.
+  it("labels a connection by its provider preset, else by the host of its base URL, else by its command", () => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, "ask.json"), JSON.stringify({
+      v: 2,
+      profiles: [
+        { id: "grok", command: "ask", answerer: "builtin", enabled: true, model: "grok-4", preset: "xai" },
+        { id: "ember", command: "ask", answerer: "builtin", enabled: true, model: "muse-ember-1.1", preset: "custom", baseUrl: "https://api.meta.example/v1/chat/completions" },
+        { id: "ollama", command: "ask", answerer: "builtin", enabled: true, model: "llama3", preset: "custom", baseUrl: " http://localhost:11434/v1/chat/completions " },
+        { id: "no-url", command: "nourl", answerer: "builtin", enabled: true, model: "m", preset: "custom", baseUrl: "" },
+        { id: "bad-url", command: "bad", answerer: "builtin", enabled: true, model: "m", preset: "custom", baseUrl: "meta.example/v1 (no scheme)" },
+      ],
+    }));
+
+    const rows = readAskConnections(dir);
+    expect(rows.map((row) => [row.id, row.label])).toEqual([
+      // 1. A named provider preset.
+      ["grok", "xAI"],
+      // 2. A custom preset names no provider; the host of its base URL does.
+      ["ember", "api.meta.example"],
+      // A port is part of the host: it is what tells one local server from another.
+      ["ollama", "localhost:11434"],
+      // 3. No base URL to read a host from: the chat command.
+      ["no-url", "nourl"],
+      ["bad-url", "bad"],
+    ]);
+    // The label is the host and nothing more of the endpoint.
+    expect(JSON.stringify(rows.map((row) => row.label))).not.toMatch(/https?:|\/v1|completions/);
   });
 
   it("falls back to the first enabled builtin profile for an empty or stale id and lists summaries only", () => {
@@ -342,10 +372,13 @@ describe("ask connection reader", () => {
     expect(connections.resolve("local")?.apiKey).toBe("");
     const summaries = connections.list();
     expect(summaries).toEqual([
-      { id: "meta", label: "meta", model: "ember", hasKey: true },
-      { id: "local", label: "local", model: "local-model", hasKey: false },
+      { id: "meta", label: "xAI", model: "ember", hasKey: true },
+      { id: "local", label: "local.test", model: "local-model", hasKey: false },
     ]);
+    // A summary names the connection by its label and carries nothing else of
+    // the endpoint: no scheme and no path, and no key.
+    expect(JSON.stringify(summaries)).not.toContain("https://");
+    expect(JSON.stringify(summaries)).not.toContain("/chat");
     expect(JSON.stringify(summaries)).not.toContain(FAKE_KEY);
-    expect(JSON.stringify(summaries)).not.toContain("local.test");
   });
 });
