@@ -37,7 +37,7 @@ import { canManageUnbanRequests, type UnbanRequest } from "../shared/unban-reque
 import { canManageChatSettings, canManageShieldMode, type ChatSettingsView, type ShieldModeView } from "../shared/chat-settings";
 import { canManageBlockedTerms, type BlockedTerm } from "../shared/blocked-terms";
 import { emptyTwitchPinState, type TwitchPinState } from "../shared/twitch-pins";
-import { eventsPaneFromView, rememberOnStream, resolveDeskView, setTabShown, type BotPane, type DeskNav, type DeskView, type EventsPane, type TabSettings } from "../shared/desk-tabs";
+import { eventsPaneFromView, rememberOnStream, resolveDeskView, setTabShown, type BotPane, type DeskNav, type DeskView, type EventsFilter, type TabSettings } from "../shared/desk-tabs";
 import { confirmPlatformSelection, isPlatformEnabled, platformsNeedingLogin, type PlatformSelection } from "../shared/platform/selection";
 import { twitchLoginMissesReadScopes } from "../shared/scopes";
 import { kickLink, twitchLink, youtubeLink, type SendTargets } from "../shared/send-targets";
@@ -45,7 +45,6 @@ import { chatSetupBanner } from "../shared/setup-copy";
 import { defaultChatAlert } from "../shared/chat-alert";
 import { playChatChime } from "./chat-sound";
 import { playSoundTimerClip, stopSoundTimerClip } from "./sound-timer-audio";
-import { SoundTimersView } from "./components/SoundTimersView";
 import { DashboardView } from "./components/DashboardView";
 import { BrandMark, Wordmark, GearIcon, PinIcon } from "./components/icons";
 import { StatusPill } from "./components/StatusPill";
@@ -92,7 +91,8 @@ export function App() {
   const [view, setView] = useState<DeskView>("dashboard");
   const [nav, setNav] = useState<DeskNav | undefined>(undefined);
   const navRef = useRef<DeskNav | undefined>(undefined);
-  const [eventsPane, setEventsPane] = useState<EventsPane>("alerts");
+  /** The open group of Alerts & sounds. `all` is the page's default; a jump to one group picks its chip. */
+  const [eventsFilter, setEventsFilter] = useState<EventsFilter>("all");
   const [botPane, setBotPane] = useState<BotPane>("commands");
   const [botAnchor, setBotAnchor] = useState<string | null>(null);
   const [speechAudience, setSpeechAudience] = useState(0);
@@ -262,7 +262,7 @@ export function App() {
   }, [settings?.kickRelayUrl]);
 
   useEffect(() => {
-    if (view !== "sound-timers") return;
+    if (view !== "events") return;
     void api()?.soundTimersState?.().then(setSoundTimers).catch(() => undefined);
   }, [view]);
 
@@ -279,7 +279,7 @@ export function App() {
     if (!settings) return;
     const legacy = eventsPaneFromView(view);
     if (legacy) {
-      setEventsPane(legacy);
+      setEventsFilter(legacy);
       setView("events");
       return;
     }
@@ -418,9 +418,15 @@ export function App() {
     }
   }
 
-  function openView(next: DeskView): void {
+  /**
+   * `preselect` is a jump to one group of Alerts & sounds. Opening the page
+   * any other way shows every group, whatever chip was chosen last; a click on
+   * its own tab while it is already open keeps the chip in use.
+   */
+  function openView(next: DeskView, preselect?: EventsFilter): void {
     const go = (): void => {
       setView(next);
+      if (next === "events" && (preselect !== undefined || view !== "events")) setEventsFilter(preselect ?? "all");
       if (!settings) return;
       const base = navRef.current ?? settings.nav;
       const remembered = rememberOnStream(base, next);
@@ -521,9 +527,9 @@ export function App() {
 
   const shownView = resolveDeskView(view, settings.tabs, settings.platforms);
 
-  function openEvents(pane: EventsPane): void {
-    setEventsPane(pane);
-    openView("events");
+  /** Jump to one group of Alerts & sounds: what the dashboard, the overlay, Speech, and the Bot panel link to. */
+  function openEvents(filter: EventsFilter): void {
+    openView("events", filter);
   }
 
   /**
@@ -868,8 +874,6 @@ export function App() {
         />
       ) : shownView === "ask" ? (
         <AskView onOpenBot={() => openBot("moderation", "filters")} onOpenOverlay={openOverlay} />
-      ) : shownView === "sound-timers" ? (
-        <SoundTimersView state={soundTimers} onChange={setSoundTimers} onOpenOverlay={openOverlay} />
       ) : shownView === "bot" ? (
         <BotView
           enabledIds={enabledIds}
@@ -904,11 +908,11 @@ export function App() {
         />
       ) : shownView === "events" ? (
         <EventsView
-          pane={eventsPane}
+          filter={eventsFilter}
           twitchOn={twitchOn}
           actionsEnabled={actions?.enabled === true}
           actionsPaused={actions?.paused === true && actions.enabled !== true}
-          onPane={setEventsPane}
+          onFilter={setEventsFilter}
           onActions={toggleActions}
           alerts={eventAlerts}
           missingScopes={auth.missingScopes}
@@ -919,6 +923,9 @@ export function App() {
           onActionsChange={setActions}
           overlayCount={redeems?.overlayCount ?? 0}
           overlayUrl={redeems?.overlayUrl || status.overlay.urls.alerts}
+          soundTimers={soundTimers}
+          onSoundTimers={setSoundTimers}
+          onOpenOverlay={openOverlay}
         />
       ) : shownView === "settings" ? (
         <SettingsView

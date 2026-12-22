@@ -12,6 +12,7 @@ import type { AuthState, ConnectionStatus } from "../src/shared/types";
 import {
   CHAT_ALWAYS_NOTE,
   DESK_TABS,
+  EVENTS_FILTERS,
   TABS_SUMMARY,
   defaultTabs,
   eventsPaneFromView,
@@ -47,12 +48,17 @@ function sourceFiles(dir: string): string[] {
 
 describe("desk tab rules", () => {
   it("lists Chat first and locks it, then the panels that can be hidden", () => {
-    expect(DESK_TABS.map((tab) => tab.id)).toEqual(["chat", "dashboard", "events", "sound-timers", "overlay", "tts", "ask", "bot"]);
+    expect(DESK_TABS.map((tab) => tab.id)).toEqual(["chat", "dashboard", "events", "overlay", "tts", "ask", "bot"]);
     expect(DESK_TABS.find((tab) => tab.id === "dashboard")).toMatchObject({ label: "Dashboard", view: "dashboard", locked: false });
     expect(tabInBar(defaultTabs(), BOTH, "events")).toBe(true);
     expect(DESK_TABS[0]).toMatchObject({ label: "Chat", view: "desk", locked: true });
-    expect(DESK_TABS.find((tab) => tab.id === "events")).toMatchObject({ label: "Events", view: "events" });
-    expect(DESK_TABS.find((tab) => tab.id === "sound-timers")).toMatchObject({ label: "Sound timers", view: "sound-timers", locked: false });
+    // The Events tab is the merged page. Its id and view keep the saved names.
+    expect(DESK_TABS.find((tab) => tab.id === "events")).toMatchObject({ label: "Alerts & sounds", view: "events", locked: false });
+    // Sound timers is a group of Alerts & sounds now: it has no tab of its own.
+    expect(DESK_TABS.some((tab) => tab.id === "sound-timers")).toBe(false);
+    expect(DESK_TABS.map((tab) => tab.view)).not.toContain("sound-timers");
+    expect(EVENTS_FILTERS.map((item) => item.id)).toEqual(["all", "alerts", "channel-points", "actions", "sound-timers"]);
+    expect(EVENTS_FILTERS.find((item) => item.id === "sound-timers")).toMatchObject({ label: "Sound timers" });
     // Stream info is the dashboard's panel now: it has no tab of its own.
     expect(DESK_TABS.some((tab) => tab.id === "stream")).toBe(false);
     expect(DESK_TABS.map((tab) => tab.view)).not.toContain("stream");
@@ -70,7 +76,11 @@ describe("desk tab rules", () => {
     expect(eventsPaneFromView("actions")).toBe("actions");
     expect(eventsPaneFromView("channel-points")).toBe("channel-points");
     expect(eventsPaneFromView("alerts")).toBe("alerts");
+    // The old Sound timers page is a group of the same page now.
+    expect(eventsPaneFromView("sound-timers")).toBe("sound-timers");
+    expect(eventsPaneFromView("background-sounds")).toBe("sound-timers");
     expect(eventsPaneFromView("events")).toBeNull();
+    expect(eventsPaneFromView("all")).toBeNull();
   });
 
   it("refuses to hide Chat and drops unknown ids", () => {
@@ -118,6 +128,22 @@ describe("desk tab rules", () => {
     expect(tabInBar({ hidden: ["polls"] }, BOTH, "polls")).toBe(false);
     // A hand-written boolean map that names it is dropped the same way.
     expect(parseTabs({ polls: false, bot: false })).toEqual({ hidden: ["bot"] });
+  });
+
+  it("drops the retired Sound timers tab from a hidden list without error", () => {
+    // Sound timers used to be a tab. It is a group of Alerts & sounds now, and a list
+    // that still names it loads as if it did not. It never hid the page it joined.
+    expect(parseTabs({ hidden: ["sound-timers"] })).toEqual({ hidden: [] });
+    expect(parseTabs({ hidden: ["bot", "sound-timers", "tts"] })).toEqual({ hidden: ["tts", "bot"] });
+    expect(tabsFromPatch({ hidden: ["sound-timers"] }, undefined)).toEqual({ hidden: [] });
+    expect(tabsFromPatch({ hidden: ["sound-timers"] }, { hidden: ["bot", "sound-timers"] })).toEqual({ hidden: ["bot"] });
+    expect(setTabShown(defaultTabs(), "sound-timers", false)).toEqual({ hidden: [] });
+    expect(setTabShown({ hidden: ["bot"] }, "sound-timers", false)).toEqual({ hidden: ["bot"] });
+    expect(tabChosen({ hidden: ["sound-timers"] }, "sound-timers")).toBe(false);
+    expect(tabInBar({ hidden: ["sound-timers"] }, BOTH, "sound-timers")).toBe(false);
+    expect(tabInBar({ hidden: ["sound-timers"] }, BOTH, "events")).toBe(true);
+    // A hand-written boolean map that names it is dropped the same way.
+    expect(parseTabs({ "sound-timers": false, bot: false })).toEqual({ hidden: ["bot"] });
   });
 
   it("treats a missing or broken value as every tab shown", () => {
@@ -181,6 +207,17 @@ describe("desk tab rules", () => {
     expect(resolveDeskView("polls", { hidden: ["bot", "tts", "polls"] }, BOTH)).toBe("dashboard");
     // Like the old Events names, it still respects a tab the streamer hid.
     expect(resolveDeskView("polls", { hidden: ["dashboard"] }, BOTH)).toBe("desk");
+  });
+
+  it("opens Events for the old Sound timers page name", () => {
+    // Sound timers is a group of Alerts & sounds now, so a stale link to its page
+    // lands there. A list hiding the old tab changes nothing.
+    expect(resolveDeskView("sound-timers", defaultTabs(), BOTH)).toBe("events");
+    expect(resolveDeskView("sound-timers", undefined, YOUTUBE_ONLY)).toBe("events");
+    expect(resolveDeskView("sound-timers", { hidden: ["bot", "tts", "sound-timers"] }, BOTH)).toBe("events");
+    expect(resolveDeskView("background-sounds", { hidden: ["sound-timers"] }, BOTH)).toBe("events");
+    // Like the old Events names, it still respects a tab the streamer hid.
+    expect(resolveDeskView("sound-timers", { hidden: ["events"] }, BOTH)).toBe("desk");
   });
 });
 
@@ -280,6 +317,48 @@ describe("desk tab storage", () => {
     expect(JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")).tabs).toEqual({ hidden: ["bot"] });
     expect(new SettingsStore(dir).load().tabs).toEqual({ hidden: ["bot"] });
   });
+
+  it("loads a saved file that hides the Sound timers tab, and hides nothing extra", async () => {
+    const dir = tempDir();
+    writeJson(dir, "settings.json", {
+      twitchChannel: "examplechannel",
+      platforms: { confirmed: true, enabled: ["twitch", "youtube"] },
+      tabs: { hidden: ["sound-timers", "bot"] },
+    });
+    const before = fs.readFileSync(path.join(dir, "settings.json"), "utf8");
+    const store = new SettingsStore(dir);
+    const loaded = store.load();
+    // The retired name is inert: only the panel that still exists stays hidden,
+    // and the Alerts & sounds page it joined is not hidden by it.
+    expect(loaded.tabs).toEqual({ hidden: ["bot"] });
+    expect(tabInBar(loaded.tabs, loaded.platforms, "events")).toBe(true);
+    expect(loaded.platforms).toEqual({ confirmed: true, enabled: ["twitch", "youtube"], kickAcknowledged: false });
+    // Loading only reads: the retired name is dropped in memory, and the file is left as it was.
+    expect(fs.readFileSync(path.join(dir, "settings.json"), "utf8")).toBe(before);
+    const saved = await store.update({ alwaysOnTop: true });
+    expect(saved.tabs).toEqual({ hidden: ["bot"] });
+    expect(saved.alwaysOnTop).toBe(true);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")).tabs).toEqual({ hidden: ["bot"] });
+    expect(new SettingsStore(dir).load().tabs).toEqual({ hidden: ["bot"] });
+  });
+
+  it("reads a saved Sound timers page as Events and keeps it across a later save", async () => {
+    const dir = tempDir();
+    writeJson(dir, "settings.json", {
+      twitchChannel: "examplechannel",
+      platforms: { confirmed: true, enabled: ["twitch"] },
+      nav: { onStream: "sound-timers" },
+    });
+    const before = fs.readFileSync(path.join(dir, "settings.json"), "utf8");
+    const store = new SettingsStore(dir);
+    const loaded = store.load();
+    // On stream opens the page the Sound timers page joined.
+    expect(loaded.nav).toEqual({ onStream: "events" });
+    expect(fs.readFileSync(path.join(dir, "settings.json"), "utf8")).toBe(before);
+    const saved = await store.update({ alwaysOnTop: true });
+    expect(saved.nav).toEqual({ onStream: "events" });
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")).nav).toEqual({ onStream: "events" });
+  });
 });
 
 const AUTH: AuthState = { loggedIn: false, login: null, userId: null, scopes: [], missingScopes: [], clientIdSet: false };
@@ -325,17 +404,21 @@ describe("desk tab window", () => {
     expect(open.indexOf('data-testid="desk-group-on-stream"')).toBeLessThan(open.indexOf('data-testid="desk-sub"'));
     expect(open.indexOf('data-testid="desk-sub"')).toBeLessThan(open.indexOf('data-testid="desk-tab-events"'));
     expect(open).toContain('data-testid="desk-tab-events"');
-    expect(open).toContain("Events");
+    // The Events tab is the merged Alerts & sounds page, first on the On stream row.
+    expect(open).toContain("Alerts &amp; sounds");
+    expect(open).not.toContain(">Events<");
     expect(open).not.toContain('data-testid="desk-tab-redeems"');
     expect(open).not.toContain('data-testid="desk-tab-event-alerts"');
     expect(open).not.toContain('data-testid="desk-tab-actions"');
-    expect(open).toContain("Sound timers");
+    // Sound timers is a group of that page now: no tab, on either row.
+    expect(open).not.toContain('data-testid="desk-tab-sound-timers"');
+    expect(open).not.toContain(">Sound timers<");
     expect(open).not.toContain("Background sounds");
     // Polls has no tab, so none can light up or sit on the row under On stream.
     expect(open).not.toContain('data-testid="desk-tab-polls"');
     expect(open).toContain("Overlay");
     expect(open).toContain("Speech");
-    expect(open.indexOf('data-testid="desk-tab-events"')).toBeLessThan(open.indexOf('data-testid="desk-tab-sound-timers"'));
+    expect(open.indexOf('data-testid="desk-tab-events"')).toBeLessThan(open.indexOf('data-testid="desk-tab-overlay"'));
 
     const elsewhere = renderToStaticMarkup(
       createElement(DeskTabs, { view: "tts", tabs: defaultTabs(), platforms: BOTH, onOpen: () => undefined, onHide: () => undefined }),
@@ -363,6 +446,7 @@ describe("desk tab window", () => {
   });
 
   it("drops a hidden panel, and drops Redeems while Twitch is off without forgetting the checkbox", () => {
+    // The retired Sound timers name in the list hides nothing: the page it joined stays.
     const hidden = renderToStaticMarkup(
       createElement(DeskTabs, {
         view: "events",
@@ -424,13 +508,17 @@ describe("desk tab window", () => {
     expect(html).toContain('id="tab-events"');
     expect(html).not.toContain('id="tab-redeems"');
     expect(html).not.toContain('id="tab-event-alerts"');
-    expect(html).toContain(">Events<");
+    expect(html).toContain(">Alerts &amp; sounds<");
+    expect(html).not.toContain(">Events<");
     const events = html.match(/id="tab-events"[^>]*/)?.[0] ?? "";
     expect(events).toContain("checked");
     expect(events).not.toContain("disabled");
     expect(html).toContain("Channel points stay hidden while Twitch is off.");
-    expect(html).toContain('id="tab-sound-timers"');
-    expect(html).toContain("Sound timers");
+    // The note names the merged page, and Sound timers has no row of its own.
+    expect(html).toContain("Hiding Alerts &amp; sounds does not turn Run actions off.");
+    expect(html).not.toContain("Hiding Events");
+    expect(html).not.toContain('id="tab-sound-timers"');
+    expect(html).not.toContain(">Sound timers<");
     expect(html).not.toContain("Background sounds");
     expect(html).not.toContain('id="tab-stream"');
     expect(html).not.toContain(">Stream info<");
@@ -460,18 +548,21 @@ describe("desk tab window", () => {
     expect(gated).not.toContain('id="tab-actions"');
     expect(gated).not.toContain("Turn them off with Run actions under Settings, Chat.");
     expect(gated).toContain("does not turn Run actions off");
+    expect(gated).toContain("Hiding Alerts &amp; sounds does not turn Run actions off.");
   });
 
-  it("puts every hideable tab in a group, with Events before Sound timers", () => {
+  it("puts every hideable tab in a group, with Events first on On stream", () => {
     const placed = GROUPS.flatMap((group) => group.ids);
     for (const tab of DESK_TABS.filter((entry) => !entry.locked)) {
       expect(placed, tab.id).toContain(tab.id);
     }
     const onStream = GROUPS.find((group) => group.id === "on-stream");
-    expect(onStream?.ids.slice(0, 2)).toEqual(["events", "sound-timers"]);
+    expect(onStream?.ids).toEqual(["events", "overlay", "tts", "ask"]);
     expect(onStream?.ids).not.toContain("redeems");
     expect(onStream?.ids).not.toContain("event-alerts");
     expect(onStream?.ids).not.toContain("actions");
+    // Sound timers is a group of Alerts & sounds now, so it left the row with its tab.
+    expect(onStream?.ids).not.toContain("sound-timers");
     expect(onStream?.ids).not.toContain("polls");
     // Polls is the dashboard's panel now: it has no group of its own.
     expect(GROUPS.find((group) => group.id === "polls")).toBeUndefined();
@@ -479,12 +570,13 @@ describe("desk tab window", () => {
     // Stream info has no group either: every group id and tab id still matches a saved list.
     expect(GROUPS.flatMap((group) => group.ids)).not.toContain("stream");
     expect(GROUPS.flatMap((group) => group.ids)).not.toContain("polls");
+    expect(GROUPS.flatMap((group) => group.ids)).not.toContain("sound-timers");
     expect(GROUPS.find((group) => group.id === "dashboard")?.ids).toEqual(["dashboard"]);
   });
 });
 
 describe("on stream landing", () => {
-  const visible = ["events", "sound-timers", "overlay", "tts", "ask"];
+  const visible = ["events", "overlay", "tts", "ask"];
 
   it("opens Overlay when nothing is saved, and not the old Channel points page", () => {
     expect(parseNav(undefined)).toBeUndefined();
@@ -499,7 +591,10 @@ describe("on stream landing", () => {
     expect(parseNav({ onStream: "tts" })).toEqual({ onStream: "tts" });
     expect(parseNav({ onStream: "redeems" })).toEqual({ onStream: "events" });
     expect(parseNav({ onStream: "channel-points" })).toEqual({ onStream: "events" });
-    expect(parseNav({ onStream: "background-sounds" })).toEqual({ onStream: "sound-timers" });
+    // The old Sound timers page is Events now, under both of its old names.
+    expect(parseNav({ onStream: "background-sounds" })).toEqual({ onStream: "events" });
+    expect(parseNav({ onStream: "sound-timers" })).toEqual({ onStream: "events" });
+    expect(parseNav({ onStream: "sound-timers" })).toEqual(parseNav({ onStream: "events" }));
     expect(parseNav({ onStream: "overlay" })).toEqual({ onStream: "chat" });
     expect(viewForGroup("on-stream", visible, { onStream: "tts" })).toBe("tts");
     expect(viewForGroup("on-stream", visible, { onStream: "ask" })).toBe("ask");
@@ -509,7 +604,7 @@ describe("on stream landing", () => {
     expect(rememberOnStream({ onStream: "tts" }, "tts")).toEqual({ onStream: "tts" });
     expect(navFromPatch({ onStream: "ask" }, undefined)).toEqual({ onStream: "ask" });
     expect(navFromPatch({ onStream: "ask" }, { onStream: "speech" })).toEqual({ onStream: "tts" });
-    expect(viewForGroup("on-stream", ["events", "sound-timers", "tts", "ask"], undefined)).toBe("events");
+    expect(viewForGroup("on-stream", ["events", "tts", "ask"], undefined)).toBe("events");
     expect(viewForGroup("on-stream", ["events", "overlay", "tts"], { onStream: "ask" })).toBe("chat");
     expect(viewForGroup("on-stream", ["events", "tts"], { onStream: "ask" })).toBe("events");
     expect(viewForGroup("bot", ["bot"], { onStream: "tts" })).toBe("bot");

@@ -88,7 +88,9 @@ describe("on stream sub row", () => {
     const icon = fs.readFileSync(iconPath);
     const html = deskHtml();
     expect(html).toContain('data-testid="desk-sub"');
-    expect(html).toContain(">Events<");
+    // The Events tab is the merged Alerts & sounds page; Sound timers has no tab of its own.
+    expect(html).toContain(">Alerts &amp; sounds<");
+    expect(html).not.toContain('data-testid="desk-tab-sound-timers"');
     const server = http.createServer((req, res) => {
       if (req.url === "/styles.css") {
         res.writeHead(200, { "Content-Type": "text/css; charset=utf-8" });
@@ -190,7 +192,9 @@ describe("on stream sub row", () => {
       const first = normal!.sub[0]!;
       const last = normal!.sub[normal!.sub.length - 1]!;
       const wrapWidth = Math.floor(last.right - first.left + 28) - 24;
-      expect(wrapWidth).toBeGreaterThan(320);
+      // The row holds four pages now that Sound timers joined Alerts & sounds, so it
+      // measures about 310px. The floor only rules out a broken measurement.
+      expect(wrapWidth).toBeGreaterThan(240);
       expect(wrapWidth).toBeLessThan(760);
       await page.setViewport({ width: wrapWidth, height: 560, deviceScaleFactor: 1 });
       const wrapped = await measure();
