@@ -36,6 +36,7 @@ import type { McpAuditView, McpGrants, McpOptOut, McpPublicState } from "./mcp";
 import type { AskProfile } from "./ask-ai";
 import type { AskImportView, AskScreen } from "./ask-desk";
 import type { PollDraft, PollScreen } from "./polls";
+import type { HighlightsSettings, HighlightsRunView } from "./highlights";
 import type {
   AppEvent,
   AppSnapshot,
@@ -59,6 +60,7 @@ export interface SettingsPatch {
   chatAlert?: ChatAlertSettings;
   platforms?: PlatformSelection;
   dashboardLayout?: DashboardLayoutSettings;
+  highlights?: HighlightsSettings;
   nav?: DeskNav;
   appearance?: Appearance;
   optionalCounts?: OptionalCountSettings;
@@ -390,4 +392,9 @@ export interface StreamClericApi {
   pollsShowGraph(on: boolean): Promise<PollScreen>;
   pollsGraphStyle(style: string): Promise<PollScreen>;
   pollsRerun(id: string): Promise<PollScreen>;
+  /** Start a highlights run on a recording. Returns the run's view (its report). */
+  highlightsStartRun(sourcePath: string): Promise<HighlightsRunView>;
+  highlightsListRuns(): Promise<HighlightsRunView[]>;
+  highlightsGetRun(runId: string): Promise<HighlightsRunView>;
+  highlightsCancelRun(runId: string): Promise<HighlightsRunView>;
 }

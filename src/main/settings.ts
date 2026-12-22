@@ -19,6 +19,7 @@ import {
 } from "../shared/platform/selection";
 import { appearanceFrom } from "../shared/appearance";
 import { defaultOptionalCounts, optionalCountsFrom } from "../shared/optional-counts";
+import { defaultHighlights, highlightsFromPatch } from "../shared/highlights";
 import type { Settings } from "../shared/types";
 import { readPlatformSetup } from "./platform-setup";
 import { defaultConfigGuard, type ConfigGuard } from "../shared/config-guard";
@@ -40,6 +41,7 @@ export const DEFAULT_SETTINGS: Settings = {
   appearance: "dark",
   updateCheck: true,
   optionalCounts: defaultOptionalCounts(),
+  highlights: defaultHighlights(),
 };
 
 export class SettingsStore {
@@ -175,6 +177,7 @@ export function mergeSettings(current: Settings, patch: Partial<Settings>): Sett
     appearance: appearanceFrom(patch.appearance !== undefined ? patch.appearance : current.appearance),
     updateCheck: typeof patch.updateCheck === "boolean" ? patch.updateCheck : current.updateCheck !== false,
     optionalCounts: optionalCountsFrom(patch.optionalCounts, current.optionalCounts ?? defaultOptionalCounts()),
+    highlights: highlightsFromPatch(current.highlights, patch.highlights),
     windowBounds: patch.windowBounds !== undefined ? patch.windowBounds : current.windowBounds,
   };
   const nav = navFromPatch(current.nav, patch.nav);

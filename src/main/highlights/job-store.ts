@@ -1,0 +1,237 @@
+/**
+ * Run-manifest storage for the highlights pipeline. One directory per run
+ * under `<config>/highlights/runs/<runId>/`, with `job.json` written through
+ * the durable-write pattern so a crash mid-write never corrupts the manifest.
+ */
+
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { enqueueDurableWrite } from "../../shared/durable-write";
+import { HIGHLIGHT_STEPS, type HighlightsRunView, type HighlightStepId, type JobManifest, type RunReport, type StepRecord } from "../../shared/highlights";
+
+/** How often the runner touches the manifest heartbeat during a long step. */
+export const HEARTBEAT_MS = 5_000;
+/** A heartbeat older than this marks a run as interrupted by the watchdog. */
+export const HEARTBEAT_STALE_MS = 30_000;
+
+export function runsRoot(configDir: string): string {
+  return path.join(configDir, "highlights", "runs");
+}
+
+export function runDir(root: string, runId: string): string {
+  return path.join(root, runId);
+}
+
+export function manifestPath(root: string, runId: string): string {
+  return path.join(runDir(root, runId), "job.json");
+}
+
+export function emptySteps(): Record<HighlightStepId, StepRecord> {
+  const steps = {} as Record<HighlightStepId, StepRecord>;
+  for (const step of HIGHLIGHT_STEPS) steps[step] = { status: "pending" };
+  return steps;
+}
+
+export function parseManifest(text: string): JobManifest | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const row = parsed as Record<string, unknown>;
+  if (row.version !== 1) return null;
+  if (typeof row.runId !== "string" || !row.runId) return null;
+  if (typeof row.sourcePath !== "string") return null;
+  if (typeof row.sourceStartMs !== "number" || !Number.isFinite(row.sourceStartMs)) return null;
+  if (typeof row.createdAt !== "number" || typeof row.updatedAt !== "number") return null;
+  if (typeof row.step !== "string" || !(HIGHLIGHT_STEPS as readonly string[]).includes(row.step)) return null;
+  if (typeof row.heartbeat !== "number") return null;
+  const steps = parseSteps(row.steps);
+  if (!steps) return null;
+  let report: RunReport | undefined;
+  if (row.report !== undefined) {
+    const parsed = parseReport(row.report);
+    if (!parsed) return null;
+    report = parsed;
+  }
+  return {
+    version: 1,
+    runId: row.runId,
+    sourcePath: row.sourcePath,
+    sourceStartMs: row.sourceStartMs,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    step: row.step as HighlightStepId,
+    steps,
+    heartbeat: row.heartbeat,
+    report,
+  };
+}
+
+function parseSteps(value: unknown): Record<HighlightStepId, StepRecord> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const steps = {} as Record<HighlightStepId, StepRecord>;
+  for (const step of HIGHLIGHT_STEPS) {
+    const record = row[step];
+    if (record === undefined) {
+      steps[step] = { status: "pending" };
+      continue;
+    }
+    if (!record || typeof record !== "object" || Array.isArray(record)) return null;
+    const r = record as Record<string, unknown>;
+    const status = r.status;
+    if (status !== "pending" && status !== "running" && status !== "done" && status !== "failed") return null;
+    const stepRecord: StepRecord = { status };
+    if (typeof r.startedAt === "number") stepRecord.startedAt = r.startedAt;
+    if (typeof r.endedAt === "number") stepRecord.endedAt = r.endedAt;
+    if (typeof r.detail === "string") stepRecord.detail = r.detail;
+    steps[step] = stepRecord;
+  }
+  return steps;
+}
+
+function parseReport(value: unknown): RunReport | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const status = row.status;
+  if (status !== "success" && status !== "partial" && status !== "failed" && status !== "cancelled" && status !== "interrupted") return null;
+  if (typeof row.summary !== "string") return null;
+  if (typeof row.finishedAt !== "number") return null;
+  const report: RunReport = {
+    status,
+    summary: row.summary,
+    artifacts: row.artifacts && typeof row.artifacts === "object" ? (row.artifacts as Record<string, string>) : {},
+    finishedAt: row.finishedAt,
+  };
+  if (typeof row.failedStep === "string") report.failedStep = row.failedStep as HighlightStepId;
+  if (typeof row.reason === "string") report.reason = row.reason;
+  if (typeof row.lastHeartbeat === "number") report.lastHeartbeat = row.lastHeartbeat;
+  return report;
+}
+
+export function viewFromManifest(manifest: JobManifest): HighlightsRunView {
+  return {
+    runId: manifest.runId,
+    sourcePath: manifest.sourcePath,
+    createdAt: manifest.createdAt,
+    step: manifest.step,
+    status: manifest.report?.status ?? "running",
+    report: manifest.report,
+  };
+}
+
+export interface HighlightsJobStoreOptions {
+  root: string;
+  now?: () => number;
+  log?: (message: string) => void;
+}
+
+export class HighlightsJobStore {
+  private readonly root: string;
+  private readonly now: () => number;
+  private readonly log: (message: string) => void;
+
+  constructor(options: HighlightsJobStoreOptions) {
+    this.root = options.root;
+    this.now = options.now ?? (() => Date.now());
+    this.log = options.log ?? (() => undefined);
+  }
+
+  createRun(sourcePath: string, sourceStartMs: number): Promise<JobManifest> {
+    const now = this.now();
+    const manifest: JobManifest = {
+      version: 1,
+      runId: randomUUID(),
+      sourcePath,
+      sourceStartMs,
+      createdAt: now,
+      updatedAt: now,
+      step: "source",
+      steps: emptySteps(),
+      heartbeat: now,
+    };
+    return this.write(manifest).then(() => manifest);
+  }
+
+  write(manifest: JobManifest): Promise<void> {
+    const next = { ...manifest, updatedAt: this.now() };
+    return enqueueDurableWrite(manifestPath(this.root, next.runId), Buffer.from(JSON.stringify(next)));
+  }
+
+  read(runId: string): JobManifest | null {
+    try {
+      const text = fs.readFileSync(manifestPath(this.root, runId), "utf8");
+      return parseManifest(text);
+    } catch {
+      return null;
+    }
+  }
+
+  /** The run's own directory, where artifacts land. */
+  dirOf(runId: string): string {
+    return runDir(this.root, runId);
+  }
+
+  /** List every run. A corrupted manifest is skipped and recorded, never thrown. */
+  listRuns(): { runs: HighlightsRunView[]; skipped: string[] } {
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(this.root);
+    } catch {
+      return { runs: [], skipped: [] };
+    }
+    const runs: HighlightsRunView[] = [];
+    const skipped: string[] = [];
+    for (const name of names) {
+      const manifest = this.read(name);
+      if (!manifest) {
+        skipped.push(name);
+        this.log(`skipped an unreadable highlights run manifest (${name})`);
+        continue;
+      }
+      runs.push(viewFromManifest(manifest));
+    }
+    runs.sort((a, b) => b.createdAt - a.createdAt);
+    return { runs, skipped };
+  }
+
+  /**
+   * Mark non-terminal manifests as `interrupted`. By default only a manifest
+   * whose heartbeat is older than `HEARTBEAT_STALE_MS` is reconciled, which is
+   * the staleness check a live-process watchdog needs. The app-start path
+   * passes `force: true`: at registration no run can be live (the process is
+   * fresh), so every non-terminal manifest is interrupted regardless of how
+   * recent its heartbeat was.
+   */
+  async reconcileInterruptedRuns(options: { force?: boolean } = {}): Promise<number> {
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(this.root);
+    } catch {
+      return 0;
+    }
+    const now = this.now();
+    let reconciled = 0;
+    for (const name of names) {
+      const manifest = this.read(name);
+      if (!manifest || manifest.report) continue;
+      if (!options.force && now - manifest.heartbeat <= HEARTBEAT_STALE_MS) continue;
+      const report: RunReport = {
+        status: "interrupted",
+        summary: "This run was interrupted before it finished.",
+        artifacts: {},
+        finishedAt: now,
+        failedStep: manifest.step,
+        reason: `The app stopped while the ${manifest.step} step was running.`,
+        lastHeartbeat: manifest.heartbeat,
+      };
+      await this.write({ ...manifest, report });
+      reconciled += 1;
+    }
+    return reconciled;
+  }
+}

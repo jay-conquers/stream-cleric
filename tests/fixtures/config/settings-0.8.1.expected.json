@@ -69,6 +69,10 @@
     ],
     "hidden": []
   },
+  "highlights": {
+    "sourceFolder": "",
+    "whisperModel": "small"
+  },
   "windowBounds": {
     "x": -1920,
     "y": 0,

@@ -13,6 +13,7 @@ import { registerSoundIpc } from "./sounds";
 import { registerCharacterVoiceIpc } from "./character-voice";
 import { registerSpeechIpc } from "./speech";
 import { registerStreamIpc } from "./stream";
+import { registerHighlightsIpc } from "./highlights";
 import type { WindowIpc } from "./types";
 
 /** Registers every window-to-app channel. Electron looks each one up by name. */
@@ -32,4 +33,5 @@ export function registerWindowIpc(deps: WindowIpc): void {
   registerMcpIpc(deps);
   registerAskIpc(deps);
   registerPollIpc(deps);
+  registerHighlightsIpc(deps);
 }
