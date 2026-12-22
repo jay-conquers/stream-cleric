@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Muse (structural coordinator) | feat/414-hosted-demotion | src/renderer/components/settings/IntegrationsSection.tsx, src/renderer/components/McpSettings.tsx, src/renderer/components/OverlayCanvas.tsx, settings/overlay tests | Simplification S4 (#414): hosted entry points behind Advanced / conditional visibility (Decision 5A); deepseek-v4-pro trial wave | 2026-12-22 |
