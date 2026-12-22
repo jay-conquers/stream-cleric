@@ -33,6 +33,22 @@ function panel(): TtsPanel {
   };
 }
 
+function livePanel(): TtsPanel {
+  const view = panel();
+  view.state = {
+    paused: false,
+    hold: false,
+    status: { twitch: "live", youtube: "", youtube_subs: "" },
+    overlays_connected: 2,
+    current: { id: "1", platform: "twitch", user: "viewer", text: "Now this" },
+    queue: [],
+    pending: [{ id: "7", platform: "twitch", user: "waiting", text: "Needs a mod" }],
+    stats: { accepted: 1, blocked: 0, cooldown: 0, played: 1, skipped: 0, expired: 0, failed: 0 },
+    recent: [],
+  };
+  return view;
+}
+
 describe("Speech page sections", () => {
   let root: Root | null = null;
   let host: HTMLDivElement | null = null;
@@ -120,5 +136,35 @@ describe("Speech page sections", () => {
     });
     expect(voice?.open).toBe(true);
     expect(audience?.open).toBe(false);
+  });
+
+  it("pins the live strip above every configuration section, outside any disclosure", async () => {
+    const page = await render(livePanel());
+    const strip = page.querySelector("[data-testid='tts-live-strip']");
+    expect(strip).not.toBeNull();
+    expect(strip?.closest("details")).toBeNull();
+    const voice = page.querySelector("#tts-sec-voice");
+    expect(voice).not.toBeNull();
+    expect(strip!.compareDocumentPosition(voice!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(strip?.querySelector(".tts-now")?.textContent).toContain("Now playing");
+    expect(strip?.querySelector(".tts-actions")).not.toBeNull();
+    expect(strip?.querySelector(".tts-columns")).not.toBeNull();
+  });
+
+  it("leaves status and shortcuts in the disclosure renamed Shortcuts and status", async () => {
+    const page = await render(livePanel());
+    const summaries = [...page.querySelectorAll("details.more-disclosure > summary")];
+    expect(summaries.map((node) => node.textContent)).toContain("Shortcuts and status");
+    expect(summaries.map((node) => node.textContent)).not.toContain("Queue and shortcuts");
+    const disclosure = summaries.find((node) => node.textContent === "Shortcuts and status")?.parentElement ?? null;
+    expect(disclosure?.querySelector(".tts-status")).not.toBeNull();
+    expect(disclosure?.textContent).not.toContain("Now playing");
+  });
+
+  it("shows the waiting note in the strip and no transport buttons when there is no state", async () => {
+    const page = await render();
+    const strip = page.querySelector("[data-testid='tts-live-strip']");
+    expect(strip?.textContent).toContain("The queue, now playing, and recent log show up when the external service answers.");
+    expect([...page.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Skip")).toBe(false);
   });
 });
