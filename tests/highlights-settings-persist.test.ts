@@ -13,7 +13,7 @@ import { IDLE_BOT } from "../src/renderer/components/BotView";
 import type { SettingsPatch, StreamClericApi } from "../src/shared/api";
 import { defaultChatOverlayFile } from "../src/shared/chat-overlay";
 import { flushDurableWrites } from "../src/shared/durable-write";
-import type { HighlightsConnectionSummary, HighlightsSettings } from "../src/shared/highlights";
+import type { HighlightsConnectionSummary, HighlightsRunView, HighlightsSettings } from "../src/shared/highlights";
 import { defaultOptionalNotices } from "../src/shared/optional-counts";
 import { overlayEndpoint } from "../src/shared/overlay-address";
 import { emptyTwitchPinState } from "../src/shared/twitch-pins";
@@ -36,6 +36,39 @@ const CONNECTIONS: HighlightsConnectionSummary[] = [
   { id: "meta", label: "Meta", model: "muse-ember-1.1", hasKey: true },
 ];
 
+/** A finished run whose shortlist has one pick, so the page shows its review. */
+const RENDERED_RUN: HighlightsRunView = {
+  runId: "run-1",
+  sourcePath: "/recordings/stream.mp4",
+  createdAt: 1_000,
+  step: "review",
+  status: "success",
+  heartbeat: 1_000,
+  report: { status: "success", summary: "Done.", artifacts: {}, finishedAt: 1_000 },
+};
+
+const CANDIDATE = {
+  startSec: 30,
+  endSec: 60,
+  score: 0.72,
+  reasons: { loudness: 0.8, chat: 0, events: 0, keywords: 0 },
+  seeds: ["loudness"],
+  transcript: "that was huge",
+  thumbnail: null,
+};
+
+/** The review of a run whose reel has rendered. Reading it makes the page offer auto-prepare. */
+const RENDERED_REVIEW = {
+  runId: "run-1",
+  state: "rendered",
+  reelTitleLine: "",
+  vodTitleLine: "",
+  previews: [],
+  outputs: { reel: "/runs/run-1/reel.mp4" },
+  chosenThumbnail: null,
+  thumbnails: { "option-a": null, "option-b": null },
+};
+
 type AnswerOrder = "oldest-first" | "newest-first";
 
 const ANSWER_ORDERS: readonly AnswerOrder[] = ["oldest-first", "newest-first"];
@@ -54,6 +87,10 @@ interface Desk {
   answer(order: AnswerOrder): Promise<void>;
   /** A fresh read of the saved file: what the next launch loads. */
   reload(): HighlightsSettings;
+  /** Answer the open folder picker. */
+  pick(folder: string): Promise<void>;
+  /** The first run finishes now; its reel is already rendered. */
+  finishFirstReel(): void;
 }
 
 async function desk(dir = tempDir("cleric-highlights-persist-")): Promise<Desk> {
@@ -92,6 +129,8 @@ async function desk(dir = tempDir("cleric-highlights-persist-")): Promise<Desk> 
   const received: SettingsPatch[] = [];
   const answered: number[] = [];
   const waiting: Array<{ seq: number; release: () => void }> = [];
+  let runs: HighlightsRunView[] = [];
+  let picked: ((folder: string) => void) | null = null;
   let holding = false;
   let sent = 0;
   const bridge = {
@@ -117,9 +156,14 @@ async function desk(dir = tempDir("cleric-highlights-persist-")): Promise<Desk> 
       return saved;
     },
     highlightsConnections: async () => CONNECTIONS,
-    highlightsListRuns: async () => [],
+    highlightsListRuns: async () => runs,
     highlightsSources: async () => ({ folder: "", files: [] }),
-    highlightsPickFolder: async () => null,
+    // The picker stays open until `pick` answers it.
+    highlightsPickFolder: () => new Promise<string | null>((resolve) => { picked = resolve; }),
+    highlightsCandidates: async () => ({ runId: "run-1", durationSec: 300, candidates: [CANDIDATE] }),
+    highlightsSelection: async () => ({ version: 1, picks: [{ startSec: 30, endSec: 60 }], updatedAt: 1 }),
+    highlightsProposal: async () => ({ version: 1 }),
+    highlightsReview: async () => RENDERED_REVIEW,
   } as unknown as StreamClericApi;
   return {
     bridge,
@@ -140,6 +184,16 @@ async function desk(dir = tempDir("cleric-highlights-persist-")): Promise<Desk> 
       }
     },
     reload: () => fresh().highlights,
+    async pick(folder) {
+      await act(async () => {
+        picked?.(folder);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        await flushDurableWrites();
+      });
+    },
+    finishFirstReel: () => {
+      runs = [RENDERED_RUN];
+    },
   };
 }
 
@@ -151,6 +205,16 @@ async function settle(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 20));
     await flushDurableWrites();
   });
+}
+
+/** The page polls runs every two seconds; this waits (up to six) for something it then shows. */
+async function until(condition: () => boolean): Promise<void> {
+  for (let round = 0; round < 60 && !condition(); round++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+  }
+  await settle();
 }
 
 async function close(): Promise<void> {
@@ -294,6 +358,23 @@ describe("Highlights settings reach settings.json (#455)", () => {
     expect(control<HTMLInputElement>(page, "highlights-auto-prepare").checked).toBe(true);
   });
 
+  it("keeps the reel offer's seen flag when the folder picker answers after it", async () => {
+    const desked = await desk();
+    const page = await launch(desked);
+    await act(async () => {
+      click(page, "highlights-browse");
+    });
+    // The picker is open when the first reel finishes rendering, so the page
+    // marks its auto-prepare offer seen while the picker still has the floor.
+    desked.finishFirstReel();
+    await until(() => page.querySelector('[data-testid="highlights-reel-offer"]') !== null);
+    expect(page.querySelector('[data-testid="highlights-reel-offer"]')).not.toBeNull();
+    expect(desked.reload().reelBuildOfferSeen).toBe(true);
+
+    await desked.pick("/recordings");
+    expect(desked.reload()).toMatchObject({ sourceFolder: "/recordings", reelBuildOfferSeen: true });
+  });
+
   for (const order of ANSWER_ORDERS) {
     it(`keeps both of two overlapping saves when their answers land ${order}`, async () => {
       const desked = await desk();
@@ -319,13 +400,13 @@ describe("Highlights settings reach settings.json (#455)", () => {
       expect(control<HTMLSelectElement>(page, "highlights-titling-connection").value).toBe("meta");
     });
 
-    it(`keeps both of two saves made in one pass when their answers land ${order}`, async () => {
+    it(`keeps both of two saves sent in one turn when their answers land ${order}`, async () => {
       const desked = await desk();
       const page = await launch(desked);
       const before = desked.answered.length;
       desked.hold();
-      // Both changes reach the desk before it renders either, so both handlers
-      // read the same highlights: the second save starts from the first one's past.
+      // Both changes reach the desk before it turns the event loop, with no
+      // answer in between; the answers then land oldest first or newest first.
       await act(async () => {
         choose(page, "highlights-selection-connection", "meta");
         choose(page, "highlights-titling-connection", "meta");
