@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { DeskTabs } from "../src/renderer/components/DeskTabs";
-import { defaultTabs } from "../src/shared/desk-tabs";
+import { defaultTabs, type DeskView } from "../src/shared/desk-tabs";
 import type { PlatformSelection } from "../src/shared/platform/selection";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -53,7 +53,24 @@ describe("settings tab and Chat", () => {
     expect(opened).toEqual([]);
   });
 
-  function mount(view: "settings" | "desk", onOpen: (view: string) => void): void {
+  it("opens Alerts & sounds from the On stream row, which has no Sound timers tab of its own", async () => {
+    const opened: string[] = [];
+    mount("events", (view) => opened.push(view));
+    const tab = button("desk-tab-events");
+    expect(tab.textContent).toBe("Alerts & sounds");
+    expect(tab.classList.contains("on")).toBe(true);
+    // Sound timers is a group of that page now, so it has no button on the row.
+    expect(host?.querySelector('[data-testid="desk-tab-sound-timers"]')).toBeNull();
+    expect(host?.textContent).not.toContain("Sound timers");
+    expect(host?.querySelectorAll('[data-testid="desk-sub"] button')).toHaveLength(4);
+    await act(async () => {
+      tab.click();
+    });
+    // The tab opens the page by its unchanged view id; the page itself opens on every group.
+    expect(opened).toEqual(["events"]);
+  });
+
+  function mount(view: DeskView, onOpen: (view: string) => void): void {
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);

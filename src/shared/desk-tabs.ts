@@ -25,14 +25,26 @@
  * panel now, so that tab is gone the same way: a saved hidden list that still
  * names it loads with no effect, and an old link to that page opens the
  * dashboard.
+ *
+ * Sound timers used to be a tab of its own as well. It is one group of the
+ * Alerts & sounds page (the Events tab) now, so that tab is gone the same
+ * way: a saved hidden list that still names it loads with no effect, and an
+ * old link to that page opens Alerts & sounds on its Sound timers group.
  */
 
 import { isPlatformEnabled, platformLabel, type PlatformSelection } from "./platform/selection";
 
-export type DeskView = "dashboard" | "desk" | "settings" | "events" | "sound-timers" | "chat" | "tts" | "ask" | "bot";
+export type DeskView = "dashboard" | "desk" | "settings" | "events" | "chat" | "tts" | "ask" | "bot";
 
-/** Pages inside the Events panel. Alerts is the one that opens first. */
+/** Three groups of the Alerts & sounds page, the ones a link from the Bot panel can open. */
 export type EventsPane = "alerts" | "channel-points" | "actions";
+
+/**
+ * The filter chips of the Alerts & sounds page (the `events` view). `all`
+ * shows every group; each other chip shows one group. Sound timers is a group
+ * here; it used to be a page of its own.
+ */
+export type EventsFilter = "all" | EventsPane | "sound-timers";
 
 /** Pages inside the Bot panel. Commands is the one that opens first. */
 export type BotPane = "commands" | "automation" | "moderation";
@@ -43,29 +55,34 @@ export const BOT_PANES: readonly { id: BotPane; label: string }[] = [
   { id: "moderation", label: "Moderation" },
 ];
 
-export const EVENTS_PANES: readonly { id: EventsPane; label: string }[] = [
+export const EVENTS_FILTERS: readonly { id: EventsFilter; label: string }[] = [
+  { id: "all", label: "All" },
   { id: "alerts", label: "Alerts" },
   { id: "channel-points", label: "Channel points" },
   { id: "actions", label: "Custom actions" },
+  { id: "sound-timers", label: "Sound timers" },
 ];
 
 /**
  * Older links and saved view names. `alerts` and `channel-points` are the
  * ids a hand-written panel list may use. `redeems` and `event-alerts` are
- * the ids this app saved before Events.
+ * the ids this app saved before Events. `sound-timers` and
+ * `background-sounds` are the old Sound timers page.
  */
-const LEGACY_EVENT_PANES: Record<string, EventsPane> = {
+const LEGACY_EVENT_FILTERS: Record<string, EventsFilter> = {
   alerts: "alerts",
   "event-alerts": "alerts",
   "channel-points": "channel-points",
   channelpoints: "channel-points",
   redeems: "channel-points",
   actions: "actions",
+  "sound-timers": "sound-timers",
+  "background-sounds": "sound-timers",
 };
 
-/** A deep link to one Events page. Null when `view` is not one of those old names. */
-export function eventsPaneFromView(view: string): EventsPane | null {
-  return LEGACY_EVENT_PANES[view] ?? null;
+/** A deep link to one group of the Alerts & sounds page. Null when `view` is not one of those old names. */
+export function eventsPaneFromView(view: string): EventsFilter | null {
+  return LEGACY_EVENT_FILTERS[view] ?? null;
 }
 
 /** Old panel ids, grouped. Events is hidden only when every group was hidden. */
@@ -92,8 +109,7 @@ export interface DeskTab {
 export const DESK_TABS: readonly DeskTab[] = [
   { id: "chat", label: "Chat", view: "desk", locked: true },
   { id: "dashboard", label: "Dashboard", view: "dashboard", locked: false },
-  { id: "events", label: "Events", view: "events", locked: false },
-  { id: "sound-timers", label: "Sound timers", view: "sound-timers", locked: false },
+  { id: "events", label: "Alerts & sounds", view: "events", locked: false },
   { id: "overlay", label: "Overlay", view: "chat", locked: false },
   { id: "tts", label: "Speech", view: "tts", locked: false },
   { id: "ask", label: "Ask", view: "ask", locked: false },
@@ -109,7 +125,7 @@ export const DESK_TABS: readonly DeskTab[] = [
 export const GROUPS: { id: string; label: string; ids: string[] }[] = [
   { id: "dashboard", label: "Dashboard", ids: ["dashboard"] },
   { id: "chat", label: "Chat", ids: ["chat"] },
-  { id: "on-stream", label: "On stream", ids: ["events", "sound-timers", "overlay", "tts", "ask"] },
+  { id: "on-stream", label: "On stream", ids: ["events", "overlay", "tts", "ask"] },
   { id: "bot", label: "Bot", ids: ["bot"] },
 ];
 
@@ -118,9 +134,9 @@ export interface DeskNav {
   onStream?: DeskView;
 }
 
-const ON_STREAM_VIEWS = new Set<DeskView>(["events", "sound-timers", "chat", "tts", "ask"]);
+const ON_STREAM_VIEWS = new Set<DeskView>(["events", "chat", "tts", "ask"]);
 
-/** Older page names for the On stream row. Channel points and the other event pages are Events now. */
+/** Older page names for the On stream row. The event pages and the old Sound timers page are Events now. */
 const LEGACY_ON_STREAM: Record<string, DeskView> = {
   events: "events",
   alerts: "events",
@@ -129,8 +145,8 @@ const LEGACY_ON_STREAM: Record<string, DeskView> = {
   channelpoints: "events",
   redeems: "events",
   actions: "events",
-  "sound-timers": "sound-timers",
-  "background-sounds": "sound-timers",
+  "sound-timers": "events",
+  "background-sounds": "events",
   overlay: "chat",
   chat: "chat",
   tts: "tts",
@@ -292,7 +308,8 @@ export function platformGateNote(tab: DeskTab, tabs: TabSettings | undefined, pl
  * Settings stays open. A hidden or platform-gated panel falls back to Chat.
  * `stream` is the old Stream info page and `polls` the old Polls page; both
  * are panels on the dashboard now, so those names open the dashboard the way
- * the old Events names open Events.
+ * the old Events names open Events. `sound-timers` is the old Sound timers
+ * page, a group of Events now, so it opens Events the same way.
  */
 export function resolveDeskView(
   view: string,

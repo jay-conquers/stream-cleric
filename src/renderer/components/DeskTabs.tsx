@@ -187,7 +187,7 @@ export function TabPicker({
           <CheckRow key={tab.id} id={`tab-${tab.id}`} checked={tabChosen(tabs, tab.id)} disabled={tab.locked} onChange={(checked) => onToggle(tab.id, checked)}>
             {tab.label}
             {tab.locked ? <span className="count"> {CHAT_ALWAYS_NOTE}</span> : null}
-            {tab.id === "events" ? <span className="count"> Channel points stay hidden while Twitch is off. Hiding Events does not turn Run actions off.</span> : null}
+            {tab.id === "events" ? <span className="count"> Channel points stay hidden while Twitch is off. Hiding Alerts &amp; sounds does not turn Run actions off.</span> : null}
             {note ? <span className="count"> {note}</span> : null}
           </CheckRow>
         );
