@@ -72,7 +72,9 @@
   "highlights": {
     "sourceFolder": "",
     "whisperModel": "small",
-    "poolExportFolder": ""
+    "autoPrepare": false,
+    "autoPrepareOfferSeen": false,
+    "reelBuildOfferSeen": false
   },
   "windowBounds": {
     "x": -1920,

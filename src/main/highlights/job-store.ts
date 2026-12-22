@@ -162,7 +162,24 @@ export class HighlightsJobStore {
 
   write(manifest: JobManifest): Promise<void> {
     const next = { ...manifest, updatedAt: this.now() };
-    return enqueueDurableWrite(manifestPath(this.root, next.runId), Buffer.from(JSON.stringify(next)));
+    return enqueueDurableWrite(manifestPath(this.root, next.runId), Buffer.from(JSON.stringify(next))).then(() => {
+      // A terminal run keeps its transcript and shortlist, never the decoded
+      // prep WAV. The scan step re-derives it from the source if retried.
+      if (next.report) this.reclaimPrepWav(next.runId);
+    });
+  }
+
+  /** Remove a run's directory, manifest, and every artifact it holds. */
+  discardRun(runId: string): void {
+    fs.rmSync(runDir(this.root, runId), { recursive: true, force: true });
+  }
+
+  private reclaimPrepWav(runId: string): void {
+    try {
+      fs.rmSync(path.join(runDir(this.root, runId), "audio.wav"), { force: true });
+    } catch {
+      this.log(`could not reclaim the prep audio for highlights run ${runId}`);
+    }
   }
 
   read(runId: string): JobManifest | null {

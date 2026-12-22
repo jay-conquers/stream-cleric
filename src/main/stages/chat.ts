@@ -50,6 +50,7 @@ import { BuiltinSpeech, type CharacterVoiceOutcome, type CharacterVoiceRequest }
 import { describeAlertOverlay } from "../../shared/alert-overlay";
 import { EventAlerts } from "../event-alerts";
 import { SessionSignalsRecorder, signalFromStreamEvent } from "../highlights/recorder";
+import { HighlightsAutoPrepare } from "../highlights/auto-prepare";
 import { PresentationLock } from "../../shared/presentation-lock";
 import type { AskClip } from "../ask-service";
 import { fontCatalogBody, FontLibrary, serveInstalledFont } from "../font-library";
@@ -105,6 +106,7 @@ export class ChatOverlayEngine {
   private goalChain: Promise<void> = Promise.resolve();
   private readonly widgetTimers = new Map<string, { elapsedMs: number; running: boolean; at: number }>();
   private readonly signals: SessionSignalsRecorder;
+  private autoPrepare: HighlightsAutoPrepare | null = null;
   private signalsChat: (() => void) | null = null;
   private signalsEvents: (() => void) | null = null;
   /** The bus re-notifies on replace; a replaced line is not a second chat message. */
@@ -424,7 +426,10 @@ export class ChatOverlayEngine {
       },
       onOutput: (output) => this.ctx.noteObsOutput?.(output),
       onRecordStarted: () => this.startSignals(),
-      onRecordStopped: (outputPath) => this.stopSignals(outputPath),
+      onRecordStopped: (outputPath) => {
+        this.stopSignals(outputPath);
+        this.autoPrepareOnRecordStopped(outputPath);
+      },
       onStreamHealth: (sample) => this.ctx.noteObsStreamHealth?.(sample),
       onNotice: (notice) => {
         this.obsNotice = notice;
@@ -783,6 +788,18 @@ export class ChatOverlayEngine {
 
   private stopSignals(outputPath: string | null): void {
     void this.signals.stopSession(outputPath);
+  }
+
+  /** A recording just stopped: prep it when the setting is on and the path is known. */
+  private autoPrepareOnRecordStopped(outputPath: string | null): void {
+    const service = this.ctx.highlights?.();
+    if (!service) return;
+    this.autoPrepare ??= new HighlightsAutoPrepare({
+      settings: () => this.ctx.settings.load().highlights,
+      service,
+      log: (message) => this.ctx.log.warn(message),
+    });
+    this.autoPrepare.onRecordStopped(outputPath);
   }
 
   /** One accepted StreamEvent for the live signals file. It never reaches the alert path's failure mode. */

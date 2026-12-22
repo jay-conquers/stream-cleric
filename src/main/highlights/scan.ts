@@ -17,7 +17,7 @@
 
 import fs from "node:fs";
 import type { ShortlistLoudness, ShortlistSilence } from "../../shared/highlights-shortlist";
-import type { MediaFailure, MediaRunner } from "./media";
+import { transcriptionPrepArgs, type MediaFailure, type MediaRunner } from "./media";
 
 /** Fixed window width for RMS loudness, in recording seconds. */
 export const RMS_WINDOW_SEC = 1;
@@ -159,12 +159,26 @@ export function parseSceneTimes(stderr: string): number[] {
 }
 
 /**
- * Run the signal scans. Loudness comes from the already-decoded `wavPath`
- * (the transcribe step's 16 kHz mono `audio.wav`); silence and scene spans
- * come from ffmpeg. The transcribe step always runs first and writes that
- * WAV, so `wavPath` is present when the scan step runs.
+ * Make sure the scan has the decoded 16 kHz mono WAV it reads loudness from.
+ * A terminal run reclaims that WAV, so a later retry of the scan step decodes
+ * it from the source recording again with the transcribe step's exact args.
+ */
+export async function ensureScanWav(media: MediaRunner, source: string, wavPath: string, signal?: AbortSignal): Promise<{ ok: true } | MediaFailure> {
+  if (fs.existsSync(wavPath)) return { ok: true };
+  const prep = await media.run("ffmpeg", transcriptionPrepArgs(source, wavPath), { signal });
+  if (!prep.ok) return prep;
+  if (prep.code !== 0) return { ok: false, code: "exit", message: "The recording could not be decoded for scanning." };
+  return { ok: true };
+}
+
+/**
+ * Run the signal scans. Loudness comes from `wavPath` (the transcribe step's
+ * 16 kHz mono `audio.wav`); silence and scene spans come from ffmpeg. The WAV
+ * is re-derived from the source when a terminal run's reclaim removed it.
  */
 export async function scanSignals(media: MediaRunner, source: string, wavPath: string, signal?: AbortSignal): Promise<{ ok: true; result: ScanResult } | MediaFailure> {
+  const wav = await ensureScanWav(media, source, wavPath, signal);
+  if (!wav.ok) return wav;
   const silence = await media.run("ffmpeg", silenceArgs(source), { signal });
   if (!silence.ok) return silence;
   const scene = await media.run("ffmpeg", sceneArgs(source), { signal });

@@ -12,7 +12,8 @@ import { buildShortlist } from "../../shared/highlights-shortlist";
 import type { ShortlistLoudness, ShortlistSegment, ShortlistSilence } from "../../shared/highlights-shortlist";
 import { mapSignalsToRecording, parseHighlightSignals, signalsOverlapRecording } from "../../shared/highlights-signals";
 import type { HighlightsSettings, JobManifest, RunReport } from "../../shared/highlights";
-import { concatList, intermediateArgs, poolArgs } from "../../shared/highlights-render";
+import { concatList, intermediateArgs } from "../../shared/highlights-render";
+import { snapPicksForRender, type SnapRange } from "../../shared/highlights-snap";
 import { HEARTBEAT_MS, type HighlightsJobStore } from "./job-store";
 import type { MediaRunner } from "./media";
 import { transcriptionPrepArgs } from "./media";
@@ -93,17 +94,23 @@ export class HighlightsRunner {
     });
   }
 
-  /** Re-run the failed step and continue. The Highlights screen drives this for failed runs. */
+  /**
+   * Re-run the failed or interrupted step and continue. A failed step wins, as
+   * before; an interrupted run with no failed step resumes at the step named in
+   * its report (`failedStep`). Completed steps are skipped either way.
+   */
   retryStep(runId: string): Promise<JobManifest> {
     const manifest = this.store.read(runId);
     if (!manifest) return Promise.reject(new Error("That run could not be found."));
     if (!manifest.report) return this.resume(manifest);
     const linear: WorkStep[] = ["source", "transcribe", "scan", "shortlist"];
     const failed = linear.find((step) => manifest.steps[step].status === "failed");
-    if (!failed) return Promise.resolve(manifest);
+    const interrupted = manifest.report.status === "interrupted" ? interruptedWorkStep(manifest.report.failedStep) : undefined;
+    const resumeStep = failed ?? interrupted;
+    if (!resumeStep) return Promise.resolve(manifest);
     const controller = new AbortController();
     this.controllers.set(runId, controller);
-    const resumed: JobManifest = { ...manifest, report: undefined, step: failed, steps: { ...manifest.steps, [failed]: { status: "pending" } } };
+    const resumed: JobManifest = { ...manifest, report: undefined, step: resumeStep, steps: { ...manifest.steps, [resumeStep]: { status: "pending" } } };
     return this.execute(resumed, controller.signal).finally(() => {
       this.controllers.delete(runId);
     });
@@ -127,10 +134,10 @@ export class HighlightsRunner {
   }
 
   /**
-   * Run the `render` step: assemble the reel and cut the pool clips. On
-   * success the delivery report gains the reel and pool artifacts; the service
-   * moves the review state to `rendered`. A failure leaves the step failed and
-   * the run's success report untouched, so it can be retried.
+   * Run the `render` step: assemble the reel. On success the delivery report
+   * gains the reel artifact; the service moves the review state to `rendered`.
+   * A failure leaves the step failed and the run's success report untouched, so
+   * it can be retried.
    */
   renderFinal(runId: string): Promise<JobManifest> {
     return this.runPostStep(runId, "render");
@@ -194,15 +201,13 @@ export class HighlightsRunner {
     }
   }
 
-  /** The render step's success report: the reel and pool artifacts. */
+  /** The render step's success report: the reel artifact. */
   private renderReport(manifest: JobManifest, reelPath: string): RunReport {
-    const dir = this.store.dirOf(manifest.runId);
     const artifacts: Record<string, string> = manifest.report?.artifacts ? { ...manifest.report.artifacts } : {};
     artifacts.reel = reelPath;
-    artifacts.pool = path.join(dir, "pool");
     return {
       status: "success",
-      summary: "The run finished and rendered its reel and pool clips.",
+      summary: "The run finished and rendered its reel.",
       artifacts,
       finishedAt: this.now(),
     };
@@ -352,13 +357,25 @@ export class HighlightsRunner {
     return artifact;
   }
 
+  /**
+   * The single place picks become render inputs. Snap to sentence boundaries
+   * here so the previews and the final reel always consume the same ranges.
+   */
+  private renderRanges(dir: string): SnapRange[] {
+    const picks = readSelection(dir).picks;
+    const transcript = readSegments(path.join(dir, "transcript.json"));
+    const scan = readScan(path.join(dir, "scan.json"));
+    const durationSec = readDuration(path.join(dir, "probe.json")) / 1000;
+    return snapPicksForRender(picks, transcript, scan?.silence ?? [], durationSec);
+  }
+
   /** The `review` step: render each pick to a playable preview. */
   private async renderPreviews(sourcePath: string, dir: string, signal: AbortSignal): Promise<string> {
-    const selection = readSelection(dir);
+    const picks = this.renderRanges(dir);
     const previewsDir = path.join(dir, "previews");
     fs.mkdirSync(previewsDir, { recursive: true });
-    for (let index = 0; index < selection.picks.length; index += 1) {
-      const pick = selection.picks[index];
+    for (let index = 0; index < picks.length; index += 1) {
+      const pick = picks[index];
       if (!pick) continue;
       const out = path.join(previewsDir, `preview-${index}.mp4`);
       const result = await this.media.run("ffmpeg", intermediateArgs(sourcePath, pick.startSec, pick.endSec, out), { signal });
@@ -368,14 +385,14 @@ export class HighlightsRunner {
     return previewsDir;
   }
 
-  /** The `render` step: reel (concat + two-pass loudnorm) and the pool clips. */
+  /** The `render` step: reel (concat + two-pass loudnorm). */
   private async renderFinalStep(sourcePath: string, dir: string, signal: AbortSignal): Promise<string> {
-    const selection = readSelection(dir);
+    const picks = this.renderRanges(dir);
     const reelDir = path.join(dir, "reel");
     fs.mkdirSync(reelDir, { recursive: true });
     const intermediates: string[] = [];
-    for (let index = 0; index < selection.picks.length; index += 1) {
-      const pick = selection.picks[index];
+    for (let index = 0; index < picks.length; index += 1) {
+      const pick = picks[index];
       if (!pick) continue;
       const out = path.join(reelDir, `intermediate-${index}.mp4`);
       const result = await this.media.run("ffmpeg", intermediateArgs(sourcePath, pick.startSec, pick.endSec, out), { signal });
@@ -391,29 +408,6 @@ export class HighlightsRunner {
     const reelPath = path.join(dir, "reel.mp4");
     const loud = await loudnormTwoPass(this.media, concatOut, reelPath, signal);
     if (!loud.ok) throw new StepError(loud.message);
-
-    const poolDir = path.join(dir, "pool");
-    fs.mkdirSync(poolDir, { recursive: true });
-    for (let index = 0; index < selection.picks.length; index += 1) {
-      const pick = selection.picks[index];
-      if (!pick) continue;
-      const out = path.join(poolDir, `clip-${index}.mp4`);
-      const result = await this.media.run("ffmpeg", poolArgs(sourcePath, pick.startSec, pick.endSec, out), { signal });
-      if (!result.ok) throw new StepError(result.message);
-      if (result.code !== 0) throw new StepError("A pool clip could not be rendered.");
-    }
-    const exportFolder = this.settings().poolExportFolder;
-    if (exportFolder) {
-      try {
-        fs.mkdirSync(exportFolder, { recursive: true });
-        for (const name of fs.readdirSync(poolDir)) {
-          if (!name.endsWith(".mp4")) continue;
-          fs.copyFileSync(path.join(poolDir, name), path.join(exportFolder, name));
-        }
-      } catch {
-        // A copy failure must not fail the render; the pool clips already live in the run dir.
-      }
-    }
     return reelPath;
   }
 
@@ -496,6 +490,12 @@ export class HighlightsRunner {
     };
     return this.store.write(done).then(() => this.store.read(done.runId) ?? done);
   }
+}
+
+/** The interrupted resume point, when the report's step is one the prep pipeline runs. */
+function interruptedWorkStep(step: JobManifest["step"] | undefined): WorkStep | undefined {
+  if (step === "source" || step === "transcribe" || step === "scan" || step === "shortlist") return step;
+  return undefined;
 }
 
 function defaultSourceStart(sourcePath: string): number {

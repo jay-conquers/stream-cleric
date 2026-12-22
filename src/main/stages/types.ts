@@ -8,6 +8,7 @@ import type { TokenStore } from "../tokens";
 import type { TwitchAuth } from "../twitch/oauth";
 import type { Helix } from "../twitch/helix";
 import type { DeskHost } from "../desk-host";
+import type { HighlightsService } from "../highlights/service";
 
 /**
  * Context handed to later stages. Stage 1 constructs it and then loads
@@ -43,6 +44,8 @@ export interface AppContext {
   emoteForOverlay?: (url: string) => string | null;
   /** OBS stream and record status. Null when the socket is down. */
   noteObsOutput?: (output: { streaming: boolean; recording: boolean } | null) => void;
+  /** The shared highlights service, used by the recorder's stop edge for auto-prepare. */
+  highlights?: () => HighlightsService;
   /** OBS stream-status counters for the health panel. Null when the socket is down. */
   noteObsStreamHealth?: (sample: import("../../shared/obs-connection").ObsStreamSample | null) => void;
   /** A fact the live snapshot can use. Ignored until the chat stage is listening. */

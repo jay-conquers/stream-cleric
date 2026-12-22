@@ -3,8 +3,8 @@
  *
  * A run starts in `draft` once it has picks, moves to `in-review` when the
  * streamer asks for previews, to `approved` when they approve the cut, and to
- * `rendered` when the final reel and pool clips have landed. Rejecting returns
- * the run to `draft` so picking can start over.
+ * `rendered` when the final reel has landed. Rejecting returns the run to
+ * `draft` so picking can start over.
  *
  * Every transition is guarded in exactly one place — `transitionReview` below.
  * The render phase only runs from `approved`, and a second approve or render
@@ -114,8 +114,8 @@ export interface HighlightsReviewView {
   vodTitleLine: string;
   /** Preview filenames in `<runDir>/previews/`, in pick order. */
   previews: string[];
-  /** Final outputs once rendered, with their locations. */
-  outputs: { reel: string; pool: string[] } | null;
+  /** Final output once rendered, with its location. */
+  outputs: { reel: string } | null;
   chosenThumbnail: "option-a" | "option-b" | null;
   thumbnails: { "option-a": string | null; "option-b": string | null };
   /** The review step's failure reason, when previews failed. */

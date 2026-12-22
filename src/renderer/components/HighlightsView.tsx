@@ -18,6 +18,7 @@ import {
 import type { HighlightsReviewView } from "../../shared/highlights-review";
 import { plainIpcError } from "../../shared/ipc-error";
 import { api } from "../api";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 const STATUS_LABELS: Record<HighlightsRunView["status"], string> = {
   running: "Running",
@@ -79,7 +80,7 @@ function SourceRow({ file, selected, onSelect }: { file: HighlightsSourceFile; s
   );
 }
 
-/** One run. The main area selects it; Cancel and Retry sit beside it, never inside it. */
+/** One run. The main area selects it; Cancel, Retry, and Discard sit beside it, never inside it. */
 export function HighlightRunCard({
   run,
   selected,
@@ -88,6 +89,7 @@ export function HighlightRunCard({
   onSelect,
   onCancel,
   onRetry,
+  onDiscard,
 }: {
   run: HighlightsRunView;
   selected: boolean;
@@ -96,11 +98,13 @@ export function HighlightRunCard({
   onSelect: () => void;
   onCancel: () => void;
   onRetry: () => void;
+  onDiscard: () => void;
 }) {
   const running = run.status === "running";
   const stalled = running && now - run.heartbeat > HIGHLIGHT_HEARTBEAT_STALE_MS;
   const ageSec = Math.max(0, Math.round((now - run.heartbeat) / 1000));
   const failedStep = run.report?.status === "failed" ? run.report.failedStep : undefined;
+  const retryable = run.status === "failed" || run.status === "interrupted";
   return (
     <li className={selected ? "highlight-run on" : "highlight-run"}>
       <button type="button" className="highlight-run-main" aria-pressed={selected} onClick={onSelect}>
@@ -138,7 +142,7 @@ export function HighlightRunCard({
             Cancel
           </button>
         ) : null}
-        {run.status === "failed" ? (
+        {retryable ? (
           <button
             type="button"
             className="ghost"
@@ -149,6 +153,15 @@ export function HighlightRunCard({
             Retry
           </button>
         ) : null}
+        <button
+          type="button"
+          className="ghost"
+          data-testid={`highlight-discard-${run.runId}`}
+          disabled={busy}
+          onClick={onDiscard}
+        >
+          Discard
+        </button>
       </div>
     </li>
   );
@@ -260,7 +273,7 @@ function ThumbnailOption({ runId, option, name, chosen, busy, onChoose }: {
 }
 
 /** The review/approval surface for a run that has picks. */
-function HighlightReviewSection({ runId }: { runId: string }) {
+function HighlightReviewSection({ runId, onRendered }: { runId: string; onRendered?: () => void }) {
   const [review, setReview] = useState<HighlightsReviewView | null>(null);
   const [reviewError, setReviewError] = useState("");
   const [busy, setBusy] = useState("");
@@ -286,6 +299,10 @@ function HighlightReviewSection({ runId }: { runId: string }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (review?.state === "rendered") onRendered?.();
+  }, [review?.state, onRendered]);
 
   function run(action: "start" | "approve" | "reject" | "render"): void {
     const bridge = api();
@@ -338,7 +355,7 @@ function HighlightReviewSection({ runId }: { runId: string }) {
   const stateLabel: Record<HighlightsReviewView["state"], string> = {
     draft: "Draft — pick and preview before approving.",
     "in-review": "In review — approve or reject the cut.",
-    approved: "Approved — rendering the reel and pool clips.",
+    approved: "Approved — rendering the reel.",
     rendered: "Rendered.",
   };
 
@@ -391,11 +408,6 @@ function HighlightReviewSection({ runId }: { runId: string }) {
           <h4>Final outputs</h4>
           {review.outputs.reel ? (
             <p data-testid="highlight-review-output-reel">Reel: {review.outputs.reel}</p>
-          ) : null}
-          {review.outputs.pool.length > 0 ? (
-            <ul data-testid="highlight-review-output-pool">
-              {review.outputs.pool.map((clip) => <li key={clip}>{clip}</li>)}
-            </ul>
           ) : null}
         </div>
       ) : null}
@@ -454,11 +466,27 @@ export function HighlightsView({
   const [candidatesErrorRunId, setCandidatesErrorRunId] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
   const [starting, setStarting] = useState(false);
+  const [discardRunId, setDiscardRunId] = useState<string | null>(null);
+  const [autoOfferOpen, setAutoOfferOpen] = useState(() => !highlights.autoPrepare && !highlights.autoPrepareOfferSeen);
+  const [reelOfferOpen, setReelOfferOpen] = useState(false);
   const [saveNote, setSaveNote] = useState("");
   const folderInput = useRef<HTMLInputElement | null>(null);
   const selectedRunRef = useRef<string | null>(null);
   const selectionSeq = useRef(0);
   const pendingStart = useRef<{ sourcePath: string; at: number } | null>(null);
+  const autoOfferSeenSaved = useRef(false);
+  const reelOfferHandled = useRef(false);
+
+  // Each offer is shown at most once ever. Mark it seen as soon as it is
+  // displayed; the local open flag keeps it on screen for this visit even
+  // though the saved settings now say it has been seen.
+  useEffect(() => {
+    if (!autoOfferOpen || autoOfferSeenSaved.current || highlights.autoPrepareOfferSeen) return;
+    autoOfferSeenSaved.current = true;
+    void onSaveHighlights({ ...highlights, autoPrepareOfferSeen: true }).catch((err: unknown) => {
+      setError(plainIpcError(err, "The offer could not be saved."));
+    });
+  }, [autoOfferOpen, highlights, onSaveHighlights]);
 
   /** The user's choice while it is still in the list; otherwise the newest run. */
   const selectedRunId = chosenRunId && runs?.some((run) => run.runId === chosenRunId)
@@ -544,6 +572,15 @@ export function HighlightsView({
     });
   }, []);
 
+  const noteReelRendered = useCallback(() => {
+    if (reelOfferHandled.current || highlights.autoPrepare || highlights.reelBuildOfferSeen) return;
+    reelOfferHandled.current = true;
+    setReelOfferOpen(true);
+    void onSaveHighlights({ ...highlights, reelBuildOfferSeen: true }).catch((err: unknown) => {
+      setError(plainIpcError(err, "The offer could not be saved."));
+    });
+  }, [highlights, onSaveHighlights]);
+
   const selectedRun = runs?.find((run) => run.runId === selectedRunId) ?? null;
   const selectedStatus = selectedRun?.status;
 
@@ -583,6 +620,24 @@ export function HighlightsView({
     } finally {
       setBusy("");
     }
+  }
+
+  function enableFromOffer(which: "auto" | "reel"): void {
+    if (which === "auto") setAutoOfferOpen(false);
+    else setReelOfferOpen(false);
+    const seen = which === "auto" ? { autoPrepareOfferSeen: true } : { reelBuildOfferSeen: true };
+    void onSaveHighlights({ ...highlights, autoPrepare: true, ...seen }).catch((err: unknown) => {
+      setError(plainIpcError(err, "Auto-prepare could not be enabled."));
+    });
+  }
+
+  function dismissOffer(which: "auto" | "reel"): void {
+    if (which === "auto") setAutoOfferOpen(false);
+    else setReelOfferOpen(false);
+    const seen = which === "auto" ? { autoPrepareOfferSeen: true } : { reelBuildOfferSeen: true };
+    void onSaveHighlights({ ...highlights, ...seen }).catch((err: unknown) => {
+      setError(plainIpcError(err, "The offer could not be dismissed."));
+    });
   }
 
   function startRun(): void {
@@ -626,6 +681,19 @@ export function HighlightsView({
       setRuns((current) => current ? current.map((item) => (item.runId === run.runId ? run : item)) : current);
     }).catch((err: unknown) => {
       setError(plainIpcError(err, "That run could not be retried."));
+    }).finally(() => setBusy(""));
+  }
+
+  function discardRun(runId: string): void {
+    const bridge = api();
+    if (!bridge) return;
+    setBusy(`discard-${runId}`);
+    setError("");
+    void bridge.highlightsDiscardRun(runId).then(() => {
+      setRuns((current) => current ? current.filter((item) => item.runId !== runId) : current);
+      setChosenRunId((current) => (current === runId ? null : current));
+    }).catch((err: unknown) => {
+      setError(plainIpcError(err, "That run could not be discarded."));
     }).finally(() => setBusy(""));
   }
 
@@ -680,6 +748,22 @@ export function HighlightsView({
         <p className="form-note">Point Highlights at a recording. It transcribes it, scans the audio, and offers the moments worth cutting. No model or API key is involved.</p>
       </header>
 
+      {autoOfferOpen ? (
+        <div className="banner" role="status" data-testid="highlights-auto-prepare-offer">
+          <p>Prepare highlights automatically when each recording stops?</p>
+          <button type="button" className="primary" data-testid="highlights-auto-prepare-enable" onClick={() => enableFromOffer("auto")}>Enable</button>
+          <button type="button" className="ghost" data-testid="highlights-auto-prepare-dismiss" onClick={() => dismissOffer("auto")}>Dismiss</button>
+        </div>
+      ) : null}
+
+      {reelOfferOpen ? (
+        <div className="banner" role="status" data-testid="highlights-reel-offer">
+          <p>Your first reel is rendered. Prepare highlights automatically from now on?</p>
+          <button type="button" className="primary" data-testid="highlights-reel-enable" onClick={() => enableFromOffer("reel")}>Enable</button>
+          <button type="button" className="ghost" data-testid="highlights-reel-dismiss" onClick={() => dismissOffer("reel")}>Dismiss</button>
+        </div>
+      ) : null}
+
       {error ? (
         <div className="banner" role="status" data-testid="highlights-error">
           <p>{error}</p>
@@ -724,6 +808,20 @@ export function HighlightsView({
             <option value="base">Base (faster)</option>
           </select>
         </label>
+        <label>
+          <input
+            type="checkbox"
+            data-testid="highlights-auto-prepare"
+            checked={highlights.autoPrepare}
+            onChange={(event) => {
+              const next = event.currentTarget.checked;
+              void onSaveHighlights({ ...highlights, autoPrepare: next }).catch((err: unknown) => {
+                setError(plainIpcError(err, "The auto-prepare setting could not be saved."));
+              });
+            }}
+          />
+          Prepare highlights automatically when a recording stops
+        </label>
         {saveNote ? <span className="count" data-testid="highlights-save-note">{saveNote}</span> : null}
       </div>
 
@@ -733,13 +831,19 @@ export function HighlightsView({
           <button type="button" className="ghost" data-testid="highlights-refresh-sources" onClick={loadSources}>Refresh</button>
         </header>
         {!highlights.sourceFolder.trim() ? (
-          <p className="form-note" data-testid="highlights-no-folder">Choose the folder your recordings are in. Highlights lists .mp4, .mkv, .mov, and .webm files there.</p>
+          <div data-testid="highlights-no-folder">
+            <p className="form-note">Choose the folder your recordings are in. Highlights lists .mp4, .mkv, .mov, and .webm files there.</p>
+            <p className="form-note" data-testid="highlights-record-guidance">Highlights builds reels from local recordings. Enable recording in OBS (Settings → Output → Recording) to capture your streams.</p>
+          </div>
         ) : sources === null ? (
           <p className="count">Reading the folder…</p>
         ) : sources.error ? (
           <p className="form-note" data-testid="highlights-source-error">{sources.error}</p>
         ) : sources.files.length === 0 ? (
-          <p className="form-note" data-testid="highlights-no-files">No recordings in that folder yet. Files ending in .mp4, .mkv, .mov, or .webm show up here.</p>
+          <div data-testid="highlights-no-files">
+            <p className="form-note">No recordings in that folder yet. Files ending in .mp4, .mkv, .mov, or .webm show up here.</p>
+            <p className="form-note" data-testid="highlights-record-guidance">Highlights builds reels from local recordings. Enable recording in OBS (Settings → Output → Recording) to capture your streams.</p>
+          </div>
         ) : (
           <>
             <ul className="highlight-source-list">
@@ -780,10 +884,11 @@ export function HighlightsView({
                 run={run}
                 selected={run.runId === selectedRunId}
                 now={now}
-                busy={busy === `cancel-${run.runId}` || busy === `retry-${run.runId}`}
+                busy={busy === `cancel-${run.runId}` || busy === `retry-${run.runId}` || busy === `discard-${run.runId}`}
                 onSelect={() => setSelectedRunId(run.runId)}
                 onCancel={() => cancelRun(run.runId)}
                 onRetry={() => retryRun(run.runId)}
+                onDiscard={() => setDiscardRunId(run.runId)}
               />
             ))}
           </ul>
@@ -807,6 +912,7 @@ export function HighlightsView({
         ) : selectedRun.status === "interrupted" || selectedRun.status === "cancelled" ? (
           <p className="form-note" data-testid="highlights-stopped-note">
             {selectedRun.status === "cancelled" ? "This run was cancelled." : "This run was interrupted before it finished."} {selectedRun.report?.reason || ""}
+            {selectedRun.status === "interrupted" ? " Retry is on the run above." : ""}
           </p>
         ) : activeCandidatesError ? (
           <div className="banner" role="status" data-testid="highlights-candidates-error">
@@ -880,7 +986,22 @@ export function HighlightsView({
         )}
       </section>
 
-      {selectedRunId && picks.length > 0 ? <HighlightReviewSection runId={selectedRunId} /> : null}
+      {selectedRunId && picks.length > 0 ? <HighlightReviewSection runId={selectedRunId} onRendered={noteReelRendered} /> : null}
+
+      {discardRunId ? (
+        <ConfirmDialog
+          title="Discard this run?"
+          message="This removes the run's transcript, shortlist, previews, and rendered files. It cannot be undone."
+          confirmLabel="Discard"
+          danger
+          onConfirm={() => {
+            const runId = discardRunId;
+            setDiscardRunId(null);
+            discardRun(runId);
+          }}
+          onCancel={() => setDiscardRunId(null)}
+        />
+      ) : null}
     </section>
   );
 }

@@ -67,7 +67,18 @@ export class HighlightsService {
     return this.runner.cancel(runId).then(viewFromManifest);
   }
 
-  /** Step-level retry for a failed run. The Highlights screen drives this for `failed` runs. */
+  /**
+   * Remove a terminal run's directory and manifest. A running run must be
+   * cancelled first, so an in-flight runner never writes into a deleted dir.
+   */
+  discardRun(runId: string): void {
+    const manifest = this.store.read(runId);
+    if (!manifest) throw new Error("That run could not be found.");
+    if (!manifest.report) throw new Error("Cancel this run before discarding it.");
+    this.store.discardRun(runId);
+  }
+
+  /** Step-level retry for a failed or interrupted run. Completed steps are skipped. */
   retryStep(runId: string): Promise<HighlightsRunView> {
     return this.runner.retryStep(runId).then(viewFromManifest);
   }
@@ -176,7 +187,7 @@ export class HighlightsService {
     return this.reviewView(runId, dir);
   }
 
-  /** Read a preview, reel, or pool clip's bytes for playback. */
+  /** Read a preview or reel file's bytes for playback. */
   readMedia(runId: string, fileName: unknown): { mime: string; bytes: Uint8Array } | null {
     this.requireRun(runId);
     if (typeof fileName !== "string") return null;

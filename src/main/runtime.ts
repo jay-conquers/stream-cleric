@@ -20,6 +20,7 @@ import type { McpConfirmer } from "./mcp-server";
 import { OverlaySpeechService } from "./overlay-speech-service";
 import { RedeemImportService } from "./redeem-import-service";
 import { RuntimeBot } from "./runtime-bot";
+import { HighlightsService } from "./highlights/service";
 
 export class Runtime extends RuntimeBot {
   private readonly overlaySpeech = new OverlaySpeechService({
@@ -72,10 +73,31 @@ export class Runtime extends RuntimeBot {
   });
   private mcpService: McpService | null = null;
   private mcpConfirm: McpConfirmer = async () => "deny";
+  private highlightsService: HighlightsService | null = null;
 
   /** The in-app dialog. A missing window denies the call. */
   setMcpConfirm(confirm: McpConfirmer): void {
     this.mcpConfirm = confirm;
+  }
+
+  /**
+   * One shared highlights service for the window IPC and the recorder's
+   * auto-prepare edge, so cancelling a run from the desk reaches the runner
+   * that started it.
+   */
+  highlights(): HighlightsService {
+    if (!this.highlightsService) {
+      this.highlightsService = new HighlightsService({
+        configDir: path.dirname(this.settings.file),
+        settings: () => this.settings.load().highlights,
+        log: (message) => this.log.warn(message),
+      });
+    }
+    return this.highlightsService;
+  }
+
+  protected stageContext() {
+    return { ...super.stageContext(), highlights: () => this.highlights() };
   }
 
   async start(): Promise<void> {

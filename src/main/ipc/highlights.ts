@@ -1,17 +1,10 @@
-import path from "node:path";
-import { HighlightsService } from "../highlights/service";
 import type { WindowIpc } from "./types";
 import { handled } from "./guard";
 
 /** Automatic-highlights runs: source picker, start/list/read/cancel/retry, shortlist, and picks. */
 export function registerHighlightsIpc(deps: WindowIpc): void {
   const { ipc, dialog, runtime } = deps;
-  const configDir = path.dirname(runtime.settings.file);
-  const service = new HighlightsService({
-    configDir,
-    settings: () => runtime.settings.load().highlights,
-    log: (message) => runtime.log.warn(message),
-  });
+  const service = runtime.highlights();
   // Watchdog: any run left running by a crash is reconciled to `interrupted` at app start.
   void service.reconcileInterruptedRuns();
 
@@ -39,6 +32,7 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
   on("app:highlights-get", (id) => service.getRun(runId(id)));
   on("app:highlights-cancel", (id) => service.cancelRun(runId(id)));
   on("app:highlights-retry", (id) => service.retryStep(runId(id)));
+  on("app:highlights-discard", (id) => service.discardRun(runId(id)));
   on("app:highlights-candidates", (id) => service.candidates(runId(id)));
   on("app:highlights-selection-get", (id) => service.readSelection(runId(id)));
   on("app:highlights-selection-set", (id, input) => {
