@@ -8,11 +8,11 @@ import { brand } from "../../shared/brand";
 import { explainSpeechFailure, speechTestFailure } from "../../shared/speech-failure";
 import { blockedWordsNote, type SharedBlockedWords } from "../../shared/blocked-words";
 import { CHARACTER_GPU_NOTE, CHARACTER_PRECISION_CPU_NOTE, CHARACTER_RIGHTS_NOTE, EMPTY_CHARACTER_VOICES, characterPrecisionAvailable, characterSetupBlocker } from "../../shared/character-voice";
-import { CharacterVoicePicker, characterEngineReady } from "./CharacterVoicePicker";
+import { CharacterEngineSwitch, CharacterVoicePicker, characterEngineReady } from "./CharacterVoicePicker";
 import { RVC_BASE_MODELS, RVC_BASE_MODELS_MANUAL_NOTE, formatByteCount, rvcBaseModelLayouts, rvcBaseModelsBytes } from "../../shared/rvc-release";
 import { DEFAULT_BUILTIN_TTS, ttsSavePatch } from "../../shared/tts-builtin";
-import type { TtsPanel, TtsVoiceChoice } from "../../shared/tts";
-import { filterVoiceCatalog, voiceCatalogFacets, voiceLanguageName } from "../../shared/voice-catalog";
+import type { TtsPanel } from "../../shared/tts";
+import { VoiceCatalogBrowser } from "./VoiceCatalogBrowser";
 import { OverlayJump, type OverlayFocus } from "./OverlayJump";
 import { PathField } from "./SpeechCardSettings";
 import { SpeechOutputRouting } from "./SpeechOutputRouting";
@@ -426,11 +426,9 @@ function BuiltinFields({
   const [characterVoice, setCharacterVoice] = useState(saved.characterVoice);
   const [characterPitch, setCharacterPitch] = useState(String(saved.characterPitch));
   const [characterLengthScale, setCharacterLengthScale] = useState(saved.characterLengthScale == null ? "" : String(saved.characterLengthScale));
-  const [query, setQuery] = useState("");
-  const [language, setLanguage] = useState("");
-  const [quality, setQuality] = useState("");
   const desktop = allows(api()?.capabilities, "localTts");
   const library = panel.library;
+  const installed = library.installed.map((item) => item.id);
 
   useEffect(() => {
     if (!desktop || saved.engine !== "piper" || saved.piperBin || library.phase !== "idle") return;
@@ -515,22 +513,21 @@ function BuiltinFields({
             </div>
           ) : null}
           <div id="tts-voice-list">
-            <VoiceBrowser
-              catalog={panel.catalog}
-              installed={library.installed.map((item) => item.id)}
-              query={query}
-              language={language}
-              quality={quality}
-              busy={busy}
-              onQuery={setQuery}
-              onLanguage={setLanguage}
-              onQuality={setQuality}
-              onCatalog={() => void run(() => api()!.ttsLibrary("catalog"))}
-              // Download is this page's explicit selection: it saves the voice as the global Speech voice.
-              onDownload={(id) => void run(() => api()!.ttsLibrary("use-voice", id))}
-              onPreview={(id) => void run(() => api()!.ttsLibrary("preview", id))}
-              onDelete={(id) => void run(() => api()!.ttsLibrary("delete-voice", id))}
-            />
+            <div>
+              <VoiceCatalogBrowser
+                catalog={panel.catalog}
+                busy={busy}
+                onLoadCatalog={() => void run(() => api()!.ttsLibrary("catalog"))}
+                renderActions={(voice) => (
+                  <>
+                    {/* Download is this page's explicit selection: it saves the voice as the global Speech voice. */}
+                    <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsLibrary("use-voice", voice.id))}>Download</button>
+                    <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsLibrary("preview", voice.id))}>Preview</button>
+                    {installed.includes(voice.id) ? <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.ttsLibrary("delete-voice", voice.id))}>Delete</button> : null}
+                  </>
+                )}
+              />
+            </div>
           </div>
           <details id="tts-base-voice">
             <summary>Use a voice file…</summary>
@@ -763,15 +760,13 @@ function CharacterVoiceList({
   return (
     <div className="sub-panel" data-testid="character-voices">
       <h3>Character voices (experimental)</h3>
-      <CheckRow
+      <CharacterEngineSwitch
         id="character-engine-enabled"
         testId="character-engine-enabled"
         checked={panel.builtin.characterVoiceEngineEnabled !== false}
         disabled={busy}
-        onChange={(on) => void run(() => api()!.saveTtsSettings({ characterVoiceEngineEnabled: on }))}
-      >
-        Character voice engine
-      </CheckRow>
+        onToggle={(on) => void run(() => api()!.saveTtsSettings({ characterVoiceEngineEnabled: on }))}
+      />
       <p className="form-note" data-testid="character-gpu-note">{CHARACTER_GPU_NOTE}</p>
       <label>
         Precision
@@ -1087,90 +1082,6 @@ function CharacterRuntimePlan({ runtime }: { runtime: TtsPanel["characters"]["ru
         </li>
       ))}
     </ul>
-  );
-}
-
-function VoiceBrowser({
-  catalog,
-  installed,
-  query,
-  language,
-  quality,
-  busy,
-  onQuery,
-  onLanguage,
-  onQuality,
-  onCatalog,
-  onDownload,
-  onPreview,
-  onDelete,
-}: {
-  catalog: TtsVoiceChoice[];
-  installed: string[];
-  query: string;
-  language: string;
-  quality: string;
-  busy: boolean;
-  onQuery: (value: string) => void;
-  onLanguage: (value: string) => void;
-  onQuality: (value: string) => void;
-  onCatalog: () => void;
-  onDownload: (id: string) => void;
-  onPreview: (id: string) => void;
-  onDelete: (id: string) => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const { languages, qualities } = voiceCatalogFacets(catalog);
-  const shown = filterVoiceCatalog(catalog, query, language, quality);
-  return (
-    <div>
-      <div className="form-actions">
-        <button
-          type="button"
-          className="ghost"
-          disabled={busy}
-          onClick={() => {
-            const next = !expanded;
-            setExpanded(next);
-            if (next && catalog.length === 0) onCatalog();
-          }}
-        >
-          {expanded ? "Hide voices" : "Show voices"}
-        </button>
-      </div>
-      {expanded && catalog.length > 0 ? (
-        <>
-          <div className="custom-offset">
-            <label>Search<input value={query} onChange={(event) => onQuery(event.target.value)} /></label>
-            <label>
-              Language
-              <select value={language} onChange={(event) => onLanguage(event.target.value)}>
-                <option value="">All</option>
-                {languages.map((code) => <option key={code} value={code}>{voiceLanguageName(catalog, code)}</option>)}
-              </select>
-            </label>
-            <label>
-              Quality
-              <select value={quality} onChange={(event) => onQuality(event.target.value)}>
-                <option value="">All</option>
-                {qualities.map((level) => <option key={level} value={level}>{level}</option>)}
-              </select>
-            </label>
-          </div>
-          <ul className="tts-list">
-            {shown.map((voice) => (
-              <li key={voice.id}>
-                <Line platform={voice.language} user={voice.quality} text={`${voice.name}${voice.speakers.length > 1 ? ` · ${voice.speakers.length} speakers` : ""}`} />
-                <button type="button" className="ghost" disabled={busy} onClick={() => onDownload(voice.id)}>Download</button>
-                <button type="button" className="ghost" disabled={busy} onClick={() => onPreview(voice.id)}>Preview</button>
-                {installed.includes(voice.id) ? <button type="button" className="ghost" disabled={busy} onClick={() => onDelete(voice.id)}>Delete</button> : null}
-              </li>
-            ))}
-          </ul>
-          {shown.length === 0 ? <p className="form-note">No voices match that search.</p> : null}
-        </>
-      ) : null}
-    </div>
   );
 }
 

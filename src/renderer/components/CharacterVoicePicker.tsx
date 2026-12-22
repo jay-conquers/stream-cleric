@@ -1,7 +1,34 @@
 import { characterEngineReady, characterVoiceStatusLabel, type CharacterVoiceView } from "../../shared/character-voice";
+import { CheckRow } from "./CheckRow";
 import { SliderField } from "./SliderField";
 
 export { characterEngineReady };
+
+/**
+ * The on/off switch for the character-voice engine, shared by Speech and Ask.
+ * It only renders the control: the engine setting is one shared value, and
+ * each page saves it its own way.
+ */
+export function CharacterEngineSwitch({
+  id,
+  testId,
+  checked,
+  disabled,
+  onToggle,
+}: {
+  id: string;
+  testId: string;
+  checked: boolean;
+  disabled: boolean;
+  /** Receives the switch's new on/off state. The host saves it. */
+  onToggle: (on: boolean) => void;
+}) {
+  return (
+    <CheckRow id={id} testId={testId} checked={checked} disabled={disabled} onChange={onToggle}>
+      Character voice engine
+    </CheckRow>
+  );
+}
 
 function characterOptionLabel(voice: CharacterVoiceView): string {
   if (voice.status === "unsafe" || voice.status === "unsupported" || voice.status === "index-ignored") {

@@ -7,6 +7,7 @@ import { PathField } from "./SpeechCardSettings";
 import { UnsavedChangesBar } from "./UnsavedChangesBar";
 import { useDirtyDraft } from "./useDirtyDraft";
 import { useUnsavedLeave } from "./useUnsavedLeave";
+import { VoiceCatalogBrowser } from "./VoiceCatalogBrowser";
 import { SPEECH_CARD_HOME } from "../../shared/tts-builtin";
 import {
   ASK_BASE_VOICE_WARNING,
@@ -33,8 +34,7 @@ import { LIVE_VALUE_KEYS, liveValueLabel, type LiveValueKey } from "../../shared
 import type { AskProfileView, AskScreen } from "../../shared/ask-desk";
 import type { TtsPanel } from "../../shared/tts";
 import { CHARACTER_GPU_NOTE, CHARACTER_RIGHTS_NOTE, CHARACTER_VOICE_MISSING_NOTE, characterSetupBlocker } from "../../shared/character-voice";
-import { filterVoiceCatalog, voiceCatalogFacets, voiceLanguageName } from "../../shared/voice-catalog";
-import { CharacterVoicePicker, characterEngineReady } from "./CharacterVoicePicker";
+import { CharacterEngineSwitch, CharacterVoicePicker, characterEngineReady } from "./CharacterVoicePicker";
 import { commandName } from "../../shared/values";
 import { useAsyncAction } from "./useAsyncAction";
 
@@ -1049,19 +1049,17 @@ function AskCharacterVoice({
     return (
       <div className="sub-panel" data-testid="ask-character-voices">
         <h3>Character voices (experimental)</h3>
-        <CheckRow
+        <CharacterEngineSwitch
           id="ask-character-engine-enabled"
           testId="ask-character-engine-enabled"
           checked={speech.builtin.characterVoiceEngineEnabled !== false}
           disabled={busy}
-          onChange={(on) => void run(async () => {
+          onToggle={(on) => void run(async () => {
             const bridge = api();
             if (!bridge) return;
             onSpeech(await bridge.saveTtsSettings({ characterVoiceEngineEnabled: on }));
           })}
-        >
-          Character voice engine
-        </CheckRow>
+        />
         <p className="form-note" data-testid="ask-character-gpu-note">{CHARACTER_GPU_NOTE}</p>
         <p className="form-note">{runtime.unavailable}</p>
       </div>
@@ -1077,19 +1075,17 @@ function AskCharacterVoice({
   return (
     <div className="sub-panel" data-testid="ask-character-voices">
       <h3>Character voices (experimental)</h3>
-      <CheckRow
+      <CharacterEngineSwitch
         id="ask-character-engine-enabled"
         testId="ask-character-engine-enabled"
         checked={speech.builtin.characterVoiceEngineEnabled !== false}
         disabled={busy}
-        onChange={(on) => void run(async () => {
+        onToggle={(on) => void run(async () => {
           const bridge = api();
           if (!bridge) return;
           onSpeech(await bridge.saveTtsSettings({ characterVoiceEngineEnabled: on }));
         })}
-      >
-        Character voice engine
-      </CheckRow>
+      />
       <p className="form-note" data-testid="ask-character-gpu-note">{CHARACTER_GPU_NOTE}</p>
       <CharacterVoicePicker
         label="Character voice"
@@ -1196,14 +1192,8 @@ function CharacterVoice({
   onSpeech: (panel: TtsPanel) => void;
   run: (task: () => Promise<void>) => Promise<void>;
 }) {
-  const [query, setQuery] = useState("");
-  const [language, setLanguage] = useState("");
-  const [quality, setQuality] = useState("");
-  const [expanded, setExpanded] = useState(false);
   const [picked, setPicked] = useState<{ id: string; path: string } | null>(null);
   const catalog = speech?.catalog ?? [];
-  const { languages, qualities } = voiceCatalogFacets(catalog);
-  const shown = filterVoiceCatalog(catalog, query, language, quality);
 
   async function library(op: string, id = ""): Promise<void> {
     const bridge = api();
@@ -1235,64 +1225,25 @@ function CharacterVoice({
           {voices.map((voice) => <option key={voice} value={voice}>{voice}</option>)}
         </select>
       </label>
-      <div className="form-actions">
-        <button
-          type="button"
-          className="ghost"
-          disabled={busy}
-          onClick={() => {
-            const next = !expanded;
-            setExpanded(next);
-            if (next && catalog.length === 0) void run(() => library("catalog"));
-          }}
-        >
-          {expanded ? "Hide voices" : "Show voices"}
-        </button>
-      </div>
-      {expanded && catalog.length > 0 && (
-        <>
-          <div className="custom-offset">
-            <label>Search<input value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-            <label>
-              Language
-              <select value={language} onChange={(event) => setLanguage(event.target.value)}>
-                <option value="">All</option>
-                {languages.map((code) => <option key={code} value={code}>{voiceLanguageName(catalog, code)}</option>)}
-              </select>
-            </label>
-            <label>
-              Quality
-              <select value={quality} onChange={(event) => setQuality(event.target.value)}>
-                <option value="">All</option>
-                {qualities.map((level) => <option key={level} value={level}>{level}</option>)}
-              </select>
-            </label>
+      <VoiceCatalogBrowser
+        catalog={catalog}
+        busy={busy}
+        onLoadCatalog={() => void run(() => library("catalog"))}
+        renderActions={(voice) => (
+          <div className="tts-actions">
+            <button type="button" className="ghost" disabled={busy} onClick={() => onChange({
+              voice: voice.speakers[0] ?? "",
+              voiceModel: picked?.id === voice.id ? picked.path : persona.voiceModel,
+            })}>
+              Use
+            </button>
+            <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => library("preview", voice.id))}>Preview</button>
+            <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => library("download-voice", voice.id))}>
+              Download
+            </button>
           </div>
-          <ul className="tts-list">
-            {shown.map((voice) => (
-              <li key={voice.id}>
-                <p className="tts-line">
-                  <strong>{[voice.language, voice.quality].filter(Boolean).join(" · ")}</strong>
-                  <span>{voice.name}{voice.speakers.length > 1 ? ` · ${voice.speakers.length} speakers` : ""}</span>
-                </p>
-                <div className="tts-actions">
-                  <button type="button" className="ghost" disabled={busy} onClick={() => onChange({
-                    voice: voice.speakers[0] ?? "",
-                    voiceModel: picked?.id === voice.id ? picked.path : persona.voiceModel,
-                  })}>
-                    Use
-                  </button>
-                  <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => library("preview", voice.id))}>Preview</button>
-                  <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => library("download-voice", voice.id))}>
-                    Download
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-          {shown.length === 0 && <p className="form-note">No voices match that search.</p>}
-        </>
-      )}
+        )}
+      />
       <details>
         <summary>Use a different voice file</summary>
         <PathField
