@@ -12,6 +12,56 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-22 — Muse — Simplification S1: Speech + Ask merged into one Voice area (PR #425, issue #411)
+
+- **Merged as d8201c0 (PR #425).** Decisions 1B + 6A. The On stream row now
+  shows one **Voice** panel with equal **Speech | Ask** tabs (new
+  `VoiceView` shell). Legacy views `tts`/`speech` land on Voice/Speech,
+  `ask` on Voice/Ask; a saved `nav.onStream` of `tts`/`ask` loads as Voice
+  with the tab remembered (new `nav.voiceTab` in settings.json, round-trips
+  through saves). A legacy hidden list hides Voice only when BOTH Speech
+  and Ask were hidden (the S3 merged-panel rule, extended in desk-tabs).
+- **Shared layer, single-sourced:** the character-voice setup (engine
+  switch, picker, pitch/length/device/precision) and the voice catalogue
+  are mounted ONCE in the shell (`CharacterVoiceSetup`, `VoiceView`) —
+  AskView's two duplicate engine switches and both pages' separate
+  catalogue/picker mounts are gone; exactly one engine switch and one
+  catalogue mount exist in the Voice area (the dashboard TonightStrip keeps
+  its toggle on the same one field). One `VoiceProviderPanel` with per-mode
+  scopes renders the Speech engine fields and the Ask profile provider
+  fields. One output-device control (Speech tab). The immersion rule was
+  already single-sourced (`ask-service` `answerEngineOff` reading the one
+  engine field) and is unchanged.
+- **Config migration (the named gate):** tts.json and ask.json formats are
+  UNCHANGED. Synthetic fixtures in `tests/voice-merge-migration.test.ts`
+  (25 tests): fixture A (pre-merge tts.json) — all 14 asserted fields
+  value-exact after load and save round-trip; fixture B (ask.json v2,
+  askjeeves-like profile + two personas) — set values exact, inherit
+  markers still `""`/`null`/`null` after round-trip, never materialised;
+  fixture C — engine-off immersion through the real AskService path
+  (character-voiced → text-only, `"-"` persona spoken, blank follows the
+  shared setup, chatBackup off → neither posted nor spoken). Plus
+  `tests/voice-area.test.ts` (15). Fail-on-pre-change: 14/25 migration +
+  15/15 area tests fail on the base commit; config/immersion tests pass
+  both ways, as they should — the formats did not change.
+- **Reported build departure (accepted):** character voice/pitch/length in
+  the shared block now save on change instead of waiting for the Speech
+  page's old "Save voice" button — consistent with the app's save-on-leave
+  pattern. Also noted: the shell polls speech state at 1s for the shared
+  block (Speech tab now reads twice a second in total).
+- **Gates (coordinator re-ran independently):** typecheck ×2 clean, lint
+  0 errors / 135 warnings, 226 files / 1,849 tests passed (one rvc-runtime
+  download-timeout flake on the first re-run; clean on re-run). PR CI all
+  green incl. macOS DMG on the self-hosted runner.
+- **Provenance:** OpenCode wave, GLM 5.4 via Ollama Cloud, one run, no
+  send-backs, **$18.7222 session figure** (session
+  `ses_d6336294ffferb2ozzmBu3t9y2`; Ollama's meter runs ~1.6–1.7× the GLM
+  session figure, so true cost ≈ $30–32). Coordinator touch-ups in the
+  same PR: README + `docs/architecture.md` + `docs/tts.md` Voice-area
+  passages.
+- Structural program: S1 ✓, S2 ✓, S3 ✓. Remaining: S4 hosted entry-point
+  demotion (#414).
+
 ## 2026-12-22 — Muse — Simplification S3: tab show/hide retired (PR #424, issue #413)
 
 - **Merged as a359e4f (PR #424).** Decision 4A: the tab show/hide system is

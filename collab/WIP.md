@@ -15,4 +15,3 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse (structural coordinator) | feat/411-voice-merge | src/shared/desk-tabs.ts (nav), src/renderer/App.tsx, src/renderer/components/TtsView.tsx, src/renderer/components/AskView.tsx, new Voice shell + shared provider panel, voice migration tests | Simplification S1 (#411): merge Speech + Ask into one Voice area (Decisions 1B + 6A) | 2026-12-22 |
