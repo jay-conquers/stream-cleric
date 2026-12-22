@@ -34,7 +34,7 @@
 
 import { isPlatformEnabled, platformLabel, type PlatformSelection } from "./platform/selection";
 
-export type DeskView = "dashboard" | "desk" | "settings" | "events" | "chat" | "voice" | "bot";
+export type DeskView = "dashboard" | "desk" | "settings" | "events" | "chat" | "voice" | "bot" | "highlights";
 
 /**
  * The two tabs of the Voice area. Speech was the top bar's `tts` tab and Ask
@@ -153,6 +153,7 @@ export const DESK_TABS: readonly DeskTab[] = [
   { id: "overlay", label: "Overlay", view: "chat", locked: false },
   { id: "voice", label: "Voice", view: "voice", locked: false },
   { id: "bot", label: "Bot", view: "bot", locked: false },
+  { id: "highlights", label: "Highlights", view: "highlights", locked: false },
 ];
 
 /**
@@ -165,6 +166,7 @@ export const GROUPS: { id: string; label: string; ids: string[] }[] = [
   { id: "dashboard", label: "Dashboard", ids: ["dashboard"] },
   { id: "chat", label: "Chat", ids: ["chat"] },
   { id: "on-stream", label: "On stream", ids: ["events", "overlay", "voice"] },
+  { id: "highlights", label: "Highlights", ids: ["highlights"] },
   { id: "bot", label: "Bot", ids: ["bot"] },
 ];
 

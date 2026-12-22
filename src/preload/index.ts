@@ -253,6 +253,12 @@ const api: StreamClericApi = {
   highlightsListRuns: () => invoke("app:highlights-list"),
   highlightsGetRun: (runId) => invoke("app:highlights-get", runId),
   highlightsCancelRun: (runId) => invoke("app:highlights-cancel", runId),
+  highlightsRetryRun: (runId) => invoke("app:highlights-retry", runId),
+  highlightsSources: () => invoke("app:highlights-sources"),
+  highlightsPickFolder: () => invoke("app:highlights-pick-folder"),
+  highlightsCandidates: (runId) => invoke("app:highlights-candidates", runId),
+  highlightsSelection: (runId) => invoke("app:highlights-selection-get", runId),
+  highlightsSaveSelection: (runId, input) => invoke("app:highlights-selection-set", runId, input),
 };
 
 contextBridge.exposeInMainWorld(brand.bridgeGlobal, api);

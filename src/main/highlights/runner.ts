@@ -90,7 +90,7 @@ export class HighlightsRunner {
     });
   }
 
-  /** Re-run the failed step and continue. Implemented even though no UI drives it yet. */
+  /** Re-run the failed step and continue. The Highlights screen drives this for failed runs. */
   retryStep(runId: string): Promise<JobManifest> {
     const manifest = this.store.read(runId);
     if (!manifest) return Promise.reject(new Error("That run could not be found."));

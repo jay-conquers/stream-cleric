@@ -2133,3 +2133,153 @@ label.stacked-field textarea { resize: vertical; }
 .poll-track.leading > span { background: var(--gold); }
 .poll-history { display: grid; gap: 8px; }
 .poll-history-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding-top: 8px; border-top: 1px solid var(--line); }
+
+/*
+  Highlights: recordings, runs, and the shortlist. The page is a calm stack of
+  plain bordered sections; the only loud things are the picked cards and the
+  badges a candidate's own reasons support.
+*/
+.highlights-page {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  width: 100%;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 16px 18px 32px;
+  min-height: 0;
+  overflow: auto;
+}
+.highlights-head h2 { margin: 0 0 4px; }
+.highlights-head p { margin: 0; }
+.highlight-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.highlight-settings label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.highlight-settings input,
+.highlight-settings select {
+  border: 1px solid var(--line);
+  background: var(--input);
+  color: inherit;
+  border-radius: 10px;
+  padding: 8px 10px;
+  outline: none;
+}
+.highlight-settings input { min-width: 18rem; flex: 1 1 22rem; }
+.highlight-settings label:last-of-type { flex: 0 0 auto; }
+.highlight-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.highlight-section-head h3,
+.highlight-section-head h4 { margin: 0; }
+.highlight-source-list,
+.highlight-run-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
+.highlight-source {
+  width: 100%;
+  text-align: left;
+  display: grid;
+  gap: 2px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: inherit;
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.highlight-source.on { border-color: var(--accent); background: var(--fill); }
+.highlight-source span { color: var(--faint); font-size: 12px; }
+.highlight-badges { display: flex; flex-wrap: wrap; gap: 5px; }
+.highlight-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.highlight-badge.loudness { border-color: var(--gold-line); color: var(--gold-ink); }
+.highlight-badge.chat { border-color: var(--accent); color: var(--accent); }
+.highlight-badge.events { border-color: var(--ok-ink); color: var(--ok-ink); }
+.highlight-run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.highlight-run.on { border-color: var(--accent); background: var(--fill); }
+.highlight-run-main {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 8px 10px;
+  min-width: 0;
+}
+.highlight-run-main strong,
+.highlight-run-main span,
+.highlight-run-main .form-note,
+.highlight-run-main .form-error { overflow-wrap: anywhere; }
+.highlight-run-actions { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 0; }
+.highlight-quiet {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+}
+.highlight-quiet p { margin: 0; }
+.highlight-picks { display: grid; gap: 6px; margin-bottom: 12px; }
+.highlight-picks ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.highlight-picks li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}
+.highlight-pick-range { font-size: 13px; }
+.highlight-pick-controls { display: flex; flex-wrap: wrap; gap: 4px; }
+.highlight-pick-controls .ghost { padding: 3px 6px; font-size: 12px; }
+.highlight-candidate-list { display: grid; gap: 10px; }
+.highlight-card {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 8px;
+}
+.highlight-card.picked { border-color: var(--accent); background: var(--fill); }
+.highlight-thumb {
+  width: 168px;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--input);
+}
+.highlight-thumb.none { border: 1px solid var(--line); }
+.highlight-card-body { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.highlight-card-body header { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; justify-content: space-between; }
+.highlight-excerpt { margin: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.highlight-card-actions { display: flex; gap: 6px; }
+@media (max-width: 720px) {
+  .highlight-card { grid-template-columns: minmax(0, 1fr); }
+  .highlight-thumb { width: 100%; }
+  .highlight-run { grid-template-columns: minmax(0, 1fr); }
+  .highlight-run-actions { padding: 0 8px 8px; }
+}

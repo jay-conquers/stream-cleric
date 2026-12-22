@@ -3,9 +3,9 @@ import { HighlightsService } from "../highlights/service";
 import type { WindowIpc } from "./types";
 import { handled } from "./guard";
 
-/** Automatic-highlights runs: start, list, read, cancel. No renderer UI yet. */
+/** Automatic-highlights runs: source picker, start/list/read/cancel/retry, shortlist, and picks. */
 export function registerHighlightsIpc(deps: WindowIpc): void {
-  const { ipc, runtime } = deps;
+  const { ipc, dialog, runtime } = deps;
   const configDir = path.dirname(runtime.settings.file);
   const service = new HighlightsService({
     configDir,
@@ -16,17 +16,33 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
   void service.reconcileInterruptedRuns();
 
   const on = handled(ipc);
+  const runId = (value: unknown): string => {
+    if (typeof value !== "string" || !value) throw new Error("That run could not be found.");
+    return value;
+  };
+
+  on("app:highlights-sources", () => service.listSources());
+  on("app:highlights-pick-folder", async () => {
+    const result = await dialog.showOpenDialog({
+      title: "Choose the recordings folder",
+      defaultPath: runtime.settings.load().highlights.sourceFolder || undefined,
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (result.canceled) return null;
+    return result.filePaths[0] ?? null;
+  });
   on("app:highlights-start", (sourcePath) => {
     if (typeof sourcePath !== "string" || !sourcePath.trim()) throw new Error("Choose a recording to analyze.");
     return service.startRun(sourcePath.trim());
   });
   on("app:highlights-list", () => service.listRuns());
-  on("app:highlights-get", (runId) => {
-    if (typeof runId !== "string" || !runId) throw new Error("That run could not be found.");
-    return service.getRun(runId);
-  });
-  on("app:highlights-cancel", (runId) => {
-    if (typeof runId !== "string" || !runId) throw new Error("That run could not be found.");
-    return service.cancelRun(runId);
+  on("app:highlights-get", (id) => service.getRun(runId(id)));
+  on("app:highlights-cancel", (id) => service.cancelRun(runId(id)));
+  on("app:highlights-retry", (id) => service.retryStep(runId(id)));
+  on("app:highlights-candidates", (id) => service.candidates(runId(id)));
+  on("app:highlights-selection-get", (id) => service.readSelection(runId(id)));
+  on("app:highlights-selection-set", (id, input) => {
+    const picks = input && typeof input === "object" && !Array.isArray(input) ? (input as { picks?: unknown }).picks : undefined;
+    return service.saveSelection(runId(id), picks);
   });
 }

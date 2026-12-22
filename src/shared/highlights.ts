@@ -31,6 +31,43 @@ export const HIGHLIGHT_STEPS = ["source", "transcribe", "scan", "shortlist", "re
 
 export type HighlightStepId = (typeof HIGHLIGHT_STEPS)[number];
 
+/** The step names the desk shows. Render, review, and upload are named for the waves that add them. */
+export const HIGHLIGHT_STEP_LABELS: Record<HighlightStepId, string> = {
+  source: "Reading the recording",
+  transcribe: "Transcribing",
+  scan: "Scanning the audio",
+  shortlist: "Building the shortlist",
+  render: "Rendering",
+  review: "Review",
+  upload: "Upload",
+};
+
+/** Video files the source picker lists. Signals sit beside a recording as `<file>.signals.json`. */
+export const HIGHLIGHTS_VIDEO_EXTENSIONS = [".mp4", ".mkv", ".mov", ".webm"] as const;
+
+/**
+ * A running run whose heartbeat is older than this reads as stalled. The
+ * startup watchdog uses the same window to reconcile a dead process's runs.
+ */
+export const HIGHLIGHT_HEARTBEAT_STALE_MS = 30_000;
+
+/** One recording in the remembered source folder. */
+export interface HighlightsSourceFile {
+  name: string;
+  path: string;
+  sizeBytes: number;
+  modifiedAt: number;
+  /** True when `<file>.signals.json` exists beside the recording. */
+  hasSignals: boolean;
+}
+
+/** The source picker's list. A missing or unreadable folder is a note, never an error state. */
+export interface HighlightsSourceListing {
+  folder: string;
+  files: HighlightsSourceFile[];
+  error?: string;
+}
+
 export type StepStatus = "pending" | "running" | "done" | "failed";
 
 /** A single step's record in the run manifest. */
@@ -84,5 +121,9 @@ export interface HighlightsRunView {
   createdAt: number;
   step: HighlightStepId;
   status: RunStatus;
+  /** Last progress heartbeat. A running run older than the staleness window reads as stalled. */
+  heartbeat: number;
+  /** The current step's latest detail line, when it has one. */
+  stepDetail?: string;
   report?: RunReport;
 }

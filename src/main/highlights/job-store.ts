@@ -8,12 +8,12 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { enqueueDurableWrite } from "../../shared/durable-write";
-import { HIGHLIGHT_STEPS, type HighlightsRunView, type HighlightStepId, type JobManifest, type RunReport, type StepRecord } from "../../shared/highlights";
+import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEPS, type HighlightsRunView, type HighlightStepId, type JobManifest, type RunReport, type StepRecord } from "../../shared/highlights";
 
 /** How often the runner touches the manifest heartbeat during a long step. */
 export const HEARTBEAT_MS = 5_000;
 /** A heartbeat older than this marks a run as interrupted by the watchdog. */
-export const HEARTBEAT_STALE_MS = 30_000;
+export const HEARTBEAT_STALE_MS = HIGHLIGHT_HEARTBEAT_STALE_MS;
 
 export function runsRoot(configDir: string): string {
   return path.join(configDir, "highlights", "runs");
@@ -114,12 +114,15 @@ function parseReport(value: unknown): RunReport | null {
 }
 
 export function viewFromManifest(manifest: JobManifest): HighlightsRunView {
+  const detail = manifest.steps[manifest.step]?.detail;
   return {
     runId: manifest.runId,
     sourcePath: manifest.sourcePath,
     createdAt: manifest.createdAt,
     step: manifest.step,
     status: manifest.report?.status ?? "running",
+    heartbeat: manifest.heartbeat,
+    ...(detail ? { stepDetail: detail } : {}),
     report: manifest.report,
   };
 }
