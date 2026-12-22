@@ -15,4 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse | feat/408-polls-absorbed | src/renderer/components/PollsView.tsx, QuickPollPanel.tsx (delete), DashboardView.tsx, EventsPanel.tsx, App.tsx, src/shared/desk-tabs.ts, styles.css, poll/desk tests | Simplification T1.6 (#408): polls page absorbed into the dashboard Quick poll panel; Polls tab retires with a legacy alias | 2026-12-21 |
+| Muse | feat/406-alerts-sounds | src/renderer/components/EventsView.tsx, App.tsx, src/shared/desk-tabs.ts, DeskTabs.tsx, styles.css, events/sound-timer/desk tests | Simplification T1.4 (#406): Events panes + Sound timers merge into one Alerts & sounds page with filter chips | 2026-12-22 |
