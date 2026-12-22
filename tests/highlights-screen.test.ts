@@ -12,7 +12,7 @@ import type { HighlightsSettings, HighlightsRunView } from "../src/shared/highli
 import type { HighlightsCandidateView, HighlightsCandidatesView } from "../src/shared/highlights-candidates";
 import type { StreamClericApi } from "../src/shared/api";
 
-const HIGHLIGHTS: HighlightsSettings = { sourceFolder: "/recordings", whisperModel: "small" };
+const HIGHLIGHTS: HighlightsSettings = { sourceFolder: "/recordings", whisperModel: "small", poolExportFolder: "" };
 
 function run(overrides: Partial<HighlightsRunView> = {}): HighlightsRunView {
   return {
@@ -58,6 +58,21 @@ function bridge(overrides: Partial<StreamClericApi>): StreamClericApi {
       picks: input.picks,
       updatedAt: 1,
     }),
+    highlightsReview: async () => ({
+      runId: "run-1",
+      state: "draft",
+      reelTitleLine: "",
+      vodTitleLine: "",
+      previews: [],
+      outputs: null,
+      chosenThumbnail: null,
+      thumbnails: { "option-a": null, "option-b": null },
+    }),
+    highlightsReviewStart: async () => ({ state: "in-review" }),
+    highlightsReviewApprove: async () => ({ state: "rendered" }),
+    highlightsReviewReject: async () => ({ state: "draft" }),
+    highlightsReviewRender: async () => ({ state: "rendered" }),
+    highlightsMediaRead: async () => null,
     ...overrides,
   } as unknown as StreamClericApi;
 }
@@ -93,7 +108,7 @@ describe("Highlights view", () => {
   it("asks for a recordings folder before listing anything", async () => {
     window.streamCleric = bridge({});
     const page = await mount(createElement(HighlightsView, {
-      highlights: { sourceFolder: "", whisperModel: "small" },
+      highlights: { sourceFolder: "", whisperModel: "small", poolExportFolder: "" },
       onSaveHighlights: async () => undefined,
     }));
     expect(page.querySelector('[data-testid="highlights-no-folder"]')?.textContent).toContain("Choose the folder your recordings are in.");

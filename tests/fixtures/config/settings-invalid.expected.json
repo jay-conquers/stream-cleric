@@ -71,6 +71,7 @@
   },
   "highlights": {
     "sourceFolder": "",
-    "whisperModel": "small"
+    "whisperModel": "small",
+    "poolExportFolder": ""
   }
 }

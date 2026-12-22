@@ -45,4 +45,12 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
     const picks = input && typeof input === "object" && !Array.isArray(input) ? (input as { picks?: unknown }).picks : undefined;
     return service.saveSelection(runId(id), picks);
   });
+  on("app:highlights-review", (id) => service.getReview(runId(id)));
+  on("app:highlights-review-start", (id, lines) => service.startReview(runId(id), lines as { reelTitleLine?: unknown; vodTitleLine?: unknown } | undefined));
+  on("app:highlights-review-approve", (id) => service.approve(runId(id)));
+  on("app:highlights-review-reject", (id) => service.reject(runId(id)));
+  on("app:highlights-review-render", (id) => service.renderFinal(runId(id)));
+  on("app:highlights-media-read", (id, fileName) => service.readMedia(runId(id), fileName));
+  on("app:highlights-thumbnail-generate", (id, input) => service.generateThumbnails(runId(id), input));
+  on("app:highlights-thumbnail-choose", (id, option) => service.chooseThumbnail(runId(id), option));
 }

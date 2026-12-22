@@ -144,7 +144,7 @@ describe("highlights runner", () => {
       store,
       media: fakeMedia(),
       whisper: fakeWhisper(),
-      settings: () => ({ sourceFolder: "", whisperModel: "small" }),
+      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
       now: () => 1_000,
     });
     const final = await runner.startRun("/tmp/rec.mp4");
@@ -164,7 +164,7 @@ describe("highlights runner", () => {
       store,
       media: fakeMedia({ hasAudio: false }),
       whisper: fakeWhisper(),
-      settings: () => ({ sourceFolder: "", whisperModel: "small" }),
+      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
       now: () => 1_000,
     });
     const final = await runner.startRun("/tmp/rec.mp4");
@@ -181,7 +181,7 @@ describe("highlights runner", () => {
       store,
       media: fakeMedia({ durationMs: 0 }),
       whisper: fakeWhisper(),
-      settings: () => ({ sourceFolder: "", whisperModel: "small" }),
+      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
       now: () => 1_000,
     });
     const final = await runner.startRun("/tmp/rec.mp4");
@@ -212,7 +212,7 @@ describe("highlights runner", () => {
       store,
       media,
       whisper: fakeWhisper(),
-      settings: () => ({ sourceFolder: "", whisperModel: "small" }),
+      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
       now: () => 1_000,
       stepTimeoutMs: 60_000,
     });
@@ -250,7 +250,7 @@ describe("highlights runner", () => {
       store,
       media,
       whisper: fakeWhisper(),
-      settings: () => ({ sourceFolder: "", whisperModel: "small" }),
+      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
       now: () => 1_000,
       stepTimeoutMs: 20,
     });
@@ -268,7 +268,7 @@ describe("highlights runner", () => {
       store,
       media: fakeMedia(),
       whisper: fakeWhisper(),
-      settings: () => ({ sourceFolder: "", whisperModel: "small" }),
+      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
       now: () => 1_000,
     });
     const failed = await runner.startRun("/tmp/rec.mp4");
@@ -302,7 +302,7 @@ describe("highlights runner whisper provisioning", () => {
       media: fakeMedia(),
       whisper,
       runtime,
-      settings: () => ({ sourceFolder: "", whisperModel: "small" }),
+      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
       now: () => 1_000,
     });
     const final = await runner.startRun("/tmp/rec.mp4");
@@ -328,7 +328,7 @@ describe("highlights runner whisper provisioning", () => {
       media: fakeMedia(),
       whisper: fakeWhisper(),
       runtime,
-      settings: () => ({ sourceFolder: "", whisperModel: "small" }),
+      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
       now: () => 1_000,
     });
     const final = await runner.startRun("/tmp/rec.mp4");
@@ -356,7 +356,7 @@ describe("highlights runner whisper provisioning", () => {
       media: fakeMedia(),
       whisper,
       runtime,
-      settings: () => ({ sourceFolder: "", whisperModel: "small" }),
+      settings: () => ({ sourceFolder: "", whisperModel: "small", poolExportFolder: "" }),
       now: () => 1_000,
     });
     const final = await runner.startRun("/tmp/rec.mp4");
