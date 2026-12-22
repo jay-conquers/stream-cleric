@@ -9,12 +9,14 @@ import { HighlightsJobStore, runsRoot, viewFromManifest } from "./job-store";
 import { HighlightsRunner } from "./runner";
 import { MediaRunner } from "./media";
 import { WhisperHelper } from "./whisper-helper";
+import { WhisperRuntime } from "./whisper-runtime";
 
 export interface HighlightsServiceOptions {
   configDir: string;
   settings: () => HighlightsSettings;
   media?: MediaRunner;
   whisper?: WhisperHelper;
+  runtime?: WhisperRuntime;
   log?: (message: string) => void;
 }
 
@@ -26,7 +28,8 @@ export class HighlightsService {
     this.store = new HighlightsJobStore({ root: runsRoot(options.configDir), log: options.log });
     const media = options.media ?? new MediaRunner();
     const whisper = options.whisper ?? new WhisperHelper();
-    this.runner = new HighlightsRunner({ store: this.store, media, whisper, settings: options.settings });
+    const runtime = options.runtime ?? new WhisperRuntime();
+    this.runner = new HighlightsRunner({ store: this.store, media, whisper, runtime, settings: options.settings });
   }
 
   startRun(sourcePath: string): Promise<HighlightsRunView> {

@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { electronUserDataDir } from "../../shared/paths";
 import type { ShortlistSegment, ShortlistWord } from "../../shared/highlights-shortlist";
 import { isWhisperModel } from "../../shared/whisper-release";
+import { provisionedWhisperPython } from "./whisper-runtime";
 
 export const WHISPER_PROTO = 1;
 /** One protocol line may not pass this. A helper that sends more is flooding, not answering. */
@@ -22,7 +23,7 @@ export const WHISPER_MAX_LINE_BYTES = 1024 * 1024;
 export const WHISPER_START_MS = 120_000;
 export const WHISPER_STDERR_TAIL_BYTES = 8 * 1024;
 
-export type WhisperCode = "model" | "audio" | "internal" | "protocol" | "unsafe" | "busy";
+export type WhisperCode = "model" | "audio" | "internal" | "protocol" | "unsafe" | "busy" | "env";
 
 export interface WhisperFailure {
   ok: false;
@@ -57,6 +58,8 @@ export interface WhisperHelperOptions {
   startMs?: number;
   command?: string;
   script?: string;
+  /** Provisioned interpreter resolver. Defaults to the installed environment. */
+  python?: () => string | null;
   /** Model download root under the app data dir. Empty uses `whisperModelsRoot()`. */
   downloadRoot?: string;
 }
@@ -72,9 +75,10 @@ const FIXED: Record<WhisperCode, string> = {
   protocol: "The transcription helper sent a reply that was too long.",
   unsafe: "Unsafe or unsupported file.",
   busy: "Transcription is busy.",
+  env: "The transcription environment is not installed yet.",
 };
 
-const CODES = new Set<WhisperCode>(["model", "audio", "internal", "protocol", "unsafe", "busy"]);
+const CODES = new Set<WhisperCode>(["model", "audio", "internal", "protocol", "unsafe", "busy", "env"]);
 
 export class WhisperHelper {
   private readonly open: WhisperSessionOpener;
@@ -116,8 +120,9 @@ export class WhisperHelper {
 
   private async perform(input: { audio: string; model: string }, onProgress: ((progress: WhisperProgress) => void) | undefined, gen: number, signal: AbortSignal | undefined): Promise<WhisperTranscribed | WhisperFailure> {
     if (gen !== this.closeGen || signal?.aborted) return failure("internal");
-    const slot = await this.acquire(gen);
-    if (!slot) return failure("internal");
+    const acquired = await this.acquire(gen);
+    if (!acquired.ok) return acquired.failure;
+    const slot = acquired.session;
     if (signal?.aborted) {
       this.drop();
       return failure("internal");
@@ -158,30 +163,47 @@ export class WhisperHelper {
     }
   }
 
-  private async acquire(gen: number): Promise<WhisperSession | null> {
-    if (gen !== this.closeGen) return null;
-    if (this.slot && !this.slot.exited) return this.slot;
+  private async acquire(gen: number): Promise<{ ok: true; session: WhisperSession } | { ok: false; failure: WhisperFailure }> {
+    if (gen !== this.closeGen) return { ok: false, failure: failure("internal") };
+    if (this.slot && !this.slot.exited) return { ok: true, session: this.slot };
     this.drop();
-    const session = this.spawn();
-    if (!session) return null;
-    const ready = await waitReady(session, this.now, this.startMs);
+    const spawned = this.spawn();
+    if (!spawned.ok) return spawned;
+    const ready = await waitReady(spawned.session, this.now, this.startMs);
     if (!ready) {
-      session.close();
-      return null;
+      spawned.session.close();
+      return { ok: false, failure: failure("internal") };
     }
-    this.slot = session;
-    return session;
+    this.slot = spawned.session;
+    return { ok: true, session: spawned.session };
   }
 
-  private spawn(): WhisperSession | null {
-    const command = this.options.command ?? process.env.STREAM_CLERIC_WHISPER_PYTHON ?? "python3";
+  private spawn(): { ok: true; session: WhisperSession } | { ok: false; failure: WhisperFailure } {
+    const resolved = this.resolveCommand();
+    if (!resolved.ok) return resolved;
     const script = this.options.script ?? whisperHelperScript();
     const args = [script, "--parent-pid", String(process.pid), "--download-root", this.downloadRoot()];
     try {
-      return this.open(command, args, helperEnv());
+      const session = this.open(resolved.command, args, helperEnv());
+      return session ? { ok: true, session } : { ok: false, failure: failure("internal") };
     } catch {
-      return null;
+      return { ok: false, failure: failure("internal") };
     }
+  }
+
+  /**
+   * Where to run the helper. An explicit command (tests) wins, then the
+   * development override, then the provisioned environment. There is no bare
+   * `python3` fallback: without a provisioned environment the helper reports
+   * a typed `env` failure and the runner provisions first.
+   */
+  private resolveCommand(): { ok: true; command: string } | { ok: false; failure: WhisperFailure } {
+    if (this.options.command) return { ok: true, command: this.options.command };
+    const override = (process.env.STREAM_CLERIC_WHISPER_PYTHON ?? "").trim();
+    if (override) return { ok: true, command: override };
+    const provisioned = (this.options.python ?? provisionedWhisperPython)();
+    if (provisioned) return { ok: true, command: provisioned };
+    return { ok: false, failure: failure("env") };
   }
 
   private downloadRoot(): string {
