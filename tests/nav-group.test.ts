@@ -80,7 +80,8 @@ describe("top bar group memory", () => {
     expect(current(page, "desk-tab-overlay")).toBe(true);
     expect(current(page, "desk-tab-events")).toBe(false);
     expect(page.textContent).toContain("Sound timers");
-    expect(page.textContent).toContain("Stream info");
+    // Stream info had a group of its own; it is a dashboard panel now.
+    expect(page.textContent).not.toContain("Stream info");
     expect(page.textContent).not.toContain("Background sounds");
 
     await click(page, "desk-tab-tts");

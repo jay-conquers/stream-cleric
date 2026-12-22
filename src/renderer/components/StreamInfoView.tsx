@@ -43,6 +43,7 @@ export function StreamInfoView({
   onOpenExternal,
   onYoutubeLogin,
   onKickLogin,
+  embedded = false,
 }: {
   auth: AuthState;
   stream: StreamInfo | null;
@@ -57,6 +58,12 @@ export function StreamInfoView({
   onOpenExternal?: (url: string) => void;
   onYoutubeLogin?: () => void;
   onKickLogin?: () => void;
+  /**
+   * The dashboard's Stream info panel is this same editor. Embedded, the root
+   * section carries an `embedded` class so the page's own padding and scroll
+   * region drop away. Everything inside it renders exactly as on the page.
+   */
+  embedded?: boolean;
 }) {
   const youtubeInfo = youtube ?? EMPTY_YOUTUBE;
   const kickInfo = kick ?? EMPTY_KICK;
@@ -79,7 +86,7 @@ export function StreamInfoView({
   }
 
   return (
-    <section className="stream-page" data-testid="stream-info">
+    <section className={embedded ? "stream-page embedded" : "stream-page"} data-testid="stream-info">
       <div className="stream-page-inner">
         <header className="panel-head">
           <div>

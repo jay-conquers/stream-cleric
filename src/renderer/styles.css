@@ -545,11 +545,8 @@ img { max-width: 100%; }
 .tonight-toggles { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
 .hype-train-line { margin: 0; color: var(--muted); font-size: 13px; }
 .hype-train-record { color: var(--gold-ink); font-weight: 700; }
-.stream-card-edit { margin-left: auto; }
 .platform-card .stream-card-title { margin: 8px 0 0; font-weight: 600; color: var(--text); font-size: 14px; }
 .platform-card .stream-card-game { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
-.stream-card-form { display: grid; gap: 10px; margin-top: 10px; }
-.stream-card-form label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
 .mod-toggle {
   display: flex;
   align-items: center;
@@ -943,6 +940,17 @@ img { max-width: 100%; }
   display: grid;
   gap: 16px;
 }
+/*
+  The dashboard's Stream info panel embeds the same editor the page used.
+  Embedded, it is no longer a page of its own: it drops the page padding and
+  its own scroll region, so the panel column scrolls it with its neighbours,
+  and its title takes the size of the other panels' titles.
+*/
+.stream-page.embedded {
+  overflow: visible;
+  padding: 0;
+}
+.stream-page.embedded .panel-head h2 { font-size: 15px; }
 .platform-section {
   display: grid;
   gap: 12px;

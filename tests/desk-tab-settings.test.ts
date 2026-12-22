@@ -22,7 +22,7 @@ describe("settings tab and Chat", () => {
     host = null;
   });
 
-  it("leaves Settings when Chat, Bot, or Channel is clicked", async () => {
+  it("leaves Settings when Chat, Bot, or Dashboard is clicked", async () => {
     const opened: string[] = [];
     mount("settings", (view) => opened.push(view));
     const chat = button("desk-tab-chat");
@@ -32,11 +32,13 @@ describe("settings tab and Chat", () => {
     });
     expect(opened).toEqual(["desk"]);
 
+    // Stream info is a dashboard panel now: its tab is gone from the bar.
+    expect(host?.querySelector('[data-testid="desk-tab-stream"]')).toBeNull();
     await act(async () => {
       button("desk-tab-bot").click();
-      button("desk-tab-stream").click();
+      button("desk-tab-dashboard").click();
     });
-    expect(opened).toEqual(["desk", "bot", "stream"]);
+    expect(opened).toEqual(["desk", "bot", "dashboard"]);
   });
 
   it("does not reopen Chat when Chat is already showing", async () => {
