@@ -12,6 +12,33 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-22 — Muse — Simplification S4: hosted entry points behind Advanced (PR #426, issue #414)
+
+- **Merged as d17206b (PR #426).** Decision 5A. MCP Assistants now render
+  inside a closed "Advanced — Assistants (Developer)" disclosure whenever
+  MCP is off AND no tokens exist (`McpSettings.tsx`; placement inside the
+  component so the conditional follows its async state; initial state is
+  off/no-tokens, so first paint is the demoted form — no flash; a failed
+  state load falls back to the demoted form). Enabled OR any token present
+  renders the block openly, exactly as before.
+- Overlay Packages disclosure relabelled "Advanced — Packages" with a
+  `form-note` that packages are third-party plug-ins running sandboxed in
+  the overlay. Installed-package library and registry update notices stay
+  openly rendered above the disclosure. Nothing deleted; all testids
+  survive (added: `mcp-advanced`, `packages-advanced`,
+  `packages-sandbox-note`). No hosting card, no config/state changes.
+- **Verification:** typecheck x2, lint 0 errors / 135 warnings (baseline),
+  full suite 1,852/1,853. Fail-on-pre-change split verified against base
+  a214ca7: the two discriminator tests fail on base, the two open-form pins
+  pass both ways. The one suite failure (widget-registry browser test, 30s
+  puppeteer timeout) fails IDENTICALLY on unmodified base — known Mac
+  browser flake, not a regression; CI was fully green on all platforms.
+- **Build note:** DeepSeek V4 Pro (OpenCode trial wave) produced the
+  complete diff in one run, then the run died silently (session
+  ses_d63011535ffe4Gq2ON62pkl4u7, $0.2100 at Ollama rates). A finisher
+  audited the diff against the brief, re-ran all gates, verified the test
+  split, and shipped it — no re-issue needed. WIP claim cleared.
+
 ## 2026-12-22 — Muse — Simplification S1: Speech + Ask merged into one Voice area (PR #425, issue #411)
 
 - **Merged as d8201c0 (PR #425).** Decisions 1B + 6A. The On stream row now
