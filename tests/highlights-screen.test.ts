@@ -425,6 +425,41 @@ describe("Highlights view", () => {
     expect(page.querySelector('[data-testid="highlights-proposal-source"]')?.textContent).toContain("meta");
   });
 
+  it("saves a chosen connection and model through the existing highlights settings flow", async () => {
+    const saves: HighlightsSettings[] = [];
+    window.streamCleric = bridge({
+      highlightsConnections: async () => [{ id: "meta", label: "meta", model: "profile-model", hasKey: true }],
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: HIGHLIGHTS,
+      onSaveHighlights: async (next) => {
+        saves.push(next);
+      },
+    }));
+    const select = page.querySelector<HTMLSelectElement>('[data-testid="highlights-selection-connection"]');
+    expect(select?.options[0]?.textContent).toContain("Shared connection — meta");
+    if (select) {
+      await act(async () => {
+        select.value = "meta";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    }
+    expect(saves.at(-1)?.selectionModel).toEqual({ connectionId: "meta", model: "" });
+
+    const input = page.querySelector<HTMLInputElement>('[data-testid="highlights-selection-model"]');
+    if (input) {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      await act(async () => {
+        setValue?.call(input, "Ember 1.1");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        input.dispatchEvent(new Event("focusout", { bubbles: true }));
+      });
+    }
+    expect(saves.at(-1)?.selectionModel).toEqual({ connectionId: "meta", model: "Ember 1.1" });
+  });
+
   it("drafts title options and fills the existing title fields when one is chosen", async () => {
     const proposal = {
       version: 1 as const,
