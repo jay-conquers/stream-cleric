@@ -6,6 +6,7 @@ import { HighlightsJobStore, HEARTBEAT_STALE_MS, parseManifest } from "../src/ma
 import { HighlightsRunner } from "../src/main/highlights/runner";
 import type { MediaRunner } from "../src/main/highlights/media";
 import type { WhisperHelper } from "../src/main/highlights/whisper-helper";
+import type { WhisperInstallProgress } from "../src/main/highlights/whisper-runtime";
 import type { JobManifest } from "../src/shared/highlights";
 
 const dirs: string[] = [];
@@ -275,5 +276,95 @@ describe("highlights runner", () => {
     // No failed step to retry: retryStep returns the manifest unchanged.
     const again = await runner.retryStep(failed.runId);
     expect(again.report?.status).toBe("success");
+  });
+});
+
+describe("highlights runner whisper provisioning", () => {
+  it("provisions the whisper environment before transcribing", async () => {
+    const root = tempDir();
+    const store = makeStore(root, 1_000);
+    const order: string[] = [];
+    const whisper = {
+      transcribe: async () => {
+        order.push("transcribe");
+        return { ok: true as const, segments: [{ start: 0, end: 1, text: "hi", words: [] }] };
+      },
+    } as unknown as WhisperHelper;
+    const runtime = {
+      isInstalled: () => false,
+      ensureInstalled: async () => {
+        order.push("ensure");
+        return { ok: true as const, python: "/provisioned/env/python3" };
+      },
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper,
+      runtime,
+      settings: () => ({ sourceFolder: "", whisperModel: "small" }),
+      now: () => 1_000,
+    });
+    const final = await runner.startRun("/tmp/rec.mp4");
+    expect(order).toEqual(["ensure", "transcribe"]);
+    expect(final.report?.status).toBe("success");
+  });
+
+  it("records install progress in the transcribe step detail", async () => {
+    const root = tempDir();
+    const store = makeStore(root, 1_000);
+    let seen = "";
+    const runtime = {
+      isInstalled: () => false,
+      ensureInstalled: async (onProgress?: (progress: WhisperInstallProgress) => void | Promise<void>) => {
+        await onProgress?.({ phase: "download-python", message: "Downloading Python…" });
+        const run = store.listRuns().runs[0];
+        seen = run ? (store.read(run.runId)?.steps.transcribe.detail ?? "") : "";
+        return { ok: true as const, python: "/provisioned/env/python3" };
+      },
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper: fakeWhisper(),
+      runtime,
+      settings: () => ({ sourceFolder: "", whisperModel: "small" }),
+      now: () => 1_000,
+    });
+    const final = await runner.startRun("/tmp/rec.mp4");
+    expect(seen).toBe("Downloading Python…");
+    expect(final.report?.status).toBe("success");
+  });
+
+  it("reports an install failure as the transcribe step's failure reason", async () => {
+    const root = tempDir();
+    const store = makeStore(root, 1_000);
+    const message = "Could not download the transcription runtime. Check the connection and try again. Nothing was installed.";
+    let transcribed = false;
+    const whisper = {
+      transcribe: async () => {
+        transcribed = true;
+        return { ok: true as const, segments: [] };
+      },
+    } as unknown as WhisperHelper;
+    const runtime = {
+      isInstalled: () => false,
+      ensureInstalled: async () => ({ ok: false as const, code: "offline" as const, message }),
+    };
+    const runner = new HighlightsRunner({
+      store,
+      media: fakeMedia(),
+      whisper,
+      runtime,
+      settings: () => ({ sourceFolder: "", whisperModel: "small" }),
+      now: () => 1_000,
+    });
+    const final = await runner.startRun("/tmp/rec.mp4");
+    expect(final.report?.status).toBe("failed");
+    expect(final.report?.failedStep).toBe("transcribe");
+    expect(final.report?.reason).toBe(message);
+    expect(final.steps.transcribe.status).toBe("failed");
+    expect(final.steps.transcribe.detail).toBe(message);
+    expect(transcribed).toBe(false);
   });
 });

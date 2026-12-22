@@ -109,7 +109,7 @@ function waitDead(pid: number): Promise<boolean> {
 
 describe("whisper helper", () => {
   it("routes a reply by id and returns word-level segments, forwarding progress", async () => {
-    const helper = new WhisperHelper({ open: () => new Scripted("ok") });
+    const helper = new WhisperHelper({ command: "/fake/python", open: () => new Scripted("ok") });
     const progress: string[] = [];
     const result = await helper.transcribe({ audio: "/tmp/audio.wav", model: "small" }, (p) => progress.push(p.phase));
     expect(result).toMatchObject({ ok: true });
@@ -146,7 +146,7 @@ describe("whisper helper", () => {
   });
 
   it("fails the pending request when the helper exits mid-request", async () => {
-    const helper = new WhisperHelper({ open: () => new Scripted("die") });
+    const helper = new WhisperHelper({ command: "/fake/python", open: () => new Scripted("die") });
     const result = await helper.transcribe({ audio: "/tmp/audio.wav", model: "small" });
     expect(result).toMatchObject({ ok: false, code: "internal" });
     helper.close();
@@ -154,7 +154,7 @@ describe("whisper helper", () => {
 
   it("ignores replies whose id does not match and keeps reading", async () => {
     // A wrong-id reply arrives first; the client ignores it and resolves the correct-id reply that follows.
-    const helper = new WhisperHelper({ open: () => new Scripted("badreply") });
+    const helper = new WhisperHelper({ command: "/fake/python", open: () => new Scripted("badreply") });
     const result = await helper.transcribe({ audio: "/tmp/audio.wav", model: "small" });
     expect(result).toMatchObject({ ok: true });
     expect(result.ok && result.segments).toEqual(SEGMENTS);
@@ -165,6 +165,7 @@ describe("whisper helper", () => {
     let opened = 0;
     const session = new Scripted("ok");
     const helper = new WhisperHelper({
+      command: "/fake/python",
       open: () => {
         opened += 1;
         return session;
@@ -215,7 +216,7 @@ describe("whisper helper", () => {
         resolveRead?.(null);
       },
     };
-    const helper = new WhisperHelper({ open: () => session });
+    const helper = new WhisperHelper({ command: "/fake/python", open: () => session });
     const controller = new AbortController();
     const pending = helper.transcribe({ audio: "/tmp/a.wav", model: "small" }, undefined, controller.signal);
     // Let it acquire the session, send the request, and settle into the read.
@@ -231,5 +232,62 @@ describe("whisper helper", () => {
     expect(fs.existsSync(whisperHelperScript())).toBe(true);
     const protocol = spawnSync("python3", ["helper/whisper/tests/test_protocol.py"], { encoding: "utf8" });
     expect(protocol.status, `${protocol.stdout}\n${protocol.stderr}`).toBe(0);
+  });
+});
+
+describe("whisper interpreter resolution", () => {
+  const originalOverride = process.env.STREAM_CLERIC_WHISPER_PYTHON;
+
+  afterEach(() => {
+    if (originalOverride === undefined) delete process.env.STREAM_CLERIC_WHISPER_PYTHON;
+    else process.env.STREAM_CLERIC_WHISPER_PYTHON = originalOverride;
+  });
+
+  it("prefers the STREAM_CLERIC_WHISPER_PYTHON override over a provisioned environment", async () => {
+    process.env.STREAM_CLERIC_WHISPER_PYTHON = "/override/python3";
+    let opened = "";
+    const helper = new WhisperHelper({
+      python: () => "/provisioned/env/python3",
+      open: (command) => {
+        opened = command;
+        return new Scripted("ok");
+      },
+    });
+    const result = await helper.transcribe({ audio: "/tmp/a.wav", model: "small" });
+    expect(result).toMatchObject({ ok: true });
+    expect(opened).toBe("/override/python3");
+    helper.close();
+  });
+
+  it("uses the provisioned environment when no override is set", async () => {
+    delete process.env.STREAM_CLERIC_WHISPER_PYTHON;
+    let opened = "";
+    const helper = new WhisperHelper({
+      python: () => "/provisioned/env/python3",
+      open: (command) => {
+        opened = command;
+        return new Scripted("ok");
+      },
+    });
+    await helper.transcribe({ audio: "/tmp/a.wav", model: "small" });
+    expect(opened).toBe("/provisioned/env/python3");
+    helper.close();
+  });
+
+  it("reports a typed environment failure instead of falling back to a system python", async () => {
+    delete process.env.STREAM_CLERIC_WHISPER_PYTHON;
+    let opened = 0;
+    const helper = new WhisperHelper({
+      python: () => null,
+      open: () => {
+        opened += 1;
+        return new Scripted("ok");
+      },
+    });
+    const result = await helper.transcribe({ audio: "/tmp/a.wav", model: "small" });
+    expect(result).toMatchObject({ ok: false, code: "env" });
+    expect(result.ok === false && result.message).toMatch(/not installed/i);
+    expect(opened).toBe(0);
+    helper.close();
   });
 });

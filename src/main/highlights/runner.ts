@@ -17,11 +17,20 @@ import type { MediaRunner } from "./media";
 import { transcriptionPrepArgs } from "./media";
 import { scanSignals } from "./scan";
 import type { WhisperHelper } from "./whisper-helper";
+import type { WhisperInstallFailure, WhisperInstallProgress } from "./whisper-runtime";
+
+/** The provisioning seam the runner needs. `WhisperRuntime` satisfies it. */
+export interface WhisperProvisioner {
+  isInstalled(): boolean;
+  ensureInstalled(onProgress?: (progress: WhisperInstallProgress) => void | Promise<void>): Promise<{ ok: true; python: string } | WhisperInstallFailure>;
+}
 
 export interface HighlightsRunnerDeps {
   store: HighlightsJobStore;
   media: MediaRunner;
   whisper: WhisperHelper;
+  /** Provisions the Python environment before the transcribe step. */
+  runtime?: WhisperProvisioner;
   settings: () => HighlightsSettings;
   /** Recording-relative zero for signals. Default derives from the file's birth/mtime. */
   sourceStartMs?: (sourcePath: string) => number;
@@ -50,6 +59,7 @@ export class HighlightsRunner {
   private readonly store: HighlightsJobStore;
   private readonly media: MediaRunner;
   private readonly whisper: WhisperHelper;
+  private readonly runtime: WhisperProvisioner | null;
   private readonly settings: () => HighlightsSettings;
   private readonly sourceStart: (sourcePath: string) => number;
   private readonly now: () => number;
@@ -61,6 +71,7 @@ export class HighlightsRunner {
     this.store = deps.store;
     this.media = deps.media;
     this.whisper = deps.whisper;
+    this.runtime = deps.runtime ?? null;
     this.settings = deps.settings;
     this.sourceStart = deps.sourceStartMs ?? defaultSourceStart;
     this.now = deps.now ?? (() => Date.now());
@@ -200,6 +211,13 @@ export class HighlightsRunner {
     }
     if (step === "transcribe") {
       const wav = path.join(dir, "audio.wav");
+      // Provision the pinned Python environment before the helper starts. The
+      // first install can take a while, so each phase refreshes the step detail
+      // and heartbeat; a failure is the step's reason, never a silent fallback.
+      if (this.runtime) {
+        const provisioned = await this.runtime.ensureInstalled((progress) => this.noteProgress(runId, step, progress));
+        if (!provisioned.ok) throw new StepError(provisioned.message);
+      }
       const prep = await this.media.run("ffmpeg", transcriptionPrepArgs(sourcePath, wav), { signal });
       if (!prep.ok) throw new StepError(prep.message);
       if (prep.code !== 0) throw new StepError("The recording could not be transcribed.");
@@ -231,6 +249,19 @@ export class HighlightsRunner {
     const artifact = path.join(dir, "candidates.json");
     writeArtifact(artifact, { candidates, quiet: candidates.length === 0 });
     return artifact;
+  }
+
+  /** Record install progress on the running step so a long first install never looks hung. */
+  private async noteProgress(runId: string, step: WorkStep, progress: WhisperInstallProgress): Promise<void> {
+    const manifest = this.store.read(runId);
+    if (!manifest || manifest.report) return;
+    const record = manifest.steps[step];
+    if (record.status !== "running") return;
+    await this.store.write({
+      ...manifest,
+      heartbeat: this.now(),
+      steps: { ...manifest.steps, [step]: { ...record, detail: progress.message } },
+    });
   }
 
   private withTimeout(step: WorkStep, work: () => Promise<string | undefined>, controller: AbortController): Promise<string | undefined> {
