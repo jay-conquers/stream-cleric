@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.37.2
+
+Dec 22, 2026. A same-day fix for Highlights model help: the choices you make there now actually save. Connections are labelled by their provider instead of your Ask command, and the model field offers the models your connection provides, so there is no guessing the exact model name.
+
+- Fixed Highlights settings not being saved: the Model help connection and model, and the auto-prepare choice, could be silently overwritten by a stale save and were gone after a restart. Overlapping saves can no longer undo each other.
+- Highlights connections are now labelled by provider (for example Meta) rather than the Ask command name.
+- The Model field under Highlights → Advanced — Model help now lists the models available on the chosen connection; any model name can still be typed by hand.
+
+
 ## 0.37.1
 
 Dec 22, 2026. Highlights can now ask a model for help — your model, on your own key. Point it at the same connection you already use for Ask and it will propose the cut and draft your titles. You still review and approve everything.
