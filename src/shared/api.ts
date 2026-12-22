@@ -36,7 +36,7 @@ import type { McpAuditView, McpGrants, McpOptOut, McpPublicState } from "./mcp";
 import type { AskProfile } from "./ask-ai";
 import type { AskImportView, AskScreen } from "./ask-desk";
 import type { PollDraft, PollScreen } from "./polls";
-import type { HighlightsConnectionSummary, HighlightsSettings, HighlightsRunView, HighlightsSourceListing } from "./highlights";
+import type { HighlightsConnectionSummary, HighlightsPatch, HighlightsRunView, HighlightsSourceListing } from "./highlights";
 import type { HighlightsCandidatesView } from "./highlights-candidates";
 import type { HighlightPick, HighlightsSelection } from "./highlights-selection";
 import type { HighlightsProposal, ProposeSelectionResult } from "./highlights-proposal";
@@ -64,7 +64,7 @@ export interface SettingsPatch {
   chatAlert?: ChatAlertSettings;
   platforms?: PlatformSelection;
   dashboardLayout?: DashboardLayoutSettings;
-  highlights?: HighlightsSettings;
+  highlights?: HighlightsPatch;
   nav?: DeskNav;
   appearance?: Appearance;
   optionalCounts?: OptionalCountSettings;

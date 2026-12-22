@@ -19,7 +19,7 @@ import {
 } from "../shared/platform/selection";
 import { appearanceFrom } from "../shared/appearance";
 import { defaultOptionalCounts, optionalCountsFrom } from "../shared/optional-counts";
-import { defaultHighlights, highlightsFromPatch } from "../shared/highlights";
+import { defaultHighlights, highlightsFromPatch, type HighlightsPatch } from "../shared/highlights";
 import type { Settings } from "../shared/types";
 import { readPlatformSetup } from "./platform-setup";
 import { defaultConfigGuard, type ConfigGuard } from "../shared/config-guard";
@@ -43,6 +43,13 @@ export const DEFAULT_SETTINGS: Settings = {
   optionalCounts: defaultOptionalCounts(),
   highlights: defaultHighlights(),
 };
+
+/**
+ * A settings update. Scalar fields take whole values. `highlights` is a patch
+ * the store merges field by field, so a Highlights control can save the one
+ * field it changed (#455).
+ */
+export type SettingsUpdate = Partial<Omit<Settings, "highlights">> & { highlights?: HighlightsPatch };
 
 export class SettingsStore {
   readonly file: string;
@@ -111,7 +118,7 @@ export class SettingsStore {
    * Save settings writes the file. Other updates, such as remembering the window size,
    * stay in memory when the file on disk could not be read.
    */
-  update(patch: Partial<Settings>, options?: { commit?: boolean }): Promise<Settings> {
+  update(patch: SettingsUpdate, options?: { commit?: boolean }): Promise<Settings> {
     const next = mergeSettings(this.load(), patch);
     const hold = this.files.fileHold(this.file);
     if (hold === "blocked") {
@@ -156,7 +163,7 @@ export class SettingsStore {
   }
 }
 
-export function mergeSettings(current: Settings, patch: Partial<Settings>): Settings {
+export function mergeSettings(current: Settings, patch: SettingsUpdate): Settings {
   const next: Settings = {
     twitchClientId: patch.twitchClientId !== undefined ? patch.twitchClientId.trim() : current.twitchClientId,
     twitchChannel:

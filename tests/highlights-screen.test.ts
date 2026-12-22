@@ -8,7 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { HighlightCandidateCard, HighlightsView } from "../src/renderer/components/HighlightsView";
-import { defaultHighlights, type HighlightsSettings, type HighlightsRunView } from "../src/shared/highlights";
+import { defaultHighlights, type HighlightsPatch, type HighlightsSettings, type HighlightsRunView } from "../src/shared/highlights";
 import type { HighlightsCandidateView, HighlightsCandidatesView } from "../src/shared/highlights-candidates";
 import type { StreamClericApi } from "../src/shared/api";
 
@@ -124,8 +124,8 @@ describe("Highlights view", () => {
   });
 
   it("offers auto-prepare on first open and dismiss marks it seen", async () => {
-    const saved: HighlightsSettings[] = [];
-    const save = async (next: HighlightsSettings) => {
+    const saved: HighlightsPatch[] = [];
+    const save = async (next: HighlightsPatch) => {
       saved.push(next);
     };
     window.streamCleric = bridge({});
@@ -139,13 +139,12 @@ describe("Highlights view", () => {
       page.querySelector<HTMLButtonElement>('[data-testid="highlights-auto-prepare-dismiss"]')?.click();
     });
 
-    expect(saved.at(-1)?.autoPrepare).toBe(false);
-    expect(saved.at(-1)?.autoPrepareOfferSeen).toBe(true);
+    expect(saved.at(-1)).toEqual({ autoPrepareOfferSeen: true });
     expect(page.querySelector('[data-testid="highlights-auto-prepare-offer"]')).toBeNull();
   });
 
   it("enables auto-prepare from the first-open offer", async () => {
-    const saved: HighlightsSettings[] = [];
+    const saved: HighlightsPatch[] = [];
     window.streamCleric = bridge({});
     const page = await mount(createElement(HighlightsView, {
       highlights: HIGHLIGHTS,
@@ -186,7 +185,7 @@ describe("Highlights view", () => {
   });
 
   it("offers auto-prepare after the first rendered reel and marks it seen", async () => {
-    const saved: HighlightsSettings[] = [];
+    const saved: HighlightsPatch[] = [];
     window.streamCleric = bridge({
       highlightsListRuns: async () => [run({
         status: "success",
@@ -220,8 +219,7 @@ describe("Highlights view", () => {
       page.querySelector<HTMLButtonElement>('[data-testid="highlights-reel-dismiss"]')?.click();
     });
 
-    expect(saved.at(-1)?.autoPrepare).toBe(false);
-    expect(saved.at(-1)?.reelBuildOfferSeen).toBe(true);
+    expect(saved.at(-1)).toEqual({ reelBuildOfferSeen: true });
     expect(page.querySelector('[data-testid="highlights-reel-offer"]')).toBeNull();
   });
 
@@ -426,7 +424,7 @@ describe("Highlights view", () => {
   });
 
   it("saves a chosen connection and model through the existing highlights settings flow", async () => {
-    const saves: HighlightsSettings[] = [];
+    const saves: HighlightsPatch[] = [];
     window.streamCleric = bridge({
       highlightsConnections: async () => [{ id: "meta", label: "meta", model: "profile-model", hasKey: true }],
     });

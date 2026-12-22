@@ -39,6 +39,14 @@ export interface HighlightsSettings {
   titlingModel: HighlightsModelLink;
 }
 
+/**
+ * What one Highlights control changed. A field left out keeps its saved
+ * value: the store merges a highlights patch field by field
+ * (`highlightsFromPatch`), so each save carries only its own change. Two saves
+ * in flight, whichever lands last, cannot undo each other (#455).
+ */
+export type HighlightsPatch = Partial<HighlightsSettings>;
+
 export function defaultHighlights(): HighlightsSettings {
   return {
     sourceFolder: "",
