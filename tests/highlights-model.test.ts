@@ -13,7 +13,7 @@ import { HighlightsService } from "../src/main/highlights/service";
 import { emptySteps } from "../src/main/highlights/job-store";
 import type { JobManifest } from "../src/shared/highlights";
 
-const SECRET = "test-secret-key-never-leaves-main";
+const FAKE_KEY = "fake-key-for-tests-0000";
 const ENDPOINT = "https://example.test/v1/chat/completions";
 
 const CANDIDATES: ShortlistCandidate[] = [
@@ -52,7 +52,7 @@ function connection(patch: Partial<HighlightsConnection> = {}): HighlightsConnec
     label: "meta",
     model: "profile-model",
     endpoint: ENDPOINT,
-    apiKey: SECRET,
+    apiKey: FAKE_KEY,
     hasKey: true,
     ...patch,
   };
@@ -138,7 +138,7 @@ describe("highlights selection proposal", () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe(ENDPOINT);
-    expect(calls[0]?.apiKey).toBe(SECRET);
+    expect(calls[0]?.apiKey).toBe(FAKE_KEY);
     expect(calls[0]?.timeoutMs).toBe(HIGHLIGHTS_LLM_TIMEOUT_MS);
     expect(calls[0]?.body.model).toBe("Ember 1.1");
     const messages = calls[0]?.body.messages as { role: string; content: string }[];
@@ -162,7 +162,7 @@ describe("highlights selection proposal", () => {
     // Neither run file can carry the key or the endpoint.
     for (const name of ["selection.json", "proposal.json"]) {
       const bytes = readFile(path.join(runDir, name));
-      expect(bytes).not.toContain(SECRET);
+      expect(bytes).not.toContain(FAKE_KEY);
       expect(bytes).not.toContain("example.test");
       expect(bytes).not.toContain("Bearer");
     }
@@ -268,7 +268,7 @@ describe("highlights titling proposal", () => {
     expect(service.readProposal(runId)).toEqual(proposal);
     expect(readFile(path.join(runDir, "selection.json"))).toBe(selection);
     const bytes = readFile(path.join(runDir, "proposal.json"));
-    expect(bytes).not.toContain(SECRET);
+    expect(bytes).not.toContain(FAKE_KEY);
     expect(bytes).not.toContain("example.test");
   });
 
@@ -316,11 +316,11 @@ describe("ask connection reader", () => {
       ],
     };
     fs.writeFileSync(path.join(dir, "ask.json"), JSON.stringify(base));
-    fs.writeFileSync(path.join(dir, "ask-keys.json"), JSON.stringify({ v: 1, keys: { meta: SECRET } }));
+    fs.writeFileSync(path.join(dir, "ask-keys.json"), JSON.stringify({ v: 1, keys: { meta: FAKE_KEY } }));
 
     const rows = readAskConnections(dir);
     expect(rows.map((row) => row.id)).toEqual(["meta", "local"]);
-    expect(rows[0]).toMatchObject({ label: "meta", model: "ember", endpoint: "https://api.x.ai/v1/chat/completions", apiKey: SECRET });
+    expect(rows[0]).toMatchObject({ label: "meta", model: "ember", endpoint: "https://api.x.ai/v1/chat/completions", apiKey: FAKE_KEY });
     expect(rows[1]).toMatchObject({ endpoint: "https://local.test/chat", apiKey: "" });
   });
 
@@ -333,7 +333,7 @@ describe("ask connection reader", () => {
         { id: "local", command: "local", answerer: "builtin", enabled: true, model: "local-model", preset: "custom", baseUrl: "https://local.test/chat" },
       ],
     }));
-    fs.writeFileSync(path.join(dir, "ask-keys.json"), JSON.stringify({ v: 1, keys: { meta: SECRET } }));
+    fs.writeFileSync(path.join(dir, "ask-keys.json"), JSON.stringify({ v: 1, keys: { meta: FAKE_KEY } }));
 
     const connections = askHighlightsConnections(() => dir);
     expect(connections.resolve("")?.id).toBe("meta");
@@ -345,7 +345,7 @@ describe("ask connection reader", () => {
       { id: "meta", label: "meta", model: "ember", hasKey: true },
       { id: "local", label: "local", model: "local-model", hasKey: false },
     ]);
-    expect(JSON.stringify(summaries)).not.toContain(SECRET);
+    expect(JSON.stringify(summaries)).not.toContain(FAKE_KEY);
     expect(JSON.stringify(summaries)).not.toContain("local.test");
   });
 });
