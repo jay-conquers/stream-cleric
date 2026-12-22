@@ -49,7 +49,7 @@ function bar(view: DeskView, platforms: PlatformSelection = BOTH): string {
 
 describe("desk tab rules", () => {
   it("lists Chat first and locks it, then the other panels", () => {
-    expect(DESK_TABS.map((tab) => tab.id)).toEqual(["chat", "dashboard", "events", "overlay", "voice", "bot"]);
+    expect(DESK_TABS.map((tab) => tab.id)).toEqual(["chat", "dashboard", "events", "overlay", "voice", "bot", "highlights"]);
     expect(DESK_TABS.find((tab) => tab.id === "dashboard")).toMatchObject({ label: "Dashboard", view: "dashboard", locked: false });
     expect(tabInBar(BOTH, "events")).toBe(true);
     expect(DESK_TABS[0]).toMatchObject({ label: "Chat", view: "desk", locked: true });
@@ -431,7 +431,7 @@ describe("desk tab window", () => {
     expect(onStream?.ids).not.toContain("ask");
     // Polls is the dashboard's panel now: it has no group of its own.
     expect(GROUPS.find((group) => group.id === "polls")).toBeUndefined();
-    expect(GROUPS.map((group) => group.id)).toEqual(["dashboard", "chat", "on-stream", "bot"]);
+    expect(GROUPS.map((group) => group.id)).toEqual(["dashboard", "chat", "on-stream", "highlights", "bot"]);
     // Stream info has no group either: every group id and tab id still matches a legacy list.
     expect(GROUPS.flatMap((group) => group.ids)).not.toContain("stream");
     expect(GROUPS.flatMap((group) => group.ids)).not.toContain("polls");

@@ -36,7 +36,9 @@ import type { McpAuditView, McpGrants, McpOptOut, McpPublicState } from "./mcp";
 import type { AskProfile } from "./ask-ai";
 import type { AskImportView, AskScreen } from "./ask-desk";
 import type { PollDraft, PollScreen } from "./polls";
-import type { HighlightsSettings, HighlightsRunView } from "./highlights";
+import type { HighlightsSettings, HighlightsRunView, HighlightsSourceListing } from "./highlights";
+import type { HighlightsCandidatesView } from "./highlights-candidates";
+import type { HighlightPick, HighlightsSelection } from "./highlights-selection";
 import type {
   AppEvent,
   AppSnapshot,
@@ -397,4 +399,16 @@ export interface StreamClericApi {
   highlightsListRuns(): Promise<HighlightsRunView[]>;
   highlightsGetRun(runId: string): Promise<HighlightsRunView>;
   highlightsCancelRun(runId: string): Promise<HighlightsRunView>;
+  /** Re-run the step a failed run stopped on, then continue. */
+  highlightsRetryRun(runId: string): Promise<HighlightsRunView>;
+  /** Video files in the remembered recordings folder, plus a note when it cannot be read. */
+  highlightsSources(): Promise<HighlightsSourceListing>;
+  /** Native folder dialog. The chosen path is not saved here; the caller saves it. */
+  highlightsPickFolder(): Promise<string | null>;
+  /** A finished run's shortlist, with transcript excerpts and cached frames. */
+  highlightsCandidates(runId: string): Promise<HighlightsCandidatesView>;
+  /** The picks saved on disk. An empty selection when the run has none yet. */
+  highlightsSelection(runId: string): Promise<HighlightsSelection>;
+  /** Replace the ordered picks. The main process stamps `updatedAt`. */
+  highlightsSaveSelection(runId: string, input: { picks: HighlightPick[] }): Promise<HighlightsSelection>;
 }

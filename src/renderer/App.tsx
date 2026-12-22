@@ -30,6 +30,7 @@ import { SafetyRail, type SafetySection } from "./components/SafetyRail";
 import { brand } from "../shared/brand";
 import { moderationOffer, youtubeModLogConnected, type DeskModerationAction } from "../shared/moderation";
 import type { DashboardLayoutSettings } from "../shared/dashboard";
+import type { HighlightsSettings } from "../shared/highlights";
 import type { ObsStreamHealth } from "../shared/obs-connection";
 import type { HypeTrainView } from "../shared/hype-train";
 import { canManageUnbanRequests, type UnbanRequest } from "../shared/unban-requests";
@@ -45,6 +46,7 @@ import { defaultChatAlert } from "../shared/chat-alert";
 import { playChatChime } from "./chat-sound";
 import { playSoundTimerClip, stopSoundTimerClip } from "./sound-timer-audio";
 import { DashboardView } from "./components/DashboardView";
+import { HighlightsView } from "./components/HighlightsView";
 import { BrandMark, Wordmark, GearIcon, PinIcon } from "./components/icons";
 import { StatusPill } from "./components/StatusPill";
 import { DeskTabs } from "./components/DeskTabs";
@@ -403,6 +405,16 @@ export function App() {
       patch: { sendTargets: next },
       apply: (current) => ({ ...current, sendTargets: next }),
       errorText: "Could not save where chat is sent.",
+    });
+  }
+
+  async function saveHighlightsSettings(next: HighlightsSettings): Promise<void> {
+    const previous = settings?.highlights;
+    await saveSettingsSlice({
+      patch: { highlights: next },
+      apply: (current) => ({ ...current, highlights: next }),
+      restore: previous ? (current) => ({ ...current, highlights: previous }) : undefined,
+      errorText: "Could not save the highlights settings.",
     });
   }
 
@@ -880,7 +892,9 @@ export function App() {
         </div>
       )}
 
-      {shownView === "chat" ? (
+      {shownView === "highlights" ? (
+        <HighlightsView highlights={settings.highlights} onSaveHighlights={saveHighlightsSettings} />
+      ) : shownView === "chat" ? (
         <ChatOverlayView
           file={chatOverlay}
           messages={messages}
