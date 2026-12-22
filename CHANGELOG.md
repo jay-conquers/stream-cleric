@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.37.0
+
+Dec 22, 2026. Stream Cleric can now build highlight reels from your own recordings: it transcribes the stream, shortlists the moments worth a second look from loudness, chat, and event signals, and renders a reel — but only after you review and approve the cut. Nothing publishes itself.
+
+- Added Highlights. Pick a recording and the app transcribes it on your own machine (Whisper, downloaded once with verified hashes), scans it for loud moments, chat spikes, and stream events, and proposes candidate clips with the reason for each one attached.
+- Added the review and approval screen. Watch a preview cut of each pick, reorder or nudge clips, reject what doesn't land — clips snap to sentence boundaries so nobody is cut off mid-thought — then approve. The reel renders only from an approved cut, loudness-normalized to about −14 LUFS, at your recording's own resolution and framerate.
+- Added thumbnails. Two 1280×720 options generated from your picks with your title lines; the reel thumbnail's line can't repeat your VOD title line.
+- Added live signal recording. While you stream with recording on, the app notes chat velocity and events (follows, raids, cheers, subs) against the recording's clock, so the shortlist knows where the room reacted.
+- Added auto-prepare (off by default). Turn it on and the app transcribes and shortlists each recording when it finishes; rendering and approval always wait for you.
+- Runs survive the app closing: an interrupted job is reported honestly, and Retry resumes it from the step it died on. Finished prep audio is cleaned up, and a reel you never get to can be discarded from the run list.
+- Linux x64 AppImage, unsigned Windows x64 NSIS installer, and unsigned macOS Apple Silicon (arm64) DMG, named `StreamCleric-0.37.0`. An Intel Mac build is not produced.
+
 ## 0.36.0
 
 Dec 19, 2026. You can pin Twitch chat messages from the app, the dashboard now shows what happened to recent Ask questions, setting up character voices explains itself, connecting an account says exactly which account it connected, and the Speech page is tidier and names where your speech actually plays.
