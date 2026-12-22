@@ -15,4 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse | feat/404-credentials-collapse | src/renderer/components/settings/ (AccountsSection, fields, settings-context), SettingsView.tsx, styles.css, settings tests | Simplification T1.2 (#404): saved credentials collapse to Set ✓ rows in Settings → Accounts | 2026-12-21 |
+| Muse | feat/407-stream-info-absorbed | src/renderer/components/StreamInfoView.tsx, StreamInfoCards.tsx, DashboardView.tsx, App.tsx, src/shared/desk-tabs.ts, styles.css, desk/dashboard/stream-info tests | Simplification T1.5 (#407): stream info page absorbed into the Dashboard panel; Stream tab retires with a legacy alias | 2026-12-21 |
