@@ -163,6 +163,32 @@ export interface StepRecord {
 /** Terminal statuses that a run can land in. `running` is the only non-terminal one. */
 export type RunStatus = "running" | "success" | "partial" | "failed" | "cancelled" | "interrupted";
 
+/** How many runs the run index (`highlights-index.json`) keeps. The oldest go first. */
+export const HIGHLIGHTS_RUN_INDEX_CAP = 500;
+/** The longest failure reason a run index row keeps, in characters. */
+export const HIGHLIGHTS_RUN_INDEX_REASON_MAX = 500;
+
+/**
+ * One run in the run index (`highlights-index.json`), which sits in the
+ * Highlights folder and outlives the run's own folder: after a run is
+ * discarded, this row is what still says it happened. A row is written when
+ * the run ends, and an ending that follows replaces the row, so a run that
+ * was retried keeps one row. `failedStep` and `reason` are present only when
+ * the run's report has them.
+ */
+export interface HighlightsRunIndexRow {
+  runId: string;
+  /** The recording's file name, without its folder. */
+  sourceName: string;
+  status: Exclude<RunStatus, "running">;
+  /** When the run was created. */
+  startedAt: number;
+  /** When the run reached the status it is recorded with. */
+  finishedAt: number;
+  failedStep?: HighlightStepId;
+  reason?: string;
+}
+
 /** The delivery report. A highlights run NEVER ends without one. */
 export interface RunReport {
   status: Exclude<RunStatus, "running">;

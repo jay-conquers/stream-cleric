@@ -17,6 +17,7 @@ import { snapPicksForRender, type SnapRange } from "../../shared/highlights-snap
 import { HEARTBEAT_MS, type HighlightsJobStore } from "./job-store";
 import type { MediaRunner } from "./media";
 import { transcriptionPrepArgs } from "./media";
+import { runIndexRow, type FinishedManifest, type HighlightsRunIndex } from "./run-index";
 import { concatReel, loudnormTwoPass } from "./render";
 import { scanSignals } from "./scan";
 import { readSelection } from "./selection";
@@ -42,6 +43,8 @@ export interface HighlightsRunnerDeps {
   schedule?: (ms: number, fn: () => void) => () => void;
   /** Live-hang budget for a single step. A step over this aborts its child and fails. */
   stepTimeoutMs?: number;
+  /** The run index (#485). A run that ends here is put in it. */
+  index?: HighlightsRunIndex;
 }
 
 const DEFAULT_STEP_TIMEOUT_MS = 30 * 60 * 1000;
@@ -69,6 +72,7 @@ export class HighlightsRunner {
   private readonly now: () => number;
   private readonly schedule: (ms: number, fn: () => void) => () => void;
   private readonly stepTimeoutMs: number;
+  private readonly index: HighlightsRunIndex | null;
   private readonly controllers = new Map<string, AbortController>();
 
   constructor(deps: HighlightsRunnerDeps) {
@@ -81,6 +85,7 @@ export class HighlightsRunner {
     this.now = deps.now ?? (() => Date.now());
     this.schedule = deps.schedule ?? defaultSchedule;
     this.stepTimeoutMs = deps.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
+    this.index = deps.index ?? null;
   }
 
   startRun(sourcePath: string): Promise<JobManifest> {
@@ -482,13 +487,18 @@ export class HighlightsRunner {
       report.failedStep = failedStep;
       report.reason = reason;
     }
-    const done: JobManifest = {
+    const done: FinishedManifest = {
       ...manifest,
       heartbeat: now,
       report,
       ...(failedStep ? { steps: { ...manifest.steps, [failedStep]: { ...manifest.steps[failedStep], status: "failed" as const, endedAt: now, detail: reason } } } : {}),
     };
-    return this.store.write(done).then(() => this.store.read(done.runId) ?? done);
+    // The index row goes out before the manifest write is awaited, as the job
+    // store sends it for an interrupted run (#485). The two are written
+    // together and neither holds the other up, so the run's promise resolves
+    // when both are on disk.
+    const row = this.index ? this.index.record(runIndexRow(done)) : Promise.resolve();
+    return Promise.all([row, this.store.write(done)]).then(() => this.store.read(done.runId) ?? done);
   }
 }
 
