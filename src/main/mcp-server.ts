@@ -44,6 +44,7 @@ import {
   toolGranted,
   visibleToolNames,
   type McpCall,
+  type McpConfirmDetail,
 } from "../shared/mcp-policy";
 import { redactError } from "../shared/redact";
 import { scrubPublicText } from "../shared/event-frame";
@@ -105,6 +106,8 @@ interface McpRequestContext {
   confirmMs: number;
   /** The audit session id every record made for this request carries. */
   session: string;
+  /** Re-resolves this request's token from the live store by token id. Null once the token is revoked. */
+  refreshToken: () => McpTokenRecord | null;
 }
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
@@ -228,6 +231,13 @@ export function createMcpRouteHandler(options: {
         }
       }
     }
+    if (Array.isArray(parsed)) {
+      // A batch gets no screening and no rate bucket, yet the SDK would run
+      // every entry. No legitimate client sends batches, so refuse them all
+      // before any call is planned. No audit record: no call exists.
+      sendJson(res, 400, {});
+      return;
+    }
     const call = rpcCall(parsed);
     if (call && call.method === "tools/call" && toolClass(call.name) === "ask" && token.grants.ask !== true) {
       sendToolError(res, call.id, "");
@@ -266,7 +276,9 @@ export function createMcpRouteHandler(options: {
         return;
       }
     }
-    const context: McpRequestContext = { token, confirm, audit, guard, confirmMs, session };
+    const refreshToken = (): McpTokenRecord | null =>
+      tokenRecord(options.tokens().find((row) => (row.id || row.digest) === token.id) ?? null);
+    const context: McpRequestContext = { token, confirm, audit, guard, confirmMs, session, refreshToken };
     await requestContext.run(context, async () => {
       if (token.grants.ask && sessions.wants(req, parsed)) {
         await sessions.handle(req, res, parsed, token);
@@ -423,6 +435,11 @@ function rowsIn(value: unknown): number {
 }
 
 async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall): Promise<ToolResult> {
+  // A session server is built once from the token's grants at open time, so
+  // dispatch re-checks the live token: a downgrade or revocation since then
+  // must stop this write even though the tool is still registered.
+  const refusedAtEntry = await grantRefusal(ctx, call, "none");
+  if (refusedAtEntry) return refusedAtEntry;
   const kind = toolClass(call.tool);
   let held = false;
   if (kind === "guarded") {
@@ -437,7 +454,8 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
   }
   try {
     const target = await messageTarget(desk, call);
-    const sentence = confirmSentence(ctx.token.label, call, target);
+    const detail = await confirmDetail(desk, call);
+    const sentence = confirmSentence(ctx.token.label, call, target, detail);
     let confirmField: McpAuditConfirm = "none";
     if (kind === "live" || kind === "guarded") {
       if (confirmationSkipped(ctx.token.optOut, call.tool)) {
@@ -454,6 +472,10 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     }
     // Read what the call is about to change right before it runs, after any wait on the desk.
     const before = await priorState(desk, call);
+    // Re-check immediately before dispatch: a token revoked while its confirm
+    // dialog was open must not dispatch on Allow.
+    const refusedAtDispatch = await grantRefusal(ctx, call, confirmField);
+    if (refusedAtDispatch) return refusedAtDispatch;
     try {
       const value = await dispatch(desk, call);
       await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }, stateFields(before, resultingState(call, value))));
@@ -467,6 +489,21 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
   } finally {
     if (held) ctx.guard.leave(ctx.token.id);
   }
+}
+
+/**
+ * The refusal for a write whose token is gone or no longer granted this tool,
+ * or null when the live token may still run it. The client text matches what
+ * a stateless call for an ungranted tool gets, so a downgraded session reads
+ * exactly like the tool was never there.
+ */
+async function grantRefusal(ctx: McpRequestContext, call: McpCall, confirm: McpAuditConfirm): Promise<ToolResult | null> {
+  const fresh = ctx.refreshToken();
+  if (fresh && toolGranted(fresh.grants, call.tool)) return null;
+  await ctx.audit?.record(
+    writeRecord(ctx, call, "The token or its grant was withdrawn before the call ran.", { result: "error", confirm }),
+  );
+  return fail(`Tool ${call.tool} not found`);
 }
 
 /**
@@ -487,6 +524,52 @@ function writeRecord(
 function stateFields(before: McpAuditBefore | null | undefined, after: McpAuditAfter | null | undefined): McpAuditDetail {
   if (before === undefined) return {};
   return after === undefined ? { before } : { before, after };
+}
+
+/**
+ * The display values the confirm sentence names, resolved through the same
+ * redacted reads priorState uses: a rule's name and step kinds, a redeem's
+ * title, a command or timer or sound timer's name, or a moderation target
+ * message's text. An empty detail when the desk no longer has the row, or
+ * when the read failed: a failed read must never fail the call.
+ */
+async function confirmDetail(desk: McpReadDesk, call: McpCall): Promise<McpConfirmDetail> {
+  try {
+    switch (call.tool) {
+      case "action_trigger": {
+        const row = redactActions(await desk.actions()).find((item) => item.id === call.ruleId);
+        return row ? { name: row.name, steps: row.steps.length > 0 ? row.steps : row.kinds } : {};
+      }
+      case "redeem_test":
+      case "redeem_delete": {
+        const row = redactRedeems(await desk.redeems()).find((item) => item.id === call.rewardId);
+        return row ? { name: row.title } : {};
+      }
+      case "command_delete": {
+        const row = botRow(await desk.bot(), "commands", call.id, redactBotCommand);
+        return row ? { name: row.name } : {};
+      }
+      case "timer_delete": {
+        const row = botRow(await desk.bot(), "timers", call.id, redactBotTimer);
+        return row ? { name: row.name } : {};
+      }
+      case "sound_timer_test": {
+        const row = redactSoundTimers(await desk.soundTimers()).find((item) => item.id === call.id);
+        return row ? { name: row.name } : {};
+      }
+      case "moderate_delete":
+      case "moderate_timeout":
+      case "moderate_ban":
+      case "moderate_unban": {
+        const line = await chatLine(desk, call.messageId);
+        return line ? { snippet: line.text } : {};
+      }
+      default:
+        return {};
+    }
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -664,9 +747,15 @@ function streamResults(value: unknown): { platform: string; ok: boolean; message
 async function messageTarget(desk: McpReadDesk, call: McpCall): Promise<string> {
   if (!("messageId" in call) || !desk.messageTarget) return "";
   const found = await desk.messageTarget(call.messageId);
-  const name = typeof found === "string" ? found.trim() : "";
-  if (!name || name.length > 80 || name.includes("://")) return "";
-  return name.startsWith("@") ? name : `@${name.replace(/^@+/, "")}`;
+  const raw = typeof found === "string" ? found.trim() : "";
+  if (!raw || raw.length > 80 || raw.includes("://")) return "";
+  // Scrubbed and stripped of Unicode format characters (bidi controls,
+  // zero-width marks) so the name a confirm sentence shows cannot spoof
+  // what the confirmer reads. The desk-side target path strips Cf too.
+  const name = scrubPublicText(raw, 80).replace(/\p{Cf}/gu, "");
+  const bare = name.replace(/^@+/, "");
+  if (!bare) return "";
+  return `@${bare}`;
 }
 
 async function waitForConfirm(confirm: McpConfirmer, sentence: string, ms: number): Promise<"allow" | "deny" | "timeout"> {
@@ -746,7 +835,7 @@ function fail(message: string): ToolResult {
   return { content: [{ type: "text", text: message }], isError: true };
 }
 
-function bearer(header: string): string {
+export function bearer(header: string): string {
   const match = /^Bearer\s+(\S+)\s*$/i.exec(header);
   return match?.[1] ?? "";
 }

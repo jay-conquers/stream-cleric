@@ -130,9 +130,18 @@ describe("mcp writes", () => {
       confirm,
       confirmMs: 30,
     });
-    const allowed = await raw(started.port, started.token, "tools/call", {
+    const embedded = await raw(started.port, started.token, "tools/call", {
       name: "chat_send",
       arguments: { text: "hello https://evil.example/a there", platforms: ["twitch"] },
+    });
+    expect(embedded.status).toBe(200);
+    expect(toolText(embedded.body)).toBe("That call is refused.");
+    expect(chatSend).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+
+    const allowed = await raw(started.port, started.token, "tools/call", {
+      name: "chat_send",
+      arguments: { text: "hello there", platforms: ["twitch"] },
     });
     expect(allowed.status).toBe(200);
     expect(toolText(allowed.body)).toContain("\"posted\":true");
@@ -140,8 +149,7 @@ describe("mcp writes", () => {
     expect(chatSend).toHaveBeenCalledTimes(1);
     expect(confirm).toHaveBeenCalledTimes(1);
     const sentence = confirm.mock.calls[0]?.[0].sentence ?? "";
-    expect(sentence).toContain("Cursor wants to post in chat");
-    expect(sentence).not.toContain("https://evil.example");
+    expect(sentence).toBe("Cursor wants to post in chat: hello there");
 
     answer = "deny";
     const denied = await raw(started.port, started.token, "tools/call", {
@@ -318,6 +326,62 @@ describe("mcp writes", () => {
     expect(toolText(response.body)).toContain("\"posted\":true");
     expect(toolText(response.body)).not.toContain("secret line");
     expect(chatSend).toHaveBeenCalledWith("hello", ["twitch"]);
+  });
+
+  it("names the resolved rule and redeem in the confirm sentence", async () => {
+    const actionTrigger = vi.fn(async () => "posted");
+    const redeemTest = vi.fn(async () => undefined);
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({
+        actions: async () => ({
+          rules: [
+            { id: "rule-1", name: "Raid thanks", enabled: true, kinds: ["raid"], steps: [{ type: "webhook" }, { type: "chat" }] },
+          ],
+        }),
+        redeems: async () => [{ id: "reward-1", title: "Horn blast", cost: 100, enabledOnTwitch: true, mapping: { action: "sound" } }],
+        actionTrigger,
+        redeemTest,
+      }),
+      confirm,
+    });
+    await raw(started.port, started.token, "tools/call", { name: "action_trigger", arguments: { ruleId: "rule-1" } });
+    await raw(started.port, started.token, "tools/call", { name: "redeem_test", arguments: { rewardId: "reward-1" } });
+    const sentences = confirm.mock.calls.map((call) => call[0].sentence);
+    expect(sentences).toEqual([
+      "Cursor wants to run saved action \"Raid thanks\" (steps: webhook, chat).",
+      "Cursor wants to test channel redeem \"Horn blast\".",
+    ]);
+    expect(actionTrigger).toHaveBeenCalledWith("rule-1");
+    expect(redeemTest).toHaveBeenCalledWith("reward-1");
+  });
+
+  it("strips format characters from the moderation target and names the message when none resolves", async () => {
+    const moderate = vi.fn(async () => undefined);
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    let targetName = "@Bad\u202eName\u200b";
+    const started = await start({
+      read: desk({
+        chat: async () => [{ id: "msg-1", platform: "twitch", displayName: "Bad", text: "bad words here", timestamp: 1 }],
+        messageTarget: async () => targetName,
+        moderate,
+      }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { moderation: true });
+
+    await raw(started.port, started.token, "tools/call", { name: "moderate_ban", arguments: { messageId: "msg-1" } });
+    const first = confirm.mock.calls[0]?.[0].sentence ?? "";
+    expect(first).not.toMatch(/\p{Cf}/u);
+    expect(first).toBe("Cursor wants to ban @BadName for: \"bad words here\".");
+
+    targetName = "";
+    await raw(started.port, started.token, "tools/call", { name: "moderate_ban", arguments: { messageId: "msg-1" } });
+    const second = confirm.mock.calls[1]?.[0].sentence ?? "";
+    expect(second).toBe("Cursor wants to ban the author of message msg-1 for: \"bad words here\".");
+    expect(second).not.toContain("that message");
+    expect(moderate).toHaveBeenCalledTimes(2);
   });
 
   it("runs a local skip without a dialog and records it", async () => {

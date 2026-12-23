@@ -21,7 +21,7 @@ Two programs. The desk is Electron (`src/main`, `src/renderer`). The bot is `pac
 | Surface | Where | What MCP reuses |
 |---|---|---|
 | Loopback HTTP | `OverlayServer` in `src/main/server.ts` | Bind is `127.0.0.1` only (`host` is a constant). Default port `DEFAULT_OVERLAY_PORT` (4777) in `src/shared/defaults.ts`. `allowRequest` refuses a non-loopback `Host`. A missing `Origin` is allowed. `Origin: null` and any origin that is not `http://127.0.0.1:<port>` are refused (`src/main/loopback-guard.ts`). |
-| Recent chat | `GET /api/chat/recent` | The desk's recent buffer, with `deskOnly` lines left out. |
+| Recent chat | `GET /api/chat/recent` | The desk's recent buffer, behind the MCP bearer check (below), with `deskOnly` lines left out and the same redacted, scrubbed, 50-line shape as `chat_recent`. |
 | Event socket | `GET` upgrade `/ws/events` | One-way scrubbed `stream-event` and `alert` frames. `scrubPublicText` in `src/shared/event-frame.ts` strips URLs, emails, and paths before a frame is built. |
 | Live values | `readLiveValues` in `src/shared/live-snapshot.ts` | Keys in `LIVE_VALUE_KEYS`. Combined `live`, `title`, `game`, `viewers`, and `uptime` follow the layout's primary platform. `youtube.game` and `kick.followers` stay unfilled. The reader scrubs text. |
 | Layouts | `showOverlayLayout` on the desk runtime | Shows a saved layout on the overlay the OBS browser source is already pointed at. |
@@ -51,6 +51,8 @@ One desk, one MCP server, on the overlay listener that is already bound to `127.
 
 The setting defaults off. While it is off the route is not registered, so `/mcp` is the same 404 as any other unknown path. Turning it on does not open a second socket and does not change the bot's bind address. The bot may listen beyond loopback for a headless install. MCP never follows that bind.
 
+`/api/chat/recent` is the exception to switch-gating. It is token-gated, not switch-gated: any live token qualifies, grants aside, checked against the store on each request, so it works while the setting is off and a revocation takes effect at once. A missing, wrong, or revoked token all answer the same 401 body, `{ error: "Unauthorized" }`. With a valid token the route returns the `chat_recent` shape — `id`, `platform`, `displayName`, `text`, `timestamp`, newest first, capped at 50 — never the raw chat line.
+
 A headless bot with no desk has no overlay, no OBS client, no TTS device, and no desk moderation. v1 does not put an MCP server in `packages/bot`.
 
 ## Transport and SDK
@@ -76,7 +78,7 @@ A stdio shim is a later convenience, not the server. Some assistants only launch
 
 The bearer is the `Authorization` header. The token is never accepted in a query string, because URLs end up in logs. The header is stripped before any log line. A missing token and a wrong token both answer 401 with the same empty JSON body. The compare is SHA-256 of the presented secret against the stored digest, then `timingSafeEqual`. An empty presentation never matches. `secretsMatch` hashes both sides, so it is the wrong function once the file holds a digest only: hashing the digest again would not match. The helper is the same shape, one hash.
 
-JSON bodies over 32 KiB are refused before parse. Chat lines are already capped by the platforms. MCP does not need a large body.
+JSON bodies over 32 KiB are refused before parse. Chat lines are already capped by the platforms. MCP does not need a large body. A JSON-RPC batch body (a JSON array) is refused with 400 before any call is planned: no legitimate client sends batches, and a batch would otherwise get no screening or rate bucket.
 
 ## Tools
 
@@ -201,7 +203,7 @@ Defaults, all of them, before a streamer touches Settings:
 5. Live tools confirm in the app.
 6. The opt-out is off.
 
-A token is one client. The streamer types a label ("Cursor", "Claude Desktop"), the app generates 32 random bytes, shows the base64url secret once, and stores only the SHA-256 digest plus the label, the category grants, and the opt-out flags. Closing the dialog does not show it again. Replacing a token means revoke and create. Revoke deletes that record. A revoked digest stops matching on the next request.
+A token is one client. The streamer types a label ("Cursor", "Claude Desktop"), the app generates 32 random bytes, shows the base64url secret once, and stores only the SHA-256 digest plus the label, the category grants, and the opt-out flags. Closing the dialog does not show it again. Replacing a token means revoke and create. Revoke deletes that record. A revoked digest stops matching on the next request. Grants are re-checked at dispatch, so a downgrade or revocation stops even an open session's next write, and a token revoked while its confirm dialog is open does not dispatch on Allow.
 
 The token file lives in the config dir next to the other private files, mode `0600`, written through the private settings store. The log never receives the secret, the `Authorization` header, or the digest. The audit log records the label, not the secret.
 
@@ -240,7 +242,7 @@ Each of those three also has its own **Don't ask for this** checkbox, off by def
 
 Read and Local tools never raise a dialog, with or without the opt-out.
 
-The dialog is a desk window, on this machine, in front of the person at the keyboard. The model does not confirm itself. MCP elicitation is not used. The HTTP request stays open until the streamer clicks Allow or Deny, or 60 seconds pass. On Deny or timeout the tool result is an error the assistant can read (`denied` or `timed out`) and the action does not run. The summary in the dialog is one sentence naming the tool, the target, and the client label: "Cursor wants to time out @someone for 10 minutes."
+The dialog is a desk window, on this machine, in front of the person at the keyboard. The model does not confirm itself. MCP elicitation is not used. The HTTP request stays open until the streamer clicks Allow or Deny, or 60 seconds pass. On Deny or timeout the tool result is an error the assistant can read (`denied` or `timed out`) and the action does not run. The summary in the dialog is one sentence naming the tool, the target, and the client label: "Cursor wants to time out @someone for 10 minutes." The sentence names what is being approved, resolved on the desk side at call time: a saved action's name and step kinds, a redeem's title, the name of the command, timer, or sound timer, every stream field a `stream_update` changes, the exact `chat_send` text, and a moderation target's author or, failing that, its message id with a short snippet of its text. Chat text, stream titles, tags, and game ids refuse an embedded `http://` or `https://` URL anywhere in the string, so the payload in the dialog is the payload that runs.
 
 A token with **Act without asking** on, or with **Don't ask for this** on for that category, runs the call and writes the audit line `confirm: skipped`. The dialog does not appear.
 

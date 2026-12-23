@@ -214,7 +214,7 @@ describe("overlay loopback guard", () => {
     const port = await server.start(0);
     try {
       const recent = await fetch(`http://127.0.0.1:${port}/api/chat/recent`);
-      expect(recent.status).toBe(200);
+      expect(recent.status).toBe(401);
       expect(recent.headers.get("access-control-allow-origin")).toBeNull();
       const rebound = await rawRequest(port, { path: "/api/chat/recent", headers: { Host: "evil.example" } });
       expect(rebound.status).toBe(403);
