@@ -301,6 +301,168 @@ describe("mcp call policy", () => {
     expect(toolCategory("shield_set")).toBe("moderation");
   });
 
+  it("plans a poll draft inside the service's own bounds and refuses every shape outside them", () => {
+    expect(planMcpCall("polls_start", { question: "Best snack?", options: ["Pizza", "Tacos"], durationSec: 60 })).toEqual({
+      ok: true,
+      call: { tool: "polls_start", draft: { question: "Best snack?", options: ["Pizza", "Tacos"], durationSec: 60 } },
+    });
+    const cleaned = planMcpCall("polls_start", { question: "Best\u0000 snack?", options: ["Piz\u0007za", "Tacos"], durationSec: 60 });
+    expect(cleaned.ok).toBe(true);
+    if (cleaned.ok) expect(cleaned.call).toEqual({ tool: "polls_start", draft: { question: "Best snack?", options: ["Pizza", "Tacos"], durationSec: 60 } });
+    // The service rounds a fraction; the planner hands it the rounded value, never the raw one.
+    const rounded = planMcpCall("polls_start", { question: "Snack?", options: ["Pizza", "Tacos"], durationSec: 60.5 });
+    expect(rounded.ok).toBe(true);
+    if (rounded.ok) expect(rounded.call).toEqual({ tool: "polls_start", draft: { question: "Snack?", options: ["Pizza", "Tacos"], durationSec: 61 } });
+
+    const extra = planMcpCall("polls_start", { question: "Snack?", options: ["Pizza", "Tacos"], durationSec: 60, extra: true });
+    expect(extra.ok).toBe(false);
+    if (!extra.ok) expect(extra.refused).toBe(true);
+    for (const value of ["see https://evil.example/a", "/tmp/poll.txt", "see /tmp/poll.txt", "C:\\poll.txt", "see ../poll.txt"]) {
+      const urlQuestion = planMcpCall("polls_start", { question: value, options: ["Pizza", "Tacos"], durationSec: 60 });
+      expect(urlQuestion.ok).toBe(false);
+      if (!urlQuestion.ok) expect(urlQuestion.refused).toBe(true);
+      const urlOption = planMcpCall("polls_start", { question: "Snack?", options: ["Pizza", value], durationSec: 60 });
+      expect(urlOption.ok).toBe(false);
+      if (!urlOption.ok) expect(urlOption.refused).toBe(true);
+    }
+    for (const args of [
+      {},
+      { question: "", options: ["Pizza", "Tacos"], durationSec: 60 },
+      { question: "Snack?", options: ["Pizza"], durationSec: 60 },
+      { question: "Snack?", options: ["Pizza", "Tacos", "Wings", "Fries", "Salad", "Soup", "Cake", "Pie", "Ice cream"], durationSec: 60 },
+      { question: "Snack?", options: ["Pizza", 42], durationSec: 60 },
+      { question: "Snack?", options: ["Pizza", ""], durationSec: 60 },
+      { question: "Snack?", options: ["Pizza", "Tacos"], durationSec: "60" },
+      { question: "Snack?", options: ["Pizza", "Tacos"], durationSec: 4 },
+      { question: "Snack?", options: ["Pizza", "Tacos"], durationSec: 3_601 },
+      { question: "a".repeat(141), options: ["Pizza", "Tacos"], durationSec: 60 },
+      { question: "Snack?", options: ["a".repeat(81), "Tacos"], durationSec: 60 },
+    ]) {
+      const planned = planMcpCall("polls_start", args);
+      expect(planned.ok).toBe(false);
+      if (!planned.ok) expect(planned.refused).toBe(false);
+    }
+    expect(rateBucket("polls_start")).toBe("live");
+  });
+
+  it("plans the poll controls with their own strict shapes", () => {
+    expect(planMcpCall("polls_end", {})).toEqual({ ok: true, call: { tool: "polls_end" } });
+    expect(planMcpCall("polls_end", undefined)).toEqual({ ok: true, call: { tool: "polls_end" } });
+    expect(planMcpCall("polls_cancel", {})).toEqual({ ok: true, call: { tool: "polls_cancel" } });
+    expect(planMcpCall("polls_cancel", undefined)).toEqual({ ok: true, call: { tool: "polls_cancel" } });
+    expect(planMcpCall("polls_rerun", { id: "poll-1" })).toEqual({ ok: true, call: { tool: "polls_rerun", id: "poll-1" } });
+    expect(planMcpCall("polls_announce", { on: true })).toEqual({ ok: true, call: { tool: "polls_announce", on: true } });
+    expect(planMcpCall("polls_announce", { on: false })).toEqual({ ok: true, call: { tool: "polls_announce", on: false } });
+    expect(planMcpCall("polls_graph_show", { on: true })).toEqual({ ok: true, call: { tool: "polls_graph_show", on: true } });
+    expect(planMcpCall("polls_graph_show", { on: false })).toEqual({ ok: true, call: { tool: "polls_graph_show", on: false } });
+    for (const tool of ["polls_end", "polls_cancel"]) {
+      const extra = planMcpCall(tool, { extra: true });
+      expect(extra.ok).toBe(false);
+      if (!extra.ok) expect(extra.refused).toBe(true);
+      expect(rateBucket(tool)).toBe("live");
+    }
+    for (const value of ["https://evil.example/poll", "/tmp/poll", "a".repeat(81), "poll 1"]) {
+      const planned = planMcpCall("polls_rerun", { id: value });
+      expect(planned.ok).toBe(false);
+      if (!planned.ok) expect(planned.refused).toBe(true);
+    }
+    const rerunExtra = planMcpCall("polls_rerun", { id: "poll-1", extra: true });
+    expect(rerunExtra.ok).toBe(false);
+    if (!rerunExtra.ok) expect(rerunExtra.refused).toBe(true);
+    for (const tool of ["polls_announce", "polls_graph_show"]) {
+      for (const args of [undefined, {}, { on: "true" }, { on: 1 }, { on: null }, { on: true, extra: true }]) {
+        const planned = planMcpCall(tool, args);
+        expect(planned.ok).toBe(false);
+        if (!planned.ok) expect(planned.refused).toBe(true);
+      }
+      expect(rateBucket(tool)).toBe("live");
+    }
+  });
+
+  it("allows exactly the three poll graph styles and files the tool under Settings", () => {
+    for (const style of ["horizontal", "vertical", "pie"] as const) {
+      expect(planMcpCall("polls_graph_style", { style })).toEqual({ ok: true, call: { tool: "polls_graph_style", style } });
+    }
+    for (const args of [undefined, {}, { style: "bars" }, { style: "Pie" }, { style: 1 }, { style: null }, { style: "pie", extra: true }]) {
+      const planned = planMcpCall("polls_graph_style", args);
+      expect(planned.ok).toBe(false);
+      if (!planned.ok) expect(planned.refused).toBe(true);
+    }
+    expect(rateBucket("polls_graph_style")).toBe("guarded");
+    expect(toolCategory("polls_graph_style")).toBe("settings");
+    expect(toolGranted(defaultMcpGrants(), "polls_graph_style")).toBe(false);
+    expect(toolGranted({ ...defaultMcpGrants(), settings: true }, "polls_graph_style")).toBe(true);
+  });
+
+  it("keeps the poll tools visible by class and hides the graph style without the Settings grant", () => {
+    const grants = defaultMcpGrants();
+    const visible = visibleToolNames(grants);
+    expect(visible).toEqual(expect.arrayContaining([
+      "polls_state",
+      "polls_start",
+      "polls_end",
+      "polls_cancel",
+      "polls_rerun",
+      "polls_announce",
+      "polls_graph_show",
+    ]));
+    expect(visible).not.toContain("polls_graph_style");
+    expect(visibleToolNames({ ...grants, settings: true })).toContain("polls_graph_style");
+    expect(visibleToolNames({ ...grants, moderation: true })).not.toContain("polls_graph_style");
+    expect(confirmationSkipped(defaultMcpOptOut(), "polls_start")).toBe(false);
+    expect(confirmationSkipped(defaultMcpOptOut(), "polls_end")).toBe(false);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), actWithoutAsking: true }, "polls_start")).toBe(true);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), settings: true }, "polls_start")).toBe(false);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), settings: true }, "polls_graph_style")).toBe(true);
+  });
+
+  it("names the poll and the action plainly in each poll confirm sentence", () => {
+    const start = planMcpCall("polls_start", { question: "Best snack?", options: ["Pizza", "Tacos"], durationSec: 60 });
+    expect(start.ok).toBe(true);
+    if (start.ok) expect(confirmSentence("Cursor", start.call)).toBe("Cursor wants to start a poll: \"Best snack?\".");
+    const end = planMcpCall("polls_end", {});
+    expect(end.ok).toBe(true);
+    if (end.ok) {
+      expect(confirmSentence("Cursor", end.call, "", { name: "Best snack?" })).toBe("Cursor wants to end the poll \"Best snack?\".");
+      expect(confirmSentence("Cursor", end.call)).toBe("Cursor wants to end the current poll.");
+    }
+    const cancel = planMcpCall("polls_cancel", {});
+    expect(cancel.ok).toBe(true);
+    if (cancel.ok) {
+      expect(confirmSentence("Cursor", cancel.call, "", { name: "Best snack?" })).toBe("Cursor wants to cancel the poll \"Best snack?\".");
+      expect(confirmSentence("Cursor", cancel.call)).toBe("Cursor wants to cancel the current poll.");
+    }
+    const rerun = planMcpCall("polls_rerun", { id: "poll-1" });
+    expect(rerun.ok).toBe(true);
+    if (rerun.ok) {
+      expect(confirmSentence("Cursor", rerun.call, "", { name: "Best snack?" })).toBe("Cursor wants to run the poll \"Best snack?\" again.");
+      expect(confirmSentence("Cursor", rerun.call)).toBe("Cursor wants to run the poll \"poll-1\" again.");
+    }
+    const announceOn = planMcpCall("polls_announce", { on: true });
+    expect(announceOn.ok).toBe(true);
+    if (announceOn.ok) {
+      expect(confirmSentence("Cursor", announceOn.call, "", { name: "Best snack?" })).toBe("Cursor wants to turn poll announcements on in chat for the poll \"Best snack?\".");
+      expect(confirmSentence("Cursor", announceOn.call)).toBe("Cursor wants to turn poll announcements on in chat.");
+    }
+    const announceOff = planMcpCall("polls_announce", { on: false });
+    expect(announceOff.ok).toBe(true);
+    if (announceOff.ok) expect(confirmSentence("Cursor", announceOff.call)).toBe("Cursor wants to turn poll announcements off in chat.");
+    const show = planMcpCall("polls_graph_show", { on: true });
+    expect(show.ok).toBe(true);
+    if (show.ok) {
+      expect(confirmSentence("Cursor", show.call, "", { name: "Best snack?" })).toBe("Cursor wants to show the live poll graph on the overlay for the poll \"Best snack?\".");
+      expect(confirmSentence("Cursor", show.call)).toBe("Cursor wants to show the live poll graph on the overlay.");
+    }
+    const hide = planMcpCall("polls_graph_show", { on: false });
+    expect(hide.ok).toBe(true);
+    if (hide.ok) expect(confirmSentence("Cursor", hide.call)).toBe("Cursor wants to hide the live poll graph.");
+    for (const [style, phrase] of [["horizontal", "horizontal bars"], ["vertical", "vertical bars"], ["pie", "a pie chart"]] as const) {
+      const planned = planMcpCall("polls_graph_style", { style });
+      expect(planned.ok).toBe(true);
+      if (planned.ok) expect(confirmSentence("Cursor", planned.call)).toBe(`Cursor wants to change the poll graph style to ${phrase}.`);
+    }
+  });
+
   it("keeps guarded tools hidden until that category is on, and the opt-out does not reveal them", () => {
     const grants = defaultMcpGrants();
     expect(visibleToolNames(grants)).not.toContain("moderate_ban");
@@ -382,7 +544,7 @@ describe("mcp call policy", () => {
       ["highlights", []],
       ["overlays", []],
       ["botconfig", []],
-      ["settings", []],
+      ["settings", ["polls_graph_style"]],
       ["safety", []],
     ]);
   });

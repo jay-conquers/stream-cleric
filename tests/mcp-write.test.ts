@@ -28,6 +28,7 @@ function desk(over: Partial<McpReadDesk> = {}): McpReadDesk {
     soundTimers: async () => [],
     tts: async () => ({ mode: "builtin", paused: false, queueLength: 0 }),
     bot: async () => ({ commands: [], timers: [] }),
+    polls: async () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
     audit: async () => [],
     messageTarget: async () => "@someone",
     ...over,
@@ -304,6 +305,98 @@ describe("mcp writes", () => {
     expect(toolText(refused.body)).toBe("That call is refused.");
     expect(shieldSet).toHaveBeenCalledTimes(1);
     expect(shield.active).toBe(true);
+  });
+
+  it("starts a poll only after Allow, with the exact draft, and never calls the desk start on Deny", async () => {
+    const pollsStart = vi.fn(async (draft: { question: string; options: string[]; durationSec: number }) => ({ ...draft }));
+    let answer: "allow" | "deny" = "deny";
+    const confirm = vi.fn<McpConfirmer>(async () => answer);
+    const started = await start({ read: desk({ pollsStart }), confirm });
+    const draft = { question: "Best snack?", options: ["Pizza", "Tacos"], durationSec: 60 };
+
+    const denied = await raw(started.port, started.token, "tools/call", { name: "polls_start", arguments: draft });
+    expect(toolText(denied.body)).toBe("denied");
+    expect(pollsStart).not.toHaveBeenCalled();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to start a poll: \"Best snack?\".");
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "polls_start", result: "denied", confirm: "denied" });
+
+    answer = "allow";
+    const allowed = await raw(started.port, started.token, "tools/call", { name: "polls_start", arguments: draft });
+    expect(toolText(allowed.body)).toContain("\"ok\":true");
+    expect(pollsStart).toHaveBeenCalledTimes(1);
+    expect(pollsStart).toHaveBeenCalledWith(draft);
+    expect(started.audit.recent()[0]).toMatchObject({
+      tool: "polls_start",
+      result: "ok",
+      confirm: "allowed",
+      args: { tool: "polls_start", draft },
+    });
+
+    const refused = await raw(started.port, started.token, "tools/call", {
+      name: "polls_start",
+      arguments: { ...draft, extra: true },
+    });
+    expect(toolText(refused.body)).toBe("That call is refused.");
+    expect(pollsStart).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("denies a second live poll action before the desk hears it, naming the running poll", async () => {
+    const pollsCancel = vi.fn(async () => ({ ok: true }));
+    const confirm = vi.fn<McpConfirmer>(async () => "deny");
+    const started = await start({
+      read: desk({
+        polls: async () => ({
+          announce: true,
+          announceNote: "",
+          showGraph: true,
+          graphStyle: "horizontal",
+          active: {
+            id: "poll-1",
+            question: "Best snack?",
+            status: "running",
+            startedAt: 1_000,
+            endsAt: 61_000,
+            endedAt: null,
+            options: [
+              { letter: "A", text: "Pizza", votes: 2, percent: 67, leading: true },
+              { letter: "B", text: "Tacos", votes: 1, percent: 33, leading: false },
+            ],
+            total: 3,
+            winnerLetters: ["A"],
+            tie: false,
+          },
+          history: [],
+        }),
+        pollsCancel,
+      }),
+      confirm,
+    });
+    const denied = await raw(started.port, started.token, "tools/call", { name: "polls_cancel", arguments: {} });
+    expect(toolText(denied.body)).toBe("denied");
+    expect(pollsCancel).not.toHaveBeenCalled();
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to cancel the poll \"Best snack?\".");
+  });
+
+  it("lists the poll tools by class and hides the graph style until the Settings grant", async () => {
+    const started = await start();
+    const before = toolNames((await raw(started.port, started.token, "tools/list")).body);
+    expect(before).toEqual(expect.arrayContaining([
+      "polls_state",
+      "polls_start",
+      "polls_end",
+      "polls_cancel",
+      "polls_rerun",
+      "polls_announce",
+      "polls_graph_show",
+    ]));
+    expect(before).not.toContain("polls_graph_style");
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { settings: true });
+    const after = toolNames((await raw(started.port, started.token, "tools/list")).body);
+    expect(after).toContain("polls_graph_style");
+    expect(after).not.toContain("moderate_ban");
   });
 
   it("lists guarded tools only after the category grant and refuses the fifth guarded call", async () => {

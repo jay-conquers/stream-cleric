@@ -25,6 +25,14 @@ function harness(patch: Partial<AssistantDeskDeps> = {}) {
     soundTimers: () => [],
     ttsPanel: async () => ({ mode: "builtin", paused: true, queueLength: 2 }),
     botState: async () => ({ connected: false }),
+    polls: () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
+    pollsStart: async (draft) => draft,
+    pollsEnd: async () => ({ ok: true }),
+    pollsCancel: async () => ({ ok: true }),
+    pollsRerun: async (id) => id,
+    pollsAnnounce: async (on) => on,
+    pollsShowGraph: async (on) => on,
+    pollsGraphStyle: async (style) => style,
     soundTimerTest: async () => undefined,
     ttsInject: async () => ({ error: "" }),
     ttsCommand: async () => undefined,
@@ -185,6 +193,35 @@ describe("assistant desk", () => {
     await expect(desk.shieldSet!(true)).resolves.toEqual({ active: true, moderatorName: "Cool Mod", lastActivatedAt: 1_000 });
     expect(setShieldMode).toHaveBeenCalledWith(true);
     expect(desk.shieldMode!()).toEqual({ active: true, moderatorName: "Cool Mod", lastActivatedAt: 1_000 });
+  });
+
+  it("wires every poll tool to the same service entries the Polls page uses", async () => {
+    const state = { announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] };
+    const polls = vi.fn(() => state);
+    const pollsStart = vi.fn(async (draft: unknown) => draft);
+    const pollsEnd = vi.fn(async () => "ended");
+    const pollsCancel = vi.fn(async () => "cancelled");
+    const pollsRerun = vi.fn(async (id: string) => id);
+    const pollsAnnounce = vi.fn(async (on: boolean) => on);
+    const pollsShowGraph = vi.fn(async (on: boolean) => on);
+    const pollsGraphStyle = vi.fn(async (style: string) => style);
+    const desk = harness({ polls, pollsStart, pollsEnd, pollsCancel, pollsRerun, pollsAnnounce, pollsShowGraph, pollsGraphStyle });
+
+    expect(desk.polls()).toBe(state);
+    expect(polls).toHaveBeenCalledTimes(1);
+    const draft = { question: "Best snack?", options: ["Pizza", "Tacos"], durationSec: 60 };
+    await expect(desk.pollsStart!(draft)).resolves.toBe(draft);
+    await expect(desk.pollsEnd!()).resolves.toBe("ended");
+    await expect(desk.pollsCancel!()).resolves.toBe("cancelled");
+    await expect(desk.pollsRerun!("poll-1")).resolves.toBe("poll-1");
+    await expect(desk.pollsAnnounce!(false)).resolves.toBe(false);
+    await expect(desk.pollsShowGraph!(false)).resolves.toBe(false);
+    await expect(desk.pollsGraphStyle!("pie")).resolves.toBe("pie");
+    expect(pollsStart).toHaveBeenCalledWith(draft);
+    expect(pollsRerun).toHaveBeenCalledWith("poll-1");
+    expect(pollsAnnounce).toHaveBeenCalledWith(false);
+    expect(pollsShowGraph).toHaveBeenCalledWith(false);
+    expect(pollsGraphStyle).toHaveBeenCalledWith("pie");
   });
 
   it("deletes a reward by its saved title and leaves a blank title when the row is gone", async () => {
