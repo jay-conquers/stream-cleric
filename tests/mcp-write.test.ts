@@ -1038,7 +1038,8 @@ describe("mcp actions authoring", () => {
       .toBe("Cursor wants to save changes to action \"Raid two\" with steps: webhook, sound.");
     const saved = actionsSave.mock.calls[0]?.[0] as Record<string, unknown>[];
     expect(saved[0]).toMatchObject({ id: "raid", name: "Raid two" });
-    expect((saved[0]?.steps as Record<string, unknown>[]).map((step) => step.type)).toEqual(["webhook", "sound"]);
+    const savedSteps = Array.isArray(saved[0]?.steps) ? saved[0].steps as Record<string, unknown>[] : [];
+    expect(savedSteps.map((step) => step.type)).toEqual(["webhook", "sound"]);
     const row = started.audit.recent()[0];
     expect(row?.before).toMatchObject({ id: "raid", name: "Raid", steps: ["webhook", "sound"] });
     expect(row?.after).toMatchObject({ id: "raid", name: "Raid two", steps: ["webhook", "sound"] });
