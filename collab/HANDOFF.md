@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — v0.38.0 released (MCP Phase 1 batches 3–8)
+
+- **Bump 2108433 on main, tag v0.38.0 on the bump commit.** Mirrors the v0.37.5 bump shape exactly (6 files: package.json, package-lock.json, packages/bot/package.json, README.md Linux row, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md). Cut from main @ 8366784, the final Phase 1 tip.
+- **Contents:** MCP Phase 1 batches 3–8 — highlights_marker (#496, PR #514), shield_set (#497, PR #516), speech tools tts_speak + tts_pause/tts_resume (#498, PR #519), the polls suite (#499, PR #521), stream_info_read + category_search (#500, PR #523), and connect UX: copy-config button + bundled stdio shim (#501, PR #525) — plus the #495 confirm-clock test fix (PR #517, tests only). Batches 1–2 already shipped in v0.37.5; the 0.38.0 CHANGELOG entry covers only what is new since then.
+- **Gates on the bump tree:** typecheck x2 clean, lint 0 errors / 135 warnings, full suite 2,518/2,518 (266 files).
+- **Release run 51401664360: all jobs success** (gate, windows, appimage, macos, publish). Release published 2026-12-23T18:11:52Z, target 2108433, not a draft: https://github.com/jay-conquers/stream-cleric/releases/tag/v0.38.0
+- **Artifact-verified:** AppImage sha256 three-way match — local download = SHA256SUMS.txt = GitHub asset digest: 19effb90dd491af7f2c8c6e507bf15a74ac31f226626947b30d75e48b922bf82; `shasum -c` OK for the AppImage. The win exe and mac dmg lines in SHA256SUMS.txt also match their GitHub asset digests.
+- **Flag (per protocol, not deleted):** WIP.md still carries two 2026-12-23 Flash rows (qa/fix-463-blocked-words-resurrect, qa/fix-464b-execstack-path) whose work has merged — they look stale, for their owner to clear.
+- **Next:** MCP Phase 2 is not started by this release; the main chat owns that decision.
+
+---
+
 ## 2026-12-23 — Muse — MCP Phase 1 batch 8: connect UX (#501, PR #525 merged) — PHASE 1 COMPLETE
 
 - **PR #525 merged (d02e316).** Phase 1 batch 8 (umbrella #493). Issue #501 closed by the PR. PR CI all-green on all three platforms.
