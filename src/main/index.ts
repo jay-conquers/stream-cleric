@@ -217,7 +217,7 @@ function startUpdates(runtime: Runtime): void {
     mode,
     live: () => runtime.desktopLiveFlags(),
     auto: () => updateAutoOn(runtime.settings.load().updateCheck),
-    setAuto: (on) => runtime.settings.update({ updateCheck: on }),
+    setAuto: (on) => runtime.settings.update({ updateCheck: on }, { source: "ui" }),
     previousRelease: () => readPreviousReleaseVersion(path.dirname(runtime.settings.file)),
     onChange: (screen) => runtime.broadcast({ type: "app-update", screen }),
     log,
