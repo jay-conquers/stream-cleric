@@ -52,6 +52,7 @@ const VALID_RAW: Record<string, string> = {
   moderate_timeout: `{"messageId":"msg-1","seconds":600}`,
   moderate_ban: `{"messageId":"msg-1"}`,
   moderate_unban: `{"messageId":"msg-1"}`,
+  shield_set: `{"active":true}`,
   stream_update: `{"applyAll":false,"edits":[{"platform":"twitch","title":"New title"}]}`,
   redeem_delete: `{"rewardId":"reward-1"}`,
   command_delete: `{"id":"cmd-1"}`,
@@ -116,6 +117,7 @@ describe("mcp fuzz enumeration sanity", () => {
       "moderate_unban",
       "redeem_delete",
       "redeem_test",
+      "shield_set",
       "sound_timer_test",
       "stream_update",
       "timer_delete",
@@ -150,6 +152,7 @@ describe("extra, case-variant, refused and __proto__ keys", () => {
       ["moderate_unban", `{"messageID":"msg-1"}`],
       ["moderate_timeout", `{"MessageId":"msg-1","seconds":600}`],
       ["moderate_timeout", `{"messageId":"msg-1","Seconds":600}`],
+      ["shield_set", `{"Active":true}`],
       ["stream_update", `{"ApplyAll":false,"edits":[]}`],
       ["stream_update", `{"applyAll":false,"Edits":[]}`],
       ["stream_update", `{"applyAll":false,"edits":[{"Platform":"twitch","title":"Live"}]}`],
@@ -309,6 +312,13 @@ describe("wrong types", () => {
     for (const value of [`"600"`, `1.5`, `true`, `{"x":1}`, `[600]`, `null`, `0`, `-5`, `1209601`]) {
       expectNotOk("moderate_timeout", `{"messageId":"msg-1","seconds":${value}}`);
     }
+  });
+
+  it("refuses a missing, wrong-typed, or extra shield value", () => {
+    for (const raw of [`{}`, `{"active":"true"}`, `{"active":1}`, `{"active":null}`, `{"active":0}`, `{"active":true,"extra":1}`]) {
+      expectRefused("shield_set", raw);
+    }
+    expect(plannedCall("shield_set", `{"active":false}`)).toEqual({ tool: "shield_set", active: false });
   });
 
   it("refuses wrong-typed stream edits, platforms, titles, game ids and tags", () => {

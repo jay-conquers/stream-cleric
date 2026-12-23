@@ -151,6 +151,7 @@ Hidden from `tools/list` until the token's category grant is on. Still confirmed
 | `moderate_timeout` | Moderation | `moderate` with `timeout` and seconds inside `TIMEOUT_LIMIT_SECONDS` |
 | `moderate_ban` | Moderation | `moderate` with `ban` |
 | `moderate_unban` | Moderation | `moderate` with `unban`. YouTube still only lifts a ban this session created. |
+| `shield_set` | Moderation | `Runtime.setShieldMode`, the same entry `app:set-shield-mode` uses. One boolean `active`. The result reports the Shield Mode state Twitch reports after the change. |
 | `stream_update` | Channel | `updateStream` / `updateStreams`. Title, Twitch category, Twitch tags. |
 | `redeem_delete` | Deletes | `deleteReward` |
 | `command_delete` | Deletes | The bot's command delete route |
@@ -241,7 +242,7 @@ The checkbox alone does not reveal guarded tools. Category grants are separate c
 
 | Checkbox | Tools it reveals |
 |---|---|
-| Moderation | `moderate_delete`, `moderate_timeout`, `moderate_ban`, `moderate_unban` |
+| Moderation | `moderate_delete`, `moderate_timeout`, `moderate_ban`, `moderate_unban`, `shield_set` |
 | Channel | `stream_update` |
 | Deletes | `redeem_delete`, `command_delete`, `timer_delete` |
 
@@ -263,7 +264,7 @@ The request handler for a Live or Guarded tool:
 
 The audit ring holds at most 1,000 entries in the config dir, mode `0600`. When the ring is over that, the entries that matter least go first and the oldest of those before the rest: an entry for a `chat_recent` or `events_recent` read, then a record of a call that came to nothing (a plan refusal, a rate limit, a reply to a question nobody was waiting for, or a reply with no question id or no text in it), and only then the oldest entry. A long run of polling or of refused calls never pushes the write records out. Each entry is time, client label, tool name, a short argument summary, result (`ok`, `error`, `denied`, `timed out`), and the confirm field. Chat text in the summary is cut at 80 characters and passed through `scrubPublicText`. User ids are omitted when a login name is enough.
 
-Since #470 an entry also carries what a diagnosis needs. `args` is the complete call `planMcpCall` accepted, and for a reply to an Ask question the complete reply. It is never stored for a refused or rate-limited call, whose arguments validation turned away, and a read has none. `error` is the failure's own message, redacted and scrubbed, up to 2,000 characters. A call that changes state also records `before` and `after`. A delete records the row it removed and `after: null`. `stream_update` records each touched platform's title and category as `live_values_read` shows them, then the per-platform results. A moderation action records the author and the scrubbed message before it. `layout_show` records the layout that was showing. Fire-and-forget tools (`chat_send`, `action_trigger`, `redeem_test`, `sound_timer_test`, `tts_skip`, `alert_skip`, `alert_clear`, `highlights_marker`) record neither field.
+Since #470 an entry also carries what a diagnosis needs. `args` is the complete call `planMcpCall` accepted, and for a reply to an Ask question the complete reply. It is never stored for a refused or rate-limited call, whose arguments validation turned away, and a read has none. `error` is the failure's own message, redacted and scrubbed, up to 2,000 characters. A call that changes state also records `before` and `after`. A delete records the row it removed and `after: null`. `stream_update` records each touched platform's title and category as `live_values_read` shows them, then the per-platform results. A moderation action records the author and the scrubbed message before it. `shield_set` records the Shield Mode state before the change and the state Twitch reported after it. `layout_show` records the layout that was showing. Fire-and-forget tools (`chat_send`, `action_trigger`, `redeem_test`, `sound_timer_test`, `tts_skip`, `alert_skip`, `alert_clear`, `highlights_marker`) record neither field.
 
 Every entry carries a `session` id. Stateless HTTP gives no finer boundary than one token in one app run, so that is what the id means: minted per token per run. Inside an Ask session the MCP session id is used instead.
 
@@ -464,7 +465,7 @@ Phase 1 and later, in `vitest`, no Electron window. The handler is a function th
 - Missing bearer and wrong bearer both return 401 with the same body. The token string and the digest are absent from the logger fixture.
 - A revoked digest returns 401.
 - `tools/list` with a default token contains the Read, Local, and Live names, and contains none of the Guarded names.
-- `tools/list` after the Moderation grant contains the four `moderate_*` tools and still omits `stream_update`.
+- `tools/list` after the Moderation grant contains the four `moderate_*` tools and `shield_set`, and still omits `stream_update`.
 - `live_values_read` returns a fixture map that has been through `scrubPublicText`. A URL in a title is gone.
 - `actions_list` on a fixture rule with a webhook step returns the step kind and not the URL.
 - `chat_send` without the opt-out does not call `postActionChat` until the fake dialog answers Allow. Deny and a 60-second timeout do not call it.
@@ -516,7 +517,7 @@ Accepted 7 December 2026, from the owner's review. These replace the open questi
 | 10 | One checkbox per token, **Act without asking**, plus a **Don't ask for this** box on Moderation, Channel, and Deletes. The big checkbox turns the three finer ones on and also skips Live confirmations. All of them default off. The warning sentence is the one in [The opt-out](#the-opt-out). |
 | 11 | The person at the desk clicks Allow, in an app dialog. The tool call stays open for up to 60 seconds, counted from when its own dialog is on screen. The model is not given an elicitation it can answer. |
 | 12 | A token stores a label, the SHA-256 digest, category grants, and opt-out flags. The secret is shown once and is not written to disk. Compare with `timingSafeEqual` on the digests. |
-| 13 | The audit log records writes, confirmation outcomes, rate-limit refusals, and (#470) each successful `chat_recent` and `events_recent` read, the two reads that show what people typed. Ring of 1,000. Chat text in the summary is cut at 80 characters and scrubbed. The client label is stored. The secret is not. An entry also keeps the accepted call, the failure's message, the session id, and the state before and after a change. An argument that validation refused is never stored. |
+| 13 | The audit log records writes, confirmation outcomes, rate-limit refusals, and (#470) each successful `chat_recent` and `events_recent` read, the two reads that show what people typed. Ring of 1,000. Chat text in the summary is cut at 80 characters and scrubbed. The client label is stored. The secret is not. An entry also keeps the accepted call, the failure's message, the session id, and the state before and after a change. A Shield Mode change records the state before and the state Twitch reports after. An argument that validation refused is never stored. |
 | 14 | Rate limits are 60 reads, 20 local, 8 live, and 4 guarded calls per token per minute, plus the bot's own chat limiter. One guarded call at a time per token. |
 | 15 | Resources stay pull-only. Ask questions are not a resource. They are a notification on an Ask session, plus `ask_pending` for a client that polls. No second socket and no second events protocol. |
 | 16 | The master switch, Generate, show-once, and Revoke ship in phase 1, because otherwise nobody can call the read tools. Category grants, the opt-out, the warning, and the audit viewer ship in phase 3. |

@@ -33,6 +33,8 @@ function harness(patch: Partial<AssistantDeskDeps> = {}) {
     testRedeem: async () => undefined,
     triggerAction: async (ruleId) => ruleId,
     moderate: async () => undefined,
+    shieldMode: () => null,
+    setShieldMode: async () => undefined,
     updateStreams: async () => ({ ok: true }),
     deleteReward: async () => undefined,
     deleteCommand: async () => undefined,
@@ -95,6 +97,21 @@ describe("assistant desk", () => {
     });
     await desk.chatSend!("hello", ["twitch", "rumble", "kick"]);
     expect(sent).toEqual([{ text: "hello", platforms: ["twitch", "kick"] }]);
+  });
+
+  it("reads and writes Shield Mode through the runtime entry the app's own switch uses", async () => {
+    const shield = { active: false, moderatorName: "", lastActivatedAt: null as number | null };
+    const setShieldMode = vi.fn(async (active: boolean) => {
+      shield.active = active;
+      shield.moderatorName = active ? "Cool Mod" : shield.moderatorName;
+      shield.lastActivatedAt = active ? 1_000 : shield.lastActivatedAt;
+    });
+    const desk = harness({ shieldMode: () => ({ ...shield }), setShieldMode });
+
+    expect(desk.shieldMode!()).toEqual({ active: false, moderatorName: "", lastActivatedAt: null });
+    await expect(desk.shieldSet!(true)).resolves.toEqual({ active: true, moderatorName: "Cool Mod", lastActivatedAt: 1_000 });
+    expect(setShieldMode).toHaveBeenCalledWith(true);
+    expect(desk.shieldMode!()).toEqual({ active: true, moderatorName: "Cool Mod", lastActivatedAt: 1_000 });
   });
 
   it("deletes a reward by its saved title and leaves a blank title when the row is gone", async () => {

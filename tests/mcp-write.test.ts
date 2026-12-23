@@ -205,6 +205,54 @@ describe("mcp writes", () => {
     expectPrivateMode(started.audit.file, 0o600);
   });
 
+  it("turns Shield Mode on only after Allow, with the exact boolean, and reports the state Twitch left", async () => {
+    let shield = { active: false, moderatorName: "", lastActivatedAt: null as number | null };
+    const shieldSet = vi.fn(async (active: boolean) => {
+      shield = active
+        ? { active: true, moderatorName: "Cool Mod", lastActivatedAt: Date.UTC(2026, 11, 23, 12, 0, 0) }
+        : { active: false, moderatorName: shield.moderatorName, lastActivatedAt: shield.lastActivatedAt };
+      return shield;
+    });
+    let answer: "allow" | "deny" = "deny";
+    const confirm = vi.fn<McpConfirmer>(async () => answer);
+    const started = await start({ read: desk({ shieldMode: async () => shield, shieldSet }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { moderation: true });
+
+    const denied = await raw(started.port, started.token, "tools/call", {
+      name: "shield_set",
+      arguments: { active: true },
+    });
+    expect(toolText(denied.body)).toBe("denied");
+    expect(shieldSet).not.toHaveBeenCalled();
+    expect(shield.active).toBe(false);
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "shield_set", result: "denied", confirm: "denied" });
+
+    answer = "allow";
+    const allowed = await raw(started.port, started.token, "tools/call", {
+      name: "shield_set",
+      arguments: { active: true },
+    });
+    const text = toolText(allowed.body);
+    expect(text).toContain("\"ok\":true");
+    expect(text).toContain("\"active\":true");
+    expect(text).toContain("\"moderatorName\":\"Cool Mod\"");
+    expect(text).toContain("\"lastActivatedAt\":1798027200000");
+    expect(text).not.toContain("/tmp");
+    expect(shieldSet).toHaveBeenCalledTimes(1);
+    expect(shieldSet).toHaveBeenCalledWith(true);
+    expect(confirm.mock.calls[1]?.[0].sentence)
+      .toBe("Cursor wants to turn Shield Mode on, so chat switches to your stricter Shield rules right away.");
+
+    const refused = await raw(started.port, started.token, "tools/call", {
+      name: "shield_set",
+      arguments: { active: false, extra: true },
+    });
+    expect(toolText(refused.body)).toBe("That call is refused.");
+    expect(shieldSet).toHaveBeenCalledTimes(1);
+    expect(shield.active).toBe(true);
+  });
+
   it("lists guarded tools only after the category grant and refuses the fifth guarded call", async () => {
     const moderate = vi.fn(async () => undefined);
     const started = await start({
@@ -214,6 +262,7 @@ describe("mcp writes", () => {
     const id = started.store.state().tokens[0]?.id ?? "";
     const before = await raw(started.port, started.token, "tools/list");
     expect(toolNames(before.body)).not.toContain("moderate_ban");
+    expect(toolNames(before.body)).not.toContain("shield_set");
     expect(toolNames(before.body)).not.toContain("stream_update");
     await started.store.setOptOut(id, { actWithoutAsking: true });
     const opted = await raw(started.port, started.token, "tools/list");
@@ -223,7 +272,7 @@ describe("mcp writes", () => {
     await started.store.setOptOut(id, { moderation: true });
     const after = await raw(started.port, started.token, "tools/list");
     const names = toolNames(after.body);
-    expect(names).toEqual(expect.arrayContaining(["moderate_delete", "moderate_timeout", "moderate_ban", "moderate_unban"]));
+    expect(names).toEqual(expect.arrayContaining(["moderate_delete", "moderate_timeout", "moderate_ban", "moderate_unban", "shield_set"]));
     expect(names).not.toContain("stream_update");
     for (let i = 0; i < 4; i += 1) {
       const response = await raw(started.port, started.token, "tools/call", {
