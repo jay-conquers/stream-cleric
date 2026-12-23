@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| Muse (wave coordinator; OpenCode Flash) | fix/459-460-reconnect-and-highlights-notice | src/main/youtube/desk.ts, src/shared/kick/*, src/main/account-desk-service.ts, src/renderer/App.tsx, src/renderer/components/SettingsView.tsx, src/renderer/components/StreamInfoView.tsx, src/renderer/components/HighlightsView.tsx, src/shared/highlights*.ts, tests | #459 cancel-and-restart for YouTube/Kick logins; #460 Highlights OBS-disconnected notice | 2026-12-22 |
