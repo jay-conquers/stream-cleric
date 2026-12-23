@@ -12,6 +12,13 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — v0.37.4 released (QA-pass fixes #462/#463/#464, PRs #466–#469)
+
+- **Bump a6215d9 on main (parent 4cc3074), tag v0.37.4.** Release workflow run 51287234954: gate, windows, macos, appimage, publish all success. Published 2026-12-23T08:36:33Z on target a6215d9, not draft/prerelease.
+- **Carries:** PR #466 (#462 — the Character voices fp16 Precision choice now actually saves; the TTS save sanitizer carries the key, and a regression test now enumerates every sendable settings key), PR #467 (#463 — blocked words have a single owner store; a word cleared in Chat → Safety no longer resurrects after an unrelated Speech save), PRs #468 + #469 (#464 — Highlights transcription env: PyAV repinned 19.1.0 → 12.3.0, the installed.json marker gained a pyav staleness check so existing installs re-provision on next use, the ctranslate2 execstack is repaired at provisioning and its libraries are found under the provisioned Python tree, and transcription errors surface the real cause instead of blaming the connection).
+- **Artifact verification (all passed):** all six assets present (AppImage, win-x64 exe, mac-arm64 dmg, latest.yml, latest-linux.yml, SHA256SUMS.txt); AppImage sha256 88081c667065dcf91a41aa8d5a98ee025cf022fb2a2051ec5e58d5c3377a5fd7 = SHA256SUMS.txt = GitHub digest; latest-linux.yml reads version 0.37.4; the extracted AppImage's asar contains the av-12.3.0 wheel pins for all three platforms, zero av-19 references, the execstack module, the marker.pyav staleness check, and whisper_errors.py's error taxonomy; asar package.json reads 0.37.4.
+- Jay's installed copy updates in-app; his Wednesday test pass runs on this build. PR #458 (README) untouched — still Jay's merge.
+
 ## 2026-12-22 — Muse — Reconnect recovery (#459) + Highlights OBS notice (#460), PR #461 merged; v0.37.3
 
 - **PR #461 merged (e69eca1).** Same-day fix release for the two defects Jay found live on v0.37.2; ships as **v0.37.3** so his Dec 23 screenshot pass runs on the fixed UI.
