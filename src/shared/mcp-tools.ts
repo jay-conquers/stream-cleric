@@ -249,12 +249,13 @@ export function redactChat(input: unknown): McpChatLine[] {
 }
 
 /**
- * One chat line as chat_recent shows it. null for a desk-only line or a row
- * that is not an object. The audit reads a moderation target's line through this.
+ * One chat line as chat_recent shows it. null for a desk-only or deleted line,
+ * or a row that is not an object. The audit reads a moderation target's line
+ * through this.
  */
 export function redactChatLine(input: unknown): McpChatLine | null {
   const row = jsonObject(input);
-  if (!row || row.deskOnly === true) return null;
+  if (!row || row.deskOnly === true || row.deleted === true) return null;
   return {
     id: text(row.id, 180),
     platform: text(row.platform, 20),

@@ -3,6 +3,7 @@ import { Logger } from "../src/main/logger";
 import { McpService } from "../src/main/mcp-service";
 import type { McpReadDesk } from "../src/main/mcp-server";
 import { OverlayServer } from "../src/main/server";
+import { redactChat } from "../src/shared/mcp-tools";
 import type { ChatMessage } from "../src/shared/types";
 import { tempDir } from "./helpers/tmp";
 
@@ -128,10 +129,11 @@ describe("GET /api/chat/recent token gate", () => {
     }]);
   });
 
-  it("caps the redacted response at the 50 newest lines and omits desk-only lines", async () => {
+  it("caps the redacted response at the 50 newest lines and omits desk-only and deleted lines", async () => {
     const messages = [
       ...Array.from({ length: 60 }, (_, index) => message(index)),
       message(999, { deskOnly: true, plainText: "desk only line", segments: [{ type: "text", text: "desk only line" }] }),
+      message(998, { deleted: true, plainText: "deleted line", segments: [{ type: "text", text: "deleted line" }] }),
     ];
     const { service, port } = await startWithService(messages);
     const created = await service.generate("Cursor");
@@ -139,6 +141,7 @@ describe("GET /api/chat/recent token gate", () => {
     const res = await recent(port, created.secret);
     expect(res.status).toBe(200);
     expect(res.text).not.toContain("desk only line");
+    expect(res.text).not.toContain("deleted line");
     const lines = res.body.messages as { id: string; platform: string; displayName: string; text: string; timestamp: number }[];
     expect(lines).toHaveLength(50);
     expect(lines[0]?.id).toBe("m59");
@@ -146,5 +149,22 @@ describe("GET /api/chat/recent token gate", () => {
     for (const line of lines) {
       expect(Object.keys(line).sort()).toEqual(["displayName", "id", "platform", "text", "timestamp"]);
     }
+  });
+});
+
+describe("redactChat deleted lines", () => {
+  it("produces no line for a deleted row", () => {
+    const lines = redactChat([
+      { id: "m1", platform: "twitch", displayName: "Ace", plainText: "normal line", timestamp: 1_700_000_000_001 },
+      { id: "m2", platform: "twitch", displayName: "Ace", plainText: "deleted line", timestamp: 1_700_000_000_002, deleted: true },
+    ]);
+    expect(lines).toEqual([{
+      id: "m1",
+      platform: "twitch",
+      displayName: "Ace",
+      text: "normal line",
+      timestamp: 1_700_000_000_001,
+    }]);
+    expect(JSON.stringify(lines)).not.toContain("deleted line");
   });
 });
