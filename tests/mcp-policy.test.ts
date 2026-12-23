@@ -31,11 +31,23 @@ function onlyCategory<F extends object>(flags: F, key: McpCategoryKey, value: bo
 }
 
 describe("mcp call policy", () => {
-  it("names the assistant, the person, and the timeout", () => {
+  it("names the assistant, the person, the timeout, and the Shield Mode change", () => {
     const planned = planMcpCall("moderate_timeout", { messageId: "msg-1", seconds: 600 });
     expect(planned.ok).toBe(true);
     if (!planned.ok) return;
     expect(confirmSentence("Cursor", planned.call, "@someone")).toBe("Cursor wants to time out @someone for 10 minutes.");
+    const on = planMcpCall("shield_set", { active: true });
+    expect(on.ok).toBe(true);
+    if (on.ok) {
+      expect(confirmSentence("Cursor", on.call))
+        .toBe("Cursor wants to turn Shield Mode on, so chat switches to your stricter Shield rules right away.");
+    }
+    const off = planMcpCall("shield_set", { active: false });
+    expect(off.ok).toBe(true);
+    if (off.ok) {
+      expect(confirmSentence("Cursor", off.call))
+        .toBe("Cursor wants to turn Shield Mode off, so chat goes back to your usual rules.");
+    }
   });
 
   it("names the resolved rule, redeem, command, timer, and sound timer", () => {
@@ -189,6 +201,18 @@ describe("mcp call policy", () => {
     expect(confirmationSkipped(defaultMcpOptOut(), "highlights_marker")).toBe(false);
   });
 
+  it("plans an on or off shield change and refuses every other shape", () => {
+    expect(planMcpCall("shield_set", { active: true })).toEqual({ ok: true, call: { tool: "shield_set", active: true } });
+    expect(planMcpCall("shield_set", { active: false })).toEqual({ ok: true, call: { tool: "shield_set", active: false } });
+    for (const args of [undefined, {}, { active: "true" }, { active: 1 }, { active: null }, { active: true, extra: true }]) {
+      const planned = planMcpCall("shield_set", args);
+      expect(planned.ok).toBe(false);
+      if (!planned.ok) expect(planned.refused).toBe(true);
+    }
+    expect(rateBucket("shield_set")).toBe("guarded");
+    expect(toolCategory("shield_set")).toBe("moderation");
+  });
+
   it("keeps guarded tools hidden until that category is on, and the opt-out does not reveal them", () => {
     const grants = defaultMcpGrants();
     expect(visibleToolNames(grants)).not.toContain("moderate_ban");
@@ -201,6 +225,7 @@ describe("mcp call policy", () => {
       "moderate_timeout",
       "moderate_ban",
       "moderate_unban",
+      "shield_set",
     ]));
     expect(visibleToolNames({ ...grants, moderation: true })).not.toContain("stream_update");
     expect(visibleToolNames({ ...grants, ask: true })).not.toContain("moderate_ban");
@@ -261,7 +286,7 @@ describe("mcp call policy", () => {
     expect(placed).toEqual([...GUARDED_TOOL_NAMES]);
     for (const name of GUARDED_TOOL_NAMES) expect(MCP_CATEGORIES.map(({ key }) => key)).toContain(toolCategory(name));
     expect(MCP_CATEGORIES.map(({ key }) => [key, guardedIn(key)])).toEqual([
-      ["moderation", ["moderate_delete", "moderate_timeout", "moderate_ban", "moderate_unban"]],
+      ["moderation", ["moderate_delete", "moderate_timeout", "moderate_ban", "moderate_unban", "shield_set"]],
       ["channel", ["stream_update"]],
       ["deletes", ["redeem_delete", "command_delete", "timer_delete"]],
       // No tool has shipped in these yet. A tool filed under one of them is covered by the two tests above with no change here.

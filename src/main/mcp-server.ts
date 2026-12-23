@@ -20,6 +20,7 @@ import {
   redactLayouts,
   redactLiveValues,
   redactRedeems,
+  redactShield,
   redactSoundTimers,
   redactStatus,
   redactTts,
@@ -107,6 +108,13 @@ export interface McpReadDesk {
   redeemTest?(rewardId: string): Promise<unknown>;
   actionTrigger?(ruleId: string): Promise<unknown>;
   moderate?(command: { action: string; messageId: string; seconds?: number }): Promise<unknown>;
+  /** The last-known Shield Mode state, the same three fields the app shows. */
+  shieldMode?(): unknown;
+  /**
+   * Turn Shield Mode on or off through the same runtime entry the app's own
+   * switch uses, then report the state Twitch left behind.
+   */
+  shieldSet?(active: boolean): Promise<unknown>;
   streamUpdate?(request: unknown): Promise<unknown>;
   redeemDelete?(rewardId: string): Promise<unknown>;
   commandDelete?(id: string): Promise<unknown>;
@@ -157,6 +165,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   moderate_timeout: "Time out the author of one chat message.",
   moderate_ban: "Ban the author of one chat message.",
   moderate_unban: "Unban the author of one chat message. YouTube only lifts a ban this session created.",
+  shield_set: "Turn Twitch Shield Mode on or off. Turning it on switches chat to your stricter Shield rules right away; turning it off returns chat to your usual rules.",
   stream_update: "Update the stream title, Twitch category, or Twitch tags.",
   redeem_delete: "Delete a channel redeem.",
   command_delete: "Delete a saved bot command.",
@@ -676,6 +685,8 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
       case "moderate_ban":
       case "moderate_unban":
         return { author: await messageTarget(desk, call), message: await chatLine(desk, call.messageId) };
+      case "shield_set":
+        return redactShield(desk.shieldMode ? await desk.shieldMode() : null);
       case "layout_show":
         return { showingId: redactLayouts(await desk.layouts()).showingId };
       default:
@@ -735,6 +746,8 @@ function resultingState(call: McpCall, value: unknown): McpAuditAfter | null | u
       return { banned: true };
     case "moderate_unban":
       return { banned: false };
+    case "shield_set":
+      return redactShield(value);
     case "stream_update":
       return { results: streamResults(value) };
     case "layout_show":
@@ -778,6 +791,8 @@ async function dispatch(desk: McpReadDesk, call: McpCall): Promise<unknown> {
       return must(desk.moderate, "That message is no longer in the chat.")({ action: "unban", messageId: call.messageId });
     case "moderate_timeout":
       return must(desk.moderate, "That message is no longer in the chat.")({ action: "timeout", messageId: call.messageId, seconds: call.seconds });
+    case "shield_set":
+      return must(desk.shieldSet, "Shield Mode is not available.")(call.active);
     case "stream_update":
       return must(desk.streamUpdate, "Could not update the stream.")(call.request);
     case "redeem_delete":
@@ -817,6 +832,10 @@ function publicResult(call: McpCall, value: unknown): unknown {
   }
   if (call.tool === "action_trigger") {
     return { note: scrubPublicText(typeof value === "string" ? value : "", 160) };
+  }
+  if (call.tool === "shield_set") {
+    const shield = redactShield(value);
+    return shield ? { ok: true, ...shield } : { ok: true };
   }
   return { ok: true };
 }

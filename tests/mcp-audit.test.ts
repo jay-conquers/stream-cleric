@@ -1025,6 +1025,47 @@ describe("mcp audit before and after", () => {
     expect(fs.readFileSync(started.audit.file, "utf8")).not.toContain("/tmp/layout.json");
   });
 
+  it("records the Shield Mode state before and after a change, and never lets a failed prior read fail the call", async () => {
+    let shield = { active: false, moderatorName: "", lastActivatedAt: null as number | null };
+    const shieldSet = vi.fn(async (active: boolean) => {
+      shield = active
+        ? { active: true, moderatorName: "Cool Mod", lastActivatedAt: Date.UTC(2026, 11, 23, 12, 0, 0) }
+        : { active: false, moderatorName: shield.moderatorName, lastActivatedAt: shield.lastActivatedAt };
+      return shield;
+    });
+    const started = await start({
+      read: desk({ shieldMode: async () => shield, shieldSet }),
+      confirm: async () => "allow",
+    });
+    await unlock(started.store);
+    expect(await callTool(started, "shield_set", { active: true })).toContain("\"active\":true");
+
+    expect(started.audit.recent()[0]).toMatchObject({
+      tool: "shield_set",
+      result: "ok",
+      confirm: "skipped",
+      args: { tool: "shield_set", active: true },
+      before: { active: false, moderatorName: "", lastActivatedAt: null },
+      after: { active: true, moderatorName: "Cool Mod", lastActivatedAt: Date.UTC(2026, 11, 23, 12, 0, 0) },
+    });
+    expect(shieldSet).toHaveBeenCalledWith(true);
+    expect(fs.readFileSync(started.audit.file, "utf8")).not.toContain(started.tokens[0] ?? "");
+
+    const after = { active: true, moderatorName: "Cool Mod", lastActivatedAt: 1_000 };
+    const failingRead = await start({
+      read: desk({
+        shieldMode: async () => {
+          throw new Error("Shield Mode status has not loaded yet.");
+        },
+        shieldSet: async () => after,
+      }),
+      confirm: async () => "allow",
+    });
+    await unlock(failingRead.store);
+    expect(await callTool(failingRead, "shield_set", { active: true })).toContain("\"active\":true");
+    expect(failingRead.audit.recent()[0]).toMatchObject({ tool: "shield_set", result: "ok", before: null, after });
+  });
+
   it("records neither before nor after for a fire-and-forget tool", async () => {
     const methods = {
       chatSend: vi.fn(async () => ({ results: [{ platform: "twitch", posted: true, reason: "" }] })),
