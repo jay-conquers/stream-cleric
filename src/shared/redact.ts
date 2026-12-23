@@ -35,10 +35,10 @@ const CIRCULAR = "[circular]";
  * `token`, `secret`, `device` + `code`, `oauth`, and `bearer` cover the first;
  * `token`, `secret`, and `authorization` cover the second. The rest are other
  * usual spellings of the same kinds of value, which a settings slice or a bot
- * record may use instead: password (the OBS one included), passwd, API key,
- * private key, cookie, credential, and session, since a session id is itself
- * a bearer secret. A plain `key` is left off: it names as many harmless things
- * as secrets.
+ * record may use instead: password (the OBS one included), passwd, pwd,
+ * API key, private key, cookie, credential, and session, since a session id
+ * is itself a bearer secret. A plain `key` is left off: it names as many
+ * harmless things as secrets.
  */
 const SECRET_KEY =
   /token|secret|oauth|bearer|device[-_ ]?code|authorization|pass(?:word|wd)|pwd|api[-_ ]?key|private[-_ ]?key|cookie|credential|session/i;
