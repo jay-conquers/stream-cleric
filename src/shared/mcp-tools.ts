@@ -20,6 +20,8 @@ import {
 export const READ_TOOL_NAMES = [
   "status_read",
   "live_values_read",
+  "stream_info_read",
+  "category_search",
   "events_recent",
   "chat_recent",
   "layouts_list",
@@ -73,6 +75,13 @@ export const ASK_TOOL_NAMES = ["ask_pending", "ask_reply"] as const;
 
 export type ReadToolName = (typeof READ_TOOL_NAMES)[number];
 
+/** Longest category search query the planner accepts. Kick's own search path stops at 100 characters. */
+export const MCP_CATEGORY_QUERY_MAX = 100;
+/** Twitch's own limits: ten tags, each up to 25 letters and numbers. */
+export const MCP_STREAM_TAG_MAX = 25;
+const MCP_STREAM_TAGS_MAX = 10;
+const MCP_CATEGORY_ROWS_MAX = 8;
+
 /**
  * The read tools the audit records: each one shows what people typed. This
  * list is the one place that decides it. The server records a read whose tool
@@ -114,6 +123,8 @@ export const MCP_RESOURCES: readonly McpResourceSpec[] = [
 const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   status_read: "Logged-in platforms, live flags, whether OBS is connected, and whether the bot is in-process or remote.",
   live_values_read: "The scrubbed live-value map. Absent keys stay absent.",
+  stream_info_read: "Per-platform title and category as live_values_read shows them, plus the current Twitch tags. Scrubbed. A value the desk does not know stays null.",
+  category_search: "Search Twitch or Kick game categories and return ids and titles only, so a stream_update picks a real game id. An empty result is an empty list.",
   events_recent: "Newest scrubbed stream-event and alert frames, capped at 50.",
   chat_recent: "Newest chat lines the desk shows, capped at 50. Desk-only lines are omitted.",
   layouts_list: "Saved overlay layouts, which one is showing, and which OBS scene names map to which layout.",
@@ -373,6 +384,100 @@ export function redactLiveValues(input: unknown): Partial<Record<LiveValueKey, s
     out[key] = scrubPublicText(value, 500);
   }
   return out;
+}
+
+/** One platform's stream state, as stream_info_read shows it. null means the desk did not know it. */
+export interface McpStreamPlatformInfo {
+  title: string | null;
+  category: string | null;
+  /** Twitch only. null means the desk has not read the channel yet, [] means it has and there are none. */
+  tags: string[] | null;
+}
+
+/** The per-platform map stream_info_read returns. The same platforms status_read and stream_update use. */
+export interface McpStreamInfo {
+  platforms: {
+    twitch: McpStreamPlatformInfo;
+    youtube: McpStreamPlatformInfo;
+    kick: McpStreamPlatformInfo;
+  };
+}
+
+/**
+ * The tool-shaped read of the stream form's own state. Title and category come
+ * from the live-value map, under the same scrub and cap live_values_read uses,
+ * so the two reads cannot disagree. Tags come from the same Twitch channel
+ * read the Stream Info page already has; other platforms ignore tags. A desk
+ * with no channel read yet answers tags: null, not an invented empty list.
+ */
+export function redactStreamInfo(input: unknown): McpStreamInfo {
+  const row = jsonObject(input);
+  const values = redactLiveValues(row?.values ?? row);
+  const tags = streamTags(row?.tags);
+  return {
+    platforms: {
+      twitch: streamPlatformInfo("twitch", values, tags),
+      youtube: streamPlatformInfo("youtube", values, null),
+      kick: streamPlatformInfo("kick", values, null),
+    },
+  };
+}
+
+function streamPlatformInfo(
+  platform: "twitch" | "youtube" | "kick",
+  values: Partial<Record<LiveValueKey, string>>,
+  tags: string[] | null,
+): McpStreamPlatformInfo {
+  return {
+    title: values[`${platform}.title`] ?? null,
+    category: values[`${platform}.game`] ?? null,
+    tags,
+  };
+}
+
+/** The current tags, scrubbed and capped the way stream_update caps them. null when the desk did not say. */
+function streamTags(input: unknown): string[] | null {
+  if (!Array.isArray(input)) return null;
+  const tags: string[] = [];
+  for (const item of input) {
+    if (typeof item !== "string") continue;
+    const tag = scrubPublicText(text(item, MCP_STREAM_TAG_MAX), MCP_STREAM_TAG_MAX);
+    if (tag && !tags.includes(tag)) tags.push(tag);
+    if (tags.length === MCP_STREAM_TAGS_MAX) break;
+  }
+  return tags;
+}
+
+/** One category search hit, as category_search shows it: the id stream_update needs and the title to show. */
+export interface McpCategoryRow {
+  id: string;
+  name: string;
+}
+
+/**
+ * The category search results, ids and titles only. Artwork URLs are dropped,
+ * and a title is scrubbed the way every other public text is. A row without a
+ * usable id or title is not a category stream_update could pick, so it is left
+ * out. An empty or unusable result is the normal empty list.
+ */
+export function redactCategorySearch(input: unknown): McpCategoryRow[] {
+  return arrayOf(input)
+    .flatMap((item) => {
+      const row = jsonObject(item);
+      if (!row) return [];
+      const id = categoryId(row.id);
+      const name = scrubPublicText(text(row.name, 80), 80);
+      if (!id || !name) return [];
+      return [{ id, name }];
+    })
+    .slice(0, MCP_CATEGORY_ROWS_MAX);
+}
+
+/** A game/category id both platforms use: a short run of letters, numbers, dash, or underscore. */
+function categoryId(input: unknown): string {
+  if (typeof input !== "string") return "";
+  const id = input.trim();
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id) ? id : "";
 }
 
 /** Chronological frames in, newest first, capped. The frames are already the public ones. */

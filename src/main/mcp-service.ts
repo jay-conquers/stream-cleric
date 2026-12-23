@@ -100,6 +100,8 @@ function boundDesk(read: () => McpReadDesk): McpReadDesk {
   return {
     status: () => read().status(),
     liveValues: () => read().liveValues(),
+    streamInfo: () => forward(read().streamInfo),
+    searchCategories: (query, platform) => forward(read().searchCategories, query, platform),
     events: () => read().events(),
     chat: () => read().chat(),
     layouts: () => read().layouts(),

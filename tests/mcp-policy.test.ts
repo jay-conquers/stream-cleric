@@ -6,6 +6,7 @@ import {
   categorySkipped,
   confirmSentence,
   confirmationSkipped,
+  planCategorySearch,
   planMcpCall,
   rateBucket,
   toolCategory,
@@ -31,6 +32,34 @@ function onlyCategory<F extends object>(flags: F, key: McpCategoryKey, value: bo
 }
 
 describe("mcp call policy", () => {
+  it("plans a category search: query required and scrubbed, platform twitch or kick, no extra keys", () => {
+    expect(planCategorySearch({ query: "Cozy games" })).toEqual({
+      ok: true,
+      call: { tool: "category_search", query: "Cozy games", platform: "twitch" },
+    });
+    expect(planCategorySearch({ query: "Cozy", platform: "kick" })).toEqual({
+      ok: true,
+      call: { tool: "category_search", query: "Cozy", platform: "kick" },
+    });
+    expect(planCategorySearch({ query: "  Cozy  " })).toEqual({
+      ok: true,
+      call: { tool: "category_search", query: "Cozy", platform: "twitch" },
+    });
+    const scrubbed = planCategorySearch({ query: "Cozy https://evil.example/x" });
+    expect(scrubbed.ok && scrubbed.call.query).toBe("Cozy");
+    const long = planCategorySearch({ query: "a".repeat(200) });
+    expect(long.ok && long.call.query.length).toBe(100);
+
+    for (const args of [{}, { query: "" }, { query: "   " }, { query: 7 }, { query: "/home/user/game" }, null, "text"]) {
+      expect(planCategorySearch(args).ok, JSON.stringify(args)).toBe(false);
+    }
+    for (const platform of ["youtube", "Twitch", "", 1]) {
+      expect(planCategorySearch({ query: "Cozy", platform }).ok, String(platform)).toBe(false);
+    }
+    expect(planCategorySearch({ query: "Cozy", extra: true })).toMatchObject({ ok: false, refused: true });
+    expect(planCategorySearch({ query: "Cozy", platform: "kick", query2: "x" })).toMatchObject({ ok: false, refused: true });
+  });
+
   it("names the assistant, the person, the timeout, and the Shield Mode change", () => {
     const planned = planMcpCall("moderate_timeout", { messageId: "msg-1", seconds: 600 });
     expect(planned.ok).toBe(true);

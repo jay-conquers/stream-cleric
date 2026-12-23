@@ -16,6 +16,7 @@ import {
   redactBotTimer,
   redactChat,
   redactChatLine,
+  redactCategorySearch,
   redactEvents,
   redactLayouts,
   redactLiveValues,
@@ -24,6 +25,7 @@ import {
   redactShield,
   redactSoundTimers,
   redactStatus,
+  redactStreamInfo,
   redactTts,
   readToolDescription,
   findSavedVoice,
@@ -35,6 +37,7 @@ import {
   type McpBotCommandRow,
   type McpBotTimerRow,
   type AuditedReadToolName,
+  type McpCategoryRow,
   type McpChatLine,
   type ReadToolName,
 } from "../shared/mcp-tools";
@@ -46,6 +49,7 @@ import {
   MCP_CONFIRM_MS,
   namedAssistant,
   planMcpCall,
+  planCategorySearch,
   rateBucket,
   toolClass,
   toolGranted,
@@ -90,6 +94,14 @@ export type McpConfirmer = (prompt: McpConfirmPrompt) => Promise<"allow" | "deny
 export interface McpReadDesk {
   status(): unknown | Promise<unknown>;
   liveValues(): unknown | Promise<unknown>;
+  /**
+   * The stream form's own read: the live-value map plus the current Twitch
+   * tags. Absent when the desk cannot offer it; stream_info_read then fails
+   * like any other read with no desk method.
+   */
+  streamInfo?(): unknown;
+  /** The same category search the Stream Info page uses. Empty is an empty list, not an error. */
+  searchCategories?(query: string, platform: "twitch" | "kick"): unknown;
   events(): unknown | Promise<unknown>;
   chat(): unknown | Promise<unknown>;
   layouts(): unknown | Promise<unknown>;
@@ -162,9 +174,12 @@ interface McpRequestContext {
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
-const READERS: Record<Exclude<ReadToolName, "audit_recent">, (desk: McpReadDesk) => Promise<unknown>> = {
+type DeskReadToolName = Exclude<ReadToolName, "audit_recent" | "category_search">;
+
+const READERS: Record<DeskReadToolName, (desk: McpReadDesk) => Promise<unknown>> = {
   status_read: async (desk) => redactStatus(await desk.status()),
   live_values_read: async (desk) => redactLiveValues(await desk.liveValues()),
+  stream_info_read: async (desk) => redactStreamInfo(await streamInfoRead(desk)),
   events_recent: async (desk) => redactEvents(await desk.events()),
   chat_recent: async (desk) => redactChat(await desk.chat()),
   layouts_list: async (desk) => redactLayouts(await desk.layouts()),
@@ -412,6 +427,18 @@ function buildServer(desk: McpReadDesk, version: string, board: AskBoard, grants
       registerAskTool(server, board, name);
       continue;
     }
+    if (name === "category_search") {
+      server.registerTool(
+        name,
+        { description: readToolDescription(name), inputSchema: anyArgs },
+        async (args) => {
+          const planned = planCategorySearch(args ?? {});
+          if (!planned.ok) return fail(planned.message);
+          return toolResult(readCategorySearch(desk, planned.call));
+        },
+      );
+      continue;
+    }
     if ((READ_TOOL_NAMES as readonly string[]).includes(name)) {
       server.registerTool(
         name,
@@ -528,9 +555,22 @@ async function recordIncompleteReply(ctx: McpRequestContext | undefined): Promis
 
 async function readTool(desk: McpReadDesk, name: ReadToolName): Promise<unknown> {
   if (name === "audit_recent") return requestContext.getStore()?.audit?.recent() ?? [];
+  if (name === "category_search") throw new Error("That tool takes arguments.");
   const value = await READERS[name](desk);
   await recordSensitiveRead(name, value);
   return value;
+}
+
+/** The stream form's read, or a clean failure when this desk does not offer it. */
+async function streamInfoRead(desk: McpReadDesk): Promise<unknown> {
+  if (!desk.streamInfo) throw new Error("Stream info is not available.");
+  return desk.streamInfo();
+}
+
+/** The category search, through the same desk entry the Stream Info page uses. An empty result is [] here, never an error. */
+async function readCategorySearch(desk: McpReadDesk, call: { query: string; platform: "twitch" | "kick" }): Promise<McpCategoryRow[]> {
+  if (!desk.searchCategories) throw new Error("Category search is not available.");
+  return redactCategorySearch(await desk.searchCategories(call.query, call.platform));
 }
 
 /**
