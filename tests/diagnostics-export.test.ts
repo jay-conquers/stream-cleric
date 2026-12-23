@@ -313,10 +313,16 @@ describe("diagnostics export", () => {
     expect((bundle.manifest as Record<string, unknown>).relay).toBe("not local");
   });
 
-  it("finds the relay log at RELAY_LOG_FILE, then the config dir, and reports none when absent", () => {
+  it("finds the relay log at RELAY_LOG_FILE, then the config dir, then the working dir, and reports none when absent", () => {
     const dir = tempDir("cleric-diagnostics-relay-");
+    const elsewhere = tempDir("cleric-diagnostics-relay-cwd-");
+    const cwd = process.cwd();
     const previous = process.env.RELAY_LOG_FILE;
     try {
+      // The relay package's own default is ./relay.log, so the working dir is
+      // the last candidate. Stand somewhere empty so this test is not at the
+      // mercy of another suite's relay file.
+      process.chdir(elsewhere);
       delete process.env.RELAY_LOG_FILE;
       expect(findRelayLog(dir)).toBeNull();
       fs.writeFileSync(path.join(dir, "relay.log"), "from config dir\n");
@@ -325,7 +331,12 @@ describe("diagnostics export", () => {
       fs.writeFileSync(fromEnv, "from env\n");
       process.env.RELAY_LOG_FILE = fromEnv;
       expect(findRelayLog(dir)).toBe(fromEnv);
+      delete process.env.RELAY_LOG_FILE;
+      fs.rmSync(path.join(dir, "relay.log"));
+      fs.writeFileSync(path.join(elsewhere, "relay.log"), "from working dir\n");
+      expect(findRelayLog(dir)).toBe(path.join(process.cwd(), "relay.log"));
     } finally {
+      process.chdir(cwd);
       if (previous === undefined) delete process.env.RELAY_LOG_FILE;
       else process.env.RELAY_LOG_FILE = previous;
     }
