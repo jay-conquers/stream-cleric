@@ -50,6 +50,9 @@ const VALID_RAW: Record<string, string> = {
   tts_speak: `{"text":"hello there"}`,
   layout_show: `{"layoutId":"lay-1"}`,
   redeem_test: `{"rewardId":"reward-1"}`,
+  redeem_create: `{"title":"Horn blast","cost":500}`,
+  redeem_update: `{"id":"reward-1","cost":500}`,
+  redeem_set_enabled: `{"id":"reward-1","enabled":true}`,
   action_trigger: `{"ruleId":"rule-1"}`,
   actions_save: `{"name":"Raid thanks","kinds":["raid"],"steps":[{"type":"chat","text":"Thanks {user}"}]}`,
   actions_set_enabled: `{"enabled":true}`,
@@ -84,6 +87,8 @@ const ID_FIELD: Record<string, string> = {
   sound_timer_test: "id",
   layout_show: "layoutId",
   redeem_test: "rewardId",
+  redeem_update: "id",
+  redeem_set_enabled: "id",
   action_trigger: "ruleId",
   actions_delete: "id",
   moderate_delete: "messageId",
@@ -156,8 +161,11 @@ describe("mcp fuzz enumeration sanity", () => {
       "polls_graph_style",
       "polls_rerun",
       "polls_start",
+      "redeem_create",
       "redeem_delete",
+      "redeem_set_enabled",
       "redeem_test",
+      "redeem_update",
       "shield_set",
       "sound_timer_test",
       "stream_update",
@@ -206,6 +214,10 @@ describe("extra, case-variant, refused and __proto__ keys", () => {
       ["stream_update", `{"applyAll":false,"edits":[{"platform":"twitch","title":"Live","GameId":"123"}]}`],
       ["stream_update", `{"applyAll":false,"edits":[{"platform":"twitch","title":"Live","Tags":["fun"]}]}`],
       ["redeem_delete", `{"RewardId":"reward-1"}`],
+      ["redeem_create", `{"Title":"Horn blast","cost":500}`],
+      ["redeem_update", `{"Id":"reward-1","cost":500}`],
+      ["redeem_update", `{"id":"reward-1","Cost":500}`],
+      ["redeem_set_enabled", `{"id":"reward-1","Enabled":true}`],
       ["command_delete", `{"ID":"cmd-1"}`],
       ["timer_delete", `{"Id":"timer-1"}`],
     ];
@@ -313,6 +325,8 @@ describe("URL and path values", () => {
       expectRefused("stream_update", `{"applyAll":false,"edits":[{"platform":"twitch","title":${encoded}}]}`);
       expectRefused("stream_update", `{"applyAll":false,"edits":[{"platform":"twitch","title":"Live","gameId":${encoded}}]}`);
       expectRefused("stream_update", `{"applyAll":false,"edits":[{"platform":"twitch","title":"Live","tags":[${encoded}]}]}`);
+      expectRefused("redeem_create", `{"title":${encoded},"cost":500}`);
+      expectRefused("redeem_update", `{"id":"reward-1","title":${encoded}}`);
     }
   });
 
@@ -432,6 +446,52 @@ describe("wrong types", () => {
     }
   });
 
+  it("refuses wrong-typed, out-of-range, or malformed redeem shapes", () => {
+    for (const raw of [
+      `{}`,
+      `{"cost":500}`,
+      `{"title":"Horn blast"}`,
+      `{"title":42,"cost":500}`,
+      `{"title":"Horn blast","cost":"500"}`,
+      `{"title":"Horn blast","cost":1.5}`,
+      `{"title":"Horn blast","cost":0}`,
+      `{"title":"Horn blast","cost":-1}`,
+      `{"title":"Horn blast","cost":10000001}`,
+      `{"title":"","cost":500}`,
+      `{"title":"Horn blast","cost":500,"enabled":true}`,
+    ]) {
+      expectNotOk("redeem_create", raw);
+    }
+    expect(plannedCall("redeem_create", `{"title":"Horn blast","cost":10000000}`))
+      .toEqual({ tool: "redeem_create", title: "Horn blast", cost: 10_000_000 });
+
+    for (const raw of [
+      `{"id":"reward-1"}`,
+      `{"id":"reward-1","extra":1}`,
+      `{"id":"reward-1","cost":"500"}`,
+      `{"id":"reward-1","enabled":"off"}`,
+      `{"id":"reward-1","title":42}`,
+      `{"cost":500}`,
+    ]) {
+      expectNotOk("redeem_update", raw);
+    }
+    expect(plannedCall("redeem_update", `{"id":"reward-1","enabled":false}`))
+      .toEqual({ tool: "redeem_update", id: "reward-1", enabled: false });
+
+    for (const raw of [
+      `{}`,
+      `{"enabled":true}`,
+      `{"id":""}`,
+    ]) {
+      expectNotOk("redeem_set_enabled", raw);
+    }
+    for (const raw of [`{"id":"reward-1"}`, `{"id":"reward-1","enabled":"true"}`, `{"id":"reward-1","enabled":1}`, `{"id":"reward-1","enabled":true,"extra":1}`]) {
+      expectRefused("redeem_set_enabled", raw);
+    }
+    expect(plannedCall("redeem_set_enabled", `{"id":"reward-1","enabled":false}`))
+      .toEqual({ tool: "redeem_set_enabled", id: "reward-1", enabled: false });
+  });
+
   it("refuses wrong-typed stream edits, platforms, titles, game ids and tags", () => {
     const cases: readonly string[] = [
       `{"applyAll":false,"edits":{"platform":"twitch"}}`,
@@ -474,6 +534,13 @@ describe("oversized values", () => {
   it("refuses a poll question over 140 characters and an option over 80", () => {
     expectNotOk("polls_start", `{"question":${JSON.stringify("a".repeat(141))},"options":["Pizza","Tacos"],"durationSec":60}`);
     expectNotOk("polls_start", `{"question":"Best snack?","options":[${JSON.stringify("a".repeat(81))},"Tacos"],"durationSec":60}`);
+  });
+
+  it("refuses a redeem title over 45 characters", () => {
+    expectNotOk("redeem_create", `{"title":${JSON.stringify("a".repeat(46))},"cost":500}`);
+    expect(plannedCall("redeem_create", `{"title":${JSON.stringify("a".repeat(45))},"cost":500}`))
+      .toEqual({ tool: "redeem_create", title: "a".repeat(45), cost: 500 });
+    expectNotOk("redeem_update", `{"id":"reward-1","title":${JSON.stringify("a".repeat(46))}}`);
   });
 
   it("refuses ids over 80 characters and message ids over 200", () => {
