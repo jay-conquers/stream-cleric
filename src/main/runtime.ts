@@ -59,6 +59,8 @@ export class Runtime extends RuntimeBot {
     testRedeem: (rewardId) => this.testRedeem(rewardId),
     triggerAction: (ruleId) => this.triggerAction(ruleId),
     moderate: (command) => this.moderate(command),
+    shieldMode: () => this.shieldModeView(),
+    setShieldMode: (active) => this.setShieldMode(active),
     updateStreams: (request) => this.updateStreams(request),
     deleteReward: (rewardId, title) => this.deleteReward(rewardId, title),
     deleteCommand: (id) => this.botDeleteCommand(id),

@@ -55,6 +55,7 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   moderate_timeout: "moderation",
   moderate_ban: "moderation",
   moderate_unban: "moderation",
+  shield_set: "moderation",
   stream_update: "channel",
   redeem_delete: "deletes",
   command_delete: "deletes",
@@ -78,6 +79,7 @@ export type McpCall =
   | { tool: "moderate_timeout"; messageId: string; seconds: number }
   | { tool: "moderate_ban"; messageId: string }
   | { tool: "moderate_unban"; messageId: string }
+  | { tool: "shield_set"; active: boolean }
   | { tool: "stream_update"; request: StreamEditRequest }
   | { tool: "redeem_delete"; rewardId: string }
   | { tool: "command_delete"; id: string }
@@ -236,6 +238,10 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to ban ${person}${forSnippet}.`;
     case "moderate_unban":
       return `${who} wants to unban ${person}${forSnippet}.`;
+    case "shield_set":
+      return call.active
+        ? `${who} wants to turn Shield Mode on, so chat switches to your stricter Shield rules right away.`
+        : `${who} wants to turn Shield Mode off, so chat goes back to your usual rules.`;
     case "stream_update":
       return `${who} wants to ${streamUpdatePhrase(call.request)}.`;
     case "redeem_delete":
@@ -304,6 +310,7 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "action_trigger") return idCall("action_trigger", row, "ruleId", "That action is not saved.");
   if (name === "moderate_delete" || name === "moderate_ban" || name === "moderate_unban") return planModerate(name, row);
   if (name === "moderate_timeout") return planTimeout(row);
+  if (name === "shield_set") return planShield(row);
   if (name === "stream_update") return planStream(row);
   if (name === "redeem_delete") return idCall("redeem_delete", row, "rewardId", "That redeem is not in the app.");
   if (name === "command_delete") return idCall("command_delete", row, "id", "That command is not saved.");
@@ -372,6 +379,18 @@ function planTimeout(row: Record<string, unknown>): { ok: true; call: McpCall } 
     return { ok: false, refused: false, message: "Enter a timeout from 1 second to 14 days." };
   }
   return { ok: true, call: { tool: "moderate_timeout", messageId, seconds } };
+}
+
+/**
+ * Shield Mode takes exactly one boolean. A missing key, a non-boolean, or any
+ * extra key is refused rather than read as "off": the call is a state change,
+ * so its shape is never guessed.
+ */
+function planShield(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  const extra = Object.keys(row).filter((key) => key !== "active");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  if (typeof row.active !== "boolean") return { ok: false, refused: true, message: "That call is refused." };
+  return { ok: true, call: { tool: "shield_set", active: row.active } };
 }
 
 function planStream(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {

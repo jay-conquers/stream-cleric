@@ -1064,6 +1064,11 @@ export class RuntimeCore {
     }
   }
 
+  /** The last-known Shield Mode status, as a copy, for the MCP desk read. */
+  shieldModeView(): import("../shared/chat-settings").ShieldModeView | null {
+    return this.shieldMode ? { ...this.shieldMode } : null;
+  }
+
   /** Turn Shield Mode on or off, then read the status back before showing it. */
   async setShieldMode(activeInput: unknown): Promise<void> {
     if (typeof activeInput !== "boolean") throw new Error("Shield Mode is on or off.");

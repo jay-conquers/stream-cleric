@@ -5,6 +5,7 @@
  */
 
 import type { ActionSayPlatform } from "../shared/action-say";
+import type { ShieldModeView } from "../shared/chat-settings";
 import type { ConfigGuard } from "../shared/config-guard";
 import type { McpStatus } from "../shared/mcp";
 import { isPlatformEnabled } from "../shared/platform/selection";
@@ -43,6 +44,8 @@ export interface AssistantDeskDeps {
   testRedeem: (rewardId: string) => Promise<void>;
   triggerAction: (ruleId: string) => Promise<unknown>;
   moderate: (command: unknown) => Promise<void>;
+  shieldMode: () => ShieldModeView | null;
+  setShieldMode: (active: boolean) => Promise<void>;
   updateStreams: (request: StreamEditRequest) => Promise<unknown>;
   deleteReward: (rewardId: string, title: string) => Promise<unknown>;
   deleteCommand: (id: string) => Promise<unknown>;
@@ -91,6 +94,11 @@ export class AssistantDesk {
       redeemTest: (rewardId) => this.deps.testRedeem(rewardId),
       actionTrigger: (ruleId) => this.deps.triggerAction(ruleId),
       moderate: (command) => this.deps.moderate(command),
+      shieldMode: () => this.deps.shieldMode(),
+      shieldSet: async (active) => {
+        await this.deps.setShieldMode(active);
+        return this.deps.shieldMode();
+      },
       streamUpdate: (request) => this.deps.updateStreams(request as StreamEditRequest),
       redeemDelete: async (rewardId) => {
         const reward = this.deps.rewards().find((item) => item.id === rewardId);

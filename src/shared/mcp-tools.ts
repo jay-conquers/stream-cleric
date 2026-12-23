@@ -5,6 +5,7 @@
 
 import { scrubPublicText } from "./event-frame";
 import { jsonObject } from "./record";
+import type { ShieldModeView } from "./chat-settings";
 import { isLiveValueKey, type LiveValueKey } from "./live-snapshot";
 import { MCP_RECENT_CAP, type McpStatus, type McpStatusPlatform } from "./mcp";
 
@@ -31,6 +32,7 @@ export const GUARDED_TOOL_NAMES = [
   "moderate_timeout",
   "moderate_ban",
   "moderate_unban",
+  "shield_set",
   "stream_update",
   "redeem_delete",
   "command_delete",
@@ -195,17 +197,20 @@ export type McpAuditBefore =
   | McpBotTimerRow
   | McpAuditStreamRow[]
   | McpAuditModerationTarget
+  | ShieldModeView
   | { showingId: string | null };
 
 /**
  * What a state-changing call left behind once it ran: the per-platform results
- * of a stream_update, a timeout's seconds, whether the author is banned, or
- * the layout now showing. A delete leaves nothing behind, so its after is null.
+ * of a stream_update, a timeout's seconds, whether the author is banned, the
+ * Shield Mode state Twitch reported after a change, or the layout now showing.
+ * A delete leaves nothing behind, so its after is null.
  */
 export type McpAuditAfter =
   | { results: { platform: string; ok: boolean; message: string }[] }
   | { seconds: number }
   | { banned: boolean }
+  | ShieldModeView
   | { showingId: string };
 
 export function redactStatus(input: unknown): McpStatus {
@@ -341,6 +346,18 @@ export function redactSoundTimers(input: unknown): McpSoundTimerRow[] {
       intervalMs: interval,
     }];
   });
+}
+
+/** The Shield Mode state the app shows, reduced to the three fields it already publishes. null when the desk has no state. */
+export function redactShield(input: unknown): ShieldModeView | null {
+  const row = jsonObject(input);
+  if (!row || typeof row.active !== "boolean") return null;
+  const activated = row.lastActivatedAt;
+  return {
+    active: row.active,
+    moderatorName: scrubPublicText(text(row.moderatorName, 80), 80),
+    lastActivatedAt: typeof activated === "number" && Number.isFinite(activated) ? activated : null,
+  };
 }
 
 export function redactTts(input: unknown): McpTtsStatus {
