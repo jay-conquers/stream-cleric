@@ -970,6 +970,7 @@ function planActionStep(
     if (row.title !== undefined) {
       if (typeof row.title !== "string") return refusedAction();
       title = stripControl(row.title).trim();
+      if (isUrl(title) || isPath(title) || containsUrl(title) || containsPath(title)) return refusedAction();
       if (Array.from(title).length > ACTION_TEXT_MAX) return incompleteAction(`Keep the alert title to ${ACTION_TEXT_MAX} characters.`);
     }
     let path = "";

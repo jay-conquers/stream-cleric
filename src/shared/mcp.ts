@@ -59,7 +59,7 @@ export const MCP_CATEGORIES = [
   {
     key: "botconfig",
     label: "Change bot setup",
-    detail: "Create, edit, or delete saved action rules, and change other bot settings.",
+    detail: "Create or edit saved action rules, and change other bot settings.",
   },
   {
     key: "settings",

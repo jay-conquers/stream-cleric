@@ -1119,7 +1119,7 @@ function actionReuseProblem(rule: Record<string, unknown>, urls: ReadonlySet<str
     const type = typeof step.type === "string" ? step.type : "";
     if (type === "webhook") {
       const url = typeof step.url === "string" ? step.url.trim() : "";
-      if (url && urls.has(url)) continue;
+      if (!url || urls.has(url)) continue;
       return "A webhook step can only reuse a web address that is already saved. This assistant cannot introduce new web addresses or files.";
     }
     if (type === "sound" || type === "alert") {
