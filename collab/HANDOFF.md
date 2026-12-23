@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 1 batch 7: stream_info_read + category_search (#500, PR #523 merged)
+
+- **PR #523 merged (8c15106).** Phase 1 batch 7 (umbrella #493). Issue #500 closed by the PR.
+- **What shipped:** stream_info_read (read) — per-platform title/category/tags; title and category run through the same redactLiveValues live_values_read uses so the two reads cannot disagree; Twitch tags from the channel read the Stream Info page uses, scrubbed and capped at Twitchs own limits, with honest null semantics (null before the channel read, [] after a read with none). category_search (read, the one read that takes arguments) — desk seam to Runtime.searchCategories; its own planner (query required, scrubbed, capped at 100; platform twitch|kick, twitch default; extra keys refused); results carry ids and titles only, ids shape-validated, artwork structurally dropped, empty result is []. Neither read joins the audited-reads list.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, $0.0807 session figure. Coordinator line-audited the diff against #500 before merge.
+- **Gates (coordinator, tree merged with main):** typecheck x2 clean; lint 0 errors / 135 warnings; suite 2,510/2,510 full green locally. PR CI: ubuntu + windows green; macOS job failed on the waived widget-registry test only (verified in the job log).
+- **Next:** batch 8 (#501 connect UX) — the last Phase 1 batch — in the same wave clone.
+
 ## 2026-12-23 — Muse — MCP Phase 1 batch 6: polls suite (#499, PR #521 merged)
 
 - **PR #521 merged (403c55e).** Phase 1 batch 6 (umbrella #493). Issue #499 closed by the PR.
