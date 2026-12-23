@@ -13,11 +13,14 @@ import {
   redactActions,
   redactBot,
   redactBotCommand,
+  redactBotHook,
+  redactBotLink,
   redactBotTimer,
   redactChat,
   redactChatLine,
   redactCategorySearch,
   redactEvents,
+  redactHooks,
   redactLayouts,
   redactLiveValues,
   redactRedeems,
@@ -59,7 +62,9 @@ import {
   type McpActionStep,
   type McpAskReplyCall,
   type McpCall,
+  type McpCommandSaveCall,
   type McpConfirmDetail,
+  type McpTimerSaveCall,
 } from "../shared/mcp-policy";
 import { redactError } from "../shared/redact";
 import { scrubPublicText } from "../shared/event-frame";
@@ -113,6 +118,8 @@ export interface McpReadDesk {
   soundTimers(): unknown | Promise<unknown>;
   tts(): unknown | Promise<unknown>;
   bot(): unknown | Promise<unknown>;
+  /** Where the bot runs, as the runtime's `botLink()` reports it: mode, address set, token set. */
+  botLink?(): unknown | Promise<unknown>;
   /** The poll screen the Polls page shows: current poll, recent polls, and the saved settings. */
   polls(): unknown;
   audit(): unknown | Promise<unknown>;
@@ -156,6 +163,14 @@ export interface McpReadDesk {
   actionsSetEnabled?(enabled: boolean): Promise<unknown>;
   /** Stop actions and turn them off, through the same entry `app:actions-panic` reaches. */
   actionsPanic?(): Promise<unknown>;
+  /** Save one bot command through the same entry the Bot page uses. The row it receives is the full merged row. */
+  saveCommand?(input: unknown): Promise<unknown>;
+  /** Save one bot timer through the same entry the Bot page uses. The row it receives is the full merged row. */
+  saveTimer?(input: unknown): Promise<unknown>;
+  /** Delete one saved chat hook through the same entry the Bot page uses. */
+  deleteHook?(id: string): Promise<unknown>;
+  /** Send a test request to one saved chat hook through the same entry the Bot page uses. */
+  testHook?(id: string): Promise<unknown>;
   /** Start a poll through the same service entry `app:polls-start` reaches. */
   pollsStart?(draft: PollDraft): Promise<unknown>;
   pollsEnd?(): Promise<unknown>;
@@ -197,6 +212,8 @@ const READERS: Record<DeskReadToolName, (desk: McpReadDesk) => Promise<unknown>>
   sound_timers_list: async (desk) => redactSoundTimers(await desk.soundTimers()),
   tts_status: async (desk) => redactTts(await desk.tts()),
   bot_state_read: async (desk) => redactBot(await desk.bot()),
+  hooks_list: async (desk) => redactHooks(await desk.bot()),
+  bot_link_read: async (desk) => redactBotLink(await botLinkRead(desk)),
   polls_state: async (desk) => redactPolls(await desk.polls()),
 };
 
@@ -226,6 +243,12 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   actions_set_enabled: "Turn saved actions on or off. Confirmed in the app unless this token opts out.",
   actions_panic: "Stop saved actions and turn them off. It only stops things, so it needs no confirmation.",
   actions_delete: "Delete a saved action rule. This cannot be undone.",
+  command_save: "Create or edit a saved bot command. Only the fields provided change on an edit. The reply cannot contain a web address or a file path.",
+  command_set_enabled: "Turn a saved bot command on or off. Confirmed in the app unless this token opts out.",
+  timer_save: "Create or edit a saved bot timer. Only the fields provided change on an edit. Its lines cannot contain a web address or a file path.",
+  timer_set_enabled: "Turn a saved bot timer on or off. Confirmed in the app unless this token opts out.",
+  hook_test: "Send a test request to one saved chat hook. The reply is redacted, and no address or secret is returned.",
+  hook_delete: "Delete a saved chat hook. This cannot be undone.",
   polls_start: "Start a chat poll with a question, two to eight options, and a duration. Viewers vote with !a, !b, and so on.",
   polls_end: "End the running poll, close voting, and show the winner.",
   polls_cancel: "Cancel the running poll without announcing a winner.",
@@ -588,6 +611,12 @@ async function streamInfoRead(desk: McpReadDesk): Promise<unknown> {
   return desk.streamInfo();
 }
 
+/** The bot link, or a clean failure when this desk does not offer it. */
+async function botLinkRead(desk: McpReadDesk): Promise<unknown> {
+  if (!desk.botLink) throw new Error("The bot link is not available.");
+  return desk.botLink();
+}
+
 /** The category search, through the same desk entry the Stream Info page uses. An empty result is [] here, never an error. */
 async function readCategorySearch(desk: McpReadDesk, call: { query: string; platform: "twitch" | "kick" }): Promise<McpCategoryRow[]> {
   if (!desk.searchCategories) throw new Error("Category search is not available.");
@@ -641,6 +670,15 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     await ctx.audit?.record(writeRecord(ctx, call, actionRefusal, { result: "error", confirm: "none" }));
     return fail(actionRefusal);
   }
+  // A bot config call is checked the same way: the command, timer, or hook
+  // exists when it must, a create has room and a reply, and the create-versus-
+  // edit choice is made from the saved rows. The same check runs again at
+  // dispatch, against the state the dialog left behind.
+  const botPrepared = await prepareBotCall(desk, call);
+  if (botPrepared && !botPrepared.ok) {
+    await ctx.audit?.record(writeRecord(ctx, call, botPrepared.message, { result: "error", confirm: "none" }));
+    return fail(botPrepared.message);
+  }
   const kind = toolClass(call.tool);
   let held = false;
   if (kind === "guarded") {
@@ -678,7 +716,7 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     const refusedAtDispatch = await grantRefusal(ctx, call, confirmField);
     if (refusedAtDispatch) return refusedAtDispatch;
     try {
-      const value = await dispatch(desk, call);
+      const value = await dispatch(desk, call, botPrepared ?? undefined);
       await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }, stateFields(before, resultingState(call, value))));
       return ok(publicResult(call, value));
     } catch (err) {
@@ -723,8 +761,12 @@ function writeRecord(
   return { label: ctx.token.label, tool: call.tool, summary, result: outcome.result, confirm: outcome.confirm, session: ctx.session, args: auditCall(call), ...detail };
 }
 
-/** The call as the audit keeps it: an actions_save step's URL or path is blanked, and nothing else changes. */
+/** The call as the audit keeps it: a bot save's reply text or timer lines are blanked, an actions_save step's URL or path is blanked, and nothing else changes. */
 function auditCall(call: McpCall): McpCall {
+  // A bot config record has never carried a body, so the reply and the timer
+  // lines are blank in the kept call even though the planner accepted them.
+  if (call.tool === "command_save" && call.response !== undefined) return { ...call, response: "" };
+  if (call.tool === "timer_save" && call.messages !== undefined) return { ...call, messages: [] };
   if (call.tool !== "actions_save" || !call.steps) return call;
   return {
     ...call,
@@ -797,6 +839,29 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall): Promise<McpConfi
         const row = botRow(await desk.bot(), "timers", call.id, redactBotTimer);
         return row ? { name: row.name } : {};
       }
+      case "command_save": {
+        const prepared = await prepareCommandSave(desk, call);
+        if (!prepared.ok) return { name: call.name };
+        return { name: String(prepared.row.name ?? call.name), created: prepared.created };
+      }
+      case "command_set_enabled": {
+        const prepared = await prepareCommandToggle(desk, call);
+        return prepared.ok ? { name: String(prepared.row.name ?? call.name) } : {};
+      }
+      case "timer_save": {
+        const prepared = await prepareTimerSave(desk, call);
+        if (!prepared.ok) return { name: call.name };
+        return { name: String(prepared.row.name ?? call.name), created: prepared.created };
+      }
+      case "timer_set_enabled": {
+        const prepared = await prepareTimerToggle(desk, call);
+        return prepared.ok ? { name: String(prepared.row.name ?? call.name) } : {};
+      }
+      case "hook_test":
+      case "hook_delete": {
+        const prepared = await prepareHook(desk, call.id);
+        return prepared.ok ? { name: String(prepared.row.name ?? call.id) } : {};
+      }
       case "sound_timer_test": {
         const row = redactSoundTimers(await desk.soundTimers()).find((item) => item.id === call.id);
         return row ? { name: row.name } : {};
@@ -867,6 +932,26 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
       case "actions_delete": {
         const row = redactActions(await desk.actions()).find((item) => item.id === call.id);
         return row ?? null;
+      }
+      case "command_save":
+      case "command_set_enabled": {
+        const read = await readBotSnapshot(desk);
+        if (!read.ok) return null;
+        const row = savedCommand(botSnapshotRows(read.state, "commands"), call.name);
+        return row ? redactBotCommand(row) : null;
+      }
+      case "timer_save":
+      case "timer_set_enabled": {
+        const read = await readBotSnapshot(desk);
+        if (!read.ok) return null;
+        const row = savedTimer(botSnapshotRows(read.state, "timers"), call.name);
+        return row ? redactBotTimer(row) : null;
+      }
+      case "hook_delete": {
+        const read = await readBotSnapshot(desk);
+        if (!read.ok) return null;
+        const row = botSnapshotRows(read.state, "hooks").find((item) => item.id === call.id);
+        return row ? redactBotHook(row) : null;
       }
       default:
         return undefined;
@@ -1147,6 +1232,201 @@ async function actionPreflight(desk: McpReadDesk, call: McpCall): Promise<string
 }
 
 /**
+ * The most commands the bot keeps. This mirrors COMMAND_CAP in
+ * packages/bot/src/config.ts: the loader trims the saved list to it, and the
+ * bot's save entry records no add past it. A test pins the two together, so a
+ * drift on either side fails the suite. The desk may import the bot only
+ * through its public entry (tests/architecture.test.ts), which is why this is
+ * a copy and not an import.
+ */
+export const MCP_BOT_COMMAND_CAP = 400;
+
+/** One bot config row the call would save, or the plain refusal. `created` says which sentence was approved. */
+type BotPrepared =
+  | { ok: true; row: Record<string, unknown>; created: boolean }
+  | { ok: false; message: string };
+
+/** The raw bot snapshot the desk already fetches. A failed read is a plain refusal, never a partial merge. */
+async function readBotSnapshot(desk: McpReadDesk): Promise<{ ok: true; state: Record<string, unknown> } | { ok: false; message: string }> {
+  try {
+    const state = jsonObject(await desk.bot());
+    return state ? { ok: true, state } : { ok: false, message: "The bot's saved settings could not be read." };
+  } catch {
+    return { ok: false, message: "The bot's saved settings could not be read." };
+  }
+}
+
+/** The object rows under one bot snapshot key. A row that is not an object is not a row. */
+function botSnapshotRows(state: Record<string, unknown>, key: "commands" | "timers" | "hooks"): Record<string, unknown>[] {
+  const rows = state[key];
+  return Array.isArray(rows)
+    ? rows.flatMap((item) => {
+        const row = jsonObject(item);
+        return row ? [row] : [];
+      })
+    : [];
+}
+
+/** A saved command by the name the read surface keys it by. The loader lower-cases names. */
+function savedCommand(commands: readonly Record<string, unknown>[], name: string): Record<string, unknown> | undefined {
+  return commands.find((row) => row.name === name);
+}
+
+/** A saved timer by name, ignoring case: the bot's own save entry matches timers the same way. */
+function savedTimer(timers: readonly Record<string, unknown>[], name: string): Record<string, unknown> | undefined {
+  const wanted = name.toLowerCase();
+  return timers.find((row) => typeof row.name === "string" && row.name.trim().toLowerCase() === wanted);
+}
+
+/**
+ * The server-side plan for one command_save call: create or edit, and the full
+ * row the bot's save entry receives. An edit starts from the saved row and
+ * changes only the fields the call provided, so the id, count, and anything
+ * unprovided survive. A create builds the row the normalizer would with its
+ * own defaults. Past COMMAND_CAP a create is refused plainly, because the bot
+ * records no add there.
+ */
+async function prepareCommandSave(desk: McpReadDesk, call: McpCommandSaveCall): Promise<BotPrepared> {
+  const read = await readBotSnapshot(desk);
+  if (!read.ok) return read;
+  const commands = botSnapshotRows(read.state, "commands");
+  const existing = savedCommand(commands, call.name);
+  if (existing) {
+    const row: Record<string, unknown> = { ...existing };
+    if (call.response !== undefined) row.response = call.response;
+    if (call.enabled !== undefined) row.enabled = call.enabled;
+    if (call.cooldownSec !== undefined) row.cooldownSec = call.cooldownSec;
+    if (call.userCooldownSec !== undefined) row.userCooldownSec = call.userCooldownSec;
+    if (call.level !== undefined) row.level = call.level;
+    if (call.aliases !== undefined) row.aliases = [...call.aliases];
+    if (call.keywords !== undefined) row.keywords = [...call.keywords];
+    if (call.platforms !== undefined) row.platforms = call.platforms;
+    return { ok: true, row, created: false };
+  }
+  if (call.response === undefined) return { ok: false, message: "A new command needs a reply." };
+  if (commands.length >= MCP_BOT_COMMAND_CAP) {
+    return { ok: false, message: `You can keep up to ${MCP_BOT_COMMAND_CAP} commands. Delete one before adding another.` };
+  }
+  // The bot matches a command by id or name, so an id already in use would
+  // silently edit that other row. Refuse it as the name collision it is.
+  if (commands.some((row) => row.id === call.name)) return { ok: false, message: "A saved command already uses that name." };
+  return {
+    ok: true,
+    created: true,
+    row: {
+      id: call.name,
+      name: call.name,
+      response: call.response,
+      enabled: call.enabled ?? true,
+      cooldownSec: call.cooldownSec ?? 5,
+      userCooldownSec: call.userCooldownSec ?? 15,
+      level: call.level ?? "everyone",
+      aliases: call.aliases ? [...call.aliases] : [],
+      keywords: call.keywords ? [...call.keywords] : [],
+      count: 0,
+      platforms: call.platforms ?? "twitch",
+    },
+  };
+}
+
+/** The command row a toggle would save: the saved row with only `enabled` replaced. */
+async function prepareCommandToggle(desk: McpReadDesk, call: { name: string; enabled: boolean }): Promise<BotPrepared> {
+  const read = await readBotSnapshot(desk);
+  if (!read.ok) return read;
+  const existing = savedCommand(botSnapshotRows(read.state, "commands"), call.name);
+  if (!existing) return { ok: false, message: "That command is not saved." };
+  return { ok: true, created: false, row: { ...existing, enabled: call.enabled } };
+}
+
+/**
+ * The server-side plan for one timer_save call. An edit starts from the saved
+ * row and changes only the provided fields, so the chat engine's schedule
+ * (messageIndex, message, linesSince, lastFiredAt, and the offline counters)
+ * survives the save. A create builds the normalizer's defaults. The bot has no
+ * timer cap, so there is none to refuse against (see the run report).
+ */
+async function prepareTimerSave(desk: McpReadDesk, call: McpTimerSaveCall): Promise<BotPrepared> {
+  const read = await readBotSnapshot(desk);
+  if (!read.ok) return read;
+  const timers = botSnapshotRows(read.state, "timers");
+  const existing = savedTimer(timers, call.name);
+  if (existing) {
+    const row: Record<string, unknown> = { ...existing };
+    if (call.messages !== undefined) row.messages = [...call.messages];
+    if (call.enabled !== undefined) row.enabled = call.enabled;
+    if (call.mode !== undefined) row.mode = call.mode;
+    if (call.intervalSec !== undefined) row.intervalSec = call.intervalSec;
+    if (call.offlineIntervalSec !== undefined) row.offlineIntervalSec = call.offlineIntervalSec;
+    if (call.minChatLines !== undefined) row.minChatLines = call.minChatLines;
+    if (call.offlineMinChatLines !== undefined) row.offlineMinChatLines = call.offlineMinChatLines;
+    if (call.platforms !== undefined) row.platforms = call.platforms;
+    return { ok: true, row, created: false };
+  }
+  if (call.messages === undefined) return { ok: false, message: "A new timer needs at least one message." };
+  const intervalSec = call.intervalSec ?? 600;
+  const minChatLines = call.minChatLines ?? 5;
+  return {
+    ok: true,
+    created: true,
+    // The id is left to the bot's normalizer, which derives it from the name.
+    row: {
+      name: call.name,
+      enabled: call.enabled ?? true,
+      messages: [...call.messages],
+      messageIndex: 0,
+      message: call.messages[0] ?? "",
+      mode: call.mode ?? "both",
+      intervalSec,
+      minChatLines,
+      linesSince: 0,
+      lastFiredAt: 0,
+      offlineIntervalSec: call.offlineIntervalSec ?? intervalSec,
+      offlineMinChatLines: call.offlineMinChatLines ?? minChatLines,
+      offlineLinesSince: 0,
+      offlineLastFiredAt: 0,
+      platforms: call.platforms ?? "twitch",
+    },
+  };
+}
+
+/** The timer row a toggle would save: the saved row with only `enabled` replaced. */
+async function prepareTimerToggle(desk: McpReadDesk, call: { name: string; enabled: boolean }): Promise<BotPrepared> {
+  const read = await readBotSnapshot(desk);
+  if (!read.ok) return read;
+  const existing = savedTimer(botSnapshotRows(read.state, "timers"), call.name);
+  if (!existing) return { ok: false, message: "That timer is not saved." };
+  return { ok: true, created: false, row: { ...existing, enabled: call.enabled } };
+}
+
+/** A saved hook by id, or the plain refusal the neighbouring delete uses. */
+async function prepareHook(desk: McpReadDesk, id: string): Promise<BotPrepared> {
+  const read = await readBotSnapshot(desk);
+  if (!read.ok) return read;
+  const existing = botSnapshotRows(read.state, "hooks").find((row) => row.id === id);
+  if (!existing) return { ok: false, message: "That hook is not saved." };
+  return { ok: true, created: false, row: existing };
+}
+
+/** The state-dependent check for one bot config call, or null for a tool this batch does not touch. */
+async function prepareBotCall(desk: McpReadDesk, call: McpCall): Promise<BotPrepared | null> {
+  switch (call.tool) {
+    case "command_save":
+      return prepareCommandSave(desk, call);
+    case "command_set_enabled":
+      return prepareCommandToggle(desk, call);
+    case "timer_save":
+      return prepareTimerSave(desk, call);
+    case "timer_set_enabled":
+      return prepareTimerToggle(desk, call);
+    case "hook_test":
+    case "hook_delete":
+      return prepareHook(desk, call.id);
+    default:
+      return null;
+  }
+}
+
+/**
  * What the call left behind once it ran. undefined when the call threw
  * (the desk did not say what happened) or for a fire-and-forget tool.
  */
@@ -1177,12 +1457,40 @@ function resultingState(call: McpCall, value: unknown): McpAuditAfter | null | u
     }
     case "actions_delete":
       return null;
+    case "command_save":
+    case "command_set_enabled":
+      return botSavedRow(value, "commands", call.name, redactBotCommand);
+    case "timer_save":
+    case "timer_set_enabled":
+      return botSavedRow(value, "timers", call.name, redactBotTimer);
+    case "hook_delete":
+      return null;
     default:
       return undefined;
   }
 }
 
-async function dispatch(desk: McpReadDesk, call: McpCall): Promise<unknown> {
+/**
+ * The row a bot save left behind, found by name the way the read surface keys
+ * it, or null when the snapshot the desk returned does not carry it.
+ */
+function botSavedRow(
+  value: unknown,
+  key: "commands" | "timers",
+  name: string,
+  show: (row: unknown) => McpBotCommandRow | McpBotTimerRow | null,
+): McpBotCommandRow | McpBotTimerRow | null {
+  const rows = jsonObject(value)?.[key];
+  if (!Array.isArray(rows)) return null;
+  const wanted = name.toLowerCase();
+  const raw = rows.find((item) => {
+    const row = jsonObject(item);
+    return typeof row?.name === "string" && row.name.toLowerCase() === wanted;
+  });
+  return raw === undefined ? null : show(raw);
+}
+
+async function dispatch(desk: McpReadDesk, call: McpCall, prepared?: BotPrepared): Promise<unknown> {
   switch (call.tool) {
     case "sound_timer_test":
       return must(desk.soundTimerTest, "Sound timers are still starting.")(call.id);
@@ -1249,6 +1557,44 @@ async function dispatch(desk: McpReadDesk, call: McpCall): Promise<unknown> {
       return must(desk.actionsSetEnabled, "Actions are still starting.")(call.enabled);
     case "actions_panic":
       return must(desk.actionsPanic, "Actions are still starting.")();
+    case "command_save": {
+      const fresh = await prepareCommandSave(desk, call);
+      if (!fresh.ok) throw new Error(fresh.message);
+      // A call approved as an edit must not turn into a create, or the other
+      // way, because the saved list changed while the dialog was open.
+      if (prepared && prepared.ok && prepared.created !== fresh.created) {
+        throw new Error(fresh.created ? "That command is not saved." : "That command is already saved.");
+      }
+      return must(desk.saveCommand, "The bot is not running.")(fresh.row);
+    }
+    case "command_set_enabled": {
+      const fresh = await prepareCommandToggle(desk, call);
+      if (!fresh.ok) throw new Error(fresh.message);
+      return must(desk.saveCommand, "The bot is not running.")(fresh.row);
+    }
+    case "timer_save": {
+      const fresh = await prepareTimerSave(desk, call);
+      if (!fresh.ok) throw new Error(fresh.message);
+      if (prepared && prepared.ok && prepared.created !== fresh.created) {
+        throw new Error(fresh.created ? "That timer is not saved." : "That timer is already saved.");
+      }
+      return must(desk.saveTimer, "The bot is not running.")(fresh.row);
+    }
+    case "timer_set_enabled": {
+      const fresh = await prepareTimerToggle(desk, call);
+      if (!fresh.ok) throw new Error(fresh.message);
+      return must(desk.saveTimer, "The bot is not running.")(fresh.row);
+    }
+    case "hook_test": {
+      const fresh = await prepareHook(desk, call.id);
+      if (!fresh.ok) throw new Error(fresh.message);
+      return must(desk.testHook, "The bot is not running.")(call.id);
+    }
+    case "hook_delete": {
+      const fresh = await prepareHook(desk, call.id);
+      if (!fresh.ok) throw new Error(fresh.message);
+      return must(desk.deleteHook, "The bot is not running.")(call.id);
+    }
     case "polls_start":
       return must(desk.pollsStart, "The poll could not start.")(call.draft);
     case "polls_end":
@@ -1307,7 +1653,28 @@ function publicResult(call: McpCall, value: unknown): unknown {
   }
   if (call.tool === "actions_set_enabled") return { ok: true, enabled: call.enabled };
   if (call.tool === "actions_panic") return { ok: true, enabled: false };
+  if (call.tool === "command_save" || call.tool === "timer_save") return { ok: true, name: call.name };
+  if (call.tool === "command_set_enabled" || call.tool === "timer_set_enabled") {
+    return { ok: true, name: call.name, enabled: call.enabled };
+  }
+  if (call.tool === "hook_test") {
+    const row = jsonObject(value);
+    return {
+      ok: row?.ok === true,
+      status: wholeNumber(row?.status),
+      ms: wholeNumber(row?.ms),
+      // The reply comes from an outside service, so it gets the same output
+      // scrub as every other public text: URLs and paths removed, then capped.
+      detail: scrubPublicText(typeof row?.detail === "string" ? row.detail : "", 120),
+    };
+  }
   return { ok: true };
+}
+
+/** A whole, non-negative number from a desk result. Anything else reads as 0. */
+function wholeNumber(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  return Math.max(0, Math.round(value));
 }
 
 /** The layout a layout_show result says is showing. "" when the desk did not say. */

@@ -7,8 +7,10 @@ import { scrubPublicText } from "./event-frame";
 import { jsonObject } from "./record";
 import { STREAM_EVENT_KINDS } from "./stream-event";
 import type { ShieldModeView } from "./chat-settings";
+import type { UserLevel } from "./bot-model";
 import { isLiveValueKey, type LiveValueKey } from "./live-snapshot";
 import { MCP_RECENT_CAP, type McpStatus, type McpStatusPlatform } from "./mcp";
+import { normalizePlatformTarget, type PlatformTarget } from "./platform/target";
 import { parsePollGraphStyle, type PollGraphStyle } from "./poll-graph";
 import {
   POLL_ANNOUNCE_LIMIT,
@@ -31,6 +33,8 @@ export const READ_TOOL_NAMES = [
   "sound_timers_list",
   "tts_status",
   "bot_state_read",
+  "hooks_list",
+  "bot_link_read",
   "polls_state",
   "audit_recent",
 ] as const;
@@ -59,6 +63,7 @@ export const LIVE_TOOL_NAMES = [
   "polls_announce",
   "polls_graph_show",
   "actions_set_enabled",
+  "hook_test",
 ] as const;
 
 export const GUARDED_TOOL_NAMES = [
@@ -72,7 +77,12 @@ export const GUARDED_TOOL_NAMES = [
   "command_delete",
   "timer_delete",
   "actions_delete",
+  "hook_delete",
   "actions_save",
+  "command_save",
+  "command_set_enabled",
+  "timer_save",
+  "timer_set_enabled",
   "polls_graph_style",
 ] as const;
 
@@ -138,6 +148,8 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   sound_timers_list: "Sound timers: id, name, enabled, and interval. No file path.",
   tts_status: "Speech mode, whether it is paused, and the queue length. No audio and no spoken text.",
   bot_state_read: "Command and timer names, enabled flags, and cooldowns. No keys, hooks, or token files.",
+  hooks_list: "Saved chat hooks: id, name, enabled, trigger, keywords, reply mode, level, platforms, cooldowns, and whether a secret is set. No address and no secret.",
+  bot_link_read: "Whether the bot runs in-process or on a server, whether a server address is set, and whether an admin token is stored. Neither the address nor the token.",
   polls_state: "The current poll, its options and vote counts, the recent polls, and the announce, graph, and graph-style settings. Poll text is scrubbed.",
   audit_recent: "Recent MCP audit entries, already redacted. Writes are listed, and so is each chat_recent and events_recent read. Other reads are not listed, including this one.",
 };
@@ -269,6 +281,39 @@ export interface McpBotTimerRow {
   intervalSec: number;
 }
 
+/**
+ * The saved hook row a delete names: enough to recognise it, and never the
+ * address or the secret it posts with.
+ */
+export interface McpBotHookRow {
+  id: string;
+  name: string;
+  trigger: string;
+}
+
+/** One saved hook as hooks_list shows it. No address, no secret, and no admin token. */
+export interface McpHookRow {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger: string;
+  keywords: string[];
+  reply: "none" | "chat";
+  level: UserLevel;
+  platforms: PlatformTarget;
+  cooldownSec: number;
+  userCooldownSec: number;
+  /** Whether a secret is stored. The secret itself is never part of this row. */
+  secretSet: boolean;
+}
+
+/** Where the bot runs, as bot_link_read shows it. No server address and no admin token. */
+export interface McpBotLink {
+  mode: "embedded" | "server";
+  serverUrlSet: boolean;
+  tokenSet: boolean;
+}
+
 export interface McpBotState {
   commands: McpBotCommandRow[];
   timers: McpBotTimerRow[];
@@ -345,6 +390,7 @@ export type McpAuditBefore =
   | McpRedeemRow
   | McpBotCommandRow
   | McpBotTimerRow
+  | McpBotHookRow
   | McpActionRow
   | McpAuditStreamRow[]
   | McpAuditModerationTarget
@@ -365,6 +411,8 @@ export type McpAuditAfter =
   | { banned: boolean }
   | ShieldModeView
   | McpActionRow
+  | McpBotCommandRow
+  | McpBotTimerRow
   | { showingId: string }
   | { graphStyle: PollGraphStyle };
 
@@ -840,6 +888,80 @@ export function redactBotTimer(input: unknown): McpBotTimerRow | null {
   const name = scrubPublicText(text(timer.name, 80), 80);
   if (!name) return null;
   return { name, enabled: timer.enabled === true, intervalSec: numberOf(timer.intervalSec) };
+}
+
+/** The row a hook delete names: id, name, and the command that fires it. Never its address or secret. */
+export function redactBotHook(input: unknown): McpBotHookRow | null {
+  const hook = jsonObject(input);
+  if (!hook) return null;
+  const id = text(hook.id, 80);
+  if (!id) return null;
+  return {
+    id,
+    name: scrubPublicText(text(hook.name, 80), 80),
+    trigger: scrubPublicText(text(hook.trigger, 40), 40),
+  };
+}
+
+/** The five levels a saved command or hook may allow. */
+const HOOK_LEVELS: readonly UserLevel[] = ["everyone", "sub", "vip", "mod", "broadcaster"];
+/** The most hooks the bot keeps. Its save entry keeps the first 20. */
+const HOOK_ROWS_MAX = 20;
+/** The most keyword phrases a hook row echoes. The loader keeps the first 20. */
+const HOOK_KEYWORDS_MAX = 20;
+
+/**
+ * The saved hooks, as hooks_list shows them: one rebuilt row each, field by
+ * field, so the address and the secret never leave the desk. The keywords are
+ * the user's own trigger phrases, scrubbed and capped. `secretSet` says only
+ * whether a secret is stored, never what it is. A row with no id or name is
+ * not a hook the page could show, so it is left out.
+ */
+export function redactHooks(input: unknown): McpHookRow[] {
+  return arrayOf(jsonObject(input)?.hooks)
+    .flatMap((item) => {
+      const hook = jsonObject(item);
+      if (!hook) return [];
+      const id = text(hook.id, 80);
+      const name = scrubPublicText(text(hook.name, 80), 80);
+      if (!id || !name) return [];
+      const reply: McpHookRow["reply"] = hook.reply === "chat" ? "chat" : "none";
+      return [{
+        id,
+        name,
+        enabled: hook.enabled === true,
+        trigger: scrubPublicText(text(hook.trigger, 40), 40),
+        keywords: arrayOf(hook.keywords)
+          .flatMap((keyword) => {
+            const phrase = scrubPublicText(text(keyword, 80), 80);
+            return phrase ? [phrase] : [];
+          })
+          .slice(0, HOOK_KEYWORDS_MAX),
+        reply,
+        level: HOOK_LEVELS.includes(hook.level as UserLevel) ? hook.level as UserLevel : "everyone",
+        platforms: normalizePlatformTarget(hook.platforms),
+        cooldownSec: numberOf(hook.cooldownSec),
+        userCooldownSec: numberOf(hook.userCooldownSec),
+        secretSet: hook.secretSet === true || (typeof hook.secret === "string" && hook.secret.length > 0),
+      }];
+    })
+    .slice(0, HOOK_ROWS_MAX);
+}
+
+/**
+ * The bot link placement, as bot_link_read shows it: the mode the view
+ * reports, whether a server address is configured, and whether an admin token
+ * is stored. The address and the token themselves are never read into the
+ * result; only the two booleans are.
+ */
+export function redactBotLink(input: unknown): McpBotLink {
+  const row = jsonObject(input);
+  const server = row?.serverUrl;
+  return {
+    mode: row?.mode === "server" ? "server" : "embedded",
+    serverUrlSet: typeof server === "string" ? server.trim() !== "" : row?.serverUrlSet === true,
+    tokenSet: row?.tokenSet === true,
+  };
 }
 
 function platformOf(input: unknown): McpStatusPlatform {

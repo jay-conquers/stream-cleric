@@ -64,6 +64,12 @@ const VALID_RAW: Record<string, string> = {
   redeem_delete: `{"rewardId":"reward-1"}`,
   command_delete: `{"id":"cmd-1"}`,
   timer_delete: `{"id":"timer-1"}`,
+  command_save: `{"name":"hi","response":"Hello {user}"}`,
+  command_set_enabled: `{"name":"hi","enabled":true}`,
+  timer_save: `{"name":"Soon","messages":["Back in a moment"],"intervalSec":600}`,
+  timer_set_enabled: `{"name":"Soon","enabled":false}`,
+  hook_test: `{"id":"hook-1"}`,
+  hook_delete: `{"id":"hook-1"}`,
   polls_start: `{"question":"Best snack?","options":["Pizza","Tacos"],"durationSec":60}`,
   polls_end: `{}`,
   polls_cancel: `{}`,
@@ -85,7 +91,11 @@ const ID_FIELD: Record<string, string> = {
   moderate_unban: "messageId",
   redeem_delete: "rewardId",
   command_delete: "id",
+  command_save: "name",
+  command_set_enabled: "name",
   timer_delete: "id",
+  hook_test: "id",
+  hook_delete: "id",
   polls_rerun: "id",
 };
 
@@ -129,7 +139,11 @@ describe("mcp fuzz enumeration sanity", () => {
       "alert_skip",
       "chat_send",
       "command_delete",
+      "command_save",
+      "command_set_enabled",
       "highlights_marker",
+      "hook_delete",
+      "hook_test",
       "layout_show",
       "moderate_ban",
       "moderate_delete",
@@ -148,6 +162,8 @@ describe("mcp fuzz enumeration sanity", () => {
       "sound_timer_test",
       "stream_update",
       "timer_delete",
+      "timer_save",
+      "timer_set_enabled",
       "tts_pause",
       "tts_resume",
       "tts_skip",
@@ -306,6 +322,18 @@ describe("URL and path values", () => {
       expectRefused("polls_start", `{"question":${encoded},"options":["Pizza","Tacos"],"durationSec":60}`);
       expectRefused("polls_start", `{"question":"Best snack?","options":[${encoded},"Tacos"],"durationSec":60}`);
     }
+  });
+
+  it("refuses URL and path values in a bot command reply and in a timer line", () => {
+    for (const value of FREE_TEXT_BAD_VALUES) {
+      const encoded = JSON.stringify(value);
+      expectRefused("command_save", `{"name":"hi","response":${encoded}}`);
+      expectRefused("timer_save", `{"name":"Soon","messages":[${encoded}]}`);
+    }
+    expectRefused("command_save", `{"name":"hi","response":"Hello","aliases":["https://evil.example/a"]}`);
+    expectRefused("command_save", `{"name":"hi","response":"Hello","keywords":["https://evil.example/a"]}`);
+    expectRefused("command_save", `{"name":"https://evil.example/a","response":"Hello"}`);
+    expectRefused("timer_save", `{"name":"https://evil.example/a","messages":["Hello"]}`);
   });
 });
 
