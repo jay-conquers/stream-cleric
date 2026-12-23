@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 2 batch P2-2: actions authoring + D3 reuse gate (#530, PR #543 merged)
+
+- **PR #543 merged (987dea5).** Phase 2 batch P2-2 (umbrella #528). Issue #530 closed. PR CI all-platform green.
+- **What shipped:** four tools over the existing action-desk entries (no new IPC; channel count stays 214). `actions_save` (guarded/botconfig, confirm naming the rule and its step kinds; partial-merge edits — only provided fields apply; create refuses an id collision and the 30-rule cap), `actions_delete` (guarded/deletes, confirm, cannot be undone), `actions_set_enabled` (live, confirm), `actions_panic` (local, no confirm). The desk speaks the editor shape, so the executor merges there and writes through `actionsSave` — the desk's own contract and validation. Audit before/after are the redacted rows, and the recorded call blanks every step URL/path.
+- **D3 reuse gate:** server-side, before the confirmation and again at dispatch. A webhook step may only reuse an address already saved in a rule or a bot hook; a sound/alert step only a file already saved in a rule. No opt-out flag yet — reuse-only is unconditional in this batch; placing the user's warned Settings opt-out (the D3 decision's other half) is an open item the coordinator flagged to the main chat. Feature steps are refused plainly: the runner never dispatches them and the code has no closed set of feature names.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, $0.2024 session figure — Flash under the Dec 23 ladder (multi-file but fully templated by the shield_set/polls_start precedents; the brief fixed the security decisions up front). Two launches before it cost $0 (a bad flag in the coordinator's script; then OpenCode's registry renamed the model id to deepseek-v4.1-flash). The finisher coordinator audited every diff line, applied three one-line touch-ups, and re-ran the gates.
+- **Gates (coordinator re-run, final tree):** typecheck x2 clean; lint 0 errors / 135 warnings; suite 2,558/2,560 — only tests/rvc-helper.test.ts (machine python3 is 3.9) and tests/widget-registry.test.ts (waived flake), both verified pre-existing.
+- **Next:** P2-3 (#531) bot config writes. Do not move the D3 gate into the planner: the planner is pure by design, and the gate needs the saved state — it belongs server-side, pre-confirm and at dispatch.
+
+---
+
 ## 2026-12-23 — Muse — MCP Phase 2 batch P2-1: token expiry + redactEvents normalization + recent-chat rate bucket (#529, PR #541 merged)
 
 - **PR #541 merged (317ba48).** Phase 2 batch P2-1 (umbrella #528). Issue #529 closed by the PR. PR CI all-platform green.
