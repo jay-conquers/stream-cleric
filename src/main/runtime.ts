@@ -22,6 +22,7 @@ import { RedeemImportService } from "./redeem-import-service";
 import { RuntimeBot } from "./runtime-bot";
 import { HighlightsService } from "./highlights/service";
 import { askHighlightsConnections } from "./highlights/connections";
+import { buildDiagnostics } from "./diagnostics";
 
 export class Runtime extends RuntimeBot {
   private readonly overlaySpeech = new OverlaySpeechService({
@@ -516,6 +517,31 @@ export class Runtime extends RuntimeBot {
 
   mcpAuditExport(): { name: string; text: string } {
     return this.mcp().auditExport();
+  }
+
+  /**
+   * One JSON bundle for support (#489). The save dialog and file write stay
+   * in the window IPC handler; this call assembles in the main process and
+   * returns the text to that handler, never to the window.
+   */
+  diagnosticsExport(): { name: string; text: string } {
+    const dir = path.dirname(this.settings.file);
+    return buildDiagnostics({
+      dir,
+      settings: this.settings,
+      mcpAuditExport: () => this.mcp().auditExport(),
+      mcpEnabled: () => this.mcp().state().enabled,
+      modLog: () => this.host.bot?.service.modLog() ?? [],
+      changeLog: () => this.host.bot?.service.changeLog() ?? [],
+      highlightsIndex: () => this.highlights().runIndex(),
+      highlightsReport: (runId) => this.highlights().runReport(runId),
+      askHistory: () => this.askHistory(),
+      appVersion: this.version,
+      platform: process.platform,
+      arch: process.arch,
+      now: () => Date.now(),
+      botMode: () => this.botLink().mode,
+    });
   }
 
   private mcp(): McpService {

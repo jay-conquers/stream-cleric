@@ -5,6 +5,7 @@ import { registerAskIpc } from "./ask";
 import { registerBotIpc } from "./bot";
 import { registerChatIpc } from "./chat";
 import { registerDeskIpc } from "./desk";
+import { registerDiagnosticsIpc } from "./diagnostics";
 import { registerMcpIpc } from "./mcp";
 import { registerOverlayIpc } from "./overlay";
 import { registerPollIpc } from "./polls";
@@ -19,6 +20,7 @@ import type { WindowIpc } from "./types";
 /** Registers every window-to-app channel. Electron looks each one up by name. */
 export function registerWindowIpc(deps: WindowIpc): void {
   registerDeskIpc(deps);
+  registerDiagnosticsIpc(deps);
   registerAccountIpc(deps);
   registerChatIpc(deps);
   registerStreamIpc(deps);
