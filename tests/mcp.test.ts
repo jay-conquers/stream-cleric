@@ -10,7 +10,7 @@ import { registerMcpIpc } from "../src/main/ipc/mcp";
 import type { WindowIpc } from "../src/main/ipc/types";
 import { OverlayServer } from "../src/main/server";
 import { flushDurableWrites, setDurablePerformer, writeAtomically } from "../src/shared/durable-write";
-import { redactActions, redactBot, redactCategorySearch, redactLiveValues, redactPolls, redactStreamInfo, redactTts, GUARDED_TOOL_NAMES } from "../src/shared/mcp-tools";
+import { redactActions, redactBot, redactCategorySearch, redactEvents, redactLiveValues, redactPolls, redactStreamInfo, redactTts, GUARDED_TOOL_NAMES } from "../src/shared/mcp-tools";
 import { toolCategory } from "../src/shared/mcp-policy";
 import {
   defaultMcpGrants,
@@ -18,6 +18,7 @@ import {
   MCP_ACT_WARNING,
   MCP_CATEGORIES,
   MCP_LAST_USED_WRITE_MS,
+  MCP_RECENT_CAP,
   mcpGrantPatch,
   mcpOptOutPatch,
   nextMcpOptOut,
@@ -1045,6 +1046,194 @@ describe("mcp redaction", () => {
     expect(state.history[0]?.question).toBe("Old question");
     expect(state.history[0]?.options).toEqual(["Yes", ""]);
     expect(state.announceNote).not.toContain("https://evil.example");
+  });
+
+  type StreamEventOut = {
+    v: 1;
+    id: string;
+    sourceId: string;
+    kind: string;
+    platform: string;
+    provider: string;
+    channel: string;
+    at: number;
+    actor: { id: string; login: string; displayName: string };
+    amount: { minor: number; currency: string; display: string } | null;
+    text: string;
+    title: string;
+    fields?: Record<string, string>;
+    count: number;
+    test: boolean;
+    origin: string;
+  };
+
+  const baseEvent = {
+    v: 1,
+    id: "evt-1",
+    sourceId: "src-1",
+    kind: "tip",
+    platform: "twitch",
+    provider: "",
+    channel: "ace",
+    at: 1_700_000_000_000,
+    actor: { id: "u1", login: "viewer", displayName: "Viewer" },
+    amount: null,
+    text: "hello",
+    title: "",
+    count: 1,
+    test: false,
+    origin: "live",
+  };
+
+  /** One stream-event wrapper around the base event, with overrides applied to the inner event. */
+  const streamFrame = (event: Record<string, unknown> = {}): Record<string, unknown> => ({
+    v: 1,
+    type: "stream-event",
+    event: { ...baseEvent, ...event },
+  });
+
+  const eventsOf = (frames: unknown[]): StreamEventOut[] =>
+    frames.map((frame) => (frame as { event: StreamEventOut }).event);
+
+  it("rebuilds a stream-event frame and drops every unnamed key and payload", () => {
+    const frames = redactEvents([{
+      v: 1,
+      type: "stream-event",
+      webhookUrl: "https://hooks.example/wrapper",
+      path: "/home/user/wrapper",
+      event: {
+        v: 1,
+        id: "evt-1",
+        sourceId: "src-1",
+        kind: "tip",
+        platform: "twitch",
+        provider: "kofi",
+        channel: "ace",
+        at: 1_700_000_000_000,
+        actor: { id: "u1", login: "viewer", displayName: "Cool Viewer https://evil.example/actor", token: "actor-token" },
+        amount: { minor: 500, currency: "USD", display: "$5.00", path: "/home/me/secret" },
+        text: "thanks https://evil.example/text me@example.com",
+        title: "tip /home/user/title",
+        fields: { note: "hello https://evil.example/field" },
+        count: 2,
+        test: false,
+        origin: "live",
+        token: "event-token",
+      },
+    }]);
+    expect(frames).toEqual([{
+      v: 1,
+      type: "stream-event",
+      event: {
+        v: 1,
+        id: "evt-1",
+        sourceId: "src-1",
+        kind: "tip",
+        platform: "twitch",
+        provider: "kofi",
+        channel: "ace",
+        at: 1_700_000_000_000,
+        actor: { id: "u1", login: "viewer", displayName: "Cool Viewer" },
+        amount: { minor: 500, currency: "USD", display: "$5.00" },
+        text: "thanks",
+        title: "tip",
+        fields: { note: "hello" },
+        count: 2,
+        test: false,
+        origin: "live",
+      },
+    }]);
+    const json = JSON.stringify(frames);
+    for (const leak of ["webhook", "hooks.example", "wrapper", "path", "actor-token", "event-token", "/home/user", "/home/me", "evil.example", "me@example.com"]) {
+      expect(json).not.toContain(leak);
+    }
+  });
+
+  it("drops a frame this app could not have produced", () => {
+    const dropped = [
+      streamFrame({ kind: "not-a-kind" }),
+      streamFrame({ kind: undefined }),
+      streamFrame({ platform: "tiktok" }),
+      streamFrame({ platform: undefined }),
+      { v: 1, type: "mystery", event: baseEvent },
+      "a string frame",
+      42,
+      [streamFrame()],
+      { v: 1, type: "stream-event", event: "not an object" },
+      { v: 1, type: "alert", alert: [baseEvent] },
+      { v: 1, type: "alert" },
+      null,
+    ];
+    expect(redactEvents(dropped)).toEqual([]);
+    expect(redactEvents("not an array")).toEqual([]);
+    expect(redactEvents(null)).toEqual([]);
+    expect(redactEvents(undefined)).toEqual([]);
+  });
+
+  it("coerces an out-of-range value the way the frame spec says", () => {
+    // Oldest first in; newest first out, the order redactEvents returns.
+    const [loose, big, fraction, negative] = eventsOf(redactEvents([
+      streamFrame({ amount: { minor: -3 } }),
+      streamFrame({ count: 2.5 }),
+      streamFrame({ count: 99_999 }),
+      streamFrame({ provider: "mystery", origin: "bogus", count: 0, at: "soon", amount: "5.00", test: 1 }),
+    ]));
+    expect(loose?.provider).toBe("");
+    expect(loose?.origin).toBe("live");
+    expect(loose?.count).toBe(1);
+    expect(loose?.at).toBe(0);
+    expect(loose?.amount).toBeNull();
+    expect(loose?.test).toBe(false);
+    expect(big?.count).toBe(10_000);
+    expect(fraction?.count).toBe(1);
+    expect(negative?.amount).toEqual({ minor: 0, currency: "", display: "" });
+  });
+
+  it("rebuilds only usable fields, keeps at most 16, and omits the key when none survive", () => {
+    // Oldest first in; newest first out.
+    const [mixed, many, none] = eventsOf(redactEvents([
+      streamFrame({ fields: { UPPER: "x", "with space": "y", empty: "" } }),
+      streamFrame({ fields: Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`k${index}`, `v${index}`])) }),
+      streamFrame({ fields: { good: "ok", BadKey: "x", "bad key": "y", empty: "", "has-dash": "z", "https://evil.example/key": "w" } }),
+    ]));
+    expect(mixed?.fields).toEqual({ good: "ok" });
+    expect(Object.keys(many?.fields ?? {})).toEqual(Array.from({ length: 16 }, (_, index) => `k${index}`));
+    expect(none?.fields).toBeUndefined();
+    expect(none && "fields" in none).toBe(false);
+  });
+
+  it("rebuilds an alert frame, defaults its missing fields, and clamps its duration", () => {
+    // Oldest first in; newest first out.
+    const frames = redactEvents([
+      { v: 1, type: "alert", alert: { durationMs: 50 } },
+      { v: 1, type: "alert", alert: { durationMs: "x" } },
+      { v: 1, type: "alert", alert: { text: "hi" } },
+      { v: 1, type: "alert", webhookUrl: "https://hooks.example/alert", alert: { v: 1, id: "a1", eventId: "e1", title: "", user: "Viewer", amount: "$5", text: "thanks https://evil.example/alert", durationMs: 999_999, path: "/home/user/clip" } },
+    ]);
+    expect(frames).toEqual([
+      { v: 1, type: "alert", alert: { v: 1, id: "a1", eventId: "e1", title: "Alert", user: "Viewer", amount: "$5", text: "thanks", durationMs: 30_000 } },
+      { v: 1, type: "alert", alert: { v: 1, id: "", eventId: "", title: "Alert", user: "", amount: "", text: "hi", durationMs: 5_000 } },
+      { v: 1, type: "alert", alert: { v: 1, id: "", eventId: "", title: "Alert", user: "", amount: "", text: "", durationMs: 5_000 } },
+      { v: 1, type: "alert", alert: { v: 1, id: "", eventId: "", title: "Alert", user: "", amount: "", text: "", durationMs: 1_000 } },
+    ]);
+    const json = JSON.stringify(frames);
+    for (const leak of ["webhook", "hooks.example", "path", "/home/user/clip", "evil.example"]) {
+      expect(json).not.toContain(leak);
+    }
+  });
+
+  it("caps at the newest frames after dropping unusable ones, so a dropped frame takes no slot", () => {
+    const input: unknown[] = [];
+    const valid = Array.from({ length: MCP_RECENT_CAP + 10 }, (_, index) => streamFrame({ id: `evt-${index}` }));
+    for (const [index, frame] of valid.entries()) {
+      input.push(frame);
+      if (index % 7 === 0) input.push(streamFrame({ kind: "not-a-kind" }));
+    }
+    input.push({ v: 1, type: "mystery" }, "junk", null);
+    const frames = redactEvents(input) as { event: { id: string } }[];
+    expect(frames).toHaveLength(MCP_RECENT_CAP);
+    expect(frames[0]?.event.id).toBe(`evt-${MCP_RECENT_CAP + 9}`);
+    expect(frames[MCP_RECENT_CAP - 1]?.event.id).toBe("evt-10");
   });
 });
 
