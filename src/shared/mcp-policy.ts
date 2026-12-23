@@ -1127,12 +1127,6 @@ const BOT_COOLDOWN_MAX = 86_400;
  */
 const BOT_KEYWORDS_MAX = 20;
 const BOT_KEYWORD_MAX = 80;
-/**
- * normalizeCommand has no alias-count cap. This layer keeps the list to 20,
- * the keyword cap, so one call cannot carry an unbounded list. See the run
- * report.
- */
-const BOT_ALIASES_MAX = 20;
 /** normalizeTimer trims a name and keeps 40 characters. Spaces are allowed; case is kept. */
 const BOT_TIMER_NAME_MAX = 40;
 /** timerMessagesFrom keeps at most 30 lines of up to 450 characters each. */
@@ -1341,8 +1335,8 @@ function botTimerMessages(value: unknown): { ok: true; values: string[] } | { ok
 
 /**
  * Aliases, each under the command-name rule and deduped. The loader has no
- * alias-count cap; this layer keeps 20, the keyword cap. An alias that repeats
- * the command name is dropped, which is what the loader does too.
+ * alias-count cap, and this layer adds none. An alias that repeats the command
+ * name is dropped, which is what the loader does too.
  */
 function botAliases(value: unknown): { ok: true; values: string[] } | { ok: false; refused: boolean; message: string } {
   if (!Array.isArray(value)) return refusedAction();
@@ -1353,7 +1347,6 @@ function botAliases(value: unknown): { ok: true; values: string[] } | { ok: fals
     if (!name) return incompleteAction("An alias needs a name.");
     if (!names.includes(name)) names.push(name);
   }
-  if (names.length > BOT_ALIASES_MAX) return incompleteAction(`Keep up to ${BOT_ALIASES_MAX} aliases.`);
   return { ok: true, values: names };
 }
 
