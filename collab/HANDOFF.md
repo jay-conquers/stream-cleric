@@ -12,6 +12,19 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP audit full diagnostic package (#470, PR #478 merged)
+
+- **PR #478 merged (552451a).** Issue #470 closed. The audit log Jay found too thin to debug with is now a diagnostic record; ships in the v0.37.5 hardening release alongside #472.
+- **What changed:** ring 200 → 1,000 entries (MCP_AUDIT_CAP; persisted shape stays version 1 with optional fields, so existing files load losslessly). Every entry can now carry:  (correlation id — one token, one app run; a real MCP session id inside an Ask session),  (the complete validated call; refused values are never stored — the plan-failure record keeps none),  (the failure's own message whole, redacted, cap 2,000 vs the 180-char list summary), and / for state-changing writes (the deleted row, per-platform title/category for stream_update, the moderation target, the layout that was showing; fire-and-forget tools record neither; a failed prior-state read records null and never fails the write).
+- **Sensitive reads audited:** chat_recent and events_recent (frames carry viewer text) record through the shared read layer, tool and resource paths alike; audit_recent never records itself; ordinary reads stay out. One list — AUDITED_READ_TOOL_NAMES in src/shared/mcp-tools.ts — drives both recording and eviction.
+- **Eviction rule (coordinator send-back, commit ec4cd4e):** when the ring trims, audited-read entries go before any write record, so chat polling cannot flush the write history the log exists to keep. Proven by a flood test (400 writes + 1,200 reads: all writes survive; the same test leaves zero writes under the old trim).
+- **Export:** Settings → Assistants gains an Export button (app:mcp-audit-export, IPC count 210 → 211); the save dialog and write run in the main process and the entries never pass through the window. Rows expand to full detail; a session filter joins token/tool/outcome.
+- **Invariants held:** no MCP tool can clear or edit the audit (Settings-only clear unchanged); tokens digest-only; allowlists/refused list untouched; mcp-audit.json stays 0600.
+- **Wave record:** GLM 5.4 (ollama-cloud/glm-5.4), two runs (one build, one send-back), coordinator audited every diff line and re-ran the gates on the final tree: typecheck x2 clean, lint 0 errors / 135 warnings, full suite 2,151/2,151 (253 files). PR CI green on all platforms. Spend recorded in the pilot ledger.
+- **Do not undo:** the reads-before-writes eviction order, and the rule that a refused call's arguments never reach the file.
+
+---
+
 ## 2026-12-23 — Muse — v0.37.4 released (QA-pass fixes #462/#463/#464, PRs #466–#469)
 
 - **Bump a6215d9 on main (parent 4cc3074), tag v0.37.4.** Release workflow run 51287234954: gate, windows, macos, appimage, publish all success. Published 2026-12-23T08:36:33Z on target a6215d9, not draft/prerelease.
