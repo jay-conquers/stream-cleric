@@ -16,7 +16,7 @@ import {
   type WhisperSpawn,
 } from "../src/main/highlights/whisper-runtime";
 import type { WhisperPlatformPins } from "../src/shared/whisper-release";
-import { WHISPER_PINS } from "../src/shared/whisper-release";
+import { PYAV_VERSION, WHISPER_PINS } from "../src/shared/whisper-release";
 
 const dirs: string[] = [];
 
@@ -135,6 +135,7 @@ describe("whisper runtime provisioning", () => {
       pythonSha256: fixture.pins.python.sha256,
       fasterWhisper: "1.1.1",
       ctranslate2: "4.5.0",
+      pyav: PYAV_VERSION,
       platform: "linux-x64",
     });
     expect(marker.wheels).toEqual(["wheel_a-1.0-py3-none-any.whl", "wheel_b-1.0-py3-none-any.whl"]);
@@ -250,6 +251,7 @@ describe("whisper runtime provisioning", () => {
         pythonSha256: fixture.pins.python.sha256,
         fasterWhisper: "1.1.1",
         ctranslate2: "4.5.0",
+        pyav: PYAV_VERSION,
         platform: "linux-x64",
         wheels: [],
       }),
@@ -272,6 +274,19 @@ describe("whisper runtime provisioning", () => {
     expect(runtime.isInstalled()).toBe(true);
   });
 
+  it("treats a marker from before the PyAV repin as not installed", async () => {
+    const fixture = makeFixture();
+    const runtime = runtimeFor(fixture);
+    expect(await runtime.ensureInstalled()).toMatchObject({ ok: true });
+    const marker = JSON.parse(fs.readFileSync(markerPath(fixture.root), "utf8")) as Record<string, unknown>;
+    const withoutPyav = { ...marker };
+    delete withoutPyav.pyav;
+    fs.writeFileSync(markerPath(fixture.root), JSON.stringify(withoutPyav));
+    expect(runtime.isInstalled()).toBe(false);
+    expect(await runtime.ensureInstalled()).toMatchObject({ ok: true });
+    expect(runtime.isInstalled()).toBe(true);
+  });
+
   it("reports the provisioned interpreter only for a real pinned install", () => {
     const root = tempDir();
     expect(provisionedWhisperPython({ root, platform: "linux", arch: "x64" })).toBeNull();
@@ -286,6 +301,7 @@ describe("whisper runtime provisioning", () => {
         pythonSha256: WHISPER_PINS["linux-x64"].python.sha256,
         fasterWhisper: "1.1.1",
         ctranslate2: "4.5.0",
+        pyav: PYAV_VERSION,
         platform: "linux-x64",
         wheels: [],
       }),

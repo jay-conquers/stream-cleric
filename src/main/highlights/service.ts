@@ -75,8 +75,8 @@ export class HighlightsService {
   constructor(options: HighlightsServiceOptions) {
     this.store = new HighlightsJobStore({ root: runsRoot(options.configDir), log: options.log });
     const media = options.media ?? new MediaRunner();
-    const whisper = options.whisper ?? new WhisperHelper();
-    const runtime = options.runtime ?? new WhisperRuntime();
+    const whisper = options.whisper ?? new WhisperHelper({ log: options.log });
+    const runtime = options.runtime ?? new WhisperRuntime({ log: options.log });
     this.runner = new HighlightsRunner({ store: this.store, media, whisper, runtime, settings: options.settings });
     this.media = media;
     this.settings = options.settings;

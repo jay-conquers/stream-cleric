@@ -93,8 +93,11 @@ def _transcribe(args, message: dict) -> dict:
 
         whisper = WhisperModel(model, device="cpu", compute_type="int8", download_root=args.download_root or None)
     except Exception as err:  # noqa: BLE001
-        sys.stderr.write(f"model download failed: {type(err).__name__}\n")
-        raise ModelProblem() from err
+        problem = ModelProblem.from_load_error(err)
+        stage = "download" if problem.download else "load"
+        reason = " ".join(str(err).split())[:400]
+        sys.stderr.write(f"model {stage} failed: {type(err).__name__}: {reason}\n")
+        raise problem from err
     _reply(_with_id(message, {"event": "progress", "phase": "transcribe"}))
     segments, _info = whisper.transcribe(audio, word_timestamps=True)
     result: list[dict] = []
