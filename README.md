@@ -10,7 +10,7 @@ Kick chat arrives through a relay you run. Hosted Kick is not available yet.
 
 | Platform | File |
 |---|---|
-| Linux x64 | [StreamCleric-0.37.2.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.37.2/StreamCleric-0.37.2.AppImage) |
+| Linux x64 | [StreamCleric-0.37.3.AppImage](https://github.com/jay-conquers/stream-cleric/releases/download/v0.37.3/StreamCleric-0.37.3.AppImage) |
 | Windows x64 (NSIS) | [StreamCleric-0.36.0-win-x64.exe](https://github.com/jay-conquers/stream-cleric/releases/download/v0.36.0/StreamCleric-0.36.0-win-x64.exe) |
 | macOS Apple Silicon (arm64) | [StreamCleric-0.36.0-mac-arm64.dmg](https://github.com/jay-conquers/stream-cleric/releases/download/v0.36.0/StreamCleric-0.36.0-mac-arm64.dmg) |
 | Checksums | [SHA256SUMS.txt](https://github.com/jay-conquers/stream-cleric/releases/download/v0.36.0/SHA256SUMS.txt) |

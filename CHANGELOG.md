@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.37.3
+
+Dec 22, 2026. Two fixes for things that dead-ended or failed silently live. Reconnecting YouTube after closing the Google sign-in page now cancels the waiting attempt and starts fresh, instead of refusing until the app restarts; Kick's login recovers the same way. And the Highlights page now says plainly when the app is not connected to OBS, since automatic preparation and stream signals cannot run without that connection.
+
 ## 0.37.2
 
 Dec 22, 2026. A same-day fix for Highlights model help: the choices you make there now actually save. Connections are labelled by their provider instead of your Ask command, and the model field offers the models your connection provides, so there is no guessing the exact model name.
