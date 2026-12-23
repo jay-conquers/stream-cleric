@@ -303,6 +303,13 @@ describe("assistant desk", () => {
     expect(updateReward.mock.calls).toEqual([["r1", { cost: 500 }], ["r1", { enabled: false }]]);
   });
 
+  it("forwards the redeem queue skip through the same seam alert_skip dispatches to", async () => {
+    const alertSkip = vi.fn(() => ({ queue: [] }));
+    const desk = harness({ alertSkip });
+    await expect(desk.alertSkip!()).resolves.toEqual({ queue: [] });
+    expect(alertSkip).toHaveBeenCalledTimes(1);
+  });
+
   it("turns a sync alert skip into a rejected call", async () => {    const desk = harness({
       alertSkip: () => {
         throw new Error("Channel points are still starting.");
