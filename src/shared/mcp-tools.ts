@@ -22,7 +22,7 @@ export const READ_TOOL_NAMES = [
   "audit_recent",
 ] as const;
 
-export const LOCAL_TOOL_NAMES = ["sound_timer_test", "tts_skip", "alert_skip", "alert_clear"] as const;
+export const LOCAL_TOOL_NAMES = ["sound_timer_test", "tts_skip", "alert_skip", "alert_clear", "highlights_marker"] as const;
 
 export const LIVE_TOOL_NAMES = ["chat_send", "layout_show", "redeem_test", "action_trigger"] as const;
 

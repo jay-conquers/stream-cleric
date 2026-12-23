@@ -69,6 +69,7 @@ export type McpCall =
   | { tool: "tts_skip" }
   | { tool: "alert_skip" }
   | { tool: "alert_clear" }
+  | { tool: "highlights_marker" }
   | { tool: "chat_send"; text: string; platforms: PlatformName[] }
   | { tool: "layout_show"; layoutId: string }
   | { tool: "redeem_test"; rewardId: string }
@@ -208,6 +209,8 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to skip the alert that is playing.`;
     case "alert_clear":
       return `${who} wants to clear the alert queue.`;
+    case "highlights_marker":
+      return `${who} wants to mark a highlight in the recording.`;
     case "chat_send":
       // Verbatim on purpose: the planner refuses embedded URLs, the dialog
       // renders a React text node, and the confirmer must approve exactly
@@ -291,7 +294,7 @@ function count(value: number, unit: string): string {
 
 function planKnown(name: string, row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
   if (name === "sound_timer_test") return idCall("sound_timer_test", row, "id", "That sound timer is not saved.");
-  if (name === "tts_skip" || name === "alert_skip" || name === "alert_clear") {
+  if (name === "tts_skip" || name === "alert_skip" || name === "alert_clear" || name === "highlights_marker") {
     if (Object.keys(row).length > 0) return { ok: false, refused: true, message: "That call is refused." };
     return { ok: true, call: { tool: name } };
   }

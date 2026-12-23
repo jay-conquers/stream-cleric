@@ -8,6 +8,7 @@ import type { KickDeskState } from "../src/shared/kick/desk-state";
 import type { RewardRow } from "../src/shared/redeems";
 import type { YoutubeDeskState } from "../src/shared/youtube/desk-state";
 import { AssistantDesk, type AssistantChat, type AssistantDeskDeps } from "../src/main/assistant-desk";
+import { SessionSignalsRecorder } from "../src/main/highlights/recorder";
 import { ConfigGuard } from "../src/shared/config-guard";
 
 const AUTH: AuthState = { loggedIn: true, login: "caster", userId: "42", scopes: [], missingScopes: [], clientIdSet: true };
@@ -75,6 +76,7 @@ describe("assistant desk", () => {
       liveValues: () => ({ title: "Live" }),
       obsConnection: () => ({ connected: true }),
       command,
+      markHighlight: () => ({ recording: false, startedAt: null }),
     };
     const ready = harness({ chat: () => chat });
     await expect(ready.tts()).resolves.toEqual({ mode: "builtin", paused: true, queueLength: 2 });
@@ -122,5 +124,55 @@ describe("assistant desk", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-assistant-"));
     const desk = harness({ configDir: () => dir });
     expect(desk.layouts()).toEqual({ status: "missing" });
+  });
+
+  it("marks the open recording session at the recorder's clock and names its start", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-assistant-marker-"));
+    let now = 1_000;
+    const recorder = new SessionSignalsRecorder({ configDir: dir, now: () => now, schedule: () => () => undefined });
+    recorder.startSession(now);
+    const chat: AssistantChat = {
+      liveValues: () => ({}),
+      obsConnection: () => ({ connected: false }),
+      command: async () => undefined,
+      markHighlight: () => {
+        if (!recorder.isRecording()) return { recording: false, startedAt: null };
+        recorder.noteEvent(recorder.now(), "marker");
+        return { recording: true, startedAt: recorder.startedAt() };
+      },
+    };
+    const desk = harness({ chat: () => chat });
+    now = 7_500;
+
+    await expect(desk.highlightsMarker!()).resolves.toEqual({ recording: true, startedAt: 1_000 });
+    await recorder.stopSession(null);
+    const live = JSON.parse(fs.readFileSync(path.join(dir, "highlights", "live-signals.json"), "utf8")) as {
+      startedAtMs: number;
+      events: { atMs: number; kind: string }[];
+    };
+    expect(live.startedAtMs).toBe(1_000);
+    expect(live.events).toEqual([{ atMs: 7_500, kind: "marker" }]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("reports no recording session instead of writing a dropped marker", async () => {
+    const recorder = new SessionSignalsRecorder({
+      configDir: fs.mkdtempSync(path.join(os.tmpdir(), "cleric-assistant-marker-")),
+      now: () => 9_000,
+      schedule: () => () => undefined,
+    });
+    const chat: AssistantChat = {
+      liveValues: () => ({}),
+      obsConnection: () => ({ connected: false }),
+      command: async () => undefined,
+      markHighlight: () => {
+        if (!recorder.isRecording()) return { recording: false, startedAt: null };
+        recorder.noteEvent(recorder.now(), "marker");
+        return { recording: true, startedAt: recorder.startedAt() };
+      },
+    };
+    const desk = harness({ chat: () => chat });
+    await expect(desk.highlightsMarker!()).resolves.toEqual({ recording: false, startedAt: null });
+    expect(recorder.isRecording()).toBe(false);
   });
 });

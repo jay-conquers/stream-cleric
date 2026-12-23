@@ -96,6 +96,12 @@ export interface McpReadDesk {
   ttsSkip?(): Promise<unknown>;
   alertSkip?(): Promise<unknown>;
   alertClear?(): Promise<unknown>;
+  /**
+   * A marker in the live highlights signals. Reports whether a recording
+   * session was open, and that session's start on the recorder's clock. No
+   * session: nothing was written, and the handler answers with a real error.
+   */
+  highlightsMarker?(): Promise<unknown>;
   chatSend?(text: string, platforms: readonly string[]): Promise<unknown>;
   layoutShow?(layoutId: string): Promise<unknown>;
   redeemTest?(rewardId: string): Promise<unknown>;
@@ -142,6 +148,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   tts_skip: "Skip the speech line that is playing.",
   alert_skip: "Skip the alert the overlay is playing.",
   alert_clear: "Clear the overlay alert queue.",
+  highlights_marker: "Mark this moment in the recording's highlights signals. Marks need an open recording.",
   chat_send: "Post a line through the bot on the named platforms. Confirmed in the app unless this token opts out.",
   layout_show: "Show a saved overlay layout. This does not change the OBS program scene.",
   redeem_test: "Run the redeem Test path, which can play on the overlay.",
@@ -164,6 +171,8 @@ const anyArgs = fromJsonSchema<Record<string, unknown>>({ type: "object", additi
 // answers it the same way and records the refusal (recordIncompleteReply).
 /** What an ask_reply with no question id or no text is answered, and what its record says. */
 const INCOMPLETE_REPLY = "That call is incomplete.";
+/** What a highlights_marker call is answered when no recording session is open. Nothing was written. */
+const NOT_RECORDING = "Not recording, so there is no session to mark.";
 
 /**
  * Loopback handler. It does not call listen.
@@ -745,6 +754,14 @@ async function dispatch(desk: McpReadDesk, call: McpCall): Promise<unknown> {
       return must(desk.alertSkip, "Alerts are still starting.")();
     case "alert_clear":
       return must(desk.alertClear, "Alerts are still starting.")();
+    case "highlights_marker": {
+      const value = await must(desk.highlightsMarker, NOT_RECORDING)();
+      // The desk reports the state instead of throwing, so the not-recording
+      // outcome reaches the handler's ordinary failure path: an error result
+      // and an error audit record, exactly like a failed local call.
+      if (jsonObject(value)?.recording !== true) throw new Error(NOT_RECORDING);
+      return value;
+    }
     case "chat_send":
       return must(desk.chatSend, "The bot is not running.")(call.text, call.platforms);
     case "layout_show":
@@ -790,6 +807,14 @@ function publicResult(call: McpCall, value: unknown): unknown {
   }
   if (call.tool === "layout_show") return { showingId: showingLayoutId(value) };
   if (call.tool === "stream_update") return { results: streamResults(value) };
+  if (call.tool === "highlights_marker") {
+    const startedAt = jsonObject(value)?.startedAt;
+    return {
+      ok: true,
+      marked: true,
+      sessionStartedAt: typeof startedAt === "number" && Number.isFinite(startedAt) ? new Date(startedAt).toISOString() : null,
+    };
+  }
   if (call.tool === "action_trigger") {
     return { note: scrubPublicText(typeof value === "string" ? value : "", 160) };
   }

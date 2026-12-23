@@ -111,6 +111,15 @@ export class SessionSignalsRecorder {
     return this.recording;
   }
 
+  /**
+   * The open session's start on the recorder's clock. null when no session is
+   * open. Read-only: it is how a caller (the MCP marker) names the session a
+   * note landed in without keeping a second copy of the start time.
+   */
+  startedAt(): number | null {
+    return this.recording ? this.startedAtMs : null;
+  }
+
   startSession(atMs: number): void {
     if (this.recording) this.log.info("a new recording started; the live signals session was reset");
     this.cancelFlush();

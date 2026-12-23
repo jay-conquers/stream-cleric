@@ -790,6 +790,18 @@ export class ChatOverlayEngine {
     void this.signals.stopSession(outputPath);
   }
 
+  /**
+   * A marker in the live session signals, for the desk's MCP
+   * highlights_marker tool. A mark pressed while no recording is open is
+   * silently dropped by the recorder, but an agent cannot see the button, so
+   * the call reports that state instead of letting the agent assume it landed.
+   */
+  markHighlight(): { recording: boolean; startedAt: number | null } {
+    if (!this.signals.isRecording()) return { recording: false, startedAt: null };
+    this.signals.noteEvent(this.signals.now(), "marker");
+    return { recording: true, startedAt: this.signals.startedAt() };
+  }
+
   /** A recording just stopped: prep it when the setting is on and the path is known. */
   private autoPrepareOnRecordStopped(outputPath: string | null): void {
     const service = this.ctx.highlights?.();
