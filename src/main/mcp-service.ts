@@ -3,8 +3,8 @@ import type { McpAuditView, McpGrants, McpOptOut, McpPublicState } from "../shar
 import type { AskBoard } from "./ask-board";
 import type { Logger } from "./logger";
 import { McpAudit } from "./mcp-audit";
-import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "./mcp-server";
-import { McpStore } from "./mcp-store";
+import { bearer, createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "./mcp-server";
+import { matchingToken, McpStore } from "./mcp-store";
 import type { OverlayServer } from "./server";
 
 /**
@@ -36,6 +36,7 @@ export class McpService {
       audit: this.audit,
       board: options.board,
     });
+    options.server.setChatRecentGuard((req) => matchingToken(bearer(req.headers.authorization ?? ""), this.store.records()) !== null);
   }
 
   /** Put the route on the overlay server that is already listening, or take it off. */

@@ -21,7 +21,7 @@ Two programs. The desk is Electron (`src/main`, `src/renderer`). The bot is `pac
 | Surface | Where | What MCP reuses |
 |---|---|---|
 | Loopback HTTP | `OverlayServer` in `src/main/server.ts` | Bind is `127.0.0.1` only (`host` is a constant). Default port `DEFAULT_OVERLAY_PORT` (4777) in `src/shared/defaults.ts`. `allowRequest` refuses a non-loopback `Host`. A missing `Origin` is allowed. `Origin: null` and any origin that is not `http://127.0.0.1:<port>` are refused (`src/main/loopback-guard.ts`). |
-| Recent chat | `GET /api/chat/recent` | The desk's recent buffer, with `deskOnly` lines left out. |
+| Recent chat | `GET /api/chat/recent` | The desk's recent buffer, behind the MCP bearer check (below), with `deskOnly` lines left out and the same redacted, scrubbed, 50-line shape as `chat_recent`. |
 | Event socket | `GET` upgrade `/ws/events` | One-way scrubbed `stream-event` and `alert` frames. `scrubPublicText` in `src/shared/event-frame.ts` strips URLs, emails, and paths before a frame is built. |
 | Live values | `readLiveValues` in `src/shared/live-snapshot.ts` | Keys in `LIVE_VALUE_KEYS`. Combined `live`, `title`, `game`, `viewers`, and `uptime` follow the layout's primary platform. `youtube.game` and `kick.followers` stay unfilled. The reader scrubs text. |
 | Layouts | `showOverlayLayout` on the desk runtime | Shows a saved layout on the overlay the OBS browser source is already pointed at. |
@@ -50,6 +50,8 @@ One desk, one MCP server, on the overlay listener that is already bound to `127.
 `/mcp` is a route on `OverlayServer`. The host check, the origin check, and the widget exception run before the route, unchanged. A client that speaks HTTP from this machine and sends no `Origin` reaches the route. A browser page on another origin, and a sandboxed widget, are refused with 403 before any token is read.
 
 The setting defaults off. While it is off the route is not registered, so `/mcp` is the same 404 as any other unknown path. Turning it on does not open a second socket and does not change the bot's bind address. The bot may listen beyond loopback for a headless install. MCP never follows that bind.
+
+`/api/chat/recent` is the exception to switch-gating. It is token-gated, not switch-gated: any live token qualifies, grants aside, checked against the store on each request, so it works while the setting is off and a revocation takes effect at once. A missing, wrong, or revoked token all answer the same 401 body, `{ error: "Unauthorized" }`. With a valid token the route returns the `chat_recent` shape — `id`, `platform`, `displayName`, `text`, `timestamp`, newest first, capped at 50 — never the raw chat line.
 
 A headless bot with no desk has no overlay, no OBS client, no TTS device, and no desk moderation. v1 does not put an MCP server in `packages/bot`.
 
