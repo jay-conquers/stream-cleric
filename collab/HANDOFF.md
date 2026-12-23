@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 2 batch P2-1: token expiry + redactEvents normalization + recent-chat rate bucket (#529, PR #541 merged)
+
+- **PR #541 merged (317ba48).** Phase 2 batch P2-1 (umbrella #528). Issue #529 closed by the PR. PR CI all-platform green.
+- **What shipped:** optional per-token expiry (D6) — Settings Never / 7 / 30 / 90 days, never forced; fail-closed load (a stored `expiresAt` that is not a finite positive time loads as expired — never as no expiry — and the record is kept so it can be repaired); one `tokenExpired` predicate enforced at route auth, the dispatch re-check, and the `/api/chat/recent` guard; an expired token answers the identical 401 at every door and the refusal is not a use; new `app:mcp-expiry` IPC (channel count 213 → 214). `redactEvents` rebuilt field by field mirroring `streamEventFrame`/`alertEventFrame` (wrapper shape kept; unknown kind/platform drops; `fields` rebuilt, cap 16; dropped frames do not consume cap slots), with one sanctioned audit-fixture correction (the stub event gained the kind/platform a real frame always carries; assertions unchanged). The `/api/chat/recent` guard draws on the read bucket (60/min per token, the service's own limiter instance).
+- **Model/cost:** Changes 1+3 by GLM 5.4 via OpenCode, one run, $6.6971 session figure — GLM under Jay's Dec 23 ladder with the stated reason (this batch changes token authentication semantics: fail-closed expiry loading plus enforcement at three auth sites), recorded on #529. That run stopped correctly on Change 2 — the brief described bare StreamEvents, the code's frames are wrappers — instead of improvising. Change 2 by DeepSeek V4.1 Flash from the coordinator's corrected brief, one run, no send-backs, $0.0397 session figure. The finisher coordinator audited every diff line of both runs and re-ran the gates.
+- **Gates (coordinator re-run, final tree):** typecheck x2 clean; lint 0 errors / 135 warnings; suite 2,535/2,537 — the only failures are tests/rvc-helper.test.ts (this machine's system python3 is 3.9 and the helper uses `str | None`; verified identical on the base commit and the branch touches no `helper/` files) and tests/widget-registry.test.ts (the waived macOS flake; it passed on one of three runs of this tree and in PR CI).
+- **Next:** P2-2 (#530) actions authoring. Do not undo the fail-closed expiry load: reading a malformed expiry as "no expiry" would silently extend tokens.
+
+---
+
 ## 2026-12-23 — Muse — v0.38.0 released (MCP Phase 1 batches 3–8)
 
 - **Bump 2108433 on main, tag v0.38.0 on the bump commit.** Mirrors the v0.37.5 bump shape exactly (6 files: package.json, package-lock.json, packages/bot/package.json, README.md Linux row, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md). Cut from main @ 8366784, the final Phase 1 tip.
