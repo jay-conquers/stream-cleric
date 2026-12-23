@@ -4,7 +4,7 @@ import type { KickDeskState } from "../shared/kick/desk-state";
 import type { RumbleDeskState } from "../shared/rumble/desk-state";
 import type { AuthState, Settings } from "../shared/types";
 import type { BotSnapshot } from "../shared/bot-snapshot.ts";
-import { projectBlockedWords, sameFilterWords, sharedBlockedFromInput, type SharedBlockedWords } from "../shared/blocked-words.ts";
+import { sharedBlockedFromInput, type SharedBlockedWords } from "../shared/blocked-words.ts";
 import { redactError } from "../shared/redact.ts";
 import type { BotLinkView } from "./bot-link";
 import { saveSharedBlockedWords, syncBlockedWords } from "./blocked-words";
@@ -203,13 +203,16 @@ export class RuntimeBot extends RuntimeChat {
     } catch {
       botWords = undefined;
     }
-    const projected = { current: projectBlockedWords({ words: botWords ?? [], bot: true, speech: true, ask: true, migrated: true }) };
     const apply = {
       botWords,
+      log: (message: string, extra?: Record<string, unknown>) => this.log.warn(message, extra),
+      /**
+       * Always push. The shared store decides whether this runs by comparing its
+       * copy on disk; a live list that disagreed with that copy used to skip the
+       * write, which is how a cleared word stayed behind in bot.json.
+       */
       bot: async (blacklist: SharedBlockedWords["words"]) => {
-        if (sameFilterWords(projected.current.bot, blacklist)) return;
         await this.botSaveFilters({ blacklist });
-        projected.current = { ...projected.current, bot: blacklist };
       },
       speech: async (words: string[]) => {
         const chat = this.host.chat;
