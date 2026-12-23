@@ -353,6 +353,47 @@ export interface AskLogRecord {
   answer?: string;
 }
 
+/** How many questions the persistent history (`ask-history.json`) keeps. */
+export const ASK_HISTORY_CAP = 1_000;
+/** The longest question or answer the history keeps, in characters. */
+export const ASK_HISTORY_TEXT_MAX = 2_000;
+
+/**
+ * How one offered question ended. `answered` and `agent` both mean an answer
+ * was delivered: `agent` is for the agent-backed Ask mode, and nothing
+ * produces it yet. `error` is a failure the provider or the setup reported,
+ * `timeout` is one that ran out of time, and `skipped` is a question the gate
+ * never offered to a provider.
+ */
+export type AskHistoryOutcome = "answered" | "agent" | "error" | "timeout" | "skipped";
+
+/**
+ * One offered question in the persistent history (`ask-history.json`), written
+ * once when the question ends. `answer` is present only when an answer was
+ * delivered. The text is what was asked and answered, redacted and clipped.
+ * Nothing here is a key, an endpoint, or a user id.
+ */
+export interface AskHistoryEntry {
+  /** Epoch ms when the question ended. */
+  at: number;
+  question: string;
+  displayName: string;
+  platform: string;
+  persona: string;
+  /**
+   * The connection the question was for: the provider or host a call from
+   * this profile uses. The MCP and webhook answerers call no provider, so
+   * theirs is the answerer's name.
+   */
+  connectionLabel: string;
+  /** The model that was asked. Empty when no model was. */
+  model: string;
+  answer?: string;
+  outcome: AskHistoryOutcome;
+  /** How long the question took, from accepted to ended. A skip ends at once. */
+  durationMs: number;
+}
+
 export function emptyAskMemory(): AskMemory {
   return {
     globalUntil: {},

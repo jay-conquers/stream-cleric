@@ -42,6 +42,7 @@ import {
   type AskExchange,
   type AskFile,
   type AskFileRead,
+  type AskHistoryEntry,
   type AskMemory,
   type AskPending,
   type AskPersona,
@@ -56,6 +57,7 @@ import { readAskImport, type AskImportPreview } from "../shared/ask-import";
 import { ASK_KEY_MISSING, ASK_KEY_REFUSED, ASK_REFUSAL, ASK_VOICE_MISSING, ASK_ACTIVITY_LIMIT, type AskActivityEntry, type AskImportView, type AskScreen } from "../shared/ask-desk";
 import { CHARACTER_VOICE_MISSING_NOTE } from "../shared/character-voice";
 import { type AskQuestionCard, type AskSeam } from "./ask-board";
+import { askHistoryRecord, AskHistory, type AskHistoryAsk } from "./ask-history";
 import { callAskWebhook, type AskWebhookCall, type AskWebhookResult } from "./ask-webhook";
 import { ensurePrivateDir, readJson, tightenFile, writePrivateJson } from "../shared/private-file";
 import { redact } from "../shared/redact";
@@ -218,11 +220,21 @@ export class AskService {
   private introHolds = new Map<string, ReturnType<typeof setTimeout>>();
   private inflight = 0;
   private tail: Promise<void> = Promise.resolve();
-  /** Bounded in-memory outcomes for the dashboard feed. Never written to disk. */
+  /** Bounded in-memory outcomes for the dashboard feed. Never written to disk; the history that is written is `history`. */
   private activity: AskActivityEntry[] = [];
   private activitySeq = 0;
+  /** Every offered question and how it ended, on disk. Nothing here is on the path of an answer. */
+  private readonly history: AskHistory;
+  /**
+   * How each finishing question ended, by question id, until `complete` has
+   * run the answer path and writes it to the history. The first terminal path
+   * to run sets it, so a failure that follows a success (the speech path
+   * threw after the answer arrived) cannot write a second outcome.
+   */
+  private readonly settled = new Map<string, AskHistoryEntry>();
 
   constructor(private readonly deps: AskServiceDeps) {
+    this.history = new AskHistory(deps.dir);
     this.read = normalizeAskFile(readJson(this.askPath()));
     this.recall = normalizeRecall(readJson(this.memoryPath()));
     this.keys = readSecretMap(this.keyPath(), "keys");
@@ -265,7 +277,10 @@ export class AskService {
     return run;
   }
 
-  /** Waits until queued gate work, including a provider result that already arrived, has applied. */
+  /**
+   * Waits until queued gate work, including a provider result that already
+   * arrived, has applied, and the history entry it ended with is saved.
+   */
   flush(): Promise<void> {
     const wait = async (guard: number): Promise<void> => {
       const current = this.tail;
@@ -277,7 +292,12 @@ export class AskService {
       }
       if (this.tail !== current && guard < 30) await wait(guard + 1);
     };
-    return wait(0);
+    return wait(0).then(() => this.history.saved());
+  }
+
+  /** The persistent history (#486), newest first, for the diagnostics export (#489). */
+  recentHistory(limit?: number): AskHistoryEntry[] {
+    return this.history.recent(limit);
   }
 
   create(): Promise<AskScreen> {
@@ -450,6 +470,7 @@ export class AskService {
       if (decision.type === "skip") {
         this.writeLog(profile, line.platform, line.displayName, { result: decision.reason, question: line.text });
         this.skippedActivity(profile, line, decision.reason, decision.personaId);
+        this.skipHistory(profile, line, decision.personaId);
         if (decision.speak) this.speakCanned(profile, decision.speak, line.platform, decision.personaId);
         return;
       }
@@ -473,6 +494,11 @@ export class AskService {
       // A question that ended before its held intro spoke must not leave an
       // orphaned intro timer behind.
       this.cancelIntroHold(pending.id);
+      // The history is written here, once per question, after the answer
+      // path above has run: an answer is never held up for its own record.
+      const outcome = this.settled.get(pending.id);
+      this.settled.delete(pending.id);
+      if (outcome) void this.history.record(outcome);
       this.inflight -= 1;
     }
   }
@@ -566,7 +592,7 @@ export class AskService {
           attempt += 1;
           continue;
         }
-        await this.afterGate(() => this.fail(profile, pending, question, outcome, started));
+        await this.afterGate(() => this.fail(profile, pending, question, outcome, started, result.timedOut));
         return;
       }
     } catch {
@@ -615,7 +641,8 @@ export class AskService {
           continue;
         }
         seam.close(pending.id);
-        await this.afterGate(() => this.fail(profile, pending, question, outcome, started));
+        // The seam answered nothing inside the profile's timeout, which is the timeout the history keeps.
+        await this.afterGate(() => this.fail(profile, pending, question, outcome, started, true));
         return;
       }
     } catch {
@@ -661,7 +688,7 @@ export class AskService {
           attempt += 1;
           continue;
         }
-        await this.afterGate(() => this.fail(profile, pending, question, outcome, started));
+        await this.afterGate(() => this.fail(profile, pending, question, outcome, started, result.timedOut));
         return;
       }
     } catch {
@@ -685,6 +712,15 @@ export class AskService {
   }
 
   private async succeed(profile: AskProfile, pending: AskPending, question: string, answer: string, usage: ProviderUsage, started: number): Promise<void> {
+    const now = this.deps.now();
+    this.settle(pending.id, () => askHistoryRecord({
+      profile,
+      ask: this.historyAsk(profile.id, pending),
+      outcome: "answered",
+      answer: this.scrub(profile.id, answer),
+      at: now,
+      started,
+    }));
     const noted = noteSpend(this.memory, profile, usage);
     this.memory = noted.memory;
     const engineOff = this.answerEngineOff(profile, pending);
@@ -749,7 +785,21 @@ export class AskService {
     await this.pump();
   }
 
-  private fail(profile: AskProfile, pending: AskPending, question: string, outcome: ProviderOutcome, started: number): void {
+  /**
+   * `timedOut` is true when the last attempt ran out of time. The failure
+   * classification folds a timeout in with a 429 and a 5xx and keeps no mark
+   * of it, so the history is told here: a timeout is its own outcome, and
+   * every other failure, a missing key and a refused one included, is an error.
+   */
+  private fail(profile: AskProfile, pending: AskPending, question: string, outcome: ProviderOutcome, started: number, timedOut = false): void {
+    const now = this.deps.now();
+    this.settle(pending.id, () => askHistoryRecord({
+      profile,
+      ask: this.historyAsk(profile.id, pending),
+      outcome: timedOut ? "timeout" : "error",
+      at: now,
+      started,
+    }));
     this.cancelIntroHold(pending.id);
     this.introAhead.delete(pending.id);
     const applied = applyProviderFailure(this.memory, profile, pending.id, outcome);
@@ -1051,6 +1101,53 @@ export class AskService {
       outcome: "rejected",
       reason,
     });
+  }
+
+  /**
+   * Keeps how a question ended until `complete` has run the answer path and
+   * writes it to the history. The first ending stands: one that follows is a
+   * failure behind a successful answer, not the outcome of the question.
+   */
+  private settle(id: string, build: () => AskHistoryEntry): void {
+    if (this.settled.has(id)) return;
+    try {
+      this.settled.set(id, build());
+    } catch {
+      // The history records an ask. It is never a part of it.
+    }
+  }
+
+  /** A skipped question: the line the gate saw, which never reached a provider, so it has no answer and took no time. */
+  private skipHistory(profile: AskProfile, line: AskChatLine, personaId?: string): void {
+    try {
+      const now = this.deps.now();
+      void this.history.record(askHistoryRecord({
+        profile,
+        ask: this.historyAsk(profile.id, {
+          question: line.text,
+          displayName: line.displayName.trim() || line.login.trim() || "someone",
+          platform: line.platform,
+          personaName: askPersona(profile, personaId).name,
+          personaId,
+        }),
+        outcome: "skipped",
+        at: now,
+        started: now,
+      }));
+    } catch {
+      // The history records an ask. It is never a part of it.
+    }
+  }
+
+  /** The ask as the history keeps it. The profile's own saved key and hook secret come out of the text, as they do for the log. */
+  private historyAsk(profileId: string, ask: AskHistoryAsk): AskHistoryAsk {
+    return {
+      question: this.scrub(profileId, ask.question),
+      displayName: this.scrub(profileId, ask.displayName),
+      platform: ask.platform,
+      personaName: ask.personaName,
+      personaId: ask.personaId,
+    };
   }
 
   private replyHelp(profile: AskProfile, chat: AskChatLine, text: string): void {

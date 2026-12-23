@@ -6,6 +6,7 @@ import { ASK_INTRO_HOLD_MS, ASK_SPEAK_FRESH_MS, XAI_CHAT_COMPLETIONS, newAskPers
 import { ASK_KEY_MISSING, ASK_KEY_REFUSED } from "../src/shared/ask-desk";
 import { CHARACTER_VOICE_MISSING_NOTE } from "../src/shared/character-voice";
 import { AskService, type AskClip, type AskFetchResult, type AskServiceDeps } from "../src/main/ask-service";
+import { flushDurableWrites } from "../src/shared/durable-write";
 import { expectPrivateMode } from "./expect-mode";
 
 const SECRET = "xai-secret-value-should-not-leak";
@@ -70,7 +71,10 @@ async function profile(dir: string, patch: Partial<AskProfile> = {}, deps: Parti
 
 describe("ask desk", () => {
   const dirs: string[] = [];
-  afterEach(() => {
+  afterEach(async () => {
+    // A finished question saves its history entry in the background. That
+    // save lands before the folder it is written to is removed.
+    await flushDurableWrites();
     for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
     dirs.length = 0;
   });
