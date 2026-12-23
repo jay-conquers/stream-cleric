@@ -791,7 +791,9 @@ export class RuntimeChat extends RuntimeCore {
   messageTarget(messageId: string): string {
     const message = this.bus.messages.find((item) => item.id === messageId);
     const name = message?.displayName || message?.username || "";
-    const cleaned = name.replace(/^@+/, "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
+    // Unicode format characters (bidi controls, zero-width marks) are stripped
+    // here so every consumer of this name gets the stripped form.
+    const cleaned = name.replace(/^@+/, "").replace(/[\u0000-\u001f\u007f]/g, "").replace(/\p{Cf}/gu, "").trim();
     if (!cleaned || cleaned.length > 40 || cleaned.includes("://")) return "";
     return `@${cleaned}`;
   }
