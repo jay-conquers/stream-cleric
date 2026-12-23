@@ -114,8 +114,9 @@ function trimRing(entries: McpAuditEntry[]): McpAuditEntry[] {
  * last. A read of what people typed goes first, by its tool name alone. Then
  * goes a call that came to nothing: a plan refusal or a rate limit, which
  * keeps no call because none was ever planned, and an answer to a question
- * nobody was waiting for. Everything else is a write record and stays: what
- * ran, what was confirmed or denied, and what failed once it was under way.
+ * nobody was waiting for, or a reply with no question id or no text in it.
+ * Everything else is a write record and stays: what ran, what was confirmed
+ * or denied, and what failed once it was under way.
  *
  * A refusal is known by its shape, so the file needs no field to mark it: a
  * record with no call (no `args`) that failed with no dialog (`result` error,

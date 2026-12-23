@@ -148,7 +148,227 @@ describe("mcp stdio shim", () => {
     expect(missing.stderr).not.toContain(secret);
     expect(desk.hits).toHaveLength(beforeMissing);
   });
+
+  it("recovers from a session the desk closed: a fresh one is opened from the client's initialize, the request is sent again under it, and the notification stream follows", async () => {
+    const desk = await sessionDesk();
+    const child = start({ STREAM_CLERIC_MCP_TOKEN: "shim-secret-not-a-real-token", STREAM_CLERIC_MCP_PORT: String(desk.port) });
+    const seen = stdoutOf(child);
+    child.stdin.write(initialize(1) + "\n");
+    await until(() => seen().some((message) => message.id === 1 && message.result?.session === "sess-1"));
+    child.stdin.write(toolCall(2) + "\n");
+    await until(() => seen().some((message) => message.id === 2 && message.result?.session === "sess-1"));
+
+    // The desk closes the session after a quiet half hour, and from then on answers every request carrying its id with "Session not found".
+    desk.sweep();
+    child.stdin.write(toolCall(3) + "\n");
+    await until(() => seen().some((message) => message.id === 3));
+
+    // The client gets its answer under a fresh session, once. It never sees the refusal, nor a second answer to its initialize.
+    expect(seen().filter((message) => message.id === 3)).toEqual([{ jsonrpc: "2.0", id: 3, result: { session: "sess-2" } }]);
+    expect(seen().filter((message) => message.id === 1)).toHaveLength(1);
+    expect(JSON.stringify(seen())).not.toContain("Session not found");
+    const posts = desk.hits.filter((hit) => hit.method === "POST");
+    const initializes = posts.filter((hit) => hit.body?.method === "initialize");
+    // The fresh session was opened by the client's own initialize, sent as it arrived and with no session id.
+    expect(initializes.map((hit) => hit.session)).toEqual(["", ""]);
+    expect(initializes[1]?.body).toEqual(JSON.parse(initialize(1)));
+    expect(posts.filter((hit) => hit.body?.id === 3).map((hit) => hit.session)).toEqual(["sess-1", "sess-2"]);
+
+    // The notification stream is let go on the closed session and held open on the new one, where a notification reaches the client.
+    await until(() => desk.streams.find((stream) => stream.session === "sess-1")?.closed === true);
+    await until(() => seen().some((message) => message.method === "notifications/message" && message.params?.session === "sess-2"));
+    expect(desk.hits.filter((hit) => hit.method === "GET").map((hit) => hit.session)).toEqual(["sess-1", "sess-2"]);
+
+    // The next request goes out under the new session, with nothing left to recover from.
+    child.stdin.write(toolCall(4) + "\n");
+    await until(() => seen().some((message) => message.id === 4));
+    expect(desk.hits.filter((hit) => hit.body?.id === 4).map((hit) => hit.session)).toEqual(["sess-2"]);
+    expect(desk.hits.filter((hit) => hit.body?.method === "initialize")).toHaveLength(2);
+  });
+
+  it("opens one fresh session for every request that finds the session gone, not one for each", async () => {
+    const desk = await sessionDesk();
+    const child = start({ STREAM_CLERIC_MCP_TOKEN: "shim-secret-not-a-real-token", STREAM_CLERIC_MCP_PORT: String(desk.port) });
+    const seen = stdoutOf(child);
+    child.stdin.write(initialize(1) + "\n");
+    await until(() => seen().some((message) => message.id === 1 && message.result?.session === "sess-1"));
+
+    // Two requests arrive together after the session closed, and both find it gone.
+    desk.sweep();
+    child.stdin.write(toolCall(2) + "\n" + toolCall(3) + "\n");
+    await until(() => seen().filter((message) => message.id === 2 || message.id === 3).length === 2);
+    for (const id of [2, 3]) expect(seen().filter((message) => message.id === id)).toEqual([{ jsonrpc: "2.0", id, result: { session: "sess-2" } }]);
+    expect(desk.hits.filter((hit) => hit.body?.method === "initialize")).toHaveLength(2);
+    await until(() => seen().some((message) => message.method === "notifications/message" && message.params?.session === "sess-2"));
+    expect(desk.hits.filter((hit) => hit.method === "GET").map((hit) => hit.session)).toEqual(["sess-1", "sess-2"]);
+  });
+
+  it("recovers a request once at most: a second Session not found reaches the client as it is", async () => {
+    const desk = await sessionDesk();
+    const child = start({ STREAM_CLERIC_MCP_TOKEN: "shim-secret-not-a-real-token", STREAM_CLERIC_MCP_PORT: String(desk.port) });
+    const seen = stdoutOf(child);
+    child.stdin.write(initialize(1) + "\n");
+    await until(() => seen().some((message) => message.id === 1 && message.result?.session === "sess-1"));
+
+    // The fresh session is closed before the retried request can reach it, so that request is refused as well.
+    desk.sweep();
+    desk.sweepOnOpen();
+    child.stdin.write(toolCall(2) + "\n");
+    await until(() => seen().some((message) => message.error));
+
+    // One recovery was tried, and the refusal of the retry is the desk's own answer, passed along unchanged.
+    expect(seen().filter((message) => message.error)).toEqual([{ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Session not found" } }]);
+    expect(seen().filter((message) => message.id === 2)).toEqual([]);
+    expect(desk.hits.filter((hit) => hit.body?.method === "initialize")).toHaveLength(2);
+    expect(desk.hits.filter((hit) => hit.body?.id === 2).map((hit) => hit.session)).toEqual(["sess-1", "sess-2"]);
+  });
+
+  it("never recovers an initialize: it is what opens a session, so one that finds the session gone is passed through", async () => {
+    const desk = await sessionDesk();
+    const child = start({ STREAM_CLERIC_MCP_TOKEN: "shim-secret-not-a-real-token", STREAM_CLERIC_MCP_PORT: String(desk.port) });
+    const seen = stdoutOf(child);
+    child.stdin.write(initialize(1) + "\n");
+    await until(() => seen().some((message) => message.id === 1 && message.result?.session === "sess-1"));
+
+    // The client initializes again, under the session id the shim still holds, after the desk closed that session.
+    desk.sweep();
+    child.stdin.write(initialize(5) + "\n");
+    await until(() => seen().some((message) => message.error));
+    expect(seen().filter((message) => message.error)).toEqual([{ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Session not found" } }]);
+    // Both initializes are the client's own. None was sent for the shim's sake.
+    expect(desk.hits.filter((hit) => hit.body?.method === "initialize").map((hit) => hit.session)).toEqual(["", "sess-1"]);
+  });
+
+  it("leaves a request that carried no session id alone, though the client's initialize is held", async () => {
+    // A token the desk gives no session to: its initialize is answered without one, so nothing the shim sends carries one. The real desk never answers such a request "Session not found". This desk is made to, to show the shim does not try to recover it.
+    const desk = await sessionDesk({ stateless: true });
+    const child = start({ STREAM_CLERIC_MCP_TOKEN: "shim-secret-not-a-real-token", STREAM_CLERIC_MCP_PORT: String(desk.port) });
+    const seen = stdoutOf(child);
+    child.stdin.write(initialize(1) + "\n");
+    await until(() => seen().some((message) => message.id === 1));
+    child.stdin.write(toolCall(2) + "\n");
+    await until(() => seen().some((message) => message.error));
+    expect(seen().filter((message) => message.error)).toEqual([{ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Session not found" } }]);
+    expect(desk.hits.filter((hit) => hit.body?.method === "initialize")).toHaveLength(1);
+  });
 });
+
+/**
+ * A desk with sessions, the way the real one behaves for a token with the
+ * Ask grant. An initialize sent with no session id opens the next session and
+ * names it in the answer's header. A request carrying the open session is
+ * answered under it, and one carrying any other session id is answered 404
+ * "Session not found", the real desk's answer to a session it no longer
+ * holds. A GET on the open session is held open and sends one notification
+ * naming that session.
+ */
+function sessionDesk(options: { stateless?: boolean } = {}): Promise<{
+  port: number;
+  hits: { method: string; body: { id?: number; method?: string } | null; session: string }[];
+  streams: { session: string; closed: boolean }[];
+  /**
+   * Forget the open session, as the desk does after 30 quiet minutes, so
+   * every request carrying its id is refused. The stream it opened is left
+   * alone here, where the real desk closes it with the session, so a test can
+   * see the shim let go of it.
+   */
+  sweep: () => void;
+  /** Also forget each session from the moment it is opened, before any request can reach it. */
+  sweepOnOpen: () => void;
+}> {
+  const stateless = options.stateless ?? false;
+  const hits: { method: string; body: { id?: number; method?: string } | null; session: string }[] = [];
+  const streams: { session: string; closed: boolean }[] = [];
+  let opened = 0;
+  let open = "";
+  let sweepOnNextOpen = false;
+  const server = http.createServer((req, res) => {
+    const session = String(req.headers["mcp-session-id"] ?? "");
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
+      const message = body ? JSON.parse(body) as { id?: number; method?: string } : null;
+      hits.push({ method: req.method ?? "", body: message, session });
+      if (req.method === "GET") {
+        if (session !== open) {
+          notFound(res);
+          return;
+        }
+        const stream = { session, closed: false };
+        streams.push(stream);
+        res.on("close", () => {
+          stream.closed = true;
+        });
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+        res.write(`data: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { session } })}\n\n`);
+        return;
+      }
+      if (message?.method === "initialize" && !session) {
+        opened += 1;
+        open = `sess-${opened}`;
+        res.writeHead(200, { "content-type": "application/json", ...(stateless ? {} : { "mcp-session-id": open }) });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { session: stateless ? "" : open } }));
+        if (sweepOnNextOpen) open = "";
+        return;
+      }
+      // With no session to carry, a request is answered "Session not found" only where the test asks for it.
+      if (session !== open && (session !== "" || stateless)) {
+        notFound(res);
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: message?.id ?? null, result: { session } }));
+    });
+  });
+  servers.push(server);
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      resolve({
+        port: address && typeof address === "object" ? address.port : 0,
+        hits,
+        streams,
+        sweep: () => {
+          open = "";
+        },
+        sweepOnOpen: () => {
+          sweepOnNextOpen = true;
+        },
+      });
+    });
+  });
+}
+
+/** The desk's own answer to a session it no longer holds. */
+function notFound(res: http.ServerResponse): void {
+  res.writeHead(404, { "content-type": "application/json" });
+  res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Session not found" } }));
+}
+
+const initialize = (id: number) => JSON.stringify({ jsonrpc: "2.0", id, method: "initialize", params: { protocolVersion: "2026-07-28", capabilities: {}, clientInfo: { name: "test", version: "0" } } });
+const toolCall = (id: number) => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "status_read", arguments: {} } });
+
+/** Every message the shim has written to stdout so far. */
+function stdoutOf(child: ChildProcessWithoutNullStreams): () => Line[] {
+  const seen: Line[] = [];
+  let pending = "";
+  child.stdout.on("data", (chunk: Buffer) => {
+    pending += chunk.toString("utf8");
+    const lines = pending.split("\n");
+    pending = lines.pop() ?? "";
+    for (const line of lines) if (line.trim()) seen.push(JSON.parse(line) as Line);
+  });
+  return () => seen;
+}
+
+interface Line {
+  id?: number | null;
+  method?: string;
+  result?: { session?: string };
+  error?: { code?: number; message?: string };
+  params?: { session?: string };
+}
 
 function exited(child: ChildProcessWithoutNullStreams): Promise<{ code: number | null; stderr: string }> {
   return new Promise((resolve) => {

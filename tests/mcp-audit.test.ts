@@ -131,6 +131,33 @@ function unwaitedReply(n: number): McpAuditRecord {
   };
 }
 
+/** A reply that landed: a question was waiting for it, and the record keeps the reply. */
+function landedReply(): McpAuditRecord {
+  return {
+    at: 1,
+    label: "Cursor",
+    tool: "ask_reply",
+    summary: 'Cursor answered an Ask question: "Four".',
+    result: "ok",
+    confirm: "none",
+    session: "run-1",
+    args: { tool: "ask_reply", questionId: "q-1", text: "Four" },
+  };
+}
+
+/** A reply with no question id or no text in it, as ask_reply records it. Nothing of the reply is kept. */
+function incompleteReply(n: number): McpAuditRecord {
+  return {
+    at: n + 1,
+    label: "Cursor",
+    tool: "ask_reply",
+    summary: "That call is incomplete.",
+    result: "error",
+    confirm: "none",
+    session: "run-1",
+  };
+}
+
 describe("mcp audit ring", () => {
   it("loads every entry of a 200-entry version 1 file, with every field intact", () => {
     const dir = tempDir("cleric-mcp-audit-old-");
@@ -331,16 +358,7 @@ describe("mcp audit ring when refusals flood it", () => {
 
   it("keeps a landed reply too, and lets a reply nobody was waiting for go before it", async () => {
     const audit = new McpAudit(tempDir("cleric-mcp-audit-reply-flood-"));
-    const landed: McpAuditRecord = {
-      at: 1,
-      label: "Cursor",
-      tool: "ask_reply",
-      summary: 'Cursor answered an Ask question: "Four".',
-      result: "ok",
-      confirm: "none",
-      session: "run-1",
-      args: { tool: "ask_reply", questionId: "q-1", text: "Four" },
-    };
+    const landed = landedReply();
     await audit.record(landed);
     await audit.record(keptWrite(0));
     for (let n = 0; n < MCP_AUDIT_CAP + 100; n += 1) await audit.record(unwaitedReply(n));
@@ -349,6 +367,19 @@ describe("mcp audit ring when refusals flood it", () => {
     expect(kept.at(-1)).toEqual(landed);
     expect(kept.at(-2)).toEqual(expect.objectContaining({ summary: "write 0" }));
     expect(kept.filter((entry) => entry.tool === "ask_reply" && entry.result === "error")).toHaveLength(MCP_AUDIT_CAP - 2);
+  });
+
+  it("lets a reply with nothing in it go with the refusals, before a reply that landed and a write record", async () => {
+    const audit = new McpAudit(tempDir("cleric-mcp-audit-incomplete-reply-"));
+    const landed = landedReply();
+    await audit.record(landed);
+    await audit.record(keptWrite(0));
+    for (let n = 0; n < MCP_AUDIT_CAP + 100; n += 1) await audit.record(incompleteReply(n));
+    const kept = audit.recent();
+    expect(kept).toHaveLength(MCP_AUDIT_CAP);
+    expect(kept.at(-1)).toEqual(landed);
+    expect(kept.at(-2)).toEqual(expect.objectContaining({ summary: "write 0" }));
+    expect(kept.filter((entry) => entry.summary === "That call is incomplete.")).toHaveLength(MCP_AUDIT_CAP - 2);
   });
 
   it("lets an audited read go before a refusal, a refusal before any write record, and the oldest go first in each", async () => {
@@ -677,7 +708,7 @@ describe("mcp audit refusal accounting", () => {
 });
 
 describe("mcp audit ask replies", () => {
-  it("records a reply that lands and a reply that finds no waiter, each with its reply, and nothing for ask_pending", async () => {
+  it("records a reply that lands and a reply that finds no waiter, each with its reply, a reply with nothing in it with none of it, and nothing for ask_pending", async () => {
     const board = new AskBoard();
     const started = await start({ board });
     const token = started.tokens[0] ?? "";
@@ -724,10 +755,25 @@ describe("mcp audit ask replies", () => {
       for (const field of ["error", "before", "after"]) expect(field in entry, `${entry.summary}: ${field}`).toBe(false);
     }
 
-    // A reply with nothing in it is refused before it reaches the board, and nothing is recorded for it.
+    // A reply with nothing in it is refused before it reaches the board, and is recorded the way a plan refusal is: the message it was answered with, an error, no dialog, and none of what was refused.
     expect(await callTool(started, "ask_reply", { questionId: "q-2", text: "   " })).toBe("That call is incomplete.");
     expect(await callTool(started, "ask_reply", { questionId: " ", text: "yes" })).toBe("That call is incomplete.");
-    expect(started.audit.recent()).toHaveLength(3);
+    const refused = { label: "Cursor", tool: "ask_reply", summary: "That call is incomplete.", result: "error", confirm: "none", session: landed?.session, at: expect.any(Number) };
+    expect(started.audit.recent().slice(0, 2)).toEqual([refused, refused]);
+    expect(started.audit.recent()).toHaveLength(5);
+
+    // A complete reply after those is recorded exactly as the first one was.
+    board.offer({ questionId: "q-3", displayName: "Ada", platform: "twitch", question: "when" });
+    const again = board.wait("q-3", 2_000);
+    expect(await callTool(started, "ask_reply", { questionId: "q-3", text: "At six." })).toBe('{"questionId":"q-3"}');
+    expect(await again).toBe("At six.");
+    expect(started.audit.recent()[0]).toEqual({
+      ...landed,
+      at: expect.any(Number),
+      summary: 'Cursor answered an Ask question: "At six.".',
+      args: { tool: "ask_reply", questionId: "q-3", text: "At six." },
+    });
+    expect(started.audit.recent()).toHaveLength(6);
 
     const file = fs.readFileSync(started.audit.file, "utf8");
     expect(file).not.toContain(token);

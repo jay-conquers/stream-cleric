@@ -68,10 +68,12 @@ export interface McpConfirmPrompt {
   sentence: string;
   signal: AbortSignal;
   /**
-   * The confirmer calls this once its dialog is actually on screen, so the
-   * call's confirm clock runs from that moment and not from the call's
-   * arrival. A confirmer that presents nothing, or that has no screen, leaves
-   * it alone: the clock then runs from the arrival, as it always did.
+   * The confirmer calls this once its dialog is actually on screen. That is
+   * when the call's confirm clock starts, so a call that waited behind other
+   * dialogs gets its whole window once it is the one being shown. Only a
+   * backstop, ten windows long, runs from the call's arrival until then; see
+   * waitForConfirm. A confirmer that presents nothing, or that has no screen,
+   * leaves it alone.
    */
   presented?: () => void;
 }
@@ -165,6 +167,8 @@ const replyArgs = fromJsonSchema<{ questionId?: string; text?: string }>({
   required: ["questionId", "text"],
   additionalProperties: true,
 });
+/** What an ask_reply with no question id or no text is answered, and what its record says. */
+const INCOMPLETE_REPLY = "That call is incomplete.";
 
 /**
  * Loopback handler. It does not call listen.
@@ -417,7 +421,10 @@ function registerAskTool(server: McpServer, board: AskBoard, name: string): void
     async (args) => {
       const questionId = typeof args?.questionId === "string" ? args.questionId.trim() : "";
       const text = typeof args?.text === "string" ? args.text.trim() : "";
-      if (!questionId || !text) return fail("That call is incomplete.");
+      if (!questionId || !text) {
+        await recordIncompleteReply(requestContext.getStore());
+        return fail(INCOMPLETE_REPLY);
+      }
       const reply: McpAskReplyCall = { tool: "ask_reply", questionId, text };
       const result = board.reply(questionId, text);
       await recordReply(requestContext.getStore(), reply, result);
@@ -456,6 +463,19 @@ async function recordReply(
     session: ctx.session,
     args: reply,
   });
+}
+
+/**
+ * An ask_reply with no question id or no text in it. It never reaches the
+ * board, and it is recorded the way a plan refusal is: it was the one
+ * ask_reply outcome that left no record. Validation refused the arguments,
+ * so, as for any refused call, the record keeps none of them. Its shape, an
+ * error with no dialog and no call, is what the audit's ring reads as a call
+ * that came to nothing.
+ */
+async function recordIncompleteReply(ctx: McpRequestContext | undefined): Promise<void> {
+  if (!ctx?.audit) return;
+  await ctx.audit.record({ label: ctx.token.label, tool: "ask_reply", summary: INCOMPLETE_REPLY, result: "error", confirm: "none", session: ctx.session });
 }
 
 async function readTool(desk: McpReadDesk, name: ReadToolName): Promise<unknown> {
@@ -815,29 +835,45 @@ async function messageTarget(desk: McpReadDesk, call: McpCall): Promise<string> 
 }
 
 /**
+ * How many confirm windows a call waits for a presentation before it is given
+ * up. This is the backstop in waitForConfirm, and nothing else uses it.
+ */
+const CONFIRM_BACKSTOP_WINDOWS = 10;
+
+/**
  * Ask the confirmer about one sentence, for `ms` of the dialog being on
- * screen. The clock is armed when the call arrives, so a confirmer that never
- * reports a presentation (a test double, any non-UI confirmer) waits exactly
- * as long as it always did. When the confirmer reports the presentation, the
- * clock starts over from that moment: a call that waited behind another
- * dialog gets its whole window once it is the one being shown.
+ * screen.
+ *
+ * The confirm clock starts when the confirmer reports the presentation, so a
+ * call that waited behind other dialogs gets its whole window once it is the
+ * one being shown, however many dialogs were ahead of it and however long
+ * they took.
+ *
+ * From the call's arrival until then, only a backstop runs, at
+ * CONFIRM_BACKSTOP_WINDOWS windows. It exists for one pathological double: a
+ * confirmer that never reports a presentation and never answers. Nothing
+ * else would ever end that wait, and a guarded call holds its lock while it
+ * waits. The desk's confirmer is not that: it answers, or it presents and
+ * then answers, so for it the backstop never comes into play, and a
+ * confirmer that answers is not affected by either clock.
  */
 async function waitForConfirm(confirm: McpConfirmer, sentence: string, ms: number): Promise<"allow" | "deny" | "timeout"> {
   const controller = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   const prompt: McpConfirmPrompt = { sentence, signal: controller.signal };
   const timeout = new Promise<"timeout">((resolve) => {
-    const arm = () => {
+    const arm = (window: number) => {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => resolve("timeout"), ms);
+      timer = setTimeout(() => resolve("timeout"), window);
     };
-    arm();
+    arm(ms * CONFIRM_BACKSTOP_WINDOWS);
     let shown = false;
     prompt.presented = () => {
       // The wait is over, so a presentation reported late would only arm a clock nobody is waiting on.
       if (shown || controller.signal.aborted) return;
       shown = true;
-      arm();
+      // The dialog is on screen. The backstop gives way to the confirm clock, which starts now.
+      arm(ms);
     };
   });
   try {
