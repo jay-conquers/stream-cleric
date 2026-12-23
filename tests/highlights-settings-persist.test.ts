@@ -137,6 +137,7 @@ async function desk(dir = tempDir("cleric-highlights-persist-")): Promise<Desk> 
     // Each launch loads the file as the last one left it.
     getSnapshot: async () => ({ ...snapshot, settings: fresh() }),
     onEvent: () => () => undefined,
+    obsConnection: async () => ({ connected: true, hasPassword: true }),
     actionsState: async () => null,
     eventAlerts: async () => null,
     pollsState: async () => null,
