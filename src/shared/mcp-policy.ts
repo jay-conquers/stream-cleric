@@ -145,12 +145,28 @@ export function planMcpCall(name: string, args: unknown): { ok: true; call: McpC
   return planKnown(name, row);
 }
 
-export function confirmSentence(label: string, call: McpCall, target = ""): string {
+/**
+ * Display values resolved on the desk side for one call, from the same redacted
+ * reads the read tools show. `name` is the rule name, redeem title, command or
+ * timer name, or sound timer name for the tool being confirmed. `steps` is an
+ * action rule's step kinds (its event kinds when it has no steps). `snippet`
+ * is a moderation target message's text. A failed read resolves to no detail.
+ */
+export interface McpConfirmDetail {
+  name?: string;
+  steps?: readonly string[];
+  snippet?: string;
+}
+
+export function confirmSentence(label: string, call: McpCall, target = "", detail?: McpConfirmDetail): string {
   const who = scrubPublicText(label, 80) || "This assistant";
-  const person = target.startsWith("@") ? target : target ? target : "that message";
+  const messageId = "messageId" in call ? call.messageId : "";
+  const person = target.startsWith("@") ? target : target ? target : `the author of message ${messageId}`;
+  const snippet = scrubPublicText(detail?.snippet ?? "", MCP_CHAT_SUMMARY);
+  const forSnippet = snippet ? ` for: "${snippet}"` : "";
   switch (call.tool) {
     case "sound_timer_test":
-      return `${who} wants to test a sound timer.`;
+      return `${who} wants to test sound timer "${displayOrId(detail?.name, call.id)}".`;
     case "tts_skip":
       return `${who} wants to skip the current speech line.`;
     case "alert_skip":
@@ -158,32 +174,73 @@ export function confirmSentence(label: string, call: McpCall, target = ""): stri
     case "alert_clear":
       return `${who} wants to clear the alert queue.`;
     case "chat_send":
-      return `${who} wants to post in chat: ${scrubPublicText(call.text, MCP_CHAT_SUMMARY)}`;
+      // Verbatim on purpose: the planner refuses embedded URLs, the dialog
+      // renders a React text node, and the confirmer must approve exactly
+      // the text that will post. The label above stays scrubbed.
+      return `${who} wants to post in chat: ${call.text}`;
     case "layout_show":
       return `${who} wants to show overlay layout ${scrubPublicText(call.layoutId, 80)}.`;
     case "redeem_test":
-      return `${who} wants to test a channel redeem.`;
-    case "action_trigger":
-      return `${who} wants to run saved action ${scrubPublicText(call.ruleId, 80)}.`;
+      return `${who} wants to test channel redeem "${displayOrId(detail?.name, call.rewardId)}".`;
+    case "action_trigger": {
+      const name = scrubPublicText(detail?.name ?? "", 80);
+      if (!name) return `${who} wants to run saved action ${scrubPublicText(call.ruleId, 80)}.`;
+      const steps = (detail?.steps ?? []).map((step) => scrubPublicText(step, 40)).filter(Boolean);
+      return `${who} wants to run saved action "${name}"${steps.length > 0 ? ` (steps: ${steps.join(", ")})` : ""}.`;
+    }
     case "moderate_delete":
-      return `${who} wants to delete a message from ${person}.`;
+      return target
+        ? `${who} wants to delete a message from ${person}${forSnippet}.`
+        : `${who} wants to delete message ${call.messageId}${forSnippet}.`;
     case "moderate_timeout":
-      return `${who} wants to time out ${person} for ${timeoutPhrase(call.seconds)}.`;
+      return `${who} wants to time out ${person} for ${timeoutPhrase(call.seconds)}${forSnippet}.`;
     case "moderate_ban":
-      return `${who} wants to ban ${person}.`;
+      return `${who} wants to ban ${person}${forSnippet}.`;
     case "moderate_unban":
-      return `${who} wants to unban ${person}.`;
+      return `${who} wants to unban ${person}${forSnippet}.`;
     case "stream_update":
-      return `${who} wants to update the stream title.`;
+      return `${who} wants to ${streamUpdatePhrase(call.request)}.`;
     case "redeem_delete":
-      return `${who} wants to delete a channel redeem.`;
+      return `${who} wants to delete channel redeem "${displayOrId(detail?.name, call.rewardId)}".`;
     case "command_delete":
-      return `${who} wants to delete a bot command.`;
+      return `${who} wants to delete bot command "${displayOrId(detail?.name, call.id)}".`;
     case "timer_delete":
-      return `${who} wants to delete a bot timer.`;
+      return `${who} wants to delete bot timer "${displayOrId(detail?.name, call.id)}".`;
     default:
       return `${who} wants to run a tool.`;
   }
+}
+
+/** The resolved display name, scrubbed, or the id it could not be resolved from. */
+function displayOrId(name: string | undefined, id: string): string {
+  return scrubPublicText(name ?? "", 80) || scrubPublicText(id, 80);
+}
+
+/** What a stream_update changes, composed from the call itself. Free-text values are scrubbed. */
+function streamUpdatePhrase(request: StreamEditRequest): string {
+  if (request.applyAll) {
+    const extra = request.edits.flatMap((edit) => streamEditExtras(edit, true));
+    const base = `update the stream title to "${scrubPublicText(request.title, 140)}" on all platforms`;
+    return extra.length > 0 ? `${base}; ${extra.join("; ")}` : base;
+  }
+  if (request.edits.length === 0) return "update the stream title";
+  const clauses = request.edits.map((edit) => {
+    const base = `${edit.platform} title to "${scrubPublicText(edit.title, 140)}"`;
+    const extras = streamEditExtras(edit);
+    return extras.length > 0 ? `${base} with ${extras.join(" and ")}` : base;
+  });
+  return `update ${clauses.join("; ")}`;
+}
+
+/** The category and tags one edit changes, when it changes them. Edit titles are named by the caller. */
+function streamEditExtras(edit: PlatformStreamDraft, withPlatform = false): string[] {
+  const extras: string[] = [];
+  const prefix = withPlatform ? `${edit.platform} ` : "";
+  if (edit.gameId) extras.push(`${prefix}category "${scrubPublicText(edit.gameId, 64)}"`);
+  if (edit.tags && edit.tags.length > 0) {
+    extras.push(`${prefix}tags ${edit.tags.map((tag) => `"${scrubPublicText(tag, 25)}"`).join(", ")}`);
+  }
+  return extras;
 }
 
 export function timeoutPhrase(seconds: number): string {
@@ -240,7 +297,7 @@ function planChat(row: Record<string, unknown>): { ok: true; call: McpCall } | {
   if (typeof row.text !== "string") return { ok: false, refused: false, message: "Chat text is required." };
   const text = row.text.replace(/[\u0000-\u001f\u007f]/g, "").trim();
   if (!text || text.length > 500) return { ok: false, refused: false, message: "Chat text is required." };
-  if (isUrl(text) || isPath(text)) return { ok: false, refused: true, message: "That call is refused." };
+  if (isUrl(text) || isPath(text) || containsUrl(text)) return { ok: false, refused: true, message: "That call is refused." };
   if (!Array.isArray(row.platforms) || row.platforms.length < 1 || row.platforms.length > 3) {
     return { ok: false, refused: false, message: "Name a platform: twitch, youtube, or kick." };
   }
@@ -311,7 +368,7 @@ function streamDraft(row: Record<string, unknown>): PlatformStreamDraft | "refus
   const draft: PlatformStreamDraft = { platform, title };
   if (row.gameId !== undefined) {
     const gameId = typeof row.gameId === "string" ? row.gameId.trim() : "";
-    if (!gameId || gameId.length > 64 || isUrl(gameId) || isPath(gameId)) return gameId ? "refused" : null;
+    if (!gameId || gameId.length > 64 || isUrl(gameId) || isPath(gameId) || containsUrl(gameId)) return gameId ? "refused" : null;
     draft.gameId = gameId;
   }
   if (row.tags !== undefined) {
@@ -367,12 +424,17 @@ function messageIdOf(value: unknown): string | "refused" | null {
 function cleanLine(value: string, max: number): string | "refused" {
   const text = value.replace(/[\u0000-\u001f\u007f]/g, "").trim();
   if (!text) return "";
-  if (isUrl(text) || isPath(text)) return "refused";
+  if (isUrl(text) || isPath(text) || containsUrl(text)) return "refused";
   return [...text].slice(0, max).join("");
 }
 
 function jsonHasUrl(value: unknown): boolean {
   return /https?:\/\//i.test(JSON.stringify(value) ?? "");
+}
+
+/** An http(s) URL anywhere in the string, not only at its start. Applied to the string itself. */
+function containsUrl(value: string): boolean {
+  return /https?:\/\//i.test(value);
 }
 
 function isUrl(value: string): boolean {

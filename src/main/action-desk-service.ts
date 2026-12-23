@@ -142,6 +142,7 @@ export class ActionDeskService {
     const disk = readActionsDisk(this.deps.dir(), this.deps.files);
     const rule = ruleForTrigger(disk.rules, ruleId);
     if (!rule) throw new Error("That action is not saved.");
+    if (rule.enabled !== true) throw new Error("That action is turned off.");
     return this.test(rule);
   }
 

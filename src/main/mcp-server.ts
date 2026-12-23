@@ -44,6 +44,7 @@ import {
   toolGranted,
   visibleToolNames,
   type McpCall,
+  type McpConfirmDetail,
 } from "../shared/mcp-policy";
 import { redactError } from "../shared/redact";
 import { scrubPublicText } from "../shared/event-frame";
@@ -453,7 +454,8 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
   }
   try {
     const target = await messageTarget(desk, call);
-    const sentence = confirmSentence(ctx.token.label, call, target);
+    const detail = await confirmDetail(desk, call);
+    const sentence = confirmSentence(ctx.token.label, call, target, detail);
     let confirmField: McpAuditConfirm = "none";
     if (kind === "live" || kind === "guarded") {
       if (confirmationSkipped(ctx.token.optOut, call.tool)) {
@@ -522,6 +524,52 @@ function writeRecord(
 function stateFields(before: McpAuditBefore | null | undefined, after: McpAuditAfter | null | undefined): McpAuditDetail {
   if (before === undefined) return {};
   return after === undefined ? { before } : { before, after };
+}
+
+/**
+ * The display values the confirm sentence names, resolved through the same
+ * redacted reads priorState uses: a rule's name and step kinds, a redeem's
+ * title, a command or timer or sound timer's name, or a moderation target
+ * message's text. An empty detail when the desk no longer has the row, or
+ * when the read failed: a failed read must never fail the call.
+ */
+async function confirmDetail(desk: McpReadDesk, call: McpCall): Promise<McpConfirmDetail> {
+  try {
+    switch (call.tool) {
+      case "action_trigger": {
+        const row = redactActions(await desk.actions()).find((item) => item.id === call.ruleId);
+        return row ? { name: row.name, steps: row.steps.length > 0 ? row.steps : row.kinds } : {};
+      }
+      case "redeem_test":
+      case "redeem_delete": {
+        const row = redactRedeems(await desk.redeems()).find((item) => item.id === call.rewardId);
+        return row ? { name: row.title } : {};
+      }
+      case "command_delete": {
+        const row = botRow(await desk.bot(), "commands", call.id, redactBotCommand);
+        return row ? { name: row.name } : {};
+      }
+      case "timer_delete": {
+        const row = botRow(await desk.bot(), "timers", call.id, redactBotTimer);
+        return row ? { name: row.name } : {};
+      }
+      case "sound_timer_test": {
+        const row = redactSoundTimers(await desk.soundTimers()).find((item) => item.id === call.id);
+        return row ? { name: row.name } : {};
+      }
+      case "moderate_delete":
+      case "moderate_timeout":
+      case "moderate_ban":
+      case "moderate_unban": {
+        const line = await chatLine(desk, call.messageId);
+        return line ? { snippet: line.text } : {};
+      }
+      default:
+        return {};
+    }
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -699,9 +747,15 @@ function streamResults(value: unknown): { platform: string; ok: boolean; message
 async function messageTarget(desk: McpReadDesk, call: McpCall): Promise<string> {
   if (!("messageId" in call) || !desk.messageTarget) return "";
   const found = await desk.messageTarget(call.messageId);
-  const name = typeof found === "string" ? found.trim() : "";
-  if (!name || name.length > 80 || name.includes("://")) return "";
-  return name.startsWith("@") ? name : `@${name.replace(/^@+/, "")}`;
+  const raw = typeof found === "string" ? found.trim() : "";
+  if (!raw || raw.length > 80 || raw.includes("://")) return "";
+  // Scrubbed and stripped of Unicode format characters (bidi controls,
+  // zero-width marks) so the name a confirm sentence shows cannot spoof
+  // what the confirmer reads. The desk-side target path strips Cf too.
+  const name = scrubPublicText(raw, 80).replace(/\p{Cf}/gu, "");
+  const bare = name.replace(/^@+/, "");
+  if (!bare) return "";
+  return `@${bare}`;
 }
 
 async function waitForConfirm(confirm: McpConfirmer, sentence: string, ms: number): Promise<"allow" | "deny" | "timeout"> {
