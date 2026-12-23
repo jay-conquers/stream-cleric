@@ -47,17 +47,24 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
     void bridge.mcpAudit().then((rows) => {
       if (!gone) setAudit(rows);
     }).catch(() => undefined);
-    // The port and shim path are the only main-process values the copy needs.
-    // Neither is a secret, and there is no call that could return one.
-    if (typeof bridge.mcpClientInfo === "function") {
-      void bridge.mcpClientInfo().then((next) => {
-        if (!gone) setClientInfo(next);
-      }).catch(() => undefined);
-    }
     return () => {
       gone = true;
     };
   }, []);
+
+  // The copy uses the port the server actually bound. Re-read it when the
+  // Settings port changes, so the copied entry follows a restart on a new port.
+  useEffect(() => {
+    const bridge = api();
+    if (!bridge || typeof bridge.mcpClientInfo !== "function") return;
+    let gone = false;
+    void bridge.mcpClientInfo().then((next) => {
+      if (!gone) setClientInfo(next);
+    }).catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [overlayPort]);
 
   // Each row carries its place in the unfiltered list, so a row that is open stays open while the filters change.
   const shown = filterMcpAudit(audit.map((entry, index) => ({ ...entry, index })), {
