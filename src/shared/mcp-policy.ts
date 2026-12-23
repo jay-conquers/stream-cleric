@@ -557,7 +557,7 @@ function containsUrl(value: string): boolean {
  * of a sentence and speaking the remainder.
  */
 function containsPath(value: string): boolean {
-  return /(?:^|\s)(?:\/(?!\/)|~\/|\.\.\/|[A-Za-z]:[\\/])/.test(value);
+  return /(?:^|\s)(?:\/(?=[\w.@+-])|~\/|\.\.\/|[A-Za-z]:[\\/])/.test(value);
 }
 
 function isUrl(value: string): boolean {
