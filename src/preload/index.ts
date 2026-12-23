@@ -228,6 +228,7 @@ const api: StreamClericApi = {
   mcpAudit: () => invoke("app:mcp-audit"),
   mcpAuditClear: () => invoke("app:mcp-audit-clear"),
   mcpAuditExport: () => invoke("app:mcp-audit-export"),
+  diagnosticsExport: () => invoke("app:diagnostics-export"),
   mcpConfirmRead: () => invoke("app:mcp-confirm-read"),
   mcpConfirmAnswer: (answer) => invoke("app:mcp-confirm-answer", answer),
   askScreen: () => invoke("app:ask-screen"),

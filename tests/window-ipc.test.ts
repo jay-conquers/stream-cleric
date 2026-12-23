@@ -18,6 +18,9 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:always-on-top",
     "app:pick-media",
   ],
+  diagnostics: [
+    "app:diagnostics-export",
+  ],
   accounts: [
     "app:login",
     "app:allow-optional-count",
@@ -279,7 +282,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(211);
+    expect(seen.size).toBe(212);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

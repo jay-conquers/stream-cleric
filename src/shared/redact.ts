@@ -1,6 +1,12 @@
 const SECRET =
   /(?:oauth:|bearer\s+|authorization:\s*oauth\s+)[a-z0-9._\-+/=]+|"?(?:access_token|refresh_token|device_code|client_secret|id_token)"?\s*[:=]\s*"?[^"&\s,}]+|ya29\.[a-z0-9_\-]+/gi;
 
+/**
+ * The credential pattern `redact()` removes. Exposed so the diagnostics proof
+ * test can assert the assembled bundle carries no match of it.
+ */
+export const SECRET_PATTERN = SECRET;
+
 export function redact(value: string): string {
   return value.replace(SECRET, (match) => {
     const key = match.match(/access_token|refresh_token|device_code|client_secret|id_token|oauth:|bearer|authorization/i);
@@ -63,6 +69,64 @@ export function redactUrl(value: string): string {
   }
   if (!host) return redact(value);
   return redact(`${host}${pathname}`);
+}
+
+/**
+ * Text with every URL inside it reduced the way redactUrl reduces a value that
+ * is a URL, plus the path-token rule the bot change record uses. The
+ * difference that matters: a URL pasted inside a sentence is not itself a
+ * URL string, so redactDeep only runs redact() over the sentence and a
+ * webhook token in its query or path survives. This finds each `http(s)://`
+ * run, drops any name/password, query, and fragment, shapes path segments
+ * that could be tokens, and leaves the rest of the sentence as it was.
+ * The path rule is the bot record's (packages/bot/src/change-log.ts): a
+ * segment of 12 or more characters, or all digits and at least 10 long, is a
+ * credential shape. Route words such as `api`, `webhooks`, and `services`
+ * stay, so a support bundle still says which service a hook used.
+ */
+export function redactText(value: string): string {
+  return redact(value).replace(URL_IN_TEXT, (match) => {
+    // A sentence's punctuation is not part of the URL.
+    const trailing = match.match(URL_TRAILING)?.[0] ?? "";
+    const body = trailing ? match.slice(0, match.length - trailing.length) : match;
+    return `${redactUrlShapeInText(body)}${trailing}`;
+  });
+}
+
+/** A URL run inside a sentence: conservative, http(s) only, stopping at whitespace or a quote. */
+const URL_IN_TEXT = /https?:\/\/[^\s<>"'`]+/gi;
+/** Punctuation a sentence leaves after a URL. */
+const URL_TRAILING = /[.,;:!?)\]}'"]+$/;
+/** A path segment this long is not a route word. A route is made of short words such as api, webhooks, and services. */
+const LONG_SEGMENT = 12;
+/** A path segment that is an id: all digits, and long enough to be one. */
+const ID_SEGMENT = /^\d{10,}$/;
+
+/** A URL found in text, with its secret-bearing parts removed. */
+function redactUrlShapeInText(value: string): string {
+  let host = "";
+  let segments: string[] = [];
+  try {
+    const url = new URL(value);
+    host = url.host;
+    segments = url.pathname.split("/").map(shapeSegment);
+  } catch {
+    return redact(value);
+  }
+  if (!host) return redact(value);
+  return redact(`${host}${segments.join("/")}`);
+}
+
+function shapeSegment(segment: string): string {
+  let text: string;
+  try {
+    text = decodeURIComponent(segment);
+  } catch {
+    return REDACTED;
+  }
+  // A percent sign left after one decoding was encoded again. No route does that.
+  if (text.includes("%")) return REDACTED;
+  return text.length >= LONG_SEGMENT || ID_SEGMENT.test(text) ? REDACTED : segment;
 }
 
 /** Nothing below this many levels of nesting. The same bound the MCP audit keeps its detail fields within. */
