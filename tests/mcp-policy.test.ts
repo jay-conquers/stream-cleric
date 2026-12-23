@@ -633,3 +633,268 @@ describe("mcp call policy", () => {
     expect(limit.take("token", "guarded").ok).toBe(true);
   });
 });
+
+describe("mcp actions authoring policy", () => {
+  const fiveSteps = [
+    { type: "chat", text: "Thanks {user}", platforms: ["twitch", "youtube"] },
+    { type: "sound", path: "C:\\sounds\\horn.wav", volume: 0.5 },
+    { type: "alert", title: "Thanks {user}", durationMs: 7_000, path: "C:\\clips\\thanks.mp4", volume: null },
+    { type: "webhook", url: "https://hooks.example/saved", method: "PUT", body: `{"user":"{user}"}` },
+    { type: "tts", text: "Thanks {user}" },
+  ];
+
+  it("plans a full create with every step type, deduped members, and defaults left to the server", () => {
+    const planned = planMcpCall("actions_save", {
+      name: "Raid thanks",
+      kinds: ["raid", "raid"],
+      platforms: ["twitch", "youtube", "twitch"],
+      providers: ["kofi"],
+      command: "!RaidThanks",
+      rewardTitle: "Raid thanks",
+      minMinor: 500,
+      currency: "usd",
+      cooldownMs: 60_000,
+      userCooldownMs: 0,
+      allowTest: true,
+      enabled: false,
+      steps: fiveSteps,
+    });
+    expect(planned).toEqual({
+      ok: true,
+      call: {
+        tool: "actions_save",
+        name: "Raid thanks",
+        kinds: ["raid"],
+        platforms: ["twitch", "youtube"],
+        providers: ["kofi"],
+        command: "raidthanks",
+        rewardTitle: "Raid thanks",
+        minMinor: 500,
+        currency: "USD",
+        cooldownMs: 60_000,
+        userCooldownMs: 0,
+        allowTest: true,
+        enabled: false,
+        steps: [
+          { id: "chat-1", type: "chat", text: "Thanks {user}", platforms: ["twitch", "youtube"] },
+          { id: "sound-2", type: "sound", path: "C:\\sounds\\horn.wav", volume: 0.5 },
+          { id: "alert-3", type: "alert", title: "Thanks {user}", durationMs: 7_000, path: "C:\\clips\\thanks.mp4", volume: null },
+          { id: "webhook-4", type: "webhook", url: "https://hooks.example/saved", method: "PUT", body: `{"user":"{user}"}` },
+          { id: "tts-5", type: "tts", text: "Thanks {user}" },
+        ],
+      },
+    });
+  });
+
+  it("plans an edit that carries only the provided fields, and keeps provided step ids deduped", () => {
+    expect(planMcpCall("actions_save", { id: "raid-thanks", enabled: true })).toEqual({
+      ok: true,
+      call: { tool: "actions_save", id: "raid-thanks", enabled: true },
+    });
+    expect(planMcpCall("actions_save", {
+      id: "raid-thanks",
+      steps: [
+        { id: "my-step", type: "tts", text: "Hello {user}" },
+        { type: "chat", text: "Hi {user}" },
+      ],
+    })).toEqual({
+      ok: true,
+      call: {
+        tool: "actions_save",
+        id: "raid-thanks",
+        steps: [
+          { id: "my-step", type: "tts", text: "Hello {user}" },
+          { id: "chat-2", type: "chat", text: "Hi {user}", platforms: ["twitch", "youtube", "kick"] },
+        ],
+      },
+    });
+    expect(planMcpCall("actions_save", { name: "Fresh action", kinds: ["follow"], steps: [{ type: "chat", text: "Hi" }] }).ok).toBe(true);
+  });
+
+  it("refuses unknown keys at the rule and step levels and refuses preserved or unknown step kinds", () => {
+    for (const args of [
+      { name: "Rule", kinds: ["raid"], steps: [{ type: "chat", text: "Hi" }], extra: true },
+      { rule: {} },
+      { name: "Rule", kinds: ["raid"], steps: [{ type: "chat", text: "Hi", surprise: true }] },
+      { name: "Rule", kinds: ["raid"], steps: [{ type: "preserved", preserved: true }] },
+      { name: "Rule", kinds: ["raid"], steps: [{ type: "webhook", url: "https://x.example/a", placement: "center" }] },
+      { name: "Rule", kinds: ["raid"], steps: [{ type: "feature", feature: "anything" }] },
+    ]) {
+      const planned = planMcpCall("actions_save", args);
+      expect(planned.ok, JSON.stringify(args)).toBe(false);
+    }
+    const feature = planMcpCall("actions_save", { name: "Rule", kinds: ["raid"], steps: [{ type: "feature", feature: "anything" }] });
+    expect(feature.ok).toBe(false);
+    if (!feature.ok) {
+      expect(feature.refused).toBe(false);
+      expect(feature.message).toBe("Feature steps cannot be created through this tool yet.");
+    }
+  });
+
+  it("refuses bad enum members and wrong types", () => {
+    for (const args of [
+      { name: "Rule", kinds: ["nope"], steps: [{ type: "chat", text: "Hi" }] },
+      { name: "Rule", kinds: "raid", steps: [{ type: "chat", text: "Hi" }] },
+      { name: "Rule", kinds: ["raid"], platforms: ["tiktok"], steps: [{ type: "chat", text: "Hi" }] },
+      { name: "Rule", kinds: ["raid"], providers: ["paypal"], steps: [{ type: "chat", text: "Hi" }] },
+      { name: "Rule", kinds: ["raid"], steps: [{ type: "chat", text: "Hi", platforms: ["rumble"] }] },
+      { name: "Rule", kinds: ["raid"], steps: [{ type: "chat", text: "Hi", platforms: [] }] },
+      { name: "Rule", kinds: ["raid"], steps: [{ type: "webhook", url: "https://x.example/a", method: "DELETE" }] },
+      { name: "Rule", kinds: ["raid"], steps: [{ type: "sound", path: "C:\\x.wav", volume: 2 }] },
+      { name: "Rule", kinds: ["raid"], steps: [{ type: "alert", title: "Hi", durationMs: 999 }] },
+      { name: "Rule", kinds: ["raid"], steps: [{ type: "alert", title: "Hi", durationMs: 30_001 }] },
+      { id: "rule-1", allowTest: "yes" },
+    ]) {
+      expect(planMcpCall("actions_save", args).ok, JSON.stringify(args)).toBe(false);
+    }
+  });
+
+  it("couples minMinor and currency the way the loader does", () => {
+    const base = { name: "Rule", kinds: ["raid"], steps: [{ type: "chat", text: "Hi" }] };
+    expect(planMcpCall("actions_save", { ...base, minMinor: 100 }).ok).toBe(false);
+    expect(planMcpCall("actions_save", { ...base, minMinor: 100, currency: "US" }).ok).toBe(false);
+    expect(planMcpCall("actions_save", { ...base, currency: "USD" }).ok).toBe(false);
+    expect(planMcpCall("actions_save", { ...base, minMinor: null, currency: "USD" }).ok).toBe(false);
+    expect(planMcpCall("actions_save", { ...base, minMinor: -1, currency: "USD" }).ok).toBe(false);
+    expect(planMcpCall("actions_save", { ...base, minMinor: 1.5, currency: "USD" }).ok).toBe(false);
+    const ok = planMcpCall("actions_save", { ...base, minMinor: 0, currency: "usd" });
+    expect(ok.ok).toBe(true);
+    if (ok.ok && ok.call.tool === "actions_save") expect(ok.call).toMatchObject({ minMinor: 0, currency: "USD" });
+    const cleared = planMcpCall("actions_save", { id: "rule-1", minMinor: null });
+    expect(cleared.ok).toBe(true);
+    if (cleared.ok && cleared.call.tool === "actions_save") expect(cleared.call.minMinor).toBeNull();
+  });
+
+  it("keeps cooldowns inside 0 to 24 hours", () => {
+    const base = { name: "Rule", kinds: ["raid"], steps: [{ type: "chat", text: "Hi" }] };
+    for (const cooldownMs of [-1, 86_400_001, 1.5, Number.NaN]) {
+      expect(planMcpCall("actions_save", { ...base, cooldownMs }).ok, String(cooldownMs)).toBe(false);
+      expect(planMcpCall("actions_save", { ...base, userCooldownMs: cooldownMs }).ok, String(cooldownMs)).toBe(false);
+    }
+    expect(planMcpCall("actions_save", { ...base, cooldownMs: 0, userCooldownMs: 86_400_000 }).ok).toBe(true);
+  });
+
+  it("requires one to five steps and refuses an empty or oversized list", () => {
+    const base = { name: "Rule", kinds: ["raid"] };
+    expect(planMcpCall("actions_save", { ...base, steps: [] }).ok).toBe(false);
+    expect(planMcpCall("actions_save", { ...base, steps: Array.from({ length: 6 }, () => ({ type: "chat", text: "Hi" })) }).ok).toBe(false);
+    const five = planMcpCall("actions_save", { ...base, steps: fiveSteps });
+    expect(five.ok).toBe(true);
+    expect(planMcpCall("actions_save", { name: "Rule", kinds: ["raid"] }).ok).toBe(false);
+    expect(planMcpCall("actions_save", { name: "Rule", kinds: ["raid"], steps: [{ type: "chat", text: "Hi" }] }).ok).toBe(true);
+  });
+
+  it("refuses an unknown placeholder in chat, tts, and a webhook body", () => {
+    const base = { name: "Rule", kinds: ["raid"] };
+    for (const args of [
+      { ...base, steps: [{ type: "chat", text: "Hi {nope}" }] },
+      { ...base, steps: [{ type: "tts", text: "Hi {nope}" }] },
+      { ...base, steps: [{ type: "webhook", url: "https://x.example/a", body: "Hi {nope}" }] },
+    ]) {
+      const planned = planMcpCall("actions_save", args);
+      expect(planned.ok).toBe(false);
+      if (!planned.ok) {
+        expect(planned.refused).toBe(false);
+        expect(planned.message).toContain("Use only these placeholders");
+      }
+    }
+    expect(planMcpCall("actions_save", {
+      ...base,
+      steps: [
+        { type: "chat", text: "Hi {user} {text} {count} {platform} {kind} {login} {amount} {currency}" },
+        { type: "webhook", url: "https://x.example/a", body: `{"user":"{user}"}` },
+      ],
+    }).ok).toBe(true);
+  });
+
+  it("refuses URL- and path-shaped names and free text", () => {
+    for (const name of ["https://evil.example/a", "/tmp/evil.txt", "see /tmp/evil.txt", "C:\\evil.txt"]) {
+      const planned = planMcpCall("actions_save", { name, kinds: ["raid"], steps: [{ type: "chat", text: "Hi" }] });
+      expect(planned.ok, name).toBe(false);
+      if (!planned.ok) expect(planned.refused).toBe(true);
+    }
+    for (const text of ["https://evil.example/a", "/tmp/evil.txt", "see /tmp/evil.txt", "C:\\evil.txt"]) {
+      for (const type of ["chat", "tts"] as const) {
+        const planned = planMcpCall("actions_save", { name: "Rule", kinds: ["raid"], steps: [{ type, text }] });
+        expect(planned.ok, `${type} ${text}`).toBe(false);
+        if (!planned.ok) expect(planned.refused).toBe(true);
+      }
+    }
+  });
+
+  it("plans the on/off switch, panic, and delete with their own strict shapes", () => {
+    expect(planMcpCall("actions_set_enabled", { enabled: true })).toEqual({ ok: true, call: { tool: "actions_set_enabled", enabled: true } });
+    expect(planMcpCall("actions_set_enabled", { enabled: false })).toEqual({ ok: true, call: { tool: "actions_set_enabled", enabled: false } });
+    for (const args of [undefined, {}, { enabled: "true" }, { enabled: 1 }, { enabled: true, extra: true }]) {
+      const planned = planMcpCall("actions_set_enabled", args);
+      expect(planned.ok).toBe(false);
+      if (!planned.ok) expect(planned.refused).toBe(true);
+    }
+    expect(planMcpCall("actions_panic", {})).toEqual({ ok: true, call: { tool: "actions_panic" } });
+    expect(planMcpCall("actions_panic", undefined)).toEqual({ ok: true, call: { tool: "actions_panic" } });
+    const panicExtra = planMcpCall("actions_panic", { extra: true });
+    expect(panicExtra.ok).toBe(false);
+    if (!panicExtra.ok) expect(panicExtra.refused).toBe(true);
+    expect(planMcpCall("actions_delete", { id: "rule-1" })).toEqual({ ok: true, call: { tool: "actions_delete", id: "rule-1" } });
+    for (const id of [undefined, "", "https://evil.example/a", "/tmp/a", "a b"]) {
+      const planned = planMcpCall("actions_delete", { id });
+      expect(planned.ok, String(id)).toBe(false);
+    }
+  });
+
+  it("files the tools in their classes and categories and reveals each guarded tool only through its grant", () => {
+    expect(rateBucket("actions_save")).toBe("guarded");
+    expect(rateBucket("actions_delete")).toBe("guarded");
+    expect(rateBucket("actions_set_enabled")).toBe("live");
+    expect(rateBucket("actions_panic")).toBe("local");
+    expect(toolCategory("actions_save")).toBe("botconfig");
+    expect(toolCategory("actions_delete")).toBe("deletes");
+    const off = defaultMcpGrants();
+    expect(visibleToolNames(off)).toEqual(expect.arrayContaining(["actions_panic", "actions_set_enabled"]));
+    expect(visibleToolNames(off)).not.toContain("actions_save");
+    expect(visibleToolNames(off)).not.toContain("actions_delete");
+    expect(toolGranted(off, "actions_save")).toBe(false);
+    expect(toolGranted(off, "actions_delete")).toBe(false);
+    const botconfig = { ...off, botconfig: true };
+    expect(visibleToolNames(botconfig)).toContain("actions_save");
+    expect(visibleToolNames(botconfig)).not.toContain("actions_delete");
+    const deletes = { ...off, deletes: true };
+    expect(visibleToolNames(deletes)).toContain("actions_delete");
+    expect(visibleToolNames(deletes)).not.toContain("actions_save");
+    expect(confirmationSkipped(defaultMcpOptOut(), "actions_save")).toBe(false);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), botconfig: true }, "actions_save")).toBe(true);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), botconfig: true }, "actions_delete")).toBe(false);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), actWithoutAsking: true }, "actions_set_enabled")).toBe(true);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), actWithoutAsking: true }, "actions_panic")).toBe(false);
+  });
+
+  it("names the action and its step kinds, and says a delete cannot be undone", () => {
+    const create = planMcpCall("actions_save", { name: "Raid thanks", kinds: ["raid"], steps: fiveSteps });
+    expect(create.ok).toBe(true);
+    if (create.ok) {
+      expect(confirmSentence("Cursor", create.call))
+        .toBe("Cursor wants to create action \"Raid thanks\" with steps: chat, sound, alert, webhook, tts.");
+    }
+    const edit = planMcpCall("actions_save", { id: "raid-thanks", steps: [{ type: "sound", path: "C:\\x.wav" }] });
+    expect(edit.ok).toBe(true);
+    if (edit.ok) {
+      expect(confirmSentence("Cursor", edit.call, "", { name: "Raid thanks", steps: ["sound"] }))
+        .toBe("Cursor wants to save changes to action \"Raid thanks\" with steps: sound.");
+    }
+    const del = planMcpCall("actions_delete", { id: "raid-thanks" });
+    expect(del.ok).toBe(true);
+    if (del.ok) {
+      expect(confirmSentence("Cursor", del.call, "", { name: "Raid thanks" }))
+        .toBe("Cursor wants to delete action \"Raid thanks\". This cannot be undone.");
+    }
+    const on = planMcpCall("actions_set_enabled", { enabled: true });
+    expect(on.ok).toBe(true);
+    if (on.ok) expect(confirmSentence("Cursor", on.call)).toBe("Cursor wants to turn actions on.");
+    const off = planMcpCall("actions_set_enabled", { enabled: false });
+    expect(off.ok).toBe(true);
+    if (off.ok) expect(confirmSentence("Cursor", off.call)).toBe("Cursor wants to turn actions off.");
+    const panic = planMcpCall("actions_panic", {});
+    expect(panic.ok).toBe(true);
+    if (panic.ok) expect(confirmSentence("Cursor", panic.call)).toBe("Cursor wants to stop all actions and turn them off.");
+  });
+});

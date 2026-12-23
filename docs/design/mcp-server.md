@@ -145,6 +145,7 @@ These match buttons that already stay on the desk.
 | `alert_skip` | `skipAlert` | Drops the alert the overlay is playing. |
 | `alert_clear` | `clearAlerts` | Clears the overlay alert queue. |
 | `highlights_marker` | The chat stage's `SessionSignalsRecorder`: `noteEvent(now(), "marker")` | A marker in the open highlights session, at the recorder's clock. Invisible to viewers, like a deck key. No open session is an error, not a silent drop. The result names the session's start; no file path. |
+| `actions_panic` | `Runtime.actionsPanic`, the same entry `app:actions-panic` reaches | Stops saved actions and turns them off. No arguments, no dialog: it only stops things. The result states actions are off. |
 
 `tts_skip`, `tts_pause`, `tts_resume`, `alert_skip`, and `alert_clear` change what viewers hear or see for a moment. They sit in Local because they only stop, start, or clear something already in the queue, they match a keyboard shortcut or an on-screen button, and a confirmation dialog would land after the moment passed. The audit line still records them. [Decision 6](#decisions) is this call.
 
@@ -167,6 +168,7 @@ Viewers can see or hear the result. The default is an in-app confirmation for ev
 | `polls_rerun` | `Runtime.pollsRerun` | Runs one poll from the recent list again with the same question, options, and duration. One `id` argument. |
 | `polls_announce` | `Runtime.pollsAnnounce` | Turns the poll start and end announcements in chat on or off. One boolean `on`. The announcement text is composed by the app from poll state, never from the caller. |
 | `polls_graph_show` | `Runtime.pollsShowGraph` | Shows or hides the live poll graph on the overlay. One boolean `on`. |
+| `actions_set_enabled` | `Runtime.actionsSetEnabled`, the same entry `app:actions-enabled` reaches | Turns saved actions on or off. One boolean `enabled`. The result names the new state. |
 
 ### Guarded
 
@@ -183,6 +185,8 @@ Hidden from `tools/list` until the token's category grant is on. Still confirmed
 | `redeem_delete` | Deletes | `deleteReward` |
 | `command_delete` | Deletes | The bot's command delete route |
 | `timer_delete` | Deletes | The bot's timer delete route |
+| `actions_save` | Bot setup | `Runtime.actionsSave`, the same entry `app:actions-save` reaches. Creates or edits one rule. Strict keys at the rule and step level. A webhook address or a sound/alert file can only reuse one already saved in another rule or in a saved bot hook; this batch has no opt-out, and the check runs again at dispatch (#530). |
+| `actions_delete` | Deletes | `Runtime.actionsSave`, with the rule removed. One `id`. The rule must exist before the dialog. |
 | `polls_graph_style` | Settings | `Runtime.pollsGraphStyle`, the same entry the Poll widget's style buttons use. One `style` argument, and only `horizontal`, `vertical`, or `pie` is accepted. The result reports the saved style. |
 
 Creating or editing a redeem (`createReward`, `updateReward`) waits. Those write to Twitch and are easy to get wrong. They are not in v1. A later phase can add them under Deletes or a new category, still confirmed.
@@ -262,7 +266,7 @@ Each token has one checkbox:
 
 Under it, in ordinary language, not a legal paragraph:
 
-> This assistant can post in chat, speak aloud in your voice or your saved personas' voices, change the overlay, ban, time out, delete, turn Shield Mode on or off, start or end polls, run saved actions with webhook steps, test redeems, edit the stream title, category, and tags, answer Ask questions aloud, all without a confirmation in Stream Cleric. Leave this off unless you trust this assistant with the channel.
+> This assistant can post in chat, speak aloud in your voice or your saved personas' voices, change the overlay, ban, time out, delete, turn Shield Mode on or off, start or end polls, run saved actions with webhook steps, create, edit, or delete action rules, turn actions on or off, test redeems, edit the stream title, category, and tags, answer Ask questions aloud, all without a confirmation in Stream Cleric. Leave this off unless you trust this assistant with the channel.
 
 The sentence names every kind of call that can run with no dialog, so it is read again whenever a tool is added. Answering Ask questions needs the Ask grant on that token and never has a dialog, whatever this checkbox says.
 
@@ -272,7 +276,8 @@ The checkbox alone does not reveal guarded tools. Category grants are separate c
 |---|---|
 | Moderation | `moderate_delete`, `moderate_timeout`, `moderate_ban`, `moderate_unban`, `shield_set` |
 | Channel | `stream_update` |
-| Deletes | `redeem_delete`, `command_delete`, `timer_delete` |
+| Deletes | `redeem_delete`, `command_delete`, `timer_delete`, `actions_delete` |
+| Bot setup | `actions_save` |
 | Settings | `polls_graph_style` |
 
 Each of those categories also has its own **Don't ask for this** checkbox, off by default. That is the finer opt-out. **Act without asking** checks every category's finer box and also skips confirmation on Live tools. Unchecking **Act without asking** unchecks the finer boxes. A streamer can then turn one finer box back on.
@@ -293,7 +298,7 @@ The request handler for a Live or Guarded tool:
 
 The audit ring holds at most 1,000 entries in the config dir, mode `0600`. When the ring is over that, the entries that matter least go first and the oldest of those before the rest: an entry for a `chat_recent` or `events_recent` read, then a record of a call that came to nothing (a plan refusal, a rate limit, a reply to a question nobody was waiting for, or a reply with no question id or no text in it), and only then the oldest entry. A long run of polling or of refused calls never pushes the write records out. Each entry is time, client label, tool name, a short argument summary, result (`ok`, `error`, `denied`, `timed out`), and the confirm field. Chat text in the summary is cut at 80 characters and passed through `scrubPublicText`. User ids are omitted when a login name is enough.
 
-Since #470 an entry also carries what a diagnosis needs. `args` is the complete call `planMcpCall` accepted, and for a reply to an Ask question the complete reply. It is never stored for a refused or rate-limited call, whose arguments validation turned away, and a read has none. `error` is the failure's own message, redacted and scrubbed, up to 2,000 characters. A call that changes state also records `before` and `after`. A delete records the row it removed and `after: null`. `stream_update` records each touched platform's title and category as `live_values_read` shows them, then the per-platform results. A moderation action records the author and the scrubbed message before it. `shield_set` records the Shield Mode state before the change and the state Twitch reported after it. `polls_graph_style` records the graph style before the change and the style saved after it. `layout_show` records the layout that was showing. Fire-and-forget tools (`chat_send`, `tts_speak`, `action_trigger`, `redeem_test`, `sound_timer_test`, `tts_skip`, `tts_pause`, `tts_resume`, `alert_skip`, `alert_clear`, `highlights_marker`, `polls_start`, `polls_end`, `polls_cancel`, `polls_rerun`, `polls_announce`, `polls_graph_show`) record neither field.
+Since #470 an entry also carries what a diagnosis needs. `args` is the complete call `planMcpCall` accepted, and for a reply to an Ask question the complete reply. It is never stored for a refused or rate-limited call, whose arguments validation turned away, and a read has none. `error` is the failure's own message, redacted and scrubbed, up to 2,000 characters. A call that changes state also records `before` and `after`. A delete records the row it removed and `after: null`. `stream_update` records each touched platform's title and category as `live_values_read` shows them, then the per-platform results. A moderation action records the author and the scrubbed message before it. `shield_set` records the Shield Mode state before the change and the state Twitch reported after it. `polls_graph_style` records the graph style before the change and the style saved after it. `layout_show` records the layout that was showing. `actions_save` records the rule's redacted summary before and after (step kinds only; its `args` steps keep the kinds and ids but blank the web address or file), and `actions_delete` records the row it removed with `after: null`. Fire-and-forget tools (`chat_send`, `tts_speak`, `action_trigger`, `redeem_test`, `sound_timer_test`, `tts_skip`, `tts_pause`, `tts_resume`, `alert_skip`, `alert_clear`, `highlights_marker`, `actions_panic`, `actions_set_enabled`, `polls_start`, `polls_end`, `polls_cancel`, `polls_rerun`, `polls_announce`, `polls_graph_show`) record neither field.
 
 Every entry carries a `session` id. Stateless HTTP gives no finer boundary than one token in one app run, so that is what the id means: minted per token per run. Inside an Ask session the MCP session id is used instead.
 
