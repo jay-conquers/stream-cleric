@@ -168,6 +168,59 @@ describe("mcp writes", () => {
     expect(chatSend).toHaveBeenCalledTimes(1);
   });
 
+  it("speaks a saved voice only after Allow, and refuses an unknown name before the dialog", async () => {
+    const ttsSpeak = vi.fn(async () => ({ ok: true }));
+    const tts = vi.fn(async () => ({
+      characters: {
+        voices: [
+          { id: "aria", label: "Aria", status: "ready" },
+          { id: "gone", label: "Gone", status: "missing" },
+        ],
+      },
+    }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ tts, ttsSpeak }), confirm });
+
+    const allowed = await raw(started.port, started.token, "tools/call", {
+      name: "tts_speak",
+      arguments: { text: "Welcome back, everyone.", name: "aria" },
+    });
+    expect(toolText(allowed.body)).toContain("\"ok\":true");
+    expect(ttsSpeak).toHaveBeenCalledWith("Welcome back, everyone.", "aria");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0]?.[0].sentence)
+      .toBe("Cursor wants to speak aloud in the saved voice \"Aria\": \"Welcome back, everyone.\"");
+    expect(started.audit.recent()[0]).toMatchObject({
+      tool: "tts_speak",
+      result: "ok",
+      confirm: "allowed",
+      args: { tool: "tts_speak", text: "Welcome back, everyone.", name: "aria" },
+    });
+
+    const unknown = await raw(started.port, started.token, "tools/call", {
+      name: "tts_speak",
+      arguments: { text: "Not this one.", name: "Nobody" },
+    });
+    expect(toolText(unknown.body)).toBe("There is no saved voice named \"Nobody\". Saved voices: \"Aria\".");
+    expect(ttsSpeak).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "tts_speak", result: "error", confirm: "none" });
+    expect(started.audit.recent()[0]?.summary).toContain("Saved voices: \"Aria\"");
+  });
+
+  it("does not speak a denied line", async () => {
+    const ttsSpeak = vi.fn(async () => ({ ok: true }));
+    const confirm = vi.fn<McpConfirmer>(async () => "deny");
+    const started = await start({ read: desk({ ttsSpeak }), confirm });
+    const denied = await raw(started.port, started.token, "tools/call", {
+      name: "tts_speak",
+      arguments: { text: "Not today." },
+    });
+    expect(toolText(denied.body)).toBe("denied");
+    expect(ttsSpeak).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "tts_speak", result: "denied", confirm: "denied" });
+  });
+
   it("skips the dialog when Act without asking is on and still confirms chat when only moderation is opted out", async () => {
     const chatSend = vi.fn(async () => ({ results: [{ platform: "twitch", posted: true, reason: "" }] }));
     const moderate = vi.fn(async () => undefined);
@@ -443,6 +496,28 @@ describe("mcp writes", () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(started.audit.recent()[0]).toMatchObject({ tool: "tts_skip", result: "ok", confirm: "none" });
     expect(fs.readFileSync(started.audit.file, "utf8")).not.toContain(started.token);
+  });
+
+  it("pauses and resumes the queue without a dialog and records them like tts_skip", async () => {
+    const ttsPause = vi.fn(async () => undefined);
+    const ttsResume = vi.fn(async () => undefined);
+    const confirm = vi.fn<McpConfirmer>(async () => "deny");
+    const started = await start({ read: desk({ ttsPause, ttsResume }), confirm });
+
+    const paused = await raw(started.port, started.token, "tools/call", { name: "tts_pause", arguments: {} });
+    const resumed = await raw(started.port, started.token, "tools/call", { name: "tts_resume", arguments: {} });
+    expect(toolText(paused.body)).toContain("\"ok\":true");
+    expect(toolText(resumed.body)).toContain("\"ok\":true");
+    expect(ttsPause).toHaveBeenCalledTimes(1);
+    expect(ttsResume).toHaveBeenCalledTimes(1);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(started.audit.recent().slice(0, 2).map((entry) => [entry.tool, entry.result, entry.confirm])).toEqual([
+      ["tts_resume", "ok", "none"],
+      ["tts_pause", "ok", "none"],
+    ]);
+    const extra = await raw(started.port, started.token, "tools/call", { name: "tts_pause", arguments: { extra: true } });
+    expect(toolText(extra.body)).toBe("That call is refused.");
+    expect(ttsPause).toHaveBeenCalledTimes(1);
   });
 
   it("marks a highlight without a dialog and names the session start, with no path", async () => {

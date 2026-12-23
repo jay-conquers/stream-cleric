@@ -125,6 +125,92 @@ describe("mcp call policy", () => {
     }
   });
 
+  it("plans a spoken line with and without a saved voice name", () => {
+    expect(planMcpCall("tts_speak", { text: "Welcome back, everyone." })).toEqual({
+      ok: true,
+      call: { tool: "tts_speak", text: "Welcome back, everyone." },
+    });
+    expect(planMcpCall("tts_speak", { text: "Welcome back.", name: "Aria" })).toEqual({
+      ok: true,
+      call: { tool: "tts_speak", text: "Welcome back.", name: "Aria" },
+    });
+    // The accepted line is the scrubbed line: control characters never reach the speech path.
+    expect(planMcpCall("tts_speak", { text: "Hi\u0000 there" })).toEqual({
+      ok: true,
+      call: { tool: "tts_speak", text: "Hi there" },
+    });
+    expect(rateBucket("tts_speak")).toBe("live");
+    expect(confirmationSkipped(defaultMcpOptOut(), "tts_speak")).toBe(false);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), actWithoutAsking: true }, "tts_speak")).toBe(true);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), moderation: true }, "tts_speak")).toBe(false);
+  });
+
+  it("refuses a spoken line that is missing, too long, a URL or path, secret-shaped, or has an extra key", () => {
+    for (const args of [undefined, {}, { text: "" }, { text: "   " }, { text: 42 }, { text: "a".repeat(501) }]) {
+      const planned = planMcpCall("tts_speak", args);
+      expect(planned.ok).toBe(false);
+      if (!planned.ok) {
+        expect(planned.refused).toBe(false);
+        expect(planned.message).toBe("Speech text is required.");
+      }
+    }
+    for (const text of [
+      "see https://evil.example/a",
+      "/tmp/evil.wav",
+      "C:\\evil.wav",
+      "access_token=abc123def456",
+    ]) {
+      const planned = planMcpCall("tts_speak", { text });
+      expect(planned.ok).toBe(false);
+      if (!planned.ok) expect(planned.refused).toBe(true);
+    }
+    const extra = planMcpCall("tts_speak", { text: "hello", extra: true });
+    expect(extra.ok).toBe(false);
+    if (!extra.ok) expect(extra.refused).toBe(true);
+  });
+
+  it("refuses a malformed saved voice name and keeps a nested voice id", () => {
+    for (const name of [42, null, "", "   ", "/tmp/voice", "C:\\voice", "see https://evil.example/voice", "a".repeat(81), "access_token=abc123"]) {
+      const planned = planMcpCall("tts_speak", { text: "hello", name });
+      expect(planned.ok).toBe(false);
+      if (!planned.ok) expect(planned.refused).toBe(true);
+    }
+    expect(planMcpCall("tts_speak", { text: "hello", name: "Folder/Aria" })).toEqual({
+      ok: true,
+      call: { tool: "tts_speak", text: "hello", name: "Folder/Aria" },
+    });
+  });
+
+  it("names the saved voice, or the default voice, and shows the scrubbed line", () => {
+    const named = planMcpCall("tts_speak", { text: "Welcome back.", name: "Aria" });
+    expect(named.ok).toBe(true);
+    if (named.ok) {
+      expect(confirmSentence("Cursor", named.call)).toBe("Cursor wants to speak aloud in the saved voice \"Aria\": \"Welcome back.\"");
+      expect(confirmSentence("Cursor", named.call, "", { name: "Aria Prime" }))
+        .toBe("Cursor wants to speak aloud in the saved voice \"Aria Prime\": \"Welcome back.\"");
+    }
+    const plain = planMcpCall("tts_speak", { text: "Welcome back." });
+    expect(plain.ok).toBe(true);
+    if (plain.ok) {
+      expect(confirmSentence("Cursor", plain.call)).toBe("Cursor wants to speak aloud in your default voice: \"Welcome back.\"");
+    }
+  });
+
+  it("plans pause and resume with no arguments and refuses an extra key", () => {
+    expect(planMcpCall("tts_pause", {})).toEqual({ ok: true, call: { tool: "tts_pause" } });
+    expect(planMcpCall("tts_pause", undefined)).toEqual({ ok: true, call: { tool: "tts_pause" } });
+    expect(planMcpCall("tts_resume", {})).toEqual({ ok: true, call: { tool: "tts_resume" } });
+    expect(planMcpCall("tts_resume", undefined)).toEqual({ ok: true, call: { tool: "tts_resume" } });
+    for (const tool of ["tts_pause", "tts_resume"]) {
+      const extra = planMcpCall(tool, { extra: true });
+      expect(extra.ok).toBe(false);
+      if (!extra.ok) expect(extra.refused).toBe(true);
+      expect(rateBucket(tool)).toBe("local");
+      expect(confirmationSkipped(defaultMcpOptOut(), tool)).toBe(false);
+      expect(confirmationSkipped({ ...defaultMcpOptOut(), actWithoutAsking: true }, tool)).toBe(false);
+    }
+  });
+
   it("names the message and its snippet when no moderation target resolves", () => {
     const ban = planMcpCall("moderate_ban", { messageId: "msg-1" });
     expect(ban.ok).toBe(true);

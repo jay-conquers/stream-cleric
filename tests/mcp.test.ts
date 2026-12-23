@@ -221,6 +221,8 @@ describe("mcp category flags", () => {
     // The tools it always named, and the ones the Phase 0 review found missing, each by the words the warning uses.
     const named = [
       "post in chat",
+      "speak aloud in your voice",
+      "saved persona's voice",
       "change the overlay",
       "ban",
       "time out",
@@ -633,10 +635,13 @@ describe("mcp route", () => {
     expect(names).toEqual(expect.arrayContaining([
       "sound_timer_test",
       "tts_skip",
+      "tts_pause",
+      "tts_resume",
       "alert_skip",
       "alert_clear",
       "highlights_marker",
       "chat_send",
+      "tts_speak",
       "layout_show",
       "redeem_test",
       "action_trigger",
