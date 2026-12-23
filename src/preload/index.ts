@@ -226,6 +226,7 @@ const api: StreamClericApi = {
   mcpRevoke: (id) => invoke("app:mcp-revoke", id),
   mcpSetGrants: (id, patch) => invoke("app:mcp-grants", id, patch),
   mcpSetOptOut: (id, patch) => invoke("app:mcp-opt-out", id, patch),
+  mcpSetExpiry: (id, expiresAt) => invoke("app:mcp-expiry", id, expiresAt),
   mcpAudit: () => invoke("app:mcp-audit"),
   mcpAuditClear: () => invoke("app:mcp-audit-clear"),
   mcpAuditExport: () => invoke("app:mcp-audit-export"),

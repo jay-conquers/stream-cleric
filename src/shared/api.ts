@@ -368,6 +368,8 @@ export interface StreamClericApi {
   mcpRevoke(id: string): Promise<McpPublicState>;
   mcpSetGrants(id: string, patch: Partial<McpGrants>): Promise<McpPublicState>;
   mcpSetOptOut(id: string, patch: Partial<McpOptOut>): Promise<McpPublicState>;
+  /** When this token stops working, in ms since the epoch. null takes the expiry off. */
+  mcpSetExpiry(id: string, expiresAt: number | null): Promise<McpPublicState>;
   mcpAudit(): Promise<McpAuditView[]>;
   mcpAuditClear(): Promise<McpAuditView[]>;
   /** null when the save dialog was cancelled. The entries never leave the main process to be saved. */

@@ -6,6 +6,7 @@ import { McpService } from "../src/main/mcp-service";
 import type { McpReadDesk } from "../src/main/mcp-server";
 import { OverlayServer } from "../src/main/server";
 import { flushDurableWrites } from "../src/shared/durable-write";
+import { MCP_RATE_LIMITS } from "../src/shared/mcp-policy";
 import { redactChat } from "../src/shared/mcp-tools";
 import type { ChatMessage } from "../src/shared/types";
 import { RawWs } from "./helpers/raw-ws";
@@ -109,6 +110,37 @@ describe("GET /api/chat/recent token gate", () => {
     expect(valid.status).toBe(200);
   });
 
+  it("answers the same 401 for an expired token, and does not count the refusal as a use", async () => {
+    const { service, port } = await startWithService([message(1)]);
+    const created = await service.generate("Cursor");
+    const id = created.state.tokens[0]?.id ?? "";
+
+    // With an expiry still ahead the token is accepted, and the request is a use.
+    const until = Date.now() + 60_000;
+    expect((await service.setExpiry(id, until)).tokens[0]?.expiresAt).toBe(until);
+    expect((await recent(port, created.secret)).status).toBe(200);
+    const usedAt = service.state().tokens[0]?.lastUsedAt;
+    expect(usedAt).not.toBeNull();
+
+    // An expired token is refused like a missing one, and the refusal is not a use.
+    await service.setExpiry(id, Date.now() - 1);
+    const missing = await recent(port);
+    const expired = await recent(port, created.secret);
+    for (const res of [missing, expired]) {
+      expect(res.status).toBe(401);
+      expect(res.body).toEqual({ error: "Unauthorized" });
+    }
+    expect(expired.text).toBe(missing.text);
+    expect(service.state().tokens[0]?.lastUsedAt).toBe(usedAt);
+
+    // The token also expires by the clock passing its expiry, with nothing written after it.
+    await service.setExpiry(id, Date.now() + 200);
+    expect((await recent(port, created.secret)).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await recent(port, created.secret)).status).toBe(401);
+    expect(service.state().tokens[0]?.lastUsedAt).not.toBeNull();
+  });
+
   it("answers 200 with the redacted shape for a valid token while the MCP switch is off", async () => {
     const { service, port } = await startWithService([message(1)]);
     expect(service.state().enabled).toBe(false);
@@ -154,6 +186,35 @@ describe("GET /api/chat/recent token gate", () => {
     for (const line of lines) {
       expect(Object.keys(line).sort()).toEqual(["displayName", "id", "platform", "text", "timestamp"]);
     }
+  });
+});
+
+describe("GET /api/chat/recent rate bucket", () => {
+  it("refuses a token's next read once it has reached the read limit inside the minute, and leaves another token unaffected", async () => {
+    const { service, port } = await startWithService([message(1)]);
+    const busy = await service.generate("Busy");
+    const other = await service.generate("Other");
+    const lastUsed = (label: string) => service.state().tokens.find((token) => token.label === label)?.lastUsedAt;
+    expect(MCP_RATE_LIMITS.read).toBe(60);
+
+    // Up to the limit every read of the same lines is answered, and each is a use.
+    for (let read = 1; read <= MCP_RATE_LIMITS.read; read += 1) {
+      expect((await recent(port, busy.secret)).status).toBe(200);
+    }
+    const usedAt = lastUsed("Busy");
+    expect(usedAt).not.toBeNull();
+
+    // The next read inside the minute is refused the way a request with no right to the data is, and the refusal is not a use.
+    const limited = await recent(port, busy.secret);
+    const missing = await recent(port);
+    expect(limited.status).toBe(401);
+    expect(limited.body).toEqual({ error: "Unauthorized" });
+    expect(limited.text).toBe(missing.text);
+    expect(lastUsed("Busy")).toBe(usedAt);
+
+    // The bucket is that token's own. Another token's first read is still answered.
+    expect((await recent(port, other.secret)).status).toBe(200);
+    expect(lastUsed("Other")).not.toBeNull();
   });
 });
 

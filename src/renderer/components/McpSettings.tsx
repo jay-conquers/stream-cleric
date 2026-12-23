@@ -16,6 +16,30 @@ import { useAsyncAction } from "./useAsyncAction";
 
 const EMPTY: McpPublicState = { enabled: false, tokens: [] };
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The expiry choices, in the order the control lists them. Never is no expiry; a duration is counted from now. */
+const EXPIRY_CHOICES = [
+  { value: "never", label: "Never", ms: null },
+  { value: "7", label: "7 days", ms: 7 * DAY_MS },
+  { value: "30", label: "30 days", ms: 30 * DAY_MS },
+  { value: "90", label: "90 days", ms: 90 * DAY_MS },
+];
+
+/** The choice a control shows for an expiry: Never with none, the shortest listed window the time left still fits, or Expired. */
+function expiryChoice(expiresAt: number | null, now: number): string {
+  if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt) || expiresAt <= 0) return "never";
+  if (expiresAt <= now) return "expired";
+  // The longest window listed stands in for a time left beyond all of them, which only a hand-edited file has.
+  return EXPIRY_CHOICES.find((choice) => choice.ms !== null && expiresAt - now <= choice.ms)?.value
+    ?? EXPIRY_CHOICES[EXPIRY_CHOICES.length - 1].value;
+}
+
+/** The choice's duration from now, or null for Never. */
+function expiryDuration(choice: string): number | null {
+  return EXPIRY_CHOICES.find((entry) => entry.value === choice)?.ms ?? null;
+}
+
 /**
  * Assistants: the switch, a token, the category grants, the opt-out, and the audit list.
  * A row of that list opens to show the call's full detail, and the whole list exports to a file.
@@ -26,6 +50,7 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
   const [state, setState] = useState<McpPublicState>(EMPTY);
   const [audit, setAudit] = useState<McpAuditView[]>([]);
   const [label, setLabel] = useState("");
+  const [newExpiry, setNewExpiry] = useState("never");
   const [secret, setSecret] = useState("");
   const [copiedConfig, setCopiedConfig] = useState(false);
   const [clientInfo, setClientInfo] = useState<{ port: number; shimPath: string } | null>(null);
@@ -35,7 +60,17 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
   const [outcomeFilter, setOutcomeFilter] = useState("");
   const [sessionFilter, setSessionFilter] = useState("");
   const [openRows, setOpenRows] = useState<readonly number[]>([]);
+  // The clock the token rows measure an expiry against. It is set once when the screen mounts and is then
+  // moved once a minute by an effect, so a render never reads the clock itself and a token that expires
+  // while this screen is open then reads as expired.
+  const [now, setNow] = useState(() => Date.now());
   const port = Number.isInteger(overlayPort) && overlayPort > 0 ? overlayPort : 4777;
+
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const timer = window.setInterval(tick, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const bridge = api();
@@ -135,6 +170,12 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
           onChange={(event) => setLabel(event.target.value)}
         />
       </label>
+      <ExpiryControl
+        id="settings-mcp-expiry-new"
+        value={newExpiry}
+        disabled={busy}
+        onChange={(choice) => setNewExpiry(choice)}
+      />
       <button
         type="button"
         className="ghost"
@@ -144,10 +185,18 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
           void run(async () => {
             const bridge = api();
             if (!bridge) return;
+            const known = new Set(state.tokens.map((token) => token.id));
             const next = await bridge.mcpGenerate(label);
+            // The secret is shown first. It is shown this once, whatever happens to the expiry after it.
             setState(next.state);
             setSecret(next.secret);
             setLabel("");
+            setNewExpiry("never");
+            // Generate takes only a label, so a duration chosen here is applied to the new token right after.
+            const duration = expiryDuration(newExpiry);
+            const created = next.state.tokens.find((token) => !known.has(token.id));
+            if (duration === null || !created) return;
+            setState(await bridge.mcpSetExpiry(created.id, Date.now() + duration));
           });
         }}
       >
@@ -209,7 +258,20 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
                     Revoke
                   </button>
                 </div>
-                <p className="count" data-testid={`settings-mcp-last-used-${token.id}`}>{tokenTimes(token)}</p>
+                <p className="count" data-testid={`settings-mcp-last-used-${token.id}`}>{tokenTimes(token, now)}</p>
+                <ExpiryControl
+                  id={`settings-mcp-expiry-${token.id}`}
+                  value={expiryChoice(token.expiresAt, now)}
+                  disabled={busy}
+                  onChange={(choice) => {
+                    void run(async () => {
+                      const bridge = api();
+                      if (!bridge) return;
+                      const duration = expiryDuration(choice);
+                      setState(await bridge.mcpSetExpiry(token.id, duration === null ? null : Date.now() + duration));
+                    });
+                  }}
+                />
                 <CheckRow
                   id={`settings-mcp-act-${token.id}`}
                   checked={optOut.actWithoutAsking}
@@ -497,15 +559,51 @@ function copyNote(secret: string, info: { shimPath: string } | null): string {
   return "Copies one HTTP entry and one stdio entry under mcpServers; keep the one your assistant uses. The stdio entry points at the shim bundled with the app, and the token shown above is included.";
 }
 
+/** The expiry choice for one token, or for the token about to be made. Choosing Never takes the expiry off; a duration sets it from now. */
+function ExpiryControl({
+  id,
+  value,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  disabled: boolean;
+  onChange: (choice: string) => void;
+}) {
+  return (
+    <label htmlFor={id}>
+      Expires
+      <select
+        id={id}
+        data-testid={id}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {EXPIRY_CHOICES.map((choice) => (
+          <option key={choice.value} value={choice.value}>{choice.label}</option>
+        ))}
+        {/* Not a choice: it is what the control shows for a token that has already expired, so every choice stays one the person can pick. */}
+        {value === "expired" ? <option value="expired" disabled>Expired</option> : null}
+      </select>
+    </label>
+  );
+}
+
 /**
- * When the token was made and when a request last used it, on one line under
- * the token's name. The last-used part reads "Last used ..." or "Never" until
- * a request has used the token. A row without a usable creation time shows
- * only the last-used part.
+ * When the token was made, when it stops working, and when a request last
+ * used it, on one line under the token's name. The last-used part reads
+ * "Last used ..." or "Never" until a request has used the token. A row
+ * without a usable creation time shows only the last-used part. A token
+ * with no expiry says nothing about one; with one it reads "Expires ..." or
+ * "Expired".
  */
-function tokenTimes(token: McpPublicToken): string {
+function tokenTimes(token: McpPublicToken, now: number): string {
   const used = token.lastUsedAt === null ? "Never" : `Last used ${localTime(token.lastUsedAt)}`;
-  return token.createdAt > 0 ? `Created ${localTime(token.createdAt)} · ${used}` : used;
+  const line = token.createdAt > 0 ? `Created ${localTime(token.createdAt)} · ${used}` : used;
+  if (typeof token.expiresAt !== "number" || !Number.isFinite(token.expiresAt) || token.expiresAt <= 0) return line;
+  return token.expiresAt <= now ? `${line} · Expired` : `${line} · Expires ${localTime(token.expiresAt)}`;
 }
 
 /** A time in ms as this computer shows it: the date and the time of day. */

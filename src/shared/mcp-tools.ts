@@ -5,6 +5,7 @@
 
 import { scrubPublicText } from "./event-frame";
 import { jsonObject } from "./record";
+import { STREAM_EVENT_KINDS } from "./stream-event";
 import type { ShieldModeView } from "./chat-settings";
 import { isLiveValueKey, type LiveValueKey } from "./live-snapshot";
 import { MCP_RECENT_CAP, type McpStatus, type McpStatusPlatform } from "./mcp";
@@ -480,10 +481,118 @@ function categoryId(input: unknown): string {
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id) ? id : "";
 }
 
-/** Chronological frames in, newest first, capped. The frames are already the public ones. */
+const STREAM_PLATFORMS: readonly string[] = ["twitch", "youtube", "kick", "rumble", "donation"];
+const STREAM_PROVIDERS: readonly string[] = ["", "kofi", "fourthwall", "streamelements", "streamlabs"];
+const STREAM_EVENT_FIELDS_MAX = 16;
+
+/**
+ * Chronological frames in, newest first, capped. Every frame is rebuilt here,
+ * field by field, and is never trusted as pre-scrubbed: the wrapper shape is
+ * kept, but no key the frame spec does not name survives, at any level. A
+ * frame that is not a usable stream-event or alert wrapper is dropped before
+ * the cap is taken, so it does not consume a slot.
+ */
 export function redactEvents(input: unknown): unknown[] {
   const frames = Array.isArray(input) ? input : [];
-  return frames.slice(-MCP_RECENT_CAP).reverse();
+  return frames
+    .map(redactEventFrame)
+    .filter((frame): frame is Record<string, unknown> => frame !== null)
+    .slice(-MCP_RECENT_CAP)
+    .reverse();
+}
+
+/** One frame, rebuilt by its type. null for anything this app could not have produced. */
+function redactEventFrame(input: unknown): Record<string, unknown> | null {
+  const frame = jsonObject(input);
+  if (!frame) return null;
+  if (frame.type === "stream-event") {
+    const event = redactStreamEventFrame(frame.event);
+    return event ? { v: 1, type: "stream-event", event } : null;
+  }
+  if (frame.type === "alert") {
+    const alert = redactAlertEventFrame(frame.alert);
+    return alert ? { v: 1, type: "alert", alert } : null;
+  }
+  return null;
+}
+
+/** One stream-event payload. null when its kind or platform is not one this app produces. */
+function redactStreamEventFrame(input: unknown): Record<string, unknown> | null {
+  const event = jsonObject(input);
+  if (!event) return null;
+  const kind = typeof event.kind === "string" && (STREAM_EVENT_KINDS as readonly string[]).includes(event.kind) ? event.kind : "";
+  if (!kind) return null;
+  const platform = typeof event.platform === "string" && STREAM_PLATFORMS.includes(event.platform) ? event.platform : "";
+  if (!platform) return null;
+  const actor = jsonObject(event.actor);
+  const amount = jsonObject(event.amount);
+  const minor = amount?.minor;
+  const at = event.at;
+  const count = event.count;
+  const fields = redactEventFields(event.fields);
+  return {
+    v: 1,
+    id: scrubPublicText(text(event.id, 180), 180),
+    sourceId: scrubPublicText(text(event.sourceId, 120), 120),
+    kind,
+    platform,
+    provider: typeof event.provider === "string" && STREAM_PROVIDERS.includes(event.provider) ? event.provider : "",
+    channel: scrubPublicText(text(event.channel, 40), 40),
+    at: typeof at === "number" && Number.isFinite(at) ? at : 0,
+    actor: {
+      id: scrubPublicText(text(actor?.id, 80), 80),
+      login: scrubPublicText(text(actor?.login, 40), 40),
+      displayName: scrubPublicText(text(actor?.displayName, 40), 40),
+    },
+    amount: amount
+      ? {
+          minor: typeof minor === "number" && Number.isInteger(minor) && minor >= 0 ? minor : 0,
+          currency: scrubPublicText(text(amount.currency, 8), 8),
+          display: scrubPublicText(text(amount.display, 40), 40),
+        }
+      : null,
+    text: scrubPublicText(text(event.text, 200), 200),
+    title: scrubPublicText(text(event.title, 80), 80),
+    ...(fields ? { fields } : {}),
+    count: typeof count === "number" && Number.isInteger(count) && count > 0 ? Math.min(count, 10_000) : 1,
+    test: event.test === true,
+    origin: event.origin === "shared" || event.origin === "replay" ? event.origin : "live",
+  };
+}
+
+/** The extra template values: a bad key or an empty value is skipped, and only the first 16 survive. */
+function redactEventFields(input: unknown): Record<string, string> | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  const fields: Record<string, string> = {};
+  let kept = 0;
+  for (const [rawKey, rawValue] of Object.entries(row)) {
+    const key = scrubPublicText(text(rawKey, 40), 40);
+    if (!/^[a-z0-9_]+$/.test(key)) continue;
+    const value = scrubPublicText(text(rawValue, 80), 80);
+    if (!value) continue;
+    fields[key] = value;
+    kept += 1;
+    if (kept === STREAM_EVENT_FIELDS_MAX) break;
+  }
+  return kept > 0 ? fields : null;
+}
+
+/** One alert payload. Only a non-object alert is unusable; every missing field takes its default. */
+function redactAlertEventFrame(input: unknown): Record<string, unknown> | null {
+  const alert = jsonObject(input);
+  if (!alert) return null;
+  const duration = alert.durationMs;
+  return {
+    v: 1,
+    id: scrubPublicText(text(alert.id, 180), 180),
+    eventId: scrubPublicText(text(alert.eventId, 180), 180),
+    title: scrubPublicText(text(alert.title, 200), 200) || "Alert",
+    user: scrubPublicText(text(alert.user, 40), 40),
+    amount: scrubPublicText(text(alert.amount, 40), 40),
+    text: scrubPublicText(text(alert.text, 200), 200),
+    durationMs: typeof duration === "number" && Number.isFinite(duration) ? Math.min(30_000, Math.max(1_000, Math.round(duration))) : 5_000,
+  };
 }
 
 export function redactChat(input: unknown): McpChatLine[] {

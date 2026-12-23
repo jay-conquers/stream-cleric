@@ -3,11 +3,14 @@ import http from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Logger } from "../src/shared/logger";
 import { expectPrivateMode } from "./expect-mode";
+import { McpAudit } from "../src/main/mcp-audit";
 import { createMcpRouteHandler, syncMcpRoute, type McpReadDesk } from "../src/main/mcp-server";
-import { McpStore, digestSecret, tokenAccepted } from "../src/main/mcp-store";
+import { McpStore, digestSecret, tokenAccepted, tokenExpired } from "../src/main/mcp-store";
+import { registerMcpIpc } from "../src/main/ipc/mcp";
+import type { WindowIpc } from "../src/main/ipc/types";
 import { OverlayServer } from "../src/main/server";
 import { flushDurableWrites, setDurablePerformer, writeAtomically } from "../src/shared/durable-write";
-import { redactActions, redactBot, redactCategorySearch, redactLiveValues, redactPolls, redactStreamInfo, redactTts, GUARDED_TOOL_NAMES } from "../src/shared/mcp-tools";
+import { redactActions, redactBot, redactCategorySearch, redactEvents, redactLiveValues, redactPolls, redactStreamInfo, redactTts, GUARDED_TOOL_NAMES } from "../src/shared/mcp-tools";
 import { toolCategory } from "../src/shared/mcp-policy";
 import {
   defaultMcpGrants,
@@ -15,6 +18,7 @@ import {
   MCP_ACT_WARNING,
   MCP_CATEGORIES,
   MCP_LAST_USED_WRITE_MS,
+  MCP_RECENT_CAP,
   mcpGrantPatch,
   mcpOptOutPatch,
   nextMcpOptOut,
@@ -171,6 +175,41 @@ describe("mcp tokens", () => {
     // The public state never carries the digest either.
     expect(JSON.stringify(granted)).not.toContain(digestSecret(created.secret));
     expect(JSON.stringify(granted)).not.toContain("digest");
+  });
+
+  it("sets an expiry and takes it off again, and refuses a token that is not there or a time the file could not keep", async () => {
+    const dir = tempDir("cleric-mcp-expiry-");
+    const store = new McpStore(dir);
+    const created = await store.create("Cursor");
+    const id = created.state.tokens[0]?.id ?? "";
+    // A new token has no expiry, in what Settings sees and on the record.
+    expect(created.state.tokens[0]?.expiresAt).toBeNull();
+    expect("expiresAt" in (store.records()[0] ?? {})).toBe(false);
+
+    const until = 4_102_444_800_000;
+    const set = await store.setExpiry(id, until);
+    expect(set.tokens[0]?.expiresAt).toBe(until);
+    expect(store.records()[0]?.expiresAt).toBe(until);
+    const onDisk = JSON.parse(fs.readFileSync(store.file, "utf8")) as { version: number; tokens: { expiresAt?: unknown }[] };
+    expect(onDisk.version).toBe(1);
+    expect(onDisk.tokens[0]?.expiresAt).toBe(until);
+
+    // Never takes the field off. The file has no key again, which is the state of a token that never had one.
+    const cleared = await store.setExpiry(id, null);
+    expect(cleared.tokens[0]?.expiresAt).toBeNull();
+    expect("expiresAt" in (store.records()[0] ?? {})).toBe(false);
+    const after = JSON.parse(fs.readFileSync(store.file, "utf8")) as { tokens: Record<string, unknown>[] };
+    expect("expiresAt" in (after.tokens[0] ?? {})).toBe(false);
+    expect(new McpStore(dir).state()).toEqual(cleared);
+
+    await expect(store.setExpiry("tok-missing", until)).rejects.toThrow("That token is already revoked.");
+    // A time the file could not keep is refused, and it changes nothing.
+    await store.setExpiry(id, until);
+    for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(store.setExpiry(id, bad)).rejects.toThrow("Choose Never, 7 days, 30 days, or 90 days for this token's expiry.");
+    }
+    expect(store.state().tokens[0]?.expiresAt).toBe(until);
+    expect(JSON.stringify(store.state())).not.toContain(created.secret);
   });
 });
 
@@ -354,6 +393,7 @@ describe("mcp token file load", () => {
       grants: OLD_GRANTS,
       optOut: OLD_OPT_OUT,
       lastUsedAt: null,
+      expiresAt: null,
     };
     expect(store.state()).toEqual({ enabled: true, tokens: [loaded] });
     // The secret still matches the digest the old file carries.
@@ -400,6 +440,57 @@ describe("mcp token file load", () => {
     write({ ask: "true", moderation: true }, { actWithoutAsking: 1, moderation: true });
     expect(load()?.grants).toEqual({ ...eachCategory(false), moderation: true, ask: false });
     expect(load()?.optOut).toEqual({ actWithoutAsking: false, ...eachCategory(false), moderation: true });
+  });
+
+  it("keeps a valid expiry, reads a key with any other value as a time already past, and leaves an absent key absent", async () => {
+    const dir = tempDir("cleric-mcp-expiry-load-");
+    const later = 4_102_444_800_000;
+    const values: [unknown, number | null][] = [
+      [later, later],
+      [1_700_000_000_500.5, 1_700_000_000_500.5],
+      // A key that is there with anything but a finite positive number. NaN and Infinity reach a JSON file as null, so null stands for them too.
+      ["4102444800000", 1],
+      [0, 1],
+      [-5, 1],
+      [null, 1],
+      [true, 1],
+      [{}, 1],
+      [[], 1],
+    ];
+    const rows = values.map(([value], index) => oldTokenRow({ id: `tok-exp-${index}`, digest: digestSecret(`exp-${index}`), expiresAt: value }));
+    // One row written before the field existed.
+    rows.push(oldTokenRow({ id: "tok-exp-absent", digest: digestSecret("exp-absent") }));
+    writeJson(dir, "mcp.json", { version: 1, enabled: true, tokens: rows });
+    const store = new McpStore(dir);
+    const kept = values.map(([, expected]) => expected);
+
+    // Settings sees each kept time, and the time in the past that an unusable key loads as. Never is null.
+    expect(store.state().tokens.map((token) => token.expiresAt)).toEqual([...kept, null]);
+    // A kept time is on the record. The absent key is not on the record at all, which never expires.
+    expect(store.records().map((record) => "expiresAt" in record)).toEqual([...kept.map((time) => time !== null), false]);
+    // Every record is still a token: the id, the label, the grants, the opt-out, and the digest are as the file wrote them.
+    for (const [index, record] of store.records().entries()) {
+      const secret = index < values.length ? `exp-${index}` : "exp-absent";
+      expect(record).toMatchObject({ id: rows[index]?.id, label: "Cursor", grants: OLD_GRANTS, optOut: OLD_OPT_OUT });
+      expect(tokenAccepted(secret, store.records())).toBe(true);
+    }
+    // An unusable value is expired on any clock after the epoch. A kept time is expired from that time on, and no expiry never is.
+    const expectedAt = (at: number) => [...values.map(([, time]) => time !== null && time <= at), false];
+    const now = 1_700_000_000_000;
+    expect(store.records().map((record) => tokenExpired(record, now))).toEqual(expectedAt(now));
+    expect(store.records().map((record) => tokenExpired(record, later))).toEqual(expectedAt(later));
+
+    // A save changes none of that. The past time is written as it loaded and loads the same way again, so the token is still expired, and the absent key is still absent.
+    await store.setGrants("tok-exp-0", { speech: true });
+    const saved = JSON.parse(fs.readFileSync(store.file, "utf8")) as { version: number; tokens: Record<string, unknown>[] };
+    expect(saved.version).toBe(1);
+    expect(saved.tokens.map((token) => token.expiresAt)).toEqual([...kept.slice(0, 2), ...values.slice(2).map(() => 1), undefined]);
+    expect("expiresAt" in (saved.tokens[values.length] ?? {})).toBe(false);
+    const reloaded = new McpStore(dir);
+    expect(reloaded.state().tokens.map((token) => token.expiresAt)).toEqual(store.state().tokens.map((token) => token.expiresAt));
+    expect(reloaded.records().map((record) => tokenExpired(record, now))).toEqual(expectedAt(now));
+    expect(tokenAccepted("exp-0", reloaded.records())).toBe(true);
+    expect(tokenAccepted("exp-absent", reloaded.records())).toBe(true);
   });
 });
 
@@ -611,6 +702,53 @@ describe("mcp route", () => {
     expect(lines).not.toContain(SECRET_B);
     expect(lines).not.toContain(digestSecret(created.secret));
     expect(lines).toContain("mcp auth refused");
+  });
+
+  it("answers an expired token with the same 401 as a missing one, on the handler's clock, and never marks it used", async () => {
+    let clock = 1_700_000_000_000;
+    const dir = tempDir("cleric-mcp-expired-");
+    const store = new McpStore(dir);
+    const created = await store.create("Cursor");
+    const id = created.state.tokens[0]?.id ?? "";
+    const audit = new McpAudit(dir);
+    const log = new Logger(null);
+    const server = new OverlayServer(() => [], log);
+    servers.push(server);
+    const used: { id: string; at: number }[] = [];
+    syncMcpRoute(server, true, createMcpRouteHandler({
+      desk: desk(),
+      tokens: () => store.records(),
+      log,
+      version: "0.19.1",
+      audit,
+      markUsed: (tokenId, at) => used.push({ id: tokenId, at }),
+      now: () => clock,
+    }));
+    const port = await server.start(0);
+    const refusals = () => log.lines.filter((line) => line.includes("mcp auth refused"));
+
+    // An expiry still ahead on the handler's clock leaves the token working, and the request is a use.
+    await store.setExpiry(id, clock + 1_000);
+    expect((await rpc(port, created.secret, "tools/list")).status).toBe(200);
+    expect(used).toEqual([{ id, at: 1_700_000_000_000 }]);
+
+    // The clock reaches the expiry. From that moment on the token is refused.
+    clock += 1_000;
+    const missing = await raw(port, { headers: mcpHeaders(), body: "{}" });
+    const expired = await raw(port, { headers: mcpHeaders(created.secret), body: "{}" });
+    expect(missing.status).toBe(401);
+    expect(expired.status).toBe(401);
+    expect(expired.body).toBe(missing.body);
+    expect(expired.body).toBe("{}");
+
+    // The refusal is not a use and leaves no audit record, and the log line is the one a missing token gets: the same text, with only the count ahead by one.
+    expect(used).toEqual([{ id, at: 1_700_000_000_000 }]);
+    expect(audit.recent()).toEqual([]);
+    expect(refusals()).toHaveLength(2);
+    const shape = (line: string) => line.replace(/^\S+ /, "").replace(/\{"refused":\d+\}$/, "");
+    expect(shape(refusals()[1] ?? "")).toBe(shape(refusals()[0] ?? ""));
+    expect(log.lines.join("\n")).not.toContain("Cursor");
+    expect(log.lines.join("\n")).not.toContain(created.secret);
   });
 
   it("lists read, local, and live tools and redacts live values, actions, and speech", async () => {
@@ -908,5 +1046,224 @@ describe("mcp redaction", () => {
     expect(state.history[0]?.question).toBe("Old question");
     expect(state.history[0]?.options).toEqual(["Yes", ""]);
     expect(state.announceNote).not.toContain("https://evil.example");
+  });
+
+  type StreamEventOut = {
+    v: 1;
+    id: string;
+    sourceId: string;
+    kind: string;
+    platform: string;
+    provider: string;
+    channel: string;
+    at: number;
+    actor: { id: string; login: string; displayName: string };
+    amount: { minor: number; currency: string; display: string } | null;
+    text: string;
+    title: string;
+    fields?: Record<string, string>;
+    count: number;
+    test: boolean;
+    origin: string;
+  };
+
+  const baseEvent = {
+    v: 1,
+    id: "evt-1",
+    sourceId: "src-1",
+    kind: "tip",
+    platform: "twitch",
+    provider: "",
+    channel: "ace",
+    at: 1_700_000_000_000,
+    actor: { id: "u1", login: "viewer", displayName: "Viewer" },
+    amount: null,
+    text: "hello",
+    title: "",
+    count: 1,
+    test: false,
+    origin: "live",
+  };
+
+  /** One stream-event wrapper around the base event, with overrides applied to the inner event. */
+  const streamFrame = (event: Record<string, unknown> = {}): Record<string, unknown> => ({
+    v: 1,
+    type: "stream-event",
+    event: { ...baseEvent, ...event },
+  });
+
+  const eventsOf = (frames: unknown[]): StreamEventOut[] =>
+    frames.map((frame) => (frame as { event: StreamEventOut }).event);
+
+  it("rebuilds a stream-event frame and drops every unnamed key and payload", () => {
+    const frames = redactEvents([{
+      v: 1,
+      type: "stream-event",
+      webhookUrl: "https://hooks.example/wrapper",
+      path: "/home/user/wrapper",
+      event: {
+        v: 1,
+        id: "evt-1",
+        sourceId: "src-1",
+        kind: "tip",
+        platform: "twitch",
+        provider: "kofi",
+        channel: "ace",
+        at: 1_700_000_000_000,
+        actor: { id: "u1", login: "viewer", displayName: "Cool Viewer https://evil.example/actor", token: "actor-token" },
+        amount: { minor: 500, currency: "USD", display: "$5.00", path: "/home/me/secret" },
+        text: "thanks https://evil.example/text me@example.com",
+        title: "tip /home/user/title",
+        fields: { note: "hello https://evil.example/field" },
+        count: 2,
+        test: false,
+        origin: "live",
+        token: "event-token",
+      },
+    }]);
+    expect(frames).toEqual([{
+      v: 1,
+      type: "stream-event",
+      event: {
+        v: 1,
+        id: "evt-1",
+        sourceId: "src-1",
+        kind: "tip",
+        platform: "twitch",
+        provider: "kofi",
+        channel: "ace",
+        at: 1_700_000_000_000,
+        actor: { id: "u1", login: "viewer", displayName: "Cool Viewer" },
+        amount: { minor: 500, currency: "USD", display: "$5.00" },
+        text: "thanks",
+        title: "tip",
+        fields: { note: "hello" },
+        count: 2,
+        test: false,
+        origin: "live",
+      },
+    }]);
+    const json = JSON.stringify(frames);
+    for (const leak of ["webhook", "hooks.example", "wrapper", "path", "actor-token", "event-token", "/home/user", "/home/me", "evil.example", "me@example.com"]) {
+      expect(json).not.toContain(leak);
+    }
+  });
+
+  it("drops a frame this app could not have produced", () => {
+    const dropped = [
+      streamFrame({ kind: "not-a-kind" }),
+      streamFrame({ kind: undefined }),
+      streamFrame({ platform: "tiktok" }),
+      streamFrame({ platform: undefined }),
+      { v: 1, type: "mystery", event: baseEvent },
+      "a string frame",
+      42,
+      [streamFrame()],
+      { v: 1, type: "stream-event", event: "not an object" },
+      { v: 1, type: "alert", alert: [baseEvent] },
+      { v: 1, type: "alert" },
+      null,
+    ];
+    expect(redactEvents(dropped)).toEqual([]);
+    expect(redactEvents("not an array")).toEqual([]);
+    expect(redactEvents(null)).toEqual([]);
+    expect(redactEvents(undefined)).toEqual([]);
+  });
+
+  it("coerces an out-of-range value the way the frame spec says", () => {
+    // Oldest first in; newest first out, the order redactEvents returns.
+    const [loose, big, fraction, negative] = eventsOf(redactEvents([
+      streamFrame({ amount: { minor: -3 } }),
+      streamFrame({ count: 2.5 }),
+      streamFrame({ count: 99_999 }),
+      streamFrame({ provider: "mystery", origin: "bogus", count: 0, at: "soon", amount: "5.00", test: 1 }),
+    ]));
+    expect(loose?.provider).toBe("");
+    expect(loose?.origin).toBe("live");
+    expect(loose?.count).toBe(1);
+    expect(loose?.at).toBe(0);
+    expect(loose?.amount).toBeNull();
+    expect(loose?.test).toBe(false);
+    expect(big?.count).toBe(10_000);
+    expect(fraction?.count).toBe(1);
+    expect(negative?.amount).toEqual({ minor: 0, currency: "", display: "" });
+  });
+
+  it("rebuilds only usable fields, keeps at most 16, and omits the key when none survive", () => {
+    // Oldest first in; newest first out.
+    const [mixed, many, none] = eventsOf(redactEvents([
+      streamFrame({ fields: { UPPER: "x", "with space": "y", empty: "" } }),
+      streamFrame({ fields: Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`k${index}`, `v${index}`])) }),
+      streamFrame({ fields: { good: "ok", BadKey: "x", "bad key": "y", empty: "", "has-dash": "z", "https://evil.example/key": "w" } }),
+    ]));
+    expect(mixed?.fields).toEqual({ good: "ok" });
+    expect(Object.keys(many?.fields ?? {})).toEqual(Array.from({ length: 16 }, (_, index) => `k${index}`));
+    expect(none?.fields).toBeUndefined();
+    expect(none && "fields" in none).toBe(false);
+  });
+
+  it("rebuilds an alert frame, defaults its missing fields, and clamps its duration", () => {
+    // Oldest first in; newest first out.
+    const frames = redactEvents([
+      { v: 1, type: "alert", alert: { durationMs: 50 } },
+      { v: 1, type: "alert", alert: { durationMs: "x" } },
+      { v: 1, type: "alert", alert: { text: "hi" } },
+      { v: 1, type: "alert", webhookUrl: "https://hooks.example/alert", alert: { v: 1, id: "a1", eventId: "e1", title: "", user: "Viewer", amount: "$5", text: "thanks https://evil.example/alert", durationMs: 999_999, path: "/home/user/clip" } },
+    ]);
+    expect(frames).toEqual([
+      { v: 1, type: "alert", alert: { v: 1, id: "a1", eventId: "e1", title: "Alert", user: "Viewer", amount: "$5", text: "thanks", durationMs: 30_000 } },
+      { v: 1, type: "alert", alert: { v: 1, id: "", eventId: "", title: "Alert", user: "", amount: "", text: "hi", durationMs: 5_000 } },
+      { v: 1, type: "alert", alert: { v: 1, id: "", eventId: "", title: "Alert", user: "", amount: "", text: "", durationMs: 5_000 } },
+      { v: 1, type: "alert", alert: { v: 1, id: "", eventId: "", title: "Alert", user: "", amount: "", text: "", durationMs: 1_000 } },
+    ]);
+    const json = JSON.stringify(frames);
+    for (const leak of ["webhook", "hooks.example", "path", "/home/user/clip", "evil.example"]) {
+      expect(json).not.toContain(leak);
+    }
+  });
+
+  it("caps at the newest frames after dropping unusable ones, so a dropped frame takes no slot", () => {
+    const input: unknown[] = [];
+    const valid = Array.from({ length: MCP_RECENT_CAP + 10 }, (_, index) => streamFrame({ id: `evt-${index}` }));
+    for (const [index, frame] of valid.entries()) {
+      input.push(frame);
+      if (index % 7 === 0) input.push(streamFrame({ kind: "not-a-kind" }));
+    }
+    input.push({ v: 1, type: "mystery" }, "junk", null);
+    const frames = redactEvents(input) as { event: { id: string } }[];
+    expect(frames).toHaveLength(MCP_RECENT_CAP);
+    expect(frames[0]?.event.id).toBe(`evt-${MCP_RECENT_CAP + 9}`);
+    expect(frames[MCP_RECENT_CAP - 1]?.event.id).toBe("evt-10");
+  });
+});
+
+describe("mcp expiry channel", () => {
+  it("takes null or a finite positive time to the runtime, and refuses anything else before the runtime is reached", async () => {
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>();
+    const setExpiry = vi.fn(async (_id: string, _expiresAt: number | null) => ({ enabled: false, tokens: [] }));
+    registerMcpIpc({
+      ipc: {
+        handle: (channel: string, fn: (event: unknown, ...args: unknown[]) => Promise<unknown>) => {
+          handlers.set(channel, fn);
+        },
+        on: () => undefined,
+      },
+      runtime: { mcpSetExpiry: setExpiry },
+    } as unknown as WindowIpc);
+    const handler = handlers.get("app:mcp-expiry");
+    if (!handler) throw new Error("handler missing");
+
+    const until = 4_102_444_800_000;
+    await handler({}, "tok-1", until);
+    await handler({}, "tok-1", null);
+    expect(setExpiry.mock.calls).toEqual([["tok-1", until], ["tok-1", null]]);
+
+    for (const id of ["", "  ", 7, null, undefined, {}]) {
+      await expect(handler({}, id, until)).rejects.toThrow("That token is already revoked.");
+    }
+    for (const value of [undefined, "4102444800000", 0, -1, Number.NaN, Number.POSITIVE_INFINITY, true, {}, []]) {
+      await expect(handler({}, "tok-1", value)).rejects.toThrow("Choose Never, 7 days, 30 days, or 90 days for this token's expiry.");
+    }
+    expect(setExpiry).toHaveBeenCalledTimes(2);
   });
 });

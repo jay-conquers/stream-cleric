@@ -535,6 +535,10 @@ export class Runtime extends RuntimeBot {
     return this.mcp().setOptOut(id, mcpOptOutPatch(patch));
   }
 
+  mcpSetExpiry(id: string, expiresAt: number | null): Promise<McpPublicState> {
+    return this.mcp().setExpiry(id, expiresAt);
+  }
+
   mcpAudit(): McpAuditView[] {
     return this.mcp().auditRecent();
   }

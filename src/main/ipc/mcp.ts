@@ -25,6 +25,14 @@ export function registerMcpIpc(deps: WindowIpc): void {
     if (typeof id !== "string" || !id.trim()) throw new Error("That token is already revoked.");
     return runtime.mcpSetOptOut(id, patch);
   });
+  on("app:mcp-expiry", (id, expiresAt) => {
+    if (typeof id !== "string" || !id.trim()) throw new Error("That token is already revoked.");
+    // null takes the expiry off. Anything else has to be a time after the epoch.
+    if (expiresAt !== null && !(typeof expiresAt === "number" && Number.isFinite(expiresAt) && expiresAt > 0)) {
+      throw new Error("Choose Never, 7 days, 30 days, or 90 days for this token's expiry.");
+    }
+    return runtime.mcpSetExpiry(id, expiresAt);
+  });
   on("app:mcp-audit", () => runtime.mcpAudit());
   on("app:mcp-audit-clear", () => runtime.mcpAuditClear());
   on("app:mcp-audit-export", async () => {
