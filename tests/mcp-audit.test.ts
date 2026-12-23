@@ -758,9 +758,11 @@ describe("mcp audit ask replies", () => {
     // A reply with nothing in it is refused before it reaches the board, and is recorded the way a plan refusal is: the message it was answered with, an error, no dialog, and none of what was refused.
     expect(await callTool(started, "ask_reply", { questionId: "q-2", text: "   " })).toBe("That call is incomplete.");
     expect(await callTool(started, "ask_reply", { questionId: " ", text: "yes" })).toBe("That call is incomplete.");
+    // A reply whose fields are not even strings gets the same answer and the same record: the tool takes anyArgs, so the SDK never refuses it first and leaves no record.
+    expect(await callTool(started, "ask_reply", { questionId: 42, text: "yes" })).toBe("That call is incomplete.");
     const refused = { label: "Cursor", tool: "ask_reply", summary: "That call is incomplete.", result: "error", confirm: "none", session: landed?.session, at: expect.any(Number) };
-    expect(started.audit.recent().slice(0, 2)).toEqual([refused, refused]);
-    expect(started.audit.recent()).toHaveLength(5);
+    expect(started.audit.recent().slice(0, 3)).toEqual([refused, refused, refused]);
+    expect(started.audit.recent()).toHaveLength(6);
 
     // A complete reply after those is recorded exactly as the first one was.
     board.offer({ questionId: "q-3", displayName: "Ada", platform: "twitch", question: "when" });
@@ -773,7 +775,7 @@ describe("mcp audit ask replies", () => {
       summary: 'Cursor answered an Ask question: "At six.".',
       args: { tool: "ask_reply", questionId: "q-3", text: "At six." },
     });
-    expect(started.audit.recent()).toHaveLength(6);
+    expect(started.audit.recent()).toHaveLength(7);
 
     const file = fs.readFileSync(started.audit.file, "utf8");
     expect(file).not.toContain(token);

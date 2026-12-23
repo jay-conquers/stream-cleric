@@ -158,15 +158,10 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
 
 const noArgs = fromJsonSchema<Record<string, never>>({ type: "object", properties: {} });
 const anyArgs = fromJsonSchema<Record<string, unknown>>({ type: "object", additionalProperties: true });
-const replyArgs = fromJsonSchema<{ questionId?: string; text?: string }>({
-  type: "object",
-  properties: {
-    questionId: { type: "string" },
-    text: { type: "string" },
-  },
-  required: ["questionId", "text"],
-  additionalProperties: true,
-});
+// ask_reply registers with anyArgs, not a field schema: a schema refusal
+// would happen inside the SDK, before the handler, and leave no audit
+// record. With anyArgs every malformed reply reaches the handler, which
+// answers it the same way and records the refusal (recordIncompleteReply).
 /** What an ask_reply with no question id or no text is answered, and what its record says. */
 const INCOMPLETE_REPLY = "That call is incomplete.";
 
@@ -416,7 +411,7 @@ function registerAskTool(server: McpServer, board: AskBoard, name: string): void
     name,
     {
       description: "Answer one offered question. The text is the answer and nothing else. The first reply for that id wins.",
-      inputSchema: replyArgs,
+      inputSchema: anyArgs,
     },
     async (args) => {
       const questionId = typeof args?.questionId === "string" ? args.questionId.trim() : "";
