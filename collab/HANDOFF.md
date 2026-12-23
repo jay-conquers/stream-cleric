@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 2 batch P2-6: sound & alert writes, volumes, shoutout test (#534, PR #555 merged)
+
+- **PR #555 merged (daea233).** Phase 2 batch P2-6 (umbrella #528). Issue #534 closed by the PR; CI all green.
+- **What shipped:** `sound_timers_save` (guarded/botconfig; partial-merge edits, creates need a name + the three waits in minutes and refuse past the 24-timer cap) and `sound_timers_delete` (guarded/deletes) over the existing Runtime entries; `event_alerts_read` (read; per-kind definitions rebuilt field by field, templates scrubbed, media as references) and `event_alerts_save` (guarded/overlays; partial merge, the merged whole file goes through `normalizeAlerts` and the app's own save) and `event_alerts_test` (live; the saved definition handed to the page's own test entry); `volumes_set` (guarded/settings — the phase's first settings-category write; alert/shoutout master volumes as percents 0–100, converted at the desk seam; it owns exactly those two fields and P2-9's surface must treat them as taken); `shoutout_clips_test` (live; validated Twitch login). Shoutout-clips save not built, per the issue. No new IPC channels (count stays 215).
+- **Media by id (new pattern, design doc Decision 28):** the app stores media as dialog-picked paths and has no registry, so reads now expose each referenced file as `{id, name, exists}` — id = first 16 hex of the SHA-256 of the saved path, name = basename. Saves name media only by those ids; the server resolves them against the reuse universe (files referenced by saved timers and alerts) before the dialog and again at dispatch; an unknown id refuses without naming a path. Paths never cross a tool call in either direction.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, $0.3531 session figure — Flash under the Dec 23 ladder. The builder caught a real bug mid-run (an edit without fileIds would have cleared the timer's files; the partial-merge test caught it; fixed in the same run). Finisher coordinator audited the diff (derivation, universe, both resolution checkpoints, merge semantics, volume conversion); no touch-ups. (The run report's "channel count stays 214" is a prose slip — the count is 215 since P2-5 and the window-ipc test asserts it.)
+- **Gates (coordinator re-run, final tree):** typecheck x2 clean; lint 0 errors / 135 warnings; suite 2,642/2,646 — tests/rvc-helper.test.ts (python3 3.9, pre-existing) and tests/widget-registry.test.ts (waived flake), plus two one-off load flakes (character-voices, release-workflow) that pass 39/39 in isolation on the same tree.
+- **Next:** P2-7 (#535) — grounding found a plan-vs-code gap: the app has no layout create/rename/delete and no arbitrary-source duplicate (only copyLayout of the active layout). Escalated to the main chat for Jay's ruling (build the buildable half now vs extend the app service vs active-only duplicate); the scene-map/reads/widget-button/goal/timer half is buildable today.
+
+---
+
 ## 2026-12-23 — Muse — MCP Phase 2 batch P2-5: chat remainder + the D2/D3 allowances (#533, PR #551 merged)
 
 - **PR #551 merged (fa38239).** Phase 2 batch P2-5 (umbrella #528). Issue #533 closed by the PR; CI all green.
