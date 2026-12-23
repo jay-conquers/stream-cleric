@@ -5,6 +5,26 @@ import { STREAM_EVENT_KINDS, type StreamEvent, type StreamEventKind } from "./st
 import { DEFAULT_VIDEO_PLACEMENT, normalizePlacement, type VideoPlacement } from "./redeems";
 import { interpolateActionChat, type ActionsFile } from "./actions";
 
+/**
+ * The action constants and helpers the MCP planner and executor need, without
+ * importing the runner's module directly. The architecture test keeps
+ * `actions.ts` reachable only through this form layer and the desk runner.
+ */
+export {
+  ACTION_WEBHOOK_BODY_MAX,
+  ACTION_WEBHOOK_METHODS,
+  CHAT_PLATFORMS,
+  PLATFORMS,
+  PROVIDERS,
+  RULE_CAP,
+  STEP_CAP,
+  slug,
+  unknownActionPlaceholder,
+  type ActionProvider,
+  type ActionWebhookMethod,
+  type ChatPlatform,
+} from "./actions";
+
 export const ACTION_PLACEHOLDERS = "{user} {login} {amount} {currency} {text} {count} {platform} {kind}";
 
 export const ACTION_KINDS: readonly StreamEventKind[] = STREAM_EVENT_KINDS;

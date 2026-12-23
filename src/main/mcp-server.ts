@@ -42,8 +42,7 @@ import {
   type ReadToolName,
 } from "../shared/mcp-tools";
 import { defaultMcpGrants, defaultMcpOptOut, MCP_BODY_MAX, MCP_INSTRUCTIONS, type McpGrants, type McpOptOut, type McpTokenRecord } from "../shared/mcp";
-import { emptyRule, emptyStep } from "../shared/actions-form";
-import { RULE_CAP, slug } from "../shared/actions";
+import { emptyRule, emptyStep, RULE_CAP, slug } from "../shared/actions-form";
 import {
   confirmationSkipped,
   confirmSentence,

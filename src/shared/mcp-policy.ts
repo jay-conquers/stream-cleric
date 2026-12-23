@@ -17,7 +17,7 @@ import {
   type ActionProvider,
   type ActionWebhookMethod,
   type ChatPlatform,
-} from "./actions";
+} from "./actions-form";
 import type { McpCategoryKey, McpGrants, McpOptOut } from "./mcp";
 import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, MCP_CATEGORY_QUERY_MAX, READ_TOOL_NAMES } from "./mcp-tools";
 import { TIMEOUT_LIMIT_SECONDS } from "./moderation";
@@ -803,7 +803,7 @@ function planActionsSave(row: Record<string, unknown>): ActionPlan {
 }
 
 /** A rule name: scrubbed to the loader's cap, and never URL- or path-shaped. */
-function actionRuleName(value: unknown): string | "refused" | "" {
+function actionRuleName(value: unknown): string {
   if (typeof value !== "string") return "refused";
   const raw = stripControl(value).trim();
   if (!raw) return "";
@@ -812,12 +812,12 @@ function actionRuleName(value: unknown): string | "refused" | "" {
 }
 
 /** A reward title: up to the loader's cap, and never URL- or path-shaped. May be empty. */
-function actionRewardTitle(value: unknown): string | "refused" {
+function actionRewardTitle(value: unknown): string {
   if (typeof value !== "string") return "refused";
   const raw = stripControl(value).trim();
   if (!raw) return "";
   if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return "refused";
-  if ([...raw].length > ACTION_NAME_MAX) return "refused";
+  if (Array.from(raw).length > ACTION_NAME_MAX) return "refused";
   return scrubPublicText(raw, ACTION_NAME_MAX);
 }
 
@@ -827,7 +827,7 @@ function actionRewardTitle(value: unknown): string | "refused" {
  * character the loader would silently drop is refused instead. Empty is a
  * real value: it clears a command binding on edit.
  */
-function actionCommand(value: unknown): string | "refused" {
+function actionCommand(value: unknown): string {
   if (typeof value !== "string") return "refused";
   const raw = stripControl(value).trim();
   if (!raw) return "";
@@ -839,7 +839,7 @@ function actionCommand(value: unknown): string | "refused" {
 }
 
 /** A three-to-eight-letter currency, upper-cased. Missing and refused are told apart. */
-function actionCurrency(value: unknown): string | "missing" | "refused" {
+function actionCurrency(value: unknown): string {
   if (value === undefined) return "missing";
   if (typeof value !== "string") return "refused";
   const currency = value.trim().toUpperCase();
@@ -868,7 +868,7 @@ function actionStepText(value: unknown, missing: string): { ok: true; text: stri
   const raw = stripControl(value).trim();
   if (!raw) return incompleteAction(missing);
   if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return refusedAction();
-  if ([...raw].length > ACTION_TEXT_MAX) return incompleteAction(`Keep the text to ${ACTION_TEXT_MAX} characters.`);
+  if (Array.from(raw).length > ACTION_TEXT_MAX) return incompleteAction(`Keep the text to ${ACTION_TEXT_MAX} characters.`);
   const text = scrubPublicText(raw, ACTION_TEXT_MAX);
   return text ? { ok: true, text } : incompleteAction(missing);
 }
@@ -878,7 +878,7 @@ function actionMediaPath(value: unknown, missing: string): { ok: true; path: str
   if (typeof value !== "string") return refusedAction();
   const path = stripControl(value).trim();
   if (!path) return incompleteAction(missing);
-  if ([...path].length > ACTION_PATH_MAX) return incompleteAction(`Keep the file path to ${ACTION_PATH_MAX} characters.`);
+  if (Array.from(path).length > ACTION_PATH_MAX) return incompleteAction(`Keep the file path to ${ACTION_PATH_MAX} characters.`);
   return { ok: true, path };
 }
 
@@ -970,7 +970,7 @@ function planActionStep(
     if (row.title !== undefined) {
       if (typeof row.title !== "string") return refusedAction();
       title = stripControl(row.title).trim();
-      if ([...title].length > ACTION_TEXT_MAX) return incompleteAction(`Keep the alert title to ${ACTION_TEXT_MAX} characters.`);
+      if (Array.from(title).length > ACTION_TEXT_MAX) return incompleteAction(`Keep the alert title to ${ACTION_TEXT_MAX} characters.`);
     }
     let path = "";
     if (row.path !== undefined) {
@@ -994,7 +994,7 @@ function planActionStep(
     if (typeof row.url !== "string") return refusedAction();
     const url = stripControl(row.url).trim();
     if (!url) return incompleteAction("A webhook step needs a web address.");
-    if ([...url].length > ACTION_URL_MAX) return incompleteAction(`Keep the web address to ${ACTION_URL_MAX} characters.`);
+    if (Array.from(url).length > ACTION_URL_MAX) return incompleteAction(`Keep the web address to ${ACTION_URL_MAX} characters.`);
     let method: ActionWebhookMethod = "POST";
     if (row.method !== undefined) {
       if (typeof row.method !== "string" || !(ACTION_WEBHOOK_METHODS as readonly string[]).includes(row.method)) {
@@ -1005,7 +1005,7 @@ function planActionStep(
     let body = "";
     if (row.body !== undefined) {
       if (typeof row.body !== "string") return refusedAction();
-      if ([...row.body].length > ACTION_WEBHOOK_BODY_MAX) return incompleteAction(`Keep the webhook body to ${ACTION_WEBHOOK_BODY_MAX} characters.`);
+      if (Array.from(row.body).length > ACTION_WEBHOOK_BODY_MAX) return incompleteAction(`Keep the webhook body to ${ACTION_WEBHOOK_BODY_MAX} characters.`);
       const placeholder = unknownActionPlaceholder(row.body);
       if (placeholder) return incompleteAction(placeholder);
       body = row.body;
