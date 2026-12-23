@@ -1,9 +1,10 @@
+import fs from "node:fs";
 import type { WindowIpc } from "./types";
 import { handled } from "./guard";
 
-/** Assistant tokens, grants, and the audit list. The confirm window stays in the window file. */
+/** Assistant tokens, grants, the audit list, and the audit export. The confirm window stays in the window file. */
 export function registerMcpIpc(deps: WindowIpc): void {
-  const { ipc, runtime } = deps;
+  const { ipc, runtime, dialog } = deps;
   const on = handled(ipc);
   on("app:mcp-state", () => runtime.mcpState());
   on("app:mcp-enabled", (enabled) => runtime.mcpSetEnabled(enabled === true));
@@ -25,4 +26,16 @@ export function registerMcpIpc(deps: WindowIpc): void {
   });
   on("app:mcp-audit", () => runtime.mcpAudit());
   on("app:mcp-audit-clear", () => runtime.mcpAuditClear());
+  on("app:mcp-audit-export", async () => {
+    // The same save flow as the overlay exports: the person picks the file, and the save is a normal write.
+    const packed = runtime.mcpAuditExport();
+    const result = await dialog.showSaveDialog({
+      title: "Export assistant actions",
+      defaultPath: packed.name,
+      filters: [{ name: "Audit log", extensions: ["json"] }],
+    });
+    if (result.canceled || !result.filePath) return null;
+    await fs.promises.writeFile(result.filePath, packed.text, "utf8");
+    return { saved: true };
+  });
 }

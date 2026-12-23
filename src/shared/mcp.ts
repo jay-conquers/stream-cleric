@@ -170,10 +170,11 @@ export function mcpOptOutPatch(input: unknown): Partial<McpOptOut> {
   return boolPatch(input, ["actWithoutAsking", "moderation", "channel", "deletes"]);
 }
 
-export function filterMcpAudit(
-  entries: readonly McpAuditView[],
+/** The entries that match every set filter. A row type with extra fields keeps them. */
+export function filterMcpAudit<T extends McpAuditView>(
+  entries: readonly T[],
   filter: { label?: string; tool?: string; result?: string; session?: string },
-): McpAuditView[] {
+): T[] {
   return entries.filter((entry) => {
     if (filter.label && entry.label !== filter.label) return false;
     if (filter.tool && entry.tool !== filter.tool) return false;

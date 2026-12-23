@@ -74,6 +74,8 @@ describe("assistant token settings", () => {
       host?.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-done']")?.click();
     });
     expect(host.querySelector("[data-testid='settings-mcp-secret']")).toBeNull();
+    // Nothing to export yet.
+    expect(host.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-audit-export']")?.disabled).toBe(true);
     expect(host.textContent).not.toContain(secret);
     await act(async () => {
       host?.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-revoke-tok-1']")?.click();
@@ -154,6 +156,150 @@ describe("assistant token settings", () => {
     });
     expect(host.textContent).toContain("No assistant actions yet.");
     expect(host.querySelectorAll("[data-testid='settings-mcp-audit-row']")).toHaveLength(0);
+    expect(host.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-audit-export']")?.disabled).toBe(true);
+  });
+
+  it("filters the audit list by session, opens a row's full detail, and exports the audit", async () => {
+    const state: McpPublicState = {
+      enabled: true,
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut() }],
+    };
+    const sessionA = "11111111-1111-4111-8111-111111111111";
+    const sessionB = "22222222-2222-4222-8222-222222222222";
+    let audit: McpAuditView[] = [
+      {
+        at: 3,
+        label: "Cursor",
+        tool: "moderate_timeout",
+        summary: "Cursor wants to time out @someone.",
+        result: "ok",
+        confirm: "allowed",
+        session: sessionA,
+        args: { tool: "moderate_timeout", messageId: "msg-1", seconds: 600 },
+        before: { author: "@someone", message: null },
+        after: { seconds: 600 },
+      },
+      {
+        at: 2,
+        label: "Claude",
+        tool: "redeem_delete",
+        summary: "Claude wants to delete a channel redeem.",
+        result: "error",
+        confirm: "skipped",
+        session: sessionB,
+        error: "Twitch did not answer.",
+        args: { tool: "redeem_delete", rewardId: "reward-1" },
+        before: null,
+      },
+      // An entry from before sessions existed.
+      { at: 1, label: "Cursor", tool: "chat_send", summary: "Cursor wants to post in chat: hi.", result: "ok", confirm: "allowed" },
+    ];
+    const exports: boolean[] = [];
+    window.streamCleric = {
+      mcpState: async () => state,
+      mcpSetEnabled: async () => state,
+      mcpGenerate: async () => ({ secret: "", state }),
+      mcpRevoke: async () => state,
+      mcpSetGrants: async () => state,
+      mcpSetOptOut: async () => state,
+      mcpAudit: async () => audit,
+      mcpAuditClear: async () => {
+        audit = [];
+        return audit;
+      },
+      mcpAuditExport: async () => {
+        exports.push(true);
+        return { saved: true };
+      },
+    } as unknown as StreamClericApi;
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(createElement(McpSettings, { overlayPort: 4777 }));
+    });
+    const rows = () => [...(host?.querySelectorAll("[data-testid='settings-mcp-audit-row']") ?? [])];
+    expect(rows()).toHaveLength(3);
+    // The list line is the same for an old entry and a new one.
+    expect(rows()[2]?.textContent).toContain("Cursor wants to post in chat: hi.");
+    expect(host.querySelector("[data-testid='settings-mcp-audit-detail']")).toBeNull();
+
+    // Every session present is one option, shown short; the entry without one is left out.
+    const session = host.querySelector<HTMLSelectElement>("#settings-mcp-audit-session");
+    expect([...(session?.querySelectorAll("option") ?? [])].map((option) => option.textContent)).toEqual([
+      "All sessions",
+      "Cursor — 11111111…",
+      "Claude — 22222222…",
+    ]);
+    await act(async () => {
+      if (!session) return;
+      session.value = sessionB;
+      session.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]?.textContent).toContain("redeem_delete");
+
+    // The detail shows the fields the entry has, and only those.
+    const toggle = (row: number) => rows()[row]?.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-audit-detail-toggle']");
+    await act(async () => {
+      toggle(0)?.click();
+    });
+    const detail = host.querySelector("[data-testid='settings-mcp-audit-detail']");
+    expect(detail?.textContent).toContain("Session");
+    expect(detail?.textContent).toContain(sessionB);
+    expect(detail?.textContent).toContain("Args");
+    expect(detail?.textContent).toContain("\"rewardId\": \"reward-1\"");
+    expect(detail?.textContent).toContain("Error");
+    expect(detail?.textContent).toContain("Twitch did not answer.");
+    expect(detail?.textContent).toContain("Before");
+    expect(detail?.textContent).not.toContain("After");
+    expect(host.querySelectorAll("[data-testid='settings-mcp-audit-detail']")).toHaveLength(1);
+
+    // Choosing every session again keeps an open row open.
+    await act(async () => {
+      if (!session) return;
+      session.value = "";
+      session.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(rows()).toHaveLength(3);
+    expect(host.querySelectorAll("[data-testid='settings-mcp-audit-detail']")).toHaveLength(1);
+    expect(host.querySelector("[data-testid='settings-mcp-audit-detail']")?.textContent).toContain("redeem_delete");
+    // The redeem row is the second row again; close it, then open the first.
+    await act(async () => {
+      toggle(1)?.click();
+    });
+    expect(host.querySelectorAll("[data-testid='settings-mcp-audit-detail']")).toHaveLength(0);
+    await act(async () => {
+      toggle(0)?.click();
+    });
+    const opened = host.querySelector("[data-testid='settings-mcp-audit-detail']");
+    expect(opened?.textContent).toContain("Args");
+    expect(opened?.textContent).toContain("\"seconds\": 600");
+    expect(opened?.textContent).toContain("Before");
+    expect(opened?.textContent).toContain("@someone");
+    expect(opened?.textContent).toContain("null");
+    expect(opened?.textContent).toContain("After");
+    expect(opened?.textContent).not.toContain("Error");
+
+    // An entry from before detail was recorded says so, instead of showing an empty box.
+    await act(async () => {
+      toggle(2)?.click();
+    });
+    expect(host.querySelectorAll("[data-testid='settings-mcp-audit-detail']")).toHaveLength(2);
+    expect(rows()[2]?.querySelector("[data-testid='settings-mcp-audit-detail']")?.textContent).toContain("Nothing was recorded for this entry");
+
+    const exportButton = host.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-audit-export']");
+    expect(exportButton?.disabled).toBe(false);
+    await act(async () => {
+      exportButton?.click();
+    });
+    expect(exports).toEqual([true]);
+
+    await act(async () => {
+      host?.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-audit-clear']")?.click();
+    });
+    expect(exports).toHaveLength(1);
+    expect(host.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-audit-export']")?.disabled).toBe(true);
   });
 
   it("turns on the Ask grant without Act without asking or moderation", async () => {

@@ -498,7 +498,7 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
   try {
     switch (call.tool) {
       case "redeem_delete":
-        return (await redactRedeems(await desk.redeems())).find((row) => row.id === call.rewardId) ?? null;
+        return redactRedeems(await desk.redeems()).find((row) => row.id === call.rewardId) ?? null;
       case "command_delete":
         return botRow(await desk.bot(), "commands", call.id, redactBotCommand);
       case "timer_delete":

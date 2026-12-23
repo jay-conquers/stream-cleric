@@ -5,6 +5,7 @@ import type { McpAuditView } from "../shared/mcp";
 import { MCP_AUDIT_CAP, MCP_AUDIT_ERROR_MAX, type McpCall } from "../shared/mcp-policy";
 import { jsonObject } from "../shared/record";
 import { redactError } from "../shared/redact";
+import { sanitizeEventText } from "../shared/stream-event";
 import { readJson, writePrivateJson } from "../shared/private-file";
 
 export type McpAuditEntry = McpAuditView;
@@ -133,7 +134,7 @@ function detail(row: DetailSource): McpAuditDetail {
  * Anything else is undefined, which leaves out that one field and never the row.
  */
 function plain(value: unknown, depth: number): unknown {
-  if (typeof value === "string") return [...value].slice(0, MCP_AUDIT_ERROR_MAX).join("");
+  if (typeof value === "string") return sanitizeEventText(value, MCP_AUDIT_ERROR_MAX);
   if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
   if (typeof value === "boolean" || value === null) return value;
   if (depth >= PLAIN_DEPTH_MAX) return undefined;

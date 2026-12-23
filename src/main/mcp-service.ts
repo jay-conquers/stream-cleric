@@ -77,6 +77,11 @@ export class McpService {
     await this.audit.clear();
     return this.audit.recent();
   }
+
+  /** Every entry with every field, for a file the user chose to save. The private file itself is not read by the window. */
+  auditExport(): { name: string; text: string } {
+    return this.audit.exportJson();
+  }
 }
 
 /** Read the desk at call time so a write uses the methods that exist now. */

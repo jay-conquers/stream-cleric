@@ -252,7 +252,15 @@ The request handler for a Live or Guarded tool:
 2. If the opt-out covers this call, runs the desk method and audits `confirm: skipped`.
 3. Otherwise opens the dialog and holds the response. Allow runs the method and audits `confirm: allowed`. Deny or timeout audits `confirm: denied` or `confirm: timed out` and returns the error. Nothing is sent to Twitch, YouTube, Kick, or the overlay before Allow.
 
-The audit ring is 200 entries in the config dir, mode `0600`. Each entry is time, client label, tool name, a short argument summary, result (`ok`, `error`, `denied`, `timed out`), and the confirm field. Chat text in the summary is cut at 80 characters and passed through `scrubPublicText`. User ids are omitted when a login name is enough. The Settings page shows the ring, newest first, with a Clear button that truncates the file. Reads are not audited. Denied auth (bad token) is one counter in the log at `warn`, with no token bytes, not a ring entry per guess.
+The audit ring is the last 1,000 entries in the config dir, mode `0600`. Each entry is time, client label, tool name, a short argument summary, result (`ok`, `error`, `denied`, `timed out`), and the confirm field. Chat text in the summary is cut at 80 characters and passed through `scrubPublicText`. User ids are omitted when a login name is enough.
+
+Since #470 an entry also carries what a diagnosis needs. `args` is the complete call `planMcpCall` accepted. It is never stored for a refused or rate-limited call, whose arguments validation turned away, and a read has none. `error` is the failure's own message, redacted and scrubbed, up to 2,000 characters. A call that changes state also records `before` and `after`. A delete records the row it removed and `after: null`. `stream_update` records each touched platform's title and category as `live_values_read` shows them, then the per-platform results. A moderation action records the author and the scrubbed message before it. `layout_show` records the layout that was showing. Fire-and-forget tools (`chat_send`, `action_trigger`, `redeem_test`, `sound_timer_test`, `tts_skip`, `alert_skip`, `alert_clear`) record neither field.
+
+Every entry carries a `session` id. Stateless HTTP gives no finer boundary than one token in one app run, so that is what the id means: minted per token per run. Inside an Ask session the MCP session id is used instead.
+
+`chat_recent` and `events_recent` are recorded after a successful read, each as one entry with the number of lines or frames it returned. Both show what people typed, and the hook is the shared read layer, so `streamcleric://chat/recent` records the same as the tool. Other reads are not audited, and neither is `audit_recent` itself.
+
+The Settings page shows the ring, newest first, with filters by token, tool, outcome, and session. A row opens to show its detail. Export writes every entry with every field, as JSON, to a file the person picks. Clear truncates the file. Denied auth (bad token) is one counter in the log at `warn`, with no token bytes, not a ring entry per guess.
 
 ## Desks and more than one platform
 
@@ -499,7 +507,7 @@ Accepted 7 December 2026, from the owner's review. These replace the open questi
 | 10 | One checkbox per token, **Act without asking**, plus a **Don't ask for this** box on Moderation, Channel, and Deletes. The big checkbox turns the three finer ones on and also skips Live confirmations. All of them default off. The warning sentence is the one in [The opt-out](#the-opt-out). |
 | 11 | The person at the desk clicks Allow, in an app dialog. The tool call stays open for up to 60 seconds. The model is not given an elicitation it can answer. |
 | 12 | A token stores a label, the SHA-256 digest, category grants, and opt-out flags. The secret is shown once and is not written to disk. Compare with `timingSafeEqual` on the digests. |
-| 13 | The audit log records writes, confirmation outcomes, and rate-limit refusals. Successful reads stay out. Ring of 200. Chat text is cut at 80 characters and scrubbed. The client label is stored. The secret is not. |
+| 13 | The audit log records writes, confirmation outcomes, rate-limit refusals, and (#470) each successful `chat_recent` and `events_recent` read, the two reads that show what people typed. Ring of 1,000. Chat text in the summary is cut at 80 characters and scrubbed. The client label is stored. The secret is not. An entry also keeps the accepted call, the failure's message, the session id, and the state before and after a change. An argument that validation refused is never stored. |
 | 14 | Rate limits are 60 reads, 20 local, 8 live, and 4 guarded calls per token per minute, plus the bot's own chat limiter. One guarded call at a time per token. |
 | 15 | Resources stay pull-only. Ask questions are not a resource. They are a notification on an Ask session, plus `ask_pending` for a client that polls. No second socket and no second events protocol. |
 | 16 | The master switch, Generate, show-once, and Revoke ship in phase 1, because otherwise nobody can call the read tools. Category grants, the opt-out, the warning, and the audit viewer ship in phase 3. |

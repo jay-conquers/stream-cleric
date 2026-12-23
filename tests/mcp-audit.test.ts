@@ -7,6 +7,9 @@ import { expectPrivateMode } from "./expect-mode";
 import { tempDir } from "./helpers/tmp";
 import { Logger } from "../src/main/logger";
 import { McpAudit } from "../src/main/mcp-audit";
+import { McpService } from "../src/main/mcp-service";
+import { registerMcpIpc } from "../src/main/ipc/mcp";
+import type { WindowIpc } from "../src/main/ipc/types";
 import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "../src/main/mcp-server";
 import { digestSecret, McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
@@ -693,5 +696,101 @@ describe("mcp audit export", () => {
       expect.objectContaining({ tool: "tts_skip", result: "ok", args: { tool: "tts_skip" } }),
     ]);
     expect(parsed.entries[1]?.session).toBe(parsed.entries[0]?.session);
+  });
+});
+
+describe("mcp audit export channel", () => {
+  function harness(picked: { path: string | null; exports: { name: string; text: string }[]; dialogs: unknown[]; service: McpService }): WindowIpc {
+    return {
+      ipc: {
+        handle: (channel: string, fn: (event: unknown, ...args: unknown[]) => Promise<unknown>) => {
+          handlers.set(channel, fn);
+        },
+        on: () => undefined,
+      },
+      dialog: {
+        showSaveDialog: async (options: unknown) => {
+          picked.dialogs.push(options);
+          return { canceled: picked.path === null, filePath: picked.path ?? undefined };
+        },
+      },
+      shell: {},
+      runtime: {
+        mcpAuditExport: () => {
+          const packed = picked.service.auditExport();
+          picked.exports.push(packed);
+          return packed;
+        },
+      },
+      requireUpdates: () => {
+        throw new Error("no updates in this harness");
+      },
+    } as unknown as WindowIpc;
+  }
+  const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>();
+
+  it("saves the full audit where the person chose, and writes nothing when the save is cancelled", async () => {
+    const dir = tempDir("cleric-mcp-audit-export-");
+    const log = new Logger(null);
+    const server = new OverlayServer(() => [], log);
+    servers.push(server);
+    const service = new McpService({
+      dir,
+      log,
+      server,
+      version: "0.37.4",
+      desk: () => desk({
+        chat: async () => [{ id: "msg-1", platform: "twitch", displayName: "someone", plainText: "hello", timestamp: 1 }],
+        soundTimerTest: async () => {
+          throw new Error("Sound timers are still starting.");
+        },
+      }),
+    });
+    await service.setEnabled(true);
+    const created = await service.generate("Cursor");
+    const port = await server.start(0);
+    const token = created.secret;
+    await raw(port, token, "tools/call", { name: "chat_recent", arguments: {} });
+    await raw(port, token, "tools/call", { name: "tts_skip", arguments: {} });
+    await raw(port, token, "tools/call", { name: "sound_timer_test", arguments: { id: "timer-1" } });
+
+    const picked: { path: string | null; exports: { name: string; text: string }[]; dialogs: unknown[]; service: McpService } = {
+      path: path.join(dir, "exported-audit.json"),
+      exports: [],
+      dialogs: [],
+      service,
+    };
+    registerMcpIpc(harness(picked));
+    const handler = handlers.get("app:mcp-audit-export");
+    if (!handler) throw new Error("handler missing");
+
+    expect(await handler({})).toEqual({ saved: true });
+    expect(picked.dialogs).toEqual([{
+      title: "Export assistant actions",
+      defaultPath: expect.stringMatching(/^mcp-audit-\d{4}-\d{2}-\d{2}\.json$/),
+      filters: [{ name: "Audit log", extensions: ["json"] }],
+    }]);
+    const exported = JSON.parse(fs.readFileSync(picked.path ?? "", "utf8")) as { version: number; entries: McpAuditView[] };
+    expect(exported.version).toBe(1);
+    expect(exported.entries.map((entry) => entry.tool)).toEqual(["chat_recent", "tts_skip", "sound_timer_test"]);
+    expect(exported.entries[0]).toMatchObject({ tool: "chat_recent", summary: "Read recent chat (1 lines)." });
+    expect(exported.entries[2]).toMatchObject({
+      tool: "sound_timer_test",
+      result: "error",
+      args: { tool: "sound_timer_test", id: "timer-1" },
+      error: "Sound timers are still starting.",
+    });
+    expect(new Set(exported.entries.map((entry) => entry.session)).size).toBe(1);
+    // The export is a copy: the private file keeps its own shape and its mode.
+    const privateFile = path.join(dir, "mcp-audit.json");
+    expectPrivateMode(privateFile, 0o600);
+    expect((JSON.parse(fs.readFileSync(privateFile, "utf8")) as { entries: unknown[] }).entries).toHaveLength(3);
+    expect(fs.readFileSync(picked.path ?? "", "utf8")).not.toContain(token);
+
+    // A cancelled dialog chooses no file, so the channel writes none.
+    const files = fs.readdirSync(dir).length;
+    picked.path = null;
+    expect(await handler({})).toBeNull();
+    expect(fs.readdirSync(dir)).toHaveLength(files);
   });
 });
