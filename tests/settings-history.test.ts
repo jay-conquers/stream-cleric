@@ -251,10 +251,13 @@ describe("where a settings change came from (#482)", () => {
     await runtime.updateSettings(asSettingsPatch({ overlayPort: 4800 }), "mcp");
     // The same entry with no source, and the window's channel with its source stripped off.
     await runtime.updateSettings(asSettingsPatch({ twitchChannel: "otherchannel" }));
+    // The window always-on-top toggle, which reaches the store through the runtime.
+    await runtime.setAlwaysOnTop(false);
     await runtime.settings.history.settled();
 
     const entries = reloaded(dir);
     expect(entries.map((entry) => [paths(entry)[0], entry.source])).toEqual([
+      ["alwaysOnTop", "ui"],
       ["twitchChannel", "app"],
       ["overlayPort", "mcp"],
       ["alwaysOnTop", "app"],

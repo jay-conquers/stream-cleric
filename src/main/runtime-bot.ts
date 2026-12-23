@@ -120,7 +120,7 @@ export class RuntimeBot extends RuntimeChat {
   }
 
   setAlwaysOnTop(value: boolean): Promise<void> {
-    return this.settings.update({ alwaysOnTop: value }).then(() => {
+    return this.settings.update({ alwaysOnTop: value }, { source: "ui" }).then(() => {
       this.hooks.alwaysOnTop?.(value);
     });
   }
