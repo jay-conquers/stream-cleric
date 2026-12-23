@@ -6,6 +6,8 @@ import { AskHistory } from "../src/main/ask-history";
 import { buildDiagnostics, findRelayLog, type DiagnosticsDeps } from "../src/main/diagnostics";
 import { HighlightsJobStore, highlightsRoot, runsRoot } from "../src/main/highlights/job-store";
 import { HighlightsRunIndex } from "../src/main/highlights/run-index";
+import { registerDiagnosticsIpc } from "../src/main/ipc/diagnostics";
+import type { WindowIpc } from "../src/main/ipc/types";
 import { McpAudit } from "../src/main/mcp-audit";
 import { SettingsStore } from "../src/main/settings";
 import { appLogPath } from "../src/shared/logger";
@@ -311,6 +313,43 @@ describe("diagnostics export", () => {
     });
     expect(bundle).not.toHaveProperty("relayLog");
     expect((bundle.manifest as Record<string, unknown>).relay).toBe("not local");
+  });
+
+  it("writes the assembled bundle in main, and writes nothing when the save is cancelled", async () => {
+    const dir = tempDir("cleric-diagnostics-ipc-");
+    const packed = buildDiagnostics({ ...depsFor(dir), relayLogFile: null });
+    const target = path.join(dir, "exported-diagnostics.json");
+    let chosen: string | null = target;
+    const dialogs: unknown[] = [];
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>();
+    registerDiagnosticsIpc({
+      ipc: {
+        handle: (channel: string, fn: (event: unknown, ...args: unknown[]) => Promise<unknown>) => handlers.set(channel, fn),
+      },
+      dialog: {
+        showSaveDialog: async (options: unknown) => {
+          dialogs.push(options);
+          return chosen ? { canceled: false, filePath: chosen } : { canceled: true, filePath: undefined };
+        },
+      },
+      shell: {},
+      runtime: { diagnosticsExport: () => packed },
+      requireUpdates: () => {
+        throw new Error("no updates in this harness");
+      },
+    } as unknown as WindowIpc);
+    const handler = handlers.get("app:diagnostics-export");
+    if (!handler) throw new Error("handler missing");
+
+    expect(await handler({})).toEqual({ saved: true });
+    expect(dialogs).toEqual([{
+      title: "Export diagnostics",
+      defaultPath: expect.stringMatching(/^stream-cleric-diagnostics-\d{4}-\d{2}-\d{2}\.json$/),
+      filters: [{ name: "Diagnostics", extensions: ["json"] }],
+    }]);
+    expect(JSON.parse(fs.readFileSync(target, "utf8"))).toMatchObject({ bundleVersion: 1 });
+    chosen = null;
+    expect(await handler({})).toBeNull();
   });
 
   it("finds the relay log at RELAY_LOG_FILE, then the config dir, then the working dir, and reports none when absent", () => {
