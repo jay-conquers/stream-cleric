@@ -37,6 +37,7 @@ import {
 import type { PlatformStreamDraft, StreamEditRequest } from "./stream-edit";
 import { STREAM_EVENT_KINDS, type StreamEventKind } from "./stream-event";
 import { commandName } from "./values";
+import { ALERT_KINDS, ALERT_KIND_LABELS, type AlertKind, type AlertPlatforms } from "./alerts";
 
 export const MCP_CONFIRM_MS = 60_000;
 /** Entries the audit ring keeps. The file loads every entry it has, up to this many. */
@@ -114,6 +115,10 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   command_set_enabled: "botconfig",
   timer_save: "botconfig",
   timer_set_enabled: "botconfig",
+  sound_timers_save: "botconfig",
+  sound_timers_delete: "deletes",
+  event_alerts_save: "overlays",
+  volumes_set: "settings",
   hook_delete: "deletes",
   polls_graph_style: "settings",
 };
@@ -206,6 +211,12 @@ export type McpCall =
   | McpActionSaveCall
   | McpCommandSaveCall
   | McpTimerSaveCall
+  | McpSoundTimerSaveCall
+  | { tool: "sound_timers_delete"; id: string }
+  | McpEventAlertsSaveCall
+  | { tool: "event_alerts_test"; id: string }
+  | McpVolumesSetCall
+  | { tool: "shoutout_clips_test"; login: string }
   | { tool: "command_set_enabled"; name: string; enabled: boolean }
   | { tool: "timer_set_enabled"; name: string; enabled: boolean }
   | { tool: "hook_test"; id: string }
@@ -254,6 +265,56 @@ export interface McpTimerSaveCall {
   minChatLines?: number;
   offlineMinChatLines?: number;
   platforms?: PlatformTarget;
+}
+
+/**
+ * One sound timer to create or edit. Only the fields the caller provided are
+ * present, so an edit applies exactly those to the saved timer. `fileIds` are
+ * media ids the server resolves against the reuse universe before the dialog
+ * and again at dispatch; a path never appears in a call.
+ */
+export interface McpSoundTimerSaveCall {
+  tool: "sound_timers_save";
+  id?: string;
+  name?: string;
+  enabled?: boolean;
+  fileIds?: string[];
+  delayMinutes?: number;
+  minMinutes?: number;
+  maxMinutes?: number;
+}
+
+/**
+ * One event alert edit. The id is the alert kind, the fixed per-kind address
+ * the app owns; this tool changes an existing definition and never creates or
+ * deletes one. Media arrives as `visualId`/`soundId` media ids, or null to
+ * clear a saved file.
+ */
+export interface McpEventAlertsSaveCall {
+  tool: "event_alerts_save";
+  id: string;
+  enabled?: boolean;
+  visualId?: string | null;
+  soundId?: string | null;
+  template?: string;
+  durationMs?: number;
+  volume?: number;
+  fade?: boolean;
+  minAmount?: number | null;
+  speak?: boolean;
+  speakTemplate?: string;
+  chat?: boolean;
+  chatTemplate?: string;
+  platforms?: Partial<AlertPlatforms>;
+  giftWindowSec?: number;
+  raidDelaySec?: number;
+}
+
+/** The two master volumes, as whole percentages. At least one field is required. */
+export interface McpVolumesSetCall {
+  tool: "volumes_set";
+  alertVolume?: number;
+  shoutoutVolume?: number;
 }
 
 /**
@@ -385,6 +446,10 @@ export function planMcpCall(name: string, args: unknown): { ok: true; call: McpC
   // path inside that text, which the flat screen only checks at the top level.
   if (name === "command_save") return planCommandSave(row);
   if (name === "timer_save") return planTimerSave(row);
+  if (name === "sound_timers_save") return planSoundTimerSave(row);
+  if (name === "event_alerts_save") return planEventAlertsSave(row);
+  if (name === "volumes_set") return planVolumesSet(row);
+  if (name === "shoutout_clips_test") return planShoutoutClipsTest(row);
   if (hasRefusedKey(row, name)) return { ok: false, refused: true, message: "That call is refused." };
   return planKnown(name, row);
 }
@@ -543,6 +608,29 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return call.enabled
         ? `${who} wants to turn the timer "${displayOrId(detail?.name, call.name)}" on.`
         : `${who} wants to turn the timer "${displayOrId(detail?.name, call.name)}" off.`;
+    case "sound_timers_save": {
+      const name = scrubPublicText(detail?.name ?? call.name ?? "", 80) || "a sound timer";
+      return detail?.created === false
+        ? `${who} wants to save changes to sound timer "${name}".`
+        : `${who} wants to create sound timer "${name}".`;
+    }
+    case "sound_timers_delete":
+      return `${who} wants to delete sound timer "${displayOrId(detail?.name, call.id)}".`;
+    case "event_alerts_save":
+      return `${who} wants to change the overlay alert for ${alertLabel(call.id)}.`;
+    case "event_alerts_test":
+      return `${who} wants to test the overlay alert for ${alertLabel(call.id)}.`;
+    case "volumes_set": {
+      const alert = call.alertVolume;
+      const shoutout = call.shoutoutVolume;
+      if (alert !== undefined && shoutout !== undefined) {
+        return `${who} wants to set the alert volume to ${alert}% and the shoutout volume to ${shoutout}%.`;
+      }
+      if (alert !== undefined) return `${who} wants to set the alert volume to ${alert}%.`;
+      return `${who} wants to set the shoutout volume to ${shoutout}%.`;
+    }
+    case "shoutout_clips_test":
+      return `${who} wants to play a test shoutout clip for ${scrubPublicText(call.login, 25)}.`;
     case "hook_test":
       return `${who} wants to test the hook "${displayOrId(detail?.name, call.id)}".`;
     case "hook_delete":
@@ -623,6 +711,11 @@ function pollStylePhrase(style: PollGraphStyle): string {
 /** The resolved display name, scrubbed, or the id it could not be resolved from. */
 function displayOrId(name: string | undefined, id: string): string {
   return scrubPublicText(name ?? "", 80) || scrubPublicText(id, 80);
+}
+
+/** The plain label for one saved alert kind. */
+function alertLabel(id: string): string {
+  return (ALERT_KIND_LABELS as Record<string, string>)[id] ?? "that event";
 }
 
 /** The platform list in the platform labels the app shows. */
@@ -708,6 +801,8 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "redeem_delete") return idCall("redeem_delete", row, "rewardId", "That redeem is not in the app.");
   if (name === "command_delete") return idCall("command_delete", row, "id", "That command is not saved.");
   if (name === "timer_delete") return idCall("timer_delete", row, "id", "That timer is not saved.");
+  if (name === "sound_timers_delete") return idCall("sound_timers_delete", row, "id", "That sound timer is not saved.");
+  if (name === "event_alerts_test") return idCall("event_alerts_test", row, "id", "That alert is not saved.");
   if (name === "actions_delete") return idCall("actions_delete", row, "id", "That action is not saved.");
   if (name === "hook_test") return idCall("hook_test", row, "id", "That hook is not saved.");
   if (name === "hook_delete") return idCall("hook_delete", row, "id", "That hook is not saved.");
@@ -719,7 +814,7 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
 }
 
 function idCall(
-  tool: "sound_timer_test" | "layout_show" | "redeem_test" | "action_trigger" | "redeem_delete" | "command_delete" | "timer_delete" | "actions_delete" | "hook_test" | "hook_delete" | "polls_rerun",
+  tool: "sound_timer_test" | "sound_timers_delete" | "event_alerts_test" | "layout_show" | "redeem_test" | "action_trigger" | "redeem_delete" | "command_delete" | "timer_delete" | "actions_delete" | "hook_test" | "hook_delete" | "polls_rerun",
   row: Record<string, unknown>,
   key: string,
   missing: string,
@@ -729,7 +824,7 @@ function idCall(
   const id = safeId(row[key]);
   if (id === "refused") return { ok: false, refused: true, message: "That call is refused." };
   if (!id) return { ok: false, refused: false, message: missing };
-  if (tool === "sound_timer_test") return { ok: true, call: { tool, id } };
+  if (tool === "sound_timer_test" || tool === "sound_timers_delete" || tool === "event_alerts_test") return { ok: true, call: { tool, id } };
   if (tool === "layout_show") return { ok: true, call: { tool, layoutId: id } };
   if (tool === "redeem_test" || tool === "redeem_delete") return { ok: true, call: { tool, rewardId: id } };
   if (tool === "action_trigger") return { ok: true, call: { tool, ruleId: id } };
@@ -1549,6 +1644,239 @@ function planBotToggle(
     return { ok: true, call: { tool: "command_set_enabled", name, enabled: row.enabled } };
   }
   return { ok: true, call: { tool: "timer_set_enabled", name, enabled: row.enabled } };
+}
+
+/** What an id that names no saved file is answered. It never echoes the id or a path. */
+export const MCP_MEDIA_UNKNOWN = "That file is not one of the files already saved in a timer or alert.";
+
+/** A media id: the first 16 hex characters of the SHA-256 of a saved path. */
+const MEDIA_ID = /^[a-f0-9]{16}$/;
+
+/** The keys sound_timers_save accepts. */
+const SOUND_TIMER_SAVE_KEYS = [
+  "id",
+  "name",
+  "enabled",
+  "fileIds",
+  "delayMinutes",
+  "minMinutes",
+  "maxMinutes",
+] as const;
+
+/**
+ * One sound timer to create or edit. Shape only: the planner never reads the
+ * saved timers. `id` present means edit and absent means create, the same
+ * distinction the server validates against the desk before the dialog.
+ * `fileIds` are shape-checked here and resolved against the saved media
+ * universe on the server, both before the dialog and at dispatch.
+ */
+function planSoundTimerSave(row: Record<string, unknown>): ActionPlan {
+  for (const key of Object.keys(row)) {
+    if (!(SOUND_TIMER_SAVE_KEYS as readonly string[]).includes(key)) return refusedAction();
+  }
+  let id: string | undefined;
+  if (row.id !== undefined) {
+    const parsed = safeId(row.id);
+    if (parsed === "refused" || !parsed) return refusedAction();
+    id = parsed;
+  }
+  let name: string | undefined;
+  if (row.name !== undefined) {
+    if (typeof row.name !== "string") return refusedAction();
+    const raw = stripControl(row.name).trim();
+    if (!raw) return incompleteAction("Every sound timer needs a name.");
+    if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return refusedAction();
+    name = scrubPublicText(raw, 80);
+    if (!name) return incompleteAction("Every sound timer needs a name.");
+  } else if (id === undefined) {
+    return incompleteAction("Every sound timer needs a name.");
+  }
+  const fields: Partial<McpSoundTimerSaveCall> = {};
+  if (row.enabled !== undefined) {
+    if (typeof row.enabled !== "boolean") return refusedAction();
+    fields.enabled = row.enabled;
+  }
+  if (row.fileIds !== undefined) {
+    if (!Array.isArray(row.fileIds)) return refusedAction();
+    const ids: string[] = [];
+    for (const item of row.fileIds) {
+      if (typeof item !== "string") return refusedAction();
+      const mediaId = item.trim();
+      if (!MEDIA_ID.test(mediaId)) return incompleteAction(MCP_MEDIA_UNKNOWN);
+      if (!ids.includes(mediaId)) ids.push(mediaId);
+    }
+    fields.fileIds = ids;
+  }
+  for (const key of ["delayMinutes", "minMinutes", "maxMinutes"] as const) {
+    if (row[key] === undefined) {
+      if (id === undefined) return incompleteAction("A new sound timer needs a delay and a minimum and maximum wait.");
+      continue;
+    }
+    const value = row[key];
+    if (typeof value !== "number" || !Number.isFinite(value)) return incompleteAction("Enter the waits in minutes.");
+    fields[key] = value;
+  }
+  if (id !== undefined && Object.keys(fields).length === 0 && name === undefined) return incompleteAction("Choose something to change.");
+  const call: McpSoundTimerSaveCall = { tool: "sound_timers_save", ...fields };
+  if (id !== undefined) call.id = id;
+  if (name !== undefined) call.name = name;
+  return { ok: true, call };
+}
+
+/** The keys event_alerts_save accepts. `kind` is not editable: the id is the kind. */
+const EVENT_ALERT_SAVE_KEYS = [
+  "id",
+  "enabled",
+  "visualId",
+  "soundId",
+  "template",
+  "durationMs",
+  "volume",
+  "fade",
+  "minAmount",
+  "speak",
+  "speakTemplate",
+  "chat",
+  "chatTemplate",
+  "platforms",
+  "giftWindowSec",
+  "raidDelaySec",
+] as const;
+
+const ALERT_PLATFORM_KEYS = ["twitch", "youtube", "kick", "rumble"] as const;
+
+/**
+ * One event alert edit. The definitions are the fixed per-kind set the app
+ * owns, so the id must be a saved kind and the tool never creates or deletes
+ * one. Only the fields provided are merged; media is a media id, null to
+ * clear, or absent to keep.
+ */
+function planEventAlertsSave(row: Record<string, unknown>): ActionPlan {
+  for (const key of Object.keys(row)) {
+    if (!(EVENT_ALERT_SAVE_KEYS as readonly string[]).includes(key)) return refusedAction();
+  }
+  if (typeof row.id !== "string" || !(ALERT_KINDS as readonly string[]).includes(row.id)) {
+    return incompleteAction("That alert is not saved.");
+  }
+  const id = row.id as AlertKind;
+  const fields: Partial<McpEventAlertsSaveCall> = {};
+  for (const key of ["enabled", "fade", "speak", "chat"] as const) {
+    if (row[key] === undefined) continue;
+    if (typeof row[key] !== "boolean") return refusedAction();
+    fields[key] = row[key];
+  }
+  for (const [key, max, label] of [
+    ["template", 200, "template"],
+    ["speakTemplate", 400, "spoken line"],
+    ["chatTemplate", 400, "chat line"],
+  ] as const) {
+    if (row[key] === undefined) continue;
+    const parsed = eventAlertText(row[key], max, label);
+    if (!parsed.ok) return parsed;
+    fields[key] = parsed.text;
+  }
+  if (row.durationMs !== undefined) {
+    const value = row.durationMs;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1_000 || value > 30_000) {
+      return incompleteAction("Enter a duration from 1 to 30 seconds.");
+    }
+    fields.durationMs = value;
+  }
+  if (row.volume !== undefined) {
+    const value = row.volume;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+      return incompleteAction("Volume must be between 0 and 1.");
+    }
+    fields.volume = value;
+  }
+  if (row.minAmount !== undefined) {
+    if (row.minAmount === null) fields.minAmount = null;
+    else if (typeof row.minAmount === "number" && Number.isFinite(row.minAmount)) fields.minAmount = row.minAmount;
+    else return refusedAction();
+  }
+  if (row.platforms !== undefined) {
+    if (!row.platforms || typeof row.platforms !== "object" || Array.isArray(row.platforms)) return refusedAction();
+    const platforms = row.platforms as Record<string, unknown>;
+    const keys = Object.keys(platforms);
+    if (keys.length === 0) return incompleteAction("Choose at least one platform.");
+    const parsed: Partial<AlertPlatforms> = {};
+    for (const key of keys) {
+      if (!(ALERT_PLATFORM_KEYS as readonly string[]).includes(key) || typeof platforms[key] !== "boolean") {
+        return refusedAction();
+      }
+      parsed[key as keyof AlertPlatforms] = platforms[key] as boolean;
+    }
+    fields.platforms = parsed;
+  }
+  for (const [key, min, max, message] of [
+    ["giftWindowSec", 1, 60, "Enter a gift window from 1 to 60 seconds."],
+    ["raidDelaySec", 0, 120, "Enter a raid delay from 0 to 120 seconds."],
+  ] as const) {
+    if (row[key] === undefined) continue;
+    const value = row[key];
+    if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+      return incompleteAction(message);
+    }
+    fields[key] = value;
+  }
+  for (const key of ["visualId", "soundId"] as const) {
+    if (row[key] === undefined) continue;
+    if (row[key] === null) {
+      fields[key] = null;
+      continue;
+    }
+    const value = typeof row[key] === "string" ? (row[key] as string).trim() : "";
+    if (!MEDIA_ID.test(value)) return incompleteAction(MCP_MEDIA_UNKNOWN);
+    fields[key] = value;
+  }
+  if (Object.keys(fields).length === 0) return incompleteAction("Choose something to change.");
+  return { ok: true, call: { tool: "event_alerts_save", id, ...fields } };
+}
+
+/** One alert text field, scrubbed and capped. A URL or a path is refused outright. */
+function eventAlertText(
+  value: unknown,
+  max: number,
+  label: string,
+): { ok: true; text: string } | { ok: false; refused: boolean; message: string } {
+  if (typeof value !== "string") return refusedAction();
+  const raw = stripControl(value).trim();
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return refusedAction();
+  if (Array.from(raw).length > max) return incompleteAction(`Keep the ${label} to ${max} characters.`);
+  return { ok: true, text: scrubPublicText(raw, max) };
+}
+
+/**
+ * The two master volumes, as whole percentages. At least one is required. The
+ * stored shape is 0–1; the server converts at the desk seam.
+ */
+function planVolumesSet(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "alertVolume" && key !== "shoutoutVolume");
+  if (extra.length > 0) return refusedAction();
+  const fields: Partial<McpVolumesSetCall> = {};
+  for (const key of ["alertVolume", "shoutoutVolume"] as const) {
+    if (row[key] === undefined) continue;
+    const value = row[key];
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 100) {
+      return incompleteAction("Enter a whole-number volume from 0 to 100.");
+    }
+    fields[key] = value;
+  }
+  if (Object.keys(fields).length === 0) return incompleteAction("Set the alert volume or the shoutout volume.");
+  return { ok: true, call: { tool: "volumes_set", ...fields } };
+}
+
+/** A Twitch channel login: one to 25 letters, numbers, or underscores. */
+const SHOUTOUT_LOGIN = /^[A-Za-z0-9_]{1,25}$/;
+
+/** One shoutout clip test. The login is shape-checked; the desk's own answer is what runs. */
+function planShoutoutClipsTest(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "login");
+  if (extra.length > 0) return refusedAction();
+  if (typeof row.login !== "string") return incompleteAction("Enter a Twitch channel name.");
+  const login = row.login.trim().replace(/^@+/, "");
+  if (!SHOUTOUT_LOGIN.test(login)) return incompleteAction("Enter a Twitch channel name.");
+  return { ok: true, call: { tool: "shoutout_clips_test", login: login.toLowerCase() } };
 }
 
 /**

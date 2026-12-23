@@ -13,6 +13,7 @@ import { overlayEndpoint } from "../shared/overlay-address";
 import { flushDurableWrites } from "../shared/durable-write";
 import path from "node:path";
 import type { SoundTimerInput, SoundTimersSnapshot } from "../shared/sound-timers";
+import { DEFAULT_ALERT_VOLUME } from "../shared/overlay-audio";
 import { mcpAllowPatch, mcpGrantPatch, mcpOptOutPatch, type McpAuditView, type McpGrants, type McpOptOut, type McpPublicState } from "../shared/mcp";
 import { AssistantDesk } from "./assistant-desk";
 import { McpService } from "./mcp-service";
@@ -50,6 +51,16 @@ export class Runtime extends RuntimeBot {
     actions: () => this.actionsState(),
     rewards: () => this.host.redeems?.snapshot().rewards ?? [],
     soundTimers: () => this.soundTimersState().timers,
+    saveSoundTimer: (input) => this.saveSoundTimer(input),
+    deleteSoundTimer: (id) => this.deleteSoundTimer(id),
+    eventAlerts: () => this.eventAlertsScreen(),
+    saveEventAlerts: (file) => this.saveEventAlerts(file),
+    testEventAlert: (draft) => this.testEventAlert(draft),
+    alertVolume: () => this.host.redeems?.snapshot().alertVolume ?? DEFAULT_ALERT_VOLUME,
+    shoutoutVolume: () => this.shoutoutClipState().volume,
+    saveAlertVolume: (volume) => this.saveAlertVolume(volume),
+    saveShoutoutVolume: (volume) => this.saveShoutoutVolume(volume),
+    testShoutoutClip: (login) => this.testShoutoutClip(login),
     ttsPanel: () => this.ttsPanel(),
     botState: () => this.botState(),
     botLink: () => this.botLink(),

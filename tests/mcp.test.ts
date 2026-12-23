@@ -10,7 +10,7 @@ import { registerMcpIpc } from "../src/main/ipc/mcp";
 import type { WindowIpc } from "../src/main/ipc/types";
 import { OverlayServer } from "../src/main/server";
 import { flushDurableWrites, setDurablePerformer, writeAtomically } from "../src/shared/durable-write";
-import { redactActions, redactBot, redactCategorySearch, redactEvents, redactLiveValues, redactPolls, redactStreamInfo, redactTts, GUARDED_TOOL_NAMES } from "../src/shared/mcp-tools";
+import { redactActions, redactBot, redactCategorySearch, redactEvents, redactLiveValues, redactPolls, redactStreamInfo, redactTts, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, READ_TOOL_NAMES } from "../src/shared/mcp-tools";
 import { toolCategory } from "../src/shared/mcp-policy";
 import {
   defaultMcpGrants,
@@ -300,37 +300,47 @@ describe("mcp category flags", () => {
   });
 
   it("names everything that can run without a dialog in the Act-without-asking warning, in one plain paragraph", () => {
-    // The tools it always named, and the ones the Phase 0 review found missing, each by the words the warning uses.
+    // The tools it always named, and the ones the Phase 2 batches added, each by the words the warning uses.
     const named = [
       "post in chat",
-      "speak aloud in your voice",
-      "saved personas' voices",
-      "change the overlay",
+      "speak in your voice",
+      "persona's",
+      "change overlay",
       "ban",
       "time out",
       "delete",
+      "toggle Shield Mode",
       "run saved actions",
       "webhook steps",
-      "new addresses only when allowed for this token in Settings",
-      "create, edit, or delete action rules",
+      "new addresses only with the Settings allowance",
+      "create, edit, or delete actions",
       "turn actions on or off",
-      "create or edit bot commands and timers",
-      "delete a chat hook",
+      "create or edit commands, timers, and sound timers",
+      "edit or test event alerts",
+      "set alert/shoutout volumes",
+      "delete hooks",
       "create or edit redeems",
-      "test redeems or saved chat hooks",
-      "edit the stream title",
+      "test redeems, hooks, alerts, clips",
+      "edit title",
       "category",
       "tags",
       "start or end polls",
       "answer Ask questions aloud",
-      "without a confirmation",
+      "no confirmation",
     ];
     for (const phrase of named) expect(MCP_ACT_WARNING, phrase).toContain(phrase);
-    // One paragraph, in the plain register it had, and no longer than about twice what it was (207 characters, extended for the actions authoring and bot config tools).
+    // One paragraph, in the plain register it had, and no longer than the 600-character cap the Settings copy is held to.
     expect(MCP_ACT_WARNING).not.toContain("\n");
     expect(MCP_ACT_WARNING.length).toBeLessThanOrEqual(600);
     expect(MCP_ACT_WARNING).not.toMatch(/\b(?:shall|hereby|liable|liability|warrant(?:y|s)?)\b/i);
     expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant with the channel.")).toBe(true);
+  });
+
+  it("keeps the P2-6 catalog counts: 18 reads, 8 local, 18 live, and 25 guarded", () => {
+    expect(READ_TOOL_NAMES).toHaveLength(18);
+    expect(LOCAL_TOOL_NAMES).toHaveLength(8);
+    expect(LIVE_TOOL_NAMES).toHaveLength(18);
+    expect(GUARDED_TOOL_NAMES).toHaveLength(25);
   });
 
   it.each(CATEGORY_KEYS)("turns all nine opt-outs on when Act without asking goes on with the %s opt-out already on", (key) => {
