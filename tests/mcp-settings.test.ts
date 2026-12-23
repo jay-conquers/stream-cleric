@@ -7,7 +7,19 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { McpSettings } from "../src/renderer/components/McpSettings";
-import { MCP_ACT_WARNING, defaultMcpGrants, defaultMcpOptOut, nextMcpOptOut, type McpAuditView, type McpPublicState } from "../src/shared/mcp";
+import {
+  MCP_ACT_WARNING,
+  MCP_CATEGORIES,
+  defaultMcpGrants,
+  defaultMcpOptOut,
+  nextMcpOptOut,
+  type McpAuditView,
+  type McpCategoryKey,
+  type McpGrants,
+  type McpOptOut,
+  type McpPublicState,
+  type McpPublicToken,
+} from "../src/shared/mcp";
 import type { StreamClericApi } from "../src/shared/api";
 
 describe("assistant token settings", () => {
@@ -34,7 +46,7 @@ describe("assistant token settings", () => {
       mcpGenerate: async (label: string) => {
         state = {
           enabled: state.enabled,
-          tokens: [...state.tokens, { id: "tok-1", label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut() }],
+          tokens: [...state.tokens, { id: "tok-1", label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null }],
         };
         return { secret, state };
       },
@@ -87,7 +99,7 @@ describe("assistant token settings", () => {
   it("writes the opt-out and the category grant, and filters the audit list", async () => {
     let state: McpPublicState = {
       enabled: true,
-      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut() }],
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null }],
     };
     const grants: unknown[] = [];
     const optOuts: unknown[] = [];
@@ -162,7 +174,7 @@ describe("assistant token settings", () => {
   it("filters the audit list by session, opens a row's full detail, and exports the audit", async () => {
     const state: McpPublicState = {
       enabled: true,
-      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut() }],
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null }],
     };
     const sessionA = "11111111-1111-4111-8111-111111111111";
     const sessionB = "22222222-2222-4222-8222-222222222222";
@@ -305,7 +317,7 @@ describe("assistant token settings", () => {
   it("turns on the Ask grant without Act without asking or moderation", async () => {
     let state: McpPublicState = {
       enabled: true,
-      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut() }],
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null }],
     };
     const grants: unknown[] = [];
     const optOuts: unknown[] = [];
@@ -397,10 +409,143 @@ describe("assistant surface demotion", () => {
   it("renders the block open when a token exists even though MCP is disabled", async () => {
     await mount({
       enabled: false,
-      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut() }],
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null }],
     });
     expect(host?.querySelector("[data-testid='mcp-advanced']")).toBeNull();
     expect(host?.querySelector("#settings-mcp-enabled")).toBeTruthy();
     expect(host?.querySelector("[data-testid='settings-mcp-revoke-tok-1']")).toBeTruthy();
+  });
+});
+
+describe("assistant token categories", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+  /** Every grant and opt-out change the screen wrote, in order. */
+  const grants: { id: string; patch: unknown }[] = [];
+  const optOuts: { id: string; patch: unknown }[] = [];
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    grants.splice(0);
+    optOuts.splice(0);
+    delete window.streamCleric;
+  });
+
+  /** A token whose categories are on where `on` names them, and off everywhere else. */
+  function token(over: Partial<McpPublicToken> = {}, on: McpCategoryKey[] = [], skip: McpCategoryKey[] = []): McpPublicToken {
+    const flags = (keys: McpCategoryKey[]) => Object.fromEntries(keys.map((key) => [key, true]));
+    return {
+      id: "tok-1",
+      label: "Cursor",
+      createdAt: 1,
+      grants: { ...defaultMcpGrants(), ...flags(on) },
+      optOut: { ...defaultMcpOptOut(), ...flags(skip) },
+      lastUsedAt: null,
+      ...over,
+    };
+  }
+
+  const box = (name: string) => host?.querySelector<HTMLInputElement>(`#settings-mcp-${name}-tok-1`);
+  const click = (name: string) => act(async () => { box(name)?.click(); });
+
+  async function mount(first: McpPublicToken): Promise<void> {
+    let state: McpPublicState = { enabled: true, tokens: [first] };
+    window.streamCleric = {
+      mcpState: async () => state,
+      mcpSetEnabled: async () => state,
+      mcpGenerate: async () => ({ secret: "", state }),
+      mcpRevoke: async () => state,
+      mcpSetGrants: async (id: string, patch: Partial<McpGrants>) => {
+        grants.push({ id, patch });
+        state = { ...state, tokens: state.tokens.map((row) => (row.id === id ? { ...row, grants: { ...row.grants, ...patch } } : row)) };
+        return state;
+      },
+      mcpSetOptOut: async (id: string, patch: Partial<McpOptOut>) => {
+        optOuts.push({ id, patch });
+        state = { ...state, tokens: state.tokens.map((row) => (row.id === id ? { ...row, optOut: nextMcpOptOut(row.optOut, patch) } : row)) };
+        return state;
+      },
+      mcpAudit: async () => [],
+      mcpAuditClear: async () => [],
+    } as unknown as StreamClericApi;
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(createElement(McpSettings, { overlayPort: 4777 }));
+    });
+  }
+
+  it("renders one grant box, its detail, and its own don't-ask box for every category in the shared list", async () => {
+    await mount(token({}, ["moderation", "speech", "safety"], ["channel", "botconfig"]));
+    expect(host?.querySelectorAll(".mcp-grant")).toHaveLength(MCP_CATEGORIES.length);
+    // In the order the list names them, each with the label and the detail the list gives.
+    for (const category of MCP_CATEGORIES) {
+      expect(box(`grant-${category.key}`)).toBeTruthy();
+      expect(box(`grant-${category.key}`)?.closest("label")?.textContent).toBe(category.label);
+      expect(host?.querySelector(`[data-testid='settings-mcp-detail-${category.key}-tok-1']`)?.textContent).toBe(category.detail);
+      expect(box(`skip-${category.key}`)?.closest("label")?.textContent).toBe("Don't ask for this");
+      // Each box shows its own flag. The others being on or off does not move it.
+      expect(box(`grant-${category.key}`)?.checked).toBe(["moderation", "speech", "safety"].includes(category.key));
+      expect(box(`skip-${category.key}`)?.checked).toBe(["channel", "botconfig"].includes(category.key));
+    }
+    expect([...(host?.querySelectorAll(".mcp-grant input[id^='settings-mcp-grant-']") ?? [])].map((input) => input.id))
+      .toEqual(MCP_CATEGORIES.map(({ key }) => `settings-mcp-grant-${key}-tok-1`));
+    // The new categories sit with the first three and under the same warning. Act without asking is still off.
+    expect(host?.textContent).toContain(MCP_ACT_WARNING);
+    expect(box("act")?.checked).toBe(false);
+    expect(grants).toEqual([]);
+    expect(optOuts).toEqual([]);
+  });
+
+  it("writes a category's grant and its opt-out as a change to that one key", async () => {
+    await mount(token());
+    await click("grant-speech");
+    expect(grants).toEqual([{ id: "tok-1", patch: { speech: true } }]);
+    expect(box("grant-speech")?.checked).toBe(true);
+    // A grant is its own key. It does not touch any other flag.
+    expect(box("grant-moderation")?.checked).toBe(false);
+    expect(box("skip-speech")?.checked).toBe(false);
+    expect(optOuts).toEqual([]);
+
+    await click("skip-settings");
+    expect(optOuts).toEqual([{ id: "tok-1", patch: { settings: true } }]);
+    expect(box("skip-settings")?.checked).toBe(true);
+    expect(box("act")?.checked).toBe(false);
+    expect(box("grant-settings")?.checked).toBe(false);
+    expect(grants).toHaveLength(1);
+  });
+
+  it("turns every don't-ask box on with Act without asking, and turns it off when any one is unchecked", async () => {
+    await mount(token());
+    await click("act");
+    expect(optOuts).toEqual([{ id: "tok-1", patch: { actWithoutAsking: true } }]);
+    for (const { key } of MCP_CATEGORIES) expect(box(`skip-${key}`)?.checked).toBe(true);
+    // No grant came on with it.
+    expect(grants).toEqual([]);
+    for (const { key } of MCP_CATEGORIES) expect(box(`grant-${key}`)?.checked).toBe(false);
+
+    await click("skip-highlights");
+    expect(optOuts).toEqual([{ id: "tok-1", patch: { actWithoutAsking: true } }, { id: "tok-1", patch: { highlights: false } }]);
+    expect(box("act")?.checked).toBe(false);
+    expect(box("skip-highlights")?.checked).toBe(false);
+    for (const { key } of MCP_CATEGORIES) {
+      if (key !== "highlights") expect(box(`skip-${key}`)?.checked).toBe(true);
+    }
+  });
+
+  it("shows when the token was made and when it was last used, or Never until it has been used", async () => {
+    const shown = (at: number) => new Date(at).toLocaleString([], { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+    const line = () => host?.querySelector("[data-testid='settings-mcp-last-used-tok-1']")?.textContent;
+
+    await mount(token({ lastUsedAt: null }));
+    expect(line()).toBe(`Created ${shown(1)} · Never`);
+
+    const used = 1_700_000_000_000;
+    await mount(token({ lastUsedAt: used }));
+    expect(line()).toBe(`Created ${shown(1)} · Last used ${shown(used)}`);
   });
 });

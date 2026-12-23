@@ -173,6 +173,13 @@ export function createMcpRouteHandler(options: {
   confirmMs?: number;
   now?: () => number;
   board?: AskBoard;
+  /**
+   * Told that a presented secret matched a record, with that record's id and
+   * the handler's clock. It runs once per authenticated request and never for
+   * a missing, wrong, or revoked secret. A matched row without an id is not
+   * reported: it has no record to mark.
+   */
+  markUsed?: (id: string, now: number) => void;
 }): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   const confirm = options.confirm ?? (async () => "deny" as const);
   const audit = options.audit ?? null;
@@ -203,13 +210,16 @@ export function createMcpRouteHandler(options: {
     if (req.url) req.url = stripTokenQuery(req.url);
     const presented = bearer(headerString(req.headers.authorization));
     delete req.headers.authorization;
-    const token = tokenRecord(matchingToken(presented, options.tokens()));
+    const matched = matchingToken(presented, options.tokens());
+    const token = tokenRecord(matched);
     if (!token) {
       refused += 1;
       options.log.warn("mcp auth refused", { refused });
       sendJson(res, 401, {});
       return;
     }
+    // Authenticated, so the token was used. A list of bare digests has no record to mark.
+    if (matched?.id) options.markUsed?.(matched.id, (options.now ?? Date.now)());
     const method = (req.method ?? "GET").toUpperCase();
     if (method === "DELETE" && !(token.grants.ask && headerString(req.headers["mcp-session-id"]))) {
       sendJson(res, 200, {});

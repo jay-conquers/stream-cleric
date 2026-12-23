@@ -10,19 +10,80 @@ import type { McpCall } from "./mcp-policy";
 export const MCP_ACT_WARNING =
   "This assistant can post in chat, change the overlay, ban, time out, delete, and edit the stream title without a confirmation in Stream Cleric. Leave this off unless you trust this assistant with the channel.";
 
-export interface McpGrants {
-  moderation: boolean;
-  channel: boolean;
-  deletes: boolean;
-  ask: boolean;
-}
+/**
+ * The guarded categories, in the order Settings shows them.
+ *
+ * Each row is one category: the key of its grant and of its "Don't ask for
+ * this" opt-out, the Settings label, and one plain-language line on the tools
+ * the category gates. This list is the only place the categories are named.
+ * The grant and opt-out types, the defaults, the act-without-asking
+ * reconciliation, the Settings patches, the token file's load, and the
+ * Settings checkboxes are all built from it, so a category added here is
+ * picked up by each of them.
+ *
+ * A detail says what the category's tools do. For a category whose tools have
+ * not shipped it describes the family ("Tools that ...") and never names a
+ * tool that is not there yet.
+ */
+export const MCP_CATEGORIES = [
+  {
+    key: "moderation",
+    label: "Moderate chat",
+    detail: "Delete, time out, ban, or unban a chat message.",
+  },
+  {
+    key: "channel",
+    label: "Edit the stream",
+    detail: "Edit the stream title.",
+  },
+  {
+    key: "deletes",
+    label: "Delete saved items",
+    detail: "Delete a redeem, a bot command, or a bot timer.",
+  },
+  {
+    key: "speech",
+    label: "Control speech",
+    detail: "Tools that change personas and speech settings.",
+  },
+  {
+    key: "highlights",
+    label: "Mark highlights",
+    detail: "Tools that work on highlight reels from your recordings.",
+  },
+  {
+    key: "overlays",
+    label: "Change the overlay",
+    detail: "Tools that change what the overlay shows.",
+  },
+  {
+    key: "botconfig",
+    label: "Change bot setup",
+    detail: "Tools that change the bot's saved commands, timers, and other bot settings.",
+  },
+  {
+    key: "settings",
+    label: "Change app settings",
+    detail: "Tools that change Stream Cleric's settings.",
+  },
+  {
+    key: "safety",
+    label: "Change safety rules",
+    detail: "Tools that change the rules that protect the channel.",
+  },
+] as const;
 
-export interface McpOptOut {
-  actWithoutAsking: boolean;
-  moderation: boolean;
-  channel: boolean;
-  deletes: boolean;
-}
+/** A guarded category's key. It is the key of that category's grant and of its opt-out. */
+export type McpCategoryKey = (typeof MCP_CATEGORIES)[number]["key"];
+
+/** One flag per guarded category. A grant row and an opt-out row both hold these. */
+export type McpCategoryFlags = { [Category in McpCategoryKey]: boolean };
+
+/** One grant per guarded category, and the Ask grant. Ask does not turn the others on. */
+export type McpGrants = { [Flag in McpCategoryKey | "ask"]: boolean };
+
+/** Act without asking, and one "Don't ask for this" opt-out per guarded category. */
+export type McpOptOut = { [Flag in McpCategoryKey | "actWithoutAsking"]: boolean };
 
 export interface McpTokenRecord {
   id: string;
@@ -32,6 +93,12 @@ export interface McpTokenRecord {
   createdAt: number;
   grants: McpGrants;
   optOut: McpOptOut;
+  /**
+   * When a request last authenticated with this token, in ms since the epoch.
+   * Absent until the first use, which is also how a row written before this
+   * field existed loads.
+   */
+  lastUsedAt?: number;
 }
 
 export interface McpFile {
@@ -74,6 +141,8 @@ export interface McpPublicToken {
   createdAt: number;
   grants: McpGrants;
   optOut: McpOptOut;
+  /** When a request last authenticated with this token, in ms. null until the first use. */
+  lastUsedAt: number | null;
 }
 
 export interface McpPublicState {
@@ -102,16 +171,30 @@ export const MCP_RECENT_CAP = 50;
 export const MCP_BODY_MAX = 32 * 1024;
 export const MCP_TOKEN_CAP = 16;
 export const MCP_LABEL_MAX = 80;
+/**
+ * How often one token's last-used time is written to the file on its own. A use
+ * within this window of that token's last such write only moves the time in
+ * memory, and the next write of the file, whatever caused it, carries it.
+ */
+export const MCP_LAST_USED_WRITE_MS = 60_000;
 
 export const MCP_INSTRUCTIONS =
   "This server is on loopback only. Guarded tools may be hidden. A refused call may be waiting on the person at the PC.";
 
 export function defaultMcpGrants(): McpGrants {
-  return { moderation: false, channel: false, deletes: false, ask: false };
+  return { ...categoryFlags(() => false), ask: false };
 }
 
 export function defaultMcpOptOut(): McpOptOut {
-  return { actWithoutAsking: false, moderation: false, channel: false, deletes: false };
+  return { actWithoutAsking: false, ...categoryFlags(() => false) };
+}
+
+/** One flag per category, each set by `flag` for its category key. */
+function categoryFlags(flag: (key: McpCategoryKey) => boolean): McpCategoryFlags {
+  // Every category is set by the loop, so the row is complete by the time it is returned.
+  const flags = {} as McpCategoryFlags;
+  for (const { key } of MCP_CATEGORIES) flags[key] = flag(key);
+  return flags;
 }
 
 export function emptyMcpFile(): McpFile {
@@ -127,47 +210,46 @@ export function publishMcpState(file: McpFile): McpPublicState {
       createdAt: token.createdAt,
       grants: { ...token.grants },
       optOut: { ...token.optOut },
+      lastUsedAt: token.lastUsedAt ?? null,
     })),
   };
 }
 
 /**
- * Act without asking turns the three finer boxes on, and turning it off clears them.
- * Unchecking one finer box turns the big one off and leaves the other two as they are.
+ * Act without asking turns every category's finer box on, and turning it off clears them.
+ * Unchecking one finer box turns the big one off and leaves the others as they are.
  */
 export function nextMcpOptOut(current: McpOptOut, patch: Partial<McpOptOut>): McpOptOut {
   const asked = mcpOptOutPatch(patch);
   if (asked.actWithoutAsking === true) {
-    return { actWithoutAsking: true, moderation: true, channel: true, deletes: true };
+    return { actWithoutAsking: true, ...categoryFlags(() => true) };
   }
   if (asked.actWithoutAsking === false) {
-    return {
-      actWithoutAsking: false,
-      moderation: asked.moderation === true,
-      channel: asked.channel === true,
-      deletes: asked.deletes === true,
-    };
+    return { actWithoutAsking: false, ...categoryFlags((key) => asked[key] === true) };
   }
   const next: McpOptOut = {
     actWithoutAsking: current.actWithoutAsking,
-    moderation: asked.moderation ?? current.moderation,
-    channel: asked.channel ?? current.channel,
-    deletes: asked.deletes ?? current.deletes,
+    ...categoryFlags((key) => asked[key] ?? current[key]),
   };
-  if (current.actWithoutAsking && (asked.moderation === false || asked.channel === false || asked.deletes === false)) {
+  if (current.actWithoutAsking && MCP_CATEGORIES.some(({ key }) => asked[key] === false)) {
     next.actWithoutAsking = false;
   }
   return next;
 }
 
+/** Every key a grant patch may carry: one per category, then Ask. */
+const GRANT_KEYS: readonly (keyof McpGrants)[] = [...MCP_CATEGORIES.map(({ key }) => key), "ask"];
+/** Every key an opt-out patch may carry: Act without asking, then one per category. */
+const OPT_OUT_KEYS: readonly (keyof McpOptOut)[] = ["actWithoutAsking", ...MCP_CATEGORIES.map(({ key }) => key)];
+
 /** Category grants and the Ask grant. Ask does not turn the others on. */
 export function mcpGrantPatch(input: unknown): Partial<McpGrants> {
-  return boolPatch(input, ["moderation", "channel", "deletes", "ask"]);
+  return boolPatch(input, GRANT_KEYS);
 }
 
 /** Opt-out flags the Settings screen can change. */
 export function mcpOptOutPatch(input: unknown): Partial<McpOptOut> {
-  return boolPatch(input, ["actWithoutAsking", "moderation", "channel", "deletes"]);
+  return boolPatch(input, OPT_OUT_KEYS);
 }
 
 /** The entries that match every set filter. A row type with extra fields keeps them. */
