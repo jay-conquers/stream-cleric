@@ -384,8 +384,10 @@ describe("what a secret-shaped path keeps (#482)", () => {
       before: { present: false, type: "absent" },
       after: { present: true, type: "string", lengthBucket: "33+" },
     });
-    // None of this says what any value was.
-    const recorded = JSON.stringify(history.recent());
+    // None of this says what any value was. The assertion runs over the
+    // change records only: the entries around them carry epoch timestamps,
+    // whose digits can spell a short sentinel like the 300 below by chance.
+    const recorded = JSON.stringify((history.recent() ?? []).map((entry) => entry.changes));
     expect(recorded).not.toContain("300");
     expect(recorded).not.toContain("fake");
     expect(recorded).not.toContain(FAKE.token);
