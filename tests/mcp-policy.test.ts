@@ -7,6 +7,7 @@ import {
   confirmSentence,
   confirmationSkipped,
   planMcpCall,
+  rateBucket,
   toolCategory,
   toolGranted,
   visibleToolNames,
@@ -178,10 +179,23 @@ describe("mcp call policy", () => {
     if (!upper.ok) expect(upper.refused).toBe(true);
   });
 
+  it("plans a no-argument highlight marker, refuses an extra key, and spends the local bucket", () => {
+    expect(planMcpCall("highlights_marker", {})).toEqual({ ok: true, call: { tool: "highlights_marker" } });
+    expect(planMcpCall("highlights_marker", undefined)).toEqual({ ok: true, call: { tool: "highlights_marker" } });
+    const extra = planMcpCall("highlights_marker", { extra: true });
+    expect(extra.ok).toBe(false);
+    if (!extra.ok) expect(extra.refused).toBe(true);
+    expect(rateBucket("highlights_marker")).toBe("local");
+    expect(confirmationSkipped(defaultMcpOptOut(), "highlights_marker")).toBe(false);
+  });
+
   it("keeps guarded tools hidden until that category is on, and the opt-out does not reveal them", () => {
     const grants = defaultMcpGrants();
     expect(visibleToolNames(grants)).not.toContain("moderate_ban");
     expect(visibleToolNames(grants)).toContain("chat_send");
+    expect(visibleToolNames(grants)).toContain("highlights_marker");
+    expect(toolGranted(grants, "highlights_marker")).toBe(true);
+    expect(toolCategory("highlights_marker")).toBeNull();
     expect(visibleToolNames({ ...grants, moderation: true })).toEqual(expect.arrayContaining([
       "moderate_delete",
       "moderate_timeout",

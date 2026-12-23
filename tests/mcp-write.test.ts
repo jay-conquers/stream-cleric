@@ -395,6 +395,41 @@ describe("mcp writes", () => {
     expect(started.audit.recent()[0]).toMatchObject({ tool: "tts_skip", result: "ok", confirm: "none" });
     expect(fs.readFileSync(started.audit.file, "utf8")).not.toContain(started.token);
   });
+
+  it("marks a highlight without a dialog and names the session start, with no path", async () => {
+    const startedAt = Date.UTC(2026, 11, 23, 12, 0, 0);
+    const highlightsMarker = vi.fn(async () => ({ recording: true, startedAt }));
+    const confirm = vi.fn<McpConfirmer>(async () => "deny");
+    const started = await start({ read: desk({ highlightsMarker }), confirm });
+    const response = await raw(started.port, started.token, "tools/call", { name: "highlights_marker", arguments: {} });
+    const text = toolText(response.body);
+    expect(text).toContain("\"marked\":true");
+    expect(text).toContain("\"sessionStartedAt\":\"2026-12-23T12:00:00.000Z\"");
+    expect(text).not.toContain("highlights/");
+    expect(highlightsMarker).toHaveBeenCalledTimes(1);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({
+      tool: "highlights_marker",
+      result: "ok",
+      confirm: "none",
+      args: { tool: "highlights_marker" },
+    });
+  });
+
+  it("answers a marker with a real error, and audits it, when no recording is open", async () => {
+    const highlightsMarker = vi.fn(async () => ({ recording: false, startedAt: null }));
+    const started = await start({ read: desk({ highlightsMarker }) });
+    const response = await raw(started.port, started.token, "tools/call", { name: "highlights_marker", arguments: {} });
+    expect(toolText(response.body)).toContain("Not recording");
+    expect((response.body as { result?: { isError?: boolean } }).result?.isError).toBe(true);
+    expect(started.audit.recent()[0]).toMatchObject({
+      tool: "highlights_marker",
+      summary: "Cursor wants to mark a highlight in the recording.",
+      result: "error",
+      confirm: "none",
+      error: "Not recording, so there is no session to mark.",
+    });
+  });
 });
 
 /**

@@ -20,6 +20,8 @@ export interface AssistantChat {
   liveValues(): Partial<Record<string, string>>;
   obsConnection(): { connected: boolean };
   command(name: string, id?: string): Promise<unknown>;
+  /** A marker in the live highlights signals, as the chat stage's recorder sees it. */
+  markHighlight(): { recording: boolean; startedAt: number | null };
 }
 
 export interface AssistantDeskDeps {
@@ -80,6 +82,10 @@ export class AssistantDesk {
       },
       alertSkip: async () => this.deps.alertSkip(),
       alertClear: async () => this.deps.alertClear(),
+      highlightsMarker: async () => {
+        const chat = this.deps.chat();
+        return chat ? chat.markHighlight() : { recording: false, startedAt: null };
+      },
       chatSend: (text, platforms) => this.deps.postBotChat(text, platforms.filter((id): id is ActionSayPlatform => id === "twitch" || id === "youtube" || id === "kick")),
       layoutShow: (layoutId) => this.deps.showOverlayLayout(layoutId),
       redeemTest: (rewardId) => this.deps.testRedeem(rewardId),

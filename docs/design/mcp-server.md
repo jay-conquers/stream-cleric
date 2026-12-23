@@ -124,8 +124,11 @@ These match buttons that already stay on the desk.
 | `tts_skip` | `speech.skip()` or `tts.skip()`, the one the current mode uses | Same as Ctrl+Alt+S. |
 | `alert_skip` | `skipAlert` | Drops the alert the overlay is playing. |
 | `alert_clear` | `clearAlerts` | Clears the overlay alert queue. |
+| `highlights_marker` | The chat stage's `SessionSignalsRecorder`: `noteEvent(now(), "marker")` | A marker in the open highlights session, at the recorder's clock. Invisible to viewers, like a deck key. No open session is an error, not a silent drop. The result names the session's start; no file path. |
 
 `tts_skip`, `alert_skip`, and `alert_clear` change what viewers hear or see for a moment. They sit in Local because they only stop something already playing, they match a keyboard shortcut or an on-screen button, and a confirmation dialog would land after the moment passed. The audit line still records them. [Decision 6](#decisions) is this call.
+
+`highlights_marker` is Local for the same reason: a mark has to land at the moment, and a dialog would land after it. It does not need the Highlights grant. A marker only writes into a recording session's signals, so a viewer never sees it, exactly like a deck key.
 
 ### Live
 
@@ -260,7 +263,7 @@ The request handler for a Live or Guarded tool:
 
 The audit ring holds at most 1,000 entries in the config dir, mode `0600`. When the ring is over that, the entries that matter least go first and the oldest of those before the rest: an entry for a `chat_recent` or `events_recent` read, then a record of a call that came to nothing (a plan refusal, a rate limit, a reply to a question nobody was waiting for, or a reply with no question id or no text in it), and only then the oldest entry. A long run of polling or of refused calls never pushes the write records out. Each entry is time, client label, tool name, a short argument summary, result (`ok`, `error`, `denied`, `timed out`), and the confirm field. Chat text in the summary is cut at 80 characters and passed through `scrubPublicText`. User ids are omitted when a login name is enough.
 
-Since #470 an entry also carries what a diagnosis needs. `args` is the complete call `planMcpCall` accepted, and for a reply to an Ask question the complete reply. It is never stored for a refused or rate-limited call, whose arguments validation turned away, and a read has none. `error` is the failure's own message, redacted and scrubbed, up to 2,000 characters. A call that changes state also records `before` and `after`. A delete records the row it removed and `after: null`. `stream_update` records each touched platform's title and category as `live_values_read` shows them, then the per-platform results. A moderation action records the author and the scrubbed message before it. `layout_show` records the layout that was showing. Fire-and-forget tools (`chat_send`, `action_trigger`, `redeem_test`, `sound_timer_test`, `tts_skip`, `alert_skip`, `alert_clear`) record neither field.
+Since #470 an entry also carries what a diagnosis needs. `args` is the complete call `planMcpCall` accepted, and for a reply to an Ask question the complete reply. It is never stored for a refused or rate-limited call, whose arguments validation turned away, and a read has none. `error` is the failure's own message, redacted and scrubbed, up to 2,000 characters. A call that changes state also records `before` and `after`. A delete records the row it removed and `after: null`. `stream_update` records each touched platform's title and category as `live_values_read` shows them, then the per-platform results. A moderation action records the author and the scrubbed message before it. `layout_show` records the layout that was showing. Fire-and-forget tools (`chat_send`, `action_trigger`, `redeem_test`, `sound_timer_test`, `tts_skip`, `alert_skip`, `alert_clear`, `highlights_marker`) record neither field.
 
 Every entry carries a `session` id. Stateless HTTP gives no finer boundary than one token in one app run, so that is what the id means: minted per token per run. Inside an Ask session the MCP session id is used instead.
 
@@ -506,7 +509,7 @@ Accepted 7 December 2026, from the owner's review. These replace the open questi
 | 3 | Serve protocol `2026-07-28` and stateless 2025-era clients. `createMcpHandler` uses the default stateless legacy path for clients that do not need Ask. Ask sessions are the 2026 streamable HTTP session mode. A 2025-era client can still poll `ask_pending` if it can send the bearer. |
 | 4 | Desk only for v1. The operations worth exposing live in the desk. `packages/bot` stays free of Electron and of this module. |
 | 5 | One loopback bind, the overlay port. `/mcp` is unregistered while the feature is off. The bot port (4788) stays the bot API, with its own key. |
-| 6 | `tts_skip`, `alert_skip`, `alert_clear`, and `sound_timer_test` run without a dialog. They are audited. A confirmation would arrive after the moment passed. |
+| 6 | `tts_skip`, `alert_skip`, `alert_clear`, and `sound_timer_test` run without a dialog. They are audited. A confirmation would arrive after the moment passed. `highlights_marker` joins them: it marks the moment, needs an open recording, and is not gated by the Highlights grant because a marker is invisible to viewers. |
 | 7 | `chat_send` uses the bot, via `postActionChat`. The desk composer `sendChat` stays the streamer's keyboard. `chat_send` is Live and confirms by default. |
 | 8 | `layout_show` calls `showOverlayLayout` only. The OBS client still does not send `SetCurrentProgramScene`. Scene-to-layout maps stay a desk feature the tool can read. |
 | 9 | Moderation, channel edits, and deletes are missing from `tools/list` until that token's category is on, and each call still confirms until the opt-out covers it. |

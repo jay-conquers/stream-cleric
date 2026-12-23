@@ -113,6 +113,7 @@ function boundDesk(read: () => McpReadDesk): McpReadDesk {
     ttsSkip: () => forward(read().ttsSkip),
     alertSkip: () => forward(read().alertSkip),
     alertClear: () => forward(read().alertClear),
+    highlightsMarker: () => forward(read().highlightsMarker),
     chatSend: (text, platforms) => forward(read().chatSend, text, platforms),
     layoutShow: (layoutId) => forward(read().layoutShow, layoutId),
     redeemTest: (rewardId) => forward(read().redeemTest, rewardId),

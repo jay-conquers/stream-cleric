@@ -635,6 +635,7 @@ describe("mcp route", () => {
       "tts_skip",
       "alert_skip",
       "alert_clear",
+      "highlights_marker",
       "chat_send",
       "layout_show",
       "redeem_test",

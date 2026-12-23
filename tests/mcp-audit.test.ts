@@ -1034,6 +1034,7 @@ describe("mcp audit before and after", () => {
       ttsSkip: vi.fn(async () => undefined),
       alertSkip: vi.fn(async () => undefined),
       alertClear: vi.fn(async () => undefined),
+      highlightsMarker: vi.fn(async () => ({ recording: true, startedAt: 1_000 })),
     };
     const started = await start({ read: desk({ ...methods }), confirm: async () => "allow" });
     const calls: readonly (readonly [string, unknown, string])[] = [
@@ -1044,12 +1045,13 @@ describe("mcp audit before and after", () => {
       ["tts_skip", {}, "\"ok\":true"],
       ["alert_skip", {}, "\"ok\":true"],
       ["alert_clear", {}, "\"ok\":true"],
+      ["highlights_marker", {}, "\"marked\":true"],
     ];
     for (const [name, args, reply] of calls) {
       expect(await callTool(started, name, args)).toContain(reply);
     }
     const recent = started.audit.recent();
-    expect(recent.map((entry) => entry.tool)).toEqual(["alert_clear", "alert_skip", "tts_skip", "sound_timer_test", "redeem_test", "action_trigger", "chat_send"]);
+    expect(recent.map((entry) => entry.tool)).toEqual(["highlights_marker", "alert_clear", "alert_skip", "tts_skip", "sound_timer_test", "redeem_test", "action_trigger", "chat_send"]);
     for (const entry of recent) {
       expect("before" in entry, entry.tool).toBe(false);
       expect("after" in entry, entry.tool).toBe(false);
