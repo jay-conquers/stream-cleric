@@ -328,7 +328,7 @@ export class HighlightsRunner {
       if (!prep.ok) throw new StepError(prep.message);
       if (prep.code !== 0) throw new StepError("The recording could not be transcribed.");
       const transcribed = await this.whisper.transcribe({ audio: wav, model: this.settings().whisperModel }, undefined, signal);
-      if (!transcribed.ok) throw new StepError(transcribed.message);
+      if (!transcribed.ok) throw new StepError(transcribed.detail ? `${transcribed.message} ${transcribed.detail}` : transcribed.message);
       const artifact = path.join(dir, "transcript.json");
       writeArtifact(artifact, { segments: transcribed.segments });
       return artifact;

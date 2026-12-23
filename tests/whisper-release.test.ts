@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CTRANSLATE2_VERSION,
   FASTER_WHISPER_VERSION,
+  PYAV_VERSION,
   WHISPER_PINS,
   WHISPER_PYTHON_VERSION,
   type WhisperPlatformKey,
@@ -23,6 +24,7 @@ describe("whisper release pins", () => {
       const labels = pins.wheels.map((wheel) => wheel.label);
       expect(labels, key).toContain(`faster-whisper ${FASTER_WHISPER_VERSION}`);
       expect(labels, key).toContain(`ctranslate2 ${CTRANSLATE2_VERSION}`);
+      expect(labels, key).toContain(`av ${PYAV_VERSION}`);
       // One wheel per package, no duplicate filenames.
       const files = pins.wheels.map((wheel) => wheel.url.split("/").pop());
       expect(new Set(files).size, key).toBe(files.length);
@@ -50,6 +52,34 @@ describe("whisper release pins", () => {
     expect(WHISPER_PINS["win-x64"].python.bytes).toBe(22405108);
     expect(WHISPER_PINS["mac-arm64"].python.sha256).toBe("3bd0bed8be496ce15ab7cd4e6d0426a43d72c238c3e101a618f078b8204ce937");
     expect(WHISPER_PINS["mac-arm64"].python.bytes).toBe(22738866);
+  });
+
+  it("pins PyAV 12.3.0 with its real per-platform wheel digests", () => {
+    expect(PYAV_VERSION).toBe("12.3.0");
+    const expected: Record<WhisperPlatformKey, { file: string; sha256: string; bytes: number }> = {
+      "linux-x64": {
+        file: "av-12.3.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+        sha256: "32f3eef56b2df289db6105f9fe2ebc9a8134a8adbd62190daeb8e22c4ff47794",
+        bytes: 34746451,
+      },
+      "win-x64": {
+        file: "av-12.3.0-cp312-cp312-win_amd64.whl",
+        sha256: "62d036ee8321d67190887012c3dbcd1ad83248603cc29ea75fbb75835b8d6e6e",
+        bytes: 25977611,
+      },
+      "mac-arm64": {
+        file: "av-12.3.0-cp312-cp312-macosx_11_0_arm64.whl",
+        sha256: "028d8b40308536f740dace3efd0178eb96825b414897c9594fb74136532901cb",
+        bytes: 19928928,
+      },
+    };
+    for (const key of KEYS) {
+      const av = WHISPER_PINS[key].wheels.find((wheel) => wheel.label === `av ${PYAV_VERSION}`);
+      expect(av, key).toBeTruthy();
+      expect(av?.url.split("/").pop(), key).toBe(expected[key].file);
+      expect(av?.sha256, key).toBe(expected[key].sha256);
+      expect(av?.bytes, key).toBe(expected[key].bytes);
+    }
   });
 
   it("maps the supported platforms and refuses the rest with a structured reason", () => {

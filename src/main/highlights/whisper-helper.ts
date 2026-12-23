@@ -29,6 +29,8 @@ export interface WhisperFailure {
   ok: false;
   code: WhisperCode;
   message: string;
+  /** Last useful stderr line when the worker exited or stopped answering. */
+  detail?: string;
 }
 
 export interface WhisperTranscribed {
@@ -62,6 +64,8 @@ export interface WhisperHelperOptions {
   python?: () => string | null;
   /** Model download root under the app data dir. Empty uses `whisperModelsRoot()`. */
   downloadRoot?: string;
+  /** App log for a worker that exits or stops answering, plus its stderr. */
+  log?: (message: string) => void;
 }
 
 export function whisperModelsRoot(): string {
@@ -93,10 +97,12 @@ export class WhisperHelper {
     this.open = options.open ?? openWhisperProcess;
     this.now = options.now ?? (() => Date.now());
     this.startMs = options.startMs ?? WHISPER_START_MS;
+    this.log = options.log ?? (() => undefined);
     this.options = options;
   }
 
   private readonly options: WhisperHelperOptions;
+  private readonly log: (message: string) => void;
 
   running(): boolean {
     return this.slot != null && !this.slot.exited;
@@ -145,10 +151,10 @@ export class WhisperHelper {
         if (line == null) {
           const fatal = slot.protocolError ?? null;
           const dead = slot.exited;
+          const detail = this.recordStderr(slot, dead ? "exited mid-request" : "stopped answering");
           this.drop();
-          if (fatal) return fatal;
-          if (!dead) return failure("internal");
-          return failure("internal");
+          if (fatal) return detail ? { ...fatal, detail } : fatal;
+          return failure("internal", undefined, detail);
         }
         const parsed = parseReply(line, id);
         if (parsed === null) continue; // not ours yet (e.g. a late ready line)
@@ -171,8 +177,9 @@ export class WhisperHelper {
     if (!spawned.ok) return spawned;
     const ready = await waitReady(spawned.session, this.now, this.startMs);
     if (!ready) {
+      const detail = this.recordStderr(spawned.session, "did not become ready");
       spawned.session.close();
-      return { ok: false, failure: failure("internal") };
+      return { ok: false, failure: failure("internal", undefined, detail) };
     }
     this.slot = spawned.session;
     return { ok: true, session: spawned.session };
@@ -208,6 +215,21 @@ export class WhisperHelper {
 
   private downloadRoot(): string {
     return this.options.downloadRoot ?? whisperModelsRoot();
+  }
+
+  /**
+   * Put a failing worker's stderr in the app log and return the last useful
+   * line for the run's failure detail. stderr is a log channel, so this is the
+   * only place it is read; the stdout JSON protocol does not change.
+   */
+  private recordStderr(session: WhisperSession, reason: string): string | undefined {
+    const lines = session.logs
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+      .slice(-6);
+    if (lines.length === 0) return undefined;
+    this.log(`whisper helper ${reason}: ${lines.join(" | ").slice(-1000)}`);
+    return publicDetail(lines[lines.length - 1] ?? "");
   }
 
   private drop(): void {
@@ -266,8 +288,20 @@ function codeOf(value: unknown): WhisperCode {
   return typeof value === "string" && CODES.has(value as WhisperCode) ? (value as WhisperCode) : "internal";
 }
 
-function failure(code: WhisperCode, message?: string): WhisperFailure {
-  return { ok: false, code, message: publicMessage(code, message) };
+function failure(code: WhisperCode, message?: string, detail?: string): WhisperFailure {
+  const failureMessage = publicMessage(code, message);
+  return detail ? { ok: false, code, message: failureMessage, detail } : { ok: false, code, message: failureMessage };
+}
+
+/** One stderr line safe for a user-facing failure detail: no paths, no newlines. */
+function publicDetail(line: string): string | undefined {
+  const text = line
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[\\/]/g, " ")
+    .trim();
+  if (!text) return undefined;
+  return text.length > 240 ? `${text.slice(0, 237)}...` : text;
 }
 
 function publicMessage(code: WhisperCode, message: string | undefined): string {
