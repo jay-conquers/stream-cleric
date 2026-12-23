@@ -4,6 +4,7 @@
  */
 export {
   BOT_SCOPES,
+  COMMAND_CAP,
   DEFAULT_PORTAL_PORT,
   PORTAL_SCOPES,
   commandName,

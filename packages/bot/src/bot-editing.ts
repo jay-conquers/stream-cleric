@@ -1,5 +1,5 @@
 import { commandRecord, hookRecord, listRecord, timerRecord, VIA_DESK, VIA_IMPORT, type BotChange, type BotChangeVia } from "./change-log.ts";
-import { normalizeCommand, normalizeFilters, normalizeShoutout, normalizeTimer, type BotCommand, type BotFile, type BotTimer } from "./model.ts";
+import { COMMAND_CAP, normalizeCommand, normalizeFilters, normalizeShoutout, normalizeTimer, type BotCommand, type BotFile, type BotTimer } from "./model.ts";
 import { importQuoteList, normalizeQuotes } from "./quotes.ts";
 import { normalizeHook, normalizeHooks, redactHookUrl, sampleHookPayload } from "./chat-hook.ts";
 import { callChatHook } from "./chat-hook-send.ts";
@@ -142,10 +142,13 @@ export class BotEditing extends BotState {
       };
     } else commands.push(command);
     const saved = index >= 0 ? commands[index] : command;
-    const change: BotChange = previous
-      ? { area: "commands", op: "update", name: command.name, before: commandRecord(previous), after: commandRecord(saved), via }
-      : { area: "commands", op: "add", name: command.name, after: commandRecord(saved), via };
-    return this.rememberConfig({ ...this.file, commands }, [change]);
+    // The list keeps COMMAND_CAP commands. A new one past the last is not saved, so it is not recorded either.
+    const changes: BotChange[] = previous
+      ? [{ area: "commands", op: "update", name: command.name, before: commandRecord(previous), after: commandRecord(saved), via }]
+      : this.file.commands.length < COMMAND_CAP
+        ? [{ area: "commands", op: "add", name: command.name, after: commandRecord(saved), via }]
+        : [];
+    return this.rememberConfig({ ...this.file, commands }, changes);
   }
 
 
@@ -160,7 +163,8 @@ export class BotEditing extends BotState {
   /**
    * Save one hook. Its URL is recorded as the host and the shape of its path
    * (redactUrlShape), and its secret is left for redactDeep to mark. The list
-   * keeps 20 hooks: when a new one pushes the oldest out, that is recorded too.
+   * keeps 20 hooks and a new one past the last is not saved, so it is not
+   * recorded either.
    */
   saveHook(input: unknown, via: BotChangeVia = VIA_DESK): Promise<void> {
     const hook = normalizeHook(input);
@@ -179,14 +183,13 @@ export class BotEditing extends BotState {
       };
     } else hooks.push(hook);
     const saved = index >= 0 ? hooks[index] : hook;
-    const changes: BotChange[] = [
-      previous
-        ? { area: "hooks", op: "update", name: hook.name, before: hookRecord(previous), after: hookRecord(saved), via }
-        : { area: "hooks", op: "add", name: hook.name, after: hookRecord(saved), via },
-    ];
-    const evicted = hooks.length > 20 ? hooks[0] : undefined;
-    if (evicted) changes.push({ area: "hooks", op: "delete", name: evicted.name, before: hookRecord(evicted), via });
-    return this.rememberConfig({ ...this.file, hooks: hooks.slice(0, 20) }, changes);
+    const savedHooks = hooks.slice(0, 20);
+    const changes: BotChange[] = previous
+      ? [{ area: "hooks", op: "update", name: hook.name, before: hookRecord(previous), after: hookRecord(saved), via }]
+      : savedHooks.includes(saved)
+        ? [{ area: "hooks", op: "add", name: hook.name, after: hookRecord(saved), via }]
+        : [];
+    return this.rememberConfig({ ...this.file, hooks: savedHooks }, changes);
   }
 
 

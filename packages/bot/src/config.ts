@@ -274,6 +274,9 @@ function ratioRule(
   };
 }
 
+/** The most commands the bot keeps. A save past the last one is not kept. */
+export const COMMAND_CAP = 400;
+
 function uniqueCommands(commands: BotCommand[]): BotCommand[] {
   const seen = new Set<string>();
   const out: BotCommand[] = [];
@@ -282,7 +285,7 @@ function uniqueCommands(commands: BotCommand[]): BotCommand[] {
     seen.add(command.name);
     out.push(command);
   }
-  return out.slice(0, 400);
+  return out.slice(0, COMMAND_CAP);
 }
 
 function stringList(value: unknown): string[] {

@@ -10,7 +10,7 @@ import { flushGiftHold, planThankYou, thankKind } from "./thanks.ts";
 import { BotEditing } from "./bot-editing.ts";
 
 const CHATTER_MS = 10 * 60_000;
-/** The most of a deleted message a log entry keeps. A chat line is shorter than this on every platform. */
+/** The most of a message a log entry keeps. No platform's chat line is longer. */
 const MOD_MESSAGE_MAX = 500;
 const BOT_NAMES = new Set([
   "streamelements",
@@ -176,7 +176,9 @@ export class BotChat extends BotEditing {
 
 
   protected async execute(platform: ChatPlatform, decision: BotDecision, line: ChatLine): Promise<void> {
-    const moderation = moderates(decision) && decision.log ? new ModerationEntry((entry) => this.pushLog(entry), { t: Date.now(), ...decision.log }, decision, line) : null;
+    // A moderation entry is written by this method once the action has run, so it can say what the action read and left.
+    const log = decision.log;
+    const moderation = log && moderates(decision) ? new ModerationEntry((entry) => this.pushLog(entry), { t: Date.now(), ...log }, decision, line) : null;
     try {
       if (decision.deleteMessage) {
         if (platform.capabilities.deleteMessage) {

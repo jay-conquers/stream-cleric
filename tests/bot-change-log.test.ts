@@ -88,6 +88,13 @@ describe("a webhook URL in the change record", () => {
     expect(redactUrlShape("https://hooks.example/in/%E0%A4%A")).toBe("hooks.example/in/[redacted]");
   });
 
+  it("replaces a long segment whatever its characters, and one that was encoded more than once", () => {
+    // A credential can carry characters a route word never does, such as the padding of a base64 value.
+    expect(redactUrlShape("https://hooks.example/in/AbCdEfGh12+XY=")).toBe("hooks.example/in/[redacted]");
+    expect(redactUrlShape("https://hooks.example/in/some.long.name")).toBe("hooks.example/in/[redacted]");
+    expect(redactUrlShape("https://hooks.example/in/%2541%2542%2543%2544%2545%2546")).toBe("hooks.example/in/[redacted]");
+  });
+
   it("passes a value that is not a URL through the shared URL rule", () => {
     expect(redactUrlShape("not a url")).toBe("not a url");
     expect(redactUrlShape(`paste oauth:${FAKE.oauth}`)).toBe("paste oauth:[redacted]");
@@ -292,6 +299,22 @@ describe("bot change record", () => {
     for (const value of [FAKE.accessToken, FAKE.refreshToken, FAKE.youtubeToken, FAKE.youtubeRefresh]) expect(text).not.toContain(value);
     // The session files hold the tokens. The record is what leaves them out.
     expect(readJson(dir, "bot-tokens.json").accessToken).toBe(`${FAKE.accessToken}-again`);
+  });
+
+  it("does not record an add the bot did not keep, because the list was full", async () => {
+    // Both lists keep a fixed number and drop a new row past the last one.
+    const full = bot({ config: { commands: Array.from({ length: 400 }, (_, index) => ({ name: `c${index}`, response: "x" })) } });
+    expect(full.service.snapshot(0).commands).toHaveLength(400);
+    await full.service.saveCommand({ name: "onemore", response: "y" });
+    expect(full.service.snapshot(0).commands).toHaveLength(400);
+    expect(full.service.changeLog()).toEqual([]);
+
+    const { service } = bot();
+    for (let index = 0; index < 20; index += 1) await service.saveHook({ name: `hook-${index}`, trigger: "ask", url: "https://hooks.example/in" });
+    expect(service.changeLog()).toHaveLength(20);
+    await service.saveHook({ name: "onemore", trigger: "ask", url: "https://hooks.example/in" });
+    expect(service.snapshot(0).hooks.map((hook) => hook.name)).not.toContain("onemore");
+    expect(service.changeLog()).toHaveLength(20);
   });
 
   it("records nothing when the save fails, and the edit fails the way it always did", async () => {

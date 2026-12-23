@@ -13,16 +13,16 @@ export type BotChangeArea = "commands" | "timers" | "filters" | "hooks" | "accou
 
 /**
  * What happened. `add`, `update`, and `delete` are one row or one setting.
- * `replace` is a whole list or area swapped by an import, and `add` is an
- * import that only appended.
+ * `replace` is a whole list or area swapped at once, which is what an import
+ * does. An import that only appended rows is an `add`.
  */
 export type BotChangeOp = "add" | "update" | "delete" | "replace";
 
 /**
  * The layer a change came through: `api` is the HTTP API with the bot key,
  * `portal` is a browser session on the moderator portal, `desk` is the
- * desktop app, and `import` is an import flow (the import wizard, a
- * StreamElements or JSON import, a token file).
+ * desktop app, and `import` is an import flow that reached the bot without a
+ * layer of its own (the desk's import wizard, a channel-point import).
  */
 export type BotChangeVia = "api" | "portal" | "desk" | "import";
 
@@ -50,10 +50,11 @@ export const VIA_DESK: BotChangeVia = "desk";
 export const VIA_IMPORT: BotChangeVia = "import";
 
 /**
- * One change to the bot's config: who changed what, from what, to what, and
- * when. `before` is what it was and `after` is what it is now. `before` is
- * left out when there was nothing before (an add), and `after` when nothing
- * is left (a delete).
+ * One change to the bot's config: what changed, from what, to what, when,
+ * and through which layer. The layer is the nearest thing to "who": the
+ * record does not name a person. `before` is what it was and `after` is what
+ * it is now. `before` is left out when there was nothing before (an add),
+ * and `after` when nothing is left (a delete).
  */
 export interface BotChangeEntry {
   t: number;
@@ -120,8 +121,8 @@ function oneOf(list: readonly string[], value: unknown): boolean {
 }
 
 const REDACTED = "[redacted]";
-/** A path segment that is long and made only of the characters a credential uses. */
-const LONG_SEGMENT = /^[A-Za-z0-9._~-]{12,}$/;
+/** A path segment this long is not a route word. A route is made of short words such as api, webhooks, and services. */
+const LONG_SEGMENT = 12;
 /** A path segment that is an id: all digits, and long enough to be one. */
 const ID_SEGMENT = /^\d{10,}$/;
 
@@ -134,11 +135,12 @@ const ID_SEGMENT = /^\d{10,}$/;
  *
  * The query string and any name or password are dropped, as redactUrl drops
  * them. Then every path segment that could carry a credential is replaced
- * with a marker: one that is 12 or more characters of letters, digits, and
- * `_.~-`, or one that is all digits and at least 10 long. Route words such
- * as api, webhooks, and services stay, so the record still shows which
- * service and which route the hook uses. A segment that cannot be decoded
- * is replaced too. A value that is not a URL goes through redactUrl.
+ * with a marker, whatever its characters: one that is 12 or more characters
+ * long, or one that is all digits and at least 10 long. Route words such as
+ * api, webhooks, and services stay, so the record still shows which service
+ * and which route the hook uses. The rule reads each segment after decoding
+ * it, and a segment that is encoded badly, or more than once, is replaced
+ * too. A value that is not a URL goes through redactUrl.
  */
 export function redactUrlShape(value: string): string {
   let host = "";
@@ -161,7 +163,9 @@ function shapeSegment(segment: string): string {
   } catch {
     return REDACTED;
   }
-  return LONG_SEGMENT.test(text) || ID_SEGMENT.test(text) ? REDACTED : segment;
+  // A percent sign left after one decoding was encoded again. No route does that.
+  if (text.includes("%")) return REDACTED;
+  return text.length >= LONG_SEGMENT || ID_SEGMENT.test(text) ? REDACTED : segment;
 }
 
 /** A command as an edit changes it. The use counter is left out: chat raises it on the saved row, and no edit sets it. */

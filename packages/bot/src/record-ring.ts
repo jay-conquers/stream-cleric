@@ -39,7 +39,7 @@ export function plainState(value: unknown): Record<string, unknown> | unknown[] 
  * only after a save has succeeded in between, and the next row tries again.
  */
 export class RecordRing<T extends RecordRow> {
-  private readonly rows: T[] = [];
+  private readonly rows: T[];
   private saveQueued = false;
   private failing = false;
 
