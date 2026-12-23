@@ -20,6 +20,13 @@ function script(): string {
 function listen(): Promise<{ port: number; hits: { method: string; path: string; authorization: string; session: string }[] }> {
   const hits: { method: string; path: string; authorization: string; session: string }[] = [];
   const server = http.createServer((req, res) => {
+    // The shim asks /health, with no token, before it presents a bearer. The
+    // answer is not one of the MCP hits the tests assert on.
+    if (req.method === "GET" && req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, service: "stream-cleric", stage: 1 }));
+      return;
+    }
     const hit = {
       method: req.method ?? "",
       path: req.url ?? "",
@@ -103,30 +110,44 @@ describe("mcp stdio shim", () => {
     expect(second?.session).toBe("sess-1");
   });
 
-  it("reads a private token file and refuses a token that is only an argument", async () => {
+  it("reads a private token file where its permissions can be checked, and refuses one on Windows", async () => {
     const secret = "file-secret-not-a-real-token";
     const dir = tempDir("cleric-mcp-shim-");
     const file = path.join(dir, "token");
     fs.writeFileSync(file, `${secret}\n`, { mode: 0o600 });
     const desk = await listen();
-    const child = start({
-      STREAM_CLERIC_MCP_TOKEN: "",
-      STREAM_CLERIC_MCP_TOKEN_FILE: file,
-      STREAM_CLERIC_MCP_PORT: String(desk.port),
-    });
-    const lines = readStdout(child, 1);
-    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" }) + "\n");
-    expect((await lines).join("\n")).not.toContain(secret);
-    expect(desk.hits[0]?.authorization).toBe(`Bearer ${secret}`);
-    const stopped = exited(child);
-    child.kill();
-    await stopped;
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    if (process.platform === "win32") {
+      // Windows mode bits do not carry an ACL. The shim refuses rather than use
+      // a file whose privacy it could not check.
+      const refused = await exited(start({
+        STREAM_CLERIC_MCP_TOKEN: "",
+        STREAM_CLERIC_MCP_TOKEN_FILE: file,
+        STREAM_CLERIC_MCP_PORT: String(desk.port),
+      }));
+      expect(refused.code).toBe(1);
+      expect(refused.stderr).toContain("private");
+      expect(refused.stderr).not.toContain(secret);
+      expect(desk.hits).toHaveLength(0);
+    } else {
+      const child = start({
+        STREAM_CLERIC_MCP_TOKEN: "",
+        STREAM_CLERIC_MCP_TOKEN_FILE: file,
+        STREAM_CLERIC_MCP_PORT: String(desk.port),
+      });
+      const lines = readStdout(child, 1);
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" }) + "\n");
+      expect((await lines).join("\n")).not.toContain(secret);
+      expect(desk.hits[0]?.authorization).toBe(`Bearer ${secret}`);
+      const stopped = exited(child);
+      child.kill();
+      await stopped;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
     const before = desk.hits.length;
 
-    const open = path.join(dir, "open-token");
-    fs.writeFileSync(open, `${secret}\n`, { mode: 0o644 });
     if (process.platform !== "win32") {
+      const open = path.join(dir, "open-token");
+      fs.writeFileSync(open, `${secret}\n`, { mode: 0o644 });
       const result = await exited(start({
         STREAM_CLERIC_MCP_TOKEN: "",
         STREAM_CLERIC_MCP_TOKEN_FILE: open,
@@ -223,20 +244,23 @@ describe("mcp stdio shim", () => {
     expect(desk.hits.filter((hit) => hit.body?.id === 2).map((hit) => hit.session)).toEqual(["sess-1", "sess-2"]);
   });
 
-  it("never recovers an initialize: it is what opens a session, so one that finds the session gone is passed through", async () => {
+  it("drops a session the restarted desk no longer knows when the client initializes again, instead of carrying the dead id", async () => {
     const desk = await sessionDesk();
     const child = start({ STREAM_CLERIC_MCP_TOKEN: "shim-secret-not-a-real-token", STREAM_CLERIC_MCP_PORT: String(desk.port) });
     const seen = stdoutOf(child);
     child.stdin.write(initialize(1) + "\n");
     await until(() => seen().some((message) => message.id === 1 && message.result?.session === "sess-1"));
 
-    // The client initializes again, under the session id the shim still holds, after the desk closed that session.
+    // The desk restarted, so it no longer knows the session the shim holds. The
+    // client initializes again: the stale id is dropped and the client's own
+    // initialize opens a fresh session, with no extra initialize on its behalf.
     desk.sweep();
     child.stdin.write(initialize(5) + "\n");
-    await until(() => seen().some((message) => message.error));
-    expect(seen().filter((message) => message.error)).toEqual([{ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Session not found" } }]);
-    // Both initializes are the client's own. None was sent for the shim's sake.
-    expect(desk.hits.filter((hit) => hit.body?.method === "initialize").map((hit) => hit.session)).toEqual(["", "sess-1"]);
+    await until(() => seen().some((message) => message.id === 5));
+    expect(seen().filter((message) => message.id === 5)).toEqual([{ jsonrpc: "2.0", id: 5, result: { session: "sess-2" } }]);
+    expect(seen().filter((message) => message.error)).toEqual([]);
+    // Both initializes are the client's own, and neither carried the dead id.
+    expect(desk.hits.filter((hit) => hit.body?.method === "initialize").map((hit) => hit.session)).toEqual(["", ""]);
   });
 
   it("leaves a request that carried no session id alone, though the client's initialize is held", async () => {
@@ -251,7 +275,80 @@ describe("mcp stdio shim", () => {
     expect(seen().filter((message) => message.error)).toEqual([{ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Session not found" } }]);
     expect(desk.hits.filter((hit) => hit.body?.method === "initialize")).toHaveLength(1);
   });
+
+  it("refuses a port squatter before presenting the bearer", async () => {
+    const secret = "shim-secret-not-a-real-token";
+    const squatter = await healthServer("someone-else");
+    const child = start({ STREAM_CLERIC_MCP_TOKEN: secret, STREAM_CLERIC_MCP_PORT: String(squatter.port) });
+    const done = exited(child);
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" }) + "\n");
+    const result = await done;
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("not Stream Cleric");
+    expect(result.stderr).not.toContain(secret);
+    // It asked /health with no token, and nothing that carried the bearer was sent.
+    expect(squatter.hits.some((hit) => hit.path === "/health")).toBe(true);
+    expect(squatter.hits.every((hit) => hit.authorization === "")).toBe(true);
+  });
+
+  it("answers the client with an error when a desk request never answers", async () => {
+    const desk = await silentDesk();
+    const child = start({
+      STREAM_CLERIC_MCP_TOKEN: "shim-secret-not-a-real-token",
+      STREAM_CLERIC_MCP_PORT: String(desk.port),
+      STREAM_CLERIC_MCP_TIMEOUT_MS: "150",
+    });
+    const seen = stdoutOf(child);
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" }) + "\n");
+    await until(() => seen().some((message) => message.id === 7));
+    expect(seen().filter((message) => message.id === 7)).toEqual([
+      { jsonrpc: "2.0", id: 7, error: { code: -32000, message: "The assistant server did not answer in time." } },
+    ]);
+  });
 });
+
+/** A loopback server that answers /health with the given service name and records every hit. */
+function healthServer(service: string): Promise<{
+  port: number;
+  hits: { method: string; path: string; authorization: string }[];
+}> {
+  const hits: { method: string; path: string; authorization: string }[] = [];
+  const server = http.createServer((req, res) => {
+    hits.push({
+      method: req.method ?? "",
+      path: req.url ?? "",
+      authorization: String(req.headers.authorization ?? ""),
+    });
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true, service, stage: 1 }));
+  });
+  servers.push(server);
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      resolve({ port: address && typeof address === "object" ? address.port : 0, hits });
+    });
+  });
+}
+
+/** A desk that answers the identity probe, then leaves every MCP request unanswered. */
+function silentDesk(): Promise<{ port: number }> {
+  const server = http.createServer((req, res) => {
+    if (req.method === "GET" && req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, service: "stream-cleric", stage: 1 }));
+      return;
+    }
+    // Deliberately no response, so the shim's request timeout is the only way out.
+  });
+  servers.push(server);
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      resolve({ port: address && typeof address === "object" ? address.port : 0 });
+    });
+  });
+}
 
 /**
  * A desk with sessions, the way the real one behaves for a token with the
@@ -283,6 +380,12 @@ function sessionDesk(options: { stateless?: boolean } = {}): Promise<{
   let open = "";
   let sweepOnNextOpen = false;
   const server = http.createServer((req, res) => {
+    // The shim's unauthenticated identity probe. It is not an MCP hit.
+    if (req.method === "GET" && req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, service: "stream-cleric", stage: 1 }));
+      return;
+    }
     const session = String(req.headers["mcp-session-id"] ?? "");
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
