@@ -105,6 +105,8 @@ interface McpRequestContext {
   confirmMs: number;
   /** The audit session id every record made for this request carries. */
   session: string;
+  /** Re-resolves this request's token from the live store by token id. Null once the token is revoked. */
+  refreshToken: () => McpTokenRecord | null;
 }
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
@@ -228,6 +230,13 @@ export function createMcpRouteHandler(options: {
         }
       }
     }
+    if (Array.isArray(parsed)) {
+      // A batch gets no screening and no rate bucket, yet the SDK would run
+      // every entry. No legitimate client sends batches, so refuse them all
+      // before any call is planned. No audit record: no call exists.
+      sendJson(res, 400, {});
+      return;
+    }
     const call = rpcCall(parsed);
     if (call && call.method === "tools/call" && toolClass(call.name) === "ask" && token.grants.ask !== true) {
       sendToolError(res, call.id, "");
@@ -266,7 +275,9 @@ export function createMcpRouteHandler(options: {
         return;
       }
     }
-    const context: McpRequestContext = { token, confirm, audit, guard, confirmMs, session };
+    const refreshToken = (): McpTokenRecord | null =>
+      tokenRecord(options.tokens().find((row) => (row.id || row.digest) === token.id) ?? null);
+    const context: McpRequestContext = { token, confirm, audit, guard, confirmMs, session, refreshToken };
     await requestContext.run(context, async () => {
       if (token.grants.ask && sessions.wants(req, parsed)) {
         await sessions.handle(req, res, parsed, token);
@@ -423,6 +434,11 @@ function rowsIn(value: unknown): number {
 }
 
 async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall): Promise<ToolResult> {
+  // A session server is built once from the token's grants at open time, so
+  // dispatch re-checks the live token: a downgrade or revocation since then
+  // must stop this write even though the tool is still registered.
+  const refusedAtEntry = await grantRefusal(ctx, call, "none");
+  if (refusedAtEntry) return refusedAtEntry;
   const kind = toolClass(call.tool);
   let held = false;
   if (kind === "guarded") {
@@ -454,6 +470,10 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     }
     // Read what the call is about to change right before it runs, after any wait on the desk.
     const before = await priorState(desk, call);
+    // Re-check immediately before dispatch: a token revoked while its confirm
+    // dialog was open must not dispatch on Allow.
+    const refusedAtDispatch = await grantRefusal(ctx, call, confirmField);
+    if (refusedAtDispatch) return refusedAtDispatch;
     try {
       const value = await dispatch(desk, call);
       await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }, stateFields(before, resultingState(call, value))));
@@ -467,6 +487,21 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
   } finally {
     if (held) ctx.guard.leave(ctx.token.id);
   }
+}
+
+/**
+ * The refusal for a write whose token is gone or no longer granted this tool,
+ * or null when the live token may still run it. The client text matches what
+ * a stateless call for an ungranted tool gets, so a downgraded session reads
+ * exactly like the tool was never there.
+ */
+async function grantRefusal(ctx: McpRequestContext, call: McpCall, confirm: McpAuditConfirm): Promise<ToolResult | null> {
+  const fresh = ctx.refreshToken();
+  if (fresh && toolGranted(fresh.grants, call.tool)) return null;
+  await ctx.audit?.record(
+    writeRecord(ctx, call, "The token or its grant was withdrawn before the call ran.", { result: "error", confirm }),
+  );
+  return fail(`Tool ${call.tool} not found`);
 }
 
 /**

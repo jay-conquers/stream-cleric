@@ -78,7 +78,7 @@ A stdio shim is a later convenience, not the server. Some assistants only launch
 
 The bearer is the `Authorization` header. The token is never accepted in a query string, because URLs end up in logs. The header is stripped before any log line. A missing token and a wrong token both answer 401 with the same empty JSON body. The compare is SHA-256 of the presented secret against the stored digest, then `timingSafeEqual`. An empty presentation never matches. `secretsMatch` hashes both sides, so it is the wrong function once the file holds a digest only: hashing the digest again would not match. The helper is the same shape, one hash.
 
-JSON bodies over 32 KiB are refused before parse. Chat lines are already capped by the platforms. MCP does not need a large body.
+JSON bodies over 32 KiB are refused before parse. Chat lines are already capped by the platforms. MCP does not need a large body. A JSON-RPC batch body (a JSON array) is refused with 400 before any call is planned: no legitimate client sends batches, and a batch would otherwise get no screening or rate bucket.
 
 ## Tools
 
@@ -203,7 +203,7 @@ Defaults, all of them, before a streamer touches Settings:
 5. Live tools confirm in the app.
 6. The opt-out is off.
 
-A token is one client. The streamer types a label ("Cursor", "Claude Desktop"), the app generates 32 random bytes, shows the base64url secret once, and stores only the SHA-256 digest plus the label, the category grants, and the opt-out flags. Closing the dialog does not show it again. Replacing a token means revoke and create. Revoke deletes that record. A revoked digest stops matching on the next request.
+A token is one client. The streamer types a label ("Cursor", "Claude Desktop"), the app generates 32 random bytes, shows the base64url secret once, and stores only the SHA-256 digest plus the label, the category grants, and the opt-out flags. Closing the dialog does not show it again. Replacing a token means revoke and create. Revoke deletes that record. A revoked digest stops matching on the next request. Grants are re-checked at dispatch, so a downgrade or revocation stops even an open session's next write, and a token revoked while its confirm dialog is open does not dispatch on Allow.
 
 The token file lives in the config dir next to the other private files, mode `0600`, written through the private settings store. The log never receives the secret, the `Authorization` header, or the digest. The audit log records the label, not the secret.
 
