@@ -163,6 +163,7 @@ function harness(patch: Partial<AccountDeskDeps> = {}) {
     kickDetail: () => status.kick.detail,
     kickBeginLogin: vi.fn(async () => undefined),
     kickCancelLogin: vi.fn(),
+    kickLoginWaiting: vi.fn(() => false),
     kickLogout: vi.fn(),
     pushLive: vi.fn(),
     ...patch,
@@ -334,6 +335,12 @@ describe("account login", () => {
 describe("kick card and bot desk", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("reports whether a Kick login is waiting for the browser callback", () => {
+    expect(harness().service.kickDeskState().loginWaiting).toBe(false);
+    const waiting = harness({ kickLoginWaiting: vi.fn(() => true) });
+    expect(waiting.service.kickDeskState().loginWaiting).toBe(true);
   });
 
   it("refuses Kick login while Kick is off, then saves the client and relay", async () => {

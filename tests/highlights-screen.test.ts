@@ -10,9 +10,22 @@ import { afterEach, describe, expect, it } from "vitest";
 import { HighlightCandidateCard, HighlightsView } from "../src/renderer/components/HighlightsView";
 import { defaultHighlights, type HighlightsPatch, type HighlightsSettings, type HighlightsRunView } from "../src/shared/highlights";
 import type { HighlightsCandidateView, HighlightsCandidatesView } from "../src/shared/highlights-candidates";
+import type { ObsConnectionPublic } from "../src/shared/obs-connection";
 import type { StreamClericApi } from "../src/shared/api";
 
 const HIGHLIGHTS: HighlightsSettings = { ...defaultHighlights(), sourceFolder: "/recordings" };
+
+const OBS_CONNECTED: ObsConnectionPublic = {
+  host: "127.0.0.1",
+  port: 4455,
+  connect: true,
+  allowRemote: false,
+  hasPassword: true,
+  connected: true,
+  studioMode: false,
+  scenes: [],
+  notice: "",
+};
 
 function run(overrides: Partial<HighlightsRunView> = {}): HighlightsRunView {
   return {
@@ -81,6 +94,8 @@ function bridge(overrides: Partial<StreamClericApi>): StreamClericApi {
     highlightsReviewReject: async () => ({ state: "draft" }),
     highlightsReviewRender: async () => ({ state: "rendered" }),
     highlightsMediaRead: async () => null,
+    obsConnection: async () => OBS_CONNECTED,
+    onEvent: () => () => undefined,
     ...overrides,
   } as unknown as StreamClericApi;
 }
@@ -148,6 +163,23 @@ describe("Highlights view", () => {
     }));
     expect(page.querySelector('[data-testid="highlights-no-folder"]')?.textContent).toContain("Choose the folder your recordings are in.");
     expect(page.querySelector('[data-testid="highlights-start"]')).toBeNull();
+  });
+
+  it("explains the automatic half needs OBS while it is disconnected", async () => {
+    window.streamCleric = bridge({
+      obsConnection: async () => ({ ...OBS_CONNECTED, connected: false }),
+    });
+    const page = await mount();
+    const notice = page.querySelector('[data-testid="highlights-obs-notice"]');
+    expect(notice?.textContent).toContain("Not connected to OBS, so recordings will not be prepared automatically");
+    // Manual analysis of a recording still works, so the page is not blocked.
+    expect(page.querySelector('[data-testid="highlights-folder"]')).not.toBeNull();
+  });
+
+  it("hides the OBS notice when OBS is connected", async () => {
+    window.streamCleric = bridge({});
+    const page = await mount();
+    expect(page.querySelector('[data-testid="highlights-obs-notice"]')).toBeNull();
   });
 
   it("offers auto-prepare on first open and dismiss marks it seen", async () => {

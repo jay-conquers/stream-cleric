@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createElement } from "react";
@@ -78,6 +79,33 @@ describe("YouTube identity lookup", () => {
     await until(() => desk.state().status === YOUTUBE_NO_CHANNEL_MESSAGE);
     expect(desk.state().connected).toBe(false);
     expect(desk.state().status).toBe(YOUTUBE_NO_CHANNEL_MESSAGE);
+  });
+});
+
+describe("YouTube login recovery", () => {
+  it("cancels a waiting login so the next connect starts fresh", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-yt-recovery-"));
+    fs.writeFileSync(path.join(dir, "google-client.json"), JSON.stringify({ clientId: CLIENT, clientSecret: "secret" }));
+    const desk = new YoutubeDesk(dir);
+    try {
+      await desk.connectDesk();
+      expect(desk.state().login).not.toBeNull();
+      expect(desk.state().purpose).toBe("desk");
+
+      desk.cancel();
+      expect(desk.state().login).toBeNull();
+      expect(desk.state().purpose).toBeNull();
+
+      // The first loopback listener closes asynchronously; let the port free
+      // before the same desk starts its next login.
+      await untilPortFree(YOUTUBE_OAUTH_PORT);
+      await expect(desk.connectDesk()).resolves.toBeUndefined();
+      expect(desk.state().login).not.toBeNull();
+      expect(desk.state().purpose).toBe("desk");
+    } finally {
+      desk.cancel();
+      await untilPortFree(YOUTUBE_OAUTH_PORT);
+    }
   });
 });
 
@@ -245,6 +273,22 @@ async function until(check: () => boolean): Promise<void> {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function untilPortFree(port: number): Promise<void> {
+  const start = Date.now();
+  while (!(await portFree(port))) {
+    if (Date.now() - start > 3_000) throw new Error("The YouTube callback port did not free.");
+    await delay(15);
+  }
+}
+
+function portFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once("error", () => resolve(false));
+    server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
+  });
 }
 
 function json(body: unknown, status = 200): Response {

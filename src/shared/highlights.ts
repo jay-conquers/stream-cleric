@@ -80,6 +80,24 @@ function modelLinkFromPatch(value: unknown, base: HighlightsModelLink): Highligh
   return { connectionId, model };
 }
 
+/**
+ * The notice shown while OBS is disconnected. The automatic half of
+ * Highlights (auto-prepare and session signals) hangs off OBS WebSocket
+ * events, so it cannot run; manual analysis of an existing recording still
+ * can, and the copy says so only by describing the automatic half.
+ * Null when connected or before the connection state has been read.
+ */
+export function highlightsObsNotice(
+  obs: { connected: boolean; hasPassword: boolean } | null | undefined,
+): string | null {
+  if (!obs || obs.connected) return null;
+  const first = "Not connected to OBS, so recordings will not be prepared automatically and no stream signals are being captured.";
+  if (!obs.hasPassword) {
+    return `${first} Add the OBS WebSocket password under Settings → Accounts & connections → OBS.`;
+  }
+  return `${first} Check that OBS is running and that the saved settings match it.`;
+}
+
 /** The renderer's view of one usable Ask connection. Never carries a key or endpoint. */
 export interface HighlightsConnectionSummary {
   id: string;

@@ -88,6 +88,7 @@ export class RuntimeBot extends RuntimeChat {
     kickDetail: () => this.status.kick.detail,
     kickBeginLogin: () => this.kick.beginLogin(),
     kickCancelLogin: () => this.kick.cancelLogin(),
+    kickLoginWaiting: () => this.kick.loginWaiting(),
     kickLogout: () => this.kick.logout(),
     pushLive: (fact) => this.pushLive(fact),
   });

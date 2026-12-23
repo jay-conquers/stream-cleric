@@ -7,4 +7,6 @@ export interface KickDeskState {
   relaySecretSet: boolean;
   scopes: string[];
   status: string;
+  /** True while a Kick login is waiting for the browser callback. */
+  loginWaiting: boolean;
 }

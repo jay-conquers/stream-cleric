@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HighlightsConnectionSummary, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing } from "../../shared/highlights";
-import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS } from "../../shared/highlights";
+import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS, highlightsObsNotice } from "../../shared/highlights";
+import type { ObsConnectionPublic } from "../../shared/obs-connection";
 import {
   candidateBadges,
   formatCandidateRange,
@@ -714,6 +715,7 @@ export function HighlightsView({
   const [connectionsError, setConnectionsError] = useState("");
   const [proposal, setProposal] = useState<HighlightsProposal | null>(null);
   const [proposeError, setProposeError] = useState("");
+  const [obs, setObs] = useState<ObsConnectionPublic | null>(null);
   const folderInput = useRef<HTMLInputElement | null>(null);
   const selectedRunRef = useRef<string | null>(null);
   const selectionSeq = useRef(0);
@@ -731,6 +733,26 @@ export function HighlightsView({
       setError(plainIpcError(err, "The offer could not be saved."));
     });
   }, [autoOfferOpen, highlights, onSaveHighlights]);
+
+  // The automatic half of Highlights listens to OBS. Follow the live
+  // connection state the same way Settings does: an initial read plus the
+  // pushed app event, so the notice clears when OBS connects (#460).
+  useEffect(() => {
+    const bridge = api();
+    if (!bridge) return;
+    let stop = false;
+    const unsubscribe = bridge.onEvent((event) => {
+      if (stop) return;
+      if (event.type === "obs-connection") setObs(event.obs);
+    });
+    void bridge.obsConnection().then((next) => {
+      if (!stop) setObs(next);
+    }).catch(() => undefined);
+    return () => {
+      stop = true;
+      unsubscribe();
+    };
+  }, []);
 
   // The Ask connections are read once per visit. A profile or key saved later is
   // picked up by the service on the next call; the next visit shows it here.
@@ -990,6 +1012,7 @@ export function HighlightsView({
   const visibleCandidates = activeCandidates?.candidates.filter((candidate) => !rejected.includes(`${candidate.startSec}-${candidate.endSec}`)) ?? [];
   const selectionTarget = resolveModelTarget(connections ?? [], highlights.selectionModel);
   const titlingTarget = resolveModelTarget(connections ?? [], highlights.titlingModel);
+  const obsNotice = highlightsObsNotice(obs);
 
   function proposeSelection(): void {
     const bridge = api();
@@ -1039,6 +1062,12 @@ export function HighlightsView({
         <h2>Highlights</h2>
       </header>
       <p className="form-note">Point Highlights at a recording. It transcribes it, scans the audio, and offers the moments worth cutting. A model is optional.</p>
+
+      {obsNotice ? (
+        <div className="banner" role="status" data-testid="highlights-obs-notice">
+          <p>{obsNotice}</p>
+        </div>
+      ) : null}
 
       {autoOfferOpen ? (
         <div className="banner" role="status" data-testid="highlights-auto-prepare-offer">
