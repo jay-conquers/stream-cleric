@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 2 batch P2-4: redeems authoring (#532, PR #548 merged)
+
+- **PR #548 merged (84272c2).** Phase 2 batch P2-4 (umbrella #528). Issue #532 closed by the PR. CI all green after one rerun (an ubuntu failure on the merge-reconciled head was an intermittent — the only diff was the WIP reconciliation; the rerun passed).
+- **What shipped:** `redeem_create` (guarded/channel; title ≤45, cost 1–10,000,000 — the page's and Helix's own bounds; the result names the created row and says a new redeem has no image until the user adds one in the app, and its alert starts as none), `redeem_update` (guarded/channel; partial patch of title/cost/enabled), `redeem_set_enabled` (live, confirm) — all over `Runtime.createReward`/`updateReward`. Preflight and dispatch re-check: the snapshot's `canManage`/`scopeMissing` booleans (via a narrow desk seam that crosses nothing else) and the per-row `manageable` flag; refusals reuse the app's own sentences. No new IPC (count stays 214); `saveRedeem` (alert mappings) not wired.
+- **Cooldown/prompt gap (flagged for a decision):** the issue text names cooldown and prompt writes, but no write path for either exists anywhere in the app — the Helix create/update signatures take only title, cost, and is_enabled, and the Redeems page has no such controls. The batch built title/cost/enabled only and did not extend the platform layer. Adding cooldown/prompt is a separate platform-layer change if Jay wants it.
+- **Queue skip:** already shipped as `alert_skip` (verified end to end: MCP tool → desk → `Runtime.skipAlert()` → the redeem engine's queue); the batch pinned it with a desk-seam test and documented it. No second skip tool.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, $0.1727 session figure — Flash under the Dec 23 ladder. Finisher coordinator audited every diff line; no touch-ups needed. (The report's lint count of 136 was a stash-measurement artifact; the coordinator's clean re-run holds the 135 baseline.)
+- **Gates (coordinator re-run, final tree):** typecheck x2 clean; lint 0 errors / 135 warnings; suite 2,602/2,604 — only tests/rvc-helper.test.ts (machine python3 is 3.9) and tests/widget-registry.test.ts (waived flake), both verified pre-existing. Note: tests/settings-history.test.ts has an intermittent sentinel-vs-timestamp flaw (diagnosed by the main-branch watcher) — a test-only fix follows separately.
+- **Next:** P2-5 (#533) chat remainder + the D2 toggle + Jay's folded-in D3 opt-out toggle.
+
+---
+
 ## 2026-12-23 — Muse — MCP Phase 2 batch P2-3: bot config writes (#531, PR #545 merged)
 
 - **PR #545 merged (3028195).** Phase 2 batch P2-3 (umbrella #528). Issue #531 closed by the PR. CI green except the macOS job's single failure, which was the waived widget-registry browser timeout (2,585/2,586) — merged under the standing rule.
