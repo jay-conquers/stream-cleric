@@ -129,6 +129,8 @@ async function start(options: {
   read?: McpReadDesk;
   confirm?: McpConfirmer;
   grants?: Partial<McpGrants>;
+  /** The handler's clock, for a test that moves it. The real clock when left out. */
+  now?: () => number;
 } = {}): Promise<{ port: number; secret: string; store: McpStore; audit: McpAudit; id: string }> {
   const dir = tempDir("cleric-mcp-recheck-");
   const store = new McpStore(dir);
@@ -147,6 +149,7 @@ async function start(options: {
     version: "0.37.4",
     confirm: options.confirm,
     audit,
+    now: options.now,
   }));
   const port = await server.start(0);
   return { port, secret: created.secret, store, audit, id };
@@ -278,6 +281,48 @@ describe("mcp dispatch grant recheck", () => {
       confirm: "allowed",
     });
     expect(refusal?.summary).toContain("withdrawn before the call ran");
+  });
+
+  it("does not dispatch after Allow when the token expired while the dialog was open", async () => {
+    const moderate = vi.fn(async () => ({}));
+    // The handler's clock stands still until a confirm moves it past the token's expiry.
+    let clock = 1_700_000_000_000;
+    let passes = 0;
+    let dialogs = 0;
+    const confirm: McpConfirmer = async () => {
+      dialogs += 1;
+      clock += passes;
+      return "allow";
+    };
+    const started = await start({
+      read: desk({ moderate }),
+      confirm,
+      grants: { moderation: true },
+      now: () => clock,
+    });
+    await started.store.setExpiry(started.id, clock + 60_000);
+
+    // With the expiry still ahead the token runs its call like any other.
+    const working = await callTool(started.port, started.secret, "moderate_ban", { messageId: "msg-1" });
+    expect(clientText(working.body)).toContain("\"ok\":true");
+    expect(moderate).toHaveBeenCalledTimes(1);
+
+    // The expiry passes while the next dialog is open. Allow then refuses the call the way a revoked grant does, and nothing is dispatched.
+    passes = 120_000;
+    const reply = await callTool(started.port, started.secret, "moderate_ban", { messageId: "msg-1" });
+    expect(reply.status).toBe(200);
+    expect(clientText(reply.body)).toBe("Tool moderate_ban not found");
+    expect(moderate).toHaveBeenCalledTimes(1);
+    const refusal = started.audit.recent()[0];
+    expect(refusal).toMatchObject({ tool: "moderate_ban", result: "error", confirm: "allowed" });
+    expect(refusal?.summary).toContain("withdrawn before the call ran");
+
+    // Once the clock is past the expiry, a request with this secret is refused at the door and no dialog opens.
+    const refused = await callTool(started.port, started.secret, "moderate_ban", { messageId: "msg-1" });
+    expect(refused.status).toBe(401);
+    expect(refused.body).toEqual({});
+    expect(dialogs).toBe(2);
+    expect(moderate).toHaveBeenCalledTimes(1);
   });
 
   it("refuses a batch body with 400 and no desk calls, then still serves singles", async () => {

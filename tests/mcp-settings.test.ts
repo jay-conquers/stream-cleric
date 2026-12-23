@@ -5,7 +5,7 @@ import { act } from "react";
 
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { McpSettings } from "../src/renderer/components/McpSettings";
 import {
   MCP_ACT_WARNING,
@@ -48,7 +48,7 @@ describe("assistant token settings", () => {
       mcpGenerate: async (label: string) => {
         state = {
           enabled: state.enabled,
-          tokens: [...state.tokens, { id: "tok-1", label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null }],
+          tokens: [...state.tokens, { id: "tok-1", label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null }],
         };
         return { secret, state };
       },
@@ -116,7 +116,7 @@ describe("assistant token settings", () => {
       mcpGenerate: async (label: string) => {
         state = {
           enabled: state.enabled,
-          tokens: [{ id: "tok-1", label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null }],
+          tokens: [{ id: "tok-1", label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null }],
         };
         return { secret, state };
       },
@@ -182,7 +182,7 @@ describe("assistant token settings", () => {
   it("writes the opt-out and the category grant, and filters the audit list", async () => {
     let state: McpPublicState = {
       enabled: true,
-      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null }],
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null }],
     };
     const grants: unknown[] = [];
     const optOuts: unknown[] = [];
@@ -257,7 +257,7 @@ describe("assistant token settings", () => {
   it("filters the audit list by session, opens a row's full detail, and exports the audit", async () => {
     const state: McpPublicState = {
       enabled: true,
-      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null }],
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null }],
     };
     const sessionA = "11111111-1111-4111-8111-111111111111";
     const sessionB = "22222222-2222-4222-8222-222222222222";
@@ -400,7 +400,7 @@ describe("assistant token settings", () => {
   it("turns on the Ask grant without Act without asking or moderation", async () => {
     let state: McpPublicState = {
       enabled: true,
-      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null }],
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null }],
     };
     const grants: unknown[] = [];
     const optOuts: unknown[] = [];
@@ -492,7 +492,7 @@ describe("assistant surface demotion", () => {
   it("renders the block open when a token exists even though MCP is disabled", async () => {
     await mount({
       enabled: false,
-      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null }],
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null }],
     });
     expect(host?.querySelector("[data-testid='mcp-advanced']")).toBeNull();
     expect(host?.querySelector("#settings-mcp-enabled")).toBeTruthy();
@@ -506,6 +506,8 @@ describe("assistant token categories", () => {
   /** Every grant and opt-out change the screen wrote, in order. */
   const grants: { id: string; patch: unknown }[] = [];
   const optOuts: { id: string; patch: unknown }[] = [];
+  /** Every expiry change the screen wrote, in order. */
+  const expiries: { id: string; expiresAt: number | null }[] = [];
 
   afterEach(() => {
     act(() => root?.unmount());
@@ -514,6 +516,7 @@ describe("assistant token categories", () => {
     host = null;
     grants.splice(0);
     optOuts.splice(0);
+    expiries.splice(0);
     delete window.streamCleric;
   });
 
@@ -527,6 +530,7 @@ describe("assistant token categories", () => {
       grants: { ...defaultMcpGrants(), ...flags(on) },
       optOut: { ...defaultMcpOptOut(), ...flags(skip) },
       lastUsedAt: null,
+      expiresAt: null,
       ...over,
     };
   }
@@ -549,6 +553,11 @@ describe("assistant token categories", () => {
       mcpSetOptOut: async (id: string, patch: Partial<McpOptOut>) => {
         optOuts.push({ id, patch });
         state = { ...state, tokens: state.tokens.map((row) => (row.id === id ? { ...row, optOut: nextMcpOptOut(row.optOut, patch) } : row)) };
+        return state;
+      },
+      mcpSetExpiry: async (id: string, expiresAt: number | null) => {
+        expiries.push({ id, expiresAt });
+        state = { ...state, tokens: state.tokens.map((row) => (row.id === id ? { ...row, expiresAt } : row)) };
         return state;
       },
       mcpAudit: async () => [],
@@ -630,5 +639,183 @@ describe("assistant token categories", () => {
     const used = 1_700_000_000_000;
     await mount(token({ lastUsedAt: used }));
     expect(line()).toBe(`Created ${shown(1)} · Last used ${shown(used)}`);
+  });
+
+  it("says when a token expires on its date line, or that it has expired, and nothing at all with no expiry", async () => {
+    const shown = (at: number) => new Date(at).toLocaleString([], { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+    const line = () => host?.querySelector("[data-testid='settings-mcp-last-used-tok-1']")?.textContent;
+    const day = 24 * 60 * 60 * 1000;
+
+    const ahead = Date.now() + 30 * day;
+    await mount(token({ expiresAt: ahead }));
+    expect(line()).toBe(`Created ${shown(1)} · Never · Expires ${shown(ahead)}`);
+
+    await mount(token({ expiresAt: Date.now() - day }));
+    expect(line()).toBe(`Created ${shown(1)} · Never · Expired`);
+  });
+
+  it("offers Never and three durations on a token's row, and writes the choice as an expiry from now, or none at all", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    await mount(token());
+    const control = () => host?.querySelector<HTMLSelectElement>("#settings-mcp-expiry-tok-1");
+    const options = () => [...(control()?.querySelectorAll("option") ?? [])].map((option) => option.textContent);
+    const choose = (value: string) => act(async () => {
+      const select = control();
+      if (!select) return;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    // The four choices, and Never showing for a token that has no expiry.
+    expect(control()).toBeTruthy();
+    expect(options()).toEqual(["Never", "7 days", "30 days", "90 days"]);
+    expect(control()?.value).toBe("never");
+    expect(expiries).toEqual([]);
+
+    // Each duration is written as that long from now.
+    for (const [choice, days] of [["7", 7], ["30", 30], ["90", 90]] as const) {
+      const before = Date.now();
+      await choose(choice);
+      const written = expiries.at(-1);
+      expect(written?.id).toBe("tok-1");
+      expect(written?.expiresAt).toBeGreaterThanOrEqual(before + days * day);
+      expect(written?.expiresAt).toBeLessThanOrEqual(Date.now() + days * day);
+    }
+    expect(expiries).toHaveLength(3);
+
+    // Never takes the expiry off, and the row shows the token as it was written each time.
+    await choose("never");
+    expect(expiries.at(-1)).toEqual({ id: "tok-1", expiresAt: null });
+    expect(control()?.value).toBe("never");
+    expect(host?.querySelector("[data-testid='settings-mcp-last-used-tok-1']")?.textContent).not.toContain("Expires");
+  });
+
+  it("shows the window a token's time left fits, so the control reads the same after a reload", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const control = () => host?.querySelector<HTMLSelectElement>("#settings-mcp-expiry-tok-1")?.value;
+    await mount(token({ expiresAt: Date.now() + 3 * day }));
+    expect(control()).toBe("7");
+    await mount(token({ expiresAt: Date.now() + 20 * day }));
+    expect(control()).toBe("30");
+    await mount(token({ expiresAt: Date.now() + 89 * day }));
+    expect(control()).toBe("90");
+  });
+
+  it("shows a token that has already expired as expired, with every choice still there to repair it", async () => {
+    await mount(token({ expiresAt: Date.now() - 1_000 }));
+    const control = host?.querySelector<HTMLSelectElement>("#settings-mcp-expiry-tok-1");
+    const entries = [...(control?.querySelectorAll("option") ?? [])];
+    // The entry that says why the token no longer works is shown, and it is not a choice.
+    expect(control?.value).toBe("expired");
+    expect(entries.map((option) => option.textContent)).toEqual(["Never", "7 days", "30 days", "90 days", "Expired"]);
+    const expired = entries.find((option) => option.value === "expired");
+    expect(expired?.disabled).toBe(true);
+
+    // Either repair can still be picked: a new expiry from now, or Never.
+    for (const choice of ["7", "never"]) {
+      await act(async () => {
+        if (!control) return;
+        control.value = choice;
+        control.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    }
+    expect(expiries).toHaveLength(2);
+    expect(expiries[0]?.id).toBe("tok-1");
+    expect(expiries[0]?.expiresAt).toBeGreaterThan(Date.now());
+    expect(expiries[1]).toEqual({ id: "tok-1", expiresAt: null });
+    expect(host?.querySelector<HTMLSelectElement>("#settings-mcp-expiry-tok-1")?.value).toBe("never");
+  });
+
+  it("applies the create form's expiry to the new token right after Generate, which itself still takes only a label", async () => {
+    const secret = "shown-once-token-value";
+    const written: { id: string; expiresAt: number | null }[] = [];
+    let failing = false;
+    let state: McpPublicState = { enabled: false, tokens: [] };
+    // Like the real store, each generate appends one token with an id of its own.
+    let made = 0;
+    const generate = vi.fn(async (label: string) => {
+      made += 1;
+      const fresh: McpPublicToken = { id: `tok-new-${made}`, label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null };
+      state = { enabled: false, tokens: [...state.tokens, fresh] };
+      return { secret, state };
+    });
+    window.streamCleric = {
+      mcpState: async () => state,
+      mcpSetEnabled: async () => state,
+      mcpGenerate: generate,
+      mcpRevoke: async () => state,
+      mcpSetGrants: async () => state,
+      mcpSetOptOut: async () => state,
+      mcpSetExpiry: async (id: string, expiresAt: number | null) => {
+        if (failing) throw new Error("The expiry could not be saved.");
+        written.push({ id, expiresAt });
+        state = { ...state, tokens: state.tokens.map((row) => (row.id === id ? { ...row, expiresAt } : row)) };
+        return state;
+      },
+      mcpAudit: async () => [],
+      mcpAuditClear: async () => [],
+    } as unknown as StreamClericApi;
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(createElement(McpSettings, { overlayPort: 4777 }));
+    });
+
+    const form = () => host?.querySelector<HTMLSelectElement>("#settings-mcp-expiry-new");
+    const shown = () => host?.querySelector<HTMLInputElement>("[data-testid='settings-mcp-secret']")?.value;
+    const type = (text: string) => act(async () => {
+      const input = host?.querySelector<HTMLInputElement>("#settings-mcp-label");
+      if (!input) return;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const pick = (choice: string) => act(async () => {
+      const select = form();
+      if (!select) return;
+      select.value = choice;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const generateClick = () => act(async () => {
+      host?.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-generate']")?.click();
+    });
+    const day = 24 * 60 * 60 * 1000;
+
+    // The form offers the same four choices, and starts on Never.
+    expect([...(form()?.querySelectorAll("option") ?? [])].map((option) => option.textContent)).toEqual(["Never", "7 days", "30 days", "90 days"]);
+    expect(form()?.value).toBe("never");
+
+    // With Never chosen, Generate makes the token and writes nothing more. Generate is handed the label and nothing else.
+    await type("Cursor");
+    await generateClick();
+    expect(generate.mock.calls).toEqual([["Cursor"]]);
+    expect(written).toEqual([]);
+    expect(shown()).toBe(secret);
+
+    // A duration is applied to the new token right after it exists, and the form goes back to Never for the next token.
+    await type("Cursor");
+    await pick("30");
+    const before = Date.now();
+    await generateClick();
+    expect(generate.mock.calls).toEqual([["Cursor"], ["Cursor"]]);
+    expect(written).toHaveLength(1);
+    expect(written[0]?.id).toBe("tok-new-2");
+    expect(written[0]?.expiresAt).toBeGreaterThanOrEqual(before + 30 * day);
+    expect(written[0]?.expiresAt).toBeLessThanOrEqual(Date.now() + 30 * day);
+    expect(form()?.value).toBe("never");
+    expect(shown()).toBe(secret);
+    expect(host?.querySelector("[data-testid='settings-mcp-last-used-tok-new-2']")?.textContent).toContain("Expires ");
+
+    // The secret is shown this one time whatever happens after, so it still shows when the expiry could not be written.
+    await act(async () => {
+      host?.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-done']")?.click();
+    });
+    await type("Cursor");
+    await pick("7");
+    failing = true;
+    await generateClick();
+    expect(shown()).toBe(secret);
+    expect(host?.textContent).toContain("The expiry could not be saved.");
   });
 });

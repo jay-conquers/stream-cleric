@@ -109,6 +109,37 @@ describe("GET /api/chat/recent token gate", () => {
     expect(valid.status).toBe(200);
   });
 
+  it("answers the same 401 for an expired token, and does not count the refusal as a use", async () => {
+    const { service, port } = await startWithService([message(1)]);
+    const created = await service.generate("Cursor");
+    const id = created.state.tokens[0]?.id ?? "";
+
+    // With an expiry still ahead the token is accepted, and the request is a use.
+    const until = Date.now() + 60_000;
+    expect((await service.setExpiry(id, until)).tokens[0]?.expiresAt).toBe(until);
+    expect((await recent(port, created.secret)).status).toBe(200);
+    const usedAt = service.state().tokens[0]?.lastUsedAt;
+    expect(usedAt).not.toBeNull();
+
+    // An expired token is refused like a missing one, and the refusal is not a use.
+    await service.setExpiry(id, Date.now() - 1);
+    const missing = await recent(port);
+    const expired = await recent(port, created.secret);
+    for (const res of [missing, expired]) {
+      expect(res.status).toBe(401);
+      expect(res.body).toEqual({ error: "Unauthorized" });
+    }
+    expect(expired.text).toBe(missing.text);
+    expect(service.state().tokens[0]?.lastUsedAt).toBe(usedAt);
+
+    // The token also expires by the clock passing its expiry, with nothing written after it.
+    await service.setExpiry(id, Date.now() + 200);
+    expect((await recent(port, created.secret)).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await recent(port, created.secret)).status).toBe(401);
+    expect(service.state().tokens[0]?.lastUsedAt).not.toBeNull();
+  });
+
   it("answers 200 with the redacted shape for a valid token while the MCP switch is off", async () => {
     const { service, port } = await startWithService([message(1)]);
     expect(service.state().enabled).toBe(false);

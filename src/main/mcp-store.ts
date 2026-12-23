@@ -92,6 +92,23 @@ export class McpStore {
     return this.state();
   }
 
+  /**
+   * Set when this token stops working, in ms since the epoch, or take the
+   * expiry off with null. Like the other setters it writes at once and it
+   * answers for a token that is not there the way they do. A time that is
+   * not a finite positive number is refused, so nothing here ever writes one.
+   */
+  async setExpiry(id: string, expiresAt: number | null): Promise<McpPublicState> {
+    if (!this.data.tokens.some((token) => token.id === id)) throw new Error("That token is already revoked.");
+    if (expiresAt !== null && !isExpiryTime(expiresAt)) throw new Error(EXPIRY_MESSAGE);
+    this.data = {
+      ...this.data,
+      tokens: this.data.tokens.map((token) => (token.id === id ? withExpiry(token, expiresAt) : token)),
+    };
+    await this.persist();
+    return this.state();
+  }
+
   async revoke(id: string): Promise<McpPublicState> {
     const next = this.data.tokens.filter((token) => token.id !== id);
     if (next.length === this.data.tokens.length) throw new Error("That token is already revoked.");
@@ -181,6 +198,21 @@ export function tokenAccepted(presented: string, tokens: readonly { digest: stri
   return matchingToken(presented, tokens) !== null;
 }
 
+/**
+ * Whether a record has stopped working at `now`, in ms since the epoch. A
+ * record with no expiry never expires. One with an expiry is expired from
+ * that moment on, and an expiry that is not a finite positive time is
+ * expired already, so a record that reached memory without going through
+ * the load is refused as well. Every door asks this one question: the MCP
+ * route when a request arrives, its re-check before a write runs, and the
+ * gate on the recent-chat route.
+ */
+export function tokenExpired(token: Pick<McpTokenRecord, "expiresAt">, now: number): boolean {
+  const at = token.expiresAt;
+  if (at === undefined) return false;
+  return !isExpiryTime(at) || at <= now;
+}
+
 export function digestSecret(secret: string): string {
   return createHash("sha256").update(secret).digest("hex");
 }
@@ -222,8 +254,36 @@ function readToken(input: unknown): McpTokenRecord[] {
     optOut: optOutOf(row.optOut),
     // A finite positive time is kept and anything else is never used, which is what a row written before the field existed is.
     ...(typeof row.lastUsedAt === "number" && Number.isFinite(row.lastUsedAt) && row.lastUsedAt > 0 ? { lastUsedAt: row.lastUsedAt } : {}),
+    ...expiryOf(row),
   }];
 }
+
+/** The record with this expiry. null takes the field off, which is the state of a row that never had one. */
+function withExpiry(token: McpTokenRecord, expiresAt: number | null): McpTokenRecord {
+  const next: McpTokenRecord = { ...token };
+  delete next.expiresAt;
+  return expiresAt === null ? next : { ...next, expiresAt };
+}
+
+/**
+ * The expiry a stored row loads with. No key is no expiry, and that token
+ * never expires. A key holding a finite positive time is kept. A key that is
+ * there with anything else loads as a time in the past: the record, its
+ * label, and its grants are kept and the person can repair it in Settings,
+ * but the token reads as expired. It is never read as no expiry, which would
+ * extend the token, and the record is never dropped, which would revoke it.
+ */
+function expiryOf(row: Record<string, unknown>): { expiresAt?: number } {
+  if (!("expiresAt" in row)) return {};
+  return { expiresAt: isExpiryTime(row.expiresAt) ? row.expiresAt : 1 };
+}
+
+/** A time the file can keep as an expiry: a finite number after the epoch. */
+function isExpiryTime(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+const EXPIRY_MESSAGE = "Choose Never, 7 days, 30 days, or 90 days for this token's expiry.";
 
 /** A stored flags row, or an empty one when the file has nothing there. */
 function flagRow(input: unknown): Record<string, unknown> {

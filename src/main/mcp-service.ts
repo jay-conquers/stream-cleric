@@ -4,7 +4,7 @@ import type { AskBoard } from "./ask-board";
 import type { Logger } from "./logger";
 import { McpAudit } from "./mcp-audit";
 import { bearer, createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "./mcp-server";
-import { matchingToken, McpStore } from "./mcp-store";
+import { matchingToken, McpStore, tokenExpired } from "./mcp-store";
 import type { OverlayServer } from "./server";
 
 /**
@@ -43,7 +43,8 @@ export class McpService {
     // /api/chat/recent authenticates the same secret against the same records, so it is a use too.
     options.server.setChatRecentGuard((req) => {
       const matched = matchingToken(bearer(req.headers.authorization ?? ""), this.store.records());
-      if (!matched) return false;
+      // An expired token is refused like a missing, wrong, or revoked one, and it is not a use.
+      if (!matched || tokenExpired(matched, Date.now())) return false;
       void this.store.markUsed(matched.id, Date.now());
       return true;
     });
@@ -78,6 +79,10 @@ export class McpService {
 
   setOptOut(id: string, patch: Partial<McpOptOut>): Promise<McpPublicState> {
     return this.store.setOptOut(id, patch);
+  }
+
+  setExpiry(id: string, expiresAt: number | null): Promise<McpPublicState> {
+    return this.store.setExpiry(id, expiresAt);
   }
 
   auditRecent(): McpAuditView[] {

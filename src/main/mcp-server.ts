@@ -68,7 +68,7 @@ import type { Logger } from "./logger";
 import { McpAudit, type McpAuditConfirm, type McpAuditDetail, type McpAuditRecord } from "./mcp-audit";
 import { AskSessions } from "./mcp-sessions";
 import { McpGuardLock, McpRateLimit } from "./mcp-limit";
-import { matchingToken } from "./mcp-store";
+import { matchingToken, tokenExpired } from "./mcp-store";
 import type { OverlayServer } from "./server";
 
 const MCP_PATH = "/mcp";
@@ -168,7 +168,7 @@ interface McpRequestContext {
   confirmMs: number;
   /** The audit session id every record made for this request carries. */
   session: string;
-  /** Re-resolves this request's token from the live store by token id. Null once the token is revoked. */
+  /** Re-resolves this request's token from the live store by token id. Null once the token is revoked, and null once it has expired since the request arrived. */
   refreshToken: () => McpTokenRecord | null;
 }
 
@@ -235,7 +235,8 @@ const NOT_RECORDING = "Not recording, so there is no session to mark.";
 
 /**
  * Loopback handler. It does not call listen.
- * A missing token and a wrong token answer 401 with the same empty JSON body.
+ * A missing token, a wrong token, and an expired one answer 401 with the same
+ * empty JSON body.
  * Tokens without the Ask grant stay stateless. A token with the Ask grant can
  * open a session; its GET is the question stream. Tool calls with no session id
  * still run. Live and guarded calls wait on the confirmer, for as long as that
@@ -243,7 +244,7 @@ const NOT_RECORDING = "Not recording, so there is no session to mark.";
  */
 export function createMcpRouteHandler(options: {
   desk: McpReadDesk;
-  tokens: () => readonly { digest: string; id?: string; label?: string; grants?: McpGrants; optOut?: McpOptOut }[];
+  tokens: () => readonly { digest: string; id?: string; label?: string; grants?: McpGrants; optOut?: McpOptOut; expiresAt?: number }[];
   log: Logger;
   version: string;
   confirm?: McpConfirmer;
@@ -254,8 +255,8 @@ export function createMcpRouteHandler(options: {
   /**
    * Told that a presented secret matched a record, with that record's id and
    * the handler's clock. It runs once per authenticated request and never for
-   * a missing, wrong, or revoked secret. A matched row without an id is not
-   * reported: it has no record to mark.
+   * a missing, wrong, revoked, or expired secret. A matched row without an id
+   * is not reported: it has no record to mark.
    */
   markUsed?: (id: string, now: number) => void;
 }): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
@@ -288,16 +289,19 @@ export function createMcpRouteHandler(options: {
     if (req.url) req.url = stripTokenQuery(req.url);
     const presented = bearer(headerString(req.headers.authorization));
     delete req.headers.authorization;
+    const now = (options.now ?? Date.now)();
     const matched = matchingToken(presented, options.tokens());
     const token = tokenRecord(matched);
-    if (!token) {
+    // An expired token goes the way of one that is missing, wrong, or revoked:
+    // the same answer, the same log line, no audit record, and no use to mark.
+    if (!token || tokenExpired(token, now)) {
       refused += 1;
       options.log.warn("mcp auth refused", { refused });
       sendJson(res, 401, {});
       return;
     }
     // Authenticated, so the token was used. A list of bare digests has no record to mark.
-    if (matched?.id) options.markUsed?.(matched.id, (options.now ?? Date.now)());
+    if (matched?.id) options.markUsed?.(matched.id, now);
     const method = (req.method ?? "GET").toUpperCase();
     if (method === "DELETE" && !(token.grants.ask && headerString(req.headers["mcp-session-id"]))) {
       sendJson(res, 200, {});
@@ -366,8 +370,12 @@ export function createMcpRouteHandler(options: {
       sendToolError(res, call.id, planned.message);
       return;
     }
-    const refreshToken = (): McpTokenRecord | null =>
-      tokenRecord(options.tokens().find((row) => (row.id || row.digest) === token.id) ?? null);
+    // Re-resolves this request's token from the live store by token id. Null once
+    // the token is revoked, and null once it has expired since this request arrived.
+    const refreshToken = (): McpTokenRecord | null => {
+      const fresh = tokenRecord(options.tokens().find((row) => (row.id || row.digest) === token.id) ?? null);
+      return fresh && !tokenExpired(fresh, (options.now ?? Date.now)()) ? fresh : null;
+    };
     const context: McpRequestContext = { token, confirm, audit, guard, confirmMs, session, refreshToken };
     await requestContext.run(context, async () => {
       if (token.grants.ask && sessions.wants(req, parsed)) {
@@ -1096,7 +1104,7 @@ function rpcCall(body: unknown): { id: number | string | null; method: string; n
   return { id, method: row.method, name, args: params?.arguments ?? {} };
 }
 
-function tokenRecord(token: { digest: string; id?: string; label?: string; grants?: McpGrants; optOut?: McpOptOut } | null): McpTokenRecord | null {
+function tokenRecord(token: { digest: string; id?: string; label?: string; grants?: McpGrants; optOut?: McpOptOut; expiresAt?: number } | null): McpTokenRecord | null {
   if (!token) return null;
   return {
     id: token.id || token.digest,
@@ -1105,6 +1113,7 @@ function tokenRecord(token: { digest: string; id?: string; label?: string; grant
     createdAt: 0,
     grants: token.grants ?? defaultMcpGrants(),
     optOut: token.optOut ?? defaultMcpOptOut(),
+    ...(token.expiresAt === undefined ? {} : { expiresAt: token.expiresAt }),
   };
 }
 

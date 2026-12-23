@@ -3,8 +3,11 @@ import http from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Logger } from "../src/shared/logger";
 import { expectPrivateMode } from "./expect-mode";
+import { McpAudit } from "../src/main/mcp-audit";
 import { createMcpRouteHandler, syncMcpRoute, type McpReadDesk } from "../src/main/mcp-server";
-import { McpStore, digestSecret, tokenAccepted } from "../src/main/mcp-store";
+import { McpStore, digestSecret, tokenAccepted, tokenExpired } from "../src/main/mcp-store";
+import { registerMcpIpc } from "../src/main/ipc/mcp";
+import type { WindowIpc } from "../src/main/ipc/types";
 import { OverlayServer } from "../src/main/server";
 import { flushDurableWrites, setDurablePerformer, writeAtomically } from "../src/shared/durable-write";
 import { redactActions, redactBot, redactCategorySearch, redactLiveValues, redactPolls, redactStreamInfo, redactTts, GUARDED_TOOL_NAMES } from "../src/shared/mcp-tools";
@@ -171,6 +174,41 @@ describe("mcp tokens", () => {
     // The public state never carries the digest either.
     expect(JSON.stringify(granted)).not.toContain(digestSecret(created.secret));
     expect(JSON.stringify(granted)).not.toContain("digest");
+  });
+
+  it("sets an expiry and takes it off again, and refuses a token that is not there or a time the file could not keep", async () => {
+    const dir = tempDir("cleric-mcp-expiry-");
+    const store = new McpStore(dir);
+    const created = await store.create("Cursor");
+    const id = created.state.tokens[0]?.id ?? "";
+    // A new token has no expiry, in what Settings sees and on the record.
+    expect(created.state.tokens[0]?.expiresAt).toBeNull();
+    expect("expiresAt" in (store.records()[0] ?? {})).toBe(false);
+
+    const until = 4_102_444_800_000;
+    const set = await store.setExpiry(id, until);
+    expect(set.tokens[0]?.expiresAt).toBe(until);
+    expect(store.records()[0]?.expiresAt).toBe(until);
+    const onDisk = JSON.parse(fs.readFileSync(store.file, "utf8")) as { version: number; tokens: { expiresAt?: unknown }[] };
+    expect(onDisk.version).toBe(1);
+    expect(onDisk.tokens[0]?.expiresAt).toBe(until);
+
+    // Never takes the field off. The file has no key again, which is the state of a token that never had one.
+    const cleared = await store.setExpiry(id, null);
+    expect(cleared.tokens[0]?.expiresAt).toBeNull();
+    expect("expiresAt" in (store.records()[0] ?? {})).toBe(false);
+    const after = JSON.parse(fs.readFileSync(store.file, "utf8")) as { tokens: Record<string, unknown>[] };
+    expect("expiresAt" in (after.tokens[0] ?? {})).toBe(false);
+    expect(new McpStore(dir).state()).toEqual(cleared);
+
+    await expect(store.setExpiry("tok-missing", until)).rejects.toThrow("That token is already revoked.");
+    // A time the file could not keep is refused, and it changes nothing.
+    await store.setExpiry(id, until);
+    for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(store.setExpiry(id, bad)).rejects.toThrow("Choose Never, 7 days, 30 days, or 90 days for this token's expiry.");
+    }
+    expect(store.state().tokens[0]?.expiresAt).toBe(until);
+    expect(JSON.stringify(store.state())).not.toContain(created.secret);
   });
 });
 
@@ -354,6 +392,7 @@ describe("mcp token file load", () => {
       grants: OLD_GRANTS,
       optOut: OLD_OPT_OUT,
       lastUsedAt: null,
+      expiresAt: null,
     };
     expect(store.state()).toEqual({ enabled: true, tokens: [loaded] });
     // The secret still matches the digest the old file carries.
@@ -400,6 +439,57 @@ describe("mcp token file load", () => {
     write({ ask: "true", moderation: true }, { actWithoutAsking: 1, moderation: true });
     expect(load()?.grants).toEqual({ ...eachCategory(false), moderation: true, ask: false });
     expect(load()?.optOut).toEqual({ actWithoutAsking: false, ...eachCategory(false), moderation: true });
+  });
+
+  it("keeps a valid expiry, reads a key with any other value as a time already past, and leaves an absent key absent", async () => {
+    const dir = tempDir("cleric-mcp-expiry-load-");
+    const later = 4_102_444_800_000;
+    const values: [unknown, number | null][] = [
+      [later, later],
+      [1_700_000_000_500.5, 1_700_000_000_500.5],
+      // A key that is there with anything but a finite positive number. NaN and Infinity reach a JSON file as null, so null stands for them too.
+      ["4102444800000", 1],
+      [0, 1],
+      [-5, 1],
+      [null, 1],
+      [true, 1],
+      [{}, 1],
+      [[], 1],
+    ];
+    const rows = values.map(([value], index) => oldTokenRow({ id: `tok-exp-${index}`, digest: digestSecret(`exp-${index}`), expiresAt: value }));
+    // One row written before the field existed.
+    rows.push(oldTokenRow({ id: "tok-exp-absent", digest: digestSecret("exp-absent") }));
+    writeJson(dir, "mcp.json", { version: 1, enabled: true, tokens: rows });
+    const store = new McpStore(dir);
+    const kept = values.map(([, expected]) => expected);
+
+    // Settings sees each kept time, and the time in the past that an unusable key loads as. Never is null.
+    expect(store.state().tokens.map((token) => token.expiresAt)).toEqual([...kept, null]);
+    // A kept time is on the record. The absent key is not on the record at all, which never expires.
+    expect(store.records().map((record) => "expiresAt" in record)).toEqual([...kept.map((time) => time !== null), false]);
+    // Every record is still a token: the id, the label, the grants, the opt-out, and the digest are as the file wrote them.
+    for (const [index, record] of store.records().entries()) {
+      const secret = index < values.length ? `exp-${index}` : "exp-absent";
+      expect(record).toMatchObject({ id: rows[index]?.id, label: "Cursor", grants: OLD_GRANTS, optOut: OLD_OPT_OUT });
+      expect(tokenAccepted(secret, store.records())).toBe(true);
+    }
+    // An unusable value is expired on any clock after the epoch. A kept time is expired from that time on, and no expiry never is.
+    const expectedAt = (at: number) => [...values.map(([, time]) => time !== null && time <= at), false];
+    const now = 1_700_000_000_000;
+    expect(store.records().map((record) => tokenExpired(record, now))).toEqual(expectedAt(now));
+    expect(store.records().map((record) => tokenExpired(record, later))).toEqual(expectedAt(later));
+
+    // A save changes none of that. The past time is written as it loaded and loads the same way again, so the token is still expired, and the absent key is still absent.
+    await store.setGrants("tok-exp-0", { speech: true });
+    const saved = JSON.parse(fs.readFileSync(store.file, "utf8")) as { version: number; tokens: Record<string, unknown>[] };
+    expect(saved.version).toBe(1);
+    expect(saved.tokens.map((token) => token.expiresAt)).toEqual([...kept.slice(0, 2), ...values.slice(2).map(() => 1), undefined]);
+    expect("expiresAt" in (saved.tokens[values.length] ?? {})).toBe(false);
+    const reloaded = new McpStore(dir);
+    expect(reloaded.state().tokens.map((token) => token.expiresAt)).toEqual(store.state().tokens.map((token) => token.expiresAt));
+    expect(reloaded.records().map((record) => tokenExpired(record, now))).toEqual(expectedAt(now));
+    expect(tokenAccepted("exp-0", reloaded.records())).toBe(true);
+    expect(tokenAccepted("exp-absent", reloaded.records())).toBe(true);
   });
 });
 
@@ -611,6 +701,53 @@ describe("mcp route", () => {
     expect(lines).not.toContain(SECRET_B);
     expect(lines).not.toContain(digestSecret(created.secret));
     expect(lines).toContain("mcp auth refused");
+  });
+
+  it("answers an expired token with the same 401 as a missing one, on the handler's clock, and never marks it used", async () => {
+    let clock = 1_700_000_000_000;
+    const dir = tempDir("cleric-mcp-expired-");
+    const store = new McpStore(dir);
+    const created = await store.create("Cursor");
+    const id = created.state.tokens[0]?.id ?? "";
+    const audit = new McpAudit(dir);
+    const log = new Logger(null);
+    const server = new OverlayServer(() => [], log);
+    servers.push(server);
+    const used: { id: string; at: number }[] = [];
+    syncMcpRoute(server, true, createMcpRouteHandler({
+      desk: desk(),
+      tokens: () => store.records(),
+      log,
+      version: "0.19.1",
+      audit,
+      markUsed: (tokenId, at) => used.push({ id: tokenId, at }),
+      now: () => clock,
+    }));
+    const port = await server.start(0);
+    const refusals = () => log.lines.filter((line) => line.includes("mcp auth refused"));
+
+    // An expiry still ahead on the handler's clock leaves the token working, and the request is a use.
+    await store.setExpiry(id, clock + 1_000);
+    expect((await rpc(port, created.secret, "tools/list")).status).toBe(200);
+    expect(used).toEqual([{ id, at: 1_700_000_000_000 }]);
+
+    // The clock reaches the expiry. From that moment on the token is refused.
+    clock += 1_000;
+    const missing = await raw(port, { headers: mcpHeaders(), body: "{}" });
+    const expired = await raw(port, { headers: mcpHeaders(created.secret), body: "{}" });
+    expect(missing.status).toBe(401);
+    expect(expired.status).toBe(401);
+    expect(expired.body).toBe(missing.body);
+    expect(expired.body).toBe("{}");
+
+    // The refusal is not a use and leaves no audit record, and the log line is the one a missing token gets: the same text, with only the count ahead by one.
+    expect(used).toEqual([{ id, at: 1_700_000_000_000 }]);
+    expect(audit.recent()).toEqual([]);
+    expect(refusals()).toHaveLength(2);
+    const shape = (line: string) => line.replace(/^\S+ /, "").replace(/\{"refused":\d+\}$/, "");
+    expect(shape(refusals()[1] ?? "")).toBe(shape(refusals()[0] ?? ""));
+    expect(log.lines.join("\n")).not.toContain("Cursor");
+    expect(log.lines.join("\n")).not.toContain(created.secret);
   });
 
   it("lists read, local, and live tools and redacts live values, actions, and speech", async () => {
@@ -908,5 +1045,36 @@ describe("mcp redaction", () => {
     expect(state.history[0]?.question).toBe("Old question");
     expect(state.history[0]?.options).toEqual(["Yes", ""]);
     expect(state.announceNote).not.toContain("https://evil.example");
+  });
+});
+
+describe("mcp expiry channel", () => {
+  it("takes null or a finite positive time to the runtime, and refuses anything else before the runtime is reached", async () => {
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>();
+    const setExpiry = vi.fn(async (_id: string, _expiresAt: number | null) => ({ enabled: false, tokens: [] }));
+    registerMcpIpc({
+      ipc: {
+        handle: (channel: string, fn: (event: unknown, ...args: unknown[]) => Promise<unknown>) => {
+          handlers.set(channel, fn);
+        },
+        on: () => undefined,
+      },
+      runtime: { mcpSetExpiry: setExpiry },
+    } as unknown as WindowIpc);
+    const handler = handlers.get("app:mcp-expiry");
+    if (!handler) throw new Error("handler missing");
+
+    const until = 4_102_444_800_000;
+    await handler({}, "tok-1", until);
+    await handler({}, "tok-1", null);
+    expect(setExpiry.mock.calls).toEqual([["tok-1", until], ["tok-1", null]]);
+
+    for (const id of ["", "  ", 7, null, undefined, {}]) {
+      await expect(handler({}, id, until)).rejects.toThrow("That token is already revoked.");
+    }
+    for (const value of [undefined, "4102444800000", 0, -1, Number.NaN, Number.POSITIVE_INFINITY, true, {}, []]) {
+      await expect(handler({}, "tok-1", value)).rejects.toThrow("Choose Never, 7 days, 30 days, or 90 days for this token's expiry.");
+    }
+    expect(setExpiry).toHaveBeenCalledTimes(2);
   });
 });

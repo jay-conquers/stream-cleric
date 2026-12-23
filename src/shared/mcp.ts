@@ -99,6 +99,12 @@ export interface McpTokenRecord {
    * field existed loads.
    */
   lastUsedAt?: number;
+  /**
+   * When this token stops working, in ms since the epoch. Absent until the
+   * person sets one in Settings, which is also how a row written before this
+   * field existed loads: a token with no expiry never expires.
+   */
+  expiresAt?: number;
 }
 
 export interface McpFile {
@@ -147,6 +153,8 @@ export interface McpPublicToken {
   optOut: McpOptOut;
   /** When a request last authenticated with this token, in ms. null until the first use. */
   lastUsedAt: number | null;
+  /** When this token stops working, in ms. null until the person sets one in Settings. */
+  expiresAt: number | null;
 }
 
 export interface McpPublicState {
@@ -215,6 +223,7 @@ export function publishMcpState(file: McpFile): McpPublicState {
       grants: { ...token.grants },
       optOut: { ...token.optOut },
       lastUsedAt: token.lastUsedAt ?? null,
+      expiresAt: token.expiresAt ?? null,
     })),
   };
 }
