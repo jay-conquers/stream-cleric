@@ -2,13 +2,32 @@ import { describe, expect, it } from "vitest";
 import { ruleForTrigger } from "../src/main/actions/trigger";
 import { McpRateLimit } from "../src/main/mcp-limit";
 import {
+  categoryGranted,
+  categorySkipped,
   confirmSentence,
   confirmationSkipped,
   planMcpCall,
+  toolCategory,
   toolGranted,
   visibleToolNames,
 } from "../src/shared/mcp-policy";
-import { defaultMcpGrants, defaultMcpOptOut } from "../src/shared/mcp";
+import { MCP_CATEGORIES, defaultMcpGrants, defaultMcpOptOut, type McpCategoryKey, type McpGrants, type McpOptOut } from "../src/shared/mcp";
+import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, READ_TOOL_NAMES } from "../src/shared/mcp-tools";
+
+/** Every guarded tool that has shipped in one category. */
+function guardedIn(category: McpCategoryKey): string[] {
+  return GUARDED_TOOL_NAMES.filter((name) => toolCategory(name) === category);
+}
+
+/** Every category key set to one value. */
+function eachCategory(value: boolean): Record<McpCategoryKey, boolean> {
+  return Object.fromEntries(MCP_CATEGORIES.map(({ key }) => [key, value])) as Record<McpCategoryKey, boolean>;
+}
+
+/** One category turned on, or off, over the default flags. */
+function onlyCategory<F extends object>(flags: F, key: McpCategoryKey, value: boolean): F & Record<McpCategoryKey, boolean> {
+  return { ...flags, [key]: value } as F & Record<McpCategoryKey, boolean>;
+}
 
 describe("mcp call policy", () => {
   it("names the assistant, the person, and the timeout", () => {
@@ -185,6 +204,94 @@ describe("mcp call policy", () => {
     expect(confirmationSkipped({ ...defaultMcpOptOut(), actWithoutAsking: true }, "chat_send")).toBe(true);
     expect(confirmationSkipped({ ...defaultMcpOptOut(), actWithoutAsking: true }, "stream_update")).toBe(true);
     expect(confirmationSkipped(defaultMcpOptOut(), "tts_skip")).toBe(false);
+  });
+
+  it.each(MCP_CATEGORIES.map(({ key }) => key))("skips confirmation for the %s tools, and only those, when only that opt-out is on", (key) => {
+    const optOut = onlyCategory(defaultMcpOptOut(), key, true);
+    // Guarded tools: skipped exactly when they are in this category. Read, local, live, and Ask tools never are.
+    for (const name of GUARDED_TOOL_NAMES) expect(confirmationSkipped(optOut, name)).toBe(toolCategory(name) === key);
+    for (const name of [...READ_TOOL_NAMES, ...LOCAL_TOOL_NAMES, ...LIVE_TOOL_NAMES, ...ASK_TOOL_NAMES]) {
+      expect(confirmationSkipped(optOut, name)).toBe(false);
+    }
+    // The same opt-out with Act without asking on skips every guarded tool and every live one, and nothing else.
+    const all = { ...optOut, actWithoutAsking: true };
+    for (const name of [...GUARDED_TOOL_NAMES, ...LIVE_TOOL_NAMES]) expect(confirmationSkipped(all, name)).toBe(true);
+    for (const name of [...READ_TOOL_NAMES, ...LOCAL_TOOL_NAMES, ...ASK_TOOL_NAMES]) expect(confirmationSkipped(all, name)).toBe(false);
+  });
+
+  it.each(MCP_CATEGORIES.map(({ key }) => key))("answers the %s grant and the %s opt-out for that category alone, and for no other", (key) => {
+    // These two lookups are what a tool in any category is read through. No tool has shipped in the six new
+    // categories yet, so this is where a tool filed under one of them is covered: with its category, these answer
+    // for it exactly as they answer for moderation, channel, and deletes.
+    const grants = onlyCategory(defaultMcpGrants(), key, true);
+    const optOut = onlyCategory(defaultMcpOptOut(), key, true);
+    for (const { key: other } of MCP_CATEGORIES) {
+      expect(categoryGranted(grants, other)).toBe(other === key);
+      expect(categorySkipped(optOut, other)).toBe(other === key);
+    }
+    // Nothing on: nothing granted, nothing skipped.
+    for (const { key: other } of MCP_CATEGORIES) {
+      expect(categoryGranted(defaultMcpGrants(), other)).toBe(false);
+      expect(categorySkipped(defaultMcpOptOut(), other)).toBe(false);
+    }
+    // Act without asking covers every category for confirmation. It is an opt-out, not a grant.
+    const act = { ...defaultMcpOptOut(), actWithoutAsking: true };
+    for (const { key: other } of MCP_CATEGORIES) {
+      expect(categorySkipped(act, other)).toBe(true);
+      expect(categoryGranted(defaultMcpGrants(), other)).toBe(false);
+    }
+  });
+
+  it("places every guarded tool in exactly one of the nine categories, and the three existing ones where they were", () => {
+    const placed = MCP_CATEGORIES.flatMap(({ key }) => guardedIn(key));
+    expect(placed).toEqual([...GUARDED_TOOL_NAMES]);
+    for (const name of GUARDED_TOOL_NAMES) expect(MCP_CATEGORIES.map(({ key }) => key)).toContain(toolCategory(name));
+    expect(MCP_CATEGORIES.map(({ key }) => [key, guardedIn(key)])).toEqual([
+      ["moderation", ["moderate_delete", "moderate_timeout", "moderate_ban", "moderate_unban"]],
+      ["channel", ["stream_update"]],
+      ["deletes", ["redeem_delete", "command_delete", "timer_delete"]],
+      // No tool has shipped in these yet. A tool filed under one of them is covered by the two tests above with no change here.
+      ["speech", []],
+      ["highlights", []],
+      ["overlays", []],
+      ["botconfig", []],
+      ["settings", []],
+      ["safety", []],
+    ]);
+  });
+
+  it.each(MCP_CATEGORIES.map(({ key }) => key))("reveals exactly the %s tools, and only through the %s grant", (key) => {
+    const grants = onlyCategory(defaultMcpGrants(), key, true);
+    const mine = guardedIn(key);
+    // The list is the always-visible tools plus this category's, in the order the tool list names them.
+    expect(visibleToolNames(grants)).toEqual([...READ_TOOL_NAMES, ...LOCAL_TOOL_NAMES, ...LIVE_TOOL_NAMES, ...mine]);
+    for (const name of GUARDED_TOOL_NAMES) expect(toolGranted(grants, name)).toBe(mine.includes(name));
+    // Every other category's grant leaves this category's tools hidden, and reveals nothing of its own beyond the base list.
+    for (const other of MCP_CATEGORIES) {
+      if (other.key === key) continue;
+      const theirs = onlyCategory(defaultMcpGrants(), other.key, true);
+      for (const name of mine) {
+        expect(visibleToolNames(theirs)).not.toContain(name);
+        expect(toolGranted(theirs, name)).toBe(false);
+      }
+    }
+    // The grant does not touch Ask, and Ask does not reveal a guarded tool.
+    expect(toolGranted(grants, "ask_pending")).toBe(false);
+    expect(visibleToolNames({ ...grants, ask: true })).toEqual([...READ_TOOL_NAMES, ...LOCAL_TOOL_NAMES, ...LIVE_TOOL_NAMES, ...mine, ...ASK_TOOL_NAMES]);
+  });
+
+  it("grants nothing to a tool that is not in the guarded list, however many categories are on", () => {
+    const everything: McpGrants = { ...defaultMcpGrants(), ...eachCategory(true) };
+    const everyOptOut: McpOptOut = { ...defaultMcpOptOut(), ...eachCategory(true) };
+    // A name that is not in the guarded list is not a tool: no category reveals it and no opt-out covers it.
+    for (const name of ["unshipped_tool", "made_up_speech_tool", "Moderate_ban", ""]) {
+      expect(toolCategory(name)).toBeNull();
+      expect(toolGranted(everything, name)).toBe(false);
+      expect(confirmationSkipped(everyOptOut, name)).toBe(false);
+      expect(visibleToolNames(everything)).not.toContain(name);
+    }
+    // With every category on, the list is the whole guarded list.
+    expect(visibleToolNames(everything)).toEqual([...READ_TOOL_NAMES, ...LOCAL_TOOL_NAMES, ...LIVE_TOOL_NAMES, ...GUARDED_TOOL_NAMES]);
   });
 
   it("copies a saved rule for the trigger and leaves the original allow-test flag", () => {

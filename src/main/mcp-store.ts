@@ -4,10 +4,13 @@ import {
   defaultMcpGrants,
   defaultMcpOptOut,
   emptyMcpFile,
+  MCP_CATEGORIES,
   MCP_LABEL_MAX,
+  MCP_LAST_USED_WRITE_MS,
   MCP_TOKEN_CAP,
   nextMcpOptOut,
   publishMcpState,
+  type McpCategoryFlags,
   type McpFile,
   type McpGrants,
   type McpOptOut,
@@ -24,6 +27,8 @@ export class McpStore {
   readonly file: string;
   private data: McpFile = emptyMcpFile();
   private writing: Promise<void> = Promise.resolve();
+  /** Per token, the `now` of the last write its use caused. A token missing here has not been written for its use. */
+  private readonly usedWritten = new Map<string, number>();
 
   constructor(dir: string) {
     ensurePrivateDir(dir);
@@ -90,19 +95,68 @@ export class McpStore {
   async revoke(id: string): Promise<McpPublicState> {
     const next = this.data.tokens.filter((token) => token.id !== id);
     if (next.length === this.data.tokens.length) throw new Error("That token is already revoked.");
+    this.usedWritten.delete(id);
     this.data = { ...this.data, tokens: next };
     await this.persist();
     return this.state();
   }
 
+  /**
+   * A request authenticated with this token at `now`, in ms.
+   *
+   * The record in memory moves on every call, so Settings and the next read
+   * show the real time at once. The file is not written on every call: a use
+   * within MCP_LAST_USED_WRITE_MS of this token's last write for its use only
+   * moves the record, and the time that is waiting reaches the file with the
+   * next write for any reason, because every write saves the records as they
+   * are in memory now. So one token costs at most one write a minute, however
+   * often it calls.
+   *
+   * The result settles when the write this call made has finished, and at
+   * once when it made none. It never rejects, so a caller that does not wait
+   * on the file can leave it alone. A token that is not there, which means
+   * revoked, is left alone.
+   */
+  markUsed(id: string, now: number): Promise<void> {
+    // The load keeps only a finite positive time, so a record in memory never holds one it would drop.
+    if (!Number.isFinite(now) || now <= 0) return Promise.resolve();
+    if (!this.data.tokens.some((token) => token.id === id)) return Promise.resolve();
+    this.data = {
+      ...this.data,
+      tokens: this.data.tokens.map((token) => (token.id === id ? { ...token, lastUsedAt: now } : token)),
+    };
+    const written = this.usedWritten.get(id);
+    if (written !== undefined && now >= written && now - written < MCP_LAST_USED_WRITE_MS) return Promise.resolve();
+    this.usedWritten.set(id, now);
+    return this.persistUsed();
+  }
+
   private persist(): Promise<void> {
-    const snapshot: McpFile = {
+    const file = this.fileSnapshot();
+    this.writing = this.writing.then(() => writePrivateJson(this.file, file));
+    return this.writing;
+  }
+
+  /**
+   * The same save as persist, for a use. It waits its turn behind the writes
+   * already queued. Its failure is dropped here and is not left on the queue,
+   * so it does not reject the saves a later change makes: those still report
+   * their own failure as before.
+   */
+  private persistUsed(): Promise<void> {
+    const file = this.fileSnapshot();
+    const write = this.writing.then(() => writePrivateJson(this.file, file)).catch(() => undefined);
+    this.writing = write;
+    return write;
+  }
+
+  /** The file as the records are in memory now. A last-used time waiting there goes to the file with the next write, whatever caused it. */
+  private fileSnapshot(): McpFile {
+    return {
       version: 1,
       enabled: this.data.enabled,
       tokens: this.data.tokens.map((token) => ({ ...token, grants: { ...token.grants }, optOut: { ...token.optOut } })),
     };
-    this.writing = this.writing.then(() => writePrivateJson(this.file, snapshot));
-    return this.writing;
   }
 }
 
@@ -158,25 +212,39 @@ function readToken(input: unknown): McpTokenRecord[] {
   const digest = typeof row.digest === "string" ? row.digest : "";
   const createdAt = typeof row.createdAt === "number" && Number.isFinite(row.createdAt) ? row.createdAt : 0;
   if (!id || !label || !/^[0-9a-f]{64}$/i.test(digest)) return [];
-  return [{ id, label, digest, createdAt, grants: grantsOf(row.grants), optOut: optOutOf(row.optOut) }];
+  return [{
+    id,
+    label,
+    digest,
+    createdAt,
+    grants: grantsOf(row.grants),
+    optOut: optOutOf(row.optOut),
+    // A finite positive time is kept and anything else is never used, which is what a row written before the field existed is.
+    ...(typeof row.lastUsedAt === "number" && Number.isFinite(row.lastUsedAt) && row.lastUsedAt > 0 ? { lastUsedAt: row.lastUsedAt } : {}),
+  }];
+}
+
+/** A stored flags row, or an empty one when the file has nothing there. */
+function flagRow(input: unknown): Record<string, unknown> {
+  return input && typeof input === "object" ? input as Record<string, unknown> : {};
+}
+
+/**
+ * The category flags of a stored row. Only literal true is true. A key an
+ * older file does not have, and any other value, loads as off.
+ */
+function categoryFlagsOf(row: Record<string, unknown>): McpCategoryFlags {
+  const flags = {} as McpCategoryFlags;
+  for (const { key } of MCP_CATEGORIES) flags[key] = row[key] === true;
+  return flags;
 }
 
 function grantsOf(input: unknown): McpGrants {
-  const row = input && typeof input === "object" ? input as Record<string, unknown> : {};
-  return {
-    moderation: row.moderation === true,
-    channel: row.channel === true,
-    deletes: row.deletes === true,
-    ask: row.ask === true,
-  };
+  const row = flagRow(input);
+  return { ...categoryFlagsOf(row), ask: row.ask === true };
 }
 
 function optOutOf(input: unknown): McpOptOut {
-  const row = input && typeof input === "object" ? input as Record<string, unknown> : {};
-  return {
-    actWithoutAsking: row.actWithoutAsking === true,
-    moderation: row.moderation === true,
-    channel: row.channel === true,
-    deletes: row.deletes === true,
-  };
+  const row = flagRow(input);
+  return { actWithoutAsking: row.actWithoutAsking === true, ...categoryFlagsOf(row) };
 }

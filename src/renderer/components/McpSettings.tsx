@@ -5,8 +5,10 @@ import {
   defaultMcpOptOut,
   filterMcpAudit,
   MCP_ACT_WARNING,
+  MCP_CATEGORIES,
   type McpAuditView,
   type McpPublicState,
+  type McpPublicToken,
 } from "../../shared/mcp";
 import { CheckRow } from "./CheckRow";
 import { useAsyncAction } from "./useAsyncAction";
@@ -17,6 +19,7 @@ const EMPTY: McpPublicState = { enabled: false, tokens: [] };
  * Assistants: the switch, a token, the category grants, the opt-out, and the audit list.
  * A row of that list opens to show the call's full detail, and the whole list exports to a file.
  * The secret is shown once. Grants and the opt-out are written here, not by editing the file.
+ * Every category comes from the shared list, so a category added there gets its checkbox here.
  */
 export function McpSettings({ overlayPort }: { overlayPort: number }) {
   const [state, setState] = useState<McpPublicState>(EMPTY);
@@ -167,6 +170,7 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
                     Revoke
                   </button>
                 </div>
+                <p className="count" data-testid={`settings-mcp-last-used-${token.id}`}>{tokenTimes(token)}</p>
                 <CheckRow
                   id={`settings-mcp-act-${token.id}`}
                   checked={optOut.actWithoutAsking}
@@ -197,75 +201,30 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
                   Answer Ask questions
                 </CheckRow>
                 <p className="count">Answer Ask questions only.</p>
-                <CategoryGrant
-                  id={token.id}
-                  name="moderation"
-                  title="Moderate chat"
-                  detail="Delete, time out, ban, or unban a chat message."
-                  granted={grants.moderation}
-                  skip={optOut.moderation}
-                  busy={busy}
-                  onGrant={(checked) => {
-                    void run(async () => {
-                      const bridge = api();
-                      if (!bridge) return;
-                      setState(await bridge.mcpSetGrants(token.id, { moderation: checked }));
-                    });
-                  }}
-                  onSkip={(checked) => {
-                    void run(async () => {
-                      const bridge = api();
-                      if (!bridge) return;
-                      setState(await bridge.mcpSetOptOut(token.id, { moderation: checked }));
-                    });
-                  }}
-                />
-                <CategoryGrant
-                  id={token.id}
-                  name="channel"
-                  title="Edit the stream"
-                  detail="Edit the stream title."
-                  granted={grants.channel}
-                  skip={optOut.channel}
-                  busy={busy}
-                  onGrant={(checked) => {
-                    void run(async () => {
-                      const bridge = api();
-                      if (!bridge) return;
-                      setState(await bridge.mcpSetGrants(token.id, { channel: checked }));
-                    });
-                  }}
-                  onSkip={(checked) => {
-                    void run(async () => {
-                      const bridge = api();
-                      if (!bridge) return;
-                      setState(await bridge.mcpSetOptOut(token.id, { channel: checked }));
-                    });
-                  }}
-                />
-                <CategoryGrant
-                  id={token.id}
-                  name="deletes"
-                  title="Delete saved items"
-                  detail="Delete a redeem, a bot command, or a bot timer."
-                  granted={grants.deletes}
-                  skip={optOut.deletes}
-                  busy={busy}
-                  onGrant={(checked) => {
-                    void run(async () => {
-                      const bridge = api();
-                      if (!bridge) return;
-                      setState(await bridge.mcpSetGrants(token.id, { deletes: checked }));
-                    });
-                  }}
-                  onSkip={(checked) => {
-                    void run(async () => {
-                      const bridge = api();
-                      if (!bridge) return;
-                      setState(await bridge.mcpSetOptOut(token.id, { deletes: checked }));
-                    });
-                  }}
-                />
+                {MCP_CATEGORIES.map((category) => (
+                  <CategoryGrant
+                    key={category.key}
+                    id={token.id}
+                    category={category}
+                    granted={grants[category.key]}
+                    skip={optOut[category.key]}
+                    busy={busy}
+                    onGrant={(checked) => {
+                      void run(async () => {
+                        const bridge = api();
+                        if (!bridge) return;
+                        setState(await bridge.mcpSetGrants(token.id, { [category.key]: checked }));
+                      });
+                    }}
+                    onSkip={(checked) => {
+                      void run(async () => {
+                        const bridge = api();
+                        if (!bridge) return;
+                        setState(await bridge.mcpSetOptOut(token.id, { [category.key]: checked }));
+                      });
+                    }}
+                  />
+                ))}
               </li>
             );
           })}
@@ -410,11 +369,10 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
   );
 }
 
+/** One guarded category on a token: its grant, the line on what it gates, and its own "Don't ask for this" box. */
 function CategoryGrant({
   id,
-  name,
-  title,
-  detail,
+  category,
   granted,
   skip,
   busy,
@@ -422,9 +380,7 @@ function CategoryGrant({
   onSkip,
 }: {
   id: string;
-  name: "moderation" | "channel" | "deletes";
-  title: string;
-  detail: string;
+  category: (typeof MCP_CATEGORIES)[number];
   granted: boolean;
   skip: boolean;
   busy: boolean;
@@ -434,16 +390,16 @@ function CategoryGrant({
   return (
     <div className="mcp-grant">
       <CheckRow
-        id={`settings-mcp-grant-${name}-${id}`}
+        id={`settings-mcp-grant-${category.key}-${id}`}
         checked={granted}
         disabled={busy}
         onChange={onGrant}
       >
-        {title}
+        {category.label}
       </CheckRow>
-      <p className="count">{detail}</p>
+      <p className="count" data-testid={`settings-mcp-detail-${category.key}-${id}`}>{category.detail}</p>
       <CheckRow
-        id={`settings-mcp-skip-${name}-${id}`}
+        id={`settings-mcp-skip-${category.key}-${id}`}
         checked={skip}
         disabled={busy}
         onChange={onSkip}
@@ -452,6 +408,22 @@ function CategoryGrant({
       </CheckRow>
     </div>
   );
+}
+
+/**
+ * When the token was made and when a request last used it, on one line under
+ * the token's name. The last-used part reads "Last used ..." or "Never" until
+ * a request has used the token. A row without a usable creation time shows
+ * only the last-used part.
+ */
+function tokenTimes(token: McpPublicToken): string {
+  const used = token.lastUsedAt === null ? "Never" : `Last used ${localTime(token.lastUsedAt)}`;
+  return token.createdAt > 0 ? `Created ${localTime(token.createdAt)} · ${used}` : used;
+}
+
+/** A time in ms as this computer shows it: the date and the time of day. */
+function localTime(at: number): string {
+  return new Date(at).toLocaleString([], { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 /** Everything the list line leaves out. A field is shown only when the entry has it, as the export shows it. */

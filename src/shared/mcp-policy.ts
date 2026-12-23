@@ -5,7 +5,7 @@
  */
 
 import { scrubPublicText } from "./event-frame";
-import type { McpGrants, McpOptOut } from "./mcp";
+import type { McpCategoryKey, McpGrants, McpOptOut } from "./mcp";
 import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, READ_TOOL_NAMES } from "./mcp-tools";
 import { TIMEOUT_LIMIT_SECONDS } from "./moderation";
 import type { PlatformStreamDraft, StreamEditRequest } from "./stream-edit";
@@ -27,7 +27,8 @@ export const MCP_RATE_LIMITS = {
 
 export type McpToolClass = "read" | "local" | "live" | "guarded";
 export type McpRateBucket = keyof typeof MCP_RATE_LIMITS;
-export type McpCategory = "moderation" | "channel" | "deletes";
+/** A guarded category: one key of the shared category list in src/shared/mcp.ts. */
+export type McpCategory = McpCategoryKey;
 
 export const MCP_REFUSED_TOOL_NAMES = [
   "logout",
@@ -102,6 +103,15 @@ export function toolGranted(grants: McpGrants, name: string): boolean {
   if (toolClass(name) === "ask") return grants.ask === true;
   const category = toolCategory(name);
   if (!category) return toolClass(name) === "read" || toolClass(name) === "local" || toolClass(name) === "live";
+  return categoryGranted(grants, category);
+}
+
+/**
+ * Whether a tool in one guarded category may run under these grants. The
+ * grant is read through the category, so every category in the shared list
+ * is handled the same way.
+ */
+export function categoryGranted(grants: McpGrants, category: McpCategory): boolean {
   return grants[category] === true;
 }
 
@@ -111,9 +121,19 @@ export function visibleToolNames(grants: McpGrants): string[] {
     ...READ_TOOL_NAMES,
     ...LOCAL_TOOL_NAMES,
     ...LIVE_TOOL_NAMES,
-    ...GUARDED_TOOL_NAMES.filter((name) => grants[GUARDED_CATEGORY[name]] === true),
+    ...GUARDED_TOOL_NAMES.filter((name) => categoryGranted(grants, GUARDED_CATEGORY[name])),
     ...(grants.ask === true ? ASK_TOOL_NAMES : []),
   ];
+}
+
+/**
+ * Whether a guarded tool in one category skips its confirmation. Act without
+ * asking covers every category, and a category's own opt-out covers that one.
+ * The opt-out is read through the category, so every category in the shared
+ * list is handled the same way.
+ */
+export function categorySkipped(optOut: McpOptOut, category: McpCategory): boolean {
+  return optOut.actWithoutAsking === true || optOut[category] === true;
 }
 
 /** Live confirms unless Act without asking is on. A category opt-out covers only that category. */
@@ -121,12 +141,8 @@ export function confirmationSkipped(optOut: McpOptOut, name: string): boolean {
   const kind = toolClass(name);
   if (kind === "live") return optOut.actWithoutAsking === true;
   if (kind !== "guarded") return false;
-  if (optOut.actWithoutAsking === true) return true;
   const category = toolCategory(name);
-  if (category === "moderation") return optOut.moderation === true;
-  if (category === "channel") return optOut.channel === true;
-  if (category === "deletes") return optOut.deletes === true;
-  return false;
+  return category !== null && categorySkipped(optOut, category);
 }
 
 export function rateBucket(name: string): McpRateBucket | null {
