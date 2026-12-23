@@ -8,8 +8,17 @@
 import fs from "node:fs";
 import http from "node:http";
 
+/**
+ * A desk request can wait on the in-app confirmation dialog (60 seconds, and
+ * possibly behind another dialog), so the default stays above that window. A
+ * never-answering request still gets an error answer instead of hanging the
+ * client forever. A test may lower it.
+ */
+const DEFAULT_REQUEST_TIMEOUT_MS = 180_000;
+
 const token = readToken();
 const port = readPort();
+const requestTimeoutMs = readRequestTimeout();
 if (!token) {
   process.stderr.write("Set STREAM_CLERIC_MCP_TOKEN, or STREAM_CLERIC_MCP_TOKEN_FILE to a private file.\n");
   process.exit(1);
@@ -22,6 +31,8 @@ let buffer = "";
 let initializeLine = "";
 /** The reopen in flight. Every request that finds the session gone while it runs shares it. */
 let reopening = null;
+/** The health probe in flight. Concurrent requests share one, and the next request probes again. */
+let verifying = null;
 
 process.stdin.on("data", (chunk) => {
   buffer += chunk.toString("utf8");
@@ -51,16 +62,89 @@ process.stdin.on("data", (chunk) => {
  * session is opened, and the request is sent again under the new id. The
  * retry is never recovered again, so a second "Session not found" reaches
  * the client as it is. A request that went out with no session id is never
- * recovered, and neither is an initialize: that is itself what opens a session.
+ * recovered. An initialize is sent with no session id, because it is itself
+ * what opens a session.
  */
 async function post(message, retried = false) {
+  if (!(await verifyDesk())) {
+    fail(`The server on 127.0.0.1:${port} is not Stream Cleric. Nothing was sent.`);
+    return;
+  }
+  // An initialize opens a session. It never belongs to the session this shim
+  // still holds, and after a desk restart that id is one the new server does
+  // not know. Drop it so the client's own fresh start is not refused forever.
+  if (message?.method === "initialize" && sessionId) dropSession(sessionId);
   const carried = sessionId;
   const answer = await send(message, carried);
   adopt(answer.session);
   if (!retried && carried && message?.method !== "initialize" && sessionNotFound(answer)) {
     if (await replaceSession(carried)) return post(message, true);
+    // Nothing could reopen the session (no initialize to replay). Drop the id
+    // the desk no longer knows so later requests do not carry it forever.
+    dropSession(carried);
   }
-  deliver(message?.id, answer.status, answer.text, answer.contentType);
+  deliver(message?.id, answer.status, answer.text, answer.contentType, answer.timedOut === true);
+}
+
+/** Forget a session id the desk no longer knows, and let go of the GET held on it. */
+function dropSession(id) {
+  if (!id || sessionId !== id) return;
+  sessionId = "";
+  releaseSession();
+}
+
+/**
+ * Ask the loopback port who it is before presenting a token. /health answers
+ * with the app's service name and no secret; anything else is refused. The
+ * token is never the probe. Concurrent requests share one probe; the next
+ * request asks again, so a server that changes on the port is refused too.
+ */
+function verifyDesk() {
+  if (!verifying) {
+    verifying = probeDesk().finally(() => {
+      verifying = null;
+    });
+  }
+  return verifying;
+}
+
+function probeDesk() {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const req = http.request({
+      hostname: "127.0.0.1",
+      port,
+      method: "GET",
+      path: "/health",
+      headers: { accept: "application/json" },
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => {
+        let body = null;
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        } catch {
+          body = null;
+        }
+        done(!!body && body.ok === true && body.service === "stream-cleric");
+      });
+      res.on("error", () => done(false));
+    });
+    timer = setTimeout(() => {
+      req.destroy();
+      done(false);
+    }, 5000);
+    req.on("error", () => done(false));
+    req.end();
+  });
 }
 
 /** One request to the desk, sent with `session` as its session id when it has one. Resolves to the desk's answer; it never rejects. */
@@ -74,6 +158,14 @@ function send(message, session) {
   };
   if (session) headers["mcp-session-id"] = session;
   return new Promise((resolve) => {
+    let settled = false;
+    let timer;
+    const done = (answer) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(answer);
+    };
     const req = http.request({
       hostname: "127.0.0.1",
       port,
@@ -84,16 +176,21 @@ function send(message, session) {
       const chunks = [];
       res.on("data", (chunk) => chunks.push(chunk));
       res.on("end", () => {
-        resolve({
+        done({
           status: res.statusCode ?? 0,
           text: Buffer.concat(chunks).toString("utf8"),
           contentType: String(res.headers["content-type"] ?? ""),
           session: headerValue(res.headers["mcp-session-id"]),
         });
       });
+      res.on("error", () => done({ status: 0, text: "", contentType: "", session: "" }));
     });
+    timer = setTimeout(() => {
+      done({ status: 0, text: "", contentType: "", session: "", timedOut: true });
+      req.destroy();
+    }, requestTimeoutMs);
     req.on("error", () => {
-      resolve({ status: 0, text: "", contentType: "", session: "" });
+      done({ status: 0, text: "", contentType: "", session: "" });
     });
     req.end(body);
   });
@@ -202,7 +299,7 @@ function releaseSession() {
   req?.destroy();
 }
 
-function deliver(id, status, text, contentType) {
+function deliver(id, status, text, contentType, timedOut = false) {
   if (contentType.includes("text/event-stream")) {
     writeSse(text);
     return;
@@ -220,7 +317,9 @@ function deliver(id, status, text, contentType) {
     }
   }
   if (id === undefined || id === null || status === 200 || status === 202) return;
-  const message = status === 401 ? "The assistant token was refused." : "The assistant server is not answering.";
+  const message = timedOut
+    ? "The assistant server did not answer in time."
+    : status === 401 ? "The assistant token was refused." : "The assistant server is not answering.";
   writeLine(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message } }));
 }
 
@@ -256,6 +355,15 @@ function readPort() {
   return parsed;
 }
 
+function readRequestTimeout() {
+  const raw = (process.env.STREAM_CLERIC_MCP_TIMEOUT_MS ?? "").trim();
+  if (!raw) return DEFAULT_REQUEST_TIMEOUT_MS;
+  if (!/^\d+$/.test(raw)) fail("STREAM_CLERIC_MCP_TIMEOUT_MS must be a whole number of milliseconds.");
+  const parsed = Number(raw);
+  if (parsed < 50 || parsed > 600_000) fail("STREAM_CLERIC_MCP_TIMEOUT_MS must be between 50 and 600000.");
+  return parsed;
+}
+
 function readToken() {
   const fromEnv = (process.env.STREAM_CLERIC_MCP_TOKEN ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
   if (fromEnv) return fromEnv;
@@ -268,7 +376,12 @@ function readToken() {
     return "";
   }
   if (!stat.isFile()) return "";
-  if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) {
+  // Windows mode bits do not carry an ACL. The check cannot run there, so the
+  // file is refused rather than used with its privacy unverified.
+  if (process.platform === "win32") {
+    fail("This shim cannot verify that a token file is private on Windows. Set STREAM_CLERIC_MCP_TOKEN instead.");
+  }
+  if ((stat.mode & 0o077) !== 0) {
     fail("The token file must be private to your user.");
   }
   return fs.readFileSync(file, "utf8").replace(/[\u0000-\u001f\u007f]/g, "").trim();

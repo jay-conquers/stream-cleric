@@ -220,6 +220,7 @@ const api: StreamClericApi = {
   rumbleSaveApi: (patch) => invoke("app:rumble-api", patch),
   rumbleClearApi: () => invoke("app:rumble-clear"),
   mcpState: () => invoke("app:mcp-state"),
+  mcpClientInfo: () => invoke("app:mcp-client-info"),
   mcpSetEnabled: (enabled) => invoke("app:mcp-enabled", enabled),
   mcpGenerate: (label) => invoke("app:mcp-generate", label),
   mcpRevoke: (id) => invoke("app:mcp-revoke", id),

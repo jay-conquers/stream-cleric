@@ -20,6 +20,7 @@ import {
   type McpPublicState,
   type McpPublicToken,
 } from "../src/shared/mcp";
+import { MCP_TOKEN_PLACEHOLDER } from "../src/shared/mcp-client-config";
 import type { StreamClericApi } from "../src/shared/api";
 
 describe("assistant token settings", () => {
@@ -32,6 +33,7 @@ describe("assistant token settings", () => {
     root = null;
     host = null;
     delete window.streamCleric;
+    delete (navigator as { clipboard?: unknown }).clipboard;
   });
 
   it("shows a generated token once and drops it when Done is clicked", async () => {
@@ -94,6 +96,87 @@ describe("assistant token settings", () => {
     });
     expect(host.textContent).toContain("No tokens yet.");
     expect(host.textContent).not.toContain(secret);
+  });
+
+  it("copies both client entries with the revealed token, then a marked placeholder once the reveal is dismissed", async () => {
+    const secret = "shown-once-token-value";
+    const copied: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => { copied.push(text); } },
+    });
+    let state: McpPublicState = { enabled: false, tokens: [] };
+    window.streamCleric = {
+      mcpState: async () => state,
+      mcpClientInfo: async () => ({ port: 4321, shimPath: "/opt/Stream Cleric/resources/mcp-stdio.mjs" }),
+      mcpSetEnabled: async (enabled: boolean) => {
+        state = { ...state, enabled };
+        return state;
+      },
+      mcpGenerate: async (label: string) => {
+        state = {
+          enabled: state.enabled,
+          tokens: [{ id: "tok-1", label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null }],
+        };
+        return { secret, state };
+      },
+      mcpRevoke: async () => state,
+      mcpSetGrants: async () => state,
+      mcpSetOptOut: async () => state,
+      mcpAudit: async () => [],
+      mcpAuditClear: async () => [],
+    } as unknown as StreamClericApi;
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(createElement(McpSettings, { overlayPort: 4777 }));
+    });
+    const copy = () => host?.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-copy-config']");
+    // The copy waits for the shim path, which is the one non-secret value it needs.
+    expect(copy()?.disabled).toBe(false);
+    expect(host.querySelector("[data-testid='settings-mcp-shim-path']")?.textContent).toContain("/opt/Stream Cleric/resources/mcp-stdio.mjs");
+
+    const label = host.querySelector<HTMLInputElement>("#settings-mcp-label");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(label, "Cursor");
+      label?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      host?.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-generate']")?.click();
+    });
+    expect(host.querySelector<HTMLInputElement>("[data-testid='settings-mcp-secret']")?.value).toBe(secret);
+
+    await act(async () => {
+      copy()?.click();
+    });
+    expect(copied).toHaveLength(1);
+    const revealed = JSON.parse(copied[0] ?? "{}") as {
+      mcpServers: Record<string, { url?: string; headers?: { Authorization?: string }; args?: string[]; env?: Record<string, string> }>;
+    };
+    expect(revealed.mcpServers["stream-cleric-http"]?.url).toBe("http://127.0.0.1:4321/mcp");
+    expect(revealed.mcpServers["stream-cleric-http"]?.headers?.Authorization).toBe(`Bearer ${secret}`);
+    expect(revealed.mcpServers["stream-cleric-stdio"]?.args).toEqual(["/opt/Stream Cleric/resources/mcp-stdio.mjs"]);
+    expect(revealed.mcpServers["stream-cleric-stdio"]?.env?.STREAM_CLERIC_MCP_TOKEN).toBe(secret);
+    expect(host.textContent).toContain("Config copied");
+
+    // Done drops the reveal. The copy button stays, and the next copy is a
+    // clearly marked placeholder; nothing reads a stored secret to refill it.
+    await act(async () => {
+      host?.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-done']")?.click();
+    });
+    expect(host.querySelector("[data-testid='settings-mcp-secret']")).toBeNull();
+    expect(host.querySelector("[data-testid='settings-mcp-copy-note']")?.textContent).toContain("placeholder");
+    await act(async () => {
+      copy()?.click();
+    });
+    expect(copied).toHaveLength(2);
+    const gone = copied[1] ?? "";
+    expect(gone).toContain(MCP_TOKEN_PLACEHOLDER);
+    expect(gone).not.toContain(secret);
+    expect((JSON.parse(gone) as { mcpServers: Record<string, { headers: { Authorization: string } }> }).mcpServers["stream-cleric-http"]?.headers.Authorization)
+      .toBe(`Bearer ${MCP_TOKEN_PLACEHOLDER}`);
   });
 
   it("writes the opt-out and the category grant, and filters the audit list", async () => {

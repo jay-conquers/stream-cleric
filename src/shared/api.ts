@@ -360,6 +360,8 @@ export interface StreamClericApi {
   rumbleSaveApi(patch: { url?: string }): Promise<RumbleDeskState>;
   rumbleClearApi(): Promise<RumbleDeskState>;
   mcpState(): Promise<McpPublicState>;
+  /** The non-secret values the client-config copy needs: the bound port and the bundled shim's path. */
+  mcpClientInfo(): Promise<{ port: number; shimPath: string }>;
   mcpSetEnabled(enabled: boolean): Promise<McpPublicState>;
   /** The secret is in this result only. It is not written to disk and is not returned again. */
   mcpGenerate(label: string): Promise<{ secret: string; state: McpPublicState }>;

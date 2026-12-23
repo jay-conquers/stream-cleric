@@ -191,6 +191,7 @@ const GROUPS: Record<string, readonly string[]> = {
   ],
   mcp: [
     "app:mcp-state",
+    "app:mcp-client-info",
     "app:mcp-enabled",
     "app:mcp-generate",
     "app:mcp-revoke",
@@ -282,7 +283,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(212);
+    expect(seen.size).toBe(213);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {
