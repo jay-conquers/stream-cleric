@@ -1,12 +1,21 @@
 import http from "node:http";
+import { Readable } from "node:stream";
+import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ActionDeskService, type ActionDeskDeps } from "../src/main/action-desk-service";
+import type { AlertMedia } from "../src/main/alert-media";
 import { Logger } from "../src/main/logger";
 import { McpAudit } from "../src/main/mcp-audit";
+import { McpService } from "../src/main/mcp-service";
 import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "../src/main/mcp-server";
 import { McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
+import { emptyRule, emptyStep } from "../src/shared/actions-form";
+import { ConfigGuard } from "../src/shared/config-guard";
 import { planMcpCall, type McpCall } from "../src/shared/mcp-policy";
-import { GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES } from "../src/shared/mcp-tools";
+import { GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, redactChat } from "../src/shared/mcp-tools";
+import type { ChatMessage } from "../src/shared/types";
+import { RawWs } from "./helpers/raw-ws";
 import { tempDir } from "./helpers/tmp";
 
 /**
@@ -583,5 +592,222 @@ describe("mcp fuzz route cases", () => {
     expect(actionTrigger).not.toHaveBeenCalled();
     expect(moderate).not.toHaveBeenCalled();
     expect(chatSend).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Part 3: the gate checklist, light versions in one place. The deep tests
+ * live in the fix PRs: tests/mcp-grant-recheck.test.ts (#476),
+ * tests/action-desk-service.test.ts (#477), tests/mcp-chat-recent-route.test.ts
+ * (#472 as amended), tests/mcp-write.test.ts (#477 Cf scrub).
+ */
+async function openFuzzSession(port: number, secret: string): Promise<string> {
+  const opened = await rawBody(port, secret, JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: LATEST_PROTOCOL_VERSION,
+      capabilities: {},
+      clientInfo: { name: "test", version: "0.37.4" },
+    },
+  }));
+  expect(opened.status).toBe(200);
+  expect(opened.session).not.toBe("");
+  const initialized = await rawBody(
+    port,
+    secret,
+    JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    { "mcp-session-id": opened.session },
+  );
+  expect(initialized.status).toBeLessThan(300);
+  return opened.session;
+}
+
+function actionDeskHarness() {
+  const dir = tempDir("cleric-mcp-fuzz-actions-");
+  const posted: { text: string; platforms: string[] }[] = [];
+  const media: AlertMedia = {
+    exists: () => false,
+    stat: () => null,
+    stream: () => Readable.from([]),
+    read: async () => {
+      throw new Error("That sound file could not be read.");
+    },
+  };
+  const deps: ActionDeskDeps = {
+    dir: () => dir,
+    files: new ConfigGuard(),
+    media,
+    log: { info: vi.fn(), error: vi.fn() },
+    cheerEvents: () => false,
+    channel: () => "examplechannel",
+    layoutActive: () => true,
+    postLocal: async (text, platforms) => {
+      posted.push({ text, platforms });
+      return { results: [] };
+    },
+    posters: () => null,
+    holdClip: () => "clip-1",
+    registerClips: vi.fn(),
+    broadcast: () => undefined,
+    publishFrame: () => undefined,
+    injectChat: () => undefined,
+    emitActions: () => undefined,
+    resyncLive: vi.fn(),
+    kickRelayUrl: () => "",
+  };
+  return { service: new ActionDeskService(deps), posted };
+}
+
+function fuzzMessage(index: number, over: Partial<ChatMessage> = {}): ChatMessage {
+  return {
+    id: `m${index}`,
+    platform: "twitch",
+    channel: "examplechannel",
+    username: "ace-login",
+    displayName: "Ace",
+    authorId: "author-123",
+    color: "#ffffff",
+    badges: [],
+    segments: [{ type: "text", text: `line ${index}` }],
+    plainText: `line ${index}`,
+    timestamp: 1_700_000_000_000 + index,
+    kind: "chat",
+    ...over,
+  };
+}
+
+describe("gate checklist (light)", () => {
+  it("refuses a batch JSON-RPC body with 400 and executes nothing (#476)", async () => {
+    const moderate = vi.fn(async () => ({}));
+    const started = await startRoute({
+      read: routeDesk({ moderate }),
+      confirm: async () => "allow",
+      grants: { moderation: true },
+    });
+    const batch = JSON.stringify([1, 2].map((id) => ({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "moderate_ban", arguments: { messageId: "msg-1" } },
+    })));
+    const refused = await rawBody(started.port, started.secret, batch);
+    expect(refused.status).toBe(400);
+    expect(refused.body).toEqual({});
+    expect(moderate).not.toHaveBeenCalled();
+    expect(started.audit.recent()).toEqual([]);
+
+    const single = await callTool(started.port, started.secret, "moderate_ban", { messageId: "msg-1" });
+    expect(toolText(single.body)).toContain("\"ok\":true");
+    expect(moderate).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops the next write after a session grant-downgrade (#476)", async () => {
+    const moderate = vi.fn(async () => ({}));
+    const started = await startRoute({
+      read: routeDesk({ moderate }),
+      confirm: async () => "allow",
+      grants: { moderation: true, ask: true },
+    });
+    const session = await openFuzzSession(started.port, started.secret);
+    const headers = { "mcp-session-id": session };
+
+    const working = await callTool(started.port, started.secret, "moderate_ban", { messageId: "msg-1" }, headers);
+    expect(clientText(working.body)).toContain("\"ok\":true");
+    expect(moderate).toHaveBeenCalledTimes(1);
+
+    await started.store.setGrants(started.id, { moderation: false });
+    const stopped = await callTool(started.port, started.secret, "moderate_ban", { messageId: "msg-1" }, headers);
+    expect(clientText(stopped.body)).toBe("Tool moderate_ban not found");
+    expect(moderate).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses to trigger a disabled action rule at the desk (#477)", async () => {
+    const box = actionDeskHarness();
+    const rule = emptyRule();
+    rule.id = "thanks";
+    rule.name = "Thanks";
+    rule.enabled = false;
+    rule.kinds = ["follow"];
+    rule.allowTest = false;
+    rule.steps = [emptyStep("chat")];
+    await box.service.save([rule]);
+
+    const started = await startRoute({
+      read: routeDesk({ actionTrigger: async (ruleId: string) => box.service.trigger(ruleId) }),
+      confirm: async () => "allow",
+    });
+    const reply = await callTool(started.port, started.secret, "action_trigger", { ruleId: "thanks" });
+    expect(clientText(reply.body)).toContain("That action is turned off.");
+    expect(box.posted).toEqual([]);
+  });
+
+  it("keeps deleted and desk-only lines off the MCP shape, the HTTP route, and the /ws snapshot (#472)", async () => {
+    const messages = [
+      fuzzMessage(1),
+      fuzzMessage(2, { deskOnly: true, plainText: "desk only secret line", segments: [{ type: "text", text: "desk only secret line" }] }),
+      fuzzMessage(3, { deleted: true, plainText: "deleted secret line", segments: [{ type: "text", text: "deleted secret line" }] }),
+    ];
+
+    // Surface 1: the MCP chat_recent shape.
+    const shaped = redactChat(messages);
+    expect(shaped.map((line) => line.id)).toEqual(["m1"]);
+    expect(JSON.stringify(shaped)).not.toContain("desk only secret line");
+    expect(JSON.stringify(shaped)).not.toContain("deleted secret line");
+
+    // Surface 2: the token-gated HTTP route, on a service-backed server.
+    const dir = tempDir("cleric-mcp-fuzz-chat-");
+    const log = new Logger(null);
+    const server = new OverlayServer(() => messages, log);
+    routeServers.push(server);
+    const service = new McpService({ dir, log, server, version: "0.37.4", desk: () => routeDesk() });
+    const port = await server.start(0);
+    const created = await service.generate("Cursor");
+    const res = await fetch(`http://127.0.0.1:${port}/api/chat/recent`, {
+      headers: { authorization: `Bearer ${created.secret}` },
+    });
+    expect(res.status).toBe(200);
+    const routeText = await res.text();
+    expect(routeText).not.toContain("desk only secret line");
+    expect(routeText).not.toContain("deleted secret line");
+    const routeBody = JSON.parse(routeText) as { messages?: Array<{ id: string }> };
+    expect((routeBody.messages ?? []).map((line) => line.id)).toEqual(["m1"]);
+
+    // Surface 3: the /ws snapshot on the same server.
+    const ws = await RawWs.connect(port, "/ws");
+    try {
+      const snapshotText = () =>
+        ws.frames().find((frame) => frame.opcode === 0x1 && frame.payload.toString("utf8").includes("\"type\":\"snapshot\""))?.payload.toString("utf8") ?? "";
+      await ws.until(() => snapshotText() !== "");
+      const frameText = snapshotText();
+      expect(frameText).not.toContain("desk only secret line");
+      expect(frameText).not.toContain("deleted secret line");
+      const parsed = JSON.parse(frameText) as { type: string; messages: ChatMessage[] };
+      expect(parsed.type).toBe("snapshot");
+      expect(parsed.messages.map((line) => line.id)).toEqual(["m1"]);
+    } finally {
+      ws.destroy();
+    }
+  });
+
+  it("keeps Cf characters out of a moderation confirm sentence (#477)", async () => {
+    const moderate = vi.fn(async () => undefined);
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await startRoute({
+      read: routeDesk({
+        chat: async () => [{ id: "msg-1", platform: "twitch", displayName: "Bad", plainText: "bad words here", timestamp: 1 }],
+        messageTarget: async () => "@Bad\u202eName\u200b\u2060",
+        moderate,
+      }),
+      confirm,
+      grants: { moderation: true },
+    });
+    const reply = await callTool(started.port, started.secret, "moderate_ban", { messageId: "msg-1" });
+    expect(toolText(reply.body)).toContain("\"ok\":true");
+    const sentence = confirm.mock.calls[0]?.[0].sentence ?? "";
+    expect(sentence).not.toMatch(/\p{Cf}/u);
+    expect(sentence).toBe("Cursor wants to ban @BadName for: \"bad words here\".");
+    expect(moderate).toHaveBeenCalledWith({ action: "ban", messageId: "msg-1" });
   });
 });
