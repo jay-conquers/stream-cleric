@@ -105,6 +105,8 @@ Four classes:
 |---|---|---|
 | `status_read` | Desk connection snapshot | Logged-in platforms, live flags, whether OBS is connected, whether the bot is in-process or remote. No tokens, no user ids beyond what the desk UI already shows as a login name. |
 | `live_values_read` | `readLiveValues` | The scrubbed map. Absent keys stay absent. Unfilled keys stay unfilled. |
+| `stream_info_read` | The live-value map plus the Twitch stream read's tags | Per-platform title and category exactly as `live_values_read` shows them, plus the current Twitch tags. A value the desk has not read is null; Twitch tags are null before the channel read and an empty list after a read with none. No game ids here; `category_search` supplies those. |
+| `category_search` | `Runtime.searchCategories`, the same entry `app:search-categories` reaches | Game and category ids and titles only, so a `stream_update` picks a real game id. One `query`, scrubbed and capped at 100 characters, and an optional `platform`: `twitch` (the default, matching the service) or `kick`. Artwork URLs are dropped. An empty result is an empty list, not an error. |
 | `events_recent` | The same scrubbed buffer `/ws/events` broadcasts | Newest first, capped at 50. `stream-event` and `alert` frames after `scrubPublicText`. |
 | `chat_recent` | The `/api/chat/recent` buffer | Newest first, capped at 50. `deskOnly` lines omitted. Display names and the message text the desk already shows. No OAuth, no file paths. |
 | `layouts_list` | Saved layouts | Id, name, which one is showing, which OBS scene names map to which layout. |
@@ -290,6 +292,7 @@ The Settings page shows the ring, newest first, with filters by token, tool, out
 One computer running the desk is one MCP server. Tools that already take a platform take it the same way:
 
 - `chat_send` takes the platform list `postActionChat` takes. A platform that is off in Settings is skipped, and the result says so, matching today's action-say result.
+- `category_search` takes `twitch` or `kick`, the two platforms whose stream form offers a category search, and defaults to Twitch the way the service does. It does not take a platform the stream form cannot search.
 - `stream_update` takes a `StreamEditRequest`. Apply-all copies one title and keeps each platform's own category and tags. YouTube never receives a game id.
 - Moderation takes the message id the desk already uses. The platform is the message's platform. The tool does not take a bare login and ban them on every site. The assistant gets the message id from `chat_recent`.
 - Combined live keys follow the layout primary platform, the same rule as `{title}` and `{game}` in the overlay.
@@ -483,6 +486,8 @@ Phase 1 and later, in `vitest`, no Electron window. The handler is a function th
 - `polls_state` returns the scrubbed poll screen, capped the way the poll form caps it, and is not an audited read.
 - `polls_start` without the opt-out does not call the desk start until the fake dialog answers Allow. Deny does not start a poll.
 - `live_values_read` returns a fixture map that has been through `scrubPublicText`. A URL in a title is gone.
+- `stream_info_read` returns the per-platform map with title and category scrubbed like `live_values_read`, Twitch tags scrubbed, and a null for a value the desk did not read. A hostile title, category, or tag leaves no URL, path, or email in the output.
+- `category_search` refuses a missing, empty, or non-string query and an extra key, accepts only `twitch` or `kick`, and answers an empty result as `[]`. A hostile category title is scrubbed, and only ids and titles are returned.
 - `actions_list` on a fixture rule with a webhook step returns the step kind and not the URL.
 - `chat_send` without the opt-out does not call `postActionChat` until the fake dialog answers Allow. Deny and a 60-second timeout do not call it.
 - The same call with **Act without asking** set calls `postActionChat` and audits `confirm: skipped`.
