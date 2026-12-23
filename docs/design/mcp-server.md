@@ -72,7 +72,7 @@ No Express, Fastify, or Hono adapter. The desk already has a server. `createMcpH
 
 The handler factory builds one `McpServer` per request, named `stream-cleric`, version equal to the app version in `package.json`. Tools are registered in that factory from a plain list, so a test can inspect the list without a socket.
 
-Ask AI notifications are the exception to stateless mode. A token with the Ask grant completes `initialize` on a transport whose `sessionIdGenerator` returns an id. The desk keeps that session in memory (cap 8, close it after 30 minutes with nothing open). The client's GET on `/mcp` is the SSE stream. An open GET counts as activity, the same way the SDK's session example counts open responses. Tool calls that do not need a push still work with no session id. A session is how the desk tells a connected agent that a viewer asked a question. The stdio shim, when it is used for Ask, holds that session open.
+Ask AI notifications are the exception to stateless mode. A token with the Ask grant completes `initialize` on a transport whose `sessionIdGenerator` returns an id. The desk keeps that session in memory: eight at once, and no more than two of them for one token, so one token cannot hold every seat. A token at its two is refused with the same 503 as a full table, and nothing of any other token's is closed for it. A session closes after 30 minutes with no activity. Activity is a call through the session, a question pushed to it, or its GET opening; a GET that stays open is not activity after that, so a client that has gone quiet loses the seat and can initialize again. The client's GET on `/mcp` is the SSE stream. Tool calls that do not need a push still work with no session id. A session is how the desk tells a connected agent that a viewer asked a question. The stdio shim, when it is used for Ask, holds that session open.
 
 A stdio shim is a later convenience, not the server. Some assistants only launch a local process and speak MCP on stdin and stdout. The shim is a small Node script that speaks stdio and forwards to `http://127.0.0.1:<overlayPort>/mcp`. It does not listen. The token arrives in the environment (`STREAM_CLERIC_MCP_TOKEN`) or from a mode `0600` file the streamer points at. It is not a command-line argument, because process lists are world-readable on some systems. The desk does not spawn the shim. Phase 3 documents the config snippet. Phase 1 and 2 are usable from any client that can POST to loopback with a bearer token.
 
@@ -159,10 +159,10 @@ Hidden until this token's Ask grant is on. The grant is a checkbox on the token,
 
 | Tool | What it does |
 |---|---|
-| `ask_pending` | Lists question ids offered to this token and not yet answered. Display name, platform, and the question text. No user id. |
-| `ask_reply` | Body is `{ questionId, text }`. The first reply for that id wins. The text is the answer and nothing else. A late or second reply is an error. No confirmation dialog. |
+| `ask_pending` | Lists question ids offered to this token and not yet answered. Display name, platform, and the question text. No user id. The name and the question are scrubbed on the way out (URLs, paths, and email addresses removed, format characters stripped) and capped, at 80 and at the longest question Ask accepts. It is a read, and the audit does not record it. |
+| `ask_reply` | Body is `{ questionId, text }`. The first reply for that id wins. The text is the answer and nothing else. A late or second reply is an error. No confirmation dialog. It is recorded in the audit like a write: the reply itself, and `ok` when a question was waiting for it or `error` with the board's message when none was. |
 
-The desk also sends `notifications/stream-cleric/ask-question` on the session SSE stream with the same fields as `ask_pending`. A client that only polls uses the tool. Both paths share the timeout on the question.
+The desk also sends `notifications/stream-cleric/ask-question` on the session SSE stream with the same fields as `ask_pending`, scrubbed the same way. A client that only polls uses the tool. Both paths share the timeout on the question.
 
 These are refused in every phase, including with the opt-out on:
 
@@ -216,7 +216,7 @@ Rate limits are per token, counted in the desk process:
 | Live tools | 8 per minute |
 | Guarded tools | 4 per minute |
 
-A burst over the limit answers 429 with `Retry-After`. `chat_send` also keeps the bot's own limiter and the desk's 800 ms send gap, whichever is stricter. Moderation does not run two guarded calls at once for the same token: the second waits or refuses with "another moderation call is in progress."
+A burst over the limit answers 429 with `Retry-After`. A call the planner refuses spends its tool's bucket first, the bucket that tool's class uses, so a long run of refused calls is throttled like any other burst instead of writing an audit record for each one. `chat_send` also keeps the bot's own limiter and the desk's 800 ms send gap, whichever is stricter. Moderation does not run two guarded calls at once for the same token: the second waits or refuses with "another moderation call is in progress."
 
 ## The opt-out
 
@@ -228,7 +228,9 @@ Each token has one checkbox:
 
 Under it, in ordinary language, not a legal paragraph:
 
-> This assistant can post in chat, change the overlay, ban, time out, delete, and edit the stream title without a confirmation in Stream Cleric. Leave this off unless you trust this assistant with the channel.
+> This assistant can post in chat, change the overlay, ban, time out, or delete, run saved actions (which can include webhook steps you saved), test redeems, edit the stream title, category, and tags, and answer Ask questions aloud, all without a confirmation in Stream Cleric. Leave this off unless you trust this assistant with the channel.
+
+The sentence names every kind of call that can run with no dialog, so it is read again whenever a tool is added. Answering Ask questions needs the Ask grant on that token and never has a dialog, whatever this checkbox says.
 
 The checkbox alone does not reveal guarded tools. Category grants are separate checkboxes on the same token:
 
@@ -242,7 +244,7 @@ Each of those three also has its own **Don't ask for this** checkbox, off by def
 
 Read and Local tools never raise a dialog, with or without the opt-out.
 
-The dialog is a desk window, on this machine, in front of the person at the keyboard. The model does not confirm itself. MCP elicitation is not used. The HTTP request stays open until the streamer clicks Allow or Deny, or 60 seconds pass. On Deny or timeout the tool result is an error the assistant can read (`denied` or `timed out`) and the action does not run. The summary in the dialog is one sentence naming the tool, the target, and the client label: "Cursor wants to time out @someone for 10 minutes." The sentence names what is being approved, resolved on the desk side at call time: a saved action's name and step kinds, a redeem's title, the name of the command, timer, or sound timer, every stream field a `stream_update` changes, the exact `chat_send` text, and a moderation target's author or, failing that, its message id with a short snippet of its text. Chat text, stream titles, tags, and game ids refuse an embedded `http://` or `https://` URL anywhere in the string, so the payload in the dialog is the payload that runs.
+The dialog is a desk window, on this machine, in front of the person at the keyboard. The model does not confirm itself. MCP elicitation is not used. The HTTP request stays open until the streamer clicks Allow or Deny, or 60 seconds pass. Only one dialog is shown at a time, and the 60 seconds are counted from the moment a call's own dialog is on screen, not from the call's arrival: a call that waited behind another dialog gets its whole minute once it is the one being shown. A confirmer that has no screen to report, such as a test double, is timed from the arrival as before. On Deny or timeout the tool result is an error the assistant can read (`denied` or `timed out`) and the action does not run. The summary in the dialog is one sentence naming the tool, the target, and the client label: "Cursor wants to time out @someone for 10 minutes." The sentence names what is being approved, resolved on the desk side at call time: a saved action's name and step kinds, a redeem's title, the name of the command, timer, or sound timer, every stream field a `stream_update` changes, the exact `chat_send` text, and a moderation target's author or, failing that, its message id with a short snippet of its text. Chat text, stream titles, tags, and game ids refuse an embedded `http://` or `https://` URL anywhere in the string, so the payload in the dialog is the payload that runs.
 
 A token with **Act without asking** on, or with **Don't ask for this** on for that category, runs the call and writes the audit line `confirm: skipped`. The dialog does not appear.
 
@@ -250,13 +252,13 @@ A token with **Act without asking** on, or with **Don't ask for this** on for th
 
 The request handler for a Live or Guarded tool:
 
-1. Checks the token, the rate limit, and the category grant.
+1. Checks the token, the rate limit, and the category grant. A call the planner refuses has already spent its tool's rate bucket, and is recorded with none of its arguments.
 2. If the opt-out covers this call, runs the desk method and audits `confirm: skipped`.
 3. Otherwise opens the dialog and holds the response. Allow runs the method and audits `confirm: allowed`. Deny or timeout audits `confirm: denied` or `confirm: timed out` and returns the error. Nothing is sent to Twitch, YouTube, Kick, or the overlay before Allow.
 
-The audit ring holds at most 1,000 entries in the config dir, mode `0600`. When the ring is over that, an entry for a `chat_recent` or `events_recent` read goes before any write record, the oldest read first, so a long run of polling never pushes the write records out. With no read entry left, the oldest entry goes. Each entry is time, client label, tool name, a short argument summary, result (`ok`, `error`, `denied`, `timed out`), and the confirm field. Chat text in the summary is cut at 80 characters and passed through `scrubPublicText`. User ids are omitted when a login name is enough.
+The audit ring holds at most 1,000 entries in the config dir, mode `0600`. When the ring is over that, the entries that matter least go first and the oldest of those before the rest: an entry for a `chat_recent` or `events_recent` read, then a record of a call that came to nothing (a plan refusal, a rate limit, or a reply to a question nobody was waiting for), and only then the oldest entry. A long run of polling or of refused calls never pushes the write records out. Each entry is time, client label, tool name, a short argument summary, result (`ok`, `error`, `denied`, `timed out`), and the confirm field. Chat text in the summary is cut at 80 characters and passed through `scrubPublicText`. User ids are omitted when a login name is enough.
 
-Since #470 an entry also carries what a diagnosis needs. `args` is the complete call `planMcpCall` accepted. It is never stored for a refused or rate-limited call, whose arguments validation turned away, and a read has none. `error` is the failure's own message, redacted and scrubbed, up to 2,000 characters. A call that changes state also records `before` and `after`. A delete records the row it removed and `after: null`. `stream_update` records each touched platform's title and category as `live_values_read` shows them, then the per-platform results. A moderation action records the author and the scrubbed message before it. `layout_show` records the layout that was showing. Fire-and-forget tools (`chat_send`, `action_trigger`, `redeem_test`, `sound_timer_test`, `tts_skip`, `alert_skip`, `alert_clear`) record neither field.
+Since #470 an entry also carries what a diagnosis needs. `args` is the complete call `planMcpCall` accepted, and for a reply to an Ask question the complete reply. It is never stored for a refused or rate-limited call, whose arguments validation turned away, and a read has none. `error` is the failure's own message, redacted and scrubbed, up to 2,000 characters. A call that changes state also records `before` and `after`. A delete records the row it removed and `after: null`. `stream_update` records each touched platform's title and category as `live_values_read` shows them, then the per-platform results. A moderation action records the author and the scrubbed message before it. `layout_show` records the layout that was showing. Fire-and-forget tools (`chat_send`, `action_trigger`, `redeem_test`, `sound_timer_test`, `tts_skip`, `alert_skip`, `alert_clear`) record neither field.
 
 Every entry carries a `session` id. Stateless HTTP gives no finer boundary than one token in one app run, so that is what the id means: minted per token per run. Inside an Ask session the MCP session id is used instead.
 
@@ -498,7 +500,7 @@ Accepted 7 December 2026, from the owner's review. These replace the open questi
 | # | Decision |
 |---|---|
 | 1 | The packages are `@modelcontextprotocol/server` and `@modelcontextprotocol/node`. The v1 name `@modelcontextprotocol/sdk` was split. New code does not depend on it. Phase 1 pins the versions in the lockfile. |
-| 2 | Transport is streamable HTTP on the existing `127.0.0.1` overlay server, path `/mcp`. Ordinary tool calls stay stateless. A token with the Ask grant uses a session and the GET SSE stream so the desk can push a question. Cap 8 sessions. A stdio shim in phase 3 forwards for assistants that only spawn a process, and holds the session when it is used for Ask. The token is an env var or a `0600` file, never an argv. |
+| 2 | Transport is streamable HTTP on the existing `127.0.0.1` overlay server, path `/mcp`. Ordinary tool calls stay stateless. A token with the Ask grant uses a session and the GET SSE stream so the desk can push a question. Cap 8 sessions, two of them at most for one token, and a session with no activity for 30 minutes closes even while its GET is open. A stdio shim in phase 3 forwards for assistants that only spawn a process, and holds the session when it is used for Ask. The token is an env var or a `0600` file, never an argv. |
 | 3 | Serve protocol `2026-07-28` and stateless 2025-era clients. `createMcpHandler` uses the default stateless legacy path for clients that do not need Ask. Ask sessions are the 2026 streamable HTTP session mode. A 2025-era client can still poll `ask_pending` if it can send the bearer. |
 | 4 | Desk only for v1. The operations worth exposing live in the desk. `packages/bot` stays free of Electron and of this module. |
 | 5 | One loopback bind, the overlay port. `/mcp` is unregistered while the feature is off. The bot port (4788) stays the bot API, with its own key. |
@@ -507,7 +509,7 @@ Accepted 7 December 2026, from the owner's review. These replace the open questi
 | 8 | `layout_show` calls `showOverlayLayout` only. The OBS client still does not send `SetCurrentProgramScene`. Scene-to-layout maps stay a desk feature the tool can read. |
 | 9 | Moderation, channel edits, and deletes are missing from `tools/list` until that token's category is on, and each call still confirms until the opt-out covers it. |
 | 10 | One checkbox per token, **Act without asking**, plus a **Don't ask for this** box on Moderation, Channel, and Deletes. The big checkbox turns the three finer ones on and also skips Live confirmations. All of them default off. The warning sentence is the one in [The opt-out](#the-opt-out). |
-| 11 | The person at the desk clicks Allow, in an app dialog. The tool call stays open for up to 60 seconds. The model is not given an elicitation it can answer. |
+| 11 | The person at the desk clicks Allow, in an app dialog. The tool call stays open for up to 60 seconds, counted from when its own dialog is on screen. The model is not given an elicitation it can answer. |
 | 12 | A token stores a label, the SHA-256 digest, category grants, and opt-out flags. The secret is shown once and is not written to disk. Compare with `timingSafeEqual` on the digests. |
 | 13 | The audit log records writes, confirmation outcomes, rate-limit refusals, and (#470) each successful `chat_recent` and `events_recent` read, the two reads that show what people typed. Ring of 1,000. Chat text in the summary is cut at 80 characters and scrubbed. The client label is stored. The secret is not. An entry also keeps the accepted call, the failure's message, the session id, and the state before and after a change. An argument that validation refused is never stored. |
 | 14 | Rate limits are 60 reads, 20 local, 8 live, and 4 guarded calls per token per minute, plus the bot's own chat limiter. One guarded call at a time per token. |
@@ -552,6 +554,6 @@ Outside the repo, read 7 December 2026 from the MCP TypeScript SDK docs (`modelc
 - Stateless streamable HTTP: `NodeStreamableHTTPServerTransport` with `sessionIdGenerator: undefined`, and `createMcpHandler` wrapped for Node with `toNodeHandler` from `@modelcontextprotocol/node`.
 - `createMcpHandler` serves protocol `2026-07-28` and, by default, stateless 2025-era requests on the same handler.
 - Stdio: `StdioServerTransport` from `@modelcontextprotocol/server/stdio`, for a process whose own stdin is the MCP connection. That is the shim's shape, not the desk's.
-- Sessions: `sessionIdGenerator` turns on stateful streamable HTTP. An open GET SSE stream is an open response and should not be treated as idle.
+- Sessions: `sessionIdGenerator` turns on stateful streamable HTTP. An open GET SSE stream is an open response and should not be treated as idle. The desk takes one step past that on purpose (#495): the open GET is activity when it opens, and a session that hears nothing for 30 minutes closes even with its GET open, so a client that has stopped listening cannot hold a seat.
 
 xAI's chat completions docs, read 7 December 2026: `POST https://api.x.ai/v1/chat/completions` is the OpenAI-compatible endpoint. `reasoning_effort` accepts `none`, `low`, `medium`, `high`, and `xhigh` on models that support it. `max_completion_tokens` caps the visible output. The docs call chat completions the predecessor of the Responses API. This design stays on chat completions so a custom base URL works the same way.
