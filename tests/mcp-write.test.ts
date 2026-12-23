@@ -1278,7 +1278,7 @@ describe("mcp bot config writes", () => {
     expect(toolText(response.body)).toContain("\"ok\":true");
     expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to create bot command \"hi\".");
     expect(saveCommand).toHaveBeenCalledTimes(1);
-    expect(saveCommand.mock.calls[0]?.[0]).toMatchObject({
+    expect(saveCommand.mock.calls[0]?.[0]).toEqual({
       id: "hi",
       name: "hi",
       response: "Hello there",
@@ -1313,19 +1313,7 @@ describe("mcp bot config writes", () => {
     expect(toolText(response.body)).toContain("\"ok\":true");
     expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to save changes to bot command \"hi\".");
     const saved = saveCommand.mock.calls[0]?.[0] as Record<string, unknown>;
-    expect(saved).toMatchObject({
-      id: "hi",
-      name: "hi",
-      response: "new reply",
-      enabled: true,
-      cooldownSec: 30,
-      userCooldownSec: 40,
-      level: "sub",
-      aliases: ["hey"],
-      keywords: ["hello"],
-      count: 7,
-      platforms: "youtube",
-    });
+    expect(saved).toEqual({ ...commandRow(), response: "new reply" });
     const row = started.audit.recent()[0];
     expect(row?.before).toEqual({ name: "hi", enabled: true, cooldownSec: 30, userCooldownSec: 40 });
     expect(row?.after).toEqual({ name: "hi", enabled: true, cooldownSec: 30, userCooldownSec: 40 });
@@ -1445,6 +1433,31 @@ describe("mcp bot config writes", () => {
     });
   });
 
+  it("refuses a timer label whose derived id is already in use", async () => {
+    const saveTimer = vi.fn(async (input: unknown) => ({ commands: [], timers: [input], hooks: [] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({
+        bot: async () => ({
+          commands: [],
+          timers: [timerRow({ id: "backsoon", name: "Back Soon" })],
+          hooks: [],
+        }),
+        saveTimer,
+      }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "timer_save",
+      arguments: { name: "BackSoon", messages: ["Hi"] },
+    });
+    expect(toolText(response.body)).toBe("A saved timer already uses that name.");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(saveTimer).not.toHaveBeenCalled();
+  });
+
   it("edits a timer by name and preserves the chat engine's schedule fields", async () => {
     const saveTimer = vi.fn(async (input: unknown) => ({ commands: [], timers: [input], hooks: [] }));
     const confirm = vi.fn<McpConfirmer>(async () => "allow");
@@ -1474,6 +1487,7 @@ describe("mcp bot config writes", () => {
       offlineMinChatLines: 6,
       platforms: "twitch",
     });
+    expect(saveTimer.mock.calls[0]?.[0]).toEqual(timerRow({ messages: ["New one", "New two"] }));
     expect(started.audit.recent()[0]?.before).toMatchObject({ name: "Back Soon", enabled: true, intervalSec: 600 });
     expect(JSON.stringify(started.audit.recent())).not.toContain("New one");
   });
@@ -1502,13 +1516,22 @@ describe("mcp bot config writes", () => {
     expect(saveTimer.mock.calls[0]?.[0]).toMatchObject({ enabled: false, messages: ["One", "Two", "Three"], messageIndex: 2 });
   });
 
-  it("lists saved hooks without their address or secret", async () => {
-    const started = await start({
-      read: desk({ bot: async () => ({ commands: [], timers: [], hooks: [hookRow()] }) }),
-    });
+  it("lists saved hooks without their address or secret, capped at the bot's own 20", async () => {
+    const hooks = [
+      hookRow(),
+      ...Array.from({ length: 24 }, (_, index) => hookRow({
+        id: `hook-${index + 2}`,
+        name: `Hook ${index + 2}`,
+        url: `https://hooks.example/secret-${index + 2}`,
+        secret: `secret-${index + 2}`,
+      })),
+    ];
+    const started = await start({ read: desk({ bot: async () => ({ commands: [], timers: [], hooks }) }) });
     const response = await raw(started.port, started.token, "tools/call", { name: "hooks_list", arguments: {} });
     expect(response.status).toBe(200);
-    expect(JSON.parse(toolText(response.body))).toEqual([{
+    const rows = JSON.parse(toolText(response.body)) as unknown[];
+    expect(rows).toHaveLength(20);
+    expect(rows[0]).toEqual({
       id: "hook-1",
       name: "Hook",
       enabled: true,
@@ -1520,10 +1543,11 @@ describe("mcp bot config writes", () => {
       cooldownSec: 10,
       userCooldownSec: 20,
       secretSet: true,
-    }]);
+    });
     const text = toolText(response.body);
     expect(text).not.toContain("hooks.example");
     expect(text).not.toContain("hunter2");
+    expect(text).not.toContain("secret-2");
     expect(started.audit.recent()).toEqual([]);
   });
 
@@ -1532,7 +1556,7 @@ describe("mcp bot config writes", () => {
       ok: true,
       status: 200,
       ms: 12,
-      detail: "Reply from https://evil.example/secret-path and /tmp/evil.wav now",
+      detail: `${"a".repeat(130)} https://evil.example/secret-path /tmp/evil.wav`,
     }));
     const confirm = vi.fn<McpConfirmer>(async () => "allow");
     const started = await start({
@@ -1550,7 +1574,7 @@ describe("mcp bot config writes", () => {
     expect(result).toMatchObject({ ok: true, status: 200, ms: 12 });
     expect(result.detail).not.toContain("evil.example");
     expect(result.detail).not.toContain("/tmp/evil.wav");
-    expect(result.detail.length).toBeLessThanOrEqual(120);
+    expect(result.detail).toBe("a".repeat(120));
     expect(testHook).toHaveBeenCalledWith("hook-1");
     const row = started.audit.recent()[0];
     expect(row).toMatchObject({ tool: "hook_test", result: "ok", confirm: "allowed" });

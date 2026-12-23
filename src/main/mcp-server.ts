@@ -1278,6 +1278,11 @@ function savedTimer(timers: readonly Record<string, unknown>[], name: string): R
   return timers.find((row) => typeof row.name === "string" && row.name.trim().toLowerCase() === wanted);
 }
 
+/** The id the bot's normalizer derives from a timer label (`slugId`/`slugToken`): lower case, `[a-z0-9_-]`, 40 characters. */
+function timerIdFor(name: string): string {
+  return name.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 40);
+}
+
 /**
  * The server-side plan for one command_save call: create or edit, and the full
  * row the bot's save entry receives. An edit starts from the saved row and
@@ -1363,6 +1368,13 @@ async function prepareTimerSave(desk: McpReadDesk, call: McpTimerSaveCall): Prom
     return { ok: true, row, created: false };
   }
   if (call.messages === undefined) return { ok: false, message: "A new timer needs at least one message." };
+  // The bot derives the id from the name. Two labels can slug to one id
+  // ("Back Soon" and "BackSoon"), and a delete works by id, so a second row
+  // with that id would make one delete remove both. Refuse it as a collision.
+  const derivedId = timerIdFor(call.name);
+  if (derivedId && timers.some((row) => row.id === derivedId)) {
+    return { ok: false, message: "A saved timer already uses that name." };
+  }
   const intervalSec = call.intervalSec ?? 600;
   const minChatLines = call.minChatLines ?? 5;
   return {
