@@ -12,6 +12,22 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 1 batch 4: shield_set (#497, PR #516 merged)
+
+- **PR #516 merged (baa6156).** Phase 1 batch 4 (umbrella #493). Issue #497 closed by the PR.
+- **What changed:** new guarded MCP tool `shield_set` (moderation category; hidden without the grant, guarded bucket + lock, confirmed per class rules). One boolean argument; the planner refuses missing/non-boolean/extra keys rather than guessing at a state change. Desk seam: AssistantDesk gains shieldMode/setShieldMode deps wired to a new read-only `RuntimeCore.shieldModeView()` and the existing `Runtime.setShieldMode` (untouched — the same entry app:set-shield-mode uses; it reads the status back from Twitch before returning, and the desk reports that state). Audit records the Shield Mode state before and after through a new `redactShield`; a failed prior read records null and never fails the call. MCP_ACT_WARNING and the Moderation category detail now name Shield Mode. docs/design/mcp-server.md updated (guarded table, checkbox table, audit paragraph, Decision 13).
+- **Gates:** coordinator re-run — typecheck x2 clean, lint 0 errors / 135 warnings, suite 2,476/2,477 (widget-registry macOS flake only; it fails identically on unmodified main). PR CI: all green after one re-run — the windows job first failed the #495 confirm-clock staging test on timing (see the #517 entry), not this diff.
+- **Wave record:** Flash (ollama-cloud/deepseek-v4.1-flash), one run, no send-backs, $0.0893 session figure (ses_d5c5308faffew4S0kdkB63s4W0).
+- **Next:** batch 5 (#498 speech tools).
+
+---
+
+## 2026-12-23 — Muse — Confirm-clock test margins (#495 follow-up, PR #517 merged)
+
+- **PR #517 merged (9079a78).** Tests only; no production code.
+- **What changed:** the three "confirm clock from presentation" staging tests in tests/mcp-write.test.ts now stage at confirmMs 3,000 (was 1,000) with the post-presentation answer delay at 0.5 of the window (was 0.6). The staged timing had ~400 ms of slack and timed out on loaded CI runners (PR #513 ubuntu, PR #516 windows; both passed on re-run). Assertions unchanged, and the discrimination holds by construction: the pre-presentation gap stays 2 × 0.8 × 3,000 = 4,800 ms > 3,000 ms, so an arrival-started clock is still provably expired.
+- **Provenance:** authored by the original Phase 1 coordinator as local commit 4df52d9 before its stall; cherry-picked onto current main by the finisher coordinator (942e8a5). Verified locally 17/17 in tests/mcp-write.test.ts; PR CI passed the confirm-clock tests on all platforms (the one macOS failure was the waived widget-registry flake).
+
 ## 2026-12-23 — Muse — MCP Phase 1 batch 3: highlights_marker (#496, PR #514 merged)
 
 - **PR #514 merged (f86eaa5).** Phase 1 batch 3 (umbrella #493). Issue #496 closed by the PR.
