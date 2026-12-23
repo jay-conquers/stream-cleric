@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { EmoteImageCache, sniffImage } from "../src/main/emotes/image-cache";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { expectPrivateMode } from "./expect-mode";
 
 const PNG = Buffer.from(

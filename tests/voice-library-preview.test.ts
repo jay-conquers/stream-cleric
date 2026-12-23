@@ -6,7 +6,7 @@ import { ChatBus } from "../src/main/chat-bus";
 import { DeskHost } from "../src/main/desk-host";
 import { ChatOverlayEngine } from "../src/main/stages/chat";
 import { BuiltinSpeech } from "../src/main/tts/builtin";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
 import { SettingsStore } from "../src/main/settings";
 import { electronUserDataDir, usePathHost, type PathHost } from "../src/shared/paths";

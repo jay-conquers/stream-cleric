@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { expectPrivateMode } from "./expect-mode";
 import { createMcpRouteHandler, syncMcpRoute, type McpReadDesk } from "../src/main/mcp-server";
 import { McpStore, digestSecret, tokenAccepted } from "../src/main/mcp-store";

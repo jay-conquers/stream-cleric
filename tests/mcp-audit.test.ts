@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/server";
 import { expectPrivateMode } from "./expect-mode";
 import { tempDir } from "./helpers/tmp";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { McpAudit, type McpAuditRecord } from "../src/main/mcp-audit";
 import { McpService } from "../src/main/mcp-service";
 import { registerMcpIpc } from "../src/main/ipc/mcp";

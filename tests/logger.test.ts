@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { Logger } from "../src/main/logger";
+import * as mainLogger from "../src/main/logger";
+import { LOG_OLD_FILES, Logger } from "../src/shared/logger";
 import { expectPrivateMode } from "./expect-mode";
 
 describe("app log", () => {
@@ -42,6 +43,33 @@ describe("app log", () => {
     expect(archived.join("")).not.toContain(" info one");
     expectPrivateMode(file, 0o600);
     expectPrivateMode(`${file}.1`, 0o600);
+  });
+
+  it("keeps the newest five archives by default, and nothing older", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-log-old-"));
+    const file = path.join(dir, "logs", "stream-cleric.log");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "already there\n");
+    // The file already has bytes and every line is over the cap, so each line rotates the one before it.
+    const log = new Logger(file, { maxBytes: 1 });
+    for (const message of ["one", "two", "three", "four", "five", "six", "seven"]) log.info(message);
+    await log.flush();
+
+    expect(LOG_OLD_FILES).toBe(5);
+    // `.1` is the newest archive.
+    const archived = [5, 4, 3, 2, 1].map((index) => messagesIn(fs.readFileSync(`${file}.${index}`, "utf8")).join());
+    expect(archived).toEqual(["two", "three", "four", "five", "six"]);
+    expect(messagesIn(fs.readFileSync(file, "utf8"))).toEqual(["seven"]);
+    expect(fs.existsSync(`${file}.6`)).toBe(false);
+    expect(fs.readFileSync(`${file}.5`, "utf8")).not.toContain("one");
+    expect(fs.readFileSync(`${file}.5`, "utf8")).not.toContain("already there");
+    expectPrivateMode(`${file}.5`, 0o600);
+  });
+
+  it("the old main-process path hands out the same logger", () => {
+    // src/main imports the shim; the callers there are not to change with the move.
+    expect(mainLogger.Logger).toBe(Logger);
+    expect(mainLogger.LOG_OLD_FILES).toBe(LOG_OLD_FILES);
   });
 
   it("still records a line when the log file cannot be opened", async () => {

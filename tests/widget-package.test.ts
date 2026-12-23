@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { ChatBus } from "../src/main/chat-bus";
 import { DeskHost } from "../src/main/desk-host";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { buildLayoutShell, layoutShellScript } from "../src/main/redeems/combined-overlay";
 import { buildAlertsPage } from "../src/main/redeems/overlay-page";
 import { OverlayServer } from "../src/main/server";

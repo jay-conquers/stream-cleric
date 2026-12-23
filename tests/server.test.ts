@@ -1,6 +1,6 @@
 import http from "node:http";
 import { describe, expect, it } from "vitest";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
 import type { ChatMessage } from "../src/shared/types";
 import { RawWs, clientFrame, rawExchange } from "./helpers/raw-ws";

@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { DeskHost } from "../src/main/desk-host";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { RedeemEngine } from "../src/main/redeems/engine";
 import type { EventSubRedemption } from "../src/main/redeems/eventsub";
 import { AlertQueue } from "../src/main/redeems/queue";

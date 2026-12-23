@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatBus } from "../src/main/chat-bus";
 import { buildChatOverlayPage } from "../src/main/chat/page";
 import { DeskHost } from "../src/main/desk-host";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { OverlayLayouts, readOverlayLayout } from "../src/main/overlay-layout";
 import { ObsClient, type ObsWire } from "../src/main/obs/client";
 import { loadObsConnection, saveObsConnection } from "../src/main/obs/file";

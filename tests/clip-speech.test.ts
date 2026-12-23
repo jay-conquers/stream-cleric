@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { EventAlerts } from "../src/main/event-alerts";
 import { localAlertMedia } from "../src/main/alert-media";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
 import { ShoutoutClips } from "../src/main/shoutout-clips";
 import { defaultAlertsFile, sampleAlertEvent } from "../src/shared/alerts";

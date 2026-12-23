@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ChatBus } from "../src/main/chat-bus";
 import { DeskHost } from "../src/main/desk-host";
 import { ChatOverlayEngine } from "../src/main/stages/chat";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { buildChatOverlayPage } from "../src/main/chat/page";
 import { overlayHelloMessage, overlayShouldReload } from "../src/main/redeems/overlay-page";
 import { OverlayServer } from "../src/main/server";

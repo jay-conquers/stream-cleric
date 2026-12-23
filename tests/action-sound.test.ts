@@ -1,7 +1,7 @@
 import http from "node:http";
 import { describe, expect, it } from "vitest";
 import { ActionClips, actionSoundFrame } from "../src/main/actions/overlay-sound";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { buildAlertsPage } from "../src/main/redeems/overlay-page";
 import { OverlayServer } from "../src/main/server";
 import { buildChimeWav } from "../src/shared/chat-alert";
