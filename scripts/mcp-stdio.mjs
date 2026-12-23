@@ -2,6 +2,8 @@
  * Stdio door for an assistant that cannot POST to loopback itself.
  * It does not listen. The token comes from the environment or a private file, never from argv.
  * A session id from the desk is kept, and a GET holds that session open for a later Ask notification.
+ * The desk closes a session that hears nothing for 30 minutes. A request that then finds the
+ * session gone is answered by opening a fresh one, from the client's own initialize request.
  */
 import fs from "node:fs";
 import http from "node:http";
@@ -16,6 +18,10 @@ if (!token) {
 let sessionId = "";
 let sessionReq = null;
 let buffer = "";
+/** The client's initialize request, as the line it arrived on. It is what opens a fresh session once the desk has closed the first. */
+let initializeLine = "";
+/** The reopen in flight. Every request that finds the session gone while it runs shares it. */
+let reopening = null;
 
 process.stdin.on("data", (chunk) => {
   buffer += chunk.toString("utf8");
@@ -32,11 +38,33 @@ process.stdin.on("data", (chunk) => {
       process.stderr.write("That message was not JSON.\n");
       continue;
     }
-    post(message);
+    if (message?.method === "initialize") initializeLine = line;
+    void post(message);
   }
 });
 
-function post(message) {
+/**
+ * Send one message to the desk and write the desk's answer to the client.
+ *
+ * A request that went out under the stored session id and came back "Session
+ * not found" has outlived that session. One recovery is tried for it: a fresh
+ * session is opened, and the request is sent again under the new id. The
+ * retry is never recovered again, so a second "Session not found" reaches
+ * the client as it is. A request that went out with no session id is never
+ * recovered, and neither is an initialize: that is itself what opens a session.
+ */
+async function post(message, retried = false) {
+  const carried = sessionId;
+  const answer = await send(message, carried);
+  adopt(answer.session);
+  if (!retried && carried && message?.method !== "initialize" && sessionNotFound(answer)) {
+    if (await replaceSession(carried)) return post(message, true);
+  }
+  deliver(message?.id, answer.status, answer.text, answer.contentType);
+}
+
+/** One request to the desk, sent with `session` as its session id when it has one. Resolves to the desk's answer; it never rejects. */
+function send(message, session) {
   const body = Buffer.from(JSON.stringify(message));
   const headers = {
     "content-type": "application/json",
@@ -44,30 +72,83 @@ function post(message) {
     authorization: `Bearer ${token}`,
     "content-length": String(body.length),
   };
-  if (sessionId) headers["mcp-session-id"] = sessionId;
-  const req = http.request({
-    hostname: "127.0.0.1",
-    port,
-    method: "POST",
-    path: "/mcp",
-    headers,
-  }, (res) => {
-    const nextSession = headerValue(res.headers["mcp-session-id"]);
-    if (nextSession && nextSession !== sessionId) {
-      sessionId = nextSession;
-      holdSession();
-    }
-    const chunks = [];
-    res.on("data", (chunk) => chunks.push(chunk));
-    res.on("end", () => {
-      const text = Buffer.concat(chunks).toString("utf8");
-      deliver(message?.id, res.statusCode ?? 0, text, String(res.headers["content-type"] ?? ""));
+  if (session) headers["mcp-session-id"] = session;
+  return new Promise((resolve) => {
+    const req = http.request({
+      hostname: "127.0.0.1",
+      port,
+      method: "POST",
+      path: "/mcp",
+      headers,
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => {
+        resolve({
+          status: res.statusCode ?? 0,
+          text: Buffer.concat(chunks).toString("utf8"),
+          contentType: String(res.headers["content-type"] ?? ""),
+          session: headerValue(res.headers["mcp-session-id"]),
+        });
+      });
     });
+    req.on("error", () => {
+      resolve({ status: 0, text: "", contentType: "", session: "" });
+    });
+    req.end(body);
   });
-  req.on("error", () => {
-    deliver(message?.id, 0, "", "");
+}
+
+/** The desk named a session on its answer, so it is kept, and held open for a notification. */
+function adopt(next) {
+  if (next && next !== sessionId) {
+    sessionId = next;
+    holdSession();
+  }
+}
+
+/** The desk's answer to a request for a session it no longer holds. */
+function sessionNotFound(answer) {
+  if (answer.status !== 404) return false;
+  try {
+    return JSON.parse(answer.text)?.error?.message === "Session not found";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The session id a request retries under once the session it carried is
+ * gone, or none when the desk gave no new session. One reopen serves every
+ * request that finds the session gone while it runs. A request whose session
+ * was replaced after it was sent retries under the replacement, with no
+ * reopen of its own.
+ */
+async function replaceSession(carried) {
+  if (sessionId && sessionId !== carried) return sessionId;
+  if (!reopening) reopening = reopen().finally(() => {
+    reopening = null;
   });
-  req.end(body);
+  return reopening;
+}
+
+/**
+ * Open a fresh session the way the client first did: its own initialize
+ * request, sent with no session id. The old session is let go first, with
+ * the notification GET held open on it. The desk's answer names the new
+ * session, which is kept and held open the same way, and is not shown to the
+ * client, which did not ask for it. Resolves to the new session id, or to
+ * none when the desk did not give one.
+ */
+async function reopen() {
+  if (!initializeLine) return "";
+  sessionId = "";
+  releaseSession();
+  const answer = await send(JSON.parse(initializeLine), "");
+  if (!answer.session) return "";
+  sessionId = answer.session;
+  holdSession();
+  return sessionId;
 }
 
 function holdSession() {
@@ -83,6 +164,10 @@ function holdSession() {
       "mcp-session-id": sessionId,
     },
   }, (res) => {
+    // A stream the desk cuts off, or that the shim lets go of, ends with an error. It is over either way.
+    res.on("error", () => {
+      if (sessionReq === req) sessionReq = null;
+    });
     if ((res.statusCode ?? 0) !== 200) {
       res.resume();
       sessionReq = null;
@@ -108,6 +193,13 @@ function holdSession() {
   });
   sessionReq = req;
   req.end();
+}
+
+/** Let go of the held notification GET. It belongs to the session it was opened on, which is gone. */
+function releaseSession() {
+  const req = sessionReq;
+  sessionReq = null;
+  req?.destroy();
 }
 
 function deliver(id, status, text, contentType) {

@@ -43,6 +43,13 @@ export const ASK_MEMORY_EXCHANGES = 10;
 export const ASK_MEMORY_FACTS = 5;
 /** Hard cap on the memory text added to one question. 800 characters is about 200 tokens. */
 export const ASK_MEMORY_CHARS = 800;
+/**
+ * The most characters of a question Ask accepts. A profile's maxQuestionChars
+ * clamps to at most this many, so no question that reaches a persona, a
+ * webhook, or the assistant is longer, and the card handed out needs no more
+ * room than this.
+ */
+export const ASK_QUESTION_CHARS_MAX = 2_000;
 /** A ready answer that has waited longer than this is posted to chat as text instead of spoken. */
 export const ASK_SPEAK_FRESH_MS = 90_000;
 /** Bounds on the Out loud chat-backup wait, in seconds. The default is ASK_SPEAK_FRESH_MS. */
@@ -1310,7 +1317,7 @@ function normalizeProfile(raw: unknown): AskProfile | null {
     cooldownMs: nonNegative(row.cooldownMs, base.cooldownMs),
     userCooldownMs: nonNegative(row.userCooldownMs, base.userCooldownMs),
     pendingCap: clampInt(row.pendingCap, 1, 20, base.pendingCap),
-    maxQuestionChars: clampInt(row.maxQuestionChars, 1, 2_000, base.maxQuestionChars),
+    maxQuestionChars: clampInt(row.maxQuestionChars, 1, ASK_QUESTION_CHARS_MAX, base.maxQuestionChars),
     output: row.output === "chat" || row.output === "both" ? row.output : "audio",
     chatBackup: row.chatBackup !== false,
     chatBackupAfterSec: clampInt(row.chatBackupAfterSec, ASK_CHAT_BACKUP_MIN_SEC, ASK_CHAT_BACKUP_MAX_SEC, base.chatBackupAfterSec),
