@@ -20,6 +20,7 @@ import {
   redactLayouts,
   redactLiveValues,
   redactRedeems,
+  redactPolls,
   redactShield,
   redactSoundTimers,
   redactStatus,
@@ -55,6 +56,8 @@ import {
 } from "../shared/mcp-policy";
 import { redactError } from "../shared/redact";
 import { scrubPublicText } from "../shared/event-frame";
+import type { PollGraphStyle } from "../shared/poll-graph";
+import type { PollDraft } from "../shared/polls";
 import { planStreamEdits, type PlatformStreamDraft, type StreamEditRequest } from "../shared/stream-edit";
 import { AskBoard } from "./ask-board";
 import type { Logger } from "./logger";
@@ -95,6 +98,8 @@ export interface McpReadDesk {
   soundTimers(): unknown | Promise<unknown>;
   tts(): unknown | Promise<unknown>;
   bot(): unknown | Promise<unknown>;
+  /** The poll screen the Polls page shows: current poll, recent polls, and the saved settings. */
+  polls(): unknown;
   audit(): unknown | Promise<unknown>;
   soundTimerTest?(id: string): Promise<unknown>;
   ttsSkip?(): Promise<unknown>;
@@ -130,6 +135,14 @@ export interface McpReadDesk {
   redeemDelete?(rewardId: string): Promise<unknown>;
   commandDelete?(id: string): Promise<unknown>;
   timerDelete?(id: string): Promise<unknown>;
+  /** Start a poll through the same service entry `app:polls-start` reaches. */
+  pollsStart?(draft: PollDraft): Promise<unknown>;
+  pollsEnd?(): Promise<unknown>;
+  pollsCancel?(): Promise<unknown>;
+  pollsRerun?(id: string): Promise<unknown>;
+  pollsAnnounce?(on: boolean): Promise<unknown>;
+  pollsShowGraph?(on: boolean): Promise<unknown>;
+  pollsGraphStyle?(style: PollGraphStyle): Promise<unknown>;
   messageTarget?(messageId: string): Promise<unknown> | string;
   /** Present on a test double. The handler does not call it. layout_show uses layoutShow only. */
   obs?: { request: (method: string, params?: unknown) => Promise<unknown> };
@@ -160,6 +173,7 @@ const READERS: Record<Exclude<ReadToolName, "audit_recent">, (desk: McpReadDesk)
   sound_timers_list: async (desk) => redactSoundTimers(await desk.soundTimers()),
   tts_status: async (desk) => redactTts(await desk.tts()),
   bot_state_read: async (desk) => redactBot(await desk.bot()),
+  polls_state: async (desk) => redactPolls(await desk.polls()),
 };
 
 const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
@@ -184,6 +198,13 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   redeem_delete: "Delete a channel redeem.",
   command_delete: "Delete a saved bot command.",
   timer_delete: "Delete a saved bot timer.",
+  polls_start: "Start a chat poll with a question, two to eight options, and a duration. Viewers vote with !a, !b, and so on.",
+  polls_end: "End the running poll, close voting, and show the winner.",
+  polls_cancel: "Cancel the running poll without announcing a winner.",
+  polls_rerun: "Run a poll from the recent list again with the same question, options, and duration.",
+  polls_announce: "Turn the poll start and end announcements in chat on or off.",
+  polls_graph_show: "Show or hide the live poll graph on the overlay.",
+  polls_graph_style: "Set the poll graph style: horizontal bars, vertical bars, or a pie chart.",
 };
 
 const noArgs = fromJsonSchema<Record<string, never>>({ type: "object", properties: {} });
@@ -696,6 +717,18 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall): Promise<McpConfi
         const line = await chatLine(desk, call.messageId);
         return line ? { snippet: line.text } : {};
       }
+      case "polls_end":
+      case "polls_cancel":
+      case "polls_announce":
+      case "polls_graph_show": {
+        const state = redactPolls(await desk.polls());
+        return state.active ? { name: state.active.question } : {};
+      }
+      case "polls_rerun": {
+        const state = redactPolls(await desk.polls());
+        const row = state.history.find((item) => item.id === call.id);
+        return row ? { name: row.question } : {};
+      }
       default:
         return {};
     }
@@ -732,6 +765,8 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
         return redactShield(desk.shieldMode ? await desk.shieldMode() : null);
       case "layout_show":
         return { showingId: redactLayouts(await desk.layouts()).showingId };
+      case "polls_graph_style":
+        return { graphStyle: redactPolls(await desk.polls()).graphStyle };
       default:
         return undefined;
     }
@@ -795,6 +830,8 @@ function resultingState(call: McpCall, value: unknown): McpAuditAfter | null | u
       return { results: streamResults(value) };
     case "layout_show":
       return { showingId: showingLayoutId(value) || call.layoutId };
+    case "polls_graph_style":
+      return { graphStyle: redactPolls(value).graphStyle };
     default:
       return undefined;
   }
@@ -850,6 +887,20 @@ async function dispatch(desk: McpReadDesk, call: McpCall): Promise<unknown> {
       return must(desk.commandDelete, "That command is not saved.")(call.id);
     case "timer_delete":
       return must(desk.timerDelete, "That timer is not saved.")(call.id);
+    case "polls_start":
+      return must(desk.pollsStart, "The poll could not start.")(call.draft);
+    case "polls_end":
+      return must(desk.pollsEnd, "No poll is running.")();
+    case "polls_cancel":
+      return must(desk.pollsCancel, "No poll is running.")();
+    case "polls_rerun":
+      return must(desk.pollsRerun, "That poll is not in the recent list.")(call.id);
+    case "polls_announce":
+      return must(desk.pollsAnnounce, "Polls are still starting.")(call.on);
+    case "polls_graph_show":
+      return must(desk.pollsShowGraph, "Polls are still starting.")(call.on);
+    case "polls_graph_style":
+      return must(desk.pollsGraphStyle, "Polls are still starting.")(call.style);
     default:
       throw new Error("That tool is not available.");
   }
@@ -885,6 +936,9 @@ function publicResult(call: McpCall, value: unknown): unknown {
   if (call.tool === "shield_set") {
     const shield = redactShield(value);
     return shield ? { ok: true, ...shield } : { ok: true };
+  }
+  if (call.tool === "polls_graph_style") {
+    return { ok: true, graphStyle: redactPolls(value).graphStyle };
   }
   return { ok: true };
 }

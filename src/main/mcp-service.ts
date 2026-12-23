@@ -108,6 +108,7 @@ function boundDesk(read: () => McpReadDesk): McpReadDesk {
     soundTimers: () => read().soundTimers(),
     tts: () => read().tts(),
     bot: () => read().bot(),
+    polls: () => read().polls(),
     audit: () => read().audit(),
     soundTimerTest: (id) => forward(read().soundTimerTest, id),
     ttsSkip: () => forward(read().ttsSkip),
@@ -128,6 +129,13 @@ function boundDesk(read: () => McpReadDesk): McpReadDesk {
     redeemDelete: (rewardId) => forward(read().redeemDelete, rewardId),
     commandDelete: (id) => forward(read().commandDelete, id),
     timerDelete: (id) => forward(read().timerDelete, id),
+    pollsStart: (draft) => forward(read().pollsStart, draft),
+    pollsEnd: () => forward(read().pollsEnd),
+    pollsCancel: () => forward(read().pollsCancel),
+    pollsRerun: (id) => forward(read().pollsRerun, id),
+    pollsAnnounce: (on) => forward(read().pollsAnnounce, on),
+    pollsShowGraph: (on) => forward(read().pollsShowGraph, on),
+    pollsGraphStyle: (style) => forward(read().pollsGraphStyle, style),
     messageTarget: (messageId) => forward(read().messageTarget, messageId),
   };
 }

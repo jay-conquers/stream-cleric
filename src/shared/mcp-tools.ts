@@ -8,6 +8,14 @@ import { jsonObject } from "./record";
 import type { ShieldModeView } from "./chat-settings";
 import { isLiveValueKey, type LiveValueKey } from "./live-snapshot";
 import { MCP_RECENT_CAP, type McpStatus, type McpStatusPlatform } from "./mcp";
+import { parsePollGraphStyle, type PollGraphStyle } from "./poll-graph";
+import {
+  POLL_ANNOUNCE_LIMIT,
+  POLL_HISTORY_LIMIT,
+  POLL_MAX_OPTIONS,
+  POLL_OPTION_LIMIT,
+  POLL_QUESTION_LIMIT,
+} from "./polls";
 
 export const READ_TOOL_NAMES = [
   "status_read",
@@ -20,6 +28,7 @@ export const READ_TOOL_NAMES = [
   "sound_timers_list",
   "tts_status",
   "bot_state_read",
+  "polls_state",
   "audit_recent",
 ] as const;
 
@@ -33,7 +42,19 @@ export const LOCAL_TOOL_NAMES = [
   "highlights_marker",
 ] as const;
 
-export const LIVE_TOOL_NAMES = ["chat_send", "tts_speak", "layout_show", "redeem_test", "action_trigger"] as const;
+export const LIVE_TOOL_NAMES = [
+  "chat_send",
+  "tts_speak",
+  "layout_show",
+  "redeem_test",
+  "action_trigger",
+  "polls_start",
+  "polls_end",
+  "polls_cancel",
+  "polls_rerun",
+  "polls_announce",
+  "polls_graph_show",
+] as const;
 
 export const GUARDED_TOOL_NAMES = [
   "moderate_delete",
@@ -45,6 +66,7 @@ export const GUARDED_TOOL_NAMES = [
   "redeem_delete",
   "command_delete",
   "timer_delete",
+  "polls_graph_style",
 ] as const;
 
 export const ASK_TOOL_NAMES = ["ask_pending", "ask_reply"] as const;
@@ -100,6 +122,7 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   sound_timers_list: "Sound timers: id, name, enabled, and interval. No file path.",
   tts_status: "Speech mode, whether it is paused, and the queue length. No audio and no spoken text.",
   bot_state_read: "Command and timer names, enabled flags, and cooldowns. No keys, hooks, or token files.",
+  polls_state: "The current poll, its options and vote counts, the recent polls, and the announce, graph, and graph-style settings. Poll text is scrubbed.",
   audit_recent: "Recent MCP audit entries, already redacted. Writes are listed, and so is each chat_recent and events_recent read. Other reads are not listed, including this one.",
 };
 
@@ -235,6 +258,53 @@ export interface McpBotState {
   timers: McpBotTimerRow[];
 }
 
+/** One option in the current poll, as polls_state shows it. */
+export interface McpPollOption {
+  letter: string;
+  text: string;
+  votes: number;
+  percent: number;
+  leading: boolean;
+}
+
+/** The current poll, as polls_state shows it. No voter ids, the same shape the Polls page reads. */
+export interface McpPollView {
+  id: string;
+  question: string;
+  status: "running" | "ended" | "cancelled";
+  startedAt: number;
+  endsAt: number;
+  endedAt: number | null;
+  options: McpPollOption[];
+  total: number;
+  winnerLetters: string[];
+  tie: boolean;
+}
+
+/** One poll in the recent list, as polls_state shows it. */
+export interface McpPollHistoryRow {
+  id: string;
+  question: string;
+  options: string[];
+  durationSec: number;
+  startedAt: number;
+  endedAt: number;
+  status: "ended" | "cancelled";
+  counts: number[];
+  total: number;
+  winnerLetters: string[];
+}
+
+/** The whole poll screen polls_state returns: the current poll, recent polls, and the saved settings. */
+export interface McpPollsState {
+  announce: boolean;
+  announceNote: string;
+  showGraph: boolean;
+  graphStyle: PollGraphStyle;
+  active: McpPollView | null;
+  history: McpPollHistoryRow[];
+}
+
 /** One platform's title and category before a stream_update, as live_values_read shows them. null means the desk did not know it. */
 export interface McpAuditStreamRow {
   platform: string;
@@ -262,20 +332,23 @@ export type McpAuditBefore =
   | McpAuditStreamRow[]
   | McpAuditModerationTarget
   | ShieldModeView
-  | { showingId: string | null };
+  | { showingId: string | null }
+  | { graphStyle: PollGraphStyle };
 
 /**
  * What a state-changing call left behind once it ran: the per-platform results
  * of a stream_update, a timeout's seconds, whether the author is banned, the
- * Shield Mode state Twitch reported after a change, or the layout now showing.
- * A delete leaves nothing behind, so its after is null.
+ * Shield Mode state Twitch reported after a change, the layout now showing, or
+ * the poll graph style after a style change. A delete leaves nothing behind, so
+ * its after is null.
  */
 export type McpAuditAfter =
   | { results: { platform: string; ok: boolean; message: string }[] }
   | { seconds: number }
   | { banned: boolean }
   | ShieldModeView
-  | { showingId: string };
+  | { showingId: string }
+  | { graphStyle: PollGraphStyle };
 
 export function redactStatus(input: unknown): McpStatus {
   const row = jsonObject(input);
@@ -436,6 +509,86 @@ export function redactTts(input: unknown): McpTtsStatus {
     queueLength = queue + pending + (state.current ? 1 : 0);
   }
   return { mode, paused, queueLength };
+}
+
+/**
+ * The poll screen polls_state shows, with every free-text field scrubbed and
+ * capped the way the poll form caps it. Poll text is the user's own, so it is
+ * kept; a URL, an email address, a path, or a control character is not.
+ */
+export function redactPolls(input: unknown): McpPollsState {
+  const row = jsonObject(input);
+  return {
+    announce: row?.announce === true,
+    announceNote: scrubPublicText(text(row?.announceNote, POLL_ANNOUNCE_LIMIT), POLL_ANNOUNCE_LIMIT),
+    showGraph: row?.showGraph === true,
+    graphStyle: parsePollGraphStyle(row?.graphStyle),
+    active: redactPollView(row?.active),
+    history: arrayOf(row?.history)
+      .map(redactPollHistoryRow)
+      .filter((entry): entry is McpPollHistoryRow => entry !== null)
+      .slice(0, POLL_HISTORY_LIMIT),
+  };
+}
+
+/** The current poll, redacted. null when there is none or the row is unusable. */
+function redactPollView(input: unknown): McpPollView | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  const status = row.status === "running" || row.status === "ended" || row.status === "cancelled" ? row.status : null;
+  if (!status) return null;
+  const ended = row.endedAt;
+  return {
+    id: text(row.id, 80),
+    question: scrubPublicText(text(row.question, POLL_QUESTION_LIMIT), POLL_QUESTION_LIMIT),
+    status,
+    startedAt: numberOf(row.startedAt),
+    endsAt: numberOf(row.endsAt),
+    endedAt: typeof ended === "number" && Number.isFinite(ended) ? ended : null,
+    options: arrayOf(row.options).slice(0, POLL_MAX_OPTIONS).map(redactPollOption),
+    total: numberOf(row.total),
+    winnerLetters: pollWinnerLetters(row.winnerLetters),
+    tie: row.tie === true,
+  };
+}
+
+function redactPollOption(input: unknown): McpPollOption {
+  const row = jsonObject(input);
+  return {
+    letter: text(row?.letter, 1),
+    text: scrubPublicText(text(row?.text, POLL_OPTION_LIMIT), POLL_OPTION_LIMIT),
+    votes: numberOf(row?.votes),
+    percent: numberOf(row?.percent),
+    leading: row?.leading === true,
+  };
+}
+
+/** One recent poll, redacted. null when it has no id or question to show. */
+function redactPollHistoryRow(input: unknown): McpPollHistoryRow | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  const id = text(row.id, 80);
+  const question = scrubPublicText(text(row.question, POLL_QUESTION_LIMIT), POLL_QUESTION_LIMIT);
+  if (!id || !question) return null;
+  return {
+    id,
+    question,
+    options: arrayOf(row.options)
+      .slice(0, POLL_MAX_OPTIONS)
+      .map((item) => scrubPublicText(text(item, POLL_OPTION_LIMIT), POLL_OPTION_LIMIT)),
+    durationSec: numberOf(row.durationSec),
+    startedAt: numberOf(row.startedAt),
+    endedAt: numberOf(row.endedAt),
+    status: row.status === "cancelled" ? "cancelled" : "ended",
+    counts: arrayOf(row.counts).slice(0, POLL_MAX_OPTIONS).map(numberOf),
+    total: numberOf(row.total),
+    winnerLetters: pollWinnerLetters(row.winnerLetters),
+  };
+}
+
+/** The winner letters the poll screen publishes: one capital A–H each, and nothing else. */
+function pollWinnerLetters(input: unknown): string[] {
+  return arrayOf(input).flatMap((item) => (typeof item === "string" && /^[A-H]$/.test(item) ? [item] : []));
 }
 
 export function redactBot(input: unknown): McpBotState {
