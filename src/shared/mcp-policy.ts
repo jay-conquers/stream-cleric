@@ -389,8 +389,8 @@ function planSpeak(row: Record<string, unknown>): { ok: true; call: McpCall } | 
   if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
   if (typeof row.text !== "string") return { ok: false, refused: false, message: "Speech text is required." };
   const raw = row.text.trim();
-  if (!raw || row.text.length > MCP_SPEECH_TEXT_MAX) return { ok: false, refused: false, message: "Speech text is required." };
-  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || redact(raw) !== raw) {
+  if (!raw || raw.length > MCP_SPEECH_TEXT_MAX) return { ok: false, refused: false, message: "Speech text is required." };
+  if (isUrl(raw) || isPath(raw) || containsPath(raw) || containsUrl(raw) || redact(raw) !== raw) {
     return { ok: false, refused: true, message: "That call is refused." };
   }
   const spoken = scrubPublicText(raw, MCP_SPEECH_TEXT_MAX);
@@ -549,6 +549,15 @@ function jsonHasUrl(value: unknown): boolean {
 /** An http(s) URL anywhere in the string, not only at its start. Applied to the string itself. */
 function containsUrl(value: string): boolean {
   return /https?:\/\//i.test(value);
+}
+
+/**
+ * A filesystem path anywhere in the string, not only at its start. A spoken
+ * line refuses these outright rather than scrubbing a path out of the middle
+ * of a sentence and speaking the remainder.
+ */
+function containsPath(value: string): boolean {
+  return /(?:^|\s)(?:\/(?!\/)|~\/|\.\.\/|[A-Za-z]:[\\/])/.test(value);
 }
 
 function isUrl(value: string): boolean {

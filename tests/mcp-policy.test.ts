@@ -157,6 +157,8 @@ describe("mcp call policy", () => {
     for (const text of [
       "see https://evil.example/a",
       "/tmp/evil.wav",
+      "see /tmp/evil.wav",
+      "see ~/evil.wav",
       "C:\\evil.wav",
       "access_token=abc123def456",
     ]) {

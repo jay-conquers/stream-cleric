@@ -222,7 +222,7 @@ describe("mcp category flags", () => {
     const named = [
       "post in chat",
       "speak aloud in your voice",
-      "saved persona's voice",
+      "saved personas' voices",
       "change the overlay",
       "ban",
       "time out",
