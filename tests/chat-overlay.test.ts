@@ -10,6 +10,7 @@ import { buildChatOverlayPage } from "../src/main/chat/page";
 import { overlayHelloMessage, overlayShouldReload } from "../src/main/redeems/overlay-page";
 import { OverlayServer } from "../src/main/server";
 import { SettingsStore } from "../src/main/settings";
+import { flushDurableWrites } from "../src/shared/durable-write";
 import {
   chatBoxRect,
   chatFlow,
@@ -274,6 +275,10 @@ describe("chat overlay socket", () => {
     engines.length = 0;
     for (const server of servers) await server.stop();
     servers.length = 0;
+    // Settings history writes are fire-and-forget by design; drain them
+    // before removing the sandbox dirs, or a write still in flight loses
+    // its temp file to the removal and fails (seen in a coverage run).
+    await flushDurableWrites();
     for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
     dirs.length = 0;
   });
