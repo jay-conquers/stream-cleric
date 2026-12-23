@@ -125,6 +125,7 @@ export class McpStore {
       ...this.data,
       tokens: this.data.tokens.map((token) => (token.id === id ? { ...token, lastUsedAt: now } : token)),
     };
+    // Inside a minute of that token's last write the record only moves. A clock that has moved back is not inside it.
     const written = this.usedWritten.get(id);
     if (written !== undefined && now >= written && now - written < MCP_LAST_USED_WRITE_MS) return Promise.resolve();
     this.usedWritten.set(id, now);

@@ -216,7 +216,7 @@ describe("mcp category flags", () => {
     expect(Object.keys(defaultMcpOptOut())).toEqual(["actWithoutAsking", ...CATEGORY_KEYS]);
   });
 
-  it.each(CATEGORY_KEYS)("turns every category opt-out on when Act without asking is turned on through %s", (key) => {
+  it.each(CATEGORY_KEYS)("turns all nine opt-outs on when Act without asking goes on with the %s opt-out already on", (key) => {
     const on = nextMcpOptOut(nextMcpOptOut(defaultMcpOptOut(), { [key]: true }), { actWithoutAsking: true });
     expect(on).toEqual({ actWithoutAsking: true, ...eachCategory(true) });
   });

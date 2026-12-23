@@ -219,7 +219,7 @@ describe("mcp call policy", () => {
     for (const name of [...READ_TOOL_NAMES, ...LOCAL_TOOL_NAMES, ...ASK_TOOL_NAMES]) expect(confirmationSkipped(all, name)).toBe(false);
   });
 
-  it.each(MCP_CATEGORIES.map(({ key }) => key))("answers the %s grant and the %s opt-out for that category alone, and for no other", (key) => {
+  it.each(MCP_CATEGORIES.map(({ key }) => key))("reads the %s grant and the %s opt-out for that category alone: on for it and off for the other eight", (key) => {
     // These two lookups are what a tool in any category is read through. No tool has shipped in the six new
     // categories yet, so this is where a tool filed under one of them is covered: with its category, these answer
     // for it exactly as they answer for moderation, channel, and deletes.
