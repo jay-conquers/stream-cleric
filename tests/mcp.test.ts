@@ -6,11 +6,30 @@ import { expectPrivateMode } from "./expect-mode";
 import { createMcpRouteHandler, syncMcpRoute, type McpReadDesk } from "../src/main/mcp-server";
 import { McpStore, digestSecret, tokenAccepted } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
-import { redactActions, redactBot, redactLiveValues, redactTts } from "../src/shared/mcp-tools";
-import { tempDir } from "./helpers/tmp";
+import { flushDurableWrites, setDurablePerformer, writeAtomically } from "../src/shared/durable-write";
+import { redactActions, redactBot, redactLiveValues, redactTts, GUARDED_TOOL_NAMES } from "../src/shared/mcp-tools";
+import { toolCategory } from "../src/shared/mcp-policy";
+import {
+  defaultMcpGrants,
+  defaultMcpOptOut,
+  MCP_CATEGORIES,
+  MCP_LAST_USED_WRITE_MS,
+  mcpGrantPatch,
+  mcpOptOutPatch,
+  nextMcpOptOut,
+  type McpCategoryKey,
+  type McpOptOut,
+} from "../src/shared/mcp";
+import { tempDir, writeJson } from "./helpers/tmp";
 
 const SECRET_A = "secret-a-not-a-real-token-value";
 const SECRET_B = "secret-b-not-a-real-token-value";
+
+/** The nine category keys, in the order the shared list names them. */
+const CATEGORY_KEYS: readonly McpCategoryKey[] = MCP_CATEGORIES.map(({ key }) => key);
+/** Every category key set to one value. */
+const eachCategory = (value: boolean): Record<McpCategoryKey, boolean> =>
+  Object.fromEntries(CATEGORY_KEYS.map((key) => [key, value])) as Record<McpCategoryKey, boolean>;
 
 function desk(over: Partial<McpReadDesk> = {}): McpReadDesk {
   return {
@@ -112,8 +131,11 @@ describe("mcp tokens", () => {
     expect(file).toContain(digestSecret(created.secret));
     expectPrivateMode(store.file, 0o600);
     const saved = JSON.parse(file) as { tokens: { grants: Record<string, boolean>; optOut: Record<string, boolean> }[] };
-    expect(saved.tokens[0]?.grants).toEqual({ moderation: false, channel: false, deletes: false, ask: false });
-    expect(saved.tokens[0]?.optOut).toEqual({ actWithoutAsking: false, moderation: false, channel: false, deletes: false });
+    // Every category defaults off, grants and opt-outs alike, and the new ones are no exception.
+    expect(saved.tokens[0]?.grants).toEqual({ ...eachCategory(false), ask: false });
+    expect(saved.tokens[0]?.optOut).toEqual({ actWithoutAsking: false, ...eachCategory(false) });
+    expect(Object.keys(saved.tokens[0]?.grants ?? {})).toEqual([...CATEGORY_KEYS, "ask"]);
+    expect(Object.keys(saved.tokens[0]?.optOut ?? {})).toEqual(["actWithoutAsking", ...CATEGORY_KEYS]);
     expect(tokenAccepted(created.secret, store.records())).toBe(true);
     expect(tokenAccepted("", store.records())).toBe(false);
     expect(tokenAccepted("wrong", store.records())).toBe(false);
@@ -129,34 +151,359 @@ describe("mcp tokens", () => {
     const created = await store.create("Cursor");
     const id = created.state.tokens[0]?.id ?? "";
     const asking = await store.setOptOut(id, { actWithoutAsking: true });
-    expect(asking.tokens[0]?.optOut).toEqual({
-      actWithoutAsking: true,
-      moderation: true,
-      channel: true,
-      deletes: true,
-    });
+    expect(asking.tokens[0]?.optOut).toEqual({ actWithoutAsking: true, ...eachCategory(true) });
     expect(asking.tokens[0]?.grants.moderation).toBe(false);
     const one = await store.setOptOut(id, { actWithoutAsking: false, moderation: true });
-    expect(one.tokens[0]?.optOut).toEqual({
-      actWithoutAsking: false,
-      moderation: true,
-      channel: false,
-      deletes: false,
-    });
+    expect(one.tokens[0]?.optOut).toEqual({ actWithoutAsking: false, ...eachCategory(false), moderation: true });
     const restored = await store.setOptOut(id, { actWithoutAsking: true });
     expect(restored.tokens[0]?.optOut.actWithoutAsking).toBe(true);
     const dropped = await store.setOptOut(id, { moderation: false });
-    expect(dropped.tokens[0]?.optOut).toEqual({
-      actWithoutAsking: false,
-      moderation: false,
-      channel: true,
-      deletes: true,
-    });
+    expect(dropped.tokens[0]?.optOut).toEqual({ actWithoutAsking: false, ...eachCategory(true), moderation: false });
     const granted = await store.setGrants(id, { channel: true });
-    expect(granted.tokens[0]?.grants).toEqual({ moderation: false, channel: true, deletes: false, ask: false });
+    expect(granted.tokens[0]?.grants).toEqual({ ...eachCategory(false), channel: true, ask: false });
     const file = fs.readFileSync(store.file, "utf8");
     expect(file).not.toContain(created.secret);
     expect(JSON.stringify(granted)).not.toContain(created.secret);
+    // The public state never carries the digest either.
+    expect(JSON.stringify(granted)).not.toContain(digestSecret(created.secret));
+    expect(JSON.stringify(granted)).not.toContain("digest");
+  });
+});
+
+/** The guarded tools that have shipped in one category. */
+function shippedIn(key: McpCategoryKey): string[] {
+  return GUARDED_TOOL_NAMES.filter((name) => toolCategory(name) === key);
+}
+
+describe("mcp category flags", () => {
+  it("names nine categories once, each with a label and a detail that claims no tool that is not shipped", () => {
+    expect(CATEGORY_KEYS).toEqual([
+      "moderation",
+      "channel",
+      "deletes",
+      "speech",
+      "highlights",
+      "overlays",
+      "botconfig",
+      "settings",
+      "safety",
+    ]);
+    expect(MCP_CATEGORIES.map(({ label }) => label)).toEqual([
+      "Moderate chat",
+      "Edit the stream",
+      "Delete saved items",
+      "Control speech",
+      "Mark highlights",
+      "Change the overlay",
+      "Change bot setup",
+      "Change app settings",
+      "Change safety rules",
+    ]);
+    for (const category of MCP_CATEGORIES) {
+      expect(category.label.trim()).not.toBe("");
+      expect(category.detail.trim()).not.toBe("");
+      // A tool name is a word with an underscore in it, such as moderate_ban. A detail never names a tool.
+      expect(category.detail).not.toMatch(/[a-z]+_[a-z_]+/);
+      // Until a tool has shipped in a category, its detail can only describe the family.
+      expect(category.detail.startsWith("Tools that ")).toBe(shippedIn(category.key).length === 0);
+    }
+  });
+
+  it("defaults every grant and every opt-out to off", () => {
+    expect(defaultMcpGrants()).toEqual({ ...eachCategory(false), ask: false });
+    expect(defaultMcpOptOut()).toEqual({ actWithoutAsking: false, ...eachCategory(false) });
+    expect(Object.keys(defaultMcpGrants())).toEqual([...CATEGORY_KEYS, "ask"]);
+    expect(Object.keys(defaultMcpOptOut())).toEqual(["actWithoutAsking", ...CATEGORY_KEYS]);
+  });
+
+  it.each(CATEGORY_KEYS)("turns all nine opt-outs on when Act without asking goes on with the %s opt-out already on", (key) => {
+    const on = nextMcpOptOut(nextMcpOptOut(defaultMcpOptOut(), { [key]: true }), { actWithoutAsking: true });
+    expect(on).toEqual({ actWithoutAsking: true, ...eachCategory(true) });
+  });
+
+  it("clears every category opt-out when Act without asking is turned off", () => {
+    const all: McpOptOut = { actWithoutAsking: true, ...eachCategory(true) };
+    expect(nextMcpOptOut(all, { actWithoutAsking: false })).toEqual({ actWithoutAsking: false, ...eachCategory(false) });
+  });
+
+  it.each(CATEGORY_KEYS)("turns Act without asking off when the %s opt-out is unchecked, and leaves the rest on", (key) => {
+    const all: McpOptOut = { actWithoutAsking: true, ...eachCategory(true) };
+    const next = nextMcpOptOut(all, { [key]: false });
+    expect(next).toEqual({ actWithoutAsking: false, ...eachCategory(true), [key]: false });
+    // Turning that box back on does not turn the big one on again.
+    expect(nextMcpOptOut(next, { [key]: true })).toEqual({ actWithoutAsking: false, ...eachCategory(true) });
+  });
+
+  it.each(CATEGORY_KEYS)("keeps only %s on when Act without asking is turned off with it in the same patch", (key) => {
+    const all: McpOptOut = { actWithoutAsking: true, ...eachCategory(true) };
+    expect(nextMcpOptOut(all, { actWithoutAsking: false, [key]: true })).toEqual({ actWithoutAsking: false, ...eachCategory(false), [key]: true });
+  });
+
+  it.each(CATEGORY_KEYS)("turns the %s opt-out on by itself, without Act without asking", (key) => {
+    expect(nextMcpOptOut(defaultMcpOptOut(), { [key]: true })).toEqual({ actWithoutAsking: false, ...eachCategory(false), [key]: true });
+  });
+
+  it("lets a grant patch carry the nine category keys and ask, and nothing else", () => {
+    const every: Record<string, boolean> = { ...eachCategory(true), ask: true };
+    expect(mcpGrantPatch(every)).toEqual(every);
+    expect(Object.keys(mcpGrantPatch(every)).sort()).toEqual([...CATEGORY_KEYS, "ask"].sort());
+    // A key that is not a grant, and a value that is not a literal boolean, are left out.
+    const mixed = mcpGrantPatch({ ...eachCategory(true), speech: 1, ask: "true", actWithoutAsking: true, bogus: true });
+    expect(mixed).toEqual({ ...eachCategory(true), speech: undefined });
+    expect(Object.keys(mixed).sort()).toEqual(CATEGORY_KEYS.filter((key) => key !== "speech").sort());
+    expect(mixed).not.toHaveProperty("ask");
+    expect(mixed).not.toHaveProperty("actWithoutAsking");
+    expect(mixed).not.toHaveProperty("bogus");
+    expect(mcpGrantPatch("yes")).toEqual({});
+    expect(mcpGrantPatch(null)).toEqual({});
+    expect(mcpGrantPatch(["moderation", true])).toEqual({});
+  });
+
+  it("lets an opt-out patch carry Act without asking and the nine category keys, and nothing else", () => {
+    const every: Record<string, boolean> = { actWithoutAsking: true, ...eachCategory(true) };
+    expect(mcpOptOutPatch(every)).toEqual(every);
+    expect(Object.keys(mcpOptOutPatch(every)).sort()).toEqual(["actWithoutAsking", ...CATEGORY_KEYS].sort());
+    const mixed = mcpOptOutPatch({ ...eachCategory(true), safety: "true", actWithoutAsking: 1, ask: true, bogus: false });
+    expect(mixed).toEqual({ ...eachCategory(true), safety: undefined });
+    expect(Object.keys(mixed).sort()).toEqual(CATEGORY_KEYS.filter((key) => key !== "safety").sort());
+    expect(mixed).not.toHaveProperty("actWithoutAsking");
+    expect(mixed).not.toHaveProperty("ask");
+    expect(mixed).not.toHaveProperty("bogus");
+  });
+});
+
+/** A token row as a build before the six categories and the last-used time wrote it. */
+function oldTokenRow(over: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: "tok-old",
+    label: "Cursor",
+    digest: digestSecret(SECRET_A),
+    createdAt: 1_700_000_000_000,
+    grants: { moderation: true, channel: false, deletes: true, ask: true },
+    optOut: { actWithoutAsking: false, moderation: true, channel: false, deletes: false },
+    ...over,
+  };
+}
+
+const OLD_GRANTS = {
+  moderation: true,
+  channel: false,
+  deletes: true,
+  speech: false,
+  highlights: false,
+  overlays: false,
+  botconfig: false,
+  settings: false,
+  safety: false,
+  ask: true,
+};
+const OLD_OPT_OUT = {
+  actWithoutAsking: false,
+  moderation: true,
+  channel: false,
+  deletes: false,
+  speech: false,
+  highlights: false,
+  overlays: false,
+  botconfig: false,
+  settings: false,
+  safety: false,
+};
+
+describe("mcp token file load", () => {
+  it("loads a row written before the six categories and the last-used time existed, and keeps it losslessly", async () => {
+    const dir = tempDir("cleric-mcp-old-file-");
+    writeJson(dir, "mcp.json", { version: 1, enabled: true, tokens: [oldTokenRow()] });
+    const store = new McpStore(dir);
+    const loaded = {
+      id: "tok-old",
+      label: "Cursor",
+      createdAt: 1_700_000_000_000,
+      grants: OLD_GRANTS,
+      optOut: OLD_OPT_OUT,
+      lastUsedAt: null,
+    };
+    expect(store.state()).toEqual({ enabled: true, tokens: [loaded] });
+    // The secret still matches the digest the old file carries.
+    expect(tokenAccepted(SECRET_A, store.records())).toBe(true);
+    expect("lastUsedAt" in (store.records()[0] ?? {})).toBe(false);
+
+    // The next write adds the six as off, keeps everything the old row had, and the file stays version 1.
+    await store.setGrants("tok-old", { speech: true });
+    const saved = JSON.parse(fs.readFileSync(store.file, "utf8")) as { version: number; tokens: Record<string, unknown>[] };
+    expect(saved.version).toBe(1);
+    expect(saved.tokens).toEqual([oldTokenRow({ grants: { ...OLD_GRANTS, speech: true }, optOut: OLD_OPT_OUT })]);
+    expect(new McpStore(dir).state()).toEqual({ enabled: true, tokens: [{ ...loaded, grants: { ...OLD_GRANTS, speech: true } }] });
+  });
+
+  it("loads a flag as on only for a literal true. A missing key, and any other value, is off", () => {
+    const dir = tempDir("cleric-mcp-flags-load-");
+    const notTrue: unknown[] = ["true", "True", 1, "yes", {}, [true], null];
+    const write = (grants: unknown, optOut: unknown) =>
+      writeJson(dir, "mcp.json", { version: 1, enabled: false, tokens: [oldTokenRow({ id: "tok-flags", grants, optOut })] });
+    const load = () => new McpStore(dir).state().tokens[0];
+    for (const key of CATEGORY_KEYS) {
+      // A literal true beside the bad value, on a key that is not the one under test.
+      const beside = key === "channel" ? "deletes" : "channel";
+      write({ [key]: true }, { [key]: true });
+      expect(load()?.grants[key]).toBe(true);
+      expect(load()?.optOut[key]).toBe(true);
+      for (const value of notTrue) {
+        write({ [beside]: true, [key]: value }, { actWithoutAsking: true, [key]: value });
+        expect(load()?.grants[key]).toBe(false);
+        expect(load()?.optOut[key]).toBe(false);
+        expect(load()?.grants[beside]).toBe(true);
+        expect(load()?.optOut.actWithoutAsking).toBe(true);
+      }
+      // Missing altogether.
+      write({}, {});
+      expect(load()?.grants[key]).toBe(false);
+      expect(load()?.optOut[key]).toBe(false);
+    }
+    // Nothing usable there at all is the same as every key missing.
+    write("yes", 7);
+    expect(load()?.grants).toEqual({ ...eachCategory(false), ask: false });
+    expect(load()?.optOut).toEqual({ actWithoutAsking: false, ...eachCategory(false) });
+    // Ask and Act without asking keep the same rule.
+    write({ ask: "true", moderation: true }, { actWithoutAsking: 1, moderation: true });
+    expect(load()?.grants).toEqual({ ...eachCategory(false), moderation: true, ask: false });
+    expect(load()?.optOut).toEqual({ actWithoutAsking: false, ...eachCategory(false), moderation: true });
+  });
+});
+
+describe("mcp token last used", () => {
+  async function fresh(label = "Cursor"): Promise<{ store: McpStore; dir: string; id: string; secret: string }> {
+    const dir = tempDir("cleric-mcp-used-");
+    const store = new McpStore(dir);
+    const created = await store.create(label);
+    await flushDurableWrites();
+    return { store, dir, id: created.state.tokens[0]?.id ?? "", secret: created.secret };
+  }
+
+  /** What the file says about one token once every queued save has finished. */
+  async function savedToken(store: McpStore, id: string): Promise<(Record<string, unknown> & { lastUsedAt?: number }) | undefined> {
+    await flushDurableWrites();
+    const saved = JSON.parse(fs.readFileSync(store.file, "utf8")) as { tokens: (Record<string, unknown> & { lastUsedAt?: number })[] };
+    return saved.tokens.find((token) => token.id === id);
+  }
+
+  it("is null for a new token, moves in memory on every use, and is written at most once a minute", async () => {
+    const { store, id, secret } = await fresh();
+    expect(store.state().tokens[0]?.lastUsedAt).toBeNull();
+    expect(await savedToken(store, id)).not.toHaveProperty("lastUsedAt");
+
+    // The first use is written, and the call settles once its write is on disk.
+    await store.markUsed(id, 1_000);
+    expect(store.state().tokens[0]?.lastUsedAt).toBe(1_000);
+    const onDisk = JSON.parse(fs.readFileSync(store.file, "utf8")) as { tokens: { lastUsedAt?: number }[] };
+    expect(onDisk.tokens[0]?.lastUsedAt).toBe(1_000);
+
+    // Inside the minute after that write: the time moves in memory, and the file does not.
+    await store.markUsed(id, 20_000);
+    await store.markUsed(id, 40_000);
+    await store.markUsed(id, 1_000 + MCP_LAST_USED_WRITE_MS - 1);
+    expect(store.state().tokens[0]?.lastUsedAt).toBe(1_000 + MCP_LAST_USED_WRITE_MS - 1);
+    expect((await savedToken(store, id))?.lastUsedAt).toBe(1_000);
+
+    // The first use a minute after the last write is written again.
+    await store.markUsed(id, 1_000 + MCP_LAST_USED_WRITE_MS);
+    expect((await savedToken(store, id))?.lastUsedAt).toBe(1_000 + MCP_LAST_USED_WRITE_MS);
+
+    // The secret and the digest stay out of what the public state says.
+    const state = JSON.stringify(store.state());
+    expect(state).not.toContain(secret);
+    expect(state).not.toContain(digestSecret(secret));
+  });
+
+  it("keeps the one write a minute per token", async () => {
+    const { store, id } = await fresh("Cursor");
+    const otherId = (await store.create("Claude")).state.tokens.find((token) => token.label === "Claude")?.id ?? "";
+    expect(otherId).not.toBe(id);
+    await store.markUsed(id, 1_000);
+    expect((await savedToken(store, id))?.lastUsedAt).toBe(1_000);
+    // The other token has no write of its own yet, so its first use is written at once.
+    await store.markUsed(otherId, 30_000);
+    expect((await savedToken(store, otherId))?.lastUsedAt).toBe(30_000);
+    // Each token waits out its own minute. Neither use here is written.
+    await store.markUsed(id, 45_000);
+    await store.markUsed(otherId, 40_000);
+    expect((await savedToken(store, id))?.lastUsedAt).toBe(1_000);
+    expect((await savedToken(store, otherId))?.lastUsedAt).toBe(30_000);
+    expect(store.state().tokens.map((token) => token.lastUsedAt)).toEqual([45_000, 40_000]);
+  });
+
+  it("reaches the file with the next write made for any other change", async () => {
+    const { store, dir, id } = await fresh();
+    await store.markUsed(id, 1_000);
+    // This use is waiting: it is inside the minute.
+    await store.markUsed(id, 30_000);
+    expect((await savedToken(store, id))?.lastUsedAt).toBe(1_000);
+    // A grant change writes the file for its own reason, and the waiting time goes with it.
+    await store.setGrants(id, { speech: true });
+    const saved = await savedToken(store, id);
+    expect(saved?.lastUsedAt).toBe(30_000);
+    expect(saved?.grants).toEqual({ ...eachCategory(false), speech: true, ask: false });
+    expect(new McpStore(dir).state()).toEqual(store.state());
+  });
+
+  it("never marks a token that is not there, and never with a time the file could not keep", async () => {
+    const { store, id } = await fresh();
+    await store.markUsed("tok-missing", 5_000);
+    await store.markUsed("", 5_000);
+    for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) await store.markUsed(id, bad);
+    expect(store.state().tokens[0]?.lastUsedAt).toBeNull();
+    expect(await savedToken(store, id)).not.toHaveProperty("lastUsedAt");
+    // A revoked token is no longer a record, so a late request with its secret has nothing to mark.
+    await store.revoke(id);
+    await store.markUsed(id, 9_000);
+    expect(await savedToken(store, id)).toBeUndefined();
+    expect(store.state().tokens).toEqual([]);
+  });
+
+  it("drops a write for a use that fails, and the next change still saves", async () => {
+    const { store, id } = await fresh();
+    let failing = true;
+    setDurablePerformer(async (request) => {
+      if (failing) throw new Error("disk full");
+      await writeAtomically(request.file, request.data);
+    });
+    // The request that used the token never sees the failure, and the time still moved in memory.
+    await expect(store.markUsed(id, 1_000)).resolves.toBeUndefined();
+    expect(store.state().tokens[0]?.lastUsedAt).toBe(1_000);
+    // That failure was not left on the queue: the next change saves, and its write carries the time.
+    failing = false;
+    await store.setGrants(id, { speech: true });
+    const saved = await savedToken(store, id);
+    expect(saved?.lastUsedAt).toBe(1_000);
+    expect(saved?.grants).toEqual({ ...eachCategory(false), speech: true, ask: false });
+    // A change whose own write fails still reports it, as it always has.
+    failing = true;
+    await expect(store.setGrants(id, { deletes: true })).rejects.toThrow("disk full");
+  });
+
+  it("loads a last-used time only when it is a finite positive number", () => {
+    const dir = tempDir("cleric-mcp-used-load-");
+    const values: [unknown, number | null][] = [
+      [1_700_000_000_000, 1_700_000_000_000],
+      [2_000.5, 2_000.5],
+      ["1700000000000", null],
+      [0, null],
+      [-5, null],
+      [null, null],
+      [true, null],
+      [{}, null],
+    ];
+    writeJson(dir, "mcp.json", {
+      version: 1,
+      enabled: false,
+      tokens: values.map(([value], index) => oldTokenRow({ id: `tok-${index}`, digest: digestSecret(`secret-${index}`), lastUsedAt: value })),
+    });
+    const store = new McpStore(dir);
+    const kept = values.map(([, expected]) => expected);
+    expect(store.state().tokens.map((token) => token.lastUsedAt)).toEqual(kept);
+    // A kept time is on the record. A dropped one is not there at all, which is the never-used state.
+    expect(store.records().map((record) => record.lastUsedAt ?? null)).toEqual(kept);
+    expect(store.records().map((record) => "lastUsedAt" in record)).toEqual(kept.map((time) => time !== null));
   });
 });
 
@@ -309,11 +656,39 @@ describe("mcp route", () => {
     expect(reads).toBe(0);
   });
 
+  it("reports a matched token as used once per request, at the handler's clock, and never a refused one", async () => {
+    const used: { id: string; at: number }[] = [];
+    const { port } = await start(
+      desk(),
+      () => [
+        { digest: digestSecret(SECRET_A), id: "tok-1" },
+        // A bare digest has no record to mark.
+        { digest: digestSecret(SECRET_B) },
+      ],
+      true,
+      { used, now: () => 7 },
+    );
+    expect((await rpc(port, SECRET_A, "tools/list")).status).toBe(200);
+    expect(used).toEqual([{ id: "tok-1", at: 7 }]);
+    // Missing and wrong secrets are refused, so neither is a use.
+    expect((await raw(port, { headers: mcpHeaders(), body: "{}" })).status).toBe(401);
+    expect((await raw(port, { headers: mcpHeaders("wrong"), body: "{}" })).status).toBe(401);
+    expect(used).toEqual([{ id: "tok-1", at: 7 }]);
+    // Every authenticated request counts, whatever it then does.
+    await rpc(port, SECRET_A, "tools/call", { name: "status_read", arguments: {} });
+    await raw(port, { method: "DELETE", headers: mcpHeaders(SECRET_A) });
+    expect(used).toEqual([{ id: "tok-1", at: 7 }, { id: "tok-1", at: 7 }, { id: "tok-1", at: 7 }]);
+    // The second token authenticates, but it has no id to report.
+    expect((await rpc(port, SECRET_B, "tools/list")).status).toBe(200);
+    expect(used).toHaveLength(3);
+  });
+
   async function start(
     read: McpReadDesk,
-    tokens: (() => readonly { digest: string }[]) | undefined = undefined,
+    tokens: (() => readonly { digest: string; id?: string }[]) | undefined = undefined,
     enabled = true,
-  ): Promise<{ port: number; token: string }> {
+    used: { used: { id: string; at: number }[]; now: () => number } = { used: [], now: Date.now },
+  ): Promise<{ port: number; token: string; used: { id: string; at: number }[] }> {
     const dir = tempDir("cleric-mcp-route-");
     const store = new McpStore(dir);
     if (enabled) await store.setEnabled(true);
@@ -326,9 +701,11 @@ describe("mcp route", () => {
       tokens: () => (tokens ? tokens() : store.records()),
       log,
       version: "0.19.1",
+      markUsed: (id, at) => used.used.push({ id, at }),
+      now: used.now,
     }));
     const port = await server.start(0);
-    return { port, token: created.secret };
+    return { port, token: created.secret, used: used.used };
   }
 });
 

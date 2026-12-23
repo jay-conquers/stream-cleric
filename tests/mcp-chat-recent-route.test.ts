@@ -1,8 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Logger } from "../src/main/logger";
 import { McpService } from "../src/main/mcp-service";
 import type { McpReadDesk } from "../src/main/mcp-server";
 import { OverlayServer } from "../src/main/server";
+import { flushDurableWrites } from "../src/shared/durable-write";
 import { redactChat } from "../src/shared/mcp-tools";
 import type { ChatMessage } from "../src/shared/types";
 import { RawWs } from "./helpers/raw-ws";
@@ -56,7 +59,7 @@ async function recent(port: number, token?: string): Promise<{ status: number; t
   return { status: res.status, text, body: JSON.parse(text) as { messages?: unknown[]; error?: string } };
 }
 
-async function startWithService(messages: ChatMessage[]): Promise<{ service: McpService; port: number }> {
+async function startWithService(messages: ChatMessage[]): Promise<{ service: McpService; port: number; dir: string }> {
   const dir = tempDir("cleric-mcp-chat-recent-");
   const log = new Logger(null);
   const server = new OverlayServer(() => messages, log);
@@ -69,7 +72,7 @@ async function startWithService(messages: ChatMessage[]): Promise<{ service: Mcp
     desk: () => desk(),
   });
   const port = await server.start(0);
-  return { service, port };
+  return { service, port, dir };
 }
 
 describe("GET /api/chat/recent token gate", () => {
@@ -150,6 +153,72 @@ describe("GET /api/chat/recent token gate", () => {
     for (const line of lines) {
       expect(Object.keys(line).sort()).toEqual(["displayName", "id", "platform", "text", "timestamp"]);
     }
+  });
+});
+
+describe("token last used", () => {
+  async function mcp(port: number, token: string | undefined, body: string): Promise<Response> {
+    return fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+      },
+      body,
+    });
+  }
+
+  it("marks a token when a request with its secret is accepted, at either door, and never when one is refused", async () => {
+    const { service, port, dir } = await startWithService([message(1)]);
+    const before = Date.now();
+    const cursor = await service.generate("Cursor");
+    const lastUsed = (label: string) => service.state().tokens.find((token) => token.label === label)?.lastUsedAt;
+
+    // Reading the state for Settings is not a use. Neither is a refused request.
+    expect(lastUsed("Cursor")).toBeNull();
+    expect(lastUsed("Cursor")).toBeNull();
+    expect((await recent(port)).status).toBe(401);
+    expect((await recent(port, "wrong-token")).status).toBe(401);
+    expect(lastUsed("Cursor")).toBeNull();
+
+    // The recent-chat door takes the secret, so that request is a use.
+    expect((await recent(port, cursor.secret)).status).toBe(200);
+    const first = lastUsed("Cursor");
+    expect(first).toBeGreaterThanOrEqual(before);
+    // A later Settings read shows the same time and does not move it.
+    expect(lastUsed("Cursor")).toBe(first);
+
+    // The MCP door, on a token that has not been used yet.
+    await service.setEnabled(true);
+    const claude = await service.generate("Claude");
+    expect((await mcp(port, undefined, "{}")).status).toBe(401);
+    expect((await mcp(port, "wrong-token", "{}")).status).toBe(401);
+    expect(lastUsed("Claude")).toBeNull();
+    const listed = await mcp(port, claude.secret, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
+    expect(listed.status).toBe(200);
+    expect(lastUsed("Claude")).toBeGreaterThanOrEqual(before);
+
+    // Both uses reach the file. It stays version 1 and carries no secret.
+    await flushDurableWrites();
+    const file = fs.readFileSync(path.join(dir, "mcp.json"), "utf8");
+    const saved = JSON.parse(file) as { version: number; tokens: { label: string; lastUsedAt?: number }[] };
+    expect(saved.version).toBe(1);
+    expect(saved.tokens.map((token) => token.label)).toEqual(["Cursor", "Claude"]);
+    for (const token of saved.tokens) expect(token.lastUsedAt).toBeGreaterThanOrEqual(before);
+    expect(file).not.toContain(cursor.secret);
+    expect(file).not.toContain(claude.secret);
+  });
+
+  it("does not mark a token that was revoked before its secret was used again", async () => {
+    const { service, port } = await startWithService([message(1)]);
+    const created = await service.generate("Cursor");
+    await service.revoke(created.state.tokens[0]?.id ?? "");
+    expect((await recent(port, created.secret)).status).toBe(401);
+    expect(service.state().tokens).toEqual([]);
+    await service.setEnabled(true);
+    expect((await mcp(port, created.secret, "{}")).status).toBe(401);
+    expect(service.state().tokens).toEqual([]);
   });
 });
 

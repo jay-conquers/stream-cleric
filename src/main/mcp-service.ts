@@ -35,8 +35,18 @@ export class McpService {
       confirm: options.confirm,
       audit: this.audit,
       board: options.board,
+      markUsed: (id, now) => {
+        // The request does not wait on the file.
+        void this.store.markUsed(id, now);
+      },
     });
-    options.server.setChatRecentGuard((req) => matchingToken(bearer(req.headers.authorization ?? ""), this.store.records()) !== null);
+    // /api/chat/recent authenticates the same secret against the same records, so it is a use too.
+    options.server.setChatRecentGuard((req) => {
+      const matched = matchingToken(bearer(req.headers.authorization ?? ""), this.store.records());
+      if (!matched) return false;
+      void this.store.markUsed(matched.id, Date.now());
+      return true;
+    });
   }
 
   /** Put the route on the overlay server that is already listening, or take it off. */

@@ -11,6 +11,7 @@ import { saveSharedBlockedWords, syncBlockedWords } from "./blocked-words";
 import { AccountDeskService } from "./account-desk-service";
 import { stopEmbeddedBot, useEmbeddedBot } from "./stages/bot";
 import type { YoutubeDeskState } from "./youtube/desk";
+import type { SettingsChangeSource } from "./settings-history";
 import { RuntimeChat } from "./runtime-chat";
 
 export class RuntimeBot extends RuntimeChat {
@@ -93,8 +94,8 @@ export class RuntimeBot extends RuntimeChat {
     pushLive: (fact) => this.pushLive(fact),
   });
 
-  updateSettings(patch: SettingsPatch): Promise<Settings> {
-    return this.accounts.updateSettings(patch);
+  updateSettings(patch: SettingsPatch, source?: SettingsChangeSource): Promise<Settings> {
+    return this.accounts.updateSettings(patch, source);
   }
 
   allowOptionalCount(which: "twitch" | "youtube"): Promise<string | null> {
@@ -119,7 +120,7 @@ export class RuntimeBot extends RuntimeChat {
   }
 
   setAlwaysOnTop(value: boolean): Promise<void> {
-    return this.settings.update({ alwaysOnTop: value }).then(() => {
+    return this.settings.update({ alwaysOnTop: value }, { source: "ui" }).then(() => {
       this.hooks.alwaysOnTop?.(value);
     });
   }
