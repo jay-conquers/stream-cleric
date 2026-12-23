@@ -15,3 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
+| OpenCode | `fix/462-tts-precision` | `src/main/overlay-speech-service.ts`, `tests/overlay-speech-service.test.ts` | #462: carry `characterVoicePrecision` through the TTS save sanitizer; regression test enumerates `DEFAULT_BUILTIN_TTS` keys | 2026-12-23 |

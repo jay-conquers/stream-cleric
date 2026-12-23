@@ -406,6 +406,7 @@ export class OverlaySpeechService {
       characterDevice: row.characterDevice === "auto" || row.characterDevice === "cpu" || row.characterDevice === "cuda" || row.characterDevice === "rocm" || row.characterDevice === "mps" ? row.characterDevice : undefined,
       characterVoicesDir: typeof row.characterVoicesDir === "string" ? row.characterVoicesDir : undefined,
       characterVoiceEngineEnabled: typeof row.characterVoiceEngineEnabled === "boolean" ? row.characterVoiceEngineEnabled : undefined,
+      characterVoicePrecision: row.characterVoicePrecision === "fp16" || row.characterVoicePrecision === "fp32" ? row.characterVoicePrecision : undefined,
     });
     return this.overlay().panel();
   }

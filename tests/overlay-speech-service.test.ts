@@ -1,10 +1,54 @@
 import { describe, expect, it, vi } from "vitest";
 import type { OverlayLayoutScreen } from "../src/shared/overlay-layout";
 import type { TtsPanel } from "../src/shared/tts";
+import { DEFAULT_BUILTIN_TTS, DEFAULT_TEMPLATES, defaultTriggerPlatforms, type BuiltinTtsSettings } from "../src/shared/tts-builtin";
 import { OverlaySpeechService, type OverlaySpeechDeps } from "../src/main/overlay-speech-service";
 
 const SCREEN = { layouts: [] } as unknown as OverlayLayoutScreen;
 const PANEL = { mode: "builtin" } as TtsPanel;
+
+type BuiltinKey = keyof BuiltinTtsSettings;
+type BuiltinValue = BuiltinTtsSettings[BuiltinKey];
+
+/**
+ * Builtin speech keys the sanitizer drops on purpose. None of them is in the
+ * renderer's `saveTtsSettings` patch type, so the Speech page cannot change
+ * them; they come from the stored file or the defaults. Keep this list honest:
+ * a key the renderer can send must never be added here.
+ */
+const NOT_CARRIED: ReadonlySet<BuiltinKey> = new Set<BuiltinKey>([
+  "alertMaxChars",
+  "maxAgeSec",
+  "maxPlaySec",
+  "broadcasterExempt",
+  "alertPerMinute",
+]);
+
+/** A valid, non-default value for every field, so a dropped key cannot hide behind its default. */
+function alternate(key: BuiltinKey, value: BuiltinValue): unknown {
+  switch (key) {
+    case "mode": return "external";
+    case "engine": return "system";
+    case "cardAlign": return "left";
+    case "cardNameLayout": return "name-above";
+    case "cardWidthMode": return "fit";
+    case "cardShadow": return "hard";
+    case "cardMotionStyle": return "stepped";
+    case "commandAudience": return "mods";
+    case "characterDevice": return "cuda";
+    case "characterVoicePrecision": return "fp16";
+    case "characterLengthScale": return 0.75;
+    case "pronunciations": return [{ from: "a", to: "b" }];
+    case "templates": return { ...DEFAULT_TEMPLATES, follow: "Custom follow." };
+    case "triggerPlatforms": return { ...defaultTriggerPlatforms(), raid: { twitch: false, youtube: true, kick: false } };
+    default:
+      if (Array.isArray(value)) return ["sample"];
+      if (typeof value === "boolean") return !value;
+      if (typeof value === "number") return value + 1;
+      if (typeof value === "string") return value ? `${value}-changed` : "sample";
+      return value;
+  }
+}
 
 function harness(patch: Partial<OverlaySpeechDeps> = {}) {
   const syncOptionalCounts = vi.fn();
@@ -91,6 +135,40 @@ describe("overlay speech service", () => {
       engine: "piper",
       cardAlign: "center",
     }));
+  });
+
+  it("carries every builtin speech key the renderer can save through the sanitizer (#462)", async () => {
+    const saveTts = vi.fn(async (_patch: Partial<BuiltinTtsSettings>) => ({}));
+    const panel = vi.fn(async () => PANEL);
+    const { desk } = harness({ chat: chatAs({ saveTts, panel }) });
+    const sent: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(DEFAULT_BUILTIN_TTS) as [BuiltinKey, BuiltinValue][]) {
+      sent[key] = alternate(key, value);
+    }
+
+    await desk.saveTtsSettings(sent);
+
+    expect(saveTts).toHaveBeenCalledOnce();
+    const saved = (saveTts.mock.calls[0]?.[0] ?? {}) as Record<string, unknown>;
+    for (const key of Object.keys(DEFAULT_BUILTIN_TTS) as BuiltinKey[]) {
+      if (NOT_CARRIED.has(key)) {
+        expect(saved[key], `${key} is intentionally not carried`).toBeUndefined();
+      } else {
+        expect(saved[key], `${key} must survive the sanitizer`).toEqual(sent[key]);
+      }
+    }
+  });
+
+  it("accepts only fp32 or fp16 for character voice precision", async () => {
+    const saveTts = vi.fn(async (_patch: Partial<BuiltinTtsSettings>) => ({}));
+    const panel = vi.fn(async () => PANEL);
+    const { desk } = harness({ chat: chatAs({ saveTts, panel }) });
+
+    await desk.saveTtsSettings({ characterVoicePrecision: "fp16" });
+    expect(saveTts).toHaveBeenLastCalledWith(expect.objectContaining({ characterVoicePrecision: "fp16" }));
+
+    await desk.saveTtsSettings({ characterVoicePrecision: "half" });
+    expect(saveTts).toHaveBeenLastCalledWith(expect.objectContaining({ characterVoicePrecision: undefined }));
   });
 
   it("stores shortcut hooks and asks the caller to apply them", () => {
