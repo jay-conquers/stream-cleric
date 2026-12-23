@@ -49,6 +49,10 @@ export interface AssistantDeskDeps {
   pollsAnnounce: (on: boolean) => Promise<unknown>;
   pollsShowGraph: (on: boolean) => Promise<unknown>;
   pollsGraphStyle: (style: PollGraphStyle) => Promise<unknown>;
+  /** The same category search `app:search-categories` reaches. */
+  searchCategories: (query: string, platform: "twitch" | "kick") => Promise<unknown>;
+  /** The current Twitch channel's tags, or null before the desk has read the channel. */
+  streamTags: () => readonly string[] | null;
   soundTimerTest: (id: string) => Promise<void>;
   /** The same inject entry `app:tts-inject` reaches. */
   ttsInject: (payload: unknown) => Promise<unknown>;
@@ -85,6 +89,8 @@ export class AssistantDesk {
     return {
       status: () => this.status(),
       liveValues: () => this.deps.chat()?.liveValues() ?? {},
+      streamInfo: () => ({ values: this.deps.chat()?.liveValues() ?? {}, tags: this.deps.streamTags() }),
+      searchCategories: (query, platform) => this.deps.searchCategories(query, platform),
       events: () => this.deps.events(),
       chat: () => this.deps.messages(),
       layouts: () => readOverlayLayout(this.deps.configDir(), this.deps.files()),

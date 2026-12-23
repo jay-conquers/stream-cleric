@@ -33,6 +33,8 @@ function harness(patch: Partial<AssistantDeskDeps> = {}) {
     pollsAnnounce: async (on) => on,
     pollsShowGraph: async (on) => on,
     pollsGraphStyle: async (style) => style,
+    searchCategories: async () => [],
+    streamTags: () => null,
     soundTimerTest: async () => undefined,
     ttsInject: async () => ({ error: "" }),
     ttsCommand: async () => undefined,
@@ -85,6 +87,25 @@ describe("assistant desk", () => {
       obs: { connected: false },
       bot: { placement: "remote" },
     });
+  });
+
+  it("reads the stream form from the live map plus tags, and searches categories through the same entry", async () => {
+    const search = vi.fn(async (_query: string, _platform: "twitch" | "kick") => []);
+    const live = { "twitch.title": "Cozy night", "twitch.game": "Art", "kick.title": "Cozy on Kick" };
+    const chat: AssistantChat = {
+      liveValues: () => live,
+      obsConnection: () => ({ connected: false }),
+      command: async () => undefined,
+      markHighlight: () => ({ recording: false, startedAt: null }),
+    };
+    const desk = harness({
+      chat: () => chat,
+      streamTags: () => ["cozy", "art"],
+      searchCategories: search,
+    });
+    expect(await desk.streamInfo!()).toEqual({ values: live, tags: ["cozy", "art"] });
+    await desk.searchCategories!("Cozy", "kick");
+    expect(search).toHaveBeenCalledWith("Cozy", "kick");
   });
 
   it("keeps an idle speech card until the overlay exists, then skips through that overlay", async () => {

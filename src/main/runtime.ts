@@ -59,6 +59,8 @@ export class Runtime extends RuntimeBot {
     pollsAnnounce: (on) => Promise.resolve(this.pollsAnnounce(on)),
     pollsShowGraph: (on) => Promise.resolve(this.pollsShowGraph(on)),
     pollsGraphStyle: (style) => Promise.resolve(this.pollsGraphStyle(style)),
+    searchCategories: (query, platform) => this.searchCategories(query, platform),
+    streamTags: () => this.stream?.tags ?? null,
     soundTimerTest: (id) => this.testSoundTimer(id),
     ttsInject: (payload) => this.ttsInject(payload),
     ttsCommand: (command, id) => this.ttsCommand(command, id),

@@ -7,7 +7,7 @@
 import { scrubPublicText } from "./event-frame";
 import { redact } from "./redact";
 import type { McpCategoryKey, McpGrants, McpOptOut } from "./mcp";
-import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, READ_TOOL_NAMES } from "./mcp-tools";
+import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, MCP_CATEGORY_QUERY_MAX, READ_TOOL_NAMES } from "./mcp-tools";
 import { TIMEOUT_LIMIT_SECONDS } from "./moderation";
 import { POLL_GRAPH_LABELS, POLL_GRAPH_STYLES, type PollGraphStyle } from "./poll-graph";
 import {
@@ -116,6 +116,16 @@ export type McpCall =
   | { tool: "polls_graph_style"; style: PollGraphStyle };
 
 /**
+ * A category search as category_search accepts it. It is a read, so it is not
+ * part of McpCall (the calls that change state) and is never confirmed.
+ */
+export interface McpCategorySearchCall {
+  tool: "category_search";
+  query: string;
+  platform: "twitch" | "kick";
+}
+
+/**
  * An Ask reply as ask_reply validated it: the question answered and the text
  * that answers it. A reply is not planned here and is never confirmed; the
  * audit keeps it the way it keeps a write's call.
@@ -203,6 +213,33 @@ export function planMcpCall(name: string, args: unknown): { ok: true; call: McpC
   if (name === "action_trigger" && jsonHasUrl(args)) return { ok: false, refused: true, message: "That call is refused." };
   if (hasRefusedKey(row, name)) return { ok: false, refused: true, message: "That call is refused." };
   return planKnown(name, row);
+}
+
+/**
+ * A category search: one query and, at most, the platform the UI offers. The
+ * query is scrubbed and capped before the desk sees it, and a missing, empty,
+ * or non-string query is refused rather than sent as a blank search. The
+ * platform defaults to twitch, the service's own default; anything else is
+ * refused. An extra key is refused, so a caller cannot smuggle a second
+ * argument shape past the search.
+ */
+export function planCategorySearch(args: unknown): { ok: true; call: McpCategorySearchCall } | { ok: false; refused: boolean; message: string } {
+  const row = asArgs(args);
+  if (row === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  if (!row) return { ok: false, refused: false, message: "Enter a category to search for." };
+  const extra = Object.keys(row).filter((key) => key !== "query" && key !== "platform");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  if (typeof row.query !== "string") return { ok: false, refused: false, message: "Enter a category to search for." };
+  const query = scrubPublicText(row.query.trim(), MCP_CATEGORY_QUERY_MAX);
+  if (!query) return { ok: false, refused: false, message: "Enter a category to search for." };
+  let platform: "twitch" | "kick" = "twitch";
+  if (row.platform !== undefined) {
+    if (row.platform !== "twitch" && row.platform !== "kick") {
+      return { ok: false, refused: false, message: "Name a platform: twitch or kick." };
+    }
+    platform = row.platform;
+  }
+  return { ok: true, call: { tool: "category_search", query, platform } };
 }
 
 /**

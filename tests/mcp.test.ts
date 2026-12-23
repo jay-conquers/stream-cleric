@@ -7,7 +7,7 @@ import { createMcpRouteHandler, syncMcpRoute, type McpReadDesk } from "../src/ma
 import { McpStore, digestSecret, tokenAccepted } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
 import { flushDurableWrites, setDurablePerformer, writeAtomically } from "../src/shared/durable-write";
-import { redactActions, redactBot, redactLiveValues, redactPolls, redactTts, GUARDED_TOOL_NAMES } from "../src/shared/mcp-tools";
+import { redactActions, redactBot, redactCategorySearch, redactLiveValues, redactPolls, redactStreamInfo, redactTts, GUARDED_TOOL_NAMES } from "../src/shared/mcp-tools";
 import { toolCategory } from "../src/shared/mcp-policy";
 import {
   defaultMcpGrants,
@@ -44,6 +44,8 @@ function desk(over: Partial<McpReadDesk> = {}): McpReadDesk {
       bot: { placement: "in-process" },
     }),
     liveValues: async () => ({ "twitch.title": "hello https://evil.example/a there" }),
+    streamInfo: async () => ({ values: { "twitch.title": "hello https://evil.example/a there" }, tags: [] }),
+    searchCategories: async () => [],
     events: async () => [],
     chat: async () => [],
     layouts: async () => ({ activeId: "lay-1", layouts: [{ id: "lay-1", name: "Main" }], scenes: { map: [] } }),
@@ -624,6 +626,8 @@ describe("mcp route", () => {
     expect(names).toEqual(expect.arrayContaining([
       "status_read",
       "live_values_read",
+      "stream_info_read",
+      "category_search",
       "events_recent",
       "chat_recent",
       "layouts_list",
@@ -679,6 +683,57 @@ describe("mcp route", () => {
     expect(opened.status).toBe(401);
     const allowed = await raw(port, { method: "DELETE", headers: mcpHeaders(token) });
     expect(allowed.status).toBe(200);
+  });
+
+  it("reads the stream form's state and category ids through the desk, scrubbed", async () => {
+    const search = vi.fn(async () => [
+      { id: "123", name: "Cozy https://evil.example/cat", boxArtUrl: "https://art.example/x" },
+      { id: "bad/id", name: "Bad id https://evil.example/b" },
+      { id: "456", name: "Mail me@example.com" },
+    ]);
+    const values = {
+      "twitch.title": "Cozy https://evil.example/title",
+      "twitch.game": "Quiet /home/user/game",
+      "youtube.title": "Mail me@example.com",
+      "kick.title": "Kick https://evil.example/kick",
+      "kick.game": "Art",
+    };
+    const { port, token } = await start(desk({
+      liveValues: async () => values,
+      streamInfo: async () => ({
+        values,
+        tags: ["cozy", "bad https://evil.example/tag", "mail me@example.com"],
+      }),
+      searchCategories: search,
+    }));
+    const info = await rpc(port, token, "tools/call", { name: "stream_info_read", arguments: {} });
+    const infoText = toolText(info.body);
+    const infoValue = JSON.parse(infoText) as {
+      platforms: Record<string, { title: string | null; category: string | null; tags: string[] | null }>;
+    };
+    expect(infoValue.platforms.twitch).toEqual({ title: "Cozy", category: "Quiet", tags: ["cozy", "bad", "mail"] });
+    expect(infoValue.platforms.youtube).toEqual({ title: "Mail", category: null, tags: null });
+    expect(infoValue.platforms.kick).toEqual({ title: "Kick", category: "Art", tags: null });
+    for (const raw of ["https://evil.example", "/home/user/game", "me@example.com"]) expect(infoText).not.toContain(raw);
+
+    const found = await rpc(port, token, "tools/call", {
+      name: "category_search",
+      arguments: { query: "Cozy https://evil.example/q", platform: "kick" },
+    });
+    expect(search).toHaveBeenCalledWith("Cozy", "kick");
+    const foundText = toolText(found.body);
+    expect(JSON.parse(foundText)).toEqual([{ id: "123", name: "Cozy" }, { id: "456", name: "Mail" }]);
+    expect(foundText).not.toContain("boxArt");
+    expect(foundText).not.toContain("https://evil.example");
+    expect(foundText).not.toContain("me@example.com");
+
+    const missing = await rpc(port, token, "tools/call", { name: "category_search", arguments: {} });
+    expect(toolText(missing.body)).toBe("Enter a category to search for.");
+    expect(search).toHaveBeenCalledTimes(1);
+
+    const emptyStart = await start(desk());
+    const empty = await rpc(emptyStart.port, emptyStart.token, "tools/call", { name: "category_search", arguments: { query: "nothing" } });
+    expect(toolText(empty.body)).toBe("[]");
   });
 
   it("refuses a body over 32 KiB before the desk is called", async () => {
@@ -770,6 +825,38 @@ describe("mcp redaction", () => {
     expect(bot).not.toContain("token-body");
     expect(bot).not.toContain("hooks.example");
     expect(bot).not.toContain("hidden");
+  });
+
+  it("scrubs stream info and category titles, and keeps only ids and titles", () => {
+    const info = redactStreamInfo({
+      values: {
+        "twitch.title": "Watch https://evil.example/x now",
+        "twitch.game": "Play /home/user/game",
+        "kick.title": "Mail me@example.com",
+        "youtube.title": "Quiet",
+      },
+      tags: ["cozy", "bad https://evil.example/tag", "mail me@example.com"],
+    });
+    const infoText = JSON.stringify(info);
+    expect(info.platforms.twitch).toEqual({ title: "Watch  now", category: "Play", tags: ["cozy", "bad", "mail"] });
+    expect(info.platforms.kick).toEqual({ title: "Mail", category: null, tags: null });
+    expect(info.platforms.youtube).toEqual({ title: "Quiet", category: null, tags: null });
+    expect(infoText).not.toContain("https://evil.example");
+    expect(infoText).not.toContain("/home/user/game");
+    expect(infoText).not.toContain("me@example.com");
+
+    const hits = redactCategorySearch([
+      { id: "123", name: "Cozy https://evil.example/cat", boxArtUrl: "https://art.example/x" },
+      { id: "bad/id", name: "Bad id https://evil.example/b" },
+      { id: "456", name: "Mail me@example.com" },
+      { id: "789", name: "Path /tmp/game" },
+    ]);
+    expect(hits).toEqual([{ id: "123", name: "Cozy" }, { id: "456", name: "Mail" }, { id: "789", name: "Path" }]);
+    const hitsText = JSON.stringify(hits);
+    expect(hitsText).not.toContain("boxArt");
+    expect(hitsText).not.toContain("https://");
+    expect(hitsText).not.toContain("me@example.com");
+    expect(hitsText).not.toContain("/tmp/game");
   });
 
   it("scrubs poll question and option text and keeps the recent list and settings", () => {
