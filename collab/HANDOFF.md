@@ -22,6 +22,18 @@ is entitled to assume it didn't happen.
 - **Next:** PR 2 (settings change history, #482) now that the #472 stack has merged; PRs 3 (bot package, #483/#488) and 5 (relay log, #487) in parallel worktrees.
 
 ---
+## 2026-12-23 — Muse — MCP Phase 1 batch 1: D5 grant categories + token last-used (#494, PR #502 merged)
+
+- **PR #502 merged (000f546).** Issue #494 closed. First batch of the MCP Phase 1 wave (umbrella #493); ships in the feature release after v0.37.5, not in v0.37.5.
+- **D5 categories:** speech / highlights / overlays / botconfig / settings / safety join moderation / channel / deletes, all driven by one shared table (MCP_CATEGORIES in src/shared/mcp.ts: key + Settings label + plain-language detail). The grant/opt-out types, defaults, the act-without-asking reconciliation, the Settings patch key lists, the store load coercion, the policy grant/skip lookups, and the Settings checkboxes all derive from that list. Existing tools keep their categories; semantics for the original three are unchanged (the policy if-chain became a data-driven lookup). Load stays fail-closed (literal true only), the token file stays version 1, and rows written before this change load losslessly.
+- **D6 last-used:** McpTokenRecord.lastUsedAt is set only on successful authentication (a markUsed hook at the route handler; the token-gated /api/chat/recent guard counts as a use too). The store moves the record in memory on every use but writes the file at most once a minute per token; a pending time rides the next write made for any reason, and a failed use-write never poisons the write queue. Settings shows "Created … · Last used …" (or "Never") under each token. Token expiry stays Phase 2 — not built.
+- **Coordinator touch-up on audit:** the speech/highlights category details now name the guarded families they gate (personas and speech settings; highlight reels), not the live/local tools (speaking, queue control, the marker) that need no grant.
+- **Gates:** coordinator re-run on the final rebased tree: typecheck x2 clean, lint 0/135, suite 2,296/2,296 (257 files); PR CI green on all platforms. (The first local run was 2,276/2,277 with only the widget-registry macOS flake failing — waived; it passed on the rebased run.)
+- **Wave record:** GLM 5.4 (ollama-cloud/glm-5.4) via OpenCode, one run, zero send-backs; session ses_d5d1df679ffeyJ6KZK8n1CnNB0, .1520 session figure recorded in the pilot ledger. Rebased once over the audit-hardening foundations PR (#492); the only conflict was collab/WIP.md.
+- **Next in the wave:** batch 2 (#495, the Phase 0 fix-soon duties), then tool batches #496–#501.
+
+---
+
 ## 2026-12-23 — Muse — D7 lockdown + Phase 0 gate-blockers (#472, #476, #477, #474), PRs #475/#479/#480/#490 merged
 
 - **Stack merged in order:** PR #475 (merge a223d08), PR #479 (bea083a), PR #480 (0a19be2), PR #490 (e7b2c55), all on top of the #470 audit package (PR #478). Issues closed: #472, #476, #477, #474, and #473 (folded into G2). These are v0.37.5 contents together with #470 and the app-wide audit-hardening program; the release is cut separately.
