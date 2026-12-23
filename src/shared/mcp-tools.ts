@@ -41,6 +41,25 @@ export const ASK_TOOL_NAMES = ["ask_pending", "ask_reply"] as const;
 
 export type ReadToolName = (typeof READ_TOOL_NAMES)[number];
 
+/**
+ * The read tools the audit records: each one shows what people typed. This
+ * list is the one place that decides it. The server records a read whose tool
+ * is here, and the audit's ring lets an entry for one of these go before any
+ * write record.
+ */
+export const AUDITED_READ_TOOL_NAMES = ["chat_recent", "events_recent"] as const satisfies readonly ReadToolName[];
+
+export type AuditedReadToolName = (typeof AUDITED_READ_TOOL_NAMES)[number];
+
+/**
+ * Whether a tool name is one the audit records as a read. An audit entry's
+ * tool name is the only thing that marks it as a read, in the live ring and
+ * in a stored file alike.
+ */
+export function isAuditedReadTool(name: string): name is AuditedReadToolName {
+  return (AUDITED_READ_TOOL_NAMES as readonly string[]).includes(name);
+}
+
 export interface McpResourceSpec {
   name: string;
   uri: string;
@@ -71,7 +90,7 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   sound_timers_list: "Sound timers: id, name, enabled, and interval. No file path.",
   tts_status: "Speech mode, whether it is paused, and the queue length. No audio and no spoken text.",
   bot_state_read: "Command and timer names, enabled flags, and cooldowns. No keys, hooks, or token files.",
-  audit_recent: "Recent MCP write entries, already redacted. Reads are not listed.",
+  audit_recent: "Recent MCP audit entries, already redacted. Writes are listed, and so is each chat_recent and events_recent read. Other reads are not listed, including this one.",
 };
 
 export function readToolDescription(name: ReadToolName): string {
@@ -150,6 +169,45 @@ export interface McpBotState {
   timers: McpBotTimerRow[];
 }
 
+/** One platform's title and category before a stream_update, as live_values_read shows them. null means the desk did not know it. */
+export interface McpAuditStreamRow {
+  platform: string;
+  title: string | null;
+  game: string | null;
+}
+
+/** A moderation target before the action: the confirm sentence's author, and the line chat_recent shows for that message. */
+export interface McpAuditModerationTarget {
+  author: string;
+  message: McpChatLine | null;
+}
+
+/**
+ * What a state-changing call was about to change, read the way the read tool
+ * for it shows it: the redeem, bot command, or bot timer row a delete names,
+ * one stream row per platform a stream_update touches, a moderation target,
+ * or the layout that was showing. A fire-and-forget tool records neither
+ * before nor after.
+ */
+export type McpAuditBefore =
+  | McpRedeemRow
+  | McpBotCommandRow
+  | McpBotTimerRow
+  | McpAuditStreamRow[]
+  | McpAuditModerationTarget
+  | { showingId: string | null };
+
+/**
+ * What a state-changing call left behind once it ran: the per-platform results
+ * of a stream_update, a timeout's seconds, whether the author is banned, or
+ * the layout now showing. A delete leaves nothing behind, so its after is null.
+ */
+export type McpAuditAfter =
+  | { results: { platform: string; ok: boolean; message: string }[] }
+  | { seconds: number }
+  | { banned: boolean }
+  | { showingId: string };
+
 export function redactStatus(input: unknown): McpStatus {
   const row = jsonObject(input);
   const platforms = jsonObject(row?.platforms);
@@ -183,19 +241,27 @@ export function redactEvents(input: unknown): unknown[] {
 
 export function redactChat(input: unknown): McpChatLine[] {
   const rows = Array.isArray(input) ? input : [];
-  const kept: McpChatLine[] = [];
-  for (const item of rows) {
-    const row = jsonObject(item);
-    if (!row || row.deskOnly === true) continue;
-    kept.push({
-      id: text(row.id, 180),
-      platform: text(row.platform, 20),
-      displayName: scrubPublicText(text(row.displayName, 80), 80),
-      text: scrubPublicText(text(row.plainText ?? row.text, 500), 500),
-      timestamp: numberOf(row.timestamp),
-    });
-  }
-  return kept.slice(-MCP_RECENT_CAP).reverse();
+  return rows
+    .map(redactChatLine)
+    .filter((line): line is McpChatLine => line !== null)
+    .slice(-MCP_RECENT_CAP)
+    .reverse();
+}
+
+/**
+ * One chat line as chat_recent shows it. null for a desk-only line or a row
+ * that is not an object. The audit reads a moderation target's line through this.
+ */
+export function redactChatLine(input: unknown): McpChatLine | null {
+  const row = jsonObject(input);
+  if (!row || row.deskOnly === true) return null;
+  return {
+    id: text(row.id, 180),
+    platform: text(row.platform, 20),
+    displayName: scrubPublicText(text(row.displayName, 80), 80),
+    text: scrubPublicText(text(row.plainText ?? row.text, 500), 500),
+    timestamp: numberOf(row.timestamp),
+  };
 }
 
 export function redactLayouts(input: unknown): McpLayouts {
@@ -292,26 +358,33 @@ export function redactTts(input: unknown): McpTtsStatus {
 
 export function redactBot(input: unknown): McpBotState {
   const row = jsonObject(input);
-  const commands = arrayOf(row?.commands).flatMap((item) => {
-    const command = jsonObject(item);
-    if (!command) return [];
-    const name = scrubPublicText(text(command.name, 80), 80);
-    if (!name) return [];
-    return [{
-      name,
-      enabled: command.enabled === true,
-      cooldownSec: numberOf(command.cooldownSec),
-      userCooldownSec: numberOf(command.userCooldownSec),
-    }];
-  });
-  const timers = arrayOf(row?.timers).flatMap((item) => {
-    const timer = jsonObject(item);
-    if (!timer) return [];
-    const name = scrubPublicText(text(timer.name, 80), 80);
-    if (!name) return [];
-    return [{ name, enabled: timer.enabled === true, intervalSec: numberOf(timer.intervalSec) }];
-  });
-  return { commands, timers };
+  return {
+    commands: arrayOf(row?.commands).flatMap((item) => rowOrNull(redactBotCommand(item))),
+    timers: arrayOf(row?.timers).flatMap((item) => rowOrNull(redactBotTimer(item))),
+  };
+}
+
+/** The row bot_state_read shows for one raw command. null when it has no usable name. */
+export function redactBotCommand(input: unknown): McpBotCommandRow | null {
+  const command = jsonObject(input);
+  if (!command) return null;
+  const name = scrubPublicText(text(command.name, 80), 80);
+  if (!name) return null;
+  return {
+    name,
+    enabled: command.enabled === true,
+    cooldownSec: numberOf(command.cooldownSec),
+    userCooldownSec: numberOf(command.userCooldownSec),
+  };
+}
+
+/** The row bot_state_read shows for one raw timer. null when it has no usable name. */
+export function redactBotTimer(input: unknown): McpBotTimerRow | null {
+  const timer = jsonObject(input);
+  if (!timer) return null;
+  const name = scrubPublicText(text(timer.name, 80), 80);
+  if (!name) return null;
+  return { name, enabled: timer.enabled === true, intervalSec: numberOf(timer.intervalSec) };
 }
 
 function platformOf(input: unknown): McpStatusPlatform {
@@ -335,6 +408,11 @@ function layoutFile(input: unknown): Record<string, unknown> | null {
 
 function arrayOf(input: unknown): unknown[] {
   return Array.isArray(input) ? input : [];
+}
+
+/** One row for a flatMap, or nothing. */
+function rowOrNull<T>(row: T | null): T[] {
+  return row === null ? [] : [row];
 }
 
 function text(input: unknown, max: number): string {

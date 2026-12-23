@@ -368,6 +368,8 @@ export interface StreamClericApi {
   mcpSetOptOut(id: string, patch: Partial<McpOptOut>): Promise<McpPublicState>;
   mcpAudit(): Promise<McpAuditView[]>;
   mcpAuditClear(): Promise<McpAuditView[]>;
+  /** null when the save dialog was cancelled. The entries never leave the main process to be saved. */
+  mcpAuditExport(): Promise<{ saved: boolean } | null>;
   /** The sentence in the confirmation window. Empty when this page is not that window. */
   mcpConfirmRead(): Promise<string>;
   mcpConfirmAnswer(answer: "allow" | "deny"): Promise<void>;

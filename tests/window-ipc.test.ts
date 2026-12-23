@@ -195,6 +195,7 @@ const GROUPS: Record<string, readonly string[]> = {
     "app:mcp-opt-out",
     "app:mcp-audit",
     "app:mcp-audit-clear",
+    "app:mcp-audit-export",
   ],
   ask: [
     "app:ask-screen",
@@ -278,7 +279,7 @@ describe("window ipc", () => {
       }
     }
     expect([...seen.keys()].sort()).toEqual(Object.values(GROUPS).flat().sort());
-    expect(seen.size).toBe(210);
+    expect(seen.size).toBe(211);
   });
 
   it("leaves the window file with the theme read and the confirm dialog", () => {

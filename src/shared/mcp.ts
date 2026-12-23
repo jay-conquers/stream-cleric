@@ -3,6 +3,8 @@
  * The secret is never stored. Grants and the opt-out default off.
  * Settings writes them. The confirmation dialog reads the same flags.
  */
+import type { McpAuditAfter, McpAuditBefore } from "./mcp-tools";
+import type { McpCall } from "./mcp-policy";
 
 /** The sentence under Act without asking. Ordinary language, not a legal paragraph. */
 export const MCP_ACT_WARNING =
@@ -38,7 +40,11 @@ export interface McpFile {
   tokens: McpTokenRecord[];
 }
 
-/** One audit row Settings may show. No secret and no digest. */
+/**
+ * One audit row Settings may show. No secret and no digest.
+ * The last five fields are optional: an entry written before a field existed
+ * simply lacks it, and a record that has nothing to put in one leaves it out.
+ */
 export interface McpAuditView {
   at: number;
   label: string;
@@ -46,6 +52,19 @@ export interface McpAuditView {
   summary: string;
   result: "ok" | "error" | "denied" | "timed out";
   confirm: "skipped" | "allowed" | "denied" | "timed out" | "none";
+  /**
+   * Correlation id. Every call one token makes during one app run shares
+   * it, and a call inside a real MCP session uses that session's id instead.
+   */
+  session?: string;
+  /** The complete validated call. A refused or rate-limited call has none to keep, and neither does a read. */
+  args?: McpCall;
+  /** The failure's own message, redacted and scrubbed. Only on a record made because a call threw. */
+  error?: string;
+  /** What a state-changing call was about to change, read right before it ran. null when the desk no longer had it. */
+  before?: McpAuditBefore | null;
+  /** What the call left behind. A call that threw has no after, because the desk did not say. */
+  after?: McpAuditAfter | null;
 }
 
 /** What Settings may show. No digest and no secret. */
@@ -151,14 +170,16 @@ export function mcpOptOutPatch(input: unknown): Partial<McpOptOut> {
   return boolPatch(input, ["actWithoutAsking", "moderation", "channel", "deletes"]);
 }
 
-export function filterMcpAudit(
-  entries: readonly McpAuditView[],
-  filter: { label?: string; tool?: string; result?: string },
-): McpAuditView[] {
+/** The entries that match every set filter. A row type with extra fields keeps them. */
+export function filterMcpAudit<T extends McpAuditView>(
+  entries: readonly T[],
+  filter: { label?: string; tool?: string; result?: string; session?: string },
+): T[] {
   return entries.filter((entry) => {
     if (filter.label && entry.label !== filter.label) return false;
     if (filter.tool && entry.tool !== filter.tool) return false;
     if (filter.result && entry.result !== filter.result) return false;
+    if (filter.session && entry.session !== filter.session) return false;
     return true;
   });
 }

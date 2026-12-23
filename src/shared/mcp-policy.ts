@@ -11,7 +11,10 @@ import { TIMEOUT_LIMIT_SECONDS } from "./moderation";
 import type { PlatformStreamDraft, StreamEditRequest } from "./stream-edit";
 
 export const MCP_CONFIRM_MS = 60_000;
-export const MCP_AUDIT_CAP = 200;
+/** Entries the audit ring keeps. The file loads every entry it has, up to this many. */
+export const MCP_AUDIT_CAP = 1000;
+/** Longest failure message one audit entry keeps. The list summary stays at 180. */
+export const MCP_AUDIT_ERROR_MAX = 2000;
 export const MCP_RATE_WINDOW_MS = 60_000;
 export const MCP_CHAT_SUMMARY = 80;
 

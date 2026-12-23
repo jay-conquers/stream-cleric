@@ -133,6 +133,13 @@ export class AskSessions {
     return method === "POST" && isInitialize(parsed);
   }
 
+  /** True while `id` is a session this desk opened for this token. The audit adopts a session id only then. */
+  live(id: string, tokenId: string): boolean {
+    this.prune();
+    const row = this.table.get(id);
+    return row !== null && row.tokenId === tokenId;
+  }
+
   async handle(req: IncomingMessage, res: ServerResponse, parsed: unknown, token: McpTokenRecord): Promise<void> {
     const method = (req.method ?? "GET").toUpperCase();
     const sid = sessionHeader(req);

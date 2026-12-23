@@ -15,6 +15,7 @@ const EMPTY: McpPublicState = { enabled: false, tokens: [] };
 
 /**
  * Assistants: the switch, a token, the category grants, the opt-out, and the audit list.
+ * A row of that list opens to show the call's full detail, and the whole list exports to a file.
  * The secret is shown once. Grants and the opt-out are written here, not by editing the file.
  */
 export function McpSettings({ overlayPort }: { overlayPort: number }) {
@@ -26,6 +27,8 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
   const [tokenFilter, setTokenFilter] = useState("");
   const [toolFilter, setToolFilter] = useState("");
   const [outcomeFilter, setOutcomeFilter] = useState("");
+  const [sessionFilter, setSessionFilter] = useState("");
+  const [openRows, setOpenRows] = useState<readonly number[]>([]);
   const port = Number.isInteger(overlayPort) && overlayPort > 0 ? overlayPort : 4777;
 
   useEffect(() => {
@@ -43,9 +46,16 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
     };
   }, []);
 
-  const shown = filterMcpAudit(audit, { label: tokenFilter, tool: toolFilter, result: outcomeFilter });
+  // Each row carries its place in the unfiltered list, so a row that is open stays open while the filters change.
+  const shown = filterMcpAudit(audit.map((entry, index) => ({ ...entry, index })), {
+    label: tokenFilter,
+    tool: toolFilter,
+    result: outcomeFilter,
+    session: sessionFilter,
+  });
   const tokenNames = unique(audit.map((entry) => entry.label));
   const toolNames = unique(audit.map((entry) => entry.tool));
+  const sessions = unique(audit.flatMap((entry) => (entry.session ? [entry.session] : [])));
   // A live token is a working credential even when the mode switch is off, so
   // any token keeps the surface open. Only "off and no tokens" demotes it.
   const inUse = state.enabled || state.tokens.length > 0;
@@ -305,36 +315,84 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
               <option value="timed out">timed out</option>
             </select>
           </label>
+          <label htmlFor="settings-mcp-audit-session">
+            Session
+            <select
+              id="settings-mcp-audit-session"
+              data-testid="settings-mcp-audit-session"
+              value={sessionFilter}
+              onChange={(event) => setSessionFilter(event.target.value)}
+            >
+              <option value="">All sessions</option>
+              {sessions.map((id) => (
+                <option key={id} value={id}>
+                  {sessionLabel(audit.find((entry) => entry.session === id)?.label ?? "", id)}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
         {shown.length > 0 ? (
           <ul className="scope-list">
-            {shown.map((entry, index) => (
-              <li key={`${entry.at}-${entry.tool}-${index}`} data-testid="settings-mcp-audit-row">
-                <span>{entry.label}</span>
-                <span>{entry.tool}</span>
-                <span>{entry.result}</span>
-                <span>{entry.summary}</span>
-              </li>
-            ))}
+            {shown.map((entry) => {
+              const open = openRows.includes(entry.index);
+              return (
+                <li key={`${entry.at}-${entry.tool}-${entry.index}`} data-testid="settings-mcp-audit-row">
+                  <span>{entry.label}</span>
+                  <span>{entry.tool}</span>
+                  <span>{entry.result}</span>
+                  <span>{entry.summary}</span>
+                  <button
+                    type="button"
+                    className="ghost"
+                    data-testid="settings-mcp-audit-detail-toggle"
+                    aria-expanded={open}
+                    onClick={() => {
+                      setOpenRows(open ? openRows.filter((index) => index !== entry.index) : [...openRows, entry.index]);
+                    }}
+                  >
+                    {open ? "Hide detail" : "Show detail"}
+                  </button>
+                  {open ? <AuditDetail entry={entry} /> : null}
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="count">{audit.length === 0 ? "No assistant actions yet." : "Nothing matches these filters."}</p>
         )}
-        <button
-          type="button"
-          className="ghost"
-          data-testid="settings-mcp-audit-clear"
-          disabled={busy || audit.length === 0}
-          onClick={() => {
-            void run(async () => {
-              const bridge = api();
-              if (!bridge) return;
-              setAudit(await bridge.mcpAuditClear());
-            });
-          }}
-        >
-          Clear
-        </button>
+        <div className="mcp-audit-actions">
+          <button
+            type="button"
+            className="ghost"
+            data-testid="settings-mcp-audit-export"
+            disabled={busy || audit.length === 0}
+            onClick={() => {
+              void run(async () => {
+                const bridge = api();
+                if (!bridge) return;
+                await bridge.mcpAuditExport();
+              });
+            }}
+          >
+            Export
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            data-testid="settings-mcp-audit-clear"
+            disabled={busy || audit.length === 0}
+            onClick={() => {
+              void run(async () => {
+                const bridge = api();
+                if (!bridge) return;
+                setAudit(await bridge.mcpAuditClear());
+              });
+            }}
+          >
+            Clear
+          </button>
+        </div>
       </div>
       {error ? <p className="count">{error}</p> : null}
     </>
@@ -394,6 +452,37 @@ function CategoryGrant({
       </CheckRow>
     </div>
   );
+}
+
+/** Everything the list line leaves out. A field is shown only when the entry has it, as the export shows it. */
+function AuditDetail({ entry }: { entry: McpAuditView }) {
+  const parts: { name: string; text: string }[] = [];
+  if (entry.session !== undefined) parts.push({ name: "Session", text: entry.session });
+  if (entry.args !== undefined) parts.push({ name: "Args", text: prettyText(entry.args) });
+  if (entry.error !== undefined) parts.push({ name: "Error", text: entry.error });
+  if (entry.before !== undefined) parts.push({ name: "Before", text: prettyText(entry.before) });
+  if (entry.after !== undefined) parts.push({ name: "After", text: prettyText(entry.after) });
+  if (parts.length === 0) parts.push({ name: "Detail", text: "Nothing was recorded for this entry beyond its list line." });
+  return (
+    <div className="mcp-audit-detail" data-testid="settings-mcp-audit-detail">
+      {parts.map((part) => (
+        <div key={part.name}>
+          <span>{part.name}</span>
+          <pre>{part.text}</pre>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function prettyText(value: unknown): string {
+  return JSON.stringify(value, null, 2) ?? String(value);
+}
+
+/** A session id is long. The token's name and the id's first eight characters tell two apart on screen. */
+function sessionLabel(label: string, id: string): string {
+  const short = id.length > 12 ? `${id.slice(0, 8)}…` : id;
+  return label ? `${label} — ${short}` : short;
 }
 
 function unique(values: string[]): string[] {

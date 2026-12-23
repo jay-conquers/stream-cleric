@@ -1095,6 +1095,10 @@ img { max-width: 100%; }
 .mcp-audit h4 { margin: 0; }
 .mcp-audit-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .mcp-audit .scope-list li { grid-template-columns: max-content max-content max-content minmax(0, 1fr); }
+.mcp-audit .scope-list li > .ghost { grid-column: 1 / -1; justify-self: start; }
+.mcp-audit-detail { grid-column: 1 / -1; display: grid; gap: 4px; }
+.mcp-audit-detail pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.mcp-audit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .scope-list code { white-space: nowrap; }
 .settings-block > .ghost { justify-self: start; }
 /* The channel and bot connect actions are separate cards, so one is not a misclick from the other. */

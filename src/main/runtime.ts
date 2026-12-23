@@ -514,6 +514,10 @@ export class Runtime extends RuntimeBot {
     return this.mcp().auditClear();
   }
 
+  mcpAuditExport(): { name: string; text: string } {
+    return this.mcp().auditExport();
+  }
+
   private mcp(): McpService {
     if (!this.mcpService) {
       this.mcpService = new McpService({
