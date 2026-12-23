@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 1 batch 8: connect UX (#501, PR #525 merged) — PHASE 1 COMPLETE
+
+- **PR #525 merged (d02e316).** Phase 1 batch 8 (umbrella #493). Issue #501 closed by the PR. PR CI all-green on all three platforms.
+- **What shipped:** Copy client config in Settings -> Assistants — both variants (HTTP on the bound port, stdio on the bundled shim path) from a pure, import-free assembly module; the token comes only from the show-once reveal, otherwise a visible placeholder; new app:mcp-client-info IPC returns only the bound port and shim path. The stdio shim ships in the packaged resources (electron-builder extraResources) and Settings shows its real resolved path. Shim residuals closed: 180s request timeout (above the 60s confirm window), stale-session ids dropped on initialize and on failed recovery, win32 token files refused with a clear message, and an unauthenticated /health identity probe before the bearer is ever presented (coordinator verified the production /health answer matches). D7 amendments in the design doc: route inventory, the switch-independent /api/chat/recent gate, the overlay sockets inbound-write surface named.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, $0.2306 session figure. Coordinator line-audited the diff against #501 before merge.
+- **Gates (coordinator, tree merged with main):** typecheck x2 clean; lint 0 errors / 135 warnings; suite 2,517/2,518 (widget-registry macOS flake only).
+- **Phase 1 is complete:** all eight batches (#494-#501) plus the #504 fix (PR #511) and the #495 confirm-clock test fix (PR #517) are merged. Batches 1-2 shipped in v0.37.5; batches 3-8 are on main awaiting the v0.38.0 release cut, which the main chat owns.
+
 ## 2026-12-23 — Muse — MCP Phase 1 batch 7: stream_info_read + category_search (#500, PR #523 merged)
 
 - **PR #523 merged (8c15106).** Phase 1 batch 7 (umbrella #493). Issue #500 closed by the PR.
