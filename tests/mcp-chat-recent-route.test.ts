@@ -5,6 +5,7 @@ import type { McpReadDesk } from "../src/main/mcp-server";
 import { OverlayServer } from "../src/main/server";
 import { redactChat } from "../src/shared/mcp-tools";
 import type { ChatMessage } from "../src/shared/types";
+import { RawWs } from "./helpers/raw-ws";
 import { tempDir } from "./helpers/tmp";
 
 const servers: OverlayServer[] = [];
@@ -166,5 +167,34 @@ describe("redactChat deleted lines", () => {
       timestamp: 1_700_000_000_001,
     }]);
     expect(JSON.stringify(lines)).not.toContain("deleted line");
+  });
+});
+
+describe("WebSocket snapshot filter", () => {
+  it("sends only the normal line in the snapshot frame", async () => {
+    const messages = [
+      message(1, { plainText: "normal line", segments: [{ type: "text", text: "normal line" }] }),
+      message(2, { deskOnly: true, plainText: "desk only line", segments: [{ type: "text", text: "desk only line" }] }),
+      message(3, { deleted: true, plainText: "deleted line", segments: [{ type: "text", text: "deleted line" }] }),
+    ];
+    const server = new OverlayServer(() => messages, new Logger(null));
+    servers.push(server);
+    const port = await server.start(0);
+    const ws = await RawWs.connect(port, "/ws");
+    try {
+      const snapshotText = () =>
+        ws.frames().find((frame) => frame.opcode === 0x1 && frame.payload.toString("utf8").includes("\"type\":\"snapshot\""))?.payload.toString("utf8") ?? "";
+      await ws.until(() => snapshotText() !== "");
+      const frameText = snapshotText();
+      expect(frameText).not.toContain("desk only line");
+      expect(frameText).not.toContain("deleted line");
+      const parsed = JSON.parse(frameText) as { type: string; messages: ChatMessage[] };
+      expect(parsed.type).toBe("snapshot");
+      expect(parsed.messages).toHaveLength(1);
+      expect(parsed.messages[0]?.id).toBe("m1");
+      expect(parsed.messages[0]?.plainText).toBe("normal line");
+    } finally {
+      ws.destroy();
+    }
   });
 });

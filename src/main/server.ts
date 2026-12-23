@@ -362,7 +362,7 @@ export class OverlayServer {
       // The owning stage sends hello with that page's build hash.
     } else {
       client.send(JSON.stringify({ type: "hello", service: brand.healthService, stage: 1 }));
-      client.send(JSON.stringify({ type: "snapshot", messages: this.recent().slice(-200) }));
+      client.send(JSON.stringify({ type: "snapshot", messages: this.recent().filter((m) => !m.deskOnly && !m.deleted).slice(-200) }));
     }
     for (const listener of this.openListeners) listener(url.pathname, info);
   }
