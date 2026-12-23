@@ -14,6 +14,16 @@ export const LOG_OLD_FILES = 5;
 /** Rotate before a line would push the current file past this size. */
 export const LOG_MAX_BYTES = 5 * 1024 * 1024;
 
+/** The app log's current file. One place owns the `logs/` folder and the file name. */
+export function appLogPath(dir: string): string {
+  return path.join(dir, "logs", brand.logFile);
+}
+
+/** An archive beside a current log. `.1` is the newest archive. */
+export function logArchivePath(file: string, index = 1): string {
+  return `${file}.${index}`;
+}
+
 export interface LoggerOptions {
   maxBytes?: number;
   oldFiles?: number;

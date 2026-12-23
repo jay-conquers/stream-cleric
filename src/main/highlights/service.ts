@@ -6,7 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { HighlightsConnectionSummary, HighlightsModelLink, HighlightsRunIndexRow, HighlightsRunView, HighlightsSettings, HighlightsSourceListing } from "../../shared/highlights";
+import type { HighlightsConnectionSummary, HighlightsModelLink, HighlightsRunIndexRow, HighlightsRunView, HighlightsSettings, HighlightsSourceListing, RunReport } from "../../shared/highlights";
 import type { HighlightsCandidatesView } from "../../shared/highlights-candidates";
 import { parsePicks, type HighlightsSelection } from "../../shared/highlights-selection";
 import { foldTitleLine, transitionReview, type HighlightsReviewView } from "../../shared/highlights-review";
@@ -102,6 +102,19 @@ export class HighlightsService {
   /** Every run the index knows about, oldest first, for the diagnostics export (#489). */
   runIndex(): HighlightsRunIndexRow[] {
     return this.index.rows();
+  }
+
+  /**
+   * A run's full report when its folder and manifest are still on disk, and
+   * null when the folder is gone or unreadable. The run index is what
+   * remembers a discarded run; its report is deliberately absent (#489).
+   */
+  runReport(runId: string): RunReport | null {
+    try {
+      return this.store.read(runId)?.report ?? null;
+    } catch {
+      return null;
+    }
   }
 
   getRun(runId: string): HighlightsRunView {

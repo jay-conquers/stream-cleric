@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { Appearance } from "../shared/appearance";
-import { brand, readBrandEnv } from "../shared/brand";
+import { readBrandEnv } from "../shared/brand";
 import { defaultOptionalNotices, type OptionalCountNotices } from "../shared/optional-counts";
 import { SessionChatters } from "../shared/mentions";
 import { ScopeProblemLatch } from "../shared/scope-problems";
@@ -23,6 +23,7 @@ import { ChatBus } from "./chat-bus";
 import { EmoteCatalog } from "./emotes/catalog";
 import { EmoteImageCache } from "./emotes/image-cache";
 import { Logger } from "./logger";
+import { appLogPath } from "../shared/logger";
 import { OverlayServer } from "./server";
 import { SettingsStore } from "./settings";
 import type { RedeemSnapshot } from "../shared/redeems";
@@ -160,7 +161,7 @@ export class RuntimeCore {
   }) {
     this.version = deps.version ?? "0.34.0";
     this.fetchImpl = deps.fetchImpl ?? fetch;
-    this.log = new Logger(path.join(deps.dir, "logs", brand.logFile));
+    this.log = new Logger(appLogPath(deps.dir));
     this.youtubeSend = youtubeDesk(deps.dir, { log: this.log, fetchImpl: deps.fetchImpl });
     this.youtubeSend.setOnChange(() => this.publishYoutubeSend());
     this.settings = new SettingsStore(deps.dir, this.host.files);

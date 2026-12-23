@@ -28,6 +28,7 @@ import { OptionalCountService } from "./optional-count-service";
 import { AskDesk } from "./ask-desk";
 import { AskBoard } from "./ask-board";
 import type { AskImportView, AskScreen } from "../shared/ask-desk";
+import type { AskHistoryEntry } from "../shared/ask-ai";
 
 export class RuntimeChat extends RuntimeCore {
   constructor(deps: ConstructorParameters<typeof RuntimeCore>[0]) {
@@ -833,6 +834,11 @@ export class RuntimeChat extends RuntimeCore {
 
   askTest(id: string, question: string, personaId = ""): Promise<AskScreen> {
     return this.ask.test(id, question, personaId);
+  }
+
+  /** Every stored Ask history entry, newest first, for the diagnostics export (#489). */
+  askHistory(): AskHistoryEntry[] {
+    return this.ask.recentHistory();
   }
 
   askClearMemory(id: string): Promise<AskScreen> {

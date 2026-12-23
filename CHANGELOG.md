@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.37.5
+
+Dec 23, 2026. A record-keeping release: when something goes wrong, the app now keeps the receipts. The assistant (MCP) audit log holds 1,000 entries instead of 200, with the full call, the real error message, and before-and-after values on changes, and it can be exported from Settings. The overlay’s recent-chat route now requires an assistant token, like the rest of that surface. Settings saves, bot moderation actions and config edits, Ask questions, Highlights runs, and the relay each keep their own persistent history now, and Settings → App has an Export diagnostics button that bundles all of it — secrets redacted — into one file you can attach to a bug report. The app log keeps five rotated archives instead of three.
+
 ## 0.37.4
 
 Dec 23, 2026. Three fixes from a full pre-launch QA pass over every screen and setting. The Character voices Precision (fp16) choice now actually saves — before, it silently reverted to fp32. A blocked word cleared in Chat → Safety no longer comes back after an unrelated Speech save. And Highlights transcription works again: the bundled transcription environment shipped with mismatched pieces, so every transcription failed while the error blamed your connection. The environment is repaired, existing installs re-provision themselves on next use, and transcription errors now say what actually went wrong.
