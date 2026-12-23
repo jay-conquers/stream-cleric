@@ -12,6 +12,15 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-22 — Muse — Reconnect recovery (#459) + Highlights OBS notice (#460), PR #461 merged; v0.37.3
+
+- **PR #461 merged (e69eca1).** Same-day fix release for the two defects Jay found live on v0.37.2; ships as **v0.37.3** so his Dec 23 screenshot pass runs on the fixed UI.
+- **#459:** the cancel path existed end to end (`app:youtube-cancel`) but no renderer code ever called it — the fix is renderer-side recovery, not new plumbing. Shared `beginOrRecoverLogin` + `youtubeLoginPending` in `src/shared/login-recovery.ts`, purpose-scoped so one button never stomps another purpose's waiting login (desk vs bot vs members). Surfaces: the reconnect banner, Stream info (YouTube and Kick), and the Settings channel, bot, and Kick cards. The bot card handles both topologies — the embedded bot's own desk (`app:bot-youtube-cancel`) and a linked server bot's desk-purpose login (`loginForBot` on the main desk). Kick had no pending signal at all: `KickConnection.loginWaiting()` (its abort controller is set for exactly the login window) is plumbed through `AccountDeskService` into the new `KickDeskState.loginWaiting`. The Stream info Kick handler also gained the error toast it was missing (it was an unhandled rejection).
+- **#460:** `highlightsObsNotice()` in `src/shared/highlights.ts` — disconnected + no password saved → the issue's password wording; disconnected + password saved → check OBS is running and the saved settings match; connected → nothing. `HighlightsView` follows the live state the way Settings does (initial `obsConnection()` fetch + pushed `obs-connection` event) and renders with the shared `banner` class — no new Highlights CSS, per the #452 style pass. Manual runs never needed OBS and are not described as blocked.
+- **Wave record:** Flash (ollama-cloud/deepseek-v4.1-flash), one run, no send-backs, $0.08 at Ollama's meter. Gates re-run by the coordinator: typecheck ×2 clean, lint 0 errors / 135 warnings, suite 2,113/2,114 (the one failure is the documented widget-registry macOS flake). PR CI green on all platforms.
+
+---
+
 ## 2026-12-22 — Muse — Highlights settings fix wave (#455, #454, #456, PR #457) merged; v0.37.2
 
 - **PR #457 merged (b1c4dd7).** Same-day fix release for the three HL5 defects Jay found live on v0.37.1; ships as **v0.37.2**.
