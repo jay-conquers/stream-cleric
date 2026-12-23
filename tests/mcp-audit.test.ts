@@ -1073,6 +1073,9 @@ describe("mcp audit before and after", () => {
       redeemTest: vi.fn(async () => undefined),
       soundTimerTest: vi.fn(async () => undefined),
       ttsSkip: vi.fn(async () => undefined),
+      ttsPause: vi.fn(async () => undefined),
+      ttsResume: vi.fn(async () => undefined),
+      ttsSpeak: vi.fn(async () => ({ ok: true })),
       alertSkip: vi.fn(async () => undefined),
       alertClear: vi.fn(async () => undefined),
       highlightsMarker: vi.fn(async () => ({ recording: true, startedAt: 1_000 })),
@@ -1080,10 +1083,13 @@ describe("mcp audit before and after", () => {
     const started = await start({ read: desk({ ...methods }), confirm: async () => "allow" });
     const calls: readonly (readonly [string, unknown, string])[] = [
       ["chat_send", { text: "hello", platforms: ["twitch"] }, "\"posted\":true"],
+      ["tts_speak", { text: "hello" }, "\"ok\":true"],
       ["action_trigger", { ruleId: "rule-1" }, "\"note\":\"posted\""],
       ["redeem_test", { rewardId: "reward-1" }, "\"ok\":true"],
       ["sound_timer_test", { id: "timer-1" }, "\"ok\":true"],
       ["tts_skip", {}, "\"ok\":true"],
+      ["tts_pause", {}, "\"ok\":true"],
+      ["tts_resume", {}, "\"ok\":true"],
       ["alert_skip", {}, "\"ok\":true"],
       ["alert_clear", {}, "\"ok\":true"],
       ["highlights_marker", {}, "\"marked\":true"],
@@ -1092,7 +1098,7 @@ describe("mcp audit before and after", () => {
       expect(await callTool(started, name, args)).toContain(reply);
     }
     const recent = started.audit.recent();
-    expect(recent.map((entry) => entry.tool)).toEqual(["highlights_marker", "alert_clear", "alert_skip", "tts_skip", "sound_timer_test", "redeem_test", "action_trigger", "chat_send"]);
+    expect(recent.map((entry) => entry.tool)).toEqual(["highlights_marker", "alert_clear", "alert_skip", "tts_resume", "tts_pause", "tts_skip", "sound_timer_test", "redeem_test", "action_trigger", "tts_speak", "chat_send"]);
     for (const entry of recent) {
       expect("before" in entry, entry.tool).toBe(false);
       expect("after" in entry, entry.tool).toBe(false);

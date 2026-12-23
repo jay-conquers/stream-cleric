@@ -26,6 +26,8 @@ function harness(patch: Partial<AssistantDeskDeps> = {}) {
     ttsPanel: async () => ({ mode: "builtin", paused: true, queueLength: 2 }),
     botState: async () => ({ connected: false }),
     soundTimerTest: async () => undefined,
+    ttsInject: async () => ({ error: "" }),
+    ttsCommand: async () => undefined,
     alertSkip: () => "skipped",
     alertClear: () => "cleared",
     postBotChat: async (_text, platforms) => platforms,
@@ -51,6 +53,16 @@ function harness(patch: Partial<AssistantDeskDeps> = {}) {
     ...patch,
   };
   return new AssistantDesk(deps).desk();
+}
+
+/** A chat stage that is up, for the speech tests that only exercise the desk seam. */
+function readyChat(): AssistantChat {
+  return {
+    liveValues: () => ({}),
+    obsConnection: () => ({ connected: false }),
+    command: async () => undefined,
+    markHighlight: () => ({ recording: false, startedAt: null }),
+  };
 }
 
 describe("assistant desk", () => {
@@ -86,6 +98,67 @@ describe("assistant desk", () => {
     expect(command).toHaveBeenCalledWith("skip");
     expect((ready.status() as McpStatus).obs).toEqual({ connected: true });
     expect(ready.liveValues()).toEqual({ title: "Live" });
+  });
+
+  it("speaks through the inject entry with the resolved saved voice and the exact line", async () => {
+    const injected: unknown[] = [];
+    const desk = harness({
+      chat: () => readyChat(),
+      ttsPanel: async () => ({
+        characters: {
+          voices: [
+            { id: "aria", label: "Aria", status: "ready" },
+            { id: "gone", label: "Gone", status: "missing" },
+          ],
+        },
+      }),
+      ttsInject: async (payload) => {
+        injected.push(payload);
+        return { error: "" };
+      },
+    });
+
+    await desk.ttsSpeak!("Welcome back, everyone.", "ARIA");
+    await desk.ttsSpeak!("No saved voice for this one.");
+    expect(injected).toEqual([
+      { platform: "twitch", user: "Aria", text: "Welcome back, everyone.", voice: "aria" },
+      { platform: "twitch", user: "", text: "No saved voice for this one." },
+    ]);
+  });
+
+  it("refuses an unknown saved voice before injecting anything, and names the valid names", async () => {
+    const injected = vi.fn(async () => ({ error: "" }));
+    const desk = harness({
+      chat: () => readyChat(),
+      ttsPanel: async () => ({ characters: { voices: [{ id: "aria", label: "Aria", status: "ready" }] } }),
+      ttsInject: injected,
+    });
+    await expect(desk.ttsSpeak!("Hello.", "Nobody"))
+      .rejects.toThrow("There is no saved voice named \"Nobody\". Saved voices: \"Aria\".");
+    expect(injected).not.toHaveBeenCalled();
+
+    const empty = harness({ chat: () => readyChat(), ttsPanel: async () => ({}), ttsInject: injected });
+    await expect(empty.ttsSpeak!("Hello.", "Nobody"))
+      .rejects.toThrow("There is no saved voice named \"Nobody\". No saved voices are set up yet.");
+    expect(injected).not.toHaveBeenCalled();
+  });
+
+  it("surfaces the speech path's own refusal instead of reporting a line it did not speak", async () => {
+    const desk = harness({ chat: () => readyChat(), ttsInject: async () => ({ error: "too long" }) });
+    await expect(desk.ttsSpeak!("A line the queue refused.")).rejects.toThrow("too long");
+  });
+
+  it("pauses and resumes through the same queue command entry the UI uses", async () => {
+    const ttsCommand = vi.fn(async () => undefined);
+    const desk = harness({ chat: () => readyChat(), ttsCommand });
+    await desk.ttsPause!();
+    await desk.ttsResume!();
+    expect(ttsCommand.mock.calls).toEqual([["pause"], ["resume"]]);
+
+    const idle = harness();
+    await expect(idle.ttsPause!()).rejects.toThrow("Speech is still starting.");
+    await expect(idle.ttsResume!()).rejects.toThrow("Speech is still starting.");
+    await expect(idle.ttsSpeak!("Hello.")).rejects.toThrow("Speech is still starting.");
   });
 
   it("sends chat only to Twitch, YouTube, and Kick", async () => {

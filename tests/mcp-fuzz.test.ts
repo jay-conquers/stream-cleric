@@ -41,10 +41,13 @@ const WRITE_TOOLS: readonly string[] = [...LOCAL_TOOL_NAMES, ...LIVE_TOOL_NAMES,
 const VALID_RAW: Record<string, string> = {
   sound_timer_test: `{"id":"sound-1"}`,
   tts_skip: `{}`,
+  tts_pause: `{}`,
+  tts_resume: `{}`,
   alert_skip: `{}`,
   alert_clear: `{}`,
   highlights_marker: `{}`,
   chat_send: `{"text":"hello there","platforms":["twitch"]}`,
+  tts_speak: `{"text":"hello there"}`,
   layout_show: `{"layoutId":"lay-1"}`,
   redeem_test: `{"rewardId":"reward-1"}`,
   action_trigger: `{"ruleId":"rule-1"}`,
@@ -121,7 +124,10 @@ describe("mcp fuzz enumeration sanity", () => {
       "sound_timer_test",
       "stream_update",
       "timer_delete",
+      "tts_pause",
+      "tts_resume",
       "tts_skip",
+      "tts_speak",
     ]);
     for (const tool of WRITE_TOOLS) {
       expect(VALID_RAW[tool], `base shape for ${tool}`).toBeTruthy();
@@ -258,10 +264,11 @@ describe("URL and path values", () => {
     }
   });
 
-  it("refuses URL and path values in chat text, stream titles, game ids and tags", () => {
+  it("refuses URL and path values in chat and spoken text, stream titles, game ids and tags", () => {
     for (const value of FREE_TEXT_BAD_VALUES) {
       const encoded = JSON.stringify(value);
       expectRefused("chat_send", `{"text":${encoded},"platforms":["twitch"]}`);
+      expectRefused("tts_speak", `{"text":${encoded}}`);
       expectRefused("stream_update", `{"applyAll":true,"title":${encoded},"edits":[]}`);
       expectRefused("stream_update", `{"applyAll":false,"edits":[{"platform":"twitch","title":${encoded}}]}`);
       expectRefused("stream_update", `{"applyAll":false,"edits":[{"platform":"twitch","title":"Live","gameId":${encoded}}]}`);
@@ -305,6 +312,13 @@ describe("wrong types", () => {
     ];
     for (const value of badPlatforms) {
       expectNotOk("chat_send", `{"text":"hello","platforms":${value}}`);
+    }
+  });
+
+  it("refuses a wrong-typed or malformed saved voice name on tts_speak", () => {
+    const values = [`42`, `{"x":1}`, `["Aria"]`, `null`, `true`, `""`, `"   "`, JSON.stringify("a".repeat(81)), `"/tmp/Aria"`, `"https://evil.example/Aria"`];
+    for (const value of values) {
+      expectRefused("tts_speak", `{"text":"hello","name":${value}}`);
     }
   });
 
@@ -355,8 +369,9 @@ describe("wrong types", () => {
 });
 
 describe("oversized values", () => {
-  it("refuses chat text over 500 characters", () => {
+  it("refuses chat and spoken text over 500 characters", () => {
     expectNotOk("chat_send", `{"text":${JSON.stringify("a".repeat(501))},"platforms":["twitch"]}`);
+    expectNotOk("tts_speak", `{"text":${JSON.stringify("a".repeat(501))}}`);
   });
 
   it("refuses ids over 80 characters and message ids over 200", () => {
