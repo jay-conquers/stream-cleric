@@ -216,6 +216,12 @@ function storedEntry(input: unknown): AskHistoryEntry | null {
     outcome: outcome as AskHistoryOutcome,
     durationMs: time(row.durationMs),
   };
-  if (typeof row.answer === "string") entry.answer = text(row.answer, ASK_HISTORY_TEXT_MAX);
+  // `answer` is present only when one was given. The redacted copy cannot
+  // tell an answer that was never set from any other value it cannot keep
+  // (both come back a marker), so this is read from what was handed in. A
+  // descriptor is used for it, as redactDeep does, so a getter is never run.
+  const given = jsonObject(input);
+  const answer = given ? Object.getOwnPropertyDescriptor(given, "answer") : undefined;
+  if (answer && "value" in answer && typeof answer.value === "string") entry.answer = text(row.answer, ASK_HISTORY_TEXT_MAX);
   return entry;
 }
