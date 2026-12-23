@@ -15,7 +15,7 @@ import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDes
 import { digestSecret, McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
 import { filterMcpAudit, type McpAuditView } from "../src/shared/mcp";
-import { setDurablePerformer } from "../src/shared/durable-write";
+import { setDurablePerformer, writeAtomically } from "../src/shared/durable-write";
 import { MCP_AUDIT_CAP, MCP_AUDIT_ERROR_MAX, MCP_RATE_LIMITS } from "../src/shared/mcp-policy";
 import { AUDITED_READ_TOOL_NAMES, READ_TOOL_NAMES, isAuditedReadTool } from "../src/shared/mcp-tools";
 
@@ -256,6 +256,56 @@ describe("mcp audit ring", () => {
     expect(repaired).toHaveLength(2);
     expect(repaired[1]).toEqual({ ...oldEntry(1), tool: "chat_send", args: { tool: "chat_send", token: "nope" } });
     expect(repaired[0]).toEqual({ ...oldEntry(2), tool: "layout_show" });
+  });
+});
+
+describe("mcp audit write chain after a failed save", () => {
+  it("records the next entry after one write fails, keeps the failed entry in memory, and never rejects", async () => {
+    const dir = tempDir("cleric-mcp-audit-write-failed-");
+    const log = new Logger(null);
+    const audit = new McpAudit(dir, log);
+    let writes = 0;
+    setDurablePerformer(async (request) => {
+      writes += 1;
+      if (writes === 1) throw new Error("disk full");
+      await writeAtomically(request.file, request.data);
+    });
+
+    await expect(audit.record(writeRecord(0))).resolves.toBeUndefined();
+    expect(writes).toBe(1);
+    // The failure left a trace in the app log.
+    expect(log.lines.some((line) => line.includes("mcp audit write failed") && line.includes("disk full"))).toBe(true);
+    // The entry list is already ahead: the failed write added its entry in memory.
+    expect(ringWords(audit)).toEqual(["write 0"]);
+
+    // The next record still runs, and its write persists the whole list, so the failed one is not lost.
+    await expect(audit.record(writeRecord(1))).resolves.toBeUndefined();
+    expect(writes).toBe(2);
+    expect(ringWords(audit)).toEqual(["write 1", "write 0"]);
+    const saved = JSON.parse(fs.readFileSync(audit.file, "utf8")) as { version: number; entries: McpAuditView[] };
+    expect(saved.version).toBe(1);
+    expect(saved.entries.map((entry) => entry.summary)).toEqual(["write 0", "write 1"]);
+    expectPrivateMode(audit.file, 0o600);
+  });
+
+  it("records the next entry after a clear fails, and the failed clear does not poison the chain", async () => {
+    const dir = tempDir("cleric-mcp-audit-clear-failed-");
+    const log = new Logger(null);
+    const audit = new McpAudit(dir, log);
+    await audit.record(writeRecord(0));
+
+    setDurablePerformer(() => Promise.reject(new Error("locked file")));
+    await expect(audit.clear()).resolves.toBeUndefined();
+    expect(log.lines.some((line) => line.includes("mcp audit write failed") && line.includes("clear") && line.includes("locked file"))).toBe(true);
+    // The ring is empty in memory; the file still holds the old row until a later write succeeds.
+    expect(ringWords(audit)).toEqual([]);
+
+    setDurablePerformer(null);
+    await expect(audit.record(writeRecord(1))).resolves.toBeUndefined();
+    expect(ringWords(audit)).toEqual(["write 1"]);
+    const saved = JSON.parse(fs.readFileSync(audit.file, "utf8")) as { version: number; entries: McpAuditView[] };
+    expect(saved.entries.map((entry) => entry.summary)).toEqual(["write 1"]);
+    expectPrivateMode(audit.file, 0o600);
   });
 });
 
