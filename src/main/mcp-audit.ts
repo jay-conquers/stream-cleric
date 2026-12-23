@@ -7,6 +7,7 @@ import { jsonObject } from "../shared/record";
 import { redactError } from "../shared/redact";
 import { sanitizeEventText } from "../shared/stream-event";
 import { readJson, writePrivateJson } from "../shared/private-file";
+import type { Logger } from "./logger";
 
 export type McpAuditEntry = McpAuditView;
 export type McpAuditConfirm = McpAuditView["confirm"];
@@ -25,14 +26,15 @@ const PLAIN_ARRAY_MAX = 64;
  * audited read, then a call that came to nothing.
  * An entry written before a field existed loads without it. The secret and
  * the digest are not fields on an entry, and an argument that validation
- * refused never reaches this file.
+ * refused never reaches this file. A write that fails is logged and stops no
+ * later write: the in-memory ring is already ahead, so the next write saves it.
  */
 export class McpAudit {
   readonly file: string;
   private entries: McpAuditEntry[] = [];
   private writing: Promise<void> = Promise.resolve();
 
-  constructor(dir: string) {
+  constructor(dir: string, private readonly log?: Logger) {
     this.file = path.join(dir, "mcp-audit.json");
     this.entries = readEntries(readJson(this.file));
   }
@@ -54,7 +56,7 @@ export class McpAudit {
     };
     this.writing = this.writing.then(() => {
       this.entries = trimRing([...this.entries, next]);
-      return writePrivateJson(this.file, { version: 1, entries: this.entries.map((item) => ({ ...item })) });
+      return this.save({ version: 1, entries: this.entries.map((item) => ({ ...item })) }, "record");
     });
     return this.writing;
   }
@@ -73,9 +75,22 @@ export class McpAudit {
   clear(): Promise<void> {
     this.writing = this.writing.then(() => {
       this.entries = [];
-      return writePrivateJson(this.file, { version: 1, entries: [] });
+      return this.save({ version: 1, entries: [] }, "clear");
     });
     return this.writing;
+  }
+
+  /**
+   * One write, caught on its own, so this chain never rejects and a caller of
+   * record() or clear() never waits on the disk. A failed clear leaves the file
+   * as it was; a later write still runs and saves the ring as it is then.
+   */
+  private async save(value: unknown, operation: "record" | "clear"): Promise<void> {
+    try {
+      await writePrivateJson(this.file, value);
+    } catch (err) {
+      this.log?.error("mcp audit write failed", { operation, file: this.file, message: redactError(err) });
+    }
   }
 }
 

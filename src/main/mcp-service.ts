@@ -26,7 +26,7 @@ export class McpService {
     board?: AskBoard;
   }) {
     this.store = new McpStore(options.dir);
-    this.audit = new McpAudit(options.dir);
+    this.audit = new McpAudit(options.dir, options.log);
     this.handle = createMcpRouteHandler({
       desk: boundDesk(() => options.desk()),
       tokens: () => this.store.records(),
