@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 2 batch P2-3: bot config writes (#531, PR #545 merged)
+
+- **PR #545 merged (3028195).** Phase 2 batch P2-3 (umbrella #528). Issue #531 closed by the PR. CI green except the macOS job's single failure, which was the waived widget-registry browser timeout (2,585/2,586) — merged under the standing rule.
+- **What shipped:** eight tools over the existing bot entries (no new IPC; channel count stays 214; the bot package untouched; hook creation never exposed). `command_save` / `timer_save` (guarded/botconfig) are partial-merge upserts keyed by name over `botSaveCommand`/`botSaveTimer` — an edit preserves the command's use count, the timer's schedule state, and every unprovided field; creates build the normalizer's defaults. `command_set_enabled` / `timer_set_enabled` (guarded/botconfig). `hooks_list` (read; rows rebuilt field by field — id, name, trigger, keywords, reply, level, platforms, cooldowns, secretSet — the address and secret never leave the desk). `hook_test` (live, confirm; result detail scrubbed of URLs/paths, capped 120). `hook_delete` (guarded/deletes). `bot_link_read` (read; `{ mode, serverUrlSet, tokenSet }` — booleans only).
+- **Guardrails:** planners mirror the bot normalizers but refuse instead of silently dropping (caps, keyword rules, enum allowlists); a URL or path in a command reply or timer line is refused outright (D3 for text — no reuse exception for words a bot says). State checks run pre-confirm and at dispatch, including a create/edit classification lock (an approved edit cannot dispatch as a create or the reverse). Creates refuse the 400-command cap (mirrored constant pinned to the bot's by a test) and id collisions. Audit rows carry no reply/timer body; the kept call blanks `response`/`messages`.
+- **Recorded quirks (not worked around):** an explicit `aliases: []` cannot clear a command's aliases (the bot's save entry keeps the previous list when the new one is empty); bot change-log entries for these writes carry the desk `via` — the MCP audit is the attribution of record.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, $0.3846 session figure — Flash under the Dec 23 ladder (adapter work templated by the shipped delete tools and the P2-2 pattern). Finisher coordinator audited every diff line; no touch-ups needed.
+- **Gates (coordinator re-run, final tree):** typecheck x2 clean; lint 0 errors / 135 warnings; suite 2,584/2,586 — only tests/rvc-helper.test.ts (machine python3 is 3.9) and tests/widget-registry.test.ts (waived flake), both verified pre-existing.
+- **Next:** P2-4 (#532) redeems authoring. Note for P2-5 (#533): Jay folded the D3 opt-out (warned Settings toggle for new webhook addresses in action steps) into that batch alongside the D2 toggle — the coordinator's brief for #533 must include it.
+
+---
+
 ## 2026-12-23 — Muse — MCP Phase 2 batch P2-2: actions authoring + D3 reuse gate (#530, PR #543 merged)
 
 - **PR #543 merged (987dea5).** Phase 2 batch P2-2 (umbrella #528). Issue #530 closed. PR CI all-platform green.
