@@ -44,12 +44,12 @@ export const MCP_CATEGORIES = [
   {
     key: "speech",
     label: "Control speech",
-    detail: "Tools that speak on the stream and control the speech queue.",
+    detail: "Tools that change personas and speech settings.",
   },
   {
     key: "highlights",
     label: "Mark highlights",
-    detail: "Tools that mark a moment of the stream for a highlight.",
+    detail: "Tools that work on highlight reels from your recordings.",
   },
   {
     key: "overlays",
