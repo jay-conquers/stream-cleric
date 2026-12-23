@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/server";
 import { expectPrivateMode } from "./expect-mode";
 import { tempDir } from "./helpers/tmp";
 import { Logger } from "../src/main/logger";
-import { McpAudit } from "../src/main/mcp-audit";
+import { McpAudit, type McpAuditRecord } from "../src/main/mcp-audit";
 import { McpService } from "../src/main/mcp-service";
 import { registerMcpIpc } from "../src/main/ipc/mcp";
 import type { WindowIpc } from "../src/main/ipc/types";
@@ -14,7 +14,9 @@ import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDes
 import { digestSecret, McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
 import { filterMcpAudit, type McpAuditView } from "../src/shared/mcp";
+import { setDurablePerformer } from "../src/shared/durable-write";
 import { MCP_AUDIT_CAP, MCP_AUDIT_ERROR_MAX } from "../src/shared/mcp-policy";
+import { AUDITED_READ_TOOL_NAMES, READ_TOOL_NAMES, isAuditedReadTool } from "../src/shared/mcp-tools";
 
 const servers: OverlayServer[] = [];
 
@@ -40,6 +42,26 @@ function oldEntry(index: number): McpAuditView {
     result: results[index % results.length],
     confirm: confirms[index % confirms.length],
   };
+}
+
+/** A write record, numbered: a bigger number is a newer entry. */
+function writeRecord(n: number): McpAuditRecord {
+  return { ...oldEntry(n), at: n + 1, label: "Cursor", summary: `write ${n}` };
+}
+
+/** A read record of the kind the audit keeps for a read of what people typed, numbered the same way. Its tool goes through the audited reads in turn. */
+function readRecord(n: number): McpAuditRecord {
+  return { ...writeRecord(n), tool: AUDITED_READ_TOOL_NAMES[n % AUDITED_READ_TOOL_NAMES.length], summary: `read ${n}`, confirm: "none" };
+}
+
+/** What a ring holds, newest first: one summary per entry. */
+function ringWords(audit: McpAudit): string[] {
+  return audit.recent().map((entry) => entry.summary);
+}
+
+/** The summaries of entries `from` up to (not including) `to`, oldest first. */
+function words(kind: "read" | "write", from: number, to: number): string[] {
+  return Array.from({ length: to - from }, (_, index) => `${kind} ${from + index}`);
 }
 
 function writeAuditFile(dir: string, entries: unknown[]): string {
@@ -146,6 +168,69 @@ describe("mcp audit ring", () => {
     expect(repaired).toHaveLength(2);
     expect(repaired[1]).toEqual({ ...oldEntry(1), tool: "chat_send", args: { tool: "chat_send", token: "nope" } });
     expect(repaired[0]).toEqual({ ...oldEntry(2), tool: "layout_show" });
+  });
+});
+
+describe("mcp audit ring when reads flood it", () => {
+  // The ring is the subject here, not the disk. A real save follows every record, and each is a durable write of the whole file.
+  beforeEach(() => {
+    setDurablePerformer(async () => undefined);
+  });
+
+  it("keeps every write record through a flood of audited reads past the cap, and lets the oldest reads go", async () => {
+    const audit = new McpAudit(tempDir("cleric-mcp-audit-flood-"));
+    const writes = 400;
+    const reads = MCP_AUDIT_CAP + 200;
+    for (let n = 0; n < writes; n += 1) await audit.record(writeRecord(n));
+
+    for (let n = 0; n < reads; n += 1) {
+      await audit.record(readRecord(n));
+      // Never past the cap, and never held below it while there are entries to show.
+      expect(audit.recent().length).toBe(Math.min(writes + n + 1, MCP_AUDIT_CAP));
+    }
+
+    const kept = ringWords(audit);
+    expect(kept).toHaveLength(MCP_AUDIT_CAP);
+    expect(kept.filter((word) => word.startsWith("write "))).toEqual(words("write", 0, writes).reverse());
+    // The reads fill the room the writes leave: the 600 newest of them, and the 600 oldest are the ones that went.
+    const roomForReads = MCP_AUDIT_CAP - writes;
+    expect(kept.filter((word) => word.startsWith("read "))).toEqual(words("read", reads - roomForReads, reads).reverse());
+  });
+
+  it("still trims a ring of audited reads alone at the cap, oldest first, on record and on load", async () => {
+    const reads = MCP_AUDIT_CAP + 150;
+    const audit = new McpAudit(tempDir("cleric-mcp-audit-reads-"));
+    for (let n = 0; n < reads; n += 1) await audit.record(readRecord(n));
+    expect(ringWords(audit)).toEqual(words("read", 150, reads).reverse());
+
+    const dir = tempDir("cleric-mcp-audit-reads-file-");
+    writeAuditFile(dir, Array.from({ length: reads }, (_, n) => readRecord(n)));
+    expect(ringWords(new McpAudit(dir))).toEqual(words("read", 150, reads).reverse());
+  });
+
+  it("loads a stored file over the cap with the same eviction order, the oldest reads before any write", async () => {
+    const dir = tempDir("cleric-mcp-audit-load-");
+    // A write and a read in turn, 600 of each, newest last: 200 more than the ring holds.
+    const rows = Array.from({ length: 1200 }, (_, n) => (n % 2 === 0 ? writeRecord(n / 2) : readRecord((n - 1) / 2)));
+    writeAuditFile(dir, rows);
+
+    // The 200 oldest reads go: the reads among the first 400 rows. Every write row stays, and so does every row after them.
+    const expected = Array.from({ length: rows.length }, (_, n) => n).reverse().filter((n) => n % 2 === 0 || n >= 400).map((n) => rows[n]?.summary);
+    const loaded = new McpAudit(dir).recent();
+    expect(loaded.map((entry) => entry.summary)).toEqual(expected);
+    // A read entry is marked by its tool name alone, so loading one adds no field.
+    const readEntries = loaded.filter((entry) => isAuditedReadTool(entry.tool));
+    expect(readEntries).toHaveLength(400);
+    for (const entry of readEntries) expect(Object.keys(entry).sort()).toEqual(["at", "confirm", "label", "result", "summary", "tool"]);
+
+    // Recording the same rows one at a time, as the live ring does, leaves the same entries in the same order.
+    const live = new McpAudit(tempDir("cleric-mcp-audit-load-live-"));
+    for (const row of rows) await live.record(row);
+    expect(live.recent()).toEqual(loaded);
+
+    // With no read left to give, the oldest write records go as before: of 50 reads and 1,100 writes, all 50 reads go and then the 100 oldest writes.
+    writeAuditFile(dir, [...Array.from({ length: 50 }, (_, n) => readRecord(n)), ...Array.from({ length: 1100 }, (_, n) => writeRecord(n))]);
+    expect(ringWords(new McpAudit(dir))).toEqual(words("write", 100, 1100).reverse());
   });
 });
 
@@ -675,6 +760,17 @@ describe("mcp audit sensitive reads", () => {
     const failing = await start({ read: desk({ chat: async () => { throw new Error("chat is starting"); } }) });
     expect(await callTool(failing, "chat_recent")).toBe("chat is starting");
     expect(failing.audit.recent()).toHaveLength(0);
+  });
+
+  it("records exactly the reads the shared list names, one entry each, and no other read", async () => {
+    const started = await start();
+    for (const name of READ_TOOL_NAMES) await callTool(started, name);
+    const recent = started.audit.recent();
+    const audited = [...new Set(recent.map((entry) => entry.tool))].sort();
+    expect(audited).toEqual(["chat_recent", "events_recent"]);
+    // The list is the one place that decides it. The audit's own ring goes by the same names when it decides what goes first.
+    expect(audited).toEqual([...AUDITED_READ_TOOL_NAMES].sort());
+    expect(recent).toHaveLength(AUDITED_READ_TOOL_NAMES.length);
   });
 });
 

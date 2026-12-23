@@ -41,6 +41,25 @@ export const ASK_TOOL_NAMES = ["ask_pending", "ask_reply"] as const;
 
 export type ReadToolName = (typeof READ_TOOL_NAMES)[number];
 
+/**
+ * The read tools the audit records: each one shows what people typed. This
+ * list is the one place that decides it. The server records a read whose tool
+ * is here, and the audit's ring lets an entry for one of these go before any
+ * write record.
+ */
+export const AUDITED_READ_TOOL_NAMES = ["chat_recent", "events_recent"] as const satisfies readonly ReadToolName[];
+
+export type AuditedReadToolName = (typeof AUDITED_READ_TOOL_NAMES)[number];
+
+/**
+ * Whether a tool name is one the audit records as a read. An audit entry's
+ * tool name is the only thing that marks it as a read, in the live ring and
+ * in a stored file alike.
+ */
+export function isAuditedReadTool(name: string): name is AuditedReadToolName {
+  return (AUDITED_READ_TOOL_NAMES as readonly string[]).includes(name);
+}
+
 export interface McpResourceSpec {
   name: string;
   uri: string;

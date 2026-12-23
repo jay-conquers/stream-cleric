@@ -1,6 +1,6 @@
 import path from "node:path";
 import { scrubPublicText } from "../shared/event-frame";
-import type { McpAuditAfter, McpAuditBefore } from "../shared/mcp-tools";
+import { isAuditedReadTool, type McpAuditAfter, type McpAuditBefore } from "../shared/mcp-tools";
 import type { McpAuditView } from "../shared/mcp";
 import { MCP_AUDIT_CAP, MCP_AUDIT_ERROR_MAX, type McpCall } from "../shared/mcp-policy";
 import { jsonObject } from "../shared/record";
@@ -19,11 +19,12 @@ const PLAIN_DEPTH_MAX = 6;
 const PLAIN_ARRAY_MAX = 64;
 
 /**
- * The last MCP_AUDIT_CAP entries, in the config dir, mode 0600.
- * Writes are recorded, and so is each read of what people typed.
- * An entry written before a field existed loads without it.
- * The secret and the digest are not fields on an entry, and an argument
- * that validation refused never reaches this file.
+ * At most MCP_AUDIT_CAP entries, in the config dir, mode 0600. Writes are
+ * recorded, and so is each read of what people typed. When the ring is over
+ * the cap, one of those read entries goes before any write record does.
+ * An entry written before a field existed loads without it. The secret and
+ * the digest are not fields on an entry, and an argument that validation
+ * refused never reaches this file.
  */
 export class McpAudit {
   readonly file: string;
@@ -51,8 +52,7 @@ export class McpAudit {
       ...detail(entry),
     };
     this.writing = this.writing.then(() => {
-      this.entries.push(next);
-      if (this.entries.length > MCP_AUDIT_CAP) this.entries.splice(0, this.entries.length - MCP_AUDIT_CAP);
+      this.entries = trimRing([...this.entries, next]);
       return writePrivateJson(this.file, { version: 1, entries: this.entries.map((item) => ({ ...item })) });
     });
     return this.writing;
@@ -81,7 +81,27 @@ export class McpAudit {
 function readEntries(input: unknown): McpAuditEntry[] {
   const row = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : null;
   if (!row || row.version !== 1 || !Array.isArray(row.entries)) return [];
-  return row.entries.flatMap(readEntry).slice(-MCP_AUDIT_CAP);
+  return trimRing(row.entries.flatMap(readEntry));
+}
+
+/**
+ * The ring's trim rule, on entries oldest first: at most MCP_AUDIT_CAP stay.
+ * An audited read (AUDITED_READ_TOOL_NAMES) goes before any write record, and
+ * the oldest read goes first, until the ring is at the cap or no read is left.
+ * Only then does the oldest entry go, as it always did. The cap still bounds
+ * the total, so reads alone trim at MCP_AUDIT_CAP. A new entry and a stored
+ * file go through this one rule.
+ */
+function trimRing(entries: McpAuditEntry[]): McpAuditEntry[] {
+  const over = entries.length - MCP_AUDIT_CAP;
+  if (over <= 0) return entries;
+  const reads = entries.filter((entry) => isAuditedReadTool(entry.tool));
+  // The oldest reads go first: as many as it takes to reach the cap, and never more than there are.
+  const readsOut = Math.min(over, reads.length);
+  const readsKept = new Set(reads.slice(readsOut));
+  const kept = entries.filter((entry) => !isAuditedReadTool(entry.tool) || readsKept.has(entry));
+  // If the ring is still over, every read has gone, so the oldest entries go now, and those are all write records.
+  return kept.slice(over - readsOut);
 }
 
 /** One stored row. A row missing a list field is dropped; a detail field that is malformed is only left out. */

@@ -9,6 +9,7 @@ import {
   ASK_TOOL_NAMES,
   MCP_RESOURCES,
   READ_TOOL_NAMES,
+  isAuditedReadTool,
   redactActions,
   redactBot,
   redactBotCommand,
@@ -28,6 +29,7 @@ import {
   type McpAuditStreamRow,
   type McpBotCommandRow,
   type McpBotTimerRow,
+  type AuditedReadToolName,
   type McpChatLine,
   type ReadToolName,
 } from "../shared/mcp-tools";
@@ -400,19 +402,20 @@ async function readTool(desk: McpReadDesk, name: ReadToolName): Promise<unknown>
  * assistant saw before it acted: chat lines, and the event frames that carry
  * a viewer's message. Every other read stays unaudited. audit_recent is never
  * recorded here: reading the audit would otherwise add a row to the audit.
+ * The keys are exactly AUDITED_READ_TOOL_NAMES, the shared list the audit's
+ * ring also goes by when it decides which entry goes first.
  */
-const SENSITIVE_READS: Partial<Record<ReadToolName, (value: unknown) => string>> = {
+const SENSITIVE_READS: Record<AuditedReadToolName, (value: unknown) => string> = {
   chat_recent: (value) => `Read recent chat (${rowsIn(value)} lines).`,
   events_recent: (value) => `Read recent events (${rowsIn(value)} frames).`,
 };
 
 /** A read record after a successful read: label, tool, the one-line summary, and the session id. No args, no before, no after. */
 async function recordSensitiveRead(name: ReadToolName, value: unknown): Promise<void> {
-  const summary = SENSITIVE_READS[name]?.(value);
-  if (!summary) return;
+  if (!isAuditedReadTool(name)) return;
   const ctx = requestContext.getStore();
   if (!ctx?.audit) return;
-  await ctx.audit.record({ label: ctx.token.label, tool: name, summary, result: "ok", confirm: "none", session: ctx.session });
+  await ctx.audit.record({ label: ctx.token.label, tool: name, summary: SENSITIVE_READS[name](value), result: "ok", confirm: "none", session: ctx.session });
 }
 
 function rowsIn(value: unknown): number {
