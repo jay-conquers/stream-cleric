@@ -240,7 +240,7 @@ function planChat(row: Record<string, unknown>): { ok: true; call: McpCall } | {
   if (typeof row.text !== "string") return { ok: false, refused: false, message: "Chat text is required." };
   const text = row.text.replace(/[\u0000-\u001f\u007f]/g, "").trim();
   if (!text || text.length > 500) return { ok: false, refused: false, message: "Chat text is required." };
-  if (isUrl(text) || isPath(text)) return { ok: false, refused: true, message: "That call is refused." };
+  if (isUrl(text) || isPath(text) || containsUrl(text)) return { ok: false, refused: true, message: "That call is refused." };
   if (!Array.isArray(row.platforms) || row.platforms.length < 1 || row.platforms.length > 3) {
     return { ok: false, refused: false, message: "Name a platform: twitch, youtube, or kick." };
   }
@@ -311,7 +311,7 @@ function streamDraft(row: Record<string, unknown>): PlatformStreamDraft | "refus
   const draft: PlatformStreamDraft = { platform, title };
   if (row.gameId !== undefined) {
     const gameId = typeof row.gameId === "string" ? row.gameId.trim() : "";
-    if (!gameId || gameId.length > 64 || isUrl(gameId) || isPath(gameId)) return gameId ? "refused" : null;
+    if (!gameId || gameId.length > 64 || isUrl(gameId) || isPath(gameId) || containsUrl(gameId)) return gameId ? "refused" : null;
     draft.gameId = gameId;
   }
   if (row.tags !== undefined) {
@@ -367,12 +367,17 @@ function messageIdOf(value: unknown): string | "refused" | null {
 function cleanLine(value: string, max: number): string | "refused" {
   const text = value.replace(/[\u0000-\u001f\u007f]/g, "").trim();
   if (!text) return "";
-  if (isUrl(text) || isPath(text)) return "refused";
+  if (isUrl(text) || isPath(text) || containsUrl(text)) return "refused";
   return [...text].slice(0, max).join("");
 }
 
 function jsonHasUrl(value: unknown): boolean {
   return /https?:\/\//i.test(JSON.stringify(value) ?? "");
+}
+
+/** An http(s) URL anywhere in the string, not only at its start. Applied to the string itself. */
+function containsUrl(value: string): boolean {
+  return /https?:\/\//i.test(value);
 }
 
 function isUrl(value: string): boolean {

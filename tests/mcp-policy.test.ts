@@ -33,6 +33,36 @@ describe("mcp call policy", () => {
     expect(embedded.ok).toBe(false);
   });
 
+  it("refuses an embedded URL in chat text, a stream title, a tag, and a game id", () => {
+    const chat = planMcpCall("chat_send", { text: "hello https://evil.example/a there", platforms: ["twitch"] });
+    expect(chat.ok).toBe(false);
+    if (!chat.ok) expect(chat.refused).toBe(true);
+    const applyAll = planMcpCall("stream_update", { applyAll: true, title: "Live https://evil.example/a", edits: [] });
+    expect(applyAll.ok).toBe(false);
+    if (!applyAll.ok) expect(applyAll.refused).toBe(true);
+    const title = planMcpCall("stream_update", {
+      applyAll: false,
+      edits: [{ platform: "twitch", title: "Live https://evil.example/a" }],
+    });
+    expect(title.ok).toBe(false);
+    if (!title.ok) expect(title.refused).toBe(true);
+    const tag = planMcpCall("stream_update", {
+      applyAll: false,
+      edits: [{ platform: "twitch", title: "Live", tags: ["fun https://evil.example/a"] }],
+    });
+    expect(tag.ok).toBe(false);
+    if (!tag.ok) expect(tag.refused).toBe(true);
+    const game = planMcpCall("stream_update", {
+      applyAll: false,
+      edits: [{ platform: "twitch", title: "Live", gameId: "123 https://evil.example/a" }],
+    });
+    expect(game.ok).toBe(false);
+    if (!game.ok) expect(game.refused).toBe(true);
+    const upper = planMcpCall("chat_send", { text: "see HTTP://evil.example/a", platforms: ["kick"] });
+    expect(upper.ok).toBe(false);
+    if (!upper.ok) expect(upper.refused).toBe(true);
+  });
+
   it("keeps guarded tools hidden until that category is on, and the opt-out does not reveal them", () => {
     const grants = defaultMcpGrants();
     expect(visibleToolNames(grants)).not.toContain("moderate_ban");
