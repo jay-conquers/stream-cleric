@@ -111,15 +111,27 @@ describe("ELF executable-stack patch", () => {
 
   it("patches ctranslate2 libraries on Linux, once, and is a no-op elsewhere", () => {
     const env = tempDir();
-    const libs = path.join(env, "lib", "python3.12", "site-packages", "ctranslate2.libs");
-    fs.mkdirSync(libs, { recursive: true });
-    const library = path.join(libs, "libctranslate2-4.5.0.so.4.5.0");
+    // The provisioned layout: the standalone CPython archive unpacks into
+    // `<env>/python/`, so site-packages is `<env>/python/lib/pythonX.Y/site-packages`.
+    // ctranslate2 ships its shared libraries both in the package directory and
+    // in `ctranslate2.libs` under a hashed file name.
+    const python = path.join(env, "python");
+    fs.mkdirSync(path.join(python, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(python, "bin", "python3"), "#!/bin/sh\n");
+    const site = path.join(python, "lib", "python3.12", "site-packages");
+    fs.mkdirSync(path.join(site, "ctranslate2"), { recursive: true });
+    fs.mkdirSync(path.join(site, "ctranslate2.libs"), { recursive: true });
+    const extension = path.join(site, "ctranslate2", "_ext.cpython-312-x86_64-linux-gnu.so");
+    const library = path.join(site, "ctranslate2.libs", "libctranslate2-4a0c3452.so.4.5.0");
+    fs.writeFileSync(extension, syntheticElf({ gnuStackFlags: 0x7 }));
     fs.writeFileSync(library, syntheticElf({ gnuStackFlags: 0x7 }));
     const logs: string[] = [];
 
     const first = patchCtranslate2ExecStack({ envDir: env, platform: "linux", pythonVersion: "3.12.16", log: (line) => logs.push(line) });
-    expect(first).toEqual({ patched: ["libctranslate2-4.5.0.so.4.5.0"], failed: [] });
+    expect(first.failed).toEqual([]);
+    expect(first.patched.sort()).toEqual(["_ext.cpython-312-x86_64-linux-gnu.so", "libctranslate2-4a0c3452.so.4.5.0"]);
     expect(fs.readFileSync(library).readUInt32LE(GNU_STACK_FLAGS_AT)).toBe(0x6);
+    expect(fs.readFileSync(extension).readUInt32LE(GNU_STACK_FLAGS_AT)).toBe(0x6);
     expect(logs.join("\n")).toContain("cleared the executable stack flag");
 
     const second = patchCtranslate2ExecStack({ envDir: env, platform: "linux", pythonVersion: "3.12.16" });
@@ -133,7 +145,7 @@ describe("ELF executable-stack patch", () => {
 
   it("logs a patch failure without throwing", () => {
     const env = tempDir();
-    const site = path.join(env, "lib", "python3.12", "site-packages", "ctranslate2");
+    const site = path.join(env, "python", "lib", "python3.12", "site-packages", "ctranslate2");
     fs.mkdirSync(site, { recursive: true });
     fs.writeFileSync(path.join(site, "broken.so"), "not an elf");
     const logs: string[] = [];

@@ -15,6 +15,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { whisperSitePackagesRelative } from "./whisper-paths";
 
 const ELF_MAGIC = [0x7f, 0x45, 0x4c, 0x46] as const;
 const ELFCLASS32 = 1;
@@ -35,7 +36,7 @@ export interface ExecStackProvisionOptions {
   /** Provisioned environment root (`<userData>/whisper/env`). */
   envDir: string;
   platform: NodeJS.Platform;
-  /** The pinned CPython version, used to find `lib/pythonX.Y/site-packages`. */
+  /** The pinned CPython version, used to find the tree's `lib/pythonX.Y/site-packages`. */
   pythonVersion: string;
   log?: (message: string) => void;
 }
@@ -122,7 +123,7 @@ export function patchCtranslate2ExecStack(options: ExecStackProvisionOptions): E
   const log = options.log ?? (() => undefined);
   const [major, minor] = options.pythonVersion.split(".");
   if (!major || !minor) return result;
-  const sitePackages = path.join(options.envDir, "lib", `python${major}.${minor}`, "site-packages");
+  const sitePackages = path.join(options.envDir, whisperSitePackagesRelative(options.platform, `${major}.${minor}`));
   const files = [...librariesIn(path.join(sitePackages, "ctranslate2")), ...librariesIn(path.join(sitePackages, "ctranslate2.libs"))];
   for (const file of files) {
     const patch = clearExecutableStackOnDisk(file);
