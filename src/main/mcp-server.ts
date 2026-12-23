@@ -4,6 +4,7 @@ import { jsonObject } from "../shared/record";
 import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import {
   ASK_TOOL_NAMES,
   MCP_RESOURCES,
@@ -37,7 +38,7 @@ import { redactError } from "../shared/redact";
 import { scrubPublicText } from "../shared/event-frame";
 import { AskBoard } from "./ask-board";
 import type { Logger } from "./logger";
-import { McpAudit, type McpAuditConfirm } from "./mcp-audit";
+import { McpAudit, type McpAuditConfirm, type McpAuditDetail, type McpAuditRecord } from "./mcp-audit";
 import { AskSessions } from "./mcp-sessions";
 import { McpGuardLock, McpRateLimit } from "./mcp-limit";
 import { matchingToken } from "./mcp-store";
@@ -90,6 +91,8 @@ interface McpRequestContext {
   audit: McpAudit | null;
   guard: McpGuardLock;
   confirmMs: number;
+  /** The audit session id every record made for this request carries. */
+  session: string;
 }
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
@@ -167,6 +170,7 @@ export function createMcpRouteHandler(options: {
     board,
     openServer: (token) => buildServer(options.desk, options.version, board, token.grants),
   });
+  const sessionOf = sessionIds(sessions);
   const handler = createMcpHandler(
     () => buildServer(options.desk, options.version, board),
     {
@@ -196,6 +200,7 @@ export function createMcpRouteHandler(options: {
       sendJson(res, 200, {});
       return;
     }
+    const session = sessionOf(token, headerString(req.headers["mcp-session-id"]));
     let parsed: unknown;
     if (method !== "GET" && method !== "HEAD") {
       const body = await readBodyBuffer(req, MCP_BODY_MAX);
@@ -219,12 +224,14 @@ export function createMcpRouteHandler(options: {
     if (call && call.method === "tools/call" && screened(token, call.name)) {
       const planned = planMcpCall(call.name, call.args);
       if (!planned.ok) {
+        // Validation refused these arguments, so the record keeps none of them.
         await audit?.record({
           label: token.label,
           tool: call.name,
           summary: planned.message,
           result: "error",
           confirm: "none",
+          session,
         });
         sendToolError(res, call.id, planned.message);
         return;
@@ -234,18 +241,20 @@ export function createMcpRouteHandler(options: {
     if (bucket) {
       const slot = limit.take(token.id, bucket);
       if (!slot.ok) {
+        // No call was planned, so there are no arguments to keep.
         await audit?.record({
           label: token.label,
           tool: call?.name || "read",
           summary: "rate limit",
           result: "error",
           confirm: "none",
+          session,
         });
         sendJson(res, 429, {}, { "Retry-After": String(slot.retryAfter) });
         return;
       }
     }
-    const context: McpRequestContext = { token, confirm, audit, guard, confirmMs };
+    const context: McpRequestContext = { token, confirm, audit, guard, confirmMs, session };
     await requestContext.run(context, async () => {
       if (token.grants.ask && sessions.wants(req, parsed)) {
         await sessions.handle(req, res, parsed, token);
@@ -253,6 +262,31 @@ export function createMcpRouteHandler(options: {
       }
       await node(req, res, parsed);
     });
+  };
+}
+
+/**
+ * Audit session ids for one route handler.
+ *
+ * The transport is stateless: a request carries nothing that ties it to the
+ * request before it, so "one token, one app run" is the finest honest boundary
+ * this server can draw. A token is handed one id the first time it calls
+ * during this handler's life, every later call in that life reuses it, and
+ * each token is handed its own, so a run reads as one story per token and
+ * two tokens never share an id. When a token with the Ask grant works inside
+ * a real MCP session, that session's id replaces the run id for the calls
+ * inside it, because there the transport does give a finer boundary.
+ */
+function sessionIds(ask: Pick<AskSessions, "live">): (token: McpTokenRecord, mcpSession: string) => string {
+  const byToken = new Map<string, string>();
+  return (token, mcpSession) => {
+    if (mcpSession && ask.live(mcpSession, token.id)) return mcpSession;
+    let id = byToken.get(token.id);
+    if (!id) {
+      id = randomUUID();
+      byToken.set(token.id, id);
+    }
+    return id;
   };
 }
 
@@ -357,7 +391,7 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
       const message = call.tool.startsWith("moderate_")
         ? "another moderation call is in progress."
         : "another guarded call is in progress.";
-      await ctx.audit?.record({ label: ctx.token.label, tool: call.tool, summary: message, result: "error", confirm: "none" });
+      await ctx.audit?.record(writeRecord(ctx, call, message, { result: "error", confirm: "none" }));
       return fail(message);
     }
     held = true;
@@ -373,7 +407,7 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
         const answer = await waitForConfirm(ctx.confirm, sentence, ctx.confirmMs);
         if (answer !== "allow") {
           const result = answer === "timeout" ? "timed out" : "denied";
-          await ctx.audit?.record({ label: ctx.token.label, tool: call.tool, summary: sentence, result, confirm: result });
+          await ctx.audit?.record(writeRecord(ctx, call, sentence, { result, confirm: result }));
           return fail(result);
         }
         confirmField = "allowed";
@@ -381,16 +415,31 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     }
     try {
       const value = await dispatch(desk, call);
-      await ctx.audit?.record({ label: ctx.token.label, tool: call.tool, summary: sentence, result: "ok", confirm: confirmField });
+      await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }));
       return ok(publicResult(call, value));
     } catch (err) {
       const message = redactError(err) || "That call failed.";
-      await ctx.audit?.record({ label: ctx.token.label, tool: call.tool, summary: sentence, result: "error", confirm: confirmField });
+      // The client keeps getting redactError's line. The audit keeps that same line whole, scrubbed, in `error`.
+      await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "error", confirm: confirmField }, { error: message }));
       return fail(message);
     }
   } finally {
     if (held) ctx.guard.leave(ctx.token.id);
   }
+}
+
+/**
+ * A write record. The accepted call is always kept, with the session id, and
+ * the detail fields are added only when this record has them.
+ */
+function writeRecord(
+  ctx: McpRequestContext,
+  call: McpCall,
+  summary: string,
+  outcome: { result: McpAuditRecord["result"]; confirm: McpAuditConfirm },
+  detail: McpAuditDetail = {},
+): McpAuditRecord {
+  return { label: ctx.token.label, tool: call.tool, summary, result: outcome.result, confirm: outcome.confirm, session: ctx.session, args: call, ...detail };
 }
 
 async function dispatch(desk: McpReadDesk, call: McpCall): Promise<unknown> {
@@ -446,28 +495,31 @@ function publicResult(call: McpCall, value: unknown): unknown {
       }),
     };
   }
-  if (call.tool === "layout_show") {
-    const row = jsonObject(value);
-    const showing = typeof row?.showingId === "string" ? row.showingId : typeof row?.activeId === "string" ? row.activeId : "";
-    return { showingId: showing };
-  }
-  if (call.tool === "stream_update") {
-    const results = Array.isArray(jsonObject(value)?.results) ? jsonObject(value)?.results as unknown[] : [];
-    return {
-      results: results.map((item) => {
-        const row = jsonObject(item);
-        return {
-          platform: typeof row?.platform === "string" ? row.platform : "",
-          ok: row?.ok === true,
-          message: scrubPublicText(typeof row?.message === "string" ? row.message : "", 160),
-        };
-      }),
-    };
-  }
+  if (call.tool === "layout_show") return { showingId: showingLayoutId(value) };
+  if (call.tool === "stream_update") return { results: streamResults(value) };
   if (call.tool === "action_trigger") {
     return { note: scrubPublicText(typeof value === "string" ? value : "", 160) };
   }
   return { ok: true };
+}
+
+/** The layout a layout_show result says is showing. "" when the desk did not say. */
+function showingLayoutId(value: unknown): string {
+  const row = jsonObject(value);
+  return typeof row?.showingId === "string" ? row.showingId : typeof row?.activeId === "string" ? row.activeId : "";
+}
+
+/** Per-platform outcome rows of a stream_update, with the message scrubbed. */
+function streamResults(value: unknown): { platform: string; ok: boolean; message: string }[] {
+  const results = Array.isArray(jsonObject(value)?.results) ? jsonObject(value)?.results as unknown[] : [];
+  return results.map((item) => {
+    const row = jsonObject(item);
+    return {
+      platform: typeof row?.platform === "string" ? row.platform : "",
+      ok: row?.ok === true,
+      message: scrubPublicText(typeof row?.message === "string" ? row.message : "", 160),
+    };
+  });
 }
 
 async function messageTarget(desk: McpReadDesk, call: McpCall): Promise<string> {
