@@ -7,6 +7,7 @@ import { BotStore } from "./store.ts";
 
 export type { BotSnapshot, BotLoginPrompt, PlatformSection } from "./service.ts";
 export type { BotCommand, BotTimer, BotFilters, ModLogEntry, BotAccountMode } from "./model.ts";
+export type { BotChangeArea, BotChangeEntry, BotChangeOp, BotChangeVia } from "./model.ts";
 export { decideChat, expandTemplate, levelAllows, dueTimers, portalBase, validateBotServerUrl } from "./model.ts";
 export { importStreamElements, channelIdFromJwt } from "./se.ts";
 export { previewImport, previewTwitchRewards } from "./import-preview.ts";

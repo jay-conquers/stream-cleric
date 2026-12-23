@@ -5,7 +5,7 @@ import { PlatformRegistry } from "../../../src/shared/platform/registry.ts";
 import { refreshYoutubeAccessToken, youtubeRefreshClient, YOUTUBE_AUTH_IDENTITY, type YoutubeOAuthClient } from "../../../src/shared/platform/youtube-oauth.ts";
 import type { NormalizedChatMessage } from "../../../src/shared/platform/types.ts";
 import { detectLive } from "../../../src/shared/youtube/page-reader.ts";
-import { DomainError } from "./errors.ts";
+import { DomainError, safeError } from "./errors.ts";
 import type { SentLine } from "./chat-hook.ts";
 import { emptyMemory, type BotFile, type ModLogEntry } from "./model.ts";
 import type { GiftHold } from "./thanks.ts";
@@ -14,6 +14,8 @@ import { TwitchChatPlatform } from "./platform/twitch-adapter.ts";
 import { YoutubeChatPlatform } from "./platform/youtube-adapter.ts";
 import { BotStore, type BotTokens, type YoutubeBotTokens } from "./store.ts";
 import { HelixBot } from "./twitch.ts";
+import { BotChangeLog, VIA_DESK, type BotChange, type BotChangeVia } from "./change-log.ts";
+import { ModLog } from "./mod-log.ts";
 import type { ChannelTokenBridge } from "./service.ts";
 
 /** The saved slot a YouTube session was read from. A refresh writes back only there. */
@@ -27,7 +29,10 @@ export class BotState {
   protected youtubeTokens: YoutubeBotTokens | null;
   protected secrets: { apiKey: string; sessionSecret: string; seJwt: string };
   protected memory = emptyMemory();
-  protected log: ModLogEntry[] = [];
+  /** The moderation log, kept in bot-log.json across restarts. */
+  protected readonly log: ModLog;
+  /** Every config edit, whoever made it and however it arrived. Kept in bot-changes.json. */
+  protected readonly changes: BotChangeLog;
   protected statusOverride: string | null = null;
   protected youtubeNote = "";
   protected stopped = false;
@@ -59,6 +64,8 @@ export class BotState {
     this.tokens = store.loadTokens();
     this.youtubeTokens = store.loadYoutubeTokens();
     this.secrets = store.loadSecrets();
+    this.log = new ModLog(store, (err) => this.deps.log("error", "could not save the bot moderation log", { message: safeError(err) }));
+    this.changes = new BotChangeLog(store, (err) => this.deps.log("error", "could not save the bot change record", { message: safeError(err) }));
     const fetchImpl = deps.fetchImpl ?? fetch;
     const helix = new HelixBot(() => this.deps.clientId(), () => this.accessToken(), fetchImpl);
     const twitch = new TwitchChatPlatform({
@@ -172,15 +179,23 @@ export class BotState {
   /**
    * Connect the chosen platforms and disconnect the rest.
    * Disconnect stops sockets and polls. It does not delete tokens.
+   *
+   * The desk calls this without a `via`: it is the layer the call came
+   * through, so that is what a platform toggle records unless the HTTP API
+   * or the portal, which pass theirs, made the change.
    */
-  async setEnabledPlatforms(ids: readonly string[]): Promise<void> {
+  async setEnabledPlatforms(ids: readonly string[], via: BotChangeVia = VIA_DESK): Promise<void> {
     const enabled = normalizeEnabledIds(ids);
     if (enabled.length === 0) throw new DomainError("Choose at least one platform.");
     const previous = this.enabledPlatforms;
     const same =
       previous !== null && previous.length === enabled.length && previous.every((id, index) => id === enabled[index]);
     this.enabledPlatforms = enabled;
-    await this.store.saveEnabledPlatforms(enabled);
+    // Before is null when no list was saved yet and every platform was on.
+    const changes: BotChange[] = same
+      ? []
+      : [{ area: "platforms", op: "update", name: "enabled", before: previous ? [...previous] : null, after: [...enabled], via }];
+    await this.recordWhenSaved(this.store.saveEnabledPlatforms(enabled), changes);
     if (same || this.stopped) return;
     for (const platform of this.registry.list()) {
       if (this.platformAllowed(platform.id)) await platform.open();
@@ -244,12 +259,17 @@ export class BotState {
    * Remember a config in memory immediately and write it after any save already
    * queued for the same file. A failed write restores the last durable config
    * when this one is still current.
+   *
+   * `changes` says what an edit changed (see BotChange). An edit is recorded
+   * only once its write has landed, because a write that failed changed
+   * nothing. The chat engine's own saves (a timer's schedule, a command's use
+   * counter, a quote) pass no change: they are not an edit anyone made.
    */
-  protected rememberConfig(file: BotFile): Promise<void> {
+  protected rememberConfig(file: BotFile, changes: readonly BotChange[] = []): Promise<void> {
     const queued = this.store.queueConfig(file);
     this.file = queued.next;
     this.noteSnapshot();
-    return queued.pending.then(
+    const saved = queued.pending.then(
       () => {
         this.durableFile = queued.next;
       },
@@ -258,6 +278,24 @@ export class BotState {
         throw err;
       },
     );
+    return this.recordWhenSaved(saved, changes);
+  }
+
+  /** Record each change once `saved` has landed. A save that fails records nothing and fails for its own reason, as before. */
+  protected recordWhenSaved(saved: Promise<void>, changes: readonly BotChange[]): Promise<void> {
+    if (changes.length === 0) return saved;
+    return saved.then(() => {
+      for (const change of changes) this.recordChange(change);
+    });
+  }
+
+  /** Add one change to the record. It never throws: the edit has already been made, and recording it is not what the caller sees fail. */
+  protected recordChange(change: BotChange): void {
+    try {
+      this.changes.push({ t: Date.now(), ...change });
+    } catch {
+      // The record keeps what it holds in memory, and the next change tries to save again.
+    }
   }
 
   protected activeTwitch(): BotTokens | null {
@@ -333,7 +371,6 @@ export class BotState {
 
   protected pushLog(entry: ModLogEntry): void {
     this.log.push(entry);
-    if (this.log.length > 200) this.log.splice(0, this.log.length - 200);
     this.noteSnapshot();
   }
 
