@@ -119,7 +119,7 @@ export interface McpReadDesk {
   tts(): unknown | Promise<unknown>;
   bot(): unknown | Promise<unknown>;
   /** Where the bot runs, as the runtime's `botLink()` reports it: mode, address set, token set. */
-  botLink?(): unknown | Promise<unknown>;
+  botLink?(): unknown;
   /** The poll screen the Polls page shows: current poll, recent polls, and the saved settings. */
   polls(): unknown;
   audit(): unknown | Promise<unknown>;

@@ -526,6 +526,7 @@ function desk(over: Partial<McpReadDesk> = {}): McpReadDesk {
     soundTimers: async () => [],
     tts: async () => ({ mode: "builtin", paused: false, queueLength: 0 }),
     bot: async () => ({ commands: [], timers: [] }),
+    botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
     polls: async () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
     audit: async () => [],
     messageTarget: async () => "@someone",

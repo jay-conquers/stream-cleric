@@ -28,6 +28,7 @@ function desk(over: Partial<McpReadDesk> = {}): McpReadDesk {
     soundTimers: async () => [],
     tts: async () => ({ mode: "builtin", paused: false, queueLength: 0 }),
     bot: async () => ({ commands: [], timers: [] }),
+    botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
     polls: async () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
     audit: async () => [],
     messageTarget: async () => "@someone",
@@ -1202,5 +1203,440 @@ describe("mcp actions authoring", () => {
     await started.store.setGrants(id, { deletes: true });
     const both = toolNames((await raw(started.port, started.token, "tools/list")).body);
     expect(both).toEqual(expect.arrayContaining(["actions_save", "actions_delete"]));
+  });
+});
+
+describe("mcp bot config writes", () => {
+  const commandRow = (over: Record<string, unknown> = {}) => ({
+    id: "hi",
+    name: "hi",
+    response: "old reply",
+    enabled: true,
+    cooldownSec: 30,
+    userCooldownSec: 40,
+    level: "sub",
+    aliases: ["hey"],
+    keywords: ["hello"],
+    count: 7,
+    platforms: "youtube",
+    ...over,
+  });
+
+  const timerRow = (over: Record<string, unknown> = {}) => ({
+    id: "soon",
+    name: "Back Soon",
+    enabled: true,
+    messages: ["One", "Two", "Three"],
+    messageIndex: 2,
+    message: "Three",
+    mode: "both",
+    intervalSec: 600,
+    minChatLines: 5,
+    linesSince: 9,
+    lastFiredAt: 1234,
+    offlineIntervalSec: 900,
+    offlineMinChatLines: 6,
+    offlineLinesSince: 4,
+    offlineLastFiredAt: 5678,
+    platforms: "twitch",
+    ...over,
+  });
+
+  const hookRow = (over: Record<string, unknown> = {}) => ({
+    id: "hook-1",
+    name: "Hook",
+    enabled: true,
+    trigger: "ask",
+    keywords: ["ask me"],
+    url: "https://hooks.example/secret-path",
+    method: "POST",
+    secret: "hunter2",
+    secretSet: true,
+    timeoutMs: 5000,
+    cooldownSec: 10,
+    userCooldownSec: 20,
+    level: "mod",
+    reply: "chat",
+    allowBroadcaster: false,
+    platforms: "youtube",
+    ...over,
+  });
+
+  it("creates a bot command after Allow with the normalizer's defaults, and audits no reply", async () => {
+    const saveCommand = vi.fn(async (input: unknown) => ({ commands: [input], timers: [], hooks: [] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ bot: async () => ({ commands: [], timers: [], hooks: [] }), saveCommand }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "command_save",
+      arguments: { name: "!Hi", response: "Hello there" },
+    });
+    expect(toolText(response.body)).toContain("\"ok\":true");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to create bot command \"hi\".");
+    expect(saveCommand).toHaveBeenCalledTimes(1);
+    expect(saveCommand.mock.calls[0]?.[0]).toMatchObject({
+      id: "hi",
+      name: "hi",
+      response: "Hello there",
+      enabled: true,
+      cooldownSec: 5,
+      userCooldownSec: 15,
+      level: "everyone",
+      aliases: [],
+      keywords: [],
+      count: 0,
+      platforms: "twitch",
+    });
+    const row = started.audit.recent()[0];
+    expect(row).toMatchObject({ tool: "command_save", result: "ok", confirm: "allowed", before: null });
+    expect(row?.after).toEqual({ name: "hi", enabled: true, cooldownSec: 5, userCooldownSec: 15 });
+    expect(JSON.stringify(started.audit.recent())).not.toContain("Hello there");
+  });
+
+  it("edits a command by name, keeping the count and every unprovided field, and audits no body", async () => {
+    const saveCommand = vi.fn(async (input: unknown) => ({ commands: [input], timers: [], hooks: [] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ bot: async () => ({ commands: [commandRow()], timers: [], hooks: [] }), saveCommand }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "command_save",
+      arguments: { name: "hi", response: "new reply" },
+    });
+    expect(toolText(response.body)).toContain("\"ok\":true");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to save changes to bot command \"hi\".");
+    const saved = saveCommand.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(saved).toMatchObject({
+      id: "hi",
+      name: "hi",
+      response: "new reply",
+      enabled: true,
+      cooldownSec: 30,
+      userCooldownSec: 40,
+      level: "sub",
+      aliases: ["hey"],
+      keywords: ["hello"],
+      count: 7,
+      platforms: "youtube",
+    });
+    const row = started.audit.recent()[0];
+    expect(row?.before).toEqual({ name: "hi", enabled: true, cooldownSec: 30, userCooldownSec: 40 });
+    expect(row?.after).toEqual({ name: "hi", enabled: true, cooldownSec: 30, userCooldownSec: 40 });
+    const serialized = JSON.stringify(started.audit.recent());
+    expect(serialized).not.toContain("new reply");
+    expect(serialized).not.toContain("old reply");
+  });
+
+  it("refuses a command create at the bot's cap before the dialog, and keeps the mirrored cap honest", async () => {
+    const { COMMAND_CAP } = await import("../packages/bot/src/model.ts");
+    const { MCP_BOT_COMMAND_CAP } = await import("../src/main/mcp-server");
+    expect(MCP_BOT_COMMAND_CAP).toBe(COMMAND_CAP);
+    const full = Array.from({ length: COMMAND_CAP }, (_, index) => commandRow({ id: `cmd-${index}`, name: `cmd_${index}` }));
+    const saveCommand = vi.fn(async (input: unknown) => ({ commands: [input], timers: [], hooks: [] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ bot: async () => ({ commands: full, timers: [], hooks: [] }), saveCommand }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "command_save",
+      arguments: { name: "one_more", response: "Hello" },
+    });
+    expect(toolText(response.body)).toBe(`You can keep up to ${COMMAND_CAP} commands. Delete one before adding another.`);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(saveCommand).not.toHaveBeenCalled();
+  });
+
+  it("refuses a new command with no reply, and a create that became an edit while the dialog was open", async () => {
+    const saveCommand = vi.fn(async (input: unknown) => ({ commands: [input], timers: [], hooks: [] }));
+    let state: Record<string, unknown> = { commands: [], timers: [], hooks: [] };
+    const confirm = vi.fn<McpConfirmer>(async () => {
+      state = { commands: [commandRow({ response: "someone else" })], timers: [], hooks: [] };
+      return "allow";
+    });
+    const started = await start({ read: desk({ bot: async () => state, saveCommand }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const noReply = await raw(started.port, started.token, "tools/call", {
+      name: "command_save",
+      arguments: { name: "new_one" },
+    });
+    expect(toolText(noReply.body)).toBe("A new command needs a reply.");
+    expect(confirm).not.toHaveBeenCalled();
+    const flipped = await raw(started.port, started.token, "tools/call", {
+      name: "command_save",
+      arguments: { name: "hi", response: "Hello" },
+    });
+    expect(toolText(flipped.body)).toBe("That command is already saved.");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(saveCommand).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "command_save", result: "error", confirm: "allowed" });
+  });
+
+  it("turns a command on or off, refusing a missing name before the dialog", async () => {
+    const saveCommand = vi.fn(async (input: unknown) => ({ commands: [input], timers: [], hooks: [] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ bot: async () => ({ commands: [commandRow()], timers: [], hooks: [] }), saveCommand }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const missing = await raw(started.port, started.token, "tools/call", {
+      name: "command_set_enabled",
+      arguments: { name: "not_there", enabled: true },
+    });
+    expect(toolText(missing.body)).toBe("That command is not saved.");
+    expect(confirm).not.toHaveBeenCalled();
+
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "command_set_enabled",
+      arguments: { name: "hi", enabled: false },
+    });
+    expect(toolText(response.body)).toContain("\"enabled\":false");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to turn the command \"hi\" off.");
+    const saved = saveCommand.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(saved).toMatchObject({ enabled: false, response: "old reply", count: 7 });
+    const row = started.audit.recent()[0];
+    expect(row?.before).toMatchObject({ name: "hi", enabled: true });
+    expect(row?.after).toMatchObject({ name: "hi", enabled: false });
+  });
+
+  it("creates a timer with the normalizer's defaults and audits the timer row", async () => {
+    const saveTimer = vi.fn(async (input: unknown) => ({ commands: [], timers: [input], hooks: [] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ bot: async () => ({ commands: [], timers: [], hooks: [] }), saveTimer }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "timer_save",
+      arguments: { name: "Back Soon", messages: ["Back in a moment"], intervalSec: 60 },
+    });
+    expect(toolText(response.body)).toContain("\"ok\":true");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to create bot timer \"Back Soon\".");
+    expect(saveTimer.mock.calls[0]?.[0]).toMatchObject({
+      name: "Back Soon",
+      enabled: true,
+      messages: ["Back in a moment"],
+      messageIndex: 0,
+      message: "Back in a moment",
+      mode: "both",
+      intervalSec: 60,
+      minChatLines: 5,
+      offlineIntervalSec: 60,
+      offlineMinChatLines: 5,
+      platforms: "twitch",
+    });
+    expect(started.audit.recent()[0]).toMatchObject({
+      tool: "timer_save",
+      result: "ok",
+      confirm: "allowed",
+      before: null,
+      after: { name: "Back Soon", enabled: true, intervalSec: 60 },
+    });
+  });
+
+  it("edits a timer by name and preserves the chat engine's schedule fields", async () => {
+    const saveTimer = vi.fn(async (input: unknown) => ({ commands: [], timers: [input], hooks: [] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ bot: async () => ({ commands: [], timers: [timerRow()], hooks: [] }), saveTimer }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "timer_save",
+      arguments: { name: "back soon", messages: ["New one", "New two"] },
+    });
+    expect(toolText(response.body)).toContain("\"ok\":true");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to save changes to bot timer \"Back Soon\".");
+    expect(saveTimer.mock.calls[0]?.[0]).toMatchObject({
+      id: "soon",
+      name: "Back Soon",
+      messages: ["New one", "New two"],
+      messageIndex: 2,
+      message: "Three",
+      linesSince: 9,
+      lastFiredAt: 1234,
+      offlineLinesSince: 4,
+      offlineLastFiredAt: 5678,
+      offlineIntervalSec: 900,
+      offlineMinChatLines: 6,
+      platforms: "twitch",
+    });
+    expect(started.audit.recent()[0]?.before).toMatchObject({ name: "Back Soon", enabled: true, intervalSec: 600 });
+    expect(JSON.stringify(started.audit.recent())).not.toContain("New one");
+  });
+
+  it("refuses a timer toggle on a missing name, and saves only the enabled flag", async () => {
+    const saveTimer = vi.fn(async (input: unknown) => ({ commands: [], timers: [input], hooks: [] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ bot: async () => ({ commands: [], timers: [timerRow()], hooks: [] }), saveTimer }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const missing = await raw(started.port, started.token, "tools/call", {
+      name: "timer_set_enabled",
+      arguments: { name: "Not Saved", enabled: true },
+    });
+    expect(toolText(missing.body)).toBe("That timer is not saved.");
+    expect(confirm).not.toHaveBeenCalled();
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "timer_set_enabled",
+      arguments: { name: "back soon", enabled: false },
+    });
+    expect(toolText(response.body)).toContain("\"enabled\":false");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to turn the timer \"Back Soon\" off.");
+    expect(saveTimer.mock.calls[0]?.[0]).toMatchObject({ enabled: false, messages: ["One", "Two", "Three"], messageIndex: 2 });
+  });
+
+  it("lists saved hooks without their address or secret", async () => {
+    const started = await start({
+      read: desk({ bot: async () => ({ commands: [], timers: [], hooks: [hookRow()] }) }),
+    });
+    const response = await raw(started.port, started.token, "tools/call", { name: "hooks_list", arguments: {} });
+    expect(response.status).toBe(200);
+    expect(JSON.parse(toolText(response.body))).toEqual([{
+      id: "hook-1",
+      name: "Hook",
+      enabled: true,
+      trigger: "ask",
+      keywords: ["ask me"],
+      reply: "chat",
+      level: "mod",
+      platforms: "youtube",
+      cooldownSec: 10,
+      userCooldownSec: 20,
+      secretSet: true,
+    }]);
+    const text = toolText(response.body);
+    expect(text).not.toContain("hooks.example");
+    expect(text).not.toContain("hunter2");
+    expect(started.audit.recent()).toEqual([]);
+  });
+
+  it("refuses a hook test on a missing id before the dialog, and redacts the result detail", async () => {
+    const testHook = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      ms: 12,
+      detail: "Reply from https://evil.example/secret-path and /tmp/evil.wav now",
+    }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ bot: async () => ({ commands: [], timers: [], hooks: [hookRow()] }), testHook }),
+      confirm,
+    });
+    const missing = await raw(started.port, started.token, "tools/call", { name: "hook_test", arguments: { id: "not-there" } });
+    expect(toolText(missing.body)).toBe("That hook is not saved.");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(testHook).not.toHaveBeenCalled();
+
+    const response = await raw(started.port, started.token, "tools/call", { name: "hook_test", arguments: { id: "hook-1" } });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to test the hook \"Hook\".");
+    const result = JSON.parse(toolText(response.body)) as { ok: boolean; status: number; ms: number; detail: string };
+    expect(result).toMatchObject({ ok: true, status: 200, ms: 12 });
+    expect(result.detail).not.toContain("evil.example");
+    expect(result.detail).not.toContain("/tmp/evil.wav");
+    expect(result.detail.length).toBeLessThanOrEqual(120);
+    expect(testHook).toHaveBeenCalledWith("hook-1");
+    const row = started.audit.recent()[0];
+    expect(row).toMatchObject({ tool: "hook_test", result: "ok", confirm: "allowed" });
+    expect(row).not.toHaveProperty("before");
+    expect(row).not.toHaveProperty("after");
+  });
+
+  it("deletes a hook after Allow and refuses a missing id, re-checking at dispatch", async () => {
+    const deleteHook = vi.fn(async () => ({ commands: [], timers: [], hooks: [] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ bot: async () => ({ commands: [], timers: [], hooks: [hookRow()] }), deleteHook }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { deletes: true });
+    const missing = await raw(started.port, started.token, "tools/call", { name: "hook_delete", arguments: { id: "not-there" } });
+    expect(toolText(missing.body)).toBe("That hook is not saved.");
+    expect(confirm).not.toHaveBeenCalled();
+
+    const response = await raw(started.port, started.token, "tools/call", { name: "hook_delete", arguments: { id: "hook-1" } });
+    expect(toolText(response.body)).toContain("\"ok\":true");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to delete the hook \"Hook\". This cannot be undone.");
+    expect(deleteHook).toHaveBeenCalledWith("hook-1");
+    const row = started.audit.recent()[0];
+    expect(row).toMatchObject({ tool: "hook_delete", result: "ok", confirm: "allowed", after: null });
+    expect(row?.before).toEqual({ id: "hook-1", name: "Hook", trigger: "ask" });
+    const serialized = JSON.stringify(started.audit.recent());
+    expect(serialized).not.toContain("hooks.example");
+    expect(serialized).not.toContain("hunter2");
+
+    let hooks: Record<string, unknown>[] = [hookRow()];
+    const vanished = vi.fn(async () => ({ commands: [], timers: [], hooks }));
+    const lateConfirm = vi.fn<McpConfirmer>(async () => {
+      hooks = [];
+      return "allow";
+    });
+    const second = await start({ read: desk({ bot: async () => ({ commands: [], timers: [], hooks }), deleteHook: vanished }), confirm: lateConfirm });
+    const secondId = second.store.state().tokens[0]?.id ?? "";
+    await second.store.setGrants(secondId, { deletes: true });
+    const gone = await raw(second.port, second.token, "tools/call", { name: "hook_delete", arguments: { id: "hook-1" } });
+    expect(toolText(gone.body)).toBe("That hook is not saved.");
+    expect(lateConfirm).toHaveBeenCalledTimes(1);
+    expect(vanished).not.toHaveBeenCalled();
+  });
+
+  it("reads the bot link as booleans, never as an address or a token", async () => {
+    const started = await start({
+      read: desk({
+        botLink: async () => ({
+          mode: "server",
+          serverUrl: "https://bots.example/admin/token-abc",
+          adminToken: "supersecret-admin-token",
+          tokenSet: true,
+        }),
+      }),
+    });
+    const response = await raw(started.port, started.token, "tools/call", { name: "bot_link_read", arguments: {} });
+    expect(JSON.parse(toolText(response.body))).toEqual({ mode: "server", serverUrlSet: true, tokenSet: true });
+    const text = toolText(response.body);
+    expect(text).not.toContain("bots.example");
+    expect(text).not.toContain("token-abc");
+    expect(text).not.toContain("supersecret-admin-token");
+    expect(started.audit.recent()).toEqual([]);
+  });
+
+  it("lists each guarded bot config tool only after its own grant", async () => {
+    const started = await start();
+    const before = toolNames((await raw(started.port, started.token, "tools/list")).body);
+    for (const name of ["command_save", "command_set_enabled", "timer_save", "timer_set_enabled", "hook_delete"]) {
+      expect(before, name).not.toContain(name);
+    }
+    expect(before).toEqual(expect.arrayContaining(["hook_test", "hooks_list", "bot_link_read"]));
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const botconfig = toolNames((await raw(started.port, started.token, "tools/list")).body);
+    expect(botconfig).toEqual(expect.arrayContaining([
+      "actions_save",
+      "command_save",
+      "command_set_enabled",
+      "timer_save",
+      "timer_set_enabled",
+    ]));
+    expect(botconfig).not.toContain("hook_delete");
+    await started.store.setGrants(id, { deletes: true });
+    const both = toolNames((await raw(started.port, started.token, "tools/list")).body);
+    expect(both).toEqual(expect.arrayContaining(["hook_delete", "command_save"]));
   });
 });
