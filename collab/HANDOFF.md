@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 1 batch 2: Phase 0 duties bundle + F3 confirm clock (#495, PR #509 merged)
+
+- **PR #509 merged (b296ad2).** Second PR of the MCP full-control expansion (#493); ships in the Phase 1 feature release after v0.37.5, not in v0.37.5. Issue #495 closed by the PR.
+- **What changed:** per-token Ask session seats (2 per token inside the global 8; a capped token is refused and never evicts another token) and honest idle expiry (an open stream is no longer perpetual activity; a session silent 30 minutes is swept). The stdio shim recovers from a swept session (replays the cached initialize once, retries once, reopens the notification GET; concurrent requests share one reopen) — pulled forward from batch 8 because the idle change made it bite. Plan refusals now spend their rate bucket before being recorded, and the audit ring evicts in three tiers (audited reads, then came-to-nothing records by shape — refusals, rate limits, no-waiter replies — then writes; pre-#470 rows are never taken for refusals). ask_reply is audited in every outcome (landed / no-waiter / incomplete refusal-shaped with no args) and registers with anyArgs so SDK-refused malformed replies reach the handler and are recorded. ask_pending cards are scrubbed (name cap 80, question cap 2,000 = ASK_QUESTION_CHARS_MAX). MCP_ACT_WARNING now also names saved actions (incl. saved webhook steps), redeem tests, category/tags edits, and Ask answers aloud.
+- **F3 fixed, not waived (Jay, Dec 23):** the confirm clock is presentation-relative — McpConfirmPrompt gains a presented signal, the desk confirmer fires it at ready-to-show, and the 60 s fairness clock starts then, at any queue depth. From arrival only a 10x backstop runs, documented as existing solely for a confirmer that never presents and never answers. Only a presented-but-unanswered dialog records a timeout. Disposition recorded on #471.
+- **Tests:** suite 2,404/2,404 (261 files) on the final rebased tree, coordinator-run; typecheck x2 clean, lint 0 errors / 135 warnings. New coverage includes the seats table + route level, idle sweep with an open stream, ring flood/order/load-parity plus a randomized differential trim check against the old rule, refusal bucket accounting, the confirm clock behind two dialogs + the backstop case, and five shim recovery tests. PR CI green on all platforms.
+- **Wave record:** GLM 5.4, two runs (build $7.2530 + one send-back $3.6595, session figures; ledger has both). The send-back: the builder's first clock was a hybrid that still failed at queue depth 2, the incomplete ask_reply record was missing, and the builder itself flagged the shim/idle interaction. Coordinator touch-up after the send-back: ask_reply anyArgs (the builder surfaced the SDK-validation gap as an explicit decision; option chosen and implemented by the coordinator, test extended to a wrong-typed field). Known residuals, accepted: ask_reply and refused tool names have no rate bucket (their records are lowest-tier, so a flood cannot evict write records); #504 (audit write chain poisoning, found by the audit-hardening wave) is claimed by this wave and lands as the next small standalone PR.
+- **Next:** #504 fix, then batch 3 (#496 highlights_marker, Flash).
+
+---
+
 ## 2026-12-23 — Muse — Audit hardening PR 3: bot moderation log + config change record (#483, #488, PR #507 merged)
 
 - **PR #507 merged (6277af9).** Third PR of the audit-hardening program (#481); ships in v0.37.5.
