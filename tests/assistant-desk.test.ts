@@ -54,6 +54,9 @@ function harness(patch: Partial<AssistantDeskDeps> = {}) {
     setShieldMode: async () => undefined,
     updateStreams: async () => ({ ok: true }),
     deleteReward: async () => undefined,
+    createReward: async (title, cost) => ({ rewards: [{ id: "reward-new", title, cost }] }),
+    updateReward: async (rewardId, patch) => ({ rewards: [{ id: rewardId, ...patch }] }),
+    redeemCapability: () => ({ canManage: true, scopeMissing: false }),
     deleteCommand: async () => undefined,
     deleteTimer: async () => undefined,
     actionsSave: async (rules) => rules,
@@ -267,8 +270,40 @@ describe("assistant desk", () => {
     expect(desk.audit()).toEqual([]);
   });
 
-  it("turns a sync alert skip into a rejected call", async () => {
+  it("creates a reward through the create entry and names the row the snapshot added", async () => {
+    const createReward = vi.fn(async (title: string, cost: number) => ({
+      rewards: [
+        { id: "r1", title: "Cheer", cost: 10 },
+        { id: "r9", title, cost },
+      ],
+    }));
     const desk = harness({
+      rewards: () => [{ id: "r1", title: "Cheer" } as RewardRow],
+      createReward,
+      redeemCapability: () => ({ canManage: true, scopeMissing: false }),
+    });
+    // The Redeems page's own flags, and nothing else from its snapshot.
+    expect(desk.redeemCapability!()).toEqual({ canManage: true, scopeMissing: false });
+    await expect(desk.redeemCreate!("Horn blast", 500)).resolves.toEqual({ id: "r9", title: "Horn blast", cost: 500 });
+    expect(createReward).toHaveBeenCalledWith("Horn blast", 500);
+
+    // A snapshot that adds no row leaves nothing to name, instead of reusing an old one.
+    const unchanged = harness({
+      rewards: () => [{ id: "r1", title: "Cheer" } as RewardRow],
+      createReward: async () => ({ rewards: [{ id: "r1", title: "Cheer" }] }),
+    });
+    await expect(unchanged.redeemCreate!("Horn blast", 500)).resolves.toBeNull();
+  });
+
+  it("updates a reward through the update entry with only the patch it was given", async () => {
+    const updateReward = vi.fn(async (rewardId: string, patch: unknown) => ({ rewardId, patch }));
+    const desk = harness({ updateReward });
+    await desk.redeemUpdate!("r1", { cost: 500 });
+    await desk.redeemUpdate!("r1", { enabled: false });
+    expect(updateReward.mock.calls).toEqual([["r1", { cost: 500 }], ["r1", { enabled: false }]]);
+  });
+
+  it("turns a sync alert skip into a rejected call", async () => {    const desk = harness({
       alertSkip: () => {
         throw new Error("Channel points are still starting.");
       },

@@ -42,6 +42,7 @@ import {
   type AuditedReadToolName,
   type McpCategoryRow,
   type McpChatLine,
+  type McpRedeemRow,
   type ReadToolName,
 } from "../shared/mcp-tools";
 import { defaultMcpGrants, defaultMcpOptOut, MCP_BODY_MAX, MCP_INSTRUCTIONS, type McpGrants, type McpOptOut, type McpTokenRecord } from "../shared/mcp";
@@ -67,6 +68,7 @@ import {
   type McpTimerSaveCall,
 } from "../shared/mcp-policy";
 import { redactError } from "../shared/redact";
+import { brand } from "../shared/brand";
 import { scrubPublicText } from "../shared/event-frame";
 import type { PollGraphStyle } from "../shared/poll-graph";
 import type { PollDraft } from "../shared/polls";
@@ -155,6 +157,16 @@ export interface McpReadDesk {
   shieldSet?(active: boolean): Promise<unknown>;
   streamUpdate?(request: unknown): Promise<unknown>;
   redeemDelete?(rewardId: string): Promise<unknown>;
+  /** Whether this Twitch login can change rewards, and whether its read scope is missing. */
+  redeemCapability?(): unknown;
+  /**
+   * Create one channel reward through the same entry `app:redeems-create`
+   * reaches, and answer with the new row from the returned snapshot. null when
+   * the snapshot did not name it.
+   */
+  redeemCreate?(title: string, cost: number): Promise<unknown>;
+  /** Change a reward's title, cost, or enabled flag through `app:redeems-update`. */
+  redeemUpdate?(rewardId: string, patch: { title?: string; cost?: number; enabled?: boolean }): Promise<unknown>;
   commandDelete?(id: string): Promise<unknown>;
   timerDelete?(id: string): Promise<unknown>;
   /** Save the whole editor-shaped rules array through the desk's own save entry. */
@@ -229,6 +241,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   tts_speak: "Speak a line aloud through the speech queue, in the default voice or one saved voice or persona. Confirmed in the app unless this token opts out.",
   layout_show: "Show a saved overlay layout. This does not change the OBS program scene.",
   redeem_test: "Run the redeem Test path, which can play on the overlay.",
+  redeem_set_enabled: "Turn a channel point reward on or off. Confirmed in the app unless this token opts out.",
   action_trigger: "Run one saved action rule now. A webhook, chat, or alert step runs when that rule has it.",
   moderate_delete: "Delete one chat message the desk already has.",
   moderate_timeout: "Time out the author of one chat message.",
@@ -236,6 +249,8 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   moderate_unban: "Unban the author of one chat message. YouTube only lifts a ban this session created.",
   shield_set: "Turn Twitch Shield Mode on or off. Turning it on switches chat to your stricter Shield rules right away; turning it off returns chat to your usual rules.",
   stream_update: "Update the stream title, Twitch category, or Twitch tags.",
+  redeem_create: "Create a channel point reward with a title and a cost. It has no image until you add one in the app, and its alert starts as none.",
+  redeem_update: "Change a channel point reward's title, cost, or enabled flag. Only fields provided change, and only rewards Stream Cleric created can be changed.",
   redeem_delete: "Delete a channel redeem.",
   command_delete: "Delete a saved bot command.",
   timer_delete: "Delete a saved bot timer.",
@@ -268,6 +283,12 @@ const anyArgs = fromJsonSchema<Record<string, unknown>>({ type: "object", additi
 const INCOMPLETE_REPLY = "That call is incomplete.";
 /** What a highlights_marker call is answered when no recording session is open. Nothing was written. */
 const NOT_RECORDING = "Not recording, so there is no session to mark.";
+/**
+ * The note a redeem_create result carries. The app's create entry takes a title
+ * and a cost only, so the new reward has no image and no alert behaviour until
+ * the person sets those on the Redeems page.
+ */
+const REDEEM_CREATED_NOTE = "A new redeem has no image until you add one in the app, and its alert starts as none.";
 
 /**
  * Loopback handler. It does not call listen.
@@ -670,6 +691,14 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     await ctx.audit?.record(writeRecord(ctx, call, actionRefusal, { result: "error", confirm: "none" }));
     return fail(actionRefusal);
   }
+  // A redeem create or edit is checked against the snapshot before the dialog:
+  // this login must be able to manage rewards, and an edit's reward must exist
+  // and be one the app created. The same check runs again at dispatch.
+  const redeemRefusal = await redeemPreflight(desk, call);
+  if (redeemRefusal) {
+    await ctx.audit?.record(writeRecord(ctx, call, redeemRefusal, { result: "error", confirm: "none" }));
+    return fail(redeemRefusal);
+  }
   // A bot config call is checked the same way: the command, timer, or hook
   // exists when it must, a create has room and a reply, and the create-versus-
   // edit choice is made from the saved rows. The same check runs again at
@@ -831,6 +860,11 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall): Promise<McpConfi
         const row = redactRedeems(await desk.redeems()).find((item) => item.id === call.rewardId);
         return row ? { name: row.title } : {};
       }
+      case "redeem_update":
+      case "redeem_set_enabled": {
+        const row = redactRedeems(await desk.redeems()).find((item) => item.id === call.id);
+        return row ? { name: row.title } : {};
+      }
       case "command_delete": {
         const row = botRow(await desk.bot(), "commands", call.id, redactBotCommand);
         return row ? { name: row.name } : {};
@@ -909,6 +943,13 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall): Promise<McpConfi
 async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBefore | null | undefined> {
   try {
     switch (call.tool) {
+      case "redeem_create":
+        return null;
+      case "redeem_update":
+      case "redeem_set_enabled": {
+        const row = redactRedeems(await desk.redeems()).find((item) => item.id === call.id);
+        return row ?? null;
+      }
       case "redeem_delete":
         return redactRedeems(await desk.redeems()).find((row) => row.id === call.rewardId) ?? null;
       case "command_delete":
@@ -1232,6 +1273,74 @@ async function actionPreflight(desk: McpReadDesk, call: McpCall): Promise<string
 }
 
 /**
+ * The redeem state a create or edit needs, read before the dialog and again at
+ * dispatch: whether this login can manage rewards at all, whether the read
+ * scope is missing, and for an edit that the reward exists and is one the app
+ * created. The planner never reads this: it is state, so it lives here.
+ */
+async function redeemPreflight(desk: McpReadDesk, call: McpCall): Promise<string | null> {
+  if (call.tool !== "redeem_create" && call.tool !== "redeem_update" && call.tool !== "redeem_set_enabled") return null;
+  const capability = await redeemCapabilityRefusal(desk);
+  if (capability) return capability;
+  // A create has no saved row to check. The engine's own entry still refuses a
+  // login without the manage scope at dispatch.
+  if (call.tool === "redeem_create") return null;
+  const rows = await readRedeemRows(desk);
+  if (!rows.ok) return rows.message;
+  const row = rows.rows.find((item) => item.id === call.id);
+  if (!row) return "That redeem is not in the app.";
+  if (row.manageable !== true) return "Another app created that redeem, so it can only be played, not changed.";
+  return null;
+}
+
+/**
+ * The redeem snapshot's two capability flags, as the Redeems page reads them.
+ * A failed read is not a refusal: the desk's own entry re-checks at dispatch,
+ * and a failed read must never fail the call. Only a snapshot that says the
+ * work cannot be done refuses.
+ */
+async function redeemCapabilityRefusal(desk: McpReadDesk): Promise<string | null> {
+  if (!desk.redeemCapability) return null;
+  let value: unknown;
+  try {
+    value = await desk.redeemCapability();
+  } catch {
+    return null;
+  }
+  const row = jsonObject(value);
+  if (!row) return null;
+  if (row.scopeMissing === true) return "Reconnect Twitch to read channel point rewards first.";
+  if (row.canManage === false) return `Log in again to let ${brand.displayName} create and edit its own rewards.`;
+  return null;
+}
+
+/** The raw redeem rows the desk shows. A failed read is a plain refusal, never a guessed state. */
+async function readRedeemRows(desk: McpReadDesk): Promise<{ ok: true; rows: Record<string, unknown>[] } | { ok: false; message: string }> {
+  let value: unknown;
+  try {
+    value = await desk.redeems();
+  } catch {
+    return { ok: false, message: "The redeem list could not be read." };
+  }
+  if (!Array.isArray(value)) return { ok: false, message: "The redeem list could not be read." };
+  return {
+    ok: true,
+    rows: value.flatMap((item) => {
+      const row = jsonObject(item);
+      return row ? [row] : [];
+    }),
+  };
+}
+
+/** The redacted row a create or edit left behind, found in the snapshot the desk returned. */
+function redeemRowIn(value: unknown, id: string): McpRedeemRow | null {
+  const rows = jsonObject(value)?.rewards;
+  if (!Array.isArray(rows)) return null;
+  const raw = rows.find((item) => jsonObject(item)?.id === id);
+  return raw === undefined ? null : redactRedeems([raw])[0] ?? null;
+}
+
+/**
  * The most commands the bot keeps. This mirrors COMMAND_CAP in
  * packages/bot/src/config.ts: the loader trims the saved list to it, and the
  * bot's save entry records no add past it. A test pins the two together, so a
@@ -1444,6 +1553,12 @@ async function prepareBotCall(desk: McpReadDesk, call: McpCall): Promise<BotPrep
  */
 function resultingState(call: McpCall, value: unknown): McpAuditAfter | null | undefined {
   switch (call.tool) {
+    case "redeem_create":
+      // The create seam answers with the row the snapshot added, not the snapshot.
+      return redactRedeems([value])[0] ?? null;
+    case "redeem_update":
+    case "redeem_set_enabled":
+      return redeemRowIn(value, call.id);
     case "redeem_delete":
     case "command_delete":
     case "timer_delete":
@@ -1548,6 +1663,27 @@ async function dispatch(desk: McpReadDesk, call: McpCall, prepared?: BotPrepared
       return must(desk.streamUpdate, "Could not update the stream.")(call.request);
     case "redeem_delete":
       return must(desk.redeemDelete, "That redeem is not in the app.")(call.rewardId);
+    case "redeem_create": {
+      // Re-check the snapshot at dispatch: the login may have lost its manage
+      // scope while the dialog was open.
+      const refusal = await redeemPreflight(desk, call);
+      if (refusal) throw new Error(refusal);
+      return must(desk.redeemCreate, "Channel points are still starting.")(call.title, call.cost);
+    }
+    case "redeem_update": {
+      const refusal = await redeemPreflight(desk, call);
+      if (refusal) throw new Error(refusal);
+      const patch: { title?: string; cost?: number; enabled?: boolean } = {};
+      if (call.title !== undefined) patch.title = call.title;
+      if (call.cost !== undefined) patch.cost = call.cost;
+      if (call.enabled !== undefined) patch.enabled = call.enabled;
+      return must(desk.redeemUpdate, "Channel points are still starting.")(call.id, patch);
+    }
+    case "redeem_set_enabled": {
+      const refusal = await redeemPreflight(desk, call);
+      if (refusal) throw new Error(refusal);
+      return must(desk.redeemUpdate, "Channel points are still starting.")(call.id, { enabled: call.enabled });
+    }
     case "command_delete":
       return must(desk.commandDelete, "That command is not saved.")(call.id);
     case "timer_delete":
@@ -1665,6 +1801,19 @@ function publicResult(call: McpCall, value: unknown): unknown {
   }
   if (call.tool === "actions_set_enabled") return { ok: true, enabled: call.enabled };
   if (call.tool === "actions_panic") return { ok: true, enabled: false };
+  if (call.tool === "redeem_create") {
+    const row = redactRedeems([value])[0];
+    return row
+      ? { ok: true, id: row.id, title: row.title, cost: row.cost, note: REDEEM_CREATED_NOTE }
+      : { ok: true, note: REDEEM_CREATED_NOTE };
+  }
+  if (call.tool === "redeem_update") {
+    const row = redeemRowIn(value, call.id);
+    return row
+      ? { ok: true, id: row.id, title: row.title, cost: row.cost, enabled: row.enabled }
+      : { ok: true, id: call.id };
+  }
+  if (call.tool === "redeem_set_enabled") return { ok: true, id: call.id, enabled: call.enabled };
   if (call.tool === "command_save" || call.tool === "timer_save") return { ok: true, name: call.name };
   if (call.tool === "command_set_enabled" || call.tool === "timer_set_enabled") {
     return { ok: true, name: call.name, enabled: call.enabled };

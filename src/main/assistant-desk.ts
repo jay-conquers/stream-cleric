@@ -29,6 +29,12 @@ export interface AssistantChat {
   markHighlight(): { recording: boolean; startedAt: number | null };
 }
 
+/** The two manage-capability flags the Redeems page reads from its snapshot. */
+export interface RedeemCapability {
+  canManage: boolean;
+  scopeMissing: boolean;
+}
+
 export interface AssistantDeskDeps {
   configDir: () => string;
   files: () => ConfigGuard;
@@ -79,6 +85,11 @@ export interface AssistantDeskDeps {
   setShieldMode: (active: boolean) => Promise<void>;
   updateStreams: (request: StreamEditRequest) => Promise<unknown>;
   deleteReward: (rewardId: string, title: string) => Promise<unknown>;
+  /** The same entries `app:redeems-create` and `app:redeems-update` reach. */
+  createReward: (title: string, cost: number) => Promise<unknown>;
+  updateReward: (rewardId: string, patch: { title?: string; cost?: number; enabled?: boolean }) => Promise<unknown>;
+  /** Whether this Twitch login can change rewards, and whether its read scope is missing. */
+  redeemCapability: () => RedeemCapability | null;
   deleteCommand: (id: string) => Promise<unknown>;
   deleteTimer: (id: string) => Promise<unknown>;
   /** The same entries `app:actions-save`, `app:actions-enabled`, and `app:actions-panic` reach. */
@@ -159,6 +170,20 @@ export class AssistantDesk {
         return this.deps.shieldMode();
       },
       streamUpdate: (request) => this.deps.updateStreams(request as StreamEditRequest),
+      redeemCapability: () => this.deps.redeemCapability(),
+      redeemCreate: async (title, cost) => {
+        // The create entry returns the whole snapshot and names no new row. Read
+        // the ids first, then hand back the one row the snapshot added, so the
+        // result and the audit name the reward Twitch actually created.
+        const known = new Set(this.deps.rewards().map((item) => item.id));
+        const rows = jsonObject(await this.deps.createReward(title, cost))?.rewards;
+        if (!Array.isArray(rows)) return null;
+        return rows.find((item) => {
+          const row = jsonObject(item);
+          return typeof row?.id === "string" && row.id !== "" && !known.has(row.id);
+        }) ?? null;
+      },
+      redeemUpdate: (rewardId, patch) => this.deps.updateReward(rewardId, patch),
       redeemDelete: async (rewardId) => {
         const reward = this.deps.rewards().find((item) => item.id === rewardId);
         await this.deps.deleteReward(rewardId, reward?.title ?? "");

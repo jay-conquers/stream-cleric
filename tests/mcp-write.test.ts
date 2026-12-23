@@ -1664,3 +1664,207 @@ describe("mcp bot config writes", () => {
     expect(both).toEqual(expect.arrayContaining(["hook_delete", "command_save"]));
   });
 });
+
+describe("mcp redeems authoring", () => {
+  const redeemRow = (over: Record<string, unknown> = {}) => ({
+    id: "reward-1",
+    title: "Horn blast",
+    cost: 100,
+    enabledOnTwitch: true,
+    manageable: true,
+    prompt: "Say the line",
+    mapping: { rewardId: "reward-1", title: "Horn blast", action: "sound" },
+    ...over,
+  });
+
+  /** A desk whose redeem snapshot answers the page's own manage flags. */
+  function redeemDesk(over: Partial<McpReadDesk> = {}, rows: () => unknown = () => [redeemRow()]): McpReadDesk {
+    return desk({
+      redeems: async () => rows(),
+      redeemCapability: async () => ({ canManage: true, scopeMissing: false }),
+      ...over,
+    });
+  }
+
+  async function unlockChannel(started: { store: McpStore }): Promise<void> {
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { channel: true });
+  }
+
+  it("creates a redeem after Allow, returns the new row and the no-image note, and audits it", async () => {
+    const created = redeemRow({
+      id: "reward-9",
+      cost: 500,
+      mapping: { rewardId: "reward-9", title: "Horn blast", action: "none" },
+    });
+    const redeemCreate = vi.fn(async () => created);
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: redeemDesk({ redeemCreate }), confirm });
+    await unlockChannel(started);
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "redeem_create",
+      arguments: { title: "Horn blast", cost: 500 },
+    });
+    const result = JSON.parse(toolText(response.body)) as { ok: boolean; id: string; title: string; cost: number; note: string };
+    expect(result).toEqual({
+      ok: true,
+      id: "reward-9",
+      title: "Horn blast",
+      cost: 500,
+      note: "A new redeem has no image until you add one in the app, and its alert starts as none.",
+    });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to create channel redeem \"Horn blast\" for 500 points.");
+    expect(redeemCreate).toHaveBeenCalledWith("Horn blast", 500);
+    const row = started.audit.recent()[0];
+    expect(row).toMatchObject({ tool: "redeem_create", result: "ok", confirm: "allowed", before: null });
+    expect(row?.after).toEqual({ id: "reward-9", title: "Horn blast", cost: 500, enabled: true, mapped: false });
+  });
+
+  it("refuses an update on a missing redeem and on one another app created, before the dialog", async () => {
+    const redeemUpdate = vi.fn(async () => ({ rewards: [] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: redeemDesk({ redeemUpdate }, () => [redeemRow({ id: "reward-2", manageable: false })]),
+      confirm,
+    });
+    await unlockChannel(started);
+    const missing = await raw(started.port, started.token, "tools/call", {
+      name: "redeem_update",
+      arguments: { id: "reward-missing", cost: 500 },
+    });
+    expect(toolText(missing.body)).toBe("That redeem is not in the app.");
+    const other = await raw(started.port, started.token, "tools/call", {
+      name: "redeem_update",
+      arguments: { id: "reward-2", cost: 500 },
+    });
+    expect(toolText(other.body)).toBe("Another app created that redeem, so it can only be played, not changed.");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(redeemUpdate).not.toHaveBeenCalled();
+    expect(started.audit.recent().map((entry) => [entry.tool, entry.result, entry.confirm])).toEqual([
+      ["redeem_update", "error", "none"],
+      ["redeem_update", "error", "none"],
+    ]);
+  });
+
+  it("applies only the patch fields provided and audits the redeem row on both sides", async () => {
+    const redeemUpdate = vi.fn(async () => ({ rewards: [redeemRow({ cost: 750 })] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: redeemDesk({ redeemUpdate }), confirm });
+    await unlockChannel(started);
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "redeem_update",
+      arguments: { id: "reward-1", cost: 750 },
+    });
+    expect(toolText(response.body)).toContain("\"enabled\":true");
+    expect(redeemUpdate).toHaveBeenCalledWith("reward-1", { cost: 750 });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to update channel redeem \"Horn blast\": cost to 750.");
+    const row = started.audit.recent()[0];
+    expect(row).toMatchObject({ tool: "redeem_update", result: "ok", confirm: "allowed" });
+    expect(row?.before).toEqual({ id: "reward-1", title: "Horn blast", cost: 100, enabled: true, mapped: true });
+    expect(row?.after).toEqual({ id: "reward-1", title: "Horn blast", cost: 750, enabled: true, mapped: true });
+  });
+
+  it("re-checks manageability at dispatch and refuses when the reward changed while the dialog was open", async () => {
+    let rows = [redeemRow()];
+    const redeemUpdate = vi.fn(async () => ({ rewards: rows }));
+    const confirm = vi.fn<McpConfirmer>(async () => {
+      rows = [redeemRow({ manageable: false })];
+      return "allow";
+    });
+    const started = await start({ read: redeemDesk({ redeemUpdate }, () => rows), confirm });
+    await unlockChannel(started);
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "redeem_update",
+      arguments: { id: "reward-1", cost: 750 },
+    });
+    expect(toolText(response.body)).toBe("Another app created that redeem, so it can only be played, not changed.");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(redeemUpdate).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "redeem_update", result: "error", confirm: "allowed" });
+  });
+
+  it("turns a redeem off after Allow and never on Deny", async () => {
+    const redeemUpdate = vi.fn(async () => ({ rewards: [redeemRow({ enabledOnTwitch: false })] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: redeemDesk({ redeemUpdate }), confirm });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "redeem_set_enabled",
+      arguments: { id: "reward-1", enabled: false },
+    });
+    expect(JSON.parse(toolText(response.body))).toEqual({ ok: true, id: "reward-1", enabled: false });
+    expect(redeemUpdate).toHaveBeenCalledWith("reward-1", { enabled: false });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to turn channel redeem \"Horn blast\" off.");
+    const row = started.audit.recent()[0];
+    expect(row?.before).toMatchObject({ id: "reward-1", enabled: true });
+    expect(row?.after).toMatchObject({ id: "reward-1", enabled: false });
+
+    const denied = vi.fn(async () => ({ rewards: [] }));
+    const never = vi.fn<McpConfirmer>(async () => "deny");
+    const second = await start({ read: redeemDesk({ redeemUpdate: denied }), confirm: never });
+    const off = await raw(second.port, second.token, "tools/call", {
+      name: "redeem_set_enabled",
+      arguments: { id: "reward-1", enabled: false },
+    });
+    expect(toolText(off.body)).toBe("denied");
+    expect(never).toHaveBeenCalledTimes(1);
+    expect(denied).not.toHaveBeenCalled();
+    expect(second.audit.recent()[0]).toMatchObject({ tool: "redeem_set_enabled", result: "denied", confirm: "denied" });
+  });
+
+  it("refuses plainly when the snapshot says rewards cannot be managed at all", async () => {
+    const redeemCreate = vi.fn(async () => redeemRow());
+    const redeemUpdate = vi.fn(async () => ({ rewards: [] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: redeemDesk({
+        redeemCreate,
+        redeemUpdate,
+        redeemCapability: async () => ({ canManage: false, scopeMissing: false }),
+      }),
+      confirm,
+    });
+    await unlockChannel(started);
+    const create = await raw(started.port, started.token, "tools/call", {
+      name: "redeem_create",
+      arguments: { title: "Horn blast", cost: 500 },
+    });
+    expect(toolText(create.body)).toBe("Log in again to let Stream Cleric create and edit its own rewards.");
+    const update = await raw(started.port, started.token, "tools/call", {
+      name: "redeem_update",
+      arguments: { id: "reward-1", cost: 500 },
+    });
+    expect(toolText(update.body)).toBe("Log in again to let Stream Cleric create and edit its own rewards.");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(redeemCreate).not.toHaveBeenCalled();
+    expect(redeemUpdate).not.toHaveBeenCalled();
+
+    const blind = await start({
+      read: redeemDesk({ redeemCapability: async () => ({ canManage: true, scopeMissing: true }) }),
+      confirm,
+    });
+    await unlockChannel(blind);
+    const scoped = await raw(blind.port, blind.token, "tools/call", {
+      name: "redeem_update",
+      arguments: { id: "reward-1", cost: 500 },
+    });
+    expect(toolText(scoped.body)).toBe("Reconnect Twitch to read channel point rewards first.");
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("lists the guarded redeem tools only after the channel grant, and the toggle as a live tool", async () => {
+    const started = await start();
+    const before = toolNames((await raw(started.port, started.token, "tools/list")).body);
+    expect(before).not.toContain("redeem_create");
+    expect(before).not.toContain("redeem_update");
+    expect(before).toContain("redeem_set_enabled");
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { deletes: true });
+    const deletes = toolNames((await raw(started.port, started.token, "tools/list")).body);
+    expect(deletes).not.toContain("redeem_create");
+    expect(deletes).not.toContain("redeem_update");
+    expect(deletes).toContain("redeem_delete");
+    await started.store.setGrants(id, { channel: true });
+    const channel = toolNames((await raw(started.port, started.token, "tools/list")).body);
+    expect(channel).toEqual(expect.arrayContaining(["redeem_create", "redeem_update", "redeem_set_enabled", "stream_update"]));
+  });
+});
