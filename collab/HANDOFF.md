@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 1 batch 3: highlights_marker (#496, PR #514 merged)
+
+- **PR #514 merged (f86eaa5).** Phase 1 batch 3 (umbrella #493). Issue #496 closed by the PR.
+- **What changed:** new MCP tool `highlights_marker`, local class (any token, never confirmed, local rate bucket, no arguments — extra keys refused by the planner). Desk seam: `AssistantChat.markHighlight()` on the chat stage emits `SessionSignalsRecorder.noteEvent(now(), "marker")` at the recorder clock; a read-only `startedAt()` accessor on the recorder names the session. No open recording session is a real error result ("Not recording, so there is no session to mark.") on the ordinary failure path, audited as an error — marks are no longer silently dropped for an agent caller. Success result is `{ ok, marked, sessionStartedAt }`: the session is named by start time only, never a path. Audit treats it as fire-and-forget (no before/after), like the other local tools. docs/design/mcp-server.md catalog + Decision 6 updated.
+- **Process note:** the original Phase 1 coordinator stalled after the build commit and ended without a report; a finisher coordinator audited the committed diff (4d0028e) line by line against #496, merged current main into the branch (only conflict: collab/WIP.md), and re-ran the gates on the merged tree: typecheck x2 clean, lint 0 errors / 135 warnings, full suite 2,472/2,472 (265 files — the widget-registry test passed on this run). PR CI all-platform green; CodeRabbit skipped (triage-only per standing rule).
+- **Wave record:** Flash (ollama-cloud/deepseek-v4.1-flash), one build run by the original coordinator, zero send-backs; session ses_d5ca659faffeqkqpkIbN7akvs0, $0.0510 at opencode figures (recovered from opencode.db by the finisher coordinator and recorded in the spend ledger).
+- **Next:** batch 4 (#497 shield_set), then #498–#501 per the umbrella.
+
 ## 2026-12-23 — Muse — v0.37.5 released (audit package + D7 lockdown + app-wide audit hardening)
 
 - **Bump 58b7290 on main, tag v0.37.5 on the bump commit.** Mirrors the v0.37.4 bump shape exactly (6 files: package.json, package-lock.json, packages/bot/package.json, README.md Linux row, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md). The CHANGELOG 0.37.5 entry carries the audit-hardening program’s rider: the app-log retention line (3 → 5 archives, PR #492).
