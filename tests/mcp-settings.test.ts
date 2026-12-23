@@ -654,6 +654,30 @@ describe("assistant token categories", () => {
     expect(line()).toBe(`Created ${shown(1)} · Never · Expired`);
   });
 
+  it("reads a token as expired once the clock passes its expiry while the screen is open", async () => {
+    // Only the clock and the interval are faked. React's own scheduling keeps the real timers.
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      const start = 1_700_000_000_000;
+      vi.setSystemTime(start);
+      await mount(token({ expiresAt: start + 30_000 }));
+      const line = () => host?.querySelector("[data-testid='settings-mcp-last-used-tok-1']")?.textContent ?? "";
+      const control = () => host?.querySelector<HTMLSelectElement>("#settings-mcp-expiry-tok-1")?.value;
+      expect(line()).toContain("Expires ");
+      expect(control()).toBe("7");
+
+      // The screen's clock moves once a minute.
+      vi.setSystemTime(start + 60_000);
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(line()).toContain("Expired");
+      expect(control()).toBe("expired");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("offers Never and three durations on a token's row, and writes the choice as an expiry from now, or none at all", async () => {
     const day = 24 * 60 * 60 * 1000;
     await mount(token());

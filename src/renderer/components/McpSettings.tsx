@@ -60,7 +60,17 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
   const [outcomeFilter, setOutcomeFilter] = useState("");
   const [sessionFilter, setSessionFilter] = useState("");
   const [openRows, setOpenRows] = useState<readonly number[]>([]);
+  // The clock the token rows measure an expiry against. It is set once when the screen mounts and is then
+  // moved once a minute by an effect, so a render never reads the clock itself and a token that expires
+  // while this screen is open then reads as expired.
+  const [now, setNow] = useState(() => Date.now());
   const port = Number.isInteger(overlayPort) && overlayPort > 0 ? overlayPort : 4777;
+
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const timer = window.setInterval(tick, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const bridge = api();
@@ -248,10 +258,10 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
                     Revoke
                   </button>
                 </div>
-                <p className="count" data-testid={`settings-mcp-last-used-${token.id}`}>{tokenTimes(token)}</p>
+                <p className="count" data-testid={`settings-mcp-last-used-${token.id}`}>{tokenTimes(token, now)}</p>
                 <ExpiryControl
                   id={`settings-mcp-expiry-${token.id}`}
-                  value={expiryChoice(token.expiresAt, Date.now())}
+                  value={expiryChoice(token.expiresAt, now)}
                   disabled={busy}
                   onChange={(choice) => {
                     void run(async () => {
@@ -589,7 +599,7 @@ function ExpiryControl({
  * with no expiry says nothing about one; with one it reads "Expires ..." or
  * "Expired".
  */
-function tokenTimes(token: McpPublicToken, now = Date.now()): string {
+function tokenTimes(token: McpPublicToken, now: number): string {
   const used = token.lastUsedAt === null ? "Never" : `Last used ${localTime(token.lastUsedAt)}`;
   const line = token.createdAt > 0 ? `Created ${localTime(token.createdAt)} · ${used}` : used;
   if (typeof token.expiresAt !== "number" || !Number.isFinite(token.expiresAt) || token.expiresAt <= 0) return line;
