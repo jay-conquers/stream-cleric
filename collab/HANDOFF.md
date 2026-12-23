@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 1 batch 6: polls suite (#499, PR #521 merged)
+
+- **PR #521 merged (403c55e).** Phase 1 batch 6 (umbrella #493). Issue #499 closed by the PR.
+- **What shipped:** polls_state (read) through a new redactPolls — the view is built field by field, question/option text scrubbed and capped at the poll forms own limits, winner letters validated A-H, voter data structurally absent. Six live tools (polls_start/end/cancel/rerun/announce/graph_show) through the desk seam to the Runtime polls entries app:polls-* reaches; polls_start mirrors the UI draft with the services own bounds and constants, chat_send URL/path refusal on question and options, scrub-before-accept; the toggles take exactly one boolean and announcement text stays app-composed. polls_graph_style (guarded, settings category) accepts exactly the three style values the renderer refuses to normalize away, with before/after graphStyle in the audit. MCP_ACT_WARNING gained the polls case; the Settings category detail names the poll graph style.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, $0.1694 session figure. Coordinator line-audited the diff against #499 before merge.
+- **Gates (coordinator, tree merged with main):** typecheck x2 clean; lint 0 errors / 135 warnings; suite 2,505/2,506 (widget-registry macOS flake only). PR CI: ubuntu + windows green; macOS job failed on the same waived widget-registry test only (verified in the job log).
+- **Next:** batch 7 (#500 stream_info_read + category_search) in the same wave clone.
+
 ## 2026-12-23 — Muse — MCP Phase 1 batch 5: tts_speak + tts_pause/tts_resume (#498, PR #519 merged)
 
 - **PR #519 merged (8735d08).** Phase 1 batch 5 (umbrella #493). Issue #498 closed by the PR.
