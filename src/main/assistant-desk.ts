@@ -9,6 +9,8 @@ import type { ShieldModeView } from "../shared/chat-settings";
 import type { ConfigGuard } from "../shared/config-guard";
 import type { McpStatus } from "../shared/mcp";
 import { isPlatformEnabled } from "../shared/platform/selection";
+import { findSavedVoice, savedVoices, unknownVoiceMessage } from "../shared/mcp-tools";
+import { jsonObject } from "../shared/record";
 import type { RewardRow } from "../shared/redeems";
 import type { StreamEditRequest } from "../shared/stream-edit";
 import type { AuthState, ChatMessage, Settings } from "../shared/types";
@@ -37,6 +39,10 @@ export interface AssistantDeskDeps {
   ttsPanel: () => Promise<unknown>;
   botState: () => Promise<unknown>;
   soundTimerTest: (id: string) => Promise<void>;
+  /** The same inject entry `app:tts-inject` reaches. */
+  ttsInject: (payload: unknown) => Promise<unknown>;
+  /** The same queue-command entry `app:tts-command` reaches. */
+  ttsCommand: (command: string, id?: string) => Promise<unknown>;
   alertSkip: () => unknown;
   alertClear: () => unknown;
   postBotChat: (text: string, platforms: ActionSayPlatform[]) => Promise<unknown>;
@@ -82,6 +88,26 @@ export class AssistantDesk {
         const chat = this.deps.chat();
         if (!chat) throw new Error("Speech is still starting.");
         await chat.command("skip");
+      },
+      ttsPause: async () => {
+        if (!this.deps.chat()) throw new Error("Speech is still starting.");
+        await this.deps.ttsCommand("pause");
+      },
+      ttsResume: async () => {
+        if (!this.deps.chat()) throw new Error("Speech is still starting.");
+        await this.deps.ttsCommand("resume");
+      },
+      ttsSpeak: async (text, name) => {
+        if (!this.deps.chat()) throw new Error("Speech is still starting.");
+        const voices = name ? savedVoices(await this.deps.ttsPanel()) : [];
+        const chosen = name ? findSavedVoice(voices, name) : null;
+        if (name && !chosen) throw new Error(unknownVoiceMessage(name, voices));
+        // Mirror the Speech page's manual test line. The saved voice rides the
+        // same payload; the resolved id is what the speech path selects.
+        const payload = { platform: "twitch", user: chosen?.name ?? "", text, ...(chosen ? { voice: chosen.id } : {}) };
+        const panel = await this.deps.ttsInject(payload);
+        const error = jsonObject(panel)?.error;
+        if (typeof error === "string" && error) throw new Error(error);
       },
       alertSkip: async () => this.deps.alertSkip(),
       alertClear: async () => this.deps.alertClear(),

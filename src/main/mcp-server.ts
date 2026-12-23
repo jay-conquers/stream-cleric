@@ -25,6 +25,9 @@ import {
   redactStatus,
   redactTts,
   readToolDescription,
+  findSavedVoice,
+  savedVoices,
+  unknownVoiceMessage,
   type McpAuditAfter,
   type McpAuditBefore,
   type McpAuditStreamRow,
@@ -95,6 +98,14 @@ export interface McpReadDesk {
   audit(): unknown | Promise<unknown>;
   soundTimerTest?(id: string): Promise<unknown>;
   ttsSkip?(): Promise<unknown>;
+  ttsPause?(): Promise<unknown>;
+  ttsResume?(): Promise<unknown>;
+  /**
+   * Speak one line through the same inject path the Speech page's test line
+   * uses. A name chooses one saved voice or persona; the desk resolves it and
+   * answers an unknown name with a clean error before anything is spoken.
+   */
+  ttsSpeak?(text: string, name?: string): Promise<unknown>;
   alertSkip?(): Promise<unknown>;
   alertClear?(): Promise<unknown>;
   /**
@@ -154,10 +165,13 @@ const READERS: Record<Exclude<ReadToolName, "audit_recent">, (desk: McpReadDesk)
 const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   sound_timer_test: "Play a saved sound timer in the app. The overlay does not hear it.",
   tts_skip: "Skip the speech line that is playing.",
+  tts_pause: "Pause the speech queue. A line already playing finishes; the next one waits.",
+  tts_resume: "Resume the speech queue after a pause.",
   alert_skip: "Skip the alert the overlay is playing.",
   alert_clear: "Clear the overlay alert queue.",
   highlights_marker: "Mark this moment in the recording's highlights signals. Marks need an open recording.",
   chat_send: "Post a line through the bot on the named platforms. Confirmed in the app unless this token opts out.",
+  tts_speak: "Speak a line aloud through the speech queue, in the default voice or one saved voice or persona. Confirmed in the app unless this token opts out.",
   layout_show: "Show a saved overlay layout. This does not change the OBS program scene.",
   redeem_test: "Run the redeem Test path, which can play on the overlay.",
   action_trigger: "Run one saved action rule now. A webhook, chat, or alert step runs when that rule has it.",
@@ -529,6 +543,14 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
   // must stop this write even though the tool is still registered.
   const refusedAtEntry = await grantRefusal(ctx, call, "none");
   if (refusedAtEntry) return refusedAtEntry;
+  // A named voice must exist before the dialog is shown: the confirmer is
+  // approving exactly the voice and line that will run, never a call that is
+  // already known to name nothing.
+  const unknownVoice = await voiceRefusal(desk, call);
+  if (unknownVoice) {
+    await ctx.audit?.record(writeRecord(ctx, call, unknownVoice, { result: "error", confirm: "none" }));
+    return fail(unknownVoice);
+  }
   const kind = toolClass(call.tool);
   let held = false;
   if (kind === "guarded") {
@@ -616,11 +638,27 @@ function stateFields(before: McpAuditBefore | null | undefined, after: McpAuditA
 }
 
 /**
+ * The clean refusal for a tts_speak name that is not in the saved voice list,
+ * or null when the name resolves or the call names none. A failed read of the
+ * list returns null: a failed read must never fail the call, and the desk
+ * resolves the name again when it speaks.
+ */
+async function voiceRefusal(desk: McpReadDesk, call: McpCall): Promise<string | null> {
+  if (call.tool !== "tts_speak" || !call.name) return null;
+  try {
+    const voices = savedVoices(await desk.tts());
+    return findSavedVoice(voices, call.name) ? null : unknownVoiceMessage(call.name, voices);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The display values the confirm sentence names, resolved through the same
  * redacted reads priorState uses: a rule's name and step kinds, a redeem's
- * title, a command or timer or sound timer's name, or a moderation target
- * message's text. An empty detail when the desk no longer has the row, or
- * when the read failed: a failed read must never fail the call.
+ * title, a command or timer or sound timer's name, a saved voice's label, or a
+ * moderation target message's text. An empty detail when the desk no longer
+ * has the row, or when the read failed: a failed read must never fail the call.
  */
 async function confirmDetail(desk: McpReadDesk, call: McpCall): Promise<McpConfirmDetail> {
   try {
@@ -645,6 +683,11 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall): Promise<McpConfi
       case "sound_timer_test": {
         const row = redactSoundTimers(await desk.soundTimers()).find((item) => item.id === call.id);
         return row ? { name: row.name } : {};
+      }
+      case "tts_speak": {
+        if (!call.name) return {};
+        const voice = findSavedVoice(savedVoices(await desk.tts()), call.name);
+        return voice ? { name: voice.name } : {};
       }
       case "moderate_delete":
       case "moderate_timeout":
@@ -763,6 +806,12 @@ async function dispatch(desk: McpReadDesk, call: McpCall): Promise<unknown> {
       return must(desk.soundTimerTest, "Sound timers are still starting.")(call.id);
     case "tts_skip":
       return must(desk.ttsSkip, "Speech is still starting.")();
+    case "tts_pause":
+      return must(desk.ttsPause, "Speech is still starting.")();
+    case "tts_resume":
+      return must(desk.ttsResume, "Speech is still starting.")();
+    case "tts_speak":
+      return must(desk.ttsSpeak, "Speech is still starting.")(call.text, call.name);
     case "alert_skip":
       return must(desk.alertSkip, "Alerts are still starting.")();
     case "alert_clear":

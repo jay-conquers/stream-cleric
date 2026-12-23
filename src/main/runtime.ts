@@ -52,6 +52,8 @@ export class Runtime extends RuntimeBot {
     ttsPanel: () => this.ttsPanel(),
     botState: () => this.botState(),
     soundTimerTest: (id) => this.testSoundTimer(id),
+    ttsInject: (payload) => this.ttsInject(payload),
+    ttsCommand: (command, id) => this.ttsCommand(command, id),
     alertSkip: () => this.skipAlert(),
     alertClear: () => this.clearAlerts(),
     postBotChat: (text, platforms) => this.postBotChat(text, platforms),

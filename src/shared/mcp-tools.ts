@@ -23,9 +23,17 @@ export const READ_TOOL_NAMES = [
   "audit_recent",
 ] as const;
 
-export const LOCAL_TOOL_NAMES = ["sound_timer_test", "tts_skip", "alert_skip", "alert_clear", "highlights_marker"] as const;
+export const LOCAL_TOOL_NAMES = [
+  "sound_timer_test",
+  "tts_skip",
+  "tts_pause",
+  "tts_resume",
+  "alert_skip",
+  "alert_clear",
+  "highlights_marker",
+] as const;
 
-export const LIVE_TOOL_NAMES = ["chat_send", "layout_show", "redeem_test", "action_trigger"] as const;
+export const LIVE_TOOL_NAMES = ["chat_send", "tts_speak", "layout_show", "redeem_test", "action_trigger"] as const;
 
 export const GUARDED_TOOL_NAMES = [
   "moderate_delete",
@@ -151,6 +159,62 @@ export interface McpTtsStatus {
   mode: "builtin" | "external";
   paused: boolean;
   queueLength: number;
+}
+
+/** One saved voice or persona a tts_speak name may choose. Only the user's own names. */
+export interface McpSavedVoice {
+  id: string;
+  name: string;
+}
+
+/**
+ * The saved voice/persona list the speech panel publishes: the character
+ * voices in the voices folder, each with the id its speech line uses. Rows the
+ * scanner marks missing are left out, the same rows the panel's own Speech
+ * dropdown leaves out. A test double may publish the same rows at
+ * `voices`/`personas` instead of inside `characters`.
+ */
+export function savedVoices(input: unknown): McpSavedVoice[] {
+  const row = jsonObject(input);
+  const characters = jsonObject(row?.characters);
+  const rows = arrayOf(characters?.voices).length > 0
+    ? arrayOf(characters?.voices)
+    : arrayOf(characters?.personas).length > 0
+      ? arrayOf(characters?.personas)
+      : arrayOf(row?.voices).length > 0
+        ? arrayOf(row?.voices)
+        : arrayOf(row?.personas);
+  const seen = new Set<string>();
+  return rows.flatMap((item) => {
+    const voice = jsonObject(item);
+    if (!voice || voice.status === "missing") return [];
+    const id = text(voice.id, 80);
+    const name = scrubPublicText(text(voice.label ?? voice.name ?? voice.id, 80), 80) || id;
+    if (!id || !name || seen.has(id.toLowerCase())) return [];
+    seen.add(id.toLowerCase());
+    return [{ id, name }];
+  });
+}
+
+/** The saved voice whose id or display name matches, ignoring case. null when no saved row does. */
+export function findSavedVoice(voices: readonly McpSavedVoice[], name: string): McpSavedVoice | null {
+  const wanted = name.trim().toLowerCase();
+  if (!wanted) return null;
+  return voices.find((voice) => voice.id.toLowerCase() === wanted || voice.name.toLowerCase() === wanted) ?? null;
+}
+
+/**
+ * The clean error for a name the saved list does not have. The valid names are
+ * the user's own and may be named; every one is scrubbed and capped, and no
+ * folder or path is ever part of the answer.
+ */
+export function unknownVoiceMessage(name: string, voices: readonly McpSavedVoice[]): string {
+  const shown = scrubPublicText(name, 80) || "that name";
+  const valid = voices.slice(0, 12).map((voice) => `"${voice.name}"`).join(", ");
+  const more = voices.length > 12 ? `, and ${voices.length - 12} more` : "";
+  return valid
+    ? `There is no saved voice named "${shown}". Saved voices: ${valid}${more}.`
+    : `There is no saved voice named "${shown}". No saved voices are set up yet.`;
 }
 
 export interface McpBotCommandRow {

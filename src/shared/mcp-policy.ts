@@ -5,6 +5,7 @@
  */
 
 import { scrubPublicText } from "./event-frame";
+import { redact } from "./redact";
 import type { McpCategoryKey, McpGrants, McpOptOut } from "./mcp";
 import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, READ_TOOL_NAMES } from "./mcp-tools";
 import { TIMEOUT_LIMIT_SECONDS } from "./moderation";
@@ -17,6 +18,14 @@ export const MCP_AUDIT_CAP = 1000;
 export const MCP_AUDIT_ERROR_MAX = 2000;
 export const MCP_RATE_WINDOW_MS = 60_000;
 export const MCP_CHAT_SUMMARY = 80;
+/**
+ * Longest line tts_speak accepts. The injection path's external client cuts a
+ * manual line at 500 characters, and chat_send uses the same cap; the
+ * built-in engine still applies its own maxChars setting on top.
+ */
+export const MCP_SPEECH_TEXT_MAX = 500;
+/** Longest saved voice or persona name tts_speak accepts. */
+export const MCP_VOICE_NAME_MAX = 80;
 
 export const MCP_RATE_LIMITS = {
   read: 60,
@@ -68,10 +77,13 @@ type PlatformName = (typeof PLATFORMS)[number];
 export type McpCall =
   | { tool: "sound_timer_test"; id: string }
   | { tool: "tts_skip" }
+  | { tool: "tts_pause" }
+  | { tool: "tts_resume" }
   | { tool: "alert_skip" }
   | { tool: "alert_clear" }
   | { tool: "highlights_marker" }
   | { tool: "chat_send"; text: string; platforms: PlatformName[] }
+  | { tool: "tts_speak"; text: string; name?: string }
   | { tool: "layout_show"; layoutId: string }
   | { tool: "redeem_test"; rewardId: string }
   | { tool: "action_trigger"; ruleId: string }
@@ -218,6 +230,14 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       // renders a React text node, and the confirmer must approve exactly
       // the text that will post. The label above stays scrubbed.
       return `${who} wants to post in chat: ${call.text}`;
+    case "tts_speak": {
+      // The planner already scrubbed the line, so the quote is exactly what
+      // the speech path receives. The name is the saved voice the call chose,
+      // or the user's default voice when it named none.
+      const spoken = scrubPublicText(call.text, MCP_SPEECH_TEXT_MAX);
+      if (!call.name) return `${who} wants to speak aloud in your default voice: "${spoken}"`;
+      return `${who} wants to speak aloud in the saved voice "${displayOrId(detail?.name, call.name)}": "${spoken}"`;
+    }
     case "layout_show":
       return `${who} wants to show overlay layout ${scrubPublicText(call.layoutId, 80)}.`;
     case "redeem_test":
@@ -300,11 +320,12 @@ function count(value: number, unit: string): string {
 
 function planKnown(name: string, row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
   if (name === "sound_timer_test") return idCall("sound_timer_test", row, "id", "That sound timer is not saved.");
-  if (name === "tts_skip" || name === "alert_skip" || name === "alert_clear" || name === "highlights_marker") {
+  if (name === "tts_skip" || name === "tts_pause" || name === "tts_resume" || name === "alert_skip" || name === "alert_clear" || name === "highlights_marker") {
     if (Object.keys(row).length > 0) return { ok: false, refused: true, message: "That call is refused." };
     return { ok: true, call: { tool: name } };
   }
   if (name === "chat_send") return planChat(row);
+  if (name === "tts_speak") return planSpeak(row);
   if (name === "layout_show") return idCall("layout_show", row, "layoutId", "That layout is not saved.");
   if (name === "redeem_test") return idCall("redeem_test", row, "rewardId", "That redeem is not in the app.");
   if (name === "action_trigger") return idCall("action_trigger", row, "ruleId", "That action is not saved.");
@@ -354,6 +375,42 @@ function planChat(row: Record<string, unknown>): { ok: true; call: McpCall } | {
     if (!platforms.includes(item)) platforms.push(item);
   }
   return { ok: true, call: { tool: "chat_send", text, platforms } };
+}
+
+/**
+ * A spoken line: text (required) and an optional saved voice or persona name.
+ * The text gets chat_send's discipline. It is scrubbed before it is accepted,
+ * so the accepted call, the confirm sentence, and the inject seam all carry
+ * the same line and nothing reaches the speech path unscrubbed. The name is
+ * only shape-checked here; whether it names a saved voice is the desk's read.
+ */
+function planSpeak(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  const extra = Object.keys(row).filter((key) => key !== "text" && key !== "name");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  if (typeof row.text !== "string") return { ok: false, refused: false, message: "Speech text is required." };
+  const raw = row.text.trim();
+  if (!raw || row.text.length > MCP_SPEECH_TEXT_MAX) return { ok: false, refused: false, message: "Speech text is required." };
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || redact(raw) !== raw) {
+    return { ok: false, refused: true, message: "That call is refused." };
+  }
+  const spoken = scrubPublicText(raw, MCP_SPEECH_TEXT_MAX);
+  if (!spoken) return { ok: false, refused: false, message: "Speech text is required." };
+  if (row.name === undefined) return { ok: true, call: { tool: "tts_speak", text: spoken } };
+  const name = voiceName(row.name);
+  if (name === null) return { ok: false, refused: true, message: "That call is refused." };
+  return { ok: true, call: { tool: "tts_speak", text: spoken, name } };
+}
+
+/** A saved voice or persona name, or null for a shape the speech path must never receive. */
+function voiceName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MCP_VOICE_NAME_MAX) return null;
+  if (isUrl(trimmed) || isPath(trimmed) || containsUrl(trimmed) || redact(trimmed) !== trimmed) return null;
+  // A name a public scrub would rewrite (control characters, an email, a path)
+  // is not a name the saved list can hold.
+  const name = scrubPublicText(trimmed, MCP_VOICE_NAME_MAX);
+  return name === trimmed ? name : null;
 }
 
 function planModerate(
