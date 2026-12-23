@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildChimeWav } from "../src/shared/chat-alert";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { SoundTimerEngine } from "../src/main/sound-timers/engine";
 import { readSoundTimers, soundTimersFile } from "../src/main/sound-timers/store";
 import { buildAlertsPage } from "../src/main/redeems/overlay-page";

@@ -4,7 +4,7 @@ import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { youtubeDesk } from "../src/main/youtube/desk";
 import { readYoutubeTokens } from "../packages/bot/src/store";
 import { YoutubeApiError } from "../src/shared/platform/youtube-api";

@@ -2,7 +2,7 @@ import http from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/server";
 import { AskBoard, ASK_NOTIFICATION } from "../src/main/ask-board";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { createMcpRouteHandler, syncMcpRoute, type McpReadDesk } from "../src/main/mcp-server";
 import { McpStore } from "../src/main/mcp-store";
 import { AskSessionTable, ASK_SESSION_CAP, ASK_SESSION_IDLE_MS } from "../src/main/mcp-sessions";

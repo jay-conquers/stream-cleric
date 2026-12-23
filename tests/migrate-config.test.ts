@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildAlertsPage } from "../src/main/redeems/overlay-page";
 import { buildChatOverlayPage } from "../src/main/chat/page";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
 
 describe("overlay urls", () => {

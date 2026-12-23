@@ -1,7 +1,7 @@
 import http from "node:http";
 import { describe, expect, it } from "vitest";
 import { redeemAlertPlay } from "../src/main/redeems/engine";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
 import { alertEventFrame, streamEventFrame } from "../src/shared/event-frame";
 import type { StreamEvent } from "../src/shared/stream-event";

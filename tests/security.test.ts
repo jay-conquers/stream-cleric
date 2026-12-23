@@ -16,7 +16,7 @@ import { BotService } from "../packages/bot/src/service";
 import { BotStore, generateSecret } from "../packages/bot/src/store";
 import { EventSubClient, parseEventSubFrame } from "../src/main/redeems/eventsub";
 import { isAllowedOverlayOrigin, isLoopbackHost } from "../src/main/loopback-guard";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
 import { NoticeSocket } from "../src/main/twitch/notices";
 import { YOUTUBE_CONSENT_COOKIE, youtubePageHeaders } from "../src/shared/youtube/page-reader";

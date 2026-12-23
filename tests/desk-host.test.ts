@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { ActionClips } from "../src/main/actions/overlay-sound";
 import { DeskHost } from "../src/main/desk-host";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { OverlayServer } from "../src/main/server";
 import { ConfigGuard } from "../src/shared/config-guard";
 import { buildChimeWav } from "../src/shared/chat-alert";

@@ -4,7 +4,7 @@ import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
-import { Logger } from "../src/main/logger";
+import { Logger } from "../src/shared/logger";
 import { BuiltinSpeech, type CharacterVoiceBridge } from "../src/main/tts/builtin";
 import type { PiperPool } from "../src/main/tts/piper-pool";
 import { toCharacterOutcome } from "../src/main/tts/character-voice-service";
