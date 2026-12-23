@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { isAlertPing } from "../shared/alert-overlay";
 import { brand } from "../shared/brand";
+import { redactChat } from "../shared/mcp-tools";
 import type { ChatMessage } from "../shared/types";
 import type { Logger } from "./logger";
 import { isAllowedOverlayOrigin, isLoopbackHost } from "./loopback-guard";
@@ -51,6 +52,7 @@ export class OverlayServer {
   private layoutTextListeners = new Set<(clientId: string, text: string) => void>();
   private openListeners = new Set<(pathname: string, info: SocketOpenInfo) => void>();
   private closeListeners = new Set<(pathname: string, info: SocketOpenInfo) => void>();
+  private chatRecentGuard: ((req: IncomingMessage) => boolean) | null = null;
 
   constructor(
     private readonly recent: () => ChatMessage[],
@@ -63,6 +65,10 @@ export class OverlayServer {
 
   registerPrefix(method: string, prefix: string, handler: RouteHandler): void {
     this.prefixes.push({ method: method.toUpperCase(), path: prefix, handler });
+  }
+
+  setChatRecentGuard(guard: ((req: IncomingMessage) => boolean) | null): void {
+    this.chatRecentGuard = guard;
   }
 
   /** Drop one exact route. Unknown paths then fall through to the same 404. */
@@ -202,9 +208,11 @@ export class OverlayServer {
         return;
       }
       if (method === "GET" && url.pathname === "/api/chat/recent") {
-        const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit")) || 200));
-        const messages = this.recent().filter((message) => !message.deskOnly);
-        sendJson(res, 200, { messages: messages.slice(-limit) });
+        if (!this.chatRecentGuard?.(req)) {
+          sendJson(res, 401, { error: "Unauthorized" });
+          return;
+        }
+        sendJson(res, 200, { messages: redactChat(this.recent()) });
         return;
       }
       if (method === "GET" && (url.pathname === "/overlays" || url.pathname === "/overlays/")) {

@@ -746,7 +746,7 @@ function fail(message: string): ToolResult {
   return { content: [{ type: "text", text: message }], isError: true };
 }
 
-function bearer(header: string): string {
+export function bearer(header: string): string {
   const match = /^Bearer\s+(\S+)\s*$/i.exec(header);
   return match?.[1] ?? "";
 }
