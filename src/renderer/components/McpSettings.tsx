@@ -288,6 +288,40 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
                 </CheckRow>
                 <p className="count" data-testid={`settings-mcp-warning-${token.id}`}>{MCP_ACT_WARNING}</p>
                 <CheckRow
+                  id={`settings-mcp-chat-as-self-${token.id}`}
+                  checked={token.allowChatAsSelf === true}
+                  disabled={busy}
+                  onChange={(checked) => {
+                    void run(async () => {
+                      const bridge = api();
+                      if (!bridge) return;
+                      setState(await bridge.mcpSetAllow(token.id, { allowChatAsSelf: checked }));
+                    });
+                  }}
+                >
+                  Let this assistant post in chat as you
+                </CheckRow>
+                <p className="count" data-testid={`settings-mcp-chat-as-self-warning-${token.id}`}>
+                  Messages it sends appear under your name, as if you typed them. Only turn this on for an assistant you trust completely.
+                </p>
+                <CheckRow
+                  id={`settings-mcp-new-webhooks-${token.id}`}
+                  checked={token.allowNewWebhooks === true}
+                  disabled={busy}
+                  onChange={(checked) => {
+                    void run(async () => {
+                      const bridge = api();
+                      if (!bridge) return;
+                      setState(await bridge.mcpSetAllow(token.id, { allowNewWebhooks: checked }));
+                    });
+                  }}
+                >
+                  Let this assistant use new webhook addresses in actions
+                </CheckRow>
+                <p className="count" data-testid={`settings-mcp-new-webhooks-warning-${token.id}`}>
+                  A webhook can send stream events to an address the assistant chooses. Only turn this on for an assistant you trust.
+                </p>
+                <CheckRow
                   id={`settings-mcp-ask-${token.id}`}
                   checked={grants.ask}
                   disabled={busy}

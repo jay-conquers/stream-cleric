@@ -30,6 +30,7 @@ import {
   redactStatus,
   redactStreamInfo,
   redactTts,
+  redactUnbanRequests,
   readToolDescription,
   findSavedVoice,
   savedVoices,
@@ -43,12 +44,13 @@ import {
   type McpCategoryRow,
   type McpChatLine,
   type McpRedeemRow,
+  type McpUnbanRequestRow,
   type ReadToolName,
 } from "../shared/mcp-tools";
 import { defaultMcpGrants, defaultMcpOptOut, MCP_BODY_MAX, MCP_INSTRUCTIONS, type McpGrants, type McpOptOut, type McpTokenRecord } from "../shared/mcp";
 import { emptyRule, emptyStep, RULE_CAP, slug } from "../shared/actions-form";
 import {
-  confirmationSkipped,
+  confirmationSkippedForToken,
   confirmSentence,
   MCP_CHAT_SUMMARY,
   MCP_CONFIRM_MS,
@@ -144,6 +146,16 @@ export interface McpReadDesk {
    */
   highlightsMarker?(): Promise<unknown>;
   chatSend?(text: string, platforms: readonly string[]): Promise<unknown>;
+  /** The streamer's own send path. The message posts under the signed-in accounts, not the bot's. */
+  chatSendSelf?(text: string, platforms: readonly string[]): Promise<unknown>;
+  /** Pin one Twitch message. null duration pins until it is unpinned. */
+  chatPin?(messageId: string, durationSeconds: number | null): Promise<unknown>;
+  /** Unpin one Twitch message. */
+  chatUnpin?(messageId: string): Promise<unknown>;
+  /** The pending unban queue the window's own panel shows. */
+  unbanRequests?(): unknown;
+  /** Approve or deny one pending unban request through `app:resolve-unban-request`. */
+  resolveUnbanRequest?(requestId: string, decision: "approved" | "denied", resolutionText?: string): Promise<unknown>;
   layoutShow?(layoutId: string): Promise<unknown>;
   redeemTest?(rewardId: string): Promise<unknown>;
   actionTrigger?(ruleId: string): Promise<unknown>;
@@ -218,6 +230,7 @@ const READERS: Record<DeskReadToolName, (desk: McpReadDesk) => Promise<unknown>>
   stream_info_read: async (desk) => redactStreamInfo(await streamInfoRead(desk)),
   events_recent: async (desk) => redactEvents(await desk.events()),
   chat_recent: async (desk) => redactChat(await desk.chat()),
+  unban_requests_list: async (desk) => redactUnbanRequests(await must(desk.unbanRequests, "The unban queue is not available.")()),
   layouts_list: async (desk) => redactLayouts(await desk.layouts()),
   actions_list: async (desk) => redactActions(await desk.actions()),
   redeems_list: async (desk) => redactRedeems(await desk.redeems()),
@@ -238,6 +251,9 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   alert_clear: "Clear the overlay alert queue.",
   highlights_marker: "Mark this moment in the recording's highlights signals. Marks need an open recording.",
   chat_send: "Post a line through the bot on the named platforms. Confirmed in the app unless this token opts out.",
+  chat_send_self: "Post a line in chat as the streamer, under the person's own name, not the bot's. Confirmed in the app unless the person has turned off this confirmation for the token in Settings.",
+  chat_pin: "Pin one Twitch chat message, optionally for a number of seconds, or until it is unpinned. Pinning is reversible, so it needs no confirmation.",
+  chat_unpin: "Unpin a Twitch chat message. Pinning is reversible, so it needs no confirmation.",
   tts_speak: "Speak a line aloud through the speech queue, in the default voice or one saved voice or persona. Confirmed in the app unless this token opts out.",
   layout_show: "Show a saved overlay layout. This does not change the OBS program scene.",
   redeem_test: "Run the redeem Test path, which can play on the overlay.",
@@ -247,6 +263,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   moderate_timeout: "Time out the author of one chat message.",
   moderate_ban: "Ban the author of one chat message.",
   moderate_unban: "Unban the author of one chat message. YouTube only lifts a ban this session created.",
+  unban_request_resolve: "Approve or deny one pending Twitch unban request, with an optional note to the requester.",
   shield_set: "Turn Twitch Shield Mode on or off. Turning it on switches chat to your stricter Shield rules right away; turning it off returns chat to your usual rules.",
   stream_update: "Update the stream title, Twitch category, or Twitch tags.",
   redeem_create: "Create a channel point reward with a title and a cost. It has no image until you add one in the app, and its alert starts as none.",
@@ -301,7 +318,7 @@ const REDEEM_CREATED_NOTE = "A new redeem has no image until you add one in the 
  */
 export function createMcpRouteHandler(options: {
   desk: McpReadDesk;
-  tokens: () => readonly { digest: string; id?: string; label?: string; grants?: McpGrants; optOut?: McpOptOut; expiresAt?: number }[];
+  tokens: () => readonly { digest: string; id?: string; label?: string; grants?: McpGrants; optOut?: McpOptOut; expiresAt?: number; allowChatAsSelf?: boolean; allowNewWebhooks?: boolean }[];
   log: Logger;
   version: string;
   confirm?: McpConfirmer;
@@ -685,8 +702,11 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
   }
   // An actions call is checked against the saved state before the dialog is
   // shown: the rule exists, the id would not collide, the cap has room, and
-  // the D3 reuse gate passes. The same check runs again at dispatch.
-  const actionRefusal = await actionPreflight(desk, call);
+  // the D3 reuse gate passes. The same check runs again at dispatch. A token
+  // allowed new webhook addresses is the gate's one input; files stay
+  // reuse-only either way.
+  const allowNewWebhooks = (): boolean => ctx.refreshToken()?.allowNewWebhooks === true;
+  const actionRefusal = await actionPreflight(desk, call, allowNewWebhooks());
   if (actionRefusal) {
     await ctx.audit?.record(writeRecord(ctx, call, actionRefusal, { result: "error", confirm: "none" }));
     return fail(actionRefusal);
@@ -708,6 +728,13 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     await ctx.audit?.record(writeRecord(ctx, call, botPrepared.message, { result: "error", confirm: "none" }));
     return fail(botPrepared.message);
   }
+  // A decision is checked against the live queue before the dialog: the
+  // request must still be pending. The same check runs again at dispatch.
+  const unbanRefusal = await unbanPreflight(desk, call);
+  if (unbanRefusal) {
+    await ctx.audit?.record(writeRecord(ctx, call, unbanRefusal, { result: "error", confirm: "none" }));
+    return fail(unbanRefusal);
+  }
   const kind = toolClass(call.tool);
   let held = false;
   if (kind === "guarded") {
@@ -722,11 +749,11 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
   }
   try {
     const target = await messageTarget(desk, call);
-    const detail = await confirmDetail(desk, call);
+    const detail = await confirmDetail(desk, call, allowNewWebhooks());
     const sentence = confirmSentence(ctx.token.label, call, target, detail);
     let confirmField: McpAuditConfirm = "none";
     if (kind === "live" || kind === "guarded") {
-      if (confirmationSkipped(ctx.token.optOut, call.tool)) {
+      if (confirmationSkippedForToken(ctx.token, call.tool)) {
         confirmField = "skipped";
       } else {
         const answer = await waitForConfirm(ctx.confirm, sentence, ctx.confirmMs);
@@ -745,7 +772,7 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     const refusedAtDispatch = await grantRefusal(ctx, call, confirmField);
     if (refusedAtDispatch) return refusedAtDispatch;
     try {
-      const value = await dispatch(desk, call, botPrepared ?? undefined);
+      const value = await dispatch(desk, call, botPrepared ?? undefined, allowNewWebhooks());
       await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }, stateFields(before, resultingState(call, value))));
       return ok(publicResult(call, value));
     } catch (err) {
@@ -836,7 +863,7 @@ async function voiceRefusal(desk: McpReadDesk, call: McpCall): Promise<string | 
  * moderation target message's text. An empty detail when the desk no longer
  * has the row, or when the read failed: a failed read must never fail the call.
  */
-async function confirmDetail(desk: McpReadDesk, call: McpCall): Promise<McpConfirmDetail> {
+async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks = false): Promise<McpConfirmDetail> {
   try {
     switch (call.tool) {
       case "action_trigger": {
@@ -844,7 +871,7 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall): Promise<McpConfi
         return row ? { name: row.name, steps: row.steps.length > 0 ? row.steps : row.kinds } : {};
       }
       case "actions_save": {
-        const prepared = await prepareActionSave(desk, call);
+        const prepared = await prepareActionSave(desk, call, allowNewWebhooks);
         if (!prepared.ok) return { name: call.name, steps: call.steps?.map((step) => step.type) };
         const name = typeof prepared.rule.name === "string" ? prepared.rule.name : call.name;
         return { name, steps: actionStepKinds(prepared.rule) };
@@ -912,6 +939,10 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall): Promise<McpConfi
         const line = await chatLine(desk, call.messageId);
         return line ? { snippet: line.text } : {};
       }
+      case "unban_request_resolve": {
+        const row = redactUnbanRequests(await must(desk.unbanRequests, "The unban queue is not available.")()).find((item) => item.id === call.requestId);
+        return row ? { name: row.user } : {};
+      }
       case "polls_end":
       case "polls_cancel":
       case "polls_announce":
@@ -963,6 +994,11 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
       case "moderate_ban":
       case "moderate_unban":
         return { author: await messageTarget(desk, call), message: await chatLine(desk, call.messageId) };
+      case "unban_request_resolve": {
+        const row = redactUnbanRequests(await must(desk.unbanRequests, "The unban queue is not available.")())
+          .find((item) => item.id === call.requestId);
+        return row ?? null;
+      }
       case "shield_set":
         return redactShield(desk.shieldMode ? await desk.shieldMode() : null);
       case "layout_show":
@@ -1123,6 +1159,7 @@ function savedMediaPaths(rules: readonly Record<string, unknown>[]): Set<string>
 async function prepareActionSave(
   desk: McpReadDesk,
   call: McpActionSaveCall,
+  allowNewWebhooks = false,
 ): Promise<{ ok: true; rules: Record<string, unknown>[]; rule: Record<string, unknown>; created: boolean } | { ok: false; message: string }> {
   const read = await readActionRules(desk);
   if (!read.ok) return read;
@@ -1133,7 +1170,7 @@ async function prepareActionSave(
     const index = rules.findIndex((rule) => rule.id === call.id);
     if (index < 0) return { ok: false, message: "That action is not saved." };
     const merged = mergeActionRule(rules[index] ?? {}, call);
-    const problem = actionRuleProblem(merged) ?? actionReuseProblem(merged, urls, paths);
+    const problem = actionRuleProblem(merged) ?? actionReuseProblem(merged, urls, paths, allowNewWebhooks);
     if (problem) return { ok: false, message: problem };
     const next = rules.slice();
     next[index] = merged;
@@ -1146,7 +1183,7 @@ async function prepareActionSave(
     return { ok: false, message: "A saved action already uses that name. Pass its id to edit that action instead." };
   }
   const created = createActionRule(id, call);
-  const problem = actionRuleProblem(created) ?? actionReuseProblem(created, urls, paths);
+  const problem = actionRuleProblem(created) ?? actionReuseProblem(created, urls, paths, allowNewWebhooks);
   if (problem) return { ok: false, message: problem };
   return { ok: true, rules: [...rules, created], rule: created, created: true };
 }
@@ -1236,17 +1273,24 @@ function actionRuleProblem(rule: Record<string, unknown>): string | null {
 }
 
 /**
- * The D3 reuse gate. Every webhook step must name a web address already in the
- * pre-save set, and every non-empty sound or alert path a file already there.
- * The messages never echo the refused value.
+ * The D3 reuse gate. Without the token's new-webhook allowance, every webhook
+ * step must name a web address already in the pre-save set. With it on, a
+ * webhook step may name a new address. Every non-empty sound or alert path
+ * must always name a file already there: the allowance covers webhook
+ * addresses only. The messages never echo the refused value.
  */
-function actionReuseProblem(rule: Record<string, unknown>, urls: ReadonlySet<string>, paths: ReadonlySet<string>): string | null {
+function actionReuseProblem(
+  rule: Record<string, unknown>,
+  urls: ReadonlySet<string>,
+  paths: ReadonlySet<string>,
+  allowNewWebhooks: boolean,
+): string | null {
   for (const step of actionStepsOf(rule)) {
     const type = typeof step.type === "string" ? step.type : "";
     if (type === "webhook") {
       const url = typeof step.url === "string" ? step.url.trim() : "";
-      if (!url || urls.has(url)) continue;
-      return "A webhook step can only reuse a web address that is already saved. This assistant cannot introduce new web addresses or files.";
+      if (!url || urls.has(url) || allowNewWebhooks) continue;
+      return "A webhook step can only reuse a web address that is already saved. Add that address to a saved rule or hook, or turn on new webhook addresses for this token in Settings. This assistant cannot introduce new web addresses or files.";
     }
     if (type === "sound" || type === "alert") {
       const path = typeof step.path === "string" ? step.path.trim() : "";
@@ -1259,9 +1303,9 @@ function actionReuseProblem(rule: Record<string, unknown>, urls: ReadonlySet<str
 }
 
 /** The state-dependent refusal for an actions call, before its dialog and again at dispatch. */
-async function actionPreflight(desk: McpReadDesk, call: McpCall): Promise<string | null> {
+async function actionPreflight(desk: McpReadDesk, call: McpCall, allowNewWebhooks = false): Promise<string | null> {
   if (call.tool === "actions_save") {
-    const prepared = await prepareActionSave(desk, call);
+    const prepared = await prepareActionSave(desk, call, allowNewWebhooks);
     return prepared.ok ? null : prepared.message;
   }
   if (call.tool === "actions_delete") {
@@ -1270,6 +1314,21 @@ async function actionPreflight(desk: McpReadDesk, call: McpCall): Promise<string
     return read.rules.some((rule) => rule.id === call.id) ? null : "That action is not saved.";
   }
   return null;
+}
+
+/**
+ * The state-dependent check for an unban decision: the request must still be
+ * in the queue. A vanished request refuses cleanly. null for other tools.
+ */
+async function unbanPreflight(desk: McpReadDesk, call: McpCall): Promise<string | null> {
+  if (call.tool !== "unban_request_resolve") return null;
+  let rows: McpUnbanRequestRow[];
+  try {
+    rows = redactUnbanRequests(await must(desk.unbanRequests, "The unban queue is not available.")());
+  } catch {
+    return "The unban queue could not be read.";
+  }
+  return rows.some((row) => row.id === call.requestId) ? null : "That unban request is no longer pending.";
 }
 
 /**
@@ -1564,6 +1623,8 @@ function resultingState(call: McpCall, value: unknown): McpAuditAfter | null | u
     case "timer_delete":
     case "moderate_delete":
       return null;
+    case "unban_request_resolve":
+      return null;
     case "moderate_timeout":
       return { seconds: call.seconds };
     case "moderate_ban":
@@ -1617,7 +1678,7 @@ function botSavedRow(
   return raw === undefined ? null : show(raw);
 }
 
-async function dispatch(desk: McpReadDesk, call: McpCall, prepared?: BotPrepared): Promise<unknown> {
+async function dispatch(desk: McpReadDesk, call: McpCall, prepared?: BotPrepared, allowNewWebhooks = false): Promise<unknown> {
   switch (call.tool) {
     case "sound_timer_test":
       return must(desk.soundTimerTest, "Sound timers are still starting.")(call.id);
@@ -1643,6 +1704,12 @@ async function dispatch(desk: McpReadDesk, call: McpCall, prepared?: BotPrepared
     }
     case "chat_send":
       return must(desk.chatSend, "The bot is not running.")(call.text, call.platforms);
+    case "chat_send_self":
+      return must(desk.chatSendSelf, "Chat is still starting.")(call.text, call.platforms);
+    case "chat_pin":
+      return must(desk.chatPin, "Twitch pinning is not available.")(call.messageId, call.durationSeconds);
+    case "chat_unpin":
+      return must(desk.chatUnpin, "Twitch pinning is not available.")(call.messageId);
     case "layout_show":
       return must(desk.layoutShow, "That layout is not saved.")(call.layoutId);
     case "redeem_test":
@@ -1657,6 +1724,13 @@ async function dispatch(desk: McpReadDesk, call: McpCall, prepared?: BotPrepared
       return must(desk.moderate, "That message is no longer in the chat.")({ action: "unban", messageId: call.messageId });
     case "moderate_timeout":
       return must(desk.moderate, "That message is no longer in the chat.")({ action: "timeout", messageId: call.messageId, seconds: call.seconds });
+    case "unban_request_resolve": {
+      // Re-check the queue at dispatch: the decision may have landed from the
+      // window, or the request may have been withdrawn, while the dialog was open.
+      const refusal = await unbanPreflight(desk, call);
+      if (refusal) throw new Error(refusal);
+      return must(desk.resolveUnbanRequest, "The unban queue is not available.")(call.requestId, call.decision, call.resolutionText);
+    }
     case "shield_set":
       return must(desk.shieldSet, "Shield Mode is not available.")(call.active);
     case "stream_update":
@@ -1690,8 +1764,9 @@ async function dispatch(desk: McpReadDesk, call: McpCall, prepared?: BotPrepared
       return must(desk.timerDelete, "That timer is not saved.")(call.id);
     case "actions_save": {
       // Re-read the saved state at dispatch: the sets the reuse gate checks
-      // against may have changed while the dialog was open.
-      const prepared = await prepareActionSave(desk, call);
+      // against may have changed while the dialog was open, and the token's
+      // new-webhook allowance may have been turned off.
+      const prepared = await prepareActionSave(desk, call, allowNewWebhooks);
       if (!prepared.ok) throw new Error(prepared.message);
       return must(desk.actionsSave, "The saved actions cannot be changed.")(prepared.rules);
     }
@@ -1777,6 +1852,10 @@ function publicResult(call: McpCall, value: unknown): unknown {
     };
   }
   if (call.tool === "layout_show") return { showingId: showingLayoutId(value) };
+  if (call.tool === "chat_send_self") return { ok: true, platforms: call.platforms };
+  if (call.tool === "chat_pin") return { ok: true, messageId: call.messageId, durationSeconds: call.durationSeconds };
+  if (call.tool === "chat_unpin") return { ok: true, messageId: call.messageId };
+  if (call.tool === "unban_request_resolve") return { ok: true, id: call.requestId, decision: call.decision };
   if (call.tool === "stream_update") return { results: streamResults(value) };
   if (call.tool === "highlights_marker") {
     const startedAt = jsonObject(value)?.startedAt;
@@ -1951,7 +2030,7 @@ function rpcCall(body: unknown): { id: number | string | null; method: string; n
   return { id, method: row.method, name, args: params?.arguments ?? {} };
 }
 
-function tokenRecord(token: { digest: string; id?: string; label?: string; grants?: McpGrants; optOut?: McpOptOut; expiresAt?: number } | null): McpTokenRecord | null {
+function tokenRecord(token: { digest: string; id?: string; label?: string; grants?: McpGrants; optOut?: McpOptOut; expiresAt?: number; allowChatAsSelf?: boolean; allowNewWebhooks?: boolean } | null): McpTokenRecord | null {
   if (!token) return null;
   return {
     id: token.id || token.digest,
@@ -1961,6 +2040,8 @@ function tokenRecord(token: { digest: string; id?: string; label?: string; grant
     grants: token.grants ?? defaultMcpGrants(),
     optOut: token.optOut ?? defaultMcpOptOut(),
     ...(token.expiresAt === undefined ? {} : { expiresAt: token.expiresAt }),
+    ...(token.allowChatAsSelf === true ? { allowChatAsSelf: true } : {}),
+    ...(token.allowNewWebhooks === true ? { allowNewWebhooks: true } : {}),
   };
 }
 

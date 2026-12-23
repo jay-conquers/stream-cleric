@@ -48,7 +48,7 @@ describe("assistant token settings", () => {
       mcpGenerate: async (label: string) => {
         state = {
           enabled: state.enabled,
-          tokens: [...state.tokens, { id: "tok-1", label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null }],
+          tokens: [...state.tokens, { id: "tok-1", label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null, allowChatAsSelf: false, allowNewWebhooks: false }],
         };
         return { secret, state };
       },
@@ -116,7 +116,7 @@ describe("assistant token settings", () => {
       mcpGenerate: async (label: string) => {
         state = {
           enabled: state.enabled,
-          tokens: [{ id: "tok-1", label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null }],
+          tokens: [{ id: "tok-1", label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null, allowChatAsSelf: false, allowNewWebhooks: false }],
         };
         return { secret, state };
       },
@@ -182,7 +182,7 @@ describe("assistant token settings", () => {
   it("writes the opt-out and the category grant, and filters the audit list", async () => {
     let state: McpPublicState = {
       enabled: true,
-      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null }],
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null, allowChatAsSelf: false, allowNewWebhooks: false }],
     };
     const grants: unknown[] = [];
     const optOuts: unknown[] = [];
@@ -257,7 +257,7 @@ describe("assistant token settings", () => {
   it("filters the audit list by session, opens a row's full detail, and exports the audit", async () => {
     const state: McpPublicState = {
       enabled: true,
-      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null }],
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null, allowChatAsSelf: false, allowNewWebhooks: false }],
     };
     const sessionA = "11111111-1111-4111-8111-111111111111";
     const sessionB = "22222222-2222-4222-8222-222222222222";
@@ -400,7 +400,7 @@ describe("assistant token settings", () => {
   it("turns on the Ask grant without Act without asking or moderation", async () => {
     let state: McpPublicState = {
       enabled: true,
-      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null }],
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null, allowChatAsSelf: false, allowNewWebhooks: false }],
     };
     const grants: unknown[] = [];
     const optOuts: unknown[] = [];
@@ -492,7 +492,7 @@ describe("assistant surface demotion", () => {
   it("renders the block open when a token exists even though MCP is disabled", async () => {
     await mount({
       enabled: false,
-      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null }],
+      tokens: [{ id: "tok-1", label: "Cursor", createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null, allowChatAsSelf: false, allowNewWebhooks: false }],
     });
     expect(host?.querySelector("[data-testid='mcp-advanced']")).toBeNull();
     expect(host?.querySelector("#settings-mcp-enabled")).toBeTruthy();
@@ -506,6 +506,8 @@ describe("assistant token categories", () => {
   /** Every grant and opt-out change the screen wrote, in order. */
   const grants: { id: string; patch: unknown }[] = [];
   const optOuts: { id: string; patch: unknown }[] = [];
+  /** Every allowance change the screen wrote, in order. */
+  const allows: { id: string; patch: unknown }[] = [];
   /** Every expiry change the screen wrote, in order. */
   const expiries: { id: string; expiresAt: number | null }[] = [];
 
@@ -516,12 +518,13 @@ describe("assistant token categories", () => {
     host = null;
     grants.splice(0);
     optOuts.splice(0);
+    allows.splice(0);
     expiries.splice(0);
     delete window.streamCleric;
   });
 
   /** A token whose categories are on where `on` names them, and off everywhere else. */
-  function token(over: Partial<McpPublicToken> = {}, on: McpCategoryKey[] = [], skip: McpCategoryKey[] = []): McpPublicToken {
+  function token(over: Partial<Omit<McpPublicToken, "allowChatAsSelf" | "allowNewWebhooks">> = {}, on: McpCategoryKey[] = [], skip: McpCategoryKey[] = []): McpPublicToken {
     const flags = (keys: McpCategoryKey[]) => Object.fromEntries(keys.map((key) => [key, true]));
     return {
       id: "tok-1",
@@ -531,6 +534,8 @@ describe("assistant token categories", () => {
       optOut: { ...defaultMcpOptOut(), ...flags(skip) },
       lastUsedAt: null,
       expiresAt: null,
+      allowChatAsSelf: false,
+      allowNewWebhooks: false,
       ...over,
     };
   }
@@ -553,6 +558,11 @@ describe("assistant token categories", () => {
       mcpSetOptOut: async (id: string, patch: Partial<McpOptOut>) => {
         optOuts.push({ id, patch });
         state = { ...state, tokens: state.tokens.map((row) => (row.id === id ? { ...row, optOut: nextMcpOptOut(row.optOut, patch) } : row)) };
+        return state;
+      },
+      mcpSetAllow: async (id: string, patch: Partial<{ allowChatAsSelf: boolean; allowNewWebhooks: boolean }>) => {
+        allows.push({ id, patch });
+        state = { ...state, tokens: state.tokens.map((row) => (row.id === id ? { ...row, ...patch } : row)) };
         return state;
       },
       mcpSetExpiry: async (id: string, expiresAt: number | null) => {
@@ -593,8 +603,36 @@ describe("assistant token categories", () => {
     expect(optOuts).toEqual([]);
   });
 
-  it("writes a category's grant and its opt-out as a change to that one key", async () => {
+  it("renders both per-token allowances with warning copy, and patches each on its own", async () => {
     await mount(token());
+    expect(box("chat-as-self")?.checked).toBe(false);
+    expect(box("new-webhooks")?.checked).toBe(false);
+    expect(host?.textContent).toContain("Messages it sends appear under your name, as if you typed them. Only turn this on for an assistant you trust completely.");
+    expect(host?.textContent).toContain("A webhook can send stream events to an address the assistant chooses. Only turn this on for an assistant you trust.");
+
+    await click("chat-as-self");
+    expect(allows).toEqual([{ id: "tok-1", patch: { allowChatAsSelf: true } }]);
+    expect(box("chat-as-self")?.checked).toBe(true);
+    expect(box("new-webhooks")?.checked).toBe(false);
+
+    await click("new-webhooks");
+    expect(allows).toEqual([
+      { id: "tok-1", patch: { allowChatAsSelf: true } },
+      { id: "tok-1", patch: { allowNewWebhooks: true } },
+    ]);
+    expect(box("chat-as-self")?.checked).toBe(true);
+    expect(box("new-webhooks")?.checked).toBe(true);
+    // Neither box is a grant or an opt-out, and neither patch touches the other.
+    expect(grants).toEqual([]);
+    expect(optOuts).toEqual([]);
+
+    await click("chat-as-self");
+    expect(allows.at(-1)).toEqual({ id: "tok-1", patch: { allowChatAsSelf: false } });
+    expect(box("chat-as-self")?.checked).toBe(false);
+    expect(box("new-webhooks")?.checked).toBe(true);
+  });
+
+  it("writes a category's grant and its opt-out as a change to that one key", async () => {    await mount(token());
     await click("grant-speech");
     expect(grants).toEqual([{ id: "tok-1", patch: { speech: true } }]);
     expect(box("grant-speech")?.checked).toBe(true);
@@ -759,7 +797,7 @@ describe("assistant token categories", () => {
     let made = 0;
     const generate = vi.fn(async (label: string) => {
       made += 1;
-      const fresh: McpPublicToken = { id: `tok-new-${made}`, label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null };
+      const fresh: McpPublicToken = { id: `tok-new-${made}`, label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(), lastUsedAt: null, expiresAt: null, allowChatAsSelf: false, allowNewWebhooks: false };
       state = { enabled: false, tokens: [...state.tokens, fresh] };
       return { secret, state };
     });

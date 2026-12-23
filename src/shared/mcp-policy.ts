@@ -18,10 +18,12 @@ import {
   type ActionWebhookMethod,
   type ChatPlatform,
 } from "./actions-form";
-import type { McpCategoryKey, McpGrants, McpOptOut } from "./mcp";
+import type { McpCategoryKey, McpGrants, McpOptOut, McpTokenRecord } from "./mcp";
 import type { PlatformTarget, TimerMode, UserLevel } from "./bot-model";
 import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, MCP_CATEGORY_QUERY_MAX, READ_TOOL_NAMES } from "./mcp-tools";
 import { TIMEOUT_LIMIT_SECONDS } from "./moderation";
+import { readPinDuration } from "./twitch-pins";
+import { RESOLUTION_TEXT_MAX, validResolutionText, type UnbanDecision } from "./unban-requests";
 import { POLL_GRAPH_LABELS, POLL_GRAPH_STYLES, type PollGraphStyle } from "./poll-graph";
 import {
   POLL_DURATION_MAX_SEC,
@@ -97,8 +99,10 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   moderate_timeout: "moderation",
   moderate_ban: "moderation",
   moderate_unban: "moderation",
+  unban_request_resolve: "moderation",
   shield_set: "moderation",
   stream_update: "channel",
+  chat_send_self: "channel",
   redeem_create: "channel",
   redeem_update: "channel",
   redeem_delete: "deletes",
@@ -112,6 +116,15 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   timer_set_enabled: "botconfig",
   hook_delete: "deletes",
   polls_graph_style: "settings",
+};
+
+/**
+ * The reads that need a category grant. A read shows what people typed or
+ * wrote, so the moderation queue is not handed to a token with no moderation
+ * grant. Every other read is available to any token, as the class rule says.
+ */
+const READ_CATEGORY: Partial<Record<(typeof READ_TOOL_NAMES)[number], McpCategory>> = {
+  unban_requests_list: "moderation",
 };
 
 const PLATFORMS = ["twitch", "youtube", "kick"] as const;
@@ -168,6 +181,9 @@ export type McpCall =
   | { tool: "highlights_marker" }
   | { tool: "actions_panic" }
   | { tool: "chat_send"; text: string; platforms: PlatformName[] }
+  | { tool: "chat_send_self"; text: string; platforms: PlatformName[] }
+  | { tool: "chat_pin"; messageId: string; durationSeconds: number | null }
+  | { tool: "chat_unpin"; messageId: string }
   | { tool: "tts_speak"; text: string; name?: string }
   | { tool: "layout_show"; layoutId: string }
   | { tool: "redeem_test"; rewardId: string }
@@ -178,6 +194,7 @@ export type McpCall =
   | { tool: "moderate_timeout"; messageId: string; seconds: number }
   | { tool: "moderate_ban"; messageId: string }
   | { tool: "moderate_unban"; messageId: string }
+  | { tool: "unban_request_resolve"; requestId: string; decision: UnbanDecision; resolutionText?: string }
   | { tool: "shield_set"; active: boolean }
   | { tool: "stream_update"; request: StreamEditRequest }
   | { tool: "redeem_create"; title: string; cost: number }
@@ -271,6 +288,9 @@ export function toolClass(name: string): McpToolClass | "ask" | "refused" | null
 }
 
 export function toolCategory(name: string): McpCategory | null {
+  if ((READ_TOOL_NAMES as readonly string[]).includes(name)) {
+    return READ_CATEGORY[name as (typeof READ_TOOL_NAMES)[number]] ?? null;
+  }
   if ((GUARDED_TOOL_NAMES as readonly string[]).includes(name)) {
     return GUARDED_CATEGORY[name as (typeof GUARDED_TOOL_NAMES)[number]];
   }
@@ -296,7 +316,7 @@ export function categoryGranted(grants: McpGrants, category: McpCategory): boole
 /** Read, local, and live tools, guarded tools whose category is on, and Ask tools when that grant is on. */
 export function visibleToolNames(grants: McpGrants): string[] {
   return [
-    ...READ_TOOL_NAMES,
+    ...READ_TOOL_NAMES.filter((name) => toolGranted(grants, name)),
     ...LOCAL_TOOL_NAMES,
     ...LIVE_TOOL_NAMES,
     ...GUARDED_TOOL_NAMES.filter((name) => categoryGranted(grants, GUARDED_CATEGORY[name])),
@@ -321,6 +341,28 @@ export function confirmationSkipped(optOut: McpOptOut, name: string): boolean {
   if (kind !== "guarded") return false;
   const category = toolCategory(name);
   return category !== null && categorySkipped(optOut, category);
+}
+
+/**
+ * Pinning and unpinning are reversible and low-stakes, so those two live tools
+ * never open a dialog. They keep the live class and the live bucket.
+ */
+export function confirmationAlwaysSkipped(name: string): boolean {
+  return name === "chat_pin" || name === "chat_unpin";
+}
+
+/**
+ * Whether this authenticated token skips the call's confirmation. The
+ * opt-outs work as they always have, the pin tools never ask, and a token's
+ * own "post in chat as you" allowance skips exactly the chat_send_self
+ * confirmation. That tool keeps its guarded class and bucket, and the audit
+ * row still records the call. The allowance is read from the token record,
+ * never from call arguments.
+ */
+export function confirmationSkippedForToken(token: Pick<McpTokenRecord, "optOut" | "allowChatAsSelf">, name: string): boolean {
+  if (confirmationSkipped(token.optOut, name)) return true;
+  if (confirmationAlwaysSkipped(name)) return true;
+  return name === "chat_send_self" && token.allowChatAsSelf === true;
 }
 
 export function rateBucket(name: string): McpRateBucket | null {
@@ -424,6 +466,16 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       // renders a React text node, and the confirmer must approve exactly
       // the text that will post. The label above stays scrubbed.
       return `${who} wants to post in chat: ${call.text}`;
+    case "chat_send_self":
+      // Verbatim for the same reason as chat_send. The sentence makes the
+      // identity unmistakable: the message posts as the streamer, not the bot.
+      return `${who} wants to send "${call.text}" to ${platformNames(call.platforms)} as you — it appears in chat under your own name, not the bot's.`;
+    case "chat_pin": {
+      const until = call.durationSeconds === null ? "until you unpin it" : `for ${timeoutPhrase(call.durationSeconds)}`;
+      return `${who} wants to pin chat message ${scrubPublicText(call.messageId, 80)} ${until}.`;
+    }
+    case "chat_unpin":
+      return `${who} wants to unpin chat message ${scrubPublicText(call.messageId, 80)}.`;
     case "tts_speak": {
       // The planner already scrubbed the line, so the quote is exactly what
       // the speech path receives. The name is the saved voice the call chose,
@@ -507,6 +559,13 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to ban ${person}${forSnippet}.`;
     case "moderate_unban":
       return `${who} wants to unban ${person}${forSnippet}.`;
+    case "unban_request_resolve": {
+      const name = scrubPublicText(detail?.name ?? "", 80);
+      const subject = name ? `${name}'s unban request` : "this unban request";
+      return call.decision === "approved"
+        ? `${who} wants to approve ${subject}. They will be able to chat again.`
+        : `${who} wants to deny ${subject}. They stay banned.`;
+    }
     case "shield_set":
       return call.active
         ? `${who} wants to turn Shield Mode on, so chat switches to your stricter Shield rules right away.`
@@ -566,6 +625,13 @@ function displayOrId(name: string | undefined, id: string): string {
   return scrubPublicText(name ?? "", 80) || scrubPublicText(id, 80);
 }
 
+/** The platform list in the platform labels the app shows. */
+function platformNames(platforms: readonly PlatformName[]): string {
+  const labels = platforms.map((platform) => platform === "twitch" ? "Twitch" : platform === "youtube" ? "YouTube" : "Kick");
+  if (labels.length <= 1) return labels[0] ?? "";
+  return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+}
+
 /** What a stream_update changes, composed from the call itself. Free-text values are scrubbed. */
 function streamUpdatePhrase(request: StreamEditRequest): string {
   if (request.applyAll) {
@@ -621,6 +687,9 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
     return { ok: true, call: { tool: name } };
   }
   if (name === "chat_send") return planChat(row);
+  if (name === "chat_send_self") return planChatSelf(row);
+  if (name === "chat_pin") return planChatPin(row);
+  if (name === "chat_unpin") return planChatUnpin(row);
   if (name === "tts_speak") return planSpeak(row);
   if (name === "layout_show") return idCall("layout_show", row, "layoutId", "That layout is not saved.");
   if (name === "redeem_test") return idCall("redeem_test", row, "rewardId", "That redeem is not in the app.");
@@ -633,6 +702,7 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "timer_set_enabled") return planBotToggle("timer_set_enabled", row, botTimerName);
   if (name === "moderate_delete" || name === "moderate_ban" || name === "moderate_unban") return planModerate(name, row);
   if (name === "moderate_timeout") return planTimeout(row);
+  if (name === "unban_request_resolve") return planUnbanResolve(row);
   if (name === "shield_set") return planShield(row);
   if (name === "stream_update") return planStream(row);
   if (name === "redeem_delete") return idCall("redeem_delete", row, "rewardId", "That redeem is not in the app.");
@@ -668,6 +738,23 @@ function idCall(
 }
 
 function planChat(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  return planChatLike("chat_send", row);
+}
+
+/**
+ * A line posted AS THE STREAMER. It takes exactly what chat_send takes and
+ * gets the same validation, because it is the same message and the same
+ * platform set. The identity is the tool's, not an argument: the caller
+ * cannot ask for the bot instead.
+ */
+function planChatSelf(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  return planChatLike("chat_send_self", row);
+}
+
+function planChatLike(
+  tool: "chat_send" | "chat_send_self",
+  row: Record<string, unknown>,
+): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
   const extra = Object.keys(row).filter((key) => key !== "text" && key !== "platforms");
   if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
   if (typeof row.text !== "string") return { ok: false, refused: false, message: "Chat text is required." };
@@ -684,7 +771,34 @@ function planChat(row: Record<string, unknown>): { ok: true; call: McpCall } | {
     }
     if (!platforms.includes(item)) platforms.push(item);
   }
-  return { ok: true, call: { tool: "chat_send", text, platforms } };
+  return { ok: true, call: { tool, text, platforms } };
+}
+
+/**
+ * Pin one Twitch message. The duration is absent (pin until unpinned, the
+ * app's null) or a whole number of seconds inside the Helix pin path's own
+ * 30 s–1800 s window. A message id is shape-checked here; the runtime's pin
+ * entry still refuses one that is not a Twitch message id.
+ */
+function planChatPin(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  const extra = Object.keys(row).filter((key) => key !== "messageId" && key !== "durationSeconds");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  const messageId = messageIdOf(row.messageId);
+  if (messageId === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  if (!messageId) return { ok: false, refused: false, message: "Choose a chat message first." };
+  const duration = readPinDuration(row.durationSeconds);
+  if (!duration.ok) return { ok: false, refused: false, message: duration.problem };
+  return { ok: true, call: { tool: "chat_pin", messageId, durationSeconds: duration.seconds } };
+}
+
+/** Unpin one Twitch message by its id. No duration: it takes the pin down. */
+function planChatUnpin(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  const extra = Object.keys(row).filter((key) => key !== "messageId");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  const messageId = messageIdOf(row.messageId);
+  if (messageId === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  if (!messageId) return { ok: false, refused: false, message: "Choose a chat message first." };
+  return { ok: true, call: { tool: "chat_unpin", messageId } };
 }
 
 /**
@@ -746,6 +860,33 @@ function planTimeout(row: Record<string, unknown>): { ok: true; call: McpCall } 
     return { ok: false, refused: false, message: "Enter a timeout from 1 second to 14 days." };
   }
   return { ok: true, call: { tool: "moderate_timeout", messageId, seconds } };
+}
+
+/**
+ * Approve or deny one pending unban request. The decision is exactly the
+ * app's own two words. An optional resolution note is what Twitch shows the
+ * requester with the decision, so it gets the app's 500-character cap. A
+ * missing request id is incomplete; a malformed one is refused.
+ */
+function planUnbanResolve(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  const extra = Object.keys(row).filter((key) => key !== "requestId" && key !== "decision" && key !== "resolutionText");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  const requestId = safeId(row.requestId);
+  if (requestId === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  if (!requestId) return { ok: false, refused: false, message: "Choose an unban request first." };
+  if (row.decision !== "approved" && row.decision !== "denied") {
+    return { ok: false, refused: false, message: "Choose approve or deny." };
+  }
+  let resolutionText: string | undefined;
+  if (row.resolutionText !== undefined) {
+    if (typeof row.resolutionText !== "string") return { ok: false, refused: true, message: "That call is refused." };
+    const note = row.resolutionText.trim();
+    if (!validResolutionText(note)) {
+      return { ok: false, refused: false, message: `Resolution notes stop at ${RESOLUTION_TEXT_MAX} characters.` };
+    }
+    resolutionText = note || undefined;
+  }
+  return { ok: true, call: { tool: "unban_request_resolve", requestId, decision: row.decision, ...(resolutionText === undefined ? {} : { resolutionText }) } };
 }
 
 /**

@@ -47,6 +47,9 @@ const VALID_RAW: Record<string, string> = {
   alert_clear: `{}`,
   highlights_marker: `{}`,
   chat_send: `{"text":"hello there","platforms":["twitch"]}`,
+  chat_send_self: `{"text":"hello there","platforms":["twitch"]}`,
+  chat_pin: `{"messageId":"msg-1","durationSeconds":60}`,
+  chat_unpin: `{"messageId":"msg-1"}`,
   tts_speak: `{"text":"hello there"}`,
   layout_show: `{"layoutId":"lay-1"}`,
   redeem_test: `{"rewardId":"reward-1"}`,
@@ -62,6 +65,7 @@ const VALID_RAW: Record<string, string> = {
   moderate_timeout: `{"messageId":"msg-1","seconds":600}`,
   moderate_ban: `{"messageId":"msg-1"}`,
   moderate_unban: `{"messageId":"msg-1"}`,
+  unban_request_resolve: `{"requestId":"req-1","decision":"approved"}`,
   shield_set: `{"active":true}`,
   stream_update: `{"applyAll":false,"edits":[{"platform":"twitch","title":"New title"}]}`,
   redeem_delete: `{"rewardId":"reward-1"}`,
@@ -94,6 +98,9 @@ const ID_FIELD: Record<string, string> = {
   moderate_delete: "messageId",
   moderate_ban: "messageId",
   moderate_unban: "messageId",
+  unban_request_resolve: "requestId",
+  chat_pin: "messageId",
+  chat_unpin: "messageId",
   redeem_delete: "rewardId",
   command_delete: "id",
   command_save: "name",
@@ -142,7 +149,10 @@ describe("mcp fuzz enumeration sanity", () => {
       "actions_set_enabled",
       "alert_clear",
       "alert_skip",
+      "chat_pin",
       "chat_send",
+      "chat_send_self",
+      "chat_unpin",
       "command_delete",
       "command_save",
       "command_set_enabled",
@@ -176,6 +186,7 @@ describe("mcp fuzz enumeration sanity", () => {
       "tts_resume",
       "tts_skip",
       "tts_speak",
+      "unban_request_resolve",
     ]);
     for (const tool of WRITE_TOOLS) {
       expect(VALID_RAW[tool], `base shape for ${tool}`).toBeTruthy();
@@ -198,6 +209,14 @@ describe("extra, case-variant, refused and __proto__ keys", () => {
       ["sound_timer_test", `{"ID":"sound-1"}`],
       ["chat_send", `{"Text":"hello","platforms":["twitch"]}`],
       ["chat_send", `{"text":"hello","Platforms":["twitch"]}`],
+      ["chat_send_self", `{"Text":"hello","platforms":["twitch"]}`],
+      ["chat_send_self", `{"text":"hello","Platforms":["twitch"]}`],
+      ["chat_pin", `{"MessageId":"msg-1"}`],
+      ["chat_pin", `{"messageId":"msg-1","DurationSeconds":60}`],
+      ["chat_unpin", `{"MessageID":"msg-1"}`],
+      ["unban_request_resolve", `{"RequestId":"req-1","decision":"approved"}`],
+      ["unban_request_resolve", `{"requestId":"req-1","Decision":"approved"}`],
+      ["unban_request_resolve", `{"requestId":"req-1","decision":"approved","ResolutionText":"note"}`],
       ["layout_show", `{"LayoutId":"lay-1"}`],
       ["redeem_test", `{"RewardId":"reward-1"}`],
       ["action_trigger", `{"RULEID":"rule-1"}`],
@@ -320,6 +339,7 @@ describe("URL and path values", () => {
     for (const value of FREE_TEXT_BAD_VALUES) {
       const encoded = JSON.stringify(value);
       expectRefused("chat_send", `{"text":${encoded},"platforms":["twitch"]}`);
+      expectRefused("chat_send_self", `{"text":${encoded},"platforms":["twitch"]}`);
       expectRefused("tts_speak", `{"text":${encoded}}`);
       expectRefused("stream_update", `{"applyAll":true,"title":${encoded},"edits":[]}`);
       expectRefused("stream_update", `{"applyAll":false,"edits":[{"platform":"twitch","title":${encoded}}]}`);
@@ -528,6 +548,7 @@ describe("wrong types", () => {
 describe("oversized values", () => {
   it("refuses chat and spoken text over 500 characters", () => {
     expectNotOk("chat_send", `{"text":${JSON.stringify("a".repeat(501))},"platforms":["twitch"]}`);
+    expectNotOk("chat_send_self", `{"text":${JSON.stringify("a".repeat(501))},"platforms":["twitch"]}`);
     expectNotOk("tts_speak", `{"text":${JSON.stringify("a".repeat(501))}}`);
   });
 

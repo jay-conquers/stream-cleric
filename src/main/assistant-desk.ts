@@ -13,6 +13,7 @@ import { findSavedVoice, savedVoices, unknownVoiceMessage } from "../shared/mcp-
 import { jsonObject } from "../shared/record";
 import type { RewardRow } from "../shared/redeems";
 import type { StreamEditRequest } from "../shared/stream-edit";
+import type { UnbanDecision, UnbanRequest } from "../shared/unban-requests";
 import type { AuthState, ChatMessage, Settings } from "../shared/types";
 import type { KickDeskState } from "../shared/kick/desk-state";
 import type { YoutubeDeskState } from "../shared/youtube/desk-state";
@@ -77,6 +78,16 @@ export interface AssistantDeskDeps {
   alertSkip: () => unknown;
   alertClear: () => unknown;
   postBotChat: (text: string, platforms: ActionSayPlatform[]) => Promise<unknown>;
+  /** The streamer's own send path, the same entry `app:send-chat` reaches. Posts under the signed-in accounts. */
+  sendChatAsSelf: (text: string, platforms: readonly string[]) => Promise<unknown>;
+  /** The pending Twitch unban queue, the state the window's own panel shows. */
+  unbanRequests: () => readonly UnbanRequest[];
+  /** The same entry `app:resolve-unban-request` reaches. */
+  resolveUnbanRequest: (requestId: string, decision: UnbanDecision, resolutionText?: string) => Promise<unknown>;
+  /** The same entry `app:pin-twitch-message` reaches. null pins until unpinned. */
+  pinTwitchMessage: (messageId: string, durationSeconds: number | null) => Promise<unknown>;
+  /** The same entry `app:unpin-twitch-message` reaches. */
+  unpinTwitchMessage: (messageId: string) => Promise<unknown>;
   showOverlayLayout: (layoutId: string) => Promise<unknown>;
   testRedeem: (rewardId: string) => Promise<void>;
   triggerAction: (ruleId: string) => Promise<unknown>;
@@ -160,6 +171,11 @@ export class AssistantDesk {
         return chat ? chat.markHighlight() : { recording: false, startedAt: null };
       },
       chatSend: (text, platforms) => this.deps.postBotChat(text, platforms.filter((id): id is ActionSayPlatform => id === "twitch" || id === "youtube" || id === "kick")),
+      chatSendSelf: (text, platforms) => this.deps.sendChatAsSelf(text, platforms),
+      chatPin: (messageId, durationSeconds) => this.deps.pinTwitchMessage(messageId, durationSeconds),
+      chatUnpin: (messageId) => this.deps.unpinTwitchMessage(messageId),
+      unbanRequests: () => this.deps.unbanRequests(),
+      resolveUnbanRequest: (requestId, decision, resolutionText) => this.deps.resolveUnbanRequest(requestId, decision, resolutionText),
       layoutShow: (layoutId) => this.deps.showOverlayLayout(layoutId),
       redeemTest: (rewardId) => this.deps.testRedeem(rewardId),
       actionTrigger: (ruleId) => this.deps.triggerAction(ruleId),

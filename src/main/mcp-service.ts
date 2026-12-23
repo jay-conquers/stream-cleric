@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { McpAuditView, McpGrants, McpOptOut, McpPublicState } from "../shared/mcp";
+import type { McpAuditView, McpAllow, McpGrants, McpOptOut, McpPublicState } from "../shared/mcp";
 import type { AskBoard } from "./ask-board";
 import type { Logger } from "./logger";
 import { McpAudit } from "./mcp-audit";
@@ -89,6 +89,10 @@ export class McpService {
 
   setExpiry(id: string, expiresAt: number | null): Promise<McpPublicState> {
     return this.store.setExpiry(id, expiresAt);
+  }
+
+  setAllow(id: string, patch: Partial<McpAllow>): Promise<McpPublicState> {
+    return this.store.setAllow(id, patch);
   }
 
   auditRecent(): McpAuditView[] {

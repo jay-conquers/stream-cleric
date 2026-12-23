@@ -8,7 +8,7 @@ import type { McpAskReplyCall, McpCall } from "./mcp-policy";
 
 /** The sentence under Act without asking. Ordinary language, not a legal paragraph. It names every kind of call that can run without a dialog. */
 export const MCP_ACT_WARNING =
-  "This assistant can post in chat, speak aloud in your voice or your saved personas' voices, change the overlay, ban, time out, delete, turn Shield Mode on or off, start or end polls, run saved actions with webhook steps, create, edit, or delete action rules, turn actions on or off, create or edit bot commands and timers, or delete a chat hook, create or edit redeems, test redeems or saved chat hooks, edit the stream title, category, and tags, answer Ask questions aloud, all without a confirmation in Stream Cleric. Leave this off unless you trust this assistant with the channel.";
+  "It can post in chat, speak aloud in your voice or saved personas' voices, change the overlay, ban, time out, delete, toggle Shield Mode, start or end polls, run saved actions with webhook steps (new addresses only when allowed for this token in Settings), create, edit, or delete action rules, turn actions on or off, create or edit bot commands and timers, delete a chat hook, create or edit redeems, test redeems or saved chat hooks, edit the stream title, category, and tags, answer Ask questions aloud, without a confirmation. Leave this off unless you trust this assistant with the channel.";
 
 /**
  * The guarded categories, in the order Settings shows them.
@@ -85,6 +85,18 @@ export type McpGrants = { [Flag in McpCategoryKey | "ask"]: boolean };
 /** Act without asking, and one "Don't ask for this" opt-out per guarded category. */
 export type McpOptOut = { [Flag in McpCategoryKey | "actWithoutAsking"]: boolean };
 
+/**
+ * The two per-token allowances Settings writes. They are not grants and not
+ * opt-outs: no tool takes either as an argument, and no tool can read or
+ * change them. Absent on the record means off.
+ */
+export interface McpAllow {
+  /** Skip the confirmation for chat_send_self only. The message still posts as the streamer. */
+  allowChatAsSelf: boolean;
+  /** Let action steps name a web address that is not already saved. Files stay reuse-only. */
+  allowNewWebhooks: boolean;
+}
+
 export interface McpTokenRecord {
   id: string;
   label: string;
@@ -105,6 +117,18 @@ export interface McpTokenRecord {
    * field existed loads: a token with no expiry never expires.
    */
   expiresAt?: number;
+  /**
+   * Skip the chat_send_self confirmation for this token. Absent means off,
+   * which is also how a row written before this field existed loads. Only
+   * Settings writes it; no MCP call carries it.
+   */
+  allowChatAsSelf?: boolean;
+  /**
+   * Let action steps use a new webhook address. Absent means off, which is
+   * also how a row written before this field existed loads. Only Settings
+   * writes it; no MCP call carries it.
+   */
+  allowNewWebhooks?: boolean;
 }
 
 export interface McpFile {
@@ -155,6 +179,10 @@ export interface McpPublicToken {
   lastUsedAt: number | null;
   /** When this token stops working, in ms. null until the person sets one in Settings. */
   expiresAt: number | null;
+  /** Whether chat_send_self may skip its confirmation for this token. Off unless Settings turned it on. */
+  allowChatAsSelf: boolean;
+  /** Whether action steps may use a new webhook address. Off unless Settings turned it on. */
+  allowNewWebhooks: boolean;
 }
 
 export interface McpPublicState {
@@ -224,6 +252,8 @@ export function publishMcpState(file: McpFile): McpPublicState {
       optOut: { ...token.optOut },
       lastUsedAt: token.lastUsedAt ?? null,
       expiresAt: token.expiresAt ?? null,
+      allowChatAsSelf: token.allowChatAsSelf === true,
+      allowNewWebhooks: token.allowNewWebhooks === true,
     })),
   };
 }
@@ -254,6 +284,8 @@ export function nextMcpOptOut(current: McpOptOut, patch: Partial<McpOptOut>): Mc
 const GRANT_KEYS: readonly (keyof McpGrants)[] = [...MCP_CATEGORIES.map(({ key }) => key), "ask"];
 /** Every key an opt-out patch may carry: Act without asking, then one per category. */
 const OPT_OUT_KEYS: readonly (keyof McpOptOut)[] = ["actWithoutAsking", ...MCP_CATEGORIES.map(({ key }) => key)];
+/** Every key an allowance patch may carry. Settings is the only writer. */
+const ALLOW_KEYS: readonly (keyof McpAllow)[] = ["allowChatAsSelf", "allowNewWebhooks"];
 
 /** Category grants and the Ask grant. Ask does not turn the others on. */
 export function mcpGrantPatch(input: unknown): Partial<McpGrants> {
@@ -263,6 +295,15 @@ export function mcpGrantPatch(input: unknown): Partial<McpGrants> {
 /** Opt-out flags the Settings screen can change. */
 export function mcpOptOutPatch(input: unknown): Partial<McpOptOut> {
   return boolPatch(input, OPT_OUT_KEYS);
+}
+
+/**
+ * The two allowances the Settings screen can change. Only literal booleans
+ * are taken, so a malformed patch leaves the field as it was. This is the one
+ * validator those fields move through; no tool or planner calls it.
+ */
+export function mcpAllowPatch(input: unknown): Partial<McpAllow> {
+  return boolPatch(input, ALLOW_KEYS);
 }
 
 /** The entries that match every set filter. A row type with extra fields keeps them. */

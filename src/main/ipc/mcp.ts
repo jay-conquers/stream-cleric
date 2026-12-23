@@ -33,6 +33,10 @@ export function registerMcpIpc(deps: WindowIpc): void {
     }
     return runtime.mcpSetExpiry(id, expiresAt);
   });
+  on("app:mcp-allow", (id, patch) => {
+    if (typeof id !== "string" || !id.trim()) throw new Error("That token is already revoked.");
+    return runtime.mcpSetAllow(id, patch);
+  });
   on("app:mcp-audit", () => runtime.mcpAudit());
   on("app:mcp-audit-clear", () => runtime.mcpAuditClear());
   on("app:mcp-audit-export", async () => {

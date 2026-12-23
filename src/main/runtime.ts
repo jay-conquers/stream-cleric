@@ -13,7 +13,7 @@ import { overlayEndpoint } from "../shared/overlay-address";
 import { flushDurableWrites } from "../shared/durable-write";
 import path from "node:path";
 import type { SoundTimerInput, SoundTimersSnapshot } from "../shared/sound-timers";
-import { mcpGrantPatch, mcpOptOutPatch, type McpAuditView, type McpGrants, type McpOptOut, type McpPublicState } from "../shared/mcp";
+import { mcpAllowPatch, mcpGrantPatch, mcpOptOutPatch, type McpAuditView, type McpGrants, type McpOptOut, type McpPublicState } from "../shared/mcp";
 import { AssistantDesk } from "./assistant-desk";
 import { McpService } from "./mcp-service";
 import { mcpShimScript } from "./mcp-shim";
@@ -73,6 +73,15 @@ export class Runtime extends RuntimeBot {
     alertSkip: () => this.skipAlert(),
     alertClear: () => this.clearAlerts(),
     postBotChat: (text, platforms) => this.postBotChat(text, platforms),
+    sendChatAsSelf: (text, platforms) => this.sendChat(text, {
+      twitch: platforms.includes("twitch"),
+      youtube: platforms.includes("youtube"),
+      kick: platforms.includes("kick"),
+    }),
+    unbanRequests: () => this.snapshot().unbanRequests,
+    resolveUnbanRequest: (requestId, decision, resolutionText) => this.resolveUnbanRequest(requestId, decision, resolutionText),
+    pinTwitchMessage: (messageId, durationSeconds) => this.pinTwitchMessage(messageId, durationSeconds),
+    unpinTwitchMessage: (messageId) => this.unpinTwitchMessage(messageId),
     showOverlayLayout: (layoutId) => this.showOverlayLayout(layoutId),
     testRedeem: (rewardId) => this.testRedeem(rewardId),
     triggerAction: (ruleId) => this.triggerAction(ruleId),
@@ -552,6 +561,10 @@ export class Runtime extends RuntimeBot {
 
   mcpSetExpiry(id: string, expiresAt: number | null): Promise<McpPublicState> {
     return this.mcp().setExpiry(id, expiresAt);
+  }
+
+  mcpSetAllow(id: string, patch: unknown): Promise<McpPublicState> {
+    return this.mcp().setAllow(id, mcpAllowPatch(patch));
   }
 
   mcpAudit(): McpAuditView[] {
