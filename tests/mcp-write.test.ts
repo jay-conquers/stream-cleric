@@ -565,7 +565,7 @@ describe("confirm clock from presentation", () => {
   }
 
   it("gives a call that waited behind another dialog its whole window once that dialog is its own", async () => {
-    const confirmMs = 1_000;
+    const confirmMs = 3_000;
     const run = await queuedPair(confirmMs);
 
     // The first dialog is answered after four fifths of a window has gone by since the second call arrived, well inside the first dialog's own window.
@@ -581,8 +581,8 @@ describe("confirm clock from presentation", () => {
     // The second call had waited most of a window by the time its dialog was shown.
     expect((run.shown[1] ?? 0) - (run.arrived[1] ?? 0)).toBeGreaterThan(confirmMs * 0.5);
 
-    // Three fifths of a window after it was shown, it is still waiting. A clock that ran from its arrival would have run out a fifth of a window ago.
-    await sleep(confirmMs * 0.6);
+    // Half a window after it was shown, it is still waiting. A clock that ran from its arrival would have run out three tenths of a window ago.
+    await sleep(confirmMs * 0.5);
     expect(run.secondSettled()).toBe(false);
     expect(run.aborts()).toBe(0);
     expect(run.chatSend).toHaveBeenCalledTimes(1);
@@ -598,13 +598,13 @@ describe("confirm clock from presentation", () => {
   });
 
   it("records the answer a queued call gets after a clock from its arrival would have run out", async () => {
-    const confirmMs = 1_000;
+    const confirmMs = 3_000;
     const run = await queuedPair(confirmMs);
     await sleep(confirmMs * 0.8);
     run.answer(1, "deny");
     expect(toolText((await run.first).body)).toBe("denied");
     await vi.waitFor(() => expect(run.shown).toHaveLength(2), { interval: 5 });
-    await sleep(confirmMs * 0.6);
+    await sleep(confirmMs * 0.5);
     // Nothing timed this call out while it waited: its dialog is still open, and only the answer closes it.
     expect(run.aborts()).toBe(0);
     run.answer(2, "deny");
@@ -619,7 +619,7 @@ describe("confirm clock from presentation", () => {
   });
 
   it("gives a call that waited behind two dialogs its whole window once it is the one being shown", async () => {
-    const confirmMs = 1_000;
+    const confirmMs = 3_000;
     const chatSend = vi.fn(async () => ({ results: [{ platform: "twitch", posted: true, reason: "" }] }));
     const deskConfirmer = deskLikeConfirmer();
     const started = await start({ read: desk({ chatSend }), confirm: deskConfirmer.confirm, confirmMs });
@@ -645,8 +645,8 @@ describe("confirm clock from presentation", () => {
     // The third call is shown only now, after waiting more than a whole window. A clock from its arrival would have run out while it was still behind the second dialog.
     expect((deskConfirmer.shown[2] ?? 0) - (deskConfirmer.arrived[2] ?? 0)).toBeGreaterThan(confirmMs);
 
-    // Three fifths of a window after it was shown, it is still waiting on its own dialog, and nobody has given the call up.
-    await sleep(confirmMs * 0.6);
+    // Half a window after it was shown, it is still waiting on its own dialog, and nobody has given the call up.
+    await sleep(confirmMs * 0.5);
     expect(thirdSettled).toBe(false);
     expect(deskConfirmer.aborts()).toBe(0);
     expect(chatSend).toHaveBeenCalledTimes(2);
