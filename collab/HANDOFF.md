@@ -12,6 +12,14 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 1 batch 5: tts_speak + tts_pause/tts_resume (#498, PR #519 merged)
+
+- **PR #519 merged (8735d08).** Phase 1 batch 5 (umbrella #493). Issue #498 closed by the PR.
+- **What shipped:** tts_speak (live) — desk seam to Runtime.ttsInject with the Speech page manual-test payload shape; text trimmed, 500-char cap (the inject client + chat_send caps), refused with a URL or a path anywhere in the line, secret-shaped refused, then scrubbed before acceptance so the accepted call, the confirm sentence, the audit record, and the inject seam all carry the same line. Optional saved voice/persona name: shape-checked in the planner, resolved at the desk against the TTS panel saved list, and checked BEFORE the confirm dialog (an unknown name is answered + audited as an error, no dialog; the error may list the saved names — the users own data). A refusal from the speech path itself surfaces as the calls error. tts_pause/tts_resume (local) — desk seam to Runtime.ttsCommand. MCP_ACT_WARNING gained the voice case in this PR, as the batch 2 duty requires of the PR that creates the capability. Design doc catalog + Decision 6 + audit fire-and-forget list updated.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, $0.1384 session figure. Coordinator line-audited the diff against #498 before merge.
+- **Gates (coordinator, tree merged with main):** typecheck x2 clean; lint 0 errors / 135 warnings; suite 2,488/2,490 (widget-registry macOS flake + rvc-runtime download flake, 28/28 isolated — both waived). PR CI all-green.
+- **Next:** batch 6 (#499 polls suite) in the same wave clone.
+
 ## 2026-12-23 — Muse — MCP Phase 1 batch 4: shield_set (#497, PR #516 merged)
 
 - **PR #516 merged (baa6156).** Phase 1 batch 4 (umbrella #493). Issue #497 closed by the PR.
