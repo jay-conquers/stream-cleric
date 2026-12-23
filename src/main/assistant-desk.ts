@@ -40,6 +40,16 @@ export interface AssistantDeskDeps {
   soundTimers: () => readonly unknown[];
   ttsPanel: () => Promise<unknown>;
   botState: () => Promise<unknown>;
+  /** The bot link placement the Accounts page reads. The address and token stay in the main process. */
+  botLink: () => unknown;
+  /** The same entry `app:bot-save-command` reaches. */
+  saveCommand: (input: unknown) => Promise<unknown>;
+  /** The same entry `app:bot-save-timer` reaches. */
+  saveTimer: (input: unknown) => Promise<unknown>;
+  /** The same entry `app:bot-delete-hook` reaches. */
+  deleteHook: (id: string) => Promise<unknown>;
+  /** The same entry `app:bot-test-hook` reaches. */
+  testHook: (id: string) => Promise<unknown>;
   /** The poll screen the Polls page reads, through the same service. */
   polls: () => unknown;
   pollsStart: (draft: PollDraft) => Promise<unknown>;
@@ -103,6 +113,7 @@ export class AssistantDesk {
       soundTimers: () => this.deps.soundTimers(),
       tts: () => this.deps.chat() ? this.deps.ttsPanel() : { mode: "builtin", paused: false, queueLength: 0 },
       bot: () => this.deps.botState(),
+      botLink: () => this.deps.botLink(),
       polls: () => this.deps.polls(),
       audit: () => [],
       soundTimerTest: (id) => this.deps.soundTimerTest(id),
@@ -154,6 +165,10 @@ export class AssistantDesk {
       },
       commandDelete: (id) => this.deps.deleteCommand(id),
       timerDelete: (id) => this.deps.deleteTimer(id),
+      saveCommand: (input) => this.deps.saveCommand(input),
+      saveTimer: (input) => this.deps.saveTimer(input),
+      deleteHook: (id) => this.deps.deleteHook(id),
+      testHook: (id) => this.deps.testHook(id),
       actionsSave: (rules) => this.deps.actionsSave(rules),
       actionsSetEnabled: (enabled) => this.deps.actionsSetEnabled(enabled),
       actionsPanic: () => this.deps.actionsPanic(),

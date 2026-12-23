@@ -273,7 +273,9 @@ describe("mcp category flags", () => {
       "webhook steps",
       "create, edit, or delete action rules",
       "turn actions on or off",
-      "test redeems",
+      "create or edit bot commands and timers",
+      "delete a chat hook",
+      "test redeems or saved chat hooks",
       "edit the stream title",
       "category",
       "tags",
@@ -282,9 +284,9 @@ describe("mcp category flags", () => {
       "without a confirmation",
     ];
     for (const phrase of named) expect(MCP_ACT_WARNING, phrase).toContain(phrase);
-    // One paragraph, in the plain register it had, and no longer than about twice what it was (207 characters, extended for the actions authoring tools).
+    // One paragraph, in the plain register it had, and no longer than about twice what it was (207 characters, extended for the actions authoring and bot config tools).
     expect(MCP_ACT_WARNING).not.toContain("\n");
-    expect(MCP_ACT_WARNING.length).toBeLessThanOrEqual(500);
+    expect(MCP_ACT_WARNING.length).toBeLessThanOrEqual(600);
     expect(MCP_ACT_WARNING).not.toMatch(/\b(?:shall|hereby|liable|liability|warrant(?:y|s)?)\b/i);
     expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant with the channel.")).toBe(true);
   });
@@ -776,6 +778,8 @@ describe("mcp route", () => {
       "sound_timers_list",
       "tts_status",
       "bot_state_read",
+      "hooks_list",
+      "bot_link_read",
       "polls_state",
       "audit_recent",
     ]));

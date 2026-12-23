@@ -25,6 +25,11 @@ function harness(patch: Partial<AssistantDeskDeps> = {}) {
     soundTimers: () => [],
     ttsPanel: async () => ({ mode: "builtin", paused: true, queueLength: 2 }),
     botState: async () => ({ connected: false }),
+    botLink: () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
+    saveCommand: async (input) => input,
+    saveTimer: async (input) => input,
+    deleteHook: async () => undefined,
+    testHook: async () => ({ ok: true, status: 200, ms: 1, detail: "ok" }),
     polls: () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
     pollsStart: async (draft) => draft,
     pollsEnd: async () => ({ ok: true }),
@@ -325,5 +330,28 @@ describe("assistant desk", () => {
     const desk = harness({ chat: () => chat });
     await expect(desk.highlightsMarker!()).resolves.toEqual({ recording: false, startedAt: null });
     expect(recorder.isRecording()).toBe(false);
+  });
+
+  it("forwards the bot config writes and the bot link read through the desk", async () => {
+    const saveCommand = vi.fn(async (input: unknown) => input);
+    const saveTimer = vi.fn(async (input: unknown) => input);
+    const deleteHook = vi.fn(async (id: string) => id);
+    const testHook = vi.fn(async (id: string) => ({ ok: true, status: 200, ms: 3, detail: id }));
+    const desk = harness({
+      botLink: () => ({ mode: "server", serverUrl: "https://bots.example", tokenSet: true }),
+      saveCommand,
+      saveTimer,
+      deleteHook,
+      testHook,
+    });
+    expect(desk.botLink!()).toEqual({ mode: "server", serverUrl: "https://bots.example", tokenSet: true });
+    await desk.saveCommand!({ name: "hi" });
+    await desk.saveTimer!({ name: "Soon" });
+    await desk.deleteHook!("hook-1");
+    await desk.testHook!("hook-1");
+    expect(saveCommand).toHaveBeenCalledWith({ name: "hi" });
+    expect(saveTimer).toHaveBeenCalledWith({ name: "Soon" });
+    expect(deleteHook).toHaveBeenCalledWith("hook-1");
+    expect(testHook).toHaveBeenCalledWith("hook-1");
   });
 });

@@ -19,6 +19,7 @@ import {
   type ChatPlatform,
 } from "./actions-form";
 import type { McpCategoryKey, McpGrants, McpOptOut } from "./mcp";
+import type { PlatformTarget, TimerMode, UserLevel } from "./bot-model";
 import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, MCP_CATEGORY_QUERY_MAX, READ_TOOL_NAMES } from "./mcp-tools";
 import { TIMEOUT_LIMIT_SECONDS } from "./moderation";
 import { POLL_GRAPH_LABELS, POLL_GRAPH_STYLES, type PollGraphStyle } from "./poll-graph";
@@ -95,6 +96,11 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   timer_delete: "deletes",
   actions_delete: "deletes",
   actions_save: "botconfig",
+  command_save: "botconfig",
+  command_set_enabled: "botconfig",
+  timer_save: "botconfig",
+  timer_set_enabled: "botconfig",
+  hook_delete: "deletes",
   polls_graph_style: "settings",
 };
 
@@ -168,6 +174,12 @@ export type McpCall =
   | { tool: "timer_delete"; id: string }
   | { tool: "actions_delete"; id: string }
   | McpActionSaveCall
+  | McpCommandSaveCall
+  | McpTimerSaveCall
+  | { tool: "command_set_enabled"; name: string; enabled: boolean }
+  | { tool: "timer_set_enabled"; name: string; enabled: boolean }
+  | { tool: "hook_test"; id: string }
+  | { tool: "hook_delete"; id: string }
   | { tool: "polls_start"; draft: PollDraft }
   | { tool: "polls_end" }
   | { tool: "polls_cancel" }
@@ -175,6 +187,44 @@ export type McpCall =
   | { tool: "polls_announce"; on: boolean }
   | { tool: "polls_graph_show"; on: boolean }
   | { tool: "polls_graph_style"; style: PollGraphStyle };
+
+/**
+ * One command_save call. Only the fields the caller provided are present, so
+ * the server applies exactly those to an existing command. `name` is the key
+ * and is always present. The server decides create versus edit from the saved
+ * list, because the read surface and the service both key commands by name.
+ */
+export interface McpCommandSaveCall {
+  tool: "command_save";
+  name: string;
+  response?: string;
+  enabled?: boolean;
+  cooldownSec?: number;
+  userCooldownSec?: number;
+  level?: UserLevel;
+  aliases?: string[];
+  keywords?: string[];
+  platforms?: PlatformTarget;
+}
+
+/**
+ * One timer_save call, with the same partial-merge discipline. The chat
+ * engine's schedule fields (messageIndex, message, linesSince, lastFiredAt,
+ * and the offline counters) are never part of a call: the server starts from
+ * the saved row, as the bot's own save entry expects.
+ */
+export interface McpTimerSaveCall {
+  tool: "timer_save";
+  name: string;
+  messages?: string[];
+  enabled?: boolean;
+  mode?: TimerMode;
+  intervalSec?: number;
+  offlineIntervalSec?: number;
+  minChatLines?: number;
+  offlineMinChatLines?: number;
+  platforms?: PlatformTarget;
+}
 
 /**
  * A category search as category_search accepts it. It is a read, so it is not
@@ -276,6 +326,10 @@ export function planMcpCall(name: string, args: unknown): { ok: true; call: McpC
   // array, so it plans before the flat refused-key screen. Its own planner is
   // strict at every level.
   if (name === "actions_save") return planActionsSave(row);
+  // The bot's saves carry reply text and timer lines. They refuse a URL or a
+  // path inside that text, which the flat screen only checks at the top level.
+  if (name === "command_save") return planCommandSave(row);
+  if (name === "timer_save") return planTimerSave(row);
   if (hasRefusedKey(row, name)) return { ok: false, refused: true, message: "That call is refused." };
   return planKnown(name, row);
 }
@@ -318,6 +372,13 @@ export interface McpConfirmDetail {
   name?: string;
   steps?: readonly string[];
   snippet?: string;
+  /**
+   * For a bot save: true when the server's own read found no saved row with
+   * that key and the call would create one, false when it would change the
+   * saved row. Undefined when the desk could not say; the sentence then reads
+   * as a create.
+   */
+  created?: boolean;
 }
 
 /**
@@ -384,6 +445,30 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return call.enabled
         ? `${who} wants to turn actions on.`
         : `${who} wants to turn actions off.`;
+    case "command_save": {
+      const name = scrubPublicText(detail?.name ?? call.name, 80) || "a command";
+      return detail?.created === false
+        ? `${who} wants to save changes to bot command "${name}".`
+        : `${who} wants to create bot command "${name}".`;
+    }
+    case "command_set_enabled":
+      return call.enabled
+        ? `${who} wants to turn the command "${displayOrId(detail?.name, call.name)}" on.`
+        : `${who} wants to turn the command "${displayOrId(detail?.name, call.name)}" off.`;
+    case "timer_save": {
+      const name = scrubPublicText(detail?.name ?? call.name, 80) || "a timer";
+      return detail?.created === false
+        ? `${who} wants to save changes to bot timer "${name}".`
+        : `${who} wants to create bot timer "${name}".`;
+    }
+    case "timer_set_enabled":
+      return call.enabled
+        ? `${who} wants to turn the timer "${displayOrId(detail?.name, call.name)}" on.`
+        : `${who} wants to turn the timer "${displayOrId(detail?.name, call.name)}" off.`;
+    case "hook_test":
+      return `${who} wants to test the hook "${displayOrId(detail?.name, call.id)}".`;
+    case "hook_delete":
+      return `${who} wants to delete the hook "${displayOrId(detail?.name, call.id)}". This cannot be undone.`;
     case "actions_panic":
       return `${who} wants to stop all actions and turn them off.`;
     case "moderate_delete":
@@ -515,6 +600,8 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "redeem_test") return idCall("redeem_test", row, "rewardId", "That redeem is not in the app.");
   if (name === "action_trigger") return idCall("action_trigger", row, "ruleId", "That action is not saved.");
   if (name === "actions_set_enabled") return planActionToggle(row);
+  if (name === "command_set_enabled") return planBotToggle("command_set_enabled", row, actionCommand);
+  if (name === "timer_set_enabled") return planBotToggle("timer_set_enabled", row, botTimerName);
   if (name === "moderate_delete" || name === "moderate_ban" || name === "moderate_unban") return planModerate(name, row);
   if (name === "moderate_timeout") return planTimeout(row);
   if (name === "shield_set") return planShield(row);
@@ -523,6 +610,8 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "command_delete") return idCall("command_delete", row, "id", "That command is not saved.");
   if (name === "timer_delete") return idCall("timer_delete", row, "id", "That timer is not saved.");
   if (name === "actions_delete") return idCall("actions_delete", row, "id", "That action is not saved.");
+  if (name === "hook_test") return idCall("hook_test", row, "id", "That hook is not saved.");
+  if (name === "hook_delete") return idCall("hook_delete", row, "id", "That hook is not saved.");
   if (name === "polls_start") return planPollStart(row);
   if (name === "polls_rerun") return idCall("polls_rerun", row, "id", "That poll is not in the recent list.");
   if (name === "polls_announce" || name === "polls_graph_show") return planPollToggle(name, row);
@@ -531,7 +620,7 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
 }
 
 function idCall(
-  tool: "sound_timer_test" | "layout_show" | "redeem_test" | "action_trigger" | "redeem_delete" | "command_delete" | "timer_delete" | "actions_delete" | "polls_rerun",
+  tool: "sound_timer_test" | "layout_show" | "redeem_test" | "action_trigger" | "redeem_delete" | "command_delete" | "timer_delete" | "actions_delete" | "hook_test" | "hook_delete" | "polls_rerun",
   row: Record<string, unknown>,
   key: string,
   missing: string,
@@ -1019,6 +1108,293 @@ function planActionStep(
   const placeholder = unknownActionPlaceholder(text.text);
   if (placeholder) return incompleteAction(placeholder);
   return { ok: true, step: { id: stepId, type: "tts", text: text.text } };
+}
+
+/**
+ * The bot's own bounds, read from the normalizers this layer mirrors
+ * (packages/bot/src/config.ts). The normalizer is the authority; a number
+ * here that disagrees with it is a bug.
+ */
+/** normalizeCommand keeps 450 characters of a reply. */
+const BOT_RESPONSE_MAX = 450;
+/** normalizeCommand clamps both cooldowns to 0–86,400 seconds; the defaults are 5 and 15. */
+const BOT_COOLDOWN_MAX = 86_400;
+/**
+ * normalizeKeywords keeps at most 20 phrases of up to 80 characters. A
+ * phrase is lower-cased, its runs of whitespace become one space, it needs at
+ * least two characters including a letter or a number, and it may only use
+ * letters, numbers, spaces, apostrophes, hyphens, and underscores.
+ */
+const BOT_KEYWORDS_MAX = 20;
+const BOT_KEYWORD_MAX = 80;
+/** normalizeTimer trims a name and keeps 40 characters. Spaces are allowed; case is kept. */
+const BOT_TIMER_NAME_MAX = 40;
+/** timerMessagesFrom keeps at most 30 lines of up to 450 characters each. */
+const BOT_TIMER_MESSAGES_MAX = 30;
+const BOT_TIMER_LINE_MAX = 450;
+/** normalizeTimer clamps an interval to 15–86,400 seconds (default 600) and chat lines to 0–500 (default 5). */
+const BOT_TIMER_INTERVAL_MIN = 15;
+const BOT_TIMER_INTERVAL_MAX = 86_400;
+const BOT_TIMER_LINES_MAX = 500;
+
+const BOT_LEVELS: readonly UserLevel[] = ["everyone", "sub", "vip", "mod", "broadcaster"];
+const BOT_TIMER_MODES: readonly TimerMode[] = ["live", "offline", "both"];
+/** The platform targets the bot's normalizePlatformTarget accepts. */
+const BOT_PLATFORMS: readonly PlatformTarget[] = ["twitch", "youtube", "kick", "all", "twitch+youtube", "twitch+kick", "youtube+kick"];
+
+/** The keys command_save accepts. Anything else is refused, the way the other guarded planners are strict. */
+const COMMAND_SAVE_KEYS = [
+  "name",
+  "response",
+  "enabled",
+  "cooldownSec",
+  "userCooldownSec",
+  "level",
+  "aliases",
+  "keywords",
+  "platforms",
+] as const;
+
+/** The keys timer_save accepts. The runtime schedule fields are deliberately absent, so a caller cannot send them. */
+const TIMER_SAVE_KEYS = [
+  "name",
+  "messages",
+  "enabled",
+  "mode",
+  "intervalSec",
+  "offlineIntervalSec",
+  "minChatLines",
+  "offlineMinChatLines",
+  "platforms",
+] as const;
+
+/**
+ * One bot command to create or edit. Shape only: the planner never reads the
+ * saved commands, and the server decides create versus edit by the name.
+ * `response` is required to create and optional to edit, so the planner leaves
+ * its absence for the server to judge.
+ */
+function planCommandSave(row: Record<string, unknown>): ActionPlan {
+  for (const key of Object.keys(row)) {
+    if (!(COMMAND_SAVE_KEYS as readonly string[]).includes(key)) return refusedAction();
+  }
+  const name = actionCommand(row.name);
+  if (name === "refused") return refusedAction();
+  if (!name) return incompleteAction("Every command needs a name.");
+  const fields: Partial<McpCommandSaveCall> = {};
+  if (row.response !== undefined) {
+    const parsed = botReplyText(row.response);
+    if (!parsed.ok) return parsed;
+    fields.response = parsed.text;
+  }
+  if (row.enabled !== undefined) {
+    if (typeof row.enabled !== "boolean") return refusedAction();
+    fields.enabled = row.enabled;
+  }
+  for (const key of ["cooldownSec", "userCooldownSec"] as const) {
+    if (row[key] === undefined) continue;
+    const parsed = botWholeNumber(row[key], 0, BOT_COOLDOWN_MAX, "Enter a cooldown from 0 to 86,400 seconds.");
+    if (!parsed.ok) return parsed;
+    fields[key] = parsed.value;
+  }
+  if (row.level !== undefined) {
+    if (typeof row.level !== "string" || !(BOT_LEVELS as readonly string[]).includes(row.level)) {
+      return incompleteAction("Choose a level: everyone, sub, vip, mod, or broadcaster.");
+    }
+    fields.level = row.level as UserLevel;
+  }
+  if (row.aliases !== undefined) {
+    const parsed = botAliases(row.aliases);
+    if (!parsed.ok) return parsed;
+    // The loader drops an alias that repeats the command name.
+    fields.aliases = parsed.values.filter((alias) => alias !== name);
+  }
+  if (row.keywords !== undefined) {
+    const parsed = botKeywords(row.keywords);
+    if (!parsed.ok) return parsed;
+    fields.keywords = parsed.values;
+  }
+  if (row.platforms !== undefined) {
+    const parsed = botPlatform(row.platforms);
+    if (!parsed.ok) return parsed;
+    fields.platforms = parsed.value;
+  }
+  return { ok: true, call: { tool: "command_save", name, ...fields } };
+}
+
+/**
+ * One bot timer to create or edit, with the same partial-merge discipline.
+ * The schedule fields are not accepted keys at all, and the server starts an
+ * edit from the saved row so they survive.
+ */
+function planTimerSave(row: Record<string, unknown>): ActionPlan {
+  for (const key of Object.keys(row)) {
+    if (!(TIMER_SAVE_KEYS as readonly string[]).includes(key)) return refusedAction();
+  }
+  const name = botTimerName(row.name);
+  if (name === "refused") return refusedAction();
+  if (!name) return incompleteAction("Every timer needs a name.");
+  const fields: Partial<McpTimerSaveCall> = {};
+  if (row.messages !== undefined) {
+    const parsed = botTimerMessages(row.messages);
+    if (!parsed.ok) return parsed;
+    fields.messages = parsed.values;
+  }
+  if (row.enabled !== undefined) {
+    if (typeof row.enabled !== "boolean") return refusedAction();
+    fields.enabled = row.enabled;
+  }
+  if (row.mode !== undefined) {
+    if (typeof row.mode !== "string" || !(BOT_TIMER_MODES as readonly string[]).includes(row.mode)) {
+      return incompleteAction("Choose a timer mode: live, offline, or both.");
+    }
+    fields.mode = row.mode as TimerMode;
+  }
+  for (const key of ["intervalSec", "offlineIntervalSec"] as const) {
+    if (row[key] === undefined) continue;
+    const parsed = botWholeNumber(row[key], BOT_TIMER_INTERVAL_MIN, BOT_TIMER_INTERVAL_MAX, "Enter an interval from 15 to 86,400 seconds.");
+    if (!parsed.ok) return parsed;
+    fields[key] = parsed.value;
+  }
+  for (const key of ["minChatLines", "offlineMinChatLines"] as const) {
+    if (row[key] === undefined) continue;
+    const parsed = botWholeNumber(row[key], 0, BOT_TIMER_LINES_MAX, "Enter a chat-line count from 0 to 500.");
+    if (!parsed.ok) return parsed;
+    fields[key] = parsed.value;
+  }
+  if (row.platforms !== undefined) {
+    const parsed = botPlatform(row.platforms);
+    if (!parsed.ok) return parsed;
+    fields.platforms = parsed.value;
+  }
+  return { ok: true, call: { tool: "timer_save", name, ...fields } };
+}
+
+/** A command or timer on/off switch: exactly the key and one boolean, never a guessed state. */
+function planBotToggle(
+  tool: "command_set_enabled" | "timer_set_enabled",
+  row: Record<string, unknown>,
+  parseName: (value: unknown) => string,
+): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "name" && key !== "enabled");
+  if (extra.length > 0) return refusedAction();
+  const name = parseName(row.name);
+  if (name === "refused") return refusedAction();
+  if (!name) return incompleteAction(tool === "command_set_enabled" ? "Every command needs a name." : "Every timer needs a name.");
+  if (typeof row.enabled !== "boolean") return refusedAction();
+  if (tool === "command_set_enabled") {
+    return { ok: true, call: { tool: "command_set_enabled", name, enabled: row.enabled } };
+  }
+  return { ok: true, call: { tool: "timer_set_enabled", name, enabled: row.enabled } };
+}
+
+/**
+ * A timer name under the rule normalizeTimer itself applies: trimmed, one to
+ * 40 characters, spaces and any other printable characters allowed, case
+ * kept. It additionally refuses a URL or a path shape, because a name reaches
+ * the confirm sentence and the audit summary.
+ */
+function botTimerName(value: unknown): string {
+  if (typeof value !== "string") return "refused";
+  const raw = stripControl(value).trim();
+  if (!raw) return "";
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return "refused";
+  if (Array.from(raw).length > BOT_TIMER_NAME_MAX) return "refused";
+  return raw;
+}
+
+/** A command reply: one non-empty line inside the normalizer's cap, with no URL or path anywhere in it. */
+function botReplyText(value: unknown): { ok: true; text: string } | { ok: false; refused: boolean; message: string } {
+  if (typeof value !== "string") return refusedAction();
+  const raw = stripControl(value).trim();
+  if (!raw) return incompleteAction("A command needs a reply.");
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return refusedAction();
+  if (Array.from(raw).length > BOT_RESPONSE_MAX) return incompleteAction(`Keep the reply to ${BOT_RESPONSE_MAX} characters.`);
+  const text = scrubPublicText(raw, BOT_RESPONSE_MAX);
+  return text ? { ok: true, text } : incompleteAction("A command needs a reply.");
+}
+
+/** The timer lines: one to 30 non-empty lines inside the normalizer's caps, with no URL or path in any of them. */
+function botTimerMessages(value: unknown): { ok: true; values: string[] } | { ok: false; refused: boolean; message: string } {
+  if (!Array.isArray(value)) return refusedAction();
+  if (value.length === 0) return incompleteAction("A timer needs at least one message.");
+  if (value.length > BOT_TIMER_MESSAGES_MAX) return incompleteAction(`A timer can have up to ${BOT_TIMER_MESSAGES_MAX} lines.`);
+  const lines: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") return refusedAction();
+    const raw = stripControl(item).trim();
+    if (!raw) return incompleteAction("Fill in every timer line.");
+    if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return refusedAction();
+    if (Array.from(raw).length > BOT_TIMER_LINE_MAX) return incompleteAction(`Keep each timer line to ${BOT_TIMER_LINE_MAX} characters.`);
+    const line = scrubPublicText(raw, BOT_TIMER_LINE_MAX);
+    if (!line) return incompleteAction("Fill in every timer line.");
+    lines.push(line);
+  }
+  return { ok: true, values: lines };
+}
+
+/**
+ * Aliases, each under the command-name rule and deduped. The loader has no
+ * alias-count cap, and this layer adds none. An alias that repeats the command
+ * name is dropped, which is what the loader does too.
+ */
+function botAliases(value: unknown): { ok: true; values: string[] } | { ok: false; refused: boolean; message: string } {
+  if (!Array.isArray(value)) return refusedAction();
+  const names: string[] = [];
+  for (const item of value) {
+    const name = actionCommand(item);
+    if (name === "refused") return refusedAction();
+    if (!name) return incompleteAction("An alias needs a name.");
+    if (!names.includes(name)) names.push(name);
+  }
+  return { ok: true, values: names };
+}
+
+/**
+ * Keywords, checked by the loader's own rule instead of letting it silently
+ * drop an unusable phrase: lower case, one space between words, two to 80
+ * characters including a letter or a number, and only letters, numbers,
+ * spaces, apostrophes, hyphens, and underscores. Deduped, at most 20.
+ */
+function botKeywords(value: unknown): { ok: true; values: string[] } | { ok: false; refused: boolean; message: string } {
+  if (!Array.isArray(value)) return refusedAction();
+  const phrases: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") return refusedAction();
+    const raw = stripControl(item).trim();
+    if (!raw) return incompleteAction("A keyword needs at least two letters or numbers.");
+    if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return refusedAction();
+    const phrase = raw.toLowerCase().replace(/\s+/g, " ");
+    if (Array.from(phrase).length > BOT_KEYWORD_MAX) return incompleteAction(`Keep each keyword to ${BOT_KEYWORD_MAX} characters.`);
+    if (phrase.length < 2 || !/[\p{L}\p{N}]/u.test(phrase)) {
+      return incompleteAction("A keyword needs at least two letters or numbers.");
+    }
+    if (/[^\p{L}\p{N}\s'_-]/u.test(phrase)) {
+      return incompleteAction("A keyword can use letters, numbers, spaces, apostrophes, hyphens, and underscores.");
+    }
+    if (!phrases.includes(phrase)) phrases.push(phrase);
+  }
+  if (phrases.length > BOT_KEYWORDS_MAX) return incompleteAction(`Keep up to ${BOT_KEYWORDS_MAX} keywords.`);
+  return { ok: true, values: phrases };
+}
+
+/** One platform target the bot's own normalizer accepts. Anything else is a real refusal, not a silent fallback to Twitch. */
+function botPlatform(value: unknown): { ok: true; value: PlatformTarget } | { ok: false; refused: boolean; message: string } {
+  if (typeof value !== "string" || !(BOT_PLATFORMS as readonly string[]).includes(value)) {
+    return incompleteAction(`Choose a platform target: ${BOT_PLATFORMS.join(", ")}.`);
+  }
+  return { ok: true, value: value as PlatformTarget };
+}
+
+/** A whole number inside the normalizer's bounds. A numeric string is not accepted: the planner is stricter than the loader. */
+function botWholeNumber(
+  value: unknown,
+  min: number,
+  max: number,
+  message: string,
+): { ok: true; value: number } | { ok: false; refused: boolean; message: string } {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) return incompleteAction(message);
+  return { ok: true, value };
 }
 
 /**

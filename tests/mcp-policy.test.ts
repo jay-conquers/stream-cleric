@@ -567,12 +567,12 @@ describe("mcp call policy", () => {
     expect(MCP_CATEGORIES.map(({ key }) => [key, guardedIn(key)])).toEqual([
       ["moderation", ["moderate_delete", "moderate_timeout", "moderate_ban", "moderate_unban", "shield_set"]],
       ["channel", ["stream_update"]],
-      ["deletes", ["redeem_delete", "command_delete", "timer_delete", "actions_delete"]],
+      ["deletes", ["redeem_delete", "command_delete", "timer_delete", "actions_delete", "hook_delete"]],
       // No tool has shipped in these yet. A tool filed under one of them is covered by the two tests above with no change here.
       ["speech", []],
       ["highlights", []],
       ["overlays", []],
-      ["botconfig", ["actions_save"]],
+      ["botconfig", ["actions_save", "command_save", "command_set_enabled", "timer_save", "timer_set_enabled"]],
       ["settings", ["polls_graph_style"]],
       ["safety", []],
     ]);
@@ -896,5 +896,310 @@ describe("mcp actions authoring policy", () => {
     const panic = planMcpCall("actions_panic", {});
     expect(panic.ok).toBe(true);
     if (panic.ok) expect(confirmSentence("Cursor", panic.call)).toBe("Cursor wants to stop all actions and turn them off.");
+  });
+});
+
+describe("mcp bot config authoring policy", () => {
+  it("plans a command create and an edit, normalizing the name, aliases, and keywords", () => {
+    expect(planMcpCall("command_save", {
+      name: "!Hi",
+      response: "Hello {user}",
+      enabled: false,
+      cooldownSec: 0,
+      userCooldownSec: 86_400,
+      level: "vip",
+      aliases: ["!Hey", "hey", "HI"],
+      keywords: ["Hello  There", "hello there", "GG WP"],
+      platforms: "all",
+    })).toEqual({
+      ok: true,
+      call: {
+        tool: "command_save",
+        name: "hi",
+        response: "Hello {user}",
+        enabled: false,
+        cooldownSec: 0,
+        userCooldownSec: 86_400,
+        level: "vip",
+        aliases: ["hey"],
+        keywords: ["hello there", "gg wp"],
+        platforms: "all",
+      },
+    });
+    // An edit passes only what changed; the absence of a reply is the server's to judge.
+    expect(planMcpCall("command_save", { name: "Hi", response: "New reply" })).toEqual({
+      ok: true,
+      call: { tool: "command_save", name: "hi", response: "New reply" },
+    });
+    expect(planMcpCall("command_save", { name: "hi", enabled: true })).toEqual({
+      ok: true,
+      call: { tool: "command_save", name: "hi", enabled: true },
+    });
+    const tooLong = planMcpCall("command_save", { name: "hi", response: "a".repeat(451) });
+    expect(tooLong.ok).toBe(false);
+    if (!tooLong.ok) {
+      expect(tooLong.refused).toBe(false);
+      expect(tooLong.message).toBe("Keep the reply to 450 characters.");
+    }
+  });
+
+  it("plans a timer create and an edit, keeping the label's case and spaces", () => {
+    expect(planMcpCall("timer_save", {
+      name: "  Back   Soon  ",
+      messages: ["  Back in a moment  ", "Normal service"],
+      enabled: false,
+      mode: "offline",
+      intervalSec: 30,
+      offlineIntervalSec: 15,
+      minChatLines: 0,
+      offlineMinChatLines: 500,
+      platforms: "twitch+kick",
+    })).toEqual({
+      ok: true,
+      call: {
+        tool: "timer_save",
+        name: "Back   Soon",
+        messages: ["Back in a moment", "Normal service"],
+        enabled: false,
+        mode: "offline",
+        intervalSec: 30,
+        offlineIntervalSec: 15,
+        minChatLines: 0,
+        offlineMinChatLines: 500,
+        platforms: "twitch+kick",
+      },
+    });
+    expect(planMcpCall("timer_save", { name: "Back Soon", enabled: true })).toEqual({
+      ok: true,
+      call: { tool: "timer_save", name: "Back Soon", enabled: true },
+    });
+    // A 41-character label is refused rather than cut short behind the caller's back.
+    const longName = planMcpCall("timer_save", { name: "a".repeat(41), messages: ["Hi"] });
+    expect(longName.ok).toBe(false);
+    if (!longName.ok) expect(longName.refused).toBe(true);
+    const blank = planMcpCall("timer_save", { name: "   ", messages: ["Hi"] });
+    expect(blank.ok).toBe(false);
+    if (!blank.ok) expect(blank.refused).toBe(false);
+  });
+
+  it("refuses an unknown key at the top level and every timer runtime field", () => {
+    expect(planMcpCall("command_save", { name: "hi", response: "Hello", extra: true }).ok).toBe(false);
+    expect(planMcpCall("command_save", { name: "hi", response: "Hello", id: "hi" }).ok).toBe(false);
+    expect(planMcpCall("command_save", { name: "hi", response: "Hello", count: 4 }).ok).toBe(false);
+    for (const key of ["messageIndex", "message", "linesSince", "lastFiredAt", "offlineLinesSince", "offlineLastFiredAt"]) {
+      const planned = planMcpCall("timer_save", { name: "Soon", messages: ["Hi"], [key]: 1 });
+      expect(planned.ok, key).toBe(false);
+      if (!planned.ok) expect(planned.refused, key).toBe(true);
+    }
+    for (const [tool, raw] of [
+      ["command_save", { name: "hi", response: "Hello", responseText: "x" }],
+      ["timer_save", { name: "Soon", messages: ["Hi"], id: "soon" }],
+    ] as const) {
+      expect(planMcpCall(tool, raw).ok).toBe(false);
+    }
+  });
+
+  it("refuses a URL or a path in the reply and in every timer line", () => {
+    for (const response of [
+      "see https://evil.example/a",
+      "https://evil.example/a",
+      "look at /tmp/evil.wav",
+      "C:\\evil.wav",
+      "a\\b",
+    ]) {
+      const planned = planMcpCall("command_save", { name: "hi", response });
+      expect(planned.ok, response).toBe(false);
+      if (!planned.ok) expect(planned.refused, response).toBe(true);
+    }
+    for (const line of ["see https://evil.example/a", "/tmp/evil.wav", "a\\b"]) {
+      const planned = planMcpCall("timer_save", { name: "Soon", messages: ["Fine", line] });
+      expect(planned.ok, line).toBe(false);
+      if (!planned.ok) expect(planned.refused, line).toBe(true);
+    }
+    expect(planMcpCall("command_save", { name: "hi", response: "" }).ok).toBe(false);
+    expect(planMcpCall("timer_save", { name: "Soon", messages: [] }).ok).toBe(false);
+    expect(planMcpCall("timer_save", { name: "Soon", messages: ["  "] }).ok).toBe(false);
+    expect(planMcpCall("timer_save", { name: "Soon", messages: Array.from({ length: 31 }, () => "Hi") }).ok).toBe(false);
+    expect(planMcpCall("timer_save", { name: "Soon", messages: ["a".repeat(451)] }).ok).toBe(false);
+  });
+
+  it("refuses a level, mode, or platform member the normalizer would silently replace", () => {
+    for (const level of ["owner", "everyone ", "EVERYONE", 42]) {
+      const planned = planMcpCall("command_save", { name: "hi", response: "Hello", level });
+      expect(planned.ok, String(level)).toBe(false);
+      if (!planned.ok) expect(planned.refused, String(level)).toBe(false);
+    }
+    for (const mode of ["always", "Live", 42]) {
+      const planned = planMcpCall("timer_save", { name: "Soon", messages: ["Hi"], mode });
+      expect(planned.ok, String(mode)).toBe(false);
+    }
+    for (const platforms of ["twitch+rumble", "Twitch", 42]) {
+      const planned = planMcpCall("command_save", { name: "hi", response: "Hello", platforms });
+      expect(planned.ok, String(platforms)).toBe(false);
+    }
+    for (const platforms of ["all", "twitch+youtube", "youtube+kick"]) {
+      const planned = planMcpCall("command_save", { name: "hi", response: "Hello", platforms });
+      expect(planned.ok, platforms).toBe(true);
+    }
+  });
+
+  it("validates aliases and keywords by the bot's own rules", () => {
+    // normalizeCommand has no alias-count cap, so neither does this planner.
+    const aliases = planMcpCall("command_save", { name: "hi", response: "Hello", aliases: Array.from({ length: 21 }, (_, index) => `alias${index}`) });
+    expect(aliases.ok).toBe(true);
+    if (aliases.ok && aliases.call.tool === "command_save") expect(aliases.call.aliases).toHaveLength(21);
+    for (const alias of ["two words", "https://evil.example/a", "/tmp/a", "", 42]) {
+      const planned = planMcpCall("command_save", { name: "hi", response: "Hello", aliases: ["ok", alias] });
+      expect(planned.ok, String(alias)).toBe(false);
+    }
+    expect(planMcpCall("command_save", { name: "hi", response: "Hello", aliases: ["!Hey", "hey", "HI"] })).toEqual({
+      ok: true,
+      call: { tool: "command_save", name: "hi", response: "Hello", aliases: ["hey"] },
+    });
+
+    const many = planMcpCall("command_save", {
+      name: "hi",
+      response: "Hello",
+      keywords: Array.from({ length: 21 }, (_, index) => `k${index}`),
+    });
+    expect(many.ok).toBe(false);
+    if (!many.ok) expect(many.refused).toBe(false);
+    for (const keyword of ["x", "with.dot", "with/slash", "https://evil.example/a", "a".repeat(81), 42]) {
+      const planned = planMcpCall("command_save", { name: "hi", response: "Hello", keywords: ["fine", keyword] });
+      expect(planned.ok, String(keyword)).toBe(false);
+    }
+    expect(planMcpCall("command_save", { name: "hi", response: "Hello", keywords: ["Don't  Stop", "dont-stop", "fine_word"] })).toEqual({
+      ok: true,
+      call: { tool: "command_save", name: "hi", response: "Hello", keywords: ["don't stop", "dont-stop", "fine_word"] },
+    });
+  });
+
+  it("plans both toggles and refuses a missing name, a non-boolean, or an extra key", () => {
+    expect(planMcpCall("command_set_enabled", { name: "Hi", enabled: true })).toEqual({
+      ok: true,
+      call: { tool: "command_set_enabled", name: "hi", enabled: true },
+    });
+    expect(planMcpCall("timer_set_enabled", { name: "Back Soon", enabled: false })).toEqual({
+      ok: true,
+      call: { tool: "timer_set_enabled", name: "Back Soon", enabled: false },
+    });
+    for (const raw of [
+      {},
+      { name: "hi" },
+      { name: "hi", enabled: "true" },
+      { name: "hi", enabled: 1 },
+      { name: "hi", enabled: true, extra: 1 },
+      { name: 42, enabled: true },
+    ]) {
+      expect(planMcpCall("command_set_enabled", raw).ok, JSON.stringify(raw)).toBe(false);
+      expect(planMcpCall("timer_set_enabled", raw).ok, JSON.stringify(raw)).toBe(false);
+    }
+    // A command name cannot hold a space, but a timer label can: that is the normalizer's rule.
+    expect(planMcpCall("command_set_enabled", { name: "two words", enabled: true }).ok).toBe(false);
+    expect(planMcpCall("timer_set_enabled", { name: "two words", enabled: true })).toEqual({
+      ok: true,
+      call: { tool: "timer_set_enabled", name: "two words", enabled: true },
+    });
+    for (const name of ["https://evil.example/a", "a".repeat(41)]) {
+      const planned = planMcpCall("timer_set_enabled", { name, enabled: true });
+      expect(planned.ok, name).toBe(false);
+      if (!planned.ok) expect(planned.refused, name).toBe(true);
+    }
+  });
+
+  it("plans hook_test and hook_delete only with a usable id", () => {
+    expect(planMcpCall("hook_test", { id: "hook-1" })).toEqual({ ok: true, call: { tool: "hook_test", id: "hook-1" } });
+    expect(planMcpCall("hook_delete", { id: "hook-1" })).toEqual({ ok: true, call: { tool: "hook_delete", id: "hook-1" } });
+    for (const tool of ["hook_test", "hook_delete"]) {
+      for (const id of [undefined, "", 42, "https://evil.example/a", "see /tmp/a", "a".repeat(81)]) {
+        const planned = planMcpCall(tool, { id });
+        expect(planned.ok, `${tool} ${String(id)}`).toBe(false);
+      }
+      const extra = planMcpCall(tool, { id: "hook-1", extra: true });
+      expect(extra.ok).toBe(false);
+      if (!extra.ok) expect(extra.refused).toBe(true);
+    }
+  });
+
+  it("files the bot config tools by class and category and reveals each through its grant", () => {
+    expect(rateBucket("command_save")).toBe("guarded");
+    expect(rateBucket("timer_save")).toBe("guarded");
+    expect(rateBucket("command_set_enabled")).toBe("guarded");
+    expect(rateBucket("timer_set_enabled")).toBe("guarded");
+    expect(rateBucket("hook_delete")).toBe("guarded");
+    expect(rateBucket("hook_test")).toBe("live");
+    expect(rateBucket("hooks_list")).toBe("read");
+    expect(rateBucket("bot_link_read")).toBe("read");
+    expect(toolCategory("command_save")).toBe("botconfig");
+    expect(toolCategory("timer_save")).toBe("botconfig");
+    expect(toolCategory("command_set_enabled")).toBe("botconfig");
+    expect(toolCategory("timer_set_enabled")).toBe("botconfig");
+    expect(toolCategory("hook_delete")).toBe("deletes");
+    const off = defaultMcpGrants();
+    expect(visibleToolNames(off)).not.toContain("command_save");
+    expect(visibleToolNames(off)).not.toContain("timer_save");
+    expect(visibleToolNames(off)).not.toContain("hook_delete");
+    expect(visibleToolNames(off)).toEqual(expect.arrayContaining(["hook_test", "hooks_list", "bot_link_read"]));
+    const botconfig = { ...off, botconfig: true };
+    expect(visibleToolNames(botconfig)).toEqual(expect.arrayContaining([
+      "command_save",
+      "command_set_enabled",
+      "timer_save",
+      "timer_set_enabled",
+    ]));
+    expect(visibleToolNames(botconfig)).not.toContain("hook_delete");
+    const deletes = { ...off, deletes: true };
+    expect(visibleToolNames(deletes)).toContain("hook_delete");
+    expect(visibleToolNames(deletes)).not.toContain("command_save");
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), botconfig: true }, "command_save")).toBe(true);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), botconfig: true }, "command_set_enabled")).toBe(true);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), deletes: true }, "hook_delete")).toBe(true);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), botconfig: true }, "hook_delete")).toBe(false);
+    expect(confirmationSkipped(defaultMcpOptOut(), "hook_test")).toBe(false);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), actWithoutAsking: true }, "hook_test")).toBe(true);
+  });
+
+  it("names the command, timer, and hook, and says create versus save changes", () => {
+    const create = planMcpCall("command_save", { name: "Hi", response: "Hello" });
+    expect(create.ok).toBe(true);
+    if (create.ok) {
+      expect(confirmSentence("Cursor", create.call, "", { name: "hi", created: true }))
+        .toBe("Cursor wants to create bot command \"hi\".");
+      expect(confirmSentence("Cursor", create.call, "", { name: "hi", created: false }))
+        .toBe("Cursor wants to save changes to bot command \"hi\".");
+    }
+    const on = planMcpCall("command_set_enabled", { name: "Hi", enabled: true });
+    expect(on.ok).toBe(true);
+    if (on.ok) {
+      expect(confirmSentence("Cursor", on.call, "", { name: "hi" })).toBe("Cursor wants to turn the command \"hi\" on.");
+      expect(confirmSentence("Cursor", on.call)).toBe("Cursor wants to turn the command \"hi\" on.");
+    }
+    const off = planMcpCall("command_set_enabled", { name: "Hi", enabled: false });
+    expect(off.ok).toBe(true);
+    if (off.ok) expect(confirmSentence("Cursor", off.call, "", { name: "hi" })).toBe("Cursor wants to turn the command \"hi\" off.");
+
+    const timerCreate = planMcpCall("timer_save", { name: "Back Soon", messages: ["Hi"] });
+    expect(timerCreate.ok).toBe(true);
+    if (timerCreate.ok) {
+      expect(confirmSentence("Cursor", timerCreate.call, "", { name: "Back Soon", created: true }))
+        .toBe("Cursor wants to create bot timer \"Back Soon\".");
+      expect(confirmSentence("Cursor", timerCreate.call, "", { name: "Back Soon", created: false }))
+        .toBe("Cursor wants to save changes to bot timer \"Back Soon\".");
+    }
+    const timerOff = planMcpCall("timer_set_enabled", { name: "Back Soon", enabled: false });
+    expect(timerOff.ok).toBe(true);
+    if (timerOff.ok) expect(confirmSentence("Cursor", timerOff.call, "", { name: "Back Soon" }))
+      .toBe("Cursor wants to turn the timer \"Back Soon\" off.");
+
+    const test = planMcpCall("hook_test", { id: "hook-1" });
+    expect(test.ok).toBe(true);
+    if (test.ok) {
+      expect(confirmSentence("Cursor", test.call, "", { name: "Hook" })).toBe("Cursor wants to test the hook \"Hook\".");
+      expect(confirmSentence("Cursor", test.call)).toBe("Cursor wants to test the hook \"hook-1\".");
+    }
+    const remove = planMcpCall("hook_delete", { id: "hook-1" });
+    expect(remove.ok).toBe(true);
+    if (remove.ok) expect(confirmSentence("Cursor", remove.call, "", { name: "Hook" }))
+      .toBe("Cursor wants to delete the hook \"Hook\". This cannot be undone.");
   });
 });
