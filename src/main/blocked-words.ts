@@ -32,6 +32,8 @@ export interface BlockedWordApply {
   ask?: (words: string[]) => Promise<void>;
   /** Bot words already in memory. Disk is used when this is omitted. */
   botWords?: readonly FilterWord[];
+  /** Where a live apply that failed and fell back to the file is reported. */
+  log?: (message: string, extra?: Record<string, unknown>) => void;
 }
 
 function sharedPath(dir: string): string {
@@ -142,31 +144,36 @@ function askMatches(disk: AskDisk, words: readonly string[]): boolean {
   return disk.file.profiles.every((profile) => sameWordList(profile.blockedWords, words));
 }
 
-async function writeSpeech(dir: string, words: readonly string[], apply: BlockedWordApply): Promise<void> {
-  if (speechMatches(dir, words)) return;
-  if (apply.speech) {
-    try {
-      await apply.speech([...words]);
-      return;
-    } catch {
-      // The file write below still leaves Speech right after a restart.
-    }
-  }
+function failureMessage(err: unknown): string {
+  return err instanceof Error ? err.message : "the live apply failed";
+}
+
+/** The Speech copy the engine loads on restart, and the one a later speech save reads. */
+async function writeSpeechFile(dir: string, words: readonly string[]): Promise<void> {
   const file = ttsSettingsPath(dir);
   const current = loadTtsSettings(file);
   await saveTtsSettings(file, { ...current, blockedWords: [...words] });
 }
 
-async function writeBot(dir: string, blacklist: readonly FilterWord[], apply: BlockedWordApply): Promise<void> {
-  if (botMatches(dir, blacklist)) return;
-  if (apply.bot) {
+/**
+ * The live apply is preferred, but its file must match either way. A consumer's
+ * live list can be the only copy it updated (a linked bot keeps its own file),
+ * or the live apply can fail. Writing the file here keeps the next sync from
+ * folding back a word the shared store no longer has.
+ */
+async function writeSpeech(dir: string, words: readonly string[], apply: BlockedWordApply): Promise<void> {
+  if (speechMatches(dir, words)) return;
+  if (apply.speech) {
     try {
-      await apply.bot(blacklist.map((word) => ({ ...word })));
-      return;
-    } catch {
-      // Fall through to the local file.
+      await apply.speech([...words]);
+    } catch (err) {
+      apply.log?.("speech did not take the blocked words live; the file copy was written instead", { message: failureMessage(err) });
     }
   }
+  if (!speechMatches(dir, words)) await writeSpeechFile(dir, words);
+}
+
+async function writeBotFile(dir: string, blacklist: readonly FilterWord[]): Promise<void> {
   const file = botPath(dir);
   const raw = readJson(file);
   const row = asRecord(raw);
@@ -179,21 +186,38 @@ async function writeBot(dir: string, blacklist: readonly FilterWord[], apply: Bl
   await writePrivateJson(file, { ...row, filters: { ...filters, blacklist: blacklist.map((word) => ({ ...word })) } });
 }
 
-async function writeAsk(dir: string, words: readonly string[], disk: AskDisk, apply: BlockedWordApply): Promise<void> {
-  if (askMatches(disk, words)) return;
-  if (apply.ask) {
-    try {
-      await apply.ask([...words]);
-      return;
-    } catch {
-      // Fall through to the file.
-    }
-  }
+async function writeAskFile(dir: string, words: readonly string[], disk: AskDisk): Promise<void> {
   if (disk.newer || !disk.file || disk.file.profiles.length === 0) return;
   const profiles: AskProfile[] = disk.file.profiles.map((profile) => ({ ...profile, blockedWords: [...words] }));
   const normalized = normalizeAskFile({ v: disk.file.v, profiles });
   if (normalized.status !== "ready") return;
   await writePrivateJson(askPath(dir), normalized.file);
+}
+
+async function writeBot(dir: string, blacklist: readonly FilterWord[], apply: BlockedWordApply): Promise<void> {
+  if (botMatches(dir, blacklist)) return;
+  if (apply.bot) {
+    try {
+      await apply.bot(blacklist.map((word) => ({ ...word })));
+    } catch (err) {
+      apply.log?.("the bot did not take the blocked words live; the file copy was written instead", { message: failureMessage(err) });
+    }
+  }
+  if (!botMatches(dir, blacklist)) await writeBotFile(dir, blacklist);
+}
+
+async function writeAsk(dir: string, words: readonly string[], disk: AskDisk, apply: BlockedWordApply): Promise<void> {
+  if (askMatches(disk, words)) return;
+  if (apply.ask) {
+    try {
+      await apply.ask([...words]);
+    } catch (err) {
+      apply.log?.("Ask did not take the blocked words live; the file copy was written instead", { message: failureMessage(err) });
+    }
+  }
+  const fresh = readAskDisk(dir);
+  if (askMatches(fresh, words)) return;
+  await writeAskFile(dir, words, fresh);
 }
 
 /**

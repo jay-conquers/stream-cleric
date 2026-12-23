@@ -15,5 +15,4 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| OpenCode | `fix/462-tts-precision` | `src/main/overlay-speech-service.ts`, `tests/overlay-speech-service.test.ts` | #462: carry `characterVoicePrecision` through the TTS save sanitizer; regression test enumerates `DEFAULT_BUILTIN_TTS` keys | 2026-12-23 |
-| OpenCode | `qa/fix-464-whisper-env` | `src/shared/whisper-release.ts`, `src/main/highlights/whisper-runtime.ts`, `src/main/highlights/whisper-helper.ts`, `helper/whisper/*`, `tests/whisper-*` | #464: repin PyAV 12.3.0, clear ctranslate2 execstack during provisioning, surface real helper errors/stderr | 2026-12-23 |
+| Flash (ollama-cloud/deepseek-v4.1-flash) | `qa/fix-463-blocked-words-resurrect` | `src/main/blocked-words.ts`, `src/main/runtime-bot.ts`, `src/main/tts/builtin.ts`, `src/main/stages/chat.ts`, `tests/blocked-words-resurrect.test.ts` | #463: stop a cleared shared blocked word from coming back through a stale consumer copy or a later speech save; regression test. | 2026-12-23 |

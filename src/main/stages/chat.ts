@@ -981,7 +981,7 @@ export class ChatOverlayEngine {
 
   /** The shared blocked-word list. This does not rewrite the overlay file. */
   saveSpeechBlockedWords(words: readonly string[]): Promise<void> {
-    return this.speech.save({ blockedWords: [...words] }).then(() => undefined);
+    return this.speech.saveBlockedWords(words).then(() => undefined);
   }
 
   async saveTts(patch: { baseUrl?: string; shortcuts?: boolean; cardFontPath?: string } & Partial<BuiltinTtsSettings>): Promise<ChatOverlayFile> {
