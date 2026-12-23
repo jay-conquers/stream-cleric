@@ -1342,7 +1342,7 @@ describe("mcp audit sensitive reads", () => {
   it("records an events_recent read, whose frames carry what viewers typed", async () => {
     const started = await start({
       read: desk({
-        events: async () => [{ type: "alert", alert: { text: "thanks for the tip" } }, { type: "stream-event", event: { text: "gg" } }],
+        events: async () => [{ type: "alert", alert: { text: "thanks for the tip" } }, { type: "stream-event", event: { kind: "chat.command", platform: "twitch", text: "gg" } }],
       }),
     });
     await callTool(started, "events_recent");
