@@ -202,7 +202,7 @@ function trimRing(entries: SettingsHistoryEntry[]): SettingsHistoryEntry[] {
     }
     kept.push(entry);
   }
-  // If the ring is still over, every churn entry it could spare has gone, so the oldest entries go now, and every one of them holds a real change.
+  // If the ring is still over, every churn entry has gone, so the oldest entries go now, and every one of them holds a real change.
   return kept.slice(over - churnOut);
 }
 
