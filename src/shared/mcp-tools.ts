@@ -27,6 +27,7 @@ export const READ_TOOL_NAMES = [
   "category_search",
   "events_recent",
   "chat_recent",
+  "unban_requests_list",
   "layouts_list",
   "actions_list",
   "redeems_list",
@@ -52,6 +53,8 @@ export const LOCAL_TOOL_NAMES = [
 
 export const LIVE_TOOL_NAMES = [
   "chat_send",
+  "chat_pin",
+  "chat_unpin",
   "tts_speak",
   "layout_show",
   "redeem_test",
@@ -72,8 +75,10 @@ export const GUARDED_TOOL_NAMES = [
   "moderate_timeout",
   "moderate_ban",
   "moderate_unban",
+  "unban_request_resolve",
   "shield_set",
   "stream_update",
+  "chat_send_self",
   "redeem_create",
   "redeem_update",
   "redeem_delete",
@@ -145,6 +150,7 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   category_search: "Search Twitch or Kick game categories and return ids and titles only, so a stream_update picks a real game id. An empty result is an empty list.",
   events_recent: "Newest scrubbed stream-event and alert frames, capped at 50.",
   chat_recent: "Newest chat lines the desk shows, capped at 50. Desk-only lines are omitted.",
+  unban_requests_list: "Twitch unban requests, oldest first: id, requester, scrubbed request text, and when it was created. No user ids.",
   layouts_list: "Saved overlay layouts, which one is showing, and which OBS scene names map to which layout.",
   actions_list: "Saved action rules: id, name, enabled, event kinds, and step kinds. No URLs, paths, or chat text.",
   redeems_list: "Channel point rewards: id, title, cost, enabled, and whether a mapping exists. No media path.",
@@ -167,6 +173,16 @@ export interface McpChatLine {
   displayName: string;
   text: string;
   timestamp: number;
+}
+
+/** One pending Twitch unban request as unban_requests_list shows it. No user id. */
+export interface McpUnbanRequestRow {
+  id: string;
+  /** The requester's display name, or the login when there is none. */
+  user: string;
+  /** The request text, scrubbed and capped. */
+  text: string;
+  createdAt: number;
 }
 
 export interface McpLayoutRow {
@@ -397,6 +413,7 @@ export type McpAuditBefore =
   | McpActionRow
   | McpAuditStreamRow[]
   | McpAuditModerationTarget
+  | McpUnbanRequestRow
   | ShieldModeView
   | { showingId: string | null }
   | { graphStyle: PollGraphStyle };
@@ -660,6 +677,31 @@ export function redactChat(input: unknown): McpChatLine[] {
     .filter((line): line is McpChatLine => line !== null)
     .slice(-MCP_RECENT_CAP)
     .reverse();
+}
+
+/**
+ * The pending unban queue, oldest first. Each row is rebuilt field by field:
+ * the queue id, the requester, the scrubbed request text, and when it
+ * arrived. The user id never crosses, and neither does anything else the
+ * queue holds. A row without an id is not one the resolve tool could name, so
+ * it is left out.
+ */
+export function redactUnbanRequests(input: unknown): McpUnbanRequestRow[] {
+  return arrayOf(input)
+    .flatMap((item) => {
+      const row = jsonObject(item);
+      if (!row) return [];
+      const id = text(row.id, 80);
+      if (!id) return [];
+      const user = scrubPublicText(text(row.userName, 40), 40) || scrubPublicText(text(row.userLogin, 40), 40);
+      return [{
+        id,
+        user,
+        text: scrubPublicText(text(row.text, 500), 500),
+        createdAt: numberOf(row.createdAt),
+      }];
+    })
+    .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 }
 
 /**

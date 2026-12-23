@@ -11,6 +11,7 @@ import {
   nextMcpOptOut,
   publishMcpState,
   type McpCategoryFlags,
+  type McpAllow,
   type McpFile,
   type McpGrants,
   type McpOptOut,
@@ -104,6 +105,22 @@ export class McpStore {
     this.data = {
       ...this.data,
       tokens: this.data.tokens.map((token) => (token.id === id ? withExpiry(token, expiresAt) : token)),
+    };
+    await this.persist();
+    return this.state();
+  }
+
+  /**
+   * Set the two per-token allowances Settings owns. A field the patch does
+   * not carry keeps its stored value; false takes the field off, which is the
+   * same as off. Only the Settings validator builds a patch, so no tool can
+   * reach this with a key it invented.
+   */
+  async setAllow(id: string, patch: Partial<McpAllow>): Promise<McpPublicState> {
+    if (!this.data.tokens.some((token) => token.id === id)) throw new Error("That token is already revoked.");
+    this.data = {
+      ...this.data,
+      tokens: this.data.tokens.map((token) => (token.id === id ? withAllow(token, patch) : token)),
     };
     await this.persist();
     return this.state();
@@ -255,6 +272,9 @@ function readToken(input: unknown): McpTokenRecord[] {
     // A finite positive time is kept and anything else is never used, which is what a row written before the field existed is.
     ...(typeof row.lastUsedAt === "number" && Number.isFinite(row.lastUsedAt) && row.lastUsedAt > 0 ? { lastUsedAt: row.lastUsedAt } : {}),
     ...expiryOf(row),
+    // Only a literal true turns an allowance on. A missing key, and any other value, is off.
+    ...(row.allowChatAsSelf === true ? { allowChatAsSelf: true } : {}),
+    ...(row.allowNewWebhooks === true ? { allowNewWebhooks: true } : {}),
   }];
 }
 
@@ -263,6 +283,24 @@ function withExpiry(token: McpTokenRecord, expiresAt: number | null): McpTokenRe
   const next: McpTokenRecord = { ...token };
   delete next.expiresAt;
   return expiresAt === null ? next : { ...next, expiresAt };
+}
+
+/**
+ * The record with this allowance patch applied. A field the patch does not
+ * carry keeps its stored value. false takes the field off, which is how a row
+ * written before the field existed reads: off.
+ */
+function withAllow(token: McpTokenRecord, patch: Partial<McpAllow>): McpTokenRecord {
+  const next: McpTokenRecord = { ...token };
+  if (patch.allowChatAsSelf !== undefined) {
+    delete next.allowChatAsSelf;
+    if (patch.allowChatAsSelf === true) next.allowChatAsSelf = true;
+  }
+  if (patch.allowNewWebhooks !== undefined) {
+    delete next.allowNewWebhooks;
+    if (patch.allowNewWebhooks === true) next.allowNewWebhooks = true;
+  }
+  return next;
 }
 
 /**

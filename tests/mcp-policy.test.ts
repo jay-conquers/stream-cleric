@@ -5,11 +5,14 @@ import {
   categoryGranted,
   categorySkipped,
   confirmSentence,
+  confirmationAlwaysSkipped,
   confirmationSkipped,
+  confirmationSkippedForToken,
   planCategorySearch,
   planMcpCall,
   rateBucket,
   toolCategory,
+  toolClass,
   toolGranted,
   visibleToolNames,
 } from "../src/shared/mcp-policy";
@@ -565,8 +568,8 @@ describe("mcp call policy", () => {
     expect(placed).toEqual([...GUARDED_TOOL_NAMES]);
     for (const name of GUARDED_TOOL_NAMES) expect(MCP_CATEGORIES.map(({ key }) => key)).toContain(toolCategory(name));
     expect(MCP_CATEGORIES.map(({ key }) => [key, guardedIn(key)])).toEqual([
-      ["moderation", ["moderate_delete", "moderate_timeout", "moderate_ban", "moderate_unban", "shield_set"]],
-      ["channel", ["stream_update", "redeem_create", "redeem_update"]],
+      ["moderation", ["moderate_delete", "moderate_timeout", "moderate_ban", "moderate_unban", "unban_request_resolve", "shield_set"]],
+      ["channel", ["stream_update", "chat_send_self", "redeem_create", "redeem_update"]],
       ["deletes", ["redeem_delete", "command_delete", "timer_delete", "actions_delete", "hook_delete"]],
       // No tool has shipped in these yet. A tool filed under one of them is covered by the two tests above with no change here.
       ["speech", []],
@@ -581,8 +584,10 @@ describe("mcp call policy", () => {
   it.each(MCP_CATEGORIES.map(({ key }) => key))("reveals exactly the %s tools, and only through the %s grant", (key) => {
     const grants = onlyCategory(defaultMcpGrants(), key, true);
     const mine = guardedIn(key);
+    // The unban queue read is the one read the moderation grant also reveals.
+    const reads = READ_TOOL_NAMES.filter((name) => name !== "unban_requests_list" || key === "moderation");
     // The list is the always-visible tools plus this category's, in the order the tool list names them.
-    expect(visibleToolNames(grants)).toEqual([...READ_TOOL_NAMES, ...LOCAL_TOOL_NAMES, ...LIVE_TOOL_NAMES, ...mine]);
+    expect(visibleToolNames(grants)).toEqual([...reads, ...LOCAL_TOOL_NAMES, ...LIVE_TOOL_NAMES, ...mine]);
     for (const name of GUARDED_TOOL_NAMES) expect(toolGranted(grants, name)).toBe(mine.includes(name));
     // Every other category's grant leaves this category's tools hidden, and reveals nothing of its own beyond the base list.
     for (const other of MCP_CATEGORIES) {
@@ -595,7 +600,7 @@ describe("mcp call policy", () => {
     }
     // The grant does not touch Ask, and Ask does not reveal a guarded tool.
     expect(toolGranted(grants, "ask_pending")).toBe(false);
-    expect(visibleToolNames({ ...grants, ask: true })).toEqual([...READ_TOOL_NAMES, ...LOCAL_TOOL_NAMES, ...LIVE_TOOL_NAMES, ...mine, ...ASK_TOOL_NAMES]);
+    expect(visibleToolNames({ ...grants, ask: true })).toEqual([...reads, ...LOCAL_TOOL_NAMES, ...LIVE_TOOL_NAMES, ...mine, ...ASK_TOOL_NAMES]);
   });
 
   it("grants nothing to a tool that is not in the guarded list, however many categories are on", () => {
@@ -1386,5 +1391,170 @@ describe("mcp redeems authoring policy", () => {
         .toBe("Cursor wants to turn channel redeem \"Horn blast\" off.");
       expect(confirmSentence("Cursor", off.call)).toBe("Cursor wants to turn channel redeem \"reward-1\" off.");
     }
+  });
+});
+
+describe("mcp chat remainder policy", () => {
+  it("plans chat_send_self with exactly chat_send's text and platform rules", () => {
+    expect(planMcpCall("chat_send_self", { text: "hello there", platforms: ["twitch"] }))
+      .toEqual({ ok: true, call: { tool: "chat_send_self", text: "hello there", platforms: ["twitch"] } });
+    expect(planMcpCall("chat_send_self", { text: "  hello  ", platforms: ["twitch", "twitch", "kick"] }))
+      .toEqual({ ok: true, call: { tool: "chat_send_self", text: "hello", platforms: ["twitch", "kick"] } });
+
+    // The same refusals chat_send has: empty or over-cap text, a URL, a bad platform, an extra key.
+    for (const args of [
+      {},
+      { text: "", platforms: ["twitch"] },
+      { text: "   ", platforms: ["twitch"] },
+      { text: "a".repeat(501), platforms: ["twitch"] },
+      { text: 7, platforms: ["twitch"] },
+    ]) {
+      const planned = planMcpCall("chat_send_self", args);
+      expect(planned.ok, JSON.stringify(args)).toBe(false);
+    }
+    for (const text of ["https://evil.example/a", "see HTTP://evil.example/a", "/home/user/secret", "C:\\secret.txt"]) {
+      const planned = planMcpCall("chat_send_self", { text, platforms: ["twitch"] });
+      expect(planned.ok, text).toBe(false);
+      if (!planned.ok) expect(planned.refused).toBe(true);
+    }
+    for (const platforms of [[], ["twitch", "youtube", "kick", "twitch"], ["Twitch"], [1], "twitch", undefined]) {
+      expect(planMcpCall("chat_send_self", { text: "hello", platforms }).ok, JSON.stringify(platforms)).toBe(false);
+    }
+    expect(planMcpCall("chat_send_self", { text: "hello", platforms: ["twitch"], allowChatAsSelf: true }))
+      .toMatchObject({ ok: false, refused: true });
+    expect(planMcpCall("chat_send_self", { text: "hello", platforms: ["twitch"], extra: true }))
+      .toMatchObject({ ok: false, refused: true });
+  });
+
+  it("names the identity in the chat_send_self confirm sentence", () => {
+    const planned = planMcpCall("chat_send_self", { text: "hello there", platforms: ["twitch", "youtube"] });
+    expect(planned.ok).toBe(true);
+    if (planned.ok) {
+      expect(confirmSentence("Cursor", planned.call))
+        .toBe("Cursor wants to send \"hello there\" to Twitch and YouTube as you — it appears in chat under your own name, not the bot's.");
+    }
+  });
+
+  it("skips only the chat_send_self confirmation for a token allowed to post as the streamer, and keeps its class and bucket", () => {
+    const off = { optOut: defaultMcpOptOut(), allowChatAsSelf: false };
+    const on = { optOut: defaultMcpOptOut(), allowChatAsSelf: true };
+    expect(confirmationSkippedForToken(off, "chat_send_self")).toBe(false);
+    expect(confirmationSkippedForToken(on, "chat_send_self")).toBe(true);
+    // Only that tool: the allowance neither reveals nor skips any other call.
+    for (const name of ["chat_send", "tts_speak", "moderate_ban", "stream_update", "actions_save", "polls_start"]) {
+      expect(confirmationSkippedForToken(on, name), name).toBe(false);
+    }
+    // Pin tools never ask whatever the allowance says; the allowance did not decide that.
+    expect(confirmationSkippedForToken(off, "chat_pin")).toBe(true);
+    expect(confirmationSkippedForToken(on, "chat_pin")).toBe(true);
+    // It stays guarded and channel, and it is still in the guarded bucket.
+    expect(toolClass("chat_send_self")).toBe("guarded");
+    expect(toolCategory("chat_send_self")).toBe("channel");
+    expect(rateBucket("chat_send_self")).toBe("guarded");
+    expect(toolGranted(defaultMcpGrants(), "chat_send_self")).toBe(false);
+    expect(toolGranted({ ...defaultMcpGrants(), channel: true }, "chat_send_self")).toBe(true);
+    // The ordinary opt-outs still work on top of it.
+    expect(confirmationSkippedForToken({ optOut: { ...defaultMcpOptOut(), channel: true }, allowChatAsSelf: false }, "chat_send_self")).toBe(true);
+  });
+
+  it("never confirms a pin or an unpin, and keeps both in the live class and bucket", () => {
+    for (const name of ["chat_pin", "chat_unpin"]) {
+      expect(toolClass(name)).toBe("live");
+      expect(rateBucket(name)).toBe("live");
+      expect(toolCategory(name)).toBeNull();
+      expect(confirmationSkipped(defaultMcpOptOut(), name)).toBe(false);
+      expect(confirmationAlwaysSkipped(name)).toBe(true);
+      expect(confirmationSkippedForToken({ optOut: defaultMcpOptOut(), allowChatAsSelf: false }, name)).toBe(true);
+    }
+    expect(confirmationAlwaysSkipped("chat_send")).toBe(false);
+  });
+
+  it("plans a pin duration inside the Helix window, and an unpin by message id", () => {
+    expect(planMcpCall("chat_pin", { messageId: "msg-1" }))
+      .toEqual({ ok: true, call: { tool: "chat_pin", messageId: "msg-1", durationSeconds: null } });
+    expect(planMcpCall("chat_pin", { messageId: "msg-1", durationSeconds: null }))
+      .toEqual({ ok: true, call: { tool: "chat_pin", messageId: "msg-1", durationSeconds: null } });
+    for (const seconds of [30, 60, 1800]) {
+      expect(planMcpCall("chat_pin", { messageId: "msg-1", durationSeconds: seconds }))
+        .toEqual({ ok: true, call: { tool: "chat_pin", messageId: "msg-1", durationSeconds: seconds } });
+    }
+    for (const seconds of [29, 1801, 60.5, "60", true]) {
+      const planned = planMcpCall("chat_pin", { messageId: "msg-1", durationSeconds: seconds });
+      expect(planned.ok, String(seconds)).toBe(false);
+      if (!planned.ok) expect(planned.message).toBe("Pin durations run from 30 seconds to 30 minutes.");
+    }
+    for (const args of [{}, { messageId: "" }, { messageId: "msg-1", extra: true }, { messageId: "msg-1", durationSeconds: 60, extra: true }]) {
+      const planned = planMcpCall("chat_pin", args);
+      expect(planned.ok, JSON.stringify(args)).toBe(false);
+    }
+    expect(planMcpCall("chat_unpin", { messageId: "msg-1" }))
+      .toEqual({ ok: true, call: { tool: "chat_unpin", messageId: "msg-1" } });
+    for (const args of [{}, { messageId: "" }, { messageId: "msg-1", extra: true }, { messageId: "msg-1", durationSeconds: 60 }]) {
+      const planned = planMcpCall("chat_unpin", args);
+      expect(planned.ok, JSON.stringify(args)).toBe(false);
+    }
+    const pinned = planMcpCall("chat_pin", { messageId: "msg-1", durationSeconds: 60 });
+    expect(pinned.ok).toBe(true);
+    if (pinned.ok) {
+      expect(confirmSentence("Cursor", pinned.call)).toBe("Cursor wants to pin chat message msg-1 for 1 minute.");
+    }
+    const untilUnpinned = planMcpCall("chat_pin", { messageId: "msg-1" });
+    expect(untilUnpinned.ok).toBe(true);
+    if (untilUnpinned.ok) {
+      expect(confirmSentence("Cursor", untilUnpinned.call)).toBe("Cursor wants to pin chat message msg-1 until you unpin it.");
+    }
+  });
+
+  it("plans an unban decision with only the app's two words and a 500-character note", () => {
+    expect(planMcpCall("unban_request_resolve", { requestId: "req-1", decision: "approved" }))
+      .toEqual({ ok: true, call: { tool: "unban_request_resolve", requestId: "req-1", decision: "approved" } });
+    expect(planMcpCall("unban_request_resolve", { requestId: "req-1", decision: "denied", resolutionText: "  no thanks  " }))
+      .toEqual({ ok: true, call: { tool: "unban_request_resolve", requestId: "req-1", decision: "denied", resolutionText: "no thanks" } });
+    expect(planMcpCall("unban_request_resolve", { requestId: "req-1", decision: "approved", resolutionText: "a".repeat(500) }).ok).toBe(true);
+    const tooLong = planMcpCall("unban_request_resolve", { requestId: "req-1", decision: "approved", resolutionText: "a".repeat(501) });
+    expect(tooLong).toEqual({ ok: false, refused: false, message: "Resolution notes stop at 500 characters." });
+    for (const decision of ["approve", "deny", "Approved", "", 1, null, undefined]) {
+      const planned = planMcpCall("unban_request_resolve", { requestId: "req-1", decision });
+      expect(planned.ok, String(decision)).toBe(false);
+    }
+    for (const args of [{}, { requestId: "", decision: "approved" }, { requestId: "req-1", decision: "approved", extra: true }, { requestId: "req-1", decision: "approved", resolutionText: 7 }]) {
+      const planned = planMcpCall("unban_request_resolve", args);
+      expect(planned.ok, JSON.stringify(args)).toBe(false);
+    }
+    expect(toolClass("unban_request_resolve")).toBe("guarded");
+    expect(toolCategory("unban_request_resolve")).toBe("moderation");
+    expect(rateBucket("unban_request_resolve")).toBe("guarded");
+  });
+
+  it("names the requester and the decision in an unban confirm sentence, and says 'this unban request' when the name is not known", () => {
+    const approve = planMcpCall("unban_request_resolve", { requestId: "req-1", decision: "approved" });
+    expect(approve.ok).toBe(true);
+    if (approve.ok) {
+      expect(confirmSentence("Cursor", approve.call, "", { name: "ace" }))
+        .toBe("Cursor wants to approve ace's unban request. They will be able to chat again.");
+      expect(confirmSentence("Cursor", approve.call))
+        .toBe("Cursor wants to approve this unban request. They will be able to chat again.");
+    }
+    const deny = planMcpCall("unban_request_resolve", { requestId: "req-1", decision: "denied" });
+    expect(deny.ok).toBe(true);
+    if (deny.ok) {
+      expect(confirmSentence("Cursor", deny.call, "", { name: "ace" }))
+        .toBe("Cursor wants to deny ace's unban request. They stay banned.");
+      expect(confirmSentence("Cursor", deny.call))
+        .toBe("Cursor wants to deny this unban request. They stay banned.");
+    }
+  });
+
+  it("treats the unban queue read as a read that needs the moderation grant", () => {
+    expect(toolClass("unban_requests_list")).toBe("read");
+    expect(toolCategory("unban_requests_list")).toBe("moderation");
+    expect(rateBucket("unban_requests_list")).toBe("read");
+    expect(toolGranted(defaultMcpGrants(), "unban_requests_list")).toBe(false);
+    expect(visibleToolNames(defaultMcpGrants())).not.toContain("unban_requests_list");
+    const moderation = { ...defaultMcpGrants(), moderation: true };
+    expect(toolGranted(moderation, "unban_requests_list")).toBe(true);
+    expect(visibleToolNames(moderation)).toContain("unban_requests_list");
+    // Another category's grant does not reveal it.
+    expect(visibleToolNames({ ...defaultMcpGrants(), channel: true })).not.toContain("unban_requests_list");
   });
 });

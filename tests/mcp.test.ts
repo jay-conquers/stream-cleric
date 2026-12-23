@@ -20,6 +20,7 @@ import {
   MCP_LAST_USED_WRITE_MS,
   MCP_RECENT_CAP,
   mcpGrantPatch,
+  mcpAllowPatch,
   mcpOptOutPatch,
   nextMcpOptOut,
   type McpCategoryKey,
@@ -211,6 +212,45 @@ describe("mcp tokens", () => {
     expect(store.state().tokens[0]?.expiresAt).toBe(until);
     expect(JSON.stringify(store.state())).not.toContain(created.secret);
   });
+
+  it("sets each allowance and takes it off, and the file keeps only the ones that are on", async () => {
+    const dir = tempDir("cleric-mcp-allow-");
+    const store = new McpStore(dir);
+    const created = await store.create("Cursor");
+    const id = created.state.tokens[0]?.id ?? "";
+    // A new token has both off, in what Settings sees and on the record.
+    expect(created.state.tokens[0]?.allowChatAsSelf).toBe(false);
+    expect(created.state.tokens[0]?.allowNewWebhooks).toBe(false);
+    expect("allowChatAsSelf" in (store.records()[0] ?? {})).toBe(false);
+    expect("allowNewWebhooks" in (store.records()[0] ?? {})).toBe(false);
+
+    const both = await store.setAllow(id, { allowChatAsSelf: true, allowNewWebhooks: true });
+    expect(both.tokens[0]?.allowChatAsSelf).toBe(true);
+    expect(both.tokens[0]?.allowNewWebhooks).toBe(true);
+    expect(store.records()[0]).toMatchObject({ allowChatAsSelf: true, allowNewWebhooks: true });
+    const onDisk = JSON.parse(fs.readFileSync(store.file, "utf8")) as { version: number; tokens: Record<string, unknown>[] };
+    expect(onDisk.version).toBe(1);
+    expect(onDisk.tokens[0]).toMatchObject({ allowChatAsSelf: true, allowNewWebhooks: true });
+
+    // A patch that names one leaves the other alone.
+    const one = await store.setAllow(id, { allowChatAsSelf: false });
+    expect(one.tokens[0]?.allowChatAsSelf).toBe(false);
+    expect(one.tokens[0]?.allowNewWebhooks).toBe(true);
+
+    // Off takes the field off the record, which is the state of a token that never had it.
+    const cleared = await store.setAllow(id, { allowNewWebhooks: false });
+    expect(cleared.tokens[0]?.allowChatAsSelf).toBe(false);
+    expect(cleared.tokens[0]?.allowNewWebhooks).toBe(false);
+    expect("allowChatAsSelf" in (store.records()[0] ?? {})).toBe(false);
+    expect("allowNewWebhooks" in (store.records()[0] ?? {})).toBe(false);
+    const after = JSON.parse(fs.readFileSync(store.file, "utf8")) as { tokens: Record<string, unknown>[] };
+    expect("allowChatAsSelf" in (after.tokens[0] ?? {})).toBe(false);
+    expect("allowNewWebhooks" in (after.tokens[0] ?? {})).toBe(false);
+    expect(new McpStore(dir).state()).toEqual(cleared);
+
+    await expect(store.setAllow("tok-missing", { allowChatAsSelf: true })).rejects.toThrow("That token is already revoked.");
+    expect(JSON.stringify(store.state())).not.toContain(created.secret);
+  });
 });
 
 /** The guarded tools that have shipped in one category. */
@@ -271,6 +311,7 @@ describe("mcp category flags", () => {
       "delete",
       "run saved actions",
       "webhook steps",
+      "new addresses only when allowed for this token in Settings",
       "create, edit, or delete action rules",
       "turn actions on or off",
       "create or edit bot commands and timers",
@@ -346,6 +387,20 @@ describe("mcp category flags", () => {
     expect(mixed).not.toHaveProperty("ask");
     expect(mixed).not.toHaveProperty("bogus");
   });
+
+  it("lets an allowance patch carry the two Settings allowances and nothing else, and keeps them out of every other patch", () => {
+    expect(mcpAllowPatch({ allowChatAsSelf: true, allowNewWebhooks: false })).toEqual({ allowChatAsSelf: true, allowNewWebhooks: false });
+    expect(Object.keys(mcpAllowPatch({ allowChatAsSelf: true, allowNewWebhooks: true, moderation: true, ask: true, bogus: true })).sort())
+      .toEqual(["allowChatAsSelf", "allowNewWebhooks"]);
+    // Only a literal boolean moves a field; a malformed value is left out, so the stored value stays as it was.
+    expect(mcpAllowPatch({ allowChatAsSelf: "true", allowNewWebhooks: 1 })).toEqual({});
+    expect(mcpAllowPatch({ allowChatAsSelf: {}, allowNewWebhooks: null })).toEqual({});
+    expect(mcpAllowPatch("yes")).toEqual({});
+    expect(mcpAllowPatch(null)).toEqual({});
+    // The grant and opt-out patches are not a second door to these fields.
+    expect(mcpGrantPatch({ allowChatAsSelf: true, allowNewWebhooks: true })).toEqual({});
+    expect(mcpOptOutPatch({ allowChatAsSelf: true, allowNewWebhooks: true })).toEqual({});
+  });
 });
 
 /** A token row as a build before the six categories and the last-used time wrote it. */
@@ -399,6 +454,8 @@ describe("mcp token file load", () => {
       optOut: OLD_OPT_OUT,
       lastUsedAt: null,
       expiresAt: null,
+      allowChatAsSelf: false,
+      allowNewWebhooks: false,
     };
     expect(store.state()).toEqual({ enabled: true, tokens: [loaded] });
     // The secret still matches the digest the old file carries.
@@ -445,6 +502,31 @@ describe("mcp token file load", () => {
     write({ ask: "true", moderation: true }, { actWithoutAsking: 1, moderation: true });
     expect(load()?.grants).toEqual({ ...eachCategory(false), moderation: true, ask: false });
     expect(load()?.optOut).toEqual({ actWithoutAsking: false, ...eachCategory(false), moderation: true });
+  });
+
+  it("loads an allowance as on only for a literal true, and leaves a malformed value off", () => {
+    const dir = tempDir("cleric-mcp-allow-load-");
+    const notTrue: unknown[] = ["true", "True", 1, "yes", {}, [true], null];
+    const rows = [
+      oldTokenRow({ id: "tok-allow-on", allowChatAsSelf: true, allowNewWebhooks: true }),
+      ...notTrue.map((value, index) => oldTokenRow({ id: `tok-allow-${index}`, allowChatAsSelf: value, allowNewWebhooks: value })),
+      oldTokenRow({ id: "tok-allow-absent" }),
+    ];
+    writeJson(dir, "mcp.json", { version: 1, enabled: false, tokens: rows });
+    const store = new McpStore(dir);
+    const tokens = store.state().tokens;
+    expect(tokens[0]?.allowChatAsSelf).toBe(true);
+    expect(tokens[0]?.allowNewWebhooks).toBe(true);
+    for (const token of tokens.slice(1)) {
+      expect(token.allowChatAsSelf).toBe(false);
+      expect(token.allowNewWebhooks).toBe(false);
+    }
+    // Only the literal true is a stored field. Everything else loads as off, which is absent.
+    expect("allowChatAsSelf" in (store.records()[0] ?? {})).toBe(true);
+    for (const record of store.records().slice(1)) {
+      expect("allowChatAsSelf" in record).toBe(false);
+      expect("allowNewWebhooks" in record).toBe(false);
+    }
   });
 
   it("keeps a valid expiry, reads a key with any other value as a time already past, and leaves an absent key absent", async () => {
@@ -1241,6 +1323,33 @@ describe("mcp redaction", () => {
     expect(frames).toHaveLength(MCP_RECENT_CAP);
     expect(frames[0]?.event.id).toBe(`evt-${MCP_RECENT_CAP + 9}`);
     expect(frames[MCP_RECENT_CAP - 1]?.event.id).toBe("evt-10");
+  });
+});
+
+describe("mcp allow channel", () => {
+  it("takes the token id to the runtime and lets the runtime's validator drop every other key", async () => {
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>();
+    const setAllow = vi.fn(async (_id: string, _patch: unknown) => ({ enabled: false, tokens: [] }));
+    registerMcpIpc({
+      ipc: {
+        handle: (channel: string, fn: (event: unknown, ...args: unknown[]) => Promise<unknown>) => {
+          handlers.set(channel, fn);
+        },
+        on: () => undefined,
+      },
+      runtime: { mcpSetAllow: setAllow },
+    } as unknown as WindowIpc);
+    const handler = handlers.get("app:mcp-allow");
+    if (!handler) throw new Error("handler missing");
+
+    const patch = { allowChatAsSelf: true, allowNewWebhooks: false };
+    await handler({}, "tok-1", patch);
+    expect(setAllow.mock.calls).toEqual([["tok-1", patch]]);
+
+    for (const id of ["", "  ", 7, null, undefined, {}]) {
+      await expect(handler({}, id, patch)).rejects.toThrow("That token is already revoked.");
+    }
+    expect(setAllow).toHaveBeenCalledTimes(1);
   });
 });
 

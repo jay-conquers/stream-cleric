@@ -31,6 +31,7 @@ function desk(over: Partial<McpReadDesk> = {}): McpReadDesk {
     botLink: async () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
     polls: async () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
     audit: async () => [],
+    unbanRequests: async () => [],
     messageTarget: async () => "@someone",
     ...over,
   };
@@ -1866,5 +1867,283 @@ describe("mcp redeems authoring", () => {
     await started.store.setGrants(id, { channel: true });
     const channel = toolNames((await raw(started.port, started.token, "tools/list")).body);
     expect(channel).toEqual(expect.arrayContaining(["redeem_create", "redeem_update", "redeem_set_enabled", "stream_update"]));
+  });
+});
+
+describe("mcp chat remainder", () => {
+  it("posts chat_send_self through the streamer's own send path with exact destination booleans, then skips its confirmation for an allowed token", async () => {
+    const chatSendSelf = vi.fn(async () => undefined);
+    const chatSend = vi.fn(async () => ({ results: [] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ chatSendSelf, chatSend }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { channel: true });
+
+    const allowed = await raw(started.port, started.token, "tools/call", {
+      name: "chat_send_self",
+      arguments: { text: "hello there", platforms: ["twitch", "kick"] },
+    });
+    expect(toolText(allowed.body)).toContain("\"ok\":true");
+    expect(chatSendSelf).toHaveBeenCalledWith("hello there", ["twitch", "kick"]);
+    expect(chatSend).not.toHaveBeenCalled();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0]?.[0].sentence)
+      .toBe("Cursor wants to send \"hello there\" to Twitch and Kick as you — it appears in chat under your own name, not the bot's.");
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "chat_send_self", result: "ok", confirm: "allowed" });
+
+    await started.store.setAllow(id, { allowChatAsSelf: true });
+    const skipped = await raw(started.port, started.token, "tools/call", {
+      name: "chat_send_self",
+      arguments: { text: "hello again", platforms: ["youtube"] },
+    });
+    expect(toolText(skipped.body)).toContain("\"ok\":true");
+    expect(chatSendSelf).toHaveBeenCalledTimes(2);
+    expect(chatSendSelf).toHaveBeenLastCalledWith("hello again", ["youtube"]);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    // The allowance skips the dialog, not the audit line or the guarded bucket.
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "chat_send_self", result: "ok", confirm: "skipped" });
+  });
+
+  it("keeps a call that carries an allowance as an extra argument out, and leaves the stored record unchanged", async () => {
+    const chatSendSelf = vi.fn(async () => undefined);
+    const started = await start({ read: desk({ chatSendSelf }), confirm: vi.fn<McpConfirmer>(async () => "allow") });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { channel: true });
+    const before = started.store.state();
+    for (const extra of [{ allowChatAsSelf: true }, { allowNewWebhooks: true }]) {
+      const response = await raw(started.port, started.token, "tools/call", {
+        name: "chat_send_self",
+        arguments: { text: "hello", platforms: ["twitch"], ...extra },
+      });
+      expect(toolText(response.body)).toBe("That call is refused.");
+    }
+    expect(chatSendSelf).not.toHaveBeenCalled();
+    expect(started.store.state()).toEqual(before);
+    expect(started.store.records().find((record) => record.id === id)).not.toHaveProperty("allowChatAsSelf");
+    expect(started.store.records().find((record) => record.id === id)).not.toHaveProperty("allowNewWebhooks");
+  });
+
+  it("lists the unban queue only under the moderation grant, oldest first, scrubbed, and with no user ids", async () => {
+    const unbanRequests = vi.fn(async () => [
+      { id: "req-2", userId: "u-2", userLogin: "bob", userName: "Bob", text: "please let me back", createdAt: 200 },
+      {
+        id: "req-1",
+        userId: "u-1",
+        userLogin: "allie",
+        userName: "",
+        // A URL, an email address, and a path are planted: none may survive.
+        text: "please unban me https://evil.example/x or mail me@example.com or /home/user/secret",
+        createdAt: 100,
+      },
+    ]);
+    const started = await start({ read: desk({ unbanRequests }) });
+    const hidden = toolNames((await raw(started.port, started.token, "tools/list")).body);
+    expect(hidden).not.toContain("unban_requests_list");
+    const denied = await raw(started.port, started.token, "tools/call", { name: "unban_requests_list", arguments: {} });
+    expect(toolText(denied.body)).toContain("Tool unban_requests_list not found");
+
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { moderation: true });
+    const listed = toolNames((await raw(started.port, started.token, "tools/list")).body);
+    expect(listed).toContain("unban_requests_list");
+    const response = await raw(started.port, started.token, "tools/call", { name: "unban_requests_list", arguments: {} });
+    const rows = JSON.parse(toolText(response.body)) as Record<string, unknown>[];
+    expect(rows.map((row) => row.id)).toEqual(["req-1", "req-2"]);
+    expect(rows[0]).toMatchObject({ id: "req-1", user: "allie", createdAt: 100 });
+    expect((rows[0]?.text as string)).toContain("please unban me");
+    expect((rows[0]?.text as string)).not.toContain("https://");
+    expect((rows[0]?.text as string)).not.toContain("me@example.com");
+    expect(Object.keys(rows[0] ?? {}).sort()).toEqual(["createdAt", "id", "text", "user"]);
+    const serialized = JSON.stringify(rows);
+    for (const leak of ["u-1", "u-2", "userId", "evil.example", "me@example.com", "/home/user"]) {
+      expect(serialized).not.toContain(leak);
+    }
+  });
+
+  it("approves or denies a pending unban request through the runtime entry, with the requester named in the dialog", async () => {
+    const requests = [
+      { id: "req-1", userId: "u-1", userLogin: "allie", userName: "Allie", text: "please let me back", createdAt: 100 },
+    ];
+    const unbanRequests = vi.fn(async () => requests);
+    const resolveUnbanRequest = vi.fn(async () => undefined);
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ unbanRequests, resolveUnbanRequest }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { moderation: true });
+
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "unban_request_resolve",
+      arguments: { requestId: "req-1", decision: "approved", resolutionText: " welcome back " },
+    });
+    expect(toolText(response.body)).toContain("\"decision\":\"approved\"");
+    expect(confirm.mock.calls[0]?.[0].sentence)
+      .toBe("Cursor wants to approve Allie's unban request. They will be able to chat again.");
+    expect(resolveUnbanRequest).toHaveBeenCalledWith("req-1", "approved", "welcome back");
+    const row = started.audit.recent()[0];
+    expect(row).toMatchObject({ tool: "unban_request_resolve", result: "ok", confirm: "allowed", after: null });
+    expect(row?.before).toMatchObject({ id: "req-1", user: "Allie" });
+
+    const denied = await raw(started.port, started.token, "tools/call", {
+      name: "unban_request_resolve",
+      arguments: { requestId: "req-1", decision: "denied" },
+    });
+    expect(toolText(denied.body)).toContain("\"decision\":\"denied\"");
+    expect(confirm.mock.calls[1]?.[0].sentence)
+      .toBe("Cursor wants to deny Allie's unban request. They stay banned.");
+    expect(resolveUnbanRequest).toHaveBeenLastCalledWith("req-1", "denied", undefined);
+  });
+
+  it("refuses a vanished unban request before the dialog", async () => {
+    const resolveUnbanRequest = vi.fn(async () => undefined);
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ unbanRequests: async () => [], resolveUnbanRequest }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { moderation: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "unban_request_resolve",
+      arguments: { requestId: "req-gone", decision: "approved" },
+    });
+    expect(toolText(response.body)).toBe("That unban request is no longer pending.");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(resolveUnbanRequest).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "unban_request_resolve", result: "error", confirm: "none" });
+  });
+
+  it("re-checks the queue at dispatch and refuses a request that vanished while the dialog was open", async () => {
+    let requests = [
+      { id: "req-1", userId: "u-1", userLogin: "allie", userName: "Allie", text: "please", createdAt: 100 },
+    ];
+    const resolveUnbanRequest = vi.fn(async () => undefined);
+    const confirm = vi.fn<McpConfirmer>(async () => {
+      requests = [];
+      return "allow";
+    });
+    const started = await start({ read: desk({ unbanRequests: async () => requests, resolveUnbanRequest }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { moderation: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "unban_request_resolve",
+      arguments: { requestId: "req-1", decision: "approved" },
+    });
+    expect(toolText(response.body)).toBe("That unban request is no longer pending.");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(resolveUnbanRequest).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "unban_request_resolve", result: "error", confirm: "allowed" });
+  });
+
+  it("reaches Runtime's pin and unpin entries without a dialog", async () => {
+    const chatPin = vi.fn(async () => ({ pin: null }));
+    const chatUnpin = vi.fn(async () => ({ pin: null }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ chatPin, chatUnpin }), confirm });
+
+    const pinned = await raw(started.port, started.token, "tools/call", {
+      name: "chat_pin",
+      arguments: { messageId: "msg-1", durationSeconds: 60 },
+    });
+    expect(toolText(pinned.body)).toContain("\"ok\":true");
+    expect(chatPin).toHaveBeenLastCalledWith("msg-1", 60);
+
+    const until = await raw(started.port, started.token, "tools/call", {
+      name: "chat_pin",
+      arguments: { messageId: "msg-2" },
+    });
+    expect(toolText(until.body)).toContain("\"ok\":true");
+    expect(chatPin).toHaveBeenLastCalledWith("msg-2", null);
+
+    const unpinned = await raw(started.port, started.token, "tools/call", {
+      name: "chat_unpin",
+      arguments: { messageId: "msg-1" },
+    });
+    expect(toolText(unpinned.body)).toContain("\"ok\":true");
+    expect(chatUnpin).toHaveBeenCalledWith("msg-1");
+    expect(confirm).not.toHaveBeenCalled();
+  });
+});
+
+describe("mcp actions D3 toggle", () => {
+  const hornPath = "C:\\sounds\\horn.wav";
+  const screen = (rules: Record<string, unknown>[]) => ({ rules });
+
+  it("lets a token allowed new webhook addresses use one before the dialog and at dispatch, and names the Settings remedy when it is off", async () => {
+    const actionsSave = vi.fn(async (rules: unknown) => screen(rules as Record<string, unknown>[]));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ actions: async () => screen([]), actionsSave, bot: async () => ({ commands: [], timers: [], hooks: [] }) }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+
+    const off = await raw(started.port, started.token, "tools/call", {
+      name: "actions_save",
+      arguments: { name: "New hook", kinds: ["raid"], steps: [{ type: "webhook", url: "https://hooks.example/new" }] },
+    });
+    const offText = toolText(off.body);
+    expect(offText).toContain("A webhook step can only reuse a web address that is already saved.");
+    expect(offText).toContain("turn on new webhook addresses for this token in Settings");
+    expect(offText).not.toContain("https://hooks.example/new");
+    expect(confirm).not.toHaveBeenCalled();
+
+    await started.store.setAllow(id, { allowNewWebhooks: true });
+    const on = await raw(started.port, started.token, "tools/call", {
+      name: "actions_save",
+      arguments: { name: "New hook", kinds: ["raid"], steps: [{ type: "webhook", url: "https://hooks.example/new" }] },
+    });
+    expect(toolText(on.body)).toContain("\"created\":true");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(actionsSave).toHaveBeenCalledTimes(1);
+    const passed = actionsSave.mock.calls[0]?.[0] as Record<string, unknown>[];
+    const steps = Array.isArray(passed[0]?.steps) ? passed[0].steps as Record<string, unknown>[] : [];
+    expect(steps[0]).toMatchObject({ type: "webhook", url: "https://hooks.example/new" });
+  });
+
+  it("still refuses a new media file before the dialog with the webhook allowance on", async () => {
+    const actionsSave = vi.fn(async (rules: unknown) => screen(rules as Record<string, unknown>[]));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ actions: async () => screen([]), actionsSave }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    await started.store.setAllow(id, { allowNewWebhooks: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "actions_save",
+      arguments: { name: "New sound", kinds: ["raid"], steps: [{ type: "sound", path: "C:\\sounds\\new.wav" }] },
+    });
+    expect(toolText(response.body)).toContain("A sound step can only reuse a file that is already saved.");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(actionsSave).not.toHaveBeenCalled();
+  });
+
+  it("re-checks a media path at dispatch with the webhook allowance on, so a file that vanished is still refused", async () => {
+    let state = screen([{
+      id: "raid",
+      name: "Raid",
+      kinds: ["raid"],
+      steps: [{ id: "sound-1", type: "sound", path: hornPath, volume: 70 }],
+    }]);
+    const actionsSave = vi.fn(async (rules: unknown) => screen(rules as Record<string, unknown>[]));
+    const confirm = vi.fn<McpConfirmer>(async () => {
+      // The rule still exists, but its saved file is gone from the reuse set.
+      state = screen([{ id: "raid", name: "Raid", kinds: ["raid"], steps: [] }]);
+      return "allow";
+    });
+    const started = await start({
+      read: desk({ actions: async () => state, actionsSave }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    await started.store.setAllow(id, { allowNewWebhooks: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "actions_save",
+      arguments: { id: "raid", steps: [{ type: "sound", path: hornPath }] },
+    });
+    expect(toolText(response.body)).toContain("A sound step can only reuse a file that is already saved.");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(actionsSave).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "actions_save", result: "error", confirm: "allowed" });
   });
 });
