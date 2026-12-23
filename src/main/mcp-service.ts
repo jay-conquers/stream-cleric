@@ -3,6 +3,7 @@ import type { McpAuditView, McpGrants, McpOptOut, McpPublicState } from "../shar
 import type { AskBoard } from "./ask-board";
 import type { Logger } from "./logger";
 import { McpAudit } from "./mcp-audit";
+import { McpRateLimit } from "./mcp-limit";
 import { bearer, createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "./mcp-server";
 import { matchingToken, McpStore, tokenExpired } from "./mcp-store";
 import type { OverlayServer } from "./server";
@@ -14,6 +15,8 @@ import type { OverlayServer } from "./server";
 export class McpService {
   private readonly store: McpStore;
   private readonly audit: McpAudit;
+  /** Per-token counters for the recent-chat route. The MCP route handler keeps its own. */
+  private readonly limit = new McpRateLimit();
   private readonly handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 
   constructor(private readonly options: {
@@ -45,6 +48,9 @@ export class McpService {
       const matched = matchingToken(bearer(req.headers.authorization ?? ""), this.store.records());
       // An expired token is refused like a missing, wrong, or revoked one, and it is not a use.
       if (!matched || tokenExpired(matched, Date.now())) return false;
+      // The read bucket, the one the chat_recent read tool draws on for these same lines. A request over the
+      // limit is refused the way one with no right to the data is, so only a request that goes through is a use.
+      if (!this.limit.take(matched.id, "read").ok) return false;
       void this.store.markUsed(matched.id, Date.now());
       return true;
     });

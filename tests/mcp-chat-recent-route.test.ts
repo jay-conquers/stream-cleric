@@ -6,6 +6,7 @@ import { McpService } from "../src/main/mcp-service";
 import type { McpReadDesk } from "../src/main/mcp-server";
 import { OverlayServer } from "../src/main/server";
 import { flushDurableWrites } from "../src/shared/durable-write";
+import { MCP_RATE_LIMITS } from "../src/shared/mcp-policy";
 import { redactChat } from "../src/shared/mcp-tools";
 import type { ChatMessage } from "../src/shared/types";
 import { RawWs } from "./helpers/raw-ws";
@@ -185,6 +186,35 @@ describe("GET /api/chat/recent token gate", () => {
     for (const line of lines) {
       expect(Object.keys(line).sort()).toEqual(["displayName", "id", "platform", "text", "timestamp"]);
     }
+  });
+});
+
+describe("GET /api/chat/recent rate bucket", () => {
+  it("refuses a token's next read once it has reached the read limit inside the minute, and leaves another token unaffected", async () => {
+    const { service, port } = await startWithService([message(1)]);
+    const busy = await service.generate("Busy");
+    const other = await service.generate("Other");
+    const lastUsed = (label: string) => service.state().tokens.find((token) => token.label === label)?.lastUsedAt;
+    expect(MCP_RATE_LIMITS.read).toBe(60);
+
+    // Up to the limit every read of the same lines is answered, and each is a use.
+    for (let read = 1; read <= MCP_RATE_LIMITS.read; read += 1) {
+      expect((await recent(port, busy.secret)).status).toBe(200);
+    }
+    const usedAt = lastUsed("Busy");
+    expect(usedAt).not.toBeNull();
+
+    // The next read inside the minute is refused the way a request with no right to the data is, and the refusal is not a use.
+    const limited = await recent(port, busy.secret);
+    const missing = await recent(port);
+    expect(limited.status).toBe(401);
+    expect(limited.body).toEqual({ error: "Unauthorized" });
+    expect(limited.text).toBe(missing.text);
+    expect(lastUsed("Busy")).toBe(usedAt);
+
+    // The bucket is that token's own. Another token's first read is still answered.
+    expect((await recent(port, other.secret)).status).toBe(200);
+    expect(lastUsed("Other")).not.toBeNull();
   });
 });
 
