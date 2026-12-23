@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — v0.37.5 released (audit package + D7 lockdown + app-wide audit hardening)
+
+- **Bump 58b7290 on main, tag v0.37.5 on the bump commit.** Mirrors the v0.37.4 bump shape exactly (6 files: package.json, package-lock.json, packages/bot/package.json, README.md Linux row, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md). The CHANGELOG 0.37.5 entry carries the audit-hardening program’s rider: the app-log retention line (3 → 5 archives, PR #492).
+- **Contents (declared final by the audit-hardening coordinator):** #470 MCP audit package (PR #478), the #472 lockdown stack (PRs #475/#479/#480/#490), and the audit-hardening program (#481: PRs #492, #506, #507, #508, #503, #512). Cut from main @ 84dae5a, so the build also carries what else had merged by then: PR #511 (#504 fix) and MCP Phase 1 batches 1–2 (PRs #502/#509). The Phase 1 release (v0.38.0) is still a separate later step.
+- **Gates on the bump tree:** typecheck x2 clean, lint 0 errors / 135 warnings, full suite 2,467/2,467 (265 files).
+- **Release run 51360931510: all jobs success** (gate, windows, appimage, macos, publish). Release published 2026-12-23T15:01:03Z, target 58b7290, not a draft: https://github.com/jay-conquers/stream-cleric/releases/tag/v0.37.5
+- **Artifact-verified:** AppImage sha256 three-way match — local download = SHA256SUMS.txt = GitHub asset digest: 6542af611e38cc3d659150ea98ae40dca35e7d96d79a5576322372e25a1e9308; `shasum -c` OK for the AppImage. The win exe and mac dmg lines in SHA256SUMS.txt also match their GitHub asset digests.
+- **Next:** v0.38.0 (MCP Phase 1) is cut separately when Phase 1 completes; nothing Phase 1-related was started by this release.
+
+---
+
 ## 2026-12-23 — Muse — Audit hardening PR 6: unified diagnostics export (#489, PR #512 merged) — PROGRAM COMPLETE
 
 - **PR #512 merged (66da64d).** Sixth and last PR of the audit-hardening program (#481); ships in v0.37.5. With this merge the program is complete: #482–#489 all landed (PRs #492, #506, #507, #508, #503, #512).
