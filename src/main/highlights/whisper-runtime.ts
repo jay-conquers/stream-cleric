@@ -32,6 +32,7 @@ import {
   whisperUnsupportedReason,
 } from "../../shared/whisper-release";
 import { patchCtranslate2ExecStack } from "./whisper-execstack";
+import { WHISPER_PYTHON_DIR, whisperPythonRelative } from "./whisper-paths";
 import { extractPythonArchive } from "../tts/rvc-archive";
 import {
   commandEnv,
@@ -51,9 +52,8 @@ export function whisperRuntimeRoot(): string {
 export const WHISPER_ENV_DIR = "env";
 export const WHISPER_INSTALL_MARKER = "installed.json";
 
-export function whisperPythonRelative(platform: NodeJS.Platform): string {
-  return platform === "win32" ? path.join("python", "python.exe") : path.join("python", "bin", "python3");
-}
+/** The interpreter inside the environment tree. Layout lives in `whisper-paths`. */
+export { whisperPythonRelative } from "./whisper-paths";
 
 export function whisperInterpreterPath(root: string, platform: NodeJS.Platform = process.platform): string {
   return path.join(root, WHISPER_ENV_DIR, whisperPythonRelative(platform));
@@ -233,7 +233,7 @@ export class WhisperRuntime {
       if (!fileInside(staging, staged)) {
         throw new WhisperStop("install", "The Python archive did not contain the interpreter. Nothing was installed.");
       }
-      if (this.platform !== "win32") makeRunnable(path.join(staging, "python", "bin"));
+      if (this.platform !== "win32") makeRunnable(path.join(staging, WHISPER_PYTHON_DIR, "bin"));
 
       await this.report(onProgress, {
         phase: "download-packages",
