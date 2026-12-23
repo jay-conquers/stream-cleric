@@ -10,14 +10,15 @@ export function registerDeskIpc(deps: WindowIpc): void {
   const { ipc, dialog, shell, runtime, requireUpdates } = deps;
   const on = handled(ipc);
   on("app:snapshot", () => runtime.snapshot());
-  on("app:update-settings", (patch) => runtime.updateSettings(asSettingsPatch(patch)));
+  // Both of these are saves the window asked for, so the settings history records them as "ui" (#482).
+  on("app:update-settings", (patch) => runtime.updateSettings(asSettingsPatch(patch), "ui"));
   ipc.on("app:flush-settings", (event, patch: unknown) => {
     if (!isDeskSender(event)) {
       event.returnValue = NOT_DESK_MESSAGE;
       return;
     }
     try {
-      const pending = runtime.updateSettings(asSettingsPatch(patch));
+      const pending = runtime.updateSettings(asSettingsPatch(patch), "ui");
       // The window cannot wait on this write, but a failure is not silent:
       // it lands in the log the support bundle reads.
       void pending.catch((err: unknown) => {

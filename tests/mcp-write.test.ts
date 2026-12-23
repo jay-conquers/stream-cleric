@@ -396,3 +396,227 @@ describe("mcp writes", () => {
     expect(fs.readFileSync(started.audit.file, "utf8")).not.toContain(started.token);
   });
 });
+
+/**
+ * A confirmer built the way the desk's is: one dialog at a time, a call that
+ * arrives while one is showing waits its turn, and each dialog reports the
+ * moment it is shown. The test answers each dialog when it chooses, by its
+ * place in the queue. A call that is given up while it waits its turn, or at
+ * its own dialog before it is answered, is never shown or never runs, as on
+ * the desk.
+ */
+function deskLikeConfirmer() {
+  /** When each call reached the confirmer, in arrival order. */
+  const arrived: number[] = [];
+  /** When each dialog was shown, in the order they were shown. */
+  const shown: number[] = [];
+  /** One per call, resolved when that call is answered or given up, whether or not its dialog was ever shown. */
+  const settled: Promise<void>[] = [];
+  const answers: Array<(answer: "allow" | "deny") => void> = [];
+  let aborted = 0;
+  const confirm = vi.fn<McpConfirmer>(async (prompt) => {
+    const place = arrived.push(Date.now()) - 1;
+    // This call waits behind every call that arrived before it, shown or still waiting, and is shown only once those are done.
+    const ahead = settled.slice(0, place);
+    let endTurn: () => void = () => undefined;
+    settled.push(new Promise<void>((resolve) => {
+      endTurn = resolve;
+    }));
+    try {
+      if (ahead.length > 0) await Promise.all(ahead);
+      if (prompt.signal.aborted) {
+        aborted += 1;
+        return "deny";
+      }
+      prompt.presented?.();
+      shown.push(Date.now());
+      return await new Promise<"allow" | "deny">((resolve) => {
+        let answered = false;
+        answers[place] = (answer) => {
+          answered = true;
+          resolve(answer);
+        };
+        // Every settled wait is aborted once it settles, an answered one too. Only an abort before the answer gave this call up.
+        prompt.signal.addEventListener("abort", () => {
+          if (answered) return;
+          aborted += 1;
+          resolve("deny");
+        });
+      });
+    } finally {
+      endTurn();
+    }
+  });
+  return {
+    confirm,
+    arrived,
+    shown,
+    answer: (dialog: number, value: "allow" | "deny") => answers[dialog - 1]?.(value),
+    aborts: () => aborted,
+  };
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe("confirm clock from presentation", () => {
+  /**
+   * Two chat calls through a desk-like confirmer, the second arriving just
+   * after the first. Each dialog is answered later, when the test chooses.
+   * `confirmMs` is one window.
+   */
+  async function queuedPair(confirmMs: number) {
+    const chatSend = vi.fn(async () => ({ results: [{ platform: "twitch", posted: true, reason: "" }] }));
+    const deskConfirmer = deskLikeConfirmer();
+    const started = await start({ read: desk({ chatSend }), confirm: deskConfirmer.confirm, confirmMs });
+    const call = (text: string) => raw(started.port, started.token, "tools/call", { name: "chat_send", arguments: { text, platforms: ["twitch"] } });
+    const first = call("first");
+    await vi.waitFor(() => expect(deskConfirmer.confirm).toHaveBeenCalledTimes(1), { interval: 5 });
+    const second = call("second");
+    await vi.waitFor(() => expect(deskConfirmer.confirm).toHaveBeenCalledTimes(2), { interval: 5 });
+    let secondDone = false;
+    void second.then(() => {
+      secondDone = true;
+    }, () => undefined);
+    return { ...deskConfirmer, started, chatSend, first, second, secondSettled: () => secondDone };
+  }
+
+  it("gives a call that waited behind another dialog its whole window once that dialog is its own", async () => {
+    const confirmMs = 1_000;
+    const run = await queuedPair(confirmMs);
+
+    // The first dialog is answered after four fifths of a window has gone by since the second call arrived, well inside the first dialog's own window.
+    await sleep(confirmMs * 0.8);
+    expect(run.secondSettled()).toBe(false);
+    run.answer(1, "allow");
+    const firstReply = await run.first;
+    expect(firstReply.status).toBe(200);
+    expect(toolText(firstReply.body)).toContain("\"posted\":true");
+    await vi.waitFor(() => expect(run.shown).toHaveLength(2), { interval: 5 });
+    expect(run.arrived[1]).toBeGreaterThan(run.arrived[0] ?? 0);
+    expect(run.shown[1]).toBeGreaterThanOrEqual(run.arrived[1] ?? 0);
+    // The second call had waited most of a window by the time its dialog was shown.
+    expect((run.shown[1] ?? 0) - (run.arrived[1] ?? 0)).toBeGreaterThan(confirmMs * 0.5);
+
+    // Three fifths of a window after it was shown, it is still waiting. A clock that ran from its arrival would have run out a fifth of a window ago.
+    await sleep(confirmMs * 0.6);
+    expect(run.secondSettled()).toBe(false);
+    expect(run.aborts()).toBe(0);
+    expect(run.chatSend).toHaveBeenCalledTimes(1);
+
+    // Answered inside its own window, it runs.
+    run.answer(2, "allow");
+    const reply = await run.second;
+    expect(reply.status).toBe(200);
+    expect(toolText(reply.body)).toContain("\"posted\":true");
+    expect(run.chatSend).toHaveBeenCalledTimes(2);
+    expect(run.chatSend).toHaveBeenLastCalledWith("second", ["twitch"]);
+    expect(run.started.audit.recent().map((entry) => [entry.result, entry.confirm])).toEqual([["ok", "allowed"], ["ok", "allowed"]]);
+  });
+
+  it("records the answer a queued call gets after a clock from its arrival would have run out", async () => {
+    const confirmMs = 1_000;
+    const run = await queuedPair(confirmMs);
+    await sleep(confirmMs * 0.8);
+    run.answer(1, "deny");
+    expect(toolText((await run.first).body)).toBe("denied");
+    await vi.waitFor(() => expect(run.shown).toHaveLength(2), { interval: 5 });
+    await sleep(confirmMs * 0.6);
+    // Nothing timed this call out while it waited: its dialog is still open, and only the answer closes it.
+    expect(run.aborts()).toBe(0);
+    run.answer(2, "deny");
+    expect(toolText((await run.second).body)).toBe("denied");
+    // Each record shows its own dialog's answer. Neither is a timeout.
+    const recent = run.started.audit.recent();
+    expect(recent.map((entry) => [entry.args && "text" in entry.args ? entry.args.text : "", entry.result, entry.confirm])).toEqual([
+      ["second", "denied", "denied"],
+      ["first", "denied", "denied"],
+    ]);
+    expect(run.chatSend).not.toHaveBeenCalled();
+  });
+
+  it("gives a call that waited behind two dialogs its whole window once it is the one being shown", async () => {
+    const confirmMs = 1_000;
+    const chatSend = vi.fn(async () => ({ results: [{ platform: "twitch", posted: true, reason: "" }] }));
+    const deskConfirmer = deskLikeConfirmer();
+    const started = await start({ read: desk({ chatSend }), confirm: deskConfirmer.confirm, confirmMs });
+    const call = (text: string) => raw(started.port, started.token, "tools/call", { name: "chat_send", arguments: { text, platforms: ["twitch"] } });
+    const replies = ["first", "second", "third"].map(call);
+    let thirdSettled = false;
+    void replies[2]?.then(() => {
+      thirdSettled = true;
+    }, () => undefined);
+    await vi.waitFor(() => expect(deskConfirmer.arrived).toHaveLength(3), { interval: 5 });
+    expect(deskConfirmer.shown).toHaveLength(1);
+
+    // Each dialog ahead of the third is answered after four fifths of a window, inside its own window.
+    await sleep(confirmMs * 0.8);
+    deskConfirmer.answer(1, "allow");
+    expect(toolText((await replies[0])?.body)).toContain("\"posted\":true");
+    await vi.waitFor(() => expect(deskConfirmer.shown).toHaveLength(2), { interval: 5 });
+    await sleep(confirmMs * 0.8);
+    deskConfirmer.answer(2, "allow");
+    expect(toolText((await replies[1])?.body)).toContain("\"posted\":true");
+    await vi.waitFor(() => expect(deskConfirmer.shown).toHaveLength(3), { interval: 5 });
+    expect(thirdSettled).toBe(false);
+    // The third call is shown only now, after waiting more than a whole window. A clock from its arrival would have run out while it was still behind the second dialog.
+    expect((deskConfirmer.shown[2] ?? 0) - (deskConfirmer.arrived[2] ?? 0)).toBeGreaterThan(confirmMs);
+
+    // Three fifths of a window after it was shown, it is still waiting on its own dialog, and nobody has given the call up.
+    await sleep(confirmMs * 0.6);
+    expect(thirdSettled).toBe(false);
+    expect(deskConfirmer.aborts()).toBe(0);
+    expect(chatSend).toHaveBeenCalledTimes(2);
+
+    // Answered inside its own window, it runs.
+    deskConfirmer.answer(3, "allow");
+    const reply = await replies[2];
+    expect(toolText(reply?.body)).toContain("\"posted\":true");
+    expect(chatSend).toHaveBeenLastCalledWith("third", ["twitch"]);
+    expect(chatSend).toHaveBeenCalledTimes(3);
+    expect(started.audit.recent().map((entry) => [entry.result, entry.confirm])).toEqual([
+      ["ok", "allowed"],
+      ["ok", "allowed"],
+      ["ok", "allowed"],
+    ]);
+  });
+
+  it("still times out a dialog that was shown and never answered, and denies the call", async () => {
+    const chatSend = vi.fn(async () => ({ results: [{ platform: "twitch", posted: true, reason: "" }] }));
+    let shownAt = 0;
+    const confirm = vi.fn<McpConfirmer>(async (prompt) => {
+      shownAt = Date.now();
+      prompt.presented?.();
+      return new Promise<"allow" | "deny">((resolve) => {
+        prompt.signal.addEventListener("abort", () => resolve("deny"));
+      });
+    });
+    const confirmMs = 120;
+    const started = await start({ read: desk({ chatSend }), confirm, confirmMs });
+    const reply = await raw(started.port, started.token, "tools/call", { name: "chat_send", arguments: { text: "later", platforms: ["twitch"] } });
+    expect(toolText(reply.body)).toBe("timed out");
+    // A full window after the dialog was shown, and no sooner.
+    expect(Date.now() - shownAt).toBeGreaterThanOrEqual(confirmMs);
+    expect(chatSend).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "chat_send", result: "timed out", confirm: "timed out" });
+  });
+
+  it("stops a confirmer that never reports a presentation and never answers at the backstop, ten windows from the arrival", async () => {
+    const chatSend = vi.fn(async () => ({ results: [{ platform: "twitch", posted: true, reason: "" }] }));
+    const confirm = vi.fn<McpConfirmer>(async (prompt) => {
+      return new Promise<"allow" | "deny">((resolve) => {
+        prompt.signal.addEventListener("abort", () => resolve("deny"));
+      });
+    });
+    const confirmMs = 40;
+    const started = await start({ read: desk({ chatSend }), confirm, confirmMs });
+    const sentAt = Date.now();
+    const reply = await raw(started.port, started.token, "tools/call", { name: "chat_send", arguments: { text: "later", platforms: ["twitch"] } });
+    expect(toolText(reply.body)).toBe("timed out");
+    // No presentation ever started the confirm clock, so one window would have been too soon. The call is given up ten windows after it arrived, and the backstop is what ended the wait: nothing restarted it.
+    const waited = Date.now() - sentAt;
+    expect(waited).toBeGreaterThanOrEqual(confirmMs * 10);
+    expect(waited).toBeLessThan(confirmMs * 20);
+    expect(chatSend).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "chat_send", result: "timed out", confirm: "timed out" });
+  });
+});

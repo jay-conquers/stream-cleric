@@ -12,6 +12,7 @@ import { toolCategory } from "../src/shared/mcp-policy";
 import {
   defaultMcpGrants,
   defaultMcpOptOut,
+  MCP_ACT_WARNING,
   MCP_CATEGORIES,
   MCP_LAST_USED_WRITE_MS,
   mcpGrantPatch,
@@ -214,6 +215,31 @@ describe("mcp category flags", () => {
     expect(defaultMcpOptOut()).toEqual({ actWithoutAsking: false, ...eachCategory(false) });
     expect(Object.keys(defaultMcpGrants())).toEqual([...CATEGORY_KEYS, "ask"]);
     expect(Object.keys(defaultMcpOptOut())).toEqual(["actWithoutAsking", ...CATEGORY_KEYS]);
+  });
+
+  it("names everything that can run without a dialog in the Act-without-asking warning, in one plain paragraph", () => {
+    // The tools it always named, and the ones the Phase 0 review found missing, each by the words the warning uses.
+    const named = [
+      "post in chat",
+      "change the overlay",
+      "ban",
+      "time out",
+      "delete",
+      "run saved actions",
+      "webhook steps",
+      "test redeems",
+      "edit the stream title",
+      "category",
+      "tags",
+      "answer Ask questions aloud",
+      "without a confirmation",
+    ];
+    for (const phrase of named) expect(MCP_ACT_WARNING, phrase).toContain(phrase);
+    // One paragraph, in the plain register it had, and no longer than about twice what it was (207 characters).
+    expect(MCP_ACT_WARNING).not.toContain("\n");
+    expect(MCP_ACT_WARNING.length).toBeLessThanOrEqual(2 * 207);
+    expect(MCP_ACT_WARNING).not.toMatch(/\b(?:shall|hereby|liable|liability|warrant(?:y|s)?)\b/i);
+    expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant with the channel.")).toBe(true);
   });
 
   it.each(CATEGORY_KEYS)("turns all nine opt-outs on when Act without asking goes on with the %s opt-out already on", (key) => {

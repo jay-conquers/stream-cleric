@@ -12,6 +12,37 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — Audit hardening PR 3: bot moderation log + config change record (#483, #488, PR #507 merged)
+
+- **PR #507 merged (6277af9).** Third PR of the audit-hardening program (#481); ships in v0.37.5.
+- **What changed:** the bot moderation log is capped at 1,000 and persisted to `bot-log.json` (0600) through the store's queued private write path, with optional before/after on entries (chat-driven actions record after the platform action runs; before = the target record, after = the outcome; snapshots keep the desk's five-field shape). New append-only `bot-changes.json` (0600, cap 1,000) records every saved bot config mutation — commands, timers, counters, custom variables, viewers, tokens, welcome rules, plus an `extras` area (thanks/shoutout/quotes) disclosed in the PR — with record-after-save semantics (failed saves and no-ops record nothing), `via` (ui/portal) threaded from the HTTP layer, `redactDeep` on all before/after values, and `redactUrlShape` on stored webhook URLs (any path segment that could carry a token becomes a marker — stricter than the shared URL rule, because Discord/Slack hook tokens live in the path).
+- **Tests:** 41 new tests (persistence across restart, cap, before/after on real chat-driven actions with seeded-secret absence over the persisted file, no-op silence, per-area records with via attribution, import accounting). Coordinator audited every diff line and re-ran the gates: typecheck x2 clean, lint 0 errors / 135 warnings, suite 2,252/2,252. PR CI green on all platforms (one transient check failure re-ran green).
+- **Wave record:** GLM 5.4 (ollama-cloud/glm-5.4), one run, no send-backs; the run's exit=1 was the known post-completion "Cancelled Web Search" CLI anomaly — the work product was complete. Spend is inside the batch balance delta recorded with PR 2's entry (concurrent runs make per-PR attribution unreliable). Judgment calls recorded in the PR body: moderation `before` is the target record rather than prior ban state (avoids a blocking Helix read per action); `setIdentity`/logins/logouts are not recorded (connection state, not config edits).
+- **Merge note:** landed last of the batch; the only conflict was this WIP board (both claim rows kept), resolved in 2be36f9.
+- **Next:** PR 4 (Ask history + Highlights index), then PR 6 (unified diagnostics export) closes the program.
+
+---
+## 2026-12-23 — Muse — Audit hardening PR 2: settings change history (#482, PR #506 merged)
+
+- **PR #506 merged (9c1f7e3).** Second PR of the audit-hardening program (#481); ships in v0.37.5.
+- **What changed:** new `src/main/settings-history.ts` — every committed `SettingsStore.update()` records one entry per save holding only the leaf key paths that actually changed, capped at 1,000 entries / 512 KB in `settings-history.json` (0600, via `writePrivateJson` on the durable save queue). Secret-shaped paths (the rule is asked of `redactDeep` itself, so the lists cannot drift) record shape only — `{ present, type, lengthBucket }` with buckets 0 / 1-8 / 9-32 / 33+; all other values pass through `redactDeep`. Source attribution: `ui` (both settings IPC channels and the window's toggles), `app` (the app's own writes, including the load-time migration rewrite), `mcp` (threaded through the type/runtime with a proving test; no MCP settings-write tool exists yet). Churn-only entries (windowBounds/nav) evict before real change records. `record()` never throws and can never fail a save; the read path re-derives secrecy from the path and re-redacts stored values, so a hand-edited history file cannot smuggle a secret into the export. `recent(limit)` is the read seam for PR 6.
+- **Tests:** 31 new tests in tests/settings-history.test.ts, including the #455/#462 shape, seeded-secret absence across the whole file, churn flood, lossless v1 load, broken-file tolerance, and the defensive read-back; the builder verified the suite goes red when eviction order, the secret-shape rule, or redaction is broken one at a time. Coordinator audited every diff line and re-ran the gates: typecheck x2 clean, lint 0 errors / 135 warnings, suite 2,241/2,242 — the one failure was tests/rvc-runtime.test.ts (download-progress), which passes 28/28 isolated: the known network flake.
+- **Coordinator touch-up (043328a):** the always-on-top and update-check toggles are window user actions but reached the store through runtime helpers naming no source, so they recorded as `app`; the two call sites now pass `ui`, with the attribution test extended to prove it.
+- **Wave record:** GLM 5.4, one run, no send-backs. Spend: the Ollama balance moved $277.14 → $258.97 across the window covering the PR 2 + PR 3 + PR 5 builds plus the expansion wave's concurrent GLM run, so per-PR attribution from balance deltas is not clean; the batch total is ~$18.17 shared with that wave.
+- **Found while building (not fixed here):** #504 — the #470 MCP audit store silently stops recording after one failed write until restart (rejected promise poisons its write chain). Filed as its own issue; the settings history store already uses the per-write-catch pattern the fix should copy.
+- **Next:** PR 4 (Ask history + Highlights index), then PR 6 (unified diagnostics export) closes the program.
+
+---
+## 2026-12-23 — Muse — Audit hardening PR 5: relay persistent rotating log (#487, PR #503 merged)
+
+- **PR #503 merged (804be3b).** Fifth-numbered PR of the audit-hardening program (#481), landed third; ships in v0.37.5.
+- **What changed:** the relay now writes a persistent rotating log through the shared Logger (PR 1 moved it to src/shared): `RELAY_LOG_FILE` or `./relay.log`, same 2 MB / 5-archive caps as the app log, 0600. Startup logs a presence-only configuration summary (booleans and set/fetch/absent — never a secret value, never a URL). Webhook rejections, Kick signature failures and public-key fetch outcomes, client connect/auth/disconnect, buffer-cap and client-cap drops (the drop helper gained a reason), and donation accept/reject outcomes all log with reasons and counts only — no message bodies, no payloads. `startRelay` takes an optional injected logger; `close()` flushes.
+- **Tests:** builder gates and coordinator re-run: typecheck x2 clean, lint 0 errors / 135 warnings, suite 2,214/2,215 with only the widget-registry flake. New tests prove the startup/request lines land in the configured file, a real HTTP bad-signature 401 produces its warn line, rotation follows the shared caps, and seeded secrets never appear.
+- **Coordinator fix (74eebd8):** CI's docker job caught what local gates could not — the builder's CLI flush used top-level await, which the relay's CJS esbuild bundle rejects. Startup now runs inside `main()` with an exitCode pattern (the awaited flush completes before the process drains). Verified against the exact Dockerfile esbuild command and a live CLI run: exit 1, the error line in the configured log at 0600. Lesson: package CLIs bundled to CJS cannot use top-level await; the vitest suite cannot see this — the docker CI job is the only gate that does.
+- **Wave record:** Flash (ollama-cloud/deepseek-v4.1-flash), one run, no send-backs. Spend inside the batch delta recorded with PR 2's entry.
+- **Next:** PR 4 (Ask history + Highlights index), then PR 6 (unified diagnostics export) closes the program.
+
+---
 ## 2026-12-23 — Muse — Audit hardening PR 1: shared foundations (#481, #484, PR #492 merged)
 
 - **PR #492 merged (ee86faa).** First of six PRs in the app-wide audit-hardening program (umbrella #481); ships in v0.37.5. The branch was based on e4a2f92 and merged the completed #472 stack (#475/#479/#480/#490) in before landing; the only conflict was the WIP board.
@@ -22,6 +53,18 @@ is entitled to assume it didn't happen.
 - **Next:** PR 2 (settings change history, #482) now that the #472 stack has merged; PRs 3 (bot package, #483/#488) and 5 (relay log, #487) in parallel worktrees.
 
 ---
+## 2026-12-23 — Muse — MCP Phase 1 batch 1: D5 grant categories + token last-used (#494, PR #502 merged)
+
+- **PR #502 merged (000f546).** Issue #494 closed. First batch of the MCP Phase 1 wave (umbrella #493); ships in the feature release after v0.37.5, not in v0.37.5.
+- **D5 categories:** speech / highlights / overlays / botconfig / settings / safety join moderation / channel / deletes, all driven by one shared table (MCP_CATEGORIES in src/shared/mcp.ts: key + Settings label + plain-language detail). The grant/opt-out types, defaults, the act-without-asking reconciliation, the Settings patch key lists, the store load coercion, the policy grant/skip lookups, and the Settings checkboxes all derive from that list. Existing tools keep their categories; semantics for the original three are unchanged (the policy if-chain became a data-driven lookup). Load stays fail-closed (literal true only), the token file stays version 1, and rows written before this change load losslessly.
+- **D6 last-used:** McpTokenRecord.lastUsedAt is set only on successful authentication (a markUsed hook at the route handler; the token-gated /api/chat/recent guard counts as a use too). The store moves the record in memory on every use but writes the file at most once a minute per token; a pending time rides the next write made for any reason, and a failed use-write never poisons the write queue. Settings shows "Created … · Last used …" (or "Never") under each token. Token expiry stays Phase 2 — not built.
+- **Coordinator touch-up on audit:** the speech/highlights category details now name the guarded families they gate (personas and speech settings; highlight reels), not the live/local tools (speaking, queue control, the marker) that need no grant.
+- **Gates:** coordinator re-run on the final rebased tree: typecheck x2 clean, lint 0/135, suite 2,296/2,296 (257 files); PR CI green on all platforms. (The first local run was 2,276/2,277 with only the widget-registry macOS flake failing — waived; it passed on the rebased run.)
+- **Wave record:** GLM 5.4 (ollama-cloud/glm-5.4) via OpenCode, one run, zero send-backs; session ses_d5d1df679ffeyJ6KZK8n1CnNB0, .1520 session figure recorded in the pilot ledger. Rebased once over the audit-hardening foundations PR (#492); the only conflict was collab/WIP.md.
+- **Next in the wave:** batch 2 (#495, the Phase 0 fix-soon duties), then tool batches #496–#501.
+
+---
+
 ## 2026-12-23 — Muse — D7 lockdown + Phase 0 gate-blockers (#472, #476, #477, #474), PRs #475/#479/#480/#490 merged
 
 - **Stack merged in order:** PR #475 (merge a223d08), PR #479 (bea083a), PR #480 (0a19be2), PR #490 (e7b2c55), all on top of the #470 audit package (PR #478). Issues closed: #472, #476, #477, #474, and #473 (folded into G2). These are v0.37.5 contents together with #470 and the app-wide audit-hardening program; the release is cut separately.

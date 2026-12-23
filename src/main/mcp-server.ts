@@ -37,12 +37,15 @@ import { defaultMcpGrants, defaultMcpOptOut, MCP_BODY_MAX, MCP_INSTRUCTIONS, typ
 import {
   confirmationSkipped,
   confirmSentence,
+  MCP_CHAT_SUMMARY,
   MCP_CONFIRM_MS,
+  namedAssistant,
   planMcpCall,
   rateBucket,
   toolClass,
   toolGranted,
   visibleToolNames,
+  type McpAskReplyCall,
   type McpCall,
   type McpConfirmDetail,
 } from "../shared/mcp-policy";
@@ -64,6 +67,15 @@ const requestContext = new AsyncLocalStorage<McpRequestContext>();
 export interface McpConfirmPrompt {
   sentence: string;
   signal: AbortSignal;
+  /**
+   * The confirmer calls this once its dialog is actually on screen. That is
+   * when the call's confirm clock starts, so a call that waited behind other
+   * dialogs gets its whole window once it is the one being shown. Only a
+   * backstop, ten windows long, runs from the call's arrival until then; see
+   * waitForConfirm. A confirmer that presents nothing, or that has no screen,
+   * leaves it alone.
+   */
+  presented?: () => void;
 }
 
 export type McpConfirmer = (prompt: McpConfirmPrompt) => Promise<"allow" | "deny">;
@@ -146,22 +158,20 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
 
 const noArgs = fromJsonSchema<Record<string, never>>({ type: "object", properties: {} });
 const anyArgs = fromJsonSchema<Record<string, unknown>>({ type: "object", additionalProperties: true });
-const replyArgs = fromJsonSchema<{ questionId?: string; text?: string }>({
-  type: "object",
-  properties: {
-    questionId: { type: "string" },
-    text: { type: "string" },
-  },
-  required: ["questionId", "text"],
-  additionalProperties: true,
-});
+// ask_reply registers with anyArgs, not a field schema: a schema refusal
+// would happen inside the SDK, before the handler, and leave no audit
+// record. With anyArgs every malformed reply reaches the handler, which
+// answers it the same way and records the refusal (recordIncompleteReply).
+/** What an ask_reply with no question id or no text is answered, and what its record says. */
+const INCOMPLETE_REPLY = "That call is incomplete.";
 
 /**
  * Loopback handler. It does not call listen.
  * A missing token and a wrong token answer 401 with the same empty JSON body.
  * Tokens without the Ask grant stay stateless. A token with the Ask grant can
  * open a session; its GET is the question stream. Tool calls with no session id
- * still run. Live and guarded calls wait on the confirmer. The default confirmer denies.
+ * still run. Live and guarded calls wait on the confirmer, for as long as that
+ * call's dialog has been on screen. The default confirmer denies.
  */
 export function createMcpRouteHandler(options: {
   desk: McpReadDesk;
@@ -253,22 +263,11 @@ export function createMcpRouteHandler(options: {
       sendToolError(res, call.id, "");
       return;
     }
-    if (call && call.method === "tools/call" && screened(token, call.name)) {
-      const planned = planMcpCall(call.name, call.args);
-      if (!planned.ok) {
-        // Validation refused these arguments, so the record keeps none of them.
-        await audit?.record({
-          label: token.label,
-          tool: call.name,
-          summary: planned.message,
-          result: "error",
-          confirm: "none",
-          session,
-        });
-        sendToolError(res, call.id, planned.message);
-        return;
-      }
-    }
+    const screenedCall = call && call.method === "tools/call" && screened(token, call.name) ? call : null;
+    const planned = screenedCall ? planMcpCall(screenedCall.name, screenedCall.args) : null;
+    // The bucket is taken before anything is recorded or run, and a refused
+    // call spends its tool's bucket too: a flood of refusals is throttled at
+    // that rate like any other call, instead of writing a record per call.
     const bucket = call ? countedBucket(token, call.method, call.name) : null;
     if (bucket) {
       const slot = limit.take(token.id, bucket);
@@ -285,6 +284,19 @@ export function createMcpRouteHandler(options: {
         sendJson(res, 429, {}, { "Retry-After": String(slot.retryAfter) });
         return;
       }
+    }
+    if (planned && !planned.ok && call) {
+      // Validation refused these arguments, so the record keeps none of them.
+      await audit?.record({
+        label: token.label,
+        tool: call.name,
+        summary: planned.message,
+        result: "error",
+        confirm: "none",
+        session,
+      });
+      sendToolError(res, call.id, planned.message);
+      return;
     }
     const refreshToken = (): McpTokenRecord | null =>
       tokenRecord(options.tokens().find((row) => (row.id || row.digest) === token.id) ?? null);
@@ -399,17 +411,66 @@ function registerAskTool(server: McpServer, board: AskBoard, name: string): void
     name,
     {
       description: "Answer one offered question. The text is the answer and nothing else. The first reply for that id wins.",
-      inputSchema: replyArgs,
+      inputSchema: anyArgs,
     },
     async (args) => {
       const questionId = typeof args?.questionId === "string" ? args.questionId.trim() : "";
       const text = typeof args?.text === "string" ? args.text.trim() : "";
-      if (!questionId || !text) return fail("That call is incomplete.");
+      if (!questionId || !text) {
+        await recordIncompleteReply(requestContext.getStore());
+        return fail(INCOMPLETE_REPLY);
+      }
+      const reply: McpAskReplyCall = { tool: "ask_reply", questionId, text };
       const result = board.reply(questionId, text);
+      await recordReply(requestContext.getStore(), reply, result);
       if (!result.ok) return fail(result.message);
       return ok({ questionId });
     },
   );
+}
+
+/**
+ * An ask_reply record, made where the reply lands. A reply is not confirmed,
+ * so the record has no dialog outcome, and it keeps the reply the way a write
+ * keeps its accepted call. A reply the board took is an answer about to be
+ * spoken or posted: the summary shows the start of it, scrubbed. A reply
+ * that found no waiter is an error, and the board's own message is its
+ * summary. ask_pending is a read and is never recorded.
+ */
+async function recordReply(
+  ctx: McpRequestContext | undefined,
+  reply: McpAskReplyCall,
+  result: { ok: true } | { ok: false; message: string },
+): Promise<void> {
+  if (!ctx?.audit) return;
+  if (!result.ok) {
+    await ctx.audit.record({ label: ctx.token.label, tool: reply.tool, summary: result.message, result: "error", confirm: "none", session: ctx.session, args: reply });
+    return;
+  }
+  const answer = scrubPublicText(reply.text, MCP_CHAT_SUMMARY);
+  const shown = answer ? `: "${answer}"` : "";
+  await ctx.audit.record({
+    label: ctx.token.label,
+    tool: reply.tool,
+    summary: `${namedAssistant(ctx.token.label)} answered an Ask question${shown}.`,
+    result: "ok",
+    confirm: "none",
+    session: ctx.session,
+    args: reply,
+  });
+}
+
+/**
+ * An ask_reply with no question id or no text in it. It never reaches the
+ * board, and it is recorded the way a plan refusal is: it was the one
+ * ask_reply outcome that left no record. Validation refused the arguments,
+ * so, as for any refused call, the record keeps none of them. Its shape, an
+ * error with no dialog and no call, is what the audit's ring reads as a call
+ * that came to nothing.
+ */
+async function recordIncompleteReply(ctx: McpRequestContext | undefined): Promise<void> {
+  if (!ctx?.audit) return;
+  await ctx.audit.record({ label: ctx.token.label, tool: "ask_reply", summary: INCOMPLETE_REPLY, result: "error", confirm: "none", session: ctx.session });
 }
 
 async function readTool(desk: McpReadDesk, name: ReadToolName): Promise<unknown> {
@@ -768,15 +829,51 @@ async function messageTarget(desk: McpReadDesk, call: McpCall): Promise<string> 
   return `@${bare}`;
 }
 
+/**
+ * How many confirm windows a call waits for a presentation before it is given
+ * up. This is the backstop in waitForConfirm, and nothing else uses it.
+ */
+const CONFIRM_BACKSTOP_WINDOWS = 10;
+
+/**
+ * Ask the confirmer about one sentence, for `ms` of the dialog being on
+ * screen.
+ *
+ * The confirm clock starts when the confirmer reports the presentation, so a
+ * call that waited behind other dialogs gets its whole window once it is the
+ * one being shown, however many dialogs were ahead of it and however long
+ * they took.
+ *
+ * From the call's arrival until then, only a backstop runs, at
+ * CONFIRM_BACKSTOP_WINDOWS windows. It exists for one pathological double: a
+ * confirmer that never reports a presentation and never answers. Nothing
+ * else would ever end that wait, and a guarded call holds its lock while it
+ * waits. The desk's confirmer is not that: it answers, or it presents and
+ * then answers, so for it the backstop never comes into play, and a
+ * confirmer that answers is not affected by either clock.
+ */
 async function waitForConfirm(confirm: McpConfirmer, sentence: string, ms: number): Promise<"allow" | "deny" | "timeout"> {
   const controller = new AbortController();
   let timer: NodeJS.Timeout | undefined;
+  const prompt: McpConfirmPrompt = { sentence, signal: controller.signal };
   const timeout = new Promise<"timeout">((resolve) => {
-    timer = setTimeout(() => resolve("timeout"), ms);
+    const arm = (window: number) => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => resolve("timeout"), window);
+    };
+    arm(ms * CONFIRM_BACKSTOP_WINDOWS);
+    let shown = false;
+    prompt.presented = () => {
+      // The wait is over, so a presentation reported late would only arm a clock nobody is waiting on.
+      if (shown || controller.signal.aborted) return;
+      shown = true;
+      // The dialog is on screen. The backstop gives way to the confirm clock, which starts now.
+      arm(ms);
+    };
   });
   try {
     return await Promise.race([
-      confirm({ sentence, signal: controller.signal }).catch(() => "deny" as const),
+      confirm(prompt).catch(() => "deny" as const),
       timeout,
     ]);
   } finally {

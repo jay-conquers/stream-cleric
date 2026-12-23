@@ -1,10 +1,18 @@
 /**
  * Questions offered to a token with the Ask grant.
  * The card is a display name, a platform, and the question. It has no user id.
+ * The name and the question are viewer text, so what leaves this board is
+ * scrubbed the way every other agent-visible surface is.
  * The first reply wins. A second reply, or a reply after the question is closed, is an error.
  */
 
+import { ASK_QUESTION_CHARS_MAX } from "../shared/ask-ai";
+import { scrubPublicText } from "../shared/event-frame";
+
 export const ASK_NOTIFICATION = "notifications/stream-cleric/ask-question";
+
+/** The name on a card, at the cap a confirm sentence gives a chat name. */
+const CARD_NAME_MAX = 80;
 
 export interface AskQuestionCard {
   questionId: string;
@@ -119,12 +127,24 @@ export class AskBoard implements AskSeam {
   }
 }
 
+/**
+ * The card as an assistant sees it, from pending() and from the push alike.
+ * The name and the question pass the public scrub, then lose their Unicode
+ * format characters (bidi controls, zero-width marks), so what a viewer typed
+ * cannot spoof what the assistant reads. The question keeps the most Ask
+ * itself accepts. The platform is one of a fixed few words, and the persona is
+ * a name the streamer saved, so both only need a trim.
+ */
 function publicCard(card: AskQuestionCard): AskQuestionCard {
   return {
     questionId: card.questionId,
-    displayName: card.displayName,
+    displayName: cardText(card.displayName, CARD_NAME_MAX),
     platform: card.platform,
-    question: card.question,
+    question: cardText(card.question, ASK_QUESTION_CHARS_MAX),
     persona: card.persona?.trim() ?? "",
   };
+}
+
+function cardText(text: string, max: number): string {
+  return scrubPublicText(text, max).replace(/\p{Cf}/gu, "").trim();
 }

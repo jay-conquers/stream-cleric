@@ -24,6 +24,7 @@ import type { Settings } from "../shared/types";
 import { readPlatformSetup } from "./platform-setup";
 import { defaultConfigGuard, type ConfigGuard } from "../shared/config-guard";
 import { tightenFile, writePrivateJson } from "../shared/private-file";
+import { SettingsHistory, type SettingsChangeSource } from "./settings-history";
 
 export const DEFAULT_SETTINGS: Settings = {
   twitchClientId: "",
@@ -53,6 +54,8 @@ export type SettingsUpdate = Partial<Omit<Settings, "highlights">> & { highlight
 
 export class SettingsStore {
   readonly file: string;
+  /** What each save of this file changed, at which keys, from where (#482). A side record only: a save never waits on it and never fails for it. */
+  readonly history: SettingsHistory;
   /** In-memory settings while the file on disk is unreadable. */
   private recovered: Settings | null = null;
   /** Newest settings while a save of this file is still queued or in flight. */
@@ -65,6 +68,7 @@ export class SettingsStore {
   ) {
     this.file = path.join(dir, "settings.json");
     tightenFile(this.file);
+    this.history = new SettingsHistory(dir);
   }
 
   load(): Settings {
@@ -104,6 +108,8 @@ export class SettingsStore {
       }
       if (!keyPresent) {
         // The file already loaded. A slow or failed migration write must not turn that into a backup.
+        // That write is the app's own change to the file, against what the file held as it was read.
+        this.note(record, next);
         void this.keepLatest(next, writePrivateJson(this.file, next)).catch(() => undefined);
       }
       return next;
@@ -117,9 +123,14 @@ export class SettingsStore {
   /**
    * Save settings writes the file. Other updates, such as remembering the window size,
    * stay in memory when the file on disk could not be read.
+   *
+   * A write is recorded in `history` as a side record: what changed against the
+   * settings as they were, and `source`, where the change came from. An update
+   * kept in memory is not a save, so it is not recorded.
    */
-  update(patch: SettingsUpdate, options?: { commit?: boolean }): Promise<Settings> {
-    const next = mergeSettings(this.load(), patch);
+  update(patch: SettingsUpdate, options?: { commit?: boolean; source?: SettingsChangeSource }): Promise<Settings> {
+    const before = this.load();
+    const next = mergeSettings(before, patch);
     const hold = this.files.fileHold(this.file);
     if (hold === "blocked") {
       if (options?.commit) throw new Error(this.loadNotice());
@@ -130,6 +141,7 @@ export class SettingsStore {
       this.recovered = next;
       return Promise.resolve(next);
     }
+    this.note(before, next, options?.source);
     return this.keepLatest(next, writePrivateJson(this.file, next)).then(() => {
       this.files.markReplaced(this.file);
       this.recovered = null;
@@ -150,6 +162,15 @@ export class SettingsStore {
         return Promise.reject(err);
       },
     );
+  }
+
+  /** Keep the record of what a write changed. A failure to record must not fail the write. */
+  private note(previous: unknown, next: unknown, source?: SettingsChangeSource): void {
+    try {
+      this.history.record(previous, next, source);
+    } catch {
+      // The settings are written either way.
+    }
   }
 
   private loadNotice(): string {

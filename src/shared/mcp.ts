@@ -4,11 +4,11 @@
  * Settings writes them. The confirmation dialog reads the same flags.
  */
 import type { McpAuditAfter, McpAuditBefore } from "./mcp-tools";
-import type { McpCall } from "./mcp-policy";
+import type { McpAskReplyCall, McpCall } from "./mcp-policy";
 
-/** The sentence under Act without asking. Ordinary language, not a legal paragraph. */
+/** The sentence under Act without asking. Ordinary language, not a legal paragraph. It names every kind of call that can run without a dialog. */
 export const MCP_ACT_WARNING =
-  "This assistant can post in chat, change the overlay, ban, time out, delete, and edit the stream title without a confirmation in Stream Cleric. Leave this off unless you trust this assistant with the channel.";
+  "This assistant can post in chat, change the overlay, ban, time out, or delete, run saved actions (which can include webhook steps you saved), test redeems, edit the stream title, category, and tags, and answer Ask questions aloud, all without a confirmation in Stream Cleric. Leave this off unless you trust this assistant with the channel.";
 
 /**
  * The guarded categories, in the order Settings shows them.
@@ -124,8 +124,12 @@ export interface McpAuditView {
    * it, and a call inside a real MCP session uses that session's id instead.
    */
   session?: string;
-  /** The complete validated call. A refused or rate-limited call has none to keep, and neither does a read. */
-  args?: McpCall;
+  /**
+   * The complete validated call, for a write or for a reply to an Ask
+   * question. A refused or rate-limited call has none to keep, and neither
+   * does a read.
+   */
+  args?: McpCall | McpAskReplyCall;
   /** The failure's own message, redacted and scrubbed. Only on a record made because a call threw. */
   error?: string;
   /** What a state-changing call was about to change, read right before it ran. null when the desk no longer had it. */
