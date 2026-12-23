@@ -1,138 +1,142 @@
-# RUN-REPORT — BRIEF-G2 (#477): confirm sentences name what is being approved
+# RUN-REPORT — Highlights follow-on wave
 
-Branch: `feat/477-confirm-sentences`, created from the tip of
-`feat/476-dispatch-grant-recheck` (`bde0f29`) in this checkout
-(stacked: #470 -> #472 -> #476 -> this).
-Date: 2026-12-23. Agent: Ember (meta/muse-ember-1.1) via OpenCode.
-Status: implemented locally, **not pushed, no PR opened**.
+Branch: `feat/highlights-followon` (base `f8d28b1`, latest main with HL1–HL4 merged)
+Date: 2026-12-22
+Status: implemented locally, not pushed, no PR opened, `collab/` untouched.
 
-## Commits (local, oldest first)
+## Commits (local, newest first)
 
 | Commit | Milestone |
 |---|---|
-| `6442cc6` | chore(#477): claim confirm sentences in WIP |
-| `9c28f2d` | fix(#477): refuse embedded URLs in chat, title, tag, and game planners |
-| `c30748b` | fix(#477): confirm sentences name the resolved rule, row, stream fields, and message |
-| `49ce97c` | fix(#477): a disabled action rule cannot be triggered |
-| `50919df` | docs(#477): confirm sentences name the resolved fields |
-| (this commit) | docs(#477): run report for BRIEF-G2 |
+| `091a05c` | Guidance copy rider (#443 interim) |
+| `5db70b4` | #442 sentence-boundary snap at render time |
+| `9ee4f92` | #438 auto-prepare on recording stop + one-time offers |
+| `c3399c2` | #441 discard + prep-WAV reclaim |
+| `54e5ede` | #439 interrupted-run resume |
+| `ee4cb62` | Pool removal + reel fidelity (scope ruling) |
 
-## Change 1 — planners refuse embedded URLs (`src/shared/mcp-policy.ts`)
+## Milestone 1 — Pool removal + reel fidelity
 
-Added `containsUrl` (`/https?:\/\//i` applied to the string value itself,
-mirroring `jsonHasUrl`'s pattern) and refuse `That call is refused.` when
-found in `planChat`'s text (in addition to the existing prefix
-`isUrl`/`isPath`), in `cleanLine` (stream titles and tags), and in
-`streamDraft`'s `gameId`. Nothing else about the planners changed; the
-prefix checks stay. Bare domains without a scheme are untouched (out of
-scope; no test asserts either way).
+### Pool removal
 
-## Change 2 — sentences name the thing (`mcp-policy.ts`, `src/main/mcp-server.ts`)
+- `src/shared/highlights-render.ts` — deleted `POOL_*` constants and `poolArgs`; updated the module header.
+- `src/main/highlights/runner.ts` — removed the pool render loop, the pool export copy, the `pool` delivery-report artifact, and the pool comments.
+- `src/shared/highlights.ts` — removed `poolExportFolder` from the settings shape, defaults, and patch merge.
+- `src/main/highlights/review.ts` — removed pool outputs from the review view and `pool/` from the media-read whitelist.
+- `src/shared/highlights-review.ts` — `outputs` is now `{ reel: string } | null`.
+- `src/main/highlights/service.ts` — corrected the media-read comment.
+- `src/renderer/components/HighlightsView.tsx` — removed the pool output list; corrected the approved-state copy.
+- Tests/fixtures updated: `tests/highlights-job.test.ts`, `tests/highlights-render.test.ts`, `tests/highlights-review-service.test.ts`, `tests/highlights-screen.test.ts`, and the four `tests/fixtures/config/settings-*.expected.json` goldens (the `poolExportFolder` ripple).
 
-`confirmSentence(label, call, target, detail?)` gained an optional
-`McpConfirmDetail { name?, steps?, snippet? }`. `runWrite` resolves it via a
-new `confirmDetail(desk, call)` helper next to `priorState`, using the same
-redacted reads; a failed read resolves to `{}` and never fails the call.
+### Reel fidelity
 
-- `action_trigger`: rule name + step kinds from `redactActions` (steps,
-  falling back to kinds): `wants to run saved action "NAME" (steps: webhook, chat).`
-  Falls back to the previous rule-id sentence when unresolved.
-- `redeem_test` / `redeem_delete`: redeem title from `redactRedeems`
-  (fallback: id). `command_delete` / `timer_delete`: name via the existing
-  `botRow` path (`priorState`'s raw-row-by-id match, then
-  `redactBotCommand`/`redactBotTimer` — `redactBot` rows carry no id to match
-  on). `sound_timer_test`: name from `redactSoundTimers` (fallback: id).
-- `stream_update`: composed from the call — applyAll names the new title
-  "on all platforms" (plus any per-edit category/tags it also carries);
-  otherwise each edit names its platform, title, gameId as "category", and
-  tags. Free-text values are scrubbed with `scrubPublicText` as before.
-- `chat_send`: the sentence shows `call.text` verbatim — no
-  `scrubPublicText`, no 80-char truncation. The token label stays scrubbed.
-  (The audit record still stores its summary through the audit layer's own
-  scrub, as before; `args` keeps the accepted call.)
-- `moderate_*`: duration rendering unchanged. With a resolved target the
-  name is used; without one the sentence names the message, e.g.
-  `wants to ban the author of message <messageId>.` A scrubbed snippet of
-  the target message's text (via the existing `chatLine` helper) is appended
-  as `for: "snippet"`, capped at 80 chars, omitted when unavailable.
+- `src/shared/highlights-render.ts` — removed the 1920×1080 cap (`min(1920,iw)` / `min(1080,ih)`). Intermediate cuts now use `scale=w='trunc(iw/2)*2':h='trunc(ih/2)*2'`, the only permitted change (≤1 px to even dimensions for H.264/yuv420p). No fps filter/conversion. Concat and loudnorm video passes remain stream copy.
+- `tests/highlights-render.test.ts` — asserts source-resolution even-dimension handling, no `min(...)` cap, no `-r`, and no fps conversion.
 
-## Change 3 — moderation target name is trustworthy
+## #439 — interrupted-run resume
 
-`messageTarget` in `src/main/mcp-server.ts` now applies `scrubPublicText`
-to the resolved name and strips Unicode format characters (category Cf,
-via `/\p{Cf}/gu`), keeping the existing length (>80)
-and `://` checks first. `RuntimeChat.messageTarget`
-(`src/main/runtime-chat.ts`) gained the same Cf strip in its cleaned-name
-chain, before its existing length/URL checks. `scrubPublicText` itself and
-all other redactors are unchanged.
+- `src/main/highlights/runner.ts` — `retryStep` now:
+  - keeps the failed-step path exactly as before (a `failed` step wins);
+  - when no step is `failed` and the report status is `interrupted`, uses `report.failedStep` as the resume point, resets that step to `pending`, clears the report, and re-executes from it;
+  - completed steps are skipped by the existing `done` check.
+  - Resume is limited to the prep steps (`source`, `transcribe`, `scan`, `shortlist`); a report naming `review`/`render`/`upload` still returns unchanged (see Departures).
+- `src/renderer/components/HighlightsView.tsx` — Retry is offered for `interrupted` as well as `failed`; the interrupted note points at Retry.
+- `src/main/highlights/service.ts` — retry doc updated.
+- Tests:
+  - `tests/highlights-job.test.ts` — crash-shaped manifest (stale heartbeat, transcribe `running`, reconciled to `interrupted`) resumes at transcribe with `probe` never called and one transcription.
+  - `tests/highlights-selection-ipc.test.ts` — `app:highlights-retry` resumes an interrupted manifest and leaves earlier steps `done`.
+  - `tests/highlights-screen.test.ts` — interrupted runs show Retry and the resume note.
 
-## Change 4 — a disabled rule cannot be triggered
+## #441 — pending-reel lifecycle
 
-`ActionDeskService.trigger` (`src/main/action-desk-service.ts`) throws
-`That action is turned off.` when the resolved rule's `enabled !== true`,
-before any step runs. Caller check: the only production path into
-`trigger()` is MCP `action_trigger` (`AssistantDesk.actionTrigger` ->
-`RuntimeChat.triggerAction` -> `trigger`). The editor's Test button goes
-through `actionsTest` -> `test(rule)`, a different method, and still tests
-disabled rules (covered by the new test). No legitimate caller tests
-disabled rules through `trigger()`, so no stop was needed.
+### Discard
 
-## Change 5 — tests
+- `src/main/highlights/job-store.ts` — `discardRun(runId)` removes the run directory (manifest and artifacts).
+- `src/main/highlights/service.ts` — `discardRun(runId)` refuses unknown runs and refuses non-terminal/running runs with “Cancel this run before discarding it.”
+- `src/main/ipc/highlights.ts` — new `app:highlights-discard` channel.
+- `src/shared/api.ts`, `src/preload/index.ts` — typed bridge method.
+- `src/renderer/components/HighlightsView.tsx` — Discard button on every run card, `ConfirmDialog` confirmation, local list removal after success.
+- Tests: store directory/list removal (`highlights-job.test.ts`); service refuses running and unknown runs, and removes terminal runs (`highlights-review-service.test.ts`); IPC discard removes the directory and list entry (`highlights-selection-ipc.test.ts`); UI confirmation and removal (`highlights-screen.test.ts`); channel count/table updated (`window-ipc.test.ts`).
 
-- `tests/mcp-policy.test.ts`: resolved-name sentences for action_trigger
-  (name + steps, id fallback), redeem_test/delete, command_delete,
-  timer_delete, sound_timer_test; stream_update naming
-  title/platforms/category/tags (applyAll and per-edit); chat_send sentence
-  equals the payload verbatim for a >80-char payload containing an
-  email-shaped string; nameless moderation sentences name the message id,
-  with and without a snippet; embedded-URL refusals for chat text, stream
-  titles (applyAll and per-edit), a tag, and a gameId (incl. uppercase
-  scheme).
-- `tests/mcp-write.test.ts`: the old allowed-and-posted embedded-URL chat
-  case now expects the refusal (no confirm, no post), followed by a normal
-  allowed post asserting the exact verbatim sentence. New integration
-  tests: confirm sentences resolve the rule name/steps and redeem title
-  through the desk harness; a moderation target carrying U+202E and a
-  zero-width character produces a sentence with no Cf characters and the
-  snippet; a nameless target produces the message-id sentence.
-- `tests/action-desk-service.test.ts`: the existing trigger test's rule is
-  now `enabled: true` (`emptyRule()` defaults to disabled, which the new
-  guard correctly refuses); new test proves a disabled rule refuses with
-  `That action is turned off.`, runs no steps, and still tests through the
-  editor `test()` path.
+### WAV reclaim
 
-## Change 6 — docs
+- `src/main/highlights/job-store.ts` — every write of a manifest carrying a terminal report removes the run’s `audio.wav`; covers success, partial, failed, cancelled, and reconcile-interrupted.
+- `src/main/highlights/scan.ts` — `ensureScanWav` re-derives `audio.wav` from the source with the exact transcribe-prep decode when it is missing, before reading loudness.
+- Tests:
+  - terminal success run has no `audio.wav` and keeps `transcript.json` (`highlights-job.test.ts`);
+  - reconcile-interrupted reclaims the WAV (`highlights-job.test.ts`);
+  - scan with a missing WAV re-derives it and still returns peaks/silence (`highlights-scan.test.ts`).
 
-`docs/design/mcp-server.md` (dialog/opt-out section): two sentences stating
-that confirm sentences now name the resolved target/rule/stream fields and
-that chat/title/tag/game payloads refuse embedded URLs.
+## #438 — auto-prepare on stream end
 
-## Gates (exact results, this machine, 2026-12-23)
+### Settings
 
-- `npm run typecheck` — clean (no output, exit 0).
-- `npm run typecheck:packages` — clean (no output, exit 0).
-- `npm run lint` — exit 0, **0 errors, 135 warnings** (≤ 136 ratchet; no
-  new warnings in the touched files).
-- `npm test` (full suite) — **2,164 passed / 1 failed / 2,165 total**.
-  The one failure is the documented macOS flake, waived by the standing
-  rule in `collab/CONTEXT.md` and by the brief:
-  `tests/widget-registry.test.ts` — "checks, reviews, and confirms from
-  the library in a browser" (Puppeteer `waitForFunction` 30 s timeout).
-  Re-running that single file standalone gave the same result
-  (14 passed / 1 failed, same test); the change touches nothing it
-  exercises.
-- Targeted suites: `tests/mcp-policy.test.ts` +
-  `tests/mcp-write.test.ts` — 20 passed; `tests/action-desk-service.test.ts`
-  — 10 passed; `tests/mcp-audit.test.ts` + `tests/mcp.test.ts` +
-  `tests/mcp-grant-recheck.test.ts` + `tests/assistant-desk.test.ts` —
-  38 passed.
+- `src/shared/highlights.ts` — additive `autoPrepare`, `autoPrepareOfferSeen`, `reelBuildOfferSeen`, all default `false`; the patch merge only accepts booleans and keeps missing keys off for older files.
+- Golden settings fixtures updated for the new keys.
 
-## Notes for the reviewer
+### Trigger
 
-- `person` fallback in `confirmSentence` reads the message id off the call
-  (`"messageId" in call`), so non-moderation calls are unaffected.
-- `confirmDetail` runs inside `runWrite` before the skipped/allowed branch,
-  like `messageTarget` already did; for fire-and-forget tools it returns
-  `{}` without any desk read.
-- `collab/WIP.md` claim row is left in place for Jay to clear on merge.
-  Nothing was pushed; no PR was opened.
+- `src/main/highlights/auto-prepare.ts` — `HighlightsAutoPrepare`: only runs when the flag is on and the path is non-empty; logs and does nothing on a null path; skips when a start for that path is already pending or a non-terminal run exists for the same source.
+- `src/main/stages/chat.ts` — the `onRecordStopped` edge calls the coordinator after the signals stop edge.
+- `src/main/runtime.ts` — owns one shared `HighlightsService`, exposed to the stage context.
+- `src/main/ipc/highlights.ts` — uses the shared service, so a desk Cancel reaches the runner that an auto-prepared run started.
+- `src/main/stages/types.ts` — optional `highlights` service accessor on `AppContext`.
+- Tests: `tests/highlights-auto-prepare.test.ts` covers off/known-path, enabled/known-path, null path, duplicate stop edge, existing non-terminal run, and post-terminal re-run. Settings defaults/legacy merge are covered there and in `tests/config-files.test.ts`.
+
+### Offers
+
+- `src/renderer/components/HighlightsView.tsx`:
+  - first-open offer when the flag is off and `autoPrepareOfferSeen` is false;
+  - after-first-rendered-reel offer when the flag is still off and `reelBuildOfferSeen` is false, driven by the review section reaching `rendered`;
+  - Enable sets `autoPrepare` through `onSaveHighlights`; Enable/Dismiss mark the corresponding seen flag;
+  - settings checkbox added for manual on/off.
+- Tests: `tests/highlights-screen.test.ts` covers first-open render, dismiss, enable, suppression after seen/enabled, and the rendered-reel offer.
+
+## #442 — sentence-boundary snap
+
+- `src/shared/highlights-snap.ts` (new) — one pure shared function `snapPickRange`, plus `snapPicksForRender`:
+  - IN → containing sentence start; OUT → sentence end;
+  - whisper segment boundaries first; word timestamps + `. ! ?` inside a segment;
+  - bound `SENTENCE_SNAP_LIMIT_SEC = 4` (named, in the 3–5 s range);
+  - fallback to nearest silence edge inside the bound; otherwise keep the proposal;
+  - pad `SENTENCE_SNAP_PAD_SEC = 0.25` (named, in the 0.2–0.4 s range), clamped to `[0, duration]`;
+  - re-applies `MIN_CLIP_SEC = 10` / `MAX_CLIP_SEC = 90`, trimming OUT to the latest usable sentence end or hard-clamping only when none exists; short clips extend at a boundary.
+- `src/main/highlights/runner.ts` — `renderRanges(dir)` is the single place picks become render inputs. Both preview cuts and the final reel call it; there is no second snap copy. Pool clips no longer exist.
+- Tests: `tests/highlights-snap.test.ts` covers in/out snap, word punctuation, bounded silence fallback, no-boundary, pad/clamp, max re-trim at a boundary, hard clamp, min extension, render-input mapping, and span splitting. `tests/highlights-job.test.ts` verifies `startReview` actually renders the snapped `-ss`/`-t`.
+
+## Rider — no-recording guidance copy (#443 interim)
+
+- Included, not dropped.
+- `src/renderer/components/HighlightsView.tsx` — the no-folder and no-recordings empty states say Highlights builds reels from local recordings and point at OBS Settings → Output → Recording. Copy only; no control promises or hints at Twitch pull.
+
+## Gates
+
+Run from the checkout root after all code changes:
+
+| Gate | Result |
+|---|---|
+| `npm run typecheck` | **PASS** — exit 0, no output (clean). |
+| `npm run typecheck:packages` | **PASS** — exit 0, no output (clean). |
+| `npm run lint` | **PASS** — exit 0, **0 errors, 135 warnings**. At or below the 135 brief baseline (and the 136 CONTEXT ratchet). No new warnings from this wave. |
+| `npm test` | **PASS** — exit 0, **244 test files passed, 2,029 tests passed**, 20.10 s on the final re-run (20.93 s on the immediately preceding identical run). The known macOS `widget-registry` flake did not occur. |
+
+Note: `npm ci` was run first because `node_modules/` was absent in this checkout; it installed the locked dependency set with no manifest/lockfile change.
+
+## Departures / interpretation calls (reported, not silent)
+
+1. **Offers are marked seen on first display as well as on Enable/Dismiss.** The brief says each action marks the corresponding seen flag and each offer is “shown at most once ever.” To honour “once ever” even when the user navigates away without clicking, the component persists the seen flag when the offer first renders, while a local state keeps it on screen for that visit. Enable/Dismiss also write the flag idempotently.
+2. **Interrupted resume covers prep steps only.** `retryStep` resumes `source`/`transcribe`/`scan`/`shortlist`. An interrupted report naming `review`/`render`/`upload` returns unchanged, because the existing `execute` loop only advances prep steps and the render/review paths have their own service transitions. This preserves the failed-run path byte-for-byte.
+3. **Max-duration re-trim will not trim below the 10 s minimum.** “Latest sentence end inside the limit” is taken to mean a sentence end usable as a clip end (`start + MIN_CLIP_SEC` through `start + MAX_CLIP_SEC`). If none exists there, it hard-clamps at the max. A literal latest-end-inside-limit could produce a clip shorter than 10 s.
+4. **Silence fallback is direction-aware.** IN looks only at silence edges at or before the proposal; OUT only at or after it. This keeps the fallback on the side the snap is already moving. The brief says “nearest silence-span edge inside the bound” without specifying a side.
+5. **One shared `HighlightsService` instance.** Previously the IPC module constructed the only service. It now lives on `Runtime` and is supplied to both the IPC module and the chat stage. This is necessary for desk Cancel to reach an auto-prepared runner; two independent service instances would each own only their own controllers.
+6. **No UI override for manual trims.** Per the issue, manual trims snap too. A UI override was not added; it was out of scope and not trivial in this wave.
+7. **Pool removal removed the setting outright, with no migration shim.** `poolExportFolder` is dropped from the loaded shape and therefore from the next save. The golden fixtures were updated to the new shape. This matches the scope ruling (“comes out entirely”).
+8. **Rider included.** It was not dropped.
+
+## Not changed / not done
+
+- No changes under `collab/`.
+- `brief-followon.md` remains the untracked input file; it was not committed.
+- No new npm dependencies.
+- No push and no pull request.
+- No release/tagging action.
