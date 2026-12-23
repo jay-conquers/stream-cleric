@@ -192,16 +192,17 @@ function trimRing(entries: SettingsHistoryEntry[]): SettingsHistoryEntry[] {
   const over = entries.length - SETTINGS_HISTORY_CAP;
   if (over <= 0) return entries;
   // The oldest churn goes first: as many as it takes to reach the cap, and never more than there is.
-  let churnOut = Math.min(over, entries.filter(isChurnEntry).length);
+  const churnOut = Math.min(over, entries.filter(isChurnEntry).length);
+  let churnLeft = churnOut;
   const kept: SettingsHistoryEntry[] = [];
   for (const entry of entries) {
-    if (churnOut > 0 && isChurnEntry(entry)) {
-      churnOut -= 1;
+    if (churnLeft > 0 && isChurnEntry(entry)) {
+      churnLeft -= 1;
       continue;
     }
     kept.push(entry);
   }
-  // If the ring is still over, every churn entry has gone, so the oldest entries go now, and every one of them holds a real change.
+  // If the ring is still over, every churn entry it could spare has gone, so the oldest entries go now, and every one of them holds a real change.
   return kept.slice(over - churnOut);
 }
 
@@ -232,11 +233,11 @@ type Side = { missing: true } | { missing: false; value: unknown };
 /**
  * One stored change, read back under the rules that wrote it. Whether a path
  * is secret-shaped is decided by the path alone, never by a stored flag, and
- * a secret-shaped path keeps only the fields a shape has, so nothing that is
- * not a shape can leave the file through it. Every other value is redacted
- * again. A change that names no value on either side, whose path is too long
- * to be one, or whose shape is not one is dropped, and the rest of the entry
- * stays.
+ * a secret-shaped path keeps only the fields a shape has. A side of such a
+ * path that holds a value after all, from a file someone edited, is described
+ * by its shape and handed back as one, never as the value. Every other value
+ * is redacted again. A change that names no value on either side, or whose path
+ * is too long to be one, is dropped, and the rest of the entry stays.
  */
 function readChange(input: unknown): SettingsChange[] {
   const row = jsonObject(input);
@@ -252,11 +253,8 @@ function readChange(input: unknown): SettingsChange[] {
     else out.after = clipped(redactDeep(after.value));
     return [out];
   }
-  const beforeShape = before.missing ? ABSENT : readShape(before.value);
-  const afterShape = after.missing ? ABSENT : readShape(after.value);
-  if (!beforeShape || !afterShape) return [];
-  out.before = beforeShape;
-  out.after = afterShape;
+  out.before = before.missing ? ABSENT : readShape(before.value);
+  out.after = after.missing ? ABSENT : readShape(after.value);
   out.secret = true;
   return [out];
 }
@@ -267,10 +265,10 @@ function readSide(row: Record<string, unknown>, value: string, missing: string):
   return { missing: false, value: row[value] };
 }
 
-/** The shape a stored side names, with only the fields a shape has. Null when it is not one. */
-function readShape(value: unknown): SettingsValueShape | null {
+/** The shape a stored side of a secret-shaped path names, with only the fields a shape has. */
+function readShape(value: unknown): SettingsValueShape {
   const row = jsonObject(value);
-  if (!row || typeof row.present !== "boolean" || !isValueType(row.type)) return null;
+  if (!row || typeof row.present !== "boolean" || !isValueType(row.type)) return shapeOf(value);
   const shape: SettingsValueShape = { present: row.present, type: row.type };
   if (isLengthBucket(row.lengthBucket)) shape.lengthBucket = row.lengthBucket;
   return shape;
@@ -279,10 +277,12 @@ function readShape(value: unknown): SettingsValueShape | null {
 /**
  * Every leaf that differs between two settings values. An object on both
  * sides is walked a key at a time, so a change to one field of a section is
- * that field's path, not the section's. Anything else, an array included, is
- * one leaf. A key whose value is undefined is treated as absent, which is how
- * the saved file sees it. A value that is not an object has no keys to name,
- * so there is nothing to record for it.
+ * that field's path, not the section's. A section that appeared or was
+ * dropped is recorded the same way, one change for each leaf that was in it.
+ * Anything else, an array included, is one leaf. A key whose value is
+ * undefined is treated as absent, which is how the saved file sees it. A
+ * value that is not an object has no keys to name, so there is nothing to
+ * record for it.
  */
 function diff(previous: unknown, next: unknown): SettingsChange[] {
   const before = jsonObject(previous);
@@ -300,8 +300,18 @@ function compare(before: Record<string, unknown>, after: Record<string, unknown>
     const hadAfter = next !== undefined;
     const beforeRow = hadBefore ? jsonObject(previous) : null;
     const afterRow = hadAfter ? jsonObject(next) : null;
-    if (beforeRow && afterRow) {
-      compare(beforeRow, afterRow, [...path, key], out);
+    const bothObjects = beforeRow !== null && afterRow !== null;
+    const objectAlone = (beforeRow !== null && !hadAfter) || (afterRow !== null && !hadBefore);
+    // An object is walked a key at a time. That holds when it stands against nothing too: a
+    // section that appeared or was dropped is one change for each leaf inside it, not one for the section.
+    if (bothObjects || objectAlone) {
+      const marked = out.length;
+      compare(beforeRow ?? {}, afterRow ?? {}, [...path, key], out);
+      // The side that was there held an object with nothing in it, so the key itself is the change.
+      if (out.length === marked && hadBefore !== hadAfter) {
+        const bare = recorded([...path, key], previous, hadBefore, next, hadAfter);
+        if (bare) out.push(bare);
+      }
       continue;
     }
     const change = recorded([...path, key], previous, hadBefore, next, hadAfter);
