@@ -55,6 +55,7 @@ export const LIVE_TOOL_NAMES = [
   "tts_speak",
   "layout_show",
   "redeem_test",
+  "redeem_set_enabled",
   "action_trigger",
   "polls_start",
   "polls_end",
@@ -73,6 +74,8 @@ export const GUARDED_TOOL_NAMES = [
   "moderate_unban",
   "shield_set",
   "stream_update",
+  "redeem_create",
+  "redeem_update",
   "redeem_delete",
   "command_delete",
   "timer_delete",
@@ -401,15 +404,16 @@ export type McpAuditBefore =
 /**
  * What a state-changing call left behind once it ran: the per-platform results
  * of a stream_update, a timeout's seconds, whether the author is banned, the
- * Shield Mode state Twitch reported after a change, the layout now showing, or
- * the poll graph style after a style change. A delete leaves nothing behind, so
- * its after is null.
+ * Shield Mode state Twitch reported after a change, the redeem row a create or
+ * edit left behind, the layout now showing, or the poll graph style after a
+ * style change. A delete leaves nothing behind, so its after is null.
  */
 export type McpAuditAfter =
   | { results: { platform: string; ok: boolean; message: string }[] }
   | { seconds: number }
   | { banned: boolean }
   | ShieldModeView
+  | McpRedeemRow
   | McpActionRow
   | McpBotCommandRow
   | McpBotTimerRow

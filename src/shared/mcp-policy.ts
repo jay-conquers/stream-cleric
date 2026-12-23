@@ -51,6 +51,14 @@ export const MCP_CHAT_SUMMARY = 80;
 export const MCP_SPEECH_TEXT_MAX = 500;
 /** Longest saved voice or persona name tts_speak accepts. */
 export const MCP_VOICE_NAME_MAX = 80;
+/**
+ * Longest channel reward title redeem_create and redeem_update accept. It is
+ * Twitch's own limit and the Redeems page's create and edit form cap
+ * (`maxLength={45}`), one number the planner and the Helix client share.
+ */
+export const MCP_REDEEM_TITLE_MAX = 45;
+/** The Helix client's own cost bound (`buildRewardBody`): a whole number from 1 to 10,000,000. */
+export const MCP_REDEEM_COST_MAX = 10_000_000;
 
 export const MCP_RATE_LIMITS = {
   read: 60,
@@ -91,6 +99,8 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   moderate_unban: "moderation",
   shield_set: "moderation",
   stream_update: "channel",
+  redeem_create: "channel",
+  redeem_update: "channel",
   redeem_delete: "deletes",
   command_delete: "deletes",
   timer_delete: "deletes",
@@ -161,6 +171,7 @@ export type McpCall =
   | { tool: "tts_speak"; text: string; name?: string }
   | { tool: "layout_show"; layoutId: string }
   | { tool: "redeem_test"; rewardId: string }
+  | { tool: "redeem_set_enabled"; id: string; enabled: boolean }
   | { tool: "action_trigger"; ruleId: string }
   | { tool: "actions_set_enabled"; enabled: boolean }
   | { tool: "moderate_delete"; messageId: string }
@@ -169,6 +180,8 @@ export type McpCall =
   | { tool: "moderate_unban"; messageId: string }
   | { tool: "shield_set"; active: boolean }
   | { tool: "stream_update"; request: StreamEditRequest }
+  | { tool: "redeem_create"; title: string; cost: number }
+  | { tool: "redeem_update"; id: string; title?: string; cost?: number; enabled?: boolean }
   | { tool: "redeem_delete"; rewardId: string }
   | { tool: "command_delete"; id: string }
   | { tool: "timer_delete"; id: string }
@@ -423,6 +436,19 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to show overlay layout ${scrubPublicText(call.layoutId, 80)}.`;
     case "redeem_test":
       return `${who} wants to test channel redeem "${displayOrId(detail?.name, call.rewardId)}".`;
+    case "redeem_create":
+      return `${who} wants to create channel redeem "${scrubPublicText(call.title, MCP_REDEEM_TITLE_MAX)}" for ${call.cost} points.`;
+    case "redeem_update": {
+      const changes: string[] = [];
+      if (call.title !== undefined) changes.push(`title to "${scrubPublicText(call.title, MCP_REDEEM_TITLE_MAX)}"`);
+      if (call.cost !== undefined) changes.push(`cost to ${call.cost}`);
+      if (call.enabled !== undefined) changes.push(call.enabled ? "enabled on" : "enabled off");
+      return `${who} wants to update channel redeem "${displayOrId(detail?.name, call.id)}": ${changes.join(", ")}.`;
+    }
+    case "redeem_set_enabled":
+      return call.enabled
+        ? `${who} wants to turn channel redeem "${displayOrId(detail?.name, call.id)}" on.`
+        : `${who} wants to turn channel redeem "${displayOrId(detail?.name, call.id)}" off.`;
     case "action_trigger": {
       const name = scrubPublicText(detail?.name ?? "", 80);
       if (!name) return `${who} wants to run saved action ${scrubPublicText(call.ruleId, 80)}.`;
@@ -598,6 +624,9 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "tts_speak") return planSpeak(row);
   if (name === "layout_show") return idCall("layout_show", row, "layoutId", "That layout is not saved.");
   if (name === "redeem_test") return idCall("redeem_test", row, "rewardId", "That redeem is not in the app.");
+  if (name === "redeem_create") return planRedeemCreate(row);
+  if (name === "redeem_update") return planRedeemUpdate(row);
+  if (name === "redeem_set_enabled") return planRedeemSetEnabled(row);
   if (name === "action_trigger") return idCall("action_trigger", row, "ruleId", "That action is not saved.");
   if (name === "actions_set_enabled") return planActionToggle(row);
   if (name === "command_set_enabled") return planBotToggle("command_set_enabled", row, actionCommand);
@@ -729,6 +758,99 @@ function planShield(row: Record<string, unknown>): { ok: true; call: McpCall } |
   if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
   if (typeof row.active !== "boolean") return { ok: false, refused: true, message: "That call is refused." };
   return { ok: true, call: { tool: "shield_set", active: row.active } };
+}
+
+/** One redeem title: the scrubbed text, or why it cannot be used. */
+type RedeemTitle = { ok: true; title: string } | { ok: false; reason: "refused" | "too-long" | "empty" };
+
+/**
+ * One channel reward title, scrubbed and capped the way the Redeems page's
+ * create and edit forms cap it; Twitch's own limit is the same 45 characters.
+ * "refused" is a URL or a path shape, "too-long" is past the cap, and "empty"
+ * is text that scrubs to nothing.
+ */
+function redeemTitle(value: unknown): RedeemTitle {
+  if (typeof value !== "string") return { ok: false, reason: "refused" };
+  const raw = stripControl(value).trim();
+  if (!raw) return { ok: false, reason: "empty" };
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return { ok: false, reason: "refused" };
+  if (Array.from(raw).length > MCP_REDEEM_TITLE_MAX) return { ok: false, reason: "too-long" };
+  const title = scrubPublicText(raw, MCP_REDEEM_TITLE_MAX);
+  return title ? { ok: true, title } : { ok: false, reason: "empty" };
+}
+
+/** One reward title's planner answer, so the create and update branches read the same way. */
+function plannedRedeemTitle(value: unknown): { ok: true; title: string } | { ok: false; refused: boolean; message: string } {
+  const parsed = redeemTitle(value);
+  if (parsed.ok) return parsed;
+  if (parsed.reason === "refused") return refusedAction();
+  if (parsed.reason === "too-long") return incompleteAction(`Keep the reward title to ${MCP_REDEEM_TITLE_MAX} characters.`);
+  return incompleteAction("Enter a reward title.");
+}
+
+/** A channel reward cost: a whole number between 1 and the Helix client's own bound. */
+function redeemCost(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MCP_REDEEM_COST_MAX) return null;
+  return value;
+}
+
+/** What a cost outside the bound is answered, the way the Helix client words its own refusal. */
+const REDEEM_COST_MESSAGE = `Enter a cost from 1 to ${MCP_REDEEM_COST_MAX.toLocaleString("en-US")}.`;
+
+/**
+ * One new channel reward. The app's create entry takes a title and a cost and
+ * nothing else, so the planner takes exactly those. No cooldown, prompt, or
+ * image is offered: the app has no write path for them (see the run report).
+ */
+function planRedeemCreate(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "title" && key !== "cost");
+  if (extra.length > 0) return refusedAction();
+  const title = plannedRedeemTitle(row.title);
+  if (!title.ok) return title;
+  const cost = redeemCost(row.cost);
+  if (cost === null) return incompleteAction(REDEEM_COST_MESSAGE);
+  return { ok: true, call: { tool: "redeem_create", title: title.title, cost } };
+}
+
+/**
+ * One redeem edit. Only the fields the caller provided are present, so the
+ * server hands the desk exactly those and every other saved value survives. A
+ * call with none of the three patch fields is incomplete, never a no-op.
+ */
+function planRedeemUpdate(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "id" && key !== "title" && key !== "cost" && key !== "enabled");
+  if (extra.length > 0) return refusedAction();
+  const id = safeId(row.id);
+  if (id === "refused") return refusedAction();
+  if (!id) return incompleteAction("That redeem is not in the app.");
+  const fields: Partial<{ title: string; cost: number; enabled: boolean }> = {};
+  if (row.title !== undefined) {
+    const title = plannedRedeemTitle(row.title);
+    if (!title.ok) return title;
+    fields.title = title.title;
+  }
+  if (row.cost !== undefined) {
+    const cost = redeemCost(row.cost);
+    if (cost === null) return incompleteAction(REDEEM_COST_MESSAGE);
+    fields.cost = cost;
+  }
+  if (row.enabled !== undefined) {
+    if (typeof row.enabled !== "boolean") return refusedAction();
+    fields.enabled = row.enabled;
+  }
+  if (Object.keys(fields).length === 0) return incompleteAction("Choose a title, a cost, or enabled.");
+  return { ok: true, call: { tool: "redeem_update", id, ...fields } };
+}
+
+/** A redeem's on/off switch: exactly the id and one boolean, never a guessed state. */
+function planRedeemSetEnabled(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "id" && key !== "enabled");
+  if (extra.length > 0) return refusedAction();
+  const id = safeId(row.id);
+  if (id === "refused") return refusedAction();
+  if (!id) return incompleteAction("That redeem is not in the app.");
+  if (typeof row.enabled !== "boolean") return refusedAction();
+  return { ok: true, call: { tool: "redeem_set_enabled", id, enabled: row.enabled } };
 }
 
 /**

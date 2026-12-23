@@ -81,6 +81,13 @@ export class Runtime extends RuntimeBot {
     setShieldMode: (active) => this.setShieldMode(active),
     updateStreams: (request) => this.updateStreams(request),
     deleteReward: (rewardId, title) => this.deleteReward(rewardId, title),
+    createReward: (title, cost) => this.createReward(title, cost),
+    updateReward: (rewardId, patch) => this.updateReward(rewardId, patch),
+    redeemCapability: () => {
+      // The two flags only: the snapshot's overlay address and sound folder stay in the desk.
+      const snapshot = this.host.redeems?.snapshot();
+      return snapshot ? { canManage: snapshot.canManage, scopeMissing: snapshot.scopeMissing } : null;
+    },
     deleteCommand: (id) => this.botDeleteCommand(id),
     deleteTimer: (id) => this.botDeleteTimer(id),
     actionsSave: (rules) => this.actionsSave(rules),

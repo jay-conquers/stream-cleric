@@ -275,6 +275,7 @@ describe("mcp category flags", () => {
       "turn actions on or off",
       "create or edit bot commands and timers",
       "delete a chat hook",
+      "create or edit redeems",
       "test redeems or saved chat hooks",
       "edit the stream title",
       "category",

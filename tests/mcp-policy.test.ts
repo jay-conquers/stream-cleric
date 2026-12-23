@@ -566,7 +566,7 @@ describe("mcp call policy", () => {
     for (const name of GUARDED_TOOL_NAMES) expect(MCP_CATEGORIES.map(({ key }) => key)).toContain(toolCategory(name));
     expect(MCP_CATEGORIES.map(({ key }) => [key, guardedIn(key)])).toEqual([
       ["moderation", ["moderate_delete", "moderate_timeout", "moderate_ban", "moderate_unban", "shield_set"]],
-      ["channel", ["stream_update"]],
+      ["channel", ["stream_update", "redeem_create", "redeem_update"]],
       ["deletes", ["redeem_delete", "command_delete", "timer_delete", "actions_delete", "hook_delete"]],
       // No tool has shipped in these yet. A tool filed under one of them is covered by the two tests above with no change here.
       ["speech", []],
@@ -1201,5 +1201,190 @@ describe("mcp bot config authoring policy", () => {
     expect(remove.ok).toBe(true);
     if (remove.ok) expect(confirmSentence("Cursor", remove.call, "", { name: "Hook" }))
       .toBe("Cursor wants to delete the hook \"Hook\". This cannot be undone.");
+  });
+});
+
+describe("mcp redeems authoring policy", () => {
+  const costMessage = "Enter a cost from 1 to 10,000,000.";
+
+  it("plans a create with a scrubbed title and a whole cost inside Twitch's bounds", () => {
+    expect(planMcpCall("redeem_create", { title: "  Horn blast  ", cost: 500 })).toEqual({
+      ok: true,
+      call: { tool: "redeem_create", title: "Horn blast", cost: 500 },
+    });
+    expect(planMcpCall("redeem_create", { title: "Horn blast", cost: 10_000_000 })).toEqual({
+      ok: true,
+      call: { tool: "redeem_create", title: "Horn blast", cost: 10_000_000 },
+    });
+    // The title is the user's own text, scrubbed the way the other public text is: a mail address loses its domain.
+    expect(planMcpCall("redeem_create", { title: "Mail me@example.com", cost: 5 })).toEqual({
+      ok: true,
+      call: { tool: "redeem_create", title: "Mail", cost: 5 },
+    });
+
+    for (const args of [
+      {},
+      { title: "Horn blast" },
+      { cost: 500 },
+      { title: 42, cost: 500 },
+      { title: "", cost: 500 },
+      { title: "   ", cost: 500 },
+      { title: "Horn blast", cost: 0 },
+      { title: "Horn blast", cost: -5 },
+      { title: "Horn blast", cost: 1.5 },
+      { title: "Horn blast", cost: "500" },
+      { title: "Horn blast", cost: 10_000_001 },
+      { title: "Horn blast", cost: null },
+    ]) {
+      expect(planMcpCall("redeem_create", args).ok, JSON.stringify(args)).toBe(false);
+    }
+    const tooLong = planMcpCall("redeem_create", { title: "a".repeat(46), cost: 500 });
+    expect(tooLong).toEqual({ ok: false, refused: false, message: "Keep the reward title to 45 characters." });
+    expect(planMcpCall("redeem_create", { title: "a".repeat(45), cost: 500 }).ok).toBe(true);
+    expect(planMcpCall("redeem_create", { title: "Horn blast", cost: 0 })).toEqual({ ok: false, refused: false, message: costMessage });
+    // Strict keys: an extra key is refused, never ignored.
+    const extra = planMcpCall("redeem_create", { title: "Horn blast", cost: 500, enabled: false });
+    expect(extra.ok).toBe(false);
+    if (!extra.ok) expect(extra.refused).toBe(true);
+  });
+
+  it("refuses a URL or a path in a redeem title", () => {
+    for (const title of ["https://evil.example/a", "see https://evil.example/a", "/tmp/horn.wav", "~/horn.wav", "../horn.wav", "C:\\horn.wav", "see a\\b here"]) {
+      for (const tool of ["redeem_create", "redeem_update"]) {
+        const args = tool === "redeem_create" ? { title, cost: 500 } : { id: "reward-1", title };
+        const planned = planMcpCall(tool, args);
+        expect(planned.ok, `${tool} ${title}`).toBe(false);
+        if (!planned.ok) expect(planned.refused, `${tool} ${title}`).toBe(true);
+      }
+    }
+  });
+
+  it("plans an update with only the fields the caller provided, and refuses an empty patch", () => {
+    expect(planMcpCall("redeem_update", { id: "reward-1", cost: 500 })).toEqual({
+      ok: true,
+      call: { tool: "redeem_update", id: "reward-1", cost: 500 },
+    });
+    expect(planMcpCall("redeem_update", { id: "reward-1", title: "New name", cost: 750, enabled: false })).toEqual({
+      ok: true,
+      call: { tool: "redeem_update", id: "reward-1", title: "New name", cost: 750, enabled: false },
+    });
+
+    const empty = planMcpCall("redeem_update", { id: "reward-1" });
+    expect(empty).toEqual({ ok: false, refused: false, message: "Choose a title, a cost, or enabled." });
+    expect(planMcpCall("redeem_update", { cost: 500 })).toEqual({ ok: false, refused: false, message: "That redeem is not in the app." });
+    for (const id of ["", 42, "https://evil.example/a", "see /tmp/a", "a".repeat(81)]) {
+      expect(planMcpCall("redeem_update", { id, cost: 500 }).ok, String(id)).toBe(false);
+    }
+    const extra = planMcpCall("redeem_update", { id: "reward-1", cost: 500, title: "Horn", extra: 1 });
+    expect(extra.ok).toBe(false);
+    if (!extra.ok) expect(extra.refused).toBe(true);
+    const badToggle = planMcpCall("redeem_update", { id: "reward-1", enabled: "off" });
+    expect(badToggle.ok).toBe(false);
+    if (!badToggle.ok) expect(badToggle.refused).toBe(true);
+    expect(planMcpCall("redeem_update", { id: "reward-1", cost: 0 })).toEqual({ ok: false, refused: false, message: costMessage });
+    expect(planMcpCall("redeem_update", { id: "reward-1", title: "b".repeat(46) }))
+      .toEqual({ ok: false, refused: false, message: "Keep the reward title to 45 characters." });
+  });
+
+  it("plans the redeem toggle with exactly one boolean", () => {
+    expect(planMcpCall("redeem_set_enabled", { id: "reward-1", enabled: true })).toEqual({
+      ok: true,
+      call: { tool: "redeem_set_enabled", id: "reward-1", enabled: true },
+    });
+    expect(planMcpCall("redeem_set_enabled", { id: "reward-1", enabled: false })).toEqual({
+      ok: true,
+      call: { tool: "redeem_set_enabled", id: "reward-1", enabled: false },
+    });
+    for (const raw of [
+      {},
+      { id: "reward-1" },
+      { enabled: true },
+      { id: "reward-1", enabled: "true" },
+      { id: "reward-1", enabled: 1 },
+      { id: "reward-1", enabled: null },
+      { id: "reward-1", enabled: true, extra: 1 },
+      { id: "https://evil.example/a", enabled: true },
+      { id: "", enabled: true },
+    ]) {
+      const planned = planMcpCall("redeem_set_enabled", raw);
+      expect(planned.ok, JSON.stringify(raw)).toBe(false);
+    }
+    // A missing state, a malformed one, an extra key, or a URL-shaped id is refused, not read as "off".
+    for (const raw of [
+      { id: "reward-1" },
+      { id: "reward-1", enabled: "true" },
+      { id: "reward-1", enabled: 1 },
+      { id: "reward-1", enabled: null },
+      { id: "reward-1", enabled: true, extra: 1 },
+      { id: "https://evil.example/a", enabled: true },
+    ]) {
+      const planned = planMcpCall("redeem_set_enabled", raw);
+      if (!planned.ok) expect(planned.refused, JSON.stringify(raw)).toBe(true);
+    }
+    // A missing or empty id has no target to refuse: it is incomplete, like every other id tool.
+    for (const raw of [{}, { enabled: true }, { id: "", enabled: true }]) {
+      const planned = planMcpCall("redeem_set_enabled", raw);
+      if (!planned.ok) expect(planned.refused, JSON.stringify(raw)).toBe(false);
+    }
+  });
+
+  it("files the redeem tools by class and category and reveals the guarded two through the channel grant", () => {
+    expect(rateBucket("redeem_create")).toBe("guarded");
+    expect(rateBucket("redeem_update")).toBe("guarded");
+    expect(rateBucket("redeem_set_enabled")).toBe("live");
+    expect(toolCategory("redeem_create")).toBe("channel");
+    expect(toolCategory("redeem_update")).toBe("channel");
+    expect(toolCategory("redeem_set_enabled")).toBeNull();
+    const off = defaultMcpGrants();
+    expect(visibleToolNames(off)).not.toContain("redeem_create");
+    expect(visibleToolNames(off)).not.toContain("redeem_update");
+    expect(visibleToolNames(off)).toContain("redeem_set_enabled");
+    const channel = { ...off, channel: true };
+    expect(visibleToolNames(channel)).toEqual(expect.arrayContaining(["redeem_create", "redeem_update", "stream_update"]));
+    const deletes = { ...off, deletes: true };
+    expect(visibleToolNames(deletes)).not.toContain("redeem_create");
+    expect(visibleToolNames(deletes)).not.toContain("redeem_update");
+    expect(visibleToolNames(deletes)).toContain("redeem_delete");
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), channel: true }, "redeem_create")).toBe(true);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), channel: true }, "redeem_update")).toBe(true);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), deletes: true }, "redeem_update")).toBe(false);
+    expect(confirmationSkipped(defaultMcpOptOut(), "redeem_set_enabled")).toBe(false);
+    expect(confirmationSkipped({ ...defaultMcpOptOut(), actWithoutAsking: true }, "redeem_set_enabled")).toBe(true);
+  });
+
+  it("names the title and cost when creating, the fields when updating, and the state on a toggle", () => {
+    const create = planMcpCall("redeem_create", { title: "Horn blast", cost: 500 });
+    expect(create.ok).toBe(true);
+    if (create.ok) {
+      expect(confirmSentence("Cursor", create.call)).toBe("Cursor wants to create channel redeem \"Horn blast\" for 500 points.");
+    }
+
+    const cost = planMcpCall("redeem_update", { id: "reward-1", cost: 750 });
+    expect(cost.ok).toBe(true);
+    if (cost.ok) {
+      expect(confirmSentence("Cursor", cost.call, "", { name: "Horn blast" }))
+        .toBe("Cursor wants to update channel redeem \"Horn blast\": cost to 750.");
+      expect(confirmSentence("Cursor", cost.call)).toBe("Cursor wants to update channel redeem \"reward-1\": cost to 750.");
+    }
+    const all = planMcpCall("redeem_update", { id: "reward-1", title: "New name", cost: 750, enabled: false });
+    expect(all.ok).toBe(true);
+    if (all.ok) {
+      expect(confirmSentence("Cursor", all.call, "", { name: "Horn blast" }))
+        .toBe("Cursor wants to update channel redeem \"Horn blast\": title to \"New name\", cost to 750, enabled off.");
+    }
+
+    const on = planMcpCall("redeem_set_enabled", { id: "reward-1", enabled: true });
+    expect(on.ok).toBe(true);
+    if (on.ok) {
+      expect(confirmSentence("Cursor", on.call, "", { name: "Horn blast" }))
+        .toBe("Cursor wants to turn channel redeem \"Horn blast\" on.");
+    }
+    const off = planMcpCall("redeem_set_enabled", { id: "reward-1", enabled: false });
+    expect(off.ok).toBe(true);
+    if (off.ok) {
+      expect(confirmSentence("Cursor", off.call, "", { name: "Horn blast" }))
+        .toBe("Cursor wants to turn channel redeem \"Horn blast\" off.");
+      expect(confirmSentence("Cursor", off.call)).toBe("Cursor wants to turn channel redeem \"reward-1\" off.");
+    }
   });
 });
