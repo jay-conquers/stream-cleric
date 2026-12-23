@@ -19,6 +19,7 @@ import type { KickDeskState } from "../shared/kick/desk-state";
 import type { YoutubeDeskState } from "../shared/youtube/desk-state";
 import type { PollGraphStyle } from "../shared/poll-graph";
 import type { PollDraft } from "../shared/polls";
+import type { SoundTimerInput } from "../shared/sound-timers";
 import { readOverlayLayout } from "./overlay-layout";
 import type { McpReadDesk } from "./mcp-server";
 
@@ -45,6 +46,25 @@ export interface AssistantDeskDeps {
   actions: () => unknown;
   rewards: () => readonly RewardRow[];
   soundTimers: () => readonly unknown[];
+  /** The same entry `app:sound-timers-save` reaches. */
+  saveSoundTimer: (input: SoundTimerInput) => Promise<unknown>;
+  /** The same entry `app:sound-timers-delete` reaches. */
+  deleteSoundTimer: (id: string) => Promise<unknown>;
+  /** The saved event alert screen the Alerts page reads. */
+  eventAlerts: () => unknown;
+  /** The same entry `app:event-alerts-save` reaches. */
+  saveEventAlerts: (file: unknown) => Promise<unknown>;
+  /** The same entry `app:event-alerts-test` reaches. */
+  testEventAlert: (draft: unknown) => Promise<unknown>;
+  /** The alert master volume the overlay mixer shows, 0–1. */
+  alertVolume: () => number;
+  /** The shoutout clip master volume, 0–1. */
+  shoutoutVolume: () => number;
+  /** The same entries `app:alert-volume` and `app:shoutout-volume` reach. */
+  saveAlertVolume: (volume: number) => Promise<unknown>;
+  saveShoutoutVolume: (volume: number) => Promise<unknown>;
+  /** The same entry `app:shoutout-clips-test` reaches. */
+  testShoutoutClip: (login: string) => unknown;
   ttsPanel: () => Promise<unknown>;
   botState: () => Promise<unknown>;
   /** The bot link placement the Accounts page reads. The address and token stay in the main process. */
@@ -133,6 +153,16 @@ export class AssistantDesk {
       actions: () => this.deps.actions(),
       redeems: () => this.deps.rewards(),
       soundTimers: () => this.deps.soundTimers(),
+      saveSoundTimer: (input) => this.deps.saveSoundTimer(input),
+      deleteSoundTimer: (id) => this.deps.deleteSoundTimer(id),
+      eventAlerts: () => this.deps.eventAlerts(),
+      saveEventAlerts: (file) => this.deps.saveEventAlerts(file),
+      testEventAlert: (draft) => this.deps.testEventAlert(draft),
+      alertVolume: () => this.deps.alertVolume(),
+      shoutoutVolume: () => this.deps.shoutoutVolume(),
+      saveAlertVolume: (volume) => this.deps.saveAlertVolume(volume),
+      saveShoutoutVolume: (volume) => this.deps.saveShoutoutVolume(volume),
+      testShoutoutClip: (login) => this.deps.testShoutoutClip(login),
       tts: () => this.deps.chat() ? this.deps.ttsPanel() : { mode: "builtin", paused: false, queueLength: 0 },
       bot: () => this.deps.botState(),
       botLink: () => this.deps.botLink(),

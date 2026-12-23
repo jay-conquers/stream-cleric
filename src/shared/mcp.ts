@@ -8,7 +8,7 @@ import type { McpAskReplyCall, McpCall } from "./mcp-policy";
 
 /** The sentence under Act without asking. Ordinary language, not a legal paragraph. It names every kind of call that can run without a dialog. */
 export const MCP_ACT_WARNING =
-  "It can post in chat, speak aloud in your voice or saved personas' voices, change the overlay, ban, time out, delete, toggle Shield Mode, start or end polls, run saved actions with webhook steps (new addresses only when allowed for this token in Settings), create, edit, or delete action rules, turn actions on or off, create or edit bot commands and timers, delete a chat hook, create or edit redeems, test redeems or saved chat hooks, edit the stream title, category, and tags, answer Ask questions aloud, without a confirmation. Leave this off unless you trust this assistant with the channel.";
+  "It can post in chat, speak in your voice or persona's, change overlay, ban, time out, delete, toggle Shield Mode, start or end polls, run saved actions with webhook steps (new addresses only with the Settings allowance), create, edit, or delete actions, turn actions on or off, create or edit commands, timers, and sound timers, edit or test event alerts, set alert/shoutout volumes, delete hooks, create or edit redeems, test redeems, hooks, alerts, clips, edit title, category, and tags, answer Ask questions aloud, no confirmation. Leave this off unless you trust this assistant with the channel.";
 
 /**
  * The guarded categories, in the order Settings shows them.
@@ -39,7 +39,7 @@ export const MCP_CATEGORIES = [
   {
     key: "deletes",
     label: "Delete saved items",
-    detail: "Delete a redeem, a bot command, a bot timer, a saved action rule, or a chat hook.",
+    detail: "Delete a redeem, a bot command, a bot timer, a sound timer, a saved action rule, or a chat hook.",
   },
   {
     key: "speech",
@@ -54,17 +54,17 @@ export const MCP_CATEGORIES = [
   {
     key: "overlays",
     label: "Change the overlay",
-    detail: "Tools that change what the overlay shows.",
+    detail: "Change or test the saved event alerts that play on the overlay.",
   },
   {
     key: "botconfig",
     label: "Change bot setup",
-    detail: "Create or edit saved action rules, bot commands, and bot timers, turn commands and timers on or off, and change other bot settings.",
+    detail: "Create or edit saved action rules, bot commands, bot timers, and sound timers, turn commands and timers on or off, and change other bot settings.",
   },
   {
     key: "settings",
     label: "Change app settings",
-    detail: "Change the poll graph style and other app settings.",
+    detail: "Change the alert and shoutout volumes, the poll graph style, and other app settings.",
   },
   {
     key: "safety",

@@ -9,6 +9,8 @@ import { STREAM_EVENT_KINDS } from "./stream-event";
 import type { ShieldModeView } from "./chat-settings";
 import type { UserLevel } from "./bot-model";
 import { isLiveValueKey, type LiveValueKey } from "./live-snapshot";
+import { ALERT_KINDS, type AlertKind, type AlertPlatforms } from "./alerts";
+import { clampInt } from "./values";
 import { MCP_RECENT_CAP, type McpStatus, type McpStatusPlatform } from "./mcp";
 import { normalizePlatformTarget, type PlatformTarget } from "./platform/target";
 import { parsePollGraphStyle, type PollGraphStyle } from "./poll-graph";
@@ -32,6 +34,7 @@ export const READ_TOOL_NAMES = [
   "actions_list",
   "redeems_list",
   "sound_timers_list",
+  "event_alerts_read",
   "tts_status",
   "bot_state_read",
   "hooks_list",
@@ -68,6 +71,8 @@ export const LIVE_TOOL_NAMES = [
   "polls_graph_show",
   "actions_set_enabled",
   "hook_test",
+  "event_alerts_test",
+  "shoutout_clips_test",
 ] as const;
 
 export const GUARDED_TOOL_NAMES = [
@@ -86,11 +91,15 @@ export const GUARDED_TOOL_NAMES = [
   "timer_delete",
   "actions_delete",
   "hook_delete",
+  "sound_timers_delete",
+  "event_alerts_save",
   "actions_save",
   "command_save",
   "command_set_enabled",
   "timer_save",
   "timer_set_enabled",
+  "sound_timers_save",
+  "volumes_set",
   "polls_graph_style",
 ] as const;
 
@@ -139,6 +148,7 @@ export const MCP_RESOURCES: readonly McpResourceSpec[] = [
   { name: "actions", uri: "streamcleric://actions", tool: "actions_list" },
   { name: "redeems", uri: "streamcleric://redeems", tool: "redeems_list" },
   { name: "sound-timers", uri: "streamcleric://sound-timers", tool: "sound_timers_list" },
+  { name: "event-alerts", uri: "streamcleric://event-alerts", tool: "event_alerts_read" },
   { name: "tts", uri: "streamcleric://tts", tool: "tts_status" },
   { name: "bot", uri: "streamcleric://bot", tool: "bot_state_read" },
 ];
@@ -154,7 +164,8 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   layouts_list: "Saved overlay layouts, which one is showing, and which OBS scene names map to which layout.",
   actions_list: "Saved action rules: id, name, enabled, event kinds, and step kinds. No URLs, paths, or chat text.",
   redeems_list: "Channel point rewards: id, title, cost, enabled, and whether a mapping exists. No media path.",
-  sound_timers_list: "Sound timers: id, name, enabled, and interval. No file path.",
+  sound_timers_list: "Sound timers: id, name, enabled, interval, and each file as a media id with its name and whether it is on disk. No file path.",
+  event_alerts_read: "Saved event alerts: id, kind, enabled, visual and sound as media ids, templates, timing, volume, fade, minimum amount, speech and chat flags, platforms, and gift or raid windows. No file path and no URL.",
   tts_status: "Speech mode, whether it is paused, and the queue length. No audio and no spoken text.",
   bot_state_read: "Command and timer names, enabled flags, and cooldowns. No keys, hooks, or token files.",
   hooks_list: "Saved chat hooks: id, name, enabled, trigger, keywords, reply mode, level, platforms, cooldowns, and whether a secret is set. No address and no secret.",
@@ -223,6 +234,44 @@ export interface McpSoundTimerRow {
   name: string;
   enabled: boolean;
   intervalMs: number;
+  /**
+   * Every saved file this timer may play, as a media reference. The id is
+   * derived from the stored path; the path itself never crosses into a tool
+   * result, a confirm sentence, or an audit row.
+   */
+  files: McpMediaRef[];
+}
+
+/**
+ * One media file as a tool sees it. The id is the first 16 hex characters of
+ * the SHA-256 of the exact stored path, derived in the desk. The name is the
+ * file's basename, scrubbed. The path never crosses.
+ */
+export interface McpMediaRef {
+  id: string;
+  name: string;
+  exists: boolean;
+}
+
+/** One saved event alert, rebuilt field by field. Media is ids and names only. */
+export interface McpAlertRow {
+  id: string;
+  kind: AlertKind;
+  enabled: boolean;
+  visual: McpMediaRef | null;
+  sound: McpMediaRef | null;
+  template: string;
+  durationMs: number;
+  volume: number;
+  fade: boolean;
+  minAmount: number | null;
+  speak: boolean;
+  speakTemplate: string;
+  chat: boolean;
+  chatTemplate: string;
+  platforms: AlertPlatforms;
+  giftWindowSec: number;
+  raidDelaySec: number;
 }
 
 export interface McpTtsStatus {
@@ -411,12 +460,15 @@ export type McpAuditBefore =
   | McpBotTimerRow
   | McpBotHookRow
   | McpActionRow
+  | McpSoundTimerRow
+  | McpAlertRow
   | McpAuditStreamRow[]
   | McpAuditModerationTarget
   | McpUnbanRequestRow
   | ShieldModeView
   | { showingId: string | null }
-  | { graphStyle: PollGraphStyle };
+  | { graphStyle: PollGraphStyle }
+  | { alertVolume: number; shoutoutVolume: number };
 
 /**
  * What a state-changing call left behind once it ran: the per-platform results
@@ -434,8 +486,11 @@ export type McpAuditAfter =
   | McpActionRow
   | McpBotCommandRow
   | McpBotTimerRow
+  | McpSoundTimerRow
+  | McpAlertRow
   | { showingId: string }
-  | { graphStyle: PollGraphStyle };
+  | { graphStyle: PollGraphStyle }
+  | { alertVolume: number; shoutoutVolume: number };
 
 export function redactStatus(input: unknown): McpStatus {
   const row = jsonObject(input);
@@ -795,8 +850,79 @@ export function redactSoundTimers(input: unknown): McpSoundTimerRow[] {
       name: scrubPublicText(text(row.name, 80), 80),
       enabled: row.enabled === true,
       intervalMs: interval,
+      files: mediaRefs(row.files),
     }];
   });
+}
+
+/**
+ * The saved event alerts, one rebuilt row each. Templates are the user's own
+ * text, scrubbed and capped the way the Alerts page caps them. `visual` and
+ * `sound` are media references the desk derived from the stored paths; a blank
+ * path is null, and no path or URL survives anywhere in the row.
+ */
+export function redactEventAlerts(input: unknown): McpAlertRow[] {
+  return arrayOf(input).flatMap((item) => {
+    const row = jsonObject(item);
+    if (!row) return [];
+    const kind = typeof row.kind === "string" && (ALERT_KINDS as readonly string[]).includes(row.kind)
+      ? row.kind as AlertKind
+      : null;
+    if (!kind) return [];
+    const id = text(row.id, 40) || kind;
+    const min = row.minAmount;
+    return [{
+      id,
+      kind,
+      enabled: row.enabled === true,
+      visual: mediaRef(row.visual),
+      sound: mediaRef(row.sound),
+      template: scrubPublicText(text(row.template, 200), 200),
+      durationMs: clampInt(row.durationMs, 1_000, 30_000, 6_000),
+      volume: unitNumber(row.volume, 0.7),
+      fade: row.fade === true,
+      minAmount: typeof min === "number" && Number.isFinite(min) && min > 0 ? Math.round(min) : null,
+      speak: row.speak === true,
+      speakTemplate: scrubPublicText(text(row.speakTemplate, 400), 400),
+      chat: row.chat === true,
+      chatTemplate: scrubPublicText(text(row.chatTemplate, 400), 400),
+      platforms: {
+        twitch: jsonObject(row.platforms)?.twitch === true,
+        youtube: jsonObject(row.platforms)?.youtube === true,
+        kick: jsonObject(row.platforms)?.kick === true,
+        rumble: jsonObject(row.platforms)?.rumble === true,
+      },
+      giftWindowSec: clampInt(row.giftWindowSec, 1, 60, 4),
+      raidDelaySec: clampInt(row.raidDelaySec, 0, 120, 0),
+    }];
+  });
+}
+
+/** One media reference the desk derived, or null for a blank path or a row that is not one. */
+function mediaRef(input: unknown): McpMediaRef | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  const id = text(row.id, 32);
+  if (!/^[a-f0-9]{16}$/.test(id)) return null;
+  return {
+    id,
+    name: scrubPublicText(text(row.name, 80), 80) || "file",
+    exists: row.exists === true,
+  };
+}
+
+function mediaRefs(input: unknown): McpMediaRef[] {
+  return arrayOf(input).flatMap((item) => {
+    const ref = mediaRef(item);
+    return ref ? [ref] : [];
+  });
+}
+
+/** A 0–1 level. A value outside the range is pulled to its nearer end. */
+function unitNumber(input: unknown, fallback: number): number {
+  const value = typeof input === "number" ? input : Number(input);
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(1, Math.max(0, value));
 }
 
 /** The Shield Mode state the app shows, reduced to the three fields it already publishes. null when the desk has no state. */

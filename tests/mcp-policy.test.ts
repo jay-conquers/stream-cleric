@@ -570,13 +570,13 @@ describe("mcp call policy", () => {
     expect(MCP_CATEGORIES.map(({ key }) => [key, guardedIn(key)])).toEqual([
       ["moderation", ["moderate_delete", "moderate_timeout", "moderate_ban", "moderate_unban", "unban_request_resolve", "shield_set"]],
       ["channel", ["stream_update", "chat_send_self", "redeem_create", "redeem_update"]],
-      ["deletes", ["redeem_delete", "command_delete", "timer_delete", "actions_delete", "hook_delete"]],
+      ["deletes", ["redeem_delete", "command_delete", "timer_delete", "actions_delete", "hook_delete", "sound_timers_delete"]],
       // No tool has shipped in these yet. A tool filed under one of them is covered by the two tests above with no change here.
       ["speech", []],
       ["highlights", []],
-      ["overlays", []],
-      ["botconfig", ["actions_save", "command_save", "command_set_enabled", "timer_save", "timer_set_enabled"]],
-      ["settings", ["polls_graph_style"]],
+      ["overlays", ["event_alerts_save"]],
+      ["botconfig", ["actions_save", "command_save", "command_set_enabled", "timer_save", "timer_set_enabled", "sound_timers_save"]],
+      ["settings", ["volumes_set", "polls_graph_style"]],
       ["safety", []],
     ]);
   });
@@ -1556,5 +1556,129 @@ describe("mcp chat remainder policy", () => {
     expect(visibleToolNames(moderation)).toContain("unban_requests_list");
     // Another category's grant does not reveal it.
     expect(visibleToolNames({ ...defaultMcpGrants(), channel: true })).not.toContain("unban_requests_list");
+  });
+});
+
+describe("mcp sound, alert, and volume writes policy", () => {
+  it("plans a sound timer create with all three waits, and refuses a missing name or wait", () => {
+    const created = planMcpCall("sound_timers_save", {
+      name: "Horn",
+      fileIds: ["0123456789abcdef"],
+      delayMinutes: 0.5,
+      minMinutes: 5,
+      maxMinutes: 10,
+    });
+    expect(created).toEqual({
+      ok: true,
+      call: {
+        tool: "sound_timers_save",
+        name: "Horn",
+        fileIds: ["0123456789abcdef"],
+        delayMinutes: 0.5,
+        minMinutes: 5,
+        maxMinutes: 10,
+      },
+    });
+    for (const args of [
+      { fileIds: [], delayMinutes: 1, minMinutes: 1, maxMinutes: 1 },
+      { name: "Horn", fileIds: [] },
+      { name: "Horn", delayMinutes: 1, minMinutes: 1 },
+      { name: "Horn", delayMinutes: "1", minMinutes: 1, maxMinutes: 1 },
+      { name: "Horn", delayMinutes: 1, minMinutes: 1, maxMinutes: 1, extra: true },
+      { name: "C:\\sounds\\horn.wav", delayMinutes: 1, minMinutes: 1, maxMinutes: 1 },
+    ]) {
+      expect(planMcpCall("sound_timers_save", args).ok, JSON.stringify(args)).toBe(false);
+    }
+  });
+
+  it("plans a sound timer edit as a partial merge and keeps the media id shape strict", () => {
+    const edit = planMcpCall("sound_timers_save", { id: "t1", enabled: false });
+    expect(edit).toEqual({ ok: true, call: { tool: "sound_timers_save", id: "t1", enabled: false } });
+    expect(planMcpCall("sound_timers_save", { id: "t1" }).ok).toBe(false);
+    expect(planMcpCall("sound_timers_save", { id: "t1", fileIds: [] })).toEqual({
+      ok: true,
+      call: { tool: "sound_timers_save", id: "t1", fileIds: [] },
+    });
+    const invented = planMcpCall("sound_timers_save", { id: "t1", fileIds: ["ffffffffffffffff"] });
+    expect(invented.ok).toBe(true);
+    const malformed = planMcpCall("sound_timers_save", { id: "t1", fileIds: ["../secret.wav"] });
+    expect(malformed).toEqual({ ok: false, refused: false, message: "That file is not one of the files already saved in a timer or alert." });
+  });
+
+  it("files the sound timer and alert tools by class, category, and rate bucket", () => {
+    expect(toolClass("sound_timers_save")).toBe("guarded");
+    expect(toolClass("sound_timers_delete")).toBe("guarded");
+    expect(toolClass("event_alerts_save")).toBe("guarded");
+    expect(toolClass("volumes_set")).toBe("guarded");
+    expect(toolClass("event_alerts_read")).toBe("read");
+    expect(toolClass("event_alerts_test")).toBe("live");
+    expect(toolClass("shoutout_clips_test")).toBe("live");
+    expect(toolCategory("sound_timers_save")).toBe("botconfig");
+    expect(toolCategory("sound_timers_delete")).toBe("deletes");
+    expect(toolCategory("event_alerts_save")).toBe("overlays");
+    expect(toolCategory("volumes_set")).toBe("settings");
+    expect(rateBucket("event_alerts_test")).toBe("live");
+    expect(rateBucket("shoutout_clips_test")).toBe("live");
+    expect(visibleToolNames(defaultMcpGrants())).toEqual(expect.arrayContaining(["event_alerts_read", "event_alerts_test", "shoutout_clips_test"]));
+    expect(visibleToolNames(defaultMcpGrants())).not.toContain("event_alerts_save");
+    expect(visibleToolNames({ ...defaultMcpGrants(), overlays: true, settings: true })).toEqual(expect.arrayContaining(["event_alerts_save", "volumes_set"]));
+  });
+
+  it("plans an alert edit with a media id, an explicit clear, and no kind change", () => {
+    const set = planMcpCall("event_alerts_save", { id: "follow", enabled: true, visualId: "0123456789abcdef", template: "{user} followed." });
+    expect(set).toEqual({
+      ok: true,
+      call: { tool: "event_alerts_save", id: "follow", enabled: true, visualId: "0123456789abcdef", template: "{user} followed." },
+    });
+    expect(planMcpCall("event_alerts_save", { id: "follow", visualId: null, soundId: null })).toEqual({
+      ok: true,
+      call: { tool: "event_alerts_save", id: "follow", visualId: null, soundId: null },
+    });
+    expect(planMcpCall("event_alerts_save", { id: "follow" }).ok).toBe(false);
+    expect(planMcpCall("event_alerts_save", { id: "not-a-kind", enabled: true }).ok).toBe(false);
+    expect(planMcpCall("event_alerts_save", { id: "follow", kind: "sub", enabled: true }).ok).toBe(false);
+    expect(planMcpCall("event_alerts_save", { id: "follow", template: "watch https://evil.example/x" }).ok).toBe(false);
+    expect(planMcpCall("event_alerts_save", { id: "follow", template: "watch C:\\clips\\x.mp4" }).ok).toBe(false);
+    expect(planMcpCall("event_alerts_save", { id: "follow", durationMs: 30_001 }).ok).toBe(false);
+    expect(planMcpCall("event_alerts_save", { id: "follow", volume: 1.5 }).ok).toBe(false);
+    expect(planMcpCall("event_alerts_save", { id: "follow", platforms: { twitch: true, extra: true } }).ok).toBe(false);
+    expect(planMcpCall("event_alerts_save", { id: "follow", platforms: {} }).ok).toBe(false);
+  });
+
+  it("names the alert kind in a confirm sentence", () => {
+    const save = planMcpCall("event_alerts_save", { id: "follow", enabled: true });
+    expect(save.ok).toBe(true);
+    if (save.ok) expect(confirmSentence("Cursor", save.call)).toBe("Cursor wants to change the overlay alert for Follow.");
+    const test = planMcpCall("event_alerts_test", { id: "sub" });
+    expect(test.ok).toBe(true);
+    if (test.ok) expect(confirmSentence("Cursor", test.call)).toBe("Cursor wants to test the overlay alert for Subscription.");
+  });
+
+  it("accepts the volumes as whole percents from 0 to 100 and requires at least one", () => {
+    expect(planMcpCall("volumes_set", { alertVolume: 0 })).toEqual({ ok: true, call: { tool: "volumes_set", alertVolume: 0 } });
+    expect(planMcpCall("volumes_set", { shoutoutVolume: 100 })).toEqual({ ok: true, call: { tool: "volumes_set", shoutoutVolume: 100 } });
+    expect(planMcpCall("volumes_set", { alertVolume: 50, shoutoutVolume: 25 })).toEqual({
+      ok: true,
+      call: { tool: "volumes_set", alertVolume: 50, shoutoutVolume: 25 },
+    });
+    for (const args of [{}, { alertVolume: 101 }, { shoutoutVolume: -1 }, { alertVolume: 50.5 }, { alertVolume: "50" }, { alertVolume: 50, extra: true }]) {
+      expect(planMcpCall("volumes_set", args).ok, JSON.stringify(args)).toBe(false);
+    }
+    expect(confirmSentence("Cursor", { tool: "volumes_set", alertVolume: 50, shoutoutVolume: 25 }))
+      .toBe("Cursor wants to set the alert volume to 50% and the shoutout volume to 25%.");
+  });
+
+  it("checks a shoutout channel login and names it in the confirm sentence", () => {
+    expect(planMcpCall("shoutout_clips_test", { login: "  @Some_One  " })).toEqual({
+      ok: true,
+      call: { tool: "shoutout_clips_test", login: "some_one" },
+    });
+    for (const login of ["", "bad name", "https://twitch.tv/x", "C:\\clips", "a".repeat(26), 7]) {
+      expect(planMcpCall("shoutout_clips_test", { login }).ok, String(login)).toBe(false);
+    }
+    expect(planMcpCall("shoutout_clips_test", { login: "someone", extra: true }).ok).toBe(false);
+    const planned = planMcpCall("shoutout_clips_test", { login: "someone" });
+    expect(planned.ok).toBe(true);
+    if (planned.ok) expect(confirmSentence("Cursor", planned.call)).toBe("Cursor wants to play a test shoutout clip for someone.");
   });
 });

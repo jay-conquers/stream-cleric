@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { createHash } from "node:crypto";
 import { readBodyBuffer } from "./http-body";
 import { jsonObject } from "../shared/record";
 import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
@@ -19,6 +20,7 @@ import {
   redactChat,
   redactChatLine,
   redactCategorySearch,
+  redactEventAlerts,
   redactEvents,
   redactHooks,
   redactLayouts,
@@ -43,6 +45,7 @@ import {
   type AuditedReadToolName,
   type McpCategoryRow,
   type McpChatLine,
+  type McpMediaRef,
   type McpRedeemRow,
   type McpUnbanRequestRow,
   type ReadToolName,
@@ -54,6 +57,7 @@ import {
   confirmSentence,
   MCP_CHAT_SUMMARY,
   MCP_CONFIRM_MS,
+  MCP_MEDIA_UNKNOWN,
   namedAssistant,
   planMcpCall,
   planCategorySearch,
@@ -67,15 +71,21 @@ import {
   type McpCall,
   type McpCommandSaveCall,
   type McpConfirmDetail,
+  type McpEventAlertsSaveCall,
+  type McpSoundTimerSaveCall,
   type McpTimerSaveCall,
 } from "../shared/mcp-policy";
 import { redactError } from "../shared/redact";
 import { brand } from "../shared/brand";
 import { scrubPublicText } from "../shared/event-frame";
+import { ALERT_KIND_LABELS, normalizeAlerts, type AlertDefinition, type AlertsFile } from "../shared/alerts";
+import { MAX_SOUND_TIMERS, newSoundTimerId, soundTimerFromInput, type SoundTimerInput } from "../shared/sound-timers";
+import { DEFAULT_ALERT_VOLUME } from "../shared/overlay-audio";
 import type { PollGraphStyle } from "../shared/poll-graph";
 import type { PollDraft } from "../shared/polls";
 import { planStreamEdits, type PlatformStreamDraft, type StreamEditRequest } from "../shared/stream-edit";
 import { AskBoard } from "./ask-board";
+import { localAlertMedia } from "./alert-media";
 import type { Logger } from "./logger";
 import { McpAudit, type McpAuditConfirm, type McpAuditDetail, type McpAuditRecord } from "./mcp-audit";
 import { AskSessions } from "./mcp-sessions";
@@ -120,6 +130,26 @@ export interface McpReadDesk {
   actions(): unknown | Promise<unknown>;
   redeems(): unknown | Promise<unknown>;
   soundTimers(): unknown | Promise<unknown>;
+  /** Save one timer through the same entry `app:sound-timers-save` reaches. */
+  saveSoundTimer?(input: SoundTimerInput): Promise<unknown>;
+  /** Delete one timer through the same entry `app:sound-timers-delete` reaches. */
+  deleteSoundTimer?(id: string): Promise<unknown>;
+  /** The saved event alert definitions, the same screen the Alerts page reads. */
+  eventAlerts?(): unknown;
+  /** Save the whole alert file through the same entry `app:event-alerts-save` reaches. */
+  saveEventAlerts?(file: unknown): Promise<unknown>;
+  /** Play one saved definition through the same entry `app:event-alerts-test` reaches. */
+  testEventAlert?(draft: unknown): Promise<unknown>;
+  /** The alert master volume the overlay mixer shows, 0–1. */
+  alertVolume?(): number;
+  /** The shoutout clip master volume, 0–1. */
+  shoutoutVolume?(): number;
+  /** Save the alert master volume through the same entry `app:alert-volume` reaches. */
+  saveAlertVolume?(volume: number): Promise<unknown>;
+  /** Save the shoutout volume through the same entry `app:shoutout-volume` reaches. */
+  saveShoutoutVolume?(volume: number): Promise<unknown>;
+  /** Play a test shoutout clip through the same entry `app:shoutout-clips-test` reaches. */
+  testShoutoutClip?(login: string): unknown;
   tts(): unknown | Promise<unknown>;
   bot(): unknown | Promise<unknown>;
   /** Where the bot runs, as the runtime's `botLink()` reports it: mode, address set, token set. */
@@ -234,7 +264,8 @@ const READERS: Record<DeskReadToolName, (desk: McpReadDesk) => Promise<unknown>>
   layouts_list: async (desk) => redactLayouts(await desk.layouts()),
   actions_list: async (desk) => redactActions(await desk.actions()),
   redeems_list: async (desk) => redactRedeems(await desk.redeems()),
-  sound_timers_list: async (desk) => redactSoundTimers(await desk.soundTimers()),
+  sound_timers_list: async (desk) => redactSoundTimers(soundTimerRows(await desk.soundTimers())),
+  event_alerts_read: async (desk) => redactEventAlerts(await eventAlertsReadRows(desk)),
   tts_status: async (desk) => redactTts(await desk.tts()),
   bot_state_read: async (desk) => redactBot(await desk.bot()),
   hooks_list: async (desk) => redactHooks(await desk.bot()),
@@ -279,6 +310,12 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   command_set_enabled: "Turn a saved bot command on or off. Confirmed in the app unless this token opts out.",
   timer_save: "Create or edit a saved bot timer. Only the fields provided change on an edit. Its lines cannot contain a web address or a file path.",
   timer_set_enabled: "Turn a saved bot timer on or off. Confirmed in the app unless this token opts out.",
+  sound_timers_save: "Create or edit a sound timer. Only the fields provided change on an edit. Files are chosen by media id from ones already saved in a timer or alert; no path is accepted.",
+  sound_timers_delete: "Delete a saved sound timer. This cannot be undone.",
+  event_alerts_save: "Change one saved event alert. Only the fields provided change. Its visual and sound are chosen by media id from files already saved in a timer or alert; no path is accepted.",
+  event_alerts_test: "Test-play one saved event alert on the overlay. Viewers can see and hear it.",
+  volumes_set: "Set the alert volume, the shoutout volume, or both, as whole percentages.",
+  shoutout_clips_test: "Play a test shoutout clip for one Twitch channel on the overlay. Viewers can see and hear it.",
   hook_test: "Send a test request to one saved chat hook. The reply is redacted, and no address or secret is returned.",
   hook_delete: "Delete a saved chat hook. This cannot be undone.",
   polls_start: "Start a chat poll with a question, two to eight options, and a duration. Viewers vote with !a, !b, and so on.",
@@ -662,6 +699,177 @@ async function readCategorySearch(desk: McpReadDesk, call: { query: string; plat
 }
 
 /**
+ * The media id a saved path is known by: the first 16 hex characters of the
+ * SHA-256 of the exact stored path string. It is stable for a path and distinct
+ * across paths. It is derived here, in the desk, because the shared redactor
+ * has no hash and must not see a path. Nothing reverses it.
+ */
+export function mediaIdForPath(filePath: string): string {
+  return createHash("sha256").update(filePath, "utf8").digest("hex").slice(0, 16);
+}
+
+/** The basename of a saved path, scrubbed, as a tool may show it. Never the path. */
+function mediaNameForPath(filePath: string): string {
+  const base = filePath.split(/[\\/]/).filter(Boolean).pop() ?? "";
+  return scrubPublicText(base, 80) || "file";
+}
+
+/** One saved file as a media reference. The path itself is not part of it. */
+function mediaRefForPath(filePath: string, exists?: boolean): McpMediaRef | null {
+  if (!filePath) return null;
+  let present = exists;
+  if (present === undefined) {
+    const stat = localAlertMedia().stat(filePath);
+    present = Boolean(stat?.isFile && stat.size > 0);
+  }
+  return { id: mediaIdForPath(filePath), name: mediaNameForPath(filePath), exists: present };
+}
+
+/** The timer views the desk already carries, with each file's path replaced by its media reference. */
+function soundTimerRows(input: unknown): Record<string, unknown>[] {
+  const rows = Array.isArray(input) ? input : [];
+  return rows.flatMap((item) => {
+    const row = jsonObject(item);
+    if (!row) return [];
+    const files = Array.isArray(row.files)
+      ? row.files.flatMap((file) => {
+          const saved = jsonObject(file);
+          const filePath = typeof saved?.path === "string" ? saved.path : "";
+          const ref = mediaRefForPath(filePath, saved?.exists === true);
+          // The path stays on this internal row so the reuse universe can read
+          // it; the shared redactor rebuilds each file from id, name, and exists.
+          return ref ? [{ path: filePath, ...ref }] : [];
+        })
+      : [];
+    return [{ ...row, files }];
+  });
+}
+
+/** Every saved path on one timer view, in play order. */
+function soundTimerFilePaths(row: Record<string, unknown>): string[] {
+  const files = Array.isArray(row.files) ? row.files : [];
+  return files.flatMap((item) => {
+    const saved = jsonObject(item);
+    return typeof saved?.path === "string" && saved.path ? [saved.path] : [];
+  });
+}
+
+/** The saved alert screen for a read: an empty list before the alerts page is ready. */
+async function eventAlertsReadRows(desk: McpReadDesk): Promise<Record<string, unknown>[]> {
+  if (!desk.eventAlerts) throw new Error("Alerts are not ready yet.");
+  const value = await desk.eventAlerts();
+  if (value === null || value === undefined) return [];
+  return alertRows(value);
+}
+
+/** The saved alert rows the Alerts page carries, with each path replaced by its media reference. */
+function alertRows(input: unknown): Record<string, unknown>[] {
+  return normalizeAlerts(input).alerts.map((alert) => ({
+    ...alert,
+    visual: mediaRefForPath(alert.visualPath),
+    sound: mediaRefForPath(alert.soundPath),
+  }));
+}
+
+/** The saved alert file, or the clean refusal the alarm tools answer. */
+async function readAlertScreen(desk: McpReadDesk): Promise<{ ok: true; file: AlertsFile } | { ok: false; message: string }> {
+  if (!desk.eventAlerts) return { ok: false, message: "Alerts are not ready yet." };
+  let value: unknown;
+  try {
+    value = await desk.eventAlerts();
+  } catch {
+    return { ok: false, message: "The saved alerts could not be read." };
+  }
+  if (value === null || value === undefined) return { ok: false, message: "Alerts are not ready yet." };
+  return { ok: true, file: normalizeAlerts(value) };
+}
+
+/** The saved timer views, or the clean refusal the timer tools answer. */
+async function readSoundTimerRows(desk: McpReadDesk): Promise<{ ok: true; rows: Record<string, unknown>[] } | { ok: false; message: string }> {
+  try {
+    return { ok: true, rows: soundTimerRows(await desk.soundTimers()) };
+  } catch {
+    return { ok: false, message: "The sound timers could not be read." };
+  }
+}
+
+/**
+ * The reuse universe: every file path a saved sound timer or event alert
+ * names. A failed read leaves the set narrower, never wider. The caller may
+ * hand in the rows it already read so the check is against one consistent
+ * view.
+ */
+async function savedMediaPaths(
+  desk: McpReadDesk,
+  timerRows?: readonly Record<string, unknown>[],
+  alertFile?: AlertsFile,
+): Promise<Set<string>> {
+  const paths = new Set<string>();
+  let rows = timerRows;
+  if (!rows) {
+    try {
+      rows = soundTimerRows(await desk.soundTimers());
+    } catch {
+      rows = [];
+    }
+  }
+  for (const row of rows) for (const filePath of soundTimerFilePaths(row)) paths.add(filePath);
+  let file = alertFile;
+  if (!file) {
+    try {
+      const read = await readAlertScreen(desk);
+      if (read.ok) file = read.file;
+    } catch {
+      // A failed read leaves the universe narrower.
+    }
+  }
+  if (file) {
+    for (const alert of file.alerts) {
+      if (alert.visualPath) paths.add(alert.visualPath);
+      if (alert.soundPath) paths.add(alert.soundPath);
+    }
+  }
+  return paths;
+}
+
+/** Resolve media ids to the exact saved paths. An id that is not in the universe refuses without naming a path. */
+function resolveMediaIds(
+  ids: readonly string[],
+  paths: ReadonlySet<string>,
+): { ok: true; paths: string[] } | { ok: false; message: string } {
+  const byId = new Map<string, string>();
+  for (const filePath of paths) byId.set(mediaIdForPath(filePath), filePath);
+  const resolved: string[] = [];
+  for (const id of ids) {
+    const filePath = byId.get(id);
+    if (filePath === undefined) return { ok: false, message: MCP_MEDIA_UNKNOWN };
+    if (!resolved.includes(filePath)) resolved.push(filePath);
+  }
+  return { ok: true, paths: resolved };
+}
+
+/** One saved wait in minutes, the unit SoundTimerInput takes. */
+function minutesOf(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value / 60_000 : 0;
+}
+
+/** A 0–1 level as the whole percent the app's volume editors show. */
+function percentOf(value: number): number {
+  return Math.round(Math.min(1, Math.max(0, value)) * 100);
+}
+
+/** The two master volumes as percents, or null when the desk cannot say. A failed read never fails a call. */
+async function volumePercents(desk: McpReadDesk): Promise<{ alertVolume: number; shoutoutVolume: number } | null> {
+  try {
+    const alert = desk.alertVolume ? desk.alertVolume() : DEFAULT_ALERT_VOLUME;
+    const shoutout = desk.shoutoutVolume ? desk.shoutoutVolume() : DEFAULT_ALERT_VOLUME;
+    return { alertVolume: percentOf(alert), shoutoutVolume: percentOf(shoutout) };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Reads that show what people typed, so the log can rebuild what the
  * assistant saw before it acted: chat lines, and the event frames that carry
  * a viewer's message. Every other read stays unaudited. audit_recent is never
@@ -728,6 +936,15 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     await ctx.audit?.record(writeRecord(ctx, call, botPrepared.message, { result: "error", confirm: "none" }));
     return fail(botPrepared.message);
   }
+  // A sound timer or event alert call is checked against the saved state the
+  // same way: the row exists when it must, a create has room, and every media
+  // id resolves against a file a saved timer or alert already names. The same
+  // check runs again at dispatch.
+  const soundAlertPrepared = await soundAlertPreflight(desk, call);
+  if (soundAlertPrepared && !soundAlertPrepared.ok) {
+    await ctx.audit?.record(writeRecord(ctx, call, soundAlertPrepared.message, { result: "error", confirm: "none" }));
+    return fail(soundAlertPrepared.message);
+  }
   // A decision is checked against the live queue before the dialog: the
   // request must still be pending. The same check runs again at dispatch.
   const unbanRefusal = await unbanPreflight(desk, call);
@@ -772,7 +989,7 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     const refusedAtDispatch = await grantRefusal(ctx, call, confirmField);
     if (refusedAtDispatch) return refusedAtDispatch;
     try {
-      const value = await dispatch(desk, call, botPrepared ?? undefined, allowNewWebhooks());
+      const value = await dispatch(desk, call, botPrepared ?? undefined, allowNewWebhooks(), soundAlertPrepared ?? undefined);
       await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }, stateFields(before, resultingState(call, value))));
       return ok(publicResult(call, value));
     } catch (err) {
@@ -924,8 +1141,27 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
         return prepared.ok ? { name: String(prepared.row.name ?? call.id) } : {};
       }
       case "sound_timer_test": {
-        const row = redactSoundTimers(await desk.soundTimers()).find((item) => item.id === call.id);
+        const row = redactSoundTimers(soundTimerRows(await desk.soundTimers())).find((item) => item.id === call.id);
         return row ? { name: row.name } : {};
+      }
+      case "sound_timers_save": {
+        const prepared = await prepareSoundTimerSave(desk, call);
+        return prepared.ok ? { name: prepared.name, created: prepared.created } : { name: call.name };
+      }
+      case "sound_timers_delete": {
+        const read = await readSoundTimerRows(desk);
+        if (!read.ok) return {};
+        const row = redactSoundTimers(read.rows).find((item) => item.id === call.id);
+        return row ? { name: row.name } : {};
+      }
+      case "event_alerts_save": {
+        const prepared = await prepareEventAlertsSave(desk, call);
+        return prepared.ok ? { name: prepared.name } : {};
+      }
+      case "event_alerts_test": {
+        const read = await readAlertScreen(desk);
+        const alert = read.ok ? read.file.alerts.find((item) => item.id === call.id) : undefined;
+        return alert ? { name: ALERT_KIND_LABELS[alert.kind] ?? "that event" } : {};
       }
       case "tts_speak": {
         if (!call.name) return {};
@@ -1030,6 +1266,19 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
         const row = botSnapshotRows(read.state, "hooks").find((item) => item.id === call.id);
         return row ? redactBotHook(row) : null;
       }
+      case "sound_timers_save":
+      case "sound_timers_delete": {
+        const read = await readSoundTimerRows(desk);
+        if (!read.ok) return null;
+        return redactSoundTimers(read.rows).find((row) => row.id === call.id) ?? null;
+      }
+      case "event_alerts_save": {
+        const read = await readAlertScreen(desk);
+        if (!read.ok) return null;
+        return redactEventAlerts(alertRows(read.file)).find((row) => row.id === call.id) ?? null;
+      }
+      case "volumes_set":
+        return volumePercents(desk);
       default:
         return undefined;
     }
@@ -1138,7 +1387,7 @@ async function savedWebhookUrls(desk: McpReadDesk, rules: readonly Record<string
   return urls;
 }
 
-function savedMediaPaths(rules: readonly Record<string, unknown>[]): Set<string> {
+function savedActionMediaPaths(rules: readonly Record<string, unknown>[]): Set<string> {
   const paths = new Set<string>();
   for (const rule of rules) {
     for (const step of actionStepsOf(rule)) {
@@ -1165,7 +1414,7 @@ async function prepareActionSave(
   if (!read.ok) return read;
   const rules = read.rules;
   const urls = await savedWebhookUrls(desk, rules);
-  const paths = savedMediaPaths(rules);
+  const paths = savedActionMediaPaths(rules);
   if (call.id !== undefined) {
     const index = rules.findIndex((rule) => rule.id === call.id);
     if (index < 0) return { ok: false, message: "That action is not saved." };
@@ -1578,7 +1827,160 @@ async function prepareTimerToggle(desk: McpReadDesk, call: { name: string; enabl
   return { ok: true, created: false, row: { ...existing, enabled: call.enabled } };
 }
 
-/** A saved hook by id, or the plain refusal the neighbouring delete uses. */
+/** The server-side plan for one sound_timers_save call: create or edit, and the full input the desk's save entry takes. */
+type SoundTimerPrepared =
+  | { ok: true; input: SoundTimerInput; created: boolean; name: string }
+  | { ok: false; message: string };
+
+/**
+ * The server-side plan for one sound timer save. An edit starts from the saved
+ * view and changes only the fields the call provided, so the waits and files
+ * the call left out survive. A create needs all three waits; the desk's own
+ * `soundTimerFromInput` and `timerIssue` sentences are the authority, so this
+ * function builds the input and passes their refusal on unchanged. Media ids
+ * are resolved against the reuse universe here and again at dispatch.
+ */
+async function prepareSoundTimerSave(desk: McpReadDesk, call: McpSoundTimerSaveCall): Promise<SoundTimerPrepared> {
+  const read = await readSoundTimerRows(desk);
+  if (!read.ok) return read;
+  const rows = read.rows;
+  const universe = await savedMediaPaths(desk, rows);
+  if (call.id !== undefined) {
+    const saved = rows.find((row) => row.id === call.id);
+    if (!saved) return { ok: false, message: "That sound timer is not saved." };
+    let filePaths: string[] = soundTimerFilePaths(saved);
+    if (call.fileIds !== undefined) {
+      const resolved = resolveMediaIds(call.fileIds, universe);
+      if (!resolved.ok) return resolved;
+      filePaths = resolved.paths;
+    }
+    const input: SoundTimerInput = {
+      id: call.id,
+      name: call.name ?? (typeof saved.name === "string" ? saved.name : undefined),
+      enabled: call.enabled ?? saved.enabled === true,
+      delayMinutes: call.delayMinutes ?? minutesOf(saved.delayMs),
+      minMinutes: call.minMinutes ?? minutesOf(saved.minMs),
+      maxMinutes: call.maxMinutes ?? minutesOf(saved.maxMs),
+      filePaths,
+    };
+    const parsed = soundTimerFromInput(input, call.id);
+    if (!parsed.ok) return parsed;
+    return { ok: true, input, created: false, name: parsed.timer.name };
+  }
+  if (rows.length >= MAX_SOUND_TIMERS) {
+    return { ok: false, message: `You can keep up to ${MAX_SOUND_TIMERS} sound timers. Delete one before adding another.` };
+  }
+  if (call.name === undefined || call.delayMinutes === undefined || call.minMinutes === undefined || call.maxMinutes === undefined) {
+    return { ok: false, message: "A new sound timer needs a name and all three waits." };
+  }
+  let filePaths: string[] = [];
+  if (call.fileIds !== undefined) {
+    const resolved = resolveMediaIds(call.fileIds, universe);
+    if (!resolved.ok) return resolved;
+    filePaths = resolved.paths;
+  }
+  const id = newSoundTimerId();
+  if (rows.some((row) => row.id === id)) return { ok: false, message: "A new sound timer could not be given a free id. Try again." };
+  const input: SoundTimerInput = {
+    id,
+    name: call.name,
+    enabled: call.enabled === true,
+    filePaths,
+    delayMinutes: call.delayMinutes,
+    minMinutes: call.minMinutes,
+    maxMinutes: call.maxMinutes,
+  };
+  const parsed = soundTimerFromInput(input, id);
+  if (!parsed.ok) return parsed;
+  return { ok: true, input, created: true, name: parsed.timer.name };
+}
+
+/** The server-side plan for one event_alerts_save call: the merged definition and the whole file the desk saves. */
+type AlertPrepared =
+  | { ok: true; file: AlertsFile; alert: AlertDefinition; name: string; created: false }
+  | { ok: false; message: string };
+
+/**
+ * Merge one event alert definition over the saved file, resolve its media ids
+ * against the reuse universe, and run the whole file through `normalizeAlerts`,
+ * the same validation the app's save path applies. The tool edits an existing
+ * fixed per-kind definition; it never creates or deletes one. The same plan
+ * runs before the dialog and again at dispatch.
+ */
+async function prepareEventAlertsSave(desk: McpReadDesk, call: McpEventAlertsSaveCall): Promise<AlertPrepared> {
+  const read = await readAlertScreen(desk);
+  if (!read.ok) return read;
+  const file = read.file;
+  const index = file.alerts.findIndex((alert) => alert.id === call.id);
+  if (index < 0) return { ok: false, message: "That alert is not saved." };
+  const saved = file.alerts[index] as AlertDefinition;
+  const universe = await savedMediaPaths(desk, undefined, file);
+  const merged: AlertDefinition = { ...saved };
+  if (call.enabled !== undefined) merged.enabled = call.enabled;
+  if (call.template !== undefined) merged.template = call.template;
+  if (call.durationMs !== undefined) merged.durationMs = call.durationMs;
+  if (call.volume !== undefined) merged.volume = call.volume;
+  if (call.fade !== undefined) merged.fade = call.fade;
+  if (call.minAmount !== undefined) merged.minAmount = call.minAmount;
+  if (call.speak !== undefined) merged.speak = call.speak;
+  if (call.speakTemplate !== undefined) merged.speakTemplate = call.speakTemplate;
+  if (call.chat !== undefined) merged.chat = call.chat;
+  if (call.chatTemplate !== undefined) merged.chatTemplate = call.chatTemplate;
+  if (call.platforms !== undefined) merged.platforms = { ...saved.platforms, ...call.platforms };
+  if (call.giftWindowSec !== undefined) merged.giftWindowSec = call.giftWindowSec;
+  if (call.raidDelaySec !== undefined) merged.raidDelaySec = call.raidDelaySec;
+  if (call.visualId !== undefined) {
+    if (call.visualId === null) {
+      merged.visualPath = "";
+    } else {
+      const resolved = resolveMediaIds([call.visualId], universe);
+      if (!resolved.ok) return resolved;
+      merged.visualPath = resolved.paths[0] ?? "";
+    }
+  }
+  if (call.soundId !== undefined) {
+    if (call.soundId === null) {
+      merged.soundPath = "";
+    } else {
+      const resolved = resolveMediaIds([call.soundId], universe);
+      if (!resolved.ok) return resolved;
+      merged.soundPath = resolved.paths[0] ?? "";
+    }
+  }
+  const alerts = file.alerts.slice();
+  alerts[index] = merged;
+  const next = normalizeAlerts({ ...file, alerts });
+  const alert = next.alerts.find((item) => item.id === call.id) ?? merged;
+  return { ok: true, file: next, alert, name: ALERT_KIND_LABELS[alert.kind] ?? "that event", created: false };
+}
+
+/**
+ * The state-dependent check for the sound and alert tools before the dialog:
+ * the timer or alert exists when it must, a create has room, and every media
+ * id resolves against the saved files. The same checks run again at dispatch.
+ */
+async function soundAlertPreflight(desk: McpReadDesk, call: McpCall): Promise<SoundTimerPrepared | AlertPrepared | null> {
+  switch (call.tool) {
+    case "sound_timers_save":
+      return prepareSoundTimerSave(desk, call);
+    case "sound_timers_delete": {
+      const read = await readSoundTimerRows(desk);
+      if (!read.ok) return read;
+      return read.rows.some((row) => row.id === call.id) ? null : { ok: false, message: "That sound timer is not saved." };
+    }
+    case "event_alerts_save":
+      return prepareEventAlertsSave(desk, call);
+    case "event_alerts_test": {
+      const read = await readAlertScreen(desk);
+      if (!read.ok) return read;
+      return read.file.alerts.some((alert) => alert.id === call.id) ? null : { ok: false, message: "That alert is not saved." };
+    }
+    default:
+      return null;
+  }
+}
+
+
 async function prepareHook(desk: McpReadDesk, id: string): Promise<BotPrepared> {
   const read = await readBotSnapshot(desk);
   if (!read.ok) return read;
@@ -1653,6 +2055,23 @@ function resultingState(call: McpCall, value: unknown): McpAuditAfter | null | u
       return botSavedRow(value, "timers", call.name, redactBotTimer);
     case "hook_delete":
       return null;
+    case "sound_timers_save": {
+      const saved = jsonObject(value);
+      const snapshot = jsonObject(saved?.snapshot ?? value);
+      const id = typeof saved?.id === "string" ? saved.id : call.id;
+      const rows = Array.isArray(snapshot?.timers) ? soundTimerRows(snapshot.timers) : [];
+      return id ? redactSoundTimers(rows).find((row) => row.id === id) ?? null : null;
+    }
+    case "sound_timers_delete":
+      return null;
+    case "event_alerts_save":
+      return redactEventAlerts(alertRows(value)).find((row) => row.id === call.id) ?? null;
+    case "volumes_set": {
+      const row = jsonObject(value);
+      const alert = row?.alertVolume;
+      const shoutout = row?.shoutoutVolume;
+      return typeof alert === "number" && typeof shoutout === "number" ? { alertVolume: alert, shoutoutVolume: shoutout } : null;
+    }
     default:
       return undefined;
   }
@@ -1678,7 +2097,13 @@ function botSavedRow(
   return raw === undefined ? null : show(raw);
 }
 
-async function dispatch(desk: McpReadDesk, call: McpCall, prepared?: BotPrepared, allowNewWebhooks = false): Promise<unknown> {
+async function dispatch(
+  desk: McpReadDesk,
+  call: McpCall,
+  prepared?: BotPrepared,
+  allowNewWebhooks = false,
+  statePrepared?: SoundTimerPrepared | AlertPrepared,
+): Promise<unknown> {
   switch (call.tool) {
     case "sound_timer_test":
       return must(desk.soundTimerTest, "Sound timers are still starting.")(call.id);
@@ -1818,6 +2243,62 @@ async function dispatch(desk: McpReadDesk, call: McpCall, prepared?: BotPrepared
       if (!fresh.ok) throw new Error(fresh.message);
       return must(desk.deleteHook, "The bot is not running.")(call.id);
     }
+    case "sound_timers_save": {
+      // Re-read the saved state and the media universe at dispatch: a file may
+      // have left a timer or alert while the dialog was open, and a create must
+      // not run past the cap the preflight saw.
+      const fresh = await prepareSoundTimerSave(desk, call);
+      if (!fresh.ok) throw new Error(fresh.message);
+      if (statePrepared?.ok && statePrepared.created !== fresh.created) {
+        throw new Error(fresh.created ? "That sound timer is not saved." : "That sound timer is already saved.");
+      }
+      const snapshot = await must(desk.saveSoundTimer, "Sound timers are still starting.")(fresh.input);
+      return { snapshot, id: fresh.input.id ?? call.id ?? "" };
+    }
+    case "sound_timers_delete": {
+      const read = await readSoundTimerRows(desk);
+      if (!read.ok) throw new Error(read.message);
+      if (!read.rows.some((row) => row.id === call.id)) throw new Error("That sound timer is not saved.");
+      return must(desk.deleteSoundTimer, "Sound timers are still starting.")(call.id);
+    }
+    case "event_alerts_save": {
+      const fresh = await prepareEventAlertsSave(desk, call);
+      if (!fresh.ok) throw new Error(fresh.message);
+      return must(desk.saveEventAlerts, "Alerts are not ready yet.")(fresh.file);
+    }
+    case "event_alerts_test": {
+      const read = await readAlertScreen(desk);
+      if (!read.ok) throw new Error(read.message);
+      const alert = read.file.alerts.find((item) => item.id === call.id);
+      if (!alert) throw new Error("That alert is not saved.");
+      return must(desk.testEventAlert, "Alerts are not ready yet.")(alert);
+    }
+    case "volumes_set": {
+      const before = (await volumePercents(desk)) ?? { alertVolume: percentOf(DEFAULT_ALERT_VOLUME), shoutoutVolume: percentOf(DEFAULT_ALERT_VOLUME) };
+      let alertVolume = before.alertVolume;
+      let shoutoutVolume = before.shoutoutVolume;
+      if (call.alertVolume !== undefined) {
+        const saved = await must(desk.saveAlertVolume, "The alert volume could not be saved.")(call.alertVolume / 100);
+        const value = jsonObject(saved)?.alertVolume;
+        alertVolume = typeof value === "number" ? percentOf(value) : call.alertVolume;
+      }
+      if (call.shoutoutVolume !== undefined) {
+        const saved = await must(desk.saveShoutoutVolume, "The shoutout volume could not be saved.")(call.shoutoutVolume / 100);
+        shoutoutVolume = typeof saved === "number" ? percentOf(saved) : call.shoutoutVolume;
+      }
+      const after = await volumePercents(desk);
+      return {
+        alertVolume: after?.alertVolume ?? alertVolume,
+        shoutoutVolume: after?.shoutoutVolume ?? shoutoutVolume,
+      };
+    }
+    case "shoutout_clips_test": {
+      const result = await must(desk.testShoutoutClip, "Shoutouts are not ready yet.")(call.login);
+      const row = jsonObject(result);
+      const message = scrubPublicText(typeof row?.message === "string" ? row.message : "", 160);
+      if (row?.ok !== true) throw new Error(message || "That clip could not be played.");
+      return { ok: true, message };
+    }
     case "polls_start":
       return must(desk.pollsStart, "The poll could not start.")(call.draft);
     case "polls_end":
@@ -1896,6 +2377,25 @@ function publicResult(call: McpCall, value: unknown): unknown {
   if (call.tool === "command_save" || call.tool === "timer_save") return { ok: true, name: call.name };
   if (call.tool === "command_set_enabled" || call.tool === "timer_set_enabled") {
     return { ok: true, name: call.name, enabled: call.enabled };
+  }
+  if (call.tool === "sound_timers_save") {
+    const saved = jsonObject(value);
+    const id = typeof saved?.id === "string" ? saved.id : call.id ?? "";
+    const snapshot = jsonObject(saved?.snapshot);
+    const rows = Array.isArray(snapshot?.timers) ? redactSoundTimers(soundTimerRows(snapshot.timers)) : [];
+    const row = rows.find((item) => item.id === id);
+    return { ok: true, id, name: row?.name ?? call.name ?? "", created: call.id === undefined };
+  }
+  if (call.tool === "sound_timers_delete") return { ok: true, id: call.id };
+  if (call.tool === "event_alerts_save") return { ok: true, id: call.id, kind: call.id };
+  if (call.tool === "event_alerts_test") return { ok: true, id: call.id };
+  if (call.tool === "volumes_set") {
+    const row = jsonObject(value);
+    return { ok: true, alertVolume: wholeNumber(row?.alertVolume), shoutoutVolume: wholeNumber(row?.shoutoutVolume) };
+  }
+  if (call.tool === "shoutout_clips_test") {
+    const row = jsonObject(value);
+    return { ok: true, message: scrubPublicText(typeof row?.message === "string" ? row.message : "", 160) };
   }
   if (call.tool === "hook_test") {
     const row = jsonObject(value);

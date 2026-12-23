@@ -4,9 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Logger } from "../src/shared/logger";
 import { McpAudit } from "../src/main/mcp-audit";
 import { McpService } from "../src/main/mcp-service";
-import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "../src/main/mcp-server";
+import { createMcpRouteHandler, mediaIdForPath, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "../src/main/mcp-server";
 import { McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
+import { defaultAlertsFile } from "../src/shared/alerts";
 import { expectPrivateMode } from "./expect-mode";
 import { tempDir } from "./helpers/tmp";
 
@@ -2145,5 +2146,397 @@ describe("mcp actions D3 toggle", () => {
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(actionsSave).not.toHaveBeenCalled();
     expect(started.audit.recent()[0]).toMatchObject({ tool: "actions_save", result: "error", confirm: "allowed" });
+  });
+});
+
+describe("mcp sound, alert, and volume writes", () => {
+  const hornPath = "C:\\sounds\\horn.wav";
+  const bellPath = "C:\\sounds\\bell.wav";
+  const alertPng = "C:\\clips\\follow.png";
+  const alertWav = "C:\\clips\\follow.wav";
+
+  function timerView(over: Record<string, unknown> = {}) {
+    return {
+      id: "t1",
+      name: "Horn",
+      enabled: true,
+      delayMs: 60_000,
+      minMs: 120_000,
+      maxMs: 180_000,
+      files: [{ path: hornPath, exists: true }],
+      playable: true,
+      issue: "",
+      ...over,
+    };
+  }
+
+  function alerts() {
+    const file = defaultAlertsFile();
+    file.alerts = file.alerts.map((alert) => alert.kind === "follow"
+      ? { ...alert, enabled: true, template: "watch https://evil.example/follow now", visualPath: alertPng, soundPath: alertWav }
+      : alert);
+    return file;
+  }
+
+  function snapshot(input: Record<string, unknown>) {
+    const filePaths = Array.isArray(input.filePaths) ? input.filePaths as string[] : [];
+    return {
+      volume: 0.7,
+      overlayUrl: "",
+      overlayCount: 0,
+      live: false,
+      refused: false,
+      message: "",
+      timers: [{
+        id: input.id,
+        name: input.name,
+        enabled: input.enabled,
+        delayMs: Math.round(Number(input.delayMinutes ?? 0) * 60_000),
+        minMs: Math.round(Number(input.minMinutes ?? 0) * 60_000),
+        maxMs: Math.round(Number(input.maxMinutes ?? 0) * 60_000),
+        files: filePaths.map((filePath) => ({ path: filePath, exists: true })),
+        playable: filePaths.length > 0,
+        issue: "",
+      }],
+    };
+  }
+
+  it("derives stable media ids and keeps every path and URL out of both reads", async () => {
+    const started = await start({
+      read: desk({
+        soundTimers: async () => [
+          timerView(),
+          timerView({ id: "t2", name: "Bell", files: [{ path: bellPath, exists: false }] }),
+        ],
+        eventAlerts: async () => alerts(),
+      }),
+    });
+    const first = toolText((await raw(started.port, started.token, "tools/call", { name: "sound_timers_list", arguments: {} })).body);
+    const second = toolText((await raw(started.port, started.token, "tools/call", { name: "sound_timers_list", arguments: {} })).body);
+    expect(first).toBe(second);
+    const rows = JSON.parse(first) as { id: string; files: { id: string; name: string; exists: boolean }[] }[];
+    expect(rows[0]?.files[0]?.id).toBe(mediaIdForPath(hornPath));
+    expect(rows[1]?.files[0]?.id).toBe(mediaIdForPath(bellPath));
+    expect(rows[0]?.files[0]?.id).not.toBe(rows[1]?.files[0]?.id);
+    expect(rows[0]?.files[0]?.exists).toBe(true);
+    expect(rows[1]?.files[0]?.exists).toBe(false);
+    expect(first).not.toContain(hornPath);
+    expect(first).not.toContain(bellPath);
+
+    const read = toolText((await raw(started.port, started.token, "tools/call", { name: "event_alerts_read", arguments: {} })).body);
+    expect(read).not.toContain(alertPng);
+    expect(read).not.toContain(alertWav);
+    expect(read).not.toContain("evil.example");
+    const alertsRows = JSON.parse(read) as { id: string; visual: { id: string; exists: boolean } | null; sound: { id: string } | null; template: string }[];
+    const follow = alertsRows.find((row) => row.id === "follow");
+    expect(follow?.visual?.id).toBe(mediaIdForPath(alertPng));
+    expect(follow?.sound?.id).toBe(mediaIdForPath(alertWav));
+    expect(follow?.template).toBe("watch  now");
+  });
+
+  it("creates a sound timer after Allow with the app's defaults and no media, and refuses the 25th", async () => {
+    const saveSoundTimer = vi.fn(async (input: unknown) => snapshot(input as Record<string, unknown>));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ soundTimers: async () => [], saveSoundTimer }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "sound_timers_save",
+      arguments: { name: "Horn", delayMinutes: 0.5, minMinutes: 5, maxMinutes: 10 },
+    });
+    expect(toolText(response.body)).toContain("\"created\":true");
+    expect(toolText(response.body)).toContain("\"name\":\"Horn\"");
+    expect(saveSoundTimer).toHaveBeenCalledTimes(1);
+    const input = saveSoundTimer.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(input).toMatchObject({ name: "Horn", enabled: false, filePaths: [], delayMinutes: 0.5, minMinutes: 5, maxMinutes: 10 });
+    expect(String(input.id)).toMatch(/^[A-Za-z0-9_-]{1,40}$/);
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to create sound timer \"Horn\".");
+    const row = started.audit.recent()[0];
+    expect(row).toMatchObject({ tool: "sound_timers_save", result: "ok", confirm: "allowed", before: null });
+    expect(row?.after).toMatchObject({ id: input.id, name: "Horn", enabled: false, files: [] });
+
+    const full = Array.from({ length: 24 }, (_, index) => timerView({ id: `t${index}`, name: `Timer ${index}` }));
+    const capSave = vi.fn(async (value: unknown) => snapshot(value as Record<string, unknown>));
+    const capConfirm = vi.fn<McpConfirmer>(async () => "allow");
+    const capped = await start({ read: desk({ soundTimers: async () => full, saveSoundTimer: capSave }), confirm: capConfirm });
+    const capId = capped.store.state().tokens[0]?.id ?? "";
+    await capped.store.setGrants(capId, { botconfig: true });
+    const over = await raw(capped.port, capped.token, "tools/call", {
+      name: "sound_timers_save",
+      arguments: { name: "One more", delayMinutes: 1, minMinutes: 1, maxMinutes: 1 },
+    });
+    expect(toolText(over.body)).toBe("You can keep up to 24 sound timers. Delete one before adding another.");
+    expect(capConfirm).not.toHaveBeenCalled();
+    expect(capSave).not.toHaveBeenCalled();
+  });
+
+  it("edits a sound timer with a partial merge, keeping every unprovided wait and file", async () => {
+    const saveSoundTimer = vi.fn(async (input: unknown) => snapshot(input as Record<string, unknown>));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ soundTimers: async () => [timerView()], saveSoundTimer }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "sound_timers_save",
+      arguments: { id: "t1", name: "Horn two" },
+    });
+    expect(toolText(response.body)).toContain("\"created\":false");
+    expect(saveSoundTimer.mock.calls[0]?.[0]).toMatchObject({
+      id: "t1",
+      name: "Horn two",
+      enabled: true,
+      filePaths: [hornPath],
+      delayMinutes: 1,
+      minMinutes: 2,
+      maxMinutes: 3,
+    });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to save changes to sound timer \"Horn two\".");
+    expect(started.audit.recent()[0]?.before).toMatchObject({ id: "t1", name: "Horn", files: [{ id: mediaIdForPath(hornPath) }] });
+    expect(started.audit.recent()[0]?.after).toMatchObject({ id: "t1", name: "Horn two" });
+  });
+
+  it("resolves a media id against the saved universe, refusing an invented one before the dialog and a vanished one at dispatch", async () => {
+    let timers = [timerView()];
+    const saveSoundTimer = vi.fn(async (input: unknown) => snapshot(input as Record<string, unknown>));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ soundTimers: async () => timers, saveSoundTimer }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const hornId = mediaIdForPath(hornPath);
+
+    const allowed = await raw(started.port, started.token, "tools/call", {
+      name: "sound_timers_save",
+      arguments: { name: "Horn copy", fileIds: [hornId], delayMinutes: 1, minMinutes: 1, maxMinutes: 1 },
+    });
+    expect(toolText(allowed.body)).toContain("\"created\":true");
+    expect(saveSoundTimer.mock.calls[0]?.[0]).toMatchObject({ filePaths: [hornPath] });
+
+    saveSoundTimer.mockClear();
+    confirm.mockClear();
+    const invented = await raw(started.port, started.token, "tools/call", {
+      name: "sound_timers_save",
+      arguments: { name: "Nope", fileIds: ["ffffffffffffffff"], delayMinutes: 1, minMinutes: 1, maxMinutes: 1 },
+    });
+    expect(toolText(invented.body)).toBe("That file is not one of the files already saved in a timer or alert.");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(saveSoundTimer).not.toHaveBeenCalled();
+
+    confirm.mockImplementationOnce(async () => {
+      // The file leaves the universe while the dialog is open.
+      timers = [timerView({ files: [{ path: bellPath, exists: true }] })];
+      return "allow";
+    });
+    const vanished = await raw(started.port, started.token, "tools/call", {
+      name: "sound_timers_save",
+      arguments: { name: "Gone", fileIds: [hornId], delayMinutes: 1, minMinutes: 1, maxMinutes: 1 },
+    });
+    expect(toolText(vanished.body)).toBe("That file is not one of the files already saved in a timer or alert.");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(saveSoundTimer).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "sound_timers_save", result: "error", confirm: "allowed" });
+  });
+
+  it("deletes a sound timer after Allow, names it, and refuses an unknown id before the dialog", async () => {
+    const deleteSoundTimer = vi.fn(async () => snapshot({ id: "t1", name: "Horn", enabled: true, delayMinutes: 1, minMinutes: 1, maxMinutes: 1 }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const missing = await start({ read: desk({ soundTimers: async () => [], deleteSoundTimer }), confirm });
+    const missingId = missing.store.state().tokens[0]?.id ?? "";
+    await missing.store.setGrants(missingId, { deletes: true });
+    const refused = await raw(missing.port, missing.token, "tools/call", { name: "sound_timers_delete", arguments: { id: "nope" } });
+    expect(toolText(refused.body)).toBe("That sound timer is not saved.");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(deleteSoundTimer).not.toHaveBeenCalled();
+
+    const started = await start({ read: desk({ soundTimers: async () => [timerView()], deleteSoundTimer }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { deletes: true });
+    const response = await raw(started.port, started.token, "tools/call", { name: "sound_timers_delete", arguments: { id: "t1" } });
+    expect(toolText(response.body)).toContain("\"ok\":true");
+    expect(deleteSoundTimer).toHaveBeenCalledWith("t1");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to delete sound timer \"Horn\".");
+    expect(started.audit.recent()[0]?.before).toMatchObject({ id: "t1", name: "Horn" });
+    expect(started.audit.recent()[0]?.after).toBeNull();
+  });
+
+  it("reads the saved alerts scrubbed and path-free, and saves a partial merge with media set and clear", async () => {
+    let file = alerts();
+    const saveEventAlerts = vi.fn(async (next: unknown) => next);
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ soundTimers: async () => [timerView()], eventAlerts: async () => file, saveEventAlerts }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { overlays: true });
+
+    const read = toolText((await raw(started.port, started.token, "tools/call", { name: "event_alerts_read", arguments: {} })).body);
+    expect(read).not.toContain(alertPng);
+    expect(read).not.toContain(alertWav);
+    expect(read).not.toContain("evil.example");
+
+    const visualId = mediaIdForPath(alertPng);
+    const soundId = mediaIdForPath(hornPath);
+    const saved = await raw(started.port, started.token, "tools/call", {
+      name: "event_alerts_save",
+      arguments: { id: "follow", visualId, soundId, template: "Thanks {user}!" },
+    });
+    expect(toolText(saved.body)).toContain("\"kind\":\"follow\"");
+    expect(saveEventAlerts).toHaveBeenCalledTimes(1);
+    const savedFile = saveEventAlerts.mock.calls[0]?.[0] as { alerts: { id: string; enabled: boolean; template: string; visualPath: string; soundPath: string }[] };
+    const follow = savedFile.alerts.find((alert) => alert.id === "follow");
+    expect(follow).toMatchObject({ enabled: true, template: "Thanks {user}!", visualPath: alertPng, soundPath: hornPath });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to change the overlay alert for Follow.");
+    expect(started.audit.recent()[0]?.before).toMatchObject({
+      id: "follow",
+      visual: { id: visualId },
+      sound: { id: mediaIdForPath(alertWav) },
+    });
+    expect(started.audit.recent()[0]?.after).toMatchObject({
+      id: "follow",
+      visual: { id: visualId },
+      sound: { id: soundId },
+    });
+    const serialized = JSON.stringify(started.audit.recent());
+    expect(serialized).not.toContain(alertPng);
+    expect(serialized).not.toContain(hornPath);
+
+    file = savedFile as typeof file;
+    const cleared = await raw(started.port, started.token, "tools/call", {
+      name: "event_alerts_save",
+      arguments: { id: "follow", visualId: null },
+    });
+    expect(toolText(cleared.body)).toContain("\"ok\":true");
+    const clearedFile = saveEventAlerts.mock.calls[1]?.[0] as { alerts: { id: string; visualPath: string; soundPath: string }[] };
+    const clearedFollow = clearedFile.alerts.find((alert) => alert.id === "follow");
+    expect(clearedFollow?.visualPath).toBe("");
+    expect(clearedFollow?.soundPath).toBe(hornPath);
+  });
+
+  it("refuses an alert template with a URL or a path and an unknown alert before the dialog", async () => {
+    const saveEventAlerts = vi.fn(async (next: unknown) => next);
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ eventAlerts: async () => alerts(), saveEventAlerts }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { overlays: true });
+
+    for (const template of ["watch https://evil.example/x", "watch C:\\clips\\x.mp4"]) {
+      const refused = await raw(started.port, started.token, "tools/call", {
+        name: "event_alerts_save",
+        arguments: { id: "follow", template },
+      });
+      expect(toolText(refused.body)).toBe("That call is refused.");
+      expect(confirm).not.toHaveBeenCalled();
+    }
+    const unknown = await raw(started.port, started.token, "tools/call", {
+      name: "event_alerts_save",
+      arguments: { id: "nope", enabled: true },
+    });
+    expect(toolText(unknown.body)).toBe("That alert is not saved.");
+    expect(saveEventAlerts).not.toHaveBeenCalled();
+  });
+
+  it("passes the saved definition to the desk's alert test after Allow", async () => {
+    const testEventAlert = vi.fn(async (_draft: unknown) => undefined);
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ eventAlerts: async () => alerts(), testEventAlert }), confirm });
+    const response = await raw(started.port, started.token, "tools/call", { name: "event_alerts_test", arguments: { id: "follow" } });
+    expect(toolText(response.body)).toContain("\"ok\":true");
+    expect(testEventAlert).toHaveBeenCalledTimes(1);
+    expect(testEventAlert.mock.calls[0]?.[0]).toMatchObject({
+      id: "follow",
+      kind: "follow",
+      enabled: true,
+      template: "watch https://evil.example/follow now",
+      visualPath: alertPng,
+      soundPath: alertWav,
+    });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to test the overlay alert for Follow.");
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "event_alerts_test", result: "ok", confirm: "allowed" });
+  });
+
+  it("sets the volumes as percents and converts them at the desk seam, recording both before and after", async () => {
+    let alert = 0.8;
+    let shoutout = 0.4;
+    const saveAlertVolume = vi.fn(async (value: number) => {
+      alert = value;
+      return { alertVolume: value };
+    });
+    const saveShoutoutVolume = vi.fn(async (value: number) => {
+      shoutout = value;
+      return value;
+    });
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ alertVolume: () => alert, shoutoutVolume: () => shoutout, saveAlertVolume, saveShoutoutVolume }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { settings: true });
+
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "volumes_set",
+      arguments: { alertVolume: 50, shoutoutVolume: 25 },
+    });
+    expect(toolText(response.body)).toContain("\"alertVolume\":50");
+    expect(toolText(response.body)).toContain("\"shoutoutVolume\":25");
+    expect(saveAlertVolume).toHaveBeenCalledWith(0.5);
+    expect(saveShoutoutVolume).toHaveBeenCalledWith(0.25);
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to set the alert volume to 50% and the shoutout volume to 25%.");
+    expect(started.audit.recent()[0]?.before).toEqual({ alertVolume: 80, shoutoutVolume: 40 });
+    expect(started.audit.recent()[0]?.after).toEqual({ alertVolume: 50, shoutoutVolume: 25 });
+  });
+
+  it("changes one volume and leaves the other", async () => {
+    let alert = 0.8;
+    let shoutout = 0.4;
+    const saveAlertVolume = vi.fn(async (value: number) => {
+      alert = value;
+      return { alertVolume: value };
+    });
+    const saveShoutoutVolume = vi.fn(async (value: number) => {
+      shoutout = value;
+      return value;
+    });
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ alertVolume: () => alert, shoutoutVolume: () => shoutout, saveAlertVolume, saveShoutoutVolume }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { settings: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "volumes_set",
+      arguments: { alertVolume: 100 },
+    });
+    expect(toolText(response.body)).toContain("\"alertVolume\":100");
+    expect(toolText(response.body)).toContain("\"shoutoutVolume\":40");
+    expect(saveAlertVolume).toHaveBeenCalledWith(1);
+    expect(saveShoutoutVolume).not.toHaveBeenCalled();
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to set the alert volume to 100%.");
+    expect(started.audit.recent()[0]?.before).toEqual({ alertVolume: 80, shoutoutVolume: 40 });
+    expect(started.audit.recent()[0]?.after).toEqual({ alertVolume: 100, shoutoutVolume: 40 });
+  });
+
+  it("reaches the shoutout clip test with a lower-cased login and surfaces the desk's own answer", async () => {
+    const testShoutoutClip = vi.fn((login: string) => ({ ok: true, message: `Queued a clip for ${login}.` }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ testShoutoutClip }), confirm });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "shoutout_clips_test",
+      arguments: { login: "Some_One" },
+    });
+    expect(testShoutoutClip).toHaveBeenCalledWith("some_one");
+    expect(toolText(response.body)).toContain("Queued a clip for some_one.");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to play a test shoutout clip for some_one.");
+
+    const refusedConfirm = vi.fn<McpConfirmer>(async () => "allow");
+    const refused = await start({
+      read: desk({ testShoutoutClip: () => ({ ok: false, message: "Open the overlay page first. The clip plays there." }) }),
+      confirm: refusedConfirm,
+    });
+    const reply = await raw(refused.port, refused.token, "tools/call", {
+      name: "shoutout_clips_test",
+      arguments: { login: "someone" },
+    });
+    expect(toolText(reply.body)).toBe("Open the overlay page first. The clip plays there.");
+    expect(refused.audit.recent()[0]).toMatchObject({ tool: "shoutout_clips_test", result: "error", confirm: "allowed" });
   });
 });
