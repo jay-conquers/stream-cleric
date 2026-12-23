@@ -11,7 +11,10 @@ import {
   READ_TOOL_NAMES,
   redactActions,
   redactBot,
+  redactBotCommand,
+  redactBotTimer,
   redactChat,
+  redactChatLine,
   redactEvents,
   redactLayouts,
   redactLiveValues,
@@ -20,6 +23,12 @@ import {
   redactStatus,
   redactTts,
   readToolDescription,
+  type McpAuditAfter,
+  type McpAuditBefore,
+  type McpAuditStreamRow,
+  type McpBotCommandRow,
+  type McpBotTimerRow,
+  type McpChatLine,
   type ReadToolName,
 } from "../shared/mcp-tools";
 import { defaultMcpGrants, defaultMcpOptOut, MCP_BODY_MAX, MCP_INSTRUCTIONS, type McpGrants, type McpOptOut, type McpTokenRecord } from "../shared/mcp";
@@ -36,6 +45,7 @@ import {
 } from "../shared/mcp-policy";
 import { redactError } from "../shared/redact";
 import { scrubPublicText } from "../shared/event-frame";
+import { planStreamEdits, type PlatformStreamDraft, type StreamEditRequest } from "../shared/stream-edit";
 import { AskBoard } from "./ask-board";
 import type { Logger } from "./logger";
 import { McpAudit, type McpAuditConfirm, type McpAuditDetail, type McpAuditRecord } from "./mcp-audit";
@@ -380,7 +390,33 @@ function registerAskTool(server: McpServer, board: AskBoard, name: string): void
 
 async function readTool(desk: McpReadDesk, name: ReadToolName): Promise<unknown> {
   if (name === "audit_recent") return requestContext.getStore()?.audit?.recent() ?? [];
-  return READERS[name](desk);
+  const value = await READERS[name](desk);
+  await recordSensitiveRead(name, value);
+  return value;
+}
+
+/**
+ * Reads that show what people typed, so the log can rebuild what the
+ * assistant saw before it acted: chat lines, and the event frames that carry
+ * a viewer's message. Every other read stays unaudited. audit_recent is never
+ * recorded here: reading the audit would otherwise add a row to the audit.
+ */
+const SENSITIVE_READS: Partial<Record<ReadToolName, (value: unknown) => string>> = {
+  chat_recent: (value) => `Read recent chat (${rowsIn(value)} lines).`,
+  events_recent: (value) => `Read recent events (${rowsIn(value)} frames).`,
+};
+
+/** A read record after a successful read: label, tool, the one-line summary, and the session id. No args, no before, no after. */
+async function recordSensitiveRead(name: ReadToolName, value: unknown): Promise<void> {
+  const summary = SENSITIVE_READS[name]?.(value);
+  if (!summary) return;
+  const ctx = requestContext.getStore();
+  if (!ctx?.audit) return;
+  await ctx.audit.record({ label: ctx.token.label, tool: name, summary, result: "ok", confirm: "none", session: ctx.session });
+}
+
+function rowsIn(value: unknown): number {
+  return Array.isArray(value) ? value.length : 0;
 }
 
 async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall): Promise<ToolResult> {
@@ -413,14 +449,16 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
         confirmField = "allowed";
       }
     }
+    // Read what the call is about to change right before it runs, after any wait on the desk.
+    const before = await priorState(desk, call);
     try {
       const value = await dispatch(desk, call);
-      await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }));
+      await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }, stateFields(before, resultingState(call, value))));
       return ok(publicResult(call, value));
     } catch (err) {
       const message = redactError(err) || "That call failed.";
       // The client keeps getting redactError's line. The audit keeps that same line whole, scrubbed, in `error`.
-      await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "error", confirm: confirmField }, { error: message }));
+      await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "error", confirm: confirmField }, { ...stateFields(before, undefined), error: message }));
       return fail(message);
     }
   } finally {
@@ -440,6 +478,104 @@ function writeRecord(
   detail: McpAuditDetail = {},
 ): McpAuditRecord {
   return { label: ctx.token.label, tool: call.tool, summary, result: outcome.result, confirm: outcome.confirm, session: ctx.session, args: call, ...detail };
+}
+
+/** `before` and `after` for a call that changes state. A fire-and-forget tool records neither field. */
+function stateFields(before: McpAuditBefore | null | undefined, after: McpAuditAfter | null | undefined): McpAuditDetail {
+  if (before === undefined) return {};
+  return after === undefined ? { before } : { before, after };
+}
+
+/**
+ * What a state-changing call was about to change, read through the same
+ * redaction as the read tool that shows it: the row a delete names, the
+ * stream info a stream_update touches, a moderation target, or the layout
+ * that was showing. null when the desk no longer has it, or when the read
+ * failed: a failed read must never fail the call. undefined for a
+ * fire-and-forget tool, which has no state to show.
+ */
+async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBefore | null | undefined> {
+  try {
+    switch (call.tool) {
+      case "redeem_delete":
+        return (await redactRedeems(await desk.redeems())).find((row) => row.id === call.rewardId) ?? null;
+      case "command_delete":
+        return botRow(await desk.bot(), "commands", call.id, redactBotCommand);
+      case "timer_delete":
+        return botRow(await desk.bot(), "timers", call.id, redactBotTimer);
+      case "stream_update":
+        return await streamBefore(desk, call.request);
+      case "moderate_delete":
+      case "moderate_timeout":
+      case "moderate_ban":
+      case "moderate_unban":
+        return { author: await messageTarget(desk, call), message: await chatLine(desk, call.messageId) };
+      case "layout_show":
+        return { showingId: redactLayouts(await desk.layouts()).showingId };
+      default:
+        return undefined;
+    }
+  } catch {
+    return null;
+  }
+}
+
+/** The bot_state_read row for the raw command or timer with this id, or null when the desk has no such row. */
+function botRow(
+  state: unknown,
+  key: "commands" | "timers",
+  id: string,
+  show: (row: unknown) => McpBotCommandRow | McpBotTimerRow | null,
+): McpBotCommandRow | McpBotTimerRow | null {
+  const rows = jsonObject(state)?.[key];
+  const raw = Array.isArray(rows) ? rows.find((item) => jsonObject(item)?.id === id) : undefined;
+  return raw === undefined ? null : show(raw);
+}
+
+/** Title and category per platform the request touches, as live_values_read shows them. */
+async function streamBefore(desk: McpReadDesk, request: StreamEditRequest): Promise<McpAuditStreamRow[]> {
+  const status = redactStatus(await desk.status());
+  const enabled = (["twitch", "youtube", "kick"] as const).filter((platform) => status.platforms[platform].enabled);
+  const values = redactLiveValues(await desk.liveValues());
+  return planStreamEdits({ enabled, request }).map((draft: PlatformStreamDraft) => ({
+    platform: draft.platform,
+    title: values[`${draft.platform}.title`] ?? null,
+    game: values[`${draft.platform}.game`] ?? null,
+  }));
+}
+
+/** The chat_recent line for one message id, under that reader's scrub. null when the desk no longer shows it. */
+async function chatLine(desk: McpReadDesk, messageId: string): Promise<McpChatLine | null> {
+  const rows = await desk.chat();
+  if (!Array.isArray(rows)) return null;
+  const raw = rows.find((item) => jsonObject(item)?.id === messageId);
+  return raw === undefined ? null : redactChatLine(raw);
+}
+
+/**
+ * What the call left behind once it ran. undefined when the call threw
+ * (the desk did not say what happened) or for a fire-and-forget tool.
+ */
+function resultingState(call: McpCall, value: unknown): McpAuditAfter | null | undefined {
+  switch (call.tool) {
+    case "redeem_delete":
+    case "command_delete":
+    case "timer_delete":
+    case "moderate_delete":
+      return null;
+    case "moderate_timeout":
+      return { seconds: call.seconds };
+    case "moderate_ban":
+      return { banned: true };
+    case "moderate_unban":
+      return { banned: false };
+    case "stream_update":
+      return { results: streamResults(value) };
+    case "layout_show":
+      return { showingId: showingLayoutId(value) || call.layoutId };
+    default:
+      return undefined;
+  }
 }
 
 async function dispatch(desk: McpReadDesk, call: McpCall): Promise<unknown> {

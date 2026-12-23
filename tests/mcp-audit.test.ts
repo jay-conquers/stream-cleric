@@ -8,9 +8,9 @@ import { tempDir } from "./helpers/tmp";
 import { Logger } from "../src/main/logger";
 import { McpAudit } from "../src/main/mcp-audit";
 import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "../src/main/mcp-server";
-import { McpStore } from "../src/main/mcp-store";
+import { digestSecret, McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
-import type { McpAuditView } from "../src/shared/mcp";
+import { filterMcpAudit, type McpAuditView } from "../src/shared/mcp";
 import { MCP_AUDIT_CAP, MCP_AUDIT_ERROR_MAX } from "../src/shared/mcp-policy";
 
 const servers: OverlayServer[] = [];
@@ -339,7 +339,247 @@ describe("mcp audit full detail", () => {
   });
 });
 
+describe("mcp audit before and after", () => {
+  it("records the row a delete is about to remove, and nothing after it", async () => {
+    const redeemDelete = vi.fn(async () => ({}));
+    const commandDelete = vi.fn(async () => ({}));
+    const timerDelete = vi.fn(async () => ({}));
+    const started = await start({
+      read: desk({
+        redeems: async () => [
+          { id: "reward-1", title: "Horn", cost: 100, enabledOnTwitch: true, mapping: { action: "sound", path: "/tmp/horn.wav" } },
+          { id: "reward-2", title: "Other", cost: 5 },
+        ],
+        bot: async () => ({
+          commands: [{ id: "cmd-1", name: "hi", response: "secret response", enabled: true, cooldownSec: 10, userCooldownSec: 20 }],
+          timers: [{ id: "timer-1", name: "soon", enabled: true, intervalSec: 30, messages: ["hidden"] }],
+        }),
+        redeemDelete,
+        commandDelete,
+        timerDelete,
+      }),
+      confirm: async () => "allow",
+    });
+    await unlock(started.store);
+    await callTool(started, "redeem_delete", { rewardId: "reward-1" });
+    await callTool(started, "command_delete", { id: "cmd-1" });
+    await callTool(started, "timer_delete", { id: "timer-1" });
+    await callTool(started, "redeem_delete", { rewardId: "reward-missing" });
+
+    const recent = started.audit.recent();
+    expect(recent).toHaveLength(4);
+    expect(recent[3]).toMatchObject({
+      tool: "redeem_delete",
+      result: "ok",
+      before: { id: "reward-1", title: "Horn", cost: 100, enabled: true, mapped: true },
+      after: null,
+    });
+    expect(recent[2]).toMatchObject({ tool: "command_delete", before: { name: "hi", enabled: true, cooldownSec: 10, userCooldownSec: 20 }, after: null });
+    expect(recent[1]).toMatchObject({ tool: "timer_delete", before: { name: "soon", enabled: true, intervalSec: 30 }, after: null });
+    // The redeem was already gone, so there was nothing to keep as its prior state.
+    expect(recent[0]).toMatchObject({ tool: "redeem_delete", result: "ok", before: null, after: null });
+    expect(redeemDelete).toHaveBeenCalledWith("reward-1");
+    const file = fs.readFileSync(started.audit.file, "utf8");
+    expect(file).not.toContain("secret response");
+    expect(file).not.toContain("hidden");
+    expect(file).not.toContain("/tmp/horn.wav");
+  });
+
+  it("records each touched platform's title and category before a stream_update, and the per-platform results after", async () => {
+    const streamUpdate = vi.fn(async () => ({
+      results: [
+        { platform: "twitch", ok: true, message: "Saved." },
+        { platform: "youtube", ok: false, message: "This YouTube login is missing the scope." },
+      ],
+      stream: { title: "New twitch title" },
+    }));
+    const started = await start({
+      read: desk({
+        status: async () => ({ platforms: { twitch: { enabled: true }, youtube: { enabled: true }, kick: { enabled: false } } }),
+        liveValues: async () => ({
+          "twitch.title": "Old twitch title https://evil.example/x",
+          "twitch.game": "Just Chatting",
+          "youtube.title": "Old youtube title",
+          "kick.title": "Kick is turned off",
+          "twitch.viewers": "12",
+        }),
+        streamUpdate,
+      }),
+      confirm: async () => "allow",
+    });
+    await unlock(started.store);
+    await callTool(started, "stream_update", {
+      edits: [
+        { platform: "twitch", title: "New twitch title" },
+        { platform: "youtube", title: "New youtube title" },
+        { platform: "kick", title: "New kick title" },
+      ],
+    });
+
+    const entry = started.audit.recent()[0];
+    expect(entry).toMatchObject({ tool: "stream_update", result: "ok", confirm: "skipped" });
+    // Kick is turned off, so the call does not touch it and the record does not name it.
+    expect(entry?.before).toEqual([
+      { platform: "twitch", title: "Old twitch title", game: "Just Chatting" },
+      { platform: "youtube", title: "Old youtube title", game: null },
+    ]);
+    expect(entry?.after).toEqual({
+      results: [
+        { platform: "twitch", ok: true, message: "Saved." },
+        { platform: "youtube", ok: false, message: "This YouTube login is missing the scope." },
+      ],
+    });
+    expect(streamUpdate).toHaveBeenCalledTimes(1);
+
+    // An apply-all request still names every enabled platform.
+    await callTool(started, "stream_update", { applyAll: true, title: "One title for every platform", edits: [] });
+    expect(started.audit.recent()[0]?.before).toEqual([
+      { platform: "twitch", title: "Old twitch title", game: "Just Chatting" },
+      { platform: "youtube", title: "Old youtube title", game: null },
+    ]);
+  });
+
+  it("records the author and the scrubbed message before a moderation action, and the action's own state after", async () => {
+    const moderate = vi.fn(async () => undefined);
+    const started = await start({
+      read: desk({
+        messageTarget: async (messageId) => (messageId === "msg-gone" ? "" : "@someone"),
+        chat: async () => [
+          { id: "msg-1", platform: "twitch", displayName: "someone", plainText: "hello there", timestamp: 5 },
+          { id: "msg-2", platform: "twitch", displayName: "someone", plainText: "only the desk shows this", deskOnly: true },
+        ],
+        moderate,
+      }),
+      confirm: async () => "allow",
+    });
+    await unlock(started.store);
+    await callTool(started, "moderate_timeout", { messageId: "msg-1", seconds: 600 });
+    await callTool(started, "moderate_ban", { messageId: "msg-1" });
+    await callTool(started, "moderate_delete", { messageId: "msg-2" });
+    await callTool(started, "moderate_unban", { messageId: "msg-gone" });
+
+    const recent = started.audit.recent();
+    expect(recent).toHaveLength(4);
+    expect(recent[3]).toMatchObject({
+      tool: "moderate_timeout",
+      result: "ok",
+      before: { author: "@someone", message: { id: "msg-1", platform: "twitch", displayName: "someone", text: "hello there", timestamp: 5 } },
+      after: { seconds: 600 },
+    });
+    expect(recent[2]).toMatchObject({ tool: "moderate_ban", before: { author: "@someone" }, after: { banned: true } });
+    // A desk-only line is not one chat_recent shows, so the record keeps the author only.
+    expect(recent[1]).toMatchObject({ tool: "moderate_delete", before: { author: "@someone", message: null }, after: null });
+    expect(recent[0]).toMatchObject({ tool: "moderate_unban", before: { author: "", message: null }, after: { banned: false } });
+    expect(moderate).toHaveBeenCalledWith({ action: "timeout", messageId: "msg-1", seconds: 600 });
+    expect(fs.readFileSync(started.audit.file, "utf8")).not.toContain("only the desk shows this");
+  });
+
+  it("records the layout that was showing before layout_show, and the one showing after", async () => {
+    const layoutShow = vi.fn(async () => ({ showingId: "lay-2", path: "/tmp/layout.json" }));
+    const started = await start({
+      read: desk({
+        layouts: async () => ({ activeId: "lay-1", layouts: [{ id: "lay-1", name: "Main" }, { id: "lay-2", name: "Brb" }], scenes: { map: [] } }),
+        layoutShow,
+      }),
+      confirm: async () => "allow",
+    });
+    await callTool(started, "layout_show", { layoutId: "lay-2" });
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "layout_show", result: "ok", before: { showingId: "lay-1" }, after: { showingId: "lay-2" } });
+    expect(fs.readFileSync(started.audit.file, "utf8")).not.toContain("/tmp/layout.json");
+  });
+
+  it("records neither before nor after for a fire-and-forget tool", async () => {
+    const methods = {
+      chatSend: vi.fn(async () => ({ results: [{ platform: "twitch", posted: true, reason: "" }] })),
+      actionTrigger: vi.fn(async () => "posted"),
+      redeemTest: vi.fn(async () => undefined),
+      soundTimerTest: vi.fn(async () => undefined),
+      ttsSkip: vi.fn(async () => undefined),
+      alertSkip: vi.fn(async () => undefined),
+      alertClear: vi.fn(async () => undefined),
+    };
+    const started = await start({ read: desk({ ...methods }), confirm: async () => "allow" });
+    const calls: readonly (readonly [string, unknown, string])[] = [
+      ["chat_send", { text: "hello", platforms: ["twitch"] }, "\"posted\":true"],
+      ["action_trigger", { ruleId: "rule-1" }, "\"note\":\"posted\""],
+      ["redeem_test", { rewardId: "reward-1" }, "\"ok\":true"],
+      ["sound_timer_test", { id: "timer-1" }, "\"ok\":true"],
+      ["tts_skip", {}, "\"ok\":true"],
+      ["alert_skip", {}, "\"ok\":true"],
+      ["alert_clear", {}, "\"ok\":true"],
+    ];
+    for (const [name, args, reply] of calls) {
+      expect(await callTool(started, name, args)).toContain(reply);
+    }
+    const recent = started.audit.recent();
+    expect(recent.map((entry) => entry.tool)).toEqual(["alert_clear", "alert_skip", "tts_skip", "sound_timer_test", "redeem_test", "action_trigger", "chat_send"]);
+    for (const entry of recent) {
+      expect("before" in entry, entry.tool).toBe(false);
+      expect("after" in entry, entry.tool).toBe(false);
+      expect(entry.args, entry.tool).toBeDefined();
+    }
+  });
+
+  it("keeps a failed write's prior state and its error, and never lets a failed prior-state read fail the write", async () => {
+    const redeemDelete = vi.fn(async () => ({}));
+    const failing = vi.fn(async () => {
+      throw new Error("Twitch did not answer.");
+    });
+    const started = await start({
+      read: desk({
+        redeems: async () => {
+          throw new Error("Channel points are still starting.");
+        },
+        redeemDelete,
+        streamUpdate: failing,
+        status: async () => {
+          throw new Error("status is starting");
+        },
+      }),
+      confirm: async () => "allow",
+    });
+    await unlock(started.store);
+    expect(await callTool(started, "redeem_delete", { rewardId: "reward-1" })).toContain("\"ok\":true");
+    expect(redeemDelete).toHaveBeenCalledWith("reward-1");
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "redeem_delete", result: "ok", before: null, after: null });
+
+    expect(await callTool(started, "stream_update", { applyAll: true, title: "New", edits: [] })).toBe("Twitch did not answer.");
+    const errored = started.audit.recent()[0];
+    expect(errored).toMatchObject({ tool: "stream_update", result: "error", error: "Twitch did not answer.", before: null });
+    expect("after" in (errored ?? {})).toBe(false);
+    expect(failing).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("mcp audit session ids", () => {
+  it("gives one token's calls in a run one id, a second token its own, and filters by it", async () => {
+    const started = await start({ read: desk({ ttsSkip: async () => undefined }), labels: ["Cursor", "Claude"] });
+    await callTool(started, "tts_skip");
+    await callTool(started, "chat_recent");
+    await callTool(started, "tts_skip", {}, 1);
+
+    const recent = started.audit.recent();
+    const cursor = recent.filter((entry) => entry.label === "Cursor");
+    const claude = recent.filter((entry) => entry.label === "Claude");
+    expect(recent).toHaveLength(3);
+    expect(cursor).toHaveLength(2);
+    expect(new Set(cursor.map((entry) => entry.session)).size).toBe(1);
+    expect(cursor[0]?.session).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(claude).toHaveLength(1);
+    expect(claude[0]?.session).toMatch(/^[0-9a-f]{8}-/);
+    expect(claude[0]?.session).not.toBe(cursor[0]?.session);
+    expect(filterMcpAudit(recent, { session: cursor[0]?.session })).toEqual(cursor);
+    expect(filterMcpAudit(recent, { session: claude[0]?.session })).toEqual(claude);
+    expect(filterMcpAudit(recent, { session: cursor[0]?.session, tool: "chat_recent" })).toHaveLength(1);
+    expect(filterMcpAudit(recent, {})).toHaveLength(3);
+
+    const file = fs.readFileSync(started.audit.file, "utf8");
+    for (const token of started.tokens) {
+      expect(file).not.toContain(token);
+      expect(file).not.toContain(digestSecret(token));
+    }
+  });
+
   it("uses the real MCP session id for calls inside an Ask session, and never adopts an id it did not open", async () => {
     const dir = tempDir("cleric-mcp-audit-ask-");
     const store = new McpStore(dir);
@@ -374,5 +614,84 @@ describe("mcp audit session ids", () => {
     expect(recent[0]?.session).not.toBe(sessionId);
     expect(recent.some((entry) => entry.session === "made-up-session")).toBe(false);
     expect(log.lines.join("\n")).not.toContain(created.secret);
+  });
+});
+
+describe("mcp audit sensitive reads", () => {
+  it("records a chat_recent read with its line count, for the tool and for the resource alike", async () => {
+    const started = await start({
+      read: desk({
+        chat: async () => [
+          { id: "msg-3", platform: "twitch", displayName: "c", plainText: "third", timestamp: 3 },
+          { id: "msg-2", platform: "kick", displayName: "b", plainText: "second", timestamp: 2 },
+          { id: "msg-1", platform: "youtube", displayName: "a", plainText: "first", timestamp: 1 },
+          { id: "desk", platform: "twitch", displayName: "me", plainText: "mine", timestamp: 4, deskOnly: true },
+        ],
+      }),
+    });
+    const tool = await callTool(started, "chat_recent");
+    expect(JSON.parse(tool)).toHaveLength(3);
+    const resource = await raw(started.port, started.tokens[0] ?? "", "resources/read", { uri: "streamcleric://chat/recent" });
+    expect(resource.status).toBe(200);
+
+    const recent = started.audit.recent();
+    expect(recent).toHaveLength(2);
+    for (const entry of recent) {
+      expect(entry).toMatchObject({ tool: "chat_recent", summary: "Read recent chat (3 lines).", result: "ok", confirm: "none" });
+      expect(entry.session).toBeDefined();
+      for (const field of ["args", "error", "before", "after"]) expect(field in entry, field).toBe(false);
+    }
+  });
+
+  it("records an events_recent read, whose frames carry what viewers typed", async () => {
+    const started = await start({
+      read: desk({
+        events: async () => [{ type: "alert", alert: { text: "thanks for the tip" } }, { type: "stream-event", event: { text: "gg" } }],
+      }),
+    });
+    await callTool(started, "events_recent");
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "events_recent", summary: "Read recent events (2 frames).", result: "ok", confirm: "none" });
+  });
+
+  it("leaves an ordinary read and a failed read out, and never records audit_recent", async () => {
+    const started = await start({ read: desk({ status: async () => ({}) }) });
+    await callTool(started, "status_read");
+    await callTool(started, "layouts_list");
+    expect(started.audit.recent()).toHaveLength(0);
+
+    const listed = await callTool(started, "audit_recent");
+    expect(JSON.parse(listed)).toEqual([]);
+    await callTool(started, "audit_recent");
+    await callTool(started, "chat_recent");
+    const after = JSON.parse(await callTool(started, "audit_recent")) as McpAuditView[];
+    expect(after.map((entry) => entry.tool)).toEqual(["chat_recent"]);
+    expect(started.audit.recent().map((entry) => entry.tool)).toEqual(["chat_recent"]);
+    expect(after[0]?.session).toBe(started.audit.recent()[0]?.session);
+
+    // A failed read is not a read that happened: the client sees the error, and the audit stays as it was.
+    const failing = await start({ read: desk({ chat: async () => { throw new Error("chat is starting"); } }) });
+    expect(await callTool(failing, "chat_recent")).toBe("chat is starting");
+    expect(failing.audit.recent()).toHaveLength(0);
+  });
+});
+
+describe("mcp audit export", () => {
+  it("exports every entry with its detail, oldest first, as pretty JSON", async () => {
+    const started = await start({ read: desk({ ttsSkip: async () => undefined }) });
+    await unlock(started.store);
+    await callTool(started, "chat_recent");
+    await callTool(started, "tts_skip");
+    const packed = started.audit.exportJson(Date.UTC(2026, 11, 23, 9, 30));
+    expect(packed.name).toBe("mcp-audit-2026-12-23.json");
+    expect(packed.text.startsWith('{\n  "version": 1,\n  "exportedAt": "2026-12-23T09:30:00.000Z",\n  "entries": [\n')).toBe(true);
+
+    const parsed = JSON.parse(packed.text) as { version: number; exportedAt: string; entries: McpAuditView[] };
+    expect(parsed.version).toBe(1);
+    expect(parsed.exportedAt).toBe("2026-12-23T09:30:00.000Z");
+    expect(parsed.entries).toEqual([
+      { label: "Cursor", tool: "chat_recent", summary: "Read recent chat (0 lines).", result: "ok", confirm: "none", session: expect.stringMatching(/^[0-9a-f-]{36}$/), at: expect.any(Number) },
+      expect.objectContaining({ tool: "tts_skip", result: "ok", args: { tool: "tts_skip" } }),
+    ]);
+    expect(parsed.entries[1]?.session).toBe(parsed.entries[0]?.session);
   });
 });
