@@ -232,7 +232,8 @@ export class BotEditing extends BotState {
     if (thanks !== before.thanks) changes.push({ area: "extras", op: "update", name: "thanks", before: before.thanks, after: thanks, via });
     if (shoutout !== before.shoutout) changes.push({ area: "extras", op: "update", name: "shoutout", before: before.shoutout, after: shoutout, via });
     if (quotes !== before.quotes) {
-      const changed = listRecord(before.quotes, quotes, (quote) => String(quote.id));
+      // A quote is known by its number and its text: a replaced list numbers its quotes again, so the number alone would miss a quote that changed.
+      const changed = listRecord(before.quotes, quotes, (quote) => `${quote.id}:${quote.text}`);
       changes.push({
         area: "extras",
         op: row.replaceQuotes === true ? "replace" : "update",
@@ -414,32 +415,36 @@ export class BotEditing extends BotState {
 
   /**
    * Merge an import: a command or timer the import names replaces the saved
-   * one, and the rest are added. That is a bulk change, so each area is one
-   * entry with the counts before and after, never the rows.
+   * one, and the rest are added. That is a bulk change, so each area the
+   * import carried is one entry with the counts before and after, never the
+   * rows. An area it carried nothing for is not recorded.
    */
   protected mergeImport(commands: BotCommand[], timers: BotTimer[], source: string, via: BotChangeVia): Promise<void> {
     const names = new Set(commands.map((command) => command.name));
     const kept = this.file.commands.filter((command) => !names.has(command.name));
     const timerNames = new Set(timers.map((timer) => timer.name));
     const keptTimers = this.file.timers.filter((timer) => !timerNames.has(timer.name));
-    const changes: BotChange[] = [
-      {
+    const changes: BotChange[] = [];
+    if (commands.length > 0) {
+      changes.push({
         area: "commands",
         op: "replace",
         name: source,
         before: { count: this.file.commands.length },
         after: { count: kept.length + commands.length, imported: commands.length },
         via,
-      },
-      {
+      });
+    }
+    if (timers.length > 0) {
+      changes.push({
         area: "timers",
         op: "replace",
         name: source,
         before: { count: this.file.timers.length },
         after: { count: keptTimers.length + timers.length, imported: timers.length },
         via,
-      },
-    ];
+      });
+    }
     return this.rememberConfig({ ...this.file, commands: [...kept, ...commands], timers: [...keptTimers, ...timers] }, changes);
   }
 

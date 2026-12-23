@@ -3,8 +3,9 @@ import path from "node:path";
 import fs from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushDurableWrites } from "../src/shared/durable-write";
+import { expectPrivateMode } from "./expect-mode";
 import { FakeSocket } from "./helpers/fake-socket";
-import { json, until } from "./helpers/fetch-router";
+import { json, settle, until } from "./helpers/fetch-router";
 import { BOT_LOGIN, BOT_USER_ID, BROADCASTER_ID, CHANNEL, CLIENT_ID, YT_BOT_CHANNEL, createBot, readJson, startHttp, type BotFixture } from "./helpers/bot";
 import type { FetchHandler } from "./helpers/fetch-router";
 
@@ -467,6 +468,116 @@ describe("mod portal", () => {
     expect(await call(port, { path: `/portal/callback?code=c&state=${state}`, headers: { Cookie: oauth } })).toMatchObject({ status: 403, json: { error: "That Twitch account is not a moderator of this channel." } });
     const noClient = await serve({}, "");
     expect(await call(noClient.port, { path: "/portal/login" })).toMatchObject({ status: 400, json: { error: "Set the Twitch client ID before using the portal." } });
+  });
+});
+
+describe("bot change record over HTTP", () => {
+  /** Obviously fake strings. A test asserts the fake does not reach bot-changes.json. */
+  const FAKE = {
+    discordId: "000000000000000000",
+    discordToken: "FAKEDISCORDDTOKEN000000000000",
+    hookSecret: "hook-SECRET-FAKE-000",
+    accessToken: "bot-access-FAKE-TOKEN-STRING-0000",
+    refreshToken: "bot-refresh-FAKE-TOKEN-STRING-0000",
+  };
+
+  /** What bot-changes.json holds once every save has landed. */
+  async function record(dir: string): Promise<string> {
+    await settle(30);
+    await flushDurableWrites();
+    return fs.readFileSync(path.join(dir, "bot-changes.json"), "utf8");
+  }
+
+  it("records an API edit, a portal edit, and an import with the layer each came through", async () => {
+    const { port, auth, dir, service } = await serve({ config: { portalModeratorWrites: true } });
+    const post = (pathname: string, body: unknown, headers: Record<string, string>) => call(port, { method: "POST", path: pathname, headers, body });
+    expect((await post("/api/commands", { name: "hi", response: "hello" }, auth)).status).toBe(200);
+    const mod = { Cookie: await portalCookie(port) };
+    expect((await post("/portal/api/filters", { permitSec: 120 }, mod)).status).toBe(200);
+    expect((await post("/api/import/config", { commands: [{ name: "one", response: "1" }, { name: "two", response: "2" }] }, auth)).status).toBe(200);
+    expect((await post("/api/platforms", { enabled: ["twitch"] }, auth)).status).toBe(200);
+    expect((await post("/api/accounts", { twitch: "channel" }, auth)).status).toBe(200);
+
+    expect(service.changeLog().map((row) => [row.area, row.op, row.name, row.via])).toEqual([
+      ["commands", "add", "hi", "api"],
+      ["filters", "update", "filters", "portal"],
+      ["commands", "replace", "config", "api"],
+      ["platforms", "update", "enabled", "api"],
+      ["accounts", "update", "posting accounts", "api"],
+    ]);
+    expect(service.changeLog()[0]).toMatchObject({ after: { name: "hi", response: "hello" } });
+    expect(service.changeLog()[1]).toMatchObject({ before: { permitSec: 60 }, after: { permitSec: 120 } });
+    // An import is one entry with counts, never the rows.
+    expect(service.changeLog()[2]).toMatchObject({ before: { count: 1 }, after: { count: 2 } });
+    await record(dir);
+    const saved = readJson(dir, "bot-changes.json");
+    expect(saved.version).toBe(1);
+    expect(saved.entries).toEqual(service.changeLog());
+    expectPrivateMode(path.join(dir, "bot-changes.json"), 0o600);
+  });
+
+  it("records nothing for a write a gate refused", async () => {
+    const { port, service } = await serve();
+    const mod = { Cookie: await portalCookie(port) };
+    // Portal writes are off, and a call without the key is not the owner.
+    expect((await call(port, { method: "POST", path: "/portal/api/commands", headers: mod, body: { name: "x", response: "y" } })).status).toBe(403);
+    expect((await call(port, { method: "POST", path: "/api/commands", body: { name: "x", response: "y" } })).status).toBe(401);
+    await settle(30);
+    expect(service.changeLog()).toEqual([]);
+  });
+
+  it("records a hook saved through the API with the shape of its URL and no query, credential, or token path segment", async () => {
+    const { port, auth, dir } = await serve();
+    const url = `https://name:${FAKE.hookSecret}@discord.example/api/webhooks/${FAKE.discordId}/${FAKE.discordToken}?wait=true`;
+    // The address a hook may use has no name or password in it; one that does is refused.
+    expect((await call(port, { method: "POST", path: "/api/hooks", headers: auth, body: { name: "reader", trigger: "ask", url } })).status).toBe(400);
+
+    const saved = await call(port, {
+      method: "POST",
+      path: "/api/hooks",
+      headers: auth,
+      body: { name: "reader", trigger: "ask", url: `https://discord.example/api/webhooks/${FAKE.discordId}/${FAKE.discordToken}?wait=true`, secret: FAKE.hookSecret, reply: "chat" },
+    });
+    expect(saved.status).toBe(200);
+    const text = await record(dir);
+    expect(readJson(dir, "bot-changes.json").entries).toEqual([
+      expect.objectContaining({
+        area: "hooks",
+        op: "add",
+        name: "reader",
+        via: "api",
+        after: expect.objectContaining({ url: "discord.example/api/webhooks/[redacted]/[redacted]", secret: "[redacted]" }),
+      }),
+    ]);
+    for (const value of [FAKE.discordId, FAKE.discordToken, FAKE.hookSecret, "wait=true", "?"]) expect(text).not.toContain(value);
+    // The hook itself was saved whole.
+    expect(readJson(dir, "bot.json").hooks[0]).toMatchObject({ url: `https://discord.example/api/webhooks/${FAKE.discordId}/${FAKE.discordToken}?wait=true`, secret: FAKE.hookSecret });
+  });
+
+  it("records a token import through the API as a session that is set, and the file holds no token", async () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const { port, auth, dir } = await serve();
+    const reply = await call(port, {
+      method: "POST",
+      path: "/api/import/tokens",
+      headers: auth,
+      body: { accessToken: FAKE.accessToken, refreshToken: FAKE.refreshToken, userId: BOT_USER_ID, login: BOT_LOGIN },
+    });
+    expect(reply.status).toBe(200);
+    const text = await record(dir);
+    for (const value of [FAKE.accessToken, FAKE.refreshToken]) expect(text).not.toContain(value);
+    expect(readJson(dir, "bot-changes.json").entries).toEqual([
+      expect.objectContaining({
+        area: "import",
+        op: "replace",
+        name: "twitch session",
+        via: "api",
+        before: null,
+        after: expect.objectContaining({ accessToken: "[redacted]", refreshToken: "[redacted]", login: BOT_LOGIN, userId: BOT_USER_ID }),
+      }),
+    ]);
+    // The token file holds the session. The record is what leaves it out.
+    expect(readJson(dir, "bot-tokens.json").accessToken).toBe(FAKE.accessToken);
   });
 });
 
