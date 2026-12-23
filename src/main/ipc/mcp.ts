@@ -7,6 +7,7 @@ export function registerMcpIpc(deps: WindowIpc): void {
   const { ipc, runtime, dialog } = deps;
   const on = handled(ipc);
   on("app:mcp-state", () => runtime.mcpState());
+  on("app:mcp-client-info", () => runtime.mcpClientInfo());
   on("app:mcp-enabled", (enabled) => runtime.mcpSetEnabled(enabled === true));
   on("app:mcp-generate", (label) => {
     if (typeof label !== "string") throw new Error("Type a label for this assistant.");

@@ -16,6 +16,7 @@ import type { SoundTimerInput, SoundTimersSnapshot } from "../shared/sound-timer
 import { mcpGrantPatch, mcpOptOutPatch, type McpAuditView, type McpGrants, type McpOptOut, type McpPublicState } from "../shared/mcp";
 import { AssistantDesk } from "./assistant-desk";
 import { McpService } from "./mcp-service";
+import { mcpShimScript } from "./mcp-shim";
 import type { McpConfirmer } from "./mcp-server";
 import { OverlaySpeechService } from "./overlay-speech-service";
 import { RedeemImportService } from "./redeem-import-service";
@@ -499,6 +500,19 @@ export class Runtime extends RuntimeBot {
 
   mcpState(): McpPublicState {
     return this.mcp().state();
+  }
+
+  /**
+   * The two non-secret values the Settings copy action needs. The token is not
+   * here and there is no read of the store's digests: the window already has
+   * the secret only while the show-once reveal is on screen.
+   */
+  mcpClientInfo(): { port: number; shimPath: string } {
+    const bound = this.server.port;
+    return {
+      port: bound > 0 ? bound : this.settings.load().overlayPort,
+      shimPath: mcpShimScript(),
+    };
   }
 
   mcpSetEnabled(enabled: boolean): Promise<McpPublicState> {

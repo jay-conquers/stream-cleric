@@ -10,6 +10,7 @@ import {
   type McpPublicState,
   type McpPublicToken,
 } from "../../shared/mcp";
+import { mcpClientConfigJson } from "../../shared/mcp-client-config";
 import { CheckRow } from "./CheckRow";
 import { useAsyncAction } from "./useAsyncAction";
 
@@ -26,6 +27,8 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
   const [audit, setAudit] = useState<McpAuditView[]>([]);
   const [label, setLabel] = useState("");
   const [secret, setSecret] = useState("");
+  const [copiedConfig, setCopiedConfig] = useState(false);
+  const [clientInfo, setClientInfo] = useState<{ port: number; shimPath: string } | null>(null);
   const { busy, error, run } = useAsyncAction("Could not update the assistant token.");
   const [tokenFilter, setTokenFilter] = useState("");
   const [toolFilter, setToolFilter] = useState("");
@@ -44,6 +47,13 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
     void bridge.mcpAudit().then((rows) => {
       if (!gone) setAudit(rows);
     }).catch(() => undefined);
+    // The port and shim path are the only main-process values the copy needs.
+    // Neither is a secret, and there is no call that could return one.
+    if (typeof bridge.mcpClientInfo === "function") {
+      void bridge.mcpClientInfo().then((next) => {
+        if (!gone) setClientInfo(next);
+      }).catch(() => undefined);
+    }
     return () => {
       gone = true;
     };
@@ -62,6 +72,21 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
   // A live token is a working credential even when the mode switch is off, so
   // any token keeps the surface open. Only "off and no tokens" demotes it.
   const inUse = state.enabled || state.tokens.length > 0;
+
+  /**
+   * Copy both client entries. The secret is the one the reveal is showing, or
+   * the placeholder; this action never asks the desk for a token.
+   */
+  function copyConfig(): void {
+    if (!navigator.clipboard || !clientInfo) return;
+    void navigator.clipboard
+      .writeText(mcpClientConfigJson({ port: clientInfo.port, shimPath: clientInfo.shimPath, secret: secret || null }))
+      .then(() => {
+        setCopiedConfig(true);
+        window.setTimeout(() => setCopiedConfig(false), 1500);
+      })
+      .catch(() => undefined);
+  }
 
   const content = (
     <>
@@ -145,6 +170,13 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
           </button>
         </div>
       ) : null}
+      <CopyClientConfig
+        busy={busy}
+        copied={copiedConfig}
+        info={clientInfo}
+        secret={secret}
+        onCopy={copyConfig}
+      />
       {state.tokens.length > 0 ? (
         <ul className="scope-list mcp-tokens" data-testid="settings-mcp-tokens">
           {state.tokens.map((token) => {
@@ -408,6 +440,54 @@ function CategoryGrant({
       </CheckRow>
     </div>
   );
+}
+
+/** The copy button, the note on what the config carries, and the real stdio shim path. */
+function CopyClientConfig({
+  busy,
+  copied,
+  info,
+  secret,
+  onCopy,
+}: {
+  busy: boolean;
+  copied: boolean;
+  info: { shimPath: string } | null;
+  secret: string;
+  onCopy: () => void;
+}) {
+  return (
+    <div data-testid="settings-mcp-copy-config-block">
+      <button
+        type="button"
+        className="ghost"
+        data-testid="settings-mcp-copy-config"
+        disabled={busy || !info}
+        onClick={onCopy}
+      >
+        {copied ? "Config copied" : "Copy client config"}
+      </button>
+      <p className="count" data-testid="settings-mcp-copy-note">{copyNote(secret, info)}</p>
+      {info ? (
+        <p className="count" data-testid="settings-mcp-shim-path">
+          stdio shim <code>{info.shimPath}</code>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * What the copied client config contains, and whether the token in it is the
+ * revealed one or the placeholder. The placeholder is the only thing shown
+ * once the reveal is gone; nothing here can bring a secret back.
+ */
+function copyNote(secret: string, info: { shimPath: string } | null): string {
+  if (!info) return "The bundled shim's path is not available yet, so the client config cannot be copied.";
+  if (!secret) {
+    return "No token is revealed now, so the copied config has a placeholder in place of the token. Generate a new token and leave it showing to copy the config with it.";
+  }
+  return "Copies one HTTP entry and one stdio entry under mcpServers; keep the one your assistant uses. The stdio entry points at the shim bundled with the app, and the token shown above is included.";
 }
 
 /**
