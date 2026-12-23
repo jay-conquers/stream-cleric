@@ -24,6 +24,7 @@ function desk(moderate?: () => void): McpReadDesk {
     soundTimers: async () => [],
     tts: async () => ({}),
     bot: async () => ({}),
+    polls: async () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
     audit: async () => [],
     moderate: async () => {
       moderate?.();

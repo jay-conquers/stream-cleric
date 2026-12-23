@@ -16,6 +16,8 @@ import type { StreamEditRequest } from "../shared/stream-edit";
 import type { AuthState, ChatMessage, Settings } from "../shared/types";
 import type { KickDeskState } from "../shared/kick/desk-state";
 import type { YoutubeDeskState } from "../shared/youtube/desk-state";
+import type { PollGraphStyle } from "../shared/poll-graph";
+import type { PollDraft } from "../shared/polls";
 import { readOverlayLayout } from "./overlay-layout";
 import type { McpReadDesk } from "./mcp-server";
 
@@ -38,6 +40,15 @@ export interface AssistantDeskDeps {
   soundTimers: () => readonly unknown[];
   ttsPanel: () => Promise<unknown>;
   botState: () => Promise<unknown>;
+  /** The poll screen the Polls page reads, through the same service. */
+  polls: () => unknown;
+  pollsStart: (draft: PollDraft) => Promise<unknown>;
+  pollsEnd: () => Promise<unknown>;
+  pollsCancel: () => Promise<unknown>;
+  pollsRerun: (id: string) => Promise<unknown>;
+  pollsAnnounce: (on: boolean) => Promise<unknown>;
+  pollsShowGraph: (on: boolean) => Promise<unknown>;
+  pollsGraphStyle: (style: PollGraphStyle) => Promise<unknown>;
   soundTimerTest: (id: string) => Promise<void>;
   /** The same inject entry `app:tts-inject` reaches. */
   ttsInject: (payload: unknown) => Promise<unknown>;
@@ -82,6 +93,7 @@ export class AssistantDesk {
       soundTimers: () => this.deps.soundTimers(),
       tts: () => this.deps.chat() ? this.deps.ttsPanel() : { mode: "builtin", paused: false, queueLength: 0 },
       bot: () => this.deps.botState(),
+      polls: () => this.deps.polls(),
       audit: () => [],
       soundTimerTest: (id) => this.deps.soundTimerTest(id),
       ttsSkip: async () => {
@@ -132,6 +144,13 @@ export class AssistantDesk {
       },
       commandDelete: (id) => this.deps.deleteCommand(id),
       timerDelete: (id) => this.deps.deleteTimer(id),
+      pollsStart: (draft) => this.deps.pollsStart(draft),
+      pollsEnd: () => this.deps.pollsEnd(),
+      pollsCancel: () => this.deps.pollsCancel(),
+      pollsRerun: (id) => this.deps.pollsRerun(id),
+      pollsAnnounce: (on) => this.deps.pollsAnnounce(on),
+      pollsShowGraph: (on) => this.deps.pollsShowGraph(on),
+      pollsGraphStyle: (style) => this.deps.pollsGraphStyle(style),
       messageTarget: (messageId) => this.deps.messageTarget(messageId),
     };
   }

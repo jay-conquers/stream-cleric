@@ -9,6 +9,16 @@ import { redact } from "./redact";
 import type { McpCategoryKey, McpGrants, McpOptOut } from "./mcp";
 import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, READ_TOOL_NAMES } from "./mcp-tools";
 import { TIMEOUT_LIMIT_SECONDS } from "./moderation";
+import { POLL_GRAPH_LABELS, POLL_GRAPH_STYLES, type PollGraphStyle } from "./poll-graph";
+import {
+  POLL_DURATION_MAX_SEC,
+  POLL_DURATION_MIN_SEC,
+  POLL_MAX_OPTIONS,
+  POLL_MIN_OPTIONS,
+  POLL_OPTION_LIMIT,
+  POLL_QUESTION_LIMIT,
+  type PollDraft,
+} from "./polls";
 import type { PlatformStreamDraft, StreamEditRequest } from "./stream-edit";
 
 export const MCP_CONFIRM_MS = 60_000;
@@ -69,6 +79,7 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   redeem_delete: "deletes",
   command_delete: "deletes",
   timer_delete: "deletes",
+  polls_graph_style: "settings",
 };
 
 const PLATFORMS = ["twitch", "youtube", "kick"] as const;
@@ -95,7 +106,14 @@ export type McpCall =
   | { tool: "stream_update"; request: StreamEditRequest }
   | { tool: "redeem_delete"; rewardId: string }
   | { tool: "command_delete"; id: string }
-  | { tool: "timer_delete"; id: string };
+  | { tool: "timer_delete"; id: string }
+  | { tool: "polls_start"; draft: PollDraft }
+  | { tool: "polls_end" }
+  | { tool: "polls_cancel" }
+  | { tool: "polls_rerun"; id: string }
+  | { tool: "polls_announce"; on: boolean }
+  | { tool: "polls_graph_show"; on: boolean }
+  | { tool: "polls_graph_style"; style: PollGraphStyle };
 
 /**
  * An Ask reply as ask_reply validated it: the question answered and the text
@@ -270,9 +288,46 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to delete bot command "${displayOrId(detail?.name, call.id)}".`;
     case "timer_delete":
       return `${who} wants to delete bot timer "${displayOrId(detail?.name, call.id)}".`;
+    case "polls_start":
+      return `${who} wants to start a poll: "${scrubPublicText(call.draft.question, POLL_QUESTION_LIMIT)}".`;
+    case "polls_end":
+      return `${who} wants to end ${pollPhrase(detail?.name)}.`;
+    case "polls_cancel":
+      return `${who} wants to cancel ${pollPhrase(detail?.name)}.`;
+    case "polls_rerun":
+      return `${who} wants to run the poll "${displayOrId(detail?.name, call.id)}" again.`;
+    case "polls_announce":
+      return call.on
+        ? `${who} wants to turn poll announcements on in chat${forPoll(detail?.name)}.`
+        : `${who} wants to turn poll announcements off in chat${forPoll(detail?.name)}.`;
+    case "polls_graph_show":
+      return call.on
+        ? `${who} wants to show the live poll graph on the overlay${forPoll(detail?.name)}.`
+        : `${who} wants to hide the live poll graph${forPoll(detail?.name)}.`;
+    case "polls_graph_style":
+      return `${who} wants to change the poll graph style to ${pollStylePhrase(call.style)}.`;
     default:
       return `${who} wants to run a tool.`;
   }
+}
+
+/** The poll a confirm sentence names, or the current poll when the desk did not resolve one. */
+function pollPhrase(name: string | undefined): string {
+  const shown = scrubPublicText(name ?? "", POLL_QUESTION_LIMIT);
+  return shown ? `the poll "${shown}"` : "the current poll";
+}
+
+/** A clause naming the current poll, for a setting that applies to it. Empty when the desk did not resolve one. */
+function forPoll(name: string | undefined): string {
+  const shown = scrubPublicText(name ?? "", POLL_QUESTION_LIMIT);
+  return shown ? ` for the poll "${shown}"` : "";
+}
+
+/** The graph style in plain words: horizontal bars, vertical bars, or a pie chart. */
+function pollStylePhrase(style: PollGraphStyle): string {
+  if (style === "pie") return "a pie chart";
+  const label = POLL_GRAPH_LABELS[style] ?? style;
+  return `${label.charAt(0).toLowerCase()}${label.slice(1)}`;
 }
 
 /** The resolved display name, scrubbed, or the id it could not be resolved from. */
@@ -320,7 +375,16 @@ function count(value: number, unit: string): string {
 
 function planKnown(name: string, row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
   if (name === "sound_timer_test") return idCall("sound_timer_test", row, "id", "That sound timer is not saved.");
-  if (name === "tts_skip" || name === "tts_pause" || name === "tts_resume" || name === "alert_skip" || name === "alert_clear" || name === "highlights_marker") {
+  if (
+    name === "tts_skip" ||
+    name === "tts_pause" ||
+    name === "tts_resume" ||
+    name === "alert_skip" ||
+    name === "alert_clear" ||
+    name === "highlights_marker" ||
+    name === "polls_end" ||
+    name === "polls_cancel"
+  ) {
     if (Object.keys(row).length > 0) return { ok: false, refused: true, message: "That call is refused." };
     return { ok: true, call: { tool: name } };
   }
@@ -336,11 +400,15 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "redeem_delete") return idCall("redeem_delete", row, "rewardId", "That redeem is not in the app.");
   if (name === "command_delete") return idCall("command_delete", row, "id", "That command is not saved.");
   if (name === "timer_delete") return idCall("timer_delete", row, "id", "That timer is not saved.");
+  if (name === "polls_start") return planPollStart(row);
+  if (name === "polls_rerun") return idCall("polls_rerun", row, "id", "That poll is not in the recent list.");
+  if (name === "polls_announce" || name === "polls_graph_show") return planPollToggle(name, row);
+  if (name === "polls_graph_style") return planPollGraphStyle(row);
   return { ok: false, refused: false, message: "That tool is not available." };
 }
 
 function idCall(
-  tool: "sound_timer_test" | "layout_show" | "redeem_test" | "action_trigger" | "redeem_delete" | "command_delete" | "timer_delete",
+  tool: "sound_timer_test" | "layout_show" | "redeem_test" | "action_trigger" | "redeem_delete" | "command_delete" | "timer_delete" | "polls_rerun",
   row: Record<string, unknown>,
   key: string,
   missing: string,
@@ -448,6 +516,94 @@ function planShield(row: Record<string, unknown>): { ok: true; call: McpCall } |
   if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
   if (typeof row.active !== "boolean") return { ok: false, refused: true, message: "That call is refused." };
   return { ok: true, call: { tool: "shield_set", active: row.active } };
+}
+
+/**
+ * The poll creation draft the Polls page sends: a question, two to eight
+ * options, and a duration in seconds. The bounds are the polls service's own
+ * (`readDraft`), checked here so nothing outside them reaches it. Free text
+ * gets chat_send's URL and path refusal and is scrubbed before it is accepted,
+ * so the confirm sentence, the audit, and the service all carry the same text.
+ */
+function planPollStart(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  const extra = Object.keys(row).filter((key) => key !== "question" && key !== "options" && key !== "durationSec");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  if (typeof row.question !== "string") return { ok: false, refused: false, message: "Enter a question." };
+  const question = pollText(row.question, POLL_QUESTION_LIMIT);
+  if (!question.ok && question.reason === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  if (!question.ok && question.reason === "too-long") return { ok: false, refused: false, message: `A poll question can be up to ${POLL_QUESTION_LIMIT} characters.` };
+  if (!question.ok) return { ok: false, refused: false, message: "Enter a question." };
+  if (!Array.isArray(row.options)) return { ok: false, refused: false, message: "Add at least two options." };
+  if (row.options.length > POLL_MAX_OPTIONS) return { ok: false, refused: false, message: `A poll can have up to ${POLL_MAX_OPTIONS} options.` };
+  if (row.options.length < POLL_MIN_OPTIONS) return { ok: false, refused: false, message: "Add at least two options." };
+  const options: string[] = [];
+  for (const item of row.options) {
+    if (typeof item !== "string") return { ok: false, refused: false, message: "Fill in every option." };
+    const option = pollText(item, POLL_OPTION_LIMIT);
+    if (!option.ok && option.reason === "refused") return { ok: false, refused: true, message: "That call is refused." };
+    if (!option.ok && option.reason === "too-long") return { ok: false, refused: false, message: `A poll option can be up to ${POLL_OPTION_LIMIT} characters.` };
+    if (!option.ok) return { ok: false, refused: false, message: "Fill in every option." };
+    options.push(option.text);
+  }
+  const duration = typeof row.durationSec === "number" && Number.isFinite(row.durationSec) ? row.durationSec : null;
+  if (duration === null || duration < POLL_DURATION_MIN_SEC || duration > POLL_DURATION_MAX_SEC) {
+    return { ok: false, refused: false, message: "Choose a time from 5 seconds to 60 minutes." };
+  }
+  return { ok: true, call: { tool: "polls_start", draft: { question: question.text, options, durationSec: Math.round(duration) } } };
+}
+
+/** One poll text field: the scrubbed text, or why it cannot be used. */
+type PollText = { ok: true; text: string } | { ok: false; reason: "refused" | "too-long" | "empty" };
+
+/**
+ * One free-text poll field, scrubbed and capped the way the poll form caps it.
+ * "refused" is a URL or path, "too-long" is past the field's own limit, and
+ * "empty" is text that scrubs to nothing.
+ */
+function pollText(value: string, max: number): PollText {
+  const raw = stripControl(value).trim();
+  if (!raw) return { ok: false, reason: "empty" };
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return { ok: false, reason: "refused" };
+  if (raw.length > max) return { ok: false, reason: "too-long" };
+  const text = scrubPublicText(raw, max);
+  return text ? { ok: true, text } : { ok: false, reason: "empty" };
+}
+
+/** The text without control characters, the way the poll service's own cleanText strips them. */
+function stripControl(value: string): string {
+  let text = "";
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 32 || code === 127) continue;
+    text += char;
+  }
+  return text;
+}
+
+/** The announce and graph switches take exactly one boolean, never a guessed state. */
+function planPollToggle(
+  tool: "polls_announce" | "polls_graph_show",
+  row: Record<string, unknown>,
+): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  const extra = Object.keys(row).filter((key) => key !== "on");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  if (typeof row.on !== "boolean") return { ok: false, refused: true, message: "That call is refused." };
+  return { ok: true, call: { tool, on: row.on } };
+}
+
+/**
+ * The graph style takes one of the three styles the Poll widget offers. The
+ * style path the renderer uses normalizes anything else to horizontal bars;
+ * the planner refuses it instead, so a saved style is always one it named.
+ */
+function planPollGraphStyle(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  const extra = Object.keys(row).filter((key) => key !== "style");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  const style = row.style;
+  if (typeof style !== "string" || !(POLL_GRAPH_STYLES as readonly string[]).includes(style)) {
+    return { ok: false, refused: true, message: "That call is refused." };
+  }
+  return { ok: true, call: { tool: "polls_graph_style", style: style as PollGraphStyle } };
 }
 
 function planStream(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {

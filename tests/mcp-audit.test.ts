@@ -526,6 +526,7 @@ function desk(over: Partial<McpReadDesk> = {}): McpReadDesk {
     soundTimers: async () => [],
     tts: async () => ({ mode: "builtin", paused: false, queueLength: 0 }),
     bot: async () => ({ commands: [], timers: [] }),
+    polls: async () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
     audit: async () => [],
     messageTarget: async () => "@someone",
     ...over,
@@ -1064,6 +1065,115 @@ describe("mcp audit before and after", () => {
     await unlock(failingRead.store);
     expect(await callTool(failingRead, "shield_set", { active: true })).toContain("\"active\":true");
     expect(failingRead.audit.recent()[0]).toMatchObject({ tool: "shield_set", result: "ok", before: null, after });
+  });
+
+  it("records the poll graph style before and after a change, and never lets a failed prior read fail the call", async () => {
+    let style = "horizontal";
+    const pollsGraphStyle = vi.fn(async (next: string) => {
+      style = next;
+      return { announce: true, announceNote: "", showGraph: true, graphStyle: style, active: null, history: [] };
+    });
+    const started = await start({
+      read: desk({
+        polls: async () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: style, active: null, history: [] }),
+        pollsGraphStyle,
+      }),
+      confirm: async () => "allow",
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { settings: true });
+    await started.store.setOptOut(id, { actWithoutAsking: true });
+    expect(await callTool(started, "polls_graph_style", { style: "pie" })).toContain("\"graphStyle\":\"pie\"");
+    expect(started.audit.recent()[0]).toMatchObject({
+      tool: "polls_graph_style",
+      result: "ok",
+      confirm: "skipped",
+      args: { tool: "polls_graph_style", style: "pie" },
+      before: { graphStyle: "horizontal" },
+      after: { graphStyle: "pie" },
+    });
+    expect(pollsGraphStyle).toHaveBeenCalledWith("pie");
+
+    const failingRead = await start({
+      read: desk({
+        polls: async () => {
+          throw new Error("Polls are still starting.");
+        },
+        pollsGraphStyle: async () => ({ graphStyle: "vertical" }),
+      }),
+      confirm: async () => "allow",
+    });
+    const failingId = failingRead.store.state().tokens[0]?.id ?? "";
+    await failingRead.store.setGrants(failingId, { settings: true });
+    await failingRead.store.setOptOut(failingId, { actWithoutAsking: true });
+    expect(await callTool(failingRead, "polls_graph_style", { style: "vertical" })).toContain("\"graphStyle\":\"vertical\"");
+    expect(failingRead.audit.recent()[0]).toMatchObject({
+      tool: "polls_graph_style",
+      result: "ok",
+      before: null,
+      after: { graphStyle: "vertical" },
+    });
+  });
+
+  it("records the live poll actions like chat_send: the accepted call, with no before or after", async () => {
+    const state = {
+      announce: true,
+      announceNote: "",
+      showGraph: true,
+      graphStyle: "horizontal",
+      active: {
+        id: "poll-1",
+        question: "Best snack?",
+        status: "running",
+        startedAt: 1_000,
+        endsAt: 61_000,
+        endedAt: null,
+        options: [{ letter: "A", text: "Pizza", votes: 1, percent: 100, leading: true }],
+        total: 1,
+        winnerLetters: ["A"],
+        tie: false,
+      },
+      history: [{ id: "poll-0", question: "Old question", options: ["Yes", "No"], durationSec: 60, startedAt: 1, endedAt: 2, status: "ended", counts: [2, 1], total: 3, winnerLetters: ["A"] }],
+    };
+    const methods = {
+      polls: async () => state,
+      pollsStart: vi.fn(async () => state),
+      pollsEnd: vi.fn(async () => state),
+      pollsCancel: vi.fn(async () => state),
+      pollsRerun: vi.fn(async () => state),
+      pollsAnnounce: vi.fn(async () => state),
+      pollsShowGraph: vi.fn(async () => state),
+    };
+    const started = await start({ read: desk(methods), confirm: async () => "allow" });
+    const calls: readonly (readonly [string, unknown])[] = [
+      ["polls_start", { question: "Best snack?", options: ["Pizza", "Tacos"], durationSec: 60 }],
+      ["polls_end", {}],
+      ["polls_cancel", {}],
+      ["polls_rerun", { id: "poll-0" }],
+      ["polls_announce", { on: false }],
+      ["polls_graph_show", { on: false }],
+    ];
+    for (const [name, args] of calls) expect(await callTool(started, name, args)).toContain("\"ok\":true");
+    expect(methods.pollsStart).toHaveBeenCalledWith({ question: "Best snack?", options: ["Pizza", "Tacos"], durationSec: 60 });
+    expect(methods.pollsRerun).toHaveBeenCalledWith("poll-0");
+    expect(methods.pollsAnnounce).toHaveBeenCalledWith(false);
+    expect(methods.pollsShowGraph).toHaveBeenCalledWith(false);
+    const recent = started.audit.recent();
+    expect(recent.map((entry) => entry.tool)).toEqual([
+      "polls_graph_show",
+      "polls_announce",
+      "polls_rerun",
+      "polls_cancel",
+      "polls_end",
+      "polls_start",
+    ]);
+    for (const entry of recent) {
+      expect("before" in entry, entry.tool).toBe(false);
+      expect("after" in entry, entry.tool).toBe(false);
+      expect(entry.args, entry.tool).toBeDefined();
+      expect(entry.result).toBe("ok");
+      expect(entry.confirm).toBe("allowed");
+    }
   });
 
   it("records neither before nor after for a fire-and-forget tool", async () => {

@@ -31,6 +31,7 @@ Two programs. The desk is Electron (`src/main`, `src/renderer`). The bot is `pac
 | Actions | `ActionRunner` in `src/main/actions/runner.ts`, `actionsTest` | Saved rules in `actions.json` have an `id` (`ActionRule` in `src/shared/actions.ts`). `actionsTest` already walks a rule's steps (sound, alert, and the rest). There is no "run rule id now" method yet. Phase 2 adds one that uses this walker. |
 | Redeems | `RedeemImportService` in `src/main/redeem-import-service.ts` | `Runtime` still exposes `refreshRedeems`, `createReward`, `updateReward`, `deleteReward`, `testRedeem`, `skipAlert`, `clearAlerts`. |
 | Sound timers | `testSoundTimer` | Test playback stays in the desk. It is not sent to the overlay. |
+| Polls | `PollService` in `src/main/polls.ts`, `Runtime.pollsScreen` and the other `polls*` entries | One live poll with chat voting, a recent list, an announce switch, and the overlay graph with its saved style. The MCP tools call the same entries `app:polls-*` reaches; no poll logic is repeated in the MCP layer. |
 | TTS | `speech.skip()`, `tts.skip()`, shortcut Ctrl+Alt+S | Skip the current line. Pause is the existing speech control. Built-in speech already has Piper, a per-voice model, volume, `gainDb`, a word blocklist, and the on-stream card (`src/shared/tts-builtin.ts`, `#tts-card` in `src/main/redeems/combined-overlay.ts`). The card defaults to the top centre of the overlay (`left: 50%`, `top: 8%`). `cardShow: false` keeps the audio and hides the card. |
 | Chat commands | `chat.command` on an action rule (`src/shared/actions.ts`) and chat hooks (`packages/bot/src/chat-hook.ts`) | A hook can POST a command to a program the streamer runs and, if asked, post a short reply. Action webhooks (`src/main/actions/webhook.ts`) time out at 5 seconds and drop the response body. The signature header is `X-Stream-Cleric-Signature`, HMAC-SHA256 of the raw body. |
 | Roles | `levelAllows` in `packages/bot/src/values.ts`, YouTube badges in `src/shared/parsers/youtube.ts` | Broadcaster passes every bot gate. Mod passes VIP and sub. VIP passes sub. YouTube badges already include `mod`, `owner`, and `member`. |
@@ -112,6 +113,7 @@ Four classes:
 | `sound_timers_list` | The sound-timer snapshot | Id, name, enabled, interval. No file path. |
 | `tts_status` | Speech controller | Mode (built-in or external), paused, queue length. No audio bytes and no spoken text. |
 | `bot_state_read` | Bot state snapshot the desk already fetches | Command and timer names, enabled flags, cooldowns. No API key, no OAuth, no hook URL, no token file. |
+| `polls_state` | The poll screen the Polls page reads (`Runtime.pollsScreen`) | The current poll with its options and vote counts, the recent polls, and the announce, graph, and graph-style settings. Question and option text is scrubbed and capped the way the poll form caps it. No voter ids, and no audience. |
 | `audit_recent` | The MCP audit ring | The last entries, already redacted, so the assistant can see what it just did. |
 
 ### Local
@@ -143,6 +145,12 @@ Viewers can see or hear the result. The default is an in-app confirmation for ev
 | `layout_show` | `showOverlayLayout` | Switches the layout on the overlay source. It does not change the OBS program scene. |
 | `redeem_test` | `testRedeem` | The existing Test path, which can play on the overlay. |
 | `action_trigger` | New desk method over the `actionsTest` step walker | Runs one saved rule's steps now. A webhook step, a chat step, and an alert step all run if that rule has them. The tool does not accept a raw rule body, so a client cannot invent a webhook URL. |
+| `polls_start` | `Runtime.pollsStart`, the same entry `app:polls-start` reaches | Starts a chat poll from the same draft the Polls page sends: `question`, `options` (two to eight), and `durationSec` (5 to 3,600). The service's own bounds are checked in the planner; question and option text gets `chat_send`'s URL and path refusal and is scrubbed and capped at 140 and 80 characters. Viewers vote with `!a`, `!b`, and so on. |
+| `polls_end` | `Runtime.pollsEnd` | Ends the running poll, closes voting, and shows the winner. No arguments. |
+| `polls_cancel` | `Runtime.pollsCancel` | Cancels the running poll without announcing a winner. No arguments. |
+| `polls_rerun` | `Runtime.pollsRerun` | Runs one poll from the recent list again with the same question, options, and duration. One `id` argument. |
+| `polls_announce` | `Runtime.pollsAnnounce` | Turns the poll start and end announcements in chat on or off. One boolean `on`. The announcement text is composed by the app from poll state, never from the caller. |
+| `polls_graph_show` | `Runtime.pollsShowGraph` | Shows or hides the live poll graph on the overlay. One boolean `on`. |
 
 ### Guarded
 
@@ -159,6 +167,7 @@ Hidden from `tools/list` until the token's category grant is on. Still confirmed
 | `redeem_delete` | Deletes | `deleteReward` |
 | `command_delete` | Deletes | The bot's command delete route |
 | `timer_delete` | Deletes | The bot's timer delete route |
+| `polls_graph_style` | Settings | `Runtime.pollsGraphStyle`, the same entry the Poll widget's style buttons use. One `style` argument, and only `horizontal`, `vertical`, or `pie` is accepted. The result reports the saved style. |
 
 Creating or editing a redeem (`createReward`, `updateReward`) waits. Those write to Twitch and are easy to get wrong. They are not in v1. A later phase can add them under Deletes or a new category, still confirmed.
 
@@ -237,7 +246,7 @@ Each token has one checkbox:
 
 Under it, in ordinary language, not a legal paragraph:
 
-> This assistant can post in chat, change the overlay, ban, time out, or delete, run saved actions (which can include webhook steps you saved), test redeems, edit the stream title, category, and tags, and answer Ask questions aloud, all without a confirmation in Stream Cleric. Leave this off unless you trust this assistant with the channel.
+> This assistant can post in chat, speak aloud in your voice or your saved personas' voices, change the overlay, ban, time out, delete, turn Shield Mode on or off, start or end polls, run saved actions with webhook steps, test redeems, edit the stream title, category, and tags, answer Ask questions aloud, all without a confirmation in Stream Cleric. Leave this off unless you trust this assistant with the channel.
 
 The sentence names every kind of call that can run with no dialog, so it is read again whenever a tool is added. Answering Ask questions needs the Ask grant on that token and never has a dialog, whatever this checkbox says.
 
@@ -248,8 +257,9 @@ The checkbox alone does not reveal guarded tools. Category grants are separate c
 | Moderation | `moderate_delete`, `moderate_timeout`, `moderate_ban`, `moderate_unban`, `shield_set` |
 | Channel | `stream_update` |
 | Deletes | `redeem_delete`, `command_delete`, `timer_delete` |
+| Settings | `polls_graph_style` |
 
-Each of those three also has its own **Don't ask for this** checkbox, off by default. That is the finer opt-out. **Act without asking** checks all three finer boxes and also skips confirmation on Live tools. Unchecking **Act without asking** unchecks the finer boxes. A streamer can then turn one finer box back on.
+Each of those categories also has its own **Don't ask for this** checkbox, off by default. That is the finer opt-out. **Act without asking** checks every category's finer box and also skips confirmation on Live tools. Unchecking **Act without asking** unchecks the finer boxes. A streamer can then turn one finer box back on.
 
 Read and Local tools never raise a dialog, with or without the opt-out.
 
@@ -267,7 +277,7 @@ The request handler for a Live or Guarded tool:
 
 The audit ring holds at most 1,000 entries in the config dir, mode `0600`. When the ring is over that, the entries that matter least go first and the oldest of those before the rest: an entry for a `chat_recent` or `events_recent` read, then a record of a call that came to nothing (a plan refusal, a rate limit, a reply to a question nobody was waiting for, or a reply with no question id or no text in it), and only then the oldest entry. A long run of polling or of refused calls never pushes the write records out. Each entry is time, client label, tool name, a short argument summary, result (`ok`, `error`, `denied`, `timed out`), and the confirm field. Chat text in the summary is cut at 80 characters and passed through `scrubPublicText`. User ids are omitted when a login name is enough.
 
-Since #470 an entry also carries what a diagnosis needs. `args` is the complete call `planMcpCall` accepted, and for a reply to an Ask question the complete reply. It is never stored for a refused or rate-limited call, whose arguments validation turned away, and a read has none. `error` is the failure's own message, redacted and scrubbed, up to 2,000 characters. A call that changes state also records `before` and `after`. A delete records the row it removed and `after: null`. `stream_update` records each touched platform's title and category as `live_values_read` shows them, then the per-platform results. A moderation action records the author and the scrubbed message before it. `shield_set` records the Shield Mode state before the change and the state Twitch reported after it. `layout_show` records the layout that was showing. Fire-and-forget tools (`chat_send`, `tts_speak`, `action_trigger`, `redeem_test`, `sound_timer_test`, `tts_skip`, `tts_pause`, `tts_resume`, `alert_skip`, `alert_clear`, `highlights_marker`) record neither field.
+Since #470 an entry also carries what a diagnosis needs. `args` is the complete call `planMcpCall` accepted, and for a reply to an Ask question the complete reply. It is never stored for a refused or rate-limited call, whose arguments validation turned away, and a read has none. `error` is the failure's own message, redacted and scrubbed, up to 2,000 characters. A call that changes state also records `before` and `after`. A delete records the row it removed and `after: null`. `stream_update` records each touched platform's title and category as `live_values_read` shows them, then the per-platform results. A moderation action records the author and the scrubbed message before it. `shield_set` records the Shield Mode state before the change and the state Twitch reported after it. `polls_graph_style` records the graph style before the change and the style saved after it. `layout_show` records the layout that was showing. Fire-and-forget tools (`chat_send`, `tts_speak`, `action_trigger`, `redeem_test`, `sound_timer_test`, `tts_skip`, `tts_pause`, `tts_resume`, `alert_skip`, `alert_clear`, `highlights_marker`, `polls_start`, `polls_end`, `polls_cancel`, `polls_rerun`, `polls_announce`, `polls_graph_show`) record neither field.
 
 Every entry carries a `session` id. Stateless HTTP gives no finer boundary than one token in one app run, so that is what the id means: minted per token per run. Inside an Ask session the MCP session id is used instead.
 
@@ -469,6 +479,9 @@ Phase 1 and later, in `vitest`, no Electron window. The handler is a function th
 - A revoked digest returns 401.
 - `tools/list` with a default token contains the Read, Local, and Live names, and contains none of the Guarded names.
 - `tools/list` after the Moderation grant contains the four `moderate_*` tools and `shield_set`, and still omits `stream_update`.
+- `tools/list` after the Settings grant contains `polls_graph_style`, and a token without that grant does not list it.
+- `polls_state` returns the scrubbed poll screen, capped the way the poll form caps it, and is not an audited read.
+- `polls_start` without the opt-out does not call the desk start until the fake dialog answers Allow. Deny does not start a poll.
 - `live_values_read` returns a fixture map that has been through `scrubPublicText`. A URL in a title is gone.
 - `actions_list` on a fixture rule with a webhook step returns the step kind and not the URL.
 - `chat_send` without the opt-out does not call `postActionChat` until the fake dialog answers Allow. Deny and a 60-second timeout do not call it.
@@ -517,10 +530,10 @@ Accepted 7 December 2026, from the owner's review. These replace the open questi
 | 7 | `chat_send` uses the bot, via `postActionChat`. The desk composer `sendChat` stays the streamer's keyboard. `chat_send` is Live and confirms by default. |
 | 8 | `layout_show` calls `showOverlayLayout` only. The OBS client still does not send `SetCurrentProgramScene`. Scene-to-layout maps stay a desk feature the tool can read. |
 | 9 | Moderation, channel edits, and deletes are missing from `tools/list` until that token's category is on, and each call still confirms until the opt-out covers it. |
-| 10 | One checkbox per token, **Act without asking**, plus a **Don't ask for this** box on Moderation, Channel, and Deletes. The big checkbox turns the three finer ones on and also skips Live confirmations. All of them default off. The warning sentence is the one in [The opt-out](#the-opt-out). |
+| 10 | One checkbox per token, **Act without asking**, plus a **Don't ask for this** box on each category. The big checkbox turns every category's finer box on and also skips Live confirmations. All of them default off. The warning sentence is the one in [The opt-out](#the-opt-out). |
 | 11 | The person at the desk clicks Allow, in an app dialog. The tool call stays open for up to 60 seconds, counted from when its own dialog is on screen. The model is not given an elicitation it can answer. |
 | 12 | A token stores a label, the SHA-256 digest, category grants, and opt-out flags. The secret is shown once and is not written to disk. Compare with `timingSafeEqual` on the digests. |
-| 13 | The audit log records writes, confirmation outcomes, rate-limit refusals, and (#470) each successful `chat_recent` and `events_recent` read, the two reads that show what people typed. Ring of 1,000. Chat text in the summary is cut at 80 characters and scrubbed. The client label is stored. The secret is not. An entry also keeps the accepted call, the failure's message, the session id, and the state before and after a change. A Shield Mode change records the state before and the state Twitch reports after. An argument that validation refused is never stored. |
+| 13 | The audit log records writes, confirmation outcomes, rate-limit refusals, and (#470) each successful `chat_recent` and `events_recent` read, the two reads that show what people typed. Ring of 1,000. Chat text in the summary is cut at 80 characters and scrubbed. The client label is stored. The secret is not. An entry also keeps the accepted call, the failure's message, the session id, and the state before and after a change. A Shield Mode change records the state before and the state Twitch reports after. A poll graph style change records the style before and the style saved after. An argument that validation refused is never stored. |
 | 14 | Rate limits are 60 reads, 20 local, 8 live, and 4 guarded calls per token per minute, plus the bot's own chat limiter. One guarded call at a time per token. |
 | 15 | Resources stay pull-only. Ask questions are not a resource. They are a notification on an Ask session, plus `ask_pending` for a client that polls. No second socket and no second events protocol. |
 | 16 | The master switch, Generate, show-once, and Revoke ship in phase 1, because otherwise nobody can call the read tools. Category grants, the opt-out, the warning, and the audit viewer ship in phase 3. |

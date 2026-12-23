@@ -7,7 +7,7 @@ import { createMcpRouteHandler, syncMcpRoute, type McpReadDesk } from "../src/ma
 import { McpStore, digestSecret, tokenAccepted } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
 import { flushDurableWrites, setDurablePerformer, writeAtomically } from "../src/shared/durable-write";
-import { redactActions, redactBot, redactLiveValues, redactTts, GUARDED_TOOL_NAMES } from "../src/shared/mcp-tools";
+import { redactActions, redactBot, redactLiveValues, redactPolls, redactTts, GUARDED_TOOL_NAMES } from "../src/shared/mcp-tools";
 import { toolCategory } from "../src/shared/mcp-policy";
 import {
   defaultMcpGrants,
@@ -63,6 +63,7 @@ function desk(over: Partial<McpReadDesk> = {}): McpReadDesk {
     soundTimers: async () => [{ id: "timer-1", name: "Horn", enabled: true, delayMs: 60000, files: [{ path: "/tmp/horn.wav" }] }],
     tts: async () => ({ mode: "builtin", paused: false, queueLength: 0 }),
     bot: async () => ({ commands: [], timers: [], hooks: [{ url: "https://hooks.example/bot" }] }),
+    polls: async () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
     audit: async () => [{ secret: SECRET_A }],
     ...over,
   };
@@ -233,6 +234,7 @@ describe("mcp category flags", () => {
       "edit the stream title",
       "category",
       "tags",
+      "start or end polls",
       "answer Ask questions aloud",
       "without a confirmation",
     ];
@@ -630,6 +632,7 @@ describe("mcp route", () => {
       "sound_timers_list",
       "tts_status",
       "bot_state_read",
+      "polls_state",
       "audit_recent",
     ]));
     expect(names).toEqual(expect.arrayContaining([
@@ -645,6 +648,12 @@ describe("mcp route", () => {
       "layout_show",
       "redeem_test",
       "action_trigger",
+      "polls_start",
+      "polls_end",
+      "polls_cancel",
+      "polls_rerun",
+      "polls_announce",
+      "polls_graph_show",
     ]));
     for (const hidden of ["moderate_ban", "moderate_delete", "stream_update", "redeem_delete", "ask_pending", "ask_reply"]) {
       expect(names).not.toContain(hidden);
@@ -761,5 +770,56 @@ describe("mcp redaction", () => {
     expect(bot).not.toContain("token-body");
     expect(bot).not.toContain("hooks.example");
     expect(bot).not.toContain("hidden");
+  });
+
+  it("scrubs poll question and option text and keeps the recent list and settings", () => {
+    const state = redactPolls({
+      announce: true,
+      announceNote: "No bot account is connected, so watch https://evil.example/a now",
+      showGraph: false,
+      graphStyle: "pie",
+      active: {
+        id: "poll-1",
+        question: "Best snack? https://evil.example/a",
+        status: "running",
+        startedAt: 1_000,
+        endsAt: 61_000,
+        endedAt: null,
+        options: [
+          { letter: "A", text: "Pizza at /tmp/pizza.png", votes: 2, percent: 67, leading: true, voter: "should-drop" },
+          { letter: "B", text: "Tacos", votes: 1, percent: 33, leading: false },
+        ],
+        total: 3,
+        winnerLetters: ["A", "Z", 7],
+        tie: false,
+        votes: { "twitch:viewer-1": 0 },
+      },
+      history: [{
+        id: "poll-0",
+        question: "Old question https://evil.example/b",
+        options: ["Yes", "/home/user/yes.txt"],
+        durationSec: 60,
+        startedAt: 1,
+        endedAt: 2,
+        status: "ended",
+        counts: [3, 1],
+        total: 4,
+        winnerLetters: ["A"],
+      }],
+    });
+    const text = JSON.stringify(state);
+    expect(text).not.toContain("https://evil.example");
+    expect(text).not.toContain("/tmp/pizza.png");
+    expect(text).not.toContain("/home/user/yes.txt");
+    expect(text).not.toContain("should-drop");
+    expect(text).not.toContain("viewer-1");
+    expect(state.graphStyle).toBe("pie");
+    expect(state.showGraph).toBe(false);
+    expect(state.active?.question).toBe("Best snack?");
+    expect(state.active?.options[0]?.text).toBe("Pizza at");
+    expect(state.active?.winnerLetters).toEqual(["A"]);
+    expect(state.history[0]?.question).toBe("Old question");
+    expect(state.history[0]?.options).toEqual(["Yes", ""]);
+    expect(state.announceNote).not.toContain("https://evil.example");
   });
 });

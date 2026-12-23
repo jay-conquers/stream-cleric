@@ -60,6 +60,13 @@ const VALID_RAW: Record<string, string> = {
   redeem_delete: `{"rewardId":"reward-1"}`,
   command_delete: `{"id":"cmd-1"}`,
   timer_delete: `{"id":"timer-1"}`,
+  polls_start: `{"question":"Best snack?","options":["Pizza","Tacos"],"durationSec":60}`,
+  polls_end: `{}`,
+  polls_cancel: `{}`,
+  polls_rerun: `{"id":"poll-1"}`,
+  polls_announce: `{"on":true}`,
+  polls_graph_show: `{"on":false}`,
+  polls_graph_style: `{"style":"pie"}`,
 };
 
 /** The single id-like field per tool that takes one. moderate_timeout shares messageId and is looped with its seconds. */
@@ -74,6 +81,7 @@ const ID_FIELD: Record<string, string> = {
   redeem_delete: "rewardId",
   command_delete: "id",
   timer_delete: "id",
+  polls_rerun: "id",
 };
 
 function plan(tool: string, raw: string): ReturnType<typeof planMcpCall> {
@@ -118,6 +126,13 @@ describe("mcp fuzz enumeration sanity", () => {
       "moderate_delete",
       "moderate_timeout",
       "moderate_unban",
+      "polls_announce",
+      "polls_cancel",
+      "polls_end",
+      "polls_graph_show",
+      "polls_graph_style",
+      "polls_rerun",
+      "polls_start",
       "redeem_delete",
       "redeem_test",
       "shield_set",
@@ -275,6 +290,14 @@ describe("URL and path values", () => {
       expectRefused("stream_update", `{"applyAll":false,"edits":[{"platform":"twitch","title":"Live","tags":[${encoded}]}]}`);
     }
   });
+
+  it("refuses URL and path values in a poll question and in an option", () => {
+    for (const value of FREE_TEXT_BAD_VALUES) {
+      const encoded = JSON.stringify(value);
+      expectRefused("polls_start", `{"question":${encoded},"options":["Pizza","Tacos"],"durationSec":60}`);
+      expectRefused("polls_start", `{"question":"Best snack?","options":[${encoded},"Tacos"],"durationSec":60}`);
+    }
+  });
 });
 
 describe("wrong types", () => {
@@ -335,6 +358,43 @@ describe("wrong types", () => {
     expect(plannedCall("shield_set", `{"active":false}`)).toEqual({ tool: "shield_set", active: false });
   });
 
+  it("refuses wrong-typed, out-of-range, or malformed poll drafts", () => {
+    const valid = `{"question":"Best snack?","options":["Pizza","Tacos"],"durationSec":60}`;
+    expectRefused("polls_start", withMember(valid, `"extra":1`));
+    for (const raw of [
+      `{}`,
+      `{"question":42,"options":["Pizza","Tacos"],"durationSec":60}`,
+      `{"question":"Best snack?","options":"Pizza","durationSec":60}`,
+      `{"question":"Best snack?","options":["Pizza"],"durationSec":60}`,
+      `{"question":"Best snack?","options":["Pizza","Tacos","Wings","Fries","Salad","Soup","Cake","Pie","Ice cream"],"durationSec":60}`,
+      `{"question":"Best snack?","options":["Pizza",42],"durationSec":60}`,
+      `{"question":"Best snack?","options":["Pizza",""],"durationSec":60}`,
+      `{"question":"Best snack?","options":["Pizza","Tacos"],"durationSec":"60"}`,
+      `{"question":"Best snack?","options":["Pizza","Tacos"],"durationSec":1.5}`,
+      `{"question":"Best snack?","options":["Pizza","Tacos"],"durationSec":4}`,
+      `{"question":"Best snack?","options":["Pizza","Tacos"],"durationSec":3601}`,
+    ]) {
+      expectNotOk("polls_start", raw);
+    }
+    expect(plannedCall("polls_start", `{"question":"Best snack?","options":["Pizza","Tacos"],"durationSec":60.5}`))
+      .toEqual({ tool: "polls_start", draft: { question: "Best snack?", options: ["Pizza", "Tacos"], durationSec: 61 } });
+  });
+
+  it("refuses wrong-typed or extra announce, graph, and style values", () => {
+    for (const raw of [`{}`, `{"on":"true"}`, `{"on":1}`, `{"on":null}`, `{"on":false,"extra":1}`]) {
+      expectRefused("polls_announce", raw);
+      expectRefused("polls_graph_show", raw);
+    }
+    expect(plannedCall("polls_announce", `{"on":true}`)).toEqual({ tool: "polls_announce", on: true });
+    expect(plannedCall("polls_graph_show", `{"on":false}`)).toEqual({ tool: "polls_graph_show", on: false });
+    for (const raw of [`{}`, `{"style":"bars"}`, `{"style":"Pie"}`, `{"style":1}`, `{"style":null}`, `{"style":"pie","extra":1}`]) {
+      expectRefused("polls_graph_style", raw);
+    }
+    for (const style of ["horizontal", "vertical", "pie"]) {
+      expect(plannedCall("polls_graph_style", `{"style":"${style}"}`)).toEqual({ tool: "polls_graph_style", style });
+    }
+  });
+
   it("refuses wrong-typed stream edits, platforms, titles, game ids and tags", () => {
     const cases: readonly string[] = [
       `{"applyAll":false,"edits":{"platform":"twitch"}}`,
@@ -372,6 +432,11 @@ describe("oversized values", () => {
   it("refuses chat and spoken text over 500 characters", () => {
     expectNotOk("chat_send", `{"text":${JSON.stringify("a".repeat(501))},"platforms":["twitch"]}`);
     expectNotOk("tts_speak", `{"text":${JSON.stringify("a".repeat(501))}}`);
+  });
+
+  it("refuses a poll question over 140 characters and an option over 80", () => {
+    expectNotOk("polls_start", `{"question":${JSON.stringify("a".repeat(141))},"options":["Pizza","Tacos"],"durationSec":60}`);
+    expectNotOk("polls_start", `{"question":"Best snack?","options":[${JSON.stringify("a".repeat(81))},"Tacos"],"durationSec":60}`);
   });
 
   it("refuses ids over 80 characters and message ids over 200", () => {
@@ -422,6 +487,7 @@ function routeDesk(over: Partial<McpReadDesk> = {}): McpReadDesk {
     soundTimers: async () => [],
     tts: async () => ({ mode: "builtin", paused: false, queueLength: 0 }),
     bot: async () => ({ commands: [], timers: [] }),
+    polls: async () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
     audit: async () => [],
     messageTarget: async () => "@someone",
     ...over,

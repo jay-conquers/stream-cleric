@@ -38,6 +38,7 @@ function desk(over: Partial<McpReadDesk> = {}): McpReadDesk {
       commands: [{ id: "cmd-1", name: "hi", enabled: true, cooldownSec: 1, userCooldownSec: 2 }],
       timers: [],
     }),
+    polls: async () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
     audit: async () => [],
     messageTarget: async () => "@someone",
     ...over,
