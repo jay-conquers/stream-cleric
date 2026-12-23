@@ -84,6 +84,7 @@ export interface AccountDeskDeps {
   kickDetail: () => string;
   kickBeginLogin: () => Promise<void>;
   kickCancelLogin: () => void;
+  kickLoginWaiting: () => boolean;
   kickLogout: () => void;
   pushLive: (fact: LiveFact) => void;
 }
@@ -497,6 +498,7 @@ export class AccountDeskService {
       relaySecretSet: relay.secret.length >= 16,
       scopes: this.deps.kickScopes(),
       status: this.deps.kickOn() ? this.deps.kickDetail() || snap.detail : "Kick is off.",
+      loginWaiting: this.deps.kickLoginWaiting(),
     };
   }
 

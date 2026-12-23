@@ -204,6 +204,26 @@ describe("Kick login cancellation", () => {
     expect(status).toBe(200);
   }
 
+  it("clears the pending login so a second begin can start fresh", async () => {
+    const h = harness();
+    const first = h.connection.beginLogin();
+    await waitFor(() => h.loginUrl() !== "");
+    expect(h.connection.loginWaiting()).toBe(true);
+
+    h.connection.cancelLogin();
+    await first;
+    expect(h.connection.loginWaiting()).toBe(false);
+
+    // The callback listener closes asynchronously; let the port free before
+    // the same connection starts its next login.
+    await untilPortFree(KICK_OAUTH_PORT);
+    const second = h.connection.beginLogin();
+    expect(h.connection.loginWaiting()).toBe(true);
+    h.connection.cancelLogin();
+    await second;
+    expect(h.connection.loginWaiting()).toBe(false);
+  });
+
   it("completes the login when nothing is cancelled", async () => {
     const h = harness();
     const pending = h.connection.beginLogin();
@@ -307,6 +327,14 @@ async function waitFor(check: () => boolean): Promise<void> {
   const start = Date.now();
   while (!check()) {
     if (Date.now() - start > 3000) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+}
+
+async function untilPortFree(port: number): Promise<void> {
+  const start = Date.now();
+  while (!(await freePortProbe(port))) {
+    if (Date.now() - start > 3000) throw new Error("The Kick callback port did not free.");
     await new Promise((resolve) => setTimeout(resolve, 15));
   }
 }

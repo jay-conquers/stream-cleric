@@ -62,6 +62,7 @@ const KICK_DESK: KickDeskState = {
   relaySecretSet: true,
   scopes: ["channel:write"],
   status: "Signed in as kicker.",
+  loginWaiting: false,
 };
 
 /** What the main process reports as saved. Nothing here comes from a draft. */
