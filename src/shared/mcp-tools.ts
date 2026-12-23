@@ -43,6 +43,7 @@ export const LOCAL_TOOL_NAMES = [
   "alert_skip",
   "alert_clear",
   "highlights_marker",
+  "actions_panic",
 ] as const;
 
 export const LIVE_TOOL_NAMES = [
@@ -57,6 +58,7 @@ export const LIVE_TOOL_NAMES = [
   "polls_rerun",
   "polls_announce",
   "polls_graph_show",
+  "actions_set_enabled",
 ] as const;
 
 export const GUARDED_TOOL_NAMES = [
@@ -69,6 +71,8 @@ export const GUARDED_TOOL_NAMES = [
   "redeem_delete",
   "command_delete",
   "timer_delete",
+  "actions_delete",
+  "actions_save",
   "polls_graph_style",
 ] as const;
 
@@ -341,6 +345,7 @@ export type McpAuditBefore =
   | McpRedeemRow
   | McpBotCommandRow
   | McpBotTimerRow
+  | McpActionRow
   | McpAuditStreamRow[]
   | McpAuditModerationTarget
   | ShieldModeView
@@ -359,6 +364,7 @@ export type McpAuditAfter =
   | { seconds: number }
   | { banned: boolean }
   | ShieldModeView
+  | McpActionRow
   | { showingId: string }
   | { graphStyle: PollGraphStyle };
 

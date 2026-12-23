@@ -271,6 +271,8 @@ describe("mcp category flags", () => {
       "delete",
       "run saved actions",
       "webhook steps",
+      "create, edit, or delete action rules",
+      "turn actions on or off",
       "test redeems",
       "edit the stream title",
       "category",
@@ -280,9 +282,9 @@ describe("mcp category flags", () => {
       "without a confirmation",
     ];
     for (const phrase of named) expect(MCP_ACT_WARNING, phrase).toContain(phrase);
-    // One paragraph, in the plain register it had, and no longer than about twice what it was (207 characters).
+    // One paragraph, in the plain register it had, and no longer than about twice what it was (207 characters, extended for the actions authoring tools).
     expect(MCP_ACT_WARNING).not.toContain("\n");
-    expect(MCP_ACT_WARNING.length).toBeLessThanOrEqual(2 * 207);
+    expect(MCP_ACT_WARNING.length).toBeLessThanOrEqual(500);
     expect(MCP_ACT_WARNING).not.toMatch(/\b(?:shall|hereby|liable|liability|warrant(?:y|s)?)\b/i);
     expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant with the channel.")).toBe(true);
   });

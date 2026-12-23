@@ -872,3 +872,335 @@ describe("confirm clock from presentation", () => {
     expect(started.audit.recent()[0]).toMatchObject({ tool: "chat_send", result: "timed out", confirm: "timed out" });
   });
 });
+
+describe("mcp actions authoring", () => {
+  /** A saved action file screen with the given rules, in the editor shape the desk's state carries. */
+  function screen(rules: Record<string, unknown>[], refused = false) {
+    return { refused, message: refused ? "This actions file was written by a newer Stream Cleric." : "", rules };
+  }
+
+  const hornPath = "C:\\sounds\\horn.wav";
+  const savedHook = "https://hooks.example/saved";
+
+  it("creates a rule after Allow, reusing a saved hook and a saved file, and audits kinds only", async () => {
+    const existing = {
+      id: "raid",
+      name: "Raid",
+      enabled: true,
+      kinds: ["raid"],
+      steps: [{ id: "sound-1", type: "sound", path: hornPath, volume: 70 }],
+    };
+    const state = screen([existing]);
+    const actionsSave = vi.fn(async (rules: unknown) => screen(rules as Record<string, unknown>[]));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({
+        actions: async () => state,
+        actionsSave,
+        bot: async () => ({ commands: [], timers: [], hooks: [{ id: "hook-1", name: "Hook", url: savedHook }] }),
+      }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "actions_save",
+      arguments: {
+        name: "Thank the raid",
+        kinds: ["raid"],
+        steps: [
+          { type: "chat", text: "Thanks {user}" },
+          { type: "webhook", url: savedHook },
+          { type: "sound", path: hornPath },
+        ],
+      },
+    });
+    expect(toolText(response.body)).toContain("\"created\":true");
+    expect(toolText(response.body)).toContain("\"id\":\"thank-the-raid\"");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0]?.[0].sentence)
+      .toBe("Cursor wants to create action \"Thank the raid\" with steps: chat, webhook, sound.");
+    expect(actionsSave).toHaveBeenCalledTimes(1);
+    const saved = actionsSave.mock.calls[0]?.[0] as Record<string, unknown>[];
+    expect(saved).toHaveLength(2);
+    expect(saved[1]).toMatchObject({
+      id: "thank-the-raid",
+      name: "Thank the raid",
+      enabled: true,
+      kinds: ["raid"],
+      cooldownSeconds: "0",
+      userCooldownSeconds: "0",
+    });
+    const row = started.audit.recent()[0];
+    expect(row).toMatchObject({ tool: "actions_save", result: "ok", confirm: "allowed", before: null });
+    expect(row?.after).toMatchObject({ id: "thank-the-raid", steps: ["chat", "webhook", "sound"] });
+    const serialized = JSON.stringify(started.audit.recent());
+    expect(serialized).not.toContain(savedHook);
+    expect(serialized).not.toContain(hornPath);
+  });
+
+  it("refuses a new webhook address before any confirmation", async () => {
+    const actionsSave = vi.fn(async (rules: unknown) => screen(rules as Record<string, unknown>[]));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ actions: async () => screen([]), actionsSave, bot: async () => ({ commands: [], timers: [], hooks: [] }) }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "actions_save",
+      arguments: {
+        name: "New hook",
+        kinds: ["raid"],
+        steps: [{ type: "webhook", url: "https://hooks.example/not-saved" }],
+      },
+    });
+    const text = toolText(response.body);
+    expect(text).toContain("A webhook step can only reuse a web address that is already saved.");
+    expect(text).toContain("cannot introduce new web addresses or files");
+    expect(text).not.toContain("https://hooks.example/not-saved");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(actionsSave).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "actions_save", result: "error", confirm: "none" });
+  });
+
+  it("re-checks the reuse set at dispatch and refuses when it changed while the dialog was open", async () => {
+    let state = screen([{
+      id: "raid",
+      name: "Raid",
+      kinds: ["raid"],
+      steps: [{ id: "hook-1", type: "webhook", url: savedHook }],
+    }]);
+    const actionsSave = vi.fn(async (rules: unknown) => screen(rules as Record<string, unknown>[]));
+    const confirm = vi.fn<McpConfirmer>(async () => {
+      state = screen([]);
+      return "allow";
+    });
+    const started = await start({
+      read: desk({ actions: async () => state, actionsSave, bot: async () => ({ commands: [], timers: [], hooks: [] }) }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "actions_save",
+      arguments: {
+        name: "Copy the hook",
+        kinds: ["raid"],
+        steps: [{ type: "webhook", url: savedHook }],
+      },
+    });
+    expect(toolText(response.body)).toContain("A webhook step can only reuse a web address that is already saved.");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(actionsSave).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "actions_save", result: "error", confirm: "allowed" });
+  });
+
+  it("keeps a rule's own URL and file on edit, and audits the kinds on both sides", async () => {
+    const rule = {
+      id: "raid",
+      name: "Raid",
+      enabled: true,
+      kinds: ["raid"],
+      cooldownSeconds: "0",
+      userCooldownSeconds: "0",
+      minAmount: "",
+      currency: "",
+      steps: [
+        { id: "hook-1", type: "webhook", url: savedHook, method: "POST", body: "" },
+        { id: "sound-1", type: "sound", path: hornPath, volume: 70 },
+      ],
+    };
+    const state = screen([rule]);
+    const actionsSave = vi.fn(async (rules: unknown) => screen(rules as Record<string, unknown>[]));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ actions: async () => state, actionsSave }),
+      confirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "actions_save",
+      arguments: {
+        id: "raid",
+        name: "Raid two",
+        steps: [
+          { type: "webhook", url: savedHook },
+          { type: "sound", path: hornPath },
+        ],
+      },
+    });
+    expect(toolText(response.body)).toContain("\"created\":false");
+    expect(confirm.mock.calls[0]?.[0].sentence)
+      .toBe("Cursor wants to save changes to action \"Raid two\" with steps: webhook, sound.");
+    const saved = actionsSave.mock.calls[0]?.[0] as Record<string, unknown>[];
+    expect(saved[0]).toMatchObject({ id: "raid", name: "Raid two" });
+    const savedSteps = Array.isArray(saved[0]?.steps) ? saved[0].steps as Record<string, unknown>[] : [];
+    expect(savedSteps.map((step) => step.type)).toEqual(["webhook", "sound"]);
+    const row = started.audit.recent()[0];
+    expect(row?.before).toMatchObject({ id: "raid", name: "Raid", steps: ["webhook", "sound"] });
+    expect(row?.after).toMatchObject({ id: "raid", name: "Raid two", steps: ["webhook", "sound"] });
+    const serialized = JSON.stringify(started.audit.recent());
+    expect(serialized).not.toContain(savedHook);
+    expect(serialized).not.toContain(hornPath);
+  });
+
+  it("refuses a new media file and allows an empty alert path", async () => {
+    const actionsSave = vi.fn(async (rules: unknown) => screen(rules as Record<string, unknown>[]));
+    const refusedConfirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({
+      read: desk({ actions: async () => screen([]), actionsSave }),
+      confirm: refusedConfirm,
+    });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const refused = await raw(started.port, started.token, "tools/call", {
+      name: "actions_save",
+      arguments: { name: "New sound", kinds: ["raid"], steps: [{ type: "sound", path: "C:\\sounds\\new.wav" }] },
+    });
+    expect(toolText(refused.body)).toContain("A sound step can only reuse a file that is already saved.");
+    expect(refusedConfirm).not.toHaveBeenCalled();
+    expect(actionsSave).not.toHaveBeenCalled();
+
+    const allowed = await raw(started.port, started.token, "tools/call", {
+      name: "actions_save",
+      arguments: { name: "Text alert", kinds: ["raid"], steps: [{ type: "alert", title: "Thanks", path: "" }] },
+    });
+    expect(toolText(allowed.body)).toContain("\"created\":true");
+    expect(actionsSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a create whose name would collide, an edit of a missing id, and a create past the cap", async () => {
+    const collisionSave = vi.fn(async (rules: unknown) => screen(rules as Record<string, unknown>[]));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const collision = await start({
+      read: desk({
+        actions: async () => screen([{ id: "raid-thanks", name: "Raid thanks", kinds: ["raid"], steps: [{ id: "s", type: "chat", text: "Hi" }] }]),
+        actionsSave: collisionSave,
+      }),
+      confirm,
+    });
+    const collId = collision.store.state().tokens[0]?.id ?? "";
+    await collision.store.setGrants(collId, { botconfig: true });
+    const clash = await raw(collision.port, collision.token, "tools/call", {
+      name: "actions_save",
+      arguments: { name: "Raid thanks", kinds: ["raid"], steps: [{ type: "chat", text: "Hi" }] },
+    });
+    expect(toolText(clash.body)).toBe("A saved action already uses that name. Pass its id to edit that action instead.");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(collisionSave).not.toHaveBeenCalled();
+
+    const missing = await raw(collision.port, collision.token, "tools/call", {
+      name: "actions_save",
+      arguments: { id: "not-there", name: "Nope" },
+    });
+    expect(toolText(missing.body)).toBe("That action is not saved.");
+
+    const capSave = vi.fn(async (rules: unknown) => screen(rules as Record<string, unknown>[]));
+    const full = Array.from({ length: 30 }, (_, index) => ({
+      id: `rule-${index}`,
+      name: `Rule ${index}`,
+      kinds: ["raid"],
+      steps: [{ id: "s", type: "chat", text: "Hi" }],
+    }));
+    const capped = await start({ read: desk({ actions: async () => screen(full), actionsSave: capSave }), confirm });
+    const capId = capped.store.state().tokens[0]?.id ?? "";
+    await capped.store.setGrants(capId, { botconfig: true });
+    const over = await raw(capped.port, capped.token, "tools/call", {
+      name: "actions_save",
+      arguments: { name: "One more", kinds: ["raid"], steps: [{ type: "chat", text: "Hi" }] },
+    });
+    expect(toolText(over.body)).toBe("You can keep up to 30 actions. Delete one before adding another.");
+    expect(capSave).not.toHaveBeenCalled();
+  });
+
+  it("deletes a rule after Allow, names it, and records the row before with no after", async () => {
+    const rule = {
+      id: "raid-thanks",
+      name: "Raid thanks",
+      kinds: ["raid"],
+      steps: [{ id: "chat-1", type: "chat", text: "Thanks {user}" }],
+    };
+    const actionsSave = vi.fn(async (rules: unknown) => screen(rules as Record<string, unknown>[]));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ actions: async () => screen([rule]), actionsSave }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { deletes: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "actions_delete",
+      arguments: { id: "raid-thanks" },
+    });
+    expect(toolText(response.body)).toContain("\"ok\":true");
+    expect(confirm.mock.calls[0]?.[0].sentence)
+      .toBe("Cursor wants to delete action \"Raid thanks\". This cannot be undone.");
+    expect(actionsSave).toHaveBeenCalledWith([]);
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "actions_delete", result: "ok", confirm: "allowed", after: null });
+    expect(started.audit.recent()[0]?.before).toMatchObject({ id: "raid-thanks", steps: ["chat"] });
+  });
+
+  it("refuses a delete of a missing id before the dialog", async () => {
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ actions: async () => screen([]) }), confirm });
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { deletes: true });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "actions_delete",
+      arguments: { id: "not-there" },
+    });
+    expect(toolText(response.body)).toBe("That action is not saved.");
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("turns actions on after Allow and reports the state plainly", async () => {
+    const actionsSetEnabled = vi.fn(async (enabled: boolean) => ({ enabled }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: desk({ actionsSetEnabled }), confirm });
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "actions_set_enabled",
+      arguments: { enabled: true },
+    });
+    expect(toolText(response.body)).toContain("\"enabled\":true");
+    expect(actionsSetEnabled).toHaveBeenCalledWith(true);
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to turn actions on.");
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "actions_set_enabled", result: "ok", confirm: "allowed" });
+    const denied = vi.fn<McpConfirmer>(async () => "deny");
+    const second = await start({ read: desk({ actionsSetEnabled }), confirm: denied });
+    const reply = await raw(second.port, second.token, "tools/call", {
+      name: "actions_set_enabled",
+      arguments: { enabled: false },
+    });
+    expect(toolText(reply.body)).toBe("denied");
+    expect(denied.mock.calls[0]?.[0].sentence).toBe("Cursor wants to turn actions off.");
+    expect(actionsSetEnabled).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops actions with no dialog", async () => {
+    const actionsPanic = vi.fn(async () => ({ enabled: false }));
+    const confirm = vi.fn<McpConfirmer>(async () => "deny");
+    const started = await start({ read: desk({ actionsPanic }), confirm });
+    const response = await raw(started.port, started.token, "tools/call", { name: "actions_panic", arguments: {} });
+    expect(toolText(response.body)).toContain("\"enabled\":false");
+    expect(actionsPanic).toHaveBeenCalledTimes(1);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "actions_panic", result: "ok", confirm: "none" });
+  });
+
+  it("lists each guarded actions tool only after its own grant", async () => {
+    const started = await start();
+    const before = toolNames((await raw(started.port, started.token, "tools/list")).body);
+    expect(before).not.toContain("actions_save");
+    expect(before).not.toContain("actions_delete");
+    expect(before).toEqual(expect.arrayContaining(["actions_panic", "actions_set_enabled"]));
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { botconfig: true });
+    const botconfig = toolNames((await raw(started.port, started.token, "tools/list")).body);
+    expect(botconfig).toContain("actions_save");
+    expect(botconfig).not.toContain("actions_delete");
+    await started.store.setGrants(id, { deletes: true });
+    const both = toolNames((await raw(started.port, started.token, "tools/list")).body);
+    expect(both).toEqual(expect.arrayContaining(["actions_save", "actions_delete"]));
+  });
+});

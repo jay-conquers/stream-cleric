@@ -71,6 +71,10 @@ export interface AssistantDeskDeps {
   deleteReward: (rewardId: string, title: string) => Promise<unknown>;
   deleteCommand: (id: string) => Promise<unknown>;
   deleteTimer: (id: string) => Promise<unknown>;
+  /** The same entries `app:actions-save`, `app:actions-enabled`, and `app:actions-panic` reach. */
+  actionsSave: (rules: unknown) => Promise<unknown>;
+  actionsSetEnabled: (enabled: boolean) => Promise<unknown>;
+  actionsPanic: () => Promise<unknown>;
   messageTarget: (messageId: string) => string;
   settings: () => Settings;
   auth: () => AuthState;
@@ -150,6 +154,9 @@ export class AssistantDesk {
       },
       commandDelete: (id) => this.deps.deleteCommand(id),
       timerDelete: (id) => this.deps.deleteTimer(id),
+      actionsSave: (rules) => this.deps.actionsSave(rules),
+      actionsSetEnabled: (enabled) => this.deps.actionsSetEnabled(enabled),
+      actionsPanic: () => this.deps.actionsPanic(),
       pollsStart: (draft) => this.deps.pollsStart(draft),
       pollsEnd: () => this.deps.pollsEnd(),
       pollsCancel: () => this.deps.pollsCancel(),

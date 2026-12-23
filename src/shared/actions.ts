@@ -17,8 +17,8 @@ import { sanitizeEventText, STREAM_EVENT_KINDS, type StreamEvent, type StreamEve
 export const ACTIONS_VERSION = 1;
 export const ACTIONS_NEWER_MESSAGE = `This actions file was written by a newer ${brand.displayName}.`;
 
-const RULE_CAP = 30;
-const STEP_CAP = 5;
+export const RULE_CAP = 30;
+export const STEP_CAP = 5;
 const NAME_MAX = 80;
 const TEMPLATE_MAX = 450;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -28,9 +28,9 @@ const STEP_LIMIT_MAX = 120;
 const CHAT_LIMIT_MAX = 20;
 const QUEUE_CAP_MAX = 100;
 
-const CHAT_PLATFORMS = ["twitch", "youtube", "kick"] as const;
-const PLATFORMS = ["twitch", "youtube", "kick", "rumble", "donation"] as const;
-const PROVIDERS = ["kofi", "fourthwall", "streamelements", "streamlabs"] as const;
+export const CHAT_PLATFORMS = ["twitch", "youtube", "kick"] as const;
+export const PLATFORMS = ["twitch", "youtube", "kick", "rumble", "donation"] as const;
+export const PROVIDERS = ["kofi", "fourthwall", "streamelements", "streamlabs"] as const;
 const PLACEHOLDERS = ["user", "login", "amount", "currency", "text", "count", "platform", "kind"] as const;
 export const ACTION_WEBHOOK_METHODS = ["GET", "POST", "PUT", "PATCH"] as const;
 export type ActionWebhookMethod = (typeof ACTION_WEBHOOK_METHODS)[number];
@@ -566,7 +566,7 @@ function arrayOf(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string");
 }
 
-function slug(value: string): string {
+export function slug(value: string): string {
   const text = sanitizeEventText(value, NAME_MAX).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
   return text.slice(0, NAME_MAX);
 }

@@ -42,6 +42,7 @@ import {
   type ReadToolName,
 } from "../shared/mcp-tools";
 import { defaultMcpGrants, defaultMcpOptOut, MCP_BODY_MAX, MCP_INSTRUCTIONS, type McpGrants, type McpOptOut, type McpTokenRecord } from "../shared/mcp";
+import { emptyRule, emptyStep, RULE_CAP, slug } from "../shared/actions-form";
 import {
   confirmationSkipped,
   confirmSentence,
@@ -54,6 +55,8 @@ import {
   toolClass,
   toolGranted,
   visibleToolNames,
+  type McpActionSaveCall,
+  type McpActionStep,
   type McpAskReplyCall,
   type McpCall,
   type McpConfirmDetail,
@@ -147,6 +150,12 @@ export interface McpReadDesk {
   redeemDelete?(rewardId: string): Promise<unknown>;
   commandDelete?(id: string): Promise<unknown>;
   timerDelete?(id: string): Promise<unknown>;
+  /** Save the whole editor-shaped rules array through the desk's own save entry. */
+  actionsSave?(rules: unknown): Promise<unknown>;
+  /** Turn saved actions on or off through the same entry `app:actions-enabled` reaches. */
+  actionsSetEnabled?(enabled: boolean): Promise<unknown>;
+  /** Stop actions and turn them off, through the same entry `app:actions-panic` reaches. */
+  actionsPanic?(): Promise<unknown>;
   /** Start a poll through the same service entry `app:polls-start` reaches. */
   pollsStart?(draft: PollDraft): Promise<unknown>;
   pollsEnd?(): Promise<unknown>;
@@ -213,6 +222,10 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   redeem_delete: "Delete a channel redeem.",
   command_delete: "Delete a saved bot command.",
   timer_delete: "Delete a saved bot timer.",
+  actions_save: "Create or edit a saved action rule. A webhook address or media file can only reuse one already saved; this cannot introduce new web addresses or files.",
+  actions_set_enabled: "Turn saved actions on or off. Confirmed in the app unless this token opts out.",
+  actions_panic: "Stop saved actions and turn them off. It only stops things, so it needs no confirmation.",
+  actions_delete: "Delete a saved action rule. This cannot be undone.",
   polls_start: "Start a chat poll with a question, two to eight options, and a duration. Viewers vote with !a, !b, and so on.",
   polls_end: "End the running poll, close voting, and show the winner.",
   polls_cancel: "Cancel the running poll without announcing a winner.",
@@ -620,6 +633,14 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     await ctx.audit?.record(writeRecord(ctx, call, unknownVoice, { result: "error", confirm: "none" }));
     return fail(unknownVoice);
   }
+  // An actions call is checked against the saved state before the dialog is
+  // shown: the rule exists, the id would not collide, the cap has room, and
+  // the D3 reuse gate passes. The same check runs again at dispatch.
+  const actionRefusal = await actionPreflight(desk, call);
+  if (actionRefusal) {
+    await ctx.audit?.record(writeRecord(ctx, call, actionRefusal, { result: "error", confirm: "none" }));
+    return fail(actionRefusal);
+  }
   const kind = toolClass(call.tool);
   let held = false;
   if (kind === "guarded") {
@@ -688,7 +709,9 @@ async function grantRefusal(ctx: McpRequestContext, call: McpCall, confirm: McpA
 
 /**
  * A write record. The accepted call is always kept, with the session id, and
- * the detail fields are added only when this record has them.
+ * the detail fields are added only when this record has them. An actions_save
+ * call keeps its steps' kinds and ids but not the web address or media file
+ * they name: the audit never carries a URL or a path for this tool.
  */
 function writeRecord(
   ctx: McpRequestContext,
@@ -697,7 +720,20 @@ function writeRecord(
   outcome: { result: McpAuditRecord["result"]; confirm: McpAuditConfirm },
   detail: McpAuditDetail = {},
 ): McpAuditRecord {
-  return { label: ctx.token.label, tool: call.tool, summary, result: outcome.result, confirm: outcome.confirm, session: ctx.session, args: call, ...detail };
+  return { label: ctx.token.label, tool: call.tool, summary, result: outcome.result, confirm: outcome.confirm, session: ctx.session, args: auditCall(call), ...detail };
+}
+
+/** The call as the audit keeps it: an actions_save step's URL or path is blanked, and nothing else changes. */
+function auditCall(call: McpCall): McpCall {
+  if (call.tool !== "actions_save" || !call.steps) return call;
+  return {
+    ...call,
+    steps: call.steps.map((step) => {
+      if (step.type === "webhook") return { ...step, url: "" };
+      if (step.type === "sound" || step.type === "alert") return { ...step, path: "" };
+      return step;
+    }),
+  };
 }
 
 /** `before` and `after` for a call that changes state. A fire-and-forget tool records neither field. */
@@ -735,6 +771,18 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall): Promise<McpConfi
       case "action_trigger": {
         const row = redactActions(await desk.actions()).find((item) => item.id === call.ruleId);
         return row ? { name: row.name, steps: row.steps.length > 0 ? row.steps : row.kinds } : {};
+      }
+      case "actions_save": {
+        const prepared = await prepareActionSave(desk, call);
+        if (!prepared.ok) return { name: call.name, steps: call.steps?.map((step) => step.type) };
+        const name = typeof prepared.rule.name === "string" ? prepared.rule.name : call.name;
+        return { name, steps: actionStepKinds(prepared.rule) };
+      }
+      case "actions_delete": {
+        const read = await readActionRules(desk);
+        if (!read.ok) return {};
+        const row = redactActions({ rules: read.rules }).find((item) => item.id === call.id);
+        return row ? { name: row.name } : {};
       }
       case "redeem_test":
       case "redeem_delete": {
@@ -815,6 +863,11 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
         return { showingId: redactLayouts(await desk.layouts()).showingId };
       case "polls_graph_style":
         return { graphStyle: redactPolls(await desk.polls()).graphStyle };
+      case "actions_save":
+      case "actions_delete": {
+        const row = redactActions(await desk.actions()).find((item) => item.id === call.id);
+        return row ?? null;
+      }
       default:
         return undefined;
     }
@@ -856,6 +909,244 @@ async function chatLine(desk: McpReadDesk, messageId: string): Promise<McpChatLi
 }
 
 /**
+ * The saved rules the desk screen carries, as editor-shaped records. The desk
+ * refuses a newer or blocked file with `refused`; that refusal is passed on
+ * rather than written over.
+ */
+async function readActionRules(desk: McpReadDesk): Promise<{ ok: true; rules: Record<string, unknown>[] } | { ok: false; message: string }> {
+  let state: unknown;
+  try {
+    state = await desk.actions();
+  } catch {
+    return { ok: false, message: "The saved actions could not be read." };
+  }
+  const row = jsonObject(state);
+  if (!row) return { ok: false, message: "The saved actions could not be read." };
+  if (row.refused === true || row.status === "refused") {
+    return { ok: false, message: typeof row.message === "string" && row.message ? row.message : "The saved actions cannot be changed." };
+  }
+  const config = jsonObject(row.config);
+  const list = Array.isArray(row.rules) ? row.rules : Array.isArray(config?.rules) ? config.rules : [];
+  return {
+    ok: true,
+    rules: list.flatMap((item) => {
+      const rule = jsonObject(item);
+      return rule ? [rule] : [];
+    }),
+  };
+}
+
+function actionStepsOf(rule: Record<string, unknown>): Record<string, unknown>[] {
+  return Array.isArray(rule.steps)
+    ? rule.steps.flatMap((item) => {
+        const step = jsonObject(item);
+        return step ? [step] : [];
+      })
+    : [];
+}
+
+/** The step kinds a confirm sentence names, in saved order. */
+function actionStepKinds(rule: Record<string, unknown>): string[] {
+  return actionStepsOf(rule).map((step) => (typeof step.type === "string" ? step.type : "")).filter(Boolean);
+}
+
+/**
+ * The D3 sets, computed from the saved state before this call's rules are
+ * written: every webhook address in a saved rule plus every saved bot hook,
+ * and every media file a saved sound or alert step names.
+ */
+async function savedWebhookUrls(desk: McpReadDesk, rules: readonly Record<string, unknown>[]): Promise<Set<string>> {
+  const urls = new Set<string>();
+  for (const rule of rules) {
+    for (const step of actionStepsOf(rule)) {
+      if (step.type === "webhook" && typeof step.url === "string" && step.url.trim()) urls.add(step.url.trim());
+    }
+  }
+  try {
+    const bot = jsonObject(await desk.bot());
+    const hooks = Array.isArray(bot?.hooks) ? bot.hooks : [];
+    for (const item of hooks) {
+      const hook = jsonObject(item);
+      const url = typeof hook?.url === "string" ? hook.url.trim() : "";
+      if (url) urls.add(url);
+    }
+  } catch {
+    // A bot read that fails leaves the set narrower, never wider.
+  }
+  return urls;
+}
+
+function savedMediaPaths(rules: readonly Record<string, unknown>[]): Set<string> {
+  const paths = new Set<string>();
+  for (const rule of rules) {
+    for (const step of actionStepsOf(rule)) {
+      if (step.type !== "sound" && step.type !== "alert") continue;
+      const path = typeof step.path === "string" ? step.path.trim() : "";
+      if (path) paths.add(path);
+    }
+  }
+  return paths;
+}
+
+/**
+ * The server-side plan for one actions_save call: create versus edit, the rule
+ * it would save, and the whole rules array the desk's save entry takes. It is
+ * pure against the state it reads, and runs both before the dialog and again
+ * at dispatch.
+ */
+async function prepareActionSave(
+  desk: McpReadDesk,
+  call: McpActionSaveCall,
+): Promise<{ ok: true; rules: Record<string, unknown>[]; rule: Record<string, unknown>; created: boolean } | { ok: false; message: string }> {
+  const read = await readActionRules(desk);
+  if (!read.ok) return read;
+  const rules = read.rules;
+  const urls = await savedWebhookUrls(desk, rules);
+  const paths = savedMediaPaths(rules);
+  if (call.id !== undefined) {
+    const index = rules.findIndex((rule) => rule.id === call.id);
+    if (index < 0) return { ok: false, message: "That action is not saved." };
+    const merged = mergeActionRule(rules[index] ?? {}, call);
+    const problem = actionRuleProblem(merged) ?? actionReuseProblem(merged, urls, paths);
+    if (problem) return { ok: false, message: problem };
+    const next = rules.slice();
+    next[index] = merged;
+    return { ok: true, rules: next, rule: merged, created: false };
+  }
+  if (rules.length >= RULE_CAP) return { ok: false, message: `You can keep up to ${RULE_CAP} actions. Delete one before adding another.` };
+  const id = slug(call.name ?? "");
+  if (!id) return { ok: false, message: "Every action needs a name." };
+  if (rules.some((rule) => rule.id === id)) {
+    return { ok: false, message: "A saved action already uses that name. Pass its id to edit that action instead." };
+  }
+  const created = createActionRule(id, call);
+  const problem = actionRuleProblem(created) ?? actionReuseProblem(created, urls, paths);
+  if (problem) return { ok: false, message: problem };
+  return { ok: true, rules: [...rules, created], rule: created, created: true };
+}
+
+/** Apply only the fields the call provided to an existing editor-shaped rule. */
+function mergeActionRule(current: Record<string, unknown>, call: McpActionSaveCall): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...current };
+  if (call.name !== undefined) merged.name = call.name;
+  if (call.kinds !== undefined) merged.kinds = [...call.kinds];
+  if (call.platforms !== undefined) merged.platforms = [...call.platforms];
+  if (call.providers !== undefined) merged.providers = [...call.providers];
+  if (call.command !== undefined) merged.command = call.command;
+  if (call.rewardTitle !== undefined) merged.rewardTitle = call.rewardTitle;
+  if (call.allowTest !== undefined) merged.allowTest = call.allowTest;
+  if (call.enabled !== undefined) merged.enabled = call.enabled;
+  if (call.cooldownMs !== undefined) merged.cooldownSeconds = String(call.cooldownMs / 1000);
+  if (call.userCooldownMs !== undefined) merged.userCooldownSeconds = String(call.userCooldownMs / 1000);
+  if (call.minMinor !== undefined) {
+    merged.minAmount = call.minMinor === null ? "" : String(call.minMinor);
+    merged.currency = call.minMinor === null ? "" : call.currency ?? "";
+  }
+  if (call.steps !== undefined) merged.steps = editorStepsFromCall(call.steps);
+  return merged;
+}
+
+/** A brand-new editor-shaped rule with the defaults the loader applies, except enabled defaults on. */
+function createActionRule(id: string, call: McpActionSaveCall): Record<string, unknown> {
+  return {
+    ...emptyRule(),
+    id,
+    name: call.name ?? id,
+    enabled: call.enabled ?? true,
+    kinds: call.kinds ? [...call.kinds] : [],
+    platforms: call.platforms ? [...call.platforms] : [],
+    providers: call.providers ? [...call.providers] : [],
+    command: call.command ?? "",
+    rewardTitle: call.rewardTitle ?? "",
+    minAmount: call.minMinor !== undefined && call.minMinor !== null ? String(call.minMinor) : "",
+    currency: call.minMinor !== undefined && call.minMinor !== null ? call.currency ?? "" : "",
+    cooldownSeconds: String((call.cooldownMs ?? 0) / 1000),
+    userCooldownSeconds: String((call.userCooldownMs ?? 0) / 1000),
+    allowTest: call.allowTest ?? false,
+    steps: editorStepsFromCall(call.steps ?? []),
+  };
+}
+
+/** The desk's editor step shape, built from the planner's lean step. */
+function editorStepsFromCall(steps: readonly McpActionStep[]): Record<string, unknown>[] {
+  return steps.map((step) => {
+    const base = emptyStep(step.type);
+    base.id = step.id;
+    if (step.type === "chat") {
+      base.text = step.text;
+      base.platforms = [...step.platforms];
+    } else if (step.type === "sound") {
+      base.path = step.path;
+      base.volume = volumePercent(step.volume);
+    } else if (step.type === "alert") {
+      // The app's editor requires a title; an empty one is the plain "Alert"
+      // the overlay itself falls back to.
+      base.title = step.title.trim() || "Alert";
+      base.seconds = String(Math.min(30, Math.max(1, Math.round(step.durationMs / 1000))));
+      base.path = step.path;
+      base.volume = volumePercent(step.volume);
+    } else if (step.type === "webhook") {
+      base.url = step.url;
+      base.method = step.method;
+      base.body = step.body;
+    } else {
+      base.text = step.text;
+    }
+    return base as unknown as Record<string, unknown>;
+  });
+}
+
+/** The editor's 0–100 volume. A null volume means the app's default, which the editor shows as 70. */
+function volumePercent(volume: number | null): number {
+  if (volume === null) return 70;
+  return Math.min(100, Math.max(0, Math.round(volume * 100)));
+}
+
+/** The shape the desk's own save entry requires: a name, at least one event, and at least one step. */
+function actionRuleProblem(rule: Record<string, unknown>): string | null {
+  if (!Array.isArray(rule.kinds) || rule.kinds.length === 0) return "Choose at least one event that runs this action.";
+  if (!Array.isArray(rule.steps) || rule.steps.length === 0) return "An action needs at least one step.";
+  return null;
+}
+
+/**
+ * The D3 reuse gate. Every webhook step must name a web address already in the
+ * pre-save set, and every non-empty sound or alert path a file already there.
+ * The messages never echo the refused value.
+ */
+function actionReuseProblem(rule: Record<string, unknown>, urls: ReadonlySet<string>, paths: ReadonlySet<string>): string | null {
+  for (const step of actionStepsOf(rule)) {
+    const type = typeof step.type === "string" ? step.type : "";
+    if (type === "webhook") {
+      const url = typeof step.url === "string" ? step.url.trim() : "";
+      if (!url || urls.has(url)) continue;
+      return "A webhook step can only reuse a web address that is already saved. This assistant cannot introduce new web addresses or files.";
+    }
+    if (type === "sound" || type === "alert") {
+      const path = typeof step.path === "string" ? step.path.trim() : "";
+      if (!path || paths.has(path)) continue;
+      const kind = type === "sound" ? "A sound step" : "An alert step";
+      return `${kind} can only reuse a file that is already saved. This assistant cannot introduce new web addresses or files.`;
+    }
+  }
+  return null;
+}
+
+/** The state-dependent refusal for an actions call, before its dialog and again at dispatch. */
+async function actionPreflight(desk: McpReadDesk, call: McpCall): Promise<string | null> {
+  if (call.tool === "actions_save") {
+    const prepared = await prepareActionSave(desk, call);
+    return prepared.ok ? null : prepared.message;
+  }
+  if (call.tool === "actions_delete") {
+    const read = await readActionRules(desk);
+    if (!read.ok) return read.message;
+    return read.rules.some((rule) => rule.id === call.id) ? null : "That action is not saved.";
+  }
+  return null;
+}
+
+/**
  * What the call left behind once it ran. undefined when the call threw
  * (the desk did not say what happened) or for a fire-and-forget tool.
  */
@@ -880,6 +1171,12 @@ function resultingState(call: McpCall, value: unknown): McpAuditAfter | null | u
       return { showingId: showingLayoutId(value) || call.layoutId };
     case "polls_graph_style":
       return { graphStyle: redactPolls(value).graphStyle };
+    case "actions_save": {
+      const id = call.id ?? slug(call.name ?? "");
+      return redactActions(value).find((row) => row.id === id) ?? null;
+    }
+    case "actions_delete":
+      return null;
     default:
       return undefined;
   }
@@ -935,6 +1232,23 @@ async function dispatch(desk: McpReadDesk, call: McpCall): Promise<unknown> {
       return must(desk.commandDelete, "That command is not saved.")(call.id);
     case "timer_delete":
       return must(desk.timerDelete, "That timer is not saved.")(call.id);
+    case "actions_save": {
+      // Re-read the saved state at dispatch: the sets the reuse gate checks
+      // against may have changed while the dialog was open.
+      const prepared = await prepareActionSave(desk, call);
+      if (!prepared.ok) throw new Error(prepared.message);
+      return must(desk.actionsSave, "The saved actions cannot be changed.")(prepared.rules);
+    }
+    case "actions_delete": {
+      const read = await readActionRules(desk);
+      if (!read.ok) throw new Error(read.message);
+      if (!read.rules.some((rule) => rule.id === call.id)) throw new Error("That action is not saved.");
+      return must(desk.actionsSave, "The saved actions cannot be changed.")(read.rules.filter((rule) => rule.id !== call.id));
+    }
+    case "actions_set_enabled":
+      return must(desk.actionsSetEnabled, "Actions are still starting.")(call.enabled);
+    case "actions_panic":
+      return must(desk.actionsPanic, "Actions are still starting.")();
     case "polls_start":
       return must(desk.pollsStart, "The poll could not start.")(call.draft);
     case "polls_end":
@@ -988,6 +1302,11 @@ function publicResult(call: McpCall, value: unknown): unknown {
   if (call.tool === "polls_graph_style") {
     return { ok: true, graphStyle: redactPolls(value).graphStyle };
   }
+  if (call.tool === "actions_save") {
+    return { ok: true, id: call.id ?? slug(call.name ?? ""), created: call.id === undefined };
+  }
+  if (call.tool === "actions_set_enabled") return { ok: true, enabled: call.enabled };
+  if (call.tool === "actions_panic") return { ok: true, enabled: false };
   return { ok: true };
 }
 
