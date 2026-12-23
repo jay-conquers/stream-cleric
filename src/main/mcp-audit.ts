@@ -2,7 +2,7 @@ import path from "node:path";
 import { scrubPublicText } from "../shared/event-frame";
 import { isAuditedReadTool, type McpAuditAfter, type McpAuditBefore } from "../shared/mcp-tools";
 import type { McpAuditView } from "../shared/mcp";
-import { MCP_AUDIT_CAP, MCP_AUDIT_ERROR_MAX, type McpCall } from "../shared/mcp-policy";
+import { MCP_AUDIT_CAP, MCP_AUDIT_ERROR_MAX, type McpAskReplyCall, type McpCall } from "../shared/mcp-policy";
 import { jsonObject } from "../shared/record";
 import { redactError } from "../shared/redact";
 import { sanitizeEventText } from "../shared/stream-event";
@@ -21,7 +21,8 @@ const PLAIN_ARRAY_MAX = 64;
 /**
  * At most MCP_AUDIT_CAP entries, in the config dir, mode 0600. Writes are
  * recorded, and so is each read of what people typed. When the ring is over
- * the cap, one of those read entries goes before any write record does.
+ * the cap, the entries that matter least go before any write record does: an
+ * audited read, then a call that came to nothing.
  * An entry written before a field existed loads without it. The secret and
  * the digest are not fields on an entry, and an argument that validation
  * refused never reaches this file.
@@ -86,22 +87,52 @@ function readEntries(input: unknown): McpAuditEntry[] {
 
 /**
  * The ring's trim rule, on entries oldest first: at most MCP_AUDIT_CAP stay.
- * An audited read (AUDITED_READ_TOOL_NAMES) goes before any write record, and
- * the oldest read goes first, until the ring is at the cap or no read is left.
- * Only then does the oldest entry go, as it always did. The cap still bounds
- * the total, so reads alone trim at MCP_AUDIT_CAP. A new entry and a stored
- * file go through this one rule.
+ * When the ring is over the cap, the lowest class goes before any other, and
+ * the oldest of that class goes first, until the ring is at the cap or none
+ * of that class is left. The classes, lowest first: an audited read
+ * (AUDITED_READ_TOOL_NAMES), then a call that came to nothing, and then every
+ * other entry, the oldest ones as it always did. So a flood of chat polling or
+ * of refused calls cannot push out the write history the log exists to keep.
+ * The cap still bounds the total, so one class alone trims at MCP_AUDIT_CAP. A
+ * new entry and a stored file go through this one rule.
  */
 function trimRing(entries: McpAuditEntry[]): McpAuditEntry[] {
   const over = entries.length - MCP_AUDIT_CAP;
   if (over <= 0) return entries;
-  const reads = entries.filter((entry) => isAuditedReadTool(entry.tool));
-  // The oldest reads go first: as many as it takes to reach the cap, and never more than there are.
-  const readsOut = Math.min(over, reads.length);
-  const readsKept = new Set(reads.slice(readsOut));
-  const kept = entries.filter((entry) => !isAuditedReadTool(entry.tool) || readsKept.has(entry));
-  // If the ring is still over, every read has gone, so the oldest entries go now, and those are all write records.
-  return kept.slice(over - readsOut);
+  const out = new Set<number>();
+  for (const rank of [0, 1, 2] as const) {
+    // Each class gives as many as it takes to reach the cap, oldest first, and never more than it has.
+    for (let index = 0; index < entries.length && out.size < over; index += 1) {
+      if (evictionRank(entries[index]) === rank) out.add(index);
+    }
+  }
+  return entries.filter((_, index) => !out.has(index));
+}
+
+/**
+ * An entry's place in the order the ring gives entries up: 0 goes first, 2
+ * last. A read of what people typed goes first, by its tool name alone. Then
+ * goes a call that came to nothing: a plan refusal or a rate limit, which
+ * keeps no call because none was ever planned, and an answer to a question
+ * nobody was waiting for. Everything else is a write record and stays: what
+ * ran, what was confirmed or denied, and what failed once it was under way.
+ *
+ * A refusal is known by its shape, so the file needs no field to mark it: a
+ * record with no call (no `args`) that failed with no dialog (`result` error,
+ * `confirm` none). The shape is read only on a record that carries a session
+ * id, which every record has had since those fields existed. A row from before
+ * then has no call either way, so it could be a write that failed at the desk,
+ * and such a row stays an ordinary entry.
+ */
+function evictionRank(entry: McpAuditEntry): 0 | 1 | 2 {
+  if (isAuditedReadTool(entry.tool)) return 0;
+  if (cameToNothing(entry)) return 1;
+  return 2;
+}
+
+function cameToNothing(entry: McpAuditEntry): boolean {
+  if (entry.tool === "ask_reply") return entry.result === "error";
+  return entry.session !== undefined && entry.args === undefined && entry.result === "error" && entry.confirm === "none";
 }
 
 /** One stored row. A row missing a list field is dropped; a detail field that is malformed is only left out. */
@@ -138,7 +169,7 @@ function detail(row: DetailSource): McpAuditDetail {
   if (session) out.session = session;
   if (typeof row.error === "string") out.error = scrubPublicText(redactError(row.error), MCP_AUDIT_ERROR_MAX);
   const args = plain(row.args, 0);
-  if (isRecord(args) && args.tool === row.tool) out.args = args as McpCall;
+  if (isRecord(args) && args.tool === row.tool) out.args = args as McpCall | McpAskReplyCall;
   // A state is an object, an array of rows, or null: never a bare string or number.
   const before = plain(row.before, 0);
   if (before === null || isRecord(before) || Array.isArray(before)) out.before = before as McpAuditBefore;

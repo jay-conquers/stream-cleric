@@ -463,11 +463,12 @@ describe("ask card scrub", () => {
       expect(text, where).not.toMatch(/[A-Za-z]:\\/);
     }
     // The name stops at the 80 characters a confirm sentence gives a chat name; the question at the most Ask accepts.
-    expect([...card.displayName].length, where).toBeLessThanOrEqual(80);
-    expect([...card.displayName].length, where).toBeGreaterThan(60);
+    // Every character of this card is one code unit, so its length is its count of characters.
+    expect(card.displayName.length, where).toBeLessThanOrEqual(80);
+    expect(card.displayName.length, where).toBeGreaterThan(60);
     expect(card.displayName, where).toMatch(/^Ada/);
-    expect([...card.question].length, where).toBeLessThanOrEqual(ASK_QUESTION_CHARS_MAX);
-    expect([...card.question].length, where).toBeGreaterThan(ASK_QUESTION_CHARS_MAX - 10);
+    expect(card.question.length, where).toBeLessThanOrEqual(ASK_QUESTION_CHARS_MAX);
+    expect(card.question.length, where).toBeGreaterThan(ASK_QUESTION_CHARS_MAX - 10);
     expect(card.question, where).toContain("What is 2+2?");
     expect(card.platform, where).toBe("twitch");
     expect(card.persona, where).toBe("Jeeves");

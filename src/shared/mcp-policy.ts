@@ -82,6 +82,17 @@ export type McpCall =
   | { tool: "command_delete"; id: string }
   | { tool: "timer_delete"; id: string };
 
+/**
+ * An Ask reply as ask_reply validated it: the question answered and the text
+ * that answers it. A reply is not planned here and is never confirmed; the
+ * audit keeps it the way it keeps a write's call.
+ */
+export interface McpAskReplyCall {
+  tool: "ask_reply";
+  questionId: string;
+  text: string;
+}
+
 export function toolClass(name: string): McpToolClass | "ask" | "refused" | null {
   if (REFUSED_NAMES.has(name.toLowerCase()) || name === "SetCurrentProgramScene") return "refused";
   if ((READ_TOOL_NAMES as readonly string[]).includes(name)) return "read";
@@ -174,8 +185,16 @@ export interface McpConfirmDetail {
   snippet?: string;
 }
 
+/**
+ * The assistant a confirm sentence names: the token's label, scrubbed, or a
+ * plain stand-in when the label scrubs to nothing.
+ */
+export function namedAssistant(label: string): string {
+  return scrubPublicText(label, 80) || "This assistant";
+}
+
 export function confirmSentence(label: string, call: McpCall, target = "", detail?: McpConfirmDetail): string {
-  const who = scrubPublicText(label, 80) || "This assistant";
+  const who = namedAssistant(label);
   const messageId = "messageId" in call ? call.messageId : "";
   const person = target.startsWith("@") ? target : target ? target : `the author of message ${messageId}`;
   const snippet = scrubPublicText(detail?.snippet ?? "", MCP_CHAT_SUMMARY);

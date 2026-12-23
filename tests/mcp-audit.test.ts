@@ -7,6 +7,7 @@ import { expectPrivateMode } from "./expect-mode";
 import { tempDir } from "./helpers/tmp";
 import { Logger } from "../src/shared/logger";
 import { McpAudit, type McpAuditRecord } from "../src/main/mcp-audit";
+import { AskBoard } from "../src/main/ask-board";
 import { McpService } from "../src/main/mcp-service";
 import { registerMcpIpc } from "../src/main/ipc/mcp";
 import type { WindowIpc } from "../src/main/ipc/types";
@@ -15,7 +16,7 @@ import { digestSecret, McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
 import { filterMcpAudit, type McpAuditView } from "../src/shared/mcp";
 import { setDurablePerformer } from "../src/shared/durable-write";
-import { MCP_AUDIT_CAP, MCP_AUDIT_ERROR_MAX } from "../src/shared/mcp-policy";
+import { MCP_AUDIT_CAP, MCP_AUDIT_ERROR_MAX, MCP_RATE_LIMITS } from "../src/shared/mcp-policy";
 import { AUDITED_READ_TOOL_NAMES, READ_TOOL_NAMES, isAuditedReadTool } from "../src/shared/mcp-tools";
 
 const servers: OverlayServer[] = [];
@@ -68,6 +69,66 @@ function writeAuditFile(dir: string, entries: unknown[]): string {
   const file = path.join(dir, "mcp-audit.json");
   fs.writeFileSync(file, JSON.stringify({ version: 1, entries }), { mode: 0o600 });
   return file;
+}
+
+/**
+ * A write record as the audit writes one now: the call it validated is kept
+ * with it, under the token's session id. `kind` picks the outcome, so a ring
+ * can hold successful writes, ones confirmed or skipped, ones denied after a
+ * dialog, ones that timed out, and ones that failed at the desk after they ran.
+ */
+function keptWrite(n: number, kind: "ok" | "skipped" | "denied" | "timed out" | "failed" = "ok"): McpAuditRecord {
+  const outcome = {
+    ok: { result: "ok", confirm: "allowed" },
+    skipped: { result: "ok", confirm: "skipped" },
+    denied: { result: "denied", confirm: "denied" },
+    "timed out": { result: "timed out", confirm: "timed out" },
+    failed: { result: "error", confirm: "none" },
+  }[kind] as { result: McpAuditRecord["result"]; confirm: McpAuditRecord["confirm"] };
+  return {
+    at: n + 1,
+    label: "Cursor",
+    tool: "chat_send",
+    summary: `write ${n}`,
+    ...outcome,
+    session: "run-1",
+    args: { tool: "chat_send", text: `hello ${n}`, platforms: ["twitch"] },
+    ...(kind === "failed" ? { error: `desk said no ${n}` } : {}),
+  };
+}
+
+/** The kinds of write a ring must keep, whatever the order they arrive in. */
+const KEPT_KINDS = ["ok", "skipped", "denied", "timed out", "failed"] as const;
+
+/**
+ * A call that came to nothing, numbered the same way, alternating a plan
+ * refusal and a rate limit. No call was planned, so the record keeps none of
+ * it; it carries the session id every record has had since that field existed.
+ */
+function refusalRecord(n: number): McpAuditRecord {
+  return {
+    at: n + 1,
+    label: "Cursor",
+    tool: "chat_send",
+    summary: n % 2 === 0 ? "That call is refused." : "rate limit",
+    result: "error",
+    confirm: "none",
+    session: "run-1",
+  };
+}
+
+/** A reply to a question nobody was waiting for. The reply is kept with it, but nothing came of it. */
+function unwaitedReply(n: number): McpAuditRecord {
+  return {
+    at: n + 1,
+    label: "Cursor",
+    tool: "ask_reply",
+    summary: n % 2 === 0 ? "That question is closed." : "That question has already been answered.",
+    result: "error",
+    confirm: "none",
+    session: "run-1",
+    args: { tool: "ask_reply", questionId: `old-${n}`, text: `too late ${n}` },
+  };
 }
 
 describe("mcp audit ring", () => {
@@ -234,6 +295,144 @@ describe("mcp audit ring when reads flood it", () => {
   });
 });
 
+describe("mcp audit ring when refusals flood it", () => {
+  beforeEach(() => {
+    setDurablePerformer(async () => undefined);
+  });
+
+  /** The summaries of the kept-write records still in a ring, oldest first. */
+  function keptWrites(audit: McpAudit): string[] {
+    return audit.recent().filter((entry) => entry.summary.startsWith("write ")).map((entry) => entry.summary).reverse();
+  }
+
+  it("keeps every write record through a flood of plan refusals and rate limits past the cap", async () => {
+    const audit = new McpAudit(tempDir("cleric-mcp-audit-refusal-flood-"));
+    const writes = 400;
+    const refusals = MCP_AUDIT_CAP + 200;
+    for (let n = 0; n < writes; n += 1) await audit.record(keptWrite(n, KEPT_KINDS[n % KEPT_KINDS.length]));
+
+    for (let n = 0; n < refusals; n += 1) {
+      await audit.record(refusalRecord(n));
+      // Never past the cap, and never held below it while there are entries to show.
+      expect(audit.recent().length).toBe(Math.min(writes + n + 1, MCP_AUDIT_CAP));
+    }
+
+    const kept = audit.recent();
+    expect(kept).toHaveLength(MCP_AUDIT_CAP);
+    // Every kind of write record is still there, oldest first, in its original order: what ran, what a dialog allowed or skipped, what was denied, what timed out, and what failed at the desk.
+    expect(keptWrites(audit)).toEqual(words("write", 0, writes));
+    // The refusals fill the room the writes leave: the newest 600 of them.
+    const roomForRefusals = MCP_AUDIT_CAP - writes;
+    expect(kept.filter((entry) => entry.summary === "That call is refused." || entry.summary === "rate limit").length).toBe(roomForRefusals);
+    expect(kept[0]?.summary).toBe(refusalRecord(refusals - 1).summary);
+    // Nothing about a kept write changed on the way through the trim.
+    expect(kept.at(-1)).toEqual(expect.objectContaining({ summary: "write 0", result: "ok", confirm: "allowed", session: "run-1", args: { tool: "chat_send", text: "hello 0", platforms: ["twitch"] } }));
+  });
+
+  it("keeps a landed reply too, and lets a reply nobody was waiting for go before it", async () => {
+    const audit = new McpAudit(tempDir("cleric-mcp-audit-reply-flood-"));
+    const landed: McpAuditRecord = {
+      at: 1,
+      label: "Cursor",
+      tool: "ask_reply",
+      summary: 'Cursor answered an Ask question: "Four".',
+      result: "ok",
+      confirm: "none",
+      session: "run-1",
+      args: { tool: "ask_reply", questionId: "q-1", text: "Four" },
+    };
+    await audit.record(landed);
+    await audit.record(keptWrite(0));
+    for (let n = 0; n < MCP_AUDIT_CAP + 100; n += 1) await audit.record(unwaitedReply(n));
+    const kept = audit.recent();
+    expect(kept).toHaveLength(MCP_AUDIT_CAP);
+    expect(kept.at(-1)).toEqual(landed);
+    expect(kept.at(-2)).toEqual(expect.objectContaining({ summary: "write 0" }));
+    expect(kept.filter((entry) => entry.tool === "ask_reply" && entry.result === "error")).toHaveLength(MCP_AUDIT_CAP - 2);
+  });
+
+  it("lets an audited read go before a refusal, a refusal before any write record, and the oldest go first in each", async () => {
+    const audit = new McpAudit(tempDir("cleric-mcp-audit-refusal-order-"));
+    /** Newest first. */
+    const summaries = () => audit.recent().map((entry) => entry.summary);
+    const reads = () => summaries().filter((word) => word.startsWith("read "));
+    const refusals = () => audit.recent().filter((entry) => entry.session === "run-1" && entry.args === undefined).map((entry) => entry.at - 1);
+
+    // 300 write records, 300 refusals, then 300 reads: 100 short of the cap, nothing to trim.
+    for (let n = 0; n < 300; n += 1) await audit.record(keptWrite(n));
+    for (let n = 0; n < 300; n += 1) await audit.record(refusalRecord(n));
+    for (let n = 0; n < 300; n += 1) await audit.record(readRecord(n));
+    expect(audit.recent()).toHaveLength(900);
+
+    // 200 more refusals put the ring 100 over the cap. A read goes first, and the oldest read of all: no write and no refusal moves.
+    for (let n = 300; n < 500; n += 1) await audit.record(refusalRecord(n));
+    expect(reads()).toEqual(words("read", 100, 300).reverse());
+    expect(keptWrites(audit)).toEqual(words("write", 0, 300));
+    expect(refusals()).toEqual(Array.from({ length: 500 }, (_, n) => n).reverse());
+
+    // 200 more take the rest of the reads, oldest first, and still touch nothing else.
+    for (let n = 500; n < 700; n += 1) await audit.record(refusalRecord(n));
+    expect(reads()).toEqual([]);
+    expect(keptWrites(audit)).toEqual(words("write", 0, 300));
+    expect(refusals()).toHaveLength(700);
+
+    // No read is left, so a refusal goes next, the oldest one, and each new one only costs the oldest refusal.
+    for (let n = 700; n < 800; n += 1) await audit.record(refusalRecord(n));
+    expect(keptWrites(audit)).toEqual(words("write", 0, 300));
+    expect(refusals()).toEqual(Array.from({ length: 700 }, (_, n) => 100 + n).reverse());
+
+    // Only once every refusal has gone does a write record go: 700 more writes push out the last refusal each, and the one after those takes the oldest write.
+    for (let n = 300; n < 1000; n += 1) await audit.record(keptWrite(n));
+    expect(refusals()).toEqual([]);
+    expect(keptWrites(audit)).toEqual(words("write", 0, 1000));
+    await audit.record(keptWrite(1000));
+    expect(keptWrites(audit)).toEqual(words("write", 1, 1001));
+  });
+
+  it("loads a stored file over the cap with the same order the live ring trims by", async () => {
+    const dir = tempDir("cleric-mcp-audit-refusal-load-");
+    // A write, a refusal, and a read in turn, 400 of each, newest last: 200 more than the ring holds.
+    const rows = Array.from({ length: 1200 }, (_, n) => (n % 3 === 0 ? keptWrite(n / 3) : n % 3 === 1 ? refusalRecord((n - 1) / 3) : readRecord((n - 2) / 3)));
+    writeAuditFile(dir, rows);
+    // The 200 oldest reads go. Every write and every refusal stays, in order.
+    const expected = rows.filter((_, n) => n % 3 !== 2 || n >= 602).map((row) => row.summary).reverse();
+    const loaded = new McpAudit(dir).recent();
+    expect(loaded.map((entry) => entry.summary)).toEqual(expected);
+    expect(loaded.filter((entry) => entry.summary.startsWith("write "))).toHaveLength(400);
+    expect(loaded.filter((entry) => entry.session === "run-1" && entry.args === undefined)).toHaveLength(400);
+    // Loading adds no field to a refusal: it is known by its shape alone.
+    for (const entry of loaded.filter((item) => item.session === "run-1" && item.args === undefined)) {
+      expect(Object.keys(entry).sort()).toEqual(["at", "confirm", "label", "result", "session", "summary", "tool"]);
+    }
+
+    // Recording the same rows one at a time, as the live ring does, leaves the same entries in the same order.
+    const live = new McpAudit(tempDir("cleric-mcp-audit-refusal-load-live-"));
+    for (const row of rows) await live.record(row);
+    expect(live.recent()).toEqual(loaded);
+  });
+
+  it("never takes a row from before the detail fields existed for a refusal, however it is shaped", async () => {
+    const dir = tempDir("cleric-mcp-audit-refusal-legacy-");
+    // An old file with rows that look like refusals (an error with no dialog) and hold no session id: those were writes that failed at the desk.
+    const legacy = Array.from({ length: MCP_AUDIT_CAP }, (_, n) => ({ ...oldEntry(n), result: n % 2 === 0 ? "error" : "ok", confirm: n % 2 === 0 ? "none" : "allowed" }));
+    writeAuditFile(dir, legacy);
+    const audit = new McpAudit(dir);
+    expect(audit.recent()).toHaveLength(MCP_AUDIT_CAP);
+
+    // A new refusal goes before any of them, though it is the newest entry.
+    await audit.record(refusalRecord(0));
+    expect(audit.recent().map((entry) => entry.at)).toEqual(legacy.map((row) => row.at).reverse());
+    // A write that failed at the desk since then, with its call kept, is an ordinary entry too: it goes by age with the rest.
+    await audit.record(keptWrite(0, "failed"));
+    await audit.record(keptWrite(1));
+    const ages = audit.recent().map((entry) => entry.at);
+    expect(ages).toHaveLength(MCP_AUDIT_CAP);
+    expect(ages).not.toContain(legacy[0]?.at);
+    expect(audit.recent()[0]).toEqual(expect.objectContaining({ summary: "write 1", at: 2 }));
+    expect(audit.recent()[1]).toEqual(expect.objectContaining({ summary: "write 0", result: "error", confirm: "none", args: { tool: "chat_send", text: "hello 0", platforms: ["twitch"] } }));
+  });
+});
+
 function desk(over: Partial<McpReadDesk> = {}): McpReadDesk {
   return {
     status: async () => ({}),
@@ -302,6 +501,7 @@ async function start(options: {
   confirm?: McpConfirmer;
   confirmMs?: number;
   labels?: string[];
+  board?: AskBoard;
 } = {}): Promise<{ port: number; tokens: string[]; store: McpStore; audit: McpAudit; log: Logger }> {
   const dir = tempDir("cleric-mcp-audit-");
   const store = new McpStore(dir);
@@ -320,6 +520,7 @@ async function start(options: {
     confirm: options.confirm,
     audit,
     confirmMs: options.confirmMs,
+    board: options.board,
   }));
   const port = await server.start(0);
   return { port, tokens, store, audit, log };
@@ -424,6 +625,156 @@ describe("mcp audit full detail", () => {
     expect(recent[0]).toMatchObject({ tool: "chat_send", result: "timed out", confirm: "timed out", args: { tool: "chat_send", text: "tomorrow", platforms: ["twitch"] } });
     expect(recent[1]).toMatchObject({ tool: "chat_send", result: "denied", confirm: "denied", args: { tool: "chat_send", text: "not today", platforms: ["twitch"] } });
     expect(recent.every((entry) => "before" in entry === false && "after" in entry === false)).toBe(true);
+  });
+});
+
+describe("mcp audit refusal accounting", () => {
+  it("has a refused call spend its tool's own bucket before it is recorded, so a flood of refusals throttles", async () => {
+    const ttsSkip = vi.fn(async () => undefined);
+    const chatSend = vi.fn(async () => ({ results: [{ platform: "twitch", posted: true, reason: "" }] }));
+    const started = await start({ read: desk({ ttsSkip, chatSend }), confirm: async () => "allow" });
+    const token = started.tokens[0] ?? "";
+
+    // A minute's worth of refusals for a local tool: each is refused and each is recorded, with none of what was refused.
+    for (let index = 0; index < MCP_RATE_LIMITS.local; index += 1) {
+      expect(await callTool(started, "tts_skip", { extra: true })).toBe("That call is refused.");
+    }
+    expect(started.audit.recent().filter((entry) => entry.summary === "That call is refused.")).toHaveLength(MCP_RATE_LIMITS.local);
+    expect(started.audit.recent().every((entry) => "args" in entry === false)).toBe(true);
+
+    // Those refusals spent the local bucket: a sound call of that class is over the limit now, and so is the next refusal.
+    const sound = await raw(started.port, token, "tools/call", { name: "tts_skip", arguments: {} });
+    expect(sound.status).toBe(429);
+    const refusedAgain = await raw(started.port, token, "tools/call", { name: "tts_skip", arguments: { extra: true } });
+    expect(refusedAgain.status).toBe(429);
+    expect(Number(refusedAgain.headers["retry-after"])).toBeGreaterThan(0);
+    expect(ttsSkip).not.toHaveBeenCalled();
+    // The throttled ones are rate-limit records, not more refusal records.
+    expect(started.audit.recent().filter((entry) => entry.summary === "rate limit")).toHaveLength(2);
+    expect(started.audit.recent().filter((entry) => entry.summary === "That call is refused.")).toHaveLength(MCP_RATE_LIMITS.local);
+
+    // A refusal spends the bucket of the class its tool belongs to: a live tool's refusal is still refused, in its own bucket.
+    expect(await callTool(started, "chat_send", { text: "see https://evil.example/a", platforms: ["twitch"] })).toBe("That call is refused.");
+    expect(await callTool(started, "chat_send", { text: "hello there", platforms: ["twitch"] })).toContain("\"posted\":true");
+    expect(chatSend).toHaveBeenCalledTimes(1);
+    const file = fs.readFileSync(started.audit.file, "utf8");
+    expect(file).not.toContain("evil.example");
+    expect(file).not.toContain(token);
+  });
+
+  it("answers a refused call with its refusal while its class still has room, and records it once", async () => {
+    const started = await start({ read: desk({ ttsSkip: async () => undefined }) });
+    expect(await callTool(started, "tts_skip", { id: "timer-1" })).toBe("That call is refused.");
+    expect(await callTool(started, "tts_skip", {})).toContain("\"ok\":true");
+    const recent = started.audit.recent();
+    expect(recent.map((entry) => [entry.tool, entry.summary, entry.result])).toEqual([
+      ["tts_skip", "Cursor wants to skip the current speech line.", "ok"],
+      ["tts_skip", "That call is refused.", "error"],
+    ]);
+    expect(recent[1]).toMatchObject({ confirm: "none", session: recent[0]?.session });
+    expect("args" in (recent[1] ?? {})).toBe(false);
+  });
+});
+
+describe("mcp audit ask replies", () => {
+  it("records a reply that lands and a reply that finds no waiter, each with its reply, and nothing for ask_pending", async () => {
+    const board = new AskBoard();
+    const started = await start({ board });
+    const token = started.tokens[0] ?? "";
+    await started.store.setGrants(started.store.state().tokens[0]?.id ?? "", { ask: true });
+    board.offer({ questionId: "q-1", displayName: "Ada", platform: "twitch", question: "where" });
+
+    // ask_pending is a read of what is waiting, and it is not one of the reads the audit keeps.
+    expect(JSON.parse(await callTool(started, "ask_pending"))).toEqual({
+      questions: [{ questionId: "q-1", displayName: "Ada", platform: "twitch", question: "where", persona: "" }],
+    });
+    expect(started.audit.recent()).toEqual([]);
+
+    // The reply lands: the waiter hears the text the call was validated to, trimmed, and the record keeps that same reply.
+    const waiting = board.wait("q-1", 2_000);
+    expect(await callTool(started, "ask_reply", { questionId: " q-1 ", text: " On the hill. ", extra: "not kept" })).toBe('{"questionId":"q-1"}');
+    expect(await waiting).toBe("On the hill.");
+    const landed = started.audit.recent()[0];
+    expect(landed).toEqual({
+      label: "Cursor",
+      tool: "ask_reply",
+      summary: 'Cursor answered an Ask question: "On the hill.".',
+      result: "ok",
+      confirm: "none",
+      session: expect.stringMatching(/^[0-9a-f]{8}-/),
+      args: { tool: "ask_reply", questionId: "q-1", text: "On the hill." },
+      at: expect.any(Number),
+    });
+
+    // A second reply and a reply to a question that is not waiting are errors, recorded with what was replied.
+    expect(await callTool(started, "ask_reply", { questionId: "q-1", text: "again" })).toBe("That question has already been answered.");
+    expect(await callTool(started, "ask_reply", { questionId: "q-none", text: "late" })).toBe("That question is closed.");
+    const recent = started.audit.recent();
+    expect(recent.map((entry) => [entry.summary, entry.result, entry.confirm])).toEqual([
+      ["That question is closed.", "error", "none"],
+      ["That question has already been answered.", "error", "none"],
+      ['Cursor answered an Ask question: "On the hill.".', "ok", "none"],
+    ]);
+    expect(recent[0]).toMatchObject({ tool: "ask_reply", args: { tool: "ask_reply", questionId: "q-none", text: "late" } });
+    expect(recent[1]).toMatchObject({ tool: "ask_reply", args: { tool: "ask_reply", questionId: "q-1", text: "again" } });
+    expect(new Set(recent.map((entry) => entry.session)).size).toBe(1);
+    // A reply is never confirmed and never changes a saved row, so the record has no dialog outcome to show, no error, and no state around it.
+    for (const entry of recent) {
+      expect(entry.label, entry.summary).toBe("Cursor");
+      for (const field of ["error", "before", "after"]) expect(field in entry, `${entry.summary}: ${field}`).toBe(false);
+    }
+
+    // A reply with nothing in it is refused before it reaches the board, and nothing is recorded for it.
+    expect(await callTool(started, "ask_reply", { questionId: "q-2", text: "   " })).toBe("That call is incomplete.");
+    expect(await callTool(started, "ask_reply", { questionId: " ", text: "yes" })).toBe("That call is incomplete.");
+    expect(started.audit.recent()).toHaveLength(3);
+
+    const file = fs.readFileSync(started.audit.file, "utf8");
+    expect(file).not.toContain(token);
+    expect(file).not.toContain("not kept");
+    expectPrivateMode(started.audit.file, 0o600);
+  });
+
+  it("shows the scrubbed start of a reply in the summary and keeps the reply itself whole", async () => {
+    const board = new AskBoard();
+    const started = await start({ board });
+    await started.store.setGrants(started.store.state().tokens[0]?.id ?? "", { ask: true });
+    const text = `First words, then a link https://evil.example/x?token=abc123 and an address, and after them ${"word ".repeat(40)}the end.`;
+    board.offer({ questionId: "q-1", displayName: "Ada", platform: "twitch", question: "where" });
+    const waiting = board.wait("q-1", 2_000);
+    await callTool(started, "ask_reply", { questionId: "q-1", text });
+    expect(await waiting).toBe(text.trim());
+    const entry = started.audit.recent()[0];
+    expect(entry?.summary).toMatch(/^Cursor answered an Ask question: "First words, then a link +and an address, and after them word word word/);
+    expect(entry?.summary.length).toBeLessThanOrEqual(180);
+    expect(entry?.args).toEqual({ tool: "ask_reply", questionId: "q-1", text });
+  });
+
+  it("uses the real session id for a reply made inside an Ask session", async () => {
+    const board = new AskBoard();
+    const started = await start({ board });
+    const token = started.tokens[0] ?? "";
+    await started.store.setGrants(started.store.state().tokens[0]?.id ?? "", { ask: true });
+    const opened = await raw(started.port, token, "initialize", {
+      protocolVersion: LATEST_PROTOCOL_VERSION,
+      capabilities: {},
+      clientInfo: { name: "test", version: "0" },
+    });
+    const sessionId = headerValue(opened.headers["mcp-session-id"]);
+    expect(sessionId).not.toBe("");
+
+    board.offer({ questionId: "q-1", displayName: "Ada", platform: "twitch", question: "where" });
+    await raw(started.port, token, "tools/call", { name: "ask_reply", arguments: { questionId: "q-none", text: "late" } }, { "mcp-session-id": sessionId });
+    const inside = started.audit.recent()[0];
+    expect(inside).toMatchObject({ tool: "ask_reply", result: "error", session: sessionId });
+    await callTool(started, "ask_reply", { questionId: "q-none", text: "late" });
+    const outside = started.audit.recent()[0];
+    expect(outside).toMatchObject({ tool: "ask_reply", result: "error" });
+    expect(outside?.session).not.toBe(sessionId);
+    // A token without the Ask grant cannot reply at all, so nothing is recorded for its attempt.
+    await started.store.setGrants(started.store.state().tokens[0]?.id ?? "", { ask: false });
+    expect(await callTool(started, "ask_reply", { questionId: "q-none", text: "late" })).toBe("");
+    expect(started.audit.recent()).toHaveLength(2);
   });
 });
 
