@@ -15,6 +15,5 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|
-| Muse (Phase 2 coordinator) - routing per ladder | feat/533-chat-remainder | MCP wiring: src/shared/mcp.ts, src/shared/mcp-tools.ts, src/shared/mcp-policy.ts, src/main/mcp-server.ts, src/main/mcp-service.ts, src/main/assistant-desk.ts, Settings MCP panel + tests | P2-5 (#533): chat_send_self + D2/D3 token toggles, unban requests, pin/unpin | 2026-12-23 |
 | Flash (ollama-cloud/deepseek-v4.1-flash) | `qa/fix-463-blocked-words-resurrect` | `src/main/blocked-words.ts`, `src/main/runtime-bot.ts`, `src/main/tts/builtin.ts`, `src/main/stages/chat.ts`, `tests/blocked-words-resurrect.test.ts` | #463: stop a cleared shared blocked word from coming back through a stale consumer copy or a later speech save; regression test. | 2026-12-23 |
 | Flash (ollama-cloud/deepseek-v4.1-flash) | `qa/fix-464b-execstack-path` | `src/main/highlights/whisper-execstack.ts`, `src/main/highlights/whisper-runtime.ts`, `src/main/highlights/whisper-paths.ts`, `tests/whisper-execstack.test.ts` | #464 follow-up: find the installed ctranslate2 libraries under the real `<env>/python/…` tree; fixture mirrors the provisioned layout. | 2026-12-23 |
