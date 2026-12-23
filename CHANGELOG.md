@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.38.0
+
+Dec 23, 2026. The assistant (MCP) surface grows: this release completes Phase 1 of the assistant expansion. An assistant can now drop a marker into a recording in progress — and gets an honest “not recording” answer when there isn’t one — toggle Twitch Shield Mode with your approval, speak a line through text-to-speech in one of your saved voices and pause or resume speech, and run polls end to end: start, end, cancel, rerun, announce, and show the results graph, plus set the poll graph style with your approval. It can also read your current stream title, category, and tags on each platform and search the category catalog. Connecting an assistant is easier too: Settings → Assistants has a Copy client config button covering both connection styles, and the stdio bridge now ships inside the app instead of as a separate download.
+
 ## 0.37.5
 
 Dec 23, 2026. A record-keeping release: when something goes wrong, the app now keeps the receipts. The assistant (MCP) audit log holds 1,000 entries instead of 200, with the full call, the real error message, and before-and-after values on changes, and it can be exported from Settings. The overlay’s recent-chat route now requires an assistant token, like the rest of that surface. Settings saves, bot moderation actions and config edits, Ask questions, Highlights runs, and the relay each keep their own persistent history now, and Settings → App has an Export diagnostics button that bundles all of it — secrets redacted — into one file you can attach to a bug report. The app log keeps five rotated archives instead of three.
