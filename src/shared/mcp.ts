@@ -8,7 +8,7 @@ import type { McpAskReplyCall, McpCall } from "./mcp-policy";
 
 /** The sentence under Act without asking. Ordinary language, not a legal paragraph. It names every kind of call that can run without a dialog. */
 export const MCP_ACT_WARNING =
-  "This assistant can post in chat, speak aloud in your voice or your saved personas' voices, change the overlay, ban, time out, delete, turn Shield Mode on or off, start or end polls, run saved actions with webhook steps, test redeems, edit the stream title, category, and tags, answer Ask questions aloud, all without a confirmation in Stream Cleric. Leave this off unless you trust this assistant with the channel.";
+  "This assistant can post in chat, speak aloud in your voice or your saved personas' voices, change the overlay, ban, time out, delete, turn Shield Mode on or off, start or end polls, run saved actions with webhook steps, create, edit, or delete action rules, turn actions on or off, test redeems, edit the stream title, category, and tags, answer Ask questions aloud, all without a confirmation in Stream Cleric. Leave this off unless you trust this assistant with the channel.";
 
 /**
  * The guarded categories, in the order Settings shows them.
@@ -39,7 +39,7 @@ export const MCP_CATEGORIES = [
   {
     key: "deletes",
     label: "Delete saved items",
-    detail: "Delete a redeem, a bot command, or a bot timer.",
+    detail: "Delete a redeem, a bot command, a bot timer, or a saved action rule.",
   },
   {
     key: "speech",
@@ -59,7 +59,7 @@ export const MCP_CATEGORIES = [
   {
     key: "botconfig",
     label: "Change bot setup",
-    detail: "Tools that change the bot's saved commands, timers, and other bot settings.",
+    detail: "Create, edit, or delete saved action rules, and change other bot settings.",
   },
   {
     key: "settings",

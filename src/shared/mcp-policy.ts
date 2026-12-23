@@ -6,6 +6,18 @@
 
 import { scrubPublicText } from "./event-frame";
 import { redact } from "./redact";
+import {
+  ACTION_WEBHOOK_BODY_MAX,
+  ACTION_WEBHOOK_METHODS,
+  CHAT_PLATFORMS,
+  PLATFORMS as ACTION_PLATFORMS,
+  PROVIDERS as ACTION_PROVIDERS,
+  STEP_CAP,
+  unknownActionPlaceholder,
+  type ActionProvider,
+  type ActionWebhookMethod,
+  type ChatPlatform,
+} from "./actions";
 import type { McpCategoryKey, McpGrants, McpOptOut } from "./mcp";
 import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, MCP_CATEGORY_QUERY_MAX, READ_TOOL_NAMES } from "./mcp-tools";
 import { TIMEOUT_LIMIT_SECONDS } from "./moderation";
@@ -20,6 +32,8 @@ import {
   type PollDraft,
 } from "./polls";
 import type { PlatformStreamDraft, StreamEditRequest } from "./stream-edit";
+import { STREAM_EVENT_KINDS, type StreamEventKind } from "./stream-event";
+import { commandName } from "./values";
 
 export const MCP_CONFIRM_MS = 60_000;
 /** Entries the audit ring keeps. The file loads every entry it has, up to this many. */
@@ -79,11 +93,54 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   redeem_delete: "deletes",
   command_delete: "deletes",
   timer_delete: "deletes",
+  actions_delete: "deletes",
+  actions_save: "botconfig",
   polls_graph_style: "settings",
 };
 
 const PLATFORMS = ["twitch", "youtube", "kick"] as const;
 type PlatformName = (typeof PLATFORMS)[number];
+
+export type McpActionChatPlatform = ChatPlatform;
+export type McpActionPlatform = (typeof ACTION_PLATFORMS)[number];
+export type McpActionProvider = ActionProvider;
+
+/**
+ * One action step as actions_save accepts it. The planner has already checked
+ * every field and assigned the step id; the server turns this into the editor
+ * shape the desk's own save entry takes. A feature step never reaches this
+ * type: the runner has no closed set of feature names, so this batch refuses
+ * it (see the run report).
+ */
+export type McpActionStep =
+  | { id: string; type: "chat"; text: string; platforms: McpActionChatPlatform[] }
+  | { id: string; type: "sound"; path: string; volume: number | null }
+  | { id: string; type: "alert"; title: string; durationMs: number; path: string; volume: number | null }
+  | { id: string; type: "webhook"; url: string; method: ActionWebhookMethod; body: string }
+  | { id: string; type: "tts"; text: string };
+
+/**
+ * One actions_save call. Only the fields the caller provided are present, so
+ * the server can apply exactly those to an existing rule. `id` present means
+ * edit; absent means create (the server derives the id from the name).
+ */
+export interface McpActionSaveCall {
+  tool: "actions_save";
+  id?: string;
+  name?: string;
+  kinds?: StreamEventKind[];
+  platforms?: McpActionPlatform[];
+  providers?: McpActionProvider[];
+  command?: string;
+  rewardTitle?: string;
+  minMinor?: number | null;
+  currency?: string;
+  cooldownMs?: number;
+  userCooldownMs?: number;
+  allowTest?: boolean;
+  enabled?: boolean;
+  steps?: McpActionStep[];
+}
 
 export type McpCall =
   | { tool: "sound_timer_test"; id: string }
@@ -93,11 +150,13 @@ export type McpCall =
   | { tool: "alert_skip" }
   | { tool: "alert_clear" }
   | { tool: "highlights_marker" }
+  | { tool: "actions_panic" }
   | { tool: "chat_send"; text: string; platforms: PlatformName[] }
   | { tool: "tts_speak"; text: string; name?: string }
   | { tool: "layout_show"; layoutId: string }
   | { tool: "redeem_test"; rewardId: string }
   | { tool: "action_trigger"; ruleId: string }
+  | { tool: "actions_set_enabled"; enabled: boolean }
   | { tool: "moderate_delete"; messageId: string }
   | { tool: "moderate_timeout"; messageId: string; seconds: number }
   | { tool: "moderate_ban"; messageId: string }
@@ -107,6 +166,8 @@ export type McpCall =
   | { tool: "redeem_delete"; rewardId: string }
   | { tool: "command_delete"; id: string }
   | { tool: "timer_delete"; id: string }
+  | { tool: "actions_delete"; id: string }
+  | McpActionSaveCall
   | { tool: "polls_start"; draft: PollDraft }
   | { tool: "polls_end" }
   | { tool: "polls_cancel" }
@@ -211,6 +272,10 @@ export function planMcpCall(name: string, args: unknown): { ok: true; call: McpC
   if (row === "refused") return { ok: false, refused: true, message: "That call is refused." };
   if (!row) return { ok: false, refused: false, message: "That call is incomplete." };
   if (name === "action_trigger" && jsonHasUrl(args)) return { ok: false, refused: true, message: "That call is refused." };
+  // actions_save legitimately nests step urls and paths and takes a `steps`
+  // array, so it plans before the flat refused-key screen. Its own planner is
+  // strict at every level.
+  if (name === "actions_save") return planActionsSave(row);
   if (hasRefusedKey(row, name)) return { ok: false, refused: true, message: "That call is refused." };
   return planKnown(name, row);
 }
@@ -303,6 +368,24 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       const steps = (detail?.steps ?? []).map((step) => scrubPublicText(step, 40)).filter(Boolean);
       return `${who} wants to run saved action "${name}"${steps.length > 0 ? ` (steps: ${steps.join(", ")})` : ""}.`;
     }
+    case "actions_save": {
+      const name = scrubPublicText(detail?.name ?? call.name ?? "", 80) || scrubPublicText(call.id ?? "", 80) || "an action";
+      const steps = (detail?.steps ?? call.steps?.map((step) => step.type) ?? [])
+        .map((step) => scrubPublicText(step, 40))
+        .filter(Boolean);
+      const withSteps = steps.length > 0 ? ` with steps: ${steps.join(", ")}.` : ".";
+      return call.id === undefined
+        ? `${who} wants to create action "${name}"${withSteps}`
+        : `${who} wants to save changes to action "${name}"${withSteps}`;
+    }
+    case "actions_delete":
+      return `${who} wants to delete action "${displayOrId(detail?.name, call.id)}". This cannot be undone.`;
+    case "actions_set_enabled":
+      return call.enabled
+        ? `${who} wants to turn actions on.`
+        : `${who} wants to turn actions off.`;
+    case "actions_panic":
+      return `${who} wants to stop all actions and turn them off.`;
     case "moderate_delete":
       return target
         ? `${who} wants to delete a message from ${person}${forSnippet}.`
@@ -419,6 +502,7 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
     name === "alert_skip" ||
     name === "alert_clear" ||
     name === "highlights_marker" ||
+    name === "actions_panic" ||
     name === "polls_end" ||
     name === "polls_cancel"
   ) {
@@ -430,6 +514,7 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "layout_show") return idCall("layout_show", row, "layoutId", "That layout is not saved.");
   if (name === "redeem_test") return idCall("redeem_test", row, "rewardId", "That redeem is not in the app.");
   if (name === "action_trigger") return idCall("action_trigger", row, "ruleId", "That action is not saved.");
+  if (name === "actions_set_enabled") return planActionToggle(row);
   if (name === "moderate_delete" || name === "moderate_ban" || name === "moderate_unban") return planModerate(name, row);
   if (name === "moderate_timeout") return planTimeout(row);
   if (name === "shield_set") return planShield(row);
@@ -437,6 +522,7 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "redeem_delete") return idCall("redeem_delete", row, "rewardId", "That redeem is not in the app.");
   if (name === "command_delete") return idCall("command_delete", row, "id", "That command is not saved.");
   if (name === "timer_delete") return idCall("timer_delete", row, "id", "That timer is not saved.");
+  if (name === "actions_delete") return idCall("actions_delete", row, "id", "That action is not saved.");
   if (name === "polls_start") return planPollStart(row);
   if (name === "polls_rerun") return idCall("polls_rerun", row, "id", "That poll is not in the recent list.");
   if (name === "polls_announce" || name === "polls_graph_show") return planPollToggle(name, row);
@@ -445,7 +531,7 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
 }
 
 function idCall(
-  tool: "sound_timer_test" | "layout_show" | "redeem_test" | "action_trigger" | "redeem_delete" | "command_delete" | "timer_delete" | "polls_rerun",
+  tool: "sound_timer_test" | "layout_show" | "redeem_test" | "action_trigger" | "redeem_delete" | "command_delete" | "timer_delete" | "actions_delete" | "polls_rerun",
   row: Record<string, unknown>,
   key: string,
   missing: string,
@@ -459,6 +545,7 @@ function idCall(
   if (tool === "layout_show") return { ok: true, call: { tool, layoutId: id } };
   if (tool === "redeem_test" || tool === "redeem_delete") return { ok: true, call: { tool, rewardId: id } };
   if (tool === "action_trigger") return { ok: true, call: { tool, ruleId: id } };
+  if (tool === "actions_delete") return { ok: true, call: { tool, id } };
   return { ok: true, call: { tool, id } };
 }
 
@@ -553,6 +640,384 @@ function planShield(row: Record<string, unknown>): { ok: true; call: McpCall } |
   if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
   if (typeof row.active !== "boolean") return { ok: false, refused: true, message: "That call is refused." };
   return { ok: true, call: { tool: "shield_set", active: row.active } };
+}
+
+/**
+ * The rule-level keys actions_save accepts. Anything else is refused, the
+ * same strictness the other guarded tools apply.
+ */
+const ACTION_RULE_KEYS = [
+  "id",
+  "name",
+  "kinds",
+  "platforms",
+  "providers",
+  "command",
+  "rewardTitle",
+  "minMinor",
+  "currency",
+  "cooldownMs",
+  "userCooldownMs",
+  "allowTest",
+  "enabled",
+  "steps",
+] as const;
+
+/** One pair of cooldown bounds: 0 to 24 hours, the loader's own clamp. */
+const ACTION_COOLDOWN_MAX = 86_400_000;
+const ACTION_NAME_MAX = 80;
+const ACTION_TEXT_MAX = 450;
+const ACTION_PATH_MAX = 500;
+const ACTION_URL_MAX = 300;
+
+const ACTION_STEP_TYPES = ["chat", "sound", "alert", "webhook", "tts"] as const;
+type ActionStepType = (typeof ACTION_STEP_TYPES)[number];
+
+const ACTION_STEP_KEYS: Record<ActionStepType, readonly string[]> = {
+  chat: ["id", "type", "text", "platforms"],
+  sound: ["id", "type", "path", "volume"],
+  alert: ["id", "type", "title", "durationMs", "path", "volume"],
+  webhook: ["id", "type", "url", "method", "body"],
+  tts: ["id", "type", "text"],
+};
+
+/** A planner outcome for the new actions tools, so each branch reads the same way. */
+type ActionPlan =
+  | { ok: true; call: McpCall }
+  | { ok: false; refused: boolean; message: string };
+
+function refusedAction(): { ok: false; refused: true; message: string } {
+  return { ok: false, refused: true, message: "That call is refused." };
+}
+
+function incompleteAction(message: string): { ok: false; refused: false; message: string } {
+  return { ok: false, refused: false, message };
+}
+
+/** The actions on/off switch takes exactly one boolean, never a guessed state. */
+function planActionToggle(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "enabled");
+  if (extra.length > 0) return refusedAction();
+  if (typeof row.enabled !== "boolean") return refusedAction();
+  return { ok: true, call: { tool: "actions_set_enabled", enabled: row.enabled } };
+}
+
+/**
+ * One action rule to create or edit. Shape only: the planner never reads the
+ * saved rules. `id` present means edit and absent means create, which is the
+ * same distinction the server validates against the desk state before it
+ * shows the dialog.
+ */
+function planActionsSave(row: Record<string, unknown>): ActionPlan {
+  for (const key of Object.keys(row)) {
+    if (!(ACTION_RULE_KEYS as readonly string[]).includes(key)) return refusedAction();
+  }
+  let id: string | undefined;
+  if (row.id !== undefined) {
+    const parsed = safeId(row.id);
+    if (parsed === "refused" || !parsed) return refusedAction();
+    id = parsed;
+  }
+  let name: string | undefined;
+  if (row.name !== undefined) {
+    const parsed = actionRuleName(row.name);
+    if (parsed === "refused") return refusedAction();
+    if (!parsed) return incompleteAction("Every action needs a name.");
+    name = parsed;
+  } else if (id === undefined) {
+    return incompleteAction("Every action needs a name.");
+  }
+
+  const fields: Partial<McpActionSaveCall> = {};
+  if (row.kinds !== undefined) {
+    const parsed = actionMembers<StreamEventKind>(row.kinds, STREAM_EVENT_KINDS);
+    if (!parsed.ok) return parsed;
+    fields.kinds = parsed.values;
+  }
+  if (row.platforms !== undefined) {
+    const parsed = actionMembers<McpActionPlatform>(row.platforms, ACTION_PLATFORMS);
+    if (!parsed.ok) return parsed;
+    fields.platforms = parsed.values;
+  }
+  if (row.providers !== undefined) {
+    const parsed = actionMembers<McpActionProvider>(row.providers, ACTION_PROVIDERS);
+    if (!parsed.ok) return parsed;
+    fields.providers = parsed.values;
+  }
+  if (row.command !== undefined) {
+    const parsed = actionCommand(row.command);
+    if (parsed === "refused") return refusedAction();
+    fields.command = parsed;
+  }
+  if (row.rewardTitle !== undefined) {
+    const parsed = actionRewardTitle(row.rewardTitle);
+    if (parsed === "refused") return refusedAction();
+    fields.rewardTitle = parsed;
+  }
+
+  // minMinor and currency are one pair, the way the loader couples them.
+  if (row.minMinor !== undefined) {
+    if (row.minMinor === null) {
+      if (row.currency !== undefined) return incompleteAction("Currency is only used with a minimum amount.");
+      fields.minMinor = null;
+    } else {
+      if (typeof row.minMinor !== "number" || !Number.isInteger(row.minMinor) || row.minMinor < 0) {
+        return incompleteAction("Minimum amount must be a whole number.");
+      }
+      const currency = actionCurrency(row.currency);
+      if (currency === "missing") return incompleteAction("A minimum amount needs a currency, such as USD or BITS.");
+      if (currency === "refused") return incompleteAction("Enter a currency code of 3 to 8 letters.");
+      fields.minMinor = row.minMinor;
+      fields.currency = currency;
+    }
+  } else if (row.currency !== undefined) {
+    return incompleteAction("Currency is only used with a minimum amount.");
+  }
+
+  for (const key of ["cooldownMs", "userCooldownMs"] as const) {
+    if (row[key] === undefined) continue;
+    const value = row[key];
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > ACTION_COOLDOWN_MAX) {
+      return incompleteAction("Enter a cooldown from 0 to 24 hours.");
+    }
+    fields[key] = value;
+  }
+  for (const key of ["allowTest", "enabled"] as const) {
+    if (row[key] === undefined) continue;
+    if (typeof row[key] !== "boolean") return refusedAction();
+    fields[key] = row[key];
+  }
+
+  if (row.steps !== undefined) {
+    const parsed = planActionSteps(row.steps);
+    if (!parsed.ok) return parsed;
+    fields.steps = parsed.steps;
+  } else if (id === undefined) {
+    return incompleteAction("An action needs at least one step.");
+  }
+
+  const call: McpActionSaveCall = { tool: "actions_save", ...fields };
+  if (id !== undefined) call.id = id;
+  if (name !== undefined) call.name = name;
+  return { ok: true, call };
+}
+
+/** A rule name: scrubbed to the loader's cap, and never URL- or path-shaped. */
+function actionRuleName(value: unknown): string | "refused" | "" {
+  if (typeof value !== "string") return "refused";
+  const raw = stripControl(value).trim();
+  if (!raw) return "";
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return "refused";
+  return scrubPublicText(raw, ACTION_NAME_MAX);
+}
+
+/** A reward title: up to the loader's cap, and never URL- or path-shaped. May be empty. */
+function actionRewardTitle(value: unknown): string | "refused" {
+  if (typeof value !== "string") return "refused";
+  const raw = stripControl(value).trim();
+  if (!raw) return "";
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return "refused";
+  if ([...raw].length > ACTION_NAME_MAX) return "refused";
+  return scrubPublicText(raw, ACTION_NAME_MAX);
+}
+
+/**
+ * A single command name under the loader's own rules: no leading !, lower
+ * case, letters, digits, and underscores. Whitespace, a URL, a path, or any
+ * character the loader would silently drop is refused instead. Empty is a
+ * real value: it clears a command binding on edit.
+ */
+function actionCommand(value: unknown): string | "refused" {
+  if (typeof value !== "string") return "refused";
+  const raw = stripControl(value).trim();
+  if (!raw) return "";
+  if (/\s/.test(raw) || isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return "refused";
+  const wanted = raw.replace(/^!+/, "").toLowerCase();
+  const name = commandName(raw);
+  if (!name || name !== wanted) return "refused";
+  return name;
+}
+
+/** A three-to-eight-letter currency, upper-cased. Missing and refused are told apart. */
+function actionCurrency(value: unknown): string | "missing" | "refused" {
+  if (value === undefined) return "missing";
+  if (typeof value !== "string") return "refused";
+  const currency = value.trim().toUpperCase();
+  return /^[A-Z]{3,8}$/.test(currency) ? currency : "refused";
+}
+
+/** A deduped list whose every member is one of `allowed`. Order is kept. */
+function actionMembers<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+): { ok: true; values: T[] } | { ok: false; refused: boolean; message: string } {
+  if (!Array.isArray(value)) return refusedAction();
+  const values: T[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !(allowed as readonly string[]).includes(item)) {
+      return incompleteAction(`Choose one of: ${allowed.join(", ")}.`);
+    }
+    if (!values.includes(item as T)) values.push(item as T);
+  }
+  return { ok: true, values };
+}
+
+/** One free-text step field: non-empty, inside the cap, no URL or path anywhere. */
+function actionStepText(value: unknown, missing: string): { ok: true; text: string } | { ok: false; refused: boolean; message: string } {
+  if (typeof value !== "string") return refusedAction();
+  const raw = stripControl(value).trim();
+  if (!raw) return incompleteAction(missing);
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return refusedAction();
+  if ([...raw].length > ACTION_TEXT_MAX) return incompleteAction(`Keep the text to ${ACTION_TEXT_MAX} characters.`);
+  const text = scrubPublicText(raw, ACTION_TEXT_MAX);
+  return text ? { ok: true, text } : incompleteAction(missing);
+}
+
+/** A media path: non-empty, inside the cap, control characters dropped. The server checks reuse. */
+function actionMediaPath(value: unknown, missing: string): { ok: true; path: string } | { ok: false; refused: boolean; message: string } {
+  if (typeof value !== "string") return refusedAction();
+  const path = stripControl(value).trim();
+  if (!path) return incompleteAction(missing);
+  if ([...path].length > ACTION_PATH_MAX) return incompleteAction(`Keep the file path to ${ACTION_PATH_MAX} characters.`);
+  return { ok: true, path };
+}
+
+/** A step volume: absent and null both mean the app's saved default. */
+function actionVolume(value: unknown): { ok: true; value: number | null } | { ok: false; refused: boolean; message: string } {
+  if (value === undefined || value === null) return { ok: true, value: null };
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+    return incompleteAction("Volume must be between 0 and 1.");
+  }
+  return { ok: true, value };
+}
+
+/**
+ * One to five steps, every key strict per type. The step id is optional: when
+ * absent it is `<type>-<position>` (1-based), deduped. A provided id is
+ * validated like any other id, and two steps may not share one.
+ */
+function planActionSteps(value: unknown): { ok: true; steps: McpActionStep[] } | { ok: false; refused: boolean; message: string } {
+  if (!Array.isArray(value)) return refusedAction();
+  if (value.length === 0) return incompleteAction("An action needs at least one step.");
+  if (value.length > STEP_CAP) return incompleteAction(`An action can have up to ${STEP_CAP} steps.`);
+  const used = new Set<string>();
+  const steps: McpActionStep[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const parsed = planActionStep(value[index], index + 1, used);
+    if (!parsed.ok) return parsed;
+    steps.push(parsed.step);
+  }
+  return { ok: true, steps };
+}
+
+function planActionStep(
+  value: unknown,
+  position: number,
+  used: Set<string>,
+): { ok: true; step: McpActionStep } | { ok: false; refused: boolean; message: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return refusedAction();
+  const row = value as Record<string, unknown>;
+  // The runner never dispatches a feature step, and there is no closed set of
+  // feature names to allowlist, so this batch refuses the kind plainly.
+  if (row.type === "feature") return incompleteAction("Feature steps cannot be created through this tool yet.");
+  if (typeof row.type !== "string" || !(ACTION_STEP_TYPES as readonly string[]).includes(row.type)) return refusedAction();
+  const type = row.type as ActionStepType;
+  for (const key of Object.keys(row)) {
+    if (!ACTION_STEP_KEYS[type].includes(key)) return refusedAction();
+  }
+
+  let id: string | undefined;
+  if (row.id !== undefined) {
+    const parsed = safeId(row.id);
+    if (parsed === "refused" || !parsed) return refusedAction();
+    id = parsed;
+  }
+  let stepId = id ?? `${type}-${position}`;
+  if (id !== undefined && used.has(id)) return incompleteAction("Two steps cannot share the same id.");
+  if (id === undefined) {
+    let suffix = 2;
+    while (used.has(stepId)) {
+      stepId = `${type}-${position}-${suffix}`;
+      suffix += 1;
+    }
+  }
+  used.add(stepId);
+
+  if (type === "chat") {
+    const text = actionStepText(row.text, "A chat step needs text.");
+    if (!text.ok) return text;
+    if (/^[!./]/.test(text.text)) return incompleteAction("Chat text cannot start with !, /, or .");
+    const placeholder = unknownActionPlaceholder(text.text);
+    if (placeholder) return incompleteAction(placeholder);
+    let platforms: McpActionChatPlatform[] = [...CHAT_PLATFORMS];
+    if (row.platforms !== undefined) {
+      const parsed = actionMembers<McpActionChatPlatform>(row.platforms, CHAT_PLATFORMS);
+      if (!parsed.ok) return parsed;
+      if (parsed.values.length === 0) return incompleteAction("Choose at least one chat platform.");
+      platforms = parsed.values;
+    }
+    return { ok: true, step: { id: stepId, type, text: text.text, platforms } };
+  }
+  if (type === "sound") {
+    const path = actionMediaPath(row.path, "A sound step needs a file.");
+    if (!path.ok) return path;
+    const volume = actionVolume(row.volume);
+    if (!volume.ok) return volume;
+    return { ok: true, step: { id: stepId, type, path: path.path, volume: volume.value } };
+  }
+  if (type === "alert") {
+    let title = "";
+    if (row.title !== undefined) {
+      if (typeof row.title !== "string") return refusedAction();
+      title = stripControl(row.title).trim();
+      if ([...title].length > ACTION_TEXT_MAX) return incompleteAction(`Keep the alert title to ${ACTION_TEXT_MAX} characters.`);
+    }
+    let path = "";
+    if (row.path !== undefined) {
+      if (typeof row.path !== "string") return refusedAction();
+      const trimmed = stripControl(row.path).trim();
+      if (trimmed) {
+        const parsed = actionMediaPath(trimmed, "");
+        if (!parsed.ok) return parsed;
+        path = parsed.path;
+      }
+    }
+    const durationMs = row.durationMs === undefined ? 5_000 : row.durationMs;
+    if (typeof durationMs !== "number" || !Number.isInteger(durationMs) || durationMs < 1_000 || durationMs > 30_000) {
+      return incompleteAction("Enter a duration from 1 to 30 seconds.");
+    }
+    const volume = actionVolume(row.volume);
+    if (!volume.ok) return volume;
+    return { ok: true, step: { id: stepId, type, title, durationMs, path, volume: volume.value } };
+  }
+  if (type === "webhook") {
+    if (typeof row.url !== "string") return refusedAction();
+    const url = stripControl(row.url).trim();
+    if (!url) return incompleteAction("A webhook step needs a web address.");
+    if ([...url].length > ACTION_URL_MAX) return incompleteAction(`Keep the web address to ${ACTION_URL_MAX} characters.`);
+    let method: ActionWebhookMethod = "POST";
+    if (row.method !== undefined) {
+      if (typeof row.method !== "string" || !(ACTION_WEBHOOK_METHODS as readonly string[]).includes(row.method)) {
+        return incompleteAction("Choose GET, POST, PUT, or PATCH.");
+      }
+      method = row.method as ActionWebhookMethod;
+    }
+    let body = "";
+    if (row.body !== undefined) {
+      if (typeof row.body !== "string") return refusedAction();
+      if ([...row.body].length > ACTION_WEBHOOK_BODY_MAX) return incompleteAction(`Keep the webhook body to ${ACTION_WEBHOOK_BODY_MAX} characters.`);
+      const placeholder = unknownActionPlaceholder(row.body);
+      if (placeholder) return incompleteAction(placeholder);
+      body = row.body;
+    }
+    return { ok: true, step: { id: stepId, type, url, method, body } };
+  }
+  // tts
+  const text = actionStepText(row.text, "A Read with TTS step needs text.");
+  if (!text.ok) return text;
+  const placeholder = unknownActionPlaceholder(text.text);
+  if (placeholder) return incompleteAction(placeholder);
+  return { ok: true, step: { id: stepId, type: "tts", text: text.text } };
 }
 
 /**

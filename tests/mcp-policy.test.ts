@@ -567,12 +567,12 @@ describe("mcp call policy", () => {
     expect(MCP_CATEGORIES.map(({ key }) => [key, guardedIn(key)])).toEqual([
       ["moderation", ["moderate_delete", "moderate_timeout", "moderate_ban", "moderate_unban", "shield_set"]],
       ["channel", ["stream_update"]],
-      ["deletes", ["redeem_delete", "command_delete", "timer_delete"]],
+      ["deletes", ["redeem_delete", "command_delete", "timer_delete", "actions_delete"]],
       // No tool has shipped in these yet. A tool filed under one of them is covered by the two tests above with no change here.
       ["speech", []],
       ["highlights", []],
       ["overlays", []],
-      ["botconfig", []],
+      ["botconfig", ["actions_save"]],
       ["settings", ["polls_graph_style"]],
       ["safety", []],
     ]);
