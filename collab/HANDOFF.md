@@ -34,6 +34,16 @@ is entitled to assume it didn't happen.
 - **Next:** v0.37.5 contents are final from this program's side: #470 (PR #478) + the #472 stack + PRs #492/#503/#506/#507/#508/#512.
 
 ---
+## 2026-12-23 — Muse — MCP audit write-chain fix (#504, PR #511 merged)
+
+- **PR #511 merged (2fd9849).** Standalone fix between Phase 1 batches 2 and 3 (#493); found by the audit-hardening wave during #482 and claimed by this wave — the MCP audit store is the plumbing every Phase 1 tool records through. Issue #504 closed by the PR.
+- **What changed:** McpAudit.record()/clear() chained writes onto a shared promise, so one rejected writePrivateJson poisoned the chain — the audit silently stopped recording until restart, and record() rejected into its callers. Each write now goes through a per-write save() that catches its own failure (the SettingsHistory.save pattern from #482): the chain never rejects, a failed write is logged through the app Logger ("mcp audit write failed", operation + file + redacted message; McpService passes its existing options.log in), and because each write persists the full ring, one failed write loses nothing once a later write succeeds. No entry-shape, format, ring, or trim changes.
+- **Tests:** two acceptance tests via the existing setDurablePerformer seam (failed record write; failed clear) prove the next entry records and persists and nothing rejects. Coordinator gates on the final rebased tree: typecheck x2 clean, lint 0/135, suite 2,405/2,406 — sole failure rvc-runtime download-progress, the known network flake, 28/28 isolated. PR CI green on all platforms.
+- **Wave record:** Flash (ollama-cloud/deepseek-v4.1-flash), one run, no send-backs, $0.0451 session figure.
+- **Next:** Phase 1 batch 3 (#496 highlights_marker, Flash).
+
+---
+
 ## 2026-12-23 — Muse — Audit hardening PR 4: Ask history + Highlights index (#486, #485, PR #508 merged)
 
 - **PR #508 merged (447b3ee).** Fourth PR of the audit-hardening program (#481); ships in v0.37.5.
