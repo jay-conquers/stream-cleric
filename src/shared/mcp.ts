@@ -42,7 +42,7 @@ export interface McpFile {
 
 /**
  * One audit row Settings may show. No secret and no digest.
- * The last six fields are optional: an entry written before a field existed
+ * The last five fields are optional: an entry written before a field existed
  * simply lacks it, and a record that has nothing to put in one leaves it out.
  */
 export interface McpAuditView {
