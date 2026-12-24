@@ -678,7 +678,14 @@ describe("agent answerer through the assistant server", () => {
     } as unknown as McpReadDesk;
   }
 
-  async function start(desk: McpReadDesk, board: AskBoard): Promise<{ port: number; token: string; audit: McpAudit; grantAsk: () => Promise<void> }> {
+  async function start(desk: McpReadDesk, board: AskBoard): Promise<{
+    port: number;
+    token: string;
+    store: McpStore;
+    audit: McpAudit;
+    confirm: ReturnType<typeof vi.fn<McpConfirmer>>;
+    grantAsk: () => Promise<void>;
+  }> {
     const dir = tmp();
     const store = new McpStore(dir);
     await store.setEnabled(true);
@@ -687,12 +694,14 @@ describe("agent answerer through the assistant server", () => {
     const log = new Logger(null);
     const server = new OverlayServer(() => [], log);
     servers.push(server);
-    const confirm: McpConfirmer = async () => "allow";
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
     syncMcpRoute(server, true, createMcpRouteHandler({ desk, tokens: () => store.records(), log, version: "0.40.0", confirm, audit, board }));
     return {
       port: await server.start(0),
       token: created.secret,
+      store,
       audit,
+      confirm,
       grantAsk: async () => {
         await store.setGrants(store.state().tokens[0]?.id ?? "", { ask: true });
       },
@@ -788,6 +797,30 @@ describe("agent answerer through the assistant server", () => {
     expect(box.spoken).toEqual([]);
     expect(box.posts).toEqual([]);
     expect(box.service.recentHistory()[0]).toMatchObject({ outcome: "timeout", platform: "test" });
+  });
+
+  it("keeps the new-webhook allowance away from Ask profiles", async () => {
+    const { board } = boardWith();
+    const savedBase = "https://ask.example.invalid/v1/chat/completions";
+    const savedHook = "https://hook.example.invalid/ask";
+    const box = await profile(tmp(), agent({ preset: "custom", baseUrl: savedBase, webhookUrl: savedHook }), { seam: board });
+    const started = await start(askDesk(box), board);
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { speech: true });
+    // The allowance that lets a saved action use a new webhook address is on for this token.
+    await started.store.setAllow(id, { allowNewWebhooks: true });
+    expect(started.store.records()[0]?.allowNewWebhooks).toBe(true);
+
+    // A web address no saved profile carries is still refused for an Ask profile, before any dialog.
+    for (const field of ["baseUrl", "webhookUrl"]) {
+      const refused = await call(started.port, started.token, "ask_profiles_save", { id: box.id, preset: "custom", [field]: "https://new.example.invalid/ask" });
+      expect(refused.isError, field).toBe(true);
+      expect(refused.text, field).toContain("already saved on a profile");
+      expect(refused.text, field).not.toContain("new.example.invalid");
+    }
+    expect(started.confirm).not.toHaveBeenCalled();
+    // The saved profile is as it was, and still answers through the agent.
+    expect(box.service.screen().profiles[0]?.profile).toMatchObject({ answerer: "agent", baseUrl: savedBase, webhookUrl: savedHook });
   });
 });
 
