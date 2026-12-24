@@ -14,6 +14,8 @@
  * transitions so the `<runDir>/review.json` file and the tests share one source.
  */
 
+import type { HighlightsAwaiting } from "./highlights-awaiting";
+
 export const HIGHLIGHTS_REVIEW_VERSION = 1;
 export const HIGHLIGHTS_REVIEW_FILE = "review.json";
 
@@ -122,4 +124,6 @@ export interface HighlightsReviewView {
   reviewError?: string;
   /** The render step's failure reason, when the final render failed. */
   renderError?: string;
+  /** The steps parked for the user's agent (#539). Absent when no step is waiting. A park never changes `state`. */
+  awaitingAgent?: HighlightsAwaiting[];
 }

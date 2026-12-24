@@ -110,6 +110,26 @@ describe("highlights selection IPC", () => {
     await expect(handler("app:highlights-selection-set")({}, "missing", { picks: [] })).rejects.toThrow("That run could not be found.");
   });
 
+  it("withdraws the selection proposal when the window's own save changes the picks, and keeps it while they are the proposal's (#539)", async () => {
+    // A selection proposal an agent landed: the picks it names are stamped as the agent's.
+    const { runId, runDir, handler } = harness();
+    const proposalFile = path.join(runDir, "proposal.json");
+    const proposal = {
+      version: 1,
+      selection: { connectionLabel: "Cursor", model: "agent", createdAt: 1, picks: [{ startSec: 10, endSec: 40, reason: "" }], agent: true },
+    };
+    fs.writeFileSync(proposalFile, JSON.stringify(proposal));
+
+    // Saved by hand with the same picks: the proposal stands untouched.
+    await handler("app:highlights-selection-set")({}, runId, { picks: [{ startSec: 10, endSec: 40 }] });
+    expect(JSON.parse(fs.readFileSync(proposalFile, "utf8"))).toEqual(proposal);
+
+    // One edge moved by hand in the window: the agent is no longer named as the author of the picks.
+    await handler("app:highlights-selection-set")({}, runId, { picks: [{ startSec: 10, endSec: 42 }] });
+    expect(JSON.parse(fs.readFileSync(proposalFile, "utf8"))).toEqual({ version: 1 });
+    expect(JSON.parse(fs.readFileSync(path.join(runDir, "selection.json"), "utf8"))).toMatchObject({ picks: [{ startSec: 10, endSec: 42 }] });
+  });
+
   it("discards a terminal run through app:highlights-discard", async () => {
     const { runId, runDir, handler } = harness();
 

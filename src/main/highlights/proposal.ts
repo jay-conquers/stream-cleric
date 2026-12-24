@@ -1,8 +1,14 @@
 /**
- * `proposal.json` storage. The file holds model drafts only: a starting
- * selection and a set of title/thumbnail options. It is written with the
- * durable-write pattern and a bad file reads as "no proposal" rather than
- * breaking the run page.
+ * `proposal.json` storage. The file holds drafts only: a starting selection
+ * and a set of title/thumbnail options, each with who authored it (a model
+ * call, or the user's agent, #539). It is written with the durable-write
+ * pattern and a bad file reads as "no proposal" rather than breaking the run
+ * page.
+ *
+ * A half records what its author proposed, never what the run holds now. When
+ * the picks are changed by hand, the selection half is withdrawn
+ * (`clearSelectionProposal`) instead of being left to stamp a model or the
+ * agent as the author of picks they did not choose.
  */
 
 import fs from "node:fs";
@@ -32,6 +38,7 @@ export function readProposal(runDir: string): HighlightsProposal {
   }
 }
 
+/** Replace the selection half. The other half, when there is one, is kept as it was. */
 export async function writeSelectionProposal(
   runDir: string,
   input: Omit<SelectionProposal, "createdAt">,
@@ -40,12 +47,25 @@ export async function writeSelectionProposal(
   return writeProposal(runDir, { ...readProposal(runDir), selection: { ...input, createdAt: now } });
 }
 
+/** Replace the titling half. The other half, when there is one, is kept as it was. */
 export async function writeTitlingProposal(
   runDir: string,
   input: Omit<TitlingProposal, "createdAt">,
   now = Date.now(),
 ): Promise<HighlightsProposal> {
   return writeProposal(runDir, { ...readProposal(runDir), titling: { ...input, createdAt: now } });
+}
+
+/**
+ * Withdraw the selection half, leaving the run with no selection proposal —
+ * the shape a run has whose picks were only ever chosen by hand. The titling
+ * half, when there is one, is kept as it was. A run with no selection half is
+ * left alone: nothing is written.
+ */
+export async function clearSelectionProposal(runDir: string): Promise<HighlightsProposal> {
+  const current = readProposal(runDir);
+  if (!current.selection) return current;
+  return writeProposal(runDir, current.titling ? { ...emptyProposal(), titling: current.titling } : emptyProposal());
 }
 
 /** Kept for a future caller that has a whole proposal ready. */
@@ -69,6 +89,7 @@ function cleanSelection(selection: SelectionProposal): SelectionProposal {
       endSec: pick.endSec,
       reason: pick.reason,
     })),
+    ...(selection.agent === true ? { agent: true as const } : {}),
   };
 }
 
@@ -80,5 +101,6 @@ function cleanTitling(titling: TitlingProposal): TitlingProposal {
     titles: [...titling.titles],
     reelThumbnailLines: [...titling.reelThumbnailLines],
     vodThumbnailLines: [...titling.vodThumbnailLines],
+    ...(titling.agent === true ? { agent: true as const } : {}),
   };
 }

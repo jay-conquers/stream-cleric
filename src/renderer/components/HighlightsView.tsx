@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HighlightsConnectionSummary, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing } from "../../shared/highlights";
-import { HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS, highlightsObsNotice } from "../../shared/highlights";
+import type { HighlightsAgentStep, HighlightsBrain, HighlightsConnectionSummary, HighlightsModelLink, HighlightsPatch, HighlightsRunView, HighlightsSettings, HighlightsSourceFile, HighlightsSourceListing } from "../../shared/highlights";
+import { HIGHLIGHTS_BRAIN_LABELS, HIGHLIGHT_HEARTBEAT_STALE_MS, HIGHLIGHT_STEP_LABELS, highlightsBrainFor, highlightsObsNotice } from "../../shared/highlights";
 import type { ObsConnectionPublic } from "../../shared/obs-connection";
 import {
   candidateBadges,
@@ -17,6 +17,7 @@ import {
   type HighlightsSelection,
 } from "../../shared/highlights-selection";
 import { emptyProposal, type HighlightsProposal } from "../../shared/highlights-proposal";
+import type { HighlightsAwaiting } from "../../shared/highlights-awaiting";
 import type { HighlightsReviewView } from "../../shared/highlights-review";
 import { plainIpcError } from "../../shared/ipc-error";
 import { api } from "../api";
@@ -73,6 +74,22 @@ interface ResolvedModelTarget {
 function resolveModelTarget(connections: readonly HighlightsConnectionSummary[], link: HighlightsModelLink): ResolvedModelTarget {
   const connection = connections.find((item) => item.id === link.connectionId) ?? connections[0] ?? null;
   return { connection, model: link.model.trim() || connection?.model.trim() || "" };
+}
+
+/**
+ * The brain a step uses, shown by its control. It is the saved brain, or,
+ * for a step never set, the default the app settles from the step's link:
+ * the same rule the service applies, read against the same connections, so
+ * the page never shows a brain other than the one a run would use.
+ */
+function brainFor(highlights: HighlightsSettings, connections: readonly HighlightsConnectionSummary[], step: HighlightsAgentStep): HighlightsBrain {
+  const link = step === "selection" ? highlights.selectionModel : highlights.titlingModel;
+  return highlightsBrainFor(highlights, step, resolveModelTarget(connections, link).connection !== null);
+}
+
+/** When a run started waiting on the agent for a step, or null when it is not waiting. */
+function waitingSince(awaiting: readonly HighlightsAwaiting[] | undefined, step: HighlightsAgentStep): number | null {
+  return awaiting?.find((row) => row.step === step)?.since ?? null;
 }
 
 /** The proposal's reason for a pick, matched by its saved times. */
@@ -183,26 +200,72 @@ function ModelLinkField({
   );
 }
 
-/** The Advanced — Model help disclosure. With no usable connection it is one plain note, not dead controls. */
+/**
+ * One step's three-way brain choice (#539). The shown value is the brain the
+ * step uses right now; for a step never set that is the default its model
+ * link already implied, so an install from before agent mode opens with the
+ * behavior it already had showing as selected. Choosing saves just that
+ * step's brain, the way every control here saves one field.
+ */
+function BrainField({
+  step,
+  brain,
+  onChoose,
+}: {
+  step: HighlightsAgentStep;
+  brain: HighlightsBrain;
+  onChoose: (brain: HighlightsBrain) => void;
+}) {
+  return (
+    <label className="stacked-field" data-testid={`highlights-${step}-brain`}>
+      {step === "selection" ? "Who chooses the starting picks" : "Who drafts titles and thumbnail lines"}
+      <select data-testid={`highlights-${step}-brain-select`} value={brain} onChange={(event) => onChoose(event.currentTarget.value as HighlightsBrain)}>
+        <option value="none">{HIGHLIGHTS_BRAIN_LABELS.none} — the ranked shortlist, picked by hand</option>
+        <option value="model">{HIGHLIGHTS_BRAIN_LABELS.model} — the connection and model saved below</option>
+        <option value="agent">{HIGHLIGHTS_BRAIN_LABELS.agent} — a run waits for your agent to submit</option>
+      </select>
+    </label>
+  );
+}
+
+/**
+ * The Advanced — Model help disclosure. Each step's brain comes first, since
+ * it decides what running that step does. The connection and model each
+ * step's model brain calls follow, but only when a connection exists; with
+ * none they are one plain note, not dead controls. The brain choices stay,
+ * because none and the agent need no connection.
+ */
 function ModelHelp({
   connections,
   highlights,
+  brains,
   onSave,
   onError,
 }: {
   connections: readonly HighlightsConnectionSummary[];
   highlights: HighlightsSettings;
+  brains: Record<HighlightsAgentStep, HighlightsBrain>;
   onSave: (patch: HighlightsPatch) => Promise<void>;
   onError: (message: string) => void;
 }) {
+  function chooseBrain(step: HighlightsAgentStep, brain: HighlightsBrain): void {
+    const patch: HighlightsPatch = step === "selection" ? { selectionBrain: brain } : { titlingBrain: brain };
+    void onSave(patch).catch((err: unknown) => {
+      onError(plainIpcError(err, "The brain setting could not be saved."));
+    });
+  }
+
   return (
     <details className="more-disclosure" data-testid="highlights-model-help">
-      <summary>Advanced — Model help</summary>
+      <summary>Advanced — Brains and model help</summary>
       {connections.length === 0 ? (
         <p className="form-note" data-testid="highlights-model-note">
           No model connection is set up yet. Add one under Voice → Ask: open a character, then add a key under Try it. Everything on this page works without one.
         </p>
-      ) : (
+      ) : null}
+      <BrainField step="selection" brain={brains.selection} onChoose={(brain) => chooseBrain("selection", brain)} />
+      <BrainField step="titling" brain={brains.titling} onChoose={(brain) => chooseBrain("titling", brain)} />
+      {connections.length === 0 ? null : (
         <>
           <ModelLinkField key={`selection-${highlights.selectionModel.connectionId}-${highlights.selectionModel.model}`} feature="Selection" prefix="highlights-selection" which="selectionModel" link={highlights.selectionModel} connections={connections} onSave={onSave} onError={onError} />
           <ModelLinkField key={`titling-${highlights.titlingModel.connectionId}-${highlights.titlingModel.model}`} feature="Titling" prefix="highlights-titling" which="titlingModel" link={highlights.titlingModel} connections={connections} onSave={onSave} onError={onError} />
@@ -285,6 +348,11 @@ export function HighlightRunCard({
             {HIGHLIGHT_STEP_LABELS[failedStep]}: {run.report?.reason || "The step failed."}
           </span>
         ) : null}
+        {run.awaitingAgent?.map((waiting) => (
+          <span className="form-note" key={waiting.step} data-testid={`highlight-awaiting-${waiting.step}-${run.runId}`}>
+            {waiting.step === "selection" ? "Waiting for your agent to choose the picks" : "Waiting for your agent to draft titles"}, since {formatWhen(waiting.since)}. Change that step's brain in Brains and model help to stop waiting.
+          </span>
+        ))}
       </button>
       <div className="tts-item-actions">
         {running ? (
@@ -436,12 +504,15 @@ function HighlightReviewSection({
   proposal,
   onProposal,
   canDraftTitles,
+  canDraftTitlesWithAgent,
   onRendered,
 }: {
   runId: string;
   proposal: HighlightsProposal | null;
   onProposal: (proposal: HighlightsProposal) => void;
   canDraftTitles: boolean;
+  /** Whether the titling step's brain is the agent, so the step can be handed to it from here. */
+  canDraftTitlesWithAgent: boolean;
   onRendered?: () => void;
 }) {
   const [review, setReview] = useState<HighlightsReviewView | null>(null);
@@ -507,7 +578,12 @@ function HighlightReviewSection({
     if (!bridge) return;
     setBusy("titles");
     setTitlingError("");
-    void bridge.highlightsDraftTitles(runId).then(onProposal).catch((err: unknown) => {
+    // With the agent as the brain the step parks the run and lands nothing,
+    // so there is no draft to show; the review's own view carries the wait.
+    void bridge.highlightsDraftTitles(runId).then((result) => {
+      if ("parked" in result) return;
+      onProposal(result);
+    }).catch((err: unknown) => {
       setTitlingError(plainIpcError(err, "The titles could not be drafted."));
     }).finally(() => setBusy(""));
   }
@@ -608,12 +684,26 @@ function HighlightReviewSection({
             {busy === "titles" ? "Drafting titles…" : "Draft titles with model"}
           </button>
         ) : null}
+        {canDraftTitlesWithAgent ? (
+          <>
+            <button type="button" className="primary" data-testid="highlights-draft-titles-with-agent" disabled={busy !== ""} onClick={draftTitles}>
+              {busy === "titles" ? "Handing over…" : "Draft titles with agent"}
+            </button>
+            {review.awaitingAgent?.some((waiting) => waiting.step === "titling") ? (
+              <p className="form-note" data-testid="highlights-awaiting-titling">
+                Waiting for your agent to draft titles since {formatWhen(waitingSince(review.awaitingAgent, "titling") ?? 0)}. Change Titling's brain in Brains and model help to stop waiting.
+              </p>
+            ) : null}
+          </>
+        ) : null}
         {titlingError ? <p className="form-error" data-testid="highlights-titling-error">{titlingError}</p> : null}
         {proposal?.titling ? (
           <div className="tts-card-settings" data-testid="highlights-title-options">
-            <strong>Model drafts</strong>
+            <strong>{proposal.titling.agent ? "Agent drafts" : "Model drafts"}</strong>
             <p className="form-note">
-              Drafted with {proposal.titling.connectionLabel} · {proposal.titling.model}. Choose a line to fill the title fields.
+              {proposal.titling.agent
+                ? `Submitted by your agent ("${proposal.titling.connectionLabel}"). Choose a line to fill the title fields.`
+                : `Drafted with ${proposal.titling.connectionLabel} · ${proposal.titling.model}. Choose a line to fill the title fields.`}
             </p>
             <span className="dash-slot-label">Title options (VOD title)</span>
             <div className="chips">
@@ -1012,6 +1102,10 @@ export function HighlightsView({
   const visibleCandidates = activeCandidates?.candidates.filter((candidate) => !rejected.includes(`${candidate.startSec}-${candidate.endSec}`)) ?? [];
   const selectionTarget = resolveModelTarget(connections ?? [], highlights.selectionModel);
   const titlingTarget = resolveModelTarget(connections ?? [], highlights.titlingModel);
+  const brains = {
+    selection: brainFor(highlights, connections ?? [], "selection"),
+    titling: brainFor(highlights, connections ?? [], "titling"),
+  };
   const obsNotice = highlightsObsNotice(obs);
 
   function proposeSelection(): void {
@@ -1020,14 +1114,17 @@ export function HighlightsView({
     const runId = selectedRunId;
     setBusy("propose");
     setProposeError("");
+    // With the agent as the brain the step parks the run and lands nothing,
+    // so there is no proposal to show; the run's own row carries the wait.
     void bridge.highlightsProposeSelection(runId).then((result) => {
+      if ("parked" in result) return;
       if (selectedRunRef.current !== runId) return;
       setSelection(result.selection);
       setSelectionRunId(runId);
       setProposal(result.proposal);
     }).catch((err: unknown) => {
       if (selectedRunRef.current !== runId) return;
-      setProposeError(plainIpcError(err, "The model could not propose picks."));
+      setProposeError(plainIpcError(err, "The picks could not be proposed."));
     }).finally(() => {
       setBusy("");
     });
@@ -1157,6 +1254,7 @@ export function HighlightsView({
           <ModelHelp
             connections={connections}
             highlights={highlights}
+            brains={brains}
             onSave={onSaveHighlights}
             onError={setError}
           />
@@ -1267,13 +1365,26 @@ export function HighlightsView({
           </div>
         ) : (
           <>
-            {selectionTarget.connection?.hasKey ? (
+            {brains.selection === "model" && selectionTarget.connection?.hasKey ? (
               <div className="tts-item-actions">
                 <button type="button" className="primary" data-testid="highlights-propose-picks" disabled={busy !== ""} onClick={proposeSelection}>
                   {busy === "propose" ? "Asking the model…" : "Propose picks with model"}
                 </button>
               </div>
             ) : null}
+            {brains.selection === "agent" ? (
+              <div className="tts-item-actions" data-testid="highlights-agent-selection">
+                <button type="button" className="primary" data-testid="highlights-propose-picks-with-agent" disabled={busy !== ""} onClick={proposeSelection}>
+                  {busy === "propose" ? "Handing over…" : "Propose picks with agent"}
+                </button>
+                {waitingSince(selectedRun?.awaitingAgent, "selection") !== null ? (
+                  <p className="form-note" data-testid="highlights-awaiting-selection">
+                    Waiting for your agent to choose the picks since {formatWhen(waitingSince(selectedRun?.awaitingAgent, "selection") ?? 0)}. Change Selection's brain in Brains and model help to stop waiting.
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+            {brains.selection === "none" && connections !== null ? <p className="form-note" data-testid="highlights-selection-none">Selection is set to none: pick the moments by hand, or choose a model or your agent for it in Brains and model help.</p> : null}
             {proposeError ? <p className="form-error" data-testid="highlights-propose-error">{proposeError}</p> : null}
             {picks.length === 0 ? (
               <p className="form-note" data-testid="highlights-no-picks">No picks yet. Pick the moments worth cutting below.</p>
@@ -1313,7 +1424,9 @@ export function HighlightsView({
                 </header>
                 {proposal?.selection ? (
                   <p className="form-note" data-testid="highlights-proposal-source">
-                    Proposed with {proposal.selection.connectionLabel} · {proposal.selection.model}. Edit the picks as you like.
+                    {proposal.selection.agent
+                      ? `Proposed by your agent ("${proposal.selection.connectionLabel}"). Edit the picks as you like.`
+                      : `Proposed with ${proposal.selection.connectionLabel} · ${proposal.selection.model}. Edit the picks as you like.`}
                   </p>
                 ) : null}
                 <ol className="tts-list">
@@ -1350,7 +1463,8 @@ export function HighlightsView({
           runId={selectedRunId}
           proposal={proposal}
           onProposal={setProposal}
-          canDraftTitles={Boolean(titlingTarget.connection?.hasKey)}
+          canDraftTitles={Boolean(titlingTarget.connection?.hasKey) && brains.titling === "model"}
+          canDraftTitlesWithAgent={brains.titling === "agent"}
           onRendered={noteReelRendered}
         />
       ) : null}

@@ -28,6 +28,9 @@ import { listInstalledPackages } from "./widget-packages";
 import { HighlightsService } from "./highlights/service";
 import { askHighlightsConnections } from "./highlights/connections";
 import { buildDiagnostics } from "./diagnostics";
+import type { SettingsChangeSource } from "./settings-history";
+import type { SettingsPatch } from "../shared/api";
+import type { Settings } from "../shared/types";
 
 export class Runtime extends RuntimeBot {
   private readonly overlaySpeech = new OverlaySpeechService({
@@ -198,6 +201,28 @@ export class Runtime extends RuntimeBot {
       });
     }
     return this.highlightsService;
+  }
+
+  /**
+   * Every settings save the app itself makes passes through here: the
+   * window's, its close-time flush, and `settings_set`. A Highlights step
+   * whose saved brain has just changed, into the agent or out of it, loses
+   * every run parked for it in the same breath (#539), so the park is gone
+   * when the person reassigns the step rather than the next time something
+   * reads it, and the agent's new turn starts with no stale wait. This hook
+   * is what an in-app save guarantees; a settings file edited by hand,
+   * outside the app, never passes through it. Such a park is neither listed
+   * nor submittable while the step's brain is not the agent, and the next
+   * in-app save that changes the step's brain clears it. A failed save never
+   * reaches this hook, and a park that cannot be cleared fails the save it
+   * did not cause.
+   */
+  override updateSettings(patch: SettingsPatch, source?: SettingsChangeSource): Promise<Settings> {
+    const before = this.settings.load().highlights;
+    return super.updateSettings(patch, source).then(async (next) => {
+      await this.highlightsService?.brainsChanged(before, next.highlights).catch(() => undefined);
+      return next;
+    });
   }
 
   protected stageContext() {

@@ -25,6 +25,7 @@ import type { SoundTimerInput } from "../shared/sound-timers";
 import { readOverlayLayout } from "./overlay-layout";
 import type { HighlightsService } from "./highlights/service";
 import type { McpReadDesk } from "./mcp-server";
+import { agentAuthor } from "../shared/highlights-proposal";
 
 export interface AssistantChat {
   liveValues(): Partial<Record<string, string>>;
@@ -231,6 +232,11 @@ export class AssistantDesk {
       highlightsProposal: (runId) => this.highlightsService().readProposal(runId),
       highlightsReview: (runId) => this.highlightsService().getReview(runId),
       highlightsModelTarget: (feature) => this.highlightsService().describeModel(feature),
+      highlightsBrains: () => this.highlightsService().brains(),
+      highlightsAwaiting: (runId) => this.highlightsService().awaiting(runId) ?? null,
+      highlightsPending: () => this.highlightsService().pending(),
+      submitHighlightsProposal: (runId, step, content, label) => this.highlightsService().submitProposal(runId, step, content, agentAuthor(label)),
+      reviseHighlightsProposal: (runId, step, content, label) => this.highlightsService().reviseProposal(runId, step, content, agentAuthor(label)),
       startHighlightRun: (sourcePath) => this.highlightsService().startRun(sourcePath),
       cancelHighlightRun: (runId) => this.highlightsService().cancelRun(runId),
       retryHighlightRun: (runId) => this.highlightsService().retryStep(runId),

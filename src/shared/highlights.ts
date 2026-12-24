@@ -6,6 +6,8 @@
  * single-sourced between the job store (main) and the future desk UI (#430).
  */
 
+import type { HighlightsAwaiting } from "./highlights-awaiting";
+
 /**
  * One feature's model choice. The connection is an Ask profile (see
  * `src/shared/ask-ai.ts`); the model is a plain provider model name. An empty
@@ -15,6 +17,75 @@
 export interface HighlightsModelLink {
   connectionId: string;
   model: string;
+}
+
+/**
+ * The three brains that can do a judgment step (#539). `none` leaves the
+ * judgment to the heuristics and the person (the shortlist, ranked, picked
+ * by hand), `model` calls the saved connection, and `agent` parks the run
+ * for the user's own agent over MCP. Selection and Titling choose
+ * independently.
+ */
+export type HighlightsBrain = "none" | "model" | "agent";
+export const HIGHLIGHTS_BRAINS = ["none", "model", "agent"] as const;
+
+/** The words the settings page shows for each brain. */
+export const HIGHLIGHTS_BRAIN_LABELS: Record<HighlightsBrain, string> = {
+  none: "None",
+  model: "Model",
+  agent: "Your agent",
+};
+
+/**
+ * The two judgment steps a brain chooses for: which moments play in what
+ * order (`selection`), and what they are called (`titling`). These are not
+ * pipeline steps (`HighlightStepId`); the app runs every pipeline step
+ * itself whatever the brains are.
+ */
+export type HighlightsAgentStep = "selection" | "titling";
+export const HIGHLIGHTS_AGENT_STEPS = ["selection", "titling"] as const;
+export const HIGHLIGHTS_AGENT_STEP_LABELS: Record<HighlightsAgentStep, string> = {
+  selection: "Selection",
+  titling: "Titling",
+};
+
+/**
+ * The sentences the app answers when an agent's work for a step cannot be
+ * taken, or when a step set to none is asked to run. The service, which is
+ * the gate no caller can skip, and the MCP server, which checks before its
+ * dialog and again at dispatch, both use these, so a refusal says the same
+ * thing wherever the agent meets it.
+ */
+export type HighlightsAgentRefusal =
+  /** The review has left `draft`. */
+  | "review-started"
+  /** The step's brain is not the agent (it was reassigned, or was never the agent). */
+  | "not-agent-brain"
+  /** The run is not parked waiting on the agent for that step. */
+  | "not-waiting"
+  /** The step's landed proposal was not authored by an agent. */
+  | "not-agent-authored"
+  /** The step's brain is none. */
+  | "none-brain";
+
+export function highlightsAgentRefusal(kind: HighlightsAgentRefusal, step: HighlightsAgentStep, verb: "submit to" | "revise" = "submit to"): string {
+  const label = HIGHLIGHTS_AGENT_STEP_LABELS[step].toLowerCase();
+  switch (kind) {
+    case "review-started":
+      return step === "selection"
+        ? "The picks can only be changed before the review starts."
+        : "The picks and titles can only be changed before the review starts.";
+    case "not-agent-brain":
+      return `The ${label} step is not set to your agent, so the agent cannot ${verb} it.`;
+    case "not-waiting":
+      return `This run is not waiting for the agent's ${label}. Run that step with the agent as its brain first.`;
+    case "not-agent-authored":
+      return `The ${label} proposal was not authored by an agent, so the agent cannot replace it.`;
+    case "none-brain":
+      return step === "selection"
+        ? "Selection is set to none, so no model or agent proposes picks. Pick the moments by hand, or change the brain for this step in the Highlights settings."
+        : "Titling is set to none, so no model or agent drafts titles. Write the titles by hand, or change the brain for this step in the Highlights settings.";
+  }
 }
 
 /** Settings block. Additive: absent keys fill in from the defaults. */
@@ -37,6 +108,14 @@ export interface HighlightsSettings {
   selectionModel: HighlightsModelLink;
   /** The connection and model used to draft titles and thumbnail lines. */
   titlingModel: HighlightsModelLink;
+  /**
+   * The brain that chooses the starting picks. Absent on a file written
+   * before agent mode, which then follows the default in `highlightsBrainFor`;
+   * the page shows that default as the selected value.
+   */
+  selectionBrain?: HighlightsBrain;
+  /** The brain that drafts titles and thumbnail lines. Absent means the same as `selectionBrain`. */
+  titlingBrain?: HighlightsBrain;
 }
 
 /**
@@ -70,7 +149,51 @@ export function highlightsFromPatch(current: HighlightsSettings | undefined, pat
   const reelBuildOfferSeen = typeof row.reelBuildOfferSeen === "boolean" ? row.reelBuildOfferSeen : base.reelBuildOfferSeen === true;
   const selectionModel = modelLinkFromPatch(row.selectionModel, base.selectionModel ?? fallback.selectionModel);
   const titlingModel = modelLinkFromPatch(row.titlingModel, base.titlingModel ?? fallback.titlingModel);
-  return { sourceFolder, whisperModel, autoPrepare, autoPrepareOfferSeen, reelBuildOfferSeen, selectionModel, titlingModel };
+  // A brain is kept only when the patch or the saved value names one of the
+  // three. Absence is kept too: it is how a file from before agent mode
+  // says "the default", and only `highlightsBrainFor` can settle that.
+  const selectionBrain = brainFromPatch(row.selectionBrain, base.selectionBrain);
+  const titlingBrain = brainFromPatch(row.titlingBrain, base.titlingBrain);
+  return {
+    sourceFolder,
+    whisperModel,
+    autoPrepare,
+    autoPrepareOfferSeen,
+    reelBuildOfferSeen,
+    selectionModel,
+    titlingModel,
+    ...(selectionBrain ? { selectionBrain } : {}),
+    ...(titlingBrain ? { titlingBrain } : {}),
+  };
+}
+
+function brainFromPatch(value: unknown, saved: HighlightsBrain | undefined): HighlightsBrain | undefined {
+  const named = HIGHLIGHTS_BRAINS.find((brain) => brain === value);
+  return named ?? saved;
+}
+
+/**
+ * The brain a judgment step uses. A saved value is used as it stands. A file
+ * written before agent mode has none, and its default is the behavior that
+ * file already had, so no install changes on upgrade:
+ *
+ * - `model` when the step's saved link names an Ask connection. An empty
+ *   connection id is a real choice in the app (it follows the shared default
+ *   connection), so a link is "saved" when the app can resolve it, exactly
+ *   as a model call would.
+ * - `none` when it names none, which is when the ranked shortlist was all
+ *   the step had.
+ *
+ * `linkResolves` is that one fact, which only the caller can know (the
+ * service and the page each resolve links against the live connections).
+ */
+export function highlightsBrainFor(
+  settings: HighlightsSettings | undefined,
+  step: HighlightsAgentStep,
+  linkResolves: boolean,
+): HighlightsBrain {
+  const saved = settings ? (step === "selection" ? settings.selectionBrain : settings.titlingBrain) : undefined;
+  return saved ?? (linkResolves ? "model" : "none");
 }
 
 function modelLinkFromPatch(value: unknown, base: HighlightsModelLink): HighlightsModelLink {
@@ -234,4 +357,10 @@ export interface HighlightsRunView {
   /** The current step's latest detail line, when it has one. */
   stepDetail?: string;
   report?: RunReport;
+  /**
+   * The steps parked for the user's agent, each with when the run started
+   * waiting (#539). Absent when no step is waiting. The run's own `step` and
+   * `status` are unaffected by a park.
+   */
+  awaitingAgent?: HighlightsAwaiting[];
 }

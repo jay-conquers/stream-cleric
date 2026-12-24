@@ -22,8 +22,8 @@ import { parseSavedSelection, type PlatformSelection } from "./platform/selectio
 import { DEFAULT_OVERLAY_PORT } from "./defaults";
 import { isLiveValueKey, type LiveValueKey } from "./live-snapshot";
 import { ALERT_KINDS, type AlertKind, type AlertPlatforms } from "./alerts";
-import { HIGHLIGHT_STEP_LABELS, HIGHLIGHTS_RUN_INDEX_REASON_MAX, type HighlightStepId, type RunStatus } from "./highlights";
-import { MAX_TITLE_OPTIONS, SELECTION_EXCERPT_MAX } from "./highlights-proposal";
+import { HIGHLIGHTS_AGENT_STEPS, HIGHLIGHTS_BRAINS, HIGHLIGHT_STEP_LABELS, HIGHLIGHTS_RUN_INDEX_REASON_MAX, type HighlightStepId, type HighlightsAgentStep, type HighlightsBrain, type RunStatus } from "./highlights";
+import { MAX_TITLE_OPTIONS, SELECTION_EXCERPT_MAX, TITLE_LINE_MAX } from "./highlights-proposal";
 import type { ReviewState } from "./highlights-review";
 import type { CharacterVoiceStatus } from "./character-voice";
 import { normalizeCharacterVoiceId } from "./character-voice";
@@ -176,6 +176,8 @@ export const GUARDED_TOOL_NAMES = [
   "highlights_review_approve",
   "highlights_review_reject",
   "highlights_thumbnail_choose",
+  "highlights_proposal_submit",
+  "highlights_proposal_revise",
   "event_alerts_save",
   "layouts_scene_map_set",
   "layouts_create",
@@ -226,7 +228,12 @@ export function isAuditedReadTool(name: string): name is AuditedReadToolName {
 export interface McpResourceSpec {
   name: string;
   uri: string;
-  tool: ReadToolName;
+  /**
+   * The read tool the resource is the same data as. `highlights_pending` is
+   * the one resource with no tool of its own: it is the parked-run list the
+   * agent polls, and the server reads it straight from the desk.
+   */
+  tool: ReadToolName | "highlights_pending";
 }
 
 export const MCP_RESOURCES: readonly McpResourceSpec[] = [
@@ -241,6 +248,7 @@ export const MCP_RESOURCES: readonly McpResourceSpec[] = [
   { name: "event-alerts", uri: "streamcleric://event-alerts", tool: "event_alerts_read" },
   { name: "tts", uri: "streamcleric://tts", tool: "tts_status" },
   { name: "bot", uri: "streamcleric://bot", tool: "bot_state_read" },
+  { name: "highlights-pending", uri: "streamcleric://highlights/pending", tool: "highlights_pending" },
 ];
 
 const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
@@ -271,14 +279,14 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   connections_read: "Each platform's connection state, detail, viewers, and sign-in facts, plus the OBS connection's host, port, connect flag, password set/not set, and live connected state. No token, password, or secret value.",
   update_status_read: "The updater's last recorded state: the running version, the phase and the app's own message, whether an update is available, and its version. It records no check time and this tool never checks.",
   blocked_terms_read: "The shared blocked-word list the Safety page edits: each word with its action and timeout, and which of Bot, Speech, and Ask enforce it.",
-  highlights_runs_read: "Every highlights run: id, status, source name, created time, and the current step. No file path.",
-  highlights_run_read: "One highlights run's full view: id, status, source name, created time, current step, heartbeat, and the delivery report with every artifact reduced to a file name. No file path.",
+  highlights_runs_read: "Every highlights run: id, status, source name, created time, the current step, and, for a run waiting on the user's agent, which steps it waits on and since when. No file path.",
+  highlights_run_read: "One highlights run's full view: id, status, source name, created time, current step, heartbeat, the delivery report with every artifact reduced to a file name, and, for a run waiting on the user's agent, which steps it waits on and since when. No file path.",
   highlights_sources_read: "The recordings folder listing: each source's id, file name, size, recorded time, and whether session signals sit beside it, plus the listing's cannot-read note when present. The folder itself is not named.",
   highlights_candidates_read: "One run's shortlist: candidate id, start, end, duration, score, signal reasons, seeds, a scrubbed transcript excerpt, and whether a cached frame exists. No frame bytes and no path.",
   highlights_selection_read: "One run's current ordered picks, by start and end with each duration. No path.",
-  highlights_proposal_read: "The run's model proposal: proposed picks with reasons, drafted titles and thumbnail lines, and the connection label and model recorded with each. No endpoint and no key.",
-  highlights_review_read: "One run's review view: state, the two title lines, previews and the final reel by file name, and the two thumbnail options by option. No media bytes and no path.",
-  highlights_settings_read: "The Highlights settings: whether a source folder is set, the whisper model, auto-prepare, and the selection and titling model links as a connection id and model. The two offer-seen flags are not read, and the source folder value never crosses.",
+  highlights_proposal_read: "The run's proposal: proposed picks with reasons, drafted titles and thumbnail lines, and the connection label and model recorded with each. A half the user's agent submitted names the agent instead. No endpoint and no key.",
+  highlights_review_read: "One run's review view: state, the two title lines, previews and the final reel by file name, the two thumbnail options by option, and, for a run waiting on the user's agent, which steps it waits on and since when. No media bytes and no path.",
+  highlights_settings_read: "The Highlights settings: whether a source folder is set, the whisper model, auto-prepare, the brain each judgment step uses (none, a model, or the user's agent), and the selection and titling model links as a connection id and model. The two offer-seen flags are not read, and the source folder value never crosses.",
   audit_recent: "Recent MCP audit entries, already redacted. Writes are listed, and so is each chat_recent, events_recent, and ask_memory_read read. Other reads are not listed, including this one.",
 };
 
@@ -709,7 +717,8 @@ export type McpAuditBefore =
   | McpBlockedTerms
   | McpHighlightsRunAudit
   | McpHighlightsSelectionAudit
-  | McpHighlightsReviewAudit;
+  | McpHighlightsReviewAudit
+  | McpHighlightsProposalAudit;
 
 /**
  * What a state-changing call left behind once it ran: the per-platform results
@@ -741,7 +750,8 @@ export type McpAuditAfter =
   | McpBlockedTerms
   | McpHighlightsRunAudit
   | McpHighlightsSelectionAudit
-  | McpHighlightsReviewAudit;
+  | McpHighlightsReviewAudit
+  | McpHighlightsProposalAudit;
 
 export function redactStatus(input: unknown): McpStatus {
   const row = jsonObject(input);
@@ -2230,6 +2240,30 @@ const HIGHLIGHTS_PREVIEWS_MAX = 100;
 const HIGHLIGHTS_PICKS_MAX = 100;
 const HIGHLIGHTS_TITLE_LINE_MAX = 200;
 
+/** One step a run is parked on for the user's agent, and when it started waiting. */
+export interface McpHighlightsAwaiting {
+  step: HighlightsAgentStep;
+  since: number;
+}
+
+function awaitingRows(input: unknown): McpHighlightsAwaiting[] | undefined {
+  const out: McpHighlightsAwaiting[] = [];
+  for (const item of arrayOf(input)) {
+    const row = jsonObject(item);
+    if (!row || !HIGHLIGHTS_AGENT_STEPS.includes(row.step as HighlightsAgentStep)) continue;
+    const step = row.step as HighlightsAgentStep;
+    // A step is listed once: by the first row that names it.
+    if (out.some((kept) => kept.step === step)) continue;
+    out.push({ step, since: wholeNumberOr(row.since, 0) });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/** The steps a run is parked on for the agent, rebuilt: only a known step and a whole time cross. undefined when none do. */
+export function redactHighlightsAwaiting(input: unknown): McpHighlightsAwaiting[] | undefined {
+  return awaitingRows(input);
+}
+
 /** One run row, in the run index's own terms: id, status, source name, created time, and step. */
 export interface McpHighlightsRunRow {
   runId: string;
@@ -2241,6 +2275,8 @@ export interface McpHighlightsRunRow {
   stepLabel: string;
   /** The current step's latest detail line, scrubbed and capped. */
   stepDetail: string;
+  /** The steps parked for the user's agent, when any are (#539). Absent when none are. */
+  awaitingAgent?: McpHighlightsAwaiting[];
 }
 
 /** The delivery report with every artifact reduced to its file name. */
@@ -2321,6 +2357,8 @@ export interface McpHighlightsSelectionProposal {
   model: string;
   createdAt: number;
   picks: McpHighlightsProposedPick[];
+  /** True when the user's agent submitted this half; false when a model call proposed it. */
+  agent: boolean;
 }
 
 export interface McpHighlightsTitlingProposal {
@@ -2330,6 +2368,8 @@ export interface McpHighlightsTitlingProposal {
   titles: string[];
   reelThumbnailLines: string[];
   vodThumbnailLines: string[];
+  /** True when the user's agent submitted this half; false when a model call drafted it. */
+  agent: boolean;
 }
 
 /** The proposal artifact: who drafted what, with no endpoint and no key. */
@@ -2350,6 +2390,8 @@ export interface McpHighlightsReviewRead {
   thumbnails: { "option-a": string | null; "option-b": string | null };
   reviewError: string | null;
   renderError: string | null;
+  /** The steps parked for the user's agent, when any are (#539). Absent when none are. A park never changes `state`. */
+  awaitingAgent?: McpHighlightsAwaiting[];
 }
 
 /** The Highlights settings the read exposes. The source folder value and the offer flags never cross. */
@@ -2359,6 +2401,44 @@ export interface McpHighlightsSettingsRead {
   autoPrepare: boolean;
   selectionModel: { connectionId: string; model: string };
   titlingModel: { connectionId: string; model: string };
+  /** The brain the selection step uses (#539): none, a model, or the user's agent. Present when the desk said. */
+  selectionBrain?: HighlightsBrain;
+  /** The brain the titling step uses. Present when the desk said. */
+  titlingBrain?: HighlightsBrain;
+}
+
+/** One run the agent's `highlights_pending` resource lists. The recording is a file name; there is no path. */
+export interface McpHighlightsPendingRun {
+  runId: string;
+  sourceName: string;
+  /** The steps the run waits on the agent for. A run with none is not listed. */
+  awaiting: McpHighlightsAwaiting[];
+}
+
+/** Who authored one step of a proposal, as the audit records it. */
+export interface McpHighlightsProposalAuthor {
+  /** `agent` when the user's agent submitted the step; `model` when a model call proposed or drafted it. */
+  kind: "model" | "agent";
+  /** The connection's label for a model, or the submitting token's label for an agent. Scrubbed. */
+  connectionLabel: string;
+  /** The model's name for a model, or the agent marker for an agent. */
+  model: string;
+}
+
+/**
+ * The audit's proposal row for one step (#539): who authored the step's
+ * landed proposal and what it held, before and after a submission or a
+ * revision. Exactly one of `pickIds` and `lines` is set, for the step named.
+ */
+export interface McpHighlightsProposalAudit {
+  runId: string;
+  step: HighlightsAgentStep;
+  /** Null when the step has no landed proposal. */
+  author: McpHighlightsProposalAuthor | null;
+  /** The selection step's ordered pick ids, null where a saved range names no candidate. Null on a titling row. */
+  pickIds: (string | null)[] | null;
+  /** The titling step's three line lists, scrubbed and capped as the proposal read shows them. Null on a selection row. */
+  lines: { titles: string[]; reelThumbnailLines: string[]; vodThumbnailLines: string[] } | null;
 }
 
 /** The audit's run row: the same terms the runs read shows, without a path. */
@@ -2410,6 +2490,7 @@ function runRow(input: unknown): McpHighlightsRunRow | null {
   const runId = typeof row?.runId === "string" ? row.runId.trim() : "";
   if (!row || !runId) return null;
   const step = stepOf(row.step);
+  const awaiting = awaitingRows(row.awaitingAgent);
   return {
     runId,
     status: runStatusOf(row.status),
@@ -2418,6 +2499,7 @@ function runRow(input: unknown): McpHighlightsRunRow | null {
     step,
     stepLabel: HIGHLIGHT_STEP_LABELS[step],
     stepDetail: publicText(row.stepDetail, 500),
+    ...(awaiting ? { awaitingAgent: awaiting } : {}),
   };
 }
 
@@ -2568,6 +2650,7 @@ function redactSelectionProposal(input: unknown): McpHighlightsSelectionProposal
     model: publicText(row.model, 80),
     createdAt: wholeNumberOr(row.createdAt, 0),
     picks,
+    agent: row.agent === true,
   };
 }
 
@@ -2578,10 +2661,30 @@ function redactTitlingProposal(input: unknown): McpHighlightsTitlingProposal | n
     connectionLabel: publicText(row.connectionLabel, 80),
     model: publicText(row.model, 80),
     createdAt: wholeNumberOr(row.createdAt, 0),
-    titles: stringList(row.titles, 120, MAX_TITLE_OPTIONS),
-    reelThumbnailLines: stringList(row.reelThumbnailLines, 120, MAX_TITLE_OPTIONS),
-    vodThumbnailLines: stringList(row.vodThumbnailLines, 120, MAX_TITLE_OPTIONS),
+    titles: stringList(row.titles, TITLE_LINE_MAX, MAX_TITLE_OPTIONS),
+    reelThumbnailLines: stringList(row.reelThumbnailLines, TITLE_LINE_MAX, MAX_TITLE_OPTIONS),
+    vodThumbnailLines: stringList(row.vodThumbnailLines, TITLE_LINE_MAX, MAX_TITLE_OPTIONS),
+    agent: row.agent === true,
   };
+}
+
+/**
+ * The agent's parked-run list. Each row is rebuilt: the run id, the
+ * recording's file name, and the waiting steps with their times. A row with
+ * no id or no waiting step is dropped, and nothing else from the desk's row
+ * is kept, so no path can ride along.
+ */
+export function redactHighlightsPending(input: unknown): McpHighlightsPendingRun[] {
+  const out: McpHighlightsPendingRun[] = [];
+  for (const item of arrayOf(input)) {
+    const row = jsonObject(item);
+    const runId = typeof row?.runId === "string" ? row.runId.trim() : "";
+    const awaiting = awaitingRows(row?.awaiting);
+    const sourceName = fileName(row?.sourceName);
+    if (!row || !runId || !awaiting) continue;
+    out.push({ runId: publicText(runId, 80), sourceName, awaiting });
+  }
+  return out;
 }
 
 /** The review view: titles scrubbed, previews and outputs by file name, thumbnails by option. */
@@ -2590,6 +2693,7 @@ export function redactHighlightsReview(input: unknown): McpHighlightsReviewRead 
   const runId = typeof row.runId === "string" ? row.runId.trim() : "";
   const outputs = jsonObject(row.outputs);
   const thumbnails = jsonObject(row.thumbnails);
+  const awaiting = awaitingRows(row.awaitingAgent);
   return {
     runId,
     state: reviewStateOf(row.state),
@@ -2607,10 +2711,11 @@ export function redactHighlightsReview(input: unknown): McpHighlightsReviewRead 
     },
     reviewError: optionalText(row.reviewError, HIGHLIGHTS_RUN_INDEX_REASON_MAX),
     renderError: optionalText(row.renderError, HIGHLIGHTS_RUN_INDEX_REASON_MAX),
+    ...(awaiting ? { awaitingAgent: awaiting } : {}),
   };
 }
 
-/** The Highlights settings, with the folder as a presence flag and the offer flags absent. */
+/** The Highlights settings, with the folder as a presence flag and the offer flags absent. Each brain crosses only as one of the three values. */
 export function redactHighlightsSettings(input: unknown): McpHighlightsSettingsRead {
   const row = jsonObject(input) ?? {};
   const selection = jsonObject(row.selectionModel);
@@ -2627,7 +2732,14 @@ export function redactHighlightsSettings(input: unknown): McpHighlightsSettingsR
       connectionId: publicText(titling?.connectionId, 80),
       model: publicText(titling?.model, 80),
     },
+    ...(brainOf(row.selectionBrain) ? { selectionBrain: brainOf(row.selectionBrain) } : {}),
+    ...(brainOf(row.titlingBrain) ? { titlingBrain: brainOf(row.titlingBrain) } : {}),
   };
+}
+
+/** One of the three brains, or undefined for anything else (including a value the desk did not supply). */
+function brainOf(input: unknown): HighlightsBrain | undefined {
+  return HIGHLIGHTS_BRAINS.find((brain) => brain === input);
 }
 
 /** The audit's run row, or null. */

@@ -6,7 +6,7 @@ import { act } from "react";
 import { createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { HighlightCandidateCard, HighlightsView } from "../src/renderer/components/HighlightsView";
 import { defaultHighlights, type HighlightsPatch, type HighlightsSettings, type HighlightsRunView } from "../src/shared/highlights";
 import type { HighlightsCandidateView, HighlightsCandidatesView } from "../src/shared/highlights-candidates";
@@ -666,5 +666,71 @@ describe("Highlights view", () => {
     }));
     expect(html).toContain('src="data:image/jpeg;base64,AQID"');
     expect(html).toContain("Unpick");
+  });
+
+  it("shows each step's brain, and for a step never set the one its model link already implied", async () => {
+    // An install from before agent mode with a connection: the untouched link follows the shared default, and the model was used.
+    const connected = bridge({ highlightsConnections: async () => [{ id: "meta", label: "meta", model: "profile-model", hasKey: true }] });
+    window.streamCleric = connected;
+    let page = await mount();
+    expect(page.querySelector<HTMLSelectElement>('[data-testid="highlights-selection-brain-select"]')?.value).toBe("model");
+    expect(page.querySelector<HTMLSelectElement>('[data-testid="highlights-titling-brain-select"]')?.value).toBe("model");
+
+    // No connection at all: the shortlist was the whole of the step, and that is none.
+    window.streamCleric = bridge({});
+    act(() => root?.unmount());
+    page = await mount();
+    expect(page.querySelector<HTMLSelectElement>('[data-testid="highlights-selection-brain-select"]')?.value).toBe("none");
+    expect(page.querySelector('[data-testid="highlights-model-note"]')).not.toBeNull();
+
+    // A brain the person chose stands on its own.
+    act(() => root?.unmount());
+    page = await mount(createElement(HighlightsView, {
+      highlights: { ...HIGHLIGHTS, selectionBrain: "agent" },
+      onSaveHighlights: async () => undefined,
+    }));
+    expect(page.querySelector<HTMLSelectElement>('[data-testid="highlights-selection-brain-select"]')?.value).toBe("agent");
+    expect(page.querySelector<HTMLSelectElement>('[data-testid="highlights-titling-brain-select"]')?.value).toBe("none");
+  });
+
+  it("saves a chosen brain through the highlights settings flow, one step at a time", async () => {
+    const saves: HighlightsPatch[] = [];
+    window.streamCleric = bridge({ highlightsConnections: async () => [{ id: "meta", label: "meta", model: "profile-model", hasKey: true }] });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: HIGHLIGHTS,
+      onSaveHighlights: async (next) => {
+        saves.push(next);
+      },
+    }));
+    await choose(page, "highlights-selection-brain-select", "agent");
+    expect(saves.at(-1)).toEqual({ selectionBrain: "agent" });
+    await choose(page, "highlights-titling-brain-select", "none");
+    expect(saves.at(-1)).toEqual({ titlingBrain: "none" });
+  });
+
+  it("hands a step to the agent from the page, calls no model, and shows the wait on the run", async () => {
+    const propose = vi.fn(async () => ({ parked: { step: "selection" as const, since: 7 } }));
+    window.streamCleric = bridge({
+      highlightsConnections: async () => [{ id: "meta", label: "meta", model: "profile-model", hasKey: true }],
+      highlightsListRuns: async () => [run({ status: "success", awaitingAgent: [{ step: "selection", since: 7 }] })],
+      highlightsCandidates: async () => candidates([candidate()]),
+      highlightsProposeSelection: propose,
+    });
+    const page = await mount(createElement(HighlightsView, {
+      highlights: { ...HIGHLIGHTS, selectionBrain: "agent" },
+      onSaveHighlights: async () => undefined,
+    }));
+    // The model's button is gone for a step the agent owns, and the agent's is here.
+    expect(page.querySelector('[data-testid="highlights-propose-picks"]')).toBeNull();
+    expect(page.querySelector('[data-testid="highlights-propose-picks-with-agent"]')?.textContent).toContain("Propose picks with agent");
+    expect(page.querySelector('[data-testid="highlight-awaiting-selection-run-1"]')?.textContent).toContain("Waiting for your agent to choose the picks");
+    expect(page.querySelector('[data-testid="highlights-awaiting-selection"]')?.textContent).toContain("Waiting for your agent to choose the picks since");
+
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-testid="highlights-propose-picks-with-agent"]')?.click();
+    });
+    expect(propose).toHaveBeenCalledWith("run-1");
+    expect(page.querySelector('[data-testid="highlights-proposal-source"]')).toBeNull();
+    expect(page.querySelector('[data-testid="highlights-propose-error"]')).toBeNull();
   });
 });
