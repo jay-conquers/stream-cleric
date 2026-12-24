@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { launchBrowser, prepareBrowserTest, skipBrowserTest } from "./helpers/browser";
 import { loadTtsSettings, saveTtsSettings } from "../src/main/tts/settings-file";
 import { buildTtsOverlayPage } from "../src/main/redeems/combined-overlay";
@@ -403,6 +403,79 @@ describe("overlay speech card", () => {
   });
 });
 
+describe("overlay speech socket liveness", () => {
+  const timers: ReturnType<typeof setInterval>[] = [];
+  const realInterval = globalThis.setInterval;
+
+  beforeEach(() => {
+    TtsSocket.current = null;
+    TtsSocket.all = [];
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    TtsSocket.current = null;
+    TtsSocket.all = [];
+    document.body.innerHTML = "";
+    window.__scSpeechHeld = null;
+    window.__scClipBusy = false;
+    window.__scStreamAlertBusy = false;
+    window.__layoutSpeechFrame = false;
+    window.__layoutSpeechHidden = false;
+  });
+
+  it("drops a silent speech socket and reconnects with backoff", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(0));
+    const first = bootOverlay(timers, realInterval, { wrapTimers: false });
+    first.open();
+    vi.advanceTimersByTime(12_000);
+    expect(first.readyState).toBe(TtsSocket.CLOSED);
+    expect(TtsSocket.all).toHaveLength(1);
+    vi.advanceTimersByTime(500);
+    expect(TtsSocket.all).toHaveLength(2);
+    expect(TtsSocket.all[1]).not.toBe(first);
+  });
+
+  it("keeps a speech socket alive when a pong resets the silence clock", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(0));
+    const socket = bootOverlay(timers, realInterval, { wrapTimers: false });
+    socket.open();
+    vi.advanceTimersByTime(5_000);
+    expect(socket.sent.some((text) => (JSON.parse(text) as { type?: string }).type === "tts-ping")).toBe(true);
+    vi.advanceTimersByTime(6_000);
+    socket.receive({ type: "tts-pong" });
+    vi.advanceTimersByTime(11_999);
+    expect(socket.readyState).toBe(TtsSocket.OPEN);
+    vi.advanceTimersByTime(1);
+    expect(socket.readyState).toBe(TtsSocket.CLOSED);
+  });
+
+  it("schedules a reconnect when the speech socket closes", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(0));
+    const first = bootOverlay(timers, realInterval, { wrapTimers: false });
+    first.open();
+    first.fail();
+    expect(TtsSocket.all).toHaveLength(1);
+    vi.advanceTimersByTime(500);
+    expect(TtsSocket.all).toHaveLength(2);
+  });
+
+  it("drops a speech socket that never finishes connecting", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(0));
+    const first = bootOverlay(timers, realInterval, { wrapTimers: false });
+    vi.advanceTimersByTime(8_000);
+    expect(first.readyState).toBe(TtsSocket.CLOSED);
+    expect(TtsSocket.all).toHaveLength(1);
+    vi.advanceTimersByTime(500);
+    expect(TtsSocket.all).toHaveLength(2);
+  });
+});
+
 function inputValue(html: string, testId: string): string {
   const tag = html.match(new RegExp(`<input\\b[^>]*data-testid="${testId}"[^>]*>`))?.[0];
   const value = tag ? /value="([^"]*)"/.exec(tag)?.[1] : undefined;
@@ -454,29 +527,57 @@ function labelField(root: ParentNode, text: string): HTMLElement | null {
 
 class TtsSocket {
   static current: TtsSocket | null = null;
+  static all: TtsSocket[] = [];
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
+  onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
-  readyState = 1;
+  onerror: (() => void) | null = null;
+  onclose: (() => void) | null = null;
+  readyState = TtsSocket.CONNECTING;
   url: string;
+  readonly sent: string[] = [];
   constructor(url: string) {
     this.url = url;
     TtsSocket.current = this;
+    TtsSocket.all.push(this);
   }
-  send(): void {}
-  close(): void {}
+  send(text?: string): void {
+    if (typeof text === "string") this.sent.push(text);
+  }
+  close(): void {
+    this.readyState = TtsSocket.CLOSED;
+  }
+  open(): void {
+    this.readyState = TtsSocket.OPEN;
+    this.onopen?.();
+  }
   receive(frame: unknown): void {
     this.onmessage?.({ data: JSON.stringify(frame) });
   }
+  fail(): void {
+    this.readyState = TtsSocket.CLOSED;
+    this.onclose?.();
+  }
 }
 
-function bootOverlay(timers: ReturnType<typeof setInterval>[], realInterval: typeof setInterval): TtsSocket {
+function bootOverlay(
+  timers: ReturnType<typeof setInterval>[],
+  realInterval: typeof setInterval,
+  options?: { wrapTimers?: boolean },
+): TtsSocket {
   vi.stubGlobal("WebSocket", TtsSocket);
   vi.stubGlobal("fetch", () => Promise.resolve({ json: () => Promise.resolve({ fonts: [] }) }));
   HTMLMediaElement.prototype.play = () => new Promise(() => undefined);
-  globalThis.setInterval = ((handler: TimerHandler, timeout?: number) => {
-    const id = realInterval(handler, timeout);
-    timers.push(id as unknown as ReturnType<typeof setInterval>);
-    return id;
-  }) as typeof setInterval;
+  if (options?.wrapTimers !== false) {
+    globalThis.setInterval = ((handler: TimerHandler, timeout?: number) => {
+      const id = realInterval(handler, timeout);
+      timers.push(id as unknown as ReturnType<typeof setInterval>);
+      return id;
+    }) as typeof setInterval;
+  }
   const html = buildTtsOverlayPage("");
   const body = html.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? html;
   document.body.innerHTML = body.replace(/<script[\s\S]*<\/script>/i, "");

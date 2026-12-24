@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
-import { isAlertPing } from "../shared/alert-overlay";
+import { isAlertPing, isTtsPing } from "../shared/alert-overlay";
 import { brand } from "../shared/brand";
 import { redactChat } from "../shared/mcp-tools";
 import type { ChatMessage } from "../shared/types";
@@ -319,6 +319,10 @@ export class OverlayServer {
         client.send(JSON.stringify({ type: "alert-pong" }));
         return;
       }
+      if (url.pathname === "/ws/tts" && isTtsPing(text)) {
+        client.send(JSON.stringify({ type: "tts-pong" }));
+        return;
+      }
       for (const listener of this.textListeners) listener(text);
     });
     client.id = crypto.randomUUID();
@@ -331,6 +335,9 @@ export class OverlayServer {
     if (url.pathname === "/ws/alerts") {
       this.log.info("alert overlay connected", { clients: this.clientCount("/ws/alerts") });
     }
+    if (url.pathname === "/ws/tts") {
+      this.log.info("speech overlay connected", { clients: this.clientCount("/ws/tts") });
+    }
     const info: SocketOpenInfo = {
       id: client.id,
       preset: client.preset,
@@ -342,6 +349,9 @@ export class OverlayServer {
       if (!this.clients.delete(client)) return;
       if (client.path === "/ws/alerts") {
         this.log.info("alert overlay disconnected", { clients: this.clientCount("/ws/alerts") });
+      }
+      if (client.path === "/ws/tts") {
+        this.log.info("speech overlay disconnected", { clients: this.clientCount("/ws/tts") });
       }
       for (const listener of this.closeListeners) listener(client.path, info);
     };

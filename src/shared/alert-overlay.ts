@@ -29,3 +29,13 @@ export function isAlertPing(text: string): boolean {
     return false;
   }
 }
+
+/** Application ping from the speech overlay. Answers with `tts-pong` on `/ws/tts`. */
+export function isTtsPing(text: string): boolean {
+  try {
+    const message = JSON.parse(text) as { type?: unknown };
+    return message?.type === "tts-ping";
+  } catch {
+    return false;
+  }
+}

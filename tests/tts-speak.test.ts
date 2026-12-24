@@ -202,6 +202,52 @@ describe("piper playback", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it("warns once when a speech line has no overlay listener and still releases it", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-tts-no-listener-"));
+    const log = new Logger(null);
+    const events: { type?: string }[] = [];
+    const speech = new BuiltinSpeech(dir, {
+      broadcast(event) {
+        events.push(event as { type?: string });
+      },
+      overlayCount: () => 0,
+      holdWav() {},
+      playLocal() {},
+      audioPath: () => "/overlay/tts-audio/1",
+    }, () => 1, log, async () => ({ wav: Buffer.alloc(44), engine: "piper" }));
+    expect(speech.offer({ platform: "test", user: "viewer", text: "nobody hears this", exempt: true }).ok).toBe(true);
+    await until(() => log.lines.some((line) => line.includes("speech line had no overlay listener")));
+    const warnings = log.lines.filter((line) => line.includes("speech line had no overlay listener"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("warn speech line had no overlay listener");
+    expect(warnings[0]).toContain("\"user\":\"viewer\"");
+    expect(warnings[0]).toContain("\"platform\":\"test\"");
+    expect(warnings[0]).toContain("\"id\":");
+    expect(events.some((event) => event.type === "tts-show")).toBe(true);
+    expect(speech.state().recent.at(-1)?.result).toBe("played");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("does not warn when a speech overlay listener is connected", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-tts-listener-"));
+    const log = new Logger(null);
+    const events: { type?: string }[] = [];
+    const speech = new BuiltinSpeech(dir, {
+      broadcast(event) {
+        events.push(event as { type?: string });
+      },
+      overlayCount: () => 1,
+      holdWav() {},
+      playLocal() {},
+      audioPath: () => "/overlay/tts-audio/1",
+    }, () => 1, log, async () => ({ wav: Buffer.alloc(44), engine: "piper" }));
+    expect(speech.offer({ platform: "test", user: "viewer", text: "someone hears this", exempt: true }).ok).toBe(true);
+    await until(() => events.some((event) => event.type === "tts-show"));
+    expect(log.lines.some((line) => line.includes("speech line had no overlay listener"))).toBe(false);
+    speech.done("");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
   it("keeps the reason a line could not be spoken", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-tts-fail-"));
     const speech = new BuiltinSpeech(dir, {

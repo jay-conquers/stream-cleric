@@ -92,7 +92,11 @@ export class BuiltinSpeech {
     private readonly dir: string,
     private readonly playback: TtsPlayback,
     private readonly now: () => number = () => Date.now(),
-    private readonly log: { info(message: string, extra?: Record<string, unknown>): void; error(message: string, extra?: Record<string, unknown>): void } | null = null,
+    private readonly log: {
+      info(message: string, extra?: Record<string, unknown>): void;
+      error(message: string, extra?: Record<string, unknown>): void;
+      warn?(message: string, extra?: Record<string, unknown>): void;
+    } | null = null,
     synthesize?: typeof synthesizeLine,
     private readonly lock: PresentationLock | null = null,
     private readonly bridge: CharacterVoiceBridge | null = null,
@@ -586,7 +590,12 @@ export class BuiltinSpeech {
     if (settings.outputDeviceId) this.playback.playLocal(settings.outputDeviceId, prepared.wav);
     const timer = setTimeout(() => this.done(line.id), settings.maxPlaySec * 1000);
     timer.unref?.();
-    if (this.playback.overlayCount() === 0 && !settings.outputDeviceId) this.release(line, true);
+    if (this.playback.overlayCount() === 0 && !settings.outputDeviceId) {
+      const detail = { id: line.id, user: line.user, platform: line.platform };
+      if (this.log?.warn) this.log.warn("speech line had no overlay listener", detail);
+      else this.log?.info("speech line had no overlay listener", detail);
+      this.release(line, true);
+    }
   }
 
   private takePreview(key: string): Omit<PreviewHit, "key"> | null {
