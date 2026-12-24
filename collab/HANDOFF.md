@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — Fix wave FW-4: live-class reach, #612/#626/#610 fixed (PR #643 merged)
+
+- **PR #643 merged (150189f).** Issues #612, #626, #610 CLOSED by the PR. Fix wave batch FW-4 (register #602).
+- **What shipped:** (#612) the D3 reuse universe for Ask profiles is scoped per field — a `baseUrl` reuses only saved `baseUrl`s, a `webhookUrl` only saved `webhookUrl`s; the refusal and tool description state the same-field rule and still name no saved or refused value. (#626, Jay's ruling (a)) `ask_test` sits behind the speech grant via a `LIVE_CATEGORY` table: visibility, planning (`screened()`), and the existing entry/dispatch grant re-checks enforce it with the established not-found refusal; the tool keeps its live class, bucket, and confirmation rule (class counts unchanged), and its confirmation sentence now quotes the question (marked digest when long). Docs/design note (Decision 36), the Speech grant's Settings line, and the README updated. (#610) `ActionDeskService.trigger()` refuses while the global actions switch is off (after the rule lookup, before the rule's own flag — the runner's order); the editor Test button's `test()` bypass is untouched, grounded and pinned.
+- **Evidence:** three new test files (23 tests) — 16 fail on a pristine base a4e9ef9 export at the findings' assertions, 7 controls pass both ways; mutation check 12/12 killed. Recorded from the run report: an `action_trigger` under the stop still opens its dialog (the desk refuses on Allow; nothing runs), and a stop pressed mid-run does not halt steps already running.
+- **Model/cost:** GLM 5.4 via OpenCode, one run, no send-backs, **$7.73** at Ollama's binding meter ($166.59326 → $158.86133). Session `ses_d561aba1dffeqiDDcyufUCm5HO`. Run report: `RUN-REPORT-FW-4.md`.
+- **Gates (coordinator re-run, final tree):** typecheck ×2 clean; lint 0 errors / 134 warnings; targeted suites 66/66; full suite 3,071/3,073 (the two waived flakes only). CI: every job green (CodeRabbit still pending at merge — triage-only).
+- **Next:** FW-5 (audit completeness/gating/integrity #617–#622, V4 Pro).
+
+---
 ## 2026-12-24 — Muse — Fix wave FW-3: Highlights integrity, #611 fixed (PR #641 merged)
 
 - **PR #641 merged (754a29f).** Issue #611 CLOSED by the PR. Fix wave batch FW-3 (register #602).
