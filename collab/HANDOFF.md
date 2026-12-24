@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — MCP Phase 3 batch P3-6: `proposal.json` durable-write hardening (PR #593 merged)
+
+- **PR #593 merged (f4fa722).** Phase 3 batch P3-6 (umbrella #578). **Issue #583 CLOSED by the PR.** This PR also clears the batch's WIP claim row. CI was fully green on this PR, macos-latest included.
+- **What shipped:** the P2-11 residual, closed. Grounding found the precise shape of the split: every `proposal.json` writer already sent its bytes through `enqueueDurableWrite`, but the **read** that built the merged record ran outside any lane — two writers (the pipeline landing one half, an agent submitting or revising the other) could both read the same stale file, and the later write silently dropped the earlier half. Demonstrated first: the new `tests/highlights-proposal-contention.test.ts` (3 tests) fails on a pristine export of the base commit `fb24917` with the three exact lost updates, and passes on the fixed tree, five consecutive runs. The fix: one lane per resolved proposal file in `src/main/highlights/proposal.ts`, the same pattern the awaiting-agent park uses (`awaiting.ts`). `writeSelectionProposal` / `writeTitlingProposal` now read and write inside the lane; `clearSelectionProposal` and the (currently caller-less) `writeProposal` ride it too, via unlocked internals so there is no re-entrant wait. A failed change rejects for its caller and does not poison the lane; different runs never wait on each other; `readProposal` takes no lane. The manual door is included: `savePicksWithProposalWithdrawal` runs `saveSelection`'s read-decide-withdraw as one lane turn, then the caller's `selection.json` save — the old order (withdraw before the new picks land; a save that keeps the proposal's picks writes no proposal) is preserved. No file-format change (still version 1, same halves, validators, stamps, agent flag), no behaviour change, no scope beyond `proposal.json`; Decision 33 and the park mechanics untouched.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, **$0.07** at Ollama's binding meter (API balance delta $191.57229 → $191.49729). Session `ses_d58c34d62ffeVidAsii0Hk3Jda`. Run report: `RUN-REPORT-P3-6.md`.
+- **Gates (coordinator re-run, final tree):** typecheck ×2 clean; lint 0 errors / 134 warnings; suite 2,904/2,905 with only the waived widget-registry timeout (the builder's own full run passed 2,905/2,905).
+- **Next:** P3-3 Stage B (#580) when Jay answers the design note's Q1/Q2, then P3-7 (#584) closeout.
+
+---
+
 ## 2026-12-24 — Muse — MCP Phase 3 batch P3-5: redeem cooldown/prompt authoring (PR #591 merged)
 
 - **PR #591 merged (25b4e5a).** Phase 3 batch P3-5 (umbrella #578). **Issue #582 CLOSED by the PR.** This PR also clears the batch's WIP claim row.
