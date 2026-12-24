@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — v0.38.1 released (#547 OBS WebSocket fix + #554 shoutout logging)
+
+- **Bump 2a64b93 on main, tag v0.38.1 on the bump commit.** Mirrors the v0.38.0 bump shape (6 files: package.json, package-lock.json, packages/bot/package.json, README.md — all download rows this time, since PR #458 had brought them current — .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md). Cut from main @ e3ad93a, the obs547 wave closeout tip.
+- **Contents:** the #547 fix (PR #566, merged c05526d) — ObsClient was speaking the wrong obs-websocket v5 opcodes after login (it sent 6/7/8, the Request/RequestBatch/Event codes, where Hello/Identify/Identified are 0/1/2), so OBS closed every session instantly; the opcodes are corrected, the client now logs its connection attempts and outcomes (password never logged), and non-local hosts are refused. Plus the #554 logging slice (PR #568, merged 90a3963): shoutout clip log rows carry their source and requester, and the bot logs every !so outcome — gate decision with reason, follows-gate outcome, Helix lookup outcome, and send success/failure — so a clip that plays without its chat text can be traced on the next stream. The structural single-path fix for #554 is NOT in this release; it waits on the evidence these logs produce.
+- **Release run 51507552493: all jobs success** (gate, windows, appimage, macos, publish). The gate job ran typecheck x2 and the full suite on the tagged commit. Release published, target 2a64b93, not a draft, marked latest: https://github.com/jay-conquers/stream-cleric/releases/tag/v0.38.1
+- **Artifact-verified:** AppImage sha256 three-way match — local download = SHA256SUMS.txt = GitHub asset digest: 1de9c17ec645307a26014bb16e21e72e2c9170d97663f30b26d05f1e9a936b71. All assets present (AppImage, win exe, mac dmg, SHA256SUMS.txt).
+- **Release body:** the workflow published the usual one-line body; the #547 and #554 items were added to it by edit after publish. The full prose lives in the CHANGELOG 0.38.1 entry, as usual.
+- **Still open:** PR #570 (the PR #458 handoff entry) — its typecheck-and-test (macos-latest) check failed, so it was left unmerged rather than blocking this release.
+- **Next:** Jay's live verification on the installed build — OBS connects, then the end-to-end Highlights test that #547 was blocking. MCP Phase 2 continues separately and ships as v0.39.0.
+
+---
+
 ## 2026-12-23 — Muse — OBS WebSocket opcode fix (#547, PR #566 merged) + shoutout logging slice (#554, PR #568 merged)
 
 - **PR #566 merged (c05526d). Issue #547 CLOSED by the PR.** Root cause, proven against OBS's own Dec 23 session log (11,653 closes with code 4006 "Unknown OpCode: 5" at a flat ~1s cadence): `src/main/obs/client.ts` spoke the wrong obs-websocket v5 opcode map after Identify — Requests sent as op 5, replies routed at op 6, events at op 4 (which does not exist). The official map now lives in one named constant, `OBS_OPCODE` in `src/main/obs/protocol.ts` (Hello 0, Identify 1, Identified 2, Event 5, Request 6, RequestResponse 7). The client also had no logging at all, which is why the failure was silent; it now takes a required `log` dep (wired from the chat stage) and logs dial attempts (host/port, never the password), identification, socket-open failures, and closes before/after identifying with code/reason and the scheduled retry delay.
