@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -17,14 +18,15 @@ function script(): string {
   return path.join(process.cwd(), "scripts/mcp-stdio.mjs");
 }
 
-function listen(): Promise<{ port: number; hits: { method: string; path: string; authorization: string; session: string }[] }> {
+function listen(token?: string): Promise<{ port: number; hits: { method: string; path: string; authorization: string; session: string }[] }> {
   const hits: { method: string; path: string; authorization: string; session: string }[] = [];
   const server = http.createServer((req, res) => {
     // The shim asks /health, with no token, before it presents a bearer. The
-    // answer is not one of the MCP hits the tests assert on.
+    // answer is not one of the MCP hits the tests assert on. It carries a
+    // fresh challenge and a proof the shim checks against its own token.
     if (req.method === "GET" && req.url === "/health") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true, service: "stream-cleric", stage: 1 }));
+      res.end(JSON.stringify(healthBody(token)));
       return;
     }
     const hit = {
@@ -85,7 +87,7 @@ function readStdout(child: ChildProcessWithoutNullStreams, count: number): Promi
 describe("mcp stdio shim", () => {
   it("forwards a bearer to loopback and keeps the session, without putting the token on the command line", async () => {
     const secret = "shim-secret-not-a-real-token";
-    const desk = await listen();
+    const desk = await listen(secret);
     const child = start({
       STREAM_CLERIC_MCP_TOKEN: secret,
       STREAM_CLERIC_MCP_PORT: String(desk.port),
@@ -115,7 +117,7 @@ describe("mcp stdio shim", () => {
     const dir = tempDir("cleric-mcp-shim-");
     const file = path.join(dir, "token");
     fs.writeFileSync(file, `${secret}\n`, { mode: 0o600 });
-    const desk = await listen();
+    const desk = await listen(secret);
     if (process.platform === "win32") {
       // Windows mode bits do not carry an ACL. The shim refuses rather than use
       // a file whose privacy it could not check.
@@ -291,6 +293,35 @@ describe("mcp stdio shim", () => {
     expect(squatter.hits.every((hit) => hit.authorization === "")).toBe(true);
   });
 
+  it("refuses a right-name squatter that offers no proof", async () => {
+    const secret = "shim-secret-not-a-real-token";
+    const squatter = await healthServer("stream-cleric");
+    const child = start({ STREAM_CLERIC_MCP_TOKEN: secret, STREAM_CLERIC_MCP_PORT: String(squatter.port) });
+    const done = exited(child);
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" }) + "\n");
+    // A shim without the proof check would stay alive and keep talking; a
+    // fixed shim refuses and exits before presenting the bearer.
+    const result = await Promise.race([done, delay(800).then(() => null)]);
+    expect(result?.code).toBe(1);
+    expect(result?.stderr).toContain("not Stream Cleric");
+    expect(result?.stderr).not.toContain(secret);
+    expect(squatter.hits.some((hit) => hit.path === "/health")).toBe(true);
+    expect(squatter.hits.every((hit) => hit.authorization === "")).toBe(true);
+  });
+
+  it("refuses a proof computed from a different token", async () => {
+    const secret = "shim-secret-not-a-real-token";
+    const squatter = await healthServer("stream-cleric", "some-other-token");
+    const child = start({ STREAM_CLERIC_MCP_TOKEN: secret, STREAM_CLERIC_MCP_PORT: String(squatter.port) });
+    const done = exited(child);
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" }) + "\n");
+    const result = await Promise.race([done, delay(800).then(() => null)]);
+    expect(result?.code).toBe(1);
+    expect(result?.stderr).toContain("not Stream Cleric");
+    expect(result?.stderr).not.toContain(secret);
+    expect(squatter.hits.every((hit) => hit.authorization === "")).toBe(true);
+  });
+
   it("answers the client with an error when a desk request never answers", async () => {
     const desk = await silentDesk();
     const child = start({
@@ -307,8 +338,16 @@ describe("mcp stdio shim", () => {
   });
 });
 
-/** A loopback server that answers /health with the given service name and records every hit. */
-function healthServer(service: string): Promise<{
+/** A fresh challenge and the proof a shim holding `token` expects for it. */
+function healthBody(token?: string): Record<string, unknown> {
+  const challenge = randomBytes(32).toString("hex");
+  const digest = token ? createHash("sha256").update(token).digest("hex") : "";
+  const proofs = digest ? [createHmac("sha256", digest).update(challenge).digest("hex")] : [];
+  return { ok: true, service: "stream-cleric", stage: 1, challenge, proofs };
+}
+
+/** A loopback server that answers /health with the given service name (and, for a token, a valid proof) and records every hit. */
+function healthServer(service: string, token?: string): Promise<{
   port: number;
   hits: { method: string; path: string; authorization: string }[];
 }> {
@@ -320,7 +359,7 @@ function healthServer(service: string): Promise<{
       authorization: String(req.headers.authorization ?? ""),
     });
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ok: true, service, stage: 1 }));
+    res.end(JSON.stringify({ ...healthBody(token), service }));
   });
   servers.push(server);
   return new Promise((resolve) => {
@@ -332,11 +371,11 @@ function healthServer(service: string): Promise<{
 }
 
 /** A desk that answers the identity probe, then leaves every MCP request unanswered. */
-function silentDesk(): Promise<{ port: number }> {
+function silentDesk(token = "shim-secret-not-a-real-token"): Promise<{ port: number }> {
   const server = http.createServer((req, res) => {
     if (req.method === "GET" && req.url === "/health") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true, service: "stream-cleric", stage: 1 }));
+      res.end(JSON.stringify(healthBody(token)));
       return;
     }
     // Deliberately no response, so the shim's request timeout is the only way out.
@@ -359,7 +398,7 @@ function silentDesk(): Promise<{ port: number }> {
  * holds. A GET on the open session is held open and sends one notification
  * naming that session.
  */
-function sessionDesk(options: { stateless?: boolean } = {}): Promise<{
+function sessionDesk(options: { stateless?: boolean; token?: string } = {}): Promise<{
   port: number;
   hits: { method: string; body: { id?: number; method?: string } | null; session: string }[];
   streams: { session: string; closed: boolean }[];
@@ -374,6 +413,7 @@ function sessionDesk(options: { stateless?: boolean } = {}): Promise<{
   sweepOnOpen: () => void;
 }> {
   const stateless = options.stateless ?? false;
+  const token = options.token ?? "shim-secret-not-a-real-token";
   const hits: { method: string; body: { id?: number; method?: string } | null; session: string }[] = [];
   const streams: { session: string; closed: boolean }[] = [];
   let opened = 0;
@@ -383,7 +423,7 @@ function sessionDesk(options: { stateless?: boolean } = {}): Promise<{
     // The shim's unauthenticated identity probe. It is not an MCP hit.
     if (req.method === "GET" && req.url === "/health") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true, service: "stream-cleric", stage: 1 }));
+      res.end(JSON.stringify(healthBody(token)));
       return;
     }
     const session = String(req.headers["mcp-session-id"] ?? "");
@@ -491,4 +531,8 @@ async function until(ready: () => boolean): Promise<void> {
     if (Date.now() - start > 4_000) throw new Error("timed out");
     await new Promise((resolve) => setTimeout(resolve, 15));
   }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

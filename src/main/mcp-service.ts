@@ -5,7 +5,7 @@ import type { Logger } from "./logger";
 import { McpAudit } from "./mcp-audit";
 import { McpRateLimit } from "./mcp-limit";
 import { bearer, createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "./mcp-server";
-import { matchingToken, McpStore, tokenExpired } from "./mcp-store";
+import { matchingToken, McpStore, tokenExpired, tokenProof } from "./mcp-store";
 import { redactChat } from "../shared/mcp-tools";
 import type { OverlayServer } from "./server";
 
@@ -31,6 +31,10 @@ export class McpService {
   }) {
     this.store = new McpStore(options.dir);
     this.audit = new McpAudit(options.dir, options.log);
+    // The stdio shim proves the desk before it presents a bearer. The desk
+    // holds digests, not secrets, so it answers each fresh challenge with one
+    // proof per stored token; the shim checks the one its own token derives.
+    options.server.setHealthProof((challenge) => this.store.records().map((token) => tokenProof(token.digest, challenge)));
     this.handle = createMcpRouteHandler({
       desk: boundDesk(() => options.desk()),
       tokens: () => this.store.records(),

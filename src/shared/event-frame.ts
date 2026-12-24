@@ -3,11 +3,22 @@ import { sanitizeEventText, STREAM_EVENT_KINDS, type StreamEvent, type StreamEve
 const URL_TEXT = /[a-z][a-z0-9+.-]*:\/\/\S+/gi;
 const EMAIL_TEXT = /\b[^\s@]+@[^\s@]+\.[^\s@]+\b/g;
 const WINDOWS_PATH = /\b[A-Za-z]:\\[^\s"]+/g;
-const UNIX_PATH = /(?:^|\s)\/(?:[\w.@+-]+\/)+[\w.@+-]+/g;
+/**
+ * An absolute path, wherever it starts: after whitespace, or attached to a
+ * quote, an equals sign, a bracket, or other punctuation. The prefix is kept
+ * so the sentence around the path does not run together.
+ */
+const UNIX_PATH = /(^|[\s"'=([{,:;])((?:\/(?:[\w.@+-]+\/)+[\w.@+-]+)|(?:\.{0,2}\/?(?:[\w.@+-]+\/)+[\w.@+-]*\.[A-Za-z0-9]+))/g;
+/** An absolute path made only of numbers (`/12/24/2026`) is a date, not a path. */
+const NUMERIC_PATH = /^\/(?:\d+\/)*\d+$/;
 
 /** Plain text for a public frame. URLs, emails, and filesystem paths are removed. */
 export function scrubPublicText(value: string, max: number): string {
-  const cleaned = value.replace(URL_TEXT, "").replace(EMAIL_TEXT, "").replace(WINDOWS_PATH, "").replace(UNIX_PATH, " ");
+  const cleaned = value
+    .replace(URL_TEXT, "")
+    .replace(EMAIL_TEXT, "")
+    .replace(WINDOWS_PATH, "")
+    .replace(UNIX_PATH, (match, prefix: string, path: string) => (NUMERIC_PATH.test(path) ? match : prefix));
   return sanitizeEventText(cleaned, max).trim();
 }
 

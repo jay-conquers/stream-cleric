@@ -55,6 +55,8 @@ export class OverlayServer {
   private openListeners = new Set<(pathname: string, info: SocketOpenInfo) => void>();
   private closeListeners = new Set<(pathname: string, info: SocketOpenInfo) => void>();
   private chatRecentGuard: ((req: IncomingMessage) => boolean) | null = null;
+  /** Proofs for the current health challenge, one per stored token digest. Set by the MCP service. */
+  private healthProof: ((challenge: string) => string[]) | null = null;
   private livenessTimer: ReturnType<typeof setInterval> | null = null;
   private readonly livenessMs: number;
 
@@ -76,6 +78,16 @@ export class OverlayServer {
 
   setChatRecentGuard(guard: ((req: IncomingMessage) => boolean) | null): void {
     this.chatRecentGuard = guard;
+  }
+
+  /**
+   * Let the MCP service answer the health probe with proofs. Each answer gets
+   * a fresh challenge; a proof is bound to it, so a recorded proof cannot be
+   * replayed by a squatter in a later session. The public `ok` and `service`
+   * fields stay in the body for every other consumer.
+   */
+  setHealthProof(provider: ((challenge: string) => string[]) | null): void {
+    this.healthProof = provider;
   }
 
   /** Drop one exact route. Unknown paths then fall through to the same 404. */
@@ -233,7 +245,9 @@ export class OverlayServer {
         }
       }
       if (method === "GET" && url.pathname === "/health") {
-        sendJson(res, 200, { ok: true, service: brand.healthService, stage: 1, port: this.port });
+        const challenge = crypto.randomBytes(32).toString("hex");
+        const proofs = this.healthProof?.(challenge) ?? [];
+        sendJson(res, 200, { ok: true, service: brand.healthService, stage: 1, port: this.port, challenge, proofs });
         return;
       }
       if (method === "GET" && url.pathname === "/api/chat/recent") {
