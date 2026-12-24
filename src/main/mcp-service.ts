@@ -185,6 +185,7 @@ export function boundDesk(read: () => McpReadDesk): McpReadDesk {
     renderHighlightsReview: (runId) => forward(read().renderHighlightsReview, runId),
     generateHighlightsThumbnails: (runId, input) => forward(read().generateHighlightsThumbnails, runId, input),
     chooseHighlightsThumbnail: (runId, option) => forward(read().chooseHighlightsThumbnail, runId, option),
+    exportHighlightRun: (runId) => forward(read().exportHighlightRun, runId),
     blockedWords: () => forward(read().blockedWords),
     saveBlockedWords: (input) => forward(read().saveBlockedWords, input),
     soundTimerTest: (id) => forward(read().soundTimerTest, id),
