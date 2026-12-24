@@ -5,6 +5,11 @@ export type { Quote };
 export interface QuoteResult {
   say: string;
   quotes: Quote[] | null;
+  /**
+   * True when the change was refused because the sender is not a mod. A
+   * marker, so a caller can tell a refusal without matching the reply text.
+   */
+  refused?: true;
 }
 
 export function handleQuote(quotes: readonly Quote[], args: string, by: string, isMod: boolean, now: number, rng?: () => number): QuoteResult {
@@ -12,7 +17,7 @@ export function handleQuote(quotes: readonly Quote[], args: string, by: string, 
   const [head, ...rest] = trimmed.split(/\s+/);
   const verb = (head ?? "").toLowerCase();
   if (verb === "add") {
-    if (!isMod) return { say: "Only a mod can change quotes.", quotes: null };
+    if (!isMod) return { say: "Only a mod can change quotes.", quotes: null, refused: true };
     const text = rest.join(" ").trim().slice(0, 400);
     if (!text) return { say: "Usage: !quote add your text", quotes: null };
     const id = nextQuoteId(quotes);
@@ -20,7 +25,7 @@ export function handleQuote(quotes: readonly Quote[], args: string, by: string, 
     return { say: `Added quote #${id}.`, quotes: next };
   }
   if (verb === "remove" || verb === "del" || verb === "delete") {
-    if (!isMod) return { say: "Only a mod can change quotes.", quotes: null };
+    if (!isMod) return { say: "Only a mod can change quotes.", quotes: null, refused: true };
     const id = quoteNumber(rest[0] ?? "");
     if (!id) return { say: "Usage: !quote remove 3", quotes: null };
     if (!quotes.some((quote) => quote.id === id)) return { say: `No quote #${id}.`, quotes: null };

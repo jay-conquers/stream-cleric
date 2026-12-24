@@ -109,8 +109,8 @@ export class TwitchChatPlatform implements BotPlatform {
     return this.session.currentFacts();
   }
 
-  builtinLookup(kind: "followage" | "accountage" | "shoutout", login: string, speakerName: string): Promise<string> {
-    return this.session.builtinLookup(kind, login, speakerName);
+  builtinLookup(kind: "followage" | "accountage" | "shoutout", login: string, speakerName: string, by?: string): Promise<string> {
+    return this.session.builtinLookup(kind, login, speakerName, by);
   }
 
   speakerFollows(userId: string): Promise<"yes" | "no" | "scope" | "unknown"> {

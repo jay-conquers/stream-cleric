@@ -47,17 +47,23 @@ export type {
   UserLevel,
 } from "./config.ts";
 export {
+  BUILT_IN_ELIGIBILITY,
+  BUILT_IN_GROUPS,
   activePhase,
   advanceTimer,
+  builtInCanonical,
+  builtInEligibility,
   countTimerLine,
   decideChat,
   dueTimers,
+  elevationLeak,
   emptyMemory,
   levelAllows,
+  moderates,
   timerIsDue,
   timerMessage,
 } from "./engine.ts";
-export type { DecideExtra, RuntimeMemory } from "./engine.ts";
+export type { BuiltInEligibility, CommandReport, CommandReporter, DecideExtra, RuntimeMemory } from "./engine.ts";
 export type { BotChangeArea, BotChangeEntry, BotChangeOp, BotChangeVia } from "./change-log.ts";
 export { expandTemplate } from "./template.ts";
 export { defaultThanks, THANK_KINDS, type ThankKind } from "./thanks.ts";

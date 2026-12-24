@@ -121,7 +121,7 @@ export class TwitchSession {
     }
   }
 
-  async builtinLookup(kind: "followage" | "accountage" | "shoutout", login: string, speakerName: string): Promise<string> {
+  async builtinLookup(kind: "followage" | "accountage" | "shoutout", login: string, speakerName: string, by = "bot"): Promise<string> {
     try {
       const profile = await this.deps.helix.userByLogin(login);
       if (!profile) return `I couldn't find ${login}.`;
@@ -146,7 +146,7 @@ export class TwitchSession {
         try {
           await this.deps.helix.shoutout(this.deps.broadcasterId(), profile.id, moderatorId);
         } catch (err) {
-          this.deps.pushLog({ t: Date.now(), action: "shoutout", user: profile.login, text: safeError(err), by: "bot" });
+          this.deps.pushLog({ t: Date.now(), action: "shoutout", user: profile.login, text: safeError(err), by });
         }
       }
       return text;

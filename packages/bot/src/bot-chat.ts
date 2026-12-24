@@ -2,7 +2,8 @@ import { EMPTY_FACTS, liveFlag, type BotPlatform } from "../../../src/shared/pla
 import { targetsPlatform } from "../../../src/shared/platform/target.ts";
 import type { ChatPlatform, NormalizedChatMessage } from "../../../src/shared/platform/types.ts";
 import { FOLLOW_SCOPE_MESSAGE, FOLLOW_UNKNOWN_MESSAGE, shoutoutFollowDecision } from "../../../src/shared/shoutout-play.ts";
-import { countTimerLine, decideChat, type BotDecision, type BotFile, type ChatLine, type ModLogEntry, type ModResult, type ModTarget } from "./model.ts";
+import { countTimerLine, decideChat, moderates, type BotDecision, type BotFile, type ChatLine, type ModLogEntry, type ModResult, type ModTarget } from "./model.ts";
+import type { CommandReporter } from "./engine.ts";
 import { buildHookPayload, consumeOutgoing, decideChatHook, noteOutgoing, redactHookUrl } from "./chat-hook.ts";
 import { callChatHook } from "./chat-hook-send.ts";
 import { hookError, safeError } from "./errors.ts";
@@ -29,6 +30,18 @@ const BOT_NAMES = new Set([
   "tangia",
   "own3d",
 ]);
+
+/** What a synthetic invocation carries through settlement (#580): the tag its rows are signed with, and the engine's reporter, which the follow-gate retry must keep. */
+export interface SyntheticSettlement {
+  tag: string;
+  report: CommandReporter;
+}
+
+/** What posting a decision's lines left: the lines that posted, and the error when one failed. */
+export interface SendResult {
+  sent: string[];
+  failure: string | null;
+}
 
 export class BotChat extends BotEditing {
   noteNotice(input: { platform: string; kind?: string; user: string; amount?: string; text?: string }): void {
@@ -64,7 +77,12 @@ export class BotChat extends BotEditing {
   }
 
 
-  private async gateShoutoutFollow(
+  /**
+   * The follow check for a follower-gated `!so`. `failure` is set when Twitch
+   * could not answer and the line must not post its notice; a chat line posts
+   * the notice as it always did, and a synthetic invocation reports it.
+   */
+  protected async gateShoutoutFollow(
     platform: BotPlatform,
     decision: BotDecision,
     line: ChatLine,
@@ -73,28 +91,49 @@ export class BotChat extends BotEditing {
     botUserId: string,
     messagePlatform: string,
     chatters: readonly string[],
-  ): Promise<BotDecision> {
+    synthetic?: SyntheticSettlement,
+  ): Promise<{ decision: BotDecision; failure: string | null }> {
     const followerId = decision.lookup?.kind === "shoutout" ? decision.lookup.followerId : "";
-    if (!followerId) return decision;
+    if (!followerId) return { decision, failure: null };
     const target = decision.lookup?.kind === "shoutout" ? decision.lookup.login : "";
+    const by = synthetic?.tag ?? line.login;
     const follow = platform.speakerFollows ? await platform.speakerFollows(followerId) : "unknown";
     const next = shoutoutFollowDecision(follow);
-    if (next === "allow") return decision;
+    if (next === "allow") return { decision, failure: null };
     if (next === "deny") {
-      this.pushLog({ t: Date.now(), action: "shoutout", user: target, text: "gate: follow — not following", by: line.login });
-      return decideChat(this.file, this.memory, line, now, facts, botUserId, messagePlatform, { chatters, skipShoutout: true });
+      this.pushLog({ t: Date.now(), action: "shoutout", user: target, text: "gate: follow — not following", by });
+      // A synthetic retry carries the origin and the reporter again, or the
+      // echo guard drops it as the bot's own line and it reports nothing.
+      return {
+        decision: decideChat(this.file, this.memory, line, now, facts, botUserId, messagePlatform, {
+          chatters,
+          skipShoutout: true,
+          ...(synthetic ? { origin: "synthetic" as const, filters: "check-only-refuse" as const, report: synthetic.report } : {}),
+        }),
+        failure: null,
+      };
     }
     this.pushLog({
       t: Date.now(),
       action: "shoutout",
       user: target,
       text: next === "report-scope" ? "gate: follow — follow scope missing" : "gate: follow — follow check failed",
-      by: line.login,
+      by,
     });
+    if (synthetic) {
+      // The notice a chatter sees is not a command's reply, so this door posts nothing and says why.
+      return {
+        decision: { ...decision, lookup: null, say: [] },
+        failure: next === "report-scope" ? "Twitch would not say whether the account follows, because the follow scope is missing." : "Twitch could not say whether the account follows.",
+      };
+    }
     return {
-      ...decision,
-      lookup: null,
-      say: [next === "report-scope" ? FOLLOW_SCOPE_MESSAGE : FOLLOW_UNKNOWN_MESSAGE],
+      decision: {
+        ...decision,
+        lookup: null,
+        say: [next === "report-scope" ? FOLLOW_SCOPE_MESSAGE : FOLLOW_UNKNOWN_MESSAGE],
+      },
+      failure: null,
     };
   }
 
@@ -116,28 +155,11 @@ export class BotChat extends BotEditing {
     const now = Date.now();
     const chatters = this.rememberChatter(line, now, botUserId);
     let decision = decideChat(this.file, this.memory, line, now, facts, botUserId, message.platform, { chatters });
-    decision = await this.gateShoutoutFollow(platform, decision, line, now, facts, botUserId, message.platform, chatters);
-    if (decision.quotes) await this.rememberConfig({ ...this.file, quotes: decision.quotes });
-    let shoutoutLookup: "answered" | "nothing" | null = null;
-    if (decision.lookup) {
-      const looked = await platform.builtinLookup(decision.lookup.kind, decision.lookup.login, line.displayName);
-      if (decision.lookup.kind === "shoutout") shoutoutLookup = looked ? "answered" : "nothing";
-      if (looked) decision.say.push(looked.slice(0, 450));
-    }
-    if (decision.countCommandId) {
-      const command = this.file.commands.find((item) => item.id === decision.countCommandId);
-      if (command) command.count += 1;
-      await this.rememberConfig(this.file);
-    }
+    decision = (await this.gateShoutoutFollow(platform, decision, line, now, facts, botUserId, message.platform, chatters)).decision;
+    await this.settle(platform, decision, line, null);
     if (decision.chatLine) {
       const live = liveFlag(platform.liveStatus());
       this.file.timers = this.file.timers.map((timer) => (targetsPlatform(timer.platforms, message.platform) ? countTimerLine(timer, live) : timer));
-    }
-    // A moderation entry is written by execute, once its action has run. Any other entry changes nothing and is written now.
-    if (decision.log && !moderates(decision)) this.pushLog({ t: Date.now(), ...decision.log });
-    // Written after the gate entry above so a shoutout reads gate, then lookup, then send.
-    if (shoutoutLookup && decision.lookup?.kind === "shoutout") {
-      this.pushLog({ t: Date.now(), action: "shoutout", user: decision.lookup.login, text: `lookup: ${shoutoutLookup}`, by: line.login });
     }
     const subject = platform.hookSubject();
     const gate = {
@@ -154,6 +176,34 @@ export class BotChat extends BotEditing {
     const hookDecision = decideChatHook(this.file.hooks, line, now, this.memory, gate);
     if (hookDecision.action === "fire") void this.dispatchHook(platform, hookDecision.hook, line, hookDecision.text, now, gate);
     await this.execute(platform, decision, line);
+  }
+
+  /**
+   * What a decided line and a synthetic invocation share after the engine has
+   * decided: save changed quotes, answer a lookup, count a fired command, and
+   * write the decision's rows. `by` is the tag a synthetic invocation signs
+   * every row with; a chat line passes null and each row keeps its own author.
+   */
+  protected async settle(platform: BotPlatform, decision: BotDecision, line: ChatLine, by: string | null): Promise<void> {
+    const row = (entry: ModLogEntry): void => this.pushLog(by ? { ...entry, by } : entry);
+    if (decision.quotes) await this.rememberConfig({ ...this.file, quotes: decision.quotes });
+    let shoutoutLookup: "answered" | "nothing" | null = null;
+    if (decision.lookup) {
+      const looked = await platform.builtinLookup(decision.lookup.kind, decision.lookup.login, line.displayName, by ?? undefined);
+      if (decision.lookup.kind === "shoutout") shoutoutLookup = looked ? "answered" : "nothing";
+      if (looked) decision.say.push(looked.slice(0, 450));
+    }
+    if (decision.countCommandId) {
+      const command = this.file.commands.find((item) => item.id === decision.countCommandId);
+      if (command) command.count += 1;
+      await this.rememberConfig(this.file);
+    }
+    // A moderation entry is written by execute, once its action has run. Any other entry changes nothing and is written now.
+    if (decision.log && !moderates(decision)) row({ t: Date.now(), ...decision.log });
+    // Written after the gate entry above so a shoutout reads gate, then lookup, then send.
+    if (shoutoutLookup && decision.lookup?.kind === "shoutout") {
+      row({ t: Date.now(), action: "shoutout", user: decision.lookup.login, text: `lookup: ${shoutoutLookup}`, by: line.login });
+    }
   }
 
 
@@ -190,7 +240,15 @@ export class BotChat extends BotEditing {
   }
 
 
-  protected async execute(platform: ChatPlatform, decision: BotDecision, line: ChatLine): Promise<void> {
+  /**
+   * Perform a decision: its moderation acts, then each line in `decision.say`.
+   * `by` is the tag a synthetic invocation signs its rows with; a chat line
+   * passes null and each row keeps its own author. The answer says which
+   * lines posted, and the error when one failed.
+   */
+  protected async execute(platform: ChatPlatform, decision: BotDecision, line: ChatLine, by: string | null = null): Promise<SendResult> {
+    const sent: string[] = [];
+    const row = (entry: ModLogEntry): void => this.pushLog(by ? { ...entry, by } : entry);
     // A moderation entry is written by this method once the action has run, so it can say what the action read and left.
     const log = decision.log;
     const moderation = log && moderates(decision) ? new ModerationEntry((entry) => this.pushLog(entry), { t: Date.now(), ...log }, decision, line) : null;
@@ -201,12 +259,12 @@ export class BotChat extends BotEditing {
           await platform.deleteMessage(line.messageId);
           moderation?.removed();
         } else {
-          this.pushLog({ t: Date.now(), action: "unsupported", user: line.login, text: "delete", by: platform.id });
+          row({ t: Date.now(), action: "unsupported", user: line.login, text: "delete", by: platform.id });
         }
       }
       if (decision.timeoutSec !== null) {
         if (!platform.capabilities.timeout) {
-          this.pushLog({ t: Date.now(), action: "unsupported", user: decision.targetLogin, text: "timeout", by: platform.id });
+          row({ t: Date.now(), action: "unsupported", user: decision.targetLogin, text: "timeout", by: platform.id });
         } else {
           const userId = await this.actOn(platform, decision, line, moderation);
           if (userId) {
@@ -217,7 +275,7 @@ export class BotChat extends BotEditing {
       }
       if (decision.ban) {
         if (!platform.capabilities.ban) {
-          this.pushLog({ t: Date.now(), action: "unsupported", user: decision.targetLogin, text: "ban", by: platform.id });
+          row({ t: Date.now(), action: "unsupported", user: decision.targetLogin, text: "ban", by: platform.id });
         } else {
           const userId = await this.actOn(platform, decision, line, moderation);
           if (userId) {
@@ -228,7 +286,7 @@ export class BotChat extends BotEditing {
       }
       if (decision.unban) {
         if (!platform.capabilities.unban) {
-          this.pushLog({ t: Date.now(), action: "unsupported", user: decision.targetLogin, text: "unban", by: platform.id });
+          row({ t: Date.now(), action: "unsupported", user: decision.targetLogin, text: "unban", by: platform.id });
         } else {
           const userId = await this.actOn(platform, decision, line, moderation);
           if (userId) {
@@ -240,25 +298,27 @@ export class BotChat extends BotEditing {
       const shoutout = decision.lookup?.kind === "shoutout" ? decision.lookup.login : "";
       for (const text of decision.say) {
         if (!platform.capabilities.send) {
-          if (shoutout) this.pushLog({ t: Date.now(), action: "shoutout", user: shoutout, text: "send: failed — this platform cannot send chat", by: line.login });
+          if (shoutout) row({ t: Date.now(), action: "shoutout", user: shoutout, text: "send: failed — this platform cannot send chat", by: line.login });
           continue;
         }
         try {
           await this.say(platform, text);
+          sent.push(text);
         } catch (err) {
-          if (shoutout) this.pushLog({ t: Date.now(), action: "shoutout", user: shoutout, text: `send: failed — ${safeError(err)}`, by: line.login });
+          if (shoutout) row({ t: Date.now(), action: "shoutout", user: shoutout, text: `send: failed — ${safeError(err)}`, by: line.login });
           throw err;
         }
-        if (shoutout) this.pushLog({ t: Date.now(), action: "shoutout", user: shoutout, text: "send: sent", by: line.login });
+        if (shoutout) row({ t: Date.now(), action: "shoutout", user: shoutout, text: "send: sent", by: line.login });
       }
     } catch (err) {
       // The entry comes before the error, as it did before the action carried it.
       moderation?.write();
-      this.pushLog({ t: Date.now(), action: "error", user: line.login, text: safeError(err), by: "bot" });
+      row({ t: Date.now(), action: "error", user: line.login, text: safeError(err), by: "bot" });
       this.deps.log("error", "bot action failed", { message: safeError(err) });
-      return;
+      return { sent, failure: safeError(err) };
     }
     moderation?.write();
+    return { sent, failure: null };
   }
 
   /**
@@ -318,6 +378,15 @@ export class BotChat extends BotEditing {
     const channel = this.file.channelLogin.toLowerCase();
     const blocked = !login || line.userId === botUserId || login === channel || login === botLogin || BOT_NAMES.has(login);
     if (!blocked) this.recentChatters.set(login, { name: line.displayName || line.login, at: now });
+    return this.recentChatterNames(now);
+  }
+
+  /**
+   * The display names of the recent chatters, with stale ones dropped. This
+   * reads the pool and adds nobody to it: a synthetic invocation is not a
+   * chatter, so it takes the pool as a chat line would hand it over.
+   */
+  protected recentChatterNames(now: number): string[] {
     const names: string[] = [];
     for (const [key, row] of this.recentChatters) {
       if (now - row.at > CHATTER_MS) this.recentChatters.delete(key);
@@ -334,11 +403,6 @@ export class BotChat extends BotEditing {
     return decision.targetUserId || (await platform.lookupUser(decision.targetLogin)) || "";
   }
 
-}
-
-/** True when a decision acts on a viewer or a message: a delete, a timeout, a ban, or an unban. Anything else changes nothing. */
-function moderates(decision: BotDecision): boolean {
-  return decision.deleteMessage || decision.ban || decision.unban || decision.timeoutSec !== null;
 }
 
 /**
