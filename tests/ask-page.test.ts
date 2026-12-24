@@ -10,7 +10,7 @@ import { AskImportPanel } from "../src/renderer/components/AskImportPanel";
 import { AskView } from "../src/renderer/components/AskView";
 import { VoiceView } from "../src/renderer/components/VoiceView";
 import { ASK_BASE_VOICE_WARNING, newAskProfile, SAMPLE_PERSONA, type AskProfile } from "../src/shared/ask-ai";
-import type { AskImportView, AskScreen } from "../src/shared/ask-desk";
+import { ASK_AGENT_LAPSE_NOTE, ASK_AGENT_LATENCY_NOTE, type AskImportView, type AskScreen } from "../src/shared/ask-desk";
 import type { StreamClericApi } from "../src/shared/api";
 import { CHARACTER_RIGHTS_NOTE, CHARACTER_VOICE_MISSING_NOTE, characterSetupBlocker } from "../src/shared/character-voice";
 import { RVC_CPU_LOAD_HINT } from "../src/shared/rvc-release";
@@ -671,6 +671,69 @@ describe("Ask page", () => {
     });
     expect(backup()?.checked).toBe(true);
     expect(seconds()?.value).toBe("37");
+  });
+
+  it("carries the latency warning where the agent answerer is chosen, and keeps the direct connection as the default", async () => {
+    let screen = viewOf({ ...newAskProfile("ask") });
+    const saved: AskProfile[] = [];
+    window.streamCleric = {
+      askScreen: async () => screen,
+      askSave: async (profile: AskProfile) => {
+        saved.push(profile);
+        screen = viewOf(profile);
+        return screen;
+      },
+      askDelete: async () => screen,
+      askMemory: async () => screen,
+    } as unknown as StreamClericApi;
+
+    const page = await render();
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-edit-jeeves']")?.click();
+    });
+
+    const answerer = (): HTMLSelectElement | null => page.querySelector<HTMLSelectElement>("[data-testid='ask-answerer']");
+    const latency = (): string | null => page.querySelector("[data-testid='ask-agent-latency-note']")?.textContent ?? null;
+    const lapse = (): string | null => page.querySelector("[data-testid='ask-agent-lapse-note']")?.textContent ?? null;
+    const choose = async (value: string): Promise<void> => {
+      await act(async () => {
+        setControl(answerer(), value);
+      });
+    };
+
+    // A profile answers with a direct model connection until the streamer chooses otherwise, and nothing warns by default.
+    expect(answerer()?.value).toBe("builtin");
+    expect(Array.from(answerer()?.options ?? []).map((option) => option.value)).toEqual(["builtin", "agent", "mcp", "webhook"]);
+    expect(answerer()?.selectedOptions[0]?.textContent).toBe("Stream Cleric asks the AI");
+    expect(latency()).toBeNull();
+    expect(lapse()).toBeNull();
+    expect(page.textContent).not.toContain("30 seconds");
+
+    // Choosing the agent shows the warning at the choice, in Jay's words.
+    await choose("agent");
+    expect(answerer()?.value).toBe("agent");
+    expect(latency()).toBe("Answers route through your agent: expect roughly 30 seconds between question and spoken answer.");
+    expect(latency()).toBe(ASK_AGENT_LATENCY_NOTE);
+    expect(lapse()).toBe(ASK_AGENT_LAPSE_NOTE);
+    expect(page.textContent).toContain("My agent answers");
+
+    // Any other answerer is the choice without that warning.
+    for (const other of ["mcp", "webhook", "builtin"]) {
+      await choose(other);
+      expect(latency(), other).toBeNull();
+      expect(lapse(), other).toBeNull();
+    }
+    expect(page.textContent).not.toContain("30 seconds");
+
+    // The choice is the streamer's own and is saved with the character. Nothing else on the profile changed for it.
+    await choose("agent");
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>("[data-testid='ask-done']")?.click();
+    });
+    expect(saved).toHaveLength(1);
+    expect(saved[0]?.answerer).toBe("agent");
+    expect(saved[0]?.webhookWait).toBe(newAskProfile("ask").webhookWait);
+    expect(screen.profiles[0]?.profile.answerer).toBe("agent");
   });
 
   it("splits the old mega-expanders into eleven closed per-section expanders", async () => {
