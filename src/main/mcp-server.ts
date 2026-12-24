@@ -136,6 +136,7 @@ import type { HighlightPick } from "../shared/highlights-selection";
 import type { ShortlistCandidate } from "../shared/highlights-shortlist";
 import { HIGHLIGHTS_AGENT_STEPS, highlightsAgentRefusal, type HighlightsAgentStep, type HighlightsBrain } from "../shared/highlights";
 import { planStreamEdits, type PlatformStreamDraft, type StreamEditRequest } from "../shared/stream-edit";
+import { mergeSendTargets } from "../shared/send-targets";
 import { AskBoard } from "./ask-board";
 import { localAlertMedia } from "./alert-media";
 import { candidateIdFor } from "./highlights/candidate-id";
@@ -1840,6 +1841,54 @@ function modelTargetOf(input: unknown): { connectionLabel: string; model: string
   return connectionLabel || model ? { connectionLabel, model } : undefined;
 }
 
+/**
+ * The human label of each picked moment for a highlights selection call, in
+ * order: a `m:ss–m:ss` range resolved from the candidate id. undefined when
+ * the desk's shortlist could not resolve them; the sentence then falls back to
+ * the raw ids.
+ */
+async function resolvePickLabels(desk: McpReadDesk, runId: string, candidateIds: string[]): Promise<string[] | undefined> {
+  const table = await readHighlightCandidates(desk, runId);
+  if (!table.ok) return undefined;
+  return candidateIds.map((id) => {
+    const row = table.rows.find((item) => item.id === id);
+    return row ? timeRangeLabel(row.candidate.startSec, row.candidate.endSec) : id;
+  });
+}
+
+/** A `m:ss–m:ss` label for one moment, matching the review screen's own ranges. */
+function timeRangeLabel(startSec: number, endSec: number): string {
+  return `${mmss(startSec)}–${mmss(endSec)}`;
+}
+
+function mmss(totalSeconds: number): string {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = Math.floor(totalSeconds % 60);
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+/** The current poll's id, or null when there is none or the desk could not say. */
+async function currentPollId(desk: McpReadDesk): Promise<string | null> {
+  try {
+    const state = redactPolls(await desk.polls());
+    return state.active?.id ? state.active.id : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The refusal for a poll end/cancel whose dialog was approved for one poll but
+ * whose dispatch would act on another: the poll's identity is bound at arrival
+ * and re-checked at dispatch, the Highlights dispatch re-check precedent (#615).
+ * null when the current poll is still the one the dialog named.
+ */
+async function pollChangedRefusal(desk: McpReadDesk, boundId: string | null): Promise<string | null> {
+  const now = await currentPollId(desk);
+  if (now === boundId) return null;
+  return "The poll changed while the confirmation dialog was open, so nothing was ended or cancelled.";
+}
+
 type HighlightBrains = Record<HighlightsAgentStep, HighlightsBrain>;
 
 /**
@@ -2186,9 +2235,16 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     const target = await messageTarget(desk, call);
     const detail = await confirmDetail(desk, call, allowNewWebhooks());
     const sentence = confirmSentence(ctx.token.label, call, target, detail);
+    // Bind the poll's identity at arrival so dispatch can refuse to act on a
+    // different poll (#615).
+    const boundPollId = call.tool === "polls_end" || call.tool === "polls_cancel" ? await currentPollId(desk) : null;
     let confirmField: McpAuditConfirm = "none";
     if (kind === "live" || kind === "guarded") {
-      if (confirmationSkippedForToken(ctx.token, call.tool)) {
+      // The skip decision reads the live token, not the arrival snapshot: an
+      // act-without-asking opt-out or the chat_send_self allowance that was
+      // withdrawn while this call waited must still put the dialog up (#609).
+      const liveToken = ctx.refreshToken() ?? ctx.token;
+      if (confirmationSkippedForToken(liveToken, call.tool)) {
         confirmField = "skipped";
       } else {
         const answer = await waitForConfirm(ctx.confirm, sentence, ctx.confirmMs);
@@ -2207,7 +2263,7 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     const refusedAtDispatch = await grantRefusal(ctx, call, confirmField);
     if (refusedAtDispatch) return refusedAtDispatch;
     try {
-      const value = await dispatch(desk, call, botPrepared ?? undefined, allowNewWebhooks(), soundAlertPrepared ?? undefined, askPrepared ?? undefined);
+      const value = await dispatch(desk, call, botPrepared ?? undefined, allowNewWebhooks(), soundAlertPrepared ?? undefined, askPrepared ?? undefined, boundPollId);
       await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }, stateFields(before, await resultingState(desk, call, value))));
       return ok(publicResult(call, value));
     } catch (err) {
@@ -2426,9 +2482,17 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
         return row ? { name: row.question } : {};
       }
       case "layouts_scene_map_set": {
-        if (call.defaultLayoutId === undefined) return {};
-        const row = redactLayoutNames(await desk.layouts()).find((item) => item.id === call.defaultLayoutId);
-        return row ? { name: row.name } : {};
+        const rows = redactLayoutNames(await desk.layouts());
+        const sceneMap = call.map.map((binding) => ({
+          sceneName: binding.sceneName,
+          layoutName: rows.find((row) => row.id === binding.layoutId)?.name ?? binding.layoutId,
+        }));
+        const detail: McpConfirmDetail = { sceneMap };
+        if (call.defaultLayoutId !== undefined) {
+          const row = rows.find((item) => item.id === call.defaultLayoutId);
+          if (row) detail.name = row.name;
+        }
+        return detail;
       }
       case "layouts_create": {
         const row = redactLayoutNames(await desk.layouts()).find((item) => item.id === call.sourceLayoutId);
@@ -2455,6 +2519,28 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
         const prepared = await prepareWidgetCall(desk, call);
         if (!prepared || !prepared.ok) return {};
         return prepared.label === undefined ? { name: prepared.name } : { name: prepared.name, label: prepared.label };
+      }
+      case "settings_set": {
+        if (call.slice !== "sendTargets") return {};
+        // The sentence names the merged destinations, so the detail carries the
+        // post-merge state (the save is a partial merge, #613).
+        const saved = redactSettings(await must(desk.settings, "The saved settings are not available.")()).sendTargets;
+        return { sendTargets: mergeSendTargets(saved, call.value) };
+      }
+      case "blocked_terms_set": {
+        const saved = redactBlockedTerms(await must(desk.blockedWords, "The blocked word list is not available.")());
+        return { blockedTerms: { bot: saved.bot, speech: saved.speech, ask: saved.ask } };
+      }
+      case "stream_update": {
+        if (!desk.searchCategories) return {};
+        const categories: Record<string, string> = {};
+        for (const edit of call.request.edits) {
+          if (!edit.gameId || edit.platform === "youtube") continue;
+          const platform = edit.platform === "kick" ? "kick" : "twitch";
+          const hit = redactCategorySearch(await desk.searchCategories(edit.gameId, platform)).find((row) => row.id === edit.gameId);
+          if (hit) categories[`${edit.platform}:${edit.gameId}`] = hit.name;
+        }
+        return { streamCategories: categories };
       }
       case "ask_profiles_save": {
         const prepared = await prepareAskProfileSave(desk, call);
@@ -2484,12 +2570,19 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
       case "highlights_review_render":
       case "highlights_review_approve":
       case "highlights_review_reject":
-      case "highlights_selection_save":
       case "highlights_thumbnail_generate":
       case "highlights_thumbnail_choose":
       case "highlights_export": {
         const prepared = await readHighlightRun(desk, call.runId);
         return prepared.ok ? { name: prepared.run.sourceName } : {};
+      }
+      case "highlights_selection_save": {
+        const prepared = await readHighlightRun(desk, call.runId);
+        const labels = await resolvePickLabels(desk, call.runId, call.candidateIds);
+        return {
+          ...(prepared.ok ? { name: prepared.run.sourceName } : {}),
+          ...(labels ? { pickLabels: labels } : {}),
+        };
       }
       case "highlights_propose_selection":
       case "highlights_titles_draft": {
@@ -2504,7 +2597,11 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
       case "highlights_proposal_submit":
       case "highlights_proposal_revise": {
         const prepared = await readHighlightRun(desk, call.runId);
-        return prepared.ok ? { name: prepared.run.sourceName } : {};
+        const labels = call.step === "selection" ? await resolvePickLabels(desk, call.runId, call.candidateIds) : undefined;
+        return {
+          ...(prepared.ok ? { name: prepared.run.sourceName } : {}),
+          ...(labels ? { pickLabels: labels } : {}),
+        };
       }
       default:
         return {};
@@ -3634,6 +3731,7 @@ async function dispatch(
   allowNewWebhooks = false,
   statePrepared?: SoundTimerPrepared | AlertPrepared,
   askPrepared?: AskProfilePrepared | null,
+  boundPollId: string | null = null,
 ): Promise<unknown> {
   // The highlights state machine, checked again immediately before dispatch:
   // a run may have changed state while the dialog was open, and the final
@@ -3864,10 +3962,16 @@ async function dispatch(
     }
     case "polls_start":
       return must(desk.pollsStart, "The poll could not start.")(call.draft);
-    case "polls_end":
+    case "polls_end": {
+      const refusal = await pollChangedRefusal(desk, boundPollId);
+      if (refusal) throw new Error(refusal);
       return must(desk.pollsEnd, "No poll is running.")();
-    case "polls_cancel":
+    }
+    case "polls_cancel": {
+      const refusal = await pollChangedRefusal(desk, boundPollId);
+      if (refusal) throw new Error(refusal);
       return must(desk.pollsCancel, "No poll is running.")();
+    }
     case "polls_rerun":
       return must(desk.pollsRerun, "That poll is not in the recent list.")(call.id);
     case "polls_announce":

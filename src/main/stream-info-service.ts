@@ -144,7 +144,10 @@ export class StreamInfoService {
       throw new Error("Re-login needed. This Twitch login is missing channel:manage:broadcast. Log in again to edit the title and category.");
     }
     const user = this.deps.requireUser();
-    await this.deps.updateTwitch(user.userId, { title: draft.title, gameId: draft.gameId ?? "", tags: draft.tags ?? [] });
+    // A draft that omits tags keeps the saved tags (the plan's documented
+    // intent, #613): `undefined` must not become `[]`, which would clear them.
+    const tags = draft.tags ?? this.deps.stream()?.tags ?? [];
+    await this.deps.updateTwitch(user.userId, { title: draft.title, gameId: draft.gameId ?? "", tags });
     await this.refresh(false);
   }
 

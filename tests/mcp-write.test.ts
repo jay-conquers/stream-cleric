@@ -924,7 +924,7 @@ describe("mcp actions authoring", () => {
     expect(toolText(response.body)).toContain("\"id\":\"thank-the-raid\"");
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(confirm.mock.calls[0]?.[0].sentence)
-      .toBe("Cursor wants to create action \"Thank the raid\" with steps: chat, webhook, sound.");
+      .toBe("Cursor wants to create action \"Thank the raid\" with steps: chat \"Thanks {user}\", webhook POST https://hooks.example/saved, sound.");
     expect(actionsSave).toHaveBeenCalledTimes(1);
     const saved = actionsSave.mock.calls[0]?.[0] as Record<string, unknown>[];
     expect(saved).toHaveLength(2);
@@ -1039,7 +1039,7 @@ describe("mcp actions authoring", () => {
     });
     expect(toolText(response.body)).toContain("\"created\":false");
     expect(confirm.mock.calls[0]?.[0].sentence)
-      .toBe("Cursor wants to save changes to action \"Raid two\" with steps: webhook, sound.");
+      .toBe("Cursor wants to save changes to action \"Raid two\" with steps: webhook POST https://hooks.example/saved, sound.");
     const saved = actionsSave.mock.calls[0]?.[0] as Record<string, unknown>[];
     expect(saved[0]).toMatchObject({ id: "raid", name: "Raid two" });
     const savedSteps = Array.isArray(saved[0]?.steps) ? saved[0].steps as Record<string, unknown>[] : [];
@@ -1279,7 +1279,7 @@ describe("mcp bot config writes", () => {
       arguments: { name: "!Hi", response: "Hello there" },
     });
     expect(toolText(response.body)).toContain("\"ok\":true");
-    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to create bot command \"hi\".");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to create bot command \"hi\" that replies \"Hello there\".");
     expect(saveCommand).toHaveBeenCalledTimes(1);
     expect(saveCommand.mock.calls[0]?.[0]).toEqual({
       id: "hi",
@@ -1297,7 +1297,8 @@ describe("mcp bot config writes", () => {
     const row = started.audit.recent()[0];
     expect(row).toMatchObject({ tool: "command_save", result: "ok", confirm: "allowed", before: null });
     expect(row?.after).toEqual({ name: "hi", enabled: true, cooldownSec: 5, userCooldownSec: 15 });
-    expect(JSON.stringify(started.audit.recent())).not.toContain("Hello there");
+    // The kept call still blanks the reply body; only the confirm sentence names it.
+    expect((row?.args as { response?: string } | undefined)?.response).toBe("");
   });
 
   it("edits a command by name, keeping the count and every unprovided field, and audits no body", async () => {
@@ -1314,14 +1315,15 @@ describe("mcp bot config writes", () => {
       arguments: { name: "hi", response: "new reply" },
     });
     expect(toolText(response.body)).toContain("\"ok\":true");
-    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to save changes to bot command \"hi\".");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to save changes to bot command \"hi\" that replies \"new reply\".");
     const saved = saveCommand.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(saved).toEqual({ ...commandRow(), response: "new reply" });
     const row = started.audit.recent()[0];
     expect(row?.before).toEqual({ name: "hi", enabled: true, cooldownSec: 30, userCooldownSec: 40 });
     expect(row?.after).toEqual({ name: "hi", enabled: true, cooldownSec: 30, userCooldownSec: 40 });
     const serialized = JSON.stringify(started.audit.recent());
-    expect(serialized).not.toContain("new reply");
+    // The kept call blanks the reply body; the summary names the new reply but never the saved one.
+    expect((row?.args as { response?: string } | undefined)?.response).toBe("");
     expect(serialized).not.toContain("old reply");
   });
 
@@ -2120,7 +2122,7 @@ describe("mcp chat remainder", () => {
     });
     expect(toolText(response.body)).toContain("\"decision\":\"approved\"");
     expect(confirm.mock.calls[0]?.[0].sentence)
-      .toBe("Cursor wants to approve Allie's unban request. They will be able to chat again.");
+      .toBe("Cursor wants to approve Allie's unban request. They will be able to chat again. The requester sees: \"welcome back\".");
     expect(resolveUnbanRequest).toHaveBeenCalledWith("req-1", "approved", "welcome back");
     const row = started.audit.recent()[0];
     expect(row).toMatchObject({ tool: "unban_request_resolve", result: "ok", confirm: "allowed", after: null });
@@ -2525,7 +2527,7 @@ describe("mcp sound, alert, and volume writes", () => {
     const savedFile = saveEventAlerts.mock.calls[0]?.[0] as { alerts: { id: string; enabled: boolean; template: string; visualPath: string; soundPath: string }[] };
     const follow = savedFile.alerts.find((alert) => alert.id === "follow");
     expect(follow).toMatchObject({ enabled: true, template: "Thanks {user}!", visualPath: alertPng, soundPath: hornPath });
-    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to change the overlay alert for Follow.");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to change the overlay alert for Follow: template \"Thanks {user}!\", change the visual, change the sound.");
     expect(started.audit.recent()[0]?.before).toMatchObject({
       id: "follow",
       visual: { id: visualId },
@@ -2784,7 +2786,7 @@ describe("mcp overlay scene map", () => {
       defaultLayoutId: "brb",
     });
     expect(confirm.mock.calls[0]?.[0].sentence).toBe(
-      "Cursor wants to replace the overlay scene map with 2 scene bindings, and set \"BRB\" as the default layout for unmatched scenes.",
+      "Cursor wants to replace the overlay scene map: \"Live\" to \"BRB\", \"BRB\" to \"Main\", and set \"BRB\" as the default layout for unmatched scenes.",
     );
     const record = started.audit.recent()[0];
     expect(record?.before).toEqual({ scenes: [{ sceneName: "Live", layoutId: "main" }], defaultLayoutId: "main" });
@@ -2807,7 +2809,7 @@ describe("mcp overlay scene map", () => {
     const response = await raw(started.port, started.token, "tools/call", { name: "layouts_scene_map_set", arguments: { map: [] } });
     expect(toolText(response.body)).toContain("\"bindings\":0");
     expect(saveOverlayScenes).toHaveBeenCalledWith({ map: [] });
-    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to replace the overlay scene map with 0 scene bindings.");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to replace the overlay scene map.");
   });
 
   it("refuses an unknown layout, an unknown scene, a duplicate scene, and an unsaved default before the dialog", async () => {

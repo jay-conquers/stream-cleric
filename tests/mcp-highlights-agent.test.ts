@@ -904,7 +904,7 @@ describe("confirm sentences and audit rows", () => {
     const confirm = vi.fn<McpConfirmer>(async () => "allow");
     const started = await start(h.desk, confirm);
     await call(started.port, started.token, "highlights_proposal_submit", submitSelection(h, 1));
-    expect(confirm.mock.calls[0]?.[0].sentence).toContain("wants to submit 1 ordered clip for the highlights run \"stream.mp4\" as your agent");
+    expect(confirm.mock.calls[0]?.[0].sentence).toContain("wants to submit the picks \"1:50–2:20\" for the highlights run \"stream.mp4\" as your agent");
     const submit = started.audit.recent().find((row) => row.tool === "highlights_proposal_submit");
     expect(submit?.before).toEqual({ runId: RUN, step: "selection", author: null, pickIds: [], lines: null });
     expect(submit?.after).toEqual({
@@ -918,7 +918,7 @@ describe("confirm sentences and audit rows", () => {
     await call(started.port, started.token, "highlights_proposal_revise", submitSelection(h, 0));
     // The sentence names the work the agent submitted, and does not say this caller submitted it (F4).
     const reviseSentence = confirm.mock.calls[1]?.[0].sentence ?? "";
-    expect(reviseSentence).toContain("wants to replace the ordered clips that your agent submitted for the highlights run \"stream.mp4\" as your agent");
+    expect(reviseSentence).toContain("wants to replace the picks \"0:10–0:40\" that your agent submitted for the highlights run \"stream.mp4\" as your agent");
     expect(reviseSentence).not.toContain("it submitted");
     const revise = started.audit.recent().find((row) => row.tool === "highlights_proposal_revise");
     expect(revise?.before).toMatchObject({ step: "selection", pickIds: [h.id(1)] });
@@ -1277,7 +1277,7 @@ describe("the Ember review fixes", () => {
       const second = await start(h.desk, confirm, "Gemini");
       await call(second.port, second.token, "highlights_proposal_revise", submitSelection(h, 0));
       const sentence = confirm.mock.calls[0]?.[0].sentence ?? "";
-      expect(sentence).toContain("wants to replace the ordered clips that your agent submitted for the highlights run \"stream.mp4\" as your agent");
+      expect(sentence).toContain("wants to replace the picks \"0:10–0:40\" that your agent submitted for the highlights run \"stream.mp4\" as your agent");
       expect(sentence).not.toMatch(/\b(it|this assistant|Gemini) submitted\b/);
       // The content is now the revising assistant's, and the stamp says so.
       expect(readJson(proposalFile(h))).toMatchObject({ selection: { agent: true, connectionLabel: "Gemini" } });

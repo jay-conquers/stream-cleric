@@ -806,7 +806,7 @@ describe("highlights confirm sentences and guarded audit rows", () => {
     generateFake.selections.set(RUN, { version: 1, picks: [{ startSec: 10, endSec: 40 }], updatedAt: 1 });
     const generate = await start(generateFake.desk, generateConfirm);
     await call(generate.port, generate.token, "highlights_thumbnail_generate", { runId: RUN, reelTitleLine: "Reel", vodTitleLine: "VOD" });
-    expect(generateConfirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to generate the two thumbnail options for the highlights run "stream.mp4" from the title lines.');
+    expect(generateConfirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to generate the two thumbnail options for the highlights run "stream.mp4" from the title lines "Reel" and "VOD".');
 
     const chooseConfirm = vi.fn<McpConfirmer>(async () => "allow");
     const choose = await start(fake({ run: run("success"), review: review("draft", { thumbnails: { "option-a": "a.jpg", "option-b": null } }) }).desk, chooseConfirm);
@@ -822,7 +822,7 @@ describe("highlights confirm sentences and guarded audit rows", () => {
     const confirm = vi.fn<McpConfirmer>(async () => "allow");
     const started = await start(f.desk, confirm);
     await call(started.port, started.token, "highlights_selection_save", { runId: RUN, candidateIds: [CANDIDATE_A, CANDIDATE_B] });
-    expect(confirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to replace the picks for the highlights run "stream.mp4" with 2 ordered clips.');
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to replace the picks for the highlights run "stream.mp4": "0:10–0:40", "0:50–1:20".');
   });
 
   it("records the selection proposal's half before and after a propose call", async () => {
