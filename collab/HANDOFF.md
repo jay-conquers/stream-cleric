@@ -12,6 +12,19 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 2 batch P2-9: the allowlisted settings surface (#537, PR #564 merged)
+
+- **PR #564 merged (0a7fd35).** Phase 2 batch P2-9 (umbrella #528). CI 13/14 checks green at merge (CodeRabbit review pending; triage-only). Issue #537 closed by the PR.
+- **What shipped:** reads `settings_read`, `connections_read`, `update_status_read`, `blocked_terms_read`; guarded `settings_set` (settings) and `blocked_terms_set` (safety). Tool counts: read 24 → 28, guarded 34 → 36, live 22, local 8 (94 across the four classes, plus the two Ask-session tools). No new IPC channels (215).
+- **Settings buckets, compiler-enforced:** `SETTINGS_BUCKETS: Record<keyof Settings, SettingsBucket>` plus the enumerating regression test — 12 keys read in full, `twitchClientId` and `kickRelayUrl` as set/not set only (never settable), 4 excluded (`autoImportFirebot` dead key, `highlights` = P2-10s surface, `nav`/`windowBounds` UI state). Inside the full-read `chatAlert` slice, `soundPath` is absent (a path; shown as `soundPathSet`). `settings_set` takes one slice per call and the desk seam is literally `updateSettings(asSettingsPatch(patch), "mcp")` — renderer-grade validation, MCP-sourced history. Nested writes are strict; `platforms`/`dashboardLayout` require complete slices because the apps merge resets partial ones; Kick in the platform list requires the apps own acknowledgement rule.
+- **updateCheck** is settable through the updaters own `setAutoCheck` (the one writer the app has for it — `asSettingsPatch` never carried it). Seam: `Runtime.attachUpdates(session)` plus an optional change-source defaulting to `ui`; the window path is unchanged and MCP writes record source `mcp`. `update_status_read` is a pure read of the recorded screen and reports `lastCheckedAt: null` (the updater records none).
+- **Blocked terms** ride the Safety pages own entries (`Runtime.syncBlockedWords` / `saveBlockedWords`) through the single-owner store, so tool writes project to Bot/Speech/Ask exactly like page writes (#463). Whole-list replace; each words bot action/timeout survives; store bounds (40 chars, 200 rows) exported as shared constants.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no coordinator send-backs, $0.3120 at Ollamas meter (API balance delta); two builder self-fixes during the run (blocked-word action preservation; complete-slice requirement), both planner-level with tests. Flash per the ladder: the surface decisions were fixed in the brief and the bucket partition is compiler-enforced, so no GLM first pass; stated here per the ladder rule.
+- **Gates (coordinator re-run, final tree):** typecheck x2 clean; lint 0 errors / 135 warnings; suite 2,720/2,722 — tests/rvc-helper.test.ts (python3 is 3.9) and tests/widget-registry.test.ts (waived flake) only, both verified against the base.
+- **Next:** P2-10 (#538) — the Highlights suite. `highlights_export` DEFERS (issue #451 still open; deferral recorded on #538).
+
+---
+
 ## 2026-12-23 — Flash — MCP Phase 2 follow-on P2-8B: silent Ask test entry + `ask_test` (#536)
 
 - **Branch `feat/536-ask-test`, cut from the P2-8 merge (`f96cdd2`).** Not pushed and no PR opened; the coordinator reviews, pushes, and opens it. The WIP claim row is the branch's first commit.
