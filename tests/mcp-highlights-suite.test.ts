@@ -373,6 +373,23 @@ describe("highlights reads", () => {
     expect(text).not.toContain("/Users/alice");
   });
 
+  it("reads the saved selection as ordered ranges and nothing else", async () => {
+    const f = fake();
+    f.selections.set(RUN, { version: 1, picks: [{ startSec: 10, endSec: 40 }, { startSec: 50, endSec: 80 }], updatedAt: 9 });
+    const started = await start(f.desk);
+    const text = await call(started.port, started.token, "highlights_selection_read", { runId: RUN });
+    expect(JSON.parse(text)).toEqual({
+      runId: RUN,
+      updatedAt: 9,
+      picks: [
+        { startSec: 10, endSec: 40, durationSec: 30 },
+        { startSec: 50, endSec: 80, durationSec: 30 },
+      ],
+    });
+    // The read takes one run id and refuses anything else.
+    expect(await call(started.port, started.token, "highlights_selection_read", { runId: RUN, extra: 1 })).toBe("That call is refused.");
+  });
+
   it("rebuilds the proposal, review, and settings with no path or folder value", async () => {
     const f = fake({
       review: review("in-review", {
@@ -712,6 +729,125 @@ describe("highlights selection and spend disclosure", () => {
     expect(approve?.before).toMatchObject({ runId: RUN, state: "in-review" });
     expect(approve?.after).toMatchObject({ runId: RUN, state: "approved" });
     expect(JSON.stringify(approve)).not.toContain("/Users/alice");
+  });
+});
+
+describe("highlights confirm sentences and guarded audit rows", () => {
+  it("names the run and the worst case for every run action", async () => {
+    const startRun = fake({ run: null, review: null });
+    const started = await start(startRun.desk, vi.fn<McpConfirmer>(async () => "allow"));
+    await call(started.port, started.token, "highlights_run_start", { sourceId: SOURCE_ID });
+    const startRow = started.audit.recent().find((row) => row.tool === "highlights_run_start");
+    expect(startRow?.before).toBeNull();
+    expect(startRow?.after).toEqual({ runId: RUN, status: "running", step: "shortlist" });
+
+    const startConfirm = vi.fn<McpConfirmer>(async () => "allow");
+    const startAgain = await start(fake({ run: null, review: null }).desk, startConfirm);
+    await call(startAgain.port, startAgain.token, "highlights_run_start", { sourceId: SOURCE_ID });
+    expect(startConfirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to start a highlights run on "stream.mp4".');
+
+    const cancelConfirm = vi.fn<McpConfirmer>(async () => "allow");
+    const cancel = await start(fake({ run: run("running"), review: review("draft") }).desk, cancelConfirm);
+    await call(cancel.port, cancel.token, "highlights_run_cancel", { runId: RUN });
+    expect(cancelConfirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to cancel the highlights run "stream.mp4".');
+
+    const retryConfirm = vi.fn<McpConfirmer>(async () => "allow");
+    const retry = await start(fake({ run: run("failed"), review: review("draft") }).desk, retryConfirm);
+    await call(retry.port, retry.token, "highlights_run_retry", { runId: RUN });
+    expect(retryConfirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to retry the step the highlights run "stream.mp4" stopped on.');
+
+    const discard = fake({ run: run("success", { report: { status: "success", summary: "done", artifacts: {}, finishedAt: 3 } }), review: review("draft") });
+    const discardConfirm = vi.fn<McpConfirmer>(async () => "allow");
+    const discardStarted = await start(discard.desk, discardConfirm);
+    await call(discardStarted.port, discardStarted.token, "highlights_run_discard", { runId: RUN });
+    expect(discardConfirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to discard the highlights run "stream.mp4". This cannot be undone.');
+    const discardRow = discardStarted.audit.recent().find((row) => row.tool === "highlights_run_discard");
+    expect(discardRow?.before).toEqual({ runId: RUN, status: "success", step: "shortlist" });
+    expect(discardRow?.after).toBeNull();
+  });
+
+  it("names the run and the worst case for every review action", async () => {
+    const startConfirm = vi.fn<McpConfirmer>(async () => "allow");
+    const startFake = fake({ run: run("success"), review: review("draft") });
+    startFake.selections.set(RUN, { version: 1, picks: [{ startSec: 10, endSec: 40 }], updatedAt: 1 });
+    const startReview = await start(startFake.desk, startConfirm);
+    await call(startReview.port, startReview.token, "highlights_review_start", { runId: RUN });
+    expect(startConfirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to start the review of the highlights run "stream.mp4" and render its previews.');
+
+    const renderConfirm = vi.fn<McpConfirmer>(async () => "allow");
+    const render = await start(fake({ run: run("success"), review: review("approved") }).desk, renderConfirm);
+    await call(render.port, render.token, "highlights_review_render", { runId: RUN });
+    expect(renderConfirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to run the final render of the highlights run "stream.mp4".');
+    const renderRow = render.audit.recent().find((row) => row.tool === "highlights_review_render");
+    expect(renderRow?.before).toMatchObject({ runId: RUN, state: "approved" });
+    expect(renderRow?.after).toMatchObject({ runId: RUN, state: "rendered" });
+
+    const approveConfirm = vi.fn<McpConfirmer>(async () => "allow");
+    const approve = await start(fake({ run: run("success"), review: review("in-review") }).desk, approveConfirm);
+    await call(approve.port, approve.token, "highlights_review_approve", { runId: RUN });
+    // The D4 gate made visible: approve names the run and the final render.
+    expect(approveConfirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to approve the cut of the highlights run "stream.mp4" and start the final render.');
+    const approveRow = approve.audit.recent().find((row) => row.tool === "highlights_review_approve");
+    expect(approveRow?.before).toMatchObject({ runId: RUN, state: "in-review" });
+    expect(approveRow?.after).toMatchObject({ runId: RUN, state: "approved" });
+
+    const rejectConfirm = vi.fn<McpConfirmer>(async () => "allow");
+    const reject = await start(fake({ run: run("success"), review: review("in-review") }).desk, rejectConfirm);
+    await call(reject.port, reject.token, "highlights_review_reject", { runId: RUN });
+    expect(rejectConfirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to reject the cut of the highlights run "stream.mp4", returning it to draft.');
+    const rejectRow = reject.audit.recent().find((row) => row.tool === "highlights_review_reject");
+    expect(rejectRow?.before).toMatchObject({ runId: RUN, state: "in-review" });
+    expect(rejectRow?.after).toMatchObject({ runId: RUN, state: "draft" });
+
+    const generateConfirm = vi.fn<McpConfirmer>(async () => "allow");
+    const generateFake = fake({ run: run("success"), review: review("draft") });
+    generateFake.selections.set(RUN, { version: 1, picks: [{ startSec: 10, endSec: 40 }], updatedAt: 1 });
+    const generate = await start(generateFake.desk, generateConfirm);
+    await call(generate.port, generate.token, "highlights_thumbnail_generate", { runId: RUN, reelTitleLine: "Reel", vodTitleLine: "VOD" });
+    expect(generateConfirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to generate the two thumbnail options for the highlights run "stream.mp4" from the title lines.');
+
+    const chooseConfirm = vi.fn<McpConfirmer>(async () => "allow");
+    const choose = await start(fake({ run: run("success"), review: review("draft", { thumbnails: { "option-a": "a.jpg", "option-b": null } }) }).desk, chooseConfirm);
+    await call(choose.port, choose.token, "highlights_thumbnail_choose", { runId: RUN, option: "option-a" });
+    expect(chooseConfirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to choose thumbnail option A for the highlights run "stream.mp4".');
+    const chooseRow = choose.audit.recent().find((row) => row.tool === "highlights_thumbnail_choose");
+    expect(chooseRow?.before).toMatchObject({ runId: RUN, chosenThumbnail: null });
+    expect(chooseRow?.after).toMatchObject({ runId: RUN, chosenThumbnail: "option-a" });
+  });
+
+  it("records the selection proposal's half before and after a propose call", async () => {
+    const f = fake({ run: run("success"), review: review("draft") });
+    f.selections.set(RUN, { version: 1, picks: [], updatedAt: 0 });
+    const started = await start(f.desk, vi.fn<McpConfirmer>(async () => "allow"));
+    expect(await call(started.port, started.token, "highlights_propose_selection", { runId: RUN })).toContain("\"ok\":true");
+    const row = started.audit.recent().find((entry) => entry.tool === "highlights_propose_selection");
+    expect(row?.before).toEqual({ runId: RUN, pickIds: [] });
+    expect(row?.after).toEqual({ runId: RUN, pickIds: [CANDIDATE_A] });
+  });
+
+  it("records the titling proposal's half before and after a titles draft", async () => {
+    const f = fake({ run: run("success"), review: review("draft") });
+    f.selections.set(RUN, { version: 1, picks: [{ startSec: 10, endSec: 40 }], updatedAt: 1 });
+    let titling: Record<string, unknown> | null = null;
+    f.desk.highlightsProposal = () => ({ version: 1, selection: null, titling });
+    f.desk.draftHighlightsTitles = vi.fn(async () => {
+      titling = { connectionLabel: "Ask", model: "grok-4.7", createdAt: 100, titles: ["One https://evil.example/x"], reelThumbnailLines: ["R /Users/alice/x"], vodThumbnailLines: ["V"] };
+      return { version: 1, titling };
+    });
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(f.desk, confirm);
+    expect(await call(started.port, started.token, "highlights_titles_draft", { runId: RUN })).toContain("\"ok\":true");
+    const row = started.audit.recent().find((entry) => entry.tool === "highlights_titles_draft");
+    expect(row?.before).toEqual({ runId: RUN, step: "titling", author: null, pickIds: null, lines: null });
+    expect(row?.after).toEqual({
+      runId: RUN,
+      step: "titling",
+      author: { kind: "model", connectionLabel: "Ask", model: "grok-4.7" },
+      pickIds: null,
+      lines: { titles: ["One"], reelThumbnailLines: ["R"], vodThumbnailLines: ["V"] },
+    });
+    expect(JSON.stringify(row)).not.toContain("/Users/alice");
+    expect(JSON.stringify(row)).not.toContain("evil.example");
   });
 });
 

@@ -8,7 +8,7 @@ import type { McpAskReplyCall, McpCall } from "./mcp-policy";
 
 /** The sentence under Act without asking. Ordinary language, not a legal paragraph. It names every kind of call that can run without a dialog. */
 export const MCP_ACT_WARNING =
-  "It can post in chat, speak in your voice/persona's, change overlay layouts/scene map/widgets/goals/timers, ban/timeout/delete, toggle Shield Mode, poll start/end, run/toggle actions, webhooks (new: Settings opt-in), create/edit/delete actions/commands/timers/sounds/hooks/redeems, edit/test alerts, test redeems/hooks/clips/Ask, edit title/category/tags, change settings/blocked words/volumes, clear memory, answer Ask aloud, start/cancel/retry/discard/review/approve highlight runs, draft/submit/revise picks/titles, no confirmation. Leave this off unless you trust this assistant with the channel.";
+  "It can post/pin, speak as you, change overlays/widgets/goals/timers, ban/timeout/delete, unban decisions, toggle Shield, poll controls, run/toggle actions, webhooks (opt-in), create/edit/delete/toggle actions/commands/timers/sounds/hooks/redeems, edit/test alerts, test redeems/hooks/clips/Ask, edit stream, change settings/Ask profiles/blocklist/volumes, clear memory, answer Ask aloud, highlights: start/stop/retry/discard/review/approve/reject/render, save/draft/submit/revise picks/titles, make/choose thumbnails, no confirmation. Leave this off unless you trust this assistant with the channel.";
 
 /**
  * The guarded categories, in the order Settings shows them.

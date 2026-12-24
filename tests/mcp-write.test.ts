@@ -1522,6 +1522,14 @@ describe("mcp bot config writes", () => {
   it("lists saved hooks without their address or secret, capped at the bot's own 20", async () => {
     const hooks = [
       hookRow(),
+      // A hostile row: the reply text fields the store can carry hold a URL,
+      // an absolute path, and more text than any cap keeps.
+      hookRow({
+        id: "hook-hostile",
+        name: "Hook https://evil.example/name /Users/alice/name",
+        trigger: "ask https://evil.example/trigger",
+        keywords: ["/Users/alice/keyword", "x".repeat(200)],
+      }),
       ...Array.from({ length: 24 }, (_, index) => hookRow({
         id: `hook-${index + 2}`,
         name: `Hook ${index + 2}`,
@@ -1551,6 +1559,9 @@ describe("mcp bot config writes", () => {
     expect(text).not.toContain("hooks.example");
     expect(text).not.toContain("hunter2");
     expect(text).not.toContain("secret-2");
+    expect(text).not.toContain("evil.example");
+    expect(text).not.toContain("/Users/alice");
+    expect(text).not.toContain("x".repeat(81));
     expect(started.audit.recent()).toEqual([]);
   });
 
