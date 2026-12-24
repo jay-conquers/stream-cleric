@@ -757,10 +757,17 @@ function planBlockedTermsSet(row: Record<string, unknown>): ActionPlan {
   }
   const words: FilterWord[] = [];
   for (const item of row.words) {
-    const raw = typeof item === "string" ? item : jsonObject(item)?.word;
-    if (typeof raw !== "string") return refusedAction();
-    const clean = sanitizeEventText(raw, BLOCKED_WORD_MAX);
-    const parsed = parseBlockedWord(clean);
+    let input: unknown;
+    if (typeof item === "string") {
+      input = sanitizeEventText(item, BLOCKED_WORD_MAX);
+    } else {
+      const wordRow = jsonObject(item);
+      if (!wordRow) return refusedAction();
+      const extra = Object.keys(wordRow).filter((key) => key !== "word" && key !== "action" && key !== "timeoutSec");
+      if (extra.length > 0 || typeof wordRow.word !== "string") return refusedAction();
+      input = { ...wordRow, word: sanitizeEventText(wordRow.word, BLOCKED_WORD_MAX) };
+    }
+    const parsed = parseBlockedWord(input);
     if (!parsed) return incompleteAction("Each blocked word needs at least 2 characters.");
     if (words.some((word) => word.word === parsed.word)) continue;
     words.push(parsed);

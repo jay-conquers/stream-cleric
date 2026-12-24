@@ -476,7 +476,7 @@ describe("blocked_terms_set writes", () => {
     clock += 60_000;
     const response = await raw(started.port, started.token, "tools/call", {
       name: "blocked_terms_set",
-      arguments: { words: ["Bad Word", "another"], bot: false },
+      arguments: { words: ["Bad Word", "another", { word: "TimeoutWord", action: "timeout", timeoutSec: 600 }], bot: false },
     });
     expect(toolIsError(response.body)).toBe(false);
     expect(saveBlockedWords).toHaveBeenCalledTimes(1);
@@ -484,6 +484,7 @@ describe("blocked_terms_set writes", () => {
       words: [
         { word: "bad word", action: "delete", timeoutSec: 60 },
         { word: "another", action: "delete", timeoutSec: 60 },
+        { word: "timeoutword", action: "timeout", timeoutSec: 600 },
       ],
       bot: false,
     });
@@ -494,12 +495,13 @@ describe("blocked_terms_set writes", () => {
       words: [
         { word: "bad word", action: "delete", timeoutSec: 60 },
         { word: "another", action: "delete", timeoutSec: 60 },
+        { word: "timeoutword", action: "timeout", timeoutSec: 600 },
       ],
       bot: false,
       speech: true,
       ask: false,
     });
-    expect(confirm.mock.calls[0]?.[0].sentence).toContain("replace the shared blocked word list with 2 blocked words");
+    expect(confirm.mock.calls[0]?.[0].sentence).toContain("replace the shared blocked word list with 3 blocked words");
     expect(confirm.mock.calls[0]?.[0].sentence).toContain("bot filter stays off");
   });
 });
