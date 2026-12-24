@@ -11,7 +11,7 @@ import type { McpStatus } from "../shared/mcp";
 import { isPlatformEnabled } from "../shared/platform/selection";
 import { findSavedVoice, savedVoices, unknownVoiceMessage } from "../shared/mcp-tools";
 import { jsonObject } from "../shared/record";
-import type { RewardRow } from "../shared/redeems";
+import type { RedeemCreateFields, RedeemWriteFields, RewardRow } from "../shared/redeems";
 import type { StreamEditRequest } from "../shared/stream-edit";
 import type { UnbanDecision, UnbanRequest } from "../shared/unban-requests";
 import type { AuthState, ChatMessage, Settings } from "../shared/types";
@@ -165,8 +165,8 @@ export interface AssistantDeskDeps {
   updateStreams: (request: StreamEditRequest) => Promise<unknown>;
   deleteReward: (rewardId: string, title: string) => Promise<unknown>;
   /** The same entries `app:redeems-create` and `app:redeems-update` reach. */
-  createReward: (title: string, cost: number) => Promise<unknown>;
-  updateReward: (rewardId: string, patch: { title?: string; cost?: number; enabled?: boolean }) => Promise<unknown>;
+  createReward: (title: string, cost: number, extras: RedeemCreateFields) => Promise<unknown>;
+  updateReward: (rewardId: string, patch: RedeemWriteFields) => Promise<unknown>;
   /** Whether this Twitch login can change rewards, and whether its read scope is missing. */
   redeemCapability: () => RedeemCapability | null;
   deleteCommand: (id: string) => Promise<unknown>;
@@ -330,12 +330,12 @@ export class AssistantDesk {
       },
       streamUpdate: (request) => this.deps.updateStreams(request as StreamEditRequest),
       redeemCapability: () => this.deps.redeemCapability(),
-      redeemCreate: async (title, cost) => {
+      redeemCreate: async (title, cost, extras) => {
         // The create entry returns the whole snapshot and names no new row. Read
         // the ids first, then hand back the one row the snapshot added, so the
         // result and the audit name the reward Twitch actually created.
         const known = new Set(this.deps.rewards().map((item) => item.id));
-        const rows = jsonObject(await this.deps.createReward(title, cost))?.rewards;
+        const rows = jsonObject(await this.deps.createReward(title, cost, extras))?.rewards;
         if (!Array.isArray(rows)) return null;
         return rows.find((item) => {
           const row = jsonObject(item);

@@ -2,6 +2,48 @@ import { jsonObject } from "./record";
 
 export type RedeemAction = "none" | "video" | "sound" | "tts";
 
+/**
+ * Longest reward prompt the Redeems editor and the MCP tools carry. Twitch's
+ * prompt field is a short line; this is the editor's own cap, shared so the
+ * form, the service, and the planner cannot drift apart.
+ */
+export const REDEEM_PROMPT_MAX = 200;
+
+/**
+ * The Redeems editor's own cooldown bound, in seconds (7 days). Twitch's
+ * documented minimum is 1 second when a cooldown is on (60 to show in Twitch's
+ * own UI); 0 turns the cooldown off. The cap is this app's, not a platform
+ * limit, and the editor and the tools share it.
+ */
+export const REDEEM_COOLDOWN_MAX = 604_800;
+
+/**
+ * What the app says when an update would send an empty prompt. Twitch's Update
+ * Custom Reward ignores an empty or whitespace-only prompt instead of clearing
+ * the saved one, so the app refuses rather than report a change it did not make.
+ */
+export const REDEEM_PROMPT_CLEAR_REFUSAL =
+  "Twitch keeps the current prompt when an update leaves it empty. Type a new prompt instead.";
+
+const PROMPT_PATH = /(?:^|\s)(?:\/(?=[\w.@+-])|~\/|\.\.\/|[A-Za-z]:[\\/])/;
+
+/** The plain reason a reward prompt cannot be carried, or null. */
+export function redeemPromptProblem(prompt: string): string | null {
+  if (Array.from(prompt).length > REDEEM_PROMPT_MAX) return `Keep the prompt to ${REDEEM_PROMPT_MAX} characters.`;
+  if (/https?:\/\//i.test(prompt) || PROMPT_PATH.test(prompt) || prompt.includes("\\")) {
+    return "A prompt cannot contain a web address or a file path.";
+  }
+  return null;
+}
+
+/** The plain reason a cooldown cannot be carried, or null. 0 is off. */
+export function redeemCooldownProblem(seconds: number): string | null {
+  if (!Number.isInteger(seconds) || seconds < 0 || seconds > REDEEM_COOLDOWN_MAX) {
+    return `Cooldown is a whole number of seconds from 0 to ${REDEEM_COOLDOWN_MAX}. 0 turns it off.`;
+  }
+  return null;
+}
+
 export const PLACEMENT_PRESETS = [
   "center",
   "top-left",
@@ -159,7 +201,27 @@ export interface RewardRow {
   enabledOnTwitch: boolean;
   manageable: boolean;
   prompt: string;
+  /** Twitch's global cooldown for this reward, in seconds. 0 means off. */
+  cooldownSec: number;
   mapping: RedeemMapping;
+}
+
+/** The fields one redeem create can carry beyond the required title and cost. */
+export interface RedeemCreateFields {
+  prompt?: string;
+  cooldownSec?: number;
+}
+
+/**
+ * The fields one redeem update can patch. An empty prompt is refused: Twitch
+ * ignores it on update, so it would not clear the saved prompt.
+ */
+export interface RedeemWriteFields {
+  title?: string;
+  cost?: number;
+  enabled?: boolean;
+  prompt?: string;
+  cooldownSec?: number;
 }
 
 export interface RedeemSnapshot {

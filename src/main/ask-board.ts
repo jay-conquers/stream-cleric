@@ -4,15 +4,36 @@
  * The name and the question are viewer text, so what leaves this board is
  * scrubbed the way every other agent-visible surface is.
  * The first reply wins. A second reply, or a reply after the question is closed, is an error.
+ *
+ * A question is offered to every connected session at once and names no
+ * token, so whoever replies first is the answer. A close may say why it
+ * closed and ask to be told about replies that arrive after it (#581).
  */
 
-import { ASK_QUESTION_CHARS_MAX } from "../shared/ask-ai";
+import { ASK_AGENT_LAPSE_MS, ASK_QUESTION_CHARS_MAX } from "../shared/ask-ai";
 import { scrubPublicText } from "../shared/event-frame";
 
 export const ASK_NOTIFICATION = "notifications/stream-cleric/ask-question";
 
 /** The name on a card, at the cap a confirm sentence gives a chat name. */
 const CARD_NAME_MAX = 80;
+
+/** What a reply to a question the board no longer holds open is refused with. */
+export const ASK_QUESTION_CLOSED = "That question is closed.";
+
+/**
+ * What a reply to an agent-backed question that lapsed is refused with. The
+ * reply is then too late to be the answer, and it is not used.
+ */
+export const ASK_AGENT_LAPSED_MESSAGE = `That question lapsed: no reply arrived within ${ASK_AGENT_LAPSE_MS / 1000} seconds, so this reply is not used.`;
+
+/** What a close leaves on its question: why a later reply is refused, and who is told when one arrives. */
+export interface AskCloseOptions {
+  /** The refusal a later reply gets, in place of the board's own. */
+  message?: string;
+  /** Called with the text of each reply that arrives after the close. */
+  onDiscard?: (text: string) => void;
+}
 
 export interface AskQuestionCard {
   questionId: string;
@@ -28,7 +49,7 @@ export interface AskSeam {
   offer(card: AskQuestionCard): void;
   notify(card: AskQuestionCard): void;
   wait(questionId: string, timeoutMs: number): Promise<string | null>;
-  close(questionId: string): void;
+  close(questionId: string, after?: AskCloseOptions): void;
 }
 
 type Waiter = (text: string | null) => void;
@@ -39,6 +60,8 @@ interface OpenQuestion {
   closed: boolean;
   text: string;
   waiters: Waiter[];
+  /** Set only by a close that gave a reason or asked to hear about later replies. */
+  afterClose?: AskCloseOptions;
 }
 
 export class AskBoard implements AskSeam {
@@ -90,7 +113,20 @@ export class AskBoard implements AskSeam {
   reply(questionId: string, text: string): { ok: true } | { ok: false; message: string } {
     const row = this.open.get(questionId.trim());
     const answer = text.trim();
-    if (!row || row.closed) return { ok: false, message: "That question is closed." };
+    if (!row) return { ok: false, message: ASK_QUESTION_CLOSED };
+    if (row.closed) {
+      // The reply is discarded, and whoever closed the question is told, so
+      // the discard is on record. What they do with that news may not turn
+      // this refusal into a failure of its own.
+      if (answer) {
+        try {
+          row.afterClose?.onDiscard?.(answer);
+        } catch {
+          // The refusal below is the same either way.
+        }
+      }
+      return { ok: false, message: row.afterClose?.message ?? ASK_QUESTION_CLOSED };
+    }
     if (row.answered) return { ok: false, message: "That question has already been answered." };
     if (!answer) return { ok: false, message: "That call is incomplete." };
     row.answered = true;
@@ -118,10 +154,17 @@ export class AskBoard implements AskSeam {
     });
   }
 
-  close(questionId: string): void {
+  /**
+   * Ends a question with no answer. Its waiters are let go. `after` stays
+   * with the question until the same id is offered again, so a reply that
+   * arrives at any later time is still refused with the given reason and
+   * still reported to `onDiscard`.
+   */
+  close(questionId: string, after?: AskCloseOptions): void {
     const row = this.open.get(questionId);
     if (!row || row.closed) return;
     row.closed = true;
+    if (after) row.afterClose = after;
     const waiters = row.waiters.splice(0);
     for (const waiter of waiters) waiter(null);
   }

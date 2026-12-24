@@ -63,6 +63,18 @@ export const ASK_CHAT_BACKUP_MIN_SEC = 5;
 export const ASK_CHAT_BACKUP_MAX_SEC = 3_600;
 /** An idle question's intro beat waits at most this long for its answer before speaking ahead of it. */
 export const ASK_INTRO_HOLD_MS = 2_000;
+/**
+ * Agent-backed Ask (#581): how long a question stays open for the agent's
+ * reply. The clock starts when the question is offered to the connected Ask
+ * sessions, not when it was asked in chat. A reply the board takes before
+ * this timer fires is the answer. Once the timer fires the question lapses,
+ * and a reply that arrives after it is discarded: nothing plays late.
+ *
+ * This is a fixed rule, not a profile setting. It has no retry, so a
+ * profile's timeout and retries do not lengthen it, and it is the same
+ * whether or not any Ask session is connected.
+ */
+export const ASK_AGENT_LAPSE_MS = 60_000;
 export const ASK_MEMORY_STORED = 100;
 
 const LIVE_KEYS = new Set<string>(LIVE_VALUE_KEYS);
@@ -86,7 +98,14 @@ export type AskPlatform = "twitch" | "youtube" | "kick";
 export type AskAudience = "everyone" | "subs" | "mods";
 export type AskOutput = "audio" | "chat" | "both";
 export type AskPreset = "xai" | "custom";
-export type AskAnswerer = "builtin" | "mcp" | "webhook";
+/**
+ * Who writes a profile's answers. `builtin` is the direct model connection,
+ * which every new profile uses and which the docs recommend. `mcp` and
+ * `webhook` are the two older ways to bring another program. `agent` is
+ * agent-backed Ask (#581): connected Ask sessions answer through the Ask
+ * board, under the lapse rule in `ASK_AGENT_LAPSE_MS`.
+ */
+export type AskAnswerer = "builtin" | "agent" | "mcp" | "webhook";
 
 export interface AskRegular {
   name: string;
@@ -223,7 +242,7 @@ export interface AskProfile {
   captureSec: number;
   /** When on, a question is skipped once the local estimate reaches warnAt. The estimate itself never stops a question. */
   stopAtWarn: boolean;
-  /** Built-in calls the provider. MCP and webhook do not, and they do not fall back to it. */
+  /** Built-in calls the provider. Agent, MCP, and webhook do not, and they do not fall back to it. */
   answerer: AskAnswerer;
   webhookUrl: string;
   /** A webhook answerer reads JSON { answer } inside the profile timeout. */
@@ -366,10 +385,11 @@ export const ASK_HISTORY_TEXT_MAX = 2_000;
 
 /**
  * How one offered question ended. `answered` and `agent` both mean an answer
- * was delivered: `agent` is for the agent-backed Ask mode, and nothing
- * produces it yet. `error` is a failure the provider or the setup reported,
- * `timeout` is one that ran out of time, and `skipped` is a question the gate
- * never offered to a provider.
+ * was delivered: `agent` is the agent-backed Ask mode (#581). `error` is a
+ * failure the provider or the setup reported, `timeout` is one that ran out
+ * of time, and `skipped` is a question the gate never offered to a provider.
+ * An agent-backed question that lapsed is a `timeout`, and its duration is
+ * how long the question took from accepted to lapsed.
  */
 export type AskHistoryOutcome = "answered" | "agent" | "error" | "timeout" | "skipped";
 
@@ -1410,7 +1430,7 @@ function normalizeProfile(raw: unknown): AskProfile | null {
     captureEnabled: row.captureEnabled === true,
     captureSec: clampInt(row.captureSec, 0, 600, base.captureSec),
     stopAtWarn: row.stopAtWarn === true,
-    answerer: row.answerer === "mcp" || row.answerer === "webhook" ? row.answerer : "builtin",
+    answerer: row.answerer === "agent" || row.answerer === "mcp" || row.answerer === "webhook" ? row.answerer : "builtin",
     webhookUrl: textOf(row.webhookUrl, 300),
     webhookWait: row.webhookWait !== false,
   };
