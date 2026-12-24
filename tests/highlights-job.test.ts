@@ -7,7 +7,7 @@ import { HighlightsRunner } from "../src/main/highlights/runner";
 import type { MediaRunner } from "../src/main/highlights/media";
 import type { WhisperHelper } from "../src/main/highlights/whisper-helper";
 import type { WhisperInstallProgress } from "../src/main/highlights/whisper-runtime";
-import { defaultHighlights, type JobManifest } from "../src/shared/highlights";
+import { defaultHighlights, type HighlightStepId, type JobManifest, type StepRecord } from "../src/shared/highlights";
 import { HIGHLIGHTS_SELECTION_FILE } from "../src/shared/highlights-selection";
 
 const dirs: string[] = [];
@@ -160,6 +160,109 @@ describe("highlights job store", () => {
     await store.write({ ...fresh, heartbeat: now - 5_000, step: "transcribe" });
     expect(await store.reconcileInterruptedRuns()).toBe(0);
     expect(store.read(fresh.runId)?.report).toBeUndefined();
+  });
+});
+
+describe("highlights job store reconcile after a crash mid review/render", () => {
+  const REPORT = {
+    status: "success" as const,
+    summary: "The run finished and produced its shortlist.",
+    artifacts: {},
+    finishedAt: 90_000,
+  };
+
+  /** A manifest whose run already reported, with the given step records. */
+  async function reportedRun(
+    store: HighlightsJobStore,
+    heartbeat: number,
+    steps: Partial<Record<HighlightStepId, StepRecord>>,
+  ): Promise<JobManifest> {
+    const base = await store.createRun("/tmp/reported.mp4", 0);
+    const manifest: JobManifest = {
+      ...base,
+      step: "render",
+      heartbeat,
+      report: REPORT,
+      steps: { ...base.steps, ...steps },
+    };
+    await store.write(manifest);
+    return manifest;
+  }
+
+  it("settles a render step left running under a success report at app start", async () => {
+    const now = 100_000;
+    const store = makeStore(tempDir(), now);
+    const manifest = await reportedRun(store, now - 5_000, {
+      shortlist: { status: "done", startedAt: 1, endedAt: 2 },
+      review: { status: "done", startedAt: 3, endedAt: 4 },
+      render: { status: "running", startedAt: 95_000 },
+    });
+
+    expect(await store.reconcileInterruptedRuns({ force: true })).toBe(1);
+
+    const read = store.read(manifest.runId);
+    expect(read?.report).toEqual(REPORT);
+    expect(read?.steps.render.status).toBe("failed");
+    expect(read?.steps.render.startedAt).toBe(95_000);
+    expect(read?.steps.render.endedAt).toBe(now);
+    expect(read?.steps.render.detail).toBe("The app stopped while this step was running.");
+    expect(read?.steps.review).toEqual({ status: "done", startedAt: 3, endedAt: 4 });
+    expect(read?.steps.shortlist).toEqual({ status: "done", startedAt: 1, endedAt: 2 });
+  });
+
+  it("leaves a reported run byte-identical and uncounted when no step is running", async () => {
+    const now = 100_000;
+    const store = makeStore(tempDir(), now);
+    const manifest = await reportedRun(store, now - 5_000, {
+      review: { status: "done", startedAt: 3, endedAt: 4 },
+      render: { status: "done", startedAt: 5, endedAt: 6 },
+    });
+    const file = path.join(store.dirOf(manifest.runId), "job.json");
+    const before = fs.readFileSync(file, "utf8");
+
+    expect(await store.reconcileInterruptedRuns({ force: true })).toBe(0);
+    expect(fs.readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("does not settle a running step when the heartbeat is fresh and the call is not forced", async () => {
+    const now = 100_000;
+    const store = makeStore(tempDir(), now);
+    const manifest = await reportedRun(store, now - 5_000, {
+      render: { status: "running", startedAt: 95_000 },
+    });
+
+    expect(await store.reconcileInterruptedRuns()).toBe(0);
+    expect(store.read(manifest.runId)?.steps.render).toEqual({ status: "running", startedAt: 95_000 });
+  });
+
+  it("settles a running step when the heartbeat is stale", async () => {
+    const now = 100_000;
+    const store = makeStore(tempDir(), now);
+    const manifest = await reportedRun(store, now - HEARTBEAT_STALE_MS - 1, {
+      review: { status: "running", startedAt: 60_000 },
+    });
+
+    expect(await store.reconcileInterruptedRuns()).toBe(1);
+    const read = store.read(manifest.runId);
+    expect(read?.steps.review.status).toBe("failed");
+    expect(read?.steps.review.startedAt).toBe(60_000);
+    expect(read?.steps.review.endedAt).toBe(now);
+    expect(read?.steps.review.detail).toBe("The app stopped while this step was running.");
+    expect(read?.report).toEqual(REPORT);
+  });
+
+  it("is idempotent: reconciling again after settling changes nothing", async () => {
+    const now = 100_000;
+    const store = makeStore(tempDir(), now);
+    const manifest = await reportedRun(store, now - 5_000, {
+      render: { status: "running", startedAt: 95_000 },
+    });
+    expect(await store.reconcileInterruptedRuns({ force: true })).toBe(1);
+    const file = path.join(store.dirOf(manifest.runId), "job.json");
+    const afterFirst = fs.readFileSync(file, "utf8");
+
+    expect(await store.reconcileInterruptedRuns({ force: true })).toBe(0);
+    expect(fs.readFileSync(file, "utf8")).toBe(afterFirst);
   });
 });
 

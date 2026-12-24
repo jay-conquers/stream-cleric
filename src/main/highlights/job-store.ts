@@ -248,8 +248,34 @@ export class HighlightsJobStore {
     let reconciled = 0;
     for (const name of names) {
       const manifest = this.read(name);
-      if (!manifest || manifest.report) continue;
+      if (!manifest) continue;
       if (!options.force && now - manifest.heartbeat <= HEARTBEAT_STALE_MS) continue;
+      if (manifest.report) {
+        // An `interrupted` report is one this method just wrote, and it keeps
+        // the in-flight step `running` on purpose so a retry can recognise it.
+        // Only a run that ended on its own can hold a post-analysis step.
+        if (manifest.report.status === "interrupted") continue;
+        // Review and render run after the report exists, so a crash mid-step
+        // leaves their record `running` under a finished run. Settle each one
+        // the way the runner records a failure. The report is untouched: the
+        // run ended when it ended, and review.json is authoritative for the
+        // retry. Only a step still marked `running` needs repair, and only the
+        // manifest changes (the index row carries no step state).
+        const running = HIGHLIGHT_STEPS.filter((step) => manifest.steps[step].status === "running");
+        if (running.length === 0) continue;
+        const steps = { ...manifest.steps };
+        for (const step of running) {
+          steps[step] = {
+            ...steps[step],
+            status: "failed",
+            endedAt: now,
+            detail: "The app stopped while this step was running.",
+          };
+        }
+        await this.write({ ...manifest, steps });
+        reconciled += 1;
+        continue;
+      }
       const report: RunReport = {
         status: "interrupted",
         summary: "This run was interrupted before it finished.",
