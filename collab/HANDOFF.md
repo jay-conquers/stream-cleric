@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — Fix wave FW-2: confirmation fidelity, #613/#614/#609/#615/#625 fixed (PR #638 merged)
+
+- **PR #638 merged (8152fb0).** Issues #613, #614, #609, #615, #625 CLOSED by the PR. Fix wave batch FW-2 (register #602).
+- **What shipped:** one pattern — confirmation sentences are built from the post-merge / post-plan result, never the request patch. #613: `sendTargets` sentences list the merged destinations; `blocked_terms_set` clauses describe each switch's post-save state (omitted = saved value); `stream_update`'s plan now keeps saved tags when an edit omits them (`draftFor` yields `undefined`; `saveTwitch` no longer converts that to `[]`) and the category is named via the desk's `searchCategories` where resolvable. #614: save-class sentences name the payload or a marked digest (webhook URL/method/body, command reply text, Ask model + both URL destinations + persona prompt/lines, alert templates + enabled/media changes, every speech field — the "and N more" omission is gone, scene-map bindings, unban resolution text, Highlights picks as time ranges and title/thumbnail lines); `highlights_export` unchanged per the P3-2 ruling. #609: `runWrite`'s skip decision re-resolves the token (`refreshToken()`), covering the D2 `allowChatAsSelf` read at the same point. #615: `polls_end`/`polls_cancel` bind the poll id at arrival and refuse at dispatch if the current poll differs. #625: the planner refuses `blockedWords` in `speech_settings_set` with a pointer to `blocked_terms_set`.
+- **Evidence:** `tests/mcp-confirmation-fidelity.test.ts` (21 tests) — 19 fail on a pristine base 9534076 export at the findings' assertions (2 named boundary guards pass both ways); 23 pinned-sentence expectations updated, each traced to a finding in `RUN-REPORT-FW-2.md`.
+- **Model/cost:** DeepSeek V4 Pro via OpenCode, one run, no send-backs, **$2.00** at Ollama's binding meter ($168.63761 → $166.63934). Session `ses_d56617da1ffeGcoEYfCrx3xC9H`. Run report: `RUN-REPORT-FW-2.md`.
+- **Gates (coordinator re-run, final tree):** typecheck ×2 clean; lint 0 errors / 134 warnings; targeted suites 350/350; full suite 3,043/3,044 (waived widget-registry only). CI: ubuntu/windows green; macos-latest's first attempt failed the character-voices pitch-preview timing test and the waived rvc-runtime download test (both untouched areas; the character-voices file also flaked once in FW-1's builder runs) — the job was re-run with no code change and passed in full; disclosed here per flake practice.
+- **Next:** FW-3 (Highlights integrity #611, Flash).
+
+---
 ## 2026-12-24 — Muse — v0.40.2 released (MCP security patch — FW-1 fast-follow)
 
 - **Bump 4298dcb on main, tag v0.40.2 on the bump commit.** Same six-file bump shape as v0.40.1 (package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.40.2). Cut from main @ c032371, the FW-1 merge (PR #634). Staged release per Jay's ruling: v0.40.2 carries FW-1 alone; the rest of the fix wave ships as v0.41.0. The fresh release clone needed no approval gate.
