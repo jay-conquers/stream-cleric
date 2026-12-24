@@ -12,6 +12,18 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 2 batch P2-7: overlay scene map, widget tools, and layout authoring (#535, PR #558 merged)
+
+- **PR #558 merged (78bb4ec).** Phase 2 batch P2-7 (umbrella #528). Issue #535 closed by the PR; CI all 14 checks green.
+- **What shipped:** `layouts_scene_map_set` (guarded/overlays; whole-map replace; scene NAMES only — the server resolves each name to the uuid the app already holds, stored map rows first, then the OBS connection's in-memory scene list, before the confirmation and again at dispatch; an unknown name refuses by name; uuids never appear in arguments, results, confirm sentences, or audit rows), `overlay_settings_read` and `widget_state_read` (reads; field-by-field rebuilds — no widget bodies, paths, URLs, or OBS connection data), and `widget_button` / `overlay_goal_reset` / `overlay_timer_set` (live, confirmation required; validated server-side at both checkpoints against the widget's declared buttons or kind; an uptime timer refuses rather than fake success). Tool counts: read 18 → 20, live 18 → 21, guarded 25 → 30. No new IPC channels (count stays 215).
+- **Annex B (Jay's ruling, Dec 23):** grounding found the app had no layout create/rename/delete and no duplicate-of-an-arbitrary-layout; `OverlayLayouts` gained `duplicateLayout` / `createLayout` / `renameLayout` / `deleteLayout` (each load → normalize → save, with service-level tests) and the four tools are wired over them. Delete refuses the layout that is showing and the last remaining layout, and removes the deleted layout's scene bindings and a default that pointed at it in the same save (the normalizer would otherwise quietly rebind those scenes to the default). `layouts_delete` sits in the deletes category (house precedent: `actions_delete`, `sound_timers_delete`); the other three are overlays. The new service operations have no window UI of their own yet — the MCP tools are their only caller today; the editor's Copy layout button still calls `copyLayout()`, untouched.
+- **Disclosed judgment calls:** `widget_state_read` runs the app's own registry check (the entry `app:overlay-registry-check` reaches), which makes it the one read that can touch the network; a failed check answers every package as installed and the read still succeeds. The act-without-asking warning was already at 599 of its 600 characters, so existing phrases were compressed to name the new powers (final string 597) — every power it named before is still named.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, $0.2810 at Ollama's meter (API balance delta across the run window). Finisher coordinator #3 audited every diff line (service ops, the name→uuid resolver, both checkpoints, the redactors); no touch-ups.
+- **Gates (coordinator re-run, final tree):** typecheck x2 clean; lint 0 errors / 135 warnings; suite 2,663/2,665 — tests/rvc-helper.test.ts (python3 is 3.9, pre-existing) and tests/widget-registry.test.ts (waived macOS flake) only.
+- **Next:** P2-8 (#536) — speech & persona configuration. `ask_connection_set` stays dropped (recorded on the issue: profiles ARE the connections; keys live in a separate store and never appear in profiles). `ask_profiles_save` ships with the D3 reuse rule on both outbound URLs (baseUrl + webhookUrl), reuse-only — the per-token `allowNewWebhooks` allowance is NOT widened to Ask profiles; extending it is Jay's separate decision.
+
+---
+
 ## 2026-12-23 — Muse — MCP Phase 2 batch P2-6: sound & alert writes, volumes, shoutout test (#534, PR #555 merged)
 
 - **PR #555 merged (daea233).** Phase 2 batch P2-6 (umbrella #528). Issue #534 closed by the PR; CI all green.
