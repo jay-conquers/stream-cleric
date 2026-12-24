@@ -71,6 +71,20 @@ describe("#616 settings copy and the act warning", () => {
     }
   });
 
+  it("names every read and always-on power the category grants gate, and the thumbnail approval caveat", () => {
+    // Reads gated by a category: the unban queue (Moderation), Ask memory (Speech), and the audit log (Safety, #618).
+    expect(category("moderation").detail).toContain("read and decide pending unban requests");
+    expect(category("speech").detail).toContain("read or clear one profile's stored memory");
+    expect(category("safety").detail).toContain("read the assistant audit log");
+    // The one guarded Channel tool beyond stream edits and redeems.
+    expect(category("channel").detail).toContain("post in chat as you");
+    // Live powers that are always on but were not named before FW-8.
+    expect(category("overlays").detail).toContain("showing a saved layout");
+    expect(category("settings").detail).toContain("cancelling, rerunning");
+    // #611: generation is frozen once approval lands (a reject returns the review to draft).
+    expect(category("highlights").detail).toContain("generating thumbnails before approval");
+  });
+
   it("names every kind of call that can run without a dialog, including the powers the probe found missing", () => {
     for (const phrase of [
       "Post/pin",

@@ -337,10 +337,11 @@ describe("mcp category flags", () => {
       "delete Ask profiles",
       "clear memory",
       "answer Ask",
-      // The local controls that never ask, restored by FW-7.
+      // The local controls that never ask, restored by FW-7; FW-8 restores clear.
       "pause",
       "resume",
       "skip",
+      "clear",
       "speech/alerts",
       "marker",
       "panic",
