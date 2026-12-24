@@ -8,7 +8,7 @@ import type { McpAskReplyCall, McpCall } from "./mcp-policy";
 
 /** The sentence under Act without asking. Ordinary language, not a legal paragraph. It names every kind of call that can run without a dialog. It is held to 600 characters, so a new power means tightening another phrase, never dropping one. */
 export const MCP_ACT_WARNING =
-  "Post/pin, speak as you, run bot commands with any argument, change overlays/widgets/goals/timers, ban/timeout/delete, unban decisions, toggle Shield, poll controls, webhooks (opt-in), run/toggle/create/edit/delete actions/commands/timers/hooks/redeems, edit/test alerts, test redeems/hooks/clips/Ask, edit stream, settings/Ask profiles/blocklist/volumes, clear memory, answer Ask, highlights: start/stop/retry/discard/review/approve/reject/render/export, save/draft/submit/revise picks/titles, make/choose thumbnails, no confirmation. Leave this off unless you trust this assistant with the channel.";
+  "Post/pin, speak as you, run bot commands with any argument, overlays/widgets/goals/timers, ban/timeout/delete, unban decisions, toggle Shield, poll controls, webhooks (opt-in), run/toggle/create/edit/delete actions/commands/timers/sounds/hooks/redeems, edit/test alerts, test redeems/hooks/clips/Ask, edit stream, settings/Ask profiles/blocklist/volumes, clear memory, answer Ask, highlights: start/stop/retry/discard/review/approve/reject/render/export, save/draft/submit/revise picks/titles, make/choose thumbnails, no confirmation. Leave this off unless you trust this assistant with the channel.";
 
 /**
  * The guarded categories, in the order Settings shows them.

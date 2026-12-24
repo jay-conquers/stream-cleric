@@ -308,7 +308,11 @@ describe("mcp category flags", () => {
     const named = [
       "Post/pin",
       "speak as you",
-      "change overlays",
+      // P3-7's re-read also dropped the connective "change" before the
+      // overlay list to make room for the restored "sounds"; it named no
+      // power, so the powers below (overlays, widgets, goals, timers) are
+      // still named.
+      "overlays",
       "widgets",
       "goals",
       "timers",
@@ -318,13 +322,18 @@ describe("mcp category flags", () => {
       "unban decisions",
       "toggle Shield",
       // #539 folded the two action verbs into one slash pair; both powers are still named.
-      // P3-3 folded run/toggle into the save list the same way, so every verb
-      // still names actions, commands, timers (sound timers too), hooks, and redeems.
+      // P3-3 folded run/toggle into the save list the same way. P3-7's
+      // power-by-power re-read found the P3-3 compression had dropped the
+      // sound-timer create/edit power: the list said "timers" twice (overlay
+      // timers and bot timers) but no longer named "sounds". It is restored
+      // here; the room came from dropping "change" before the overlay list,
+      // which named no power of its own.
       "webhooks",
       "opt-in",
       "run/toggle/create/edit/delete actions",
       "commands",
       "timers",
+      "sounds",
       "hooks",
       "redeems",
       "edit/test alerts",
