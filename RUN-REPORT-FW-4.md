@@ -210,12 +210,18 @@ Suite count against the base (FW-3: 285 files / 3,049 tests): the branch adds
 3 files and 24 tests — the three new files (7 + 10 + 6) and one test in
 `tests/mcp-fuzz.test.ts`. Nothing was removed.
 
-Two full runs on the fix tree, each alone on the machine:
+Three full runs on the fix tree, each alone on the machine:
 
 | Run | Tree | Files | Tests | The one failure |
 |---|---|---|---|---|
 | 1 | `93df449` | 287 passed / 1 failed | 3,072 passed / 1 failed | `tests/widget-registry.test.ts` — waived |
 | 2 | `34cb359` | 287 passed / 1 failed | 3,072 passed / 1 failed | `tests/widget-registry.test.ts` — waived |
+| 3 | `0e85c5d` (the branch tip with this report committed) | 287 passed / 1 failed | 3,072 passed / 1 failed | `tests/widget-registry.test.ts` — waived |
+
+All four gates were run once more on that final tree after the report was
+committed: `npm run typecheck` clean; `npm run typecheck:packages` clean;
+`npm run lint` 0 errors / 134 warnings, the warning set identical to the
+base's; `npm test` as in run 3. No other test failed in any of the three runs.
 
 ---
 
@@ -325,4 +331,5 @@ channels, or to the tool counts.
 - `4af8025` fix(actions): FW-4 #610 — action_trigger honors the emergency stop
 - `93df449` docs: FW-4 — catalog and design notes for #612/#626/#610; widen the WIP claim
 - `34cb359` test(actions): FW-4 #610 — pin that the stop outranks the rule's own flag
-- Run report commit (this file)
+- `0e85c5d` docs: FW-4 run report
+- A commit after it recording the final-tree gate re-run in this file (no code change)
