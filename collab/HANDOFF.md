@@ -12,6 +12,28 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — v0.39.0 released (MCP Phase 2 complete)
+
+- **Bump 56ddc08 on main, tag v0.39.0 on the bump commit.** Mirrors the v0.38.0/v0.38.1 bump shape (6 files: package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.39.0). Cut from main @ 03cb450, the Phase 2 closeout tip (P2-12 merge 5c6d029 + bookkeeping #576). Jay approved the fresh clone in the main chat before the cut.
+- **Contents:** MCP Phase 2, all twelve batches (#529–#540, PRs #541–#575): token expiry (fail-closed at all three auth sites) plus the /api/chat/recent rate bucket; actions save/delete/set_enabled/panic with the D3 reuse gate enforced pre-confirm and at dispatch; eight bot-config tools; redeem create/update/set_enabled; chat_send_self with the per-token D2 allowance and the per-token D3 opt-out (both written only via Settings through app:mcp-allow, never readable or settable by a tool); unban request list/resolve and chat pin/unpin; sound timers, event alerts, master volumes, shoutout clip test, media referenced by id only; scene-map and overlay layout tools including the new OverlayLayouts service operations Jay approved in-batch; speech settings and Ask profiles (D3 reuse rule on both Ask URLs) plus the silent text-only ask_test entry; the allowlisted settings surface; the 21-tool Highlights suite (export deferred, waits on #451); Highlights agent mode (per-step brains, awaiting-agent park, proposals through the same validators as the model path); and the P2-12 closeout audit sweep over all 75 Phase 2 tools. Final catalog: 117 tools (36 read / 8 local / 28 live / 45 guarded) + 2 Ask-session tools, 12 resources, IPC 215 unchanged.
+- **Release run 51521618646: all jobs success** (gate, windows, appimage, macos, publish) — on the second attempt. The first gate run went 2,826/2,827 with the only failure a 20-second test timeout in tests/rvc-runtime.test.ts (a download-progress test at 20,013ms against the 20,000ms limit); the failed-jobs re-run passed the gate cleanly with no code change in between, so it is recorded as a flake. Release published, target 56ddc08, not a draft, marked latest: https://github.com/jay-conquers/stream-cleric/releases/tag/v0.39.0
+- **Artifact-verified:** AppImage sha256 three-way match — local download = SHA256SUMS.txt = GitHub asset digest: 5121449a20a08a0bf19bad2edbdfd5e240db9506074ef454a57b9c2121fcd04e. All assets present (AppImage, win exe, mac dmg, SHA256SUMS.txt, latest.yml, latest-linux.yml).
+- **Release body:** the workflow published the usual one-line body; replaced by edit after publish with the full Phase 2 notes (same prose as the CHANGELOG 0.39.0 entry).
+- **Bookkeeping:** this PR also carries the missing PR #458 handoff entry (next entry below). PR #570, which held that entry on a stale branch whose checks failed on an outdated tree, is closed as superseded by this PR; the entry itself is preserved here.
+- **Next:** Jay's live pass on the installed build. Phase 3 (bot_command_invoke design, agent-backed Ask, redeem cooldown/prompt authoring) is not started and waits for Jay.
+
+---
+
+## 2026-12-23 — Muse — README refresh for v0.38.0 (PR #458 merged)
+
+- **PR #458 merged (72fbada).** Jay approved the merge in the main chat Dec 23. CI all green on every check (CodeRabbit skipped, triage-only). Branch `docs/readme-0.37.2` was based on the v0.37.2 bump, so the merge resolved it against main first.
+- **What shipped:** README gains the Highlights bullet and the Rumble read-only bullet + `### Rumble` section; the top-bar page list is corrected to "Dashboard, Chat, On stream, Highlights, and Bot"; every version reference moved to **0.38.0**, including all four download rows (Linux/Windows/macOS/SHA256SUMS), matching the verified v0.38.0 release assets.
+- **Merge resolution (the judgment calls):** the newer README copy on main from the MCP Phase 1/2 work wins where the two overlapped — the 1,000-entry audit wording and the D2/D3 token-allowance text are preserved verbatim; the downloads table takes 0.38.0 on all rows; `collab/WIP.md` taken from main (the stale WIP claim row in the PR cleared in the merge itself).
+- **Verification:** zero remaining 0.37.2/0.36.0/0.33.4 strings in the merged README; the Highlights bullet and Rumble section from the PR present; line 9 reads "[v0.38.0] … is the current public release."
+- **Next:** nothing for the README. The website copy pass is a separate, still-open discussion (pre-launch pass on the Stream Cleric website goal).
+
+---
+
 ## 2026-12-23 — Muse — v0.38.1 released (#547 OBS WebSocket fix + #554 shoutout logging)
 
 - **Bump 2a64b93 on main, tag v0.38.1 on the bump commit.** Mirrors the v0.38.0 bump shape (6 files: package.json, package-lock.json, packages/bot/package.json, README.md — all download rows this time, since PR #458 had brought them current — .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md). Cut from main @ e3ad93a, the obs547 wave closeout tip.
