@@ -126,7 +126,7 @@ function snapshot(runDir: string): { review: Buffer; optionA: Buffer; optionB: B
   };
 }
 
-function expectApprovedArtifactUntouched(service: HighlightsService, runId: string, runDir: string, state: "rendered" | "approved"): void {
+function expectApprovedArtifactUntouched(service: HighlightsService, runId: string, state: "rendered" | "approved"): void {
   const review = service.getReview(runId);
   expect(review.state).toBe(state);
   expect(review.reelTitleLine).toBe(APPROVED_REEL);
@@ -143,7 +143,7 @@ describe("highlights thumbnail generation freezes at approval (#611)", () => {
 
     await expect(service.generateThumbnails(runId, { reelTitleLine: HOSTILE_REEL, vodTitleLine: HOSTILE_VOD })).rejects.toThrow(/approved/i);
 
-    expectApprovedArtifactUntouched(service, runId, runDir, "rendered");
+    expectApprovedArtifactUntouched(service, runId, "rendered");
     expect(snapshot(runDir)).toEqual(before);
   });
 
@@ -155,7 +155,7 @@ describe("highlights thumbnail generation freezes at approval (#611)", () => {
 
     await expect(service.generateThumbnails(runId, { reelTitleLine: HOSTILE_REEL, vodTitleLine: HOSTILE_VOD })).rejects.toThrow(/approved/i);
 
-    expectApprovedArtifactUntouched(service, runId, runDir, "approved");
+    expectApprovedArtifactUntouched(service, runId, "approved");
     expect(snapshot(runDir)).toEqual(before);
   });
 
