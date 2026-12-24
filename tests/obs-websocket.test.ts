@@ -26,6 +26,7 @@ import {
   obsBackoffMs,
   obsHostAllowed,
   obsWebSocketUrl,
+  parseObsPort,
   publicObsConnection,
   type ObsStreamSample,
 } from "../src/shared/obs-connection";
@@ -73,6 +74,22 @@ describe("obs-websocket protocol", () => {
       connect: false,
       allowRemote: false,
     });
+  });
+
+  it("accepts only an integer OBS port from 1 to 65535, matching the file parser and save path", () => {
+    expect(parseObsPort("4455")).toBe(4455);
+    expect(parseObsPort(" 4455 ")).toBe(4455);
+    expect(parseObsPort("1")).toBe(1);
+    expect(parseObsPort("65535")).toBe(65535);
+    expect(parseObsPort(4455)).toBe(4455);
+    // The form used to send any integer through, and the save path threw for
+    // out-of-range values; both paths now share the same 1..65535 rule.
+    expect(parseObsPort("0")).toBeUndefined();
+    expect(parseObsPort("65536")).toBeUndefined();
+    expect(parseObsPort("99999")).toBeUndefined();
+    expect(parseObsPort("abc")).toBeUndefined();
+    expect(parseObsPort("")).toBeUndefined();
+    expect(parseObsPort("4455.5")).toBeUndefined();
   });
 
   it("pins the v5 opcode map OBS documents, so an edit cannot silently renumber it", () => {

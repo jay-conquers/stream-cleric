@@ -81,6 +81,15 @@ export interface ObsConnectionFile {
 export const OBS_DEFAULT_HOST = "127.0.0.1";
 export const OBS_DEFAULT_PORT = 4455;
 
+/**
+ * The port a typed field means, or undefined when it is not an integer from
+ * 1 to 65535. This is the same rule the file parser and the save path enforce.
+ */
+export function parseObsPort(value: string | number): number | undefined {
+  const port = typeof value === "number" ? value : Number(value);
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : undefined;
+}
+
 /** General (bit 0), Scenes (bit 2), and Outputs (bit 6). Meters stay off. */
 export const OBS_EVENT_SUBSCRIPTIONS = (1 << 0) | (1 << 2) | (1 << 6);
 
