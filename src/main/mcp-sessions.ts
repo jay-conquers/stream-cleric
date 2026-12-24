@@ -5,6 +5,11 @@
  * session, a question pushed to it, or the GET opening; that GET is the
  * notification stream. Tool calls with no session id stay on the stateless
  * handler.
+ *
+ * A session follows its token's stored state, not the state it opened under.
+ * The token is asked about on every push and on every prune, and a session
+ * whose token has stopped working for Ask is dropped: a question is never
+ * pushed to it, its stream is closed, and it stops counting as connected.
  */
 
 import { randomUUID } from "node:crypto";
@@ -119,6 +124,14 @@ export class AskSessions {
     now?: () => number;
     board: AskBoard;
     openServer: (token: McpTokenRecord) => McpServer;
+    /**
+     * Whether the token that opened a session may still hold it. Asked for
+     * every held session each time a question is pushed and each time the
+     * sessions are pruned. The route handler answers it from the live store:
+     * the record is still there, the switch is on, the token has not expired,
+     * and it still has the Ask grant.
+     */
+    tokenLive: (tokenId: string) => boolean;
   }) {
     const now = options.now ?? (() => Date.now());
     this.table = new AskSessionTable(now);
@@ -186,6 +199,12 @@ export class AskSessions {
 
   private prune(): void {
     for (const id of this.table.sweep()) this.drop(id);
+    // A session whose token can no longer hold it goes too, however recently
+    // it heard something: it is not kept for the 30 minutes a quiet one gets.
+    // Each drop removes only the session being visited, which a Map walk allows.
+    for (const held of this.held.values()) {
+      if (!this.options.tokenLive(held.tokenId)) this.drop(held.id);
+    }
   }
 
   private async open(req: IncomingMessage, res: ServerResponse, parsed: unknown, token: McpTokenRecord): Promise<void> {
@@ -250,6 +269,14 @@ export class AskSessions {
       },
     } as JSONRPCMessage;
     for (const held of this.held.values()) {
+      // A question never reaches a session whose token can no longer hold it.
+      // The session is dropped here and now, so the stream closes and the
+      // token keeps no seat by the questions it would otherwise be sent. The
+      // drop removes only this session, which the walk of the map allows.
+      if (!this.options.tokenLive(held.tokenId)) {
+        this.drop(held.id);
+        continue;
+      }
       // A question reaches a session only through its open GET, so only that
       // counts as activity. The transport drops a send to a session with no
       // open stream, and a session nobody is listening to must not be kept
