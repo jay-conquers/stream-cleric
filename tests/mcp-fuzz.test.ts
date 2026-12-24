@@ -1055,6 +1055,8 @@ describe("gate checklist (light)", () => {
     rule.allowTest = false;
     rule.steps = [emptyStep("chat")];
     await box.service.save([rule]);
+    // Actions are on, so it is the rule's own flag that refuses (#610).
+    await box.service.setEnabled(true);
 
     const started = await startRoute({
       read: routeDesk({ actionTrigger: async (ruleId: string) => box.service.trigger(ruleId) }),
@@ -1063,6 +1065,38 @@ describe("gate checklist (light)", () => {
     const reply = await callTool(started.port, started.secret, "action_trigger", { ruleId: "thanks" });
     expect(clientText(reply.body)).toContain("That action is turned off.");
     expect(box.posted).toEqual([]);
+  });
+
+  it("refuses to trigger an action at the desk while the emergency stop is on (#610)", async () => {
+    const box = actionDeskHarness();
+    const rule = emptyRule();
+    rule.id = "thanks";
+    rule.name = "Thanks";
+    rule.enabled = true;
+    rule.kinds = ["follow"];
+    rule.allowTest = false;
+    rule.steps = [emptyStep("chat")];
+    await box.service.save([rule]);
+    await box.service.setEnabled(true);
+    await box.service.panic();
+
+    const started = await startRoute({
+      read: routeDesk({ actionTrigger: async (ruleId: string) => box.service.trigger(ruleId) }),
+      confirm: async () => "allow",
+    });
+    // The person allows the call, and the desk's own refusal is what comes back: nothing ran.
+    const reply = await callTool(started.port, started.secret, "action_trigger", { ruleId: "thanks" });
+    expect(clientText(reply.body)).toBe(
+      "Actions are off, so that action did not run. The emergency stop (panic) turns them off, and they stay off until they are turned back on in the app.",
+    );
+    expect(box.posted).toEqual([]);
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "action_trigger", result: "error", confirm: "allowed" });
+
+    // The stop cleared, the same call runs.
+    await box.service.setEnabled(true);
+    const after = await callTool(started.port, started.secret, "action_trigger", { ruleId: "thanks" });
+    expect(clientText(after.body)).toContain('"note"');
+    expect(box.posted.map((row) => row.text)).toEqual(["Thanks Test"]);
   });
 
   it("keeps deleted and desk-only lines off the MCP shape, the HTTP route, and the /ws snapshot (#472)", async () => {

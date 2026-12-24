@@ -703,7 +703,8 @@ describe("agent answerer through the assistant server", () => {
       audit,
       confirm,
       grantAsk: async () => {
-        await store.setGrants(store.state().tokens[0]?.id ?? "", { ask: true });
+        // The session needs the Ask grant, and ask_test sits behind the speech grant (#626).
+        await store.setGrants(store.state().tokens[0]?.id ?? "", { ask: true, speech: true });
       },
     };
   }
