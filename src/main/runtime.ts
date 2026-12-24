@@ -71,6 +71,7 @@ export class Runtime extends RuntimeBot {
     connectionStatus: () => this.status,
     obsConnection: () => this.obsConnection(),
     updateStatus: () => this.updateStatus(),
+    highlights: () => this.highlights(),
     blockedWords: () => this.syncBlockedWords(),
     saveBlockedWords: (input) => this.saveBlockedWords(input),
     askScreen: () => this.askScreen(),

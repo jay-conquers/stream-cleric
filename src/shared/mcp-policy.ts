@@ -41,6 +41,7 @@ import { TIMEOUT_LIMIT_SECONDS } from "./moderation";
 import { readPinDuration } from "./twitch-pins";
 import { RESOLUTION_TEXT_MAX, validResolutionText, type UnbanDecision } from "./unban-requests";
 import { POLL_GRAPH_LABELS, POLL_GRAPH_STYLES, type PollGraphStyle } from "./poll-graph";
+import { foldTitleLine } from "./highlights-review";
 import {
   POLL_DURATION_MAX_SEC,
   POLL_DURATION_MIN_SEC,
@@ -95,6 +96,15 @@ export const MCP_VOICE_NAME_MAX = 80;
 export const MCP_REDEEM_TITLE_MAX = 45;
 /** The Helix client's own cost bound (`buildRewardBody`): a whole number from 1 to 10,000,000. */
 export const MCP_REDEEM_COST_MAX = 10_000_000;
+/**
+ * Longest review title or thumbnail line a highlights live tool accepts. The
+ * app's review inputs carry no maxLength; the titling artifact keeps its lines
+ * at 120, so the tool uses a line bound two steps above it and the review read
+ * shows the saved result.
+ */
+export const MCP_HIGHLIGHTS_TITLE_LINE_MAX = 200;
+/** A candidate id: the same 16 hex characters the media reference uses, derived per run. */
+export const MCP_HIGHLIGHTS_CANDIDATE_ID = /^[a-f0-9]{16}$/;
 
 export const MCP_RATE_LIMITS = {
   read: 60,
@@ -162,7 +172,14 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   speech_settings_set: "speech",
   ask_profiles_save: "speech",
   ask_profiles_delete: "deletes",
+  highlights_run_discard: "deletes",
   ask_memory_clear: "speech",
+  highlights_selection_save: "highlights",
+  highlights_propose_selection: "highlights",
+  highlights_titles_draft: "highlights",
+  highlights_review_approve: "highlights",
+  highlights_review_reject: "highlights",
+  highlights_thumbnail_choose: "highlights",
   settings_set: "settings",
   blocked_terms_set: "safety",
 };
@@ -298,7 +315,20 @@ export type McpCall =
   | { tool: "ask_memory_clear"; id: string }
   | McpSettingsSetCall
   | McpBlockedTermsSetCall
-  | McpAskTestCall;
+  | McpAskTestCall
+  | { tool: "highlights_run_start"; sourceId: string }
+  | { tool: "highlights_run_cancel"; runId: string }
+  | { tool: "highlights_run_retry"; runId: string }
+  | { tool: "highlights_run_discard"; runId: string }
+  | { tool: "highlights_review_start"; runId: string; reelTitleLine?: string; vodTitleLine?: string }
+  | { tool: "highlights_review_render"; runId: string }
+  | { tool: "highlights_review_approve"; runId: string }
+  | { tool: "highlights_review_reject"; runId: string }
+  | { tool: "highlights_thumbnail_generate"; runId: string; reelTitleLine: string; vodTitleLine: string }
+  | { tool: "highlights_thumbnail_choose"; runId: string; option: "option-a" | "option-b" }
+  | { tool: "highlights_selection_save"; runId: string; candidateIds: string[] }
+  | { tool: "highlights_propose_selection"; runId: string }
+  | { tool: "highlights_titles_draft"; runId: string };
 
 /**
  * One command_save call. Only the fields the caller provided are present, so
@@ -922,6 +952,10 @@ export function planMcpCall(name: string, args: unknown): { ok: true; call: McpC
   // user's own words; each has its own strict planner.
   if (name === "settings_set") return planSettingsSet(row);
   if (name === "blocked_terms_set") return planBlockedTermsSet(row);
+  // The two highlights calls that carry free text scrub it rather than let
+  // the flat screen refuse a line that merely starts with a slash.
+  if (name === "highlights_review_start") return planHighlightsReviewStart(row);
+  if (name === "highlights_thumbnail_generate") return planHighlightsThumbnailGenerate(row);
   if (hasRefusedKey(row, name)) return { ok: false, refused: true, message: "That call is refused." };
   return planKnown(name, row);
 }
@@ -954,6 +988,21 @@ export function planCategorySearch(args: unknown): { ok: true; call: McpCategory
 }
 
 /**
+ * The one argument a run-scoped highlights read takes. No other key is
+ * accepted, and an id that looks like a path or a URL refuses rather than
+ * reaching the desk. The desk answers an unknown id with its own sentence.
+ */
+export function planHighlightsRunArgs(args: unknown): { ok: true; runId: string } | { ok: false; message: string } {
+  const row = asArgs(args);
+  if (!row || row === "refused") return { ok: false, message: "That run could not be found." };
+  if (Object.keys(row).some((key) => key !== "runId")) return { ok: false, message: "That call is refused." };
+  const runId = safeId(row.runId);
+  if (runId === "refused") return { ok: false, message: "That call is refused." };
+  if (!runId) return { ok: false, message: "That run could not be found." };
+  return { ok: true, runId };
+}
+
+/**
  * Display values resolved on the desk side for one call, from the same redacted
  * reads the read tools show. `name` is the rule name, redeem title, command or
  * timer name, or sound timer name for the tool being confirmed. `steps` is an
@@ -975,6 +1024,8 @@ export interface McpConfirmDetail {
   label?: string;
   /** For an Ask test: the character the call names, scrubbed. */
   personaName?: string;
+  /** For a highlights model call: the connection label and model the run will use, when the app can resolve them. */
+  modelTarget?: { connectionLabel: string; model: string };
   /** For a layout delete: how many scene bindings point at that layout. */
   bindings?: number;
   /** For a layout delete: whether that layout is also the default for unmatched scenes. */
@@ -1233,6 +1284,35 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
         : " Speech skips them and Ask refuses questions containing them.";
       return `${who} wants to replace the shared blocked word list with ${noun}.${bot}${filters}`;
     }
+    case "highlights_run_start":
+      return `${who} wants to start a highlights run on "${highlightRunPhrase(detail?.name, call.sourceId)}".`;
+    case "highlights_run_cancel":
+      return `${who} wants to cancel the highlights run "${highlightRunPhrase(detail?.name, call.runId)}".`;
+    case "highlights_run_retry":
+      return `${who} wants to retry the step the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" stopped on.`;
+    case "highlights_run_discard":
+      return `${who} wants to discard the highlights run "${highlightRunPhrase(detail?.name, call.runId)}". This cannot be undone.`;
+    case "highlights_review_start":
+      return `${who} wants to start the review of the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" and render its previews.`;
+    case "highlights_review_render":
+      return `${who} wants to run the final render of the highlights run "${highlightRunPhrase(detail?.name, call.runId)}".`;
+    case "highlights_review_approve":
+      return `${who} wants to approve the cut of the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" and start the final render.`;
+    case "highlights_review_reject":
+      return `${who} wants to reject the cut of the highlights run "${highlightRunPhrase(detail?.name, call.runId)}", returning it to draft.`;
+    case "highlights_selection_save": {
+      const count = call.candidateIds.length;
+      const noun = count === 1 ? "1 ordered clip" : `${count} ordered clips`;
+      return `${who} wants to replace the picks for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" with ${noun}.`;
+    }
+    case "highlights_propose_selection":
+      return `${who} wants to ask the Highlights selection model${modelPhrase(detail?.modelTarget)} to draft the starting picks from the shortlist. This spends your model money.`;
+    case "highlights_titles_draft":
+      return `${who} wants to ask the Highlights titling model${modelPhrase(detail?.modelTarget)} to draft titles and thumbnail lines from the current picks. This spends your model money.`;
+    case "highlights_thumbnail_generate":
+      return `${who} wants to generate the two thumbnail options for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" from the title lines.`;
+    case "highlights_thumbnail_choose":
+      return `${who} wants to choose thumbnail ${call.option === "option-a" ? "option A" : "option B"} for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}".`;
     default:
       return `${who} wants to run a tool.`;
   }
@@ -1301,6 +1381,22 @@ function pollStylePhrase(style: PollGraphStyle): string {
 }
 
 /** The resolved display name, scrubbed, or the id it could not be resolved from. */
+/** The run a confirm sentence names: its source file name when the desk resolved one, else the id. */
+function highlightRunPhrase(name: string | undefined, id: string): string {
+  return scrubPublicText(name ?? "", 200) || scrubPublicText(id, 80);
+}
+
+/** The model a highlights model call will use, when the app can resolve the connection. Empty when it cannot. */
+function modelPhrase(target: { connectionLabel: string; model: string } | undefined): string {
+  if (!target) return "";
+  const label = scrubPublicText(target.connectionLabel, 80);
+  const model = scrubPublicText(target.model, 80);
+  if (!label && !model) return "";
+  if (!label) return ` (${model})`;
+  if (!model) return ` "${label}"`;
+  return ` "${label}" (${model})`;
+}
+
 function displayOrId(name: string | undefined, id: string): string {
   return scrubPublicText(name ?? "", 80) || scrubPublicText(id, 80);
 }
@@ -1353,6 +1449,111 @@ export function timeoutPhrase(seconds: number): string {
 
 function count(value: number, unit: string): string {
   return value === 1 ? `1 ${unit}` : `${value} ${unit}s`;
+}
+
+/**
+ * One highlights action that names a run by id. The id is shape-checked here;
+ * the server resolves it against the saved runs before the dialog and again at
+ * dispatch. A call with any other key is refused.
+ */
+function planHighlightsRunTool(tool: "highlights_run_cancel" | "highlights_run_retry" | "highlights_run_discard" | "highlights_review_render" | "highlights_review_approve" | "highlights_review_reject" | "highlights_propose_selection" | "highlights_titles_draft", row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "runId");
+  if (extra.length > 0) return refusedAction();
+  const runId = safeId(row.runId);
+  if (runId === "refused") return refusedAction();
+  if (!runId) return incompleteAction("That run could not be found.");
+  return { ok: true, call: { tool, runId } };
+}
+
+/**
+ * Start a run on one source from the recordings listing. The source id is
+ * shape-checked here and resolved server-side against the listing at both
+ * checkpoints, so no filesystem path is ever an argument.
+ */
+function planHighlightsRunStart(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "sourceId");
+  if (extra.length > 0) return refusedAction();
+  const sourceId = safeId(row.sourceId);
+  if (sourceId === "refused") return refusedAction();
+  if (!sourceId) return incompleteAction("That recording is not in the recordings folder.");
+  return { ok: true, call: { tool: "highlights_run_start", sourceId } };
+}
+
+/** Start the review, with the optional title lines the review screen edits. */
+function planHighlightsReviewStart(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "runId" && key !== "reelTitleLine" && key !== "vodTitleLine");
+  if (extra.length > 0) return refusedAction();
+  const runId = safeId(row.runId);
+  if (runId === "refused") return refusedAction();
+  if (!runId) return incompleteAction("That run could not be found.");
+  const call: McpCall = { tool: "highlights_review_start", runId };
+  if (row.reelTitleLine !== undefined) {
+    if (typeof row.reelTitleLine !== "string") return incompleteAction("The reel title line must be text.");
+    call.reelTitleLine = scrubPublicText(row.reelTitleLine, MCP_HIGHLIGHTS_TITLE_LINE_MAX);
+  }
+  if (row.vodTitleLine !== undefined) {
+    if (typeof row.vodTitleLine !== "string") return incompleteAction("The VOD title line must be text.");
+    call.vodTitleLine = scrubPublicText(row.vodTitleLine, MCP_HIGHLIGHTS_TITLE_LINE_MAX);
+  }
+  return { ok: true, call };
+}
+
+/**
+ * Generate the two thumbnail options from the two title lines. No path
+ * argument exists: the app renders without a logo when none was chosen, so a
+ * tool call cannot name one. Equal lines are refused here, the app's own rule.
+ */
+function planHighlightsThumbnailGenerate(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "runId" && key !== "reelTitleLine" && key !== "vodTitleLine");
+  if (extra.length > 0) return refusedAction();
+  const runId = safeId(row.runId);
+  if (runId === "refused") return refusedAction();
+  if (!runId) return incompleteAction("That run could not be found.");
+  if (typeof row.reelTitleLine !== "string" || typeof row.vodTitleLine !== "string") {
+    return incompleteAction("The reel and VOD title lines are required.");
+  }
+  const reelTitleLine = scrubPublicText(row.reelTitleLine, MCP_HIGHLIGHTS_TITLE_LINE_MAX);
+  const vodTitleLine = scrubPublicText(row.vodTitleLine, MCP_HIGHLIGHTS_TITLE_LINE_MAX);
+  if (!reelTitleLine || !vodTitleLine) return incompleteAction("The reel and VOD title lines are required.");
+  if (foldTitleLine(reelTitleLine) === foldTitleLine(vodTitleLine)) return incompleteAction("The reel and VOD titles must be different.");
+  return { ok: true, call: { tool: "highlights_thumbnail_generate", runId, reelTitleLine, vodTitleLine } };
+}
+
+/** Persist one of the two generated thumbnail options. */
+function planHighlightsThumbnailChoose(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "runId" && key !== "option");
+  if (extra.length > 0) return refusedAction();
+  const runId = safeId(row.runId);
+  if (runId === "refused") return refusedAction();
+  if (!runId) return incompleteAction("That run could not be found.");
+  if (row.option !== "option-a" && row.option !== "option-b") return incompleteAction("Choose option-a or option-b.");
+  return { ok: true, call: { tool: "highlights_thumbnail_choose", runId, option: row.option } };
+}
+
+/**
+ * Replace a run's ordered picks, named by candidate ids. The ids are
+ * shape-checked here and resolved server-side against that run's shortlist at
+ * both checkpoints. An empty list clears the picks, the app's own save
+ * semantics. A repeated candidate is refused: a reel is an ordered set, and a
+ * duplicate would render the same range twice.
+ */
+function planHighlightsSelectionSave(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "runId" && key !== "candidateIds");
+  if (extra.length > 0) return refusedAction();
+  const runId = safeId(row.runId);
+  if (runId === "refused") return refusedAction();
+  if (!runId) return incompleteAction("That run could not be found.");
+  if (!Array.isArray(row.candidateIds)) return incompleteAction("Name the candidates to pick, in order.");
+  const candidateIds: string[] = [];
+  for (const item of row.candidateIds) {
+    if (typeof item !== "string" || !MCP_HIGHLIGHTS_CANDIDATE_ID.test(item)) {
+      return incompleteAction("Name the candidates to pick by their ids, in order.");
+    }
+    if (candidateIds.includes(item)) return incompleteAction("A candidate can be picked once.");
+    candidateIds.push(item);
+    if (candidateIds.length > 100) return incompleteAction("That is too many picks for one reel.");
+  }
+  return { ok: true, call: { tool: "highlights_selection_save", runId, candidateIds } };
 }
 
 function planKnown(name: string, row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
@@ -1412,6 +1613,12 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "overlay_timer_set") return planOverlayTimerSet(row);
   if (name === "ask_profiles_delete") return idCall("ask_profiles_delete", row, "id", "That Ask profile is not saved.");
   if (name === "ask_memory_clear") return idCall("ask_memory_clear", row, "id", "That Ask profile is not saved.");
+  if (name === "highlights_run_start") return planHighlightsRunStart(row);
+  if (name === "highlights_run_cancel" || name === "highlights_run_retry" || name === "highlights_run_discard" || name === "highlights_review_render" || name === "highlights_review_approve" || name === "highlights_review_reject" || name === "highlights_propose_selection" || name === "highlights_titles_draft") {
+    return planHighlightsRunTool(name, row);
+  }
+  if (name === "highlights_thumbnail_choose") return planHighlightsThumbnailChoose(row);
+  if (name === "highlights_selection_save") return planHighlightsSelectionSave(row);
   return { ok: false, refused: false, message: "That tool is not available." };
 }
 

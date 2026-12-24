@@ -110,8 +110,16 @@ export class McpService {
   }
 }
 
-/** Read the desk at call time so a write uses the methods that exist now. */
-function boundDesk(read: () => McpReadDesk): McpReadDesk {
+/**
+ * Read the desk at call time so a write uses the methods that exist now.
+ *
+ * The whole interface is forwarded, including the optional entries. Earlier
+ * batches added desk methods without adding them here, so those tools were
+ * registered but could not reach the desk through McpService. This list now
+ * tracks the interface; the highlights suite exercises a read and a write
+ * through this seam.
+ */
+export function boundDesk(read: () => McpReadDesk): McpReadDesk {
   return {
     status: () => read().status(),
     liveValues: () => read().liveValues(),
@@ -138,6 +146,42 @@ function boundDesk(read: () => McpReadDesk): McpReadDesk {
     botLink: () => forward(read().botLink),
     polls: () => read().polls(),
     audit: () => read().audit(),
+    askProfiles: () => forward(read().askProfiles),
+    saveAskProfile: (profile) => forward(read().saveAskProfile, profile),
+    deleteAskProfile: (id) => forward(read().deleteAskProfile, id),
+    clearAskMemory: (id) => forward(read().clearAskMemory, id),
+    testAskText: (id, question, personaId) => forward(read().testAskText, id, question, personaId),
+    saveSpeechSettings: (patch) => forward(read().saveSpeechSettings, patch),
+    settings: () => forward(read().settings),
+    saveSettings: (patch) => forward(read().saveSettings, patch),
+    setUpdateAutoCheck: (on) => forward(read().setUpdateAutoCheck, on),
+    connections: () => forward(read().connections),
+    updateStatus: () => forward(read().updateStatus),
+    highlightsSettings: () => forward(read().highlightsSettings),
+    highlightsRuns: () => forward(read().highlightsRuns),
+    highlightsRun: (runId) => forward(read().highlightsRun, runId),
+    highlightsSources: () => forward(read().highlightsSources),
+    highlightsCandidateList: (runId) => forward(read().highlightsCandidateList, runId),
+    highlightsCandidates: (runId) => forward(read().highlightsCandidates, runId),
+    highlightsSelection: (runId) => forward(read().highlightsSelection, runId),
+    highlightsProposal: (runId) => forward(read().highlightsProposal, runId),
+    highlightsReview: (runId) => forward(read().highlightsReview, runId),
+    highlightsModelTarget: (feature) => forward(read().highlightsModelTarget, feature),
+    startHighlightRun: (sourcePath) => forward(read().startHighlightRun, sourcePath),
+    cancelHighlightRun: (runId) => forward(read().cancelHighlightRun, runId),
+    retryHighlightRun: (runId) => forward(read().retryHighlightRun, runId),
+    discardHighlightRun: (runId) => forward(read().discardHighlightRun, runId),
+    saveHighlightsSelection: (runId, picks) => forward(read().saveHighlightsSelection, runId, picks),
+    proposeHighlightsSelection: (runId) => forward(read().proposeHighlightsSelection, runId),
+    draftHighlightsTitles: (runId) => forward(read().draftHighlightsTitles, runId),
+    startHighlightsReview: (runId, lines) => forward(read().startHighlightsReview, runId, lines),
+    approveHighlightsReview: (runId) => forward(read().approveHighlightsReview, runId),
+    rejectHighlightsReview: (runId) => forward(read().rejectHighlightsReview, runId),
+    renderHighlightsReview: (runId) => forward(read().renderHighlightsReview, runId),
+    generateHighlightsThumbnails: (runId, input) => forward(read().generateHighlightsThumbnails, runId, input),
+    chooseHighlightsThumbnail: (runId, option) => forward(read().chooseHighlightsThumbnail, runId, option),
+    blockedWords: () => forward(read().blockedWords),
+    saveBlockedWords: (input) => forward(read().saveBlockedWords, input),
     soundTimerTest: (id) => forward(read().soundTimerTest, id),
     ttsSkip: () => forward(read().ttsSkip),
     ttsPause: () => forward(read().ttsPause),
@@ -147,7 +191,23 @@ function boundDesk(read: () => McpReadDesk): McpReadDesk {
     alertClear: () => forward(read().alertClear),
     highlightsMarker: () => forward(read().highlightsMarker),
     chatSend: (text, platforms) => forward(read().chatSend, text, platforms),
+    chatSendSelf: (text, platforms) => forward(read().chatSendSelf, text, platforms),
+    chatPin: (messageId, durationSeconds) => forward(read().chatPin, messageId, durationSeconds),
+    chatUnpin: (messageId) => forward(read().chatUnpin, messageId),
+    unbanRequests: () => forward(read().unbanRequests),
+    resolveUnbanRequest: (requestId, decision, resolutionText) => forward(read().resolveUnbanRequest, requestId, decision, resolutionText),
     layoutShow: (layoutId) => forward(read().layoutShow, layoutId),
+    saveOverlayScenes: (patch) => forward(read().saveOverlayScenes, patch),
+    duplicateOverlayLayout: (layoutId) => forward(read().duplicateOverlayLayout, layoutId),
+    createOverlayLayout: (sourceLayoutId, name) => forward(read().createOverlayLayout, sourceLayoutId, name),
+    renameOverlayLayout: (layoutId, name) => forward(read().renameOverlayLayout, layoutId, name),
+    deleteOverlayLayout: (layoutId) => forward(read().deleteOverlayLayout, layoutId),
+    pressOverlayWidgetButton: (widgetId, fieldId) => forward(read().pressOverlayWidgetButton, widgetId, fieldId),
+    resetOverlayGoal: (widgetId) => forward(read().resetOverlayGoal, widgetId),
+    commandOverlayTimer: (widgetId, command) => forward(read().commandOverlayTimer, widgetId, command),
+    widgetPackages: () => forward(read().widgetPackages),
+    widgetRegistryUpdates: () => forward(read().widgetRegistryUpdates),
+    obsScenes: () => forward(read().obsScenes),
     redeemTest: (rewardId) => forward(read().redeemTest, rewardId),
     actionTrigger: (ruleId) => forward(read().actionTrigger, ruleId),
     actionsSave: (rules) => forward(read().actionsSave, rules),
