@@ -300,27 +300,29 @@ describe("mcp category flags", () => {
   });
 
   it("names everything that can run without a dialog in the Act-without-asking warning, in one plain paragraph", () => {
-    // The tools it always named, and the ones the Phase 2 batches added, each by the words the warning uses.
+    // The tools it always named, the ones the Phase 2 batches added, and the
+    // ones the P2-12 re-read found were only implied before (pins, unban
+    // decisions, poll controls, Ask profiles, selection saves, review reject
+    // and render, thumbnails, and command/timer toggles), each by the words
+    // the warning uses.
     const named = [
-      "post in chat",
-      "speak in your voice",
-      "persona's",
-      "change overlay",
-      "scene map",
+      "post/pin",
+      "speak as you",
+      "change overlays",
       "widgets",
       "goals",
       "timers",
-      "layouts",
       "ban",
       "timeout",
       "delete",
-      "toggle Shield Mode",
+      "unban decisions",
+      "toggle Shield",
       // #539 folded the two action verbs into one slash pair; both powers are still named.
       "run/toggle actions",
       "webhooks",
-      "new: Settings opt-in",
+      "opt-in",
       "create/edit",
-      "delete actions",
+      "delete/toggle",
       "actions",
       "commands",
       "sounds",
@@ -328,18 +330,17 @@ describe("mcp category flags", () => {
       "redeems",
       "edit/test alerts",
       "test redeems/hooks/clips",
-      "edit title",
-      "category",
-      "tags",
-      "poll start/end",
+      "edit stream",
+      "poll controls",
       "change settings",
-      "blocked words",
+      "Ask profiles",
+      "blocklist",
       "volumes",
       "clear memory",
       "answer Ask aloud",
-      // #539 made one slash list of the run verbs, review and approve included, and one of the three authoring verbs: a model drafts, and the agent submits and revises.
-      "start/cancel/retry/discard/review/approve highlight runs",
-      "draft/submit/revise picks/titles",
+      "start/stop/retry/discard/review/approve/reject/render",
+      "save/draft/submit/revise picks/titles",
+      "make/choose thumbnails",
       "no confirmation",
     ];
     for (const phrase of named) expect(MCP_ACT_WARNING, phrase).toContain(phrase);
@@ -1062,10 +1063,18 @@ describe("mcp redaction", () => {
   it("drops a url from a title, a webhook url, speech text, and bot secrets", () => {
     expect(redactLiveValues({ "twitch.title": "watch https://evil.example/x now", "not.a.key": "nope" })["twitch.title"]).not.toContain("http");
     const actions = JSON.stringify(redactActions({
-      rules: [{ id: "r", name: "n", enabled: true, kinds: ["tip"], steps: [{ type: "webhook", url: "https://hooks.example/a" }] }],
+      rules: [{
+        id: "r",
+        name: "Rule https://evil.example/name /Users/alice/name",
+        enabled: true,
+        kinds: ["tip"],
+        steps: [{ type: "webhook", url: "https://hooks.example/a" }],
+      }],
     }));
     expect(actions).toContain("webhook");
     expect(actions).not.toContain("hooks.example");
+    expect(actions).not.toContain("evil.example");
+    expect(actions).not.toContain("/Users/alice");
     const speech = JSON.stringify(redactTts({ mode: "external", state: { paused: false, queue: [{ text: "secret line" }], pending: [], current: null } }));
     expect(speech).not.toContain("secret line");
     expect(speech).toContain("external");

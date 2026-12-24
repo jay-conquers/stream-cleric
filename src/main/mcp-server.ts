@@ -1856,7 +1856,9 @@ async function highlightsAgentPreflight(desk: McpReadDesk, call: AgentProposalCa
 /**
  * The audit's proposal row for one step (#539): who authored the step's
  * landed proposal and what it held, read through the same redaction as the
- * proposal read. null when the desk no longer has the run.
+ * proposal read. Used before and after a submission or a revision, and for
+ * the titling half a model's titles draft replaces. null when the desk no
+ * longer has the run.
  */
 async function highlightsProposalAudit(desk: McpReadDesk, runId: string, step: HighlightsAgentStep): Promise<McpHighlightsProposalAudit | null> {
   try {
@@ -2566,8 +2568,10 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
         return table.ok ? { runId: call.runId, pickIds: pickIdsFor(picks, table.rows) } : null;
       }
       case "highlights_titles_draft":
-        // A titling draft leaves the selection and the review untouched.
-        return undefined;
+        // A titling draft leaves the selection and the review untouched, but
+        // it does change the proposal's titling half. Record that half, as the
+        // proposal read shows it, so the audit names what the draft replaced.
+        return await highlightsProposalAudit(desk, call.runId, "titling");
       case "highlights_proposal_submit":
       case "highlights_proposal_revise":
         return await highlightsProposalAudit(desk, call.runId, call.step);
@@ -3426,8 +3430,10 @@ async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown):
       return table.ok ? { runId: call.runId, pickIds: pickIdsFor(picks, table.rows) } : undefined;
     }
     case "highlights_titles_draft":
-      // A titling draft leaves the selection and the review untouched.
-      return undefined;
+      // The titling half the draft landed, read through the proposal read's
+      // own redaction. With the agent as the step's brain the call parks and
+      // writes nothing, so the after row is the half that was already there.
+      return await highlightsProposalAudit(desk, call.runId, "titling");
     case "highlights_proposal_submit":
     case "highlights_proposal_revise":
       return await highlightsProposalAudit(desk, call.runId, call.step);

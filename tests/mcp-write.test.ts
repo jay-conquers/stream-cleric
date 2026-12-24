@@ -1522,6 +1522,14 @@ describe("mcp bot config writes", () => {
   it("lists saved hooks without their address or secret, capped at the bot's own 20", async () => {
     const hooks = [
       hookRow(),
+      // A hostile row: the reply text fields the store can carry hold a URL,
+      // an absolute path, and more text than any cap keeps.
+      hookRow({
+        id: "hook-hostile",
+        name: "Hook https://evil.example/name /Users/alice/name",
+        trigger: "ask https://evil.example/trigger",
+        keywords: ["/Users/alice/keyword", "x".repeat(200)],
+      }),
       ...Array.from({ length: 24 }, (_, index) => hookRow({
         id: `hook-${index + 2}`,
         name: `Hook ${index + 2}`,
@@ -1551,6 +1559,9 @@ describe("mcp bot config writes", () => {
     expect(text).not.toContain("hooks.example");
     expect(text).not.toContain("hunter2");
     expect(text).not.toContain("secret-2");
+    expect(text).not.toContain("evil.example");
+    expect(text).not.toContain("/Users/alice");
+    expect(text).not.toContain("x".repeat(81));
     expect(started.audit.recent()).toEqual([]);
   });
 
@@ -1721,6 +1732,29 @@ describe("mcp redeems authoring", () => {
     const row = started.audit.recent()[0];
     expect(row).toMatchObject({ tool: "redeem_create", result: "ok", confirm: "allowed", before: null });
     expect(row?.after).toEqual({ id: "reward-9", title: "Horn blast", cost: 500, enabled: true, mapped: false });
+  });
+
+  it("scrubs a hostile title on the created row before it reaches the result or the audit", async () => {
+    const created = redeemRow({
+      id: "reward-9",
+      title: "Horn https://evil.example/x /Users/alice/y",
+      cost: 500,
+      mapping: { rewardId: "reward-9", title: "Horn https://evil.example/x /Users/alice/y", action: "none" },
+    });
+    const redeemCreate = vi.fn(async () => created);
+    const started = await start({ read: redeemDesk({ redeemCreate }), confirm: vi.fn<McpConfirmer>(async () => "allow") });
+    await unlockChannel(started);
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "redeem_create",
+      arguments: { title: "Horn", cost: 500 },
+    });
+    const result = JSON.parse(toolText(response.body)) as { title: string };
+    expect(result.title).toBe("Horn");
+    const row = started.audit.recent()[0];
+    const after = row?.after as { title?: string } | undefined;
+    expect(after?.title).toBe("Horn");
+    expect(JSON.stringify({ result, row })).not.toContain("evil.example");
+    expect(JSON.stringify({ result, row })).not.toContain("/Users/alice");
   });
 
   it("refuses an update on a missing redeem and on one another app created, before the dialog", async () => {
@@ -2861,14 +2895,23 @@ describe("mcp overlay layout authoring", () => {
     expect(createOverlayLayout).toHaveBeenCalledTimes(1);
   });
 
-  it("duplicates a saved layout, leaving the copy inactive", async () => {
-    const duplicateOverlayLayout = vi.fn(async () => layoutScreen([{ id: "main", name: "Main" }, { id: "brb", name: "BRB" }, { id: "brb-copy", name: "BRB copy" }]));
+  it("duplicates a saved layout, leaving the copy inactive, and scrubs a hostile copy name", async () => {
+    // The copy's saved name carries a URL, a path, and more text than the
+    // reader's cap: the result and the audit may show only the scrubbed name.
+    const duplicateOverlayLayout = vi.fn(async () => layoutScreen([
+      { id: "main", name: "Main" },
+      { id: "brb", name: "BRB" },
+      { id: "brb-copy", name: "BRB copy https://evil.example/x /Users/alice/y" },
+    ]));
     const confirm = vi.fn<McpConfirmer>(async () => "allow");
     const started = await start({ read: desk({ layouts: async () => layoutLoad(), duplicateOverlayLayout }), confirm });
     const id = started.store.state().tokens[0]?.id ?? "";
     await started.store.setGrants(id, { overlays: true });
     const response = await raw(started.port, started.token, "tools/call", { name: "layouts_duplicate", arguments: { layoutId: "brb" } });
     expect(toolText(response.body)).toContain("\"id\":\"brb-copy\"");
+    expect(toolText(response.body)).toContain("\"name\":\"BRB copy\"");
+    expect(toolText(response.body)).not.toContain("evil.example");
+    expect(toolText(response.body)).not.toContain("/Users/alice");
     expect(duplicateOverlayLayout).toHaveBeenCalledWith("brb");
     expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to duplicate the overlay layout \"BRB\". The copy is not made active.");
     expect(started.audit.recent()[0]?.after).toEqual({ id: "brb-copy", name: "BRB copy" });

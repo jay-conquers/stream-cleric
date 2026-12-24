@@ -572,6 +572,18 @@ describe("mcp call policy", () => {
     }
   });
 
+  it("puts every catalog tool in its own class's rate bucket, and the Ask tools in none", () => {
+    // The bucket is the class: a read is in read (60/min), a local tool in
+    // local (20), a live tool in live (8), and a guarded tool in guarded (4).
+    // No tool can sit in another class's bucket, and no catalog tool is
+    // unbucketed. P2-12's sweep walks the class-vs-cost judgment in the run
+    // report; this test is the mechanical floor for the bucket map.
+    for (const name of [...READ_TOOL_NAMES, ...LOCAL_TOOL_NAMES, ...LIVE_TOOL_NAMES, ...GUARDED_TOOL_NAMES]) {
+      expect(rateBucket(name), name).toBe(toolClass(name));
+    }
+    for (const name of ASK_TOOL_NAMES) expect(rateBucket(name), name).toBeNull();
+  });
+
   it("places every guarded tool in exactly one of the nine categories, and the three existing ones where they were", () => {
     const placed = MCP_CATEGORIES.flatMap(({ key }) => guardedIn(key));
     expect(placed).toEqual([...GUARDED_TOOL_NAMES]);
