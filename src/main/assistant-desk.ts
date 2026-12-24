@@ -23,6 +23,7 @@ import type { PollGraphStyle } from "../shared/poll-graph";
 import type { PollDraft } from "../shared/polls";
 import type { SoundTimerInput } from "../shared/sound-timers";
 import { readOverlayLayout } from "./overlay-layout";
+import type { HighlightsService } from "./highlights/service";
 import type { McpReadDesk } from "./mcp-server";
 
 export interface AssistantChat {
@@ -80,6 +81,8 @@ export interface AssistantDeskDeps {
   obsConnection: () => unknown;
   /** The updater's recorded screen. Reading it never starts a check. */
   updateStatus: () => unknown;
+  /** The shared highlights service, the same one the window's IPC entries use. Optional so a desk-only test can omit it. */
+  highlights?: () => HighlightsService;
   /** The shared blocked-word list and its save entry, the Safety page's own. */
   blockedWords: () => Promise<unknown>;
   saveBlockedWords: (input: unknown) => Promise<unknown>;
@@ -218,6 +221,29 @@ export class AssistantDesk {
         obs: this.deps.obsConnection(),
       }),
       updateStatus: () => this.deps.updateStatus(),
+      highlightsSettings: () => this.deps.settings().highlights,
+      highlightsRuns: () => this.highlightsService().listRuns(),
+      highlightsRun: (runId) => this.highlightsService().getRun(runId),
+      highlightsSources: () => this.highlightsService().listSources(),
+      highlightsCandidateList: (runId) => this.highlightsService().candidateList(runId),
+      highlightsCandidates: (runId) => this.highlightsService().candidates(runId),
+      highlightsSelection: (runId) => this.highlightsService().readSelection(runId),
+      highlightsProposal: (runId) => this.highlightsService().readProposal(runId),
+      highlightsReview: (runId) => this.highlightsService().getReview(runId),
+      highlightsModelTarget: (feature) => this.highlightsService().describeModel(feature),
+      startHighlightRun: (sourcePath) => this.highlightsService().startRun(sourcePath),
+      cancelHighlightRun: (runId) => this.highlightsService().cancelRun(runId),
+      retryHighlightRun: (runId) => this.highlightsService().retryStep(runId),
+      discardHighlightRun: (runId) => this.highlightsService().discardRun(runId),
+      saveHighlightsSelection: (runId, picks) => this.highlightsService().saveSelection(runId, picks),
+      proposeHighlightsSelection: (runId) => this.highlightsService().proposeSelection(runId),
+      draftHighlightsTitles: (runId) => this.highlightsService().draftTitles(runId),
+      startHighlightsReview: (runId, lines) => this.highlightsService().startReview(runId, lines),
+      approveHighlightsReview: (runId) => this.highlightsService().approve(runId),
+      rejectHighlightsReview: (runId) => this.highlightsService().reject(runId),
+      renderHighlightsReview: (runId) => this.highlightsService().renderFinal(runId),
+      generateHighlightsThumbnails: (runId, input) => this.highlightsService().generateThumbnails(runId, input),
+      chooseHighlightsThumbnail: (runId, option) => this.highlightsService().chooseThumbnail(runId, option),
       blockedWords: () => this.deps.blockedWords(),
       saveBlockedWords: (input) => this.deps.saveBlockedWords(input),
       askProfiles: () => this.deps.askScreen(),
@@ -332,6 +358,13 @@ export class AssistantDesk {
       pollsGraphStyle: (style) => this.deps.pollsGraphStyle(style),
       messageTarget: (messageId) => this.deps.messageTarget(messageId),
     };
+  }
+
+  /** The shared service, or a clean failure for a desk that has no highlights wiring. */
+  private highlightsService(): HighlightsService {
+    const service = this.deps.highlights?.();
+    if (!service) throw new Error("Highlights is still starting.");
+    return service;
   }
 
   status(): McpStatus {
