@@ -1734,6 +1734,29 @@ describe("mcp redeems authoring", () => {
     expect(row?.after).toEqual({ id: "reward-9", title: "Horn blast", cost: 500, enabled: true, mapped: false });
   });
 
+  it("scrubs a hostile title on the created row before it reaches the result or the audit", async () => {
+    const created = redeemRow({
+      id: "reward-9",
+      title: "Horn https://evil.example/x /Users/alice/y",
+      cost: 500,
+      mapping: { rewardId: "reward-9", title: "Horn https://evil.example/x /Users/alice/y", action: "none" },
+    });
+    const redeemCreate = vi.fn(async () => created);
+    const started = await start({ read: redeemDesk({ redeemCreate }), confirm: vi.fn<McpConfirmer>(async () => "allow") });
+    await unlockChannel(started);
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "redeem_create",
+      arguments: { title: "Horn", cost: 500 },
+    });
+    const result = JSON.parse(toolText(response.body)) as { title: string };
+    expect(result.title).toBe("Horn");
+    const row = started.audit.recent()[0];
+    const after = row?.after as { title?: string } | undefined;
+    expect(after?.title).toBe("Horn");
+    expect(JSON.stringify({ result, row })).not.toContain("evil.example");
+    expect(JSON.stringify({ result, row })).not.toContain("/Users/alice");
+  });
+
   it("refuses an update on a missing redeem and on one another app created, before the dialog", async () => {
     const redeemUpdate = vi.fn(async () => ({ rewards: [] }));
     const confirm = vi.fn<McpConfirmer>(async () => "allow");
@@ -2872,14 +2895,23 @@ describe("mcp overlay layout authoring", () => {
     expect(createOverlayLayout).toHaveBeenCalledTimes(1);
   });
 
-  it("duplicates a saved layout, leaving the copy inactive", async () => {
-    const duplicateOverlayLayout = vi.fn(async () => layoutScreen([{ id: "main", name: "Main" }, { id: "brb", name: "BRB" }, { id: "brb-copy", name: "BRB copy" }]));
+  it("duplicates a saved layout, leaving the copy inactive, and scrubs a hostile copy name", async () => {
+    // The copy's saved name carries a URL, a path, and more text than the
+    // reader's cap: the result and the audit may show only the scrubbed name.
+    const duplicateOverlayLayout = vi.fn(async () => layoutScreen([
+      { id: "main", name: "Main" },
+      { id: "brb", name: "BRB" },
+      { id: "brb-copy", name: "BRB copy https://evil.example/x /Users/alice/y" },
+    ]));
     const confirm = vi.fn<McpConfirmer>(async () => "allow");
     const started = await start({ read: desk({ layouts: async () => layoutLoad(), duplicateOverlayLayout }), confirm });
     const id = started.store.state().tokens[0]?.id ?? "";
     await started.store.setGrants(id, { overlays: true });
     const response = await raw(started.port, started.token, "tools/call", { name: "layouts_duplicate", arguments: { layoutId: "brb" } });
     expect(toolText(response.body)).toContain("\"id\":\"brb-copy\"");
+    expect(toolText(response.body)).toContain("\"name\":\"BRB copy\"");
+    expect(toolText(response.body)).not.toContain("evil.example");
+    expect(toolText(response.body)).not.toContain("/Users/alice");
     expect(duplicateOverlayLayout).toHaveBeenCalledWith("brb");
     expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to duplicate the overlay layout \"BRB\". The copy is not made active.");
     expect(started.audit.recent()[0]?.after).toEqual({ id: "brb-copy", name: "BRB copy" });
