@@ -312,14 +312,14 @@ describe("mcp category flags", () => {
       "timers",
       "layouts",
       "ban",
-      "time out",
+      "timeout",
       "delete",
       "toggle Shield Mode",
       "run saved actions",
       "webhook steps",
-      "new addresses only with the Settings allowance",
+      "new addresses only with Settings allowance",
       "turn actions on/off",
-      "create, edit, delete",
+      "create/edit/delete",
       "delete actions",
       "commands",
       "sounds",
@@ -335,6 +335,7 @@ describe("mcp category flags", () => {
       "change speech/Ask settings",
       "clear memory",
       "answer Ask aloud",
+      "test Ask",
       "no confirmation",
     ];
     for (const phrase of named) expect(MCP_ACT_WARNING, phrase).toContain(phrase);
@@ -345,10 +346,10 @@ describe("mcp category flags", () => {
     expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant with the channel.")).toBe(true);
   });
 
-  it("keeps the P2-8 catalog counts: 24 reads, 8 local, 21 live, and 34 guarded", () => {
+  it("keeps the P2-8B catalog counts: 24 reads, 8 local, 22 live, and 34 guarded", () => {
     expect(READ_TOOL_NAMES).toHaveLength(24);
     expect(LOCAL_TOOL_NAMES).toHaveLength(8);
-    expect(LIVE_TOOL_NAMES).toHaveLength(21);
+    expect(LIVE_TOOL_NAMES).toHaveLength(22);
     expect(GUARDED_TOOL_NAMES).toHaveLength(34);
   });
 

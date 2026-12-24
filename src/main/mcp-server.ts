@@ -100,7 +100,7 @@ import { MAX_SOUND_TIMERS, newSoundTimerId, soundTimerFromInput, type SoundTimer
 import { DEFAULT_ALERT_VOLUME } from "../shared/overlay-audio";
 import type { PollGraphStyle } from "../shared/poll-graph";
 import type { PollDraft } from "../shared/polls";
-import { newAskPersona, newAskProfile } from "../shared/ask-ai";
+import { ASK_ANSWER_CHARS_MAX, newAskPersona, newAskProfile } from "../shared/ask-ai";
 import type { SceneBinding } from "../shared/overlay-layout";
 import { planStreamEdits, type PlatformStreamDraft, type StreamEditRequest } from "../shared/stream-edit";
 import { AskBoard } from "./ask-board";
@@ -188,6 +188,12 @@ export interface McpReadDesk {
   deleteAskProfile?(id: string): Promise<unknown>;
   /** Clear one profile's stored memory through the same entry `app:ask-memory` reaches. */
   clearAskMemory?(id: string): Promise<unknown>;
+  /**
+   * Run one profile's answer pipeline in text only through the app's own
+   * silent test entry, and answer with the answer text. No speech plan is
+   * built and nothing is posted.
+   */
+  testAskText?(id: string, question: string, personaId?: string): Promise<unknown>;
   /** Save a speech settings patch through the same entry `app:tts-settings` reaches, and answer with the panel. */
   saveSpeechSettings?(patch: unknown): Promise<unknown>;
   soundTimerTest?(id: string): Promise<unknown>;
@@ -392,6 +398,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   ask_profiles_save: "Create or edit one Ask profile: its command, preset, model, characters, memory settings, and its two outbound web addresses. A web address can only reuse one already saved on a profile. There is no key field.",
   ask_profiles_delete: "Delete an Ask profile. Its saved key and webhook secret go with it. This cannot be undone.",
   ask_memory_clear: "Clear one Ask profile's stored memory. The questions and facts it remembers are erased.",
+  ask_test: "Run one Ask profile's answer pipeline in text only and return the answer. Nothing is spoken and nothing is posted. Confirmed in the app unless this token opts out.",
 };
 
 const noArgs = fromJsonSchema<Record<string, never>>({ type: "object", properties: {} });
@@ -1221,6 +1228,9 @@ function rawAskProfiles(input: unknown): Record<string, unknown>[] {
 /** What an id that names no saved Ask profile is answered. It never echoes the id. */
 export const MCP_ASK_PROFILE_MISSING = "That Ask profile is not saved.";
 
+/** What a persona id that names no saved character on a saved profile is answered. It never echoes the id. */
+export const MCP_ASK_PERSONA_MISSING = "That Ask character is not saved.";
+
 /**
  * What a web address that is not already saved on a profile is answered. It
  * names the Settings remedy and never names a saved value or the refused one.
@@ -1366,8 +1376,17 @@ function applyAskPersona(current: Record<string, unknown>, patch: McpAskPersonaP
   return next;
 }
 
-/** The state-dependent refusal for an Ask delete or memory clear, before its dialog and again at dispatch. */
+/** The state-dependent refusal for an Ask test, delete, or memory clear, before its dialog and again at dispatch. */
 async function askCallPreflight(desk: McpReadDesk, call: McpCall): Promise<string | null> {
+  if (call.tool === "ask_test") {
+    const exists = await askProfileExists(desk, call.id);
+    if (!exists.ok) return exists.message;
+    if (!exists.exists) return MCP_ASK_PROFILE_MISSING;
+    if (call.personaId === undefined) return null;
+    const row = await askProfileRow(desk, call.id);
+    if (!row) return MCP_ASK_PROFILE_MISSING;
+    return row.personas.some((persona) => persona.id === call.personaId) ? null : MCP_ASK_PERSONA_MISSING;
+  }
   if (call.tool !== "ask_profiles_delete" && call.tool !== "ask_memory_clear") return null;
   const exists = await askProfileExists(desk, call.id);
   if (!exists.ok) return exists.message;
@@ -1802,6 +1821,12 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
       case "ask_memory_clear": {
         const row = await askProfileRow(desk, call.id);
         return row ? { name: row.name } : {};
+      }
+      case "ask_test": {
+        const row = await askProfileRow(desk, call.id);
+        if (!row) return {};
+        const persona = call.personaId ? row.personas.find((item) => item.id === call.personaId) : undefined;
+        return { name: row.name, ...(persona ? { personaName: persona.name } : {}) };
       }
       default:
         return {};
@@ -3060,6 +3085,13 @@ async function dispatch(
       if (!exists.exists) throw new Error(MCP_ASK_PROFILE_MISSING);
       return must(desk.clearAskMemory, "Ask is still starting.")(call.id);
     }
+    case "ask_test": {
+      // Re-check at dispatch: the profile or the named character may have been
+      // deleted while the dialog was open.
+      const refusal = await askCallPreflight(desk, call);
+      if (refusal) throw new Error(refusal);
+      return must(desk.testAskText, "Ask is still starting.")(call.id, call.question, call.personaId);
+    }
     default:
       throw new Error("That tool is not available.");
   }
@@ -3181,6 +3213,13 @@ function publicResult(call: McpCall, value: unknown): unknown {
   }
   if (call.tool === "ask_profiles_delete") return { ok: true, id: call.id };
   if (call.tool === "ask_memory_clear") return { ok: true, id: call.id };
+  if (call.tool === "ask_test") {
+    return {
+      ok: true,
+      id: call.id,
+      text: scrubPublicText(typeof value === "string" ? value : "", ASK_ANSWER_CHARS_MAX),
+    };
+  }
   return { ok: true };
 }
 

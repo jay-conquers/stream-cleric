@@ -94,6 +94,16 @@ export interface AskCharacterEngine {
   voiceFor: (persona: AskPersona) => string;
 }
 
+/**
+ * The one caller that wants an answer back without any output. `testText`
+ * passes this through the same pipeline the window's test entry uses; the
+ * answer path settles it instead of building a speech plan or posting.
+ */
+export interface AskSilentResult {
+  resolve: (answer: string) => void;
+  reject: (error: Error) => void;
+}
+
 export interface AskFetchResult {
   status: number | null;
   json: unknown;
@@ -271,7 +281,7 @@ export class AskService {
     return this.file().profiles.some((profile) => considerAsk(profile, chat, emptyAskMemory(), 0).type !== "ignore");
   }
 
-  offer(chat: AskChatLine, options: { skipCommand?: boolean; personaId?: string } = {}): Promise<void> {
+  offer(chat: AskChatLine, options: { skipCommand?: boolean; personaId?: string; silent?: AskSilentResult } = {}): Promise<void> {
     const run = this.tail.then(() => this.begin(chat, options));
     this.tail = run.then(() => undefined, () => undefined);
     return run;
@@ -366,6 +376,38 @@ export class AskService {
     }, { skipCommand: true, personaId }).then(() => this.flush()).then(() => this.screen());
   }
 
+  /**
+   * Run the same test entry in text only and answer with the profile's answer.
+   * The pipeline is the ordinary one — profile, persona, memory, model call,
+   * history, and log — and the platform is `test`, so nothing is posted. The
+   * difference is the output decision: a silent call settles with the answer
+   * before any speech plan is built, so no clip is generated, queued, or
+   * spoken, whatever the profile's output mode. A question the gate skips or
+   * a provider that fails settles as a rejection with the profile's own line.
+   */
+  testText(id: string, question: string, personaId = ""): Promise<string> {
+    const profile = this.file().profiles.find((item) => item.id === id);
+    if (!profile) return Promise.reject(new Error("Choose a profile first."));
+    const silent: AskSilentResult = { resolve: () => undefined, reject: () => undefined };
+    const answer = new Promise<string>((resolve, reject) => {
+      silent.resolve = resolve;
+      silent.reject = reject;
+    });
+    // The answer can settle before `offer` and `flush` finish. Attach a handler
+    // now so a skip or a provider failure is never an unhandled rejection; the
+    // chain below still sees the same rejection.
+    void answer.catch(() => undefined);
+    return this.offer({
+      platform: "test",
+      text: question,
+      displayName: "Test",
+      login: "test",
+      userId: "test",
+      roles: [],
+      echo: false,
+    }, { skipCommand: true, personaId, silent }).then(() => this.flush()).then(() => answer);
+  }
+
   importPreview(config: string, persona = ""): AskImportView {
     const read = readAskImport({ config, persona });
     this.pending = { preview: read.preview, secret: read.secret };
@@ -450,9 +492,12 @@ export class AskService {
     return run;
   }
 
-  private begin(chat: AskChatLine, options: { skipCommand?: boolean; personaId?: string }): void {
+  private begin(chat: AskChatLine, options: { skipCommand?: boolean; personaId?: string; silent?: AskSilentResult }): void {
     this.captureLine(chat);
-    if (this.read.status !== "ready") return;
+    if (this.read.status !== "ready") {
+      options.silent?.reject(new Error("Ask is not ready."));
+      return;
+    }
     const echoed = chat.echo || this.isEcho(chat.text);
     const line: AskChatLine = echoed ? { ...chat, echo: true } : chat;
     for (const profile of this.file().profiles) {
@@ -464,6 +509,12 @@ export class AskService {
       this.memory = decision.memory;
       if (decision.type === "ignore") continue;
       if (decision.type === "directory") {
+        // A silent caller asked for one question, so the directory is not an
+        // answer. It is a refusal, and it is not spoken.
+        if (options.silent) {
+          options.silent.reject(new Error("Type a question with the Ask command."));
+          return;
+        }
         this.replyHelp(profile, line, decision.speak);
         return;
       }
@@ -471,25 +522,36 @@ export class AskService {
         this.writeLog(profile, line.platform, line.displayName, { result: decision.reason, question: line.text });
         this.skippedActivity(profile, line, decision.reason, decision.personaId);
         this.skipHistory(profile, line, decision.personaId);
+        // The history and activity above are the same as the window's test
+        // entry. Only the output differs: a silent skip is a rejection with a
+        // plain line, and no canned response is spoken.
+        if (options.silent) {
+          options.silent.reject(new Error(skipAskMessage(decision.reason)));
+          return;
+        }
         if (decision.speak) this.speakCanned(profile, decision.speak, line.platform, decision.personaId);
         return;
       }
-      if (profile.output !== "chat" && !this.answerEngineOff(profile, decision.pending)) {
+      // The silent entry never touches the voice engine: it builds no speech
+      // plan, so there is nothing to warm and nothing to speak.
+      if (!options.silent && profile.output !== "chat" && !this.answerEngineOff(profile, decision.pending)) {
         this.deps.speech.warmCharacterVoice?.(decision.persona);
       }
-      void this.complete(profile, decision.pending, decision.question, this.deps.now());
+      void this.complete(profile, decision.pending, decision.question, this.deps.now(), options.silent);
       return;
     }
+    options.silent?.reject(new Error("That Ask profile is not able to answer."));
   }
 
-  private async complete(profile: AskProfile, pending: AskPending, question: string, started: number): Promise<void> {
+  private async complete(profile: AskProfile, pending: AskPending, question: string, started: number, silent?: AskSilentResult): Promise<void> {
     this.inflight += 1;
     try {
-      await this.finish(profile, pending, question, started);
+      await this.finish(profile, pending, question, started, silent);
     } catch {
       // `begin` fires this without awaiting it. A failure anywhere in the
       // finish path — including the now-async `pump()` a successful answer
       // ends in — must not surface as an unhandled rejection.
+      silent?.reject(new Error("The Ask profile did not answer."));
     } finally {
       // A question that ended before its held intro spoke must not leave an
       // orphaned intro timer behind.
@@ -503,19 +565,19 @@ export class AskService {
     }
   }
 
-  private async finish(profile: AskProfile, pending: AskPending, question: string, started: number): Promise<void> {
+  private async finish(profile: AskProfile, pending: AskPending, question: string, started: number, silent?: AskSilentResult): Promise<void> {
     if (profile.answerer === "mcp") {
-      await this.answerFromSession(profile, pending, question, started);
+      await this.answerFromSession(profile, pending, question, started, silent);
       return;
     }
     if (profile.answerer === "webhook") {
-      await this.answerFromWebhook(profile, pending, question, started);
+      await this.answerFromWebhook(profile, pending, question, started, silent);
       return;
     }
     const key = this.keys[profile.id] ?? "";
     const url = chatCompletionUrl(profile);
     if (!key.trim()) {
-      await this.afterGate(() => this.fail(profile, pending, question, { retry: false, refundUser: true, speak: "none", status: "missing" }, started));
+      await this.afterGate(() => this.fail(profile, pending, question, { retry: false, refundUser: true, speak: "none", status: "missing" }, started, false, silent));
       return;
     }
     if (!url) {
@@ -526,7 +588,7 @@ export class AskService {
         attempt: profile.retries,
         retries: profile.retries,
       });
-      await this.afterGate(() => this.fail(profile, pending, question, outcome, started));
+      await this.afterGate(() => this.fail(profile, pending, question, outcome, started, false, silent));
       return;
     }
     const persona = askPersona(profile, pending.personaId);
@@ -563,7 +625,7 @@ export class AskService {
       temperature: resolved.temperature,
       viewerName: pending.displayName,
     });
-    this.maybeSpeakIntro(profile, pending);
+    if (!silent) this.maybeSpeakIntro(profile, pending);
     let attempt = 0;
     try {
       for (;;) {
@@ -575,10 +637,10 @@ export class AskService {
             const outcome: ProviderOutcome = read.refusal
               ? classifyProviderResult({ timedOut: false, status: result.status, refusal: true, attempt, retries: profile.retries })
               : { retry: false, refundUser: false, speak: "error", status: "" };
-            await this.afterGate(() => this.fail(profile, pending, question, outcome, started));
+            await this.afterGate(() => this.fail(profile, pending, question, outcome, started, false, silent));
             return;
           }
-          await this.afterGate(() => this.succeed(profile, pending, question, read.text, read.usage, started));
+          await this.afterGate(() => this.succeed(profile, pending, question, read.text, read.usage, started, silent));
           return;
         }
         const outcome = classifyProviderResult({
@@ -592,7 +654,7 @@ export class AskService {
           attempt += 1;
           continue;
         }
-        await this.afterGate(() => this.fail(profile, pending, question, outcome, started, result.timedOut));
+        await this.afterGate(() => this.fail(profile, pending, question, outcome, started, result.timedOut, silent));
         return;
       }
     } catch {
@@ -601,11 +663,11 @@ export class AskService {
         refundUser: false,
         speak: "error",
         status: "",
-      }, started));
+      }, started, false, silent));
     }
   }
 
-  private async answerFromSession(profile: AskProfile, pending: AskPending, question: string, started: number): Promise<void> {
+  private async answerFromSession(profile: AskProfile, pending: AskPending, question: string, started: number, silent?: AskSilentResult): Promise<void> {
     const seam = this.deps.seam;
     const card = questionCard(pending, question);
     if (!seam?.connected()) {
@@ -614,10 +676,10 @@ export class AskService {
         refundUser: true,
         speak: "error",
         status: "no-agent",
-      }, started));
+      }, started, false, silent));
       return;
     }
-    this.maybeSpeakIntro(profile, pending);
+    if (!silent) this.maybeSpeakIntro(profile, pending);
     seam.offer(card);
     seam.notify(card);
     let attempt = 0;
@@ -626,7 +688,7 @@ export class AskService {
         const text = await seam.wait(pending.id, profile.timeoutMs);
         if (text) {
           const answer = normalizeExternalAnswer(text, resolveAskPersona(profile, askPersona(profile, pending.personaId)).answerWords);
-          await this.afterGate(() => this.succeed(profile, pending, question, answer, EMPTY_USAGE, started));
+          await this.afterGate(() => this.succeed(profile, pending, question, answer, EMPTY_USAGE, started, silent));
           return;
         }
         const outcome = classifyProviderResult({
@@ -642,7 +704,7 @@ export class AskService {
         }
         seam.close(pending.id);
         // The seam answered nothing inside the profile's timeout, which is the timeout the history keeps.
-        await this.afterGate(() => this.fail(profile, pending, question, outcome, started, true));
+        await this.afterGate(() => this.fail(profile, pending, question, outcome, started, true, silent));
         return;
       }
     } catch {
@@ -652,11 +714,11 @@ export class AskService {
         refundUser: false,
         speak: "error",
         status: "",
-      }, started));
+      }, started, false, silent));
     }
   }
 
-  private async answerFromWebhook(profile: AskProfile, pending: AskPending, question: string, started: number): Promise<void> {
+  private async answerFromWebhook(profile: AskProfile, pending: AskPending, question: string, started: number, silent?: AskSilentResult): Promise<void> {
     const card = questionCard(pending, question);
     if (!profile.webhookWait) {
       await this.afterGate(() => this.fail(profile, pending, question, {
@@ -664,17 +726,17 @@ export class AskService {
         refundUser: true,
         speak: "error",
         status: "",
-      }, started));
+      }, started, false, silent));
       return;
     }
-    this.maybeSpeakIntro(profile, pending);
+    if (!silent) this.maybeSpeakIntro(profile, pending);
     let attempt = 0;
     try {
       for (;;) {
         const result = await this.postWebhook(profile, card);
         if (result.answer) {
           const answer = normalizeExternalAnswer(result.answer, resolveAskPersona(profile, askPersona(profile, pending.personaId)).answerWords);
-          await this.afterGate(() => this.succeed(profile, pending, question, answer, EMPTY_USAGE, started));
+          await this.afterGate(() => this.succeed(profile, pending, question, answer, EMPTY_USAGE, started, silent));
           return;
         }
         const outcome = classifyProviderResult({
@@ -688,7 +750,7 @@ export class AskService {
           attempt += 1;
           continue;
         }
-        await this.afterGate(() => this.fail(profile, pending, question, outcome, started, result.timedOut));
+        await this.afterGate(() => this.fail(profile, pending, question, outcome, started, result.timedOut, silent));
         return;
       }
     } catch {
@@ -697,7 +759,7 @@ export class AskService {
         refundUser: false,
         speak: "error",
         status: "",
-      }, started));
+      }, started, false, silent));
     }
   }
 
@@ -711,7 +773,7 @@ export class AskService {
     });
   }
 
-  private async succeed(profile: AskProfile, pending: AskPending, question: string, answer: string, usage: ProviderUsage, started: number): Promise<void> {
+  private async succeed(profile: AskProfile, pending: AskPending, question: string, answer: string, usage: ProviderUsage, started: number, silent?: AskSilentResult): Promise<void> {
     const now = this.deps.now();
     this.settle(pending.id, () => askHistoryRecord({
       profile,
@@ -723,9 +785,12 @@ export class AskService {
     }));
     const noted = noteSpend(this.memory, profile, usage);
     this.memory = noted.memory;
-    const engineOff = this.answerEngineOff(profile, pending);
-    const delivered = this.fallbackText(profile, pending, answer) !== "";
-    const released = releaseAsk(this.memory, profile, pending.id, answer, { delivered, textOnly: engineOff });
+    const engineOff = silent ? false : this.answerEngineOff(profile, pending);
+    const delivered = silent ? false : this.fallbackText(profile, pending, answer) !== "";
+    // A silent call is text only: no speech plan, so no ready item is queued.
+    // The pending question, the spend, the remembered exchange, and the
+    // history are the same as the window's test entry.
+    const released = releaseAsk(this.memory, profile, pending.id, answer, { delivered, textOnly: silent ? true : engineOff });
     this.memory = released.memory;
     this.statuses[profile.id] = "";
     if (profile.memoryEnabled) this.rememberExchange(profile, pending, answer);
@@ -743,6 +808,13 @@ export class AskService {
       reasoningTokens: usage.reasoningTokens,
       cost: noted.cost,
     });
+    if (silent) {
+      // Every side effect above is the ordinary test entry's. This is the one
+      // difference: the answer goes back to the caller instead of into a
+      // speech plan, the overlay queue, or a chat post.
+      silent.resolve(this.scrub(profile.id, answer));
+      return;
+    }
     if (released.speechFull) {
       this.cancelIntroHold(pending.id);
       this.introAhead.delete(pending.id);
@@ -791,7 +863,7 @@ export class AskService {
    * of it, so the history is told here: a timeout is its own outcome, and
    * every other failure, a missing key and a refused one included, is an error.
    */
-  private fail(profile: AskProfile, pending: AskPending, question: string, outcome: ProviderOutcome, started: number, timedOut = false): void {
+  private fail(profile: AskProfile, pending: AskPending, question: string, outcome: ProviderOutcome, started: number, timedOut = false, silent?: AskSilentResult): void {
     const now = this.deps.now();
     this.settle(pending.id, () => askHistoryRecord({
       profile,
@@ -807,13 +879,22 @@ export class AskService {
     if (outcome.status === "missing") this.statuses[profile.id] = ASK_KEY_MISSING;
     else if (outcome.status === "auth") this.statuses[profile.id] = ASK_KEY_REFUSED;
     else if (outcome.status === "refusal") this.statuses[profile.id] = ASK_REFUSAL;
-    if (applied.speak) this.speakCanned(profile, applied.speak, pending.platform, pending.personaId);
+    if (applied.speak && !silent) this.speakCanned(profile, applied.speak, pending.platform, pending.personaId);
     this.writeLog(profile, pending.platform, pending.displayName, {
       result: outcome.status === "missing" ? "missing" : outcome.status === "auth" ? "auth" : outcome.status === "refusal" ? "refusal" : outcome.status === "no-agent" ? "no-agent" : "error",
       question,
       latencyMs: Math.max(0, this.deps.now() - started),
     });
     this.noteActivity(this.activityRow(profile, { ...pending, question }, "rejected", outcome.status || "error"));
+    if (silent) {
+      const line = applied.speak
+        || (outcome.status === "missing" ? ASK_KEY_MISSING
+          : outcome.status === "auth" ? ASK_KEY_REFUSED
+            : outcome.status === "refusal" ? ASK_REFUSAL
+              : outcome.status === "no-agent" ? "No assistant is connected to answer that question."
+                : "The Ask profile did not answer.");
+      silent.reject(new Error(line));
+    }
   }
 
   private postPlan(profile: AskProfile, pending: AskPending, answer: string): void {
@@ -1277,7 +1358,6 @@ export class AskService {
     }
     return out;
   }
-
   private sweepLogs(): void {
     const dir = this.logDir();
     let names: string[] = [];
@@ -1364,4 +1444,29 @@ function questionCard(pending: AskPending, question: string): AskQuestionCard {
     question,
     persona: pending.personaName,
   };
+}
+
+/** The plain line a silent test answers when the gate skips its question. Nothing is spoken. */
+function skipAskMessage(reason: string): string {
+  switch (reason) {
+    case "empty":
+      return "Type a question first.";
+    case "too-long":
+      return "That question is longer than this Ask profile accepts.";
+    case "queue-full":
+      return "That Ask profile already has as many questions waiting as it can take.";
+    case "cooldown":
+    case "user-cooldown":
+      return "That Ask profile is cooling down. Try again in a moment.";
+    case "audience":
+      return "That Ask profile does not answer for this audience.";
+    case "prefilter":
+      return "That question matched the profile's filters.";
+    case "blocked":
+      return "That question contains a word the profile blocks.";
+    case "spend":
+      return "That Ask profile has reached its spending warning.";
+    default:
+      return "The question was skipped.";
+  }
 }

@@ -2,10 +2,18 @@ import http from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Logger } from "../src/shared/logger";
 import { McpAudit } from "../src/main/mcp-audit";
-import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "../src/main/mcp-server";
+import {
+  createMcpRouteHandler,
+  syncMcpRoute,
+  MCP_ASK_PERSONA_MISSING,
+  MCP_ASK_PROFILE_MISSING,
+  type McpConfirmer,
+  type McpReadDesk,
+} from "../src/main/mcp-server";
 import { McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
 import { DEFAULT_BUILTIN_TTS } from "../src/shared/tts-builtin";
+import { ASK_ANSWER_CHARS_MAX } from "../src/shared/ask-ai";
 import { tempDir } from "./helpers/tmp";
 
 const servers: OverlayServer[] = [];
@@ -127,6 +135,7 @@ function desk(over: Partial<McpReadDesk> = {}): McpReadDesk {
     polls: async () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
     audit: async () => [],
     askProfiles: () => screenOf(),
+    testAskText: async () => "The dragon is east.",
     messageTarget: async () => "@someone",
     ...over,
   };
@@ -774,5 +783,148 @@ describe("mcp speech and persona keys", () => {
       expect(text).not.toContain(SAVED_HOOK);
       expect(text).not.toContain(PLANTED_PATH);
     }
+  });
+});
+
+describe("mcp ask test", () => {
+  it("runs the silent entry, confirms text only, returns its answer, and audits the live call", async () => {
+    const testAskText = vi.fn(async () => "The dragon is east.");
+    const confirm = vi.fn<McpConfirmer>(allow());
+    const started = await start({ read: desk({ testAskText }), confirm });
+
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "ask_test",
+      arguments: { id: "ask", question: "where is the dragon" },
+    });
+    expect(toolIsError(response.body)).toBe(false);
+    expect(JSON.parse(toolText(response.body))).toEqual({ ok: true, id: "ask", text: "The dragon is east." });
+    expect(testAskText).toHaveBeenCalledWith("ask", "where is the dragon", undefined);
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe(
+      "Cursor wants to test Ask profile \"ask\" with one question. The answer comes back as text only: nothing is spoken and nothing is posted.",
+    );
+
+    const row = started.audit.recent()[0];
+    expect(row).toMatchObject({ tool: "ask_test", result: "ok", confirm: "allowed" });
+    expect(part(row, "args")).toMatchObject({ tool: "ask_test", id: "ask", question: "where is the dragon" });
+    // A live test has no state to show before or after.
+    expect(part(row, "before")).toEqual({});
+    expect(part(row, "after")).toEqual({});
+  });
+
+  it("names the character in the confirm sentence when one is given", async () => {
+    const testAskText = vi.fn(async () => "The dragon is east.");
+    const confirm = vi.fn<McpConfirmer>(allow());
+    const started = await start({ read: desk({ testAskText }), confirm });
+
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "ask_test",
+      arguments: { id: "ask", question: "where is the dragon", personaId: "jeeves" },
+    });
+    expect(toolIsError(response.body)).toBe(false);
+    expect(testAskText).toHaveBeenCalledWith("ask", "where is the dragon", "jeeves");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe(
+      "Cursor wants to test Ask profile \"ask\" as \"Jeeves\" with one question. The answer comes back as text only: nothing is spoken and nothing is posted.",
+    );
+  });
+
+  it("refuses an unknown profile and an unknown character before the dialog", async () => {
+    const testAskText = vi.fn(async () => "should not run");
+    const confirm = vi.fn<McpConfirmer>(allow());
+    const started = await start({
+      read: desk({ askProfiles: () => screenOf([]), testAskText }),
+      confirm,
+    });
+
+    const missingProfile = await raw(started.port, started.token, "tools/call", {
+      name: "ask_test",
+      arguments: { id: "ask", question: "where is the dragon" },
+    });
+    expect(toolText(missingProfile.body)).toBe(MCP_ASK_PROFILE_MISSING);
+
+    const unknownCharacter = await raw(started.port, started.token, "tools/call", {
+      name: "ask_test",
+      arguments: { id: "ask", question: "where is the dragon", personaId: "ghost" },
+    });
+    expect(toolText(unknownCharacter.body)).toBe(MCP_ASK_PROFILE_MISSING);
+
+    const knownProfile = await start({ read: desk({ testAskText }), confirm });
+    const ghost = await raw(knownProfile.port, knownProfile.token, "tools/call", {
+      name: "ask_test",
+      arguments: { id: "ask", question: "where is the dragon", personaId: "ghost" },
+    });
+    expect(toolText(ghost.body)).toBe(MCP_ASK_PERSONA_MISSING);
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect(testAskText).not.toHaveBeenCalled();
+  });
+
+  it("re-checks the profile and the character at dispatch, after the dialog", async () => {
+    let profiles = [askProfile()];
+    const testAskText = vi.fn(async () => "should not run");
+    const confirm = vi.fn<McpConfirmer>(async () => {
+      profiles = [];
+      return "allow";
+    });
+    const started = await start({ read: desk({ askProfiles: () => screenOf(profiles), testAskText }), confirm });
+
+    const vanishedProfile = await raw(started.port, started.token, "tools/call", {
+      name: "ask_test",
+      arguments: { id: "ask", question: "where is the dragon", personaId: "jeeves" },
+    });
+    expect(toolText(vanishedProfile.body)).toBe(MCP_ASK_PROFILE_MISSING);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(testAskText).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "ask_test", result: "error", confirm: "allowed" });
+
+    profiles = [askProfile()];
+    const second = await start({
+      read: desk({ askProfiles: () => screenOf(profiles), testAskText }),
+      confirm: async () => {
+        profiles = [askProfile({ personas: [] })];
+        return "allow";
+      },
+    });
+    const vanishedCharacter = await raw(second.port, second.token, "tools/call", {
+      name: "ask_test",
+      arguments: { id: "ask", question: "where is the dragon", personaId: "jeeves" },
+    });
+    expect(toolText(vanishedCharacter.body)).toBe(MCP_ASK_PERSONA_MISSING);
+    expect(testAskText).not.toHaveBeenCalled();
+  });
+
+  it("refuses extra arguments and a missing question before the dialog", async () => {
+    const testAskText = vi.fn(async () => "should not run");
+    const confirm = vi.fn<McpConfirmer>(allow());
+    const started = await start({ read: desk({ testAskText }), confirm });
+
+    const extra = await raw(started.port, started.token, "tools/call", {
+      name: "ask_test",
+      arguments: { id: "ask", question: "where is the dragon", voice: "Robot" },
+    });
+    expect(toolText(extra.body)).toBe("That call is refused.");
+
+    const missing = await raw(started.port, started.token, "tools/call", {
+      name: "ask_test",
+      arguments: { id: "ask" },
+    });
+    expect(toolText(missing.body)).toBe("Type a question first.");
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect(testAskText).not.toHaveBeenCalled();
+  });
+
+  it("returns the entry's text scrubbed and capped at the Ask answer bound", async () => {
+    const planted = `See https://evil.example/secret ${"x".repeat(ASK_ANSWER_CHARS_MAX + 500)}`;
+    const testAskText = vi.fn(async () => planted);
+    const started = await start({ read: desk({ testAskText }), confirm: allow() });
+
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "ask_test",
+      arguments: { id: "ask", question: "where is the dragon" },
+    });
+    expect(toolIsError(response.body)).toBe(false);
+    const result = JSON.parse(toolText(response.body)) as { text: string };
+    expect(result.text).not.toContain("evil.example");
+    expect(result.text.length).toBe(ASK_ANSWER_CHARS_MAX);
   });
 });

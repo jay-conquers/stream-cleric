@@ -21,7 +21,7 @@ import {
   type McpAskProfilesSaveCall,
 } from "../src/shared/mcp-policy";
 import { MCP_CATEGORIES, defaultMcpGrants, defaultMcpOptOut, type McpCategoryKey, type McpGrants, type McpOptOut } from "../src/shared/mcp";
-import { ASK_PROMPT_MAX } from "../src/shared/ask-ai";
+import { ASK_PROMPT_MAX, ASK_QUESTION_CHARS_MAX } from "../src/shared/ask-ai";
 import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, READ_TOOL_NAMES, SPEECH_PATH_FIELDS } from "../src/shared/mcp-tools";
 import { DEFAULT_BUILTIN_TTS, normalizeBuiltinTts, type BuiltinTtsSettings } from "../src/shared/tts-builtin";
 
@@ -1862,6 +1862,34 @@ describe("mcp Ask profile policy", () => {
     expect(planAskMemoryRead({ id: "ask" })).toEqual({ ok: true, call: { tool: "ask_memory_read", id: "ask" } });
     expect(planAskMemoryRead({ id: "ask", extra: true }).ok).toBe(false);
     expect(planAskMemoryRead({}).ok).toBe(false);
+  });
+
+  it("plans one ask_test with a scrubbed, capped question and an optional character", () => {
+    const planned = planMcpCall("ask_test", {
+      id: "ask",
+      question: `Where is https://evil.example/x the tower? ${"y".repeat(ASK_QUESTION_CHARS_MAX + 100)}`,
+    });
+    expect(planned.ok).toBe(true);
+    if (planned.ok && planned.call.tool === "ask_test") {
+      expect(planned.call.id).toBe("ask");
+      expect(planned.call.question).not.toContain("evil.example");
+      expect(planned.call.question.startsWith("Where is")).toBe(true);
+      expect(planned.call.question.length).toBe(ASK_QUESTION_CHARS_MAX);
+      expect(planned.call.personaId).toBeUndefined();
+    }
+    expect(planMcpCall("ask_test", { id: "ask", question: "Where?", personaId: "jeeves" })).toEqual({
+      ok: true,
+      call: { tool: "ask_test", id: "ask", question: "Where?", personaId: "jeeves" },
+    });
+    // An empty character is the profile's active one, the same as the app entry.
+    expect(planMcpCall("ask_test", { id: "ask", question: "Where?", personaId: "" })).toEqual({
+      ok: true,
+      call: { tool: "ask_test", id: "ask", question: "Where?" },
+    });
+    for (const args of [{}, { id: "ask" }, { id: "ask", question: "   " }, { id: "ask", question: 4 }, { id: "ask", question: "Where?", extra: true }, { id: "ask", question: "Where?", personaId: "a b" }]) {
+      expect(planMcpCall("ask_test", args).ok, JSON.stringify(args)).toBe(false);
+    }
+    expect(planMcpCall("ask_test", { id: "https://evil.example/x", question: "Where?" }).ok).toBe(false);
   });
 
   it("names the profile, the changes, and the state in each confirm sentence", () => {

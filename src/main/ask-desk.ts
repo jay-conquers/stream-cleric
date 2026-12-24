@@ -95,6 +95,11 @@ export class AskDesk {
     return this.ask().test(id, question, personaId);
   }
 
+  /** The silent test entry: the same pipeline, with the answer returned and no speech plan built. */
+  testText(id: string, question: string, personaId = ""): Promise<string> {
+    return this.ask().testText(id, question, personaId);
+  }
+
   /** Every stored Ask history entry, newest first, for the diagnostics export (#489). */
   recentHistory(limit?: number): AskHistoryEntry[] {
     return this.ask().recentHistory(limit);

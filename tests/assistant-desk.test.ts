@@ -39,6 +39,7 @@ function harness(patch: Partial<AssistantDeskDeps> = {}) {
     saveAskProfile: async (profile) => profile,
     deleteAskProfile: async (id) => id,
     clearAskMemory: async (id) => id,
+    testAskText: async (_id, _question, _personaId) => "The dragon is east.",
     botState: async () => ({ connected: false }),
     botLink: () => ({ mode: "embedded", serverUrl: "", tokenSet: false }),
     saveCommand: async (input) => input,

@@ -836,6 +836,15 @@ export class RuntimeChat extends RuntimeCore {
     return this.ask.test(id, question, personaId);
   }
 
+  /**
+   * The silent test entry: the same answer pipeline as `askTest`, but the
+   * answer text comes back and no speech plan is built, whatever the profile's
+   * output. The window's "Hear it" path still uses `askTest`.
+   */
+  askTestText(id: string, question: string, personaId = ""): Promise<string> {
+    return this.ask.testText(id, question, personaId);
+  }
+
   /** Every stored Ask history entry, newest first, for the diagnostics export (#489). */
   askHistory(): AskHistoryEntry[] {
     return this.ask.recentHistory();
