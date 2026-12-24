@@ -164,17 +164,19 @@ export class ShoutoutClips {
         return;
       }
       if (command.kind !== "play") return;
+      const requester = message.username.toLowerCase();
       const gate = shoutoutGate(roles, this.deps.audience());
       if (gate === "allow") {
         this.enqueue({
           login: command.login,
           displayName: command.login,
           source: "command",
+          ...(requester ? { requester } : {}),
           viewers: 0,
           expectSpeech: false,
         });
       } else if (gate === "follow") {
-        void this.enqueueIfFollower(message.authorId ?? "", command.login);
+        void this.enqueueIfFollower(message.authorId ?? "", command.login, requester);
       }
       return;
     }
@@ -231,13 +233,13 @@ export class ShoutoutClips {
     this.deps.server.broadcast({ type: "shoutout-stop" }, "/ws/alerts");
   }
 
-  private async enqueueIfFollower(userId: string, login: string): Promise<void> {
+  private async enqueueIfFollower(userId: string, login: string, requester: string): Promise<void> {
     const generation = this.generation;
     const status = userId ? await this.deps.follows(userId) : "unknown";
     if (generation !== this.generation) return;
     const decision = shoutoutFollowDecision(status);
     if (decision === "allow") {
-      this.enqueue({ login, displayName: login, source: "command", viewers: 0, expectSpeech: false });
+      this.enqueue({ login, displayName: login, source: "command", ...(requester ? { requester } : {}), viewers: 0, expectSpeech: false });
       return;
     }
     if (decision === "report-scope") this.deps.log.info("shoutout follow check", { message: FOLLOW_SCOPE_MESSAGE });
@@ -276,13 +278,13 @@ export class ShoutoutClips {
   private async playOne(ticket: ClipTicket, generation: number): Promise<void> {
     try {
       if (this.deps.server.clientCount("/ws/alerts") === 0) {
-        this.deps.log.info("shoutout clip skipped", { login: ticket.login, reason: "no overlay" });
+        this.deps.log.info("shoutout clip skipped", { login: ticket.login, source: ticket.source, reason: "no overlay" });
         return;
       }
       const catalog = await this.catalog(ticket.login);
       if (generation !== this.generation) return;
       if (!catalog || catalog.clips.length === 0) {
-        this.deps.log.info("shoutout clip skipped", { login: ticket.login, reason: catalog ? "no clips" : "unknown channel" });
+        this.deps.log.info("shoutout clip skipped", { login: ticket.login, source: ticket.source, reason: catalog ? "no clips" : "unknown channel" });
         return;
       }
       const chosen = selectClip(
@@ -291,7 +293,7 @@ export class ShoutoutClips {
         Math.random,
       );
       if (!chosen) {
-        this.deps.log.info("shoutout clip skipped", { login: ticket.login, reason: "no clip matched" });
+        this.deps.log.info("shoutout clip skipped", { login: ticket.login, source: ticket.source, reason: "no clip matched" });
         return;
       }
       const signed = this.settings.player === "clean" ? await this.signedUrl(chosen.id) : null;
@@ -321,11 +323,17 @@ export class ShoutoutClips {
         expectSpeech: ticket.expectSpeech,
       }, "/ws/alerts");
       this.lastPlayed.set(ticket.login, chosen.id);
-      this.deps.log.info("shoutout clip", { login: ticket.login, slug: chosen.id, mode: choice.mode });
+      this.deps.log.info("shoutout clip", {
+        login: ticket.login,
+        slug: chosen.id,
+        mode: choice.mode,
+        source: ticket.source,
+        ...(ticket.requester ? { requester: ticket.requester } : {}),
+      });
       await this.waitDone(mediaId, durationMs + 180_000);
       this.media.delete(mediaId);
     } catch (err) {
-      this.deps.log.info("shoutout clip failed", { login: ticket.login, message: redactError(err) });
+      this.deps.log.info("shoutout clip failed", { login: ticket.login, source: ticket.source, message: redactError(err) });
     } finally {
       this.releaseSpeechHold();
       if (generation === this.generation) this.queue = finishPlaying(this.queue);
