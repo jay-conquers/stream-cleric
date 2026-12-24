@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — README refresh for v0.38.0 (PR #458 merged)
+
+- **PR #458 merged (72fbada).** Jay approved the merge in the main chat Dec 23. CI all green on every check (CodeRabbit skipped, triage-only). Branch `docs/readme-0.37.2` was based on the v0.37.2 bump, so the merge resolved it against main first.
+- **What shipped:** README gains the Highlights bullet and the Rumble read-only bullet + `### Rumble` section; the top-bar page list is corrected to "Dashboard, Chat, On stream, Highlights, and Bot"; every version reference moved to **0.38.0**, including all four download rows (Linux/Windows/macOS/SHA256SUMS), matching the verified v0.38.0 release assets.
+- **Merge resolution (the judgment calls):** the newer README copy on main from the MCP Phase 1/2 work wins where the two overlapped — the 1,000-entry audit wording and the D2/D3 token-allowance text are preserved verbatim; the downloads table takes 0.38.0 on all rows; `collab/WIP.md` taken from main (the stale WIP claim row in the PR cleared in the merge itself).
+- **Verification:** zero remaining 0.37.2/0.36.0/0.33.4 strings in the merged README; the Highlights bullet and Rumble section from the PR present; line 9 reads "[v0.38.0] … is the current public release."
+- **Next:** nothing for the README. The website copy pass is a separate, still-open discussion (pre-launch pass on the Stream Cleric website goal).
+
+---
+
 ## 2026-12-23 — Muse — MCP Phase 2 batch P2-10: the Highlights suite (#538, PR #567 merged)
 
 - **PR #567 merged (51a8e65).** Phase 2 batch P2-10 (umbrella #528). CI all real checks green (CodeRabbit skipped its review; triage-only). Issue #538 closed by the PR. **`highlights_export` DEFERRED** — #451 is still open and the batch plan admits the tool only once it lands; the deferral is recorded on #538.
