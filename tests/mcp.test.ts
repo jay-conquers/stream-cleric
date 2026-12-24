@@ -320,6 +320,7 @@ describe("mcp category flags", () => {
       "new: Settings allowance",
       "toggle actions",
       "create/edit",
+      "delete actions",
       "actions",
       "commands",
       "sounds",
@@ -339,7 +340,7 @@ describe("mcp category flags", () => {
       "answer Ask aloud",
       "start/cancel/retry/discard highlight runs",
       "review/approve reel",
-      "draft titles with AI",
+      "draft titles",
       "no confirmation",
     ];
     for (const phrase of named) expect(MCP_ACT_WARNING, phrase).toContain(phrase);
