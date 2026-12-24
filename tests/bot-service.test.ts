@@ -29,6 +29,7 @@ import {
   type BotFixture,
 } from "./helpers/bot";
 import { YOUTUBE_AUTH_IDENTITY } from "../src/shared/platform/youtube-oauth";
+import { FOLLOW_SCOPE_MESSAGE } from "../src/shared/shoutout-play";
 import { expectPrivateMode } from "./expect-mode";
 
 const fixtures: BotFixture[] = [];
@@ -188,7 +189,91 @@ describe("twitch chat through the bot", () => {
     expect(shoutout).toBe("Go follow friend at twitch.tv/friend! They were last playing Valorant.");
     const helixShoutout = fixture.sent("api.twitch.tv/helix/chat/shoutouts", "POST")[0];
     expect(Object.fromEntries(helixShoutout?.query ?? [])).toEqual({ from_broadcaster_id: BROADCASTER_ID, to_broadcaster_id: "55", moderator_id: BOT_USER_ID });
-    expect(fixture.service.snapshot(0).log.map((entry) => entry.action)).toEqual(["shoutout"]);
+    const log = fixture.service.snapshot(0).log;
+    expect(log.map((entry) => entry.action)).toEqual(["shoutout", "shoutout", "shoutout"]);
+    expect(log.map((entry) => entry.text)).toEqual(["", "lookup: answered", "send: sent"]);
+    expect(log).toEqual([
+      expect.objectContaining({ action: "shoutout", user: "friend", by: "coolmod" }),
+      expect.objectContaining({ action: "shoutout", user: "friend", by: "coolmod" }),
+      expect.objectContaining({ action: "shoutout", user: "friend", by: "coolmod" }),
+    ]);
+  });
+
+  it("logs a denied shoutout with the audience setting and the asker's roles, and says nothing", async () => {
+    const fixture = bot();
+    const socket = await connectTwitch(fixture);
+    const lookups = fixture.sent("api.twitch.tv/helix/users").length;
+    socket.receive(twitchChat({ ...ace, text: "!so friend" }));
+    await until(() => fixture.service.snapshot(0).log.length === 1, "gate deny entry");
+    await settle(60);
+    const log = fixture.service.snapshot(0).log;
+    expect(log).toEqual([expect.objectContaining({ action: "shoutout", user: "friend", by: "ace" })]);
+    expect(log[0]?.text).toBe("gate: deny — audience mods; roles: everyone");
+    expect(fixture.twitchSays()).toEqual([]);
+    expect(fixture.sent("api.twitch.tv/helix/users")).toHaveLength(lookups);
+  });
+
+  it("logs the follow gate when it denies a shoutout, once", async () => {
+    const fixture = bot({
+      config: { shoutout: { audience: { mods: false, vips: false, subscribers: false, followers: true, everyone: false } } },
+    });
+    const socket = await connectTwitch(fixture);
+    socket.receive(twitchChat({ ...troll, text: "!so friend" }));
+    await until(() => fixture.service.snapshot(0).log.length === 1, "follow deny entry");
+    await settle(60);
+    expect(fixture.service.snapshot(0).log).toEqual([
+      expect.objectContaining({ action: "shoutout", user: "friend", text: "gate: follow — not following", by: "troll" }),
+    ]);
+    expect(fixture.twitchSays()).toEqual([]);
+  });
+
+  it("logs a follow check that could not run and says so", async () => {
+    const fixture = bot({
+      files: {
+        "bot-tokens.json": twitchBotTokens({
+          scopes: ["user:read:chat", "user:write:chat", "user:bot", "moderator:manage:chat_messages", "moderator:manage:banned_users", "moderator:manage:shoutouts"],
+        }),
+      },
+      config: { shoutout: { audience: { mods: false, vips: false, subscribers: false, followers: true, everyone: false } } },
+    });
+    const socket = await connectTwitch(fixture);
+    socket.receive(twitchChat({ ...ace, text: "!so friend" }));
+    await until(() => fixture.twitchSays().length === 1, "scope reply");
+    expect(fixture.twitchSays()).toEqual([FOLLOW_SCOPE_MESSAGE]);
+    expect(fixture.service.snapshot(0).log.map((entry) => entry.text)).toEqual(["gate: follow — follow scope missing", ""]);
+  });
+
+  it("logs a shoutout lookup that answered with nothing, and says nothing", async () => {
+    // A template that expands to no text stands in for a lookup whose answer carries none.
+    const fixture = bot({ config: { shoutout: { template: "{amount}", helix: false } } });
+    const socket = await connectTwitch(fixture);
+    socket.receive(twitchChat({ ...coolmod, text: "!so friend" }));
+    await until(() => fixture.service.snapshot(0).log.length === 2, "gate and lookup entries");
+    await settle(60);
+    const log = fixture.service.snapshot(0).log;
+    expect(log.map((entry) => entry.text)).toEqual(["", "lookup: nothing"]);
+    expect(log[1]).toMatchObject({ action: "shoutout", user: "friend", by: "coolmod" });
+    expect(fixture.twitchSays()).toEqual([]);
+  });
+
+  it("logs a shoutout whose chat send failed as a shoutout outcome", async () => {
+    const fixture = bot({
+      extra: (request) => (request.where === "api.twitch.tv/helix/chat/messages" && request.method === "POST" ? json({}, 500) : undefined),
+    });
+    const socket = await connectTwitch(fixture);
+    socket.receive(twitchChat({ ...coolmod, text: "!so friend" }));
+    await until(() => fixture.service.snapshot(0).log.length === 4, "gate, lookup, send, and error entries");
+    const log = fixture.service.snapshot(0).log;
+    expect(log.map((entry) => entry.action)).toEqual(["shoutout", "shoutout", "shoutout", "error"]);
+    expect(log.map((entry) => entry.text)).toEqual([
+      "",
+      "lookup: answered",
+      "send: failed — Twitch returned HTTP 500.",
+      "Twitch returned HTTP 500.",
+    ]);
+    expect(log[2]).toMatchObject({ user: "friend", by: "coolmod" });
+    // The say text itself is unchanged; the platform refused to deliver it.
+    expect(fixture.twitchSays()).toEqual(["Go follow friend at twitch.tv/friend! They were last playing Valorant."]);
   });
 
   it("posts a chat hook with a signature, says the reply, and ignores the bot's own echo", async () => {
