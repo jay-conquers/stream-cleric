@@ -365,7 +365,7 @@ Defaults, all of them, before a streamer touches Settings:
 1. The server is off. `/mcp` is 404.
 2. Listening stays `127.0.0.1`. There is no host field for MCP.
 3. There are no tokens.
-4. Every category grant is off, so guarded tools are absent from `tools/list`.
+4. Every category grant is off, so guarded tools are absent from `tools/list`, and so is the one live tool that needs a grant (`ask_test`, #626).
 5. Live tools confirm in the app.
 6. The opt-out is off.
 

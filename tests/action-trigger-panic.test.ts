@@ -133,12 +133,19 @@ describe("action_trigger honors the emergency stop (#610)", () => {
 
   it("still answers an unknown id as not saved while the stop is on, and a saved rule with the stop", async () => {
     const box = harness();
-    await box.service.save([enabledRule()]);
+    const quiet = enabledRule();
+    quiet.id = "quiet";
+    quiet.name = "Quiet";
+    quiet.enabled = false;
+    await box.service.save([enabledRule(), quiet]);
     await box.service.setEnabled(true);
     await box.service.panic();
 
     await expect(box.service.trigger("missing")).rejects.toThrow("That action is not saved.");
     await expect(box.service.trigger("thanks")).rejects.toThrow(OFF_REFUSAL);
+    // The stop outranks the rule's own flag: while actions are off, the refusal
+    // names the stop even for a rule that is turned off by itself.
+    await expect(box.service.trigger("quiet")).rejects.toThrow(OFF_REFUSAL);
     expectNothingRan(box);
   });
 
