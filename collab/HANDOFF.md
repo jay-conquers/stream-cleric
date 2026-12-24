@@ -36,6 +36,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 2 COMPLETE: batch P2-12 closeout (#540, PR #575 merged) — the phase is done
+
+- **PR #575 merged (5c6d029).** Phase 2 batch P2-12 (umbrella #528). The macOS CI job failed only on the waived widget-registry flake (verified in the job log; all other checks green) and merged under the standing rule. Issue #540 closed by the PR. **With this merge, all twelve Phase 2 batches (P2-1..P2-12, issues #529-#540) are merged and closed, and umbrella #528 is closed.** The main chat cuts **v0.39.0** from the coordinators completion report.
+- **The closeout sweep** re-verified all 75 Phase 2 tools plus the `highlights_pending` resource against the four adversarial-pass duties (redactor + hostile fixture, worst-case confirm sentence, audit before/after, rate bucket), with the evidence table in `RUN-REPORT-P2-12.md`. One real gap closed: `highlights_titles_draft` now records the proposals titling half before and after. Evidence gaps pinned: `highlights_selection_read` exercised by name, four guarded audit rows asserted, several confirm sentences pinned, three hostile fixtures thickened, and an enumerating rate-bucket test over all 117 names. One judgment stands recorded: `ask_test` stays live class (it always confirms; the test-tool precedent). The final `MCP_ACT_WARNING` was re-read power by power against the final catalog and rewritten at 599/600 to name powers the earlier compressions had only implied (pin/unpin, unban decisions, full poll controls, Ask profile edits/deletes, manual pick saves, review reject/render, thumbnail generate/choose, command/timer toggles). The README Assistants section is refreshed to the shipped surface with no full-control claim (D1).
+- **Final catalog:** 36 read / 8 local / 28 live / 45 guarded = **117 tools**, plus the two Ask-session tools; **12 resources**; IPC channels **215** (unchanged all phase). Phase 2 added 75 tools and 1 resource over Phase 1.
+- **Phase totals:** ≈ **$33.90** at Ollamas meter across all batches (P2-1 GLM $7.15 incl. its Flash change-2; P2-2..P2-10 + P2-12 Flash, $0.17-$0.51 each, zero coordinator send-backs except P2-11; P2-11 GLM $19.05 + its Ember-review send-back $4.23 — the phases largest batch and the only GLM work besides P2-1, both with the ladders stated security reasons). The Ember adversarial pass for P2-11 ran on the Meta API (not Ollama-metered). Full per-batch record: the spend ledger in the opencode-deepseek-coding-pilot goal.
+- **Deferred, by record:** `highlights_export` waits on #451 (still open). Phase 3 candidates on record: `bot_command_invoke` (D9), agent-backed Ask (Amendment 2), redeem cooldown/prompt authoring (does not exist in the app today — P2-4 finding). Disclosed residuals: `proposal.json` writers can race outside the durable-write lane in a sub-second two-writer window (pre-existing pattern, recorded in the P2-11 addendum); a settings file hand-edited back to agent outside the app can revive a hidden park (documented in Decision 33, not denied).
+- **Gates (coordinator re-run, final tree):** typecheck x2 clean; lint 0 errors / 135 warnings; suite 2,825/2,827 — tests/rvc-helper.test.ts (python3 is 3.9) and tests/widget-registry.test.ts (waived flake) only.
+
+---
+
 ## 2026-12-23 — Muse — MCP Phase 2 batch P2-11: Highlights agent mode (#539, PR #573 merged)
 
 - **PR #573 merged (7105509).** Phase 2 batch P2-11 (umbrella #528). CI 13/14 checks green at merge (CodeRabbit review pending; triage-only). Issue #539 closed by the PR.
