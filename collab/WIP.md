@@ -15,6 +15,5 @@ Rules:
 
 | Agent | Branch | Area / files | Doing | Since |
 |---|---|---|---|---|---|
-| Flash (ollama-cloud/deepseek-v4.1-flash) | `feat/451-export-bundle` | Highlights export surface: `src/main/highlights/` (service, export), `src/main/ipc/highlights.ts`, `src/preload/index.ts`, `src/shared/highlights.ts`, `src/shared/api.ts`, `src/renderer/components/HighlightsView.tsx`, settings/export tests | #451 export bundle: saved export destination, copy-not-move bundle (reel + thumbnails + title-options file), reveal in the OS file manager. | 2026-12-23 |
 | Flash (ollama-cloud/deepseek-v4.1-flash) | `qa/fix-463-blocked-words-resurrect` | `src/main/blocked-words.ts`, `src/main/runtime-bot.ts`, `src/main/tts/builtin.ts`, `src/main/stages/chat.ts`, `tests/blocked-words-resurrect.test.ts` | #463: stop a cleared shared blocked word from coming back through a stale consumer copy or a later speech save; regression test. | 2026-12-23 |
 | Flash (ollama-cloud/deepseek-v4.1-flash) | `qa/fix-464b-execstack-path` | `src/main/highlights/whisper-execstack.ts`, `src/main/highlights/whisper-runtime.ts`, `src/main/highlights/whisper-paths.ts`, `tests/whisper-execstack.test.ts` | #464 follow-up: find the installed ctranslate2 libraries under the real `<env>/python/…` tree; fixture mirrors the provisioned layout. | 2026-12-23 |

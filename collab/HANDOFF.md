@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 3 batch P3-1: #451 export bundle (PR #585 merged)
+
+- **PR #585 merged (cfc55ea).** Phase 3 batch P3-1 (umbrella #578). **Issue #451 CLOSED by the PR.** This PR also clears the batch's WIP claim row.
+- **What shipped:** the app-side export surface the deferred `highlights_export` tool waits on. A saved export destination (`HighlightsSettings.exportFolder`, inside the existing `highlights` slice, set in the app only; it rides `asSettingsPatch` and persistence is pinned by a relaunch test; MCP's `redactHighlightsSettings` whitelist does not read it, so the destination never crosses MCP — pinned by test). `HighlightsService.exportRun` copies — never moves — a **rendered** run's reel, the thumbnails that exist, and a title-options text file into a bundle folder under the destination: one run-derived basename (`<UTC day>-<source stem slug>`), collision suffixes instead of overwrites, and a staged copy renamed into place so a failed export leaves no half bundle. Export requires review state `rendered` (`approved` has no reel yet); an unset/missing destination, an unrendered run, or a missing reel refuses with a plain sentence. Reveal (`app:highlights-reveal`) shows the bundle via `shell.showItemInFolder` with the target validated in main (plain bundle name directly under the saved destination; traversal refused by test). The existing folder picker gained an optional source/export purpose instead of a second picker. **IPC 215 → 217** (two new channels, pinned in `tests/window-ipc.test.ts`).
+- **CI note:** windows-latest failed the first attempt on an unrelated `tests/desk-refresh.test.ts` timing flake ("Matcher did not succeed in time" on a token-refresh poll; nothing in this diff touches that surface) and passed on re-run. macos-latest failed both attempts on exactly one test — the waived `tests/widget-registry.test.ts` browser timeout (suite 2,841/2,842 in the job log) — and the PR merged under Jay's standing waived-flake rule. All other checks green.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, **$0.1043** at Ollama's binding meter (API balance delta $204.14584 → $204.04151). Session `ses_d593c16acffeu8nLtsrVP0nfm5`. Run report: `RUN-REPORT-P3-1.md`.
+- **Gates (coordinator re-run, final tree):** typecheck ×2 clean; lint 0 errors / 135 warnings; suite 2,841/2,842 — the waived widget-registry flake only (rvc-helper passes with python3.12 first on PATH).
+- **Next:** P3-2 (#579) — the `highlights_export` tool on top of this surface. Its eligibility grounds to the shipped state name: export is a `rendered`-state action, re-checked pre-confirm and at dispatch.
+
+---
+
 ## 2026-12-23 — Muse — v0.39.0 released (MCP Phase 2 complete)
 
 - **Bump 56ddc08 on main, tag v0.39.0 on the bump commit.** Mirrors the v0.38.0/v0.38.1 bump shape (6 files: package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.39.0). Cut from main @ 03cb450, the Phase 2 closeout tip (P2-12 merge 5c6d029 + bookkeeping #576). Jay approved the fresh clone in the main chat before the cut.
