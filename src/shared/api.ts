@@ -39,7 +39,7 @@ import type { PollDraft, PollScreen } from "./polls";
 import type { HighlightsConnectionSummary, HighlightsPatch, HighlightsRunView, HighlightsSourceListing } from "./highlights";
 import type { HighlightsCandidatesView } from "./highlights-candidates";
 import type { HighlightPick, HighlightsSelection } from "./highlights-selection";
-import type { HighlightsProposal, ProposeSelectionResult } from "./highlights-proposal";
+import type { DraftTitlesOutcome, HighlightsProposal, ProposeSelectionOutcome } from "./highlights-proposal";
 import type { HighlightsReviewView } from "./highlights-review";
 import type {
   AppEvent,
@@ -435,10 +435,14 @@ export interface StreamClericApi {
   highlightsModels(connectionId: string): Promise<string[]>;
   /** The model drafts saved on the run. A missing file is an empty proposal. */
   highlightsProposal(runId: string): Promise<HighlightsProposal>;
-  /** Ask the model to propose the starting picks from the run's shortlist. */
-  highlightsProposeSelection(runId: string): Promise<ProposeSelectionResult>;
-  /** Ask the model to draft titles and thumbnail lines from the current picks. */
-  highlightsDraftTitles(runId: string): Promise<HighlightsProposal>;
+  /**
+   * Run the selection step with the brain it is set to. A model proposes the
+   * starting picks from the run's shortlist; the person's agent parks the run
+   * and the result says so; none refuses.
+   */
+  highlightsProposeSelection(runId: string): Promise<ProposeSelectionOutcome>;
+  /** Run the titling step with the brain it is set to: a model drafts titles and thumbnail lines from the current picks, the person's agent parks the run, and none refuses. */
+  highlightsDraftTitles(runId: string): Promise<DraftTitlesOutcome>;
   /** The review screen's view: state, previews, outputs, and thumbnails. */
   highlightsReview(runId: string): Promise<HighlightsReviewView>;
   /** Move the run to `in-review` and render its previews. */

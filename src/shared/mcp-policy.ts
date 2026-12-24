@@ -42,6 +42,7 @@ import { readPinDuration } from "./twitch-pins";
 import { RESOLUTION_TEXT_MAX, validResolutionText, type UnbanDecision } from "./unban-requests";
 import { POLL_GRAPH_LABELS, POLL_GRAPH_STYLES, type PollGraphStyle } from "./poll-graph";
 import { foldTitleLine } from "./highlights-review";
+import { MAX_PROPOSED_PICKS, TITLE_LINE_MAX } from "./highlights-proposal";
 import {
   POLL_DURATION_MAX_SEC,
   POLL_DURATION_MIN_SEC,
@@ -105,6 +106,14 @@ export const MCP_REDEEM_COST_MAX = 10_000_000;
 export const MCP_HIGHLIGHTS_TITLE_LINE_MAX = 200;
 /** A candidate id: the same 16 hex characters the media reference uses, derived per run. */
 export const MCP_HIGHLIGHTS_CANDIDATE_ID = /^[a-f0-9]{16}$/;
+/**
+ * The bounds of the proposal artifact itself, which an agent's submission
+ * is held to (#539): the most picks one proposal holds, and the longest
+ * title or thumbnail line it keeps. They are the engine's own numbers, so
+ * the planner and the shared validator cannot drift apart.
+ */
+export const MCP_HIGHLIGHTS_PROPOSAL_PICKS_MAX = MAX_PROPOSED_PICKS;
+export const MCP_HIGHLIGHTS_PROPOSAL_LINE_MAX = TITLE_LINE_MAX;
 
 export const MCP_RATE_LIMITS = {
   read: 60,
@@ -180,6 +189,8 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   highlights_review_approve: "highlights",
   highlights_review_reject: "highlights",
   highlights_thumbnail_choose: "highlights",
+  highlights_proposal_submit: "highlights",
+  highlights_proposal_revise: "highlights",
   settings_set: "settings",
   blocked_terms_set: "safety",
 };
@@ -328,7 +339,11 @@ export type McpCall =
   | { tool: "highlights_thumbnail_choose"; runId: string; option: "option-a" | "option-b" }
   | { tool: "highlights_selection_save"; runId: string; candidateIds: string[] }
   | { tool: "highlights_propose_selection"; runId: string }
-  | { tool: "highlights_titles_draft"; runId: string };
+  | { tool: "highlights_titles_draft"; runId: string }
+  | { tool: "highlights_proposal_submit"; runId: string; step: "selection"; candidateIds: string[] }
+  | { tool: "highlights_proposal_submit"; runId: string; step: "titling"; titles: string[]; reelThumbnailLines: string[]; vodThumbnailLines: string[] }
+  | { tool: "highlights_proposal_revise"; runId: string; step: "selection"; candidateIds: string[] }
+  | { tool: "highlights_proposal_revise"; runId: string; step: "titling"; titles: string[]; reelThumbnailLines: string[]; vodThumbnailLines: string[] };
 
 /**
  * One command_save call. Only the fields the caller provided are present, so
@@ -956,6 +971,9 @@ export function planMcpCall(name: string, args: unknown): { ok: true; call: McpC
   // the flat screen refuse a line that merely starts with a slash.
   if (name === "highlights_review_start") return planHighlightsReviewStart(row);
   if (name === "highlights_thumbnail_generate") return planHighlightsThumbnailGenerate(row);
+  // An agent's titling submission carries free text too, so it plans here,
+  // before the flat screen, for the same reason as the two calls above.
+  if (name === "highlights_proposal_submit" || name === "highlights_proposal_revise") return planHighlightsProposal(name, row);
   if (hasRefusedKey(row, name)) return { ok: false, refused: true, message: "That call is refused." };
   return planKnown(name, row);
 }
@@ -1026,6 +1044,12 @@ export interface McpConfirmDetail {
   personaName?: string;
   /** For a highlights model call: the connection label and model the run will use, when the app can resolve them. */
   modelTarget?: { connectionLabel: string; model: string };
+  /**
+   * For a highlights step the assistant is about to run or submit for: the
+   * brain that step uses right now (none, model, or the user's agent). The
+   * sentence for a model call is only used while the brain is `model`.
+   */
+  brain?: "none" | "model" | "agent";
   /** For a layout delete: how many scene bindings point at that layout. */
   bindings?: number;
   /** For a layout delete: whether that layout is also the default for unmatched scenes. */
@@ -1306,9 +1330,31 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to replace the picks for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" with ${noun}.`;
     }
     case "highlights_propose_selection":
+      // With the agent as the step's brain the call parks the run and calls no
+      // model, so the sentence must not speak of a model or of spending.
+      if (detail?.brain === "agent") {
+        return `${who} wants to hand the picks of the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" to your agent. The run waits for the agent to submit them; no model is called and nothing is spent.`;
+      }
       return `${who} wants to ask the Highlights selection model${modelPhrase(detail?.modelTarget)} to draft the starting picks from the shortlist. This spends your model money.`;
     case "highlights_titles_draft":
+      if (detail?.brain === "agent") {
+        return `${who} wants to hand the titles of the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" to your agent. The run waits for the agent to submit them; no model is called and nothing is spent.`;
+      }
       return `${who} wants to ask the Highlights titling model${modelPhrase(detail?.modelTarget)} to draft titles and thumbnail lines from the current picks. This spends your model money.`;
+    case "highlights_proposal_submit": {
+      const run = highlightRunPhrase(detail?.name, call.runId);
+      if (call.step === "selection") {
+        const count = call.candidateIds.length;
+        const noun = count === 1 ? "1 ordered clip" : `${count} ordered clips`;
+        return `${who} wants to submit ${noun} for the highlights run "${run}" as your agent. You review them in the app, as with any picks.`;
+      }
+      return `${who} wants to submit titles and thumbnail lines for the highlights run "${run}" as your agent. You review them in the app, as with any draft.`;
+    }
+    case "highlights_proposal_revise": {
+      const run = highlightRunPhrase(detail?.name, call.runId);
+      const what = call.step === "selection" ? "ordered clips" : "titles and thumbnail lines";
+      return `${who} wants to replace the ${what} it submitted for the highlights run "${run}" as your agent.`;
+    }
     case "highlights_thumbnail_generate":
       return `${who} wants to generate the two thumbnail options for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" from the title lines.`;
     case "highlights_thumbnail_choose":
@@ -1554,6 +1600,76 @@ function planHighlightsSelectionSave(row: Record<string, unknown>): ActionPlan {
     if (candidateIds.length > 100) return incompleteAction("That is too many picks for one reel.");
   }
   return { ok: true, call: { tool: "highlights_selection_save", runId, candidateIds } };
+}
+
+/**
+ * An agent's work for one judgment step (#539): `highlights_proposal_submit`
+ * lands it for a step the run is parked on, and `highlights_proposal_revise`
+ * replaces the agent's own landed work. Both take the same content, so one
+ * planner shapes both: the ordered candidate ids for selection, and the
+ * title and thumbnail lines for titling.
+ *
+ * The planner shapes and bounds; it judges nothing about the content. Every
+ * line is scrubbed and cut to the artifact's own line bound (the engine
+ * caps a line, it never refuses one), and whether the content is any good is
+ * left to the shared validator the service runs on the shaped content,
+ * exactly as it runs on a model's reply. A repeated candidate and more picks
+ * than a proposal holds are refused here, with a sentence, because no
+ * validator verdict could tell the agent what to change more plainly.
+ */
+function planHighlightsProposal(
+  tool: "highlights_proposal_submit" | "highlights_proposal_revise",
+  row: Record<string, unknown>,
+): ActionPlan {
+  const step = row.step === "selection" || row.step === "titling" ? row.step : null;
+  const allowed = step === "selection"
+    ? ["runId", "step", "candidateIds"]
+    : step === "titling"
+      ? ["runId", "step", "titles", "reelThumbnailLines", "vodThumbnailLines"]
+      : ["runId", "step"];
+  if (Object.keys(row).some((key) => !allowed.includes(key))) return refusedAction();
+  const runId = safeId(row.runId);
+  if (runId === "refused") return refusedAction();
+  if (!runId) return incompleteAction("That run could not be found.");
+  if (!step) return incompleteAction("Name the step: selection or titling.");
+  if (step === "selection") {
+    if (!Array.isArray(row.candidateIds)) return incompleteAction("Name the moments to pick, in order.");
+    const candidateIds: string[] = [];
+    for (const item of row.candidateIds) {
+      if (typeof item !== "string" || !MCP_HIGHLIGHTS_CANDIDATE_ID.test(item)) {
+        return incompleteAction("Name the moments to pick by their candidate ids, in order.");
+      }
+      if (candidateIds.includes(item)) return incompleteAction("A candidate can be picked once.");
+      candidateIds.push(item);
+    }
+    if (candidateIds.length === 0) return incompleteAction("Name the moments to pick, in order.");
+    if (candidateIds.length > MCP_HIGHLIGHTS_PROPOSAL_PICKS_MAX) return incompleteAction(`A proposal keeps at most ${MCP_HIGHLIGHTS_PROPOSAL_PICKS_MAX} picks.`);
+    return { ok: true, call: { tool, runId, step, candidateIds } };
+  }
+  const titles = scrubbedLines(row.titles);
+  if (!titles) return incompleteAction("The titles must be a list of text.");
+  if (titles.length === 0) return incompleteAction("Name at least one title.");
+  const reelThumbnailLines = scrubbedLines(row.reelThumbnailLines === undefined ? [] : row.reelThumbnailLines);
+  const vodThumbnailLines = scrubbedLines(row.vodThumbnailLines === undefined ? [] : row.vodThumbnailLines);
+  if (!reelThumbnailLines || !vodThumbnailLines) return incompleteAction("The thumbnail lines must be a list of text.");
+  return { ok: true, call: { tool, runId, step: "titling", titles, reelThumbnailLines, vodThumbnailLines } };
+}
+
+/**
+ * One submitted list of lines: every entry must be text, which is scrubbed
+ * and cut to the artifact's line bound. A line that scrubs to nothing is
+ * dropped rather than kept as an empty title. null when the value is not a
+ * list of text.
+ */
+function scrubbedLines(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") return null;
+    const line = scrubPublicText(item, MCP_HIGHLIGHTS_PROPOSAL_LINE_MAX);
+    if (line) out.push(line);
+  }
+  return out;
 }
 
 function planKnown(name: string, row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {

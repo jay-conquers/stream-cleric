@@ -222,6 +222,8 @@ function fake(over: { run?: RawRun | null; review?: RawReview | null } = {}): Fa
     }),
     highlightsReview: (runId) => reviews.get(runId) ?? review("draft"),
     highlightsModelTarget: () => ({ connectionLabel: "Ask", model: "grok-4.7" }),
+    // These runs use a model for both steps, the brain they had before agent mode (#539).
+    highlightsBrains: () => ({ selection: "model", titling: "model" }),
     startHighlightRun: start,
     cancelHighlightRun: cancel,
     retryHighlightRun: retry,

@@ -6,7 +6,19 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { HighlightsConnectionSummary, HighlightsModelLink, HighlightsRunIndexRow, HighlightsRunView, HighlightsSettings, HighlightsSourceListing, RunReport } from "../../shared/highlights";
+import type {
+  HighlightsAgentStep,
+  HighlightsBrain,
+  HighlightsConnectionSummary,
+  HighlightsModelLink,
+  HighlightsRunIndexRow,
+  HighlightsRunView,
+  HighlightsSettings,
+  HighlightsSourceListing,
+  RunReport,
+} from "../../shared/highlights";
+import { highlightsAgentRefusal, highlightsBrainFor } from "../../shared/highlights";
+import { awaitingSteps, type HighlightsAwaiting } from "../../shared/highlights-awaiting";
 import type { HighlightsCandidatesView } from "../../shared/highlights-candidates";
 import { parsePicks, type HighlightsSelection } from "../../shared/highlights-selection";
 import { foldTitleLine, transitionReview, type HighlightsReviewView } from "../../shared/highlights-review";
@@ -17,12 +29,26 @@ import {
   buildTitlingPrompt,
   completionText,
   HIGHLIGHTS_LLM_TIMEOUT_MS,
+  isAgentProposal,
   parseSelectionReply,
   parseTitlingReply,
+  proposalStamp,
+  validateSelectionPicks,
+  validateTitlingLines,
+  type HighlightsParked,
   type HighlightsProposal,
+  type DraftTitlesOutcome,
+  type ProposedPick,
+  type ProposeSelectionOutcome,
   type ProposeSelectionResult,
+  type ProposalAuthor,
+  type SelectionPickFault,
+  type SelectionPickInput,
+  type TitlingLinesInput,
 } from "../../shared/highlights-proposal";
 import { fetchChatCompletion } from "../ask-service";
+import { parkStep, readAwaiting, unparkRun, unparkStep, unparkStepEverywhere } from "./awaiting";
+import { candidateIdFor } from "./candidate-id";
 import { HighlightsJobStore, highlightsRoot, runsRoot, viewFromManifest } from "./job-store";
 import { fetchModelList } from "./models";
 import { HighlightsRunIndex } from "./run-index";
@@ -61,6 +87,26 @@ const NO_CONNECTIONS: HighlightsConnections = {
   resolve: () => null,
 };
 
+/** What an agent's submission is told when the shared selection validator refused a pick. */
+const PICK_FAULT_MESSAGE: Record<SelectionPickFault, string> = {
+  "unknown-candidate": "One of those picks is not a candidate in this run.",
+  "duplicate-candidate": "A candidate can be picked once.",
+  range: "One of those picks falls outside the range a proposal may use.",
+  length: "One of those picks is not between 10 and 90 seconds long.",
+  "too-many-picks": "A proposal keeps at most 10 picks.",
+};
+
+/** What an agent's titling submission is told when no title survived the shared validator. */
+const NO_TITLE_MESSAGE = "The submission has no usable title. The run is unchanged.";
+
+/** One run the agent's polling lists: which steps wait for it, and the recording's name. Never a path. */
+export interface HighlightsPendingRun {
+  runId: string;
+  /** The recording's file name only. */
+  sourceName: string;
+  awaiting: HighlightsAwaiting[];
+}
+
 export class HighlightsService {
   private readonly store: HighlightsJobStore;
   private readonly runner: HighlightsRunner;
@@ -73,12 +119,15 @@ export class HighlightsService {
   /** Each connection's model IDs, read once a session (#456). */
   private readonly modelLists = new Map<string, Promise<string[]>>();
   private readonly now: () => number;
+  /** The folder of run folders, where every park lives. */
+  private readonly runsRootDir: string;
 
   constructor(options: HighlightsServiceOptions) {
     // One index for the runner and the job store: a run ends in the runner, or
     // is found interrupted at load by the store, and each puts it here.
     this.index = new HighlightsRunIndex({ dir: highlightsRoot(options.configDir) });
-    this.store = new HighlightsJobStore({ root: runsRoot(options.configDir), log: options.log, index: this.index });
+    this.runsRootDir = runsRoot(options.configDir);
+    this.store = new HighlightsJobStore({ root: this.runsRootDir, log: options.log, index: this.index });
     const media = options.media ?? new MediaRunner();
     const whisper = options.whisper ?? new WhisperHelper({ log: options.log });
     const runtime = options.runtime ?? new WhisperRuntime({ log: options.log });
@@ -96,7 +145,75 @@ export class HighlightsService {
   }
 
   listRuns(): HighlightsRunView[] {
-    return this.store.listRuns().runs;
+    const brains = this.brains();
+    return this.store.listRuns().runs.map((run) => this.withAwaiting(run, brains));
+  }
+
+  /**
+   * Every run parked for the agent, newest first, for the agent's own
+   * polling (the `highlights_pending` resource). Only the id, the recording's
+   * name, and the waiting steps leave. Reading it changes nothing.
+   */
+  pending(): HighlightsPendingRun[] {
+    const brains = this.brains();
+    const out: HighlightsPendingRun[] = [];
+    for (const run of this.store.listRuns().runs) {
+      const awaiting = this.awaitingFor(this.store.dirOf(run.runId), brains);
+      if (!awaiting) continue;
+      out.push({ runId: run.runId, sourceName: path.basename(run.sourcePath), awaiting });
+    }
+    return out;
+  }
+
+  /**
+   * The steps the run is waiting on the agent for, right now, or undefined
+   * when there are none. A step counts only while the run's park names it
+   * *and* that step's brain is the agent. The park file is cleared the moment
+   * a brain leaves the agent (`brainsChanged`), so this second check guards
+   * the one case a file cannot: a park left behind by a write that failed or
+   * by a hand-edited settings file.
+   */
+  awaiting(runId: string): HighlightsAwaiting[] | undefined {
+    this.requireRun(runId);
+    return this.awaitingFor(this.store.dirOf(runId), this.brains());
+  }
+
+  private awaitingFor(runDir: string, brains: Record<HighlightsAgentStep, HighlightsBrain>): HighlightsAwaiting[] | undefined {
+    const live = awaitingSteps(readAwaiting(runDir)).filter((row) => brains[row.step] === "agent");
+    return live.length > 0 ? live : undefined;
+  }
+
+  private withAwaiting(run: HighlightsRunView, brains: Record<HighlightsAgentStep, HighlightsBrain>): HighlightsRunView {
+    const awaiting = this.awaitingFor(this.store.dirOf(run.runId), brains);
+    return awaiting ? { ...run, awaitingAgent: awaiting } : run;
+  }
+
+  /** The brain each judgment step uses right now. */
+  brains(): Record<HighlightsAgentStep, HighlightsBrain> {
+    const settings = this.settings();
+    return {
+      selection: highlightsBrainFor(settings, "selection", this.linkResolves(settings.selectionModel)),
+      titling: highlightsBrainFor(settings, "titling", this.linkResolves(settings.titlingModel)),
+    };
+  }
+
+  /**
+   * Called after every settings save. A step whose saved brain has just left
+   * the agent loses every park for it, in every run, so the step can then be
+   * run with its new brain through the ordinary entries and a park cannot
+   * come back if the brain is returned to the agent later.
+   */
+  async brainsChanged(previous: HighlightsSettings | undefined, next: HighlightsSettings): Promise<void> {
+    for (const step of ["selection", "titling"] as const) {
+      const before = previous ? (step === "selection" ? previous.selectionBrain : previous.titlingBrain) : undefined;
+      const after = step === "selection" ? next.selectionBrain : next.titlingBrain;
+      if (before === "agent" && after !== "agent") await unparkStepEverywhere(this.runsRootDir, step);
+    }
+  }
+
+  /** Whether a step's saved link names an Ask connection: an explicit id, or the shared default an empty id follows. The same rule a model call uses. */
+  private linkResolves(link: HighlightsModelLink | undefined): boolean {
+    return this.connections.resolve(link?.connectionId ?? "") !== null;
   }
 
   /** Every run the index knows about, oldest first, for the diagnostics export (#489). */
@@ -120,11 +237,15 @@ export class HighlightsService {
   getRun(runId: string): HighlightsRunView {
     const manifest = this.store.read(runId);
     if (!manifest) throw new Error("That run could not be found.");
-    return viewFromManifest(manifest);
+    return this.withAwaiting(viewFromManifest(manifest), this.brains());
   }
 
+  /** Cancel a running run. A park dies with the run it was waiting in, whether or not the run was still going. */
   cancelRun(runId: string): Promise<HighlightsRunView> {
-    return this.runner.cancel(runId).then(viewFromManifest);
+    return this.runner.cancel(runId).then(async (manifest) => {
+      await unparkRun(this.store.dirOf(runId));
+      return this.withAwaiting(viewFromManifest(manifest), this.brains());
+    });
   }
 
   /**
@@ -229,16 +350,30 @@ export class HighlightsService {
   }
 
   /**
-   * Ask the model to choose the starting picks from the run's shortlist. The
-   * picks become selection.json only after the whole reply validates; a
-   * provider error, a timeout, an unreadable reply, or zero valid picks leaves
-   * both selection.json and proposal.json exactly as they were.
+   * Run the selection step, with whatever brain the step is set to.
+   *
+   * Model: ask the model to choose the starting picks from the run's
+   * shortlist. The picks become selection.json only after the whole reply
+   * validates; a provider error, a timeout, an unreadable reply, or zero
+   * valid picks leaves both selection.json and proposal.json exactly as they
+   * were.
+   *
+   * Agent (#539): call nothing and land nothing. The run parks for the agent,
+   * which finds it in `highlights_pending` and submits its picks through
+   * `submitProposal`, the other front door to the same validator and the same
+   * landing.
+   *
+   * None: refuse with a plain reason. No model or agent is consulted, so the
+   * ranked shortlist stays the whole of the step's judgment.
    */
-  async proposeSelection(runId: string): Promise<ProposeSelectionResult> {
+  async proposeSelection(runId: string): Promise<ProposeSelectionOutcome> {
     this.requireRun(runId);
     const dir = this.store.dirOf(runId);
     const candidates = readCandidateList(dir);
     if (candidates.length === 0) throw new Error("This run has no shortlist to choose from.");
+    const brain = this.brains().selection;
+    if (brain === "agent") return this.park(runId, "selection");
+    if (brain === "none") throw new Error(highlightsAgentRefusal("none-brain", "selection"));
     const manifest = this.store.read(runId);
     const target = this.modelTarget(this.settings().selectionModel, "Selection");
     const transcript = readTranscript(dir);
@@ -252,25 +387,23 @@ export class HighlightsService {
     if (picks.length === 0) {
       throw new Error("The model did not return a usable pick. The shortlist is unchanged.");
     }
-    const now = this.now();
-    const selection = await writeSelection(dir, picks.map((pick) => ({ startSec: pick.startSec, endSec: pick.endSec })), now);
-    const proposal = await writeSelectionProposal(dir, {
-      connectionLabel: target.connection.label,
-      model: target.model,
-      picks,
-    }, now);
-    return { selection, proposal };
+    return this.landSelection(dir, { kind: "model", connectionLabel: target.connection.label, model: target.model }, picks);
   }
 
   /**
-   * Ask the model for title and thumbnail-line drafts from the current picks.
-   * A draft is written to proposal.json only after the reply validates.
+   * Run the titling step, with whatever brain the step is set to. The three
+   * brains behave as in `proposeSelection`: the model's draft is written to
+   * proposal.json only after it validates, the agent's parks the run, and
+   * none refuses.
    */
-  async draftTitles(runId: string): Promise<HighlightsProposal> {
+  async draftTitles(runId: string): Promise<DraftTitlesOutcome> {
     this.requireRun(runId);
     const dir = this.store.dirOf(runId);
     const picks = readSelection(dir).picks;
     if (picks.length === 0) throw new Error("Pick the moments to cut before drafting titles.");
+    const brain = this.brains().titling;
+    if (brain === "agent") return this.park(runId, "titling");
+    if (brain === "none") throw new Error(highlightsAgentRefusal("none-brain", "titling"));
     const manifest = this.store.read(runId);
     if (!manifest) throw new Error("That run could not be found.");
     const target = this.modelTarget(this.settings().titlingModel, "Titling");
@@ -282,13 +415,137 @@ export class HighlightsService {
     const reply = await this.callModel(target.connection, target.model, prompt);
     const draft = parseTitlingReply(reply);
     if (!draft) throw new Error("The model did not return usable titles. The run is unchanged.");
-    return writeTitlingProposal(dir, {
-      connectionLabel: target.connection.label,
-      model: target.model,
-      titles: draft.titles,
-      reelThumbnailLines: draft.reelThumbnailLines,
-      vodThumbnailLines: draft.vodThumbnailLines,
-    }, this.now());
+    return this.landTitling(dir, { kind: "model", connectionLabel: target.connection.label, model: target.model }, draft);
+  }
+
+  /**
+   * The agent front door (#539): submit the agent's work for a step the run
+   * is parked waiting on. The content goes through the same validator and the
+   * same landing as a model's reply, stamped with the agent as author, and
+   * the park for that step clears.
+   *
+   * It refuses, before anything is written, when the run does not exist, the
+   * review has left `draft`, the step's brain is not the agent, the run is
+   * not parked for that step, or the shared validator refuses any part of
+   * the content. The MCP server checks the same state before its dialog and
+   * again at dispatch; this is the app's own gate, which no caller can skip.
+   */
+  async submitProposal(runId: string, step: HighlightsAgentStep, content: unknown, author: ProposalAuthor): Promise<ProposeSelectionResult | HighlightsProposal> {
+    const dir = this.requireAgentStep(runId, step, "submit to");
+    if (readAwaiting(dir).steps[step] === undefined) throw new Error(highlightsAgentRefusal("not-waiting", step));
+    return this.landAgentStep(runId, dir, step, content, author);
+  }
+
+  /**
+   * The agent front door, for work it has already landed: replace the
+   * agent-authored content for a step. It refuses when the review has left
+   * `draft`, the step's brain is no longer the agent (the step was
+   * reassigned), or the step's landed proposal was not authored by an agent,
+   * so the agent can never overwrite a model's work or a reassigned step.
+   * The park is not involved: it cleared when the agent first submitted.
+   */
+  async reviseProposal(runId: string, step: HighlightsAgentStep, content: unknown, author: ProposalAuthor): Promise<ProposeSelectionResult | HighlightsProposal> {
+    const dir = this.requireAgentStep(runId, step, "revise");
+    const landed = readRunProposal(dir);
+    if (!isAgentProposal(step === "selection" ? landed.selection : landed.titling)) throw new Error(highlightsAgentRefusal("not-agent-authored", step));
+    return this.landAgentStep(runId, dir, step, content, author, false);
+  }
+
+  /** What both agent entries require of the run and the step before any content is read. Answers the run's folder. */
+  private requireAgentStep(runId: string, step: HighlightsAgentStep, verb: "submit to" | "revise"): string {
+    this.requireRun(runId);
+    const dir = this.store.dirOf(runId);
+    if (readReview(dir).state !== "draft") throw new Error(highlightsAgentRefusal("review-started", step));
+    if (this.brains()[step] !== "agent") throw new Error(highlightsAgentRefusal("not-agent-brain", step, verb));
+    if (step === "titling" && readSelection(dir).picks.length === 0) throw new Error("Pick the moments to cut before drafting titles.");
+    return dir;
+  }
+
+  /**
+   * Shape the agent's content for the shared validator, run the validator, and
+   * land what it accepted with the agent as author. `unpark` says whether the
+   * step's park clears afterwards (a submission clears it; a revision has none
+   * to clear).
+   */
+  private async landAgentStep(
+    runId: string,
+    dir: string,
+    step: HighlightsAgentStep,
+    content: unknown,
+    author: ProposalAuthor,
+    unpark = true,
+  ): Promise<ProposeSelectionResult | HighlightsProposal> {
+    if (author.kind !== "agent") throw new Error("That proposal was not submitted by an agent.");
+    const row = content && typeof content === "object" && !Array.isArray(content) ? (content as Record<string, unknown>) : {};
+    let landed: ProposeSelectionResult | HighlightsProposal;
+    if (step === "selection") {
+      const ids = Array.isArray(row.candidateIds) ? row.candidateIds : [];
+      const checked = validateSelectionPicks(this.agentPickInputs(runId, dir, ids), readCandidateList(dir));
+      const issue = checked.issues[0];
+      if (issue) throw new Error(PICK_FAULT_MESSAGE[issue.fault]);
+      if (checked.picks.length === 0) throw new Error("Name the moments to pick, in order.");
+      landed = await this.landSelection(dir, author, checked.picks);
+    } else {
+      const draft = validateTitlingLines({
+        titles: stringItems(row.titles),
+        reelThumbnailLines: stringItems(row.reelThumbnailLines),
+        vodThumbnailLines: stringItems(row.vodThumbnailLines),
+      });
+      if (!draft) throw new Error(NO_TITLE_MESSAGE);
+      landed = await this.landTitling(dir, author, draft);
+    }
+    // The content lands first and the park clears second. A stop between the
+    // two leaves a submission the person can review and an agent that can
+    // simply be told the run still waits; the other order could lose a park
+    // with nothing landed in its place.
+    if (unpark) await unparkStep(dir, step);
+    return landed;
+  }
+
+  /**
+   * The agent door's whole part in selection validation: each submitted
+   * candidate id becomes one pick input at its candidate's own range, or an
+   * input that names no candidate when the id resolves to none. It judges
+   * nothing: `validateSelectionPicks`, the same function the model door
+   * calls, decides what lands.
+   */
+  private agentPickInputs(runId: string, dir: string, ids: readonly unknown[]): SelectionPickInput[] {
+    const candidates = readCandidateList(dir);
+    return ids.map((id) => {
+      const at = candidates.findIndex((candidate) => candidateIdFor(runId, candidate) === id);
+      const candidate = at >= 0 ? candidates[at] : undefined;
+      return { candidateIndex: at, startSec: candidate?.startSec ?? NaN, endSec: candidate?.endSec ?? NaN, reason: "" };
+    });
+  }
+
+  /** Park one step of one run for the agent. Nothing is called and nothing lands. */
+  private async park(runId: string, step: HighlightsAgentStep): Promise<HighlightsParked> {
+    return { parked: await parkStep(this.store.dirOf(runId), step, this.now()) };
+  }
+
+  /**
+   * The one landing for a selection proposal, for the model door and the
+   * agent door alike: the picks become selection.json and the proposal's
+   * selection half records them with their author.
+   */
+  private async landSelection(dir: string, author: ProposalAuthor, picks: readonly ProposedPick[]): Promise<ProposeSelectionResult> {
+    const now = this.now();
+    const selection = await writeSelection(dir, picks.map((pick) => ({ startSec: pick.startSec, endSec: pick.endSec })), now);
+    const proposal = await writeSelectionProposal(
+      dir,
+      { ...proposalStamp(author), picks: picks.map((pick) => ({ ...pick })) },
+      now,
+    );
+    return { selection, proposal };
+  }
+
+  /** The one landing for a titling draft, for either door: the proposal's titling half records the lines with their author. */
+  private async landTitling(dir: string, author: ProposalAuthor, draft: TitlingLinesInput): Promise<HighlightsProposal> {
+    return writeTitlingProposal(
+      dir,
+      { ...proposalStamp(author), titles: [...draft.titles], reelThumbnailLines: [...draft.reelThumbnailLines], vodThumbnailLines: [...draft.vodThumbnailLines] },
+      this.now(),
+    );
   }
 
   /** Resolve one feature's connection and model, or refuse with a plain reason before any network call. */
@@ -472,6 +729,8 @@ export class HighlightsService {
     const view = buildReviewView(runId, dir, readReview(dir));
     if (reviewError) view.reviewError = reviewError;
     if (renderError) view.renderError = renderError;
+    const awaiting = this.awaitingFor(dir, this.brains());
+    if (awaiting) view.awaitingAgent = awaiting;
     return view;
   }
 
@@ -488,6 +747,11 @@ function readCandidateList(dir: string): ShortlistCandidate[] {
   } catch {
     return [];
   }
+}
+
+/** The strings in a submitted list. Anything else in it is left out, as the shared validator would leave it out anyway. */
+function stringItems(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
 function readTranscript(dir: string): ShortlistSegment[] {

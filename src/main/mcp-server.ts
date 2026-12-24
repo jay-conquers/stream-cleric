@@ -32,6 +32,8 @@ import {
   redactEvents,
   redactHooks,
   redactHighlightsCandidates,
+  redactHighlightsAwaiting,
+  redactHighlightsPending,
   redactHighlightsProposal,
   redactHighlightsReview,
   redactHighlightsRun,
@@ -72,6 +74,9 @@ import {
   type AuditedReadToolName,
   type McpCategoryRow,
   type McpChatLine,
+  type McpHighlightsAwaiting,
+  type McpHighlightsProposalAudit,
+  type McpHighlightsProposalAuthor,
   type McpLayoutNameRow,
   type McpMediaRef,
   type McpRedeemRow,
@@ -122,9 +127,11 @@ import { ASK_ANSWER_CHARS_MAX, newAskPersona, newAskProfile } from "../shared/as
 import type { SceneBinding } from "../shared/overlay-layout";
 import type { HighlightPick } from "../shared/highlights-selection";
 import type { ShortlistCandidate } from "../shared/highlights-shortlist";
+import { HIGHLIGHTS_AGENT_STEPS, highlightsAgentRefusal, type HighlightsAgentStep, type HighlightsBrain } from "../shared/highlights";
 import { planStreamEdits, type PlatformStreamDraft, type StreamEditRequest } from "../shared/stream-edit";
 import { AskBoard } from "./ask-board";
 import { localAlertMedia } from "./alert-media";
+import { candidateIdFor } from "./highlights/candidate-id";
 import type { Logger } from "./logger";
 import { McpAudit, type McpAuditConfirm, type McpAuditDetail, type McpAuditRecord } from "./mcp-audit";
 import { AskSessions } from "./mcp-sessions";
@@ -246,6 +253,21 @@ export interface McpReadDesk {
   highlightsReview?(runId: string): unknown;
   /** The connection label and model one Highlights model call will use, when the app can resolve them. */
   highlightsModelTarget?(feature: "selection" | "titling"): unknown;
+  /** Each judgment step's brain right now: none, a model, or the user's agent. */
+  highlightsBrains?(): unknown;
+  /** The steps one run is parked on for the agent (#539), or null when it waits on none. */
+  highlightsAwaiting?(runId: string): unknown;
+  /** Every run parked for the agent: its id, its source name, and the steps it waits on. No path. */
+  highlightsPending?(): unknown;
+  /**
+   * An agent's submission for a step the run is parked on, through the
+   * service's agent door: the same validator and the same landing as a
+   * model's reply. `label` is the submitting token's label, the one identity
+   * the app can give the agent, and the service stamps it as the author.
+   */
+  submitHighlightsProposal?(runId: string, step: "selection" | "titling", content: unknown, label: string): Promise<unknown>;
+  /** An agent's replacement of work it landed for a step itself, through the same door. */
+  reviseHighlightsProposal?(runId: string, step: "selection" | "titling", content: unknown, label: string): Promise<unknown>;
   /** The same entries the window's highlights IPC calls reach. */
   startHighlightRun?(sourcePath: string): Promise<unknown>;
   cancelHighlightRun?(runId: string): Promise<unknown>;
@@ -482,8 +504,10 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   highlights_thumbnail_generate: "Generate the two thumbnail options from the two title lines. No logo path is accepted; the app renders without a logo when none was chosen. Confirmed in the app unless this token opts out.",
   highlights_thumbnail_choose: "Persist one of the two generated thumbnail options. Confirmed in the app unless this token opts out.",
   highlights_selection_save: "Replace a highlights run's ordered picks by candidate id. Unknown ids refuse before the dialog and at dispatch. Confirmed in the app unless this token opts out.",
-  highlights_propose_selection: "Ask the Highlights selection model to draft the starting picks from the shortlist. This spends the person's model money on the saved connection. Confirmed in the app unless this token opts out.",
-  highlights_titles_draft: "Ask the Highlights titling model to draft titles and thumbnail lines from the current picks. This spends the person's model money on the saved connection. Confirmed in the app unless this token opts out.",
+  highlights_propose_selection: "Run the selection step of a highlights run. With a model as that step's brain, the model drafts the starting picks from the shortlist and this spends the person's model money. With the person's agent as the brain, the run parks and waits for the agent to submit through highlights_proposal_submit instead; no model is called. With none, the call refuses.",
+  highlights_titles_draft: "Run the titling step of a highlights run. With a model as that step's brain, the model drafts titles and thumbnail lines from the current picks and this spends the person's model money. With the person's agent as the brain, the run parks and waits for the agent to submit instead; with none, the call refuses.",
+  highlights_proposal_submit: "Submit picks or titles for a highlights run as the person's agent, for a step the run is parked waiting on. Pick moments by candidate id in play order; give titles and thumbnail lines as text, which is scrubbed and cut to the lengths the reel keeps. The same validation as a model draft applies, the proposal records the agent as its author, and the person still reviews and approves it in the app. Confirmed in the app unless this token opts out.",
+  highlights_proposal_revise: "Replace the picks or titles this agent submitted for a highlights run, while the review is still a draft and that step is still set to the agent. The same validation applies. It refuses over a model's draft or a reassigned step. Confirmed in the app unless this token opts out.",
   settings_set: "Change one allowlisted app setting. The value goes through the app's own settings save, so its validation and normalization are the app's. A file path is never accepted.",
   blocked_terms_set: "Replace the shared blocked-word list. Each word goes through the store's own parser and the list is capped at its bounds; Bot, Speech, and Ask project from the one list.",
 };
@@ -771,7 +795,12 @@ function buildServer(desk: McpReadDesk, version: string, board: AskBoard, grants
       resource.uri,
       { mimeType: "application/json" },
       async (uri) => {
-        const value = await readTool(desk, resource.tool);
+        // `highlights_pending` has no tool behind it: it is the parked-run
+        // list the agent polls, read straight from the desk. Reading it
+        // changes nothing, the way every other resource read does.
+        const value = resource.tool === "highlights_pending"
+          ? redactHighlightsPending(await must(desk.highlightsPending, "Highlights is still starting.")())
+          : await readTool(desk, resource.tool);
         return {
           contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(value) }],
         };
@@ -879,10 +908,8 @@ function sourceIdForPath(sourcePath: string): string {
   return shortHash(sourcePath);
 }
 
-/** A candidate's id: stable for one run and one range, derived in the main process. */
-export function candidateIdFor(runId: string, candidate: Pick<ShortlistCandidate, "startSec" | "endSec">): string {
-  return shortHash(`${runId}\n${candidate.startSec}\n${candidate.endSec}`);
-}
+// The derivation itself lives beside the Highlights engine, which resolves agent submissions to candidates with it. It is re-exported here for the callers that already imported it from this module.
+export { candidateIdFor } from "./highlights/candidate-id";
 
 /** The source listing with each path replaced by its id, before the shared redactor rebuilds it. */
 function sourceRowsFor(input: unknown): unknown {
@@ -958,8 +985,14 @@ async function readHighlightsTool(desk: McpReadDesk, name: ReadToolName, args: u
       return redactHighlightsProposal(await must(desk.highlightsProposal, "Highlights is still starting.")(runId));
     case "highlights_review_read":
       return redactHighlightsReview(await must(desk.highlightsReview, "Highlights is still starting.")(runId));
-    case "highlights_settings_read":
-      return redactHighlightsSettings(await must(desk.highlightsSettings, "Highlights is still starting.")());
+    case "highlights_settings_read": {
+      // The saved block carries the model links; each step's brain comes from
+      // the desk, which settles the default for a step never set. The
+      // redactor rebuilds the whole view from the two.
+      const saved = jsonObject(await must(desk.highlightsSettings, "Highlights is still starting.")()) ?? {};
+      const brains = await readHighlightBrains(desk);
+      return redactHighlightsSettings({ ...saved, selectionBrain: brains.selection, titlingBrain: brains.titling });
+    }
     default:
       throw new Error("That tool takes arguments.");
   }
@@ -1756,6 +1789,105 @@ function modelTargetOf(input: unknown): { connectionLabel: string; model: string
   return connectionLabel || model ? { connectionLabel, model } : undefined;
 }
 
+type HighlightBrains = Record<HighlightsAgentStep, HighlightsBrain>;
+
+/**
+ * Each judgment step's brain, as the desk reports it. A value that is not one
+ * of the three reads as a model, the only brain a step had before agent mode,
+ * so a desk that cannot say never makes a call look safer than it is: the
+ * service decides for real when the call lands.
+ */
+async function readHighlightBrains(desk: McpReadDesk): Promise<HighlightBrains> {
+  const row = jsonObject(await must(desk.highlightsBrains, "Highlights is still starting.")()) ?? {};
+  return { selection: brainOf(row.selection), titling: brainOf(row.titling) };
+}
+
+function brainOf(value: unknown): HighlightsBrain {
+  return value === "none" || value === "agent" ? value : "model";
+}
+
+/** The steps one run is parked on for the agent, rebuilt. Empty when it waits on none. */
+async function readHighlightAwaiting(desk: McpReadDesk, runId: string): Promise<McpHighlightsAwaiting[]> {
+  return redactHighlightsAwaiting(await must(desk.highlightsAwaiting, "Highlights is still starting.")(runId)) ?? [];
+}
+
+/** Whether the step's half of the run's landed proposal was written by an agent submission. */
+async function landedByAgent(desk: McpReadDesk, runId: string, step: HighlightsAgentStep): Promise<boolean> {
+  const proposal = jsonObject(await must(desk.highlightsProposal, "Highlights is still starting.")(runId));
+  return jsonObject(proposal?.[step])?.agent === true;
+}
+
+/**
+ * The agent door's state checks, for a submission or a revision. Each refuses
+ * before the dialog and again at dispatch, reading the state fresh both times:
+ *   the run exists and its review is still `draft`
+ *   the step's brain is the agent (a reassigned step refuses)
+ *   a submission: the run is parked waiting on the agent for that step
+ *   a revision: the step's landed proposal is the agent's own
+ *   selection: every candidate id is in the run
+ *   titling: the run has at least one pick
+ * The service runs the same checks when the call lands; these keep a call
+ * that cannot land from ever showing a dialog.
+ */
+async function highlightsAgentPreflight(desk: McpReadDesk, call: AgentProposalCall): Promise<string | null> {
+  const step = call.step;
+  const verb = call.tool === "highlights_proposal_revise" ? "revise" : "submit to";
+  const prepared = await readHighlightReview(desk, call.runId);
+  if (!prepared.ok) return prepared.message;
+  if (prepared.review.state !== "draft") return highlightsAgentRefusal("review-started", step);
+  const brains = await readHighlightBrains(desk);
+  if (brains[step] !== "agent") return highlightsAgentRefusal("not-agent-brain", step, verb);
+  if (call.tool === "highlights_proposal_submit") {
+    const waiting = await readHighlightAwaiting(desk, call.runId);
+    if (!waiting.some((row) => row.step === step)) return highlightsAgentRefusal("not-waiting", step);
+  } else if (!(await landedByAgent(desk, call.runId, step))) {
+    return highlightsAgentRefusal("not-agent-authored", step);
+  }
+  if (step === "selection") {
+    const table = await readHighlightCandidates(desk, call.runId);
+    if (!table.ok) return table.message;
+    return call.candidateIds.every((id) => table.rows.some((row) => row.id === id))
+      ? null
+      : "One of those picks is not a candidate in this run.";
+  }
+  return (await readHighlightPicks(desk, call.runId)).length > 0 ? null : "Pick the moments to cut before drafting titles.";
+}
+
+/**
+ * The audit's proposal row for one step (#539): who authored the step's
+ * landed proposal and what it held, read through the same redaction as the
+ * proposal read. null when the desk no longer has the run.
+ */
+async function highlightsProposalAudit(desk: McpReadDesk, runId: string, step: HighlightsAgentStep): Promise<McpHighlightsProposalAudit | null> {
+  try {
+    const raw = jsonObject(await must(desk.highlightsProposal, "Highlights is still starting.")(runId));
+    const view = redactHighlightsProposal(raw);
+    const authorOf = (half: { agent: boolean; connectionLabel: string; model: string } | null): McpHighlightsProposalAuthor | null =>
+      half ? { kind: half.agent ? "agent" : "model", connectionLabel: half.connectionLabel, model: half.model } : null;
+    if (step === "titling") {
+      const titling = view.titling;
+      return {
+        runId,
+        step,
+        author: authorOf(titling),
+        pickIds: null,
+        lines: titling ? { titles: titling.titles, reelThumbnailLines: titling.reelThumbnailLines, vodThumbnailLines: titling.vodThumbnailLines } : null,
+      };
+    }
+    const picks: HighlightPick[] = [];
+    for (const item of arrayOfLocal(jsonObject(jsonObject(raw?.selection))?.picks)) {
+      const pick = jsonObject(item);
+      const startSec = typeof pick?.startSec === "number" ? pick.startSec : NaN;
+      const endSec = typeof pick?.endSec === "number" ? pick.endSec : NaN;
+      if (Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec) picks.push({ startSec, endSec });
+    }
+    const table = await readHighlightCandidates(desk, runId);
+    return { runId, step, author: authorOf(view.selection), pickIds: table.ok ? pickIdsFor(picks, table.rows) : null, lines: null };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The highlights state machine, checked before the dialog and again at
  * dispatch. Each action names what it accepts:
@@ -1768,7 +1900,11 @@ function modelTargetOf(input: unknown): { connectionLabel: string; model: string
  *   review_reject   review in-review or approved
  *   review_render   review approved (the D4 gate)
  *   selection_save  review draft, every candidate id in the run
- *   propose/titles  review draft, with a shortlist / at least one pick
+ *   propose/titles  review draft, with a shortlist / at least one pick; a
+ *                   step set to none refuses, and one set to the agent parks
+ *   submit/revise   review draft, the step's brain still the agent, and the
+ *                   run parked for that step (submit) or the step's landed
+ *                   proposal the agent's own (revise); see highlightsAgentPreflight
  *   thumbnail_*     any review state, with picks / the named option present
  */
 async function highlightsPreflight(desk: McpReadDesk, call: McpCall): Promise<string | null> {
@@ -1831,14 +1967,19 @@ async function highlightsPreflight(desk: McpReadDesk, call: McpCall): Promise<st
       if (prepared.review.state !== "draft") return "The picks can only be changed before the review starts.";
       const table = await readHighlightCandidates(desk, call.runId);
       if (!table.ok) return table.message;
-      return table.rows.length > 0 ? null : "This run has no shortlist to choose from.";
+      if (table.rows.length === 0) return "This run has no shortlist to choose from.";
+      return (await readHighlightBrains(desk)).selection === "none" ? highlightsAgentRefusal("none-brain", "selection") : null;
     }
     case "highlights_titles_draft": {
       const prepared = await readHighlightReview(desk, call.runId);
       if (!prepared.ok) return prepared.message;
       if (prepared.review.state !== "draft") return "The picks and titles can only be changed before the review starts.";
-      return (await readHighlightPicks(desk, call.runId)).length > 0 ? null : "Pick the moments to cut before drafting titles.";
+      if ((await readHighlightPicks(desk, call.runId)).length === 0) return "Pick the moments to cut before drafting titles.";
+      return (await readHighlightBrains(desk)).titling === "none" ? highlightsAgentRefusal("none-brain", "titling") : null;
     }
+    case "highlights_proposal_submit":
+    case "highlights_proposal_revise":
+      return highlightsAgentPreflight(desk, call);
     case "highlights_thumbnail_generate": {
       const prepared = await readHighlightReview(desk, call.runId);
       if (!prepared.ok) return prepared.message;
@@ -2276,9 +2417,18 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
       }
       case "highlights_propose_selection":
       case "highlights_titles_draft": {
-        const target = modelTargetOf(await must(desk.highlightsModelTarget, "Highlights is still starting.")(call.tool === "highlights_propose_selection" ? "selection" : "titling"));
+        const step = call.tool === "highlights_propose_selection" ? "selection" : "titling";
+        const target = modelTargetOf(await must(desk.highlightsModelTarget, "Highlights is still starting.")(step));
         const prepared = await readHighlightRun(desk, call.runId);
-        return { ...(prepared.ok ? { name: prepared.run.sourceName } : {}), ...(target ? { modelTarget: target } : {}) };
+        // The step's brain decides which sentence is true: a model call spends
+        // money, a park for the agent spends nothing.
+        const brain = (await readHighlightBrains(desk))[step];
+        return { ...(prepared.ok ? { name: prepared.run.sourceName } : {}), ...(target ? { modelTarget: target } : {}), brain };
+      }
+      case "highlights_proposal_submit":
+      case "highlights_proposal_revise": {
+        const prepared = await readHighlightRun(desk, call.runId);
+        return prepared.ok ? { name: prepared.run.sourceName } : {};
       }
       default:
         return {};
@@ -2418,6 +2568,9 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
       case "highlights_titles_draft":
         // A titling draft leaves the selection and the review untouched.
         return undefined;
+      case "highlights_proposal_submit":
+      case "highlights_proposal_revise":
+        return await highlightsProposalAudit(desk, call.runId, call.step);
       default:
         return undefined;
     }
@@ -3275,6 +3428,9 @@ async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown):
     case "highlights_titles_draft":
       // A titling draft leaves the selection and the review untouched.
       return undefined;
+    case "highlights_proposal_submit":
+    case "highlights_proposal_revise":
+      return await highlightsProposalAudit(desk, call.runId, call.step);
     default:
       return undefined;
   }
@@ -3687,6 +3843,16 @@ async function dispatch(
       return must(desk.proposeHighlightsSelection, "Highlights is still starting.")(call.runId);
     case "highlights_titles_draft":
       return must(desk.draftHighlightsTitles, "Highlights is still starting.")(call.runId);
+    case "highlights_proposal_submit":
+    case "highlights_proposal_revise": {
+      // The author is whoever is calling. The token's label is the one identity
+      // the app can honestly give the agent, and the service stamps it on the
+      // proposal; nothing the agent sent says who authored the work. The content
+      // is the planned call's own, already shaped and bounded by the planner.
+      const entry = call.tool === "highlights_proposal_submit" ? desk.submitHighlightsProposal : desk.reviseHighlightsProposal;
+      const label = namedAssistant(requestContext.getStore()?.token.label ?? "");
+      return must(entry, "Highlights is still starting.")(call.runId, call.step, agentProposalContent(call), label);
+    }
     default:
       throw new Error("That tool is not available.");
   }
@@ -3855,7 +4021,14 @@ function publicResult(call: McpCall, value: unknown): unknown {
   if (call.tool === "highlights_selection_save") {
     return { ok: true, selection: redactHighlightsSelection({ ...jsonObject(value), runId: call.runId }) };
   }
-  if (call.tool === "highlights_propose_selection") {
+  if (call.tool === "highlights_propose_selection" || call.tool === "highlights_titles_draft") {
+    // With the agent as the step's brain the call parked the run and nothing
+    // landed, so the result says that and carries no selection or proposal.
+    const parked = parkedOf(value);
+    if (parked) return { ok: true, parked };
+    if (call.tool === "highlights_titles_draft") {
+      return { ok: true, proposal: redactHighlightsProposal(value) };
+    }
     const row = jsonObject(value) ?? {};
     return {
       ok: true,
@@ -3863,10 +4036,33 @@ function publicResult(call: McpCall, value: unknown): unknown {
       proposal: redactHighlightsProposal(row.proposal),
     };
   }
-  if (call.tool === "highlights_titles_draft") {
-    return { ok: true, proposal: redactHighlightsProposal(value) };
+  if (call.tool === "highlights_proposal_submit" || call.tool === "highlights_proposal_revise") {
+    // A selection lands in both files, like the model's proposal; titles land in the proposal alone, like the model's draft.
+    if (call.step === "titling") return { ok: true, proposal: redactHighlightsProposal(value) };
+    const row = jsonObject(value) ?? {};
+    return {
+      ok: true,
+      selection: redactHighlightsSelection({ ...jsonObject(row.selection), runId: call.runId }),
+      proposal: redactHighlightsProposal(row.proposal),
+    };
   }
   return { ok: true };
+}
+
+/** One agent call, as the two proposal tools planned it. */
+type AgentProposalCall = Extract<McpCall, { tool: "highlights_proposal_submit" | "highlights_proposal_revise" }>;
+
+/** The park a step's run returned, in the shape a read shows a park in, or undefined when the call landed a proposal instead. */
+function parkedOf(value: unknown): McpHighlightsAwaiting | undefined {
+  const row = jsonObject(jsonObject(value)?.parked);
+  if (!row || !HIGHLIGHTS_AGENT_STEPS.includes(row.step as HighlightsAgentStep)) return undefined;
+  return { step: row.step as HighlightsAgentStep, since: wholeNumber(row.since) };
+}
+
+/** The agent's content in the shape the service's agent door reads for that step. */
+function agentProposalContent(call: AgentProposalCall): Record<string, unknown> {
+  if (call.step === "selection") return { candidateIds: call.candidateIds };
+  return { titles: call.titles, reelThumbnailLines: call.reelThumbnailLines, vodThumbnailLines: call.vodThumbnailLines };
 }
 
 /** A whole, non-negative number from a desk result. Anything else reads as 0. */

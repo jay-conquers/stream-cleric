@@ -118,6 +118,8 @@ const VALID_RAW: Record<string, string> = {
   highlights_selection_save: `{"runId":"run-1","candidateIds":["0123456789abcdef"]}`,
   highlights_propose_selection: `{"runId":"run-1"}`,
   highlights_titles_draft: `{"runId":"run-1"}`,
+  highlights_proposal_submit: `{"runId":"run-1","step":"selection","candidateIds":["0123456789abcdef"]}`,
+  highlights_proposal_revise: `{"runId":"run-1","step":"titling","titles":["The run"],"reelThumbnailLines":["Best"],"vodThumbnailLines":["Moments"]}`,
 };
 
 /** The single id-like field per tool that takes one. moderate_timeout shares messageId and is looped with its seconds. */
@@ -168,6 +170,8 @@ const ID_FIELD: Record<string, string> = {
   highlights_selection_save: "runId",
   highlights_propose_selection: "runId",
   highlights_titles_draft: "runId",
+  highlights_proposal_submit: "runId",
+  highlights_proposal_revise: "runId",
 };
 
 function plan(tool: string, raw: string): ReturnType<typeof planMcpCall> {
@@ -223,6 +227,8 @@ describe("mcp fuzz enumeration sanity", () => {
       "event_alerts_save",
       "event_alerts_test",
       "highlights_marker",
+      "highlights_proposal_revise",
+      "highlights_proposal_submit",
       "highlights_propose_selection",
       "highlights_review_approve",
       "highlights_review_reject",

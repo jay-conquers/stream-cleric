@@ -1,19 +1,28 @@
 /**
- * Model proposals for a highlights run.
+ * Model and agent proposals for a highlights run.
  *
  * A proposal is a starting selection and a set of title drafts. It is written
  * to `<runDir>/proposal.json` beside the selection and review files, but it
  * never carries a key or an endpoint: a connection label and a model name are
  * enough to say where a draft came from.
  *
+ * Two front doors write one proposal: the model door (a model reply) and the
+ * agent door (#539, the user's agent submitting over MCP). Both hand their
+ * picks and lines to the same validators in this file — `validateSelectionPicks`
+ * and `validateTitlingLines` — and neither door keeps a rule of its own. A door
+ * only shapes its own input: the model door reads a reply's JSON into pick
+ * rows and line lists, and the agent door resolves candidate ids and reads
+ * submitted lists. What lands is what a validator accepted, whoever authored it.
+ *
  * The parsing rules are deliberately split: the persisted file is strict (a
  * malformed file reads as absent), while a model reply is parsed tolerantly
  * (code fences are stripped, invalid picks are dropped). Nothing here writes
- * or labels a pick the model did not actually return.
+ * or labels a pick the author did not actually return.
  */
 
 import { MAX_CLIP_SEC, MIN_CLIP_SEC, type ShortlistCandidate, type ShortlistSegment } from "./highlights-shortlist";
 import type { HighlightsSelection } from "./highlights-selection";
+import type { HighlightsAgentStep } from "./highlights";
 
 export const HIGHLIGHTS_PROPOSAL_VERSION = 1;
 export const HIGHLIGHTS_PROPOSAL_FILE = "proposal.json";
@@ -28,8 +37,32 @@ export const TITLING_EXCERPT_MAX = 900;
 export const MAX_TITLE_OPTIONS = 3;
 /** The most picks kept from one selection reply. A reel is a handful. */
 export const MAX_PROPOSED_PICKS = 10;
+/** The longest title or thumbnail line the artifact keeps. A longer line is cut to this length. */
+export const TITLE_LINE_MAX = 120;
 /** The timeout for one model call. Generous because titles can be long. */
 export const HIGHLIGHTS_LLM_TIMEOUT_MS = 180_000;
+
+/**
+ * What the `model` field says on a half of the proposal an agent authored.
+ * The app cannot honestly name the model behind an agent's token, so it
+ * names none; the token's label sits in `connectionLabel`, where a model's
+ * connection label sits.
+ */
+export const HIGHLIGHTS_AGENT_MODEL = "agent";
+
+/**
+ * Who authored one step's proposal. A model call names its connection label
+ * and model; an agent submission names only the label of the token that
+ * submitted, which is the one identity the app can honestly give it.
+ */
+export type ProposalAuthor =
+  | { kind: "model"; connectionLabel: string; model: string }
+  | { kind: "agent"; label: string };
+
+/** The author of an agent submission: its token's label, kept to the length a connection label keeps. */
+export function agentAuthor(label: string): ProposalAuthor {
+  return { kind: "agent", label: label.trim().slice(0, 80) };
+}
 
 export interface ProposedPick {
   startSec: number;
@@ -38,20 +71,44 @@ export interface ProposedPick {
 }
 
 export interface SelectionProposal {
-  /** The Ask command label the proposal came from. Never an endpoint or key. */
+  /** The Ask command label the proposal came from. Never an endpoint or key. For an agent, the submitting token's label. */
   connectionLabel: string;
+  /** The model that proposed. For an agent, `HIGHLIGHTS_AGENT_MODEL`. */
   model: string;
   createdAt: number;
   picks: ProposedPick[];
+  /** Present on exactly the halves an agent submission wrote. */
+  agent?: true;
 }
 
 export interface TitlingProposal {
+  /** The Ask command label the proposal came from. Never an endpoint or key. For an agent, the submitting token's label. */
   connectionLabel: string;
+  /** The model that drafted. For an agent, `HIGHLIGHTS_AGENT_MODEL`. */
   model: string;
   createdAt: number;
   titles: string[];
   reelThumbnailLines: string[];
   vodThumbnailLines: string[];
+  /** Present on exactly the halves an agent submission wrote. */
+  agent?: true;
+}
+
+/**
+ * True only for a step's half of the proposal that an agent submission wrote.
+ * This is the one test of agent authorship. The `model` field's marker alone
+ * would not do: a person can name a model "agent", and a proposal that reads
+ * as agent-authored when a model wrote it would let the agent revise the
+ * model's work.
+ */
+export function isAgentProposal(half: { agent?: true } | null | undefined): boolean {
+  return half?.agent === true;
+}
+
+/** The author fields both halves of the proposal record, in the shape the file has always kept. */
+export function proposalStamp(author: ProposalAuthor): { connectionLabel: string; model: string; agent?: true } {
+  if (author.kind === "agent") return { connectionLabel: author.label, model: HIGHLIGHTS_AGENT_MODEL, agent: true };
+  return { connectionLabel: author.connectionLabel, model: author.model };
 }
 
 /** The persisted `<runDir>/proposal.json`. */
@@ -70,6 +127,20 @@ export interface ProposeSelectionResult {
   selection: HighlightsSelection;
   proposal: HighlightsProposal;
 }
+
+/**
+ * A step parked for the user's agent (#539): the step's brain is the agent,
+ * so running it landed nothing and the run now waits for the agent's
+ * submission. `since` is when the run started waiting.
+ */
+export interface HighlightsParked {
+  parked: { step: HighlightsAgentStep; since: number };
+}
+
+/** What running the selection step returns: the model's proposal, or the park when the agent's turn it is. */
+export type ProposeSelectionOutcome = ProposeSelectionResult | HighlightsParked;
+/** What running the titling step returns: the model's draft, or the park when the agent's turn it is. */
+export type DraftTitlesOutcome = HighlightsProposal | HighlightsParked;
 
 /** Parse a persisted proposal. A malformed file reads as absent, never as a crash. */
 export function parseProposal(value: unknown): HighlightsProposal | null {
@@ -101,6 +172,7 @@ function parseSelectionProposal(value: unknown): SelectionProposal | null {
     model: row.model,
     createdAt: row.createdAt,
     picks,
+    ...(row.agent === true ? { agent: true as const } : {}),
   };
 }
 
@@ -121,7 +193,15 @@ function parseTitlingProposal(value: unknown): TitlingProposal | null {
   const reelThumbnailLines = stringList(row.reelThumbnailLines);
   const vodThumbnailLines = stringList(row.vodThumbnailLines);
   if (!titles || !reelThumbnailLines || !vodThumbnailLines) return null;
-  return { connectionLabel: row.connectionLabel, model: row.model, createdAt: row.createdAt, titles, reelThumbnailLines, vodThumbnailLines };
+  return {
+    connectionLabel: row.connectionLabel,
+    model: row.model,
+    createdAt: row.createdAt,
+    titles,
+    reelThumbnailLines,
+    vodThumbnailLines,
+    ...(row.agent === true ? { agent: true as const } : {}),
+  };
 }
 
 function stringList(value: unknown): string[] | null {
@@ -158,59 +238,187 @@ export function completionText(value: unknown): string {
 }
 
 /**
- * Parse the model's selection reply. Tolerant about the envelope, strict about
- * the picks: an unknown index, a non-finite time, an end at or before the
- * start, a clip outside the shortlist's 10–90 s bounds, or a range outside the
- * candidate's window plus the pad is dropped. A candidate is never proposed
- * twice.
+ * One proposed pick as a front door has shaped it, before the shared
+ * validator judges it. The door judges nothing: it only fills the four
+ * fields, using the sentinels below when its input had none.
  */
-export function parseSelectionReply(text: string, candidates: readonly ShortlistCandidate[], padSec = SELECTION_PAD_SEC): ProposedPick[] {
-  const root = parseJson(text);
-  const rows = Array.isArray(root)
-    ? root
-    : root && typeof root === "object" && Array.isArray((root as Record<string, unknown>).picks)
-      ? ((root as Record<string, unknown>).picks as unknown[])
-      : null;
-  if (!rows) return [];
-  const seen = new Set<number>();
-  const picks: ProposedPick[] = [];
-  for (const item of rows) {
-    if (picks.length >= MAX_PROPOSED_PICKS) break;
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const row = item as Record<string, unknown>;
-    const index = candidateIndex(row);
-    if (index === null || !Number.isInteger(index) || index < 0 || index >= candidates.length || seen.has(index)) continue;
-    const candidate = candidates[index];
-    if (!candidate) continue;
-    const startSec = numberField(row, "startSec", "start");
-    const endSec = numberField(row, "endSec", "end");
-    if (startSec === null || endSec === null) continue;
-    if (endSec <= startSec) continue;
-    const length = endSec - startSec;
-    if (length < MIN_CLIP_SEC || length > MAX_CLIP_SEC) continue;
-    if (startSec < candidate.startSec - padSec || endSec > candidate.endSec + padSec) continue;
-    seen.add(index);
-    picks.push({ startSec: round(startSec), endSec: round(endSec), reason: cleanReason(row.reason) });
-  }
-  return picks;
+export interface SelectionPickInput {
+  /** The shortlist candidate the pick names, by its position in the shortlist. -1 when the door found no index. */
+  candidateIndex: number;
+  /** Seconds from the start of the recording. NaN when the door found no number. */
+  startSec: number;
+  endSec: number;
+  /** One short line in plain language. Empty when the author gave none. */
+  reason: string;
+}
+
+/** Why the shared validator refused one proposed pick. */
+export type SelectionPickFault =
+  /** No candidate sits at that position in the shortlist. */
+  | "unknown-candidate"
+  /** A pick already accepted names that candidate. A candidate is never proposed twice. */
+  | "duplicate-candidate"
+  /** No usable start or end, an end at or before the start, or a range outside the candidate's window plus the pad. */
+  | "range"
+  /** Shorter than the minimum or longer than the maximum clip length. */
+  | "length"
+  /** A valid pick past the pick limit. Only the first `MAX_PROPOSED_PICKS` valid picks are kept. */
+  | "too-many-picks";
+
+export interface SelectionPickIssue {
+  /** Where the refused pick sat in the submitted order. */
+  at: number;
+  fault: SelectionPickFault;
+}
+
+export interface SelectionValidation {
+  /** The picks that passed, in submitted order: at most `MAX_PROPOSED_PICKS`. */
+  picks: ProposedPick[];
+  /** Every pick that did not pass, in submitted order. */
+  issues: SelectionPickIssue[];
 }
 
 /**
- * Parse the model's titling reply. The three lists are trimmed, de-duplicated,
- * and capped at three each; a thumbnail line that repeats a title verbatim is
- * dropped so the no-repeat rule is not left only to the prompt. A reply with
- * no title at all is unusable.
+ * The selection validator. One function judges every proposed pick for both
+ * front doors, so the same proposal gets the same verdict whoever submits it.
+ *
+ * A pick passes when it names a shortlist candidate no earlier pick named,
+ * has a usable start and end inside the candidate's window plus the pad, and
+ * is at least the minimum and at most the maximum clip length. At most
+ * `MAX_PROPOSED_PICKS` pass. Each pick the author gave is either kept or
+ * named in `issues`; nothing is dropped silently and nothing is rewritten.
+ *
+ * What each door does with `issues` is the door's one policy, and it is never
+ * a second rule: the model door keeps the picks that passed (a model reply
+ * is a one-shot and a bad row in it says nothing about the good ones), and
+ * the agent door refuses the whole submission when there is any issue, so an
+ * agent's deliberate choices are never quietly cut down. Neither door can
+ * land a pick that is not in `picks`.
  */
+export function validateSelectionPicks(
+  input: readonly SelectionPickInput[],
+  candidates: readonly ShortlistCandidate[],
+  padSec = SELECTION_PAD_SEC,
+): SelectionValidation {
+  const picks: ProposedPick[] = [];
+  const issues: SelectionPickIssue[] = [];
+  const seen = new Set<number>();
+  for (let at = 0; at < input.length; at += 1) {
+    const proposed = input[at];
+    if (!proposed) continue;
+    const index = proposed.candidateIndex;
+    const candidate = Number.isInteger(index) ? candidates[index] : undefined;
+    if (!candidate) {
+      issues.push({ at, fault: "unknown-candidate" });
+      continue;
+    }
+    if (seen.has(index)) {
+      issues.push({ at, fault: "duplicate-candidate" });
+      continue;
+    }
+    const startSec = proposed.startSec;
+    const endSec = proposed.endSec;
+    if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) {
+      issues.push({ at, fault: "range" });
+      continue;
+    }
+    if (startSec < candidate.startSec - padSec || endSec > candidate.endSec + padSec) {
+      issues.push({ at, fault: "range" });
+      continue;
+    }
+    const length = endSec - startSec;
+    if (length < MIN_CLIP_SEC || length > MAX_CLIP_SEC) {
+      issues.push({ at, fault: "length" });
+      continue;
+    }
+    if (picks.length >= MAX_PROPOSED_PICKS) {
+      issues.push({ at, fault: "too-many-picks" });
+      continue;
+    }
+    seen.add(index);
+    picks.push({ startSec: round(startSec), endSec: round(endSec), reason: cleanReason(proposed.reason) });
+  }
+  return { picks, issues };
+}
+
+/**
+ * Parse the model's selection reply. Tolerant about the envelope and about
+ * the reply as a whole, which is the model door's policy: a row the shared
+ * validator refuses is dropped and the reply's other picks stand. A reply
+ * that is not JSON, or that holds no list, proposes nothing.
+ */
+export function parseSelectionReply(text: string, candidates: readonly ShortlistCandidate[], padSec = SELECTION_PAD_SEC): ProposedPick[] {
+  const rows = selectionReplyRows(text);
+  if (!rows) return [];
+  return validateSelectionPicks(rows.flatMap(selectionPickInput), candidates, padSec).picks;
+}
+
+/** The pick rows a model reply holds: a bare array, or the `picks` list of one object. null when it holds neither. */
+function selectionReplyRows(text: string): unknown[] | null {
+  const root = parseJson(text);
+  if (Array.isArray(root)) return root;
+  if (root && typeof root === "object" && Array.isArray((root as Record<string, unknown>).picks)) {
+    return (root as Record<string, unknown>).picks as unknown[];
+  }
+  return null;
+}
+
+/** The model door's whole part in validation: one reply row becomes one pick input, or nothing when the row is not an object. */
+function selectionPickInput(item: unknown): SelectionPickInput[] {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return [];
+  const row = item as Record<string, unknown>;
+  const index = candidateIndex(row);
+  return [{
+    candidateIndex: index ?? -1,
+    startSec: numberField(row, "startSec", "start") ?? NaN,
+    endSec: numberField(row, "endSec", "end") ?? NaN,
+    reason: typeof row.reason === "string" ? row.reason : "",
+  }];
+}
+
+/** The three line lists as a front door has shaped them. */
+export interface TitlingLinesInput {
+  titles: readonly string[];
+  reelThumbnailLines: readonly string[];
+  vodThumbnailLines: readonly string[];
+}
+
+/**
+ * The titling validator. One function judges every title and thumbnail line
+ * for both front doors, and it caps rather than refuses: each list is
+ * trimmed, emptied of repeats, and kept to `MAX_TITLE_OPTIONS` lines, each cut
+ * to `TITLE_LINE_MAX`; a thumbnail line that repeats a title is dropped so
+ * the no-repeat rule is not left only to the prompt. The one thing it
+ * refuses is a submission with no title at all, which is the one reply the
+ * artifact has never held. It returns the lines to keep, or null when there
+ * is no title.
+ */
+export function validateTitlingLines(input: TitlingLinesInput): Omit<TitlingProposal, "connectionLabel" | "model" | "createdAt"> | null {
+  const titles = cleanList(input.titles);
+  if (titles.length === 0) return null;
+  const foldedTitles = new Set(titles.map(foldLine));
+  return {
+    titles,
+    reelThumbnailLines: cleanList(input.reelThumbnailLines).filter((line) => !foldedTitles.has(foldLine(line))),
+    vodThumbnailLines: cleanList(input.vodThumbnailLines).filter((line) => !foldedTitles.has(foldLine(line))),
+  };
+}
+
+/** Parse the model's titling reply. The lists default to empty when the reply leaves one out. */
 export function parseTitlingReply(text: string): Omit<TitlingProposal, "connectionLabel" | "model" | "createdAt"> | null {
   const root = parseJson(text);
   if (!root || typeof root !== "object" || Array.isArray(root)) return null;
   const row = root as Record<string, unknown>;
-  const titles = cleanList(row.titles);
-  if (titles.length === 0) return null;
-  const foldedTitles = new Set(titles.map(foldLine));
-  const reelThumbnailLines = cleanList(row.reelThumbnailLines ?? row.reelThumbnailLine).filter((line) => !foldedTitles.has(foldLine(line)));
-  const vodThumbnailLines = cleanList(row.vodThumbnailLines ?? row.vodThumbnailLine).filter((line) => !foldedTitles.has(foldLine(line)));
-  return { titles, reelThumbnailLines, vodThumbnailLines };
+  return validateTitlingLines({
+    titles: stringItems(row.titles),
+    reelThumbnailLines: stringItems(row.reelThumbnailLines ?? row.reelThumbnailLine),
+    vodThumbnailLines: stringItems(row.vodThumbnailLines ?? row.vodThumbnailLine),
+  });
+}
+
+/** The strings in a reply's list. Anything else in it is left out. */
+function stringItems(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
 export interface SelectionPrompt {
@@ -341,6 +549,7 @@ function cleanReason(value: unknown): string {
   return value.replace(/\s+/g, " ").trim().slice(0, 200);
 }
 
+/** One line list after the shared rules: each line trimmed, repeats dropped, at most `MAX_TITLE_OPTIONS`, each cut to `TITLE_LINE_MAX`. */
 function cleanList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -352,7 +561,7 @@ function cleanList(value: unknown): string[] {
     const key = foldLine(text);
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push(text.slice(0, 120));
+    out.push(text.slice(0, TITLE_LINE_MAX));
     if (out.length >= MAX_TITLE_OPTIONS) break;
   }
   return out;

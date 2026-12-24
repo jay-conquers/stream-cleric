@@ -1,8 +1,9 @@
 /**
- * `proposal.json` storage. The file holds model drafts only: a starting
- * selection and a set of title/thumbnail options. It is written with the
- * durable-write pattern and a bad file reads as "no proposal" rather than
- * breaking the run page.
+ * `proposal.json` storage. The file holds drafts only: a starting selection
+ * and a set of title/thumbnail options, each with who authored it (a model
+ * call, or the user's agent, #539). It is written with the durable-write
+ * pattern and a bad file reads as "no proposal" rather than breaking the run
+ * page.
  */
 
 import fs from "node:fs";
@@ -32,6 +33,7 @@ export function readProposal(runDir: string): HighlightsProposal {
   }
 }
 
+/** Replace the selection half. The other half, when there is one, is kept as it was. */
 export async function writeSelectionProposal(
   runDir: string,
   input: Omit<SelectionProposal, "createdAt">,
@@ -40,6 +42,7 @@ export async function writeSelectionProposal(
   return writeProposal(runDir, { ...readProposal(runDir), selection: { ...input, createdAt: now } });
 }
 
+/** Replace the titling half. The other half, when there is one, is kept as it was. */
 export async function writeTitlingProposal(
   runDir: string,
   input: Omit<TitlingProposal, "createdAt">,
@@ -69,6 +72,7 @@ function cleanSelection(selection: SelectionProposal): SelectionProposal {
       endSec: pick.endSec,
       reason: pick.reason,
     })),
+    ...(selection.agent === true ? { agent: true as const } : {}),
   };
 }
 
@@ -80,5 +84,6 @@ function cleanTitling(titling: TitlingProposal): TitlingProposal {
     titles: [...titling.titles],
     reelThumbnailLines: [...titling.reelThumbnailLines],
     vodThumbnailLines: [...titling.vodThumbnailLines],
+    ...(titling.agent === true ? { agent: true as const } : {}),
   };
 }

@@ -28,6 +28,9 @@ import { listInstalledPackages } from "./widget-packages";
 import { HighlightsService } from "./highlights/service";
 import { askHighlightsConnections } from "./highlights/connections";
 import { buildDiagnostics } from "./diagnostics";
+import type { SettingsChangeSource } from "./settings-history";
+import type { SettingsPatch } from "../shared/api";
+import type { Settings } from "../shared/types";
 
 export class Runtime extends RuntimeBot {
   private readonly overlaySpeech = new OverlaySpeechService({
@@ -198,6 +201,23 @@ export class Runtime extends RuntimeBot {
       });
     }
     return this.highlightsService;
+  }
+
+  /**
+   * Every settings save passes through here: the window's, its close-time
+   * flush, and `settings_set`. A Highlights step whose brain has just left
+   * the agent loses every run parked for it in the same breath (#539), so
+   * the park is gone when the person reassigns the step rather than the
+   * next time something reads it, and it cannot come back if the brain is
+   * returned to the agent later. A failed save never reaches this hook, and
+   * a park that cannot be cleared fails the save it did not cause.
+   */
+  override updateSettings(patch: SettingsPatch, source?: SettingsChangeSource): Promise<Settings> {
+    const before = this.settings.load().highlights;
+    return super.updateSettings(patch, source).then(async (next) => {
+      await this.highlightsService?.brainsChanged(before, next.highlights).catch(() => undefined);
+      return next;
+    });
   }
 
   protected stageContext() {

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultHighlights, type HighlightsSettings } from "../src/shared/highlights";
-import { HIGHLIGHTS_LLM_TIMEOUT_MS } from "../src/shared/highlights-proposal";
+import { HIGHLIGHTS_LLM_TIMEOUT_MS, type DraftTitlesOutcome, type HighlightsProposal, type ProposeSelectionOutcome, type ProposeSelectionResult } from "../src/shared/highlights-proposal";
 import type { ShortlistCandidate } from "../src/shared/highlights-shortlist";
 import type { AskFetchResult } from "../src/main/ask-service";
 import { readAskConnections } from "../src/main/ask-service";
@@ -131,10 +131,22 @@ function readFile(file: string): string {
   return fs.readFileSync(file, "utf8");
 }
 
+/** The model door's result. These runs use a model as the brain, so a park here would be the bug under test. */
+function modelProposal(outcome: ProposeSelectionOutcome): ProposeSelectionResult {
+  if ("parked" in outcome) throw new Error("The run was parked for an agent instead of proposed by the model.");
+  return outcome;
+}
+
+function modelTitling(outcome: DraftTitlesOutcome): HighlightsProposal {
+  if ("parked" in outcome) throw new Error("The run was parked for an agent instead of drafted by the model.");
+  return outcome;
+}
+
 describe("highlights selection proposal", () => {
   it("writes the model's picks into selection.json and proposal.json", async () => {
     const { service, runId, runDir, calls } = harness();
-    const result = await service.proposeSelection(runId);
+    const outcome = await service.proposeSelection(runId);
+    const result = modelProposal(outcome);
 
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe(ENDPOINT);
@@ -178,7 +190,8 @@ describe("highlights selection proposal", () => {
 
   it("refuses without a connection and makes no HTTP call", async () => {
     const { service, runId, runDir, calls } = harness({ connection: null });
-    await expect(service.proposeSelection(runId)).rejects.toThrow(/No model connection is set up/);
+    // No connection resolves, so the step's brain defaults to none (#539): nothing is called and nothing lands, as before.
+    await expect(service.proposeSelection(runId)).rejects.toThrow(/Selection is set to none/);
     expect(calls).toHaveLength(0);
     expect(fs.existsSync(path.join(runDir, "selection.json"))).toBe(false);
     expect(fs.existsSync(path.join(runDir, "proposal.json"))).toBe(false);
@@ -250,7 +263,8 @@ describe("highlights titling proposal", () => {
     const selection = JSON.stringify({ version: 1, picks: [{ startSec: 62, endSec: 95 }], updatedAt: 111 });
     fs.writeFileSync(path.join(runDir, "selection.json"), selection);
 
-    const proposal = await service.draftTitles(runId);
+    const outcome = await service.draftTitles(runId);
+    const proposal = modelTitling(outcome);
 
     expect(calls).toHaveLength(1);
     expect(calls[0]?.body.model).toBe("Ember 1.1");
