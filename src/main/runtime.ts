@@ -5,6 +5,8 @@ import { redactError } from "../shared/redact";
 import type { RedeemMapping, RedeemSnapshot } from "../shared/redeems";
 import type { ChatOverlayFile } from "../shared/chat-overlay";
 import type { ObsConnectionPublic } from "../shared/obs-connection";
+import type { UpdateScreen } from "../shared/app-update";
+import { asSettingsPatch } from "./ipc-args";
 import type { LayoutWidget, OverlayCanvasPatch, OverlayLayoutScreen, SceneBinding, WidgetTransform } from "../shared/overlay-layout";
 import type { TtsPanel } from "../shared/tts";
 import type { ShortcutHooks } from "./stages/chat";
@@ -64,6 +66,13 @@ export class Runtime extends RuntimeBot {
     testShoutoutClip: (login) => this.testShoutoutClip(login),
     ttsPanel: () => this.ttsPanel(),
     saveTtsSettings: (patch) => this.saveTtsSettings(patch),
+    saveSettings: (patch) => this.updateSettings(asSettingsPatch(patch), "mcp"),
+    setUpdateAutoCheck: (on) => this.setUpdateAutoCheck(on),
+    connectionStatus: () => this.status,
+    obsConnection: () => this.obsConnection(),
+    updateStatus: () => this.updateStatus(),
+    blockedWords: () => this.syncBlockedWords(),
+    saveBlockedWords: (input) => this.saveBlockedWords(input),
     askScreen: () => this.askScreen(),
     saveAskProfile: (profile) => this.askSave(profile),
     deleteAskProfile: (id) => this.askDelete(id),
@@ -148,6 +157,24 @@ export class Runtime extends RuntimeBot {
   private mcpService: McpService | null = null;
   private mcpConfirm: McpConfirmer = async () => "deny";
   private highlightsService: HighlightsService | null = null;
+  /** The updater's own session, attached once index.ts builds it. Reads and the auto-check write only. */
+  private updateSession: { screen(): UpdateScreen; setAutoCheck(on: boolean, source?: "ui" | "mcp" | "app"): Promise<UpdateScreen> } | null = null;
+
+  /** Attach the updater session the window's `app:update-*` entries already use. */
+  attachUpdates(session: { screen(): UpdateScreen; setAutoCheck(on: boolean, source?: "ui" | "mcp" | "app"): Promise<UpdateScreen> }): void {
+    this.updateSession = session;
+  }
+
+  /** The last recorded update screen. This never starts a check. */
+  updateStatus(): UpdateScreen | null {
+    return this.updateSession?.screen() ?? null;
+  }
+
+  /** The updater's own `setAutoCheck`, the entry `app:update-auto` reaches. */
+  setUpdateAutoCheck(on: boolean): Promise<UpdateScreen> {
+    if (!this.updateSession) return Promise.reject(new Error("The update check is not available."));
+    return this.updateSession.setAutoCheck(on, "mcp");
+  }
 
   /** The in-app dialog. A missing window denies the call. */
   setMcpConfirm(confirm: McpConfirmer): void {

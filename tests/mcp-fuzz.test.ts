@@ -103,6 +103,8 @@ const VALID_RAW: Record<string, string> = {
   ask_profiles_delete: `{"id":"ask"}`,
   ask_memory_clear: `{"id":"ask"}`,
   ask_test: `{"id":"ask","question":"What is a lab?"}`,
+  settings_set: `{"slice":"alwaysOnTop","value":true}`,
+  blocked_terms_set: `{"words":["badword"],"bot":true}`,
 };
 
 /** The single id-like field per tool that takes one. moderate_timeout shares messageId and is looped with its seconds. */
@@ -184,6 +186,7 @@ describe("mcp fuzz enumeration sanity", () => {
       "ask_profiles_delete",
       "ask_profiles_save",
       "ask_test",
+      "blocked_terms_set",
       "chat_pin",
       "chat_send",
       "chat_send_self",
@@ -220,6 +223,7 @@ describe("mcp fuzz enumeration sanity", () => {
       "redeem_set_enabled",
       "redeem_test",
       "redeem_update",
+      "settings_set",
       "shield_set",
       "shoutout_clips_test",
       "sound_timer_test",
