@@ -21,7 +21,7 @@ import type {
 import { highlightsAgentRefusal, highlightsBrainFor } from "../../shared/highlights";
 import { awaitingSteps, type HighlightsAwaiting } from "../../shared/highlights-awaiting";
 import type { HighlightsCandidatesView } from "../../shared/highlights-candidates";
-import { parsePicks, type HighlightPick, type HighlightsSelection } from "../../shared/highlights-selection";
+import { parsePicks, type HighlightsSelection } from "../../shared/highlights-selection";
 import { foldTitleLine, transitionReview, type HighlightsReviewView } from "../../shared/highlights-review";
 import { thumbnailOptionMidpoints } from "../../shared/highlights-render";
 import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
@@ -59,7 +59,7 @@ import { readCandidates } from "./candidates";
 import type { HighlightsConnection, HighlightsConnections } from "./connections";
 import { copyRunBundle, HIGHLIGHTS_EXPORT_REEL, HIGHLIGHTS_EXPORT_THUMBNAILS, HIGHLIGHTS_EXPORT_TITLES } from "./export";
 import { readSelection, writeSelection } from "./selection";
-import { clearSelectionProposal, readProposal as readRunProposal, writeSelectionProposal, writeTitlingProposal } from "./proposal";
+import { readProposal as readRunProposal, savePicksWithProposalWithdrawal, writeSelectionProposal, writeTitlingProposal } from "./proposal";
 import { buildReviewView, readReview, readRunMedia, writeReview } from "./review";
 import { renderThumbnail } from "./render";
 import { thumbnailFontPath } from "./thumbnail-font";
@@ -337,13 +337,14 @@ export class HighlightsService {
     this.requireRun(runId);
     const dir = this.store.dirOf(runId);
     const next = parsePicks(picks);
-    const landed = readRunProposal(dir).selection;
     const save = (): Promise<HighlightsSelection> => writeSelection(dir, next);
-    if (!landed || areProposedPicks(landed.picks, next)) return save();
     // The author's claim is withdrawn before the new picks land, so a stop
     // between the two writes leaves a run with no claimed author, never one
-    // that still stamps the old author on picks they did not choose.
-    return clearSelectionProposal(dir).then(save);
+    // that still stamps the old author on picks they did not choose. The
+    // read, the decision, and the withdrawal are one turn in the proposal's
+    // lane, so a proposal revision that lands after the read is not cleared
+    // by this save.
+    return savePicksWithProposalWithdrawal(dir, next, save);
   }
 
   /** The usable Ask connections. Summaries only: no key, no endpoint. */
@@ -882,14 +883,6 @@ function readCandidateList(dir: string): ShortlistCandidate[] {
 /** The brain a settings block saved for a step, with no default settled. Undefined when it saved none. */
 function savedBrain(settings: HighlightsSettings, step: HighlightsAgentStep): HighlightsBrain | undefined {
   return step === "selection" ? settings.selectionBrain : settings.titlingBrain;
-}
-
-/** Whether the picks are exactly the picks a selection proposal proposed, in the same order. The proposal's reasons play no part. */
-function areProposedPicks(proposed: readonly ProposedPick[], picks: readonly HighlightPick[]): boolean {
-  return proposed.length === picks.length && proposed.every((pick, at) => {
-    const other = picks[at];
-    return other !== undefined && pick.startSec === other.startSec && pick.endSec === other.endSec;
-  });
 }
 
 /** The strings in a submitted list. Anything else in it is left out, as the shared validator would leave it out anyway. */
