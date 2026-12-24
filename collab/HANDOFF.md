@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — v0.40.1 released (cleanup patch)
+
+- **Bump 20984f0 on main, tag v0.40.1 on the bump commit.** Mirrors the v0.40.0 bump shape (6 files: package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.40.1). Cut from main @ b337606, the cleanup wave final tip (bookkeeping #605). The fresh release clone needed no approval gate.
+- **Contents:** the cleanup wave three code batches — #556 speech-layer resilience (PR #601): the speech socket in the combined overlay heartbeats and reconnects on its own instead of going silently stale, and speech lines with no overlay listener are logged instead of dropped silently; #447 (PR #603): Highlights reconcile settles render/review steps orphaned by a crash mid-render; #465 (PR #604): all five QA nits (OBS port revert-with-explanation, bot library edits surfacing their own failure message, Ask character delete in an always-visible danger row, whisper Retry respawning the worker fresh, MCP audit Token filter listing saved token labels). Paper closures, no code: #349 (verified already fixed), #471 and #336 (completed records). Suite at the cut tip: 3,011 tests.
+- **Release run 51604804240: all jobs success on the first attempt** (gate, windows, appimage, macos, publish) — no re-runs, no flakes to disclose. Release published, target 20984f0, not a draft, marked latest: https://github.com/jay-conquers/stream-cleric/releases/tag/v0.40.1
+- **Artifact-verified:** AppImage sha256 three-way match — local download = SHA256SUMS.txt = GitHub asset digest: 03f722ed6c2e0b2830b2e3b09c5b508770d2cd6ef99db7a50cb8a7cd72833f4c. All assets present (AppImage, win exe, mac dmg, SHA256SUMS.txt, latest.yml, latest-linux.yml).
+- **Release body:** replaced by edit after publish with the full v0.40.1 notes (same prose as the CHANGELOG 0.40.1 entry).
+- **Next:** the post-build adversarial pass (#602) runs against this tag, per its scope. #554 structural fix still awaits Jay Dec 24 stream evidence.
+
+---
+
 ## 2026-12-24 — Muse — Cleanup wave batch 4: #465 QA nits, all five fixed (PR #604 merged)
 
 - **PR #604 merged (15cb7c8).** Issue #465 CLOSED by the PR; a per-nit summary is posted on the issue. This PR also clears the batch's WIP claim row (bookkeeping PR follows).
