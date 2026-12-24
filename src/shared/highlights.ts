@@ -92,6 +92,12 @@ export function highlightsAgentRefusal(kind: HighlightsAgentRefusal, step: Highl
 export interface HighlightsSettings {
   /** Folder the HL2 recorder (#429) writes recordings into. Empty = not configured. */
   sourceFolder: string;
+  /**
+   * Folder a rendered run's export bundle is copied into (#451). Empty = not
+   * configured, so export is unavailable. Set in the app only; it is a local
+   * filesystem path and never crosses MCP.
+   */
+  exportFolder: string;
   /** Whisper model used for transcription. */
   whisperModel: "small" | "base";
   /**
@@ -129,6 +135,7 @@ export type HighlightsPatch = Partial<HighlightsSettings>;
 export function defaultHighlights(): HighlightsSettings {
   return {
     sourceFolder: "",
+    exportFolder: "",
     whisperModel: "small",
     autoPrepare: false,
     autoPrepareOfferSeen: false,
@@ -143,6 +150,7 @@ export function highlightsFromPatch(current: HighlightsSettings | undefined, pat
   const base = current ?? fallback;
   const row = patch && typeof patch === "object" && !Array.isArray(patch) ? (patch as Record<string, unknown>) : {};
   const sourceFolder = typeof row.sourceFolder === "string" ? row.sourceFolder.trim() : base.sourceFolder;
+  const exportFolder = typeof row.exportFolder === "string" ? row.exportFolder.trim() : base.exportFolder ?? fallback.exportFolder;
   const whisperModel = row.whisperModel === "base" || row.whisperModel === "small" ? row.whisperModel : base.whisperModel;
   const autoPrepare = typeof row.autoPrepare === "boolean" ? row.autoPrepare : base.autoPrepare === true;
   const autoPrepareOfferSeen = typeof row.autoPrepareOfferSeen === "boolean" ? row.autoPrepareOfferSeen : base.autoPrepareOfferSeen === true;
@@ -156,6 +164,7 @@ export function highlightsFromPatch(current: HighlightsSettings | undefined, pat
   const titlingBrain = brainFromPatch(row.titlingBrain, base.titlingBrain);
   return {
     sourceFolder,
+    exportFolder,
     whisperModel,
     autoPrepare,
     autoPrepareOfferSeen,
@@ -363,4 +372,17 @@ export interface HighlightsRunView {
    * `status` are unaffected by a park.
    */
   awaitingAgent?: HighlightsAwaiting[];
+}
+
+/**
+ * One export bundle (#451): a folder directly inside the saved export
+ * destination, named for the run, holding the reel, the thumbnails that
+ * exist, and the title-options file. The destination itself is never sent to
+ * MCP; this result is the window's own view of where the copy landed.
+ */
+export interface HighlightsExportResult {
+  /** The bundle folder's name: a plain directory name directly under the export folder. */
+  bundleName: string;
+  /** The bundle folder's full path. */
+  folder: string;
 }

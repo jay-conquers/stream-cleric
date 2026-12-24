@@ -3,7 +3,7 @@ import { handled } from "./guard";
 
 /** Automatic-highlights runs: source picker, start/list/read/cancel/retry, shortlist, and picks. */
 export function registerHighlightsIpc(deps: WindowIpc): void {
-  const { ipc, dialog, runtime } = deps;
+  const { ipc, dialog, shell, runtime } = deps;
   const service = runtime.highlights();
   // Watchdog: any run left running by a crash is reconciled to `interrupted` at app start.
   void service.reconcileInterruptedRuns();
@@ -15,10 +15,12 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
   };
 
   on("app:highlights-sources", () => service.listSources());
-  on("app:highlights-pick-folder", async () => {
+  on("app:highlights-pick-folder", async (purpose) => {
+    const exportFolder = purpose === "export";
+    const saved = runtime.settings.load().highlights;
     const result = await dialog.showOpenDialog({
-      title: "Choose the recordings folder",
-      defaultPath: runtime.settings.load().highlights.sourceFolder || undefined,
+      title: exportFolder ? "Choose the export folder" : "Choose the recordings folder",
+      defaultPath: (exportFolder ? saved.exportFolder : saved.sourceFolder) || undefined,
       properties: ["openDirectory", "createDirectory"],
     });
     if (result.canceled) return null;
@@ -53,4 +55,8 @@ export function registerHighlightsIpc(deps: WindowIpc): void {
   on("app:highlights-media-read", (id, fileName) => service.readMedia(runId(id), fileName));
   on("app:highlights-thumbnail-generate", (id, input) => service.generateThumbnails(runId(id), input));
   on("app:highlights-thumbnail-choose", (id, option) => service.chooseThumbnail(runId(id), option));
+  on("app:highlights-export", (id) => service.exportRun(runId(id)));
+  on("app:highlights-reveal", (id, bundleName) => {
+    shell.showItemInFolder(service.exportRevealTarget(runId(id), bundleName));
+  });
 }

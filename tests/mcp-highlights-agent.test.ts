@@ -1298,7 +1298,7 @@ describe("defaults for a file written before agent mode", () => {
       titlingModel: { connectionId: "", model: "" },
     };
     const loaded = highlightsFromPatch(undefined, before);
-    expect(loaded).toEqual(before);
+    expect(loaded).toEqual({ ...before, exportFolder: "" });
     expect("selectionBrain" in loaded).toBe(false);
     expect("titlingBrain" in loaded).toBe(false);
 

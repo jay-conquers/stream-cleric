@@ -10,6 +10,7 @@ import type {
   HighlightsAgentStep,
   HighlightsBrain,
   HighlightsConnectionSummary,
+  HighlightsExportResult,
   HighlightsModelLink,
   HighlightsRunIndexRow,
   HighlightsRunView,
@@ -56,6 +57,7 @@ import { HighlightsRunner } from "./runner";
 import { MediaRunner } from "./media";
 import { readCandidates } from "./candidates";
 import type { HighlightsConnection, HighlightsConnections } from "./connections";
+import { copyRunBundle, HIGHLIGHTS_EXPORT_REEL, HIGHLIGHTS_EXPORT_THUMBNAILS, HIGHLIGHTS_EXPORT_TITLES } from "./export";
 import { readSelection, writeSelection } from "./selection";
 import { clearSelectionProposal, readProposal as readRunProposal, writeSelectionProposal, writeTitlingProposal } from "./proposal";
 import { buildReviewView, readReview, readRunMedia, writeReview } from "./review";
@@ -723,6 +725,79 @@ export class HighlightsService {
     const state = transitionReview(review.state, "reject");
     await writeReview(dir, { ...review, state });
     return this.reviewView(runId, dir);
+  }
+
+  /**
+   * Copy a rendered run's bundle into the saved export folder (#451). The
+   * bundle holds the reel, the thumbnail options that exist, and the title
+   * options as plain text, all under one run-derived basename. Export is
+   * available only once the review state is `rendered` (the state the app
+   * calls finished, after the final reel has landed); `approved` has no reel
+   * yet. An unset destination or a missing folder refuses with a plain reason
+   * instead of doing nothing.
+   *
+   * Every artifact is copied, never moved: the run folder is only read. A
+   * failed copy removes its staging folder, so no half bundle lands and no
+   * existing bundle is overwritten.
+   */
+  async exportRun(runId: string): Promise<HighlightsExportResult> {
+    const manifest = this.store.read(runId);
+    if (!manifest) throw new Error("That run could not be found.");
+    const dir = this.store.dirOf(runId);
+    const review = readReview(dir);
+    if (review.state !== "rendered") throw new Error("Render the reel before exporting it.");
+    if (!fs.existsSync(path.join(dir, HIGHLIGHTS_EXPORT_REEL))) {
+      throw new Error("The rendered reel is missing from this run, so there is nothing to export.");
+    }
+    const destination = this.settings().exportFolder.trim();
+    if (!destination) throw new Error("Choose an export folder in the Highlights settings before exporting.");
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(destination);
+    } catch {
+      throw new Error("The export folder is not there any more. Choose it again in the Highlights settings.");
+    }
+    if (!stat.isDirectory()) throw new Error("That export path is not a folder. Choose it again in the Highlights settings.");
+    try {
+      return await copyRunBundle({ runDir: dir, destination, manifest, review, proposal: readRunProposal(dir) });
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("already taken")) throw error;
+      throw new Error("The export could not be written to that folder. Nothing in the run was changed.");
+    }
+  }
+
+  /**
+   * The file a reveal should show: the reel inside a bundle this run exported,
+   * falling back to the bundle's title file or a thumbnail. The name must be a
+   * plain folder name directly under the saved export destination, so a
+   * caller can never point the OS at an arbitrary location. A bundle that is
+   * gone refuses with a plain reason.
+   */
+  exportRevealTarget(runId: string, bundleName: unknown): string {
+    this.requireRun(runId);
+    const destination = this.settings().exportFolder.trim();
+    if (!destination) throw new Error("Choose an export folder in the Highlights settings first.");
+    if (
+      typeof bundleName !== "string"
+      || !bundleName
+      || bundleName === "."
+      || bundleName === ".."
+      || bundleName.startsWith(".")
+      || path.basename(bundleName) !== bundleName
+    ) {
+      throw new Error("That export could not be found. Export it again.");
+    }
+    const folder = path.join(destination, bundleName);
+    try {
+      if (!fs.statSync(folder).isDirectory()) throw new Error();
+    } catch {
+      throw new Error("That export could not be found. Export it again.");
+    }
+    for (const name of [HIGHLIGHTS_EXPORT_REEL, HIGHLIGHTS_EXPORT_TITLES, ...HIGHLIGHTS_EXPORT_THUMBNAILS]) {
+      const target = path.join(folder, name);
+      if (fs.existsSync(target)) return target;
+    }
+    throw new Error("That export could not be found. Export it again.");
   }
 
   /** Read a preview or reel file's bytes for playback. */

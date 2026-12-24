@@ -1,0 +1,127 @@
+/**
+ * The export bundle (#451). A rendered run's copyable artifacts go into a
+ * folder inside the saved export destination, never out of the run directory:
+ * the reel, the thumbnail options that exist, and the titling step's title
+ * options as plain text. The copy is built in a staging folder and renamed
+ * into place, so a failed export leaves no half bundle and nothing in the run
+ * directory is moved, changed, or deleted.
+ *
+ * The bundle is named for the run: the recording's file name and the day the
+ * run started, both slugged into one filesystem-safe basename. A name already
+ * in the destination is never overwritten; the next free `-2`, `-3`, ...
+ * suffix is used instead.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import type { HighlightsExportResult, JobManifest } from "../../shared/highlights";
+import type { HighlightsProposal } from "../../shared/highlights-proposal";
+import type { HighlightsReview } from "../../shared/highlights-review";
+
+/** The reel's name inside the bundle. The run directory's own name is kept. */
+export const HIGHLIGHTS_EXPORT_REEL = "reel.mp4";
+/** The title-options text file's name inside the bundle. */
+export const HIGHLIGHTS_EXPORT_TITLES = "title-options.txt";
+/** The thumbnail option names inside the bundle, in the order they are written. */
+export const HIGHLIGHTS_EXPORT_THUMBNAILS = ["thumbnail-a.jpg", "thumbnail-b.jpg"] as const;
+
+/** The run-directory thumbnail each bundle thumbnail is copied from. */
+const THUMBNAIL_SOURCES: Record<(typeof HIGHLIGHTS_EXPORT_THUMBNAILS)[number], string> = {
+  "thumbnail-a.jpg": "option-a.jpg",
+  "thumbnail-b.jpg": "option-b.jpg",
+};
+
+/** How many collision suffixes are tried before the export gives up. */
+const MAX_BUNDLE_SUFFIX = 50;
+
+/**
+ * The bundle's base name: the day the run started (UTC, as the app's other
+ * dated files use) and the recording's file name, slugged. A recording with
+ * no usable stem still gets a name. `createdAt` is the run's own start time,
+ * so the name follows the run rather than the moment of export.
+ */
+export function exportBasename(manifest: Pick<JobManifest, "createdAt" | "sourcePath">): string {
+  const day = new Date(manifest.createdAt).toISOString().slice(0, 10);
+  const stem = path.parse(path.basename(manifest.sourcePath)).name;
+  return `${day}-${slug(stem)}`;
+}
+
+/** The first bundle name in `destination` that is not already taken. */
+export function uniqueBundleName(destination: string, base: string): string {
+  if (!fs.existsSync(path.join(destination, base))) return base;
+  for (let n = 2; n <= MAX_BUNDLE_SUFFIX; n += 1) {
+    const candidate = `${base}-${n}`;
+    if (!fs.existsSync(path.join(destination, candidate))) return candidate;
+  }
+  throw new Error("That export name is already taken many times over. Choose another export folder or remove an old bundle.");
+}
+
+/**
+ * The title-options file's lines. The titling step's saved drafts are the
+ * title options, so they are used exactly as the titling step produced them.
+ * Only a run with no saved titling draft (picked and titled by hand) falls
+ * back to the review's chosen lines, which are the titles the run carries.
+ * Repeated lines are kept once, in the order they appear.
+ */
+export function exportTitleOptions(proposal: HighlightsProposal, review: HighlightsReview): string[] {
+  const drafted = proposal.titling?.titles ?? [];
+  const source = drafted.length > 0 ? drafted : [review.reelTitleLine, review.vodTitleLine];
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const item of source) {
+    const line = item.trim();
+    if (!line) continue;
+    const key = line.replace(/\s+/g, " ").toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    lines.push(line);
+  }
+  return lines;
+}
+
+export interface ExportBundleInput {
+  /** The run's own directory. Read only. */
+  runDir: string;
+  /** The saved export destination. Must already be a directory. */
+  destination: string;
+  manifest: Pick<JobManifest, "createdAt" | "sourcePath">;
+  review: HighlightsReview;
+  proposal: HighlightsProposal;
+}
+
+/**
+ * Copy one rendered run's artifacts into a new bundle under the destination.
+ * The staging folder is always removed on failure, and the run directory is
+ * only ever read.
+ */
+export async function copyRunBundle(input: ExportBundleInput): Promise<HighlightsExportResult> {
+  const { runDir, destination } = input;
+  const bundleName = uniqueBundleName(destination, exportBasename(input.manifest));
+  const staging = await fs.promises.mkdtemp(path.join(destination, ".streamcleric-export-"));
+  try {
+    await fs.promises.copyFile(path.join(runDir, HIGHLIGHTS_EXPORT_REEL), path.join(staging, HIGHLIGHTS_EXPORT_REEL), fs.constants.COPYFILE_EXCL);
+    for (const bundleNameOfThumb of HIGHLIGHTS_EXPORT_THUMBNAILS) {
+      const source = path.join(runDir, "thumbnails", THUMBNAIL_SOURCES[bundleNameOfThumb]);
+      if (!fs.existsSync(source)) continue;
+      await fs.promises.copyFile(source, path.join(staging, bundleNameOfThumb), fs.constants.COPYFILE_EXCL);
+    }
+    const lines = exportTitleOptions(input.proposal, input.review);
+    await fs.promises.writeFile(path.join(staging, HIGHLIGHTS_EXPORT_TITLES), lines.length > 0 ? `${lines.join("\n")}\n` : "", { flag: "wx" });
+    await fs.promises.rename(staging, path.join(destination, bundleName));
+    return { bundleName, folder: path.join(destination, bundleName) };
+  } catch (error) {
+    await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Slug a file name stem for a bundle: lower case, `a-z0-9-`, bounded. */
+function slug(value: string): string {
+  const text = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .replace(/-+$/g, "");
+  return text || "highlights";
+}
