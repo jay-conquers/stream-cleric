@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Flash — MCP Phase 2 follow-on P2-8B: silent Ask test entry + `ask_test` (#536)
+
+- **Branch `feat/536-ask-test`, cut from the P2-8 merge (`f96cdd2`).** Not pushed and no PR opened; the coordinator reviews, pushes, and opens it. The WIP claim row is the branch's first commit.
+- **What shipped:** a new app entry, `AskService.testText` (reached as `Runtime.askTestText` and wired onto the assistant desk as `testAskText`), runs the ordinary Ask answer pipeline — profile, named character or the first one, memory, model call, history, spend, log — and settles with the answer text before the output decision builds a speech plan. It is text only in every output mode, so no TTS is generated or queued; platform `test` keeps the chat copy off. The window's `app:ask-test` / "Hear it" path is untouched. The new live tool `ask_test` calls that entry, confirms by default, has no grant category, refuses an unknown profile or character before the dialog and at dispatch, and returns the answer scrubbed and capped at `ASK_ANSWER_CHARS_MAX` (2,000). No new IPC channel (count stays 215), no second pipeline.
+- **Counts:** read 24, local 8, live 21 → 22, guarded 34 — 88 in all, plus the two Ask-session tools. (The brief's "total 80" does not match the four class counts; the docs use the real sum.) `MCP_ACT_WARNING` is 598 characters: "voice or persona's" → "voice/persona's", "time out" → "timeout", "with the Settings allowance" → "with Settings allowance", "create, edit, delete" → "create/edit/delete", and ", test Ask" is named separately from "answer Ask aloud".
+- **Judgment calls:** the silent path skips the activity feed (nothing was spoken or posted, and the feed's outcomes have no truthful row); `releaseAsk` gets `textOnly: true` so no ready item is queued; a skip or provider failure rejects with a plain line and still writes history/activity/log exactly as the window's test path does; the question is scrubbed and capped at `ASK_QUESTION_CHARS_MAX` (2,000), the Ask question bound.
+- **Gates (this tree):** `npm run typecheck` and `npm run typecheck:packages` clean; `npm run lint` 0 errors / 136 warnings (the base tree emits the same 136 here; CONTEXT's ratchet is ≤136); `npm test` 2,710 passed / 2,712 on the final run — `tests/rvc-helper.test.ts` (machine `python3` is 3.9) and the waived `tests/widget-registry.test.ts` macOS browser timeout. An earlier run of the same tree was 2,711 / 2,712 with only `rvc-helper`; both failures reproduce identically on the base commit.
+- **Next:** coordinator review, push, PR with "Closes #536". Do not build `ask_test` over `Runtime.askTest`; that entry speaks by design. The silent entry is `Runtime.askTestText`.
+
+---
+
 ## 2026-12-23 — Muse — MCP Phase 2 batch P2-7: overlay scene map, widget tools, and layout authoring (#535, PR #558 merged)
 
 - **PR #558 merged (78bb4ec).** Phase 2 batch P2-7 (umbrella #528). Issue #535 closed by the PR; CI all 14 checks green.
