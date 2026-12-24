@@ -12,6 +12,16 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — Fix wave FW-1: G1 revocation propagation, #607/#608 fixed (PR #634 merged)
+
+- **PR #634 merged (c032371).** Issues #607 and #608 CLOSED by the PR. Fix wave batch FW-1 (register #602), the two Highs, shipped alone so the main chat cuts **v0.40.2** from this tip.
+- **What shipped:** (#607) the generic read branch in `buildServer` (`src/main/mcp-server.ts`) re-checks per call for any read that has a grant category — `refreshToken()` + `toolGranted` against the classification the tool list is built from — and answers `Tool <name> not found` when the fresh record no longer grants it; ungated reads unchanged, no per-call server rebuild. (#608) `AskSessions` takes a required `tokenLive` callback answered from the live store (record present, MCP switch on, unexpired, Ask grant held); `push()` drops a dead token's session before sending and `prune()` drops such sessions too, so `board.connected()` stops counting them at once; `McpService` hands the handler the store's switch in one line. The HTTP session path needed no change (door authenticates every request against the current store) and is pinned by tests.
+- **Evidence:** probes re-materialized as `tests/mcp-revocation.test.ts` (12 tests) — 11 fail on a pristine base 704a383 export at the findings' own assertions (the 12th is a boundary guard), 12/12 on the branch; mutation check killed 11/13 deliberate breaks (1 verified-equivalent, 1 the disclosed ungated-reads in-flight boundary). Recorded, not changed: ungated reads/local tools admitted before a revoke are not re-checked after admission (writes re-check at dispatch; ungated reads carry no grant-protected data), and resources are registered for every token — a guard test now fails the day a resource names a category-gated read.
+- **Model/cost:** GLM 5.4 via OpenCode, one run, no send-backs, **$8.11** at Ollama's binding meter ($176.74858 → $168.63761). Session `ses_d568b5deeffe26ts3xTrYlEG9I`. Run report: `RUN-REPORT-FW-1.md`.
+- **Gates (coordinator re-run, final tree):** typecheck ×2 clean; lint 0 errors / 134 warnings (identical to base); targeted MCP suites 31/31; full suite 3,022/3,023 with only the waived widget-registry timeout. CI: every job green except macos-latest, whose only failure was the same waived widget-registry test, verified from the job log. Builder disclosure: one character-voices timing failure in 1 of 5 builder runs (untouched area; passed isolation ×3 and runs 2–5).
+- **Next:** fix wave continues — FW-2 (confirmation fidelity, V4 Pro). v0.41.0 carries FW-2…FW-8 at wave end.
+
+---
 ## 2026-12-24 — Muse — v0.40.1 released (cleanup patch)
 
 - **Bump 20984f0 on main, tag v0.40.1 on the bump commit.** Mirrors the v0.40.0 bump shape (6 files: package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.40.1). Cut from main @ b337606, the cleanup wave final tip (bookkeeping #605). The fresh release clone needed no approval gate.
