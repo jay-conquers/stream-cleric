@@ -20,7 +20,7 @@ import type {
 import { highlightsAgentRefusal, highlightsBrainFor } from "../../shared/highlights";
 import { awaitingSteps, type HighlightsAwaiting } from "../../shared/highlights-awaiting";
 import type { HighlightsCandidatesView } from "../../shared/highlights-candidates";
-import { parsePicks, type HighlightsSelection } from "../../shared/highlights-selection";
+import { parsePicks, type HighlightPick, type HighlightsSelection } from "../../shared/highlights-selection";
 import { foldTitleLine, transitionReview, type HighlightsReviewView } from "../../shared/highlights-review";
 import { thumbnailOptionMidpoints } from "../../shared/highlights-render";
 import type { ShortlistCandidate, ShortlistSegment } from "../../shared/highlights-shortlist";
@@ -57,7 +57,7 @@ import { MediaRunner } from "./media";
 import { readCandidates } from "./candidates";
 import type { HighlightsConnection, HighlightsConnections } from "./connections";
 import { readSelection, writeSelection } from "./selection";
-import { readProposal as readRunProposal, writeSelectionProposal, writeTitlingProposal } from "./proposal";
+import { clearSelectionProposal, readProposal as readRunProposal, writeSelectionProposal, writeTitlingProposal } from "./proposal";
 import { buildReviewView, readReview, readRunMedia, writeReview } from "./review";
 import { renderThumbnail } from "./render";
 import { thumbnailFontPath } from "./thumbnail-font";
@@ -150,9 +150,11 @@ export class HighlightsService {
   }
 
   /**
-   * Every run parked for the agent, newest first, for the agent's own
-   * polling (the `highlights_pending` resource). Only the id, the recording's
-   * name, and the waiting steps leave. Reading it changes nothing.
+   * Every run the agent could submit to right now, newest first, for the
+   * agent's own polling (the `highlights_pending` resource). Only the id, the
+   * recording's name, and the waiting steps leave. Reading it changes nothing.
+   * A parked step is waiting only while a submission for it could land
+   * (`awaitingFor`), so the agent is never sent to a run that would refuse it.
    */
   pending(): HighlightsPendingRun[] {
     const brains = this.brains();
@@ -167,11 +169,18 @@ export class HighlightsService {
 
   /**
    * The steps the run is waiting on the agent for, right now, or undefined
-   * when there are none. A step counts only while the run's park names it
-   * *and* that step's brain is the agent. The park file is cleared the moment
-   * a brain leaves the agent (`brainsChanged`), so this second check guards
-   * the one case a file cannot: a park left behind by a write that failed or
-   * by a hand-edited settings file.
+   * when there are none. A step the park file names counts only while a
+   * submission for it could land, which is what `submitProposal` requires:
+   * that step's brain is the agent, the review is still `draft`, and, for
+   * titling, the run has a pick. A park that fails one of these is not
+   * listed; the file is not touched, so it counts again if the review
+   * returns to `draft`.
+   *
+   * The brain condition also covers the two cases a file cannot: a park left
+   * behind by a write that failed, or by a settings file changed outside the
+   * app's own save. Such a park is neither listed nor submittable while its
+   * brain is not the agent; the next save that changes that step's brain
+   * clears it (`brainsChanged`).
    */
   awaiting(runId: string): HighlightsAwaiting[] | undefined {
     this.requireRun(runId);
@@ -179,8 +188,19 @@ export class HighlightsService {
   }
 
   private awaitingFor(runDir: string, brains: Record<HighlightsAgentStep, HighlightsBrain>): HighlightsAwaiting[] | undefined {
-    const live = awaitingSteps(readAwaiting(runDir)).filter((row) => brains[row.step] === "agent");
+    const live = awaitingSteps(readAwaiting(runDir)).filter((row) => brains[row.step] === "agent" && this.submittable(runDir, row.step));
     return live.length > 0 ? live : undefined;
+  }
+
+  /**
+   * Whether an agent's submission for the step could land in this run right
+   * now, beside the brain: the review is still `draft`, and a titling
+   * submission has a pick to title. The same two conditions `requireAgentStep`
+   * refuses a submission for, read the same way.
+   */
+  private submittable(runDir: string, step: HighlightsAgentStep): boolean {
+    if (readReview(runDir).state !== "draft") return false;
+    return step !== "titling" || readSelection(runDir).picks.length > 0;
   }
 
   private withAwaiting(run: HighlightsRunView, brains: Record<HighlightsAgentStep, HighlightsBrain>): HighlightsRunView {
@@ -198,16 +218,23 @@ export class HighlightsService {
   }
 
   /**
-   * Called after every settings save. A step whose saved brain has just left
-   * the agent loses every park for it, in every run, so the step can then be
-   * run with its new brain through the ordinary entries and a park cannot
-   * come back if the brain is returned to the agent later.
+   * Called after every settings save the app itself makes. When a step's
+   * saved brain changes, into the agent or out of it, every park for that
+   * step, in every run, is cleared: leaving the agent, so the step can be run
+   * with its new brain and is not still listed as waiting for the old one;
+   * and entering it, so the agent's new turn starts with no stale wait.
+   *
+   * This covers the app's own saves and nothing else. A settings file changed
+   * by hand, outside the app, never reaches this method, so a park such an
+   * edit strands is not cleared by it. While the step's brain is not the
+   * agent, that park is neither listed nor submittable (`awaitingFor`,
+   * `submitProposal`), and the next save that changes the step's brain
+   * clears it.
    */
   async brainsChanged(previous: HighlightsSettings | undefined, next: HighlightsSettings): Promise<void> {
     for (const step of ["selection", "titling"] as const) {
-      const before = previous ? (step === "selection" ? previous.selectionBrain : previous.titlingBrain) : undefined;
-      const after = step === "selection" ? next.selectionBrain : next.titlingBrain;
-      if (before === "agent" && after !== "agent") await unparkStepEverywhere(this.runsRootDir, step);
+      const before = previous ? savedBrain(previous, step) : undefined;
+      if ((before === "agent") !== (savedBrain(next, step) === "agent")) await unparkStepEverywhere(this.runsRootDir, step);
     }
   }
 
@@ -287,10 +314,34 @@ export class HighlightsService {
     return readSelection(this.store.dirOf(runId));
   }
 
-  /** Save the ordered picks. The main process stamps `updatedAt` and the file's version. */
+  /**
+   * Save the ordered picks by hand. This is the app's manual-edit door: the
+   * window's own pick edits and the `highlights_selection_save` tool both land
+   * here, and nothing else does. The edit is the person's own (an assistant
+   * makes it only as the call the person confirmed), so it is not a proposal,
+   * it is gated by neither brain nor park, and it is not judged by the
+   * proposal validators: a person may pick any range that can be cut.
+   *
+   * What it owes the artifact is honesty about authorship (#539). A landed
+   * selection proposal records the picks its author proposed, and the page,
+   * the proposal read, and the audit all name that author. So when the saved
+   * picks are not the proposal's picks, the selection half is withdrawn in
+   * the same save: the model or the agent is no longer named as the author of
+   * picks they did not choose, and the agent can no longer revise them. A
+   * save that keeps the proposal's picks, in their order, leaves the
+   * proposal untouched. The titling half is not the picks' author and is kept.
+   */
   saveSelection(runId: string, picks: unknown): Promise<HighlightsSelection> {
     this.requireRun(runId);
-    return writeSelection(this.store.dirOf(runId), parsePicks(picks));
+    const dir = this.store.dirOf(runId);
+    const next = parsePicks(picks);
+    const landed = readRunProposal(dir).selection;
+    const save = (): Promise<HighlightsSelection> => writeSelection(dir, next);
+    if (!landed || areProposedPicks(landed.picks, next)) return save();
+    // The author's claim is withdrawn before the new picks land, so a stop
+    // between the two writes leaves a run with no claimed author, never one
+    // that still stamps the old author on picks they did not choose.
+    return clearSelectionProposal(dir).then(save);
   }
 
   /** The usable Ask connections. Summaries only: no key, no endpoint. */
@@ -442,13 +493,18 @@ export class HighlightsService {
    * `draft`, the step's brain is no longer the agent (the step was
    * reassigned), or the step's landed proposal was not authored by an agent,
    * so the agent can never overwrite a model's work or a reassigned step.
-   * The park is not involved: it cleared when the agent first submitted.
+   *
+   * A revision needs no park, but it clears the step's park when there is
+   * one, exactly as a submission does. The step can be run again after the
+   * first submission landed, which parks the run a second time, and revised
+   * content landing is the agent's answer to that wait: left parked, the run
+   * would go on telling the agent it is waiting for work that has arrived.
    */
   async reviseProposal(runId: string, step: HighlightsAgentStep, content: unknown, author: ProposalAuthor): Promise<ProposeSelectionResult | HighlightsProposal> {
     const dir = this.requireAgentStep(runId, step, "revise");
     const landed = readRunProposal(dir);
     if (!isAgentProposal(step === "selection" ? landed.selection : landed.titling)) throw new Error(highlightsAgentRefusal("not-agent-authored", step));
-    return this.landAgentStep(runId, dir, step, content, author, false);
+    return this.landAgentStep(runId, dir, step, content, author);
   }
 
   /** What both agent entries require of the run and the step before any content is read. Answers the run's folder. */
@@ -462,10 +518,9 @@ export class HighlightsService {
   }
 
   /**
-   * Shape the agent's content for the shared validator, run the validator, and
-   * land what it accepted with the agent as author. `unpark` says whether the
-   * step's park clears afterwards (a submission clears it; a revision has none
-   * to clear).
+   * Shape the agent's content for the shared validator, run the validator,
+   * and land what it accepted with the agent as author. A submission and a
+   * revision both end here, and both then clear the step's park.
    */
   private async landAgentStep(
     runId: string,
@@ -473,7 +528,6 @@ export class HighlightsService {
     step: HighlightsAgentStep,
     content: unknown,
     author: ProposalAuthor,
-    unpark = true,
   ): Promise<ProposeSelectionResult | HighlightsProposal> {
     if (author.kind !== "agent") throw new Error("That proposal was not submitted by an agent.");
     const row = content && typeof content === "object" && !Array.isArray(content) ? (content as Record<string, unknown>) : {};
@@ -497,8 +551,9 @@ export class HighlightsService {
     // The content lands first and the park clears second. A stop between the
     // two leaves a submission the person can review and an agent that can
     // simply be told the run still waits; the other order could lose a park
-    // with nothing landed in its place.
-    if (unpark) await unparkStep(dir, step);
+    // with nothing landed in its place. A step that was not parked is left
+    // alone: nothing is written.
+    await unparkStep(dir, step);
     return landed;
   }
 
@@ -747,6 +802,19 @@ function readCandidateList(dir: string): ShortlistCandidate[] {
   } catch {
     return [];
   }
+}
+
+/** The brain a settings block saved for a step, with no default settled. Undefined when it saved none. */
+function savedBrain(settings: HighlightsSettings, step: HighlightsAgentStep): HighlightsBrain | undefined {
+  return step === "selection" ? settings.selectionBrain : settings.titlingBrain;
+}
+
+/** Whether the picks are exactly the picks a selection proposal proposed, in the same order. The proposal's reasons play no part. */
+function areProposedPicks(proposed: readonly ProposedPick[], picks: readonly HighlightPick[]): boolean {
+  return proposed.length === picks.length && proposed.every((pick, at) => {
+    const other = picks[at];
+    return other !== undefined && pick.startSec === other.startSec && pick.endSec === other.endSec;
+  });
 }
 
 /** The strings in a submitted list. Anything else in it is left out, as the shared validator would leave it out anyway. */

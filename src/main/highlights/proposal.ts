@@ -4,6 +4,11 @@
  * call, or the user's agent, #539). It is written with the durable-write
  * pattern and a bad file reads as "no proposal" rather than breaking the run
  * page.
+ *
+ * A half records what its author proposed, never what the run holds now. When
+ * the picks are changed by hand, the selection half is withdrawn
+ * (`clearSelectionProposal`) instead of being left to stamp a model or the
+ * agent as the author of picks they did not choose.
  */
 
 import fs from "node:fs";
@@ -49,6 +54,18 @@ export async function writeTitlingProposal(
   now = Date.now(),
 ): Promise<HighlightsProposal> {
   return writeProposal(runDir, { ...readProposal(runDir), titling: { ...input, createdAt: now } });
+}
+
+/**
+ * Withdraw the selection half, leaving the run with no selection proposal —
+ * the shape a run has whose picks were only ever chosen by hand. The titling
+ * half, when there is one, is kept as it was. A run with no selection half is
+ * left alone: nothing is written.
+ */
+export async function clearSelectionProposal(runDir: string): Promise<HighlightsProposal> {
+  const current = readProposal(runDir);
+  if (!current.selection) return current;
+  return writeProposal(runDir, current.titling ? { ...emptyProposal(), titling: current.titling } : emptyProposal());
 }
 
 /** Kept for a future caller that has a whole proposal ready. */

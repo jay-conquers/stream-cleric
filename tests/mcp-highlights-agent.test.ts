@@ -10,8 +10,9 @@ import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDes
 import { McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
 import { redactHighlightsPending } from "../src/shared/mcp-tools";
+import { planMcpCall } from "../src/shared/mcp-policy";
 import { HIGHLIGHTS_AWAITING_FILE, parseAwaiting } from "../src/shared/highlights-awaiting";
-import { flushDurableWrites } from "../src/shared/durable-write";
+import { flushDurableWrites, setDurablePerformer, writeAtomically } from "../src/shared/durable-write";
 import {
   defaultHighlights,
   highlightsBrainFor,
@@ -23,6 +24,7 @@ import {
 import {
   isAgentProposal,
   MAX_PROPOSED_PICKS,
+  MAX_TITLE_OPTIONS,
   parseProposal,
   TITLE_LINE_MAX,
   parseSelectionReply,
@@ -34,6 +36,7 @@ import {
 } from "../src/shared/highlights-proposal";
 import type { ShortlistCandidate } from "../src/shared/highlights-shortlist";
 import type { HighlightsConnection, HighlightsConnections } from "../src/main/highlights/connections";
+import { parkStep, readAwaiting, unparkStep } from "../src/main/highlights/awaiting";
 import { HighlightsService } from "../src/main/highlights/service";
 import { emptySteps } from "../src/main/highlights/job-store";
 import { Runtime } from "../src/main/runtime";
@@ -92,6 +95,8 @@ interface Harness {
   desk: McpReadDesk;
   /** The settings save as the app runs it: merge the patch, then tell the service what changed. */
   save(patch: HighlightsPatch): Promise<void>;
+  /** A settings file edited outside the app: the service reads the change, and the save hook never runs. */
+  handEdit(patch: HighlightsPatch): void;
   settings(): HighlightsSettings;
   /** Every model call the service made. */
   calls: ModelCall[];
@@ -199,6 +204,9 @@ function harness(options: { settings?: Partial<HighlightsSettings>; connections?
       const before = settings;
       settings = highlightsFromPatch(settings, patch);
       await service.brainsChanged(before, settings);
+    },
+    handEdit: (patch) => {
+      settings = highlightsFromPatch(settings, patch);
     },
     settings: () => settings,
     calls,
@@ -908,7 +916,10 @@ describe("confirm sentences and audit rows", () => {
     });
 
     await call(started.port, started.token, "highlights_proposal_revise", submitSelection(h, 0));
-    expect(confirm.mock.calls[1]?.[0].sentence).toContain("wants to replace the ordered clips it submitted for the highlights run \"stream.mp4\" as your agent");
+    // The sentence names the work the agent submitted, and does not say this caller submitted it (F4).
+    const reviseSentence = confirm.mock.calls[1]?.[0].sentence ?? "";
+    expect(reviseSentence).toContain("wants to replace the ordered clips that your agent submitted for the highlights run \"stream.mp4\" as your agent");
+    expect(reviseSentence).not.toContain("it submitted");
     const revise = started.audit.recent().find((row) => row.tool === "highlights_proposal_revise");
     expect(revise?.before).toMatchObject({ step: "selection", pickIds: [h.id(1)] });
     expect(revise?.after).toMatchObject({ step: "selection", pickIds: [h.id(0)] });
@@ -928,6 +939,349 @@ describe("confirm sentences and audit rows", () => {
     const text = JSON.stringify(started.audit.recent());
     expect(text).not.toContain("/Users/alice");
     expect(text).not.toContain("fake-key");
+  });
+});
+
+/**
+ * The Ember review's send-back for #539: one bounded fix per finding, each
+ * with the test the send-back brief names. They sit together so the
+ * re-audit can find them.
+ */
+describe("the Ember review fixes", () => {
+  const AGENT_AUTHOR = { kind: "agent", label: TOKEN_LABEL } as const;
+  const NOT_WAITING = "This run is not waiting for the agent's selection. Run that step with the agent as its brain first.";
+  const NOT_AGENT_AUTHORED = "The selection proposal was not authored by an agent, so the agent cannot replace it.";
+  const proposalFile = (h: Harness): string => path.join(h.runDir, "proposal.json");
+  const pendingSteps = (h: Harness): string[] => h.service.pending()[0]?.awaiting.map((row) => row.step) ?? [];
+
+  describe("F1: a manual selection save leaves no stale author stamp", () => {
+    it("withdraws the selection half when the saved picks are not the agent's, so no author is named for the current picks", async () => {
+      const h = harness({ settings: agentSettings() });
+      const confirm = vi.fn<McpConfirmer>(async () => "allow");
+      const started = await start(h.desk, confirm);
+      const proposalRead = async (): Promise<{ selection: { agent: boolean; connectionLabel: string } | null; titling: { agent: boolean } | null }> =>
+        JSON.parse(await call(started.port, started.token, "highlights_proposal_read", { runId: RUN })) as { selection: { agent: boolean; connectionLabel: string } | null; titling: { agent: boolean } | null };
+      // The run is parked for both steps; the agent's work for each lands through the tool and the service.
+      await h.service.proposeSelection(RUN);
+      await call(started.port, started.token, "highlights_proposal_submit", submitSelection(h, 1, 0));
+      await h.service.draftTitles(RUN);
+      await h.service.submitProposal(RUN, "titling", titlingArgs(), AGENT_AUTHOR);
+      expect(await proposalRead()).toMatchObject({ selection: { agent: true, connectionLabel: TOKEN_LABEL }, titling: { agent: true } });
+
+      // The manual door: the picks are replaced by hand, with no park and no proposal.
+      expect(JSON.parse(await call(started.port, started.token, "highlights_selection_save", { runId: RUN, candidateIds: [h.id(2)] }))).toMatchObject({ ok: true });
+      expect(landedPicks(h)).toEqual([{ startSec: 210, endSec: 240 }]);
+      // The read names no author for the picks any more; the titling draft keeps its own.
+      expect(await proposalRead()).toMatchObject({ selection: null, titling: { agent: true, connectionLabel: TOKEN_LABEL } });
+      const file = readJson(proposalFile(h)) as { version: number; selection?: unknown; titling?: unknown };
+      // The file holds no selection half at all: the shape of a run picked only by hand.
+      expect(file).toEqual({ version: 1, titling: expect.objectContaining({ agent: true }) });
+      expect(h.service.readProposal(RUN).selection).toBeUndefined();
+
+      // No agent-authored selection is left, so the revise gate refuses before any dialog.
+      const dialogs = confirm.mock.calls.length;
+      expect(await call(started.port, started.token, "highlights_proposal_revise", submitSelection(h, 0))).toBe(NOT_AGENT_AUTHORED);
+      expect(confirm).toHaveBeenCalledTimes(dialogs);
+      expect(landedPicks(h)).toEqual([{ startSec: 210, endSec: 240 }]);
+    });
+
+    it("leaves the proposal untouched while the saved picks are the proposal's, and withdraws it when the same picks come in another order", async () => {
+      const h = harness({ settings: agentSettings() });
+      const started = await start(h.desk);
+      await call(started.port, started.token, "highlights_propose_selection", { runId: RUN });
+      await call(started.port, started.token, "highlights_proposal_submit", submitSelection(h, 1, 0));
+      const file = proposalFile(h);
+      const before = fs.readFileSync(file, "utf8");
+      const stat = fs.statSync(file);
+
+      // Saved again by hand with exactly the agent's picks, through the tool and through the service entry the window calls.
+      await call(started.port, started.token, "highlights_selection_save", { runId: RUN, candidateIds: [h.id(1), h.id(0)] });
+      await h.service.saveSelection(RUN, [{ startSec: 110, endSec: 140 }, { startSec: 10, endSec: 40 }]);
+      const after = fs.statSync(file);
+      expect(fs.readFileSync(file, "utf8")).toBe(before);
+      // No write at all: the same file, down to its inode and time.
+      expect([after.ino, after.mtimeMs]).toEqual([stat.ino, stat.mtimeMs]);
+      expect(h.service.readProposal(RUN).selection).toMatchObject({ agent: true, connectionLabel: TOKEN_LABEL });
+
+      // The same clips in another order are a different set of picks.
+      await h.service.saveSelection(RUN, [{ startSec: 10, endSec: 40 }, { startSec: 110, endSec: 140 }]);
+      expect(h.service.readProposal(RUN)).toEqual({ version: 1 });
+      expect(landedPicks(h)).toEqual([{ startSec: 10, endSec: 40 }, { startSec: 110, endSec: 140 }]);
+    });
+
+    it("does the same for a model's draft: the half is kept while the picks are the model's own and withdrawn once they are edited", async () => {
+      const h = harness();
+      await h.service.proposeSelection(RUN);
+      expect(h.service.readProposal(RUN).selection).toMatchObject({ connectionLabel: "meta", model: "profile-model" });
+      await h.service.saveSelection(RUN, [{ startSec: 10, endSec: 40 }]);
+      expect(h.service.readProposal(RUN).selection).toMatchObject({ connectionLabel: "meta", model: "profile-model" });
+
+      // One edge moved by hand, and the model is no longer named as the author of the picks.
+      await h.service.saveSelection(RUN, [{ startSec: 10, endSec: 42 }]);
+      expect(h.service.readProposal(RUN)).toEqual({ version: 1 });
+      expect(landedPicks(h)).toEqual([{ startSec: 10, endSec: 42 }]);
+    });
+  });
+
+  describe("F2: the park's changes to one run are serialized", () => {
+    const parkDir = (): string => {
+      const dir = tempDir("cleric-highlights-park-");
+      dirs.push(dir);
+      return dir;
+    };
+
+    it("keeps both steps when they are parked at the same time", async () => {
+      const dir = parkDir();
+      const parked = await Promise.all([parkStep(dir, "selection", 1_000), parkStep(dir, "titling", 2_000)]);
+      expect(parked).toEqual([{ step: "selection", since: 1_000 }, { step: "titling", since: 2_000 }]);
+      expect(readAwaiting(dir).steps).toEqual({ selection: 1_000, titling: 2_000 });
+    });
+
+    it("does not write a cleared step back when an un-park races a park of the other step", async () => {
+      const dir = parkDir();
+      await parkStep(dir, "selection", 1_000);
+      await parkStep(dir, "titling", 2_000);
+      const [parked, cleared] = await Promise.all([parkStep(dir, "selection", 3_000), unparkStep(dir, "titling")]);
+      // Titling stays cleared. The selection was already waiting, so its re-park kept its original time.
+      expect(readAwaiting(dir).steps).toEqual({ selection: 1_000 });
+      expect(parked).toEqual({ step: "selection", since: 1_000 });
+      expect(cleared).toEqual([{ step: "selection", since: 1_000 }]);
+    });
+
+    it("lands two changes to the same step in the order they arrived, each reading what the one before it wrote", async () => {
+      const dir = parkDir();
+      await parkStep(dir, "titling", 2_000);
+      await Promise.all([unparkStep(dir, "titling"), parkStep(dir, "titling", 3_000)]);
+      // The clear landed, then a genuine new park: a new time, not the old wait written back.
+      expect(readAwaiting(dir).steps).toEqual({ titling: 3_000 });
+    });
+
+    it("keeps both parks when the two steps of one run are run at the same time", async () => {
+      const h = harness({ settings: agentSettings() });
+      await h.service.saveSelection(RUN, [{ startSec: 250, endSec: 280 }]);
+      await Promise.all([h.service.proposeSelection(RUN), h.service.draftTitles(RUN)]);
+      expect(pendingSteps(h)).toEqual(["selection", "titling"]);
+      expect(parkedSteps(h)).toEqual({ selection: 5_000, titling: 5_000 });
+    });
+  });
+
+  describe("F5: a revision clears the park", () => {
+    it("clears the step's park when revised content lands, as a submission does", async () => {
+      const h = harness({ settings: agentSettings() });
+      const started = await start(h.desk);
+      await h.service.proposeSelection(RUN);
+      await call(started.port, started.token, "highlights_proposal_submit", submitSelection(h, 0));
+      expect(h.service.pending()).toEqual([]);
+
+      // The step runs again with the agent as its brain, which parks the run a second time.
+      await h.service.proposeSelection(RUN);
+      expect(pendingSteps(h)).toEqual(["selection"]);
+
+      expect(JSON.parse(await call(started.port, started.token, "highlights_proposal_revise", submitSelection(h, 1)))).toMatchObject({ ok: true });
+      expect(landedPicks(h)).toEqual([{ startSec: 110, endSec: 140 }]);
+      expect(h.service.pending()).toEqual([]);
+      expect(h.service.listRuns()[0]).not.toHaveProperty("awaitingAgent");
+      expect(parseAwaiting(readJson(parkFile(h)))).toEqual({ version: 1, steps: {} });
+      // Nothing waits now, so a further submission is refused like any unparked one.
+      await expect(h.service.submitProposal(RUN, "selection", { candidateIds: [h.id(0)] }, AGENT_AUTHOR)).rejects.toThrow(NOT_WAITING);
+    });
+
+    it("clears a re-parked titling step the same way", async () => {
+      const h = harness({ settings: agentSettings() });
+      await h.service.saveSelection(RUN, [{ startSec: 10, endSec: 40 }]);
+      await h.service.draftTitles(RUN);
+      await h.service.submitProposal(RUN, "titling", titlingArgs(), AGENT_AUTHOR);
+      await h.service.draftTitles(RUN);
+      expect(pendingSteps(h)).toEqual(["titling"]);
+
+      await h.service.reviseProposal(RUN, "titling", titlingArgs({ titles: ["The run, revised"] }), AGENT_AUTHOR);
+      expect(h.service.pending()).toEqual([]);
+      expect(h.service.readProposal(RUN).titling).toMatchObject({ agent: true, titles: ["The run, revised"] });
+    });
+  });
+
+  describe("F6: a park counts only while it can be submitted to", () => {
+    it("stops counting a park once the review has left draft, without touching the file, and counts it again when the review returns to draft", async () => {
+      const h = harness({ settings: agentSettings() });
+      await h.service.proposeSelection(RUN);
+      await h.service.saveSelection(RUN, [{ startSec: 250, endSec: 280 }]);
+      await h.service.draftTitles(RUN);
+      expect(pendingSteps(h)).toEqual(["selection", "titling"]);
+      const started = await start(h.desk);
+
+      h.setReviewState("in-review");
+      expect(h.service.pending()).toEqual([]);
+      expect(h.service.listRuns()[0]).not.toHaveProperty("awaitingAgent");
+      expect(h.service.getReview(RUN)).not.toHaveProperty("awaitingAgent");
+      expect(await readResource(started.port, started.token, "streamcleric://highlights/pending")).toEqual([]);
+      // The file is untouched: the park still clears only the ways it always did.
+      expect(parkedSteps(h)).toEqual({ selection: 5_000, titling: 5_000 });
+      await expect(h.service.submitProposal(RUN, "selection", { candidateIds: [h.id(0)] }, AGENT_AUTHOR)).rejects.toThrow(
+        "The picks can only be changed before the review starts.",
+      );
+
+      // A rejected cut returns the run to draft, and both waits count again.
+      h.setReviewState("draft");
+      expect(pendingSteps(h)).toEqual(["selection", "titling"]);
+    });
+
+    it("stops counting a titling park while the run has no picks, and counts it again once it has one", async () => {
+      const h = harness({ settings: agentSettings() });
+      await h.service.saveSelection(RUN, [{ startSec: 10, endSec: 40 }]);
+      await h.service.draftTitles(RUN);
+      expect(pendingSteps(h)).toEqual(["titling"]);
+
+      await h.service.saveSelection(RUN, []);
+      expect(h.service.pending()).toEqual([]);
+      expect(h.service.listRuns()[0]).not.toHaveProperty("awaitingAgent");
+      expect(parkedSteps(h)).toEqual({ titling: 5_000 });
+      await expect(h.service.submitProposal(RUN, "titling", { titles: ["The run"] }, AGENT_AUTHOR)).rejects.toThrow(
+        "Pick the moments to cut before drafting titles.",
+      );
+
+      await h.service.saveSelection(RUN, [{ startSec: 250, endSec: 280 }]);
+      expect(pendingSteps(h)).toEqual(["titling"]);
+    });
+
+    it("still hides a park whose step no longer has the agent as its brain, whatever the other conditions", async () => {
+      const h = harness({ settings: agentSettings() });
+      await h.service.proposeSelection(RUN);
+      await h.service.saveSelection(RUN, [{ startSec: 10, endSec: 40 }]);
+      await h.service.draftTitles(RUN);
+      // The review is a draft and the run has picks, so both waits would count: only the brain holds them back.
+      h.handEdit({ selectionBrain: "model", titlingBrain: "none" });
+      expect(parkedSteps(h)).toEqual({ selection: 5_000, titling: 5_000 });
+      expect(h.service.pending()).toEqual([]);
+      expect(h.service.listRuns()[0]).not.toHaveProperty("awaitingAgent");
+    });
+  });
+
+  describe("F7: a change of a step's brain clears every park for it", () => {
+    it("clears the park when a save moves the brain off the agent, and the run stays unlisted when a save moves it back", async () => {
+      const h = harness({ settings: agentSettings() });
+      await h.service.proposeSelection(RUN);
+      expect(pendingSteps(h)).toEqual(["selection"]);
+
+      await h.save({ selectionBrain: "model" });
+      expect(h.service.pending()).toEqual([]);
+      await h.save({ selectionBrain: "agent" });
+      expect(h.service.pending()).toEqual([]);
+      expect(parkedSteps(h)).toEqual({});
+
+      // With the brain back on the agent and no park, a submission is refused as not waiting.
+      const confirm = vi.fn<McpConfirmer>(async () => "allow");
+      const started = await start(h.desk, confirm);
+      expect(await call(started.port, started.token, "highlights_proposal_submit", submitSelection(h, 0))).toBe(NOT_WAITING);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(h.runDir, "selection.json"))).toBe(false);
+    });
+
+    it("clears a park file left behind by an edit outside the app when the brain is next saved back to the agent", async () => {
+      const h = harness({ settings: agentSettings() });
+      await h.service.proposeSelection(RUN);
+      // The settings file is edited by hand: the brain is no longer the agent, and the app's save hook never ran.
+      h.handEdit({ selectionBrain: "model" });
+      expect(h.service.pending()).toEqual([]);
+      expect(parkedSteps(h)).toEqual({ selection: 5_000 });
+
+      // The next in-app save moves the brain onto the agent, and the old wait must not come back with it.
+      await h.save({ selectionBrain: "agent" });
+      expect(h.service.pending()).toEqual([]);
+      expect(parkedSteps(h)).toEqual({});
+      const started = await start(h.desk);
+      expect(await call(started.port, started.token, "highlights_proposal_submit", submitSelection(h, 0))).toBe(NOT_WAITING);
+      expect(fs.existsSync(path.join(h.runDir, "selection.json"))).toBe(false);
+    });
+
+    it("keeps clearing the other runs when one run's clear fails, and that run's leftover park is cleared by a later save", async () => {
+      const h = harness({ settings: agentSettings() });
+      const other = path.join(h.configDir, "highlights", "runs", "run-2");
+      fs.cpSync(h.runDir, other, { recursive: true });
+      await h.service.proposeSelection(RUN);
+      await h.service.proposeSelection("run-2");
+      expect(h.service.pending()).toHaveLength(2);
+
+      // One run's park file cannot be written; every other write is the real one.
+      const broken = path.resolve(parkFile(h));
+      setDurablePerformer(async (request) => {
+        if (request.file === broken) throw new Error("The disk is full.");
+        await writeAtomically(request.file, request.data);
+      });
+      try {
+        await h.save({ selectionBrain: "model" });
+      } finally {
+        setDurablePerformer(null);
+      }
+      // The failed run keeps its park file, hidden while the brain is not the agent; the run behind it was cleared.
+      expect(parkedSteps(h)).toEqual({ selection: 5_000 });
+      expect(parseAwaiting(readJson(path.join(other, HIGHLIGHTS_AWAITING_FILE)))).toEqual({ version: 1, steps: {} });
+      expect(h.service.pending()).toEqual([]);
+
+      // The next save that changes the step's brain clears what the failed write left behind.
+      await h.save({ selectionBrain: "agent" });
+      expect(parkedSteps(h)).toEqual({});
+      expect(h.service.pending()).toEqual([]);
+      const started = await start(h.desk);
+      expect(await call(started.port, started.token, "highlights_proposal_submit", submitSelection(h, 0))).toBe(NOT_WAITING);
+    });
+  });
+
+  describe("F8: the planner caps the titling line counts", () => {
+    it("refuses a list with more lines than the artifact keeps, before the dialog, and plans one at the cap", async () => {
+      const h = harness({ settings: agentSettings() });
+      await h.service.saveSelection(RUN, [{ startSec: 10, endSec: 40 }]);
+      await h.service.draftTitles(RUN);
+      const titles = ["First", "Second", "Third"];
+      const reel = ["Hook one", "Hook two", "Hook three"];
+      const vod = ["Story one", "Story two", "Story three"];
+
+      // One line over the cap, in each list in turn: refused before any dialog.
+      const refusing = vi.fn<McpConfirmer>(async () => "allow");
+      const first = await start(h.desk, refusing);
+      expect(await call(first.port, first.token, "highlights_proposal_submit", titlingArgs({ titles: [...titles, "Fourth"] }))).toBe(
+        `A proposal keeps at most ${MAX_TITLE_OPTIONS} titles.`,
+      );
+      expect(await call(first.port, first.token, "highlights_proposal_submit", titlingArgs({ reelThumbnailLines: [...reel, "Fourth"] }))).toBe(
+        `A proposal keeps at most ${MAX_TITLE_OPTIONS} reel thumbnail lines.`,
+      );
+      expect(await call(first.port, first.token, "highlights_proposal_submit", titlingArgs({ vodThumbnailLines: [...vod, "Fourth"] }))).toBe(
+        `A proposal keeps at most ${MAX_TITLE_OPTIONS} VOD thumbnail lines.`,
+      );
+      expect(refusing).not.toHaveBeenCalled();
+      // The revise planner is the same one.
+      expect(planMcpCall("highlights_proposal_revise", titlingArgs({ titles: [...titles, "Fourth"] }))).toMatchObject({
+        ok: false,
+        message: `A proposal keeps at most ${MAX_TITLE_OPTIONS} titles.`,
+      });
+
+      // A list at the cap is planned, confirmed, and lands its three lines in each list.
+      const confirming = vi.fn<McpConfirmer>(async () => "allow");
+      const second = await start(h.desk, confirming);
+      const landed = JSON.parse(await call(second.port, second.token, "highlights_proposal_submit", titlingArgs({ titles, reelThumbnailLines: reel, vodThumbnailLines: vod })));
+      expect(landed).toMatchObject({ ok: true });
+      expect(confirming).toHaveBeenCalledTimes(1);
+      const saved = readJson(proposalFile(h)) as { titling: { titles: string[]; reelThumbnailLines: string[]; vodThumbnailLines: string[] } };
+      expect(saved.titling).toMatchObject({ titles, reelThumbnailLines: reel, vodThumbnailLines: vod });
+    });
+  });
+
+  describe("F4: the revise sentence does not claim the revising assistant submitted the work", () => {
+    it("names the content the agent submitted when a second assistant revises the first one's work", async () => {
+      const h = harness({ settings: agentSettings() });
+      await h.service.proposeSelection(RUN);
+      const first = await start(h.desk, async () => "allow", "Cursor");
+      await call(first.port, first.token, "highlights_proposal_submit", submitSelection(h, 1));
+
+      // The park and the authorship are the agent's as such, so another assistant may revise the work.
+      const confirm = vi.fn<McpConfirmer>(async () => "allow");
+      const second = await start(h.desk, confirm, "Gemini");
+      await call(second.port, second.token, "highlights_proposal_revise", submitSelection(h, 0));
+      const sentence = confirm.mock.calls[0]?.[0].sentence ?? "";
+      expect(sentence).toContain("wants to replace the ordered clips that your agent submitted for the highlights run \"stream.mp4\" as your agent");
+      expect(sentence).not.toMatch(/\b(it|this assistant|Gemini) submitted\b/);
+      // The content is now the revising assistant's, and the stamp says so.
+      expect(readJson(proposalFile(h))).toMatchObject({ selection: { agent: true, connectionLabel: "Gemini" } });
+    });
   });
 });
 

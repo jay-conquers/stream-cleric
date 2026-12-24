@@ -3,15 +3,25 @@
  *
  * The park is one small file in the run's own folder and nothing else, so
  * `job.json` and `review.json` keep the shapes they had and the runner, which
- * rewrites the manifest on its heartbeats, never touches the park. Every
- * change to the file goes through the durable-write lane, which writes one
- * file at a time, so a park and an un-park cannot interleave.
+ * rewrites the manifest on its heartbeats, never touches the park.
+ *
+ * Every change to one run's park is one serialized read-modify-write. The
+ * durable-write lane orders the writes to a file, but not the read that
+ * decides what to write: two changes that both read the file before either
+ * write lands would each write a whole record worked out from the same
+ * stale file, and the later write would silently undo the earlier one (a
+ * park lost, or a cleared step written back). So each run has its own lane
+ * here. A change reads the file, works out the next record, and lands it
+ * before the next change to that run reads the file. Changes to different
+ * runs do not wait on each other. `readAwaiting` takes no lane: it answers
+ * the file as it is right now.
  *
  * A park is written in exactly three situations: running a step whose brain
- * is the agent parks that step; an agent's submission for a step clears that
- * step; and a step whose brain leaves the agent loses its parks. A discarded
- * run takes its folder, and its park, away. The file is never deleted, only
- * emptied of steps, so "no park" is one shape whether or not the file exists.
+ * is the agent parks that step; an agent's submission or revision for a step
+ * clears that step; and a step whose saved brain changes loses its parks. A
+ * cancelled run's park is cleared, and a discarded run takes its folder, and
+ * its park, away. The file is never deleted, only emptied of steps, so "no
+ * park" is one shape whether or not the file exists.
  */
 
 import fs from "node:fs";
@@ -47,15 +57,39 @@ export async function writeAwaiting(runDir: string, record: HighlightsAwaitingRe
   return next;
 }
 
+/** One lane per park file: the last change queued for it, settled whether it succeeded or failed. */
+const lanes = new Map<string, Promise<undefined>>();
+
+/**
+ * Run one change to a run's park to completion before the next change to the
+ * same run reads the file. A change that fails rejects for its caller and
+ * still lets the change behind it run. The lane is dropped once it is empty.
+ */
+function inParkLane<T>(runDir: string, change: () => Promise<T>): Promise<T> {
+  const key = path.resolve(awaitingPath(runDir));
+  const turn = (lanes.get(key) ?? Promise.resolve(undefined)).then(change);
+  const settled = turn.then(
+    () => undefined,
+    () => undefined,
+  );
+  lanes.set(key, settled);
+  void settled.then(() => {
+    if (lanes.get(key) === settled) lanes.delete(key);
+  });
+  return turn;
+}
+
 /**
  * Park one step of one run. A step that is already waiting keeps the time it
  * started waiting, so re-running the step does not make an old wait look new.
  */
-export async function parkStep(runDir: string, step: HighlightsAgentStep, since: number): Promise<HighlightsAwaiting> {
-  const current = readAwaiting(runDir);
-  const kept = current.steps[step];
-  const record = await writeAwaiting(runDir, { ...current, steps: { ...current.steps, [step]: kept ?? since } });
-  return { step, since: record.steps[step] ?? since };
+export function parkStep(runDir: string, step: HighlightsAgentStep, since: number): Promise<HighlightsAwaiting> {
+  return inParkLane(runDir, async () => {
+    const current = readAwaiting(runDir);
+    const kept = current.steps[step];
+    const record = await writeAwaiting(runDir, { ...current, steps: { ...current.steps, [step]: kept ?? since } });
+    return { step, since: record.steps[step] ?? since };
+  });
 }
 
 /**
@@ -63,24 +97,37 @@ export async function parkStep(runDir: string, step: HighlightsAgentStep, since:
  * waiting. A run that was not waiting for this step is left untouched: no
  * file is written and nothing is created.
  */
-export async function unparkStep(runDir: string, step: HighlightsAgentStep): Promise<HighlightsAwaiting[]> {
-  const current = readAwaiting(runDir);
-  if (current.steps[step] === undefined) return awaitingSteps(current);
-  const steps = { ...current.steps };
-  delete steps[step];
-  const record = await writeAwaiting(runDir, { ...current, steps });
-  return awaitingSteps(record);
+export function unparkStep(runDir: string, step: HighlightsAgentStep): Promise<HighlightsAwaiting[]> {
+  return inParkLane(runDir, async () => {
+    const current = readAwaiting(runDir);
+    if (current.steps[step] === undefined) return awaitingSteps(current);
+    const steps = { ...current.steps };
+    delete steps[step];
+    const record = await writeAwaiting(runDir, { ...current, steps });
+    return awaitingSteps(record);
+  });
 }
 
 /** Clear every step of one run. Answers whether the run was waiting on anything. */
-export async function unparkRun(runDir: string): Promise<boolean> {
-  const current = readAwaiting(runDir);
-  if (awaitingSteps(current).length === 0) return false;
-  await writeAwaiting(runDir, { ...current, steps: {} });
-  return true;
+export function unparkRun(runDir: string): Promise<boolean> {
+  return inParkLane(runDir, async () => {
+    const current = readAwaiting(runDir);
+    if (awaitingSteps(current).length === 0) return false;
+    await writeAwaiting(runDir, { ...current, steps: {} });
+    return true;
+  });
 }
 
-/** Clear one step of every run under the runs folder. Answers how many parks it cleared. */
+/**
+ * Clear one step of every run under the runs folder. Answers how many parks it
+ * cleared.
+ *
+ * One run's failed clear stops nothing: the caller is a settings save that has
+ * already succeeded and is told nothing, so this loop is the only place the
+ * other runs' clears happen. A park a failed write leaves behind stays in its
+ * file; it is not listed and cannot be submitted to while the step's brain is
+ * not the agent, and the next save that changes the step's brain clears it.
+ */
 export async function unparkStepEverywhere(runsRoot: string, step: HighlightsAgentStep): Promise<number> {
   let names: fs.Dirent[] = [];
   try {
@@ -93,8 +140,12 @@ export async function unparkStepEverywhere(runsRoot: string, step: HighlightsAge
     if (!name.isDirectory()) continue;
     const runDir = path.join(runsRoot, name.name);
     if (readAwaiting(runDir).steps[step] === undefined) continue;
-    await unparkStep(runDir, step);
-    cleared += 1;
+    try {
+      await unparkStep(runDir, step);
+      cleared += 1;
+    } catch {
+      // That run keeps its park file; the runs after it still get their clear.
+    }
   }
   return cleared;
 }

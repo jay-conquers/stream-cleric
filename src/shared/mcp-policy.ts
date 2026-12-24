@@ -42,7 +42,7 @@ import { readPinDuration } from "./twitch-pins";
 import { RESOLUTION_TEXT_MAX, validResolutionText, type UnbanDecision } from "./unban-requests";
 import { POLL_GRAPH_LABELS, POLL_GRAPH_STYLES, type PollGraphStyle } from "./poll-graph";
 import { foldTitleLine } from "./highlights-review";
-import { MAX_PROPOSED_PICKS, TITLE_LINE_MAX } from "./highlights-proposal";
+import { MAX_PROPOSED_PICKS, MAX_TITLE_OPTIONS, TITLE_LINE_MAX } from "./highlights-proposal";
 import {
   POLL_DURATION_MAX_SEC,
   POLL_DURATION_MIN_SEC,
@@ -108,12 +108,14 @@ export const MCP_HIGHLIGHTS_TITLE_LINE_MAX = 200;
 export const MCP_HIGHLIGHTS_CANDIDATE_ID = /^[a-f0-9]{16}$/;
 /**
  * The bounds of the proposal artifact itself, which an agent's submission
- * is held to (#539): the most picks one proposal holds, and the longest
- * title or thumbnail line it keeps. They are the engine's own numbers, so
- * the planner and the shared validator cannot drift apart.
+ * is held to (#539): the most picks one proposal holds, the longest title or
+ * thumbnail line it keeps, and the most lines it keeps in each list. They
+ * are the engine's own numbers, so the planner and the shared validator
+ * cannot drift apart.
  */
 export const MCP_HIGHLIGHTS_PROPOSAL_PICKS_MAX = MAX_PROPOSED_PICKS;
 export const MCP_HIGHLIGHTS_PROPOSAL_LINE_MAX = TITLE_LINE_MAX;
+export const MCP_HIGHLIGHTS_PROPOSAL_LINES_MAX = MAX_TITLE_OPTIONS;
 
 export const MCP_RATE_LIMITS = {
   read: 60,
@@ -1353,7 +1355,11 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
     case "highlights_proposal_revise": {
       const run = highlightRunPhrase(detail?.name, call.runId);
       const what = call.step === "selection" ? "ordered clips" : "titles and thumbnail lines";
-      return `${who} wants to replace the ${what} it submitted for the highlights run "${run}" as your agent.`;
+      // The work was submitted by the user's agent, which is the authorship the
+      // gate checks. It is not said to be this caller's own: a park and an
+      // agent's landed work belong to the agent as such, not to one token, so
+      // the token asking now may be a different one from the token that submitted.
+      return `${who} wants to replace the ${what} that your agent submitted for the highlights run "${run}" as your agent.`;
     }
     case "highlights_thumbnail_generate":
       return `${who} wants to generate the two thumbnail options for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" from the title lines.`;
@@ -1613,9 +1619,12 @@ function planHighlightsSelectionSave(row: Record<string, unknown>): ActionPlan {
  * line is scrubbed and cut to the artifact's own line bound (the engine
  * caps a line, it never refuses one), and whether the content is any good is
  * left to the shared validator the service runs on the shaped content,
- * exactly as it runs on a model's reply. A repeated candidate and more picks
- * than a proposal holds are refused here, with a sentence, because no
- * validator verdict could tell the agent what to change more plainly.
+ * exactly as it runs on a model's reply. A repeated candidate, more picks
+ * than a proposal holds, and more lines than the artifact keeps in a list
+ * are refused here, with a sentence, because no validator verdict could tell
+ * the agent what to change more plainly. The count is what keeps a call's
+ * accepted content, which the audit record keeps, to the size the artifact
+ * itself holds.
  */
 function planHighlightsProposal(
   tool: "highlights_proposal_submit" | "highlights_proposal_revise",
@@ -1646,12 +1655,17 @@ function planHighlightsProposal(
     if (candidateIds.length > MCP_HIGHLIGHTS_PROPOSAL_PICKS_MAX) return incompleteAction(`A proposal keeps at most ${MCP_HIGHLIGHTS_PROPOSAL_PICKS_MAX} picks.`);
     return { ok: true, call: { tool, runId, step, candidateIds } };
   }
+  // Each list is capped by the lines that survive scrubbing, which are the lines the call carries on.
+  const tooMany = (list: string): ActionPlan => incompleteAction(`A proposal keeps at most ${MCP_HIGHLIGHTS_PROPOSAL_LINES_MAX} ${list}.`);
   const titles = scrubbedLines(row.titles);
   if (!titles) return incompleteAction("The titles must be a list of text.");
   if (titles.length === 0) return incompleteAction("Name at least one title.");
+  if (titles.length > MCP_HIGHLIGHTS_PROPOSAL_LINES_MAX) return tooMany("titles");
   const reelThumbnailLines = scrubbedLines(row.reelThumbnailLines === undefined ? [] : row.reelThumbnailLines);
   const vodThumbnailLines = scrubbedLines(row.vodThumbnailLines === undefined ? [] : row.vodThumbnailLines);
   if (!reelThumbnailLines || !vodThumbnailLines) return incompleteAction("The thumbnail lines must be a list of text.");
+  if (reelThumbnailLines.length > MCP_HIGHLIGHTS_PROPOSAL_LINES_MAX) return tooMany("reel thumbnail lines");
+  if (vodThumbnailLines.length > MCP_HIGHLIGHTS_PROPOSAL_LINES_MAX) return tooMany("VOD thumbnail lines");
   return { ok: true, call: { tool, runId, step: "titling", titles, reelThumbnailLines, vodThumbnailLines } };
 }
 

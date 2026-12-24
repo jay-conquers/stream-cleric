@@ -204,13 +204,18 @@ export class Runtime extends RuntimeBot {
   }
 
   /**
-   * Every settings save passes through here: the window's, its close-time
-   * flush, and `settings_set`. A Highlights step whose brain has just left
-   * the agent loses every run parked for it in the same breath (#539), so
-   * the park is gone when the person reassigns the step rather than the
-   * next time something reads it, and it cannot come back if the brain is
-   * returned to the agent later. A failed save never reaches this hook, and
-   * a park that cannot be cleared fails the save it did not cause.
+   * Every settings save the app itself makes passes through here: the
+   * window's, its close-time flush, and `settings_set`. A Highlights step
+   * whose saved brain has just changed, into the agent or out of it, loses
+   * every run parked for it in the same breath (#539), so the park is gone
+   * when the person reassigns the step rather than the next time something
+   * reads it, and the agent's new turn starts with no stale wait. This hook
+   * is what an in-app save guarantees; a settings file edited by hand,
+   * outside the app, never passes through it. Such a park is neither listed
+   * nor submittable while the step's brain is not the agent, and the next
+   * in-app save that changes the step's brain clears it. A failed save never
+   * reaches this hook, and a park that cannot be cleared fails the save it
+   * did not cause.
    */
   override updateSettings(patch: SettingsPatch, source?: SettingsChangeSource): Promise<Settings> {
     const before = this.settings.load().highlights;
