@@ -12,6 +12,20 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-23 — Muse — MCP Phase 2 batch P2-10: the Highlights suite (#538, PR #567 merged)
+
+- **PR #567 merged (51a8e65).** Phase 2 batch P2-10 (umbrella #528). CI all real checks green (CodeRabbit skipped its review; triage-only). Issue #538 closed by the PR. **`highlights_export` DEFERRED** — #451 is still open and the batch plan admits the tool only once it lands; the deferral is recorded on #538.
+- **What shipped (21 tools):** reads `highlights_runs_read`, `highlights_run_read`, `highlights_sources_read`, `highlights_candidates_read`, `highlights_selection_read`, `highlights_proposal_read`, `highlights_review_read`, `highlights_settings_read`; live `highlights_run_start`, `highlights_run_cancel`, `highlights_run_retry`, `highlights_review_start`, `highlights_review_render`, `highlights_thumbnail_generate`; guarded `highlights_selection_save`, `highlights_propose_selection`, `highlights_titles_draft`, `highlights_review_approve`, `highlights_review_reject`, `highlights_thumbnail_choose` (highlights) and `highlights_run_discard` (deletes). Counts: read 28 → 36, live 22 → 28, guarded 36 → 43, local 8 (115 across the four classes, plus the two Ask-session tools). No new IPC channels (215). No publish tool (the app has no in-app upload; none invented).
+- **The surface rules:** source/candidate ids are SHA-256 prefixes resolved server-side at both checkpoints; no path in any argument, result, confirm sentence, or audit row (hostile-fixture verified). The state machine is enforced at both checkpoints; the final render is reachable only via approve-from-in-review or render-from-approved (the D4 gate). Content authoring is draft-only on this surface (stricter than the window, deliberate). The propose/titles confirm sentences name the model and the spend. The highlights grant categorys label is now Edit highlights (key unchanged; `highlights_marker` stays Local).
+- **The batchs biggest catch:** `boundDesk` in `src/main/mcp-service.ts` was missing 29 forwarders added by P2-7..P2-9 — those tools were catalog-registered but unreachable through `McpService` (typecheck cannot see a missing optional member; the per-batch tests injected the desk directly). All affected work was unshipped Phase 2 code; Phase 1 (v0.38.0) is unaffected. The builder found and repaired it; the coordinator added a parity-guard test (`tests/mcp-service.test.ts`) that enumerates the `McpReadDesk` interface from source and asserts every method is forwarded, so the drift fails loudly next time. The one exception is the vestigial `obs` data member, named in the test.
+- **Coordinator touch-up (disclosed in the PR):** the act warnings verb list had lost delete for actions/commands in the compression; restored, warning 599/600.
+- **Carried to P2-12:** `highlights_titles_draft` audit records the call and its model target but no title before/after (the titles land in the proposal artifact) — the closeout sweep re-verifies it against the audit duties.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no coordinator send-backs, $0.5121 at Ollamas meter (API balance delta). Flash per the ladder: classifications, the state table, and the security decisions were fixed in the brief.
+- **Gates (coordinator re-run, final tree incl. touch-ups):** typecheck x2 clean; lint 0 errors / 135 warnings; suite 2,737/2,739 — tests/rvc-helper.test.ts (python3 is 3.9) and tests/widget-registry.test.ts (waived flake) only, both verified against the base.
+- **Next:** P2-11 (#539) — Highlights agent mode (GLM build with the stated security reason + an Ember review pass over proposal validation and the awaiting-state transitions, per the plan).
+
+---
+
 ## 2026-12-23 — Muse — MCP Phase 2 batch P2-9: the allowlisted settings surface (#537, PR #564 merged)
 
 - **PR #564 merged (0a7fd35).** Phase 2 batch P2-9 (umbrella #528). CI 13/14 checks green at merge (CodeRabbit review pending; triage-only). Issue #537 closed by the PR.
