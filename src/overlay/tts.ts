@@ -3,6 +3,12 @@
  */
 import { applySpeechFrame, ttsBoxShadow, ttsCardBoxSize, ttsFillBackground, ttsMotionTransition, ttsOutline, ttsTextShadow, TTS_WIDTH_FIT } from "../shared/tts-card-style.ts";
 import { SC_DEFAULT_FONT, scFontFaces, scFontIdOk, scFamily, scInstallFaces, scLoadFaces, scSmoothing } from "./fonts.ts";
+import {
+  TTS_SOCKET_PING_MS,
+  ttsSocketRetryDelay,
+  ttsSocketShouldDrop,
+  type TtsSocketPhase,
+} from "./tts-socket.ts";
 
 declare const scTokenFontList: string;
 declare const scTokenFontPrefix: string;
@@ -365,7 +371,7 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
       ttsPlaying = false;
       window.__scSpeechBusy = false;
       hideTtsCard(token, function () {
-        if (ttsSocket.readyState === 1) ttsSocket.send(JSON.stringify({ type: "tts-done", id: message.id || "" }));
+        if (ttsSocket && ttsSocket.readyState === 1) ttsSocket.send(JSON.stringify({ type: "tts-done", id: message.id || "" }));
       });
     };
     ttsAudio.onended = done;
@@ -374,17 +380,10 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
     else done();
   }
 
-  const ttsSocket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + scTokenSocketPath);
-  setInterval(function () {
-    if (!window.__scSpeechHeld || window.__scClipBusy) return;
-    if (window.__scStreamAlertBusy && window.__scSpeechHeld.withAlert !== true) return;
-    var held = window.__scSpeechHeld;
-    window.__scSpeechHeld = null;
-    playSpeech(held);
-  }, 200);
-  ttsSocket.onmessage = function (event) {
+  function handleTtsMessage(data: any) {
     let message;
-    try { message = JSON.parse(event.data); } catch { return; }
+    try { message = JSON.parse(data); } catch { return; }
+    if (message.type === "tts-pong") return;
     if (message.type === "tts-font") {
       if (!scFontIdOk(message.id)) {
         document.documentElement.style.removeProperty("--tts-font");
@@ -416,5 +415,116 @@ scLoadFaces(scTokenFontList, scTokenFontPrefix);
       ttsClip.onended = function () { ttsClip.style.display = "none"; ttsClip.removeAttribute("src"); };
       ttsClip.play().catch(function () { ttsClip.style.display = "none"; });
     }
-  };
+  }
+
+  let ttsSocket: WebSocket | null = null;
+  let ttsGeneration = 0;
+  let ttsPhase: TtsSocketPhase = "idle";
+  let ttsRetryAttempt = 0;
+  let ttsRetryTimer = 0;
+  let ttsOpenedAt = 0;
+  let ttsLastRx = 0;
+  let ttsLastPing = 0;
+
+  function retireTtsSocket(): void {
+    ttsGeneration += 1;
+    const current = ttsSocket;
+    ttsSocket = null;
+    ttsPhase = "idle";
+    if (!current) return;
+    current.onopen = null;
+    current.onmessage = null;
+    current.onerror = null;
+    current.onclose = null;
+    try { current.close(); } catch { /* already gone */ }
+  }
+
+  function scheduleTtsReconnect(): void {
+    if (ttsRetryTimer) return;
+    ttsRetryAttempt += 1;
+    const wait = ttsSocketRetryDelay(ttsRetryAttempt);
+    ttsRetryTimer = setTimeout(function () {
+      ttsRetryTimer = 0;
+      connectTts();
+    }, wait) as unknown as number;
+  }
+
+  function connectTts(): void {
+    if (ttsSocket && (ttsSocket.readyState === WebSocket.CONNECTING || ttsSocket.readyState === WebSocket.OPEN)) return;
+    ttsGeneration += 1;
+    const mine = ttsGeneration;
+    let next: WebSocket;
+    try {
+      next = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + scTokenSocketPath);
+    } catch {
+      scheduleTtsReconnect();
+      return;
+    }
+    ttsSocket = next;
+    ttsPhase = "connecting";
+    ttsOpenedAt = Date.now();
+    ttsLastRx = ttsOpenedAt;
+    next.onopen = function () {
+      if (mine !== ttsGeneration) return;
+      ttsPhase = "open";
+      ttsRetryAttempt = 0;
+      ttsLastRx = Date.now();
+      ttsLastPing = ttsLastRx;
+    };
+    next.onmessage = function (event) {
+      if (mine !== ttsGeneration) return;
+      ttsLastRx = Date.now();
+      handleTtsMessage(event.data);
+    };
+    next.onerror = function () {
+      if (mine !== ttsGeneration) return;
+      // Some OBS builds fire error and never close. Drop the socket if it is still not open.
+      setTimeout(function () {
+        if (mine !== ttsGeneration || ttsPhase !== "connecting") return;
+        if (next.readyState === WebSocket.OPEN) return;
+        retireTtsSocket();
+        scheduleTtsReconnect();
+      }, 400);
+    };
+    next.onclose = function () {
+      if (mine !== ttsGeneration) return;
+      ttsPhase = "idle";
+      if (ttsSocket === next) ttsSocket = null;
+      scheduleTtsReconnect();
+    };
+  }
+
+  setInterval(function () {
+    if (!window.__scSpeechHeld || window.__scClipBusy) return;
+    if (window.__scStreamAlertBusy && window.__scSpeechHeld.withAlert !== true) return;
+    var held = window.__scSpeechHeld;
+    window.__scSpeechHeld = null;
+    playSpeech(held);
+  }, 200);
+
+  setInterval(function () {
+    if (!ttsSocket) return;
+    const now = Date.now();
+    const reason = ttsSocketShouldDrop({
+      phase: ttsPhase,
+      ageMs: ttsPhase === "connecting" ? now - ttsOpenedAt : 0,
+      silentMs: ttsPhase === "open" ? now - ttsLastRx : 0,
+    });
+    if (reason) {
+      retireTtsSocket();
+      scheduleTtsReconnect();
+      return;
+    }
+    if (ttsPhase !== "open" || ttsSocket.readyState !== WebSocket.OPEN) return;
+    if (now - ttsLastRx < TTS_SOCKET_PING_MS || now - ttsLastPing < TTS_SOCKET_PING_MS) return;
+    ttsLastPing = now;
+    try {
+      ttsSocket.send(JSON.stringify({ type: "tts-ping" }));
+    } catch {
+      retireTtsSocket();
+      scheduleTtsReconnect();
+    }
+  }, 1000);
+
+  connectTts();
 })();

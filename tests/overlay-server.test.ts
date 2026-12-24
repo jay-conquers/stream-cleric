@@ -117,6 +117,25 @@ describe("overlay server frame handling", () => {
   });
 });
 
+describe("overlay server speech socket", () => {
+  it("answers a speech ping and logs speech overlay connect and disconnect with counts", async () => {
+    const log = new Logger(null);
+    const server = new OverlayServer(() => [], log);
+    const texts: string[] = [];
+    server.onClientText((text) => texts.push(text));
+    const port = await server.start(0);
+    const ws = await RawWs.connect(port, "/ws/tts");
+    await until(() => log.lines.some((line) => line.includes("speech overlay connected") && line.includes("\"clients\":1")));
+    ws.sendText(JSON.stringify({ type: "tts-ping" }));
+    await ws.until((data) => data.toString("utf8").includes("\"type\":\"tts-pong\""));
+    // The application ping must not reach the generic text listeners.
+    expect(texts).toEqual([]);
+    ws.destroy();
+    await until(() => log.lines.some((line) => line.includes("speech overlay disconnected") && line.includes("\"clients\":0")));
+    await server.stop();
+  });
+});
+
 describe("overlay server lifecycle", () => {
   it("stops and restarts on the same port", async () => {
     const server = new OverlayServer(() => [], new Logger(null));
