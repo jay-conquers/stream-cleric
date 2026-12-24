@@ -12,6 +12,35 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — Cleanup wave batch 4: #465 QA nits, all five fixed (PR #604 merged)
+
+- **PR #604 merged (15cb7c8).** Issue #465 CLOSED by the PR; a per-nit summary is posted on the issue. This PR also clears the batch's WIP claim row (bookkeeping PR follows).
+- **What shipped, one commit per nit:** (1) OBS port — shared `parseObsPort` (the one integer/1–65535 rule); a rejected typed port now reverts the field to the saved value and shows "That port isn't valid — kept 4455." (2) Bot library — every mutation (quotes add/remove/import, shoutout save, timer save/delete, filter toggles, blocked-words save) runs through a wrapper that renders the failed action's own sentence next to the cards (`bot-library-error`, role="alert"); the audit found the shared runner already set the page banner — the action-local surface was the missing piece. (3) Ask — "Delete this character" moved unchanged (testid, confirm, path) out of the collapsed "What they can mention" disclosure into an always-visible danger row before Done; the command-delete button stayed put. (4) Whisper retry — root cause in code: `WhisperHelper` reused any worker that hadn't exited, and a worker that answers a transcribe failure doesn't exit, so Retry kept the one process state a restart cleared (runner and provisioning hold no latch — both traced); a failed transcribe now drops the session and Retry respawns a fresh worker. (5) MCP audit Token filter — options are saved token labels ∪ audit labels, so a fresh token is filterable before first use and revoked tokens stay listed.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, ≈$0.24 at Ollama's binding meter (session-reported $0.1221). Session `ses_d57a711b2ffeFSEuBG8tR8XpRp`. Run report: `RUN-REPORT-CLEANUP-465.md`.
+- **Gates (coordinator re-run, final tree):** typecheck ×2 clean; lint 0 errors / 134 warnings; suite 282 files, 3,011/3,011 passed — no flakes at all. CI: macos + ubuntu green first attempt; the windows job's single failure was `tests/desk-refresh.test.ts` (unrelated token-refresh test; passed on the other two platforms and in both local runs) — the failed job was re-run with no code change and passed; disclosed here per flake practice.
+- **Next:** the main chat cuts v0.40.1 from this wave's final tip.
+
+---
+
+## 2026-12-24 — Muse — Cleanup wave batch 3: #447 reconcile settles crash-orphaned steps (PR #603 merged)
+
+- **PR #603 merged (0e6304d).** Issue #447 CLOSED by the PR. This PR also clears the batch's WIP claim row (bookkeeping PR follows).
+- **What shipped:** `reconcileInterruptedRuns` (`src/main/highlights/job-store.ts`) no longer skips reported manifests outright. Under the same liveness guard as the no-report path (force at app start, or a stale heartbeat), each step still `running` under a finished report is settled the way the runner records a failure (`failed`, startedAt kept, endedAt set, detail "The app stopped while this step was running."); the report, run status, and artifacts are untouched, and the manifest counts once in the return value. The run-index row carries no step state (`runIndexRow` never reads `manifest.steps`), so no index write is needed; the #485 index-first ordering for the no-report path is unchanged. One exclusion, caught by the builder and verified in audit: manifests whose report status is `interrupted` are skipped — reconcile writes those itself and deliberately keeps the in-flight step `running` as the marker `retryStep` recognises (pinned by existing tests). Five new tests pin settle-at-force, settle-on-stale, fresh-heartbeat no-settle, no-op byte-identical, and idempotency.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, ≈$0.05 at Ollama's binding meter (session-reported $0.0229). Session `ses_d57b66dcaffevq7EPh6U816c3y`. Run report: `RUN-REPORT-CLEANUP-447.md`.
+- **Gates (coordinator re-run, final tree):** typecheck ×2 clean; lint 0 errors / 134 warnings; suite 3,003/3,004 with only the waived widget-registry browser timeout. CI: ubuntu/windows green; the macos job's first attempt failed 6 tests in character-voices/tts-speak/widget-registry while it overlapped the coordinator's local gate run on the same MacBook — the idle re-run (no code change) failed only the waived widget-registry browser test at 3,003/3,004, verified from the job log before merging.
+
+---
+
+## 2026-12-24 — Muse — Cleanup wave batch 1: #556 speech-layer resilience (PR #601 merged)
+
+- **PR #601 merged (ce17d5c).** Issue #556 CLOSED by the PR. This PR also clears the batch's WIP claim row (bookkeeping PR follows).
+- **What shipped:** the issue's routing premise was stale — the combined overlay already carries speech (verified in code); the Dec 23 live failure was the speech socket inside that page going silently stale. The fix mirrors the alerts socket's proven liveness design onto `/ws/tts`: a pure policy module (`src/overlay/tts-socket.ts`, same constants — ping 5 s, silence 12 s, connect timeout 8 s, backoff 500 ms→15 s); the speech page (`src/overlay/tts.ts`) now pings, watchdogs, and reconnects with generation-guarded handlers (playback semantics unchanged; `tts-done` null-safe); the server answers `tts-ping` with `tts-pong` before the generic text listeners and logs `speech overlay connected/disconnected` with client counts, mirroring alerts; and `BuiltinSpeech.present()` now warns `speech line had no overlay listener` (id/user/platform) before releasing a line with no listener and no local device, instead of dropping it silently. On reconnect the server's existing `pushTtsStyle` re-syncs the page — no extra resync was added.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, ≈$0.15 at Ollama's binding meter (session-reported $0.0702). Session `ses_d57c142fdffeynPY4GOQjA2JMH`. Run report: `RUN-REPORT-CLEANUP-556.md`.
+- **Gates (coordinator re-run, final tree):** typecheck ×2 clean; lint 0 errors / 134 warnings; suite 280 files, 2,999/2,999 passed. CI fully green on every job, macos included — no flakes to disclose.
+- **Also in this wave (paper, no PRs):** #349 closed as already fixed (commit 6b948a4 + `tests/youtube-connection-clarity.test.ts`, re-verified at 7940124); #471 closed (the program it gated shipped in v0.38.0/v0.39.0/v0.40.0; duty evidence in the P3-7 sweep); #336 closed (PRs #314–#335 verified merged, 22/22). #554 deliberately untouched — its structural fix awaits Jay's Dec 24 stream evidence. Wave total at the binding meter: $0.43 ($177.18258 → $176.74858).
+
+---
+
 ## 2026-12-24 — Muse — v0.40.0 released (MCP Phase 3 complete)
 
 - **Bump 5c91a2e on main, tag v0.40.0 on the bump commit.** Mirrors the v0.39.0 bump shape (6 files: package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.40.0). Cut from main @ 3659115, the Phase 3 closeout tip (P3-7 merge 9c18af7 + bookkeeping #598). The fresh release clone needed no approval gate this time.
