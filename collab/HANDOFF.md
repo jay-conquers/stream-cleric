@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — MCP Phase 3 batch P3-2: `highlights_export` (PR #587 merged)
+
+- **PR #587 merged (93c7b7c).** Phase 3 batch P3-2 (umbrella #578). **Issue #579 CLOSED by the PR.** This PR also clears the batch's WIP claim row.
+- **What shipped:** the deferred P2-10 tool, on top of P3-1's (#451) export surface. `highlights_export` — guarded class, highlights grant category, guarded rate bucket; the only argument is the run id (strict allowlist through the existing `planHighlightsRunTool`, `safeId` shape check, resolved server-side at both checkpoints). Eligibility is inherited, not re-implemented: the tool calls `HighlightsService.exportRun` through the desk seam (review state `rendered` required); preflight repeats the state check plus a destination-presence check before the dialog, and the service re-checks at dispatch (the P2-2/P2-4 precedent). The destination is the #451 app setting — never an argument, never reported; the public result is `{ ok, bundleName }` with the bundle name sanitized to a plain `a-z0-9-` folder name. Audit (#470 shape): before row is the review state with `bundleName: null`; after row adds the sanitized bundle name; the destination path appears in no result, confirm sentence, or audit row (hostile-fixture tested, including a path-shaped bundle name dropped from both). The confirm sentence names the run's human label and the fact of export only. `MCP_ACT_WARNING` now names export — power-by-power compression, 599/600, every previously named power retained (coordinator verified the diff word by word). Catalog: guarded 45 → 46 (**118 tools** + 2 Ask-session tools, 12 resources, IPC 217 unchanged). `boundDesk` forwarder added; the parity-guard test enumerates it. D4 unchanged — the tool cannot approve, render, or publish; no state transition is reachable through it. One non-feature edit: `safeId`'s return type narrowed (`string | "refused" | null` → `string | null`; `"refused"` was subsumed) to hold the lint gate, no runtime change.
+- **CI note:** macos-latest failed on exactly one test — the waived `tests/widget-registry.test.ts` browser timeout (suite 2,849/2,850 in the job log) — and the PR merged under Jay's standing waived-flake rule. All other checks green.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode, one run, no send-backs, **$0.1087** at Ollama's binding meter (API balance delta $204.04151 → $203.93285). Session `ses_d5922d820ffelWuT2bqZy5bKsE`. Run report: `RUN-REPORT-P3-2.md`.
+- **Gates (coordinator re-run, final tree):** typecheck ×2 clean; lint 0 errors / 134 warnings; suite 2,850/2,850 on the coordinator's re-run (the builder's run was 2,849/2,850 with only the waived widget-registry timeout).
+- **Next:** P3-3 (#580) — `bot_command_invoke`: grounding + design note on GLM, an Ember design review, then the build.
+
+---
+
 ## 2026-12-23 — Muse — MCP Phase 3 batch P3-1: #451 export bundle (PR #585 merged)
 
 - **PR #585 merged (cfc55ea).** Phase 3 batch P3-1 (umbrella #578). **Issue #451 CLOSED by the PR.** This PR also clears the batch's WIP claim row.
