@@ -5,6 +5,14 @@ commit first, then feature, tests, docs, and this report. **Not pushed and
 no PR opened**; the coordinator reviews, runs the Ember review pass, pushes,
 and opens it with "Closes #539".
 
+**Send-back (read this first).** The coordinator's Ember review of this
+build returned eight bounded findings. They are fixed on this branch in
+`4191997`, and the **Ember review addendum** at the end of this file records
+each one. The body of this report between here and there is the original
+build's report and is left as it was written; several of its claims about
+the park were wrong or overstated, and the addendum's "Claims in this report
+that the fixes corrected" says which, and what is true now.
+
 ## Commits
 
 | Commit | What |
@@ -13,7 +21,9 @@ and opens it with "Closes #539".
 | `4baab4d` | `feat(mcp): P2-11 highlights agent mode, per-step brains, the park, and the agent door (#539)` |
 | `c78b327` | `test(mcp): cover the P2-11 agent mode, validator, park, checkpoints, and defaults (#539)` |
 | `d296828` | `docs(mcp): record the P2-11 agent mode, resource, counts, and decision (#539)` |
-| this file | `docs(p2-11): run report for highlights agent mode (#539)` |
+| `1c5c5d0` | `docs(p2-11): run report for highlights agent mode (#539)` — the original report, before the review |
+| `4191997` | `fix(mcp): P2-11 Ember review fixes (#539)` — the send-back: the eight review fixes with their tests, the design doc, and the claim row |
+| this addendum | `docs(p2-11): run report addendum for the Ember review fixes (#539)` — this file |
 
 The feature commit carries the catalog pins that the catalog change moves
 (the tool counts, the category list, the fuzz shapes, and the warning
@@ -566,3 +576,300 @@ drops or misdescribes a power:
 "Settings allowance" became "Settings opt-in": the same checkbox, in
 plainer words. The phrase-pinning test in `tests/mcp.test.ts` is updated to
 this wording, still asserts every power, and still holds the 600 cap.
+
+## Ember review addendum
+
+The coordinator's Ember review of this build (`P2-11-EMBER-REVIEW.md`) found
+the proposal validation and the authorship stamp holding, no path or secret
+crossing, and eight bounded findings on the awaiting-agent park and on the
+manual selection save. This section records the send-back that fixes them,
+in one commit, `4191997` (`fix(mcp): P2-11 Ember review fixes (#539)`). It
+follows the send-back brief's list and nothing outside it: the manual door is
+not gated by brain or park, the window's save semantics are not routed
+through the proposal validator, and nothing the review closed as clean was
+revisited.
+
+### The fixes, in the brief's order
+
+**1. F1 — a manual selection save no longer leaves a stale author stamp.**
+`HighlightsService.saveSelection`, the one entry both manual saves reach
+(`app:highlights-selection-set` from the window and the
+`highlights_selection_save` tool), now compares the picks it is asked to save
+with the picks of the run's landed selection proposal: the same count, the
+same ranges, in the same order, the proposal's reasons playing no part.
+
+- Different picks: the selection half of `proposal.json` is withdrawn in the
+  same save, by a new `clearSelectionProposal` in `src/main/highlights/proposal.ts`.
+  The titling half, when there is one, is kept.
+- The proposal's picks: only `selection.json` is written. `proposal.json` is
+  not touched at all.
+- The manual door itself is exactly as it was: no brain check, no park check,
+  no validator.
+
+The half is **withdrawn** rather than marked superseded because that is the
+one representation the artifact already has. A `proposal.json` with no
+`selection` half is what every run holds whose picks were only ever chosen by
+hand, so nothing had to learn a new shape: the strict parser reads the half
+as optional, the proposal read answers `selection: null`, the audit row's
+author is null, the revise gate sees no agent-authored selection, and the
+page shows no author note. A `superseded` mark would have been a new field in
+the file's parser, the read view, its redactor, the audit, and the page.
+
+**2. F2 — the park's read-modify-write is serialized per run.**
+`src/main/highlights/awaiting.ts` gives each run's park file its own lane: a
+change reads the file, works out the next record, and lands it before the
+next change to that run reads the file. `parkStep`, `unparkStep`, and
+`unparkRun` all run inside it; changes to different runs do not wait on each
+other, and a plain read takes no lane. The durable-write lane alone could not
+provide this: it orders and coalesces the writes to a file, and the read that
+decided the write sat outside it. The storage header now states the guarantee
+the code gives.
+
+**3. F5 — a revision clears the park.** `reviseProposal` ends in the same
+landing as a submission and now clears the step's park there too. The
+`unpark` flag on that landing, which was the only thing a revision set false,
+is removed. A revision still needs no park; when the step was run again after
+the first submission landed, the run was parked a second time, and revised
+content landing is the answer to that wait.
+
+**4. F6 — a park counts only while it can be submitted to.** A parked step is
+listed as waiting — in the run views, the review view, `highlights_pending`,
+and the server's waiting check, which reads the same answer — only while a
+submission for it could land: that step's brain is the agent (as before), the
+review is still `draft`, and for titling the run has a pick. These are the
+conditions the submit gate already refused a submission for. The park file is
+not touched by any of this, so a park counts again when a rejected cut returns
+the run to `draft` or a pick is added back.
+
+**5. F7 — a park does not survive a change of brain.** `brainsChanged`, which
+the app's settings-save hook calls, now clears every park for a step whenever
+that step's **saved** brain changes, into the agent or out of it; before, only
+a change from agent to something else cleared. `unparkStepEverywhere` catches
+one run's failed clear and goes on to the other runs, where before one
+failure aborted the loop. The `brainsChanged` docstring, the
+`Runtime.updateSettings` docstring (a comment only; the hook's code is
+unchanged), and Decision 33 now say what is true: this is the in-app
+guarantee, a settings file edited outside the app never reaches the hook,
+and a park such an edit strands is hidden and unsubmittable while the brain
+is not the agent, and cleared by the next in-app save that changes the brain.
+
+**6. F8 — the planner caps the titling line counts.** `planHighlightsProposal`
+refuses a list with more lines than `MAX_TITLE_OPTIONS`, the artifact's own
+bound, before the dialog, with a plain sentence for each list ("A proposal
+keeps at most 3 titles." and the two thumbnail equivalents), as it already
+refused more picks than a proposal holds. The bound is exported as
+`MCP_HIGHLIGHTS_PROPOSAL_LINES_MAX`, taken from the artifact as the other two
+bounds are. The audit record keeps the accepted call, so it now holds no more
+lines than the artifact itself does.
+
+**7. F4 — the revise confirm sentence does not claim the revising token
+submitted the work.** The sentence now reads "wants to replace the ordered
+clips that your agent submitted for the highlights run "…" as your agent"
+(titles and thumbnail lines for the titling step). The shape is the sentence's
+own; "it submitted" is gone. The revise tool's catalog description made the
+same claim in the same words ("the picks or titles this agent submitted") and
+now reads "submitted for a highlights run by the person's agent". The pinned
+phrase in the confirm-sentence test moved with it.
+
+**8. F3 — the decision is recorded.** Decision 33 gains an explicit line:
+once a run is parked for a step, a submission may replace a model-authored
+draft for that step, and parking is the consent (a confirmed propose call or
+the in-app button); a revision never replaces model-authored content. No
+behavior changed. The same edit records the manual door's status (fix 1
+above): the person's own, user-directed edit, not a proposal, gated by neither
+brain nor park, and not judged by the proposal validators, which govern the
+two proposal doors.
+
+### Claims in this report that the fixes corrected
+
+The original report above is left as written. These are its statements that
+are no longer true, or were never true, and what is true now.
+
+1. **"Every change goes through the durable-write lane one file at a time"**
+   (under The park). The lane ordered the writes, not the read that decided
+   them, and the review showed a park lost and a cleared step written back.
+   Each run's changes are now serialized (F2).
+2. **"The file is cleared the moment a brain leaves the agent"** and
+   **"clears the parks of a step whose saved brain went from agent to anything
+   else"** (under The park and Reassignment). True only for a brain that
+   leaves through the app's own save. Every in-app change of a step's saved
+   brain, into the agent or out of it, now clears (F7), and an edit made
+   outside the app is not covered at all — which the report and Decision 33
+   did not say.
+3. **"A step is listed as waiting only while the park file names it and that
+   step's brain is the agent right now"** (under The park; judgment call 4).
+   Three conditions now, not one: the brain is the agent, the review is a
+   draft, and titling has a pick (F6). The review showed a run listed as
+   waiting whose submission would always be refused.
+4. **The lifecycle table** (under The park). Two rows change. "The agent
+   submits for that step" is now "submits or revises for that step" (F5).
+   "The person reassigns that step's brain in the app" is now any in-app
+   change of that step's saved brain, into the agent or out of it (F7).
+5. **"A park can therefore outlive the start of a review: it is a standing
+   request that clears only the three ways"** (judgment call 11). The file
+   still outlives the review and still clears only the three ways. It no
+   longer counts as waiting while the review is not a draft, so the agent is
+   not sent to it (F6).
+6. **"Neither door can land anything the validator did not accept"** (under
+   The validator sharing). True of the two proposal doors, and unchanged.
+   This report never said that `selection.json` has a third writer, the
+   manual save, which no validator judges; Decision 33 and the design doc
+   record it now (F1).
+7. **"A revise says it wants to replace the ordered clips / titles and
+   thumbnail lines it submitted"** (under The agent tools). The sentence no
+   longer says the revising assistant submitted the work (F4).
+8. **`tests/mcp-highlights-agent.test.ts` — 46 tests** (under Tests). The file
+   holds 63, and `tests/highlights-selection-ipc.test.ts` one more (below).
+
+### Judgment calls in the send-back
+
+Numbered on from the original report's 22.
+
+23. **The author's claim is withdrawn before the new picks land** (F1). A
+    stop between the two writes then leaves a run with no claimed author,
+    never a run that still stamps the old author on picks they did not
+    choose. The reverse order could leave exactly the stale stamp the fix
+    removes.
+24. **One rule for both authors** (F1). A model's draft is withdrawn on a
+    differing manual save exactly as an agent's is. This is visible on the
+    page: after the first edit that changes the picks, the "Proposed with …"
+    note and the per-pick reasons the model gave are no longer shown, because
+    both were read from the withdrawn half. A superseded mark that kept them
+    for reference was not built (fix 1).
+25. **After a differing manual save the agent cannot revise that step** (F1)
+    until the step is run again and a new submission lands. The person's
+    picks are no longer the agent's to replace, which is the same answer the
+    gate already gave over a model's draft.
+26. **The window's save is covered at the service entry** (F1), and the new
+    test in `tests/highlights-selection-ipc.test.ts` drives the real
+    `app:highlights-selection-set` handler to show it.
+27. **Only a change into or out of the agent clears parks** (F7), as the brief
+    words it. A save from model to none clears nothing: such a park is hidden
+    either way, and the next change into the agent clears it.
+28. **The planner counts the lines that survive scrubbing** (F8), which are
+    the lines the accepted call carries. It does not de-duplicate: four
+    identical titles are refused as too many, where the landing would have
+    kept one.
+29. **One state now gets a different refusal at the server's checkpoint**
+    (F6): a run parked for titling whose picks were cleared. The server
+    checks the park before the picks, so it now answers that the run is not
+    waiting for the agent's titling, where it said "Pick the moments to cut
+    before drafting titles." The service's own gate, which checks the picks
+    first, gives the same "Pick the moments…" answer as before. No server code
+    changed.
+30. **The revise tool's catalog description was corrected with the sentence**
+    (F4). The brief names the confirm sentence; the description made the same
+    claim to the same reader and is fixed with it.
+
+### Not changed
+
+- **The manual door is ungated and unvalidated**, as the brief requires. A
+  Highlights-granted token can still save picks with the brain set to none or
+  model and with no park, and can still save content the proposal validator
+  would refuse: an empty list, a five-second clip, a hundred picks by tool.
+  The review's F1 described this; the send-back fixes the artifact's
+  honesty about who chose the picks, and does not make the manual save a
+  proposal.
+
+### Disclosed, and not fixed
+
+Outside the brief's fix list, recorded so the next review does not have to
+find them:
+
+- **`proposal.json`'s writers still read outside the durable-write lane**
+  (`writeSelectionProposal`, `writeTitlingProposal`, and the new
+  `clearSelectionProposal`). A manual save that lands within the same
+  sub-second window as a model's or the agent's landing on the same run can
+  still leave `selection.json` and `proposal.json` out of step. This is the
+  same class of race as F2, on a different file, and it needs two writers on
+  one run at once.
+- **The review's "entry-to-write" window is unchanged**: the gates are
+  checked before the content writes begin and not again after them.
+- **A settings file edited back to the agent outside the app** makes a park
+  it stranded visible again. The app never sees either edit, so no in-app
+  rule can cover it; the docs now say so instead of denying it.
+
+### Tests
+
+`tests/mcp-highlights-agent.test.ts` holds 63 tests: the original 46, one
+pinned phrase moved (F4), and 17 new under "the Ember review fixes", one group
+per finding.
+
+- **F1 (3):** the half is withdrawn after a differing save, so the proposal
+  read names no author, the revise gate refuses, and the titling half stays;
+  the proposal is untouched by a save of the same picks, down to its inode and
+  time, and withdrawn by the same picks in another order; a model's draft is
+  kept while the picks are its own and withdrawn once they are edited.
+- **F2 (4):** both steps are kept when parked at once; an un-park racing a
+  park of the other step does not write the cleared step back; two changes to
+  one step land in the order they arrived; both parks are kept when a run's
+  two steps run at once.
+- **F5 (2):** submit, re-park, revise leaves nothing waiting, for selection
+  and for titling.
+- **F6 (3):** a park stops counting when the review leaves draft, with the
+  file untouched, and counts again on draft; a titling park stops counting
+  with no picks and counts again with one; a park whose brain is not the
+  agent stays hidden whatever the other conditions.
+- **F7 (3):** a save off the agent clears the park and a save back on leaves
+  the run unlisted, with a submission refused as not waiting; a park left by
+  an edit outside the app is cleared by the next save onto the agent; a failed
+  clear for one run does not stop another run's clear, and a later save clears
+  what the failure left.
+- **F8 (1):** a list one line over the cap is refused before the dialog in
+  each of the three lists and for revise, and lists at the cap land.
+- **F4 (1):** a second assistant revising the first one's work is shown a
+  sentence that names the agent's submission and not its own.
+
+`tests/highlights-selection-ipc.test.ts` gains one test at the window's save
+seam.
+
+Two checks were run on these tests. With the fix's source changes set aside,
+15 of the 18 new tests fail and all pass with the fix; three pass either way
+by design (the F7 happy path as the brief words it, the F6 brain-filter
+guard, and the F2 case in the arrival order the old code happened to
+survive). The review's own probe file, re-run against the fixed code, now
+fails on exactly the six probes that assert the broken behavior for F1, F2,
+F5, F6, F7, and F8, and passes the park-resurrection assertion that failed
+before.
+
+The new tests stay inside the per-token limit of four guarded calls a
+minute, as the rest of the suite does, by parking runs through the service
+where the route is not what is under test and by using a second token where
+it is. The limiter is untouched.
+
+### Gates (send-back)
+
+The four gates were run on the tree of the fix commit `4191997` and then
+again on the final tree, after this addendum was committed. The two runs
+match; this file is the only difference between the two trees.
+
+```
+$ npm run typecheck             exit=0
+$ npm run typecheck:packages   exit=0
+$ npm run lint                  exit=0   0 errors / 135 warnings
+$ npm test                      Test Files  1 failed | 270 passed (271)
+                                Tests       1 failed | 2809 passed (2810)
+```
+
+- Lint is the base's count: 135 warnings, none on a line the send-back
+  wrote. (Checked against the tree before the fix: the same 135 warnings by
+  file and rule, and none of the 19 in the eight touched files falls on one
+  of the 604 lines the fix added.)
+- `tests/rvc-helper.test.ts` is the known failure on this machine (its
+  `python3` is 3.9).
+- `tests/widget-registry.test.ts` ("checks, reviews, and confirms from the
+  library in a browser") is the intermittent macOS browser timeout the
+  standing rule waives, and it behaved as one here. It failed in a first full
+  run of this code, made just before the commit (`2 failed | 2808 passed`),
+  and passed in both of the full runs recorded above. Because it had passed
+  on the unmodified tree once and failed four times on this one, it was run
+  isolated on both trees in turn, with nothing else running: it failed on the
+  unmodified tree too, 2 of 2, with the same 30-second wait at the same line,
+  so the tree is not what decides it.
+
+No other test failed in either run.
+
+### Model and cost (send-back)
+
+GLM 5.4 (`ollama-cloud/glm-5.4`) via OpenCode, one run, as the send-back brief
+names. The session cost was not metered in this environment.
