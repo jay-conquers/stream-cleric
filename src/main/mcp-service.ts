@@ -119,7 +119,7 @@ export class McpService {
  * tracks the interface; the highlights suite exercises a read and a write
  * through this seam.
  */
-function boundDesk(read: () => McpReadDesk): McpReadDesk {
+export function boundDesk(read: () => McpReadDesk): McpReadDesk {
   return {
     status: () => read().status(),
     liveValues: () => read().liveValues(),
