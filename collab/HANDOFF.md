@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — v0.40.2 released (MCP security patch — FW-1 fast-follow)
+
+- **Bump 4298dcb on main, tag v0.40.2 on the bump commit.** Same six-file bump shape as v0.40.1 (package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.40.2). Cut from main @ c032371, the FW-1 merge (PR #634). Staged release per Jay's ruling: v0.40.2 carries FW-1 alone; the rest of the fix wave ships as v0.41.0. The fresh release clone needed no approval gate.
+- **Contents:** FW-1 of the adversarial-pass fix wave — the two High findings of the post-build pass (#602), both G1 revocation-propagation failures. #607: category-gated reads served inside a session re-check the token's stored grants on every call, so narrowing or revoking grants takes effect immediately rather than at the next session. #608: Ask sessions are torn down when their token is revoked, expires, or is disabled, instead of continuing to receive pushes over an already-open stream (AskSessions tokenLive teardown). Coordinator gates at the cut tip: typecheck ×2 clean, lint 0 errors / 134 baseline warnings, suite 3,022/3,023 locally (waived widget-registry flake only); PR #634 CI green except macos, whose only failure was the same waived flake, verified from the job log.
+- **Release run 51655368558: all five jobs success on the first attempt** (gate, appimage, windows, macos, publish) — no re-runs, no flakes to disclose. Release published, not a draft, marked latest: https://github.com/jay-conquers/stream-cleric/releases/tag/v0.40.2
+- **Artifact-verified:** AppImage sha256 three-way match — CI artifact (run 51655368558, release-linux) = downloaded release asset = SHA256SUMS.txt: 8983469a48dcca83b858094241b7f03d03b2bff2d3946910425b635214006e98. All assets present (AppImage, win exe, mac dmg, SHA256SUMS.txt, latest.yml, latest-linux.yml).
+- **Release body:** set by edit after publish to the CHANGELOG 0.40.2 prose.
+- **Next:** the fix wave continues under its coordinator (FW-2 onward); v0.41.0 carries the remaining batches. The socket-auth (SA) wave follows the fix wave.
+
+---
+
 ## 2026-12-24 — Muse — Fix wave FW-1: G1 revocation propagation, #607/#608 fixed (PR #634 merged)
 
 - **PR #634 merged (c032371).** Issues #607 and #608 CLOSED by the PR. Fix wave batch FW-1 (register #602), the two Highs, shipped alone so the main chat cuts **v0.40.2** from this tip.
@@ -22,6 +33,7 @@ is entitled to assume it didn't happen.
 - **Next:** fix wave continues — FW-2 (confirmation fidelity, V4 Pro). v0.41.0 carries FW-2…FW-8 at wave end.
 
 ---
+
 ## 2026-12-24 — Muse — v0.40.1 released (cleanup patch)
 
 - **Bump 20984f0 on main, tag v0.40.1 on the bump commit.** Mirrors the v0.40.0 bump shape (6 files: package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.40.1). Cut from main @ b337606, the cleanup wave final tip (bookkeeping #605). The fresh release clone needed no approval gate.
