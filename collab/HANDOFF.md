@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — Fix wave FW-6: overlay socket desktop halves (PR #647 merged); #627–#630 stay OPEN for the SA wave
+
+- **PR #647 merged (e28b3ec).** No issues closed by this batch, by design: #627, #628, #629, #630 each carry a coordinator annotation naming the destination — **the SA wave** (socket-auth redesign commissioned Dec 24, 2026: Option C capability tickets, hard-break migration, tickets for installed package widgets with built-ins under the page ticket). Note: GitHub auto-closed #627 at the merge; the coordinator reopened it the same hour — its annotation stands and the issue is OPEN.
+- **Split review first (Ember, session `ses_d55d9a58bffe2PiDRC44lzVFUy`, $0.0006 OpenCode-reported):** `FW6-SPLIT-REVIEW.md` (carried in the PR) verified per item that the desktop halves change nothing a genuine overlay page must send, and corrected the split twice in the builder's favor: the alerts and shoutout done-signal legs already enforce active-id matching (pins only, no rebuild), and the overlay server is hand-rolled (no `ws` library). #628 and #629 item 2 confirmed wholly SA.
+- **What shipped:** (#627 data half) the `/ws` + `/ws/chat` snapshot and live chat frames carry only the redacted `{id, platform, displayName, text, timestamp}` shape; live chat, `chat-delete`, and `chat-clear` broadcasts are scoped to the chat paths (both aliases). (#629) `BuiltinSpeech.done()` no longer treats an empty id as a wildcard release; the alerts/shoutout id-matching is pinned by regression tests; a valid matching-hash `overlay-hello` clears the `staleOverlay` latch. (#630 liveness half) protocol-level ping/pong reaping in the overlay server (opcode `0x9`, unref'd 30s interval, close-cleanup frees `MAX_CLIENTS` slots) — a protocol-compliant auto-ponging client can still hold a slot; per-identity/per-path limits are SA's.
+- **Evidence:** `tests/fw6-overlay-desktop.test.ts` — 6 fail on base b8a6d36 at the findings' assertions (the 7th, the alerts pin, already passed on base, as the review predicted); 27 existing `speech.done("")` harness call sites updated to the speaking line's real id.
+- **Model/cost:** Flash build via OpenCode, one run, no send-backs, no HOLDs, **$0.07** at Ollama's binding meter ($156.7676 → $156.69717). Session `ses_d55d58cc2ffe3pKcaamhbKX5bk`. Run report: `RUN-REPORT-FW-6.md`.
+- **Gates (coordinator re-run, final tree):** typecheck ×2 clean; lint 0 errors / 134 warnings; targeted suites 85/85; full suite 3,097/3,099 (waived widget-registry + a kick-relay timing failure that passes 8/8 in isolation and does not touch the overlay server — disclosed load flake). CI: macOS job failed once on the character-voices timing flake only (verified in the job log), passed on re-run; all other jobs green (CodeRabbit still pending at merge — triage-only).
+- **Next:** FW-7 (claims & scrubbing: #616, #623, #624, #631, #632, Flash).
+
+---
 ## 2026-12-24 — Muse — Fix wave FW-5: audit completeness, gating, and integrity, #617–#622 fixed (PR #645 merged)
 
 - **PR #645 merged (60e909e).** Issues #617, #618, #619, #620, #621, #622 CLOSED by the PR. Fix wave batch FW-5 (register #602).
