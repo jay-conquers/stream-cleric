@@ -56,6 +56,16 @@ export interface ActionDeskDeps {
   tipAlerts?: () => boolean;
 }
 
+/**
+ * What `trigger()` answers while the global actions switch is off. It names
+ * the emergency stop, which is how an assistant most likely meets the
+ * switch: a stream also starts with actions off, and the runner turns them
+ * off again after too many ran in one minute. The sentence holds in each
+ * case: nothing runs until actions are turned back on.
+ */
+const ACTIONS_OFF_REFUSAL =
+  "Actions are off, so that action did not run. The emergency stop (panic) turns them off, and they stay off until they are turned back on in the app.";
+
 export class ActionDeskService {
   private actions: ActionRunner | null = null;
   private tips: TipClient | null = null;
@@ -137,11 +147,22 @@ export class ActionDeskService {
     this.deps.broadcast({ type: "overlay-alert-clear" }, "/ws/alerts");
   }
 
-  /** Run one saved rule now. The client passes an id, not a rule body or a URL. */
+  /**
+   * Run one saved rule now, by id: the path behind the `action_trigger` tool.
+   * The client passes an id, not a rule body or a URL.
+   *
+   * The global switch is checked here (#610). `actions_panic` turns it off, and
+   * the event runner runs nothing while it is off, so the one path that fires a
+   * rule on demand honors the same stop: nothing runs, whatever the rule's own
+   * flag says. It is checked before that flag, the way the runner reads it
+   * first. The editor's Test button is the other path (`test()`), and it keeps
+   * running by hand while actions are off.
+   */
   async trigger(ruleId: string): Promise<string> {
     const disk = readActionsDisk(this.deps.dir(), this.deps.files);
     const rule = ruleForTrigger(disk.rules, ruleId);
     if (!rule) throw new Error("That action is not saved.");
+    if (disk.enabled !== true) throw new Error(ACTIONS_OFF_REFUSAL);
     if (rule.enabled !== true) throw new Error("That action is turned off.");
     return this.test(rule);
   }
@@ -150,6 +171,12 @@ export class ActionDeskService {
     return this.postActionLine(text, platforms);
   }
 
+  /**
+   * Run one rule's steps by hand: the Actions editor's Test button, reached
+   * through `app:actions-test`. It is the streamer's own doing, so it runs
+   * while actions are off on purpose, and `trigger()` is where the global
+   * switch is enforced instead.
+   */
   async test(rule: unknown): Promise<string> {
     const plan = planEditorTest(editorRule(rule));
     if (plan.error) throw new Error(plan.error);
