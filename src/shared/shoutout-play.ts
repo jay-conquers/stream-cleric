@@ -209,6 +209,12 @@ export interface ClipTicket {
   displayName: string;
   queuedAt: number;
   source: ClipSource;
+  /**
+   * Login of the viewer who asked for this clip, for the log line only.
+   * Set on a clip one viewer asked for and missing on a raid or a test,
+   * which name the person another way or have nobody to name.
+   */
+  requester?: string;
   viewers: number;
   expectSpeech: boolean;
 }

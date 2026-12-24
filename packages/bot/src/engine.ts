@@ -3,6 +3,7 @@ import { handleQuote } from "./quotes.ts";
 import { targetsPlatform, type PlatformTarget } from "../../../src/shared/platform/target.ts";
 import { expandTemplate } from "./template.ts";
 import { parseShoutoutCommand, shoutoutGate } from "../../../src/shared/shoutout-play.ts";
+import type { ShoutoutAudience } from "../../../src/shared/bot-model.ts";
 import { clampInt, commandName, levelAllows, splitCommand } from "./values.ts";
 import {
   type BotCommand,
@@ -94,19 +95,24 @@ export function decideChat(
 ): BotDecision {
   const none = emptyDecision(line);
   if (!line.userId || line.userId === botUserId) return { ...none, chatLine: false };
-  const builtIn = builtInCommand(file, memory, line, now, platform, extra.rng, extra.skipShoutout === true);
+  // A denied shoutout is a log entry only. The line still runs the rest of the
+  // decision flow as it did before, so the entry is carried here and attached
+  // to whatever answer this line gets.
+  const denied: { log: BotDecision["log"] } = { log: null };
+  const builtIn = builtInCommand(file, memory, line, now, platform, extra.rng, extra.skipShoutout === true, denied);
   if (builtIn) return builtIn;
+  const withGate = (decision: BotDecision): BotDecision => (denied.log && !decision.log ? { ...decision, log: denied.log } : decision);
   const filter = targetsPlatform(file.filters.platforms, platform) ? applyFilters(file, memory, line, now) : null;
   if (filter) return filter;
   const command = matchCommand(file, line.text, platform) ?? matchKeyword(file, line.text, platform);
-  if (!command || !command.enabled) return { ...none, chatLine: true };
+  if (!command || !command.enabled) return withGate({ ...none, chatLine: true });
   if (!levelAllows(command.level, line.roles)) {
-    return { ...none, chatLine: true, log: { action: "ignored", user: line.login, text: `!${command.name} needs ${command.level}`, by: "bot" } };
+    return withGate({ ...none, chatLine: true, log: { action: "ignored", user: line.login, text: `!${command.name} needs ${command.level}`, by: "bot" } });
   }
   const globalKey = `${platform}:${command.id}`;
   const userKey = `${platform}:${command.id}:${line.userId}`;
   if ((memory.globalCooldown.get(globalKey) ?? 0) > now || (memory.userCooldown.get(userKey) ?? 0) > now) {
-    return { ...none, chatLine: true };
+    return withGate({ ...none, chatLine: true });
   }
   if (command.cooldownSec > 0) memory.globalCooldown.set(globalKey, now + command.cooldownSec * 1000);
   if (command.userCooldownSec > 0) memory.userCooldown.set(userKey, now + command.userCooldownSec * 1000);
@@ -122,13 +128,13 @@ export function decideChat(
     rng: extra.rng,
   });
   const viaKeyword = !splitCommand(line.text);
-  return {
+  return withGate({
     ...none,
     say: said ? [said.slice(0, 450)] : [],
     chatLine: true,
     countCommandId: command.id,
     log: { action: "command", user: line.login, text: viaKeyword ? command.name : `!${command.name}`, by: "bot" },
-  };
+  });
 }
 
 export function dueTimers(file: BotFile, now: number, live: boolean | null = null): BotTimer[] {
@@ -138,7 +144,7 @@ export function dueTimers(file: BotFile, now: number, live: boolean | null = nul
   });
 }
 
-function builtInCommand(file: BotFile, memory: RuntimeMemory, line: ChatLine, now: number, platform: string, rng?: () => number, skipShoutout = false): BotDecision | null {
+function builtInCommand(file: BotFile, memory: RuntimeMemory, line: ChatLine, now: number, platform: string, rng?: () => number, skipShoutout = false, denied?: { log: BotDecision["log"] }): BotDecision | null {
   const parsed = splitCommand(line.text);
   if (!parsed) return null;
   const none = emptyDecision(line);
@@ -177,8 +183,20 @@ function builtInCommand(file: BotFile, memory: RuntimeMemory, line: ChatLine, no
   if (parsed.name === "so" || parsed.name === "shoutout") {
     if (skipShoutout || platform !== "twitch") return null;
     const gate = shoutoutGate(line.roles, file.shoutout.audience);
-    if (gate === "deny") return null;
     const target = parseShoutoutCommand(line.text, line.replyLogin ?? "");
+    if (gate === "deny") {
+      // A denied shoutout says nothing and looks nothing up. It leaves a log
+      // entry naming the audience setting and the roles the asker had.
+      if (denied) {
+        denied.log = {
+          action: "shoutout",
+          user: target.kind === "play" ? target.login : "",
+          text: `gate: deny — audience ${audienceGroups(file.shoutout.audience)}; roles: ${line.roles.length > 0 ? line.roles.join(", ") : "none"}`,
+          by: line.login,
+        };
+      }
+      return null;
+    }
     if (target.kind === "usage") return { ...none, say: ["Usage: !so username"], chatLine: true };
     if (target.kind !== "play") return null;
     const followerId = gate === "follow" ? line.userId : undefined;
@@ -279,6 +297,12 @@ function tooMany(text: string, minLength: number, maxPercent: number, hit: (char
   if (pool.length < minLength) return false;
   const hits = pool.filter(hit).length;
   return (hits / pool.length) * 100 >= maxPercent;
+}
+
+/** The groups a shoutout audience lets in, named for a gate's log entry. */
+function audienceGroups(audience: ShoutoutAudience): string {
+  const groups = (["mods", "vips", "subscribers", "followers", "everyone"] as const).filter((group) => audience[group]);
+  return groups.length > 0 ? groups.join(", ") : "nobody";
 }
 
 function emptyDecision(line: ChatLine): BotDecision {

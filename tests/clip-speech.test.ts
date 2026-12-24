@@ -204,6 +204,60 @@ describe("raid shoutout playback on /overlay", () => {
   });
 });
 
+describe("shoutout clip log lines", () => {
+  it("names the command source and the requester on a command clip", async () => {
+    const harness = await openHarness();
+    harness.clips.offer(commandMessage("ace"));
+    await waitFor(() => harness.logs.some((line) => line.message === "shoutout clip"));
+    expect(harness.logs.find((line) => line.message === "shoutout clip")?.extra).toEqual({
+      login: "ace",
+      slug: "AceClipOne",
+      mode: "embed",
+      source: "command",
+      requester: "coolmod",
+    });
+    harness.clips.stop();
+  });
+
+  it("names the raid source and no requester on a raid clip", async () => {
+    const harness = await openHarness();
+    harness.clips.offer(raidMessage());
+    await waitFor(() => harness.logs.some((line) => line.message === "shoutout clip"));
+    expect(harness.logs.find((line) => line.message === "shoutout clip")?.extra).toEqual({
+      login: "ace",
+      slug: "AceClipOne",
+      mode: "embed",
+      source: "raid",
+    });
+    harness.clips.stop();
+  });
+
+  it("names the test source and no requester on a test clip", async () => {
+    const harness = await openHarness();
+    expect(harness.clips.test("ace").ok).toBe(true);
+    await waitFor(() => harness.logs.some((line) => line.message === "shoutout clip"));
+    expect(harness.logs.find((line) => line.message === "shoutout clip")?.extra).toEqual({
+      login: "ace",
+      slug: "AceClipOne",
+      mode: "embed",
+      source: "test",
+    });
+    harness.clips.stop();
+  });
+
+  it("names the source on a skipped clip", async () => {
+    const harness = await openHarness();
+    harness.clips.offer(commandMessage("ghost"));
+    await waitFor(() => harness.logs.some((line) => line.message === "shoutout clip skipped"));
+    expect(harness.logs.find((line) => line.message === "shoutout clip skipped")?.extra).toEqual({
+      login: "ghost",
+      source: "command",
+      reason: "unknown channel",
+    });
+    harness.clips.stop();
+  });
+});
+
 function raidAlert(patch: { speak: boolean }): unknown {
   const file = defaultAlertsFile();
   return {
@@ -248,21 +302,36 @@ function soMessage(): ChatMessage {
   };
 }
 
+/** A moderator asking for a clip, which is the only clip a person asks for by name. */
+function commandMessage(target: string): ChatMessage {
+  return {
+    ...soMessage(),
+    id: `command-${target}-${Date.now()}`,
+    username: "coolmod",
+    displayName: "CoolMod",
+    authorId: "8",
+    plainText: `!so ${target}`,
+  };
+}
+
 async function openHarness(): Promise<{
   dir: string;
   lock: PresentationLock;
   clips: ShoutoutClips;
   plays: Array<Record<string, unknown>>;
+  logs: Array<{ message: string; extra?: Record<string, unknown> }>;
 }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sc-clip-speech-"));
   dirs.push(dir);
   const server = new OverlayServer(() => [], new Logger(null));
   servers.push(server);
   const lock = new PresentationLock();
+  const logs: Array<{ message: string; extra?: Record<string, unknown> }> = [];
   const clips = new ShoutoutClips({
     dir: () => dir,
     helix: {
       async getUser(login: string) {
+        if (login === "ghost") return null;
         return { id: "1", login, displayName: "Ace" };
       },
       async listClips() {
@@ -279,7 +348,11 @@ async function openHarness(): Promise<{
       },
     },
     server,
-    log: { info() {} },
+    log: {
+      info(message: string, extra?: Record<string, unknown>) {
+        logs.push({ message, ...(extra ? { extra } : {}) });
+      },
+    },
     audience: () => ({ mods: true, vips: false, subscribers: false, followers: false, everyone: false }),
     follows: async () => "yes",
     raidDelaySec: () => 0,
@@ -298,7 +371,7 @@ async function openHarness(): Promise<{
     if (body.type === "shoutout-play") plays.push(body);
   });
   await clips.save({ raidEnabled: true, player: "official", maxSeconds: 30 });
-  return { dir, lock, clips, plays };
+  return { dir, lock, clips, plays, logs };
 }
 
 function delay(ms: number): Promise<void> {

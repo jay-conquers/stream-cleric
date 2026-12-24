@@ -76,12 +76,21 @@ export class BotChat extends BotEditing {
   ): Promise<BotDecision> {
     const followerId = decision.lookup?.kind === "shoutout" ? decision.lookup.followerId : "";
     if (!followerId) return decision;
+    const target = decision.lookup?.kind === "shoutout" ? decision.lookup.login : "";
     const follow = platform.speakerFollows ? await platform.speakerFollows(followerId) : "unknown";
     const next = shoutoutFollowDecision(follow);
     if (next === "allow") return decision;
     if (next === "deny") {
+      this.pushLog({ t: Date.now(), action: "shoutout", user: target, text: "gate: follow — not following", by: line.login });
       return decideChat(this.file, this.memory, line, now, facts, botUserId, messagePlatform, { chatters, skipShoutout: true });
     }
+    this.pushLog({
+      t: Date.now(),
+      action: "shoutout",
+      user: target,
+      text: next === "report-scope" ? "gate: follow — follow scope missing" : "gate: follow — follow check failed",
+      by: line.login,
+    });
     return {
       ...decision,
       lookup: null,
@@ -109,8 +118,10 @@ export class BotChat extends BotEditing {
     let decision = decideChat(this.file, this.memory, line, now, facts, botUserId, message.platform, { chatters });
     decision = await this.gateShoutoutFollow(platform, decision, line, now, facts, botUserId, message.platform, chatters);
     if (decision.quotes) await this.rememberConfig({ ...this.file, quotes: decision.quotes });
+    let shoutoutLookup: "answered" | "nothing" | null = null;
     if (decision.lookup) {
       const looked = await platform.builtinLookup(decision.lookup.kind, decision.lookup.login, line.displayName);
+      if (decision.lookup.kind === "shoutout") shoutoutLookup = looked ? "answered" : "nothing";
       if (looked) decision.say.push(looked.slice(0, 450));
     }
     if (decision.countCommandId) {
@@ -124,6 +135,10 @@ export class BotChat extends BotEditing {
     }
     // A moderation entry is written by execute, once its action has run. Any other entry changes nothing and is written now.
     if (decision.log && !moderates(decision)) this.pushLog({ t: Date.now(), ...decision.log });
+    // Written after the gate entry above so a shoutout reads gate, then lookup, then send.
+    if (shoutoutLookup && decision.lookup?.kind === "shoutout") {
+      this.pushLog({ t: Date.now(), action: "shoutout", user: decision.lookup.login, text: `lookup: ${shoutoutLookup}`, by: line.login });
+    }
     const subject = platform.hookSubject();
     const gate = {
       platform: message.platform,
@@ -222,8 +237,19 @@ export class BotChat extends BotEditing {
           }
         }
       }
+      const shoutout = decision.lookup?.kind === "shoutout" ? decision.lookup.login : "";
       for (const text of decision.say) {
-        if (platform.capabilities.send) await this.say(platform, text);
+        if (!platform.capabilities.send) {
+          if (shoutout) this.pushLog({ t: Date.now(), action: "shoutout", user: shoutout, text: "send: failed — this platform cannot send chat", by: line.login });
+          continue;
+        }
+        try {
+          await this.say(platform, text);
+        } catch (err) {
+          if (shoutout) this.pushLog({ t: Date.now(), action: "shoutout", user: shoutout, text: `send: failed — ${safeError(err)}`, by: line.login });
+          throw err;
+        }
+        if (shoutout) this.pushLog({ t: Date.now(), action: "shoutout", user: shoutout, text: "send: sent", by: line.login });
       }
     } catch (err) {
       // The entry comes before the error, as it did before the action carried it.
