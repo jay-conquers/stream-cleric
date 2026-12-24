@@ -6,6 +6,7 @@ import { McpAudit } from "./mcp-audit";
 import { McpRateLimit } from "./mcp-limit";
 import { bearer, createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "./mcp-server";
 import { matchingToken, McpStore, tokenExpired } from "./mcp-store";
+import { redactChat } from "../shared/mcp-tools";
 import type { OverlayServer } from "./server";
 
 /**
@@ -40,6 +41,9 @@ export class McpService {
       confirm: options.confirm,
       audit: this.audit,
       board: options.board,
+      // The handler and the chat-recent route draw on the same read bucket, so
+      // the same lines cannot be read at double the intended rate (#617).
+      limit: this.limit,
       markUsed: (id, now) => {
         // The request does not wait on the file.
         void this.store.markUsed(id, now);
@@ -54,8 +58,21 @@ export class McpService {
       // limit is refused the way one with no right to the data is, so only a request that goes through is a use.
       if (!this.limit.take(matched.id, "read").ok) return false;
       void this.store.markUsed(matched.id, Date.now());
+      // Record the route read in the same shape the MCP chat_recent read produces.
+      void this.recordChatRecentRoute(matched.label ?? "Assistant");
       return true;
     });
+  }
+
+  /** Record a chat-recent route read: the same entry the MCP chat_recent tool produces. Fire-and-forget. */
+  private async recordChatRecentRoute(label: string): Promise<void> {
+    try {
+      const value = await this.options.desk().chat();
+      const lines = redactChat(value);
+      void this.audit.record({ label, tool: "chat_recent", summary: `Read recent chat (${lines.length} lines).`, result: "ok", confirm: "none" });
+    } catch {
+      // The route already served its own data; a failed count leaves no read record.
+    }
   }
 
   /** Put the route on the overlay server that is already listening, or take it off. */

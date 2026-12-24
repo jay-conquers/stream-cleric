@@ -414,7 +414,7 @@ describe("#607 a session's category-gated read follows the stored grant", () => 
   it("re-checks every read that needs a category, by the classification the tool list is built from", async () => {
     // The reads a category gates today. A read added to the category table later joins this test on its own.
     const gated = READ_TOOL_NAMES.filter((name) => toolCategory(name) !== null);
-    expect(gated).toEqual(["unban_requests_list", "ask_memory_read"]);
+    expect(gated).toEqual(["unban_requests_list", "ask_memory_read", "audit_recent"]);
 
     const everything = defaultMcpGrants();
     for (const { key } of MCP_CATEGORIES) everything[key] = true;

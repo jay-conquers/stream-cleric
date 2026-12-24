@@ -250,13 +250,15 @@ describe("diagnostics export", () => {
     expect(text).toContain("discord.com/api/webhooks/[redacted]/[redacted]");
   });
 
-  it("keeps the MCP audit payload byte-for-byte and exempt from the scrub", () => {
+  it("keeps the MCP audit payload byte-for-byte and exempt from the scrub, with args redacted at the source", () => {
     const dir = fixture();
     const packed = buildDiagnostics(depsFor(dir));
     const bundle = JSON.parse(packed.text) as Record<string, unknown>;
     const expected = JSON.parse(new McpAudit(dir).exportJson(NOW).text) as unknown;
     expect(bundle.mcpAudit).toEqual(expected);
-    expect(JSON.stringify(bundle.mcpAudit)).toContain(FAKE.mcpPage);
+    // The URL's query string was dropped by the audit's own redaction (#622); the host survives.
+    expect(JSON.stringify(bundle.mcpAudit)).toContain("example.com/chat");
+    expect(JSON.stringify(bundle.mcpAudit)).not.toContain("?page=2");
   });
 
   it("pairs index rows with the reports still on disk, and leaves a discarded run without one", () => {

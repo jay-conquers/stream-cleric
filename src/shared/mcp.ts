@@ -4,7 +4,7 @@
  * Settings writes them. The confirmation dialog reads the same flags.
  */
 import type { McpAuditAfter, McpAuditBefore } from "./mcp-tools";
-import type { McpAskReplyCall, McpCall } from "./mcp-policy";
+import type { McpAskPushCall, McpAskReplyCall, McpCall } from "./mcp-policy";
 
 /** The sentence under Act without asking. Ordinary language, not a legal paragraph. It names every kind of call that can run without a dialog. It is held to 600 characters, so a new power means tightening another phrase, never dropping one. */
 export const MCP_ACT_WARNING =
@@ -156,16 +156,22 @@ export interface McpAuditView {
   session?: string;
   /**
    * The complete validated call, for a write or for a reply to an Ask
-   * question. A refused or rate-limited call has none to keep, and neither
-   * does a read.
+   * question, or a question pushed to the Ask sessions. A refused or
+   * rate-limited call has none to keep, and neither does a read.
    */
-  args?: McpCall | McpAskReplyCall;
+  args?: McpCall | McpAskReplyCall | McpAskPushCall;
   /** The failure's own message, redacted and scrubbed. Only on a record made because a call threw. */
   error?: string;
   /** What a state-changing call was about to change, read right before it ran. null when the desk no longer had it. */
   before?: McpAuditBefore | null;
   /** What the call left behind. A call that threw has no after, because the desk did not say. */
   after?: McpAuditAfter | null;
+  /**
+   * A monotonic sequence number, assigned as entries are recorded so eviction
+   * from the ring is detectable (a gap in the sequence is a dropped entry).
+   * An entry written before this field existed loads without it.
+   */
+  seq?: number;
 }
 
 /** What Settings may show. No digest and no secret. */

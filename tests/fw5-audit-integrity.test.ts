@@ -5,37 +5,27 @@
  * They are written to fail on the base commit and pass once the fixes land.
  */
 
-import fs from "node:fs";
 import http from "node:http";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/server";
-import { expectPrivateMode } from "./expect-mode";
 import { tempDir } from "./helpers/tmp";
 import { Logger } from "../src/shared/logger";
-import { McpAudit, type McpAuditRecord } from "../src/main/mcp-audit";
+import { McpAudit } from "../src/main/mcp-audit";
 import { AskBoard } from "../src/main/ask-board";
 import { McpService } from "../src/main/mcp-service";
 import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDesk } from "../src/main/mcp-server";
 import { McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
-import type { McpAuditView } from "../src/shared/mcp";
 import { setDurablePerformer } from "../src/shared/durable-write";
 import { MCP_AUDIT_CAP, MCP_RATE_LIMITS } from "../src/shared/mcp-policy";
 import { AUDITED_READ_TOOL_NAMES } from "../src/shared/mcp-tools";
 import { redactText } from "../src/shared/redact";
+import type { ChatMessage } from "../src/shared/types";
 
 const servers: OverlayServer[] = [];
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.stop()));
 });
-
-function headerValue(value: string | string[] | undefined): string {
-  if (typeof value === "string") return value;
-  if (Array.isArray(value)) return value[0] ?? "";
-  return "";
-}
 
 function desk(over: Partial<McpReadDesk> = {}): McpReadDesk {
   return {
@@ -74,8 +64,8 @@ function parseMcpBody(body: string): unknown {
 }
 
 function toolText(body: unknown): string {
-  const result = body as { result?: { content?: { text?: string }[] } };
-  return result.result?.content?.[0]?.text ?? JSON.stringify(body);
+  const row = body as { result?: { content?: { text?: string }[] }; error?: { message?: string } };
+  return row.result?.content?.[0]?.text ?? row.error?.message ?? JSON.stringify(body);
 }
 
 async function raw(
@@ -152,7 +142,7 @@ describe("FW-5 #617: sensitive reads leave an audit record", () => {
   it("records the GET /api/chat/recent route read, in the chat_recent record shape", async () => {
     const lines = [
       { id: "msg-1", platform: "twitch", displayName: "Ace", plainText: "hello", timestamp: 1 },
-    ];
+    ] as unknown as ChatMessage[];
     const dir = tempDir("cleric-fw5-route-");
     const log = new Logger(null);
     const server = new OverlayServer(() => lines, log);
@@ -193,6 +183,8 @@ describe("FW-5 #617: sensitive reads leave an audit record", () => {
     await started.store.setGrants(id, { ask: true });
 
     board.notify({ questionId: "q-1", displayName: "Ada", platform: "twitch", question: "where is the tower" });
+    // The push record is fire-and-forget; let the ring's write chain run.
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     const entry = started.audit.recent()[0];
     expect(entry).toMatchObject({ tool: "ask_question", result: "ok", confirm: "none" });
@@ -201,7 +193,7 @@ describe("FW-5 #617: sensitive reads leave an audit record", () => {
   });
 
   it("shares the read limiter between the MCP chat_recent tool and the HTTP route", async () => {
-    const lines = [{ id: "msg-1", platform: "twitch", displayName: "Ace", plainText: "hello", timestamp: 1 }];
+    const lines = [{ id: "msg-1", platform: "twitch", displayName: "Ace", plainText: "hello", timestamp: 1 }] as unknown as ChatMessage[];
     const dir = tempDir("cleric-fw5-limit-");
     const log = new Logger(null);
     const server = new OverlayServer(() => lines, log);
@@ -344,7 +336,15 @@ describe("FW-5 #620: audit fidelity", () => {
   });
 
   it("records the actions enabled flag before and after a panic and a toggle", async () => {
-    const started = await start({ read: desk({ actions: async () => ({ enabled: true, rules: [] }), actionsPanic: vi.fn(async () => ({ enabled: false, rules: [] })), actionsSetEnabled: vi.fn(async () => ({ enabled: true, rules: [] })) }) });
+    let enabled = true;
+    const started = await start({
+      read: desk({
+        actions: async () => ({ enabled, rules: [] }),
+        actionsPanic: async () => { enabled = false; return { enabled, rules: [] }; },
+        actionsSetEnabled: async (next: boolean) => { enabled = next; return { enabled, rules: [] }; },
+      }),
+      confirm: async () => "allow",
+    });
     await callTool(started, "actions_panic");
     await callTool(started, "actions_set_enabled", { enabled: true });
     const recent = started.audit.recent();
@@ -380,7 +380,8 @@ describe("FW-5 #621: ring self-washing is detectable", () => {
 
     const seqs = recent.map((entry) => (entry as { seq?: number }).seq).filter((s): s is number => typeof s === "number");
     expect(seqs).toHaveLength(MCP_AUDIT_CAP);
-    for (let i = 1; i < seqs.length; i += 1) expect(seqs[i - 1]).toBeLessThan(seqs[i]);
+    // recent() is newest-first, so the sequence runs down; every entry has its own number.
+    for (let i = 1; i < seqs.length; i += 1) expect(seqs[i - 1]).toBeGreaterThan(seqs[i]);
 
     const exported = JSON.parse(audit.exportJson().text) as { evicted?: number; sequence?: { first: number; last: number }; entries: unknown[] };
     expect(exported.evicted).toBe(6);

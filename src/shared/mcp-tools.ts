@@ -214,9 +214,11 @@ const MCP_CATEGORY_ROWS_MAX = 8;
  * The read tools the audit records: each one shows what people typed. This
  * list is the one place that decides it. The server records a read whose tool
  * is here, and the audit's ring lets an entry for one of these go before any
- * write record.
+ * write record. `ask_pending` is an Ask tool rather than a read tool, so the
+ * list is not typed as `ReadToolName[]`; the server records it through the
+ * same `recordSensitiveRead` seam the read tools use.
  */
-export const AUDITED_READ_TOOL_NAMES = ["chat_recent", "events_recent", "ask_memory_read"] as const satisfies readonly ReadToolName[];
+export const AUDITED_READ_TOOL_NAMES = ["chat_recent", "events_recent", "ask_memory_read", "unban_requests_list", "ask_pending"] as const;
 
 export type AuditedReadToolName = (typeof AUDITED_READ_TOOL_NAMES)[number];
 
@@ -291,7 +293,7 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   highlights_proposal_read: "The run's proposal: proposed picks with reasons, drafted titles and thumbnail lines, and the connection label and model recorded with each. A half the user's agent submitted names the agent instead. No endpoint and no key.",
   highlights_review_read: "One run's review view: state, the two title lines, previews and the final reel by file name, the two thumbnail options by option, and, for a run waiting on the user's agent, which steps it waits on and since when. No media bytes and no path.",
   highlights_settings_read: "The Highlights settings: whether a source folder is set, the whisper model, auto-prepare, the brain each judgment step uses (none, a model, or the user's agent), and the selection and titling model links as a connection id and model. The two offer-seen flags are not read, and the source folder value never crosses.",
-  audit_recent: "Recent MCP audit entries, already redacted. Writes are listed, and so is each chat_recent, events_recent, and ask_memory_read read. Other reads are not listed, including this one.",
+  audit_recent: "Recent MCP audit entries, already redacted. Needs the safety grant. Writes are listed, and so is each chat_recent, events_recent, ask_memory_read, unban_requests_list, and ask_pending read, and each Ask question pushed. Reading it is itself recorded. Other reads are not listed.",
 };
 
 export function readToolDescription(name: ReadToolName): string {
@@ -702,6 +704,23 @@ export interface McpAuditModerationTarget {
  * names, the speech settings row, or the Ask profile row an Ask write names. A
  * fire-and-forget tool records neither before nor after.
  */
+/**
+ * The actions switch, as `actions_set_enabled` and `actions_panic` record it:
+ * whether saved actions may run. Distinct from a rule's own `enabled` flag
+ * (McpActionRow); this is the global stop the runner checks first.
+ */
+export interface McpActionsEnabled {
+  enabled: boolean;
+}
+
+/**
+ * The `before` snapshot could not be read: the desk's store threw or is
+ * unavailable. Distinct from `null`, which means the row did not exist.
+ */
+export interface McpAuditBeforeUnavailable {
+  unavailable: true;
+}
+
 export type McpAuditBefore =
   | McpRedeemRow
   | McpBotCommandRow
@@ -727,7 +746,9 @@ export type McpAuditBefore =
   | McpHighlightsSelectionAudit
   | McpHighlightsReviewAudit
   | McpHighlightsExportAudit
-  | McpHighlightsProposalAudit;
+  | McpHighlightsProposalAudit
+  | McpActionsEnabled
+  | McpAuditBeforeUnavailable;
 
 /**
  * What a state-changing call left behind once it ran: the per-platform results
@@ -743,6 +764,7 @@ export type McpAuditAfter =
   | { banned: boolean }
   | ShieldModeView
   | McpRedeemRow
+  | McpActionsEnabled
   | McpActionRow
   | McpBotCommandRow
   | McpBotTimerRow
