@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.38.1
+
+Dec 23, 2026. A fix release for the OBS connection. OBS WebSocket now connects: the client was speaking the wrong obs-websocket v5 opcodes after login, so OBS refused every session instantly — and silently, because the client had no logging. It has connection logging now (the password is never logged), and the connection drives recording signals, Highlights auto-prepare, scene state, and stream health again. Shoutout clips and !so commands also log their source and every outcome now — gate, follow check, lookup, send — so a clip that plays without its chat text can be traced on the next stream.
+
 ## 0.38.0
 
 Dec 23, 2026. The assistant (MCP) surface grows: this release completes Phase 1 of the assistant expansion. An assistant can now drop a marker into a recording in progress — and gets an honest “not recording” answer when there isn’t one — toggle Twitch Shield Mode with your approval, speak a line through text-to-speech in one of your saved voices and pause or resume speech, and run polls end to end: start, end, cancel, rerun, announce, and show the results graph, plus set the poll graph style with your approval. It can also read your current stream title, category, and tags on each platform and search the category catalog. Connecting an assistant is easier too: Settings → Assistants has a Copy client config button covering both connection styles, and the stdio bridge now ships inside the app instead of as a separate download.
