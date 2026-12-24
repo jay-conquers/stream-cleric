@@ -108,8 +108,8 @@ function toolNames(body: unknown): string[] {
 }
 
 function toolText(body: unknown): string {
-  const result = body as { result?: { content?: { text?: string }[]; isError?: boolean } };
-  return result.result?.content?.[0]?.text ?? JSON.stringify(body);
+  const result = body as { result?: { content?: { text?: string }[]; isError?: boolean }; error?: { message?: string } };
+  return result.result?.content?.[0]?.text ?? result.error?.message ?? JSON.stringify(body);
 }
 
 function mcpHeaders(token?: string): Record<string, string> {
@@ -866,9 +866,10 @@ describe("mcp route", () => {
     expect(expired.body).toBe(missing.body);
     expect(expired.body).toBe("{}");
 
-    // The refusal is not a use and leaves no audit record, and the log line is the one a missing token gets: the same text, with only the count ahead by one.
+    // The refusal is not a use, and it records one counted summary rather than a row per attempt (#619); the log line is the one a missing token gets.
     expect(used).toEqual([{ id, at: 1_700_000_000_000 }]);
-    expect(audit.recent()).toEqual([]);
+    expect(audit.recent().map((entry) => entry.tool)).toEqual(["auth_refused"]);
+    expect(audit.recent()[0]?.summary).toBe("2 requests refused without a valid token.");
     expect(refusals()).toHaveLength(2);
     const shape = (line: string) => line.replace(/^\S+ /, "").replace(/\{"refused":\d+\}$/, "");
     expect(shape(refusals()[1] ?? "")).toBe(shape(refusals()[0] ?? ""));
@@ -902,7 +903,6 @@ describe("mcp route", () => {
       "hooks_list",
       "bot_link_read",
       "polls_state",
-      "audit_recent",
     ]));
     expect(names).toEqual(expect.arrayContaining([
       "sound_timer_test",
@@ -924,7 +924,7 @@ describe("mcp route", () => {
       "polls_announce",
       "polls_graph_show",
     ]));
-    for (const hidden of ["moderate_ban", "moderate_delete", "stream_update", "redeem_delete", "ask_pending", "ask_reply"]) {
+    for (const hidden of ["moderate_ban", "moderate_delete", "stream_update", "redeem_delete", "ask_pending", "ask_reply", "audit_recent"]) {
       expect(names).not.toContain(hidden);
     }
     const live = await rpc(port, token, "tools/call", { name: "live_values_read", arguments: {} });
@@ -942,8 +942,9 @@ describe("mcp route", () => {
     const speechText = toolText(speech.body);
     expect(speechText).toContain("paused");
     expect(speechText).not.toContain("spoken secret line");
+    // audit_recent now needs the safety grant (#618), so a no-grant token is refused.
     const audit = await rpc(port, token, "tools/call", { name: "audit_recent", arguments: {} });
-    expect(toolText(audit.body)).toBe("[]");
+    expect(toolText(audit.body)).toBe("Tool audit_recent not found");
     const opened = await raw(port, { method: "GET", headers: mcpHeaders() });
     expect(opened.status).toBe(401);
     const allowed = await raw(port, { method: "DELETE", headers: mcpHeaders(token) });

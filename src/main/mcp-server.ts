@@ -69,6 +69,8 @@ import {
   unknownVoiceMessage,
   type McpAuditAfter,
   type McpAuditBefore,
+  type McpAuditBeforeUnavailable,
+  type McpActionsEnabled,
   type McpAuditStreamRow,
   type McpAskProfileRow,
   type McpBotCommandRow,
@@ -103,7 +105,6 @@ import {
   planCategorySearch,
   planAskMemoryRead,
   planHighlightsRunArgs,
-  rateBucket,
   toolCategory,
   toolClass,
   toolGranted,
@@ -584,16 +585,23 @@ export function createMcpRouteHandler(options: {
    * is not reported: it has no record to mark.
    */
   markUsed?: (id: string, now: number) => void;
+  /**
+   * The rate limiter the handler uses. The caller may share it with another
+   * door (the chat-recent HTTP route) so the same lines cannot be read at
+   * double the intended rate (#617).
+   */
+  limit?: McpRateLimit;
 }): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   const confirm = options.confirm ?? (async () => "deny" as const);
   const audit = options.audit ?? null;
   const confirmMs = options.confirmMs ?? MCP_CONFIRM_MS;
-  const limit = new McpRateLimit(options.now);
+  const limit = options.limit ?? new McpRateLimit(options.now);
   const guard = new McpGuardLock();
   const board = options.board ?? new AskBoard();
   const sessions = new AskSessions({
     now: options.now,
     board,
+    audit,
     openServer: (token) => buildServer(options.desk, options.version, board, token.grants),
     // A session is asked about its token on every push and prune, and the
     // answer comes from the store as it is now, not as it was when the session
@@ -619,6 +627,8 @@ export function createMcpRouteHandler(options: {
     onerror: (error) => options.log.error("mcp request failed", { message: error.message }),
   });
   let refused = 0;
+  let batched = 0;
+  let oversized = 0;
   return async (req, res) => {
     if (req.url) req.url = stripTokenQuery(req.url);
     const presented = bearer(headerString(req.headers.authorization));
@@ -631,6 +641,7 @@ export function createMcpRouteHandler(options: {
     if (!token || tokenExpired(token, now)) {
       refused += 1;
       options.log.warn("mcp auth refused", { refused });
+      void audit?.counted("auth_refused", "", `${refused} requests refused without a valid token.`);
       sendJson(res, 401, {});
       return;
     }
@@ -646,6 +657,8 @@ export function createMcpRouteHandler(options: {
     if (method !== "GET" && method !== "HEAD") {
       const body = await readBodyBuffer(req, MCP_BODY_MAX);
       if (body === null) {
+        oversized += 1;
+        void audit?.counted("oversize_refused", "", `${oversized} oversized requests refused.`);
         sendJson(res, 413, {});
         return;
       }
@@ -660,7 +673,9 @@ export function createMcpRouteHandler(options: {
     if (Array.isArray(parsed)) {
       // A batch gets no screening and no rate bucket, yet the SDK would run
       // every entry. No legitimate client sends batches, so refuse them all
-      // before any call is planned. No audit record: no call exists.
+      // before any call is planned. Counted as a summary, not one row each.
+      batched += 1;
+      void audit?.counted("batch_refused", "", `${batched} batched requests refused.`);
       sendJson(res, 400, {});
       return;
     }
@@ -703,6 +718,22 @@ export function createMcpRouteHandler(options: {
       });
       sendToolError(res, call.id, planned.message);
       return;
+    }
+    // An ungranted guarded or unknown tool call: the SDK answers "Tool not
+    // found", but the attempt is still throttled and recorded (#619). Reads
+    // and uncounted RPC methods keep their existing handling.
+    if (call && call.method === "tools/call" && planned === null) {
+      const kind = toolClass(call.name);
+      if (kind === "guarded" || kind === null) {
+        await audit?.record({
+          label: token.label,
+          tool: call.name,
+          summary: "That tool is not available.",
+          result: "error",
+          confirm: "none",
+          session,
+        });
+      }
     }
     // Re-resolves this request's token from the live store by token id. Null once
     // the token is revoked, and null once it has expired since this request arrived.
@@ -870,7 +901,11 @@ function registerAskTool(server: McpServer, board: AskBoard, name: string): void
         description: "Questions offered to this token that are still unanswered. Each row has a question id, display name, platform, the question, and the persona name. There is no user id.",
         inputSchema: noArgs,
       },
-      async () => ok({ questions: board.pending() }),
+      async () => {
+        const value = { questions: board.pending() };
+        await recordSensitiveRead("ask_pending", value);
+        return ok(value);
+      },
     );
     return;
   }
@@ -941,13 +976,40 @@ async function recordIncompleteReply(ctx: McpRequestContext | undefined): Promis
 }
 
 async function readTool(desk: McpReadDesk, name: ReadToolName): Promise<unknown> {
-  if (name === "audit_recent") return requestContext.getStore()?.audit?.recent() ?? [];
+  if (name === "audit_recent") {
+    const value = requestContext.getStore()?.audit?.recent() ?? [];
+    await recordAuditRecentRead(value.length);
+    return value;
+  }
   if (name === "category_search") throw new Error("That tool takes arguments.");
   if (name === "ask_memory_read") throw new Error("That tool takes arguments.");
   if ((HIGHLIGHTS_READ_TOOL_NAMES as readonly string[]).includes(name)) throw new Error("That tool takes arguments.");
-  const value = await READERS[name as DeskReadToolName](desk);
-  await recordSensitiveRead(name, value);
-  return value;
+  try {
+    const value = await READERS[name as DeskReadToolName](desk);
+    await recordSensitiveRead(name, value);
+    return value;
+  } catch (err) {
+    // A throwing desk read is still an attempted read of what people typed:
+    // record the failed attempt with its error (#619).
+    await recordFailedSensitiveRead(name, err);
+    throw err;
+  }
+}
+
+/** An audit_recent read record. Reading the audit is itself auditable, and this record is not an audited read, so it does not wash itself (#618). */
+async function recordAuditRecentRead(count: number): Promise<void> {
+  const ctx = requestContext.getStore();
+  if (!ctx?.audit) return;
+  await ctx.audit.record({ label: ctx.token.label, tool: "audit_recent", summary: `Read recent audit (${count} entries).`, result: "ok", confirm: "none", session: ctx.session });
+}
+
+/** A sensitive read whose desk method threw, recorded the way a failed write is: the error, no args, no before or after (#619). */
+async function recordFailedSensitiveRead(name: string, err: unknown): Promise<void> {
+  if (!isAuditedReadTool(name)) return;
+  const ctx = requestContext.getStore();
+  if (!ctx?.audit) return;
+  const message = redactError(err) || "That read failed.";
+  await ctx.audit.record({ label: ctx.token.label, tool: name, summary: message, result: "error", confirm: "none", session: ctx.session, error: message });
 }
 
 /** A 16-hex id for one exact stored value. Same shape as a media reference id. */
@@ -1698,6 +1760,8 @@ function arrayOfLocal(input: unknown): unknown[] {
 const SENSITIVE_READS: Record<AuditedReadToolName, (value: unknown) => string> = {
   chat_recent: (value) => `Read recent chat (${rowsIn(value)} lines).`,
   events_recent: (value) => `Read recent events (${rowsIn(value)} frames).`,
+  unban_requests_list: (value) => `Read pending unban requests (${rowsIn(value)}).`,
+  ask_pending: (value) => `Read pending Ask questions (${rowsIn(jsonObject(value)?.questions)}).`,
   ask_memory_read: (value) => {
     const row = jsonObject(value);
     const facts = typeof row?.facts === "object" && Array.isArray(row.facts) ? row.facts.length : 0;
@@ -1708,7 +1772,7 @@ const SENSITIVE_READS: Record<AuditedReadToolName, (value: unknown) => string> =
 };
 
 /** A read record after a successful read: label, tool, the one-line summary, and the session id. No args, no before, no after. */
-async function recordSensitiveRead(name: ReadToolName, value: unknown): Promise<void> {
+async function recordSensitiveRead(name: string, value: unknown): Promise<void> {
   if (!isAuditedReadTool(name)) return;
   const ctx = requestContext.getStore();
   if (!ctx?.audit) return;
@@ -2124,6 +2188,19 @@ async function highlightsPreflight(desk: McpReadDesk, call: McpCall): Promise<st
 }
 
 async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall): Promise<ToolResult> {
+  try {
+    return await runWriteInner(desk, ctx, call);
+  } catch (err) {
+    // A desk failure before the dialog — a preflight read or the sentence's
+    // own reads throwing — is still an attempt. Record it as an error row
+    // rather than letting it vanish (#619).
+    const message = redactError(err) || "That call failed.";
+    await ctx.audit?.record(writeRecord(ctx, call, message, { result: "error", confirm: "none" }, { error: message }));
+    return fail(message);
+  }
+}
+
+async function runWriteInner(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall): Promise<ToolResult> {
   // A session server is built once from the token's grants at open time, so
   // dispatch re-checks the live token: a downgrade or revocation since then
   // must stop this write even though the tool is still registered.
@@ -2631,6 +2708,14 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
  * failed: a failed read must never fail the call. undefined for a
  * fire-and-forget tool, which has no state to show.
  */
+/** The `before` marker for a snapshot the desk could not read: distinct from null (the row did not exist). */
+const BEFORE_UNAVAILABLE: McpAuditBeforeUnavailable = { unavailable: true };
+
+/** The actions switch as the desk reports it, for the before and after of a toggle or a panic. */
+function actionsEnabledState(value: unknown): McpActionsEnabled {
+  return { enabled: jsonObject(value)?.enabled === true };
+}
+
 async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBefore | null | undefined> {
   try {
     switch (call.tool) {
@@ -2641,6 +2726,9 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
         return null;
       case "redeem_create":
         return null;
+      case "actions_set_enabled":
+      case "actions_panic":
+        return actionsEnabledState(await desk.actions());
       case "redeem_update":
       case "redeem_set_enabled": {
         const row = redactRedeems(await desk.redeems()).find((item) => item.id === call.id);
@@ -2678,32 +2766,32 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
       case "command_save":
       case "command_set_enabled": {
         const read = await readBotSnapshot(desk);
-        if (!read.ok) return null;
+        if (!read.ok) return BEFORE_UNAVAILABLE;
         const row = savedCommand(botSnapshotRows(read.state, "commands"), call.name);
         return row ? redactBotCommand(row) : null;
       }
       case "timer_save":
       case "timer_set_enabled": {
         const read = await readBotSnapshot(desk);
-        if (!read.ok) return null;
+        if (!read.ok) return BEFORE_UNAVAILABLE;
         const row = savedTimer(botSnapshotRows(read.state, "timers"), call.name);
         return row ? redactBotTimer(row) : null;
       }
       case "hook_delete": {
         const read = await readBotSnapshot(desk);
-        if (!read.ok) return null;
+        if (!read.ok) return BEFORE_UNAVAILABLE;
         const row = botSnapshotRows(read.state, "hooks").find((item) => item.id === call.id);
         return row ? redactBotHook(row) : null;
       }
       case "sound_timers_save":
       case "sound_timers_delete": {
         const read = await readSoundTimerRows(desk);
-        if (!read.ok) return null;
+        if (!read.ok) return BEFORE_UNAVAILABLE;
         return redactSoundTimers(read.rows).find((row) => row.id === call.id) ?? null;
       }
       case "event_alerts_save": {
         const read = await readAlertScreen(desk);
-        if (!read.ok) return null;
+        if (!read.ok) return BEFORE_UNAVAILABLE;
         return redactEventAlerts(alertRows(read.file)).find((row) => row.id === call.id) ?? null;
       }
       case "volumes_set":
@@ -2738,7 +2826,7 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
       case "highlights_run_retry":
       case "highlights_run_discard": {
         const prepared = await readHighlightRun(desk, call.runId);
-        return prepared.ok ? highlightsRunAudit(prepared.run) : null;
+        return prepared.ok ? highlightsRunAudit(prepared.run) : BEFORE_UNAVAILABLE;
       }
       case "highlights_review_start":
       case "highlights_review_render":
@@ -2747,17 +2835,17 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
       case "highlights_thumbnail_generate":
       case "highlights_thumbnail_choose": {
         const prepared = await readHighlightReview(desk, call.runId);
-        return prepared.ok ? highlightsReviewAudit(prepared.review) : null;
+        return prepared.ok ? highlightsReviewAudit(prepared.review) : BEFORE_UNAVAILABLE;
       }
       case "highlights_export": {
         const prepared = await readHighlightReview(desk, call.runId);
-        return prepared.ok ? highlightsExportAudit(prepared.review, null) : null;
+        return prepared.ok ? highlightsExportAudit(prepared.review, null) : BEFORE_UNAVAILABLE;
       }
       case "highlights_selection_save":
       case "highlights_propose_selection": {
         const picks = await readHighlightPicks(desk, call.runId);
         const table = await readHighlightCandidates(desk, call.runId);
-        return table.ok ? { runId: call.runId, pickIds: pickIdsFor(picks, table.rows) } : null;
+        return table.ok ? { runId: call.runId, pickIds: pickIdsFor(picks, table.rows) } : BEFORE_UNAVAILABLE;
       }
       case "highlights_titles_draft":
         // A titling draft leaves the selection and the review untouched, but
@@ -2771,7 +2859,7 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
         return undefined;
     }
   } catch {
-    return null;
+    return BEFORE_UNAVAILABLE;
   }
 }
 
@@ -3537,6 +3625,10 @@ async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown):
     }
     case "actions_delete":
       return null;
+    case "actions_set_enabled":
+      return { enabled: call.enabled };
+    case "actions_panic":
+      return { enabled: false };
     case "command_save":
     case "command_set_enabled":
       return botSavedRow(value, "commands", call.name, redactBotCommand);
@@ -4505,13 +4597,17 @@ function screened(token: McpTokenRecord, name: string): boolean {
   return kind === "guarded" && toolGranted(token.grants, name);
 }
 
-function countedBucket(token: McpTokenRecord, method: string, name: string): "read" | "local" | "live" | "guarded" | null {
+function countedBucket(_token: McpTokenRecord, method: string, name: string): "read" | "local" | "live" | "guarded" | null {
   if (method === "resources/read") return "read";
   if (method !== "tools/call") return null;
-  const bucket = rateBucket(name);
-  if (!bucket) return null;
-  if (bucket === "guarded" && !toolGranted(token.grants, name)) return null;
-  return bucket;
+  const kind = toolClass(name);
+  // An ungranted guarded call still spends the guarded bucket: it is an
+  // attempt, and a flood of them must throttle (#619).
+  if (kind === "guarded") return "guarded";
+  if (kind === "read" || kind === "local" || kind === "live") return kind;
+  // An unknown tool name is an attempt too; bound it at the guarded rate.
+  if (kind === null) return "guarded";
+  return null;
 }
 
 function rpcCall(body: unknown): { id: number | string | null; method: string; name: string; args: unknown } | null {

@@ -208,6 +208,9 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
 const READ_CATEGORY: Partial<Record<(typeof READ_TOOL_NAMES)[number], McpCategory>> = {
   unban_requests_list: "moderation",
   ask_memory_read: "speech",
+  // #618 (Jay's ruling): reading the audit is a safety-category power, the
+  // same gate blocked_terms_set already sits behind.
+  audit_recent: "safety",
 };
 
 /**
@@ -862,6 +865,18 @@ export interface McpAskReplyCall {
   tool: "ask_reply";
   questionId: string;
   text: string;
+}
+
+/**
+ * One Ask question pushed to the connected sessions, as the audit records the
+ * push (#617). It is not a tool call, so it is never planned or confirmed; the
+ * audit keeps the question id and the (already scrubbed) question the way it
+ * keeps a reply's text.
+ */
+export interface McpAskPushCall {
+  tool: "ask_question";
+  questionId: string;
+  question: string;
 }
 
 export function toolClass(name: string): McpToolClass | "ask" | "refused" | null {

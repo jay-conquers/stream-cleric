@@ -18,6 +18,7 @@ import { filterMcpAudit, type McpAuditView } from "../src/shared/mcp";
 import { setDurablePerformer, writeAtomically } from "../src/shared/durable-write";
 import { MCP_AUDIT_CAP, MCP_AUDIT_ERROR_MAX, MCP_RATE_LIMITS } from "../src/shared/mcp-policy";
 import { AUDITED_READ_TOOL_NAMES, READ_TOOL_NAMES, isAuditedReadTool } from "../src/shared/mcp-tools";
+import { redactText } from "../src/shared/redact";
 
 const servers: OverlayServer[] = [];
 
@@ -240,9 +241,9 @@ describe("mcp audit ring", () => {
 
     const reloaded = new McpAudit(dir).recent();
     expect(reloaded).toEqual([
-      { at: 7, label: "Cursor", tool: "chat_recent", summary: "Read recent chat (3 lines).", result: "ok", confirm: "none", session: full.session },
-      failed,
-      full,
+      { at: 7, label: "Cursor", tool: "chat_recent", summary: "Read recent chat (3 lines).", result: "ok", confirm: "none", session: full.session, seq: 3 },
+      { ...failed, seq: 2 },
+      { ...full, seq: 1 },
     ]);
     expect("after" in (reloaded[1] ?? {})).toBe(false);
 
@@ -362,9 +363,10 @@ describe("mcp audit ring when reads flood it", () => {
     for (const entry of readEntries) expect(Object.keys(entry).sort()).toEqual(["at", "confirm", "label", "result", "summary", "tool"]);
 
     // Recording the same rows one at a time, as the live ring does, leaves the same entries in the same order.
+    // The live ring adds a sequence number the hand-written file lacks; compare the rest field-for-field.
     const live = new McpAudit(tempDir("cleric-mcp-audit-load-live-"));
     for (const row of rows) await live.record(row);
-    expect(live.recent()).toEqual(loaded);
+    expect(live.recent().map(({ seq: _seq, ...rest }) => rest)).toEqual(loaded);
 
     // With no read left to give, the oldest write records go as before: of 50 reads and 1,100 writes, all 50 reads go and then the 100 oldest writes.
     writeAuditFile(dir, [...Array.from({ length: 50 }, (_, n) => readRecord(n)), ...Array.from({ length: 1100 }, (_, n) => writeRecord(n))]);
@@ -414,7 +416,7 @@ describe("mcp audit ring when refusals flood it", () => {
     for (let n = 0; n < MCP_AUDIT_CAP + 100; n += 1) await audit.record(unwaitedReply(n));
     const kept = audit.recent();
     expect(kept).toHaveLength(MCP_AUDIT_CAP);
-    expect(kept.at(-1)).toEqual(landed);
+    expect(kept.at(-1)).toEqual({ ...landed, seq: 1 });
     expect(kept.at(-2)).toEqual(expect.objectContaining({ summary: "write 0" }));
     expect(kept.filter((entry) => entry.tool === "ask_reply" && entry.result === "error")).toHaveLength(MCP_AUDIT_CAP - 2);
   });
@@ -427,7 +429,7 @@ describe("mcp audit ring when refusals flood it", () => {
     for (let n = 0; n < MCP_AUDIT_CAP + 100; n += 1) await audit.record(incompleteReply(n));
     const kept = audit.recent();
     expect(kept).toHaveLength(MCP_AUDIT_CAP);
-    expect(kept.at(-1)).toEqual(landed);
+    expect(kept.at(-1)).toEqual({ ...landed, seq: 1 });
     expect(kept.at(-2)).toEqual(expect.objectContaining({ summary: "write 0" }));
     expect(kept.filter((entry) => entry.summary === "That call is incomplete.")).toHaveLength(MCP_AUDIT_CAP - 2);
   });
@@ -487,9 +489,10 @@ describe("mcp audit ring when refusals flood it", () => {
     }
 
     // Recording the same rows one at a time, as the live ring does, leaves the same entries in the same order.
+    // The live ring adds a sequence number the hand-written file lacks; compare the rest field-for-field.
     const live = new McpAudit(tempDir("cleric-mcp-audit-refusal-load-live-"));
     for (const row of rows) await live.record(row);
-    expect(live.recent()).toEqual(loaded);
+    expect(live.recent().map(({ seq: _seq, ...rest }) => rest)).toEqual(loaded);
   });
 
   it("never takes a row from before the detail fields existed for a refusal, however it is shaped", async () => {
@@ -568,8 +571,8 @@ function parseMcpBody(body: string): unknown {
 }
 
 function toolText(body: unknown): string {
-  const result = body as { result?: { content?: { text?: string }[] } };
-  return result.result?.content?.[0]?.text ?? JSON.stringify(body);
+  const result = body as { result?: { content?: { text?: string }[] }; error?: { message?: string } };
+  return result.result?.content?.[0]?.text ?? result.error?.message ?? JSON.stringify(body);
 }
 
 async function raw(
@@ -784,11 +787,11 @@ describe("mcp audit ask replies", () => {
     await started.store.setGrants(started.store.state().tokens[0]?.id ?? "", { ask: true });
     board.offer({ questionId: "q-1", displayName: "Ada", platform: "twitch", question: "where" });
 
-    // ask_pending is a read of what is waiting, and it is not one of the reads the audit keeps.
+    // ask_pending is a read of what is waiting, and it is now one of the reads the audit keeps (#617).
     expect(JSON.parse(await callTool(started, "ask_pending"))).toEqual({
       questions: [{ questionId: "q-1", displayName: "Ada", platform: "twitch", question: "where", persona: "" }],
     });
-    expect(started.audit.recent()).toEqual([]);
+    expect(started.audit.recent().map((entry) => entry.tool)).toEqual(["ask_pending"]);
 
     // The reply lands: the waiter hears the text the call was validated to, trimmed, and the record keeps that same reply.
     const waiting = board.wait("q-1", 2_000);
@@ -804,6 +807,7 @@ describe("mcp audit ask replies", () => {
       session: expect.stringMatching(/^[0-9a-f]{8}-/),
       args: { tool: "ask_reply", questionId: "q-1", text: "On the hill." },
       at: expect.any(Number),
+      seq: expect.any(Number),
     });
 
     // A second reply and a reply to a question that is not waiting are errors, recorded with what was replied.
@@ -814,6 +818,7 @@ describe("mcp audit ask replies", () => {
       ["That question is closed.", "error", "none"],
       ["That question has already been answered.", "error", "none"],
       ['Cursor answered an Ask question: "On the hill.".', "ok", "none"],
+      ["Read pending Ask questions (1).", "ok", "none"],
     ]);
     expect(recent[0]).toMatchObject({ tool: "ask_reply", args: { tool: "ask_reply", questionId: "q-none", text: "late" } });
     expect(recent[1]).toMatchObject({ tool: "ask_reply", args: { tool: "ask_reply", questionId: "q-1", text: "again" } });
@@ -829,9 +834,9 @@ describe("mcp audit ask replies", () => {
     expect(await callTool(started, "ask_reply", { questionId: " ", text: "yes" })).toBe("That call is incomplete.");
     // A reply whose fields are not even strings gets the same answer and the same record: the tool takes anyArgs, so the SDK never refuses it first and leaves no record.
     expect(await callTool(started, "ask_reply", { questionId: 42, text: "yes" })).toBe("That call is incomplete.");
-    const refused = { label: "Cursor", tool: "ask_reply", summary: "That call is incomplete.", result: "error", confirm: "none", session: landed?.session, at: expect.any(Number) };
+    const refused = { label: "Cursor", tool: "ask_reply", summary: "That call is incomplete.", result: "error", confirm: "none", session: landed?.session, at: expect.any(Number), seq: expect.any(Number) };
     expect(started.audit.recent().slice(0, 3)).toEqual([refused, refused, refused]);
-    expect(started.audit.recent()).toHaveLength(6);
+    expect(started.audit.recent()).toHaveLength(7);
 
     // A complete reply after those is recorded exactly as the first one was.
     board.offer({ questionId: "q-3", displayName: "Ada", platform: "twitch", question: "when" });
@@ -843,8 +848,9 @@ describe("mcp audit ask replies", () => {
       at: expect.any(Number),
       summary: 'Cursor answered an Ask question: "At six.".',
       args: { tool: "ask_reply", questionId: "q-3", text: "At six." },
+      seq: expect.any(Number),
     });
-    expect(started.audit.recent()).toHaveLength(7);
+    expect(started.audit.recent()).toHaveLength(8);
 
     const file = fs.readFileSync(started.audit.file, "utf8");
     expect(file).not.toContain(token);
@@ -852,7 +858,7 @@ describe("mcp audit ask replies", () => {
     expectPrivateMode(started.audit.file, 0o600);
   });
 
-  it("shows the scrubbed start of a reply in the summary and keeps the reply itself whole", async () => {
+  it("shows the scrubbed start of a reply in the summary, and redacts the reply's URLs in the kept args", async () => {
     const board = new AskBoard();
     const started = await start({ board });
     await started.store.setGrants(started.store.state().tokens[0]?.id ?? "", { ask: true });
@@ -864,7 +870,8 @@ describe("mcp audit ask replies", () => {
     const entry = started.audit.recent()[0];
     expect(entry?.summary).toMatch(/^Cursor answered an Ask question: "First words, then a link +and an address, and after them word word word/);
     expect(entry?.summary.length).toBeLessThanOrEqual(180);
-    expect(entry?.args).toEqual({ tool: "ask_reply", questionId: "q-1", text });
+    // The kept reply is the accepted call, but its URL's query and path token are gone (#622).
+    expect(entry?.args).toEqual({ tool: "ask_reply", questionId: "q-1", text: redactText(text) });
   });
 
   it("uses the real session id for a reply made inside an Ask session", async () => {
@@ -1082,7 +1089,7 @@ describe("mcp audit before and after", () => {
     });
     await unlock(failingRead.store);
     expect(await callTool(failingRead, "shield_set", { active: true })).toContain("\"active\":true");
-    expect(failingRead.audit.recent()[0]).toMatchObject({ tool: "shield_set", result: "ok", before: null, after });
+    expect(failingRead.audit.recent()[0]).toMatchObject({ tool: "shield_set", result: "ok", before: { unavailable: true }, after });
   });
 
   it("records the poll graph style before and after a change, and never lets a failed prior read fail the call", async () => {
@@ -1128,7 +1135,7 @@ describe("mcp audit before and after", () => {
     expect(failingRead.audit.recent()[0]).toMatchObject({
       tool: "polls_graph_style",
       result: "ok",
-      before: null,
+      before: { unavailable: true },
       after: { graphStyle: "vertical" },
     });
   });
@@ -1255,11 +1262,11 @@ describe("mcp audit before and after", () => {
     await unlock(started.store);
     expect(await callTool(started, "redeem_delete", { rewardId: "reward-1" })).toContain("\"ok\":true");
     expect(redeemDelete).toHaveBeenCalledWith("reward-1");
-    expect(started.audit.recent()[0]).toMatchObject({ tool: "redeem_delete", result: "ok", before: null, after: null });
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "redeem_delete", result: "ok", before: { unavailable: true }, after: null });
 
     expect(await callTool(started, "stream_update", { applyAll: true, title: "New", edits: [] })).toBe("Twitch did not answer.");
     const errored = started.audit.recent()[0];
-    expect(errored).toMatchObject({ tool: "stream_update", result: "error", error: "Twitch did not answer.", before: null });
+    expect(errored).toMatchObject({ tool: "stream_update", result: "error", error: "Twitch did not answer.", before: { unavailable: true } });
     expect("after" in (errored ?? {})).toBe(false);
     expect(failing).toHaveBeenCalledTimes(1);
   });
@@ -1367,43 +1374,51 @@ describe("mcp audit sensitive reads", () => {
     expect(started.audit.recent()[0]).toMatchObject({ tool: "events_recent", summary: "Read recent events (2 frames).", result: "ok", confirm: "none" });
   });
 
-  it("leaves an ordinary read and a failed read out, and never records audit_recent", async () => {
+  it("leaves an ordinary read out, gates and records audit_recent, and records a failed sensitive read", async () => {
     const started = await start({ read: desk({ status: async () => ({}) }) });
     await callTool(started, "status_read");
     await callTool(started, "layouts_list");
     expect(started.audit.recent()).toHaveLength(0);
 
-    const listed = await callTool(started, "audit_recent");
-    expect(JSON.parse(listed)).toEqual([]);
-    await callTool(started, "audit_recent");
-    await callTool(started, "chat_recent");
-    const after = JSON.parse(await callTool(started, "audit_recent")) as McpAuditView[];
-    expect(after.map((entry) => entry.tool)).toEqual(["chat_recent"]);
-    expect(started.audit.recent().map((entry) => entry.tool)).toEqual(["chat_recent"]);
-    expect(after[0]?.session).toBe(started.audit.recent()[0]?.session);
+    // Without the safety grant audit_recent is refused like an ungated tool (#618).
+    const refused = await raw(started.port, started.tokens[0] ?? "", "tools/call", { name: "audit_recent", arguments: {} });
+    expect(toolText(refused.body)).toBe("Tool audit_recent not found");
+    expect(started.audit.recent()).toHaveLength(0);
 
-    // A failed read is not a read that happened: the client sees the error, and the audit stays as it was.
+    // With the safety grant it serves the entries, and records the read itself.
+    const id = started.store.state().tokens[0]?.id ?? "";
+    await started.store.setGrants(id, { safety: true });
+    await callTool(started, "chat_recent");
+    const listed = JSON.parse(await callTool(started, "audit_recent")) as McpAuditView[];
+    expect(listed.map((entry) => entry.tool)).toEqual(["chat_recent"]);
+    // The audit_recent read is itself recorded, newest first, after the chat_recent it listed.
+    expect(started.audit.recent().map((entry) => entry.tool)).toEqual(["audit_recent", "chat_recent"]);
+    expect(started.audit.recent()[1]?.session).toBe(started.audit.recent()[0]?.session);
+
+    // A failed sensitive read records its error (#619).
     const failing = await start({ read: desk({ chat: async () => { throw new Error("chat is starting"); } }) });
     expect(await callTool(failing, "chat_recent")).toBe("chat is starting");
-    expect(failing.audit.recent()).toHaveLength(0);
+    expect(failing.audit.recent()[0]).toMatchObject({ tool: "chat_recent", result: "error", error: "chat is starting" });
   });
 
-  it("records exactly the reads the shared list names, one entry each, and no other read", async () => {
-    const started = await start({ read: desk({ askProfiles: () => askScreen() }) });
-    // The memory read needs the speech grant, so this token has it: the point
-    // here is which reads are recorded, not which are granted.
+  it("records exactly the reads the shared list names, one entry each, and audit_recent as its own read", async () => {
+    const started = await start({ read: desk({ askProfiles: () => askScreen(), unbanRequests: async () => [] }) });
+    // Every audited read needs its grant, and audit_recent needs the safety grant.
     const id = started.store.state().tokens[0]?.id ?? "";
-    await started.store.setGrants(id, { speech: true });
+    await started.store.setGrants(id, { speech: true, moderation: true, safety: true, ask: true });
     for (const name of READ_TOOL_NAMES) {
       // The memory read takes a profile id; every other read takes none.
       await callTool(started, name, name === "ask_memory_read" ? { id: "ask" } : {});
     }
+    // ask_pending is an Ask tool, not a read tool, so it is called on its own.
+    await callTool(started, "ask_pending");
+
     const recent = started.audit.recent();
-    const audited = [...new Set(recent.map((entry) => entry.tool))].sort();
-    expect(audited).toEqual(["ask_memory_read", "chat_recent", "events_recent"]);
-    // The list is the one place that decides it. The audit's own ring goes by the same names when it decides what goes first.
-    expect(audited).toEqual([...AUDITED_READ_TOOL_NAMES].sort());
-    expect(recent).toHaveLength(AUDITED_READ_TOOL_NAMES.length);
+    const recorded = [...new Set(recent.map((entry) => entry.tool))].sort();
+    // The five audited reads, plus audit_recent's own read.
+    expect(recorded).toEqual(["ask_memory_read", "ask_pending", "audit_recent", "chat_recent", "events_recent", "unban_requests_list"]);
+    // The audited list is the one place that decides which reads are recorded.
+    expect(recorded.filter((name) => name !== "audit_recent")).toEqual([...AUDITED_READ_TOOL_NAMES].sort());
   });
 });
 
@@ -1415,13 +1430,15 @@ describe("mcp audit export", () => {
     await callTool(started, "tts_skip");
     const packed = started.audit.exportJson(Date.UTC(2026, 11, 23, 9, 30));
     expect(packed.name).toBe("mcp-audit-2026-12-23.json");
-    expect(packed.text.startsWith('{\n  "version": 1,\n  "exportedAt": "2026-12-23T09:30:00.000Z",\n  "entries": [\n')).toBe(true);
+    expect(packed.text.startsWith('{\n  "version": 1,\n  "exportedAt": "2026-12-23T09:30:00.000Z",\n  "evicted": 0,\n  "sequence": {\n')).toBe(true);
 
-    const parsed = JSON.parse(packed.text) as { version: number; exportedAt: string; entries: McpAuditView[] };
+    const parsed = JSON.parse(packed.text) as { version: number; exportedAt: string; evicted: number; sequence: { first: number; last: number } | null; entries: McpAuditView[] };
     expect(parsed.version).toBe(1);
     expect(parsed.exportedAt).toBe("2026-12-23T09:30:00.000Z");
+    expect(parsed.evicted).toBe(0);
+    expect(parsed.sequence).toEqual({ first: 1, last: 2 });
     expect(parsed.entries).toEqual([
-      { label: "Cursor", tool: "chat_recent", summary: "Read recent chat (0 lines).", result: "ok", confirm: "none", session: expect.stringMatching(/^[0-9a-f-]{36}$/), at: expect.any(Number) },
+      { label: "Cursor", tool: "chat_recent", summary: "Read recent chat (0 lines).", result: "ok", confirm: "none", session: expect.stringMatching(/^[0-9a-f-]{36}$/), at: expect.any(Number), seq: 1 },
       expect.objectContaining({ tool: "tts_skip", result: "ok", args: { tool: "tts_skip" } }),
     ]);
     expect(parsed.entries[1]?.session).toBe(parsed.entries[0]?.session);

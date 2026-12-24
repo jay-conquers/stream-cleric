@@ -11,8 +11,12 @@
  * Redaction runs twice, on purpose: the stores redact at write time, and this
  * reads files a user could have edited, so the assembled copy is copied through
  * redactDeep and every string through redactText. The MCP audit payload is the
- * one exemption: its store never holds a secret by construction, and an audit
- * that changed on the way to support is not an audit.
+ * one exemption from that second pass. Its store redacts at the source — args,
+ * errors, and state now all pass redactText on the way in (#622) — so the
+ * section carries no secret by construction, and an audit that changed on the
+ * way to support is not an audit. The exemption also cannot simply be removed:
+ * `redactDeep` treats a `session` key as secret-shaped and would blank the
+ * audit's session correlation ids, which are not secrets.
  *
  * Every section is read inside `safe`, so a missing, rotated, or damaged store
  * leaves that section empty and never fails the export.

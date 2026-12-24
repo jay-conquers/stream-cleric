@@ -343,7 +343,8 @@ describe("mcp dispatch grant recheck", () => {
     expect(refused.status).toBe(400);
     expect(refused.body).toEqual({});
     expect(moderate).not.toHaveBeenCalled();
-    expect(started.audit.recent()).toEqual([]);
+    // A batch refusal is a counted summary, not one row per entry (#619).
+    expect(started.audit.recent().map((entry) => entry.tool)).toEqual(["batch_refused"]);
 
     const single = await callTool(started.port, started.secret, "moderate_ban", { messageId: "msg-1" });
     expect(single.status).toBe(200);

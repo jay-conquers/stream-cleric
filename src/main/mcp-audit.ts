@@ -2,9 +2,9 @@ import path from "node:path";
 import { scrubPublicText } from "../shared/event-frame";
 import { isAuditedReadTool, type McpAuditAfter, type McpAuditBefore } from "../shared/mcp-tools";
 import type { McpAuditView } from "../shared/mcp";
-import { MCP_AUDIT_CAP, MCP_AUDIT_ERROR_MAX, type McpAskReplyCall, type McpCall } from "../shared/mcp-policy";
+import { MCP_AUDIT_CAP, MCP_AUDIT_ERROR_MAX, type McpAskPushCall, type McpAskReplyCall, type McpCall } from "../shared/mcp-policy";
 import { jsonObject } from "../shared/record";
-import { redactError } from "../shared/redact";
+import { redactError, redactText } from "../shared/redact";
 import { sanitizeEventText } from "../shared/stream-event";
 import { readJson, writePrivateJson } from "../shared/private-file";
 import type { Logger } from "./logger";
@@ -17,7 +17,10 @@ export type McpAuditRecord = Omit<McpAuditEntry, "at" | "summary"> & { at?: numb
 export type McpAuditDetail = Partial<Pick<McpAuditEntry, "session" | "args" | "error" | "before" | "after">>;
 
 const PLAIN_DEPTH_MAX = 6;
-const PLAIN_ARRAY_MAX = 64;
+/** Most items an array a plain() field keeps. 200 holds the longest accepted list (blocked words, scene bindings). */
+const PLAIN_ARRAY_MAX = 200;
+/** Longest string a plain() field keeps whole. 20,000 covers the longest accepted call (a persona prompt). */
+const PLAIN_STRING_MAX = 20_000;
 
 /**
  * At most MCP_AUDIT_CAP entries, in the config dir, mode 0600. Writes are
@@ -32,11 +35,16 @@ const PLAIN_ARRAY_MAX = 64;
 export class McpAudit {
   readonly file: string;
   private entries: McpAuditEntry[] = [];
+  private evicted = 0;
+  private nextSeq = 1;
   private writing: Promise<void> = Promise.resolve();
 
   constructor(dir: string, private readonly log?: Logger) {
     this.file = path.join(dir, "mcp-audit.json");
-    this.entries = readEntries(readJson(this.file));
+    const loaded = readEntries(readJson(this.file));
+    this.entries = loaded.entries;
+    this.evicted = loaded.evicted;
+    this.nextSeq = loaded.nextSeq;
   }
 
   /** Newest first. Already scrubbed. */
@@ -52,12 +60,46 @@ export class McpAudit {
       summary: scrubPublicText(entry.summary, 180),
       result: entry.result,
       confirm: entry.confirm,
+      seq: this.nextSeq,
       ...detail(entry),
     };
+    this.nextSeq += 1;
     this.writing = this.writing.then(() => {
-      this.entries = trimRing([...this.entries, next]);
-      return this.save({ version: 1, entries: this.entries.map((item) => ({ ...item })) }, "record");
+      const trimmed = trimRing([...this.entries, next]);
+      this.entries = trimmed.entries;
+      this.evicted += trimmed.evicted;
+      return this.save({ version: 1, evicted: this.evicted, entries: this.entries.map((item) => ({ ...item })) }, "record");
     });
+    return this.writing;
+  }
+
+  /**
+   * A counted summary: one entry per `tool`, whose summary is replaced as the
+   * count rises instead of one row per event. A pre-auth refusal flood updates
+   * a single row, so it cannot wash the ring by writing the log it is probing.
+   * The entry is updated in place synchronously so the count is current as soon
+   * as the refusal is handled; only the file write rides the chain.
+   */
+  counted(tool: string, label: string, summary: string): Promise<void> {
+    const next: McpAuditEntry = {
+      at: Date.now(),
+      label: scrubPublicText(label, 80),
+      tool: tool.slice(0, 80),
+      summary: scrubPublicText(summary, 180),
+      result: "error",
+      confirm: "none",
+      seq: this.nextSeq,
+    };
+    this.nextSeq += 1;
+    const existing = this.entries.find((item) => item.tool === tool);
+    if (existing) {
+      this.entries = this.entries.map((item) => (item === existing ? next : item));
+    } else {
+      const trimmed = trimRing([...this.entries, next]);
+      this.entries = trimmed.entries;
+      this.evicted += trimmed.evicted;
+    }
+    this.writing = this.writing.then(() => this.save({ version: 1, evicted: this.evicted, entries: this.entries.map((item) => ({ ...item })) }, "record"));
     return this.writing;
   }
 
@@ -67,15 +109,23 @@ export class McpAudit {
    */
   exportJson(now = Date.now()): { name: string; text: string } {
     const day = new Date(now).toISOString().slice(0, 10);
-    const body = JSON.stringify({ version: 1, exportedAt: new Date(now).toISOString(), entries: this.entries.map((item) => ({ ...item })) }, null, 2);
+    const seqs = this.entries.map((item) => item.seq).filter((seq): seq is number => typeof seq === "number" && Number.isFinite(seq));
+    const body = JSON.stringify({
+      version: 1,
+      exportedAt: new Date(now).toISOString(),
+      evicted: this.evicted,
+      sequence: seqs.length > 0 ? { first: Math.min(...seqs), last: Math.max(...seqs) } : null,
+      entries: this.entries.map((item) => ({ ...item })),
+    }, null, 2);
     return { name: `mcp-audit-${day}.json`, text: `${body}\n` };
   }
 
-  /** Drop every row. Settings is the only caller. */
+  /** Drop every row. Settings is the only caller. The evicted count resets with it. */
   clear(): Promise<void> {
     this.writing = this.writing.then(() => {
       this.entries = [];
-      return this.save({ version: 1, entries: [] }, "clear");
+      this.evicted = 0;
+      return this.save({ version: 1, evicted: 0, entries: [] }, "clear");
     });
     return this.writing;
   }
@@ -94,10 +144,17 @@ export class McpAudit {
   }
 }
 
-function readEntries(input: unknown): McpAuditEntry[] {
+function readEntries(input: unknown): { entries: McpAuditEntry[]; evicted: number; nextSeq: number } {
   const row = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : null;
-  if (!row || row.version !== 1 || !Array.isArray(row.entries)) return [];
-  return trimRing(row.entries.flatMap(readEntry));
+  if (!row || row.version !== 1 || !Array.isArray(row.entries)) return { entries: [], evicted: 0, nextSeq: 1 };
+  const trimmed = trimRing(row.entries.flatMap(readEntry));
+  const seqs = trimmed.entries.map((item) => item.seq).filter((seq): seq is number => typeof seq === "number" && Number.isFinite(seq));
+  const evicted = typeof row.evicted === "number" && Number.isFinite(row.evicted) ? row.evicted : 0;
+  return {
+    entries: trimmed.entries,
+    evicted: evicted + trimmed.evicted,
+    nextSeq: seqs.length > 0 ? Math.max(...seqs) + 1 : 1,
+  };
 }
 
 /**
@@ -111,9 +168,9 @@ function readEntries(input: unknown): McpAuditEntry[] {
  * The cap still bounds the total, so one class alone trims at MCP_AUDIT_CAP. A
  * new entry and a stored file go through this one rule.
  */
-function trimRing(entries: McpAuditEntry[]): McpAuditEntry[] {
+function trimRing(entries: McpAuditEntry[]): { entries: McpAuditEntry[]; evicted: number } {
   const over = entries.length - MCP_AUDIT_CAP;
-  if (over <= 0) return entries;
+  if (over <= 0) return { entries, evicted: 0 };
   const out = new Set<number>();
   for (const rank of [0, 1, 2] as const) {
     // Each class gives as many as it takes to reach the cap, oldest first, and never more than it has.
@@ -121,7 +178,7 @@ function trimRing(entries: McpAuditEntry[]): McpAuditEntry[] {
       if (evictionRank(entries[index]) === rank) out.add(index);
     }
   }
-  return entries.filter((_, index) => !out.has(index));
+  return { entries: entries.filter((_, index) => !out.has(index)), evicted: out.size };
 }
 
 /**
@@ -161,6 +218,7 @@ function readEntry(input: unknown): McpAuditEntry[] {
   if (confirm !== "skipped" && confirm !== "allowed" && confirm !== "denied" && confirm !== "timed out" && confirm !== "none") return [];
   if (typeof row.tool !== "string" || typeof row.label !== "string") return [];
   const at = typeof row.at === "number" && Number.isFinite(row.at) ? row.at : 0;
+  const seq = typeof row.seq === "number" && Number.isFinite(row.seq) ? row.seq : undefined;
   return [{
     at,
     label: scrubPublicText(row.label, 80),
@@ -168,6 +226,7 @@ function readEntry(input: unknown): McpAuditEntry[] {
     summary: scrubPublicText(typeof row.summary === "string" ? row.summary : "", 180),
     result,
     confirm,
+    ...(seq === undefined ? {} : { seq }),
     ...detail(row),
   }];
 }
@@ -185,7 +244,7 @@ function detail(row: DetailSource): McpAuditDetail {
   if (session) out.session = session;
   if (typeof row.error === "string") out.error = scrubPublicText(redactError(row.error), MCP_AUDIT_ERROR_MAX);
   const args = plain(row.args, 0);
-  if (isRecord(args) && args.tool === row.tool) out.args = args as McpCall | McpAskReplyCall;
+  if (isRecord(args) && args.tool === row.tool) out.args = args as McpCall | McpAskReplyCall | McpAskPushCall;
   // A state is an object, an array of rows, or null: never a bare string or number.
   const before = plain(row.before, 0);
   if (before === null || isRecord(before) || Array.isArray(before)) out.before = before as McpAuditBefore;
@@ -195,21 +254,32 @@ function detail(row: DetailSource): McpAuditDetail {
 }
 
 /**
- * A plain copy of a JSON value, bounded: strings up to MCP_AUDIT_ERROR_MAX
- * (nothing planMcpCall accepts is longer), finite numbers, booleans, and
- * null; arrays up to PLAIN_ARRAY_MAX; objects down to PLAIN_DEPTH_MAX.
- * Anything else is undefined, which leaves out that one field and never the row.
+ * A plain copy of a JSON value, bounded: strings up to PLAIN_STRING_MAX, finite
+ * numbers, booleans, and null; arrays up to PLAIN_ARRAY_MAX; objects down to
+ * PLAIN_DEPTH_MAX. A string past the cap keeps a marked excerpt carrying its
+ * true length, and an array past the cap keeps a marked tail item, so
+ * truncation is never silent (#620). A string also passes redactText at record
+ * time, the treatment errors already get, so a secret-shaped string is stored
+ * redacted (#622). Anything else is undefined, which leaves out that one field
+ * and never the row.
  */
 function plain(value: unknown, depth: number): unknown {
-  if (typeof value === "string") return sanitizeEventText(value, MCP_AUDIT_ERROR_MAX);
+  if (typeof value === "string") return plainString(value);
   if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
   if (typeof value === "boolean" || value === null) return value;
   if (depth >= PLAIN_DEPTH_MAX) return undefined;
   if (Array.isArray(value)) {
-    return value.slice(0, PLAIN_ARRAY_MAX).flatMap((item) => {
+    const items = value.slice(0, PLAIN_ARRAY_MAX).flatMap((item) => {
       const copy = plain(item, depth + 1);
       return copy === undefined ? [] : [copy];
     });
+    if (value.length > PLAIN_ARRAY_MAX) {
+      // Drop the last item to make room for the marker, so the marked array
+      // stays within the cap and does not re-truncate on reload.
+      const room = Math.max(0, items.length - 1);
+      return [...items.slice(0, room), `… (${value.length} items)`];
+    }
+    return items;
   }
   if (!isRecord(value)) return undefined;
   const out: Record<string, unknown> = {};
@@ -219,6 +289,14 @@ function plain(value: unknown, depth: number): unknown {
     if (copy !== undefined) out[key] = copy;
   }
   return out;
+}
+
+/** A string, redacted and sanitized, and marked when it was cut to the cap so the cut is never silent. */
+function plainString(value: string): string {
+  const redacted = redactText(value);
+  if (redacted.length <= PLAIN_STRING_MAX) return sanitizeEventText(redacted, PLAIN_STRING_MAX);
+  const suffix = `… (${redacted.length} chars)`;
+  return sanitizeEventText(redacted, PLAIN_STRING_MAX - suffix.length) + suffix;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

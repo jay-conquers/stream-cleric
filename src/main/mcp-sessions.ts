@@ -18,6 +18,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import type { JSONRPCMessage, McpServer } from "@modelcontextprotocol/server";
 import type { McpTokenRecord } from "../shared/mcp";
+import type { McpAudit } from "./mcp-audit";
 import { ASK_NOTIFICATION, type AskBoard, type AskQuestionCard } from "./ask-board";
 
 export const ASK_SESSION_CAP = 8;
@@ -132,6 +133,8 @@ export class AskSessions {
      * and it still has the Ask grant.
      */
     tokenLive: (tokenId: string) => boolean;
+    /** The audit ring, so each question pushed over the SSE stream is recorded (#617). */
+    audit?: McpAudit | null;
   }) {
     const now = options.now ?? (() => Date.now());
     this.table = new AskSessionTable(now);
@@ -257,6 +260,17 @@ export class AskSessions {
   }
 
   private push(card: AskQuestionCard): void {
+    // One record per push event, so a question delivered over the stream is
+    // never invisible in the audit (#617). Fire-and-forget: the push must not
+    // wait on the ring's write.
+    void this.options.audit?.record({
+      label: card.displayName,
+      tool: "ask_question",
+      summary: `Ask question from ${card.displayName} (${card.platform}): "${card.question}".`,
+      result: "ok",
+      confirm: "none",
+      args: { tool: "ask_question", questionId: card.questionId, question: card.question },
+    });
     const message = {
       jsonrpc: "2.0",
       method: ASK_NOTIFICATION,
