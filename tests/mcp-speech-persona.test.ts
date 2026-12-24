@@ -799,8 +799,9 @@ describe("mcp ask test", () => {
     expect(toolIsError(response.body)).toBe(false);
     expect(JSON.parse(toolText(response.body))).toEqual({ ok: true, id: "ask", text: "The dragon is east." });
     expect(testAskText).toHaveBeenCalledWith("ask", "where is the dragon", undefined);
+    // The sentence shows the question being asked (#626).
     expect(confirm.mock.calls[0]?.[0].sentence).toBe(
-      "Cursor wants to test Ask profile \"ask\" with one question. The answer comes back as text only: nothing is spoken and nothing is posted.",
+      "Cursor wants to test Ask profile \"ask\" with one question: \"where is the dragon\". The answer comes back as text only: nothing is spoken and nothing is posted.",
     );
 
     const row = started.audit.recent()[0];
@@ -824,7 +825,7 @@ describe("mcp ask test", () => {
     expect(toolIsError(response.body)).toBe(false);
     expect(testAskText).toHaveBeenCalledWith("ask", "where is the dragon", "jeeves");
     expect(confirm.mock.calls[0]?.[0].sentence).toBe(
-      "Cursor wants to test Ask profile \"ask\" as \"Jeeves\" with one question. The answer comes back as text only: nothing is spoken and nothing is posted.",
+      "Cursor wants to test Ask profile \"ask\" as \"Jeeves\" with one question: \"where is the dragon\". The answer comes back as text only: nothing is spoken and nothing is posted.",
     );
   });
 

@@ -510,7 +510,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   ask_profiles_save: "Create or edit one Ask profile: its command, preset, model, characters, memory settings, and its two outbound web addresses. A web address can only reuse one already saved on a profile in the same field: a base URL for the base URL, a webhook URL for the webhook URL. There is no key field.",
   ask_profiles_delete: "Delete an Ask profile. Its saved key and webhook secret go with it. This cannot be undone.",
   ask_memory_clear: "Clear one Ask profile's stored memory. The questions and facts it remembers are erased.",
-  ask_test: "Run one Ask profile's answer pipeline in text only and return the answer. Nothing is spoken and nothing is posted. Confirmed in the app unless this token opts out.",
+  ask_test: "Run one Ask profile's answer pipeline in text only and return the answer. Nothing is spoken and nothing is posted. Confirmed in the app unless this token opts out. Needs the speech grant, because it uses the profile's stored memory.",
   highlights_run_start: "Start a highlights run on one recording from the recordings folder, by its source id. No file path is accepted. Confirmed in the app unless this token opts out.",
   highlights_run_cancel: "Cancel a running highlights run. A run that already ended refuses. Confirmed in the app unless this token opts out.",
   highlights_run_retry: "Retry the step a failed or interrupted highlights run stopped on. Any other status refuses. Confirmed in the app unless this token opts out.",
@@ -4496,7 +4496,12 @@ async function waitForConfirm(confirm: McpConfirmer, sentence: string, ms: numbe
 function screened(token: McpTokenRecord, name: string): boolean {
   const kind = toolClass(name);
   if (kind === "refused") return true;
-  if (kind === "local" || kind === "live") return true;
+  if (kind === "local") return true;
+  // A live tool that needs a category (ask_test under speech, #626) is planned
+  // only for a token that holds it, the way a guarded tool is. A token without
+  // the grant is answered as if the tool were not there, before any of its
+  // argument checks run.
+  if (kind === "live") return toolGranted(token.grants, name);
   return kind === "guarded" && toolGranted(token.grants, name);
 }
 
