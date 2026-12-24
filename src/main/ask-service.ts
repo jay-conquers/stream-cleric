@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  ASK_AGENT_LAPSE_MS,
   ASK_CHARACTER_PLAIN,
   ASK_FILE_VERSION,
   ASK_INTRO_HOLD_MS,
@@ -56,7 +57,7 @@ import {
 import { readAskImport, type AskImportPreview } from "../shared/ask-import";
 import { ASK_KEY_MISSING, ASK_KEY_REFUSED, ASK_REFUSAL, ASK_VOICE_MISSING, ASK_ACTIVITY_LIMIT, type AskActivityEntry, type AskImportView, type AskScreen } from "../shared/ask-desk";
 import { CHARACTER_VOICE_MISSING_NOTE } from "../shared/character-voice";
-import { type AskQuestionCard, type AskSeam } from "./ask-board";
+import { ASK_AGENT_LAPSED_MESSAGE, type AskQuestionCard, type AskSeam } from "./ask-board";
 import { askHistoryRecord, AskHistory, type AskHistoryAsk } from "./ask-history";
 import { callAskWebhook, type AskWebhookCall, type AskWebhookResult } from "./ask-webhook";
 import { ensurePrivateDir, readJson, tightenFile, writePrivateJson } from "../shared/private-file";
@@ -65,6 +66,32 @@ import { jsonObject } from "../shared/record";
 
 const LOG_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
 const ECHO_MS = 120_000;
+
+/**
+ * The plain line a silent caller is refused with when its agent-backed
+ * question lapses. It names the lapse, so a streamer measuring an agent
+ * with `ask_test` can tell a slow agent from a failed one.
+ */
+export const ASK_AGENT_LAPSED_LINE = `No reply arrived within ${ASK_AGENT_LAPSE_MS / 1000} seconds of the question being offered, so the question lapsed.`;
+
+/**
+ * How a lapse is treated: exactly as a provider call that ran out of time
+ * after its last try. The asker's cooldown is refunded, since no answer
+ * reached them, and the profile's error answer is spoken when it has one.
+ * The retries count is fixed at zero: a profile's own retries never
+ * lengthen the lapse.
+ */
+const AGENT_LAPSE_OUTCOME: ProviderOutcome = classifyProviderResult({
+  timedOut: true,
+  status: null,
+  refusal: false,
+  attempt: 0,
+  retries: 0,
+});
+
+/** The Ask log's names for the two events of a lapsed agent-backed question. */
+const LOG_LAPSED = "lapsed";
+const LOG_LATE_REPLY = "late-reply";
 
 export interface AskClip extends AskCharacterSetting {
   platform: string;
@@ -131,7 +158,11 @@ export interface AskServiceDeps {
   onProfiles?: (profiles: readonly AskProfile[]) => void;
   chat: { post: (text: string, platform: string) => Promise<void> };
   conflicts: (command: string) => { hooks: string[]; actions: string[] };
-  /** MCP answerer. Absent in tests that only exercise the built-in provider. */
+  /**
+   * The Ask board, which reaches the connected Ask sessions. The agent and
+   * MCP answerers offer their questions through it. Absent in tests that
+   * only exercise the built-in provider.
+   */
   seam?: AskSeam;
   /** Webhook answerer. The default signs the body and reads JSON { answer }. */
   fetchWebhook?: (call: AskWebhookCall) => Promise<AskWebhookResult>;
@@ -158,8 +189,8 @@ export interface AskConnection {
 /**
  * The Ask profiles Highlights may use. One reader keeps the ask.json and
  * ask-keys.json rules in the one place that already owns them; callers get
- * connections, never a second parser. Disabled profiles and the MCP/webhook
- * answerers are not connections.
+ * connections, never a second parser. Disabled profiles and the agent,
+ * MCP, and webhook answerers are not connections.
  */
 export function readAskConnections(dir: string): AskConnection[] {
   const read = normalizeAskFile(readJson(path.join(dir, "ask.json")));
@@ -384,6 +415,11 @@ export class AskService {
    * before any speech plan is built, so no clip is generated, queued, or
    * spoken, whatever the profile's output mode. A question the gate skips or
    * a provider that fails settles as a rejection with the profile's own line.
+   *
+   * An agent-backed profile runs the same way (#581): its question is
+   * offered to the connected Ask sessions under the same lapse rule, and no
+   * intro is spoken while it waits. A streamer can time a real agent this
+   * way before going live with it.
    */
   testText(id: string, question: string, personaId = ""): Promise<string> {
     const profile = this.file().profiles.find((item) => item.id === id);
@@ -566,6 +602,10 @@ export class AskService {
   }
 
   private async finish(profile: AskProfile, pending: AskPending, question: string, started: number, silent?: AskSilentResult): Promise<void> {
+    if (profile.answerer === "agent") {
+      await this.answerFromAgent(profile, pending, question, started, silent);
+      return;
+    }
     if (profile.answerer === "mcp") {
       await this.answerFromSession(profile, pending, question, started, silent);
       return;
@@ -718,6 +758,95 @@ export class AskService {
     }
   }
 
+  /**
+   * The agent answerer (#581). The question is offered through the existing
+   * Ask board to every connected Ask session at once, and the first reply
+   * the board takes is the answer. Nothing here reads who is connected: a
+   * question with no session connected is offered all the same and runs
+   * down the same clock.
+   *
+   * The lapse clock is `ASK_AGENT_LAPSE_MS` from the offer. The rule is the
+   * same in every ordering:
+   *
+   * - A reply the board takes before the lapse timer fires is the answer.
+   * - When the timer fires, the question lapses. It is closed before
+   *   anything else can run, so a reply the board has not taken by then is
+   *   refused and can never be spoken, posted, or remembered. That reply
+   *   is reported to `noteLateReply`, so its discard is in the log.
+   * - Nothing lengthens the clock: not a profile's timeout or retries, and
+   *   not a session that connects while the question waits.
+   *
+   * A reply that reaches the board after the lapse timer has fired loses,
+   * even when both land in the same millisecond.
+   */
+  private async answerFromAgent(profile: AskProfile, pending: AskPending, question: string, started: number, silent?: AskSilentResult): Promise<void> {
+    const seam = this.deps.seam;
+    if (!seam) {
+      // With no board there is nothing to offer to. That is a setup failure
+      // and not a lapse: the question was never offered.
+      await this.afterGate(() => this.fail(profile, pending, question, {
+        retry: false,
+        refundUser: true,
+        speak: "error",
+        status: "no-agent",
+      }, started, false, silent));
+      return;
+    }
+    const card = questionCard(pending, question);
+    if (!silent) this.maybeSpeakIntro(profile, pending);
+    // The lapse clock starts here, when the question is offered and pushed
+    // to the sessions. It does not start when the question was asked in chat.
+    const offeredAt = this.deps.now();
+    seam.offer(card);
+    seam.notify(card);
+    let text: string | null;
+    try {
+      text = await seam.wait(pending.id, ASK_AGENT_LAPSE_MS);
+    } catch {
+      seam.close(pending.id);
+      await this.afterGate(() => this.fail(profile, pending, question, {
+        retry: false,
+        refundUser: false,
+        speak: "error",
+        status: "",
+      }, started, false, silent));
+      return;
+    }
+    if (text) {
+      const answer = normalizeExternalAnswer(text, resolveAskPersona(profile, askPersona(profile, pending.personaId)).answerWords);
+      await this.afterGate(() => this.succeed(profile, pending, question, answer, EMPTY_USAGE, started, silent));
+      return;
+    }
+    // The lapse timer fired. The question is closed on this line, before
+    // any other work can run: nothing may be awaited between the timer
+    // firing and this close, because a reply taken in that gap would be
+    // an answer the lapse had already ended.
+    seam.close(pending.id, {
+      message: ASK_AGENT_LAPSED_MESSAGE,
+      onDiscard: (reply) => this.noteLateReply(profile, pending, question, offeredAt, reply),
+    });
+    await this.afterGate(() => this.fail(profile, pending, question, AGENT_LAPSE_OUTCOME, started, true, silent, true));
+  }
+
+  /**
+   * A reply that arrived after its question lapsed. The board refused it, so
+   * it is nobody's answer and nothing is done with it. It is written to the
+   * Ask log (when the profile keeps one) with the reply and how long after
+   * the offer it arrived, so the discard can be seen and is never silent.
+   */
+  private noteLateReply(profile: AskProfile, pending: AskPending, question: string, offeredAt: number, reply: string): void {
+    try {
+      this.writeLog(profile, pending.platform, pending.displayName, {
+        result: LOG_LATE_REPLY,
+        question,
+        answer: reply,
+        latencyMs: Math.max(0, this.deps.now() - offeredAt),
+      });
+    } catch {
+      // The record of a discard may not fail the reply it records.
+    }
+  }
+
   private async answerFromWebhook(profile: AskProfile, pending: AskPending, question: string, started: number, silent?: AskSilentResult): Promise<void> {
     const card = questionCard(pending, question);
     if (!profile.webhookWait) {
@@ -775,10 +904,12 @@ export class AskService {
 
   private async succeed(profile: AskProfile, pending: AskPending, question: string, answer: string, usage: ProviderUsage, started: number, silent?: AskSilentResult): Promise<void> {
     const now = this.deps.now();
+    // An answer from the agent answerer is the one outcome named `agent`;
+    // every other answerer's is `answered`.
     this.settle(pending.id, () => askHistoryRecord({
       profile,
       ask: this.historyAsk(profile.id, pending),
-      outcome: "answered",
+      outcome: profile.answerer === "agent" ? "agent" : "answered",
       answer: this.scrub(profile.id, answer),
       at: now,
       started,
@@ -862,8 +993,23 @@ export class AskService {
    * classification folds a timeout in with a 429 and a 5xx and keeps no mark
    * of it, so the history is told here: a timeout is its own outcome, and
    * every other failure, a missing key and a refused one included, is an error.
+   *
+   * `lapsed` is set by the agent answerer's lapse alone (#581). The history
+   * outcome is the same `timeout`; what changes is that the log and the
+   * activity feed name the lapse rather than a provider error, and a silent
+   * caller is told the question lapsed rather than handed the profile's
+   * error line.
    */
-  private fail(profile: AskProfile, pending: AskPending, question: string, outcome: ProviderOutcome, started: number, timedOut = false, silent?: AskSilentResult): void {
+  private fail(
+    profile: AskProfile,
+    pending: AskPending,
+    question: string,
+    outcome: ProviderOutcome,
+    started: number,
+    timedOut = false,
+    silent?: AskSilentResult,
+    lapsed = false,
+  ): void {
     const now = this.deps.now();
     this.settle(pending.id, () => askHistoryRecord({
       profile,
@@ -881,18 +1027,26 @@ export class AskService {
     else if (outcome.status === "refusal") this.statuses[profile.id] = ASK_REFUSAL;
     if (applied.speak && !silent) this.speakCanned(profile, applied.speak, pending.platform, pending.personaId);
     this.writeLog(profile, pending.platform, pending.displayName, {
-      result: outcome.status === "missing" ? "missing" : outcome.status === "auth" ? "auth" : outcome.status === "refusal" ? "refusal" : outcome.status === "no-agent" ? "no-agent" : "error",
+      result: lapsed
+        ? LOG_LAPSED
+        : outcome.status === "missing" ? "missing"
+          : outcome.status === "auth" ? "auth"
+            : outcome.status === "refusal" ? "refusal"
+              : outcome.status === "no-agent" ? "no-agent"
+                : "error",
       question,
       latencyMs: Math.max(0, this.deps.now() - started),
     });
-    this.noteActivity(this.activityRow(profile, { ...pending, question }, "rejected", outcome.status || "error"));
+    this.noteActivity(this.activityRow(profile, { ...pending, question }, "rejected", lapsed ? LOG_LAPSED : outcome.status || "error"));
     if (silent) {
-      const line = applied.speak
-        || (outcome.status === "missing" ? ASK_KEY_MISSING
-          : outcome.status === "auth" ? ASK_KEY_REFUSED
-            : outcome.status === "refusal" ? ASK_REFUSAL
-              : outcome.status === "no-agent" ? "No assistant is connected to answer that question."
-                : "The Ask profile did not answer.");
+      const line = lapsed
+        ? ASK_AGENT_LAPSED_LINE
+        : applied.speak
+          || (outcome.status === "missing" ? ASK_KEY_MISSING
+            : outcome.status === "auth" ? ASK_KEY_REFUSED
+              : outcome.status === "refusal" ? ASK_REFUSAL
+                : outcome.status === "no-agent" ? "No assistant is connected to answer that question."
+                  : "The Ask profile did not answer.");
       silent.reject(new Error(line));
     }
   }

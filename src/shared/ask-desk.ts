@@ -3,12 +3,23 @@
  * The API key, the import secret, and the provider body are not in these types.
  */
 
-import type { AskProfile } from "./ask-ai";
+import { ASK_AGENT_LAPSE_MS, type AskProfile } from "./ask-ai";
 
 export const ASK_KEY_REFUSED = "The API key was refused. Save a new key to replace it.";
 export const ASK_KEY_MISSING = "No key is saved yet.";
 export const ASK_VOICE_MISSING = "That voice is not installed. These clips use the current speech voice.";
 export const ASK_REFUSAL = "The provider refused that question.";
+
+/**
+ * The latency warning for the agent answerer (#581), shown in Settings where
+ * the answerer is chosen and quoted in the docs. A direct model connection
+ * stays the default and the recommendation; this is what to expect from the
+ * other choice.
+ */
+export const ASK_AGENT_LATENCY_NOTE = "Answers route through your agent: expect roughly 30 seconds between question and spoken answer.";
+
+/** The lapse rule in the streamer's words, beside the latency warning. */
+export const ASK_AGENT_LAPSE_NOTE = `A question with no reply ${ASK_AGENT_LAPSE_MS / 1000} seconds after it is offered is dropped, and a reply after that is never played.`;
 
 export interface AskSpendView {
   spent: number;
@@ -74,6 +85,8 @@ const ACTIVITY_REASONS: Record<string, string> = {
   auth: "key refused",
   refusal: "provider refused",
   "no-agent": "agent offline",
+  /** An agent-backed question that got no reply before it lapsed (#581). */
+  lapsed: "no reply in time",
   error: "provider error",
   "engine off": "engine off",
   "chat backup": "chat backup",

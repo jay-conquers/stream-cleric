@@ -4,6 +4,7 @@ import { CheckRow } from "./CheckRow";
 import { PathField } from "./SpeechCardSettings";
 import { SliderField } from "./SliderField";
 import { XAI_CHAT_COMPLETIONS, type AskAnswerer, type AskPreset, type AskProfile } from "../../shared/ask-ai";
+import { ASK_AGENT_LAPSE_NOTE, ASK_AGENT_LATENCY_NOTE } from "../../shared/ask-desk";
 import type { BuiltinTtsSettings } from "../../shared/tts-builtin";
 import type { TtsPanel } from "../../shared/tts";
 
@@ -15,8 +16,10 @@ import type { TtsPanel } from "../../shared/tts";
  *   or espeak-ng over a voice file, a speaker, and the voice's scales. The
  *   other mode is an external speech service at an address.
  * - `ask`: who answers a question and where the answer comes from. Stream Cleric
- *   asks a model (xAI, or an OpenAI-compatible provider), an assistant answers
- *   over MCP, or a website answers over a signed webhook.
+ *   asks a model (xAI, or an OpenAI-compatible provider), the streamer's agent
+ *   or an assistant answers over MCP, or a website answers over a signed
+ *   webhook. The agent choice carries its latency warning here, where it is
+ *   made.
  *
  * The two scopes share the box each field sits in, written once here: a
  * labelled choice, a text box, a number, an optional number, and a switch.
@@ -169,6 +172,7 @@ function BuiltinSpeech({ busy, run, saved, library, speakers, draft, onDraft, co
 
 function AskScope({ profile, hookSaved, hookSecret, onProfile, onHookSecret }: AskScopeProps) {
   const webhook = profile.answerer === "webhook";
+  const agent = profile.answerer === "agent";
   return (
     <>
       <details className="more-disclosure" data-testid="ask-sec-who-answers">
@@ -183,11 +187,18 @@ function AskScope({ profile, hookSaved, hookSecret, onProfile, onHookSecret }: A
           }}
           options={[
             { value: "builtin", label: "Stream Cleric asks the AI" },
+            { value: "agent", label: "My agent answers" },
             { value: "mcp", label: "An assistant answers" },
             { value: "webhook", label: "My website answers" },
           ]}
         />
         <p className="count">An assistant answers with ask_reply. A website that waits must return {"{ \"answer\": \"...\" }"}.</p>
+        {agent ? (
+          <>
+            <p className="form-note" data-testid="ask-agent-latency-note">{ASK_AGENT_LATENCY_NOTE}</p>
+            <p className="count" data-testid="ask-agent-lapse-note">{ASK_AGENT_LAPSE_NOTE}</p>
+          </>
+        ) : null}
         {webhook ? (
           <>
             <ProviderText label="Webhook URL" testId="ask-webhook-url" value={profile.webhookUrl} onChange={(webhookUrl) => onProfile({ webhookUrl })} />
