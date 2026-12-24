@@ -1,7 +1,7 @@
 # Run report — P2-9 (#537): the allowlisted settings surface
 
 **Branch:** `feat/537-settings-surface`, cut from `main` at `d19176c`.
-**Commits:** `a9da3a7` (claim), `6c1c3b9` (feature), `672cc75` (tests), `286d542` (docs), this report.
+**Commits:** `a9da3a7` (claim), `6c1c3b9` (feature), `672cc75` (tests), `286d542` (docs), this report, then `46786b6` (a fix that keeps each blocked word's action and timeout on a whole-list replace; the store's parser was being handed only the word string).
 **Not pushed. No PR opened.** The coordinator reviews, pushes, and opens the PR with "Closes #537".
 
 ## 1. What shipped
