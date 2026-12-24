@@ -160,12 +160,12 @@ describe("piper playback", () => {
     expect(speech.offer({ platform: "test", user: "viewer", text: "from the character", exempt: true }).ok).toBe(true);
     await until(() => seen.length === 1);
     expect(seen).toEqual([0.9]);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     await speech.save({ characterVoice: "" });
     expect(speech.offer({ platform: "test", user: "viewer", text: "plain voice", exempt: true }).ok).toBe(true);
     await until(() => seen.length === 2);
     expect(seen[1]).toBe(1.15);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     speech.speakDirect([{
       platform: "twitch",
       user: "Snake",
@@ -244,7 +244,7 @@ describe("piper playback", () => {
     expect(speech.offer({ platform: "test", user: "viewer", text: "someone hears this", exempt: true }).ok).toBe(true);
     await until(() => events.some((event) => event.type === "tts-show"));
     expect(log.lines.some((line) => line.includes("speech line had no overlay listener"))).toBe(false);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -381,12 +381,12 @@ describe("character voice on a spoken line", () => {
     }, log);
     expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true }).ok).toBe(true);
     await until(() => held.length === 1);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     expect(speech.offer({ platform: "test", user: "viewer", text: "again", exempt: true }).ok).toBe(true);
     await until(() => held.length === 2);
     const oom = log.lines.filter((line) => line.includes("\"code\":\"oom\""));
     expect(oom).toHaveLength(1);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     expect(speech.offer({ platform: "test", user: "viewer", text: "other", exempt: true, character: { voiceId: "Robot", pitch: 0 } }).ok).toBe(true);
     await until(() => held.length === 3);
     const again = log.lines.filter((line) => line.includes("\"code\":\"oom\""));
@@ -556,11 +556,11 @@ describe("character voice on a spoken line", () => {
       ask("gone", "Gone", 1),
     ]);
     await until(() => held.length === 1);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     await until(() => held.length === 2);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     await until(() => held.length === 3);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     await until(() => held.length === 4);
     expect(seen).toEqual(["Narrator:4", "Robot:-3", "Gone:1"]);
     expect(warmed).toBe(3);
@@ -570,7 +570,7 @@ describe("character voice on a spoken line", () => {
     expect(held[3]?.equals(baseWav)).toBe(true);
     expect(speech.lastCharacterNote()).toBe("That character voice file is not in your voices folder.");
     speech.speakDirect([ask("plain-after", "-", null)]);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     await until(() => held.length === 5);
     expect(speech.lastCharacterNote()).toBe("That character voice file is not in your voices folder.");
     fs.rmSync(dir, { recursive: true, force: true });
@@ -708,7 +708,7 @@ describe("character voice on a spoken line", () => {
     releaseSecond();
     await until(() => finished.includes("Robot"));
     expect(started).not.toContain("Host");
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     await until(() => held.length === 2 && started.includes("Host"));
     expect(held[1]?.equals(convertedWav)).toBe(true);
     fs.rmSync(dir, { recursive: true, force: true });
@@ -733,25 +733,25 @@ describe("character voice on a spoken line", () => {
     });
     expect(speech.offer(preview(5)).ok).toBe(true);
     await until(() => held.length === 1);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     expect(speech.offer(preview(5)).ok).toBe(true);
     await until(() => held.length === 2);
     expect(calls).toBe(1);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     expect(speech.offer(preview(6)).ok).toBe(true);
     await until(() => held.length === 3);
     expect(calls).toBe(2);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     expect(speech.offer({ platform: "test", user: "viewer", text: "hello", exempt: true, character: { voiceId: "Narrator", pitch: 5 } }).ok).toBe(true);
     await until(() => held.length === 4);
     expect(calls).toBe(3);
     for (const pitch of [7, 8, 9, 10, 11, 12, 4]) {
-      speech.done("");
+      speech.done(speech.queue.speaking()?.id ?? "");
       const expected = calls + 1;
       expect(speech.offer(preview(pitch)).ok).toBe(true);
       await until(() => calls === expected);
     }
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     const before = calls;
     expect(speech.offer(preview(5)).ok).toBe(true);
     await until(() => calls === before + 1);
@@ -780,17 +780,17 @@ describe("character voice on a spoken line", () => {
     expect(speech.offer(preview).ok).toBe(true);
     await until(() => held.length === 1);
     expect(calls).toBe(1);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     expect(speech.offer(preview).ok).toBe(true);
     await until(() => held.length === 2);
     expect(calls).toBe(1);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     // Same name, same settings, new file: the cached preview is the old voice.
     identity = "240:2:50:1";
     expect(speech.offer(preview).ok).toBe(true);
     await until(() => held.length === 3);
     expect(calls).toBe(2);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -814,16 +814,16 @@ describe("character voice on a spoken line", () => {
     expect(speech.offer(preview).ok).toBe(true);
     await until(() => held.length === 1);
     expect(calls).toBe(1);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     expect(speech.offer(preview).ok).toBe(true);
     await until(() => held.length === 2);
     expect(calls).toBe(1);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     await speech.save({ characterDevice: "cuda" });
     expect(speech.offer(preview).ok).toBe(true);
     await until(() => held.length === 3);
     expect(calls).toBe(2);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -838,7 +838,7 @@ describe("character voice on a spoken line", () => {
     expect(preparing.has(secondId)).toBe(true);
     speech.reject(secondId);
     expect(preparing.has(secondId)).toBe(false);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -854,7 +854,7 @@ describe("character voice on a spoken line", () => {
     advance(121_000);
     expect(speech.offer({ platform: "test", user: "c", text: "third line", exempt: true }).ok).toBe(true);
     expect(preparing.has(secondId)).toBe(false);
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

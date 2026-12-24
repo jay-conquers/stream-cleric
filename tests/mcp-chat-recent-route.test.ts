@@ -319,11 +319,22 @@ describe("WebSocket snapshot filter", () => {
       const frameText = snapshotText();
       expect(frameText).not.toContain("desk only line");
       expect(frameText).not.toContain("deleted line");
-      const parsed = JSON.parse(frameText) as { type: string; messages: ChatMessage[] };
+      const parsed = JSON.parse(frameText) as { type: string; messages: unknown[] };
       expect(parsed.type).toBe("snapshot");
       expect(parsed.messages).toHaveLength(1);
-      expect(parsed.messages[0]?.id).toBe("m1");
-      expect(parsed.messages[0]?.plainText).toBe("normal line");
+      expect(parsed.messages[0]).toEqual({
+        id: "m1",
+        platform: "twitch",
+        displayName: "Ace",
+        text: "normal line",
+        timestamp: 1_700_000_000_001,
+      });
+      expect(frameText).not.toContain("authorId");
+      expect(frameText).not.toContain("username");
+      expect(frameText).not.toContain("plainText");
+      expect(frameText).not.toContain("segments");
+      expect(frameText).not.toContain("badges");
+      expect(frameText).not.toContain("examplechannel");
     } finally {
       ws.destroy();
     }

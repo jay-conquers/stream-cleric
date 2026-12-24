@@ -116,7 +116,7 @@ describe("ask freshness at dequeue (04-M1)", () => {
       rigAsk("Answer clip.", expiresAt, { onExpired: () => { expired += 1; }, onDone: () => { done += 1; } }),
     ]);
     now += 91_000;
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     await until(() => expired === 1 && done === 1);
     expect(shown.some((event) => event.type === "tts-show" && event.text?.includes("clip."))).toBe(false);
     expect(speech.state().stats.expired).toBe(2);
@@ -147,7 +147,7 @@ describe("ask freshness at dequeue (04-M1)", () => {
       ask: { volume: null, gainDb: null, voice: "", cardX: 50, cardY: 8, expiresAt: now + 90_000, onExpired: () => { expired += 1; } },
     }]);
     now += 30_000;
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     await until(() => shown.some((event) => event.type === "tts-show" && event.text === "Fresh answer."));
     expect(expired).toBe(0);
     fs.rmSync(dir, { recursive: true, force: true });
@@ -182,7 +182,7 @@ describe("ask freshness at dequeue (04-M1)", () => {
     // The line is synthesized and converted while the current line plays (#308 prepare-ahead).
     await until(() => conversions === 1);
     now += 91_000;
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     await until(() => expired === 1 && done === 1);
     expect(shown.some((event) => event.type === "tts-show" && event.text === "Prepared answer.")).toBe(false);
     expect(held).toHaveLength(1);
@@ -196,7 +196,7 @@ describe("ask freshness at dequeue (04-M1)", () => {
     expect(speech.offer({ platform: "twitch", user: "bea", text: "Patient line.", exempt: true }).ok).toBe(true);
     await until(() => shown.some((event) => event.type === "tts-show" && event.text === "First line."));
     now += 91_000;
-    speech.done("");
+    speech.done(speech.queue.speaking()?.id ?? "");
     await until(() => shown.some((event) => event.type === "tts-show" && event.text === "Patient line."));
     fs.rmSync(dir, { recursive: true, force: true });
   });

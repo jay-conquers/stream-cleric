@@ -51,6 +51,7 @@ import { actionsAreEnabled } from "./actions/file";
 import { sharedQuotaMeter } from "../shared/platform/youtube-quota";
 import { YoutubeLiveWatch } from "../shared/platform/youtube-live";
 import { overlayLayoutActive } from "./overlay-layout";
+import { redactChatLine } from "../shared/mcp-tools";
 import type { LiveFact } from "../shared/live-feed";
 import { LIVE_STALE_MS } from "../shared/live-snapshot";
 import { redactError } from "../shared/redact";
@@ -83,6 +84,9 @@ import {
   type TwitchPinState,
 } from "../shared/twitch-pins";
 import type { LiveReadingsService } from "./live-readings-service";
+
+/** The two aliases the chat overlay receives snapshots on. Socket chat frames go here only. */
+const CHAT_SOCKET_PATHS = ["/ws", "/ws/chat"] as const;
 
 export class RuntimeCore {
   protected readonly fetchImpl: typeof fetch = fetch;
@@ -421,16 +425,18 @@ export class RuntimeCore {
     });
     this.bus.setHandlers({
       onMessage: (message) => {
+        // The desk/renderer path keeps the full ChatMessage.
         this.emit({ type: "chat", message });
-        if (!message.deskOnly) this.server.broadcast({ type: "chat", message });
+        const line = redactChatLine(message);
+        if (line) this.server.broadcast({ type: "chat", message: line }, CHAT_SOCKET_PATHS);
       },
       onDelete: (id) => {
         this.emit({ type: "chat-delete", id });
-        this.server.broadcast({ type: "chat-delete", id });
+        this.server.broadcast({ type: "chat-delete", id }, CHAT_SOCKET_PATHS);
       },
       onClear: (platform, username) => {
         this.emit({ type: "chat-clear", platform, username });
-        this.server.broadcast({ type: "chat-clear", platform, username });
+        this.server.broadcast({ type: "chat-clear", platform, username }, CHAT_SOCKET_PATHS);
       },
       onReplace: (message) => {
         this.emit({ type: "chat-replace", message });
