@@ -8,7 +8,7 @@ import type { McpAskReplyCall, McpCall } from "./mcp-policy";
 
 /** The sentence under Act without asking. Ordinary language, not a legal paragraph. It names every kind of call that can run without a dialog. */
 export const MCP_ACT_WARNING =
-  "It can post in chat, speak in your voice or persona's, change overlay layouts, scene map, widget buttons, goals, timers, ban, time out, delete, toggle Shield Mode, start/end polls, run saved actions, webhook steps (new addresses only with the Settings allowance), create, edit, delete, turn actions on or off, create, edit commands, timers, sound timers, edit/test alerts, set alert/shoutout volumes, delete hooks, create/edit redeems, test redeems, hooks, alerts, clips, edit title/category/tags, answer Ask aloud, no confirmation. Leave this off unless you trust this assistant with the channel.";
+  "It can post in chat, speak in your voice or persona's, change overlay layouts, scene map, widget buttons, goals, timers, ban, time out, delete, toggle Shield Mode, start/end polls, run saved actions, webhook steps (new addresses only with the Settings allowance), turn actions on/off, create, edit, delete commands, timers, sounds, hooks, redeems, edit/test alerts, set alert/shoutout volumes, test redeems, hooks, alerts, clips, edit title/category/tags, change speech/Ask settings, clear memory, answer Ask aloud, no confirmation. Leave this off unless you trust this assistant with the channel.";
 
 /**
  * The guarded categories, in the order Settings shows them.
@@ -39,12 +39,12 @@ export const MCP_CATEGORIES = [
   {
     key: "deletes",
     label: "Delete saved items",
-    detail: "Delete a redeem, a bot command, a bot timer, a sound timer, a saved action rule, a chat hook, or an overlay layout.",
+    detail: "Delete a redeem, a bot command, a bot timer, a sound timer, a saved action rule, a chat hook, an overlay layout, or an Ask profile.",
   },
   {
     key: "speech",
     label: "Control speech",
-    detail: "Tools that change personas and speech settings.",
+    detail: "Change the speech settings, edit the Ask characters and their profiles, or clear one profile's stored memory.",
   },
   {
     key: "highlights",
