@@ -698,21 +698,26 @@ function settingsPlatformsInput(value: unknown): { ok: true; value: unknown } | 
   if (extra.length > 0) return refusedAction();
   if (row.confirmed !== undefined && typeof row.confirmed !== "boolean") return refusedAction();
   if (row.kickAcknowledged !== undefined && typeof row.kickAcknowledged !== "boolean") return refusedAction();
-  const out: Record<string, unknown> = {};
-  if (row.enabled !== undefined) {
-    if (!Array.isArray(row.enabled)) return refusedAction();
-    const known = new Set(PLATFORM_CATALOG.map((entry) => entry.id));
-    const enabled: string[] = [];
-    for (const id of row.enabled) {
-      if (typeof id !== "string" || !known.has(id)) return refusedAction();
-      if (!enabled.includes(id)) enabled.push(id);
-    }
-    if (enabled.length === 0) return incompleteAction("Choose at least one platform.");
-    out.enabled = enabled;
+  // The app's own patch reads a platforms object without `enabled` as the
+  // default list, which would silently turn platforms off. This slice always
+  // names the enabled list, so a partial object cannot reset it by accident.
+  if (!Array.isArray(row.enabled)) return incompleteAction("Choose the enabled platforms.");
+  const known = new Set(PLATFORM_CATALOG.map((entry) => entry.id));
+  const enabled: string[] = [];
+  for (const id of row.enabled) {
+    if (typeof id !== "string" || !known.has(id)) return refusedAction();
+    if (!enabled.includes(id)) enabled.push(id);
   }
+  if (enabled.length === 0) return incompleteAction("Choose at least one platform.");
+  // Kick needs the relay acknowledgement in the same value, or the app's own
+  // parser drops it and the saved list would differ from the confirmed one.
+  if (enabled.includes("kick") && row.kickAcknowledged !== true) {
+    return incompleteAction("Confirm that Kick needs a relay before turning it on.");
+  }
+  const out: Record<string, unknown> = { enabled };
   if (row.confirmed !== undefined) out.confirmed = row.confirmed;
   if (row.kickAcknowledged !== undefined) out.kickAcknowledged = row.kickAcknowledged;
-  return Object.keys(out).length > 0 ? { ok: true, value: out } : incompleteAction("Choose at least one platform setting to change.");
+  return { ok: true, value: out };
 }
 
 function settingsOptionalCountsInput(value: unknown): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
@@ -728,11 +733,15 @@ function settingsDashboardLayoutInput(value: unknown): { ok: true; value: unknow
   if (!row) return refusedAction();
   const extra = Object.keys(row).filter((key) => key !== "order" && key !== "hidden");
   if (extra.length > 0) return refusedAction();
+  // The app's normalizer replaces the whole layout when a patch is provided:
+  // a missing `order` falls back to the registry order and a missing `hidden`
+  // hides nothing. Ask for both so the saved layout is the one confirmed.
+  if (!Array.isArray(row.order) || !Array.isArray(row.hidden)) {
+    return incompleteAction("Give the panel order and the hidden panels.");
+  }
   const out: Record<string, unknown> = {};
   const panelIds = new Set<string>(DASHBOARD_PANELS.map((panel) => panel.id));
   for (const key of ["order", "hidden"] as const) {
-    if (row[key] === undefined) continue;
-    if (!Array.isArray(row[key])) return refusedAction();
     const ids: string[] = [];
     for (const id of row[key] as unknown[]) {
       if (typeof id !== "string" || !panelIds.has(id)) return incompleteAction("That dashboard panel is not available.");
@@ -740,7 +749,7 @@ function settingsDashboardLayoutInput(value: unknown): { ok: true; value: unknow
     }
     out[key] = ids;
   }
-  return Object.keys(out).length > 0 ? { ok: true, value: out } : incompleteAction("Choose the panel order or the hidden panels.");
+  return { ok: true, value: out };
 }
 
 /**

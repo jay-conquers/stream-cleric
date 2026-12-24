@@ -93,7 +93,7 @@ const VALID_VALUES: Record<SettingsSettableKey, unknown> = {
   appearance: "light",
   updateCheck: false,
   optionalCounts: { twitchSubs: true },
-  dashboardLayout: { hidden: ["mod-log"] },
+  dashboardLayout: { order: ["tonight", "stream-health"], hidden: ["mod-log"] },
 };
 
 function fullSettings(over: Partial<Record<string, unknown>> = {}): Settings {
@@ -370,6 +370,12 @@ describe("settings_set writes", () => {
     expect(planMcpCall("settings_set", { slice: "notAKey", value: true })).toMatchObject({ ok: false, refused: true });
     expect(planMcpCall("settings_set", { slice: "overlayPort", value: true })).toMatchObject({ ok: false, refused: false });
     expect(planMcpCall("settings_set", { slice: "alwaysOnTop", value: true, extra: 1 })).toMatchObject({ ok: false, refused: true });
+    // A platforms object without an enabled list would reset the selection to
+    // the default, and Kick without its acknowledgement would be dropped.
+    expect(planMcpCall("settings_set", { slice: "platforms", value: { confirmed: true } })).toMatchObject({ ok: false, refused: false });
+    expect(planMcpCall("settings_set", { slice: "platforms", value: { enabled: ["kick"] } })).toMatchObject({ ok: false, refused: false });
+    // The dashboard layout is whole, not a partial patch.
+    expect(planMcpCall("settings_set", { slice: "dashboardLayout", value: { hidden: ["mod-log"] } })).toMatchObject({ ok: false, refused: false });
   });
 
   it("drives every settable slice through the app's own entry, with the worst case named", async () => {
