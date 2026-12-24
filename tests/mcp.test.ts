@@ -276,7 +276,7 @@ describe("mcp category flags", () => {
       "Edit the stream",
       "Delete saved items",
       "Control speech",
-      "Mark highlights",
+      "Edit highlights",
       "Change the overlay",
       "Change bot setup",
       "Change app settings",
@@ -307,7 +307,7 @@ describe("mcp category flags", () => {
       "persona's",
       "change overlay",
       "scene map",
-      "widget buttons",
+      "widgets",
       "goals",
       "timers",
       "layouts",
@@ -315,27 +315,32 @@ describe("mcp category flags", () => {
       "timeout",
       "delete",
       "toggle Shield Mode",
-      "run saved actions",
-      "webhook steps",
-      "new addresses only with Settings allowance",
-      "turn actions on/off",
-      "create/edit/delete",
+      "run actions",
+      "webhooks",
+      "new: Settings allowance",
+      "toggle actions",
+      "create/edit",
       "delete actions",
+      "actions",
       "commands",
       "sounds",
       "hooks",
       "redeems",
-      "edit/test alerts",
-      "set alert/shoutout volumes",
-      "test redeems, hooks, clips",
+      "edit alerts",
+      "test alerts",
+      "redeems/hooks/clips",
       "edit title",
       "category",
       "tags",
-      "start/end polls",
-      "change speech/Ask settings",
+      "poll start/end",
+      "change settings",
+      "blocked words",
+      "volumes",
       "clear memory",
       "answer Ask aloud",
-      "test Ask",
+      "start/cancel/retry/discard highlight runs",
+      "review/approve reel",
+      "draft titles",
       "no confirmation",
     ];
     for (const phrase of named) expect(MCP_ACT_WARNING, phrase).toContain(phrase);
@@ -346,11 +351,13 @@ describe("mcp category flags", () => {
     expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant with the channel.")).toBe(true);
   });
 
-  it("keeps the P2-8B catalog counts: 24 reads, 8 local, 22 live, and 34 guarded", () => {
-    expect(READ_TOOL_NAMES).toHaveLength(24);
+  it("keeps the P2-10 catalog counts: 36 reads, 8 local, 28 live, and 43 guarded", () => {
+    expect(READ_TOOL_NAMES).toHaveLength(36);
     expect(LOCAL_TOOL_NAMES).toHaveLength(8);
-    expect(LIVE_TOOL_NAMES).toHaveLength(22);
-    expect(GUARDED_TOOL_NAMES).toHaveLength(34);
+    expect(LIVE_TOOL_NAMES).toHaveLength(28);
+    expect(GUARDED_TOOL_NAMES).toHaveLength(43);
+    // 115 across the four classes, plus the two Ask-session tools.
+    expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(115);
   });
 
   it.each(CATEGORY_KEYS)("turns all nine opt-outs on when Act without asking goes on with the %s opt-out already on", (key) => {

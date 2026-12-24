@@ -6,6 +6,7 @@
 
 import { verifyUpdateBytes, type UpdateDownload, type UpdateTransport, type UpdaterLog } from "./app-updater";
 import { redactError } from "../shared/redact";
+import type { SettingsChangeSource } from "./settings-history";
 import {
   finishQuit,
   presentUpdate,
@@ -23,7 +24,7 @@ export function createUpdateSession(input: {
   mode: UpdateMode;
   live: () => StreamLiveFlags;
   auto: () => boolean;
-  setAuto: (on: boolean) => Promise<unknown> | unknown;
+  setAuto: (on: boolean, source?: SettingsChangeSource) => Promise<unknown> | unknown;
   /** The version the last Windows update replaced. Null until that file exists. */
   previousRelease?: () => string | null;
   onChange?: (screen: UpdateScreen) => void;
@@ -37,7 +38,7 @@ export function createUpdateSession(input: {
   check(): Promise<UpdateScreen>;
   download(): Promise<UpdateScreen>;
   restart(): Promise<UpdateScreen>;
-  setAutoCheck(on: boolean): Promise<UpdateScreen>;
+  setAutoCheck(on: boolean, source?: SettingsChangeSource): Promise<UpdateScreen>;
   noteLive(): void;
   quit(): ReturnType<typeof finishQuit>;
 } {
@@ -257,8 +258,8 @@ export function createUpdateSession(input: {
         return refuse(text.shown, "ready");
       }
     },
-    async setAutoCheck(on) {
-      await input.setAuto(on);
+    async setAutoCheck(on, source) {
+      await input.setAuto(on, source);
       publish();
       return view();
     },

@@ -204,6 +204,24 @@ export class HighlightsService {
     return list;
   }
 
+  /**
+   * The connection label and model one feature's model call would use. null
+   * when no connection resolves. The key and endpoint stay here; the caller
+   * gets only the two names a confirm sentence may show.
+   */
+  describeModel(feature: "selection" | "titling"): { connectionLabel: string; model: string } | null {
+    const link = feature === "selection" ? this.settings().selectionModel : this.settings().titlingModel;
+    const connection = this.connections.resolve(link.connectionId);
+    if (!connection) return null;
+    return { connectionLabel: connection.label, model: this.modelName(link, connection) };
+  }
+
+  /** The persisted shortlist without frames or transcript, for id resolution. */
+  candidateList(runId: string): ShortlistCandidate[] {
+    this.requireRun(runId);
+    return readCandidateList(this.store.dirOf(runId));
+  }
+
   /** The persisted model drafts for this run. A missing or broken file is an empty proposal. */
   readProposal(runId: string): HighlightsProposal {
     this.requireRun(runId);
@@ -282,9 +300,14 @@ export class HighlightsService {
     if (!connection.apiKey.trim()) {
       throw new Error(`The Ask connection "${connection.label}" has no saved key. Add one under Voice → Ask.`);
     }
-    const model = link.model.trim() || connection.model.trim();
+    const model = this.modelName(link, connection);
     if (!model) throw new Error(`Set a model name for ${feature} in the Highlights settings.`);
     return { connection, model };
+  }
+
+  /** The feature's own model, else the connection's own. Empty when neither names one. */
+  private modelName(link: HighlightsModelLink, connection: HighlightsConnection): string {
+    return link.model.trim() || connection.model.trim();
   }
 
   /** One POST through Ask's client. The reply text, or a plain reason. No key or endpoint in the message. */

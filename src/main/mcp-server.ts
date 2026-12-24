@@ -8,6 +8,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import {
   ASK_TOOL_NAMES,
+  HIGHLIGHTS_READ_TOOL_NAMES,
+  HIGHLIGHTS_RUN_READ_TOOL_NAMES,
   MCP_RESOURCES,
   READ_TOOL_NAMES,
   isAuditedReadTool,
@@ -20,13 +22,25 @@ import {
   redactBotHook,
   redactBotLink,
   redactBotTimer,
+  redactBlockedTerms,
   redactCharacterVoices,
   redactChat,
   redactChatLine,
   redactCategorySearch,
+  redactConnections,
   redactEventAlerts,
   redactEvents,
   redactHooks,
+  redactHighlightsCandidates,
+  redactHighlightsProposal,
+  redactHighlightsReview,
+  redactHighlightsRun,
+  redactHighlightsRuns,
+  redactHighlightsSelection,
+  redactHighlightsSettings,
+  redactHighlightsSources,
+  highlightsReviewAudit,
+  highlightsRunAudit,
   redactLayoutNames,
   redactLayouts,
   redactLiveValues,
@@ -34,6 +48,7 @@ import {
   redactRedeems,
   redactPolls,
   redactSceneMap,
+  redactSettings,
   redactShield,
   redactSoundTimers,
   redactSpeechSettings,
@@ -41,10 +56,12 @@ import {
   redactStreamInfo,
   redactTts,
   redactUnbanRequests,
+  redactUpdateStatus,
   redactWidgetState,
   readToolDescription,
   findSavedVoice,
   savedVoices,
+  settingsSliceValue,
   unknownVoiceMessage,
   type McpAuditAfter,
   type McpAuditBefore,
@@ -75,6 +92,7 @@ import {
   planMcpCall,
   planCategorySearch,
   planAskMemoryRead,
+  planHighlightsRunArgs,
   rateBucket,
   toolClass,
   toolGranted,
@@ -102,6 +120,8 @@ import type { PollGraphStyle } from "../shared/poll-graph";
 import type { PollDraft } from "../shared/polls";
 import { ASK_ANSWER_CHARS_MAX, newAskPersona, newAskProfile } from "../shared/ask-ai";
 import type { SceneBinding } from "../shared/overlay-layout";
+import type { HighlightPick } from "../shared/highlights-selection";
+import type { ShortlistCandidate } from "../shared/highlights-shortlist";
 import { planStreamEdits, type PlatformStreamDraft, type StreamEditRequest } from "../shared/stream-edit";
 import { AskBoard } from "./ask-board";
 import { localAlertMedia } from "./alert-media";
@@ -196,6 +216,54 @@ export interface McpReadDesk {
   testAskText?(id: string, question: string, personaId?: string): Promise<unknown>;
   /** Save a speech settings patch through the same entry `app:tts-settings` reaches, and answer with the panel. */
   saveSpeechSettings?(patch: unknown): Promise<unknown>;
+  /** The saved settings object the Settings page reads. */
+  settings?(): unknown;
+  /** Save one settings patch through the same entry `app:update-settings` reaches. */
+  saveSettings?(patch: unknown): Promise<unknown>;
+  /** Turn the startup update check on or off through the updater's own `app:update-auto` entry. */
+  setUpdateAutoCheck?(on: boolean): Promise<unknown>;
+  /** The Accounts page's connection state, auth state, and the OBS connection view. */
+  connections?(): unknown;
+  /** The updater's recorded screen. Reading it never starts a check. */
+  updateStatus?(): unknown;
+  /** The Highlights settings block, the app's own saved value. Only allowlisted fields cross. */
+  highlightsSettings?(): unknown;
+  /** Every highlights run, as the window's run list reads them. */
+  highlightsRuns?(): unknown;
+  /** One run's full view, or a clean error when the run is gone. */
+  highlightsRun?(runId: string): unknown;
+  /** The recordings listing. The folder and each file's path stay in the desk. */
+  highlightsSources?(): unknown;
+  /** The persisted shortlist without frames, for candidate id resolution. */
+  highlightsCandidateList?(runId: string): unknown;
+  /** One run's shortlist with transcript excerpts and cached frames. */
+  highlightsCandidates?(runId: string): Promise<unknown>;
+  /** One run's saved ordered picks. */
+  highlightsSelection?(runId: string): unknown;
+  /** One run's persisted model proposal. */
+  highlightsProposal?(runId: string): unknown;
+  /** One run's review view. */
+  highlightsReview?(runId: string): unknown;
+  /** The connection label and model one Highlights model call will use, when the app can resolve them. */
+  highlightsModelTarget?(feature: "selection" | "titling"): unknown;
+  /** The same entries the window's highlights IPC calls reach. */
+  startHighlightRun?(sourcePath: string): Promise<unknown>;
+  cancelHighlightRun?(runId: string): Promise<unknown>;
+  retryHighlightRun?(runId: string): Promise<unknown>;
+  discardHighlightRun?(runId: string): unknown;
+  saveHighlightsSelection?(runId: string, picks: HighlightPick[]): Promise<unknown>;
+  proposeHighlightsSelection?(runId: string): Promise<unknown>;
+  draftHighlightsTitles?(runId: string): Promise<unknown>;
+  startHighlightsReview?(runId: string, lines?: { reelTitleLine?: string; vodTitleLine?: string }): Promise<unknown>;
+  approveHighlightsReview?(runId: string): Promise<unknown>;
+  rejectHighlightsReview?(runId: string): Promise<unknown>;
+  renderHighlightsReview?(runId: string): Promise<unknown>;
+  generateHighlightsThumbnails?(runId: string, input: { reelTitleLine: string; vodTitleLine: string }): Promise<unknown>;
+  chooseHighlightsThumbnail?(runId: string, option: "option-a" | "option-b"): Promise<unknown>;
+  /** The shared blocked-word list, the same store the Safety page reads. */
+  blockedWords?(): unknown;
+  /** Replace the shared blocked-word list through the same entry `app:blocked-words-save` reaches. */
+  saveBlockedWords?(input: unknown): Promise<unknown>;
   soundTimerTest?(id: string): Promise<unknown>;
   ttsSkip?(): Promise<unknown>;
   ttsPause?(): Promise<unknown>;
@@ -308,7 +376,7 @@ interface McpRequestContext {
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
-type DeskReadToolName = Exclude<ReadToolName, "audit_recent" | "category_search" | "ask_memory_read">;
+type DeskReadToolName = Exclude<ReadToolName, "audit_recent" | "category_search" | "ask_memory_read" | (typeof HIGHLIGHTS_READ_TOOL_NAMES)[number]>;
 
 const READERS: Record<DeskReadToolName, (desk: McpReadDesk) => Promise<unknown>> = {
   status_read: async (desk) => redactStatus(await desk.status()),
@@ -332,6 +400,10 @@ const READERS: Record<DeskReadToolName, (desk: McpReadDesk) => Promise<unknown>>
   speech_settings_read: async (desk) => redactSpeechSettings(await desk.tts()),
   character_voices_read: async (desk) => redactCharacterVoices(await desk.tts()),
   ask_profiles_read: async (desk) => redactAskProfiles(await askProfilesRead(desk)),
+  settings_read: async (desk) => redactSettings(await must(desk.settings, "The saved settings are not available.")()),
+  connections_read: async (desk) => redactConnections(await must(desk.connections, "The connections are not available.")()),
+  update_status_read: async (desk) => redactUpdateStatus(await must(desk.updateStatus, "The update status is not available.")()),
+  blocked_terms_read: async (desk) => redactBlockedTerms(await must(desk.blockedWords, "The blocked word list is not available.")()),
 };
 
 const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
@@ -399,6 +471,21 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   ask_profiles_delete: "Delete an Ask profile. Its saved key and webhook secret go with it. This cannot be undone.",
   ask_memory_clear: "Clear one Ask profile's stored memory. The questions and facts it remembers are erased.",
   ask_test: "Run one Ask profile's answer pipeline in text only and return the answer. Nothing is spoken and nothing is posted. Confirmed in the app unless this token opts out.",
+  highlights_run_start: "Start a highlights run on one recording from the recordings folder, by its source id. No file path is accepted. Confirmed in the app unless this token opts out.",
+  highlights_run_cancel: "Cancel a running highlights run. A run that already ended refuses. Confirmed in the app unless this token opts out.",
+  highlights_run_retry: "Retry the step a failed or interrupted highlights run stopped on. Any other status refuses. Confirmed in the app unless this token opts out.",
+  highlights_run_discard: "Remove a finished highlights run and its folder. A running run must be cancelled first, and this cannot be undone.",
+  highlights_review_start: "Move a highlights run from draft to in-review and render its previews, with optional reel and VOD title lines. Confirmed in the app unless this token opts out.",
+  highlights_review_render: "Run the final render of a highlights run from approved. Any other review state refuses, so the approval is never bypassed. Confirmed in the app unless this token opts out.",
+  highlights_review_approve: "Approve a cut in review and run the final render. The confirm sentence names the run and says the final render will run. Confirmed in the app unless this token opts out.",
+  highlights_review_reject: "Reject a cut in review or approved and return the run to draft. Confirmed in the app unless this token opts out.",
+  highlights_thumbnail_generate: "Generate the two thumbnail options from the two title lines. No logo path is accepted; the app renders without a logo when none was chosen. Confirmed in the app unless this token opts out.",
+  highlights_thumbnail_choose: "Persist one of the two generated thumbnail options. Confirmed in the app unless this token opts out.",
+  highlights_selection_save: "Replace a highlights run's ordered picks by candidate id. Unknown ids refuse before the dialog and at dispatch. Confirmed in the app unless this token opts out.",
+  highlights_propose_selection: "Ask the Highlights selection model to draft the starting picks from the shortlist. This spends the person's model money on the saved connection. Confirmed in the app unless this token opts out.",
+  highlights_titles_draft: "Ask the Highlights titling model to draft titles and thumbnail lines from the current picks. This spends the person's model money on the saved connection. Confirmed in the app unless this token opts out.",
+  settings_set: "Change one allowlisted app setting. The value goes through the app's own settings save, so its validation and normalization are the app's. A file path is never accepted.",
+  blocked_terms_set: "Replace the shared blocked-word list. Each word goes through the store's own parser and the list is capped at its bounds; Bot, Speech, and Ask project from the one list.",
 };
 
 const noArgs = fromJsonSchema<Record<string, never>>({ type: "object", properties: {} });
@@ -650,6 +737,14 @@ function buildServer(desk: McpReadDesk, version: string, board: AskBoard, grants
       );
       continue;
     }
+    if ((HIGHLIGHTS_READ_TOOL_NAMES as readonly string[]).includes(name)) {
+      server.registerTool(
+        name,
+        { description: readToolDescription(name as ReadToolName), inputSchema: anyArgs },
+        async (args) => toolResult(readHighlightsTool(desk, name as ReadToolName, args ?? {})),
+      );
+      continue;
+    }
     if ((READ_TOOL_NAMES as readonly string[]).includes(name)) {
       server.registerTool(
         name,
@@ -768,9 +863,106 @@ async function readTool(desk: McpReadDesk, name: ReadToolName): Promise<unknown>
   if (name === "audit_recent") return requestContext.getStore()?.audit?.recent() ?? [];
   if (name === "category_search") throw new Error("That tool takes arguments.");
   if (name === "ask_memory_read") throw new Error("That tool takes arguments.");
-  const value = await READERS[name](desk);
+  if ((HIGHLIGHTS_READ_TOOL_NAMES as readonly string[]).includes(name)) throw new Error("That tool takes arguments.");
+  const value = await READERS[name as DeskReadToolName](desk);
   await recordSensitiveRead(name, value);
   return value;
+}
+
+/** A 16-hex id for one exact stored value. Same shape as a media reference id. */
+function shortHash(value: string): string {
+  return createHash("sha256").update(value).digest("hex").slice(0, 16);
+}
+
+/** A source's id: derived from its saved path and never the path itself. */
+function sourceIdForPath(sourcePath: string): string {
+  return shortHash(sourcePath);
+}
+
+/** A candidate's id: stable for one run and one range, derived in the main process. */
+export function candidateIdFor(runId: string, candidate: Pick<ShortlistCandidate, "startSec" | "endSec">): string {
+  return shortHash(`${runId}\n${candidate.startSec}\n${candidate.endSec}`);
+}
+
+/** The source listing with each path replaced by its id, before the shared redactor rebuilds it. */
+function sourceRowsFor(input: unknown): unknown {
+  const row = jsonObject(input) ?? {};
+  const files = Array.isArray(row.files)
+    ? row.files.flatMap((item) => {
+      const file = jsonObject(item);
+      const sourcePath = typeof file?.path === "string" ? file.path : "";
+      if (!file || !sourcePath) return [];
+      return [{ id: sourceIdForPath(sourcePath), name: file.name, sizeBytes: file.sizeBytes, modifiedAt: file.modifiedAt, hasSignals: file.hasSignals }];
+    })
+    : [];
+  return { folder: row.folder, error: row.error, files };
+}
+
+/** The candidates with an id and the frame reduced to a boolean, before the shared redactor rebuilds them. */
+function candidateRowsFor(runId: string, input: unknown): unknown {
+  const row = jsonObject(input) ?? {};
+  const candidates = Array.isArray(row.candidates)
+    ? row.candidates.flatMap((item) => {
+      const candidate = jsonObject(item);
+      if (!candidate) return [];
+      const startSec = typeof candidate.startSec === "number" ? candidate.startSec : 0;
+      const endSec = typeof candidate.endSec === "number" ? candidate.endSec : 0;
+      return [{
+        id: candidateIdFor(runId, { startSec, endSec }),
+        startSec,
+        endSec,
+        score: candidate.score,
+        reasons: candidate.reasons,
+        seeds: candidate.seeds,
+        transcript: candidate.transcript,
+        thumbnail: candidate.thumbnail,
+      }];
+    })
+    : [];
+  return { runId, durationSec: row.durationSec, candidates };
+}
+
+/**
+ * The highlights reads. A run-scoped read takes only `runId`; the four that do
+ * not take no argument at all. Every result goes through the shared redactors,
+ * so no file path, frame byte, key, or folder value can leave.
+ */
+async function readHighlightsTool(desk: McpReadDesk, name: ReadToolName, args: unknown): Promise<unknown> {
+  let runId = "";
+  if ((HIGHLIGHTS_RUN_READ_TOOL_NAMES as readonly string[]).includes(name)) {
+    const planned = planHighlightsRunArgs(args);
+    if (!planned.ok) throw new Error(planned.message);
+    runId = planned.runId;
+  } else {
+    const row = jsonObject(args);
+    if (!row) throw new Error("That call is incomplete.");
+    if (Object.keys(row).length > 0) throw new Error("That call is refused.");
+  }
+  switch (name) {
+    case "highlights_runs_read":
+      return redactHighlightsRuns(await must(desk.highlightsRuns, "Highlights is still starting.")());
+    case "highlights_run_read": {
+      const view = redactHighlightsRun(await must(desk.highlightsRun, "Highlights is still starting.")(runId));
+      if (!view) throw new Error("That run could not be found.");
+      return view;
+    }
+    case "highlights_sources_read":
+      return redactHighlightsSources(sourceRowsFor(await must(desk.highlightsSources, "Highlights is still starting.")()));
+    case "highlights_candidates_read":
+      return redactHighlightsCandidates(candidateRowsFor(runId, await must(desk.highlightsCandidates, "Highlights is still starting.")(runId)));
+    case "highlights_selection_read": {
+      const selection = jsonObject(await must(desk.highlightsSelection, "Highlights is still starting.")(runId)) ?? {};
+      return redactHighlightsSelection({ ...selection, runId });
+    }
+    case "highlights_proposal_read":
+      return redactHighlightsProposal(await must(desk.highlightsProposal, "Highlights is still starting.")(runId));
+    case "highlights_review_read":
+      return redactHighlightsReview(await must(desk.highlightsReview, "Highlights is still starting.")(runId));
+    case "highlights_settings_read":
+      return redactHighlightsSettings(await must(desk.highlightsSettings, "Highlights is still starting.")());
+    default:
+      throw new Error("That tool takes arguments.");
+  }
 }
 
 /** The stream form's read, or a clean failure when this desk does not offer it. */
@@ -1435,6 +1627,233 @@ function rowsIn(value: unknown): number {
   return Array.isArray(value) ? value.length : 0;
 }
 
+type HighlightSourceTable = {
+  ok: true;
+  folderSet: boolean;
+  files: { id: string; name: string; path: string }[];
+} | { ok: false; message: string };
+
+/** The recordings listing with each path kept only in the main process, for id resolution and start. */
+async function readHighlightSources(desk: McpReadDesk): Promise<HighlightSourceTable> {
+  try {
+    const raw = await must(desk.highlightsSources, "Highlights is still starting.")();
+    const row = jsonObject(raw) ?? {};
+    const files: { id: string; name: string; path: string }[] = [];
+    for (const item of Array.isArray(row.files) ? row.files : []) {
+      const file = jsonObject(item);
+      const sourcePath = typeof file?.path === "string" ? file.path : "";
+      const name = typeof file?.name === "string" ? file.name : "";
+      if (!file || !sourcePath || !name) continue;
+      files.push({ id: sourceIdForPath(sourcePath), name, path: sourcePath });
+    }
+    return { ok: true, folderSet: typeof row.folder === "string" && row.folder.trim() !== "", files };
+  } catch (err) {
+    return { ok: false, message: redactError(err) || "The recordings folder could not be read." };
+  }
+}
+
+type HighlightCandidateTable = {
+  ok: true;
+  rows: { id: string; candidate: ShortlistCandidate }[];
+} | { ok: false; message: string };
+
+/** One run's persisted shortlist with the derived id for each candidate. */
+async function readHighlightCandidates(desk: McpReadDesk, runId: string): Promise<HighlightCandidateTable> {
+  try {
+    const raw = await must(desk.highlightsCandidateList, "Highlights is still starting.")(runId);
+    const rows: { id: string; candidate: ShortlistCandidate }[] = [];
+    for (const item of Array.isArray(raw) ? raw : []) {
+      const row = jsonObject(item);
+      if (!row) continue;
+      const startSec = typeof row.startSec === "number" ? row.startSec : NaN;
+      const endSec = typeof row.endSec === "number" ? row.endSec : NaN;
+      if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) continue;
+      const candidate: ShortlistCandidate = {
+        startSec,
+        endSec,
+        score: typeof row.score === "number" ? row.score : 0,
+        reasons: {
+          loudness: 0,
+          chat: 0,
+          events: 0,
+          keywords: 0,
+        },
+        seeds: [],
+      };
+      rows.push({ id: candidateIdFor(runId, candidate), candidate });
+    }
+    return { ok: true, rows };
+  } catch (err) {
+    return { ok: false, message: redactError(err) || "That run's shortlist could not be read." };
+  }
+}
+
+type HighlightRunPrepared = { ok: true; run: NonNullable<ReturnType<typeof redactHighlightsRun>> } | { ok: false; message: string };
+
+/** One run's view, redacted. An unknown id is a clean failure. */
+async function readHighlightRun(desk: McpReadDesk, runId: string): Promise<HighlightRunPrepared> {
+  try {
+    const view = redactHighlightsRun(await must(desk.highlightsRun, "Highlights is still starting.")(runId));
+    if (!view) return { ok: false, message: "That run could not be found." };
+    return { ok: true, run: view };
+  } catch (err) {
+    return { ok: false, message: redactError(err) || "That run could not be found." };
+  }
+}
+
+type HighlightReviewPrepared = { ok: true; review: ReturnType<typeof redactHighlightsReview> } | { ok: false; message: string };
+
+/** One run's review view, redacted. An unknown id is a clean failure. */
+async function readHighlightReview(desk: McpReadDesk, runId: string): Promise<HighlightReviewPrepared> {
+  try {
+    const view = redactHighlightsReview(await must(desk.highlightsReview, "Highlights is still starting.")(runId));
+    if (!view.runId) return { ok: false, message: "That run could not be found." };
+    return { ok: true, review: view };
+  } catch (err) {
+    return { ok: false, message: redactError(err) || "That run could not be found." };
+  }
+}
+
+/** The saved picks, in the shape the desk's own save entry takes. */
+async function readHighlightPicks(desk: McpReadDesk, runId: string): Promise<HighlightPick[]> {
+  const raw = jsonObject(await must(desk.highlightsSelection, "Highlights is still starting.")(runId));
+  const picks: HighlightPick[] = [];
+  for (const item of Array.isArray(raw?.picks) ? raw.picks : []) {
+    const pick = jsonObject(item);
+    const startSec = typeof pick?.startSec === "number" ? pick.startSec : NaN;
+    const endSec = typeof pick?.endSec === "number" ? pick.endSec : NaN;
+    if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) continue;
+    picks.push({ startSec, endSec });
+  }
+  return picks;
+}
+
+/** The candidate id each saved pick names, by an exact range or the substantial overlap the desk uses. null when none. */
+function pickIdsFor(picks: readonly HighlightPick[], rows: readonly { id: string; candidate: ShortlistCandidate }[]): (string | null)[] {
+  return picks.map((pick) => {
+    let best: string | null = null;
+    let bestOverlap = 0;
+    for (const { id, candidate } of rows) {
+      const overlap = Math.min(candidate.endSec, pick.endSec) - Math.max(candidate.startSec, pick.startSec);
+      if (overlap <= 0) continue;
+      const exact = candidate.startSec === pick.startSec && candidate.endSec === pick.endSec;
+      const needed = Math.min(candidate.endSec - candidate.startSec, pick.endSec - pick.startSec) * 0.5;
+      if ((exact || overlap >= needed) && (exact || overlap > bestOverlap)) {
+        best = id;
+        bestOverlap = overlap;
+      }
+    }
+    return best;
+  });
+}
+
+/** The connection label and model a highlights model call will use, when the desk can resolve them. */
+function modelTargetOf(input: unknown): { connectionLabel: string; model: string } | undefined {
+  const row = jsonObject(input);
+  if (!row) return undefined;
+  const connectionLabel = scrubPublicText(typeof row.connectionLabel === "string" ? row.connectionLabel : "", 80);
+  const model = scrubPublicText(typeof row.model === "string" ? row.model : "", 80);
+  return connectionLabel || model ? { connectionLabel, model } : undefined;
+}
+
+/**
+ * The highlights state machine, checked before the dialog and again at
+ * dispatch. Each action names what it accepts:
+ *   start           a source id in the current listing
+ *   cancel          status running
+ *   retry           status failed or interrupted
+ *   discard         a terminal run with a report (cancel first)
+ *   review_start    review draft, with at least one pick
+ *   review_approve  review in-review
+ *   review_reject   review in-review or approved
+ *   review_render   review approved (the D4 gate)
+ *   selection_save  review draft, every candidate id in the run
+ *   propose/titles  review draft, with a shortlist / at least one pick
+ *   thumbnail_*     any review state, with picks / the named option present
+ */
+async function highlightsPreflight(desk: McpReadDesk, call: McpCall): Promise<string | null> {
+  switch (call.tool) {
+    case "highlights_run_start": {
+      const table = await readHighlightSources(desk);
+      if (!table.ok) return table.message;
+      return table.files.some((file) => file.id === call.sourceId) ? null : "That recording is not in the recordings folder.";
+    }
+    case "highlights_run_cancel": {
+      const prepared = await readHighlightRun(desk, call.runId);
+      if (!prepared.ok) return prepared.message;
+      return prepared.run.status === "running" ? null : "This run is not running.";
+    }
+    case "highlights_run_retry": {
+      const prepared = await readHighlightRun(desk, call.runId);
+      if (!prepared.ok) return prepared.message;
+      return prepared.run.status === "failed" || prepared.run.status === "interrupted" ? null : "This run is not stopped on a step that can be retried.";
+    }
+    case "highlights_run_discard": {
+      const prepared = await readHighlightRun(desk, call.runId);
+      if (!prepared.ok) return prepared.message;
+      if (prepared.run.status === "running" || !prepared.run.report) return "Cancel this run before discarding it.";
+      return null;
+    }
+    case "highlights_review_start": {
+      const prepared = await readHighlightReview(desk, call.runId);
+      if (!prepared.ok) return prepared.message;
+      if (prepared.review.state !== "draft") return "This review has already started.";
+      return (await readHighlightPicks(desk, call.runId)).length > 0 ? null : "Pick the moments to cut before reviewing.";
+    }
+    case "highlights_review_approve": {
+      const prepared = await readHighlightReview(desk, call.runId);
+      if (!prepared.ok) return prepared.message;
+      return prepared.review.state === "in-review" ? null : "Review it first, then approve.";
+    }
+    case "highlights_review_reject": {
+      const prepared = await readHighlightReview(desk, call.runId);
+      if (!prepared.ok) return prepared.message;
+      return prepared.review.state === "in-review" || prepared.review.state === "approved" ? null : "This review cannot be rejected.";
+    }
+    case "highlights_review_render": {
+      const prepared = await readHighlightReview(desk, call.runId);
+      if (!prepared.ok) return prepared.message;
+      return prepared.review.state === "approved" ? null : "Approve the cut before rendering.";
+    }
+    case "highlights_selection_save": {
+      const prepared = await readHighlightReview(desk, call.runId);
+      if (!prepared.ok) return prepared.message;
+      if (prepared.review.state !== "draft") return "The picks can only be changed before the review starts.";
+      const table = await readHighlightCandidates(desk, call.runId);
+      if (!table.ok) return table.message;
+      return call.candidateIds.every((id) => table.rows.some((row) => row.id === id))
+        ? null
+        : "One of those picks is not a candidate in this run.";
+    }
+    case "highlights_propose_selection": {
+      const prepared = await readHighlightReview(desk, call.runId);
+      if (!prepared.ok) return prepared.message;
+      if (prepared.review.state !== "draft") return "The picks can only be changed before the review starts.";
+      const table = await readHighlightCandidates(desk, call.runId);
+      if (!table.ok) return table.message;
+      return table.rows.length > 0 ? null : "This run has no shortlist to choose from.";
+    }
+    case "highlights_titles_draft": {
+      const prepared = await readHighlightReview(desk, call.runId);
+      if (!prepared.ok) return prepared.message;
+      if (prepared.review.state !== "draft") return "The picks and titles can only be changed before the review starts.";
+      return (await readHighlightPicks(desk, call.runId)).length > 0 ? null : "Pick the moments to cut before drafting titles.";
+    }
+    case "highlights_thumbnail_generate": {
+      const prepared = await readHighlightReview(desk, call.runId);
+      if (!prepared.ok) return prepared.message;
+      return (await readHighlightPicks(desk, call.runId)).length > 0 ? null : "Pick the moments to cut before generating thumbnails.";
+    }
+    case "highlights_thumbnail_choose": {
+      const prepared = await readHighlightReview(desk, call.runId);
+      if (!prepared.ok) return prepared.message;
+      return prepared.review.thumbnails[call.option] ? null : "Generate the thumbnails first.";
+    }
+    default:
+      return null;
+  }
+}
+
 async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall): Promise<ToolResult> {
   // A session server is built once from the token's grants at open time, so
   // dispatch re-checks the live token: a downgrade or revocation since then
@@ -1533,6 +1952,15 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     await ctx.audit?.record(writeRecord(ctx, call, askRefusal, { result: "error", confirm: "none" }));
     return fail(askRefusal);
   }
+  // A highlights action is checked against the run's own state and the saved
+  // listing before the dialog: the run exists, its status or review state
+  // accepts this action, and every source or candidate id resolves. The same
+  // check runs again at dispatch, after any wait on the desk.
+  const highlightsRefusal = await highlightsPreflight(desk, call);
+  if (highlightsRefusal) {
+    await ctx.audit?.record(writeRecord(ctx, call, highlightsRefusal, { result: "error", confirm: "none" }));
+    return fail(highlightsRefusal);
+  }
   const kind = toolClass(call.tool);
   let held = false;
   if (kind === "guarded") {
@@ -1571,7 +1999,7 @@ async function runWrite(desk: McpReadDesk, ctx: McpRequestContext, call: McpCall
     if (refusedAtDispatch) return refusedAtDispatch;
     try {
       const value = await dispatch(desk, call, botPrepared ?? undefined, allowNewWebhooks(), soundAlertPrepared ?? undefined, askPrepared ?? undefined);
-      await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }, stateFields(before, resultingState(call, value))));
+      await ctx.audit?.record(writeRecord(ctx, call, sentence, { result: "ok", confirm: confirmField }, stateFields(before, await resultingState(desk, call, value))));
       return ok(publicResult(call, value));
     } catch (err) {
       const message = redactError(err) || "That call failed.";
@@ -1828,6 +2256,30 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
         const persona = call.personaId ? row.personas.find((item) => item.id === call.personaId) : undefined;
         return { name: row.name, ...(persona ? { personaName: persona.name } : {}) };
       }
+      case "highlights_run_start": {
+        const table = await readHighlightSources(desk);
+        const source = table.ok ? table.files.find((file) => file.id === call.sourceId) : undefined;
+        return source ? { name: source.name } : {};
+      }
+      case "highlights_run_cancel":
+      case "highlights_run_retry":
+      case "highlights_run_discard":
+      case "highlights_review_start":
+      case "highlights_review_render":
+      case "highlights_review_approve":
+      case "highlights_review_reject":
+      case "highlights_selection_save":
+      case "highlights_thumbnail_generate":
+      case "highlights_thumbnail_choose": {
+        const prepared = await readHighlightRun(desk, call.runId);
+        return prepared.ok ? { name: prepared.run.sourceName } : {};
+      }
+      case "highlights_propose_selection":
+      case "highlights_titles_draft": {
+        const target = modelTargetOf(await must(desk.highlightsModelTarget, "Highlights is still starting.")(call.tool === "highlights_propose_selection" ? "selection" : "titling"));
+        const prepared = await readHighlightRun(desk, call.runId);
+        return { ...(prepared.ok ? { name: prepared.run.sourceName } : {}), ...(target ? { modelTarget: target } : {}) };
+      }
       default:
         return {};
     }
@@ -1934,6 +2386,38 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
       }
       case "ask_profiles_delete":
         return await askProfileRow(desk, call.id);
+      case "settings_set": {
+        const row = redactSettings(await must(desk.settings, "The saved settings are not available.")());
+        return { slice: call.slice, value: settingsSliceValue(row, call.slice) };
+      }
+      case "blocked_terms_set":
+        return redactBlockedTerms(await must(desk.blockedWords, "The blocked word list is not available.")());
+      case "highlights_run_start":
+        return null;
+      case "highlights_run_cancel":
+      case "highlights_run_retry":
+      case "highlights_run_discard": {
+        const prepared = await readHighlightRun(desk, call.runId);
+        return prepared.ok ? highlightsRunAudit(prepared.run) : null;
+      }
+      case "highlights_review_start":
+      case "highlights_review_render":
+      case "highlights_review_approve":
+      case "highlights_review_reject":
+      case "highlights_thumbnail_generate":
+      case "highlights_thumbnail_choose": {
+        const prepared = await readHighlightReview(desk, call.runId);
+        return prepared.ok ? highlightsReviewAudit(prepared.review) : null;
+      }
+      case "highlights_selection_save":
+      case "highlights_propose_selection": {
+        const picks = await readHighlightPicks(desk, call.runId);
+        const table = await readHighlightCandidates(desk, call.runId);
+        return table.ok ? { runId: call.runId, pickIds: pickIdsFor(picks, table.rows) } : null;
+      }
+      case "highlights_titles_draft":
+        // A titling draft leaves the selection and the review untouched.
+        return undefined;
       default:
         return undefined;
     }
@@ -2667,7 +3151,7 @@ async function prepareBotCall(desk: McpReadDesk, call: McpCall): Promise<BotPrep
  * What the call left behind once it ran. undefined when the call threw
  * (the desk did not say what happened) or for a fire-and-forget tool.
  */
-function resultingState(call: McpCall, value: unknown): McpAuditAfter | null | undefined {
+async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown): Promise<McpAuditAfter | null | undefined> {
   switch (call.tool) {
     case "redeem_create":
       // The create seam answers with the row the snapshot added, not the snapshot.
@@ -2753,6 +3237,44 @@ function resultingState(call: McpCall, value: unknown): McpAuditAfter | null | u
       // The memory's content is never an audit value, so the call records no
       // before and no after: only that it ran, and for which profile.
       return undefined;
+    case "settings_set": {
+      const row = redactSettings(value);
+      return { slice: call.slice, value: settingsSliceValue(row, call.slice) };
+    }
+    case "blocked_terms_set":
+      return redactBlockedTerms(value);
+    case "highlights_run_start":
+    case "highlights_run_cancel":
+    case "highlights_run_retry":
+      return highlightsRunAudit(redactHighlightsRun(value));
+    case "highlights_run_discard":
+      return null;
+    case "highlights_review_start":
+    case "highlights_review_render":
+    case "highlights_review_approve":
+    case "highlights_review_reject":
+    case "highlights_thumbnail_generate":
+    case "highlights_thumbnail_choose":
+      return highlightsReviewAudit(redactHighlightsReview(value));
+    case "highlights_selection_save":
+      return { runId: call.runId, pickIds: call.candidateIds };
+    case "highlights_propose_selection": {
+      // The model call wrote a new selection; the audit names the candidate ids
+      // the saved order now holds, resolved against the same shortlist.
+      const selection = jsonObject(jsonObject(value)?.selection) ?? {};
+      const picks: HighlightPick[] = [];
+      for (const item of Array.isArray(selection.picks) ? selection.picks : []) {
+        const pick = jsonObject(item);
+        const startSec = typeof pick?.startSec === "number" ? pick.startSec : NaN;
+        const endSec = typeof pick?.endSec === "number" ? pick.endSec : NaN;
+        if (Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec) picks.push({ startSec, endSec });
+      }
+      const table = await readHighlightCandidates(desk, call.runId);
+      return table.ok ? { runId: call.runId, pickIds: pickIdsFor(picks, table.rows) } : undefined;
+    }
+    case "highlights_titles_draft":
+      // A titling draft leaves the selection and the review untouched.
+      return undefined;
     default:
       return undefined;
   }
@@ -2792,6 +3314,11 @@ async function dispatch(
   statePrepared?: SoundTimerPrepared | AlertPrepared,
   askPrepared?: AskProfilePrepared | null,
 ): Promise<unknown> {
+  // The highlights state machine, checked again immediately before dispatch:
+  // a run may have changed state while the dialog was open, and the final
+  // render must still find the review approved.
+  const highlightsRefusal = await highlightsPreflight(desk, call);
+  if (highlightsRefusal) throw new Error(highlightsRefusal);
   switch (call.tool) {
     case "sound_timer_test":
       return must(desk.soundTimerTest, "Sound timers are still starting.")(call.id);
@@ -3085,6 +3612,22 @@ async function dispatch(
       if (!exists.exists) throw new Error(MCP_ASK_PROFILE_MISSING);
       return must(desk.clearAskMemory, "Ask is still starting.")(call.id);
     }
+    case "settings_set": {
+      if (call.slice === "updateCheck") {
+        await must(desk.setUpdateAutoCheck, "The update check setting is not available.")(call.value === true);
+      } else {
+        // The app's own settings entry applies the patch and its validation.
+        await must(desk.saveSettings, "The settings cannot be changed.")({ [call.slice]: call.value });
+      }
+      return must(desk.settings, "The saved settings are not available.")();
+    }
+    case "blocked_terms_set": {
+      const input: Record<string, unknown> = { words: call.words };
+      if (call.bot !== undefined) input.bot = call.bot;
+      if (call.speech !== undefined) input.speech = call.speech;
+      if (call.ask !== undefined) input.ask = call.ask;
+      return must(desk.saveBlockedWords, "The blocked words cannot be changed.")(input);
+    }
     case "ask_test": {
       // Re-check at dispatch: the profile or the named character may have been
       // deleted while the dialog was open.
@@ -3092,6 +3635,58 @@ async function dispatch(
       if (refusal) throw new Error(refusal);
       return must(desk.testAskText, "Ask is still starting.")(call.id, call.question, call.personaId);
     }
+    case "highlights_run_start": {
+      // Resolve the source id against the listing again: the file may have been
+      // removed, or the folder changed, while the dialog was open.
+      const table = await readHighlightSources(desk);
+      if (!table.ok) throw new Error(table.message);
+      const source = table.files.find((file) => file.id === call.sourceId);
+      if (!source) throw new Error("That recording is not in the recordings folder.");
+      return must(desk.startHighlightRun, "Highlights is still starting.")(source.path);
+    }
+    case "highlights_run_cancel":
+      return must(desk.cancelHighlightRun, "Highlights is still starting.")(call.runId);
+    case "highlights_run_retry":
+      return must(desk.retryHighlightRun, "Highlights is still starting.")(call.runId);
+    case "highlights_run_discard":
+      await must(desk.discardHighlightRun, "Highlights is still starting.")(call.runId);
+      return { ok: true, runId: call.runId };
+    case "highlights_review_start": {
+      const lines: { reelTitleLine?: string; vodTitleLine?: string } = {};
+      if (call.reelTitleLine !== undefined) lines.reelTitleLine = call.reelTitleLine;
+      if (call.vodTitleLine !== undefined) lines.vodTitleLine = call.vodTitleLine;
+      return must(desk.startHighlightsReview, "Highlights is still starting.")(call.runId, lines);
+    }
+    case "highlights_review_render":
+      return must(desk.renderHighlightsReview, "Highlights is still starting.")(call.runId);
+    case "highlights_review_approve":
+      return must(desk.approveHighlightsReview, "Highlights is still starting.")(call.runId);
+    case "highlights_review_reject":
+      return must(desk.rejectHighlightsReview, "Highlights is still starting.")(call.runId);
+    case "highlights_thumbnail_generate":
+      return must(desk.generateHighlightsThumbnails, "Highlights is still starting.")(call.runId, {
+        reelTitleLine: call.reelTitleLine,
+        vodTitleLine: call.vodTitleLine,
+      });
+    case "highlights_thumbnail_choose":
+      return must(desk.chooseHighlightsThumbnail, "Highlights is still starting.")(call.runId, call.option);
+    case "highlights_selection_save": {
+      // Resolve the ids again: the shortlist cannot change after it is written,
+      // but the check is the same one the preflight ran.
+      const table = await readHighlightCandidates(desk, call.runId);
+      if (!table.ok) throw new Error(table.message);
+      const picks: HighlightPick[] = [];
+      for (const id of call.candidateIds) {
+        const row = table.rows.find((item) => item.id === id);
+        if (!row) throw new Error("One of those picks is not a candidate in this run.");
+        picks.push({ startSec: row.candidate.startSec, endSec: row.candidate.endSec });
+      }
+      return must(desk.saveHighlightsSelection, "Highlights is still starting.")(call.runId, picks);
+    }
+    case "highlights_propose_selection":
+      return must(desk.proposeHighlightsSelection, "Highlights is still starting.")(call.runId);
+    case "highlights_titles_draft":
+      return must(desk.draftHighlightsTitles, "Highlights is still starting.")(call.runId);
     default:
       throw new Error("That tool is not available.");
   }
@@ -3219,6 +3814,57 @@ function publicResult(call: McpCall, value: unknown): unknown {
       id: call.id,
       text: scrubPublicText(typeof value === "string" ? value : "", ASK_ANSWER_CHARS_MAX),
     };
+  }
+  if (call.tool === "settings_set") {
+    const row = redactSettings(value);
+    return {
+      ok: true,
+      setting: call.slice,
+      value: settingsSliceValue(row, call.slice),
+      ...(call.slice === "overlayPort"
+        ? { note: "The overlay server restarted on the new port. Point the OBS browser source and every overlay page at it before going live." }
+        : {}),
+    };
+  }
+  if (call.tool === "blocked_terms_set") {
+    const view = redactBlockedTerms(value);
+    return {
+      ok: true,
+      count: view.words.length,
+      words: view.words,
+      bot: view.bot,
+      speech: view.speech,
+      ask: view.ask,
+    };
+  }
+  if (call.tool === "highlights_run_start" || call.tool === "highlights_run_cancel" || call.tool === "highlights_run_retry") {
+    const view = redactHighlightsRun(value);
+    return view ? { ok: true, run: view } : { ok: true };
+  }
+  if (call.tool === "highlights_run_discard") return { ok: true, runId: call.runId };
+  if (
+    call.tool === "highlights_review_start" ||
+    call.tool === "highlights_review_render" ||
+    call.tool === "highlights_review_approve" ||
+    call.tool === "highlights_review_reject" ||
+    call.tool === "highlights_thumbnail_generate" ||
+    call.tool === "highlights_thumbnail_choose"
+  ) {
+    return { ok: true, review: redactHighlightsReview(value) };
+  }
+  if (call.tool === "highlights_selection_save") {
+    return { ok: true, selection: redactHighlightsSelection({ ...jsonObject(value), runId: call.runId }) };
+  }
+  if (call.tool === "highlights_propose_selection") {
+    const row = jsonObject(value) ?? {};
+    return {
+      ok: true,
+      selection: redactHighlightsSelection({ ...jsonObject(row.selection), runId: call.runId }),
+      proposal: redactHighlightsProposal(row.proposal),
+    };
+  }
+  if (call.tool === "highlights_titles_draft") {
+    return { ok: true, proposal: redactHighlightsProposal(value) };
   }
   return { ok: true };
 }

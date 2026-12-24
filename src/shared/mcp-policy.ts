@@ -5,6 +5,8 @@
  */
 
 import { scrubPublicText } from "./event-frame";
+import { sanitizeEventText } from "./stream-event";
+import { jsonObject } from "./record";
 import { redact } from "./redact";
 import {
   ACTION_WEBHOOK_BODY_MAX,
@@ -20,11 +22,26 @@ import {
 } from "./actions-form";
 import type { McpCategoryKey, McpGrants, McpOptOut, McpTokenRecord } from "./mcp";
 import type { PlatformTarget, TimerMode, UserLevel } from "./bot-model";
-import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, MCP_CATEGORY_QUERY_MAX, READ_TOOL_NAMES, SPEECH_PATH_FIELDS, type SpeechPathField } from "./mcp-tools";
+import {
+  ASK_TOOL_NAMES,
+  GUARDED_TOOL_NAMES,
+  LIVE_TOOL_NAMES,
+  LOCAL_TOOL_NAMES,
+  MCP_CATEGORY_QUERY_MAX,
+  READ_TOOL_NAMES,
+  SETTINGS_BUCKETS,
+  SETTINGS_FULL_KEYS,
+  SETTINGS_PRESENCE_KEYS,
+  SETTINGS_SETTABLE_KEYS,
+  SPEECH_PATH_FIELDS,
+  type SettingsSettableKey,
+  type SpeechPathField,
+} from "./mcp-tools";
 import { TIMEOUT_LIMIT_SECONDS } from "./moderation";
 import { readPinDuration } from "./twitch-pins";
 import { RESOLUTION_TEXT_MAX, validResolutionText, type UnbanDecision } from "./unban-requests";
 import { POLL_GRAPH_LABELS, POLL_GRAPH_STYLES, type PollGraphStyle } from "./poll-graph";
+import { foldTitleLine } from "./highlights-review";
 import {
   POLL_DURATION_MAX_SEC,
   POLL_DURATION_MIN_SEC,
@@ -48,6 +65,13 @@ import {
 } from "./ask-ai";
 import { normalizeCharacterVoiceId } from "./character-voice";
 import { LENGTH_SCALE_MAX, LENGTH_SCALE_MIN, DEFAULT_TEMPLATES, TTS_TRIGGERS, type BuiltinTtsSettings } from "./tts-builtin";
+import { parseBlockedWord, BLOCKED_WORDS_MAX, BLOCKED_WORD_MAX } from "./blocked-words";
+import { overlayPortError } from "./overlay-address";
+import { APPEARANCES } from "./appearance";
+import { NOTICE_KINDS } from "./feed-toggles";
+import { DASHBOARD_PANELS } from "./dashboard";
+import { PLATFORM_CATALOG } from "./platform/selection";
+import type { FilterWord } from "./bot-model";
 
 export const MCP_CONFIRM_MS = 60_000;
 /** Entries the audit ring keeps. The file loads every entry it has, up to this many. */
@@ -72,6 +96,15 @@ export const MCP_VOICE_NAME_MAX = 80;
 export const MCP_REDEEM_TITLE_MAX = 45;
 /** The Helix client's own cost bound (`buildRewardBody`): a whole number from 1 to 10,000,000. */
 export const MCP_REDEEM_COST_MAX = 10_000_000;
+/**
+ * Longest review title or thumbnail line a highlights live tool accepts. The
+ * app's review inputs carry no maxLength; the titling artifact keeps its lines
+ * at 120, so the tool uses a line bound two steps above it and the review read
+ * shows the saved result.
+ */
+export const MCP_HIGHLIGHTS_TITLE_LINE_MAX = 200;
+/** A candidate id: the same 16 hex characters the media reference uses, derived per run. */
+export const MCP_HIGHLIGHTS_CANDIDATE_ID = /^[a-f0-9]{16}$/;
 
 export const MCP_RATE_LIMITS = {
   read: 60,
@@ -139,7 +172,16 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   speech_settings_set: "speech",
   ask_profiles_save: "speech",
   ask_profiles_delete: "deletes",
+  highlights_run_discard: "deletes",
   ask_memory_clear: "speech",
+  highlights_selection_save: "highlights",
+  highlights_propose_selection: "highlights",
+  highlights_titles_draft: "highlights",
+  highlights_review_approve: "highlights",
+  highlights_review_reject: "highlights",
+  highlights_thumbnail_choose: "highlights",
+  settings_set: "settings",
+  blocked_terms_set: "safety",
 };
 
 /**
@@ -271,7 +313,22 @@ export type McpCall =
   | McpAskProfilesSaveCall
   | { tool: "ask_profiles_delete"; id: string }
   | { tool: "ask_memory_clear"; id: string }
-  | McpAskTestCall;
+  | McpSettingsSetCall
+  | McpBlockedTermsSetCall
+  | McpAskTestCall
+  | { tool: "highlights_run_start"; sourceId: string }
+  | { tool: "highlights_run_cancel"; runId: string }
+  | { tool: "highlights_run_retry"; runId: string }
+  | { tool: "highlights_run_discard"; runId: string }
+  | { tool: "highlights_review_start"; runId: string; reelTitleLine?: string; vodTitleLine?: string }
+  | { tool: "highlights_review_render"; runId: string }
+  | { tool: "highlights_review_approve"; runId: string }
+  | { tool: "highlights_review_reject"; runId: string }
+  | { tool: "highlights_thumbnail_generate"; runId: string; reelTitleLine: string; vodTitleLine: string }
+  | { tool: "highlights_thumbnail_choose"; runId: string; option: "option-a" | "option-b" }
+  | { tool: "highlights_selection_save"; runId: string; candidateIds: string[] }
+  | { tool: "highlights_propose_selection"; runId: string }
+  | { tool: "highlights_titles_draft"; runId: string };
 
 /**
  * One command_save call. Only the fields the caller provided are present, so
@@ -453,6 +510,31 @@ export interface McpAskTestCall {
 }
 
 /**
+ * One settings slice write. The planner checks the slice name and the value's
+ * shape; the desk then hands the patch to the app's own settings entry, so
+ * validation and normalization stay the renderer's own. `updateCheck` rides
+ * the updater's `setAutoCheck`, the entry `app:update-auto` reaches.
+ */
+export interface McpSettingsSetCall {
+  tool: "settings_set";
+  slice: SettingsSettableKey;
+  value: unknown;
+}
+
+/**
+ * A whole-list replace of the shared blocked-word list. `words` are already
+ * parsed and bounded by the planner; the three switches are optional and an
+ * omitted one keeps its saved value, the store's own input contract.
+ */
+export interface McpBlockedTermsSetCall {
+  tool: "blocked_terms_set";
+  words: FilterWord[];
+  bot?: boolean;
+  speech?: boolean;
+  ask?: boolean;
+}
+
+/**
  * The memory read takes exactly one profile id. A missing or malformed id is a
  * real refusal or a plain "choose a profile", never a read of every profile.
  */
@@ -499,6 +581,242 @@ export function planAskTest(args: unknown): { ok: true; call: McpAskTestCall } |
     }
   }
   return { ok: true, call: { tool: "ask_test", id, question, ...(personaId === undefined ? {} : { personaId }) } };
+}
+
+/**
+ * One settings slice write. Strict keys `slice` and `value`. A slice not in
+ * the settable list refuses: the two credential/connection fields with a
+ * plain "set it on the Settings page" sentence, the excluded keys as not part
+ * of this surface, and an unknown name as a refused call. The value's shape
+ * is checked here; the named slice's semantics stay the app's own.
+ */
+function planSettingsSet(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "slice" && key !== "value");
+  if (extra.length > 0) return refusedAction();
+  if (typeof row.slice !== "string" || !row.slice.trim()) return incompleteAction("Choose a setting to change.");
+  if (!Object.prototype.hasOwnProperty.call(row, "value")) return incompleteAction("Choose the new value.");
+  const slice = row.slice.trim();
+  const refusal = settingsWriteRefusal(slice);
+  if (refusal) return refusal;
+  const value = settingsSliceInput(slice as SettingsSettableKey, row.value);
+  if (!value.ok) return value;
+  return { ok: true, call: { tool: "settings_set", slice: slice as SettingsSettableKey, value: value.value } };
+}
+
+/** Why a slice cannot be written, or null when it is settable. */
+function settingsWriteRefusal(slice: string): ActionPlan | null {
+  if ((SETTINGS_SETTABLE_KEYS as readonly string[]).includes(slice)) return null;
+  if ((SETTINGS_PRESENCE_KEYS as readonly string[]).includes(slice)) {
+    return incompleteAction("The Twitch client ID and the Kick relay address are set on the Settings page, not by this tool.");
+  }
+  if (slice === "highlights") {
+    return incompleteAction("Highlight settings are changed with the highlight tools, not this one.");
+  }
+  if ((SETTINGS_FULL_KEYS as readonly string[]).includes(slice) || (SETTINGS_BUCKETS as Record<string, string>)[slice] === "excluded") {
+    return incompleteAction("That setting is not part of this tool's settings surface.");
+  }
+  return refusedAction();
+}
+
+/** One slice's new value, shape-checked. Unknown nested keys refuse. */
+function settingsSliceInput(
+  slice: SettingsSettableKey,
+  value: unknown,
+): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  switch (slice) {
+    case "twitchChannel":
+    case "youtubeChannelId": {
+      if (typeof value !== "string" || value.length > 200) return incompleteAction("Enter the new value as text.");
+      return { ok: true, value };
+    }
+    case "overlayPort": {
+      if (typeof value !== "number" || !Number.isInteger(value)) return incompleteAction(overlayPortError(Number.NaN) ?? "Enter the overlay port as a whole number.");
+      const problem = overlayPortError(value);
+      return problem ? incompleteAction(problem) : { ok: true, value };
+    }
+    case "alwaysOnTop":
+    case "updateCheck":
+      return typeof value === "boolean" ? { ok: true, value } : refusedAction();
+    case "appearance":
+      return typeof value === "string" && (APPEARANCES as readonly string[]).includes(value)
+        ? { ok: true, value }
+        : incompleteAction("Choose the appearance: dark, light, or system.");
+    case "feed":
+      return settingsFeedInput(value);
+    case "sendTargets":
+      return settingsSendTargetsInput(value);
+    case "chatAlert":
+      return settingsChatAlertInput(value);
+    case "platforms":
+      return settingsPlatformsInput(value);
+    case "optionalCounts":
+      return settingsOptionalCountsInput(value);
+    case "dashboardLayout":
+      return settingsDashboardLayoutInput(value);
+  }
+}
+
+/** The feed's own keys. An unknown key refuses instead of being dropped. */
+function settingsFeedInput(value: unknown): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  const row = jsonObject(value);
+  if (!row) return refusedAction();
+  const extra = Object.keys(row).filter((key) => key !== "emotes" && key !== "notices" && key !== "modLog");
+  if (extra.length > 0) return refusedAction();
+  const out: Record<string, unknown> = {};
+  if (row.emotes !== undefined) {
+    const emotes = jsonObject(row.emotes);
+    if (!emotes) return refusedAction();
+    const emoteExtra = Object.keys(emotes).filter((key) => key !== "bttv" && key !== "ffz" && key !== "seventv");
+    if (emoteExtra.length > 0) return refusedAction();
+    if (Object.values(emotes).some((item) => typeof item !== "boolean")) return refusedAction();
+    out.emotes = { ...emotes };
+  }
+  if (row.notices !== undefined) {
+    const notices = jsonObject(row.notices);
+    if (!notices) return refusedAction();
+    const noticeExtra = Object.keys(notices).filter((key) => !(NOTICE_KINDS as readonly string[]).includes(key));
+    if (noticeExtra.length > 0) return refusedAction();
+    if (Object.values(notices).some((item) => typeof item !== "boolean")) return refusedAction();
+    out.notices = { ...notices };
+  }
+  if (row.modLog !== undefined) {
+    if (typeof row.modLog !== "boolean") return refusedAction();
+    out.modLog = row.modLog;
+  }
+  return Object.keys(out).length > 0 ? { ok: true, value: out } : incompleteAction("Choose at least one feed setting to change.");
+}
+
+function settingsSendTargetsInput(value: unknown): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  const row = jsonObject(value);
+  if (!row) return refusedAction();
+  const extra = Object.keys(row).filter((key) => key !== "twitch" && key !== "youtube" && key !== "kick");
+  if (extra.length > 0 || Object.values(row).some((item) => typeof item !== "boolean")) return refusedAction();
+  return Object.keys(row).length > 0 ? { ok: true, value: { ...row } } : incompleteAction("Choose at least one send target to change.");
+}
+
+function settingsChatAlertInput(value: unknown): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  const row = jsonObject(value);
+  if (!row) return refusedAction();
+  const allowed = ["enabled", "volume", "cooldownMs", "notices", "outputDeviceId"];
+  const extra = Object.keys(row).filter((key) => !allowed.includes(key));
+  if (extra.length > 0) {
+    if (extra.includes("soundPath")) return incompleteAction("The chime file is a local path, and this assistant never sets one. Choose it on the Settings page.");
+    return refusedAction();
+  }
+  if (Object.keys(row).length === 0) return incompleteAction("Choose at least one chime setting to change.");
+  for (const key of ["enabled", "notices"] as const) {
+    if (row[key] !== undefined && typeof row[key] !== "boolean") return refusedAction();
+  }
+  if (row.volume !== undefined) {
+    if (typeof row.volume !== "number" || !Number.isFinite(row.volume) || row.volume < 0 || row.volume > 1) {
+      return incompleteAction("Enter the chime volume from 0 to 1.");
+    }
+  }
+  if (row.cooldownMs !== undefined) {
+    if (typeof row.cooldownMs !== "number" || !Number.isFinite(row.cooldownMs) || row.cooldownMs < 0 || row.cooldownMs > 60_000) {
+      return incompleteAction("Enter the chime cooldown from 0 to 60000 milliseconds.");
+    }
+  }
+  if (row.outputDeviceId !== undefined && typeof row.outputDeviceId !== "string") return refusedAction();
+  return { ok: true, value: { ...row } };
+}
+
+function settingsPlatformsInput(value: unknown): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  const row = jsonObject(value);
+  if (!row) return refusedAction();
+  const extra = Object.keys(row).filter((key) => key !== "confirmed" && key !== "enabled" && key !== "kickAcknowledged");
+  if (extra.length > 0) return refusedAction();
+  if (row.confirmed !== undefined && typeof row.confirmed !== "boolean") return refusedAction();
+  if (row.kickAcknowledged !== undefined && typeof row.kickAcknowledged !== "boolean") return refusedAction();
+  // The app's own patch reads a platforms object without `enabled` as the
+  // default list, which would silently turn platforms off. This slice always
+  // names the enabled list, so a partial object cannot reset it by accident.
+  if (!Array.isArray(row.enabled)) return incompleteAction("Choose the enabled platforms.");
+  const known = new Set(PLATFORM_CATALOG.map((entry) => entry.id));
+  const enabled: string[] = [];
+  for (const id of row.enabled) {
+    if (typeof id !== "string" || !known.has(id)) return refusedAction();
+    if (!enabled.includes(id)) enabled.push(id);
+  }
+  if (enabled.length === 0) return incompleteAction("Choose at least one platform.");
+  // Kick needs the relay acknowledgement in the same value, or the app's own
+  // parser drops it and the saved list would differ from the confirmed one.
+  if (enabled.includes("kick") && row.kickAcknowledged !== true) {
+    return incompleteAction("Confirm that Kick needs a relay before turning it on.");
+  }
+  const out: Record<string, unknown> = { enabled };
+  if (row.confirmed !== undefined) out.confirmed = row.confirmed;
+  if (row.kickAcknowledged !== undefined) out.kickAcknowledged = row.kickAcknowledged;
+  return { ok: true, value: out };
+}
+
+function settingsOptionalCountsInput(value: unknown): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  const row = jsonObject(value);
+  if (!row) return refusedAction();
+  const extra = Object.keys(row).filter((key) => key !== "twitchSubs" && key !== "youtubeMembers");
+  if (extra.length > 0 || Object.values(row).some((item) => typeof item !== "boolean")) return refusedAction();
+  return Object.keys(row).length > 0 ? { ok: true, value: { ...row } } : incompleteAction("Choose at least one count to change.");
+}
+
+function settingsDashboardLayoutInput(value: unknown): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  const row = jsonObject(value);
+  if (!row) return refusedAction();
+  const extra = Object.keys(row).filter((key) => key !== "order" && key !== "hidden");
+  if (extra.length > 0) return refusedAction();
+  // The app's normalizer replaces the whole layout when a patch is provided:
+  // a missing `order` falls back to the registry order and a missing `hidden`
+  // hides nothing. Ask for both so the saved layout is the one confirmed.
+  if (!Array.isArray(row.order) || !Array.isArray(row.hidden)) {
+    return incompleteAction("Give the panel order and the hidden panels.");
+  }
+  const out: Record<string, unknown> = {};
+  const panelIds = new Set<string>(DASHBOARD_PANELS.map((panel) => panel.id));
+  for (const key of ["order", "hidden"] as const) {
+    const ids: string[] = [];
+    for (const id of row[key] as unknown[]) {
+      if (typeof id !== "string" || !panelIds.has(id)) return incompleteAction("That dashboard panel is not available.");
+      if (!ids.includes(id)) ids.push(id);
+    }
+    out[key] = ids;
+  }
+  return { ok: true, value: out };
+}
+
+/**
+ * A whole-list replace of the shared blocked words. Each row is parsed by the
+ * store's own parser and capped at its own bounds; the three switches are
+ * optional booleans. An unknown key refuses.
+ */
+function planBlockedTermsSet(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "words" && key !== "bot" && key !== "speech" && key !== "ask");
+  if (extra.length > 0) return refusedAction();
+  if (!Array.isArray(row.words)) return incompleteAction("Give the blocked words as a list.");
+  for (const key of ["bot", "speech", "ask"] as const) {
+    if (row[key] !== undefined && typeof row[key] !== "boolean") return refusedAction();
+  }
+  const words: FilterWord[] = [];
+  for (const item of row.words) {
+    let input: unknown;
+    if (typeof item === "string") {
+      input = sanitizeEventText(item, BLOCKED_WORD_MAX);
+    } else {
+      const wordRow = jsonObject(item);
+      if (!wordRow) return refusedAction();
+      const extra = Object.keys(wordRow).filter((key) => key !== "word" && key !== "action" && key !== "timeoutSec");
+      if (extra.length > 0 || typeof wordRow.word !== "string") return refusedAction();
+      input = { ...wordRow, word: sanitizeEventText(wordRow.word, BLOCKED_WORD_MAX) };
+    }
+    const parsed = parseBlockedWord(input);
+    if (!parsed) return incompleteAction("Each blocked word needs at least 2 characters.");
+    if (words.some((word) => word.word === parsed.word)) continue;
+    words.push(parsed);
+    if (words.length === BLOCKED_WORDS_MAX) break;
+  }
+  const call: McpBlockedTermsSetCall = { tool: "blocked_terms_set", words };
+  if (row.bot !== undefined) call.bot = row.bot as boolean;
+  if (row.speech !== undefined) call.speech = row.speech as boolean;
+  if (row.ask !== undefined) call.ask = row.ask as boolean;
+  return { ok: true, call };
 }
 
 /**
@@ -630,6 +948,14 @@ export function planMcpCall(name: string, args: unknown): { ok: true; call: McpC
   if (name === "speech_settings_set") return planSpeechSettingsSet(row);
   if (name === "ask_profiles_save") return planAskProfilesSave(row);
   if (name === "ask_test") return planAskTest(row);
+  // A settings slice carries nested objects and a blocked list carries the
+  // user's own words; each has its own strict planner.
+  if (name === "settings_set") return planSettingsSet(row);
+  if (name === "blocked_terms_set") return planBlockedTermsSet(row);
+  // The two highlights calls that carry free text scrub it rather than let
+  // the flat screen refuse a line that merely starts with a slash.
+  if (name === "highlights_review_start") return planHighlightsReviewStart(row);
+  if (name === "highlights_thumbnail_generate") return planHighlightsThumbnailGenerate(row);
   if (hasRefusedKey(row, name)) return { ok: false, refused: true, message: "That call is refused." };
   return planKnown(name, row);
 }
@@ -662,6 +988,21 @@ export function planCategorySearch(args: unknown): { ok: true; call: McpCategory
 }
 
 /**
+ * The one argument a run-scoped highlights read takes. No other key is
+ * accepted, and an id that looks like a path or a URL refuses rather than
+ * reaching the desk. The desk answers an unknown id with its own sentence.
+ */
+export function planHighlightsRunArgs(args: unknown): { ok: true; runId: string } | { ok: false; message: string } {
+  const row = asArgs(args);
+  if (!row || row === "refused") return { ok: false, message: "That run could not be found." };
+  if (Object.keys(row).some((key) => key !== "runId")) return { ok: false, message: "That call is refused." };
+  const runId = safeId(row.runId);
+  if (runId === "refused") return { ok: false, message: "That call is refused." };
+  if (!runId) return { ok: false, message: "That run could not be found." };
+  return { ok: true, runId };
+}
+
+/**
  * Display values resolved on the desk side for one call, from the same redacted
  * reads the read tools show. `name` is the rule name, redeem title, command or
  * timer name, or sound timer name for the tool being confirmed. `steps` is an
@@ -683,6 +1024,8 @@ export interface McpConfirmDetail {
   label?: string;
   /** For an Ask test: the character the call names, scrubbed. */
   personaName?: string;
+  /** For a highlights model call: the connection label and model the run will use, when the app can resolve them. */
+  modelTarget?: { connectionLabel: string; model: string };
   /** For a layout delete: how many scene bindings point at that layout. */
   bindings?: number;
   /** For a layout delete: whether that layout is also the default for unmatched scenes. */
@@ -928,8 +1271,93 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
         : "";
       return `${who} wants to test Ask profile "${displayOrId(detail?.name, call.id)}"${persona} with one question. The answer comes back as text only: nothing is spoken and nothing is posted.`;
     }
+    case "settings_set":
+      return settingsConfirmSentence(who, call);
+    case "blocked_terms_set": {
+      const count = call.words.length;
+      const noun = count === 1 ? "1 blocked word" : `${count} blocked words`;
+      const bot = call.bot === false
+        ? " The bot filter stays off."
+        : " With the bot filter on, chat containing them can be deleted, timed out, or banned.";
+      const filters = call.speech === false && call.ask === false
+        ? ""
+        : " Speech skips them and Ask refuses questions containing them.";
+      return `${who} wants to replace the shared blocked word list with ${noun}.${bot}${filters}`;
+    }
+    case "highlights_run_start":
+      return `${who} wants to start a highlights run on "${highlightRunPhrase(detail?.name, call.sourceId)}".`;
+    case "highlights_run_cancel":
+      return `${who} wants to cancel the highlights run "${highlightRunPhrase(detail?.name, call.runId)}".`;
+    case "highlights_run_retry":
+      return `${who} wants to retry the step the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" stopped on.`;
+    case "highlights_run_discard":
+      return `${who} wants to discard the highlights run "${highlightRunPhrase(detail?.name, call.runId)}". This cannot be undone.`;
+    case "highlights_review_start":
+      return `${who} wants to start the review of the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" and render its previews.`;
+    case "highlights_review_render":
+      return `${who} wants to run the final render of the highlights run "${highlightRunPhrase(detail?.name, call.runId)}".`;
+    case "highlights_review_approve":
+      return `${who} wants to approve the cut of the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" and start the final render.`;
+    case "highlights_review_reject":
+      return `${who} wants to reject the cut of the highlights run "${highlightRunPhrase(detail?.name, call.runId)}", returning it to draft.`;
+    case "highlights_selection_save": {
+      const count = call.candidateIds.length;
+      const noun = count === 1 ? "1 ordered clip" : `${count} ordered clips`;
+      return `${who} wants to replace the picks for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" with ${noun}.`;
+    }
+    case "highlights_propose_selection":
+      return `${who} wants to ask the Highlights selection model${modelPhrase(detail?.modelTarget)} to draft the starting picks from the shortlist. This spends your model money.`;
+    case "highlights_titles_draft":
+      return `${who} wants to ask the Highlights titling model${modelPhrase(detail?.modelTarget)} to draft titles and thumbnail lines from the current picks. This spends your model money.`;
+    case "highlights_thumbnail_generate":
+      return `${who} wants to generate the two thumbnail options for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" from the title lines.`;
+    case "highlights_thumbnail_choose":
+      return `${who} wants to choose thumbnail ${call.option === "option-a" ? "option A" : "option B"} for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}".`;
     default:
       return `${who} wants to run a tool.`;
+  }
+}
+
+/** The plain terms one settings change is confirmed in, worst case included. */function settingsConfirmSentence(who: string, call: McpSettingsSetCall): string {
+  const value = call.value;
+  const row = jsonObject(value);
+  switch (call.slice) {
+    case "twitchChannel":
+      return `${who} wants to change the Twitch channel to "${scrubPublicText(String(value ?? ""), 80)}".`;
+    case "youtubeChannelId":
+      return `${who} wants to change the YouTube channel id to "${scrubPublicText(String(value ?? ""), 80)}".`;
+    case "overlayPort":
+      return `${who} wants to change the overlay port to ${String(value)}. The overlay server restarts on the new port, so every overlay page and the OBS browser source must use it.`;
+    case "alwaysOnTop":
+      return `${who} wants to turn always on top ${value === true ? "on" : "off"}.`;
+    case "feed": {
+      const keys = row ? Object.keys(row) : [];
+      return `${who} wants to change the chat feed settings${keys.length > 0 ? `: ${keys.join(", ")}` : ""}.`;
+    }
+    case "sendTargets": {
+      const on = row
+        ? (["twitch", "youtube", "kick"] as const).filter((key) => row[key] === true)
+        : [];
+      return `${who} wants to change which chat platforms typed messages go to${on.length > 0 ? `: ${platformNames(on)}` : ": none"}.`;
+    }
+    case "chatAlert": {
+      if (row?.enabled === false) return `${who} wants to turn the new-message chime off.`;
+      if (row?.enabled === true) return `${who} wants to turn the new-message chime on.`;
+      return `${who} wants to change the new-message chime settings.`;
+    }
+    case "platforms": {
+      const enabled = Array.isArray(row?.enabled) ? row.enabled.filter((id): id is string => typeof id === "string") : [];
+      const names = platformNames(enabled.filter((id): id is PlatformName => id === "twitch" || id === "youtube" || id === "kick"));
+      return `${who} wants to set the enabled platforms to ${names || "the chosen list"}. Turning a platform off disconnects its chat and overlays.`;
+    }
+    case "appearance":
+      return `${who} wants to change the app appearance to ${String(value)}.`;
+    case "updateCheck":
+      return `${who} wants to turn checking for updates when the app opens ${value === true ? "on" : "off"}.`;
+    case "optionalCounts":
+      return `${who} wants to change the optional subscriber and member counts.`;
+    case "dashboardLayout":
+      return `${who} wants to change the dashboard panel order or which panels are hidden.`;
   }
 }
 
@@ -953,6 +1381,22 @@ function pollStylePhrase(style: PollGraphStyle): string {
 }
 
 /** The resolved display name, scrubbed, or the id it could not be resolved from. */
+/** The run a confirm sentence names: its source file name when the desk resolved one, else the id. */
+function highlightRunPhrase(name: string | undefined, id: string): string {
+  return scrubPublicText(name ?? "", 200) || scrubPublicText(id, 80);
+}
+
+/** The model a highlights model call will use, when the app can resolve the connection. Empty when it cannot. */
+function modelPhrase(target: { connectionLabel: string; model: string } | undefined): string {
+  if (!target) return "";
+  const label = scrubPublicText(target.connectionLabel, 80);
+  const model = scrubPublicText(target.model, 80);
+  if (!label && !model) return "";
+  if (!label) return ` (${model})`;
+  if (!model) return ` "${label}"`;
+  return ` "${label}" (${model})`;
+}
+
 function displayOrId(name: string | undefined, id: string): string {
   return scrubPublicText(name ?? "", 80) || scrubPublicText(id, 80);
 }
@@ -1005,6 +1449,111 @@ export function timeoutPhrase(seconds: number): string {
 
 function count(value: number, unit: string): string {
   return value === 1 ? `1 ${unit}` : `${value} ${unit}s`;
+}
+
+/**
+ * One highlights action that names a run by id. The id is shape-checked here;
+ * the server resolves it against the saved runs before the dialog and again at
+ * dispatch. A call with any other key is refused.
+ */
+function planHighlightsRunTool(tool: "highlights_run_cancel" | "highlights_run_retry" | "highlights_run_discard" | "highlights_review_render" | "highlights_review_approve" | "highlights_review_reject" | "highlights_propose_selection" | "highlights_titles_draft", row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "runId");
+  if (extra.length > 0) return refusedAction();
+  const runId = safeId(row.runId);
+  if (runId === "refused") return refusedAction();
+  if (!runId) return incompleteAction("That run could not be found.");
+  return { ok: true, call: { tool, runId } };
+}
+
+/**
+ * Start a run on one source from the recordings listing. The source id is
+ * shape-checked here and resolved server-side against the listing at both
+ * checkpoints, so no filesystem path is ever an argument.
+ */
+function planHighlightsRunStart(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "sourceId");
+  if (extra.length > 0) return refusedAction();
+  const sourceId = safeId(row.sourceId);
+  if (sourceId === "refused") return refusedAction();
+  if (!sourceId) return incompleteAction("That recording is not in the recordings folder.");
+  return { ok: true, call: { tool: "highlights_run_start", sourceId } };
+}
+
+/** Start the review, with the optional title lines the review screen edits. */
+function planHighlightsReviewStart(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "runId" && key !== "reelTitleLine" && key !== "vodTitleLine");
+  if (extra.length > 0) return refusedAction();
+  const runId = safeId(row.runId);
+  if (runId === "refused") return refusedAction();
+  if (!runId) return incompleteAction("That run could not be found.");
+  const call: McpCall = { tool: "highlights_review_start", runId };
+  if (row.reelTitleLine !== undefined) {
+    if (typeof row.reelTitleLine !== "string") return incompleteAction("The reel title line must be text.");
+    call.reelTitleLine = scrubPublicText(row.reelTitleLine, MCP_HIGHLIGHTS_TITLE_LINE_MAX);
+  }
+  if (row.vodTitleLine !== undefined) {
+    if (typeof row.vodTitleLine !== "string") return incompleteAction("The VOD title line must be text.");
+    call.vodTitleLine = scrubPublicText(row.vodTitleLine, MCP_HIGHLIGHTS_TITLE_LINE_MAX);
+  }
+  return { ok: true, call };
+}
+
+/**
+ * Generate the two thumbnail options from the two title lines. No path
+ * argument exists: the app renders without a logo when none was chosen, so a
+ * tool call cannot name one. Equal lines are refused here, the app's own rule.
+ */
+function planHighlightsThumbnailGenerate(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "runId" && key !== "reelTitleLine" && key !== "vodTitleLine");
+  if (extra.length > 0) return refusedAction();
+  const runId = safeId(row.runId);
+  if (runId === "refused") return refusedAction();
+  if (!runId) return incompleteAction("That run could not be found.");
+  if (typeof row.reelTitleLine !== "string" || typeof row.vodTitleLine !== "string") {
+    return incompleteAction("The reel and VOD title lines are required.");
+  }
+  const reelTitleLine = scrubPublicText(row.reelTitleLine, MCP_HIGHLIGHTS_TITLE_LINE_MAX);
+  const vodTitleLine = scrubPublicText(row.vodTitleLine, MCP_HIGHLIGHTS_TITLE_LINE_MAX);
+  if (!reelTitleLine || !vodTitleLine) return incompleteAction("The reel and VOD title lines are required.");
+  if (foldTitleLine(reelTitleLine) === foldTitleLine(vodTitleLine)) return incompleteAction("The reel and VOD titles must be different.");
+  return { ok: true, call: { tool: "highlights_thumbnail_generate", runId, reelTitleLine, vodTitleLine } };
+}
+
+/** Persist one of the two generated thumbnail options. */
+function planHighlightsThumbnailChoose(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "runId" && key !== "option");
+  if (extra.length > 0) return refusedAction();
+  const runId = safeId(row.runId);
+  if (runId === "refused") return refusedAction();
+  if (!runId) return incompleteAction("That run could not be found.");
+  if (row.option !== "option-a" && row.option !== "option-b") return incompleteAction("Choose option-a or option-b.");
+  return { ok: true, call: { tool: "highlights_thumbnail_choose", runId, option: row.option } };
+}
+
+/**
+ * Replace a run's ordered picks, named by candidate ids. The ids are
+ * shape-checked here and resolved server-side against that run's shortlist at
+ * both checkpoints. An empty list clears the picks, the app's own save
+ * semantics. A repeated candidate is refused: a reel is an ordered set, and a
+ * duplicate would render the same range twice.
+ */
+function planHighlightsSelectionSave(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "runId" && key !== "candidateIds");
+  if (extra.length > 0) return refusedAction();
+  const runId = safeId(row.runId);
+  if (runId === "refused") return refusedAction();
+  if (!runId) return incompleteAction("That run could not be found.");
+  if (!Array.isArray(row.candidateIds)) return incompleteAction("Name the candidates to pick, in order.");
+  const candidateIds: string[] = [];
+  for (const item of row.candidateIds) {
+    if (typeof item !== "string" || !MCP_HIGHLIGHTS_CANDIDATE_ID.test(item)) {
+      return incompleteAction("Name the candidates to pick by their ids, in order.");
+    }
+    if (candidateIds.includes(item)) return incompleteAction("A candidate can be picked once.");
+    candidateIds.push(item);
+    if (candidateIds.length > 100) return incompleteAction("That is too many picks for one reel.");
+  }
+  return { ok: true, call: { tool: "highlights_selection_save", runId, candidateIds } };
 }
 
 function planKnown(name: string, row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
@@ -1064,6 +1613,12 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "overlay_timer_set") return planOverlayTimerSet(row);
   if (name === "ask_profiles_delete") return idCall("ask_profiles_delete", row, "id", "That Ask profile is not saved.");
   if (name === "ask_memory_clear") return idCall("ask_memory_clear", row, "id", "That Ask profile is not saved.");
+  if (name === "highlights_run_start") return planHighlightsRunStart(row);
+  if (name === "highlights_run_cancel" || name === "highlights_run_retry" || name === "highlights_run_discard" || name === "highlights_review_render" || name === "highlights_review_approve" || name === "highlights_review_reject" || name === "highlights_propose_selection" || name === "highlights_titles_draft") {
+    return planHighlightsRunTool(name, row);
+  }
+  if (name === "highlights_thumbnail_choose") return planHighlightsThumbnailChoose(row);
+  if (name === "highlights_selection_save") return planHighlightsSelectionSave(row);
   return { ok: false, refused: false, message: "That tool is not available." };
 }
 

@@ -6,10 +6,25 @@
 import { scrubPublicText } from "./event-frame";
 import { jsonObject } from "./record";
 import { STREAM_EVENT_KINDS } from "./stream-event";
+import { parseBlockedWord, BLOCKED_WORDS_MAX, BLOCKED_WORD_MAX } from "./blocked-words";
+import type { FilterWord } from "./bot-model";
 import type { ShieldModeView } from "./chat-settings";
 import type { UserLevel } from "./bot-model";
+import type { ConnectionSide, Settings } from "./types";
+import type { UpdatePhase } from "./app-update";
+import { appearanceFrom } from "./appearance";
+import { parseDashboardLayout, type DashboardLayoutSettings } from "./dashboard";
+import { defaultFeed, mergeFeed, type FeedToggles } from "./feed-toggles";
+import { defaultSendTargets, mergeSendTargets, type SendTargets } from "./send-targets";
+import { defaultChatAlert, mergeChatAlert } from "./chat-alert";
+import { defaultOptionalCounts, optionalCountsFrom, type OptionalCountSettings } from "./optional-counts";
+import { parseSavedSelection, type PlatformSelection } from "./platform/selection";
+import { DEFAULT_OVERLAY_PORT } from "./defaults";
 import { isLiveValueKey, type LiveValueKey } from "./live-snapshot";
 import { ALERT_KINDS, type AlertKind, type AlertPlatforms } from "./alerts";
+import { HIGHLIGHT_STEP_LABELS, HIGHLIGHTS_RUN_INDEX_REASON_MAX, type HighlightStepId, type RunStatus } from "./highlights";
+import { MAX_TITLE_OPTIONS, SELECTION_EXCERPT_MAX } from "./highlights-proposal";
+import type { ReviewState } from "./highlights-review";
 import type { CharacterVoiceStatus } from "./character-voice";
 import { normalizeCharacterVoiceId } from "./character-voice";
 import { DEFAULT_BUILTIN_TTS, DEFAULT_TEMPLATES, TTS_TRIGGERS, type BuiltinTtsSettings, type TtsTemplateKey } from "./tts-builtin";
@@ -51,7 +66,43 @@ export const READ_TOOL_NAMES = [
   "hooks_list",
   "bot_link_read",
   "polls_state",
+  "settings_read",
+  "connections_read",
+  "update_status_read",
+  "blocked_terms_read",
+  "highlights_runs_read",
+  "highlights_run_read",
+  "highlights_sources_read",
+  "highlights_candidates_read",
+  "highlights_selection_read",
+  "highlights_proposal_read",
+  "highlights_review_read",
+  "highlights_settings_read",
   "audit_recent",
+] as const;
+
+/**
+ * The Highlights reads, and the five that name one run. The run reads take a
+ * `runId`; the four that do not take no arguments. Kept here so the server,
+ * the tests, and the docs agree on one list.
+ */
+export const HIGHLIGHTS_READ_TOOL_NAMES = [
+  "highlights_runs_read",
+  "highlights_run_read",
+  "highlights_sources_read",
+  "highlights_candidates_read",
+  "highlights_selection_read",
+  "highlights_proposal_read",
+  "highlights_review_read",
+  "highlights_settings_read",
+] as const;
+
+export const HIGHLIGHTS_RUN_READ_TOOL_NAMES = [
+  "highlights_run_read",
+  "highlights_candidates_read",
+  "highlights_selection_read",
+  "highlights_proposal_read",
+  "highlights_review_read",
 ] as const;
 
 export const LOCAL_TOOL_NAMES = [
@@ -88,6 +139,12 @@ export const LIVE_TOOL_NAMES = [
   "overlay_goal_reset",
   "overlay_timer_set",
   "ask_test",
+  "highlights_run_start",
+  "highlights_run_cancel",
+  "highlights_run_retry",
+  "highlights_review_start",
+  "highlights_review_render",
+  "highlights_thumbnail_generate",
 ] as const;
 
 export const GUARDED_TOOL_NAMES = [
@@ -109,9 +166,16 @@ export const GUARDED_TOOL_NAMES = [
   "sound_timers_delete",
   "layouts_delete",
   "ask_profiles_delete",
+  "highlights_run_discard",
   "speech_settings_set",
   "ask_profiles_save",
   "ask_memory_clear",
+  "highlights_selection_save",
+  "highlights_propose_selection",
+  "highlights_titles_draft",
+  "highlights_review_approve",
+  "highlights_review_reject",
+  "highlights_thumbnail_choose",
   "event_alerts_save",
   "layouts_scene_map_set",
   "layouts_create",
@@ -125,6 +189,8 @@ export const GUARDED_TOOL_NAMES = [
   "sound_timers_save",
   "volumes_set",
   "polls_graph_style",
+  "settings_set",
+  "blocked_terms_set",
 ] as const;
 
 export const ASK_TOOL_NAMES = ["ask_pending", "ask_reply"] as const;
@@ -201,12 +267,92 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   hooks_list: "Saved chat hooks: id, name, enabled, trigger, keywords, reply mode, level, platforms, cooldowns, and whether a secret is set. No address and no secret.",
   bot_link_read: "Whether the bot runs in-process or on a server, whether a server address is set, and whether an admin token is stored. Neither the address nor the token.",
   polls_state: "The current poll, its options and vote counts, the recent polls, and the announce, graph, and graph-style settings. Poll text is scrubbed.",
+  settings_read: "The allowlisted app settings, rebuilt field by field: channel and YouTube ids, the overlay port, the chat feed and send targets, the chime, enabled platforms, appearance, update checking, optional counts, and the dashboard layout. The Twitch client id and Kick relay address are set/not set only. The Firebot key, highlights, nav, and window bounds are absent.",
+  connections_read: "Each platform's connection state, detail, viewers, and sign-in facts, plus the OBS connection's host, port, connect flag, password set/not set, and live connected state. No token, password, or secret value.",
+  update_status_read: "The updater's last recorded state: the running version, the phase and the app's own message, whether an update is available, and its version. It records no check time and this tool never checks.",
+  blocked_terms_read: "The shared blocked-word list the Safety page edits: each word with its action and timeout, and which of Bot, Speech, and Ask enforce it.",
+  highlights_runs_read: "Every highlights run: id, status, source name, created time, and the current step. No file path.",
+  highlights_run_read: "One highlights run's full view: id, status, source name, created time, current step, heartbeat, and the delivery report with every artifact reduced to a file name. No file path.",
+  highlights_sources_read: "The recordings folder listing: each source's id, file name, size, recorded time, and whether session signals sit beside it, plus the listing's cannot-read note when present. The folder itself is not named.",
+  highlights_candidates_read: "One run's shortlist: candidate id, start, end, duration, score, signal reasons, seeds, a scrubbed transcript excerpt, and whether a cached frame exists. No frame bytes and no path.",
+  highlights_selection_read: "One run's current ordered picks, by start and end with each duration. No path.",
+  highlights_proposal_read: "The run's model proposal: proposed picks with reasons, drafted titles and thumbnail lines, and the connection label and model recorded with each. No endpoint and no key.",
+  highlights_review_read: "One run's review view: state, the two title lines, previews and the final reel by file name, and the two thumbnail options by option. No media bytes and no path.",
+  highlights_settings_read: "The Highlights settings: whether a source folder is set, the whisper model, auto-prepare, and the selection and titling model links as a connection id and model. The two offer-seen flags are not read, and the source folder value never crosses.",
   audit_recent: "Recent MCP audit entries, already redacted. Writes are listed, and so is each chat_recent, events_recent, and ask_memory_read read. Other reads are not listed, including this one.",
 };
 
 export function readToolDescription(name: ReadToolName): string {
   return READ_DESCRIPTIONS[name];
 }
+
+/**
+ * Every top-level Settings key sits in exactly one bucket. The record is the
+ * type-level floor: adding a key to Settings without naming its bucket here
+ * fails typecheck. `redactSettings` reads the full and presence buckets, and
+ * the excluded keys never cross at all. Tests enumerate the same record.
+ */
+export type SettingsBucket = "full" | "presence" | "excluded";
+
+export const SETTINGS_BUCKETS = {
+  twitchClientId: "presence",
+  twitchChannel: "full",
+  youtubeChannelId: "full",
+  kickRelayUrl: "presence",
+  overlayPort: "full",
+  alwaysOnTop: "full",
+  autoImportFirebot: "excluded",
+  feed: "full",
+  sendTargets: "full",
+  chatAlert: "full",
+  platforms: "full",
+  appearance: "full",
+  updateCheck: "full",
+  optionalCounts: "full",
+  dashboardLayout: "full",
+  highlights: "excluded",
+  nav: "excluded",
+  windowBounds: "excluded",
+} as const satisfies Record<keyof Settings, SettingsBucket>;
+
+export type SettingsBucketKey<B extends SettingsBucket> = {
+  [K in keyof Settings]-?: (typeof SETTINGS_BUCKETS)[K] extends B ? K : never;
+}[keyof Settings];
+export type SettingsFullKey = SettingsBucketKey<"full">;
+export type SettingsPresenceKey = SettingsBucketKey<"presence">;
+export type SettingsExcludedKey = SettingsBucketKey<"excluded">;
+
+/** The keys `settings_read` returns in full. */
+export const SETTINGS_FULL_KEYS = Object.keys(SETTINGS_BUCKETS)
+  .filter((key) => SETTINGS_BUCKETS[key as keyof Settings] === "full") as SettingsFullKey[];
+/** The keys `settings_read` returns as set/not set only. */
+export const SETTINGS_PRESENCE_KEYS = Object.keys(SETTINGS_BUCKETS)
+  .filter((key) => SETTINGS_BUCKETS[key as keyof Settings] === "presence") as SettingsPresenceKey[];
+/** The keys that never cross this surface. */
+export const SETTINGS_EXCLUDED_KEYS = Object.keys(SETTINGS_BUCKETS)
+  .filter((key) => SETTINGS_BUCKETS[key as keyof Settings] === "excluded") as SettingsExcludedKey[];
+
+/**
+ * The slices `settings_set` accepts. Every one is in the full-read bucket;
+ * the presence and excluded keys are refused as writes. `updateCheck` rides
+ * the updater's own `setAutoCheck` entry, the one `app:update-auto` reaches.
+ */
+export const SETTINGS_SETTABLE_KEYS = [
+  "twitchChannel",
+  "youtubeChannelId",
+  "overlayPort",
+  "alwaysOnTop",
+  "feed",
+  "sendTargets",
+  "chatAlert",
+  "platforms",
+  "appearance",
+  "updateCheck",
+  "optionalCounts",
+  "dashboardLayout",
+] as const satisfies readonly SettingsFullKey[];
+
+export type SettingsSettableKey = (typeof SETTINGS_SETTABLE_KEYS)[number];
 
 export interface McpChatLine {
   id: string;
@@ -558,7 +704,12 @@ export type McpAuditBefore =
   | ShieldModeView
   | { showingId: string | null }
   | { graphStyle: PollGraphStyle }
-  | { alertVolume: number; shoutoutVolume: number };
+  | { alertVolume: number; shoutoutVolume: number }
+  | McpSettingsSliceAudit
+  | McpBlockedTerms
+  | McpHighlightsRunAudit
+  | McpHighlightsSelectionAudit
+  | McpHighlightsReviewAudit;
 
 /**
  * What a state-changing call left behind once it ran: the per-platform results
@@ -585,7 +736,12 @@ export type McpAuditAfter =
   | McpLayoutNameRow
   | { showingId: string }
   | { graphStyle: PollGraphStyle }
-  | { alertVolume: number; shoutoutVolume: number };
+  | { alertVolume: number; shoutoutVolume: number }
+  | McpSettingsSliceAudit
+  | McpBlockedTerms
+  | McpHighlightsRunAudit
+  | McpHighlightsSelectionAudit
+  | McpHighlightsReviewAudit;
 
 export function redactStatus(input: unknown): McpStatus {
   const row = jsonObject(input);
@@ -1777,6 +1933,734 @@ export function redactBotLink(input: unknown): McpBotLink {
     serverUrlSet: typeof server === "string" ? server.trim() !== "" : row?.serverUrlSet === true,
     tokenSet: row?.tokenSet === true,
   };
+}
+
+/** The chime view: the local sound file's path is never read, only whether one is saved. */
+export interface McpChatAlertView {
+  enabled: boolean;
+  volume: number;
+  cooldownMs: number;
+  notices: boolean;
+  outputDeviceId: string;
+  soundPathSet: boolean;
+}
+
+/** The allowlisted settings `settings_read` returns. No client id, relay address, or path value. */
+export interface McpSettingsRead {
+  twitchChannel: string;
+  youtubeChannelId: string;
+  overlayPort: number;
+  alwaysOnTop: boolean;
+  feed: FeedToggles;
+  sendTargets: SendTargets;
+  chatAlert: McpChatAlertView;
+  platforms: PlatformSelection;
+  appearance: Settings["appearance"];
+  updateCheck: boolean;
+  optionalCounts: OptionalCountSettings;
+  dashboardLayout: DashboardLayoutSettings;
+  /** Whether a Twitch client id is saved. The value never crosses. */
+  twitchClientIdSet: boolean;
+  /** Whether a Kick relay address is saved. The value never crosses. */
+  kickRelayUrlSet: boolean;
+}
+
+/**
+ * The allowlisted settings, rebuilt field by field. The two secret-shaped
+ * fields are present only as booleans; the excluded keys are not read at all.
+ * Nested slices go through the app's own normalizers, so a planted extra key
+ * cannot survive at any depth. The chime's local sound path is a filesystem
+ * location, so it is absent; whether one is saved is `soundPathSet`.
+ */
+export function redactSettings(input: unknown): McpSettingsRead {
+  const row = jsonObject(input) ?? {};
+  const alert = mergeChatAlert(defaultChatAlert(), row.chatAlert);
+  const port = row.overlayPort;
+  return {
+    twitchChannel: scrubPublicText(text(row.twitchChannel, 80), 80),
+    youtubeChannelId: scrubPublicText(text(row.youtubeChannelId, 80), 80),
+    overlayPort: typeof port === "number" && Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : DEFAULT_OVERLAY_PORT,
+    alwaysOnTop: row.alwaysOnTop === true,
+    feed: mergeFeed(defaultFeed(), row.feed),
+    sendTargets: mergeSendTargets(defaultSendTargets(), row.sendTargets),
+    chatAlert: {
+      enabled: alert.enabled,
+      volume: alert.volume,
+      cooldownMs: alert.cooldownMs,
+      notices: alert.notices,
+      outputDeviceId: publicText(alert.outputDeviceId, 200),
+      soundPathSet: alert.soundPath !== "",
+    },
+    platforms: parseSavedSelection(row.platforms),
+    appearance: appearanceFrom(row.appearance),
+    updateCheck: row.updateCheck !== false,
+    optionalCounts: optionalCountsFrom(row.optionalCounts, defaultOptionalCounts()),
+    dashboardLayout: parseDashboardLayout(row.dashboardLayout),
+    twitchClientIdSet: typeof row.twitchClientId === "string" && row.twitchClientId.trim() !== "",
+    kickRelayUrlSet: typeof row.kickRelayUrl === "string" && row.kickRelayUrl.trim() !== "",
+  };
+}
+
+/**
+ * The prior or new value of one settings slice, as the audit names it. The
+ * value is the same row `settings_read` shows for that slice.
+ */
+export interface McpSettingsSliceAudit {
+  slice: SettingsFullKey;
+  value: unknown;
+}
+
+/** The full-value slice a settings call or audit names, from the redacted read. */
+export function settingsSliceValue(row: McpSettingsRead, slice: SettingsSettableKey): unknown {
+  switch (slice) {
+    case "twitchChannel": return row.twitchChannel;
+    case "youtubeChannelId": return row.youtubeChannelId;
+    case "overlayPort": return row.overlayPort;
+    case "alwaysOnTop": return row.alwaysOnTop;
+    case "feed": return row.feed;
+    case "sendTargets": return row.sendTargets;
+    case "chatAlert": return row.chatAlert;
+    case "platforms": return row.platforms;
+    case "appearance": return row.appearance;
+    case "updateCheck": return row.updateCheck;
+    case "optionalCounts": return row.optionalCounts;
+    case "dashboardLayout": return row.dashboardLayout;
+  }
+}
+
+/** One platform's connection as connections_read shows it: state, detail, and viewers. */
+export interface McpPlatformConnection {
+  state: ConnectionSide["state"];
+  detail: string;
+  viewers: number | null;
+}
+
+/** The Twitch sign-in facts on top of the connection side. No token, ever. */
+export interface McpTwitchConnection extends McpPlatformConnection {
+  loggedIn: boolean;
+  login: string | null;
+  userId: string | null;
+  scopes: string[];
+  missingScopes: string[];
+  clientIdSet: boolean;
+}
+
+/** YouTube's connection side plus the send-account facts the status already carries. */
+export interface McpYoutubeConnection extends McpPlatformConnection {
+  sendAccount: string | null;
+  canSend: boolean | null;
+  sendGap: "client" | "account" | "permission" | null;
+  title: string | null;
+}
+
+/** Kick's connection side plus the account name, when signed in. */
+export interface McpKickConnection extends McpPlatformConnection {
+  account: string | null;
+}
+
+/** The OBS connection, with the password as a set/not set flag only. */
+export interface McpObsConnection {
+  host: string;
+  port: number;
+  connect: boolean;
+  allowRemote: boolean;
+  passwordSet: boolean;
+  connected: boolean;
+}
+
+/** Every connection the Accounts page and the OBS panel show. No token, password, or secret value. */
+export interface McpConnectionsRead {
+  platforms: {
+    twitch: McpTwitchConnection;
+    youtube: McpYoutubeConnection;
+    kick: McpKickConnection;
+    rumble: McpPlatformConnection;
+  };
+  obs: McpObsConnection | null;
+}
+
+const CONNECTION_STATES: readonly ConnectionSide["state"][] = ["idle", "connecting", "connected", "offline", "live", "reconnecting", "error"];
+const SEND_GAPS: readonly ("client" | "account" | "permission")[] = ["client", "account", "permission"];
+
+/**
+ * The platform connections and the OBS connection, rebuilt field by field from
+ * the same status and OBS views the window reads. Only state, detail, viewers,
+ * sign-in names and scopes, and OBS host/port/flags cross; tokens, passwords,
+ * addresses beyond the OBS host, and scene data do not.
+ */
+export function redactConnections(input: unknown): McpConnectionsRead {
+  const row = jsonObject(input) ?? {};
+  const status = jsonObject(row.status) ?? {};
+  const auth = jsonObject(row.auth) ?? {};
+  return {
+    platforms: {
+      twitch: {
+        ...connectionSide(status.twitch),
+        loggedIn: auth.loggedIn === true,
+        login: optionalText(auth.login, 40),
+        userId: optionalText(auth.userId, 80),
+        scopes: stringList(auth.scopes, 80, 50),
+        missingScopes: stringList(auth.missingScopes, 80, 50),
+        clientIdSet: auth.clientIdSet === true,
+      },
+      youtube: {
+        ...connectionSide(status.youtube),
+        sendAccount: optionalText(jsonObject(status.youtube)?.sendAccount, 80),
+        canSend: typeof jsonObject(status.youtube)?.canSend === "boolean" ? jsonObject(status.youtube)?.canSend as boolean : null,
+        sendGap: SEND_GAPS.includes(jsonObject(status.youtube)?.sendGap as "client") ? jsonObject(status.youtube)?.sendGap as "client" | "account" | "permission" : null,
+        title: optionalText(jsonObject(status.youtube)?.title, 120),
+      },
+      kick: {
+        ...connectionSide(status.kick),
+        account: optionalText(jsonObject(status.kick)?.account, 80),
+      },
+      rumble: connectionSide(status.rumble),
+    },
+    obs: obsConnectionView(row.obs),
+  };
+}
+
+function connectionSide(input: unknown): McpPlatformConnection {
+  const row = jsonObject(input);
+  const viewers = row?.viewers;
+  return {
+    state: CONNECTION_STATES.includes(row?.state as ConnectionSide["state"]) ? row?.state as ConnectionSide["state"] : "idle",
+    detail: scrubPublicText(text(row?.detail, 200), 200),
+    viewers: typeof viewers === "number" && Number.isFinite(viewers) && viewers >= 0 ? Math.round(viewers) : null,
+  };
+}
+
+function obsConnectionView(input: unknown): McpObsConnection | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  const port = row.port;
+  return {
+    host: text(row.host, 120),
+    port: typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 0,
+    connect: row.connect === true,
+    allowRemote: row.allowRemote === true,
+    passwordSet: row.hasPassword === true,
+    connected: row.connected === true,
+  };
+}
+
+/** The updater's last recorded state, in the app's own terms. */
+export interface McpUpdateStatus {
+  version: string;
+  mode: "appimage" | "nsis" | "manual-dmg" | "inactive";
+  phase: UpdatePhase;
+  updateAvailable: boolean;
+  availableVersion: string | null;
+  message: string;
+  autoCheck: boolean;
+  /**
+   * The app records no last-check time. The read reports the recorded phase
+   * and message rather than inventing a time; this field says so plainly.
+   */
+  lastCheckedAt: null;
+}
+
+const UPDATE_PHASES: readonly UpdatePhase[] = ["idle", "checking", "current", "available", "downloading", "ready", "installing", "error"];
+const UPDATE_MODES: readonly McpUpdateStatus["mode"][] = ["appimage", "nsis", "manual-dmg", "inactive"];
+
+/**
+ * A pure rebuild of the update screen. It never calls check, download, or
+ * restart; the caller only reads the session's recorded view.
+ */
+export function redactUpdateStatus(input: unknown): McpUpdateStatus {
+  const row = jsonObject(input) ?? {};
+  const phase = UPDATE_PHASES.includes(row.phase as UpdatePhase) ? row.phase as UpdatePhase : "idle";
+  const updateAvailable = phase === "available" || phase === "downloading" || phase === "ready" || phase === "installing";
+  return {
+    version: text(row.version, 40),
+    mode: UPDATE_MODES.includes(row.mode as McpUpdateStatus["mode"]) ? row.mode as McpUpdateStatus["mode"] : "inactive",
+    phase,
+    updateAvailable,
+    availableVersion: updateAvailable ? text(row.remoteVersion, 40) || null : null,
+    message: scrubPublicText(text(row.message, 300), 300),
+    autoCheck: row.autoCheck === true,
+    lastCheckedAt: null,
+  };
+}
+
+/** One shared blocked word, as the Safety page shows it. */
+export interface McpBlockedTermRow {
+  word: string;
+  action: FilterWord["action"];
+  timeoutSec: number;
+}
+
+/** The shared blocked-word list and which features enforce it. */
+export interface McpBlockedTerms {
+  words: McpBlockedTermRow[];
+  bot: boolean;
+  speech: boolean;
+  ask: boolean;
+}
+
+/**
+ * The shared blocked-word list, rebuilt through the store's own parser and
+ * capped at the store's own bounds. These are the user's own rows, visible in
+ * Settings; the list is not secret-shaped.
+ */
+export function redactBlockedTerms(input: unknown): McpBlockedTerms {
+  const row = jsonObject(input) ?? {};
+  const words: McpBlockedTermRow[] = [];
+  const seen = new Set<string>();
+  for (const item of arrayOf(row.words)) {
+    const parsed = parseBlockedWord(item);
+    if (!parsed) continue;
+    const word = text(parsed.word, BLOCKED_WORD_MAX);
+    if (!word || seen.has(word)) continue;
+    seen.add(word);
+    words.push({ word, action: parsed.action, timeoutSec: parsed.timeoutSec });
+    if (words.length === BLOCKED_WORDS_MAX) break;
+  }
+  return { words, bot: row.bot === true, speech: row.speech === true, ask: row.ask === true };
+}
+
+/* ---- highlights: the run lifecycle, rebuilt from the app's own views ---- */
+
+const HIGHLIGHT_STEPS: readonly HighlightStepId[] = ["source", "transcribe", "scan", "shortlist", "render", "review", "upload"];
+const RUN_STATUSES: readonly RunStatus[] = ["running", "success", "partial", "failed", "cancelled", "interrupted"];
+const REVIEW_STATES: readonly ReviewState[] = ["draft", "in-review", "approved", "rendered"];
+const HIGHLIGHTS_CANDIDATE_ID = /^[a-f0-9]{16}$/;
+const HIGHLIGHTS_SOURCE_ID = /^[a-f0-9]{16}$/;
+const HIGHLIGHTS_PREVIEWS_MAX = 100;
+const HIGHLIGHTS_PICKS_MAX = 100;
+const HIGHLIGHTS_TITLE_LINE_MAX = 200;
+
+/** One run row, in the run index's own terms: id, status, source name, created time, and step. */
+export interface McpHighlightsRunRow {
+  runId: string;
+  status: RunStatus;
+  /** The recording's file name only. */
+  sourceName: string;
+  createdAt: number;
+  step: HighlightStepId;
+  stepLabel: string;
+  /** The current step's latest detail line, scrubbed and capped. */
+  stepDetail: string;
+}
+
+/** The delivery report with every artifact reduced to its file name. */
+export interface McpHighlightsRunReport {
+  status: RunStatus;
+  summary: string;
+  artifacts: Record<string, string>;
+  finishedAt: number;
+  failedStep?: HighlightStepId;
+  reason?: string;
+  lastHeartbeat?: number;
+}
+
+/** One run's full view: the row above plus its heartbeat and report. */
+export interface McpHighlightsRunView extends McpHighlightsRunRow {
+  heartbeat: number;
+  report?: McpHighlightsRunReport;
+}
+
+/** One recording the source listing carries. The folder and the path never cross. */
+export interface McpHighlightsSourceRow {
+  id: string;
+  name: string;
+  sizeBytes: number;
+  recordedAt: number;
+  hasSignals: boolean;
+}
+
+export interface McpHighlightsSources {
+  /** Whether a recordings folder is configured. The value never crosses. */
+  folderSet: boolean;
+  sources: McpHighlightsSourceRow[];
+  /** The listing's own cannot-read note, scrubbed, or null. */
+  note: string | null;
+}
+
+/** One candidate card without its frame bytes. */
+export interface McpHighlightsCandidateRow {
+  id: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  score: number;
+  reasons: { loudness: number; chat: number; events: number; keywords: number };
+  seeds: ("loudness" | "signal")[];
+  transcript: string;
+  hasFrame: boolean;
+}
+
+export interface McpHighlightsCandidatesView {
+  runId: string;
+  durationSec: number;
+  candidates: McpHighlightsCandidateRow[];
+}
+
+/** One ordered pick, as the selection read shows it. */
+export interface McpHighlightsPickView {
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+}
+
+export interface McpHighlightsSelectionView {
+  runId: string;
+  updatedAt: number;
+  picks: McpHighlightsPickView[];
+}
+
+export interface McpHighlightsProposedPick {
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  reason: string;
+}
+
+export interface McpHighlightsSelectionProposal {
+  connectionLabel: string;
+  model: string;
+  createdAt: number;
+  picks: McpHighlightsProposedPick[];
+}
+
+export interface McpHighlightsTitlingProposal {
+  connectionLabel: string;
+  model: string;
+  createdAt: number;
+  titles: string[];
+  reelThumbnailLines: string[];
+  vodThumbnailLines: string[];
+}
+
+/** The proposal artifact: who drafted what, with no endpoint and no key. */
+export interface McpHighlightsProposalView {
+  selection: McpHighlightsSelectionProposal | null;
+  titling: McpHighlightsTitlingProposal | null;
+}
+
+/** The review screen, with every file as a name and every media byte absent. */
+export interface McpHighlightsReviewRead {
+  runId: string;
+  state: ReviewState;
+  reelTitleLine: string;
+  vodTitleLine: string;
+  previews: string[];
+  outputs: { reel: string } | null;
+  chosenThumbnail: "option-a" | "option-b" | null;
+  thumbnails: { "option-a": string | null; "option-b": string | null };
+  reviewError: string | null;
+  renderError: string | null;
+}
+
+/** The Highlights settings the read exposes. The source folder value and the offer flags never cross. */
+export interface McpHighlightsSettingsRead {
+  sourceFolderSet: boolean;
+  whisperModel: "small" | "base";
+  autoPrepare: boolean;
+  selectionModel: { connectionId: string; model: string };
+  titlingModel: { connectionId: string; model: string };
+}
+
+/** The audit's run row: the same terms the runs read shows, without a path. */
+export interface McpHighlightsRunAudit {
+  runId: string;
+  status: RunStatus;
+  step: HighlightStepId;
+}
+
+/** The audit's selection row: the ordered pick ids, null where a saved range names no candidate. */
+export interface McpHighlightsSelectionAudit {
+  runId: string;
+  pickIds: (string | null)[];
+}
+
+/** The audit's review row. */
+export interface McpHighlightsReviewAudit {
+  runId: string;
+  state: ReviewState;
+  chosenThumbnail: "option-a" | "option-b" | null;
+}
+
+/** The last segment of a path, scrubbed. The only part of a path any highlights read may carry. */
+function fileName(input: unknown): string {
+  if (typeof input !== "string") return "";
+  const parts = input.trim().split(/[\\/]+/).filter(Boolean);
+  return publicText(parts[parts.length - 1] ?? "", 200);
+}
+
+function stepOf(input: unknown): HighlightStepId {
+  return HIGHLIGHT_STEPS.includes(input as HighlightStepId) ? input as HighlightStepId : "source";
+}
+
+function runStatusOf(input: unknown): RunStatus {
+  return RUN_STATUSES.includes(input as RunStatus) ? input as RunStatus : "failed";
+}
+
+function reviewStateOf(input: unknown): ReviewState {
+  return REVIEW_STATES.includes(input as ReviewState) ? input as ReviewState : "draft";
+}
+
+function seconds(input: unknown): number {
+  const value = typeof input === "number" ? input : Number(input);
+  return Number.isFinite(value) ? Math.max(0, Math.round(value * 1000) / 1000) : 0;
+}
+
+function runRow(input: unknown): McpHighlightsRunRow | null {
+  const row = jsonObject(input);
+  const runId = typeof row?.runId === "string" ? row.runId.trim() : "";
+  if (!row || !runId) return null;
+  const step = stepOf(row.step);
+  return {
+    runId,
+    status: runStatusOf(row.status),
+    sourceName: fileName(row.sourcePath),
+    createdAt: wholeNumberOr(row.createdAt, 0),
+    step,
+    stepLabel: HIGHLIGHT_STEP_LABELS[step],
+    stepDetail: publicText(row.stepDetail, 500),
+  };
+}
+
+/** One run's full view. null when the row has no id. */
+export function redactHighlightsRun(input: unknown): McpHighlightsRunView | null {
+  const row = jsonObject(input);
+  const base = runRow(row);
+  if (!row || !base) return null;
+  const report = redactHighlightsReport(row.report);
+  return {
+    ...base,
+    heartbeat: wholeNumberOr(row.heartbeat, 0),
+    ...(report ? { report } : {}),
+  };
+}
+
+function redactHighlightsReport(input: unknown): McpHighlightsRunReport | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  const artifacts: Record<string, string> = {};
+  const raw = jsonObject(row.artifacts);
+  if (raw) {
+    for (const [key, value] of Object.entries(raw)) {
+      if (!HIGHLIGHT_STEPS.includes(key as HighlightStepId)) continue;
+      const name = fileName(value);
+      if (name) artifacts[key] = name;
+    }
+  }
+  const failedStep = HIGHLIGHT_STEPS.includes(row.failedStep as HighlightStepId) ? row.failedStep as HighlightStepId : undefined;
+  const reason = optionalText(row.reason, HIGHLIGHTS_RUN_INDEX_REASON_MAX);
+  const lastHeartbeat = typeof row.lastHeartbeat === "number" && Number.isFinite(row.lastHeartbeat) ? row.lastHeartbeat : undefined;
+  return {
+    status: runStatusOf(row.status),
+    summary: publicText(row.summary, HIGHLIGHTS_RUN_INDEX_REASON_MAX),
+    artifacts,
+    finishedAt: wholeNumberOr(row.finishedAt, 0),
+    ...(failedStep ? { failedStep } : {}),
+    ...(reason ? { reason } : {}),
+    ...(lastHeartbeat !== undefined ? { lastHeartbeat } : {}),
+  };
+}
+
+/** Every run row. Rows without an id are dropped. */
+export function redactHighlightsRuns(input: unknown): McpHighlightsRunRow[] {
+  return arrayOf(input).flatMap((item) => rowOrNull(runRow(item)));
+}
+
+/** The sources listing: folder presence only, each file by id and name, and the listing's note. */
+export function redactHighlightsSources(input: unknown): McpHighlightsSources {
+  const row = jsonObject(input) ?? {};
+  const sources: McpHighlightsSourceRow[] = [];
+  for (const item of arrayOf(row.files)) {
+    const file = jsonObject(item);
+    const id = typeof file?.id === "string" && HIGHLIGHTS_SOURCE_ID.test(file.id) ? file.id : "";
+    const name = fileName(file?.name);
+    if (!id || !name) continue;
+    sources.push({
+      id,
+      name,
+      sizeBytes: wholeNumberOr(file?.sizeBytes, 0),
+      recordedAt: wholeNumberOr(file?.modifiedAt, 0),
+      hasSignals: file?.hasSignals === true,
+    });
+  }
+  return {
+    folderSet: typeof row.folder === "string" && row.folder.trim() !== "",
+    sources,
+    note: optionalText(row.error, 300),
+  };
+}
+
+/** One run's shortlist, with frames as a boolean and the transcript at the engine's own excerpt bound. */
+export function redactHighlightsCandidates(input: unknown): McpHighlightsCandidatesView {
+  const row = jsonObject(input) ?? {};
+  const runId = typeof row.runId === "string" ? row.runId.trim() : "";
+  const candidates: McpHighlightsCandidateRow[] = [];
+  for (const item of arrayOf(row.candidates)) {
+    const candidate = jsonObject(item);
+    const id = typeof candidate?.id === "string" && HIGHLIGHTS_CANDIDATE_ID.test(candidate.id) ? candidate.id : "";
+    const startSec = seconds(candidate?.startSec);
+    const endSec = seconds(candidate?.endSec);
+    if (!id || endSec <= startSec) continue;
+    const reasons = jsonObject(candidate?.reasons);
+    candidates.push({
+      id,
+      startSec,
+      endSec,
+      durationSec: Math.round((endSec - startSec) * 1000) / 1000,
+      score: numberOr(candidate?.score, 0),
+      reasons: {
+        loudness: numberOr(reasons?.loudness, 0),
+        chat: numberOr(reasons?.chat, 0),
+        events: numberOr(reasons?.events, 0),
+        keywords: numberOr(reasons?.keywords, 0),
+      },
+      seeds: arrayOf(candidate?.seeds).filter((seed): seed is "loudness" | "signal" => seed === "loudness" || seed === "signal"),
+      transcript: publicText(candidate?.transcript, SELECTION_EXCERPT_MAX),
+      hasFrame: candidate?.thumbnail != null,
+    });
+  }
+  return { runId, durationSec: seconds(row.durationSec), candidates };
+}
+
+/** One run's ordered picks. */
+export function redactHighlightsSelection(input: unknown): McpHighlightsSelectionView {
+  const row = jsonObject(input) ?? {};
+  const runId = typeof row.runId === "string" ? row.runId.trim() : "";
+  const picks: McpHighlightsPickView[] = [];
+  for (const item of arrayOf(row.picks)) {
+    const pick = jsonObject(item);
+    const startSec = seconds(pick?.startSec);
+    const endSec = seconds(pick?.endSec);
+    if (endSec <= startSec) continue;
+    picks.push({ startSec, endSec, durationSec: Math.round((endSec - startSec) * 1000) / 1000 });
+    if (picks.length === HIGHLIGHTS_PICKS_MAX) break;
+  }
+  return { runId, updatedAt: wholeNumberOr(row.updatedAt, 0), picks };
+}
+
+/** The proposal artifact: both halves, rebuilt, with free text scrubbed and capped at the artifact's own bounds. */
+export function redactHighlightsProposal(input: unknown): McpHighlightsProposalView {
+  const row = jsonObject(input) ?? {};
+  return {
+    selection: redactSelectionProposal(row.selection),
+    titling: redactTitlingProposal(row.titling),
+  };
+}
+
+function redactSelectionProposal(input: unknown): McpHighlightsSelectionProposal | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  const picks: McpHighlightsProposedPick[] = [];
+  for (const item of arrayOf(row.picks)) {
+    const pick = jsonObject(item);
+    const startSec = seconds(pick?.startSec);
+    const endSec = seconds(pick?.endSec);
+    if (endSec <= startSec) continue;
+    picks.push({
+      startSec,
+      endSec,
+      durationSec: Math.round((endSec - startSec) * 1000) / 1000,
+      reason: publicText(pick?.reason, 200),
+    });
+    if (picks.length === HIGHLIGHTS_PICKS_MAX) break;
+  }
+  return {
+    connectionLabel: publicText(row.connectionLabel, 80),
+    model: publicText(row.model, 80),
+    createdAt: wholeNumberOr(row.createdAt, 0),
+    picks,
+  };
+}
+
+function redactTitlingProposal(input: unknown): McpHighlightsTitlingProposal | null {
+  const row = jsonObject(input);
+  if (!row) return null;
+  return {
+    connectionLabel: publicText(row.connectionLabel, 80),
+    model: publicText(row.model, 80),
+    createdAt: wholeNumberOr(row.createdAt, 0),
+    titles: stringList(row.titles, 120, MAX_TITLE_OPTIONS),
+    reelThumbnailLines: stringList(row.reelThumbnailLines, 120, MAX_TITLE_OPTIONS),
+    vodThumbnailLines: stringList(row.vodThumbnailLines, 120, MAX_TITLE_OPTIONS),
+  };
+}
+
+/** The review view: titles scrubbed, previews and outputs by file name, thumbnails by option. */
+export function redactHighlightsReview(input: unknown): McpHighlightsReviewRead {
+  const row = jsonObject(input) ?? {};
+  const runId = typeof row.runId === "string" ? row.runId.trim() : "";
+  const outputs = jsonObject(row.outputs);
+  const thumbnails = jsonObject(row.thumbnails);
+  return {
+    runId,
+    state: reviewStateOf(row.state),
+    reelTitleLine: publicText(row.reelTitleLine, HIGHLIGHTS_TITLE_LINE_MAX),
+    vodTitleLine: publicText(row.vodTitleLine, HIGHLIGHTS_TITLE_LINE_MAX),
+    previews: arrayOf(row.previews).flatMap((item) => {
+      const name = fileName(item);
+      return name ? [name] : [];
+    }).slice(0, HIGHLIGHTS_PREVIEWS_MAX),
+    outputs: outputs && typeof outputs.reel === "string" ? { reel: fileName(outputs.reel) } : null,
+    chosenThumbnail: row.chosenThumbnail === "option-a" || row.chosenThumbnail === "option-b" ? row.chosenThumbnail : null,
+    thumbnails: {
+      "option-a": fileName(thumbnails?.["option-a"]) || null,
+      "option-b": fileName(thumbnails?.["option-b"]) || null,
+    },
+    reviewError: optionalText(row.reviewError, HIGHLIGHTS_RUN_INDEX_REASON_MAX),
+    renderError: optionalText(row.renderError, HIGHLIGHTS_RUN_INDEX_REASON_MAX),
+  };
+}
+
+/** The Highlights settings, with the folder as a presence flag and the offer flags absent. */
+export function redactHighlightsSettings(input: unknown): McpHighlightsSettingsRead {
+  const row = jsonObject(input) ?? {};
+  const selection = jsonObject(row.selectionModel);
+  const titling = jsonObject(row.titlingModel);
+  return {
+    sourceFolderSet: typeof row.sourceFolder === "string" && row.sourceFolder.trim() !== "",
+    whisperModel: row.whisperModel === "base" ? "base" : "small",
+    autoPrepare: row.autoPrepare === true,
+    selectionModel: {
+      connectionId: publicText(selection?.connectionId, 80),
+      model: publicText(selection?.model, 80),
+    },
+    titlingModel: {
+      connectionId: publicText(titling?.connectionId, 80),
+      model: publicText(titling?.model, 80),
+    },
+  };
+}
+
+/** The audit's run row, or null. */
+export function highlightsRunAudit(input: unknown): McpHighlightsRunAudit | null {
+  const row = runRow(input);
+  return row ? { runId: row.runId, status: row.status, step: row.step } : null;
+}
+
+/** The audit's review row, or null. */
+export function highlightsReviewAudit(input: unknown): McpHighlightsReviewAudit | null {
+  const row = jsonObject(input);
+  const runId = typeof row?.runId === "string" ? row.runId.trim() : "";
+  if (!row || !runId) return null;
+  return {
+    runId,
+    state: reviewStateOf(row.state),
+    chosenThumbnail: row.chosenThumbnail === "option-a" || row.chosenThumbnail === "option-b" ? row.chosenThumbnail : null,
+  };
+}
+
+function optionalText(input: unknown, max: number): string | null {
+  if (typeof input !== "string") return null;
+  const value = scrubPublicText(text(input, max), max);
+  return value ? value : null;
+}
+
+function stringList(input: unknown, max: number, cap: number): string[] {
+  return arrayOf(input)
+    .flatMap((item) => {
+      const value = typeof item === "string" ? scrubPublicText(text(item, max), max) : "";
+      return value ? [value] : [];
+    })
+    .slice(0, cap);
 }
 
 function platformOf(input: unknown): McpStatusPlatform {
