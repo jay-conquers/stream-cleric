@@ -90,6 +90,14 @@ const VALID_RAW: Record<string, string> = {
   polls_announce: `{"on":true}`,
   polls_graph_show: `{"on":false}`,
   polls_graph_style: `{"style":"pie"}`,
+  layouts_scene_map_set: `{"map":[{"sceneName":"Starting soon","layoutId":"main"}]}`,
+  layouts_create: `{"sourceLayoutId":"main","name":"Just chatting"}`,
+  layouts_duplicate: `{"layoutId":"main"}`,
+  layouts_rename: `{"layoutId":"main","name":"Main camera"}`,
+  layouts_delete: `{"layoutId":"main"}`,
+  widget_button: `{"widgetId":"widget-1","fieldId":"resetGoal"}`,
+  overlay_goal_reset: `{"widgetId":"widget-1"}`,
+  overlay_timer_set: `{"widgetId":"widget-1","command":"start"}`,
 };
 
 /** The single id-like field per tool that takes one. moderate_timeout shares messageId and is looped with its seconds. */
@@ -117,6 +125,13 @@ const ID_FIELD: Record<string, string> = {
   hook_test: "id",
   hook_delete: "id",
   polls_rerun: "id",
+  layouts_create: "sourceLayoutId",
+  layouts_duplicate: "layoutId",
+  layouts_rename: "layoutId",
+  layouts_delete: "layoutId",
+  widget_button: "widgetId",
+  overlay_goal_reset: "widgetId",
+  overlay_timer_set: "widgetId",
 };
 
 function plan(tool: string, raw: string): ReturnType<typeof planMcpCall> {
@@ -170,10 +185,17 @@ describe("mcp fuzz enumeration sanity", () => {
       "hook_delete",
       "hook_test",
       "layout_show",
+      "layouts_create",
+      "layouts_delete",
+      "layouts_duplicate",
+      "layouts_rename",
+      "layouts_scene_map_set",
       "moderate_ban",
       "moderate_delete",
       "moderate_timeout",
       "moderate_unban",
+      "overlay_goal_reset",
+      "overlay_timer_set",
       "polls_announce",
       "polls_cancel",
       "polls_end",
@@ -201,6 +223,7 @@ describe("mcp fuzz enumeration sanity", () => {
       "tts_speak",
       "unban_request_resolve",
       "volumes_set",
+      "widget_button",
     ]);
     for (const tool of WRITE_TOOLS) {
       expect(VALID_RAW[tool], `base shape for ${tool}`).toBeTruthy();

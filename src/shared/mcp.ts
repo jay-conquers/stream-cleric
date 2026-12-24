@@ -8,7 +8,7 @@ import type { McpAskReplyCall, McpCall } from "./mcp-policy";
 
 /** The sentence under Act without asking. Ordinary language, not a legal paragraph. It names every kind of call that can run without a dialog. */
 export const MCP_ACT_WARNING =
-  "It can post in chat, speak in your voice or persona's, change overlay, ban, time out, delete, toggle Shield Mode, start or end polls, run saved actions with webhook steps (new addresses only with the Settings allowance), create, edit, or delete actions, turn actions on or off, create or edit commands, timers, and sound timers, edit or test event alerts, set alert/shoutout volumes, delete hooks, create or edit redeems, test redeems, hooks, alerts, clips, edit title, category, and tags, answer Ask questions aloud, no confirmation. Leave this off unless you trust this assistant with the channel.";
+  "It can post in chat, speak in your voice or persona's, change overlay layouts, scene map, widget buttons, goals, timers, ban, time out, delete, toggle Shield Mode, start/end polls, run saved actions, webhook steps (new addresses only with the Settings allowance), create, edit, delete, turn actions on or off, create, edit commands, timers, sound timers, edit/test alerts, set alert/shoutout volumes, delete hooks, create/edit redeems, test redeems, hooks, alerts, clips, edit title/category/tags, answer Ask aloud, no confirmation. Leave this off unless you trust this assistant with the channel.";
 
 /**
  * The guarded categories, in the order Settings shows them.
@@ -39,7 +39,7 @@ export const MCP_CATEGORIES = [
   {
     key: "deletes",
     label: "Delete saved items",
-    detail: "Delete a redeem, a bot command, a bot timer, a sound timer, a saved action rule, or a chat hook.",
+    detail: "Delete a redeem, a bot command, a bot timer, a sound timer, a saved action rule, a chat hook, or an overlay layout.",
   },
   {
     key: "speech",
@@ -54,7 +54,7 @@ export const MCP_CATEGORIES = [
   {
     key: "overlays",
     label: "Change the overlay",
-    detail: "Change or test the saved event alerts that play on the overlay.",
+    detail: "Change or test the saved event alerts, change the scene map, create, duplicate, or rename saved layouts, press a widget's button, reset a goal, or start, pause, or reset a timer.",
   },
   {
     key: "botconfig",

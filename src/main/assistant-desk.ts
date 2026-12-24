@@ -16,6 +16,8 @@ import type { StreamEditRequest } from "../shared/stream-edit";
 import type { UnbanDecision, UnbanRequest } from "../shared/unban-requests";
 import type { AuthState, ChatMessage, Settings } from "../shared/types";
 import type { KickDeskState } from "../shared/kick/desk-state";
+import type { SceneBinding } from "../shared/overlay-layout";
+import type { ObsSceneInfo } from "../shared/obs-connection";
 import type { YoutubeDeskState } from "../shared/youtube/desk-state";
 import type { PollGraphStyle } from "../shared/poll-graph";
 import type { PollDraft } from "../shared/polls";
@@ -25,7 +27,8 @@ import type { McpReadDesk } from "./mcp-server";
 
 export interface AssistantChat {
   liveValues(): Partial<Record<string, string>>;
-  obsConnection(): { connected: boolean };
+  /** The OBS connection view. Scenes arrive as the names and uuids the app already holds; no address and no password. */
+  obsConnection(): { connected: boolean; scenes?: readonly ObsSceneInfo[] };
   command(name: string, id?: string): Promise<unknown>;
   /** A marker in the live highlights signals, as the chat stage's recorder sees it. */
   markHighlight(): { recording: boolean; startedAt: number | null };
@@ -109,6 +112,23 @@ export interface AssistantDeskDeps {
   /** The same entry `app:unpin-twitch-message` reaches. */
   unpinTwitchMessage: (messageId: string) => Promise<unknown>;
   showOverlayLayout: (layoutId: string) => Promise<unknown>;
+  /** The same entry `app:overlay-layout-scenes` reaches. The tool resolves scene names to uuids before it gets here. */
+  saveOverlayScenes: (patch: { defaultLayoutId?: string; map?: SceneBinding[] }) => Promise<unknown>;
+  /** The four layout authoring entries behind the MCP layout tools. No layout body crosses either way. */
+  duplicateOverlayLayout: (layoutId: string) => Promise<unknown>;
+  createOverlayLayout: (sourceLayoutId: string, name: string) => Promise<unknown>;
+  renameOverlayLayout: (layoutId: string, name: string) => Promise<unknown>;
+  deleteOverlayLayout: (layoutId: string) => Promise<unknown>;
+  /** The same entries `app:overlay-layout-goal-reset`, `app:overlay-layout-timer`, and `app:overlay-widget-button` reach. */
+  resetOverlayGoal: (widgetId: string) => Promise<unknown>;
+  commandOverlayTimer: (widgetId: string, command: "start" | "pause" | "reset") => void;
+  pressOverlayWidgetButton: (widgetId: string, fieldId: string) => void;
+  /** Installed overlay packages, the package library the overlay editor lists: id, name, version, and fields. */
+  widgetPackages: () => unknown;
+  /** The registry check's update rows. A failed check is answered with an empty list. */
+  widgetRegistryUpdates: () => Promise<unknown>;
+  /** The OBS scene names and uuids the connection already knows, for the scene map's name resolution. */
+  obsScenes: () => readonly ObsSceneInfo[];
   testRedeem: (rewardId: string) => Promise<void>;
   triggerAction: (ruleId: string) => Promise<unknown>;
   moderate: (command: unknown) => Promise<void>;
@@ -207,6 +227,25 @@ export class AssistantDesk {
       unbanRequests: () => this.deps.unbanRequests(),
       resolveUnbanRequest: (requestId, decision, resolutionText) => this.deps.resolveUnbanRequest(requestId, decision, resolutionText),
       layoutShow: (layoutId) => this.deps.showOverlayLayout(layoutId),
+      saveOverlayScenes: (patch) => this.deps.saveOverlayScenes(patch),
+      duplicateOverlayLayout: (layoutId) => this.deps.duplicateOverlayLayout(layoutId),
+      createOverlayLayout: (sourceLayoutId, name) => this.deps.createOverlayLayout(sourceLayoutId, name),
+      renameOverlayLayout: (layoutId, name) => this.deps.renameOverlayLayout(layoutId, name),
+      deleteOverlayLayout: (layoutId) => this.deps.deleteOverlayLayout(layoutId),
+      resetOverlayGoal: (widgetId) => this.deps.resetOverlayGoal(widgetId),
+      commandOverlayTimer: async (widgetId, command) => this.deps.commandOverlayTimer(widgetId, command),
+      pressOverlayWidgetButton: async (widgetId, fieldId) => this.deps.pressOverlayWidgetButton(widgetId, fieldId),
+      widgetPackages: () => this.deps.widgetPackages(),
+      widgetRegistryUpdates: async () => {
+        // A registry check is a network read; a failed one leaves the update
+        // state unknown rather than failing the whole read.
+        try {
+          return await this.deps.widgetRegistryUpdates();
+        } catch {
+          return [];
+        }
+      },
+      obsScenes: () => this.deps.obsScenes(),
       redeemTest: (rewardId) => this.deps.testRedeem(rewardId),
       actionTrigger: (ruleId) => this.deps.triggerAction(ruleId),
       moderate: (command) => this.deps.moderate(command),

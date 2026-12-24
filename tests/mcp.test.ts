@@ -306,6 +306,11 @@ describe("mcp category flags", () => {
       "speak in your voice",
       "persona's",
       "change overlay",
+      "scene map",
+      "widget buttons",
+      "goals",
+      "timers",
+      "layouts",
       "ban",
       "time out",
       "delete",
@@ -313,19 +318,20 @@ describe("mcp category flags", () => {
       "run saved actions",
       "webhook steps",
       "new addresses only with the Settings allowance",
-      "create, edit, or delete actions",
+      "create, edit, delete",
       "turn actions on or off",
-      "create or edit commands, timers, and sound timers",
-      "edit or test event alerts",
+      "create, edit commands",
+      "sound timers",
+      "edit/test alerts",
       "set alert/shoutout volumes",
       "delete hooks",
-      "create or edit redeems",
+      "create/edit redeems",
       "test redeems, hooks, alerts, clips",
       "edit title",
       "category",
       "tags",
-      "start or end polls",
-      "answer Ask questions aloud",
+      "start/end polls",
+      "answer Ask aloud",
       "no confirmation",
     ];
     for (const phrase of named) expect(MCP_ACT_WARNING, phrase).toContain(phrase);
@@ -336,11 +342,11 @@ describe("mcp category flags", () => {
     expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant with the channel.")).toBe(true);
   });
 
-  it("keeps the P2-6 catalog counts: 18 reads, 8 local, 18 live, and 25 guarded", () => {
-    expect(READ_TOOL_NAMES).toHaveLength(18);
+  it("keeps the P2-7 catalog counts: 20 reads, 8 local, 21 live, and 30 guarded", () => {
+    expect(READ_TOOL_NAMES).toHaveLength(20);
     expect(LOCAL_TOOL_NAMES).toHaveLength(8);
-    expect(LIVE_TOOL_NAMES).toHaveLength(18);
-    expect(GUARDED_TOOL_NAMES).toHaveLength(25);
+    expect(LIVE_TOOL_NAMES).toHaveLength(21);
+    expect(GUARDED_TOOL_NAMES).toHaveLength(30);
   });
 
   it.each(CATEGORY_KEYS)("turns all nine opt-outs on when Act without asking goes on with the %s opt-out already on", (key) => {
