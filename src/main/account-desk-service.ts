@@ -11,6 +11,7 @@ import { asRecord } from "../shared/record";
 import type { SettingsPatch } from "../shared/api";
 import type { AppEvent, AuthState, ConnectionStatus, Settings, WithoutSeq } from "../shared/types";
 import type { BotSnapshot } from "../shared/bot-snapshot.ts";
+import type { BotInvokeInput, BotInvokeResult } from "../shared/bot-invoke.ts";
 import type { RedeemSnapshot } from "../shared/redeems";
 import type { LiveFact } from "../shared/live-feed";
 import { botLinkView, loadBotLink, saveBotLink, type BotLinkView } from "./bot-link";
@@ -305,6 +306,11 @@ export class AccountDeskService {
     return this.botOps().testHook(id);
   }
 
+  /** Run one bot command through the bot engine (#580), embedded or linked, and answer with what became of it. */
+  botInvokeCommand(input: BotInvokeInput): Promise<BotInvokeResult> {
+    return this.botOps().invokeCommand(input);
+  }
+
   botImportSe(jwt = ""): Promise<BotSnapshot> {
     return this.botOps().importSe(jwt);
   }
@@ -354,6 +360,7 @@ export class AccountDeskService {
         saveHook: (input: unknown) => remote.saveHook(input),
         deleteHook: (id: string) => remote.deleteHook(id),
         testHook: (id: string) => remote.testHook(id),
+        invokeCommand: (input: BotInvokeInput) => remote.invokeCommand(input),
         importSe: (jwt: string) => remote.importSe(jwt),
         importJson: (payload: unknown) => remote.importJson(payload),
         addImported: (payload: unknown) => remote.addImported(payload),
@@ -411,6 +418,7 @@ export class AccountDeskService {
         return snap();
       },
       testHook: async (id: string) => bot.service.testHook(id),
+      invokeCommand: (input: BotInvokeInput) => bot.service.invokeCommand(input),
       importSe: async (jwt: string) => {
         await bot.service.importSe(jwt);
         return snap();

@@ -5,6 +5,7 @@
  */
 
 import type { ActionSayPlatform } from "../shared/action-say";
+import type { BotInvokeInput } from "../shared/bot-invoke";
 import type { ShieldModeView } from "../shared/chat-settings";
 import type { ConfigGuard } from "../shared/config-guard";
 import type { McpStatus } from "../shared/mcp";
@@ -108,6 +109,8 @@ export interface AssistantDeskDeps {
   deleteHook: (id: string) => Promise<unknown>;
   /** The same entry `app:bot-test-hook` reaches. */
   testHook: (id: string) => Promise<unknown>;
+  /** Run one bot command through the bot engine (#580), embedded or linked. The label on the input is the calling token's, never a call argument. */
+  invokeBotCommand: (input: BotInvokeInput) => Promise<unknown>;
   /** The poll screen the Polls page reads, through the same service. */
   polls: () => unknown;
   pollsStart: (draft: PollDraft) => Promise<unknown>;
@@ -353,6 +356,7 @@ export class AssistantDesk {
       saveTimer: (input) => this.deps.saveTimer(input),
       deleteHook: (id) => this.deps.deleteHook(id),
       testHook: (id) => this.deps.testHook(id),
+      invokeBotCommand: (input) => this.deps.invokeBotCommand(input),
       actionsSave: (rules) => this.deps.actionsSave(rules),
       actionsSetEnabled: (enabled) => this.deps.actionsSetEnabled(enabled),
       actionsPanic: () => this.deps.actionsPanic(),

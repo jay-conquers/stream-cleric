@@ -387,6 +387,15 @@ export async function startHttp(service: BotService, options: HttpOptions): Prom
       sendJson(res, 200, await service.postActionChat(body.text, platforms));
       return;
     }
+    if (method === "POST" && url.pathname === "/api/command-invoke") {
+      // Desk only, like action-say: an exact path, so a portal moderator session never reaches it.
+      if (typeof body.platform !== "string" || typeof body.command !== "string" || typeof body.by !== "string" || (body.args !== undefined && typeof body.args !== "string")) {
+        sendJson(res, 400, { error: "Name the platform and the command, and say which assistant is asking." });
+        return;
+      }
+      sendJson(res, 200, await service.invokeCommand({ platform: body.platform, command: body.command, args: typeof body.args === "string" ? body.args : "", by: body.by }));
+      return;
+    }
     sendJson(res, 404, { error: "Not found" });
   }
 

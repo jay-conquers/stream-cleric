@@ -3,17 +3,28 @@ import { isYoutubeChannelId } from "../../../src/shared/values.ts";
 import { EMPTY_FACTS, liveFlag, type BotPlatform } from "../../../src/shared/platform/bot-platform.ts";
 import { targetsPlatform } from "../../../src/shared/platform/target.ts";
 import type { NormalizedChatMessage } from "../../../src/shared/platform/types.ts";
+import type { BotInvokeInput, BotInvokeOutcome, BotInvokeResult } from "../../../src/shared/bot-invoke.ts";
 import {
   activePhase,
   advanceTimer,
+  builtInEligibility,
+  decideChat,
+  elevationLeak,
   expandTemplate,
   portalBase,
   timerIsDue,
   timerMessage,
+  type BotDecision,
+  type ChannelFacts,
+  type ChatLine,
+  type CommandReport,
+  type CommandReporter,
   type TimerPhase,
 } from "./model.ts";
 import { safeError } from "./errors.ts";
 import { actionSaySkip, type ActionSayOne, type ActionSayPlatform, type ActionSayResult } from "./action-say.ts";
+import { singleLine, syntheticTag } from "./bot-invoke.ts";
+import { splitCommand } from "./values.ts";
 import type { BotTokens, YoutubeBotTokens } from "./store.ts";
 import { portalRedirectUri, youtubePublicRedirect } from "./public-url.ts";
 import { BotChat } from "./bot-chat.ts";
@@ -314,6 +325,146 @@ export class BotService extends BotChat {
       results.push(await this.postActionOn(platformId, text));
     }
     return { results };
+  }
+
+  /**
+   * Run one bot command through the engine as the account the bot posts as
+   * (#580). The line is built here and carries the posting account's own id
+   * and no roles: it runs what a viewer's line would run, and its reply posts
+   * under the account the bot is set to post as on that platform, which can
+   * be the channel's own account.
+   *
+   * The engine decides, and its own account of what became of the line is
+   * the answer. Only a bot that could not take the line at all answers with
+   * a reason instead. Nothing here throws for a command the engine decided.
+   *
+   * `by` is the calling assistant's label, already scrubbed by the desk. It
+   * is scrubbed again and signs every bot-log row this attempt writes. It is
+   * never taken from the command or its argument.
+   */
+  async invokeCommand(input: BotInvokeInput): Promise<BotInvokeResult> {
+    const platformId = input.platform;
+    if (this.stopped) return { ok: false, reason: "bot-stopped" };
+    if (!this.platformAllowed(platformId)) return { ok: false, reason: "platform-off" };
+    const platform = this.registry.get(platformId);
+    if (!platform || !platform.capabilities.send) return { ok: false, reason: "cannot-send" };
+    const identity = platform.postingIdentity();
+    if (!identity) return { ok: false, reason: "no-account" };
+    if (platformId === "twitch" && !this.file.broadcasterId) return { ok: false, reason: "cannot-send" };
+
+    const tag = syntheticTag(input.by);
+    // The line is built the way the engine would read it from chat. The argument is kept to one line whatever a direct caller sends.
+    const args = singleLine(input.args).trim();
+    const parsed = splitCommand(`!${input.command}${args ? ` ${args}` : ""}`);
+    const asked = parsed?.name ?? "";
+    const chatters = this.recentChatterNames(Date.now());
+    const finish = (outcome: BotInvokeOutcome): BotInvokeResult => {
+      // The row says the outcome and, where there is one, the reason: the time left, the level needed, why it is not a level refusal, or the filter.
+      const notes: string[] = [];
+      if (outcome.remainingSec !== undefined) notes.push(`${outcome.remainingSec}s left (${outcome.cooldown ?? "global"})`);
+      if (outcome.needs !== undefined) notes.push(`needs ${outcome.needs}`);
+      if (outcome.reason === "excluded-moderation") notes.push("a moderation command, which this door never runs");
+      if (outcome.filter !== undefined) notes.push(`chat filter: ${outcome.filter}`);
+      if (outcome.outcome === "engine-error") notes.push(safeError(new Error(outcome.detail ?? "The engine did not say what went wrong.")));
+      const note = notes.length > 0 ? ` — ${notes.join("; ")}` : "";
+      this.pushLog({
+        t: Date.now(),
+        action: "invoke",
+        user: identity.login,
+        text: `${outcome.outcome} !${outcome.command}${args ? ` ${args.slice(0, 80)}` : ""}${note}`.slice(0, 400),
+        by: tag,
+      });
+      return { ok: true, outcome };
+    };
+    const failed = (detail: string): BotInvokeResult => finish({ outcome: "engine-error", platform: platformId, command: asked, detail });
+
+    // A built-in on a moderation path is refused here, before the engine sees
+    // the line. That holds whatever level the sender would have had, and for a
+    // name the engine's folding turns into one of these.
+    if (builtInEligibility(asked) === "moderation-path") {
+      return finish({ outcome: "permission-refused", platform: platformId, command: asked, reason: "excluded-moderation" });
+    }
+
+    const line: ChatLine = {
+      // No platform message is behind this line. Nothing reads the id unless a decision moderates, which this door never runs.
+      messageId: "synthetic-invoke",
+      userId: identity.userId,
+      login: identity.login,
+      displayName: identity.login,
+      text: `!${input.command}${args ? ` ${args}` : ""}`,
+      // No roles: no tier comes from the bot's or the channel's real standing.
+      roles: [],
+    };
+    const reports: CommandReport[] = [];
+    const report: CommandReporter = (item) => {
+      reports.push(item);
+    };
+    const now = Date.now();
+    let decision: BotDecision;
+    let facts: ChannelFacts;
+    try {
+      facts = await platform.factsFor(line.userId);
+      decision = decideChat(this.file, this.memory, line, now, facts, identity.userId, platformId, {
+        chatters,
+        origin: "synthetic",
+        filters: "check-only-refuse",
+        report,
+      });
+    } catch (err) {
+      return failed(`The bot could not decide the command: ${safeError(err)}`);
+    }
+    // The gate before anything is acted on. A decision that moderates, grants
+    // a link permit, or changes the quotes is not one a viewer's line can
+    // produce; none of it is run, and a permit is taken back at once.
+    const leak = elevationLeak(decision, this.memory);
+    if (leak) return failed(`The engine answered with something a viewer's line cannot produce (${leak}), so nothing was run.`);
+    let settled: { decision: BotDecision; failure: string | null };
+    try {
+      settled = await this.gateShoutoutFollow(platform, decision, line, now, facts, identity.userId, platformId, chatters, { tag, report });
+    } catch (err) {
+      return failed(`The bot could not finish the shoutout's follow check: ${safeError(err)}`);
+    }
+    decision = settled.decision;
+    // The follow check may have decided the line again; that decision passes the same gate.
+    const retryLeak = elevationLeak(decision, this.memory);
+    if (retryLeak) return failed(`The engine answered with something a viewer's line cannot produce (${retryLeak}), so nothing was run.`);
+    if (settled.failure) return failed(settled.failure);
+
+    let sent: string[] = [];
+    let sendFailure: string | null = null;
+    try {
+      await this.settle(platform, decision, line, tag);
+      const posted = await this.execute(platform, decision, line, tag);
+      sent = posted.sent;
+      sendFailure = posted.failure;
+    } catch (err) {
+      return failed(`The command ran but the bot could not finish it: ${safeError(err)}`);
+    }
+    // The attempt is the last decision the engine made for it. A follower-gate
+    // retry decides the line a second time, and that later answer is the one
+    // that was acted on.
+    const last = reports[reports.length - 1];
+    if (!last) return failed("The engine did not say what became of the command.");
+    if (last.outcome === "fired" && sendFailure) return failed(`The reply did not post: ${sendFailure}`);
+    if (last.outcome === "fired") {
+      return finish({ outcome: "fired", platform: platformId, command: last.command, ...(last.kind ? { kind: last.kind } : {}), sent });
+    }
+    if (last.outcome === "on-cooldown") {
+      return finish({
+        outcome: "on-cooldown",
+        platform: platformId,
+        command: last.command,
+        remainingSec: Math.max(1, Math.ceil((last.remainingMs ?? 0) / 1000)),
+        cooldown: last.bucket ?? "global",
+      });
+    }
+    if (last.outcome === "permission-refused") {
+      return finish({ outcome: "permission-refused", platform: platformId, command: last.command, ...(last.needs ? { needs: last.needs } : {}) });
+    }
+    if (last.outcome === "filter-refused") {
+      return finish({ outcome: "filter-refused", platform: platformId, command: last.command, ...(last.filter ? { filter: last.filter } : {}) });
+    }
+    return finish({ outcome: last.outcome, platform: platformId, command: last.command });
   }
 
   private async postActionOn(platformId: ActionSayPlatform, text: string): Promise<ActionSayOne> {

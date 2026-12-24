@@ -72,6 +72,7 @@ import {
   type McpAuditStreamRow,
   type McpAskProfileRow,
   type McpBotCommandRow,
+  type McpBotInvokeAudit,
   type McpBotTimerRow,
   type AuditedReadToolName,
   type McpCategoryRow,
@@ -122,6 +123,7 @@ import { redactError } from "../shared/redact";
 import { brand } from "../shared/brand";
 import { commandName } from "../shared/values";
 import { scrubPublicText } from "../shared/event-frame";
+import { isBotInvokeResult, type BotInvokeInput, type BotInvokeOutcome, type BotInvokeRefusal, type BotInvokeResult } from "../shared/bot-invoke";
 import { ALERT_KIND_LABELS, normalizeAlerts, type AlertDefinition, type AlertsFile } from "../shared/alerts";
 import { MAX_SOUND_TIMERS, newSoundTimerId, soundTimerFromInput, type SoundTimerInput } from "../shared/sound-timers";
 import { DEFAULT_ALERT_VOLUME } from "../shared/overlay-audio";
@@ -377,6 +379,13 @@ export interface McpReadDesk {
   deleteHook?(id: string): Promise<unknown>;
   /** Send a test request to one saved chat hook through the same entry the Bot page uses. */
   testHook?(id: string): Promise<unknown>;
+  /**
+   * Run one bot command through the bot engine, the way the bot runs a chat
+   * line (#580), and answer with what became of it. `by` on the input is the
+   * calling token's label, set by the server at dispatch; it is never a call
+   * argument.
+   */
+  invokeBotCommand?(input: BotInvokeInput): Promise<unknown>;
   /** Start a poll through the same service entry `app:polls-start` reaches. */
   pollsStart?(draft: PollDraft): Promise<unknown>;
   pollsEnd?(): Promise<unknown>;
@@ -477,6 +486,7 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   event_alerts_test: "Test-play one saved event alert on the overlay. Viewers can see and hear it.",
   volumes_set: "Set the alert volume, the shoutout volume, or both, as whole percentages.",
   shoutout_clips_test: "Play a test shoutout clip for one Twitch channel on the overlay. Viewers can see and hear it.",
+  bot_command_invoke: "Run one saved bot command or built-in bot command on one platform through the bot engine, with a viewer's permissions: nothing runs that needs mod, vip, subscriber, or streamer rights, and moderation commands never run. Cooldowns apply. If the command runs, its reply posts as the account the bot is set to post as on that platform, which can be the channel's own account. Confirmed in the app unless this token opts out.",
   hook_test: "Send a test request to one saved chat hook. The reply is redacted, and no address or secret is returned.",
   hook_delete: "Delete a saved chat hook. This cannot be undone.",
   polls_start: "Start a chat poll with a question, two to eight options, and a duration. Viewers vote with !a, !b, and so on.",
@@ -2318,6 +2328,13 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
         const prepared = await prepareTimerToggle(desk, call);
         return prepared.ok ? { name: String(prepared.row.name ?? call.name) } : {};
       }
+      case "bot_command_invoke": {
+        // The sentence names the account the reply would post as. That is read
+        // from the bot snapshot the desk already has: a failed read leaves it
+        // out, and the sentence then says the bot posts as its own account.
+        const account = postingAccount(await desk.bot(), call.platform);
+        return account ? { postingAccount: account } : {};
+      }
       case "hook_test":
       case "hook_delete": {
         const prepared = await prepareHook(desk, call.id);
@@ -2474,6 +2491,11 @@ async function confirmDetail(desk: McpReadDesk, call: McpCall, allowNewWebhooks 
 async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBefore | null | undefined> {
   try {
     switch (call.tool) {
+      case "bot_command_invoke":
+        // Nothing is read first: the call changes nothing the desk can show
+        // before it. The row still carries the outcome afterwards, so the
+        // before is the explicit null, as a create's is.
+        return null;
       case "redeem_create":
         return null;
       case "redeem_update":
@@ -3337,6 +3359,8 @@ async function prepareBotCall(desk: McpReadDesk, call: McpCall): Promise<BotPrep
  */
 async function resultingState(desk: McpReadDesk, call: McpCall, value: unknown): Promise<McpAuditAfter | null | undefined> {
   switch (call.tool) {
+    case "bot_command_invoke":
+      return botInvokeAudit(value);
     case "redeem_create":
       // The create seam answers with the row the snapshot added, not the snapshot.
       return redactRedeems([value])[0] ?? null;
@@ -3502,6 +3526,73 @@ function botSavedRow(
   return raw === undefined ? null : show(raw);
 }
 
+/**
+ * The account the bot posts as on one platform, read from the bot snapshot
+ * the desk already fetches. A platform's own card says which account is
+ * posting and whether that is the channel's account; Kick has only the
+ * channel's. null when the desk could not say.
+ */
+function postingAccount(snapshot: unknown, platform: string): { login: string; channel: boolean } | null {
+  const sections = jsonObject(snapshot)?.platforms;
+  if (!Array.isArray(sections)) return null;
+  const section = sections.map(jsonObject).find((row) => row?.id === platform);
+  if (!section) return null;
+  const login = typeof section.account === "string" ? scrubPublicText(section.account, 80) : "";
+  if (!login) return null;
+  return { login, channel: platform === "kick" || section.accountMode === "channel" };
+}
+
+/**
+ * The bot's answer, checked before it is read. A desk that answers with
+ * something else is reported as a bot that did not say, never as an outcome.
+ */
+function botInvokeAnswer(value: unknown): BotInvokeResult {
+  if (!isBotInvokeResult(value)) throw new Error("The bot did not say what became of the command.");
+  return value;
+}
+
+/** The plain sentence for a bot that could not take the line at all. No command was tried, so there is no outcome. */
+function botInvokeRefusalMessage(reason: BotInvokeRefusal): string {
+  switch (reason) {
+    case "bot-stopped":
+      return "The bot is stopped.";
+    case "platform-off":
+      return "That platform is turned off.";
+    case "no-account":
+      return "The bot has no account to post as on that platform.";
+    default:
+      return "The bot cannot post in chat on that platform right now.";
+  }
+}
+
+/** The outcome as the audit keeps it: the engine's classification and its details. The reply text stays out of the audit. */
+function botInvokeAudit(value: unknown): McpBotInvokeAudit | null {
+  const result = botInvokeAnswer(value);
+  if (!result.ok) return null;
+  const outcome = result.outcome;
+  const row: McpBotInvokeAudit = { outcome: outcome.outcome, platform: scrubPublicText(outcome.platform, 40), command: scrubPublicText(outcome.command, 80) };
+  if (outcome.kind) row.kind = outcome.kind;
+  if (outcome.remainingSec !== undefined) row.remainingSec = Math.max(0, Math.floor(outcome.remainingSec));
+  if (outcome.cooldown) row.cooldown = outcome.cooldown;
+  if (outcome.needs) row.needs = outcome.needs;
+  if (outcome.reason) row.reason = outcome.reason;
+  if (outcome.filter) row.filter = outcome.filter;
+  return row;
+}
+
+/** The outcome as the caller sees it. Each line the bot posted is scrubbed and capped like any other public text. */
+function botInvokePublic(outcome: BotInvokeOutcome): Record<string, unknown> {
+  const row: Record<string, unknown> = { outcome: outcome.outcome, platform: scrubPublicText(outcome.platform, 40), command: scrubPublicText(outcome.command, 80) };
+  if (outcome.kind) row.kind = outcome.kind;
+  if (outcome.sent) row.sent = outcome.sent.map((line) => scrubPublicText(line, 450)).slice(0, 20);
+  if (outcome.remainingSec !== undefined) row.remainingSec = Math.max(0, Math.floor(outcome.remainingSec));
+  if (outcome.cooldown) row.cooldown = outcome.cooldown;
+  if (outcome.needs) row.needs = outcome.needs;
+  if (outcome.reason) row.reason = outcome.reason;
+  if (outcome.filter) row.filter = outcome.filter;
+  return row;
+}
+
 async function dispatch(
   desk: McpReadDesk,
   call: McpCall,
@@ -3662,6 +3753,24 @@ async function dispatch(
       const fresh = await prepareHook(desk, call.id);
       if (!fresh.ok) throw new Error(fresh.message);
       return must(desk.deleteHook, "The bot is not running.")(call.id);
+    }
+    case "bot_command_invoke": {
+      // The tag the bot logs this attempt under is the authenticated token's
+      // own label, read here at dispatch. No call argument can supply it.
+      const answer = await must(desk.invokeBotCommand, "The bot is not running.")({
+        platform: call.platform,
+        command: call.command,
+        args: call.args ?? "",
+        by: scrubPublicText(requestContext.getStore()?.token.label ?? "", 80),
+      });
+      const result = botInvokeAnswer(answer);
+      if (!result.ok) throw new Error(botInvokeRefusalMessage(result.reason));
+      // An engine error is the one outcome reported as an error. Its audit
+      // record is the ordinary failure: the error text, and no after.
+      if (result.outcome.outcome === "engine-error") {
+        throw new Error(`engine-error: ${result.outcome.detail || "The bot could not run the command."}`);
+      }
+      return result;
     }
     case "sound_timers_save": {
       // Re-read the saved state and the media universe at dispatch: a file may
@@ -3910,6 +4019,10 @@ async function dispatch(
 }
 
 function publicResult(call: McpCall, value: unknown): unknown {
+  if (call.tool === "bot_command_invoke") {
+    const result = botInvokeAnswer(value);
+    return botInvokePublic(result.ok ? result.outcome : { outcome: "engine-error", platform: call.platform, command: call.command });
+  }
   if (call.tool === "chat_send") {
     const results = Array.isArray(jsonObject(value)?.results) ? jsonObject(value)?.results as unknown[] : [];
     return {

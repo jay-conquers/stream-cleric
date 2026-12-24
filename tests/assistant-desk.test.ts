@@ -53,6 +53,7 @@ function harness(patch: Partial<AssistantDeskDeps> = {}) {
     saveTimer: async (input) => input,
     deleteHook: async () => undefined,
     testHook: async () => ({ ok: true, status: 200, ms: 1, detail: "ok" }),
+    invokeBotCommand: async () => null,
     polls: () => ({ announce: true, announceNote: "", showGraph: true, graphStyle: "horizontal", active: null, history: [] }),
     pollsStart: async (draft) => draft,
     pollsEnd: async () => ({ ok: true }),
@@ -434,6 +435,15 @@ describe("assistant desk", () => {
     expect(saveTimer).toHaveBeenCalledWith({ name: "Soon" });
     expect(deleteHook).toHaveBeenCalledWith("hook-1");
     expect(testHook).toHaveBeenCalledWith("hook-1");
+  });
+
+  it("forwards a bot command invocation through the desk with the label the server signed it with", async () => {
+    const invokeBotCommand = vi.fn(async (input: { platform: string; command: string; args: string; by: string }) => ({ ok: true, outcome: { outcome: "fired", platform: input.platform, command: input.command } }));
+    const desk = harness({ invokeBotCommand });
+    const input = { platform: "twitch", command: "hello", args: "there", by: "Cursor" };
+    expect(await desk.invokeBotCommand!(input)).toMatchObject({ ok: true, outcome: { outcome: "fired" } });
+    expect(invokeBotCommand).toHaveBeenCalledWith(input);
+    expect(invokeBotCommand).toHaveBeenCalledTimes(1);
   });
 
   it("forwards the overlay layout, scene, and widget entries through the desk, and answers a failed registry check with no updates", async () => {

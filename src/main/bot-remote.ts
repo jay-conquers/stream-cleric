@@ -1,4 +1,5 @@
 import type { ActionSayPlatform, ActionSayResult } from "../shared/action-say.ts";
+import { isBotInvokeResult, type BotInvokeInput, type BotInvokeResult } from "../shared/bot-invoke.ts";
 import type { BotSnapshot } from "../shared/bot-snapshot.ts";
 import { readCappedResponse } from "../shared/capped-response.ts";
 
@@ -118,6 +119,13 @@ export class RemoteBot {
   async postActionChat(text: string, platforms: readonly ActionSayPlatform[]): Promise<ActionSayResult> {
     const json: unknown = await this.request("POST", "/api/action-say", { text, platforms: [...platforms] });
     if (!isActionSayResult(json)) throw new Error("The bot did not say whether the line posted.");
+    return json;
+  }
+
+  /** Run one bot command through the linked bot (#580). The answer is shape-checked before the desk reads it. */
+  async invokeCommand(input: BotInvokeInput): Promise<BotInvokeResult> {
+    const json: unknown = await this.request("POST", "/api/command-invoke", input);
+    if (!isBotInvokeResult(json)) throw new Error("The bot did not say what became of the command.");
     return json;
   }
 

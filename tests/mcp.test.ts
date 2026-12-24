@@ -318,29 +318,31 @@ describe("mcp category flags", () => {
       "unban decisions",
       "toggle Shield",
       // #539 folded the two action verbs into one slash pair; both powers are still named.
-      "run/toggle actions",
+      // P3-3 folded run/toggle into the save list the same way, so every verb
+      // still names actions, commands, timers (sound timers too), hooks, and redeems.
       "webhooks",
       "opt-in",
-      "create/edit",
-      "delete/toggle",
-      "actions",
+      "run/toggle/create/edit/delete actions",
       "commands",
-      "sounds",
+      "timers",
       "hooks",
       "redeems",
       "edit/test alerts",
       "test redeems/hooks/clips",
+      // The stream edit and the settings, profile, blocklist, and volume edits share one verb.
       "edit stream",
+      "settings/Ask profiles/blocklist/volumes",
       "poll controls",
-      "change settings",
       "Ask profiles",
       "blocklist",
       "volumes",
       "clear memory",
-      "answer Ask aloud",
+      "answer Ask",
       "start/stop/retry/discard/review/approve/reject/render/export",
       "save/draft/submit/revise picks/titles",
       "make/choose thumbnails",
+      // P3-3 (#580): a bot command can be run with any argument that passes the planner's screens.
+      "run bot commands with any argument",
       "no confirmation",
     ];
     for (const phrase of named) expect(MCP_ACT_WARNING, phrase).toContain(phrase);
@@ -351,13 +353,13 @@ describe("mcp category flags", () => {
     expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant with the channel.")).toBe(true);
   });
 
-  it("keeps the P3-2 catalog counts: 36 reads, 8 local, 28 live, and 46 guarded", () => {
+  it("keeps the P3-3 catalog counts: 36 reads, 8 local, 29 live, and 46 guarded", () => {
     expect(READ_TOOL_NAMES).toHaveLength(36);
     expect(LOCAL_TOOL_NAMES).toHaveLength(8);
-    expect(LIVE_TOOL_NAMES).toHaveLength(28);
+    expect(LIVE_TOOL_NAMES).toHaveLength(29);
     expect(GUARDED_TOOL_NAMES).toHaveLength(46);
-    // 118 across the four classes, plus the two Ask-session tools.
-    expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(118);
+    // 119 across the four classes, plus the two Ask-session tools.
+    expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(119);
   });
 
   it.each(CATEGORY_KEYS)("turns all nine opt-outs on when Act without asking goes on with the %s opt-out already on", (key) => {

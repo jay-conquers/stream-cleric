@@ -2,6 +2,7 @@ import { api } from "../api";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { BotSnapshot } from "../../shared/api";
 import type { ShoutoutSettings } from "../../shared/bot-model";
+import { SYNTHETIC_TAG_PREFIX } from "../../shared/bot-invoke";
 import { defaultShoutoutClips, type ClipChoice, type ClipPlayerPreference, type ShoutoutClipSettings } from "../../shared/shoutout-play";
 import { CheckRow } from "./CheckRow";
 import { OverlayJump, type OverlayFocus } from "./OverlayJump";
@@ -549,6 +550,7 @@ export function BotLibrary(props: {
           {state.log.slice().reverse().map((entry, index) => (
             <li key={`${entry.t}-${index}`}>
               <strong>{entry.action}</strong> <em>{entry.user}</em>
+              {entry.by.startsWith(SYNTHETIC_TAG_PREFIX) ? <span> via assistant {entry.by.slice(SYNTHETIC_TAG_PREFIX.length) || "unknown"}</span> : null}
               <p>{entry.text}</p>
             </li>
           ))}

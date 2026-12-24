@@ -73,6 +73,7 @@ function harness(patch: Partial<AccountDeskDeps> = {}) {
     saveHook: vi.fn(async () => undefined),
     deleteHook: vi.fn(async () => undefined),
     testHook: vi.fn(async () => ({ ok: true, status: 204, ms: 3, detail: "" })),
+    invokeCommand: vi.fn(async (input: { platform: string; command: string }) => ({ ok: true, outcome: { outcome: "fired", platform: input.platform, command: input.command } })),
     importSe: vi.fn(async () => undefined),
     importJson: vi.fn(async () => undefined),
     addImported: vi.fn(async () => ({ commandsAdded: 1, timersAdded: 0, skipped: [] })),
@@ -390,7 +391,25 @@ describe("kick card and bot desk", () => {
     await box.service.botSaveCommand({ id: "hi" });
     expect(box.botService.saveCommand).toHaveBeenCalledWith({ id: "hi" });
     await expect(box.service.botOps().addImported({ commands: [] })).resolves.toMatchObject({ commandsAdded: 1 });
+    // A command invocation reaches the embedded bot's engine.
+    const input = { platform: "twitch", command: "hello", args: "there", by: "Cursor" };
+    expect(await box.service.botInvokeCommand(input)).toMatchObject({ ok: true, outcome: { outcome: "fired", command: "hello" } });
+    expect(box.botService.invokeCommand).toHaveBeenCalledWith(input);
     await box.service.syncPlatforms();
     expect(box.botService.setEnabledPlatforms).toHaveBeenCalledWith(["twitch"]);
+  });
+
+  it("sends a command invocation to the linked server's own route", async () => {
+    const box = harness();
+    const calls: { url: string; method: string; body: string }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
+      calls.push({ url: String(input), method: init?.method ?? "", body: String(init?.body ?? "") });
+      return new Response(JSON.stringify({ ok: false, reason: "platform-off" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+    await box.service.saveBotLink({ mode: "server", serverUrl: "https://bot.example", adminToken: "0123456789abcdef" });
+    calls.length = 0;
+    expect(await box.service.botInvokeCommand({ platform: "kick", command: "hello", args: "", by: "Cursor" })).toEqual({ ok: false, reason: "platform-off" });
+    expect(calls).toEqual([{ url: "https://bot.example/api/command-invoke", method: "POST", body: JSON.stringify({ platform: "kick", command: "hello", args: "", by: "Cursor" }) }]);
+    expect(box.botService.invokeCommand).not.toHaveBeenCalled();
   });
 });

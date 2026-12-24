@@ -1,5 +1,6 @@
 import { keywordHits } from "./keywords.ts";
 import { handleQuote } from "./quotes.ts";
+import type { BotInvokeFilter } from "../../../src/shared/bot-invoke.ts";
 import { targetsPlatform, type PlatformTarget } from "../../../src/shared/platform/target.ts";
 import { expandTemplate } from "./template.ts";
 import { parseShoutoutCommand, shoutoutGate } from "../../../src/shared/shoutout-play.ts";
@@ -14,6 +15,7 @@ import {
   type ChatLine,
   type FilterAction,
   type TimerPhase,
+  type UserLevel,
 } from "./config.ts";
 
 export { levelAllows };
@@ -76,11 +78,100 @@ export function emptyMemory(): RuntimeMemory {
   return { globalCooldown: new Map(), userCooldown: new Map(), permits: new Map() };
 }
 
+/**
+ * What became of one line, said by the engine at the point where it knows.
+ * A caller that asks for it (`DecideExtra.report`) reads this one answer and
+ * never works the outcome out for itself.
+ */
+export interface CommandReport {
+  outcome: "fired" | "on-cooldown" | "permission-refused" | "filter-refused" | "unknown-command" | "disabled-command";
+  /** The name that ran or was asked for, folded the way the engine folds names. */
+  command: string;
+  /** Which kind of command this is about. Left out when nothing ran and nothing was refused. */
+  kind?: "custom" | "built-in";
+  /** For on-cooldown: the time left, and which cooldown still blocks. */
+  remainingMs?: number;
+  bucket?: "global" | "user";
+  /** For a saved command refused on its level: the level it needs. */
+  needs?: UserLevel;
+  /** For a line a chat filter would have caught: which filter. */
+  filter?: BotInvokeFilter;
+}
+
+export type CommandReporter = (report: CommandReport) => void;
+
 export interface DecideExtra {
   chatters?: readonly string[];
   rng?: () => number;
   /** Re-run after Twitch says this viewer does not follow, so a custom !so can still match. */
   skipShoutout?: boolean;
+  /**
+   * `synthetic` marks the line the command-invoke door builds (#580). It is
+   * the one exception to the echo guard below: that line carries the posting
+   * account's own id, which the chat path drops. It also keeps a built-in's
+   * refusal text out of chat. Only that door sets it; a chat line never has it.
+   */
+  origin?: "synthetic";
+  /**
+   * `check-only-refuse`: run the chat filters, and when one would catch the
+   * line, refuse it. Nothing is deleted, timed out, or banned, and no filter
+   * row is written. Without it a catch punishes the sender, as it does for a
+   * chat line.
+   */
+  filters?: "check-only-refuse";
+  /** Hands back what became of the line. The chat path passes none, so chat behavior does not change. */
+  report?: CommandReporter;
+}
+
+/** What a built-in does, which decides whether the command-invoke door may run it. */
+export type BuiltInEligibility = "output-only" | "side-effect" | "moderation-path";
+
+/**
+ * The engine's built-ins as the command-invoke door sees them (#580): six
+ * groups, twelve names. A name is what `splitCommand` returns, which is what
+ * `builtInCommand` compares. `moderation-path` names are refused before the
+ * door calls the engine, whatever level the sender would have.
+ *
+ * The classification test reads the names out of `builtInCommand` and compares
+ * them with this table, so a built-in added without an entry fails the test.
+ */
+export const BUILT_IN_GROUPS: Readonly<Record<string, { eligibility: BuiltInEligibility; names: readonly string[] }>> = {
+  permit: { eligibility: "moderation-path", names: ["permit"] },
+  moderation: { eligibility: "moderation-path", names: ["timeout", "ban", "unban"] },
+  commands: { eligibility: "output-only", names: ["commands", "cmds"] },
+  age: { eligibility: "output-only", names: ["followage", "howlong", "accountage"] },
+  shoutout: { eligibility: "side-effect", names: ["so", "shoutout"] },
+  quote: { eligibility: "side-effect", names: ["quote"] },
+};
+
+/** One entry per built-in name: what running it does. */
+export const BUILT_IN_ELIGIBILITY: Readonly<Record<string, BuiltInEligibility>> = Object.fromEntries(
+  Object.values(BUILT_IN_GROUPS).flatMap((group) => group.names.map((name) => [name, group.eligibility] as const)),
+);
+
+/**
+ * What a command name does when it is a built-in, or null when it is not one.
+ * The table is read by its own keys, so a saved command called `constructor`
+ * or `toString` is not mistaken for a built-in.
+ */
+export function builtInEligibility(name: string): BuiltInEligibility | null {
+  return Object.hasOwn(BUILT_IN_ELIGIBILITY, name) ? BUILT_IN_ELIGIBILITY[name] : null;
+}
+
+/** The built-in names that are aliases, and the name each answers as. */
+const BUILT_IN_ALIASES: Readonly<Record<string, string>> = { cmds: "commands", howlong: "followage", shoutout: "so" };
+
+/** The name a built-in is known by when it ran: an alias is reported by the name it answers as. */
+export function builtInCanonical(name: string): string {
+  return BUILT_IN_ALIASES[name] ?? name;
+}
+
+/**
+ * The engine's own decision points that stop a line without running
+ * anything. Each is followed by a return, so one call reports at most once.
+ */
+function reportStop(extra: DecideExtra, report: CommandReport): void {
+  extra.report?.(report);
 }
 
 export function decideChat(
@@ -94,24 +185,64 @@ export function decideChat(
   extra: DecideExtra = {},
 ): BotDecision {
   const none = emptyDecision(line);
-  if (!line.userId || line.userId === botUserId) return { ...none, chatLine: false };
+  // The bot does not answer its own lines. The command-invoke door is the one
+  // exception: its line is built to carry the posting account's own id.
+  if (!line.userId || (line.userId === botUserId && extra.origin !== "synthetic")) return { ...none, chatLine: false };
   // A denied shoutout is a log entry only. The line still runs the rest of the
   // decision flow as it did before, so the entry is carried here and attached
   // to whatever answer this line gets.
-  const denied: { log: BotDecision["log"] } = { log: null };
-  const builtIn = builtInCommand(file, memory, line, now, platform, extra.rng, extra.skipShoutout === true, denied);
-  if (builtIn) return builtIn;
+  const denied: { log: BotDecision["log"]; refused: CommandReport | null } = { log: null, refused: null };
+  const parsed = splitCommand(line.text);
+  const asked = parsed?.name ?? "";
+  const builtIn = builtInCommand(file, memory, line, now, platform, extra.rng, extra.skipShoutout === true, denied, extra);
+  if (builtIn) {
+    // A built-in that stopped the line on permission already said so; one that
+    // answered is the command that ran.
+    if (!denied.refused) extra.report?.({ outcome: "fired", command: builtInCanonical(asked), kind: "built-in" });
+    return builtIn;
+  }
   const withGate = (decision: BotDecision): BotDecision => (denied.log && !decision.log ? { ...decision, log: denied.log } : decision);
   const filter = targetsPlatform(file.filters.platforms, platform) ? applyFilters(file, memory, line, now) : null;
-  if (filter) return filter;
+  if (filter) {
+    if (extra.filters === "check-only-refuse") {
+      // A filter would have punished the sender. On this path the line is only
+      // refused: the punishment decision is dropped here, before any caller
+      // could act on it, and nothing is said or logged.
+      reportStop(extra, { outcome: "filter-refused", command: asked, filter: caughtBy(filter) });
+      return { ...none, chatLine: false };
+    }
+    return filter;
+  }
   const command = matchCommand(file, line.text, platform) ?? matchKeyword(file, line.text, platform);
-  if (!command || !command.enabled) return withGate({ ...none, chatLine: true });
+  if (!command || !command.enabled) {
+    // Why the line stopped, in the order the engine tried things. A built-in
+    // that refused on permission comes first: the line only went on to saved
+    // commands because of that refusal. A retry with `skipShoutout` exists only
+    // because the shoutout was refused on the follow gate.
+    if (denied.refused) reportStop(extra, denied.refused);
+    else if (extra.skipShoutout) reportStop(extra, { outcome: "permission-refused", command: "so", kind: "built-in" });
+    else if (command) reportStop(extra, { outcome: "disabled-command", command: command.name, kind: "custom" });
+    else reportStop(extra, { outcome: "unknown-command", command: asked });
+    return withGate({ ...none, chatLine: true });
+  }
   if (!levelAllows(command.level, line.roles)) {
+    reportStop(extra, { outcome: "permission-refused", command: command.name, kind: "custom", needs: command.level });
     return withGate({ ...none, chatLine: true, log: { action: "ignored", user: line.login, text: `!${command.name} needs ${command.level}`, by: "bot" } });
   }
   const globalKey = `${platform}:${command.id}`;
   const userKey = `${platform}:${command.id}:${line.userId}`;
-  if ((memory.globalCooldown.get(globalKey) ?? 0) > now || (memory.userCooldown.get(userKey) ?? 0) > now) {
+  const globalLeft = (memory.globalCooldown.get(globalKey) ?? 0) - now;
+  const userLeft = (memory.userCooldown.get(userKey) ?? 0) - now;
+  if (globalLeft > 0 || userLeft > 0) {
+    // The cooldown with the longer time left is the one reported. On a tie, the global one.
+    const userLonger = userLeft > globalLeft;
+    reportStop(extra, {
+      outcome: "on-cooldown",
+      command: command.name,
+      kind: "custom",
+      remainingMs: Math.max(globalLeft, userLeft),
+      bucket: userLonger ? "user" : "global",
+    });
     return withGate({ ...none, chatLine: true });
   }
   if (command.cooldownSec > 0) memory.globalCooldown.set(globalKey, now + command.cooldownSec * 1000);
@@ -128,6 +259,7 @@ export function decideChat(
     rng: extra.rng,
   });
   const viaKeyword = !splitCommand(line.text);
+  extra.report?.({ outcome: "fired", command: command.name, kind: "custom" });
   return withGate({
     ...none,
     say: said ? [said.slice(0, 450)] : [],
@@ -137,6 +269,12 @@ export function decideChat(
   });
 }
 
+/** Which chat filter caught a line, from the punishment decision the engine built for it. */
+function caughtBy(punish: BotDecision): BotInvokeFilter {
+  const why = punish.log?.text ?? "";
+  return why.startsWith("blacklist") ? "blacklist" : why === "caps" || why === "symbols" ? why : "link";
+}
+
 export function dueTimers(file: BotFile, now: number, live: boolean | null = null): BotTimer[] {
   return file.timers.filter((timer) => {
     const phase = activePhase(timer, live);
@@ -144,12 +282,34 @@ export function dueTimers(file: BotFile, now: number, live: boolean | null = nul
   });
 }
 
-function builtInCommand(file: BotFile, memory: RuntimeMemory, line: ChatLine, now: number, platform: string, rng?: () => number, skipShoutout = false, denied?: { log: BotDecision["log"] }): BotDecision | null {
+/**
+ * A built-in refused the line on permission. It says nothing: a caller that
+ * asked to be told gets the refusal, and the line stops here. The marker also
+ * keeps the caller from reporting the stop as a command that ran.
+ */
+function builtInRefused(extra: DecideExtra, denied: { refused: CommandReport | null } | undefined, command: string, none: BotDecision): BotDecision {
+  const report: CommandReport = { outcome: "permission-refused", command, kind: "built-in" };
+  if (denied) denied.refused = report;
+  extra.report?.(report);
+  return { ...none, chatLine: true };
+}
+
+function builtInCommand(
+  file: BotFile,
+  memory: RuntimeMemory,
+  line: ChatLine,
+  now: number,
+  platform: string,
+  rng?: () => number,
+  skipShoutout = false,
+  denied?: { log: BotDecision["log"]; refused: CommandReport | null },
+  extra: DecideExtra = {},
+): BotDecision | null {
   const parsed = splitCommand(line.text);
   if (!parsed) return null;
   const none = emptyDecision(line);
   if (parsed.name === "permit") {
-    if (!levelAllows("mod", line.roles)) return { ...none, chatLine: true };
+    if (!levelAllows("mod", line.roles)) return builtInRefused(extra, denied, "permit", none);
     const target = commandName(parsed.args.split(/\s+/)[0] ?? "");
     if (!target) return { ...none, say: ["Usage: !permit username"], chatLine: true };
     const seconds = clampInt(Number(parsed.args.split(/\s+/)[1]), 5, 3600, file.filters.permitSec);
@@ -157,7 +317,7 @@ function builtInCommand(file: BotFile, memory: RuntimeMemory, line: ChatLine, no
     return { ...none, say: [`${target} can post a link for ${seconds}s.`], permitLogin: target, permitSec: seconds, chatLine: true, log: { action: "permit", user: target, text: `${seconds}s`, by: line.login } };
   }
   if (parsed.name === "timeout" || parsed.name === "ban" || parsed.name === "unban") {
-    if (!levelAllows("mod", line.roles)) return { ...none, chatLine: true };
+    if (!levelAllows("mod", line.roles)) return builtInRefused(extra, denied, parsed.name, none);
     const [who, rawSeconds, ...reason] = parsed.args.split(/\s+/);
     const target = commandName(who ?? "");
     if (!target) return { ...none, say: [`Usage: !${parsed.name} username`], chatLine: true };
@@ -186,8 +346,11 @@ function builtInCommand(file: BotFile, memory: RuntimeMemory, line: ChatLine, no
     const target = parseShoutoutCommand(line.text, line.replyLogin ?? "");
     if (gate === "deny") {
       // A denied shoutout says nothing and looks nothing up. It leaves a log
-      // entry naming the audience setting and the roles the asker had.
+      // entry naming the audience setting and the roles the asker had. The
+      // refusal is remembered too, so a line that then finds nothing else to
+      // run is reported as this refusal and not as an unknown command.
       if (denied) {
+        denied.refused = { outcome: "permission-refused", command: "so", kind: "built-in" };
         denied.log = {
           action: "shoutout",
           user: target.kind === "play" ? target.login : "",
@@ -209,6 +372,10 @@ function builtInCommand(file: BotFile, memory: RuntimeMemory, line: ChatLine, no
   }
   if (parsed.name === "quote") {
     const result = handleQuote(file.quotes ?? [], parsed.args, line.login, levelAllows("mod", line.roles), now, rng);
+    // From chat, a refused quote change is answered in chat and logged, as it
+    // always was. The command-invoke door asks for the refusal instead: no
+    // line, no quote row, and the line stops here.
+    if (result.refused && extra.origin === "synthetic") return builtInRefused(extra, denied, "quote", none);
     return {
       ...none,
       say: result.say ? [result.say.slice(0, 450)] : [],
@@ -217,6 +384,31 @@ function builtInCommand(file: BotFile, memory: RuntimeMemory, line: ChatLine, no
       log: { action: "quote", user: line.login, text: parsed.args.slice(0, 80), by: "bot" },
     };
   }
+  return null;
+}
+
+/** True when a decision acts on a viewer or a message: a delete, a timeout, a ban, or an unban. Anything else changes nothing. */
+export function moderates(decision: BotDecision): boolean {
+  return decision.deleteMessage || decision.ban || decision.unban || decision.timeoutSec !== null;
+}
+
+/**
+ * Whether a decision does something only a moderator's line may do (#580).
+ * The command-invoke door builds its line with no roles, so a decision that
+ * moderates, grants a link permit, or changes the quotes means permission was
+ * gained somewhere it must not be. The door acts on none of such a decision.
+ *
+ * A link permit is the one effect the engine applies while it decides, so a
+ * caught permit is taken back here, in the same synchronous stretch the
+ * decision was read in: no other line can use it in between.
+ */
+export function elevationLeak(decision: BotDecision, memory: RuntimeMemory): string | null {
+  if (moderates(decision)) return "the decision acts on a viewer or a message";
+  if (decision.permitLogin) {
+    memory.permits.delete(decision.permitLogin);
+    return "the decision grants a link permit";
+  }
+  if (decision.quotes) return "the decision changes the quotes";
   return null;
 }
 
@@ -305,7 +497,8 @@ function audienceGroups(audience: ShoutoutAudience): string {
   return groups.length > 0 ? groups.join(", ") : "nobody";
 }
 
-function emptyDecision(line: ChatLine): BotDecision {
+/** The decision a line starts as, before anything is matched: it says and changes nothing. */
+export function emptyDecision(line: ChatLine): BotDecision {
   return {
     say: [],
     deleteMessage: false,

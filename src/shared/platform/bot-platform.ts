@@ -45,7 +45,12 @@ export interface BotPlatform extends ChatPlatform {
   factsFor(userId: string): Promise<PlatformFacts>;
   /** Last facts, without another network call. Thank-you lines use the Twitch copy. */
   currentFacts(): PlatformFacts;
-  builtinLookup(kind: "followage" | "accountage" | "shoutout", login: string, speakerName: string): Promise<string>;
+  /**
+   * Answer a built-in's lookup. `by` is the author for the row a failed Helix
+   * shoutout leaves; a chat line leaves it as the bot, and a synthetic
+   * invocation signs it with its own tag.
+   */
+  builtinLookup(kind: "followage" | "accountage" | "shoutout", login: string, speakerName: string, by?: string): Promise<string>;
   /** Whether this viewer follows the channel. Only Twitch implements it. */
   speakerFollows?(userId: string): Promise<"yes" | "no" | "scope" | "unknown">;
   hookSubject(): HookSubject;
