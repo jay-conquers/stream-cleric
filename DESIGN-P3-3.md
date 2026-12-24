@@ -1,24 +1,44 @@
 # DESIGN P3-3 — `bot_command_invoke` (#580)
 
-Status: **Stage A — grounding + design note. No production code was changed.**
-Awaiting the Ember design review, then Jay's answers to §7, then Stage B.
+Status: **Stage B built.** The engine entry, the seven outcomes, the desk seam,
+and the MCP tool ship on branch `feat/580-bot-command-invoke`. The build as
+shipped, every amendment's discharge, and the gate results are in
+`RUN-REPORT-P3-3B.md`. This note was written at Stage A and is kept as the
+grounding; where the build differs from the text below, the list here wins.
 
-- Branch `feat/580-bot-command-invoke`, cut from main at `5c0d1fd` (the merge of PR #588).
-- Written by GLM 5.4 (ollama-cloud/glm-5.4) via OpenCode, 2026-12-24.
-- The governing text is the seven rulings in `BRIEF-P3-3.md` (Jay, Dec 23, 2026).
-  The handoff log calls this tool "D9"; the plan's Decision 9 text is not in
-  this checkout, so the brief is what this note is written against.
+- Branch `feat/580-bot-command-invoke`, cut from main at `5c0d1fd` (the merge
+  of PR #588) and refreshed onto `0612463` for Stage B.
+- Written by GLM 5.4 (ollama-cloud/glm-5.4) via OpenCode, 2026-12-24. Stage B by
+  the same model, 2026-12-24.
+- The governing text is the seven rulings in `BRIEF-P3-3.md` (Jay, Dec 23, 2026),
+  as amended by the Ember design review (A1–A6, binding) and Jay's answers to
+  §7 Q1 and Q2 (Dec 24, 2026).
 - Every claim below cites the file and function it was grounded in. Line
-  numbers are for `5c0d1fd`. Code blocks are sketches of the proposed shape,
-  not shipped code.
+  numbers are for `5c0d1fd` and have moved. Code blocks are sketches of the
+  proposed shape, not shipped code.
 - The behaviors in §2.4 (the three identical decisions), the filter row of
   §3.3, the role check in §4.2, and the `{touser}` fallback in §2.5 were
   confirmed by calling the engine directly in a scratch test. That test was
   removed and is not part of this change.
 
-**Read §7 first.** Two questions in it (Q1, Q2) are not answered by the
-rulings, and Stage B cannot build the identity or filter behaviour until Jay
-answers them. They are named there and deliberately not decided here.
+**Stage B revision.** What the build changed against this note:
+
+| Item | As built |
+|---|---|
+| §7 Q1 | Answered **(a)**. "The bot account" is the account the bot engine is set to post as. Invoke runs on every platform, Kick and channel mode included; roles stay empty there; the confirm sentence names that account. |
+| §7 Q2 | Answered **(b)**. The bot's chat filters apply to the synthetic line in check-only mode (`DecideExtra.filters = "check-only-refuse"`). A caught line is refused as a seventh outcome, `filter-refused`, and nothing is ever punished. |
+| Built-in counts (§0, §3.1) | **6 groups, 12 names**, not 7/13: permit; timeout/ban/unban; commands/cmds; followage/howlong/accountage; so/shoutout; quote. |
+| Reporter (§4.7) | Full and terminal, not refusal-only. It reports a fired command with the name that ran and its kind, custom or built-in, so an empty reply still reports fired and a shadow fallthrough reports the kind that ran. |
+| Collisions (§4.7) | A built-in that refused on permission outranks a saved command of the same name that is off, at the audience gate and on the follower-gate retry alike. |
+| Follow check that cannot answer (§4.8) | The notice a chatter sees is not posted. The outcome is `engine-error` with its reason. |
+| Refusals with a line (§7 Q3) | On the synthetic door a built-in's refusal text is not posted and its row is not written. The outcome is `permission-refused`. `QuoteResult.refused` is a marker; no reply text is matched. From chat the text still posts. |
+| Excluded built-ins (§7 Q4) | `permission-refused` with `reason: "excluded-moderation"` in the result and the audit. |
+| Audit (§5.4) | Corrected below: `before` is the explicit `null`, `sent` is in the result only, and `engine-error` is an error record with no `after`. |
+| Bot log (§4.9) | Every row the attempt writes is signed with the tag, the ones in the follow gate, the lookup, and the send included. The Bot activity list shows the label. |
+| Planner (§5.2) | Control characters are refused, not stripped. The address and path screen is the full one a saved reply gets. An empty command is incomplete. A folded name is refused at the planner; the bot's check is the second line. |
+| Confirm sentence (§5.3) | Conditional and neutral, and it names the account the reply would post as. |
+| Desk seam (§4.11) | The bot answers `{ ok: true, outcome }` or `{ ok: false, reason }`, with the posting path's own reasons, so a stopped bot or a platform that is off is said in the tool error. |
+| Remote timeout | Kept at 15 s, as for `chat_send`. A timeout after the bot fired can invite a second fire, and a built-in has no cooldown to absorb it. |
 
 ---
 
@@ -26,14 +46,14 @@ answers them. They are named there and deliberately not decided here.
 
 | Item | Finding |
 |---|---|
-| Built-ins shipped | 7 built-ins, matched by 13 command names (`packages/bot/src/engine.ts:147–221`, `builtInCommand`) |
-| Classification | output-only 2 built-ins (5 names) · side-effect 2 built-ins (3 names) · moderation-path 2 built-ins (4 names, excluded). See §3. |
-| Unclassifiable | None. One call is a judgment the review should confirm: `!permit` (§3.2). |
+| Built-ins shipped | 6 built-in groups, matched by 12 command names (`packages/bot/src/engine.ts`, `builtInCommand`). Corrected at Stage B: the Stage A count of 7/13 was a miscount (review A1). |
+| Classification | output-only 2 groups (5 names) · side-effect 2 groups (3 names) · moderation-path 2 groups (4 names, excluded). See §3. |
+| Unclassifiable | None. `!permit` is moderation-path, excluded; the review endorsed the call. |
 | Permission primitive to reuse | `levelAllows` (`packages/bot/src/values.ts:32–38`), called by `decideChat` at `engine.ts:109`, `:152`, `:160`, `:174`, `:211`, `:224`; plus `shoutoutGate` (`src/shared/shoutout-play.ts:127–135`) at `engine.ts:185` |
 | Cooldown path to reuse | The inline block in `decideChat`, `engine.ts:112–118`, on `RuntimeMemory` (`engine.ts:69–77`) |
-| Entry seam | A new `BotService` method in `packages/bot`, reached by the desk exactly as `saveCommand` and `testHook` are (§4.11) |
+| Entry seam | A new `BotService` method in `packages/bot`, reached by the desk exactly as `saveCommand` and `testHook` are (§4.11). Shipped as `invokeCommand`. |
 | Tool class / bucket | live / live (`src/shared/mcp-policy.ts:120–125`, `:910–912`, `:940–944`) |
-| Blockers | §7 Q1 (which account is "the bot account"), Q2 (bot filters and the synthetic line) |
+| Open questions | None. §7 Q1 is answered (a) and Q2 (b) (Jay, Dec 24, 2026); Q3 and Q4 are built on the proposals the review endorsed. |
 
 Three grounding facts drive most of the design:
 
@@ -284,9 +304,10 @@ The engine's built-ins are exactly the names `builtInCommand` compares
 | Link permit | `permit` | `engine.ts:151–158`. Mod only (`:152`). Sets an entry in `memory.permits` that the link filter then honors (`engine.ts:225`). | moderation-path | **No** |
 | Moderation | `timeout`, `ban`, `unban` | `engine.ts:159–172`. Mod only (`:160`). Returns a decision that `execute` turns into a timeout, ban, or unban (`bot-chat.ts:207–239`), through `timeoutUser`, `banUser`, `unbanUser` (`twitch-adapter.ts:261–271`). | moderation-path | **No** |
 
-Counts, by built-in: output-only 2, side-effect 2, moderation-path 2.
+Counts, by group: output-only 2, side-effect 2, moderation-path 2, which is 6 groups.
 By name (the unit the engine matches on, and the unit the enumerating test
-should use): output-only 5, side-effect 3, moderation-path 4, 13 in all.
+uses): output-only 5, side-effect 3, moderation-path 4, which is 12 names.
+The enumerating test pins both numbers (`tests/bot-command-invoke.test.ts`).
 
 A saved command with the same name as a built-in is shadowed by the built-in,
 because the engine tries built-ins first (`engine.ts:102–103`). On a platform
@@ -747,6 +768,24 @@ Ruling 6: the sentence names the command and its argument string.
 - The sentence says that the saved reply will post. The confirmer is
   approving a command and an argument, not the text that will appear, so the
   sentence should not read as if they had seen the text.
+
+**Stage B correction (review A6, M5).** The sentences above were not shipped.
+"Its saved reply will post in chat" is wrong for a built-in, for every
+refusal, and incomplete for `!so`, which can also ask Twitch for its own
+shoutout. The shipped sentence is conditional and neutral, and under the
+answer to Q1 it names the account the reply would post as:
+
+```
+<assistant> wants to run the bot command "!<command>" on <Platform> with the argument "<args>". <identity clause> If the command runs, the bot will post its reply.
+<assistant> wants to run the bot command "!<command>" on <Platform> with no argument. <identity clause> If the command runs, the bot will post its reply.
+```
+
+The identity clause is `The bot would post the reply as the bot account
+"<login>."`, or, where the bot is set to post as the channel, `The bot is set
+to post as your channel account "<login>", so the reply would appear under
+your own name, not a separate bot's.` The account is read from the platform's
+own card on the bot snapshot; when the desk cannot name it, the clause says
+the bot posts as the account it is set to post as.
 - The identity clause is left open on purpose: "as the bot" or a named
   account depends on §7 Q1. `chat_send_self`'s sentence makes its identity
   unmistakable (`mcp-policy.ts:1093–1096`), and this one must do the same for
@@ -769,15 +808,33 @@ uses (`mcp-server.ts:2165`):
 | `session` | The request's audit session id |
 | `confirm` | `allowed`, `skipped`, `denied`, or `timed out` |
 | `summary` | The confirm sentence, as for every write |
-| `result` | `ok` for the five outcomes the engine returns as normal answers; `error` for `engine-error` |
-| `after` | The classified outcome: `{ outcome, platform, command }`, with `remainingSec` and which bucket for `on-cooldown`, and the level needed for `permission-refused` |
+| `result` | `ok` for the six outcomes the engine returns as normal answers; `error` for `engine-error` |
+| `after` | The classified outcome: `{ outcome, platform, command }`, with `kind` for a command that ran, `remainingSec` and `cooldown` for `on-cooldown`, `needs` for a level refusal, `reason: "excluded-moderation"` for an excluded built-in, and `filter` for `filter-refused` |
 
 - Ruling 7 asks for the outcome in the audit, and the record has no field
   for one. `after` is where a write records what it left behind
-  (`McpAuditAfter`, `mcp-tools.ts:733`), so the outcome goes there as one
+  (`McpAuditAfter`, `mcp-tools.ts`), so the outcome goes there as one
   more variant of that type.
-- `before` is not recorded. The call changes nothing the desk can read
-  first, the same as `chat_send`.
+- **`before` is the explicit `null`.** Stage A wrote here that `before` is
+  not recorded, which the audit plumbing cannot produce: `stateFields`
+  drops `after` when `before` is `undefined`, which is what a fire-and-forget
+  tool's default is. So `priorState` has a case for this tool that returns
+  `null`, the `redeem_create` precedent, and the row carries `before: null`
+  beside its `after` (review A4, H2).
+- `resultingState` and `publicResult` each have a case for this tool. The
+  default `publicResult` is `{ ok: true }`, which would have dropped the
+  outcome.
+- `sent` is in the tool result and never in the audit `after`. A bot-config
+  audit record has never carried a body, and a posted line can hold a
+  streamer-saved address or a recent chatter's name. The kept call, the
+  outcome, and the bot-log row are the audit evidence.
+- An `engine-error` is reported through the ordinary failure path, so its
+  record is `result: "error"` with the error text `engine-error: <reason>`
+  and no `after`. A call that threw has no after; no plumbing was added to
+  carry one.
+- A bot that could not take the line at all (stopped, the platform off, no
+  posting account) is an ordinary tool error in the bot's own words, and an
+  error record the same way.
 - A planner refusal (an extra key, a web address in the argument) records no
   arguments and `confirm: none`, like every refused plan (`mcp-server.ts:661–673`).
 - For `engine-error` the desk still returns the outcome (§4.1), so the handler
@@ -837,13 +894,18 @@ What the brief asks for, and what the grounding adds:
 
 ---
 
-## 7. Open questions: not ruled, and not decided here
+## 7. Open questions at Stage A, answered before Stage B
+
+Both questions below are answered (Jay, Dec 24, 2026) and the answers are
+built: **Q1 is (a)**, the account the bot engine is set to post as, on every
+platform; **Q2 is (b)**, the chat filters apply in check-only mode and a
+caught line is refused as the seventh outcome `filter-refused`. They are kept
+here as the record of what was open and why. Q3 and Q4 were built on the
+proposals below, which the review endorsed.
 
 The brief says a semantic question the rulings do not cover is a
-hold-and-ask. These are the ones the grounding found. Q1 and Q2 block Stage B
-on their points. Q3 and Q4 are smaller and have a proposal each that Stage B
-can follow unless the review says otherwise; they are listed because the
-rulings do not settle them.
+hold-and-ask. These are the ones the grounding found. Q1 and Q2 blocked Stage B
+on their points; Q3 and Q4 are smaller and have a proposal each.
 
 ### Q1 — Which account is "the bot account" when the bot posts as the channel?
 
@@ -1010,7 +1072,9 @@ review sees them; none is a decision.
 
 ---
 
-## 9. What Stage A changed
+## 9. What Stage A changed, and what Stage B added
+
+Stage A changed only these two files:
 
 | File | Change |
 |---|---|
@@ -1018,3 +1082,6 @@ review sees them; none is a decision.
 | `DESIGN-P3-3.md` | This note |
 
 No production code, no test, and no change to `collab/HANDOFF.md`.
+
+Stage B built the tool on this note as amended. The commit list, the files,
+and the gate results are in `RUN-REPORT-P3-3B.md`.
