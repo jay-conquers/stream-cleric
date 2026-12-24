@@ -810,12 +810,18 @@ export class HighlightsService {
 
   /**
    * Generate the two thumbnail options from the title lines and an optional
-   * logo. Equal lines (after trim/case folding) refuse; the chosen option and
-   * lines persist in `review.json`.
+   * logo. Generation only runs while the review can still change (`draft` or
+   * `in-review`); once the cut is approved or rendered, the approved
+   * thumbnails are frozen. Equal lines (after trim/case folding) refuse; the
+   * chosen option and lines persist in `review.json`.
    */
   async generateThumbnails(runId: string, input: unknown): Promise<HighlightsReviewView> {
     this.requirePicks(runId);
     const dir = this.store.dirOf(runId);
+    const current = readReview(dir);
+    if (current.state !== "draft" && current.state !== "in-review") {
+      throw new Error("The thumbnails can only be generated before the review is approved.");
+    }
     const row = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
     const reelTitleLine = typeof row.reelTitleLine === "string" ? row.reelTitleLine.trim() : "";
     const vodTitleLine = typeof row.vodTitleLine === "string" ? row.vodTitleLine.trim() : "";
