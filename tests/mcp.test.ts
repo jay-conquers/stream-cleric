@@ -318,7 +318,7 @@ describe("mcp category flags", () => {
       "run saved actions",
       "webhook steps",
       "new addresses only with Settings allowance",
-      "turn actions on/off",
+      "toggle actions",
       "create/edit/delete",
       "delete actions",
       "commands",
@@ -327,12 +327,13 @@ describe("mcp category flags", () => {
       "redeems",
       "edit/test alerts",
       "set alert/shoutout volumes",
-      "test redeems, hooks, clips",
+      "test redeems/hooks/clips",
       "edit title",
       "category",
       "tags",
       "start/end polls",
-      "change speech/Ask settings",
+      "change app settings",
+      "edit the blocked list",
       "clear memory",
       "answer Ask aloud",
       "test Ask",
@@ -346,11 +347,14 @@ describe("mcp category flags", () => {
     expect(MCP_ACT_WARNING.endsWith("Leave this off unless you trust this assistant with the channel.")).toBe(true);
   });
 
-  it("keeps the P2-8B catalog counts: 24 reads, 8 local, 22 live, and 34 guarded", () => {
-    expect(READ_TOOL_NAMES).toHaveLength(24);
+  it("keeps the P2-9 catalog counts: 28 reads, 8 local, 22 live, and 36 guarded", () => {
+    expect(READ_TOOL_NAMES).toHaveLength(28);
     expect(LOCAL_TOOL_NAMES).toHaveLength(8);
     expect(LIVE_TOOL_NAMES).toHaveLength(22);
-    expect(GUARDED_TOOL_NAMES).toHaveLength(34);
+    expect(GUARDED_TOOL_NAMES).toHaveLength(36);
+    // 94 across the four classes. The brief's prose said 92, but the class
+    // counts it gives add to 94; the docs and tests use the real sum.
+    expect(READ_TOOL_NAMES.length + LOCAL_TOOL_NAMES.length + LIVE_TOOL_NAMES.length + GUARDED_TOOL_NAMES.length).toBe(94);
   });
 
   it.each(CATEGORY_KEYS)("turns all nine opt-outs on when Act without asking goes on with the %s opt-out already on", (key) => {
