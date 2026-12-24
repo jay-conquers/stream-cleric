@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — MCP Phase 3 batch P3-7: closeout (PR #597 merged)
+
+- **PR #597 merged (9c18af7).** Phase 3 batch P3-7 (umbrella #578), the final batch. **Issue #584 CLOSED by the PR.** This PR also clears the batch's WIP claim row. CI fully green on every job, macos-latest included..
+- **What shipped:** the closeout duty sweep over the whole Phase 3 MCP surface, with a proving test or code citation for every cell (`RUN-REPORT-P3-7.md`). One real gap caught and fixed: P3-3's `MCP_ACT_WARNING` compression had dropped `sounds` from the create/edit list, so sound-timer create/edit (`sound_timers_save`) was no longer named in the act-without-asking warning; restored at 599/600 chars, the room taken from the connective "change" before the overlay list (which named no power), and the `tests/mcp.test.ts` phrase list corrected with per-change comments (including P3-3's own comment, which had claimed sound timers were covered by "timers"). `docs/design/mcp-server.md` gained the two missing Phase 3 tool rows (`bot_command_invoke`, `highlights_export`) and the final counts (119 tools: 36 Read / 8 Local / 29 Live / 46 Guarded, + 2 Ask tools, 12 resources, IPC 217). Everything else verified as shipped: `highlights_export` duties, `bot_command_invoke` duties, agent-backed Ask (60 s lapse constant, late replies discarded and never played, shared scrubbing intake, `ask_test` parity), P3-5 redeem fields (planner, audit, confirm sentence). One recorded judgment: the `highlights_export` confirm sentence names the run and the fact of export but no destination (P3-2's binding rule; the final bundle name isn't knowable before export) — recorded, not changed. The warning re-read judges agent-backed Ask need not be named in `MCP_ACT_WARNING`: it is a Settings-side answerer choice, not a token power.
+- **The disclosed P3-4 deviation was verified as-is and left unchanged:** a late agent reply is discarded into the Ask log + assistant audit; the lapse itself is the Ask-history row (outcome `timeout`). Proving tests in the run report §2.
+- **Model/cost:** DeepSeek V4.1 Flash via OpenCode (the plan's routing for the closeout), one run, no send-backs, **$0.3133** at Ollama's binding meter (API balance delta $177.49592 → $177.18258). Session `ses_d57ef5f30ffe4DHbKmhnB0BuSu`. Run report: `RUN-REPORT-P3-7.md`.
+- **Gates (coordinator re-run, final tree):** typecheck ×2 clean; lint 0 errors / 134 warnings; suite 2,989/2,990 with only the waived widget-registry timeout.
+- **Phase 3 is complete with this batch.** The finisher coordinator's completion report (all batches, final counts, total spend) goes to the main chat; **v0.40.0 is cut by the main chat from that report.** Phase 3 totals at the binding meter: $12.65 overnight (P3-1…P3-6) + $14.0014 (P3-3 Stage B) + $0.3133 (P3-7) = **$26.96**.
+
+---
+
 ## 2026-12-24 — Muse — MCP Phase 3 batch P3-3: `bot_command_invoke` (PR #595 merged)
 
 - **PR #595 merged (05caae4).** Phase 3 batch P3-3 (umbrella #578). **Issue #580 CLOSED by the PR.** This PR also clears the batch's WIP claim row. CI green on every job except macos-latest, whose only failure was the waived widget-registry browser timeout (suite 2,989/2,990 on that job, verified from the job log).
