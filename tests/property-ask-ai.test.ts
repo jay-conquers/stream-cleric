@@ -181,7 +181,7 @@ const askProfileRecord = fc.record(
     captureEnabled: fc.boolean(),
     captureSec: wildNumber,
     stopAtWarn: fc.boolean(),
-    answerer: fc.constantFrom("builtin", "mcp", "webhook", "other"),
+    answerer: fc.constantFrom("builtin", "agent", "mcp", "webhook", "other"),
     webhookUrl: wildString,
     webhookWait: fc.boolean(),
   },
