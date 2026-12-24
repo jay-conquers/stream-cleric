@@ -8,7 +8,7 @@ import { createMcpRouteHandler, syncMcpRoute, type McpConfirmer, type McpReadDes
 import { McpStore } from "../src/main/mcp-store";
 import { OverlayServer } from "../src/main/server";
 import { defaultMcpGrants, MCP_CATEGORIES, type McpGrants } from "../src/shared/mcp";
-import { READ_TOOL_NAMES } from "../src/shared/mcp-tools";
+import { MCP_RESOURCES, READ_TOOL_NAMES } from "../src/shared/mcp-tools";
 import { toolCategory } from "../src/shared/mcp-policy";
 import { tempDir } from "./helpers/tmp";
 
@@ -89,15 +89,14 @@ interface RawReply {
   session: string;
 }
 
-function raw(port: number, headers: Record<string, string>, body: string): Promise<RawReply> {
+function rpc(method: string, params: unknown = {}, id: unknown = 1): string {
+  return JSON.stringify({ jsonrpc: "2.0", id, method, params });
+}
+
+/** The reply to one request, once its body has been written and ended. */
+function send(req: http.ClientRequest, body: string): Promise<RawReply> {
   return new Promise((resolve, reject) => {
-    const req = http.request({
-      hostname: "127.0.0.1",
-      port,
-      method: "POST",
-      path: "/mcp",
-      headers,
-    }, (res) => {
+    req.on("response", (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (chunk: Buffer) => chunks.push(chunk));
       res.on("end", () => {
@@ -116,13 +115,34 @@ function raw(port: number, headers: Record<string, string>, body: string): Promi
       });
     });
     req.on("error", reject);
-    req.write(body);
-    req.end();
+    req.end(body);
   });
 }
 
-function rpc(method: string, params: unknown = {}, id: unknown = 1): string {
-  return JSON.stringify({ jsonrpc: "2.0", id, method, params });
+function raw(port: number, headers: Record<string, string>, body: string): Promise<RawReply> {
+  return send(http.request({ hostname: "127.0.0.1", port, method: "POST", path: "/mcp", headers }), body);
+}
+
+/**
+ * A request whose headers have arrived and whose body has not, and the call
+ * that sends its body. The door authenticates a request when its headers
+ * arrive and reads the body after, so whatever is done before `arrive` is
+ * called happens between the desk admitting the call and running it.
+ */
+function slowRequest(port: number, token: string, body: string, session = ""): () => Promise<RawReply> {
+  const req = http.request({
+    hostname: "127.0.0.1",
+    port,
+    method: "POST",
+    path: "/mcp",
+    headers: mcpHeaders(token, {
+      ...(session ? { "mcp-session-id": session } : {}),
+      // The length is known now, so the headers can go first and the body follow.
+      "content-length": String(Buffer.byteLength(body)),
+    }),
+  });
+  req.flushHeaders();
+  return () => send(req, body);
 }
 
 function callTool(port: number, secret: string, name: string, args: unknown, session = ""): Promise<RawReply> {
@@ -164,6 +184,8 @@ interface Started {
   store: McpStore;
   board: AskBoard;
   log: Logger;
+  /** The tokens of the requests the door has authenticated so far, in order. A request is counted when its headers arrive. */
+  admitted: string[];
   /** Puts the route on, or takes it off, to match the store's switch, which is what McpService does after a switch change. */
   attach: () => void;
 }
@@ -183,6 +205,7 @@ async function start(options: {
   if (options.grants) await store.setGrants(id, options.grants);
   const log = new Logger(null);
   const board = new AskBoard();
+  const admitted: string[] = [];
   const server = new OverlayServer(() => [], log);
   servers.push(server);
   const handler = createMcpRouteHandler({
@@ -193,13 +216,16 @@ async function start(options: {
     confirm: options.confirm,
     board,
     now: options.now,
+    markUsed: (tokenId) => {
+      admitted.push(tokenId);
+    },
     // The switch is read from the store the way McpService hands it to the handler.
     enabled: () => store.enabled(),
   });
   const attach = () => syncMcpRoute(server, store.enabled(), handler);
   attach();
   const port = await server.start(0);
-  return { port, secret: created.secret, id, store, board, log, attach };
+  return { port, secret: created.secret, id, store, board, log, admitted, attach };
 }
 
 /** Opens an Ask session and completes the initialize handshake on it. */
@@ -414,6 +440,48 @@ describe("#607 a session's category-gated read follows the stored grant", () => 
       // Back on the stored token, the same session serves the read again. The session follows the store both ways.
       await started.store.setGrants(started.id, { [category]: true } as Partial<McpGrants>);
       expect(isError((await callTool(started.port, started.secret, name, args, session)).body), name).toBe(false);
+    }
+  });
+
+  it("refuses the read when the token is revoked after the door admitted the call and before its body arrived", async () => {
+    const unbanRequests = vi.fn(async () => [REQUEST]);
+    const started = await start({ read: desk({ unbanRequests }), grants: { moderation: true, ask: true } });
+    const session = await openSession(started.port, started.secret);
+    const call = rpc("tools/call", { name: "unban_requests_list", arguments: {} });
+
+    // The door has authenticated this request. Its call has not run.
+    let admitted = started.admitted.length;
+    const throughSession = slowRequest(started.port, started.secret, call, session);
+    expect(await until(() => started.admitted.length === admitted + 1)).toBe(true);
+    await started.store.revoke(started.id);
+    // The revocation took the session with it, so the call ends as one to a session the desk has closed.
+    const closed = await throughSession();
+    expect(closed.status).toBe(404);
+    expect((closed.body as { error?: { message?: string } }).error?.message).toBe("Session not found");
+
+    // The same call with no session id, on the path that builds a server for each request.
+    const second = await started.store.create("Second");
+    const secondId = second.state.tokens.find((token) => token.label === "Second")?.id ?? "";
+    await started.store.setGrants(secondId, { moderation: true });
+    admitted = started.admitted.length;
+    const stateless = slowRequest(started.port, second.secret, call);
+    expect(await until(() => started.admitted.length === admitted + 1)).toBe(true);
+    await started.store.revoke(secondId);
+    const refused = await stateless();
+    expect(refused.status).toBe(200);
+    expect(isError(refused.body)).toBe(true);
+    expect(clientText(refused.body)).toBe("Tool unban_requests_list not found");
+
+    // Neither call reached the queue.
+    expect(unbanRequests).not.toHaveBeenCalled();
+  });
+
+  it("has no resource carrying a read a category gates, so the per-call re-check on the tool path leaves no second way to a gated read", () => {
+    // Every resource is registered for every token, in a session and out of one, and a resource read is not re-checked
+    // against the token. No resource names a category-gated read today. The day one does, that read needs the same
+    // re-check on the resource path, and this is where the addition is caught.
+    for (const resource of MCP_RESOURCES) {
+      expect(toolCategory(resource.tool), resource.uri).toBeNull();
     }
   });
 });
