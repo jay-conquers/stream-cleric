@@ -824,20 +824,23 @@ describe("bot_command_invoke at the engine", () => {
       expect(retryGate).toBeLessThan(body.indexOf("this.settle("));
     });
 
-    it("sets the synthetic origin in the entry and in the follow-gate retry, and nowhere else", () => {
+    it("sets the synthetic origin and the check-only filter mode in the entry and in the follow-gate retry, and nowhere else", () => {
       const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../packages/bot/src");
-      const places: string[] = [];
+      const places: Record<string, string[]> = { origin: [], filters: [] };
       const walk = (folder: string): void => {
         for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
           const full = path.join(folder, entry.name);
           if (entry.isDirectory()) walk(full);
           else if (entry.name.endsWith(".ts")) {
-            for (const _match of fs.readFileSync(full, "utf8").matchAll(/origin:\s*"synthetic"/g)) places.push(path.relative(dir, full));
+            const text = fs.readFileSync(full, "utf8");
+            for (const _match of text.matchAll(/origin:\s*"synthetic"/g)) places.origin?.push(path.relative(dir, full));
+            for (const _match of text.matchAll(/filters:\s*"check-only-refuse"/g)) places.filters?.push(path.relative(dir, full));
           }
         }
       };
       walk(dir);
-      expect(places.sort()).toEqual(["bot-chat.ts", "service.ts"]);
+      expect(places.origin?.sort()).toEqual(["bot-chat.ts", "service.ts"]);
+      expect(places.filters?.sort()).toEqual(["bot-chat.ts", "service.ts"]);
     });
 
     it("builds the tag from the label the desk sent, and scrubs it again", () => {
