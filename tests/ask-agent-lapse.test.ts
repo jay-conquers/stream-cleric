@@ -287,7 +287,7 @@ describe("agent answerer: the lapse rule", () => {
       durationMs: 30_000,
     }]);
     expect(logLines(box.dir).map((row) => row.result)).toEqual(["answer"]);
-    expect(box.service.screen().activity.map((row: AskActivityEntry) => askActivityOutcomeLabel(row))).toEqual(["Spoken via overlay"]);
+    expect((box.service.screen().activity ?? []).map((row: AskActivityEntry) => askActivityOutcomeLabel(row))).toEqual(["Spoken via overlay"]);
 
     // The answer was taken, so no clock is left to run out.
     await elapse(box, ASK_AGENT_LAPSE_MS * 2);
@@ -363,7 +363,7 @@ describe("agent answerer: the lapse rule", () => {
       latencyMs: ASK_AGENT_LAPSE_MS,
       question: "where",
     }]);
-    expect(box.service.screen().activity.map((row: AskActivityEntry) => [row.outcome, askActivityOutcomeLabel(row)])).toEqual([["rejected", "Rejected: no reply in time"]]);
+    expect((box.service.screen().activity ?? []).map((row: AskActivityEntry) => [row.outcome, askActivityOutcomeLabel(row)])).toEqual([["rejected", "Rejected: no reply in time"]]);
     expect(box.spoken).toEqual([INTRO]);
     expect(box.posts).toEqual([]);
 
@@ -545,19 +545,20 @@ describe("agent answerer: the silent test entry", () => {
     const box = await profile(tmp(), agent({ errorAnswer: "Something went wrong.", output: "both" }), { seam });
     vi.useFakeTimers();
 
-    const refused = box.service.testText(box.id, "where is the dragon").then(
-      () => "answered",
-      (err: Error) => err.message,
+    let settled: string | undefined;
+    void box.service.testText(box.id, "where is the dragon").then(
+      () => { settled = "answered"; },
+      (err: Error) => { settled = err.message; },
     );
     // The question is accepted at the clock's start; its clock is the offer from then.
     await settle();
     expect(box.spoken).toEqual([]);
     await elapse(box, ASK_AGENT_LAPSE_MS - 1);
-    expect(await Promise.race([refused, "still waiting"])).toBe("still waiting");
+    expect(settled).toBeUndefined();
     await elapse(box, 1);
     await flushed(box);
 
-    expect(await refused).toBe(ASK_AGENT_LAPSED_LINE);
+    expect(settled).toBe(ASK_AGENT_LAPSED_LINE);
     expect(ASK_AGENT_LAPSED_LINE).toBe("No reply arrived within 60 seconds of the question being offered, so the question lapsed.");
     expect(box.spoken).toEqual([]);
     expect(box.posts).toEqual([]);
@@ -669,6 +670,14 @@ describe("agent answerer through the assistant server", () => {
     return dir;
   }
 
+  /** The app's own Ask entries, reached the way the assistant desk reaches them. Nothing else on the desk is used here. */
+  function askDesk(box: Box): McpReadDesk {
+    return {
+      askProfiles: () => box.service.screen(),
+      testAskText: (id: string, question: string, personaId: string | undefined) => box.service.testText(id, question, personaId),
+    } as unknown as McpReadDesk;
+  }
+
   async function start(desk: McpReadDesk, board: AskBoard): Promise<{ port: number; token: string; audit: McpAudit; grantAsk: () => Promise<void> }> {
     const dir = tmp();
     const store = new McpStore(dir);
@@ -684,7 +693,9 @@ describe("agent answerer through the assistant server", () => {
       port: await server.start(0),
       token: created.secret,
       audit,
-      grantAsk: () => store.setGrants(store.state().tokens[0]?.id ?? "", { ask: true }),
+      grantAsk: async () => {
+        await store.setGrants(store.state().tokens[0]?.id ?? "", { ask: true });
+      },
     };
   }
 
@@ -725,10 +736,7 @@ describe("agent answerer through the assistant server", () => {
   it("offers an ask_test question to the board and returns the session's reply as text", async () => {
     const { board } = boardWith();
     const box = await profile(tmp(), agent({ logEnabled: false }), { seam: board });
-    const started = await start(
-      { askProfiles: () => box.service.screen(), testAskText: (id, question, personaId) => box.service.testText(id, question, personaId) },
-      board,
-    );
+    const started = await start(askDesk(box), board);
     await started.grantAsk();
 
     const testing = call(started.port, started.token, "ask_test", { id: box.id, question: "where is the dragon" });
@@ -759,10 +767,7 @@ describe("agent answerer through the assistant server", () => {
       close: (id, after) => board.close(id, after),
     };
     const box = await profile(tmp(), agent({ logEnabled: false }), { seam });
-    const started = await start(
-      { askProfiles: () => box.service.screen(), testAskText: (id, question, personaId) => box.service.testText(id, question, personaId) },
-      board,
-    );
+    const started = await start(askDesk(box), board);
     await started.grantAsk();
 
     const tested = await call(started.port, started.token, "ask_test", { id: box.id, question: "where is the dragon" });
