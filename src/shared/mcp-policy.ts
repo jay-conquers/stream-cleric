@@ -5,6 +5,8 @@
  */
 
 import { scrubPublicText } from "./event-frame";
+import { sanitizeEventText } from "./stream-event";
+import { jsonObject } from "./record";
 import { redact } from "./redact";
 import {
   ACTION_WEBHOOK_BODY_MAX,
@@ -20,7 +22,21 @@ import {
 } from "./actions-form";
 import type { McpCategoryKey, McpGrants, McpOptOut, McpTokenRecord } from "./mcp";
 import type { PlatformTarget, TimerMode, UserLevel } from "./bot-model";
-import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, MCP_CATEGORY_QUERY_MAX, READ_TOOL_NAMES, SPEECH_PATH_FIELDS, type SpeechPathField } from "./mcp-tools";
+import {
+  ASK_TOOL_NAMES,
+  GUARDED_TOOL_NAMES,
+  LIVE_TOOL_NAMES,
+  LOCAL_TOOL_NAMES,
+  MCP_CATEGORY_QUERY_MAX,
+  READ_TOOL_NAMES,
+  SETTINGS_BUCKETS,
+  SETTINGS_FULL_KEYS,
+  SETTINGS_PRESENCE_KEYS,
+  SETTINGS_SETTABLE_KEYS,
+  SPEECH_PATH_FIELDS,
+  type SettingsSettableKey,
+  type SpeechPathField,
+} from "./mcp-tools";
 import { TIMEOUT_LIMIT_SECONDS } from "./moderation";
 import { readPinDuration } from "./twitch-pins";
 import { RESOLUTION_TEXT_MAX, validResolutionText, type UnbanDecision } from "./unban-requests";
@@ -48,6 +64,13 @@ import {
 } from "./ask-ai";
 import { normalizeCharacterVoiceId } from "./character-voice";
 import { LENGTH_SCALE_MAX, LENGTH_SCALE_MIN, DEFAULT_TEMPLATES, TTS_TRIGGERS, type BuiltinTtsSettings } from "./tts-builtin";
+import { parseBlockedWord, BLOCKED_WORDS_MAX, BLOCKED_WORD_MAX } from "./blocked-words";
+import { overlayPortError } from "./overlay-address";
+import { APPEARANCES } from "./appearance";
+import { NOTICE_KINDS } from "./feed-toggles";
+import { DASHBOARD_PANELS } from "./dashboard";
+import { PLATFORM_CATALOG } from "./platform/selection";
+import type { FilterWord } from "./bot-model";
 
 export const MCP_CONFIRM_MS = 60_000;
 /** Entries the audit ring keeps. The file loads every entry it has, up to this many. */
@@ -140,6 +163,8 @@ const GUARDED_CATEGORY: Record<(typeof GUARDED_TOOL_NAMES)[number], McpCategory>
   ask_profiles_save: "speech",
   ask_profiles_delete: "deletes",
   ask_memory_clear: "speech",
+  settings_set: "settings",
+  blocked_terms_set: "safety",
 };
 
 /**
@@ -271,6 +296,8 @@ export type McpCall =
   | McpAskProfilesSaveCall
   | { tool: "ask_profiles_delete"; id: string }
   | { tool: "ask_memory_clear"; id: string }
+  | McpSettingsSetCall
+  | McpBlockedTermsSetCall
   | McpAskTestCall;
 
 /**
@@ -453,6 +480,31 @@ export interface McpAskTestCall {
 }
 
 /**
+ * One settings slice write. The planner checks the slice name and the value's
+ * shape; the desk then hands the patch to the app's own settings entry, so
+ * validation and normalization stay the renderer's own. `updateCheck` rides
+ * the updater's `setAutoCheck`, the entry `app:update-auto` reaches.
+ */
+export interface McpSettingsSetCall {
+  tool: "settings_set";
+  slice: SettingsSettableKey;
+  value: unknown;
+}
+
+/**
+ * A whole-list replace of the shared blocked-word list. `words` are already
+ * parsed and bounded by the planner; the three switches are optional and an
+ * omitted one keeps its saved value, the store's own input contract.
+ */
+export interface McpBlockedTermsSetCall {
+  tool: "blocked_terms_set";
+  words: FilterWord[];
+  bot?: boolean;
+  speech?: boolean;
+  ask?: boolean;
+}
+
+/**
  * The memory read takes exactly one profile id. A missing or malformed id is a
  * real refusal or a plain "choose a profile", never a read of every profile.
  */
@@ -499,6 +551,226 @@ export function planAskTest(args: unknown): { ok: true; call: McpAskTestCall } |
     }
   }
   return { ok: true, call: { tool: "ask_test", id, question, ...(personaId === undefined ? {} : { personaId }) } };
+}
+
+/**
+ * One settings slice write. Strict keys `slice` and `value`. A slice not in
+ * the settable list refuses: the two credential/connection fields with a
+ * plain "set it on the Settings page" sentence, the excluded keys as not part
+ * of this surface, and an unknown name as a refused call. The value's shape
+ * is checked here; the named slice's semantics stay the app's own.
+ */
+function planSettingsSet(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "slice" && key !== "value");
+  if (extra.length > 0) return refusedAction();
+  if (typeof row.slice !== "string" || !row.slice.trim()) return incompleteAction("Choose a setting to change.");
+  if (!Object.prototype.hasOwnProperty.call(row, "value")) return incompleteAction("Choose the new value.");
+  const slice = row.slice.trim();
+  const refusal = settingsWriteRefusal(slice);
+  if (refusal) return refusal;
+  const value = settingsSliceInput(slice as SettingsSettableKey, row.value);
+  if (!value.ok) return value;
+  return { ok: true, call: { tool: "settings_set", slice: slice as SettingsSettableKey, value: value.value } };
+}
+
+/** Why a slice cannot be written, or null when it is settable. */
+function settingsWriteRefusal(slice: string): ActionPlan | null {
+  if ((SETTINGS_SETTABLE_KEYS as readonly string[]).includes(slice)) return null;
+  if ((SETTINGS_PRESENCE_KEYS as readonly string[]).includes(slice)) {
+    return incompleteAction("The Twitch client ID and the Kick relay address are set on the Settings page, not by this tool.");
+  }
+  if (slice === "highlights") {
+    return incompleteAction("Highlight settings are changed with the highlight tools, not this one.");
+  }
+  if ((SETTINGS_FULL_KEYS as readonly string[]).includes(slice) || (SETTINGS_BUCKETS as Record<string, string>)[slice] === "excluded") {
+    return incompleteAction("That setting is not part of this tool's settings surface.");
+  }
+  return refusedAction();
+}
+
+/** One slice's new value, shape-checked. Unknown nested keys refuse. */
+function settingsSliceInput(
+  slice: SettingsSettableKey,
+  value: unknown,
+): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  switch (slice) {
+    case "twitchChannel":
+    case "youtubeChannelId": {
+      if (typeof value !== "string" || value.length > 200) return incompleteAction("Enter the new value as text.");
+      return { ok: true, value };
+    }
+    case "overlayPort": {
+      if (typeof value !== "number" || !Number.isInteger(value)) return incompleteAction(overlayPortError(Number.NaN) ?? "Enter the overlay port as a whole number.");
+      const problem = overlayPortError(value);
+      return problem ? incompleteAction(problem) : { ok: true, value };
+    }
+    case "alwaysOnTop":
+    case "updateCheck":
+      return typeof value === "boolean" ? { ok: true, value } : refusedAction();
+    case "appearance":
+      return typeof value === "string" && (APPEARANCES as readonly string[]).includes(value)
+        ? { ok: true, value }
+        : incompleteAction("Choose the appearance: dark, light, or system.");
+    case "feed":
+      return settingsFeedInput(value);
+    case "sendTargets":
+      return settingsSendTargetsInput(value);
+    case "chatAlert":
+      return settingsChatAlertInput(value);
+    case "platforms":
+      return settingsPlatformsInput(value);
+    case "optionalCounts":
+      return settingsOptionalCountsInput(value);
+    case "dashboardLayout":
+      return settingsDashboardLayoutInput(value);
+  }
+}
+
+/** The feed's own keys. An unknown key refuses instead of being dropped. */
+function settingsFeedInput(value: unknown): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  const row = jsonObject(value);
+  if (!row) return refusedAction();
+  const extra = Object.keys(row).filter((key) => key !== "emotes" && key !== "notices" && key !== "modLog");
+  if (extra.length > 0) return refusedAction();
+  const out: Record<string, unknown> = {};
+  if (row.emotes !== undefined) {
+    const emotes = jsonObject(row.emotes);
+    if (!emotes) return refusedAction();
+    const emoteExtra = Object.keys(emotes).filter((key) => key !== "bttv" && key !== "ffz" && key !== "seventv");
+    if (emoteExtra.length > 0) return refusedAction();
+    if (Object.values(emotes).some((item) => typeof item !== "boolean")) return refusedAction();
+    out.emotes = { ...emotes };
+  }
+  if (row.notices !== undefined) {
+    const notices = jsonObject(row.notices);
+    if (!notices) return refusedAction();
+    const noticeExtra = Object.keys(notices).filter((key) => !(NOTICE_KINDS as readonly string[]).includes(key));
+    if (noticeExtra.length > 0) return refusedAction();
+    if (Object.values(notices).some((item) => typeof item !== "boolean")) return refusedAction();
+    out.notices = { ...notices };
+  }
+  if (row.modLog !== undefined) {
+    if (typeof row.modLog !== "boolean") return refusedAction();
+    out.modLog = row.modLog;
+  }
+  return Object.keys(out).length > 0 ? { ok: true, value: out } : incompleteAction("Choose at least one feed setting to change.");
+}
+
+function settingsSendTargetsInput(value: unknown): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  const row = jsonObject(value);
+  if (!row) return refusedAction();
+  const extra = Object.keys(row).filter((key) => key !== "twitch" && key !== "youtube" && key !== "kick");
+  if (extra.length > 0 || Object.values(row).some((item) => typeof item !== "boolean")) return refusedAction();
+  return Object.keys(row).length > 0 ? { ok: true, value: { ...row } } : incompleteAction("Choose at least one send target to change.");
+}
+
+function settingsChatAlertInput(value: unknown): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  const row = jsonObject(value);
+  if (!row) return refusedAction();
+  const allowed = ["enabled", "volume", "cooldownMs", "notices", "outputDeviceId"];
+  const extra = Object.keys(row).filter((key) => !allowed.includes(key));
+  if (extra.length > 0) {
+    if (extra.includes("soundPath")) return incompleteAction("The chime file is a local path, and this assistant never sets one. Choose it on the Settings page.");
+    return refusedAction();
+  }
+  if (Object.keys(row).length === 0) return incompleteAction("Choose at least one chime setting to change.");
+  for (const key of ["enabled", "notices"] as const) {
+    if (row[key] !== undefined && typeof row[key] !== "boolean") return refusedAction();
+  }
+  if (row.volume !== undefined) {
+    if (typeof row.volume !== "number" || !Number.isFinite(row.volume) || row.volume < 0 || row.volume > 1) {
+      return incompleteAction("Enter the chime volume from 0 to 1.");
+    }
+  }
+  if (row.cooldownMs !== undefined) {
+    if (typeof row.cooldownMs !== "number" || !Number.isFinite(row.cooldownMs) || row.cooldownMs < 0 || row.cooldownMs > 60_000) {
+      return incompleteAction("Enter the chime cooldown from 0 to 60000 milliseconds.");
+    }
+  }
+  if (row.outputDeviceId !== undefined && typeof row.outputDeviceId !== "string") return refusedAction();
+  return { ok: true, value: { ...row } };
+}
+
+function settingsPlatformsInput(value: unknown): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  const row = jsonObject(value);
+  if (!row) return refusedAction();
+  const extra = Object.keys(row).filter((key) => key !== "confirmed" && key !== "enabled" && key !== "kickAcknowledged");
+  if (extra.length > 0) return refusedAction();
+  if (row.confirmed !== undefined && typeof row.confirmed !== "boolean") return refusedAction();
+  if (row.kickAcknowledged !== undefined && typeof row.kickAcknowledged !== "boolean") return refusedAction();
+  const out: Record<string, unknown> = {};
+  if (row.enabled !== undefined) {
+    if (!Array.isArray(row.enabled)) return refusedAction();
+    const known = new Set(PLATFORM_CATALOG.map((entry) => entry.id));
+    const enabled: string[] = [];
+    for (const id of row.enabled) {
+      if (typeof id !== "string" || !known.has(id)) return refusedAction();
+      if (!enabled.includes(id)) enabled.push(id);
+    }
+    if (enabled.length === 0) return incompleteAction("Choose at least one platform.");
+    out.enabled = enabled;
+  }
+  if (row.confirmed !== undefined) out.confirmed = row.confirmed;
+  if (row.kickAcknowledged !== undefined) out.kickAcknowledged = row.kickAcknowledged;
+  return Object.keys(out).length > 0 ? { ok: true, value: out } : incompleteAction("Choose at least one platform setting to change.");
+}
+
+function settingsOptionalCountsInput(value: unknown): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  const row = jsonObject(value);
+  if (!row) return refusedAction();
+  const extra = Object.keys(row).filter((key) => key !== "twitchSubs" && key !== "youtubeMembers");
+  if (extra.length > 0 || Object.values(row).some((item) => typeof item !== "boolean")) return refusedAction();
+  return Object.keys(row).length > 0 ? { ok: true, value: { ...row } } : incompleteAction("Choose at least one count to change.");
+}
+
+function settingsDashboardLayoutInput(value: unknown): { ok: true; value: unknown } | { ok: false; refused: boolean; message: string } {
+  const row = jsonObject(value);
+  if (!row) return refusedAction();
+  const extra = Object.keys(row).filter((key) => key !== "order" && key !== "hidden");
+  if (extra.length > 0) return refusedAction();
+  const out: Record<string, unknown> = {};
+  const panelIds = new Set<string>(DASHBOARD_PANELS.map((panel) => panel.id));
+  for (const key of ["order", "hidden"] as const) {
+    if (row[key] === undefined) continue;
+    if (!Array.isArray(row[key])) return refusedAction();
+    const ids: string[] = [];
+    for (const id of row[key] as unknown[]) {
+      if (typeof id !== "string" || !panelIds.has(id)) return incompleteAction("That dashboard panel is not available.");
+      if (!ids.includes(id)) ids.push(id);
+    }
+    out[key] = ids;
+  }
+  return Object.keys(out).length > 0 ? { ok: true, value: out } : incompleteAction("Choose the panel order or the hidden panels.");
+}
+
+/**
+ * A whole-list replace of the shared blocked words. Each row is parsed by the
+ * store's own parser and capped at its own bounds; the three switches are
+ * optional booleans. An unknown key refuses.
+ */
+function planBlockedTermsSet(row: Record<string, unknown>): ActionPlan {
+  const extra = Object.keys(row).filter((key) => key !== "words" && key !== "bot" && key !== "speech" && key !== "ask");
+  if (extra.length > 0) return refusedAction();
+  if (!Array.isArray(row.words)) return incompleteAction("Give the blocked words as a list.");
+  for (const key of ["bot", "speech", "ask"] as const) {
+    if (row[key] !== undefined && typeof row[key] !== "boolean") return refusedAction();
+  }
+  const words: FilterWord[] = [];
+  for (const item of row.words) {
+    const raw = typeof item === "string" ? item : jsonObject(item)?.word;
+    if (typeof raw !== "string") return refusedAction();
+    const clean = sanitizeEventText(raw, BLOCKED_WORD_MAX);
+    const parsed = parseBlockedWord(clean);
+    if (!parsed) return incompleteAction("Each blocked word needs at least 2 characters.");
+    if (words.some((word) => word.word === parsed.word)) continue;
+    words.push(parsed);
+    if (words.length === BLOCKED_WORDS_MAX) break;
+  }
+  const call: McpBlockedTermsSetCall = { tool: "blocked_terms_set", words };
+  if (row.bot !== undefined) call.bot = row.bot as boolean;
+  if (row.speech !== undefined) call.speech = row.speech as boolean;
+  if (row.ask !== undefined) call.ask = row.ask as boolean;
+  return { ok: true, call };
 }
 
 /**
@@ -630,6 +902,10 @@ export function planMcpCall(name: string, args: unknown): { ok: true; call: McpC
   if (name === "speech_settings_set") return planSpeechSettingsSet(row);
   if (name === "ask_profiles_save") return planAskProfilesSave(row);
   if (name === "ask_test") return planAskTest(row);
+  // A settings slice carries nested objects and a blocked list carries the
+  // user's own words; each has its own strict planner.
+  if (name === "settings_set") return planSettingsSet(row);
+  if (name === "blocked_terms_set") return planBlockedTermsSet(row);
   if (hasRefusedKey(row, name)) return { ok: false, refused: true, message: "That call is refused." };
   return planKnown(name, row);
 }
@@ -928,8 +1204,64 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
         : "";
       return `${who} wants to test Ask profile "${displayOrId(detail?.name, call.id)}"${persona} with one question. The answer comes back as text only: nothing is spoken and nothing is posted.`;
     }
+    case "settings_set":
+      return settingsConfirmSentence(who, call);
+    case "blocked_terms_set": {
+      const count = call.words.length;
+      const noun = count === 1 ? "1 blocked word" : `${count} blocked words`;
+      const bot = call.bot === false
+        ? " The bot filter stays off."
+        : " With the bot filter on, chat containing them can be deleted, timed out, or banned.";
+      const filters = call.speech === false && call.ask === false
+        ? ""
+        : " Speech skips them and Ask refuses questions containing them.";
+      return `${who} wants to replace the shared blocked word list with ${noun}.${bot}${filters}`;
+    }
     default:
       return `${who} wants to run a tool.`;
+  }
+}
+
+/** The plain terms one settings change is confirmed in, worst case included. */function settingsConfirmSentence(who: string, call: McpSettingsSetCall): string {
+  const value = call.value;
+  const row = jsonObject(value);
+  switch (call.slice) {
+    case "twitchChannel":
+      return `${who} wants to change the Twitch channel to "${scrubPublicText(String(value ?? ""), 80)}".`;
+    case "youtubeChannelId":
+      return `${who} wants to change the YouTube channel id to "${scrubPublicText(String(value ?? ""), 80)}".`;
+    case "overlayPort":
+      return `${who} wants to change the overlay port to ${String(value)}. The overlay server restarts on the new port, so every overlay page and the OBS browser source must use it.`;
+    case "alwaysOnTop":
+      return `${who} wants to turn always on top ${value === true ? "on" : "off"}.`;
+    case "feed": {
+      const keys = row ? Object.keys(row) : [];
+      return `${who} wants to change the chat feed settings${keys.length > 0 ? `: ${keys.join(", ")}` : ""}.`;
+    }
+    case "sendTargets": {
+      const on = row
+        ? (["twitch", "youtube", "kick"] as const).filter((key) => row[key] === true)
+        : [];
+      return `${who} wants to change which chat platforms typed messages go to${on.length > 0 ? `: ${platformNames(on)}` : ": none"}.`;
+    }
+    case "chatAlert": {
+      if (row?.enabled === false) return `${who} wants to turn the new-message chime off.`;
+      if (row?.enabled === true) return `${who} wants to turn the new-message chime on.`;
+      return `${who} wants to change the new-message chime settings.`;
+    }
+    case "platforms": {
+      const enabled = Array.isArray(row?.enabled) ? row.enabled.filter((id): id is string => typeof id === "string") : [];
+      const names = platformNames(enabled.filter((id): id is PlatformName => id === "twitch" || id === "youtube" || id === "kick"));
+      return `${who} wants to set the enabled platforms to ${names || "the chosen list"}. Turning a platform off disconnects its chat and overlays.`;
+    }
+    case "appearance":
+      return `${who} wants to change the app appearance to ${String(value)}.`;
+    case "updateCheck":
+      return `${who} wants to turn checking for updates when the app opens ${value === true ? "on" : "off"}.`;
+    case "optionalCounts":
+      return `${who} wants to change the optional subscriber and member counts.`;
+    case "dashboardLayout":
+      return `${who} wants to change the dashboard panel order or which panels are hidden.`;
   }
 }
 

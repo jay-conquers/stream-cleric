@@ -8,7 +8,7 @@ import type { McpAskReplyCall, McpCall } from "./mcp-policy";
 
 /** The sentence under Act without asking. Ordinary language, not a legal paragraph. It names every kind of call that can run without a dialog. */
 export const MCP_ACT_WARNING =
-  "It can post in chat, speak in your voice/persona's, change overlay layouts, scene map, widget buttons, goals, timers, ban, timeout, delete, toggle Shield Mode, start/end polls, run saved actions, webhook steps (new addresses only with Settings allowance), create/edit/delete actions, commands, timers, sounds, hooks, redeems, turn actions on/off, edit/test alerts, set alert/shoutout volumes, test redeems, hooks, clips, edit title/category/tags, change speech/Ask settings, clear memory, answer Ask aloud, test Ask, no confirmation. Leave this off unless you trust this assistant with the channel.";
+  "It can post in chat, speak in your voice/persona's, change overlay layouts/scene map/widget buttons/goals/timers, ban, timeout, delete, toggle Shield Mode, start/end polls, run saved actions, webhook steps (new addresses only with Settings allowance), create/edit/delete actions/commands/timers/sounds/hooks/redeems, toggle actions, edit/test alerts, set alert/shoutout volumes, test redeems/hooks/clips, edit title/category/tags, change app settings, edit the blocked list, clear memory, answer Ask aloud, test Ask, no confirmation. Leave this off unless you trust this assistant with the channel.";
 
 /**
  * The guarded categories, in the order Settings shows them.
@@ -64,12 +64,12 @@ export const MCP_CATEGORIES = [
   {
     key: "settings",
     label: "Change app settings",
-    detail: "Change the alert and shoutout volumes, the poll graph style, and other app settings.",
+    detail: "Change app settings such as the channel ids, overlay port, chat feed, platforms, appearance, alert and shoutout volumes, and the poll graph style.",
   },
   {
     key: "safety",
     label: "Change safety rules",
-    detail: "Tools that change the rules that protect the channel.",
+    detail: "Replace the shared blocked-word list that bot chat filters, Speech, and Ask enforce.",
   },
 ] as const;
 

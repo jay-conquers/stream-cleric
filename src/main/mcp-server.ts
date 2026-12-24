@@ -20,10 +20,12 @@ import {
   redactBotHook,
   redactBotLink,
   redactBotTimer,
+  redactBlockedTerms,
   redactCharacterVoices,
   redactChat,
   redactChatLine,
   redactCategorySearch,
+  redactConnections,
   redactEventAlerts,
   redactEvents,
   redactHooks,
@@ -34,6 +36,7 @@ import {
   redactRedeems,
   redactPolls,
   redactSceneMap,
+  redactSettings,
   redactShield,
   redactSoundTimers,
   redactSpeechSettings,
@@ -41,10 +44,12 @@ import {
   redactStreamInfo,
   redactTts,
   redactUnbanRequests,
+  redactUpdateStatus,
   redactWidgetState,
   readToolDescription,
   findSavedVoice,
   savedVoices,
+  settingsSliceValue,
   unknownVoiceMessage,
   type McpAuditAfter,
   type McpAuditBefore,
@@ -196,6 +201,20 @@ export interface McpReadDesk {
   testAskText?(id: string, question: string, personaId?: string): Promise<unknown>;
   /** Save a speech settings patch through the same entry `app:tts-settings` reaches, and answer with the panel. */
   saveSpeechSettings?(patch: unknown): Promise<unknown>;
+  /** The saved settings object the Settings page reads. */
+  settings?(): unknown;
+  /** Save one settings patch through the same entry `app:update-settings` reaches. */
+  saveSettings?(patch: unknown): Promise<unknown>;
+  /** Turn the startup update check on or off through the updater's own `app:update-auto` entry. */
+  setUpdateAutoCheck?(on: boolean): Promise<unknown>;
+  /** The Accounts page's connection state, auth state, and the OBS connection view. */
+  connections?(): unknown;
+  /** The updater's recorded screen. Reading it never starts a check. */
+  updateStatus?(): unknown;
+  /** The shared blocked-word list, the same store the Safety page reads. */
+  blockedWords?(): unknown;
+  /** Replace the shared blocked-word list through the same entry `app:blocked-words-save` reaches. */
+  saveBlockedWords?(input: unknown): Promise<unknown>;
   soundTimerTest?(id: string): Promise<unknown>;
   ttsSkip?(): Promise<unknown>;
   ttsPause?(): Promise<unknown>;
@@ -332,6 +351,10 @@ const READERS: Record<DeskReadToolName, (desk: McpReadDesk) => Promise<unknown>>
   speech_settings_read: async (desk) => redactSpeechSettings(await desk.tts()),
   character_voices_read: async (desk) => redactCharacterVoices(await desk.tts()),
   ask_profiles_read: async (desk) => redactAskProfiles(await askProfilesRead(desk)),
+  settings_read: async (desk) => redactSettings(await must(desk.settings, "The saved settings are not available.")()),
+  connections_read: async (desk) => redactConnections(await must(desk.connections, "The connections are not available.")()),
+  update_status_read: async (desk) => redactUpdateStatus(await must(desk.updateStatus, "The update status is not available.")()),
+  blocked_terms_read: async (desk) => redactBlockedTerms(await must(desk.blockedWords, "The blocked word list is not available.")()),
 };
 
 const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
@@ -399,6 +422,8 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   ask_profiles_delete: "Delete an Ask profile. Its saved key and webhook secret go with it. This cannot be undone.",
   ask_memory_clear: "Clear one Ask profile's stored memory. The questions and facts it remembers are erased.",
   ask_test: "Run one Ask profile's answer pipeline in text only and return the answer. Nothing is spoken and nothing is posted. Confirmed in the app unless this token opts out.",
+  settings_set: "Change one allowlisted app setting. The value goes through the app's own settings save, so its validation and normalization are the app's. A file path is never accepted.",
+  blocked_terms_set: "Replace the shared blocked-word list. Each word goes through the store's own parser and the list is capped at its bounds; Bot, Speech, and Ask project from the one list.",
 };
 
 const noArgs = fromJsonSchema<Record<string, never>>({ type: "object", properties: {} });
@@ -1934,6 +1959,12 @@ async function priorState(desk: McpReadDesk, call: McpCall): Promise<McpAuditBef
       }
       case "ask_profiles_delete":
         return await askProfileRow(desk, call.id);
+      case "settings_set": {
+        const row = redactSettings(await must(desk.settings, "The saved settings are not available.")());
+        return { slice: call.slice, value: settingsSliceValue(row, call.slice) };
+      }
+      case "blocked_terms_set":
+        return redactBlockedTerms(await must(desk.blockedWords, "The blocked word list is not available.")());
       default:
         return undefined;
     }
@@ -2753,6 +2784,12 @@ function resultingState(call: McpCall, value: unknown): McpAuditAfter | null | u
       // The memory's content is never an audit value, so the call records no
       // before and no after: only that it ran, and for which profile.
       return undefined;
+    case "settings_set": {
+      const row = redactSettings(value);
+      return { slice: call.slice, value: settingsSliceValue(row, call.slice) };
+    }
+    case "blocked_terms_set":
+      return redactBlockedTerms(value);
     default:
       return undefined;
   }
@@ -3085,6 +3122,22 @@ async function dispatch(
       if (!exists.exists) throw new Error(MCP_ASK_PROFILE_MISSING);
       return must(desk.clearAskMemory, "Ask is still starting.")(call.id);
     }
+    case "settings_set": {
+      if (call.slice === "updateCheck") {
+        await must(desk.setUpdateAutoCheck, "The update check setting is not available.")(call.value === true);
+      } else {
+        // The app's own settings entry applies the patch and its validation.
+        await must(desk.saveSettings, "The settings cannot be changed.")({ [call.slice]: call.value });
+      }
+      return must(desk.settings, "The saved settings are not available.")();
+    }
+    case "blocked_terms_set": {
+      const input: Record<string, unknown> = { words: call.words };
+      if (call.bot !== undefined) input.bot = call.bot;
+      if (call.speech !== undefined) input.speech = call.speech;
+      if (call.ask !== undefined) input.ask = call.ask;
+      return must(desk.saveBlockedWords, "The blocked words cannot be changed.")(input);
+    }
     case "ask_test": {
       // Re-check at dispatch: the profile or the named character may have been
       // deleted while the dialog was open.
@@ -3218,6 +3271,28 @@ function publicResult(call: McpCall, value: unknown): unknown {
       ok: true,
       id: call.id,
       text: scrubPublicText(typeof value === "string" ? value : "", ASK_ANSWER_CHARS_MAX),
+    };
+  }
+  if (call.tool === "settings_set") {
+    const row = redactSettings(value);
+    return {
+      ok: true,
+      setting: call.slice,
+      value: settingsSliceValue(row, call.slice),
+      ...(call.slice === "overlayPort"
+        ? { note: "The overlay server restarted on the new port. Point the OBS browser source and every overlay page at it before going live." }
+        : {}),
+    };
+  }
+  if (call.tool === "blocked_terms_set") {
+    const view = redactBlockedTerms(value);
+    return {
+      ok: true,
+      count: view.words.length,
+      words: view.words,
+      bot: view.bot,
+      speech: view.speech,
+      ask: view.ask,
     };
   }
   return { ok: true };

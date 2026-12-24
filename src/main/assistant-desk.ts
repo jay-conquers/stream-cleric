@@ -71,6 +71,18 @@ export interface AssistantDeskDeps {
   ttsPanel: () => Promise<unknown>;
   /** The same save entry `app:tts-settings` reaches, answering with the panel. */
   saveTtsSettings: (patch: unknown) => Promise<unknown>;
+  /** Save one settings patch through the same entry `app:update-settings` reaches. */
+  saveSettings: (patch: unknown) => Promise<unknown>;
+  /** Turn the startup update check on or off through the updater's own entry. */
+  setUpdateAutoCheck: (on: boolean) => Promise<unknown>;
+  /** The Accounts page's connection state, the auth state, and the OBS connection view. */
+  connectionStatus: () => unknown;
+  obsConnection: () => unknown;
+  /** The updater's recorded screen. Reading it never starts a check. */
+  updateStatus: () => unknown;
+  /** The shared blocked-word list and its save entry, the Safety page's own. */
+  blockedWords: () => Promise<unknown>;
+  saveBlockedWords: (input: unknown) => Promise<unknown>;
   /** The Ask screen the Ask page reads, through the same service entry. */
   askScreen: () => unknown;
   /** The same entry `app:ask-save` reaches. The row it receives is the full merged profile. */
@@ -197,6 +209,17 @@ export class AssistantDesk {
       testShoutoutClip: (login) => this.deps.testShoutoutClip(login),
       tts: () => this.deps.chat() ? this.deps.ttsPanel() : { mode: "builtin", paused: false, queueLength: 0 },
       saveSpeechSettings: (patch) => this.deps.saveTtsSettings(patch),
+      settings: () => this.deps.settings(),
+      saveSettings: (patch) => this.deps.saveSettings(patch),
+      setUpdateAutoCheck: (on) => this.deps.setUpdateAutoCheck(on),
+      connections: () => ({
+        status: this.deps.connectionStatus(),
+        auth: this.deps.auth(),
+        obs: this.deps.obsConnection(),
+      }),
+      updateStatus: () => this.deps.updateStatus(),
+      blockedWords: () => this.deps.blockedWords(),
+      saveBlockedWords: (input) => this.deps.saveBlockedWords(input),
       askProfiles: () => this.deps.askScreen(),
       saveAskProfile: (profile) => this.deps.saveAskProfile(profile),
       deleteAskProfile: (id) => this.deps.deleteAskProfile(id),
