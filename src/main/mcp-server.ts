@@ -88,6 +88,8 @@ import {
   type ReadToolName,
 } from "../shared/mcp-tools";
 import { defaultMcpGrants, defaultMcpOptOut, MCP_BODY_MAX, MCP_INSTRUCTIONS, type McpGrants, type McpOptOut, type McpTokenRecord } from "../shared/mcp";
+import type { RedeemCreateFields, RedeemWriteFields } from "../shared/redeems";
+import { REDEEM_PROMPT_CLEAR_REFUSAL } from "../shared/redeems";
 import { emptyRule, emptyStep, RULE_CAP, slug } from "../shared/actions-form";
 import {
   confirmationSkippedForToken,
@@ -356,9 +358,9 @@ export interface McpReadDesk {
    * reaches, and answer with the new row from the returned snapshot. null when
    * the snapshot did not name it.
    */
-  redeemCreate?(title: string, cost: number): Promise<unknown>;
-  /** Change a reward's title, cost, or enabled flag through `app:redeems-update`. */
-  redeemUpdate?(rewardId: string, patch: { title?: string; cost?: number; enabled?: boolean }): Promise<unknown>;
+  redeemCreate?(title: string, cost: number, extras: RedeemCreateFields): Promise<unknown>;
+  /** Change a reward's title, cost, enabled flag, prompt, or cooldown through `app:redeems-update`. */
+  redeemUpdate?(rewardId: string, patch: RedeemWriteFields): Promise<unknown>;
   commandDelete?(id: string): Promise<unknown>;
   timerDelete?(id: string): Promise<unknown>;
   /** Save the whole editor-shaped rules array through the desk's own save entry. */
@@ -456,8 +458,8 @@ const WRITE_DESCRIPTIONS: Record<McpCall["tool"], string> = {
   unban_request_resolve: "Approve or deny one pending Twitch unban request, with an optional note to the requester.",
   shield_set: "Turn Twitch Shield Mode on or off. Turning it on switches chat to your stricter Shield rules right away; turning it off returns chat to your usual rules.",
   stream_update: "Update the stream title, Twitch category, or Twitch tags.",
-  redeem_create: "Create a channel point reward with a title and a cost. It has no image until you add one in the app, and its alert starts as none.",
-  redeem_update: "Change a channel point reward's title, cost, or enabled flag. Only fields provided change, and only rewards Stream Cleric created can be changed.",
+  redeem_create: "Create a channel point reward with a title and a cost, and optionally a prompt and a cooldown in seconds. It has no image until you add one in the app, and its alert starts as none.",
+  redeem_update: "Change a channel point reward's title, cost, enabled flag, prompt, or cooldown in seconds. Only fields provided change, and only rewards Stream Cleric created can be changed. An empty prompt cannot clear one: Twitch keeps the saved prompt.",
   redeem_delete: "Delete a channel redeem.",
   command_delete: "Delete a saved bot command.",
   timer_delete: "Delete a saved bot timer.",
@@ -528,9 +530,9 @@ const INCOMPLETE_REPLY = "That call is incomplete.";
 /** What a highlights_marker call is answered when no recording session is open. Nothing was written. */
 const NOT_RECORDING = "Not recording, so there is no session to mark.";
 /**
- * The note a redeem_create result carries. The app's create entry takes a title
- * and a cost only, so the new reward has no image and no alert behaviour until
- * the person sets those on the Redeems page.
+ * The note a redeem_create result carries. The app's create entry takes a
+ * title, a cost, and optionally a prompt and a cooldown; the new reward has no
+ * image and no alert behaviour until the person sets those on the Redeems page.
  */
 const REDEEM_CREATED_NOTE = "A new redeem has no image until you add one in the app, and its alert starts as none.";
 
@@ -3576,15 +3578,24 @@ async function dispatch(
       // scope while the dialog was open.
       const refusal = await redeemPreflight(desk, call);
       if (refusal) throw new Error(refusal);
-      return must(desk.redeemCreate, "Channel points are still starting.")(call.title, call.cost);
+      const extras: RedeemCreateFields = {};
+      if (call.prompt !== undefined) extras.prompt = call.prompt;
+      if (call.cooldownSec !== undefined) extras.cooldownSec = call.cooldownSec;
+      return must(desk.redeemCreate, "Channel points are still starting.")(call.title, call.cost, extras);
     }
     case "redeem_update": {
       const refusal = await redeemPreflight(desk, call);
       if (refusal) throw new Error(refusal);
-      const patch: { title?: string; cost?: number; enabled?: boolean } = {};
+      // Twitch ignores an empty prompt on update. Refuse it at the last
+      // checkpoint too, so a saved-prompt race can never turn into a no-op
+      // reported as a successful clear.
+      if (call.prompt !== undefined && !call.prompt.trim()) throw new Error(REDEEM_PROMPT_CLEAR_REFUSAL);
+      const patch: RedeemWriteFields = {};
       if (call.title !== undefined) patch.title = call.title;
       if (call.cost !== undefined) patch.cost = call.cost;
       if (call.enabled !== undefined) patch.enabled = call.enabled;
+      if (call.prompt !== undefined) patch.prompt = call.prompt;
+      if (call.cooldownSec !== undefined) patch.cooldownSec = call.cooldownSec;
       return must(desk.redeemUpdate, "Channel points are still starting.")(call.id, patch);
     }
     case "redeem_set_enabled": {
@@ -3944,13 +3955,29 @@ function publicResult(call: McpCall, value: unknown): unknown {
   if (call.tool === "redeem_create") {
     const row = redactRedeems([value])[0];
     return row
-      ? { ok: true, id: row.id, title: row.title, cost: row.cost, note: REDEEM_CREATED_NOTE }
+      ? {
+          ok: true,
+          id: row.id,
+          title: row.title,
+          cost: row.cost,
+          prompt: row.prompt,
+          cooldownSec: row.cooldownSec,
+          note: REDEEM_CREATED_NOTE,
+        }
       : { ok: true, note: REDEEM_CREATED_NOTE };
   }
   if (call.tool === "redeem_update") {
     const row = redeemRowIn(value, call.id);
     return row
-      ? { ok: true, id: row.id, title: row.title, cost: row.cost, enabled: row.enabled }
+      ? {
+          ok: true,
+          id: row.id,
+          title: row.title,
+          cost: row.cost,
+          enabled: row.enabled,
+          prompt: row.prompt,
+          cooldownSec: row.cooldownSec,
+        }
       : { ok: true, id: call.id };
   }
   if (call.tool === "redeem_set_enabled") return { ok: true, id: call.id, enabled: call.enabled };

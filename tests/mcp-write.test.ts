@@ -1687,6 +1687,7 @@ describe("mcp redeems authoring", () => {
     enabledOnTwitch: true,
     manageable: true,
     prompt: "Say the line",
+    cooldownSec: 0,
     mapping: { rewardId: "reward-1", title: "Horn blast", action: "sound" },
     ...over,
   });
@@ -1725,13 +1726,15 @@ describe("mcp redeems authoring", () => {
       id: "reward-9",
       title: "Horn blast",
       cost: 500,
+      prompt: "Say the line",
+      cooldownSec: 0,
       note: "A new redeem has no image until you add one in the app, and its alert starts as none.",
     });
     expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to create channel redeem \"Horn blast\" for 500 points.");
-    expect(redeemCreate).toHaveBeenCalledWith("Horn blast", 500);
+    expect(redeemCreate).toHaveBeenCalledWith("Horn blast", 500, {});
     const row = started.audit.recent()[0];
     expect(row).toMatchObject({ tool: "redeem_create", result: "ok", confirm: "allowed", before: null });
-    expect(row?.after).toEqual({ id: "reward-9", title: "Horn blast", cost: 500, enabled: true, mapped: false });
+    expect(row?.after).toEqual({ id: "reward-9", title: "Horn blast", cost: 500, enabled: true, mapped: false, prompt: "Say the line", cooldownSec: 0 });
   });
 
   it("scrubs a hostile title on the created row before it reaches the result or the audit", async () => {
@@ -1797,8 +1800,8 @@ describe("mcp redeems authoring", () => {
     expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to update channel redeem \"Horn blast\": cost to 750.");
     const row = started.audit.recent()[0];
     expect(row).toMatchObject({ tool: "redeem_update", result: "ok", confirm: "allowed" });
-    expect(row?.before).toEqual({ id: "reward-1", title: "Horn blast", cost: 100, enabled: true, mapped: true });
-    expect(row?.after).toEqual({ id: "reward-1", title: "Horn blast", cost: 750, enabled: true, mapped: true });
+    expect(row?.before).toEqual({ id: "reward-1", title: "Horn blast", cost: 100, enabled: true, mapped: true, prompt: "Say the line", cooldownSec: 0 });
+    expect(row?.after).toEqual({ id: "reward-1", title: "Horn blast", cost: 750, enabled: true, mapped: true, prompt: "Say the line", cooldownSec: 0 });
   });
 
   it("re-checks manageability at dispatch and refuses when the reward changed while the dialog was open", async () => {
@@ -1903,6 +1906,110 @@ describe("mcp redeems authoring", () => {
     await started.store.setGrants(id, { channel: true });
     const channel = toolNames((await raw(started.port, started.token, "tools/list")).body);
     expect(channel).toEqual(expect.arrayContaining(["redeem_create", "redeem_update", "redeem_set_enabled", "stream_update"]));
+  });
+
+  it("creates a redeem with a prompt and cooldown, names both in the confirm sentence, and audits them", async () => {
+    const created = redeemRow({
+      id: "reward-9",
+      cost: 500,
+      prompt: "Say the line",
+      cooldownSec: 60,
+      mapping: { rewardId: "reward-9", title: "Horn blast", action: "none" },
+    });
+    const redeemCreate = vi.fn(async () => created);
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: redeemDesk({ redeemCreate }), confirm });
+    await unlockChannel(started);
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "redeem_create",
+      arguments: { title: "Horn blast", cost: 500, prompt: "Say the line", cooldownSec: 60 },
+    });
+    const result = JSON.parse(toolText(response.body)) as { ok: boolean; id: string; prompt: string; cooldownSec: number };
+    expect(result).toMatchObject({ ok: true, id: "reward-9", prompt: "Say the line", cooldownSec: 60 });
+    expect(redeemCreate).toHaveBeenCalledWith("Horn blast", 500, { prompt: "Say the line", cooldownSec: 60 });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe(
+      "Cursor wants to create channel redeem \"Horn blast\" for 500 points with prompt \"Say the line\" and a 60-second cooldown.",
+    );
+    const row = started.audit.recent()[0];
+    expect(row).toMatchObject({ tool: "redeem_create", result: "ok", confirm: "allowed", before: null });
+    expect(row?.after).toEqual({
+      id: "reward-9",
+      title: "Horn blast",
+      cost: 500,
+      enabled: true,
+      mapped: false,
+      prompt: "Say the line",
+      cooldownSec: 60,
+    });
+  });
+
+  it("updates a prompt and turns a cooldown off, names both, and audits the row before and after", async () => {
+    const redeemUpdate = vi.fn(async () => ({ rewards: [redeemRow({ prompt: "New line", cooldownSec: 0 })] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: redeemDesk({ redeemUpdate }), confirm });
+    await unlockChannel(started);
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "redeem_update",
+      arguments: { id: "reward-1", prompt: "New line", cooldownSec: 0 },
+    });
+    const result = JSON.parse(toolText(response.body)) as { ok: boolean; prompt: string; cooldownSec: number };
+    expect(result).toMatchObject({ ok: true, prompt: "New line", cooldownSec: 0 });
+    expect(redeemUpdate).toHaveBeenCalledWith("reward-1", { prompt: "New line", cooldownSec: 0 });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe(
+      "Cursor wants to update channel redeem \"Horn blast\": prompt to \"New line\", cooldown off.",
+    );
+    const row = started.audit.recent()[0];
+    expect(row?.before).toMatchObject({ id: "reward-1", prompt: "Say the line", cooldownSec: 0 });
+    expect(row?.after).toMatchObject({ id: "reward-1", prompt: "New line", cooldownSec: 0 });
+  });
+
+  it("sets a cooldown and names it in the confirm sentence", async () => {
+    const redeemUpdate = vi.fn(async () => ({ rewards: [redeemRow({ cooldownSec: 300 })] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: redeemDesk({ redeemUpdate }), confirm });
+    await unlockChannel(started);
+    await raw(started.port, started.token, "tools/call", {
+      name: "redeem_update",
+      arguments: { id: "reward-1", cooldownSec: 300 },
+    });
+    expect(redeemUpdate).toHaveBeenCalledWith("reward-1", { cooldownSec: 300 });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe(
+      "Cursor wants to update channel redeem \"Horn blast\": cooldown to 300 seconds.",
+    );
+    expect(started.audit.recent()[0]?.after).toMatchObject({ cooldownSec: 300 });
+  });
+
+  it("refuses an empty prompt on update before the dialog, because Twitch keeps the saved prompt", async () => {
+    const redeemUpdate = vi.fn(async () => ({ rewards: [] }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: redeemDesk({ redeemUpdate }), confirm });
+    await unlockChannel(started);
+    const response = await raw(started.port, started.token, "tools/call", {
+      name: "redeem_update",
+      arguments: { id: "reward-1", prompt: "   " },
+    });
+    expect(toolText(response.body)).toBe(
+      "Twitch keeps the current prompt when an update leaves it empty. Type a new prompt instead.",
+    );
+    expect(confirm).not.toHaveBeenCalled();
+    expect(redeemUpdate).not.toHaveBeenCalled();
+    expect(started.audit.recent()[0]).toMatchObject({ tool: "redeem_update", result: "error", confirm: "none" });
+  });
+
+  it("refuses a URL or a path in a new prompt before the dialog", async () => {
+    const redeemCreate = vi.fn(async () => redeemRow({ id: "reward-9" }));
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start({ read: redeemDesk({ redeemCreate }), confirm });
+    await unlockChannel(started);
+    for (const prompt of ["https://evil.example/x", "see /Users/alice/horn.txt", "C:\\Users\\alice\\horn.txt"]) {
+      const response = await raw(started.port, started.token, "tools/call", {
+        name: "redeem_create",
+        arguments: { title: "Horn blast", cost: 500, prompt },
+      });
+      expect(toolText(response.body), prompt).toBe("That call is refused.");
+    }
+    expect(confirm).not.toHaveBeenCalled();
+    expect(redeemCreate).not.toHaveBeenCalled();
   });
 });
 

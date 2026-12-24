@@ -7,8 +7,8 @@ import { RedeemEngine } from "../src/main/redeems/engine";
 import type { AppContext } from "../src/main/stages/types";
 import type { TwitchReward } from "../src/main/twitch/helix";
 
-const OWNED: TwitchReward = { id: "reward-owned", title: "Hydrate", cost: 50, enabled: true, prompt: "" };
-const OTHER: TwitchReward = { id: "reward-other", title: "Clip", cost: 10, enabled: true, prompt: "" };
+const OWNED: TwitchReward = { id: "reward-owned", title: "Hydrate", cost: 50, enabled: true, prompt: "", cooldownSec: 0 };
+const OTHER: TwitchReward = { id: "reward-other", title: "Clip", cost: 10, enabled: true, prompt: "", cooldownSec: 0 };
 
 function harness(options: { missing?: string[]; failDelete?: boolean; owned?: TwitchReward[]; all?: TwitchReward[] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cleric-redeem-delete-"));

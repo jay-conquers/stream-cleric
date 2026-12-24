@@ -8,7 +8,7 @@
 import type { ImportApplyResult, ImportPreview, TwitchRewardDraft } from "../shared/import-preview";
 import { redactError } from "../shared/redact";
 import { jsonObject } from "../shared/record";
-import { clampVolume, normalizePlacement, type ImportedMapping, type RedeemMapping, type RedeemSnapshot, type TwitchRewardRef } from "../shared/redeems";
+import { clampVolume, normalizePlacement, type ImportedMapping, type RedeemCreateFields, type RedeemMapping, type RedeemSnapshot, type RedeemWriteFields, type TwitchRewardRef } from "../shared/redeems";
 import type { AuthState } from "../shared/types";
 import { fetchAccountImport, previewImport, previewTwitchLogin } from "./import-sources";
 import type { RedeemEngine } from "./redeems/engine";
@@ -47,11 +47,11 @@ export class RedeemImportService {
     return this.engine().saveMapping(mapping);
   }
 
-  create(title: string, cost: number): Promise<RedeemSnapshot> {
-    return this.engine().createReward(title, cost);
+  create(title: string, cost: number, extras: RedeemCreateFields = {}): Promise<RedeemSnapshot> {
+    return this.engine().createReward(title, cost, extras);
   }
 
-  update(rewardId: string, patch: { title?: string; cost?: number; enabled?: boolean }): Promise<RedeemSnapshot> {
+  update(rewardId: string, patch: RedeemWriteFields): Promise<RedeemSnapshot> {
     return this.engine().updateTwitchReward(rewardId, patch);
   }
 

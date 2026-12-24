@@ -32,6 +32,7 @@ import { ASK_PROMPT_MAX } from "./ask-ai";
 import { clampInt } from "./values";
 import { resolveLayout, normalizeOverlayLayout } from "./overlay-layout";
 import { MCP_RECENT_CAP, type McpStatus, type McpStatusPlatform } from "./mcp";
+import { REDEEM_PROMPT_MAX } from "./redeems";
 import { normalizePlatformTarget, type PlatformTarget } from "./platform/target";
 import { parsePollGraphStyle, type PollGraphStyle } from "./poll-graph";
 import {
@@ -264,7 +265,7 @@ const READ_DESCRIPTIONS: Record<ReadToolName, string> = {
   overlay_settings_read: "The overlay's own settings: the active layout's id and name, its canvas size, the scene map's defaults and binding count, and how many layouts are saved. No widget settings and nothing about the OBS connection.",
   widget_state_read: "Installed widget packages with their state, and each saved layout's widget instances with the button fields a widget declares. No file path and no web address.",
   actions_list: "Saved action rules: id, name, enabled, event kinds, and step kinds. No URLs, paths, or chat text.",
-  redeems_list: "Channel point rewards: id, title, cost, enabled, and whether a mapping exists. No media path.",
+  redeems_list: "Channel point rewards: id, title, cost, enabled, whether a mapping exists, the prompt, and the cooldown in seconds. No media path.",
   sound_timers_list: "Sound timers: id, name, enabled, interval, and each file as a media id with its name and whether it is on disk. No file path.",
   event_alerts_read: "Saved event alerts: id, kind, enabled, visual and sound as media ids, templates, timing, volume, fade, minimum amount, speech and chat flags, platforms, and gift or raid windows. No file path and no URL.",
   tts_status: "Speech mode, whether it is paused, and the queue length. No audio and no spoken text.",
@@ -467,6 +468,10 @@ export interface McpRedeemRow {
   cost: number;
   enabled: boolean;
   mapped: boolean;
+  /** The reward's prompt, scrubbed. Empty when it has none. */
+  prompt: string;
+  /** Twitch's global cooldown for the reward, in seconds. 0 means off. */
+  cooldownSec: number;
 }
 
 export interface McpSoundTimerRow {
@@ -1226,6 +1231,11 @@ export function redactRedeems(input: unknown): McpRedeemRow[] {
       cost: numberOf(row.cost),
       enabled: row.enabledOnTwitch === true || row.enabled === true,
       mapped: action !== "" && action !== "none",
+      prompt: scrubPublicText(text(row.prompt, REDEEM_PROMPT_MAX), REDEEM_PROMPT_MAX),
+      cooldownSec:
+        typeof row.cooldownSec === "number" && Number.isFinite(row.cooldownSec) && row.cooldownSec > 0
+          ? Math.round(row.cooldownSec)
+          : 0,
     }];
   });
 }

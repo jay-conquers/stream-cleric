@@ -68,6 +68,7 @@ import { normalizeCharacterVoiceId } from "./character-voice";
 import { LENGTH_SCALE_MAX, LENGTH_SCALE_MIN, DEFAULT_TEMPLATES, TTS_TRIGGERS, type BuiltinTtsSettings } from "./tts-builtin";
 import { parseBlockedWord, BLOCKED_WORDS_MAX, BLOCKED_WORD_MAX } from "./blocked-words";
 import { overlayPortError } from "./overlay-address";
+import { REDEEM_COOLDOWN_MAX, REDEEM_PROMPT_CLEAR_REFUSAL, REDEEM_PROMPT_MAX } from "./redeems";
 import { APPEARANCES } from "./appearance";
 import { NOTICE_KINDS } from "./feed-toggles";
 import { DASHBOARD_PANELS } from "./dashboard";
@@ -289,8 +290,8 @@ export type McpCall =
   | { tool: "unban_request_resolve"; requestId: string; decision: UnbanDecision; resolutionText?: string }
   | { tool: "shield_set"; active: boolean }
   | { tool: "stream_update"; request: StreamEditRequest }
-  | { tool: "redeem_create"; title: string; cost: number }
-  | { tool: "redeem_update"; id: string; title?: string; cost?: number; enabled?: boolean }
+  | { tool: "redeem_create"; title: string; cost: number; prompt?: string; cooldownSec?: number }
+  | { tool: "redeem_update"; id: string; title?: string; cost?: number; enabled?: boolean; prompt?: string; cooldownSec?: number }
   | { tool: "redeem_delete"; rewardId: string }
   | { tool: "command_delete"; id: string }
   | { tool: "timer_delete"; id: string }
@@ -1112,13 +1113,24 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to show overlay layout ${scrubPublicText(call.layoutId, 80)}.`;
     case "redeem_test":
       return `${who} wants to test channel redeem "${displayOrId(detail?.name, call.rewardId)}".`;
-    case "redeem_create":
-      return `${who} wants to create channel redeem "${scrubPublicText(call.title, MCP_REDEEM_TITLE_MAX)}" for ${call.cost} points.`;
+    case "redeem_create": {
+      const extras: string[] = [];
+      if (call.prompt) extras.push(`prompt "${scrubPublicText(call.prompt, REDEEM_PROMPT_MAX)}"`);
+      if (call.cooldownSec !== undefined && call.cooldownSec > 0) {
+        extras.push(`a ${call.cooldownSec}-second cooldown`);
+      }
+      const withExtras = extras.length > 0 ? ` with ${extras.join(" and ")}` : "";
+      return `${who} wants to create channel redeem "${scrubPublicText(call.title, MCP_REDEEM_TITLE_MAX)}" for ${call.cost} points${withExtras}.`;
+    }
     case "redeem_update": {
       const changes: string[] = [];
       if (call.title !== undefined) changes.push(`title to "${scrubPublicText(call.title, MCP_REDEEM_TITLE_MAX)}"`);
       if (call.cost !== undefined) changes.push(`cost to ${call.cost}`);
       if (call.enabled !== undefined) changes.push(call.enabled ? "enabled on" : "enabled off");
+      if (call.prompt !== undefined) changes.push(`prompt to "${scrubPublicText(call.prompt, REDEEM_PROMPT_MAX)}"`);
+      if (call.cooldownSec !== undefined) {
+        changes.push(call.cooldownSec > 0 ? `cooldown to ${call.cooldownSec} seconds` : "cooldown off");
+      }
       return `${who} wants to update channel redeem "${displayOrId(detail?.name, call.id)}": ${changes.join(", ")}.`;
     }
     case "redeem_set_enabled":
@@ -1979,32 +1991,78 @@ function redeemCost(value: unknown): number | null {
 const REDEEM_COST_MESSAGE = `Enter a cost from 1 to ${MCP_REDEEM_COST_MAX.toLocaleString("en-US")}.`;
 
 /**
- * One new channel reward. The app's create entry takes a title and a cost and
- * nothing else, so the planner takes exactly those. No cooldown, prompt, or
- * image is offered: the app has no write path for them (see the run report).
+ * A channel reward prompt: scrubbed text, or why it cannot be used. Empty is
+ * returned as an empty prompt, because a new reward may have none; an update
+ * treats empty as the platform's clear refusal instead.
+ */
+function redeemPrompt(value: unknown): { ok: true; prompt: string } | { ok: false; refused: boolean; message: string } {
+  if (typeof value !== "string") return refusedAction();
+  const raw = stripControl(value).trim();
+  if (!raw) return { ok: true, prompt: "" };
+  if (isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return refusedAction();
+  if (Array.from(raw).length > REDEEM_PROMPT_MAX) {
+    return incompleteAction(`Keep the prompt to ${REDEEM_PROMPT_MAX} characters.`);
+  }
+  const prompt = scrubPublicText(raw, REDEEM_PROMPT_MAX);
+  return { ok: true, prompt };
+}
+
+/** A channel reward cooldown in whole seconds: 0 turns it off. */
+function redeemCooldown(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > REDEEM_COOLDOWN_MAX) return null;
+  return value;
+}
+
+/** What a cooldown outside the bound is answered, the way the editor words it. */
+const REDEEM_COOLDOWN_MESSAGE = `Cooldown is a whole number of seconds from 0 to ${REDEEM_COOLDOWN_MAX}. 0 turns it off.`;
+
+/**
+ * One new channel reward. The app's create entry takes a title and a cost,
+ * and optionally a prompt and a cooldown; nothing else. An empty prompt means
+ * the new reward starts with none. No image is offered: the app has no upload
+ * path for one (see the run report).
  */
 function planRedeemCreate(row: Record<string, unknown>): ActionPlan {
-  const extra = Object.keys(row).filter((key) => key !== "title" && key !== "cost");
+  const extra = Object.keys(row).filter((key) => key !== "title" && key !== "cost" && key !== "prompt" && key !== "cooldownSec");
   if (extra.length > 0) return refusedAction();
   const title = plannedRedeemTitle(row.title);
   if (!title.ok) return title;
   const cost = redeemCost(row.cost);
   if (cost === null) return incompleteAction(REDEEM_COST_MESSAGE);
-  return { ok: true, call: { tool: "redeem_create", title: title.title, cost } };
+  const call: { tool: "redeem_create"; title: string; cost: number; prompt?: string; cooldownSec?: number } = {
+    tool: "redeem_create",
+    title: title.title,
+    cost,
+  };
+  if (row.prompt !== undefined) {
+    const prompt = redeemPrompt(row.prompt);
+    if (!prompt.ok) return prompt;
+    if (prompt.prompt) call.prompt = prompt.prompt;
+  }
+  if (row.cooldownSec !== undefined) {
+    const cooldownSec = redeemCooldown(row.cooldownSec);
+    if (cooldownSec === null) return incompleteAction(REDEEM_COOLDOWN_MESSAGE);
+    if (cooldownSec > 0) call.cooldownSec = cooldownSec;
+  }
+  return { ok: true, call };
 }
 
 /**
  * One redeem edit. Only the fields the caller provided are present, so the
  * server hands the desk exactly those and every other saved value survives. A
- * call with none of the three patch fields is incomplete, never a no-op.
+ * call with none of the patch fields is incomplete, never a no-op. An empty
+ * prompt is refused: Twitch's update ignores it rather than clearing the
+ * saved prompt, and this surface never reports a change that did not happen.
  */
 function planRedeemUpdate(row: Record<string, unknown>): ActionPlan {
-  const extra = Object.keys(row).filter((key) => key !== "id" && key !== "title" && key !== "cost" && key !== "enabled");
+  const extra = Object.keys(row).filter(
+    (key) => key !== "id" && key !== "title" && key !== "cost" && key !== "enabled" && key !== "prompt" && key !== "cooldownSec",
+  );
   if (extra.length > 0) return refusedAction();
   const id = safeId(row.id);
   if (id === "refused") return refusedAction();
   if (!id) return incompleteAction("That redeem is not in the app.");
-  const fields: Partial<{ title: string; cost: number; enabled: boolean }> = {};
+  const fields: Partial<{ title: string; cost: number; enabled: boolean; prompt: string; cooldownSec: number }> = {};
   if (row.title !== undefined) {
     const title = plannedRedeemTitle(row.title);
     if (!title.ok) return title;
@@ -2019,7 +2077,18 @@ function planRedeemUpdate(row: Record<string, unknown>): ActionPlan {
     if (typeof row.enabled !== "boolean") return refusedAction();
     fields.enabled = row.enabled;
   }
-  if (Object.keys(fields).length === 0) return incompleteAction("Choose a title, a cost, or enabled.");
+  if (row.prompt !== undefined) {
+    const prompt = redeemPrompt(row.prompt);
+    if (!prompt.ok) return prompt;
+    if (!prompt.prompt) return incompleteAction(REDEEM_PROMPT_CLEAR_REFUSAL);
+    fields.prompt = prompt.prompt;
+  }
+  if (row.cooldownSec !== undefined) {
+    const cooldownSec = redeemCooldown(row.cooldownSec);
+    if (cooldownSec === null) return incompleteAction(REDEEM_COOLDOWN_MESSAGE);
+    fields.cooldownSec = cooldownSec;
+  }
+  if (Object.keys(fields).length === 0) return incompleteAction("Choose a title, a cost, enabled, a prompt, or a cooldown.");
   return { ok: true, call: { tool: "redeem_update", id, ...fields } };
 }
 

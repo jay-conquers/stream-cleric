@@ -26,6 +26,11 @@ import {
   type PinnedChatMessage,
 } from "../../shared/twitch-pins";
 import { redact } from "../../shared/redact";
+import {
+  redeemCooldownProblem,
+  redeemPromptProblem,
+  REDEEM_PROMPT_CLEAR_REFUSAL,
+} from "../../shared/redeems";
 import type { CategoryHit, StreamInfo, StreamUpdate } from "../../shared/types";
 import { asRecord } from "../../shared/record";
 
@@ -554,30 +559,27 @@ export class Helix {
     return (json.data ?? []).map(parseReward).filter((reward): reward is TwitchReward => reward !== null);
   }
 
-  async createCustomReward(broadcasterId: string, title: string, cost: number): Promise<TwitchReward> {
+  async createCustomReward(
+    broadcasterId: string,
+    title: string,
+    cost: number,
+    extras: { prompt?: string; cooldownSec?: number } = {},
+  ): Promise<TwitchReward> {
     const json = await this.request(
       "POST",
       `/channel_points/custom_rewards?broadcaster_id=${encodeURIComponent(broadcasterId)}`,
-      buildRewardBody(title, cost, true),
+      buildRewardBody(title, cost, true, extras),
     );
     const reward = parseReward(first(json));
     if (!reward) throw new Error("Twitch did not return the new reward.");
     return reward;
   }
 
-  async updateCustomReward(
-    broadcasterId: string,
-    rewardId: string,
-    patch: { title?: string; cost?: number; enabled?: boolean },
-  ): Promise<void> {
-    const body: Record<string, unknown> = {};
-    if (patch.title !== undefined) body.title = buildRewardBody(patch.title, patch.cost ?? 1, true).title;
-    if (patch.cost !== undefined) body.cost = buildRewardBody(patch.title ?? "Reward", patch.cost, true).cost;
-    if (patch.enabled !== undefined) body.is_enabled = patch.enabled;
+  async updateCustomReward(broadcasterId: string, rewardId: string, patch: RewardWrite): Promise<void> {
     await this.request(
       "PATCH",
       `/channel_points/custom_rewards?broadcaster_id=${encodeURIComponent(broadcasterId)}&id=${encodeURIComponent(rewardId)}`,
-      body,
+      buildRewardPatch(patch),
     );
   }
 
@@ -682,19 +684,86 @@ export interface TwitchReward {
   cost: number;
   enabled: boolean;
   prompt: string;
+  /** Twitch's global cooldown for this reward, in seconds. 0 means off. */
+  cooldownSec: number;
 }
 
-export function buildRewardBody(title: string, cost: number, enabled: boolean): {
-  title: string;
-  cost: number;
-  is_enabled: boolean;
-} {
+/** The fields one reward create or update can carry. */
+export interface RewardWrite {
+  title?: string;
+  cost?: number;
+  enabled?: boolean;
+  prompt?: string;
+  cooldownSec?: number;
+}
+
+export function buildRewardBody(
+  title: string,
+  cost: number,
+  enabled: boolean,
+  extras: { prompt?: string; cooldownSec?: number } = {},
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    title: rewardTitle(title),
+    cost: rewardCost(cost),
+    is_enabled: enabled,
+  };
+  if (extras.prompt !== undefined) {
+    const prompt = extras.prompt.trim();
+    if (prompt) {
+      const problem = redeemPromptProblem(prompt);
+      if (problem) throw new Error(problem);
+      body.prompt = prompt;
+    }
+  }
+  if (extras.cooldownSec !== undefined) applyRewardCooldown(body, extras.cooldownSec);
+  return body;
+}
+
+/**
+ * One update's body. Only the fields provided are sent. An empty prompt is
+ * refused: Twitch's Update Custom Reward ignores it instead of clearing the
+ * saved prompt, so sending nothing would look like a change that never happened.
+ */
+export function buildRewardPatch(patch: RewardWrite): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (patch.title !== undefined) body.title = rewardTitle(patch.title);
+  if (patch.cost !== undefined) body.cost = rewardCost(patch.cost);
+  if (patch.enabled !== undefined) body.is_enabled = patch.enabled;
+  if (patch.prompt !== undefined) {
+    const prompt = patch.prompt.trim();
+    if (!prompt) throw new Error(REDEEM_PROMPT_CLEAR_REFUSAL);
+    const problem = redeemPromptProblem(prompt);
+    if (problem) throw new Error(problem);
+    body.prompt = prompt;
+  }
+  if (patch.cooldownSec !== undefined) applyRewardCooldown(body, patch.cooldownSec);
+  return body;
+}
+
+function rewardTitle(title: string): string {
   const name = title.trim();
   if (!name || name.length > 45) throw new Error("Reward titles must be 1 to 45 characters.");
+  return name;
+}
+
+function rewardCost(cost: number): number {
   if (!Number.isInteger(cost) || cost < 1 || cost > 10_000_000) {
     throw new Error("Cost must be a whole number from 1 to 10000000.");
   }
-  return { title: name, cost, is_enabled: enabled };
+  return cost;
+}
+
+/**
+ * Twitch updates a cooldown as a pair: sending one field without the other
+ * clears the one that was omitted. Send both so a set stays set and an off
+ * really turns it off.
+ */
+function applyRewardCooldown(body: Record<string, unknown>, seconds: number): void {
+  const problem = redeemCooldownProblem(seconds);
+  if (problem) throw new Error(problem);
+  body.is_global_cooldown_enabled = seconds > 0;
+  body.global_cooldown_seconds = seconds;
 }
 
 /** Turn the pin endpoints' status codes into the sentences the desk shows. */
@@ -714,12 +783,18 @@ function parseReward(value: unknown): TwitchReward | null {
   const id = str(row?.id);
   const title = str(row?.title);
   if (!id || !title) return null;
+  const cooldown = asRecord(row?.global_cooldown_setting);
+  const seconds = cooldown?.global_cooldown_seconds;
   return {
     id,
     title,
     cost: typeof row?.cost === "number" ? row.cost : 0,
     enabled: row?.is_enabled !== false,
     prompt: str(row?.prompt),
+    cooldownSec:
+      cooldown?.is_enabled === true && typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
+        ? Math.round(seconds)
+        : 0,
   };
 }
 
