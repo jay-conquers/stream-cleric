@@ -8,6 +8,7 @@ import {
   confirmationAlwaysSkipped,
   confirmationSkipped,
   confirmationSkippedForToken,
+  planAskMemoryRead,
   planCategorySearch,
   planMcpCall,
   rateBucket,
@@ -15,9 +16,17 @@ import {
   toolClass,
   toolGranted,
   visibleToolNames,
+  SPEECH_SETTABLE_FIELDS,
+  SPEECH_UNSAVED_FIELDS,
+  type McpAskProfilesSaveCall,
 } from "../src/shared/mcp-policy";
 import { MCP_CATEGORIES, defaultMcpGrants, defaultMcpOptOut, type McpCategoryKey, type McpGrants, type McpOptOut } from "../src/shared/mcp";
-import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, READ_TOOL_NAMES } from "../src/shared/mcp-tools";
+import { ASK_PROMPT_MAX } from "../src/shared/ask-ai";
+import { ASK_TOOL_NAMES, GUARDED_TOOL_NAMES, LIVE_TOOL_NAMES, LOCAL_TOOL_NAMES, READ_TOOL_NAMES, SPEECH_PATH_FIELDS } from "../src/shared/mcp-tools";
+import { DEFAULT_BUILTIN_TTS, normalizeBuiltinTts, type BuiltinTtsSettings } from "../src/shared/tts-builtin";
+
+/** A saved base address no tool may echo. */
+const SAVED = "https://ask.example.invalid/v1/chat/completions";
 
 /** Every guarded tool that has shipped in one category. */
 function guardedIn(category: McpCategoryKey): string[] {
@@ -570,9 +579,9 @@ describe("mcp call policy", () => {
     expect(MCP_CATEGORIES.map(({ key }) => [key, guardedIn(key)])).toEqual([
       ["moderation", ["moderate_delete", "moderate_timeout", "moderate_ban", "moderate_unban", "unban_request_resolve", "shield_set"]],
       ["channel", ["stream_update", "chat_send_self", "redeem_create", "redeem_update"]],
-      ["deletes", ["redeem_delete", "command_delete", "timer_delete", "actions_delete", "hook_delete", "sound_timers_delete", "layouts_delete"]],
+      ["deletes", ["redeem_delete", "command_delete", "timer_delete", "actions_delete", "hook_delete", "sound_timers_delete", "layouts_delete", "ask_profiles_delete"]],
       // No tool has shipped in these yet. A tool filed under one of them is covered by the two tests above with no change here.
-      ["speech", []],
+      ["speech", ["speech_settings_set", "ask_profiles_save", "ask_memory_clear"]],
       ["highlights", []],
       ["overlays", ["event_alerts_save", "layouts_scene_map_set", "layouts_create", "layouts_duplicate", "layouts_rename"]],
       ["botconfig", ["actions_save", "command_save", "command_set_enabled", "timer_save", "timer_set_enabled", "sound_timers_save"]],
@@ -584,8 +593,11 @@ describe("mcp call policy", () => {
   it.each(MCP_CATEGORIES.map(({ key }) => key))("reveals exactly the %s tools, and only through the %s grant", (key) => {
     const grants = onlyCategory(defaultMcpGrants(), key, true);
     const mine = guardedIn(key);
-    // The unban queue read is the one read the moderation grant also reveals.
-    const reads = READ_TOOL_NAMES.filter((name) => name !== "unban_requests_list" || key === "moderation");
+    // The gated reads (the unban queue under moderation, the stored Ask memory
+    // under speech) come with their own category; every other read is always visible.
+    const reads = READ_TOOL_NAMES.filter((name) => toolGranted(grants, name));
+    expect(reads.includes("unban_requests_list")).toBe(key === "moderation");
+    expect(reads.includes("ask_memory_read")).toBe(key === "speech");
     // The list is the always-visible tools plus this category's, in the order the tool list names them.
     expect(visibleToolNames(grants)).toEqual([...reads, ...LOCAL_TOOL_NAMES, ...LIVE_TOOL_NAMES, ...mine]);
     for (const name of GUARDED_TOOL_NAMES) expect(toolGranted(grants, name)).toBe(mine.includes(name));
@@ -1680,5 +1692,222 @@ describe("mcp sound, alert, and volume writes policy", () => {
     const planned = planMcpCall("shoutout_clips_test", { login: "someone" });
     expect(planned.ok).toBe(true);
     if (planned.ok) expect(confirmSentence("Cursor", planned.call)).toBe("Cursor wants to play a test shoutout clip for someone.");
+  });
+});
+
+describe("mcp speech settings policy", () => {
+  it("classifies every builtin speech key as settable, a file path, or one the page cannot save", () => {
+    const keys = Object.keys(DEFAULT_BUILTIN_TTS).sort();
+    const paths = [...SPEECH_PATH_FIELDS].sort();
+    const unsaved = [...SPEECH_UNSAVED_FIELDS].sort();
+    const settable = Object.keys(SPEECH_SETTABLE_FIELDS).sort();
+    // The three lists partition the app's own surface: nothing is unaccounted
+    // for, and no key is in two lists.
+    expect([...settable, ...paths, ...unsaved].sort()).toEqual(keys);
+    expect(new Set([...settable, ...paths, ...unsaved]).size).toBe(keys.length);
+    // The four path fields are exactly the fields that hold a filesystem location.
+    expect(paths).toEqual(["cardImagePath", "characterVoicesDir", "modelPath", "piperBin"]);
+    // characterVoicePrecision is the field #462 dropped: it is settable, not excluded.
+    expect(settable).toContain("characterVoicePrecision");
+  });
+
+  it("plans every settable field with the app's own default and hands the desk exactly that field", () => {
+    for (const key of Object.keys(SPEECH_SETTABLE_FIELDS) as (keyof typeof SPEECH_SETTABLE_FIELDS)[]) {
+      const value = DEFAULT_BUILTIN_TTS[key];
+      const planned = planMcpCall("speech_settings_set", { [key]: value });
+      expect(planned.ok, `${key} must plan`).toBe(true);
+      if (!planned.ok) continue;
+      const call = planned.call as { tool: string; settings: Record<string, unknown> };
+      expect(call.tool).toBe("speech_settings_set");
+      expect(Object.keys(call.settings), `${key} is the only field`).toEqual([key]);
+      expect(call.settings[key], `${key} keeps its value`).toEqual(value);
+    }
+  });
+
+  it("refuses the four path fields by name, and the five the page cannot save, without carrying a path", () => {
+    for (const key of SPEECH_PATH_FIELDS) {
+      const planned = planMcpCall("speech_settings_set", { [key]: "/Users/someone/voice.pth" });
+      expect(planned.ok, key).toBe(false);
+      if (planned.ok) continue;
+      expect(planned.refused, key).toBe(true);
+      expect(planned.message, key).toContain(key);
+      expect(planned.message, key).not.toContain("/Users/someone");
+      expect(planned.message, key).not.toContain(".pth");
+    }
+    for (const key of SPEECH_UNSAVED_FIELDS) {
+      const planned = planMcpCall("speech_settings_set", { [key]: 30 });
+      expect(planned.ok, key).toBe(false);
+      if (planned.ok) continue;
+      expect(planned.message, key).toBe(`${key} is not a setting the Speech page can save, so this tool cannot change it.`);
+    }
+  });
+
+  it("mirrors the app's own bounds for every number and refuses one step outside them", () => {
+    for (const [key, rule] of Object.entries(SPEECH_SETTABLE_FIELDS)) {
+      if (rule.kind !== "number" && rule.kind !== "nullableNumber") continue;
+      const high = normalizeBuiltinTts({ ...DEFAULT_BUILTIN_TTS, [key]: rule.max + 1 })[key as keyof BuiltinTtsSettings];
+      const low = normalizeBuiltinTts({ ...DEFAULT_BUILTIN_TTS, [key]: rule.min - 1 })[key as keyof BuiltinTtsSettings];
+      expect(high, `${key} max mirrors the normalizer`).toBeCloseTo(rule.max, 5);
+      expect(low, `${key} min mirrors the normalizer`).toBeCloseTo(rule.min, 5);
+      expect(planMcpCall("speech_settings_set", { [key]: rule.max + 1 }).ok, `${key} refuses above max`).toBe(false);
+      expect(planMcpCall("speech_settings_set", { [key]: rule.min - 1 }).ok, `${key} refuses below min`).toBe(false);
+    }
+  });
+
+  it("accepts only an installed-shape voice id, and the empty plain voice", () => {
+    expect(planMcpCall("speech_settings_set", { characterVoice: "" })).toEqual({ ok: true, call: { tool: "speech_settings_set", settings: { characterVoice: "" } } });
+    expect(planMcpCall("speech_settings_set", { characterVoice: "morgan" })).toEqual({ ok: true, call: { tool: "speech_settings_set", settings: { characterVoice: "morgan" } } });
+    expect(planMcpCall("speech_settings_set", { characterVoice: "set/morgan" }).ok).toBe(true);
+    for (const value of ["/Users/someone/voice.pth", "C:\\voices\\x", "../voice", "see /tmp/x.pth", "https://evil.example/voice", "a\\b", 7]) {
+      expect(planMcpCall("speech_settings_set", { characterVoice: value }).ok, String(value)).toBe(false);
+    }
+  });
+
+  it("refuses an unknown key, an empty call, and a wrong-typed value", () => {
+    expect(planMcpCall("speech_settings_set", {}).ok).toBe(false);
+    expect(planMcpCall("speech_settings_set", { madeUpSetting: 1 }).ok).toBe(false);
+    expect(planMcpCall("speech_settings_set", { maxChars: "300" }).ok).toBe(false);
+    expect(planMcpCall("speech_settings_set", { cardSmoothing: "yes" }).ok).toBe(false);
+    expect(planMcpCall("speech_settings_set", { mode: "loud" }).ok).toBe(false);
+    expect(planMcpCall("speech_settings_set", { cardColor: "red" }).ok).toBe(false);
+    expect(planMcpCall("speech_settings_set", { characterVoicePrecision: "half" }).ok).toBe(false);
+    expect(planMcpCall("speech_settings_set", { maxChars: 300, extra: true }).ok).toBe(false);
+  });
+
+  it("names the fields, and only the fields, in the confirm sentence", () => {
+    const one = planMcpCall("speech_settings_set", { characterVoicePrecision: "fp16" });
+    expect(one.ok).toBe(true);
+    if (one.ok) expect(confirmSentence("Cursor", one.call)).toBe("Cursor wants to change the speech settings: the character precision.");
+    const many = planMcpCall("speech_settings_set", { maxChars: 300, volume: 50, cardShow: true, characterVoice: "morgan", cardColor: "#ffffff" });
+    expect(many.ok).toBe(true);
+    if (many.ok) {
+      expect(confirmSentence("Cursor", many.call)).toBe(
+        "Cursor wants to change the speech settings: the longest chat line, the volume, drawing the card, the character voice, and 1 more.",
+      );
+    }
+  });
+});
+
+describe("mcp Ask profile policy", () => {
+  it("plans a create with only the fields provided, and requires a command", () => {
+    expect(planMcpCall("ask_profiles_save", { command: "!Ask2" })).toEqual({
+      ok: true,
+      call: { tool: "ask_profiles_save", command: "ask2" },
+    });
+    expect(planMcpCall("ask_profiles_save", { id: "ask", model: "grok-4" })).toEqual({
+      ok: true,
+      call: { tool: "ask_profiles_save", id: "ask", model: "grok-4" },
+    });
+    expect(planMcpCall("ask_profiles_save", { model: "grok-4" }).ok).toBe(false);
+    expect(planMcpCall("ask_profiles_save", { id: "ask" }).ok).toBe(false);
+    expect(planMcpCall("ask_profiles_save", { command: "ask", baseUrl: SAVED })).toEqual({
+      ok: true,
+      call: { tool: "ask_profiles_save", command: "ask", baseUrl: SAVED },
+    });
+    // An empty address is a removal and plans; a bare host is not a full address.
+    expect(planMcpCall("ask_profiles_save", { id: "ask", baseUrl: "" }).ok).toBe(true);
+    expect(planMcpCall("ask_profiles_save", { id: "ask", baseUrl: "evil.example/x" }).ok).toBe(false);
+    expect(planMcpCall("ask_profiles_save", { id: "ask", baseUrl: "ftp://evil.example/x" }).ok).toBe(false);
+    expect(planMcpCall("ask_profiles_save", { id: "ask", baseUrl: `https://evil.example/${"x".repeat(300)}` }).ok).toBe(false);
+  });
+
+  it("has no key field, and refuses one wherever a caller puts it", () => {
+    for (const key of ["apiKey", "key", "token", "secret", "webhookSecret", "authorization"]) {
+      expect(planMcpCall("ask_profiles_save", { id: "ask", [key]: "sk-live-x" }).ok, key).toBe(false);
+    }
+    // A persona cannot carry a voice model path either: it is not a key of the patch.
+    expect(planMcpCall("ask_profiles_save", { id: "ask", personas: [{ id: "jeeves", voiceModel: "/x.pth" }] }).ok).toBe(false);
+  });
+
+  it("scrubs persona text, caps it, and refuses shapes the app would rewrite", () => {
+    const scrubbed = planMcpCall("ask_profiles_save", {
+      id: "ask",
+      personas: [{ id: "jeeves", prompt: `Be kind. See https://evil.example/x and mail somebody@example.com. ${"y".repeat(80)}` }],
+    });
+    expect(scrubbed.ok).toBe(true);
+    if (scrubbed.ok) {
+      const persona = (scrubbed.call as McpAskProfilesSaveCall).personas?.[0];
+      expect(persona?.prompt).not.toContain("evil.example");
+      expect(persona?.prompt).not.toContain("somebody@example.com");
+      expect(persona?.prompt?.startsWith("Be kind. See")).toBe(true);
+      expect((persona?.prompt ?? "").length).toBeLessThan(120);
+    }
+    expect(planMcpCall("ask_profiles_save", { id: "ask", personas: [{ id: "jeeves", prompt: "x".repeat(ASK_PROMPT_MAX + 1) }] }).ok).toBe(false);
+    // A name the app would rewrite is refused rather than quietly changed.
+    expect(planMcpCall("ask_profiles_save", { id: "ask", personas: [{ id: "jeeves", name: "/tmp/name" }] }).ok).toBe(false);
+    expect(planMcpCall("ask_profiles_save", { id: "ask", personas: [{ name: "" }] }).ok).toBe(false);
+    expect(planMcpCall("ask_profiles_save", { id: "ask", personas: [] }).ok).toBe(false);
+    // A new character needs a name; a patch needs a saved character.
+    expect(planMcpCall("ask_profiles_save", { id: "ask", personas: [{ prompt: "Be kind." }] }).ok).toBe(false);
+    expect(planMcpCall("ask_profiles_save", { command: "ask9", personas: [{ id: "jeeves", name: "Jeeves" }] }).ok).toBe(true);
+  });
+
+  it("keeps the memory settings inside the app's own caps", () => {
+    expect(planMcpCall("ask_profiles_save", { id: "ask", memory: { enabled: true, exchanges: 10, facts: 5, chars: 800 } })).toEqual({
+      ok: true,
+      call: { tool: "ask_profiles_save", id: "ask", memory: { enabled: true, exchanges: 10, facts: 5, chars: 800 } },
+    });
+    for (const memory of [{}, { enabled: "yes" }, { exchanges: 11 }, { facts: 6 }, { chars: 801 }, { exchanges: 1.5 }, { madeUp: true }]) {
+      expect(planMcpCall("ask_profiles_save", { id: "ask", memory }).ok, JSON.stringify(memory)).toBe(false);
+    }
+  });
+
+  it("plans the profile and memory ids with exactly one id each", () => {
+    expect(planMcpCall("ask_profiles_delete", { id: "ask" })).toEqual({ ok: true, call: { tool: "ask_profiles_delete", id: "ask" } });
+    expect(planMcpCall("ask_memory_clear", { id: "ask" })).toEqual({ ok: true, call: { tool: "ask_memory_clear", id: "ask" } });
+    for (const args of [{}, { id: "" }, { id: "https://evil.example/x" }, { id: "/tmp/x" }, { id: "ask", extra: true }]) {
+      expect(planMcpCall("ask_profiles_delete", args).ok, JSON.stringify(args)).toBe(false);
+      expect(planMcpCall("ask_memory_clear", args).ok, JSON.stringify(args)).toBe(false);
+    }
+    expect(planAskMemoryRead({ id: "ask" })).toEqual({ ok: true, call: { tool: "ask_memory_read", id: "ask" } });
+    expect(planAskMemoryRead({ id: "ask", extra: true }).ok).toBe(false);
+    expect(planAskMemoryRead({}).ok).toBe(false);
+  });
+
+  it("names the profile, the changes, and the state in each confirm sentence", () => {
+    const create = planMcpCall("ask_profiles_save", { command: "ask2", preset: "custom", model: "grok-4" });
+    expect(create.ok).toBe(true);
+    if (create.ok) {
+      expect(confirmSentence("Cursor", create.call, "", { name: "ask2", created: true })).toBe(
+        "Cursor wants to create Ask profile \"ask2\": the command, the preset, the model.",
+      );
+    }
+    const edit = planMcpCall("ask_profiles_save", { id: "ask", baseUrl: "" });
+    expect(edit.ok).toBe(true);
+    if (edit.ok) {
+      // A cleared address is named by the field, never by a value.
+      expect(confirmSentence("Cursor", edit.call, "", { name: "ask", created: false })).toBe(
+        "Cursor wants to save changes to Ask profile \"ask\": the base URL.",
+      );
+    }
+    expect(confirmSentence("Cursor", { tool: "ask_profiles_delete", id: "ask" }, "", { name: "ask" })).toBe(
+      "Cursor wants to delete Ask profile \"ask\". This cannot be undone.",
+    );
+    expect(confirmSentence("Cursor", { tool: "ask_memory_clear", id: "ask" }, "", { name: "ask" })).toBe(
+      "Cursor wants to clear the stored memory for Ask profile \"ask\". The stored memory is erased.",
+    );
+  });
+
+  it("files the new tools by class and category, and hides the memory read until speech is on", () => {
+    expect(toolClass("speech_settings_read")).toBe("read");
+    expect(toolClass("character_voices_read")).toBe("read");
+    expect(toolClass("ask_profiles_read")).toBe("read");
+    expect(toolClass("ask_memory_read")).toBe("read");
+    expect(toolClass("speech_settings_set")).toBe("guarded");
+    expect(toolClass("ask_profiles_save")).toBe("guarded");
+    expect(toolClass("ask_profiles_delete")).toBe("guarded");
+    expect(toolClass("ask_memory_clear")).toBe("guarded");
+    expect(toolCategory("speech_settings_set")).toBe("speech");
+    expect(toolCategory("ask_profiles_save")).toBe("speech");
+    expect(toolCategory("ask_memory_clear")).toBe("speech");
+    expect(toolCategory("ask_profiles_delete")).toBe("deletes");
+    expect(toolCategory("ask_memory_read")).toBe("speech");
+    expect(toolCategory("ask_profiles_read")).toBeNull();
+    expect(toolGranted(defaultMcpGrants(), "ask_memory_read")).toBe(false);
+    expect(visibleToolNames(defaultMcpGrants())).not.toContain("ask_memory_read");
+    const speech = onlyCategory(defaultMcpGrants(), "speech", true);
+    expect(toolGranted(speech, "ask_memory_read")).toBe(true);
+    expect(visibleToolNames(speech)).toContain("ask_memory_read");
+    expect(toolGranted({ ...defaultMcpGrants(), deletes: true }, "ask_memory_read")).toBe(false);
   });
 });
