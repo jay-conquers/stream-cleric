@@ -447,7 +447,7 @@ describe("mcp Ask profiles", () => {
     expect(saved.output).toBe("audio");
     expect("apiKey" in saved).toBe(false);
     expect(JSON.stringify(saved)).not.toContain(PLANTED_KEY);
-    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to create Ask profile \"ask2\": the command, the preset, the model, the memory settings, the characters.");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to create Ask profile \"ask2\": the command \"ask2\", the preset \"custom\", the model \"grok-4\", the memory settings, Morgan's prompt \"Answer like a tired pirate.\", Morgan's other settings.");
     expect(JSON.stringify(started.audit.recent())).not.toContain(PLANTED_KEY);
     const row = started.audit.recent()[0];
     expect(row).toMatchObject({ tool: "ask_profiles_save", result: "ok", confirm: "allowed", before: null });
@@ -473,7 +473,7 @@ describe("mcp Ask profiles", () => {
     const personas = saved.personas as Record<string, unknown>[];
     expect(personas[0]).toMatchObject({ id: "jeeves", name: "Benson", prompt: "Answer in one dry sentence." });
     expect(personas[0]?.voiceModel).toBe(PLANTED_PATH);
-    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to save changes to Ask profile \"ask\": the model, the characters.");
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to save changes to Ask profile \"ask\": the model \"grok-5\", the character \"Benson\".");
     const row = started.audit.recent()[0];
     expect(part(row, "before").model).toBe("grok-4");
     expect(part(row, "after").model).toBe("grok-5");
@@ -635,11 +635,9 @@ describe("mcp Ask profile URL reuse gate", () => {
     });
     expect(toolIsError(kept.body)).toBe(false);
     expect(saveAskProfile.mock.calls[0]?.[0]).toMatchObject({ baseUrl: SAVED_BASE, webhookUrl: SAVED_HOOK });
-    // The confirm sentence and the audit row carry neither value.
-    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to save changes to Ask profile \"ask\": the base URL, the webhook URL.");
-    const text = JSON.stringify(started.audit.recent()[0]);
-    expect(text).not.toContain(SAVED_BASE);
-    expect(text).not.toContain(SAVED_HOOK);
+    // The confirm sentence names the destinations (#614); the kept call and the
+    // audit args still blank them.
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe("Cursor wants to save changes to Ask profile \"ask\": the base URL https://ask.example.invalid/v1/chat/completions, the webhook URL https://hook.example.invalid/ask.");
     expect(part(started.audit.recent()[0], "args").baseUrl).toBe("");
     expect(part(started.audit.recent()[0], "args").webhookUrl).toBe("");
 

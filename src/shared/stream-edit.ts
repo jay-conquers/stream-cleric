@@ -99,6 +99,8 @@ function draftFor(platform: Platform, title: string, own: PlatformStreamDraft | 
     platform,
     title,
     gameId: platform === "youtube" ? undefined : own?.gameId,
-    tags: platform === "twitch" ? own?.tags ?? [] : undefined,
+    // An edit that omits tags keeps the saved tags: `undefined` means "leave as
+    // is", never `[]` which would clear them (the #613 plan fix).
+    tags: platform === "twitch" ? own?.tags : undefined,
   };
 }

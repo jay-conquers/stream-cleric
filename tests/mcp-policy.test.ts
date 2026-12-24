@@ -896,12 +896,12 @@ describe("mcp actions authoring policy", () => {
     expect(confirmationSkipped({ ...defaultMcpOptOut(), actWithoutAsking: true }, "actions_panic")).toBe(false);
   });
 
-  it("names the action and its step kinds, and says a delete cannot be undone", () => {
+  it("names the action and its step payloads, and says a delete cannot be undone", () => {
     const create = planMcpCall("actions_save", { name: "Raid thanks", kinds: ["raid"], steps: fiveSteps });
     expect(create.ok).toBe(true);
     if (create.ok) {
       expect(confirmSentence("Cursor", create.call))
-        .toBe("Cursor wants to create action \"Raid thanks\" with steps: chat, sound, alert, webhook, tts.");
+        .toBe("Cursor wants to create action \"Raid thanks\" with steps: chat \"Thanks {user}\", sound, alert \"Thanks {user}\", webhook PUT https://hooks.example/saved with body \"{\"user\":\"{user}\"}\", read aloud \"Thanks {user}\".");
     }
     const edit = planMcpCall("actions_save", { id: "raid-thanks", steps: [{ type: "sound", path: "C:\\x.wav" }] });
     expect(edit.ok).toBe(true);
@@ -1192,9 +1192,9 @@ describe("mcp bot config authoring policy", () => {
     expect(create.ok).toBe(true);
     if (create.ok) {
       expect(confirmSentence("Cursor", create.call, "", { name: "hi", created: true }))
-        .toBe("Cursor wants to create bot command \"hi\".");
+        .toBe("Cursor wants to create bot command \"hi\" that replies \"Hello\".");
       expect(confirmSentence("Cursor", create.call, "", { name: "hi", created: false }))
-        .toBe("Cursor wants to save changes to bot command \"hi\".");
+        .toBe("Cursor wants to save changes to bot command \"hi\" that replies \"Hello\".");
     }
     const on = planMcpCall("command_set_enabled", { name: "Hi", enabled: true });
     expect(on.ok).toBe(true);
@@ -1734,10 +1734,10 @@ describe("mcp sound, alert, and volume writes policy", () => {
     expect(planMcpCall("event_alerts_save", { id: "follow", platforms: {} }).ok).toBe(false);
   });
 
-  it("names the alert kind in a confirm sentence", () => {
+  it("names the alert kind and the changed fields in a confirm sentence", () => {
     const save = planMcpCall("event_alerts_save", { id: "follow", enabled: true });
     expect(save.ok).toBe(true);
-    if (save.ok) expect(confirmSentence("Cursor", save.call)).toBe("Cursor wants to change the overlay alert for Follow.");
+    if (save.ok) expect(confirmSentence("Cursor", save.call)).toBe("Cursor wants to change the overlay alert for Follow: turn it on.");
     const test = planMcpCall("event_alerts_test", { id: "sub" });
     expect(test.ok).toBe(true);
     if (test.ok) expect(confirmSentence("Cursor", test.call)).toBe("Cursor wants to test the overlay alert for Subscription.");
@@ -1790,6 +1790,9 @@ describe("mcp speech settings policy", () => {
 
   it("plans every settable field with the app's own default and hands the desk exactly that field", () => {
     for (const key of Object.keys(SPEECH_SETTABLE_FIELDS) as (keyof typeof SPEECH_SETTABLE_FIELDS)[]) {
+      // blockedWords is refused with a pointer to blocked_terms_set (#625): the
+      // speech store never saves it, so it is not part of the settable surface.
+      if (key === "blockedWords") continue;
       const value = DEFAULT_BUILTIN_TTS[key];
       const planned = planMcpCall("speech_settings_set", { [key]: value });
       expect(planned.ok, `${key} must plan`).toBe(true);
@@ -1859,7 +1862,7 @@ describe("mcp speech settings policy", () => {
     expect(many.ok).toBe(true);
     if (many.ok) {
       expect(confirmSentence("Cursor", many.call)).toBe(
-        "Cursor wants to change the speech settings: the longest chat line, the volume, drawing the card, the character voice, and 1 more.",
+        "Cursor wants to change the speech settings: the longest chat line, the volume, drawing the card, the character voice, the card text color.",
       );
     }
   });
@@ -1974,15 +1977,15 @@ describe("mcp Ask profile policy", () => {
     expect(create.ok).toBe(true);
     if (create.ok) {
       expect(confirmSentence("Cursor", create.call, "", { name: "ask2", created: true })).toBe(
-        "Cursor wants to create Ask profile \"ask2\": the command, the preset, the model.",
+        "Cursor wants to create Ask profile \"ask2\": the command \"ask2\", the preset \"custom\", the model \"grok-4\".",
       );
     }
     const edit = planMcpCall("ask_profiles_save", { id: "ask", baseUrl: "" });
     expect(edit.ok).toBe(true);
     if (edit.ok) {
-      // A cleared address is named by the field, never by a value.
+      // A cleared address is named by the field and its removal, never by a value.
       expect(confirmSentence("Cursor", edit.call, "", { name: "ask", created: false })).toBe(
-        "Cursor wants to save changes to Ask profile \"ask\": the base URL.",
+        "Cursor wants to save changes to Ask profile \"ask\": the base URL (turned off).",
       );
     }
     expect(confirmSentence("Cursor", { tool: "ask_profiles_delete", id: "ask" }, "", { name: "ask" })).toBe(

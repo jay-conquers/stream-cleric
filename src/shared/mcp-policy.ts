@@ -1066,6 +1066,35 @@ export interface McpConfirmDetail {
    * sentence names it. Left out when the desk could not say.
    */
   postingAccount?: { login: string; channel: boolean };
+  /**
+   * For a sendTargets settings write (#613): the send targets after the
+   * partial merge the save performs, so the sentence names the merged
+   * destinations, never only the platforms this call turned on.
+   */
+  sendTargets?: { twitch: boolean; youtube: boolean; kick?: boolean };
+  /**
+   * For a blocked_terms_set write (#613): the three switches as saved before
+   * this call, so every clause describes the post-save state (an omitted
+   * switch keeps its saved value).
+   */
+  blockedTerms?: { bot: boolean; speech: boolean; ask: boolean };
+  /**
+   * For a stream_update write (#613): the human category name for each edit's
+   * game id, keyed by `platform:gameId`. The sentence names the category the
+   * way the app does; an id the desk could not resolve is shown as the id.
+   */
+  streamCategories?: Record<string, string>;
+  /**
+   * For a layouts_scene_map_set write (#614): each scene binding with the
+   * layout name it points at, so the sentence names the bindings themselves.
+   */
+  sceneMap?: { sceneName: string; layoutName: string }[];
+  /**
+   * For a highlights selection write (#614): the human label of each picked
+   * moment, in order, resolved from the candidate id. Left out when the desk
+   * could not resolve a pick.
+   */
+  pickLabels?: string[];
 }
 
 /**
@@ -1074,6 +1103,56 @@ export interface McpConfirmDetail {
  */
 export function namedAssistant(label: string): string {
   return scrubPublicText(label, 80) || "This assistant";
+}
+
+/**
+ * A payload value in a confirm sentence: the value verbatim when it fits, or
+ * a marked digest — the opening excerpt plus the total length — when it does
+ * not. A long value is never silently truncated, and the whole sentence stays
+ * short enough for a confirmation dialog.
+ */
+export function faithfulDigest(value: string, max = 80): string {
+  if (value.length <= max) return value;
+  return `${value.slice(0, max)}… (${value.length} chars)`;
+}
+
+/** One actions_save step in the confirm sentence, with its durable payload named. */
+function actionStepPhrase(step: McpActionStep): string {
+  switch (step.type) {
+    case "chat":
+      return `chat "${faithfulDigest(step.text)}"`;
+    case "tts":
+      return `read aloud "${faithfulDigest(step.text)}"`;
+    case "webhook": {
+      const body = step.body ? ` with body "${faithfulDigest(step.body)}"` : "";
+      return `webhook ${step.method} ${step.url}${body}`;
+    }
+    case "sound":
+      return "sound";
+    case "alert":
+      return step.title ? `alert "${faithfulDigest(step.title)}"` : "alert";
+  }
+}
+
+/** Every field one event_alerts_save call changes, named for the confirm sentence. */
+function eventAlertChanges(call: McpEventAlertsSaveCall): string[] {
+  const changes: string[] = [];
+  if (call.enabled !== undefined) changes.push(call.enabled ? "turn it on" : "turn it off");
+  if (call.template !== undefined) changes.push(`template "${faithfulDigest(call.template, 60)}"`);
+  if (call.speakTemplate !== undefined) changes.push(`spoken line "${faithfulDigest(call.speakTemplate, 60)}"`);
+  if (call.chatTemplate !== undefined) changes.push(`chat line "${faithfulDigest(call.chatTemplate, 60)}"`);
+  if (call.visualId !== undefined) changes.push(call.visualId === null ? "clear the visual" : "change the visual");
+  if (call.soundId !== undefined) changes.push(call.soundId === null ? "clear the sound" : "change the sound");
+  if (call.durationMs !== undefined) changes.push(`duration ${call.durationMs} ms`);
+  if (call.volume !== undefined) changes.push(`volume ${call.volume}`);
+  if (call.fade !== undefined) changes.push(call.fade ? "fade on" : "fade off");
+  if (call.minAmount !== undefined) changes.push(call.minAmount === null ? "no minimum amount" : `minimum ${call.minAmount}`);
+  if (call.speak !== undefined) changes.push(call.speak ? "speak it aloud" : "do not speak it");
+  if (call.chat !== undefined) changes.push(call.chat ? "post it in chat" : "do not post it");
+  if (call.platforms !== undefined) changes.push("the platforms");
+  if (call.giftWindowSec !== undefined) changes.push(`gift window ${call.giftWindowSec} s`);
+  if (call.raidDelaySec !== undefined) changes.push(`raid delay ${call.raidDelaySec} s`);
+  return changes;
 }
 
 export function confirmSentence(label: string, call: McpCall, target = "", detail?: McpConfirmDetail): string {
@@ -1152,9 +1231,12 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
     }
     case "actions_save": {
       const name = scrubPublicText(detail?.name ?? call.name ?? "", 80) || scrubPublicText(call.id ?? "", 80) || "an action";
-      const steps = (detail?.steps ?? call.steps?.map((step) => step.type) ?? [])
-        .map((step) => scrubPublicText(step, 40))
-        .filter(Boolean);
+      // The payload is named step by step, the way chat_send names its text:
+      // a webhook's address, method, and body and a chat or tts step's text are
+      // the durable effect, so the confirmer approves what will actually run.
+      const steps = call.steps
+        ? call.steps.map(actionStepPhrase).filter(Boolean)
+        : (detail?.steps ?? []).map((step) => scrubPublicText(step, 40)).filter(Boolean);
       const withSteps = steps.length > 0 ? ` with steps: ${steps.join(", ")}.` : ".";
       return call.id === undefined
         ? `${who} wants to create action "${name}"${withSteps}`
@@ -1168,9 +1250,10 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
         : `${who} wants to turn actions off.`;
     case "command_save": {
       const name = scrubPublicText(detail?.name ?? call.name, 80) || "a command";
+      const reply = call.response !== undefined ? ` that replies "${faithfulDigest(call.response)}"` : "";
       return detail?.created === false
-        ? `${who} wants to save changes to bot command "${name}".`
-        : `${who} wants to create bot command "${name}".`;
+        ? `${who} wants to save changes to bot command "${name}"${reply}.`
+        : `${who} wants to create bot command "${name}"${reply}.`;
     }
     case "command_set_enabled":
       return call.enabled
@@ -1194,8 +1277,11 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
     }
     case "sound_timers_delete":
       return `${who} wants to delete sound timer "${displayOrId(detail?.name, call.id)}".`;
-    case "event_alerts_save":
-      return `${who} wants to change the overlay alert for ${alertLabel(call.id)}.`;
+    case "event_alerts_save": {
+      const changes = eventAlertChanges(call);
+      const summary = changes.length > 0 ? `: ${changes.join(", ")}` : "";
+      return `${who} wants to change the overlay alert for ${alertLabel(call.id)}${summary}.`;
+    }
     case "event_alerts_test":
       return `${who} wants to test the overlay alert for ${alertLabel(call.id)}.`;
     case "volumes_set": {
@@ -1245,16 +1331,19 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
     case "unban_request_resolve": {
       const name = scrubPublicText(detail?.name ?? "", 80);
       const subject = name ? `${name}'s unban request` : "this unban request";
+      const note = call.resolutionText !== undefined
+        ? ` The requester sees: "${faithfulDigest(call.resolutionText, 80)}".`
+        : "";
       return call.decision === "approved"
-        ? `${who} wants to approve ${subject}. They will be able to chat again.`
-        : `${who} wants to deny ${subject}. They stay banned.`;
+        ? `${who} wants to approve ${subject}. They will be able to chat again.${note}`
+        : `${who} wants to deny ${subject}. They stay banned.${note}`;
     }
     case "shield_set":
       return call.active
         ? `${who} wants to turn Shield Mode on, so chat switches to your stricter Shield rules right away.`
         : `${who} wants to turn Shield Mode off, so chat goes back to your usual rules.`;
     case "stream_update":
-      return `${who} wants to ${streamUpdatePhrase(call.request)}.`;
+      return `${who} wants to ${streamUpdatePhrase(call.request, detail?.streamCategories)}.`;
     case "redeem_delete":
       return `${who} wants to delete channel redeem "${displayOrId(detail?.name, call.rewardId)}".`;
     case "command_delete":
@@ -1280,13 +1369,14 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
     case "polls_graph_style":
       return `${who} wants to change the poll graph style to ${pollStylePhrase(call.style)}.`;
     case "layouts_scene_map_set": {
-      const count = call.map.length;
-      const bindings = count === 1 ? "1 scene binding" : `${count} scene bindings`;
-      const base = `${who} wants to replace the overlay scene map with ${bindings}`;
+      const bindings = (detail?.sceneMap ?? []).map(
+        (row) => `"${scrubPublicText(row.sceneName, 80)}" to "${scrubPublicText(row.layoutName, 80)}"`,
+      );
+      const named = bindings.length > 0 ? `: ${bindings.join(", ")}` : "";
       const fallback = call.defaultLayoutId === undefined
         ? ""
         : `, and set "${displayOrId(detail?.name, call.defaultLayoutId)}" as the default layout for unmatched scenes`;
-      return `${base}${fallback}.`;
+      return `${who} wants to replace the overlay scene map${named}${fallback}.`;
     }
     case "layouts_create":
       return `${who} wants to create the overlay layout "${scrubPublicText(call.name, 80)}" from the layout "${displayOrId(detail?.name, call.sourceLayoutId)}".`;
@@ -1311,12 +1401,11 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
         : `${who} wants to ${call.command} the timer ${name}.`;
     }
     case "speech_settings_set": {
-      // The fields' plain names, never their values: a person approving a
-      // settings change needs to know what changes, and the new values stay
-      // on the Speech page and in the audit's before and after rows.
+      // Every field the call changes is named. None hide behind "and N more":
+      // what hides would depend on the agent's key order, and the person
+      // approving must see every field that is about to change.
       const labels = Object.keys(call.settings).map(speechFieldLabel);
-      const shown = labels.length > 4 ? `${labels.slice(0, 4).join(", ")}, and ${labels.length - 4} more` : labels.join(", ");
-      return `${who} wants to change the speech settings: ${shown}.`;
+      return `${who} wants to change the speech settings: ${labels.join(", ")}.`;
     }
     case "ask_profiles_save": {
       const name = displayOrId(detail?.name, call.id ?? call.command ?? "");
@@ -1336,17 +1425,20 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to test Ask profile "${displayOrId(detail?.name, call.id)}"${persona} with one question. The answer comes back as text only: nothing is spoken and nothing is posted.`;
     }
     case "settings_set":
-      return settingsConfirmSentence(who, call);
+      return settingsConfirmSentence(who, call, detail);
     case "blocked_terms_set": {
       const count = call.words.length;
       const noun = count === 1 ? "1 blocked word" : `${count} blocked words`;
-      const bot = call.bot === false
-        ? " The bot filter stays off."
-        : " With the bot filter on, chat containing them can be deleted, timed out, or banned.";
-      const filters = call.speech === false && call.ask === false
-        ? ""
-        : " Speech skips them and Ask refuses questions containing them.";
-      return `${who} wants to replace the shared blocked word list with ${noun}.${bot}${filters}`;
+      // Each clause describes the post-save state of its switch; an omitted
+      // switch keeps its saved value, never a guessed one.
+      const saved = detail?.blockedTerms ?? { bot: true, speech: true, ask: true };
+      const botOn = call.bot === undefined ? saved.bot : call.bot;
+      const speechOn = call.speech === undefined ? saved.speech : call.speech;
+      const askOn = call.ask === undefined ? saved.ask : call.ask;
+      const bot = botOn ? "The bot filter stays on, so chat containing them can be deleted, timed out, or banned." : "The bot filter stays off.";
+      const speech = speechOn ? "Speech skips them." : "Speech reads them.";
+      const ask = askOn ? "Ask refuses questions containing them." : "Ask answers questions containing them.";
+      return `${who} wants to replace the shared blocked word list with ${noun}. ${bot} ${speech} ${ask}`;
     }
     case "highlights_run_start":
       return `${who} wants to start a highlights run on "${highlightRunPhrase(detail?.name, call.sourceId)}".`;
@@ -1356,8 +1448,14 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to retry the step the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" stopped on.`;
     case "highlights_run_discard":
       return `${who} wants to discard the highlights run "${highlightRunPhrase(detail?.name, call.runId)}". This cannot be undone.`;
-    case "highlights_review_start":
-      return `${who} wants to start the review of the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" and render its previews.`;
+    case "highlights_review_start": {
+      const run = highlightRunPhrase(detail?.name, call.runId);
+      const lines: string[] = [];
+      if (call.reelTitleLine !== undefined) lines.push(`reel "${faithfulDigest(call.reelTitleLine, 60)}"`);
+      if (call.vodTitleLine !== undefined) lines.push(`VOD "${faithfulDigest(call.vodTitleLine, 60)}"`);
+      const named = lines.length > 0 ? ` with the title ${lines.join(" and ")}` : "";
+      return `${who} wants to start the review of the highlights run "${run}"${named} and render its previews.`;
+    }
     case "highlights_review_render":
       return `${who} wants to run the final render of the highlights run "${highlightRunPhrase(detail?.name, call.runId)}".`;
     case "highlights_review_approve":
@@ -1365,9 +1463,10 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
     case "highlights_review_reject":
       return `${who} wants to reject the cut of the highlights run "${highlightRunPhrase(detail?.name, call.runId)}", returning it to draft.`;
     case "highlights_selection_save": {
-      const count = call.candidateIds.length;
-      const noun = count === 1 ? "1 ordered clip" : `${count} ordered clips`;
-      return `${who} wants to replace the picks for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" with ${noun}.`;
+      const run = highlightRunPhrase(detail?.name, call.runId);
+      const labels = detail?.pickLabels ?? call.candidateIds;
+      const named = labels.length > 0 ? `: ${labels.map((label) => `"${scrubPublicText(label, 40)}"`).join(", ")}` : "";
+      return `${who} wants to replace the picks for the highlights run "${run}"${named}.`;
     }
     case "highlights_propose_selection":
       // With the agent as the step's brain the call parks the run and calls no
@@ -1384,23 +1483,29 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
     case "highlights_proposal_submit": {
       const run = highlightRunPhrase(detail?.name, call.runId);
       if (call.step === "selection") {
-        const count = call.candidateIds.length;
-        const noun = count === 1 ? "1 ordered clip" : `${count} ordered clips`;
-        return `${who} wants to submit ${noun} for the highlights run "${run}" as your agent. You review them in the app, as with any picks.`;
+        const labels = detail?.pickLabels ?? call.candidateIds;
+        const named = labels.length > 0 ? ` ${labels.map((label) => `"${scrubPublicText(label, 40)}"`).join(", ")}` : "";
+        return `${who} wants to submit the picks${named} for the highlights run "${run}" as your agent. You review them in the app, as with any picks.`;
       }
-      return `${who} wants to submit titles and thumbnail lines for the highlights run "${run}" as your agent. You review them in the app, as with any draft.`;
+      const titles = call.titles.map((title) => `"${faithfulDigest(scrubPublicText(title, 80), 60)}"`).join(", ");
+      return `${who} wants to submit titles ${titles} and thumbnail lines for the highlights run "${run}" as your agent. You review them in the app, as with any draft.`;
     }
     case "highlights_proposal_revise": {
       const run = highlightRunPhrase(detail?.name, call.runId);
-      const what = call.step === "selection" ? "ordered clips" : "titles and thumbnail lines";
       // The work was submitted by the user's agent, which is the authorship the
       // gate checks. It is not said to be this caller's own: a park and an
       // agent's landed work belong to the agent as such, not to one token, so
       // the token asking now may be a different one from the token that submitted.
-      return `${who} wants to replace the ${what} that your agent submitted for the highlights run "${run}" as your agent.`;
+      if (call.step === "selection") {
+        const labels = detail?.pickLabels ?? call.candidateIds;
+        const named = labels.length > 0 ? ` ${labels.map((label) => `"${scrubPublicText(label, 40)}"`).join(", ")}` : "";
+        return `${who} wants to replace the picks${named} that your agent submitted for the highlights run "${run}" as your agent.`;
+      }
+      const titles = call.titles.map((title) => `"${faithfulDigest(scrubPublicText(title, 80), 60)}"`).join(", ");
+      return `${who} wants to replace the titles ${titles} and thumbnail lines that your agent submitted for the highlights run "${run}" as your agent.`;
     }
     case "highlights_thumbnail_generate":
-      return `${who} wants to generate the two thumbnail options for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" from the title lines.`;
+      return `${who} wants to generate the two thumbnail options for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}" from the title lines "${faithfulDigest(scrubPublicText(call.reelTitleLine, 80), 60)}" and "${faithfulDigest(scrubPublicText(call.vodTitleLine, 80), 60)}".`;
     case "highlights_thumbnail_choose":
       return `${who} wants to choose thumbnail ${call.option === "option-a" ? "option A" : "option B"} for the highlights run "${highlightRunPhrase(detail?.name, call.runId)}".`;
     case "highlights_export":
@@ -1412,7 +1517,8 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
   }
 }
 
-/** The plain terms one settings change is confirmed in, worst case included. */function settingsConfirmSentence(who: string, call: McpSettingsSetCall): string {
+/** The plain terms one settings change is confirmed in, worst case included. */
+function settingsConfirmSentence(who: string, call: McpSettingsSetCall, detail?: McpConfirmDetail): string {
   const value = call.value;
   const row = jsonObject(value);
   switch (call.slice) {
@@ -1429,9 +1535,16 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to change the chat feed settings${keys.length > 0 ? `: ${keys.join(", ")}` : ""}.`;
     }
     case "sendTargets": {
-      const on = row
-        ? (["twitch", "youtube", "kick"] as const).filter((key) => row[key] === true)
-        : [];
+      // The save is a partial merge, so the sentence lists the destinations of
+      // the merged state — not only the platforms this call turned on, which
+      // would claim a message goes nowhere while it still goes to a saved one.
+      const merged = detail?.sendTargets ?? (row
+        ? (["twitch", "youtube", "kick"] as const).reduce<Record<string, boolean>>((out, key) => {
+          out[key] = row[key] === true;
+          return out;
+        }, {})
+        : {});
+      const on = (["twitch", "youtube", "kick"] as const).filter((key) => merged[key] === true);
       return `${who} wants to change which chat platforms typed messages go to${on.length > 0 ? `: ${platformNames(on)}` : ": none"}.`;
     }
     case "chatAlert": {
@@ -1508,26 +1621,31 @@ function platformNames(platforms: readonly PlatformName[]): string {
 }
 
 /** What a stream_update changes, composed from the call itself. Free-text values are scrubbed. */
-function streamUpdatePhrase(request: StreamEditRequest): string {
+function streamUpdatePhrase(request: StreamEditRequest, categories?: Record<string, string>): string {
   if (request.applyAll) {
-    const extra = request.edits.flatMap((edit) => streamEditExtras(edit, true));
+    const extra = request.edits.flatMap((edit) => streamEditExtras(edit, true, categories));
     const base = `update the stream title to "${scrubPublicText(request.title, 140)}" on all platforms`;
     return extra.length > 0 ? `${base}; ${extra.join("; ")}` : base;
   }
   if (request.edits.length === 0) return "update the stream title";
   const clauses = request.edits.map((edit) => {
     const base = `${edit.platform} title to "${scrubPublicText(edit.title, 140)}"`;
-    const extras = streamEditExtras(edit);
+    const extras = streamEditExtras(edit, false, categories);
     return extras.length > 0 ? `${base} with ${extras.join(" and ")}` : base;
   });
   return `update ${clauses.join("; ")}`;
 }
 
 /** The category and tags one edit changes, when it changes them. Edit titles are named by the caller. */
-function streamEditExtras(edit: PlatformStreamDraft, withPlatform = false): string[] {
+function streamEditExtras(edit: PlatformStreamDraft, withPlatform = false, categories?: Record<string, string>): string[] {
   const extras: string[] = [];
   const prefix = withPlatform ? `${edit.platform} ` : "";
-  if (edit.gameId) extras.push(`${prefix}category "${scrubPublicText(edit.gameId, 64)}"`);
+  if (edit.gameId) {
+    // The category is named the way the app names it — by name where the desk
+    // could resolve the id, the id itself where it could not.
+    const name = categories?.[`${edit.platform}:${edit.gameId}`];
+    extras.push(`${prefix}category "${scrubPublicText(name ?? edit.gameId, 64)}"`);
+  }
   if (edit.tags && edit.tags.length > 0) {
     extras.push(`${prefix}tags ${edit.tags.map((tag) => `"${scrubPublicText(tag, 25)}"`).join(", ")}`);
   }
@@ -3140,6 +3258,12 @@ export function speechFieldExcluded(key: string): { refused: boolean; message: s
   if ((SPEECH_UNSAVED_FIELDS as readonly string[]).includes(key)) {
     return { refused: false, message: `${key} is not a setting the Speech page can save, so this tool cannot change it.` };
   }
+  // The speech store's save deliberately skips blockedWords — the shared
+  // blocked-word store is the only writer — so this tool must refuse it rather
+  // than accept a value that never lands (#625).
+  if (key === "blockedWords") {
+    return { refused: false, message: "Blocked words are one shared list. Change them with blocked_terms_set, not this tool." };
+  }
   return null;
 }
 
@@ -3315,17 +3439,6 @@ function plannedVoiceId(value: unknown): string {
 }
 
 /* ---- Ask profiles ---- */
-
-/** The plain words one Ask profile field is called in copy. */
-const ASK_SAVE_LABELS = {
-  command: "the command",
-  preset: "the preset",
-  model: "the model",
-  baseUrl: "the base URL",
-  webhookUrl: "the webhook URL",
-  memory: "the memory settings",
-  personas: "the characters",
-} as const;
 
 /** The keys ask_profiles_save accepts. Anything else is refused. */
 const ASK_PROFILE_SAVE_KEYS = ["id", "command", "preset", "model", "baseUrl", "webhookUrl", "memory", "personas"] as const;
@@ -3698,14 +3811,41 @@ function plannedWhole(
   return { ok: true, value };
 }
 
-/** The plain list of what one ask_profiles_save call changes, for the confirm sentence. */
+/** The plain list of what one ask_profiles_save call changes, for the confirm sentence. Values are named, never label-only. */
 export function askProfileChangePhrase(call: McpAskProfilesSaveCall): string {
   const parts: string[] = [];
-  for (const key of ASK_PROFILE_SAVE_KEYS) {
-    if (key === "id" || call[key] === undefined) continue;
-    parts.push(ASK_SAVE_LABELS[key]);
+  if (call.command !== undefined) parts.push(`the command "${call.command}"`);
+  if (call.preset !== undefined) parts.push(`the preset "${call.preset}"`);
+  if (call.model !== undefined) parts.push(`the model "${faithfulDigest(call.model, 60)}"`);
+  if (call.baseUrl !== undefined) parts.push(call.baseUrl ? `the base URL ${call.baseUrl}` : "the base URL (turned off)");
+  if (call.webhookUrl !== undefined) parts.push(call.webhookUrl ? `the webhook URL ${call.webhookUrl}` : "the webhook URL (turned off)");
+  if (call.memory !== undefined) parts.push("the memory settings");
+  if (call.personas !== undefined) {
+    for (const persona of call.personas) parts.push(...askPersonaPhrases(persona));
   }
   return parts.join(", ");
+}
+
+/** What one character patch changes, with the prompt and lines named or digested, never label-only. */
+function askPersonaPhrases(persona: McpAskPersonaPatch): string[] {
+  const who = persona.name ?? persona.id ?? "a character";
+  const parts: string[] = [];
+  if (persona.prompt !== undefined) parts.push(`${who}'s prompt "${faithfulDigest(persona.prompt, 60)}"`);
+  if (persona.cannedLines !== undefined) {
+    parts.push(persona.cannedLines === null
+      ? `${who}'s canned lines cleared`
+      : `${who}'s canned lines "${faithfulDigest(persona.cannedLines.join(" | "), 60)}"`);
+  }
+  if (persona.blockedAnswer !== undefined) {
+    parts.push(persona.blockedAnswer === null
+      ? `${who}'s blocked answer cleared`
+      : `${who}'s blocked answer "${faithfulDigest(persona.blockedAnswer, 60)}"`);
+  }
+  // Any other change on the character is still named, just without a payload.
+  const other = Object.keys(persona).filter((key) => key !== "id" && key !== "prompt" && key !== "cannedLines" && key !== "blockedAnswer");
+  if (parts.length === 0 && other.length > 0) parts.push(`the character "${who}"`);
+  else if (other.length > 0) parts.push(`${who}'s other settings`);
+  return parts;
 }
 
 /**
