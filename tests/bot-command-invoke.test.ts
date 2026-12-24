@@ -658,7 +658,7 @@ describe("bot_command_invoke at the engine", () => {
           commands: [command({ name: "hi", response: "hey {user}" }), command({ name: "hug", response: "hugs {touser}" }), command({ name: "mods", response: "s3cret", level: "mod" })],
         },
       });
-      const desk = { ...twitchBotTokens({ accessToken: "desk-access-TESTTOKEN", userId: BROADCASTER_ID, login: CHANNEL }) };
+      const desk = { ...twitchBotTokens({ accessToken: "desk-access-TESTTOKEN", userId: BROADCASTER_ID, login: CHANNEL }) } as never;
       fixture.service.setChannelTokenBridge({ loadTwitch: () => desk, saveTwitch: () => undefined, loadYoutube: () => null, saveYoutube: () => undefined });
       return fixture;
     }

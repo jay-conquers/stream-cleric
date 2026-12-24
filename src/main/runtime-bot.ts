@@ -4,6 +4,7 @@ import type { KickDeskState } from "../shared/kick/desk-state";
 import type { RumbleDeskState } from "../shared/rumble/desk-state";
 import type { AuthState, Settings } from "../shared/types";
 import type { BotSnapshot } from "../shared/bot-snapshot.ts";
+import type { BotInvokeInput, BotInvokeResult } from "../shared/bot-invoke.ts";
 import { sharedBlockedFromInput, type SharedBlockedWords } from "../shared/blocked-words.ts";
 import { redactError } from "../shared/redact.ts";
 import type { BotLinkView } from "./bot-link";
@@ -244,6 +245,10 @@ export class RuntimeBot extends RuntimeChat {
 
   botTestHook(id: string): Promise<{ ok: boolean; status: number; ms: number; detail: string }> {
     return this.accounts.botTestHook(id);
+  }
+
+  botInvokeCommand(input: BotInvokeInput): Promise<BotInvokeResult> {
+    return this.accounts.botInvokeCommand(input);
   }
 
   botImportSe(jwt = ""): Promise<BotSnapshot> {

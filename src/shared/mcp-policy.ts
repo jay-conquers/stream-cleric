@@ -309,6 +309,7 @@ export type McpCall =
   | { tool: "timer_set_enabled"; name: string; enabled: boolean }
   | { tool: "hook_test"; id: string }
   | { tool: "hook_delete"; id: string }
+  | { tool: "bot_command_invoke"; platform: PlatformName; command: string; args?: string }
   | { tool: "polls_start"; draft: PollDraft }
   | { tool: "polls_end" }
   | { tool: "polls_cancel" }
@@ -1059,6 +1060,12 @@ export interface McpConfirmDetail {
   bindings?: number;
   /** For a layout delete: whether that layout is also the default for unmatched scenes. */
   defaultLayout?: boolean;
+  /**
+   * For a bot command invocation (#580): the account the bot is set to post
+   * as on that platform, and whether that is the channel's own account. The
+   * sentence names it. Left out when the desk could not say.
+   */
+  postingAccount?: { login: string; channel: boolean };
 }
 
 /**
@@ -1204,6 +1211,23 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to play a test shoutout clip for ${scrubPublicText(call.login, 25)}.`;
     case "hook_test":
       return `${who} wants to test the hook "${displayOrId(detail?.name, call.id)}".`;
+    case "bot_command_invoke": {
+      // The command and the argument are shown verbatim, for the reason
+      // chat_send shows its text: the planner has refused what is not allowed,
+      // and the person approves exactly what will be handed to the engine.
+      // The sentence does not promise a reply: a built-in, a refusal, or a
+      // shoutout that also asks Twitch for its own shoutout each ends
+      // differently. It names the account the reply would post as, which on
+      // some platforms is the channel's own.
+      const argument = call.args === undefined ? "with no argument" : `with the argument "${call.args}"`;
+      const account = detail?.postingAccount;
+      const identity = account
+        ? account.channel
+          ? `The bot is set to post as your channel account "${account.login}", so the reply would appear under your own name, not a separate bot's.`
+          : `The bot would post the reply as the bot account "${account.login}".`
+        : `The bot would post the reply as the account it is set to post as on ${platformNames([call.platform])}.`;
+      return `${who} wants to run the bot command "!${call.command}" on ${platformNames([call.platform])} ${argument}. ${identity} If the command runs, the bot will post its reply.`;
+    }
     case "hook_delete":
       return `${who} wants to delete the hook "${displayOrId(detail?.name, call.id)}". This cannot be undone.`;
     case "actions_panic":
@@ -1747,6 +1771,7 @@ function planKnown(name: string, row: Record<string, unknown>): { ok: true; call
   if (name === "actions_delete") return idCall("actions_delete", row, "id", "That action is not saved.");
   if (name === "hook_test") return idCall("hook_test", row, "id", "That hook is not saved.");
   if (name === "hook_delete") return idCall("hook_delete", row, "id", "That hook is not saved.");
+  if (name === "bot_command_invoke") return planCommandInvoke(row);
   if (name === "polls_start") return planPollStart(row);
   if (name === "polls_rerun") return idCall("polls_rerun", row, "id", "That poll is not in the recent list.");
   if (name === "polls_announce" || name === "polls_graph_show") return planPollToggle(name, row);
@@ -1824,6 +1849,78 @@ function planChatLike(
     if (!platforms.includes(item)) platforms.push(item);
   }
   return { ok: true, call: { tool, text, platforms } };
+}
+
+/** The most of an argument one command invocation takes: the same line cap chat text has. */
+export const MCP_BOT_INVOKE_ARGS_MAX = 500;
+
+/**
+ * A character that breaks a line or steers a terminal has no place in a
+ * command or its argument: the C0 and C1 control characters, DEL, and the
+ * Unicode line and paragraph separators.
+ */
+function hasControlCharacter(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029) return true;
+  }
+  return false;
+}
+
+/**
+ * One bot command invocation (#580). Exactly three keys: a platform, a
+ * command name or alias, and an optional argument string.
+ *
+ * The argument is agent-written text that can become part of what the bot
+ * says, so it is held to what a saved reply is held to, and to more. A web
+ * address or a file path anywhere in it is refused, including a path inside
+ * a sentence. A control character, a newline included, is refused rather
+ * than stripped. And it may not start with `!`, `/`, or `.`, so agent text
+ * is never the first thing on the line the bot posts. After these screens
+ * the string is changed no further: the engine receives it as it is here.
+ *
+ * The command name follows the loader's own rules, with two differences from
+ * a saved-command edit. An empty name is an incomplete call here, not a
+ * request to clear a binding. And a name the loader would fold into another
+ * one (`time-out`) is refused at this layer: the caller sends the name as the
+ * engine will read it. The bot checks the same thing again for a caller that
+ * reaches it directly.
+ */
+function planCommandInvoke(row: Record<string, unknown>): { ok: true; call: McpCall } | { ok: false; refused: boolean; message: string } {
+  const extra = Object.keys(row).filter((key) => key !== "platform" && key !== "command" && key !== "args");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  if (row.platform !== "twitch" && row.platform !== "youtube" && row.platform !== "kick") {
+    return { ok: false, refused: false, message: "Name a platform: twitch, youtube, or kick." };
+  }
+  if (typeof row.command !== "string") return { ok: false, refused: false, message: "Name a bot command to run." };
+  if (hasControlCharacter(row.command)) return { ok: false, refused: true, message: "That call is refused." };
+  const raw = row.command.trim();
+  if (!raw) return { ok: false, refused: false, message: "Name a bot command to run." };
+  if (/\s/.test(raw) || isUrl(raw) || isPath(raw) || containsUrl(raw) || containsPath(raw)) return { ok: false, refused: true, message: "That call is refused." };
+  const wanted = raw.replace(/^!+/, "").toLowerCase();
+  const name = commandName(raw);
+  if (!name || name !== wanted) return { ok: false, refused: true, message: "That call is refused." };
+  let args: string | undefined;
+  if (row.args !== undefined) {
+    if (typeof row.args !== "string") return { ok: false, refused: true, message: "That call is refused." };
+    if (hasControlCharacter(row.args)) return { ok: false, refused: true, message: "That call is refused." };
+    const text = row.args.trim();
+    if (!isTextSafe(text)) return { ok: false, refused: true, message: "That call is refused." };
+    if (text.length > MCP_BOT_INVOKE_ARGS_MAX) return { ok: false, refused: false, message: `Keep the argument to ${MCP_BOT_INVOKE_ARGS_MAX} characters.` };
+    if (text) args = text;
+  }
+  const call: McpCall = args === undefined
+    ? { tool: "bot_command_invoke", platform: row.platform, command: name }
+    : { tool: "bot_command_invoke", platform: row.platform, command: name, args };
+  return { ok: true, call };
+}
+
+/** The full address and path screen a saved reply is held to, plus the leading characters agent text may not start a line with. */
+function isTextSafe(text: string): boolean {
+  if (!text) return true;
+  if (isUrl(text) || isPath(text) || containsUrl(text) || containsPath(text)) return false;
+  const first = text.charAt(0);
+  return first !== "!" && first !== "/" && first !== ".";
 }
 
 /**

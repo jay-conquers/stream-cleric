@@ -33,6 +33,7 @@ import { clampInt } from "./values";
 import { resolveLayout, normalizeOverlayLayout } from "./overlay-layout";
 import { MCP_RECENT_CAP, type McpStatus, type McpStatusPlatform } from "./mcp";
 import { REDEEM_PROMPT_MAX } from "./redeems";
+import type { BotInvokeFilter, BotInvokeOutcomeName } from "./bot-invoke";
 import { normalizePlatformTarget, type PlatformTarget } from "./platform/target";
 import { parsePollGraphStyle, type PollGraphStyle } from "./poll-graph";
 import {
@@ -146,6 +147,7 @@ export const LIVE_TOOL_NAMES = [
   "highlights_review_start",
   "highlights_review_render",
   "highlights_thumbnail_generate",
+  "bot_command_invoke",
 ] as const;
 
 export const GUARDED_TOOL_NAMES = [
@@ -759,7 +761,26 @@ export type McpAuditAfter =
   | McpHighlightsSelectionAudit
   | McpHighlightsReviewAudit
   | McpHighlightsExportAudit
-  | McpHighlightsProposalAudit;
+  | McpHighlightsProposalAudit
+  | McpBotInvokeAudit;
+
+/**
+ * What a bot command invocation left behind (#580): the engine's own account
+ * of what became of the line. The reply text is not here: it is in the tool
+ * result and in the bot log, and the kept call already names the command and
+ * its argument.
+ */
+export interface McpBotInvokeAudit {
+  outcome: BotInvokeOutcomeName;
+  platform: string;
+  command: string;
+  kind?: "custom" | "built-in";
+  remainingSec?: number;
+  cooldown?: "global" | "user";
+  needs?: UserLevel;
+  reason?: "excluded-moderation";
+  filter?: BotInvokeFilter;
+}
 
 export function redactStatus(input: unknown): McpStatus {
   const row = jsonObject(input);

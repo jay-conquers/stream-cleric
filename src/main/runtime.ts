@@ -88,6 +88,7 @@ export class Runtime extends RuntimeBot {
     saveTimer: (input) => this.botSaveTimer(input),
     deleteHook: (id) => this.botDeleteHook(id),
     testHook: (id) => this.botTestHook(id),
+    invokeBotCommand: (input) => this.botInvokeCommand(input),
     polls: () => this.pollsScreen(),
     pollsStart: (draft) => this.pollsStart(draft),
     pollsEnd: () => this.pollsEnd(),
