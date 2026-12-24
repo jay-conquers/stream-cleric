@@ -815,6 +815,14 @@ describe("highlights confirm sentences and guarded audit rows", () => {
     expect(chooseRow?.after).toMatchObject({ runId: RUN, chosenThumbnail: "option-a" });
   });
 
+  it("names the picks replaced by a manual selection save", async () => {
+    const f = fake({ run: run("success"), review: review("draft") });
+    const confirm = vi.fn<McpConfirmer>(async () => "allow");
+    const started = await start(f.desk, confirm);
+    await call(started.port, started.token, "highlights_selection_save", { runId: RUN, candidateIds: [CANDIDATE_A, CANDIDATE_B] });
+    expect(confirm.mock.calls[0]?.[0].sentence).toBe('Cursor wants to replace the picks for the highlights run "stream.mp4" with 2 ordered clips.');
+  });
+
   it("records the selection proposal's half before and after a propose call", async () => {
     const f = fake({ run: run("success"), review: review("draft") });
     f.selections.set(RUN, { version: 1, picks: [], updatedAt: 0 });
