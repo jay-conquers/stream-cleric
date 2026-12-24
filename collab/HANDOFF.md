@@ -12,6 +12,17 @@ is entitled to assume it didn't happen.
 
 ---
 
+## 2026-12-24 — Muse — v0.40.0 released (MCP Phase 3 complete)
+
+- **Bump 5c91a2e on main, tag v0.40.0 on the bump commit.** Mirrors the v0.39.0 bump shape (6 files: package.json, package-lock.json, packages/bot/package.json, .github/ISSUE_TEMPLATE/bug.yml, CHANGELOG.md, README.md — all README download rows moved to 0.40.0). Cut from main @ 3659115, the Phase 3 closeout tip (P3-7 merge 9c18af7 + bookkeeping #598). The fresh release clone needed no approval gate this time.
+- **Contents:** MCP Phase 3, all seven batches (umbrella #578, PRs #585–#597): the #451 Highlights export bundle in the app (reel + thumbnails + title-options file under one shared basename, copy-not-move, saved destination + reveal action); the guarded `highlights_export` tool (runs by id, post-approval states only, D4 unchanged); `bot_command_invoke` (live class — built-in and custom commands through the bot engine's synthetic door as the posting account, moderation-path built-ins excluded, cooldowns honored in full, permission evaluated with no elevation, filter-tripping arguments refused as the seventh outcome `filter-refused`, every outcome classified in the result, the bot log, and the audit; built on Jay's Dec 24 rulings Q1 = (a) posting-account identity and Q2 = (b) check-only filters); agent-backed Ask (a per-profile agent answerer working through the Ask board, 60-second lapse rule, late replies discarded and the discard recorded, direct model connection still the recommended setup); redeem cooldown/prompt authoring (app editor and service surface first, then the MCP fields; Helix's pair-sent cooldown and no-prompt-clear-on-update mirrored honestly); `proposal.json` durable-write hardening (one lane per proposal file, reads and writes inside it); and the P3-7 closeout sweep, which caught `MCP_ACT_WARNING` no longer naming `sound_timers_save` and restored it. Final catalog: 119 tools (36 read / 8 local / 29 live / 46 guarded) + 2 Ask-session tools, 12 resources, IPC 217. Phase 3 total spend: $26.96 at Ollama's binding meter.
+- **Release run 51590856040: all jobs success on the first attempt** (gate, windows, appimage, macos, publish) — no re-runs, no flakes to disclose. Release published, target 5c91a2e, not a draft, marked latest: https://github.com/jay-conquers/stream-cleric/releases/tag/v0.40.0
+- **Artifact-verified:** AppImage sha256 three-way match — local download = SHA256SUMS.txt = GitHub asset digest: bcce61030c742486db2114cad2f33492f232a7c650ef1a079570626f269c07c3. All assets present (AppImage, win exe, mac dmg, SHA256SUMS.txt, latest.yml, latest-linux.yml).
+- **Release body:** the workflow published the usual one-line body; replaced by edit after publish with the full Phase 3 notes (same prose as the CHANGELOG 0.40.0 entry).
+- **Next:** Jay's live pass on the installed build. The MCP expansion's three planned phases are now complete; #554's structural single-path fix and #556's speech-client resilience remain open as separate work, neither in this release.
+
+---
+
 ## 2026-12-24 — Muse — MCP Phase 3 batch P3-7: closeout (PR #597 merged)
 
 - **PR #597 merged (9c18af7).** Phase 3 batch P3-7 (umbrella #578), the final batch. **Issue #584 CLOSED by the PR.** This PR also clears the batch's WIP claim row. CI fully green on every job, macos-latest included..
