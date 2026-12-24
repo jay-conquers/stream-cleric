@@ -244,11 +244,10 @@ interface HeldStream {
  */
 async function hold(port: number, secret: string): Promise<HeldStream> {
   const session = await openSession(port, secret);
-  const stream = await openStream(port, { ...mcpHeaders(secret, { accept: "text/event-stream" }), "mcp-session-id": session });
-  return { session, ...stream };
+  return openStream(port, { ...mcpHeaders(secret, { accept: "text/event-stream" }), "mcp-session-id": session }, session);
 }
 
-function openStream(port: number, headers: Record<string, string>): Promise<HeldStream> {
+function openStream(port: number, headers: Record<string, string>, session: string): Promise<HeldStream> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     const flags = { ended: false };
@@ -260,6 +259,7 @@ function openStream(port: number, headers: Record<string, string>): Promise<Held
       headers,
     }, (res) => {
       res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      // The response ending and its socket closing are the stream ending.
       res.on("end", () => {
         flags.ended = true;
       });
@@ -267,7 +267,7 @@ function openStream(port: number, headers: Record<string, string>): Promise<Held
         flags.ended = true;
       });
       resolve({
-        session: "",
+        session,
         req,
         chunks,
         get ended() {
@@ -332,12 +332,13 @@ describe("#607 a session's category-gated read follows the stored grant", () => 
     expect(stateless.status).toBe(200);
     expect(clientText(stateless.body)).toBe("Tool unban_requests_list not found");
 
-    // The session still lists the tool it opened with, but the call is answered exactly as the stateless one is.
+    // The session still lists the tool it opened with, but the call is refused: the text is the one the stateless
+    // call reads, in the error-result shape every refusal inside a session already has.
     const inSession = await callTool(started.port, started.secret, "unban_requests_list", {}, session);
     expect(inSession.status).toBe(200);
     expect(isError(inSession.body)).toBe(true);
+    expect(clientText(inSession.body)).toBe(clientText(stateless.body));
     expect(clientText(inSession.body)).toBe("Tool unban_requests_list not found");
-    expect(inSession.body).toEqual(stateless.body);
     // The queue was not read again: the refusal came before the desk.
     expect(unbanRequests).toHaveBeenCalledTimes(1);
 
@@ -406,8 +407,9 @@ describe("#607 a session's category-gated read follows the stored grant", () => 
       // The category comes off the stored token. The session's next call for it is the refusal a stateless call gets.
       await started.store.setGrants(started.id, { [category]: false } as Partial<McpGrants>);
       const inSession = await callTool(started.port, started.secret, name, args, session);
+      expect(isError(inSession.body), name).toBe(true);
       expect(clientText(inSession.body), name).toBe(`Tool ${name} not found`);
-      expect(inSession.body, name).toEqual((await callTool(started.port, started.secret, name, args)).body);
+      expect(clientText(inSession.body), name).toBe(clientText((await callTool(started.port, started.secret, name, args)).body));
 
       // Back on the stored token, the same session serves the read again. The session follows the store both ways.
       await started.store.setGrants(started.id, { [category]: true } as Partial<McpGrants>);
@@ -567,17 +569,19 @@ describe("#608 a held Ask session follows its token", () => {
     }
   });
 
-  it("keeps delivering to a still-valid token's session while the other token's is dropped", async () => {
+  it("keeps delivering to a still-valid token's session while the other token's sessions are dropped", async () => {
     const started = await start({ grants: { ask: true } });
     const keeper = await started.store.create("Keeper");
     // The record is looked up by its label: the list holds the first token too.
     await started.store.setGrants(keeper.state.tokens.find((token) => token.label === "Keeper")?.id ?? "", { ask: true });
 
+    // The desk holds these in this order: one the revoke will kill, one it will not, and one more it will kill.
     const doomed = await hold(started.port, started.secret);
     const kept = await hold(started.port, keeper.secret);
+    const spare = await hold(started.port, started.secret);
     try {
       ask(started.board, card("q-1", "where is the dragon"));
-      expect(await until(() => doomed.pushes() === 1 && kept.pushes() === 1)).toBe(true);
+      expect(await until(() => doomed.pushes() === 1 && kept.pushes() === 1 && spare.pushes() === 1)).toBe(true);
 
       await started.store.revoke(started.id);
 
@@ -586,7 +590,9 @@ describe("#608 a held Ask session follows its token", () => {
       expect(await until(() => kept.pushes() === 2)).toBe(true);
       expect(kept.text()).toContain("who is on first");
       expect(doomed.text()).not.toContain("who is on first");
-      expect(await until(() => doomed.ended, 2_000)).toBe(true);
+      expect(spare.text()).not.toContain("who is on first");
+      // Both of the revoked token's streams close, the one the desk opened first and the one after the valid session.
+      expect(await until(() => doomed.ended && spare.ended, 2_000)).toBe(true);
       expect(kept.ended).toBe(false);
 
       // The desk still counts the valid session, and it still answers.
@@ -598,6 +604,7 @@ describe("#608 a held Ask session follows its token", () => {
     } finally {
       doomed.req.destroy();
       kept.req.destroy();
+      spare.req.destroy();
     }
   });
 

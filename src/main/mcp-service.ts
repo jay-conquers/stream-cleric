@@ -33,6 +33,8 @@ export class McpService {
     this.handle = createMcpRouteHandler({
       desk: boundDesk(() => options.desk()),
       tokens: () => this.store.records(),
+      // A held Ask session does not outlive the switch.
+      enabled: () => this.store.enabled(),
       log: options.log,
       version: options.version,
       confirm: options.confirm,

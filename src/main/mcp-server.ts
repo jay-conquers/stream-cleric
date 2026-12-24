@@ -104,6 +104,7 @@ import {
   planAskMemoryRead,
   planHighlightsRunArgs,
   rateBucket,
+  toolCategory,
   toolClass,
   toolGranted,
   visibleToolNames,
@@ -554,6 +555,9 @@ const REDEEM_CREATED_NOTE = "A new redeem has no image until you add one in the 
  * open a session; its GET is the question stream. Tool calls with no session id
  * still run. Live and guarded calls wait on the confirmer, for as long as that
  * call's dialog has been on screen. The default confirmer denies.
+ * A session follows its token's stored state: once the token is revoked, has
+ * expired, the switch is off, or the Ask grant is gone, the session is dropped,
+ * its stream is closed, and no question is pushed to it.
  */
 export function createMcpRouteHandler(options: {
   desk: McpReadDesk;
@@ -565,6 +569,13 @@ export function createMcpRouteHandler(options: {
   confirmMs?: number;
   now?: () => number;
   board?: AskBoard;
+  /**
+   * Whether this desk's MCP switch is on. The route is registered only while
+   * it is, and a held Ask session does not outlive it: the stream opened before
+   * is closed and no question is pushed to it. Left out, the switch counts as
+   * on, which is right for a handler whose route is never taken off.
+   */
+  enabled?: () => boolean;
   /**
    * Told that a presented secret matched a record, with that record's id and
    * the handler's clock. It runs once per authenticated request and never for
@@ -583,6 +594,15 @@ export function createMcpRouteHandler(options: {
     now: options.now,
     board,
     openServer: (token) => buildServer(options.desk, options.version, board, token.grants),
+    // A session is asked about its token on every push and prune, and the
+    // answer comes from the store as it is now, not as it was when the session
+    // opened. The lookup is the one refreshToken makes, by token id, so a row
+    // with no id is found by its digest the same way.
+    tokenLive: (tokenId) => {
+      if (options.enabled?.() === false) return false;
+      const fresh = tokenRecord(options.tokens().find((row) => (row.id || row.digest) === tokenId) ?? null);
+      return fresh !== null && !tokenExpired(fresh, (options.now ?? Date.now)()) && fresh.grants.ask === true;
+    },
   });
   const sessionOf = sessionIds(sessions);
   const handler = createMcpHandler(
@@ -787,10 +807,24 @@ function buildServer(desk: McpReadDesk, version: string, board: AskBoard, grants
       continue;
     }
     if ((READ_TOOL_NAMES as readonly string[]).includes(name)) {
+      // A read that needs a grant category is re-checked on every call, the
+      // way ask_memory_read is and the way a write is at dispatch: a session
+      // server keeps the tools it opened with, so a category taken off the
+      // token since must stop the next read. The category is read through the
+      // classification the tool list is built from, so a read that starts to
+      // need a category is re-checked here without a case of its own. A read
+      // any token may call is served as it always was.
+      const categoryRead = toolCategory(name) !== null;
       server.registerTool(
         name,
         { description: readToolDescription(name as ReadToolName), inputSchema: noArgs },
-        async () => toolResult(readTool(desk, name as ReadToolName)),
+        async () => {
+          if (categoryRead) {
+            const fresh = requestContext.getStore()?.refreshToken() ?? null;
+            if (!fresh || !toolGranted(fresh.grants, name)) return fail(`Tool ${name} not found`);
+          }
+          return toolResult(readTool(desk, name as ReadToolName));
+        },
       );
       continue;
     }
