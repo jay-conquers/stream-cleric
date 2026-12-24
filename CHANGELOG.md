@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.40.2
+
+Dec 24, 2026. A security patch for the assistant (MCP) surface, carrying the two High findings of the post-build adversarial pass (#602). A session now follows its token's stored state: category-gated reads served inside a session re-check the token's current grants on every call, so narrowing a token's grants takes effect immediately instead of at the next session (#607); and an Ask session is torn down the moment its token is revoked, expires, or is disabled, instead of continuing to receive pushes over an already-open stream (#608). Nothing else changes.
+
 ## 0.40.1
 
 Dec 24, 2026. A cleanup patch. The speech layer in the combined overlay now keeps itself alive: the speech socket heartbeats and reconnects on its own instead of going silently stale (the Dec 23 dead-!tts failure), and the app logs speech lines that had no overlay listener instead of dropping them silently. Highlights reconcile now settles render and review steps orphaned by a crash mid-render instead of leaving them running forever. Five QA nits are fixed: an invalid OBS port reverts with an explanation instead of sticking; bot library edits surface their own failure message instead of failing silently; the Ask character delete lives in an always-visible danger row instead of a buried disclosure; whisper transcription Retry respawns the worker fresh, so a failed worker no longer poisons retries until restart; and the MCP audit Token filter lists saved token labels as well as tokens already in the log. Bookkeeping only, no code: #349 was verified already fixed and closed, and #471 and #336 are closed as completed records.
