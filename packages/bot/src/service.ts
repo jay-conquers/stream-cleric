@@ -23,7 +23,7 @@ import {
 } from "./model.ts";
 import { safeError } from "./errors.ts";
 import { actionSaySkip, type ActionSayOne, type ActionSayPlatform, type ActionSayResult } from "./action-say.ts";
-import { syntheticTag } from "./bot-invoke.ts";
+import { singleLine, syntheticTag } from "./bot-invoke.ts";
 import { splitCommand } from "./values.ts";
 import type { BotTokens, YoutubeBotTokens } from "./store.ts";
 import { portalRedirectUri, youtubePublicRedirect } from "./public-url.ts";
@@ -354,17 +354,24 @@ export class BotService extends BotChat {
 
     const tag = syntheticTag(input.by);
     // The line is built the way the engine would read it from chat. The argument is kept to one line whatever a direct caller sends.
-    const args = input.args.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+    const args = singleLine(input.args).trim();
     const parsed = splitCommand(`!${input.command}${args ? ` ${args}` : ""}`);
     const asked = parsed?.name ?? "";
     const chatters = this.recentChatterNames(Date.now());
     const finish = (outcome: BotInvokeOutcome): BotInvokeResult => {
-      const left = outcome.remainingSec === undefined ? "" : ` — ${outcome.remainingSec}s left (${outcome.cooldown ?? "global"})`;
+      // The row says the outcome and, where there is one, the reason: the time left, the level needed, why it is not a level refusal, or the filter.
+      const notes: string[] = [];
+      if (outcome.remainingSec !== undefined) notes.push(`${outcome.remainingSec}s left (${outcome.cooldown ?? "global"})`);
+      if (outcome.needs !== undefined) notes.push(`needs ${outcome.needs}`);
+      if (outcome.reason === "excluded-moderation") notes.push("a moderation command, which this door never runs");
+      if (outcome.filter !== undefined) notes.push(`chat filter: ${outcome.filter}`);
+      if (outcome.outcome === "engine-error") notes.push(safeError(new Error(outcome.detail ?? "The engine did not say what went wrong.")));
+      const note = notes.length > 0 ? ` — ${notes.join("; ")}` : "";
       this.pushLog({
         t: Date.now(),
         action: "invoke",
         user: identity.login,
-        text: `${outcome.outcome} !${outcome.command}${args ? ` ${args.slice(0, 80)}` : ""}${left}`,
+        text: `${outcome.outcome} !${outcome.command}${args ? ` ${args.slice(0, 80)}` : ""}${note}`.slice(0, 400),
         by: tag,
       });
       return { ok: true, outcome };

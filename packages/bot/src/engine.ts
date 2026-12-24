@@ -497,7 +497,8 @@ function audienceGroups(audience: ShoutoutAudience): string {
   return groups.length > 0 ? groups.join(", ") : "nobody";
 }
 
-function emptyDecision(line: ChatLine): BotDecision {
+/** The decision a line starts as, before anything is matched: it says and changes nothing. */
+export function emptyDecision(line: ChatLine): BotDecision {
   return {
     say: [],
     deleteMessage: false,

@@ -115,12 +115,17 @@ export function isBotInvokeResult(value: unknown): value is BotInvokeResult {
  */
 export const SYNTHETIC_TAG_PREFIX = "synthetic:";
 
+/** One line: every control character, newlines included, becomes a space. */
+export function singleLine(value: string): string {
+  let text = "";
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    text += code < 32 || code === 127 ? " " : char;
+  }
+  return text;
+}
+
 export function syntheticTag(label: string): string {
-  const clean = label
-    .replace(/[\u0000-\u001f\u007f]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 80)
-    .trim();
+  const clean = singleLine(label).replace(/\s+/g, " ").trim().slice(0, 80).trim();
   return clean ? `${SYNTHETIC_TAG_PREFIX}${clean}` : SYNTHETIC_TAG_PREFIX;
 }
