@@ -79,6 +79,8 @@ export interface AssistantDeskDeps {
   deleteAskProfile: (id: string) => Promise<unknown>;
   /** The same entry `app:ask-memory` reaches with `clear`. */
   clearAskMemory: (id: string) => Promise<unknown>;
+  /** The silent test entry: the same answer pipeline, with the answer returned and no speech plan built. */
+  testAskText: (id: string, question: string, personaId: string) => Promise<string>;
   botState: () => Promise<unknown>;
   /** The bot link placement the Accounts page reads. The address and token stay in the main process. */
   botLink: () => unknown;
@@ -199,6 +201,7 @@ export class AssistantDesk {
       saveAskProfile: (profile) => this.deps.saveAskProfile(profile),
       deleteAskProfile: (id) => this.deps.deleteAskProfile(id),
       clearAskMemory: (id) => this.deps.clearAskMemory(id),
+      testAskText: (id, question, personaId) => this.deps.testAskText(id, question, personaId ?? ""),
       bot: () => this.deps.botState(),
       botLink: () => this.deps.botLink(),
       polls: () => this.deps.polls(),

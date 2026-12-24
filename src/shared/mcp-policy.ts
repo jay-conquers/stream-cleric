@@ -43,6 +43,7 @@ import {
   ASK_MEMORY_EXCHANGES,
   ASK_MEMORY_FACTS,
   ASK_PROMPT_MAX,
+  ASK_QUESTION_CHARS_MAX,
   type AskPreset,
 } from "./ask-ai";
 import { normalizeCharacterVoiceId } from "./character-voice";
@@ -269,7 +270,8 @@ export type McpCall =
   | McpSpeechSettingsSetCall
   | McpAskProfilesSaveCall
   | { tool: "ask_profiles_delete"; id: string }
-  | { tool: "ask_memory_clear"; id: string };
+  | { tool: "ask_memory_clear"; id: string }
+  | McpAskTestCall;
 
 /**
  * One command_save call. Only the fields the caller provided are present, so
@@ -439,6 +441,18 @@ export interface McpAskMemoryReadCall {
 }
 
 /**
+ * One silent Ask test: the saved profile, one question, and optionally one of
+ * its characters. It is a live call, so it is confirmed, and it returns the
+ * answer text. Nothing is spoken and nothing is posted.
+ */
+export interface McpAskTestCall {
+  tool: "ask_test";
+  id: string;
+  question: string;
+  personaId?: string;
+}
+
+/**
  * The memory read takes exactly one profile id. A missing or malformed id is a
  * real refusal or a plain "choose a profile", never a read of every profile.
  */
@@ -452,6 +466,39 @@ export function planAskMemoryRead(args: unknown): { ok: true; call: McpAskMemory
   if (id === "refused") return { ok: false, refused: true, message: "That call is refused." };
   if (!id) return { ok: false, refused: false, message: "Choose an Ask profile first." };
   return { ok: true, call: { tool: "ask_memory_read", id } };
+}
+
+/**
+ * One silent Ask test. Strict keys: `id`, `question`, and an optional
+ * `personaId`. The question is scrubbed and capped at the Ask question bound,
+ * the same discipline the Ask surfaces apply to public text; a URL or a path
+ * is removed rather than passed to the model. An id or persona id that is not
+ * a clean id shape is refused. Whether the profile and persona are saved is
+ * the server's check, not the planner's.
+ */
+export function planAskTest(args: unknown): { ok: true; call: McpAskTestCall } | { ok: false; refused: boolean; message: string } {
+  const row = asArgs(args);
+  if (row === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  if (!row) return { ok: false, refused: false, message: "That call is incomplete." };
+  const extra = Object.keys(row).filter((key) => key !== "id" && key !== "question" && key !== "personaId");
+  if (extra.length > 0) return { ok: false, refused: true, message: "That call is refused." };
+  const id = safeId(row.id);
+  if (id === "refused") return { ok: false, refused: true, message: "That call is refused." };
+  if (!id) return { ok: false, refused: false, message: "Choose an Ask profile first." };
+  if (typeof row.question !== "string") return { ok: false, refused: false, message: "Type a question first." };
+  const question = scrubPublicText(row.question, ASK_QUESTION_CHARS_MAX);
+  if (!question) return { ok: false, refused: false, message: "Type a question first." };
+  let personaId: string | undefined;
+  if (row.personaId !== undefined) {
+    if (typeof row.personaId !== "string") return { ok: false, refused: false, message: "Choose an Ask character first." };
+    if (row.personaId.trim()) {
+      const persona = safeId(row.personaId);
+      if (persona === "refused") return { ok: false, refused: true, message: "That call is refused." };
+      if (!persona) return { ok: false, refused: false, message: "Choose an Ask character first." };
+      personaId = persona;
+    }
+  }
+  return { ok: true, call: { tool: "ask_test", id, question, ...(personaId === undefined ? {} : { personaId }) } };
 }
 
 /**
@@ -582,6 +629,7 @@ export function planMcpCall(name: string, args: unknown): { ok: true; call: McpC
   // strict planner, so it plans before the flat refused-key screen.
   if (name === "speech_settings_set") return planSpeechSettingsSet(row);
   if (name === "ask_profiles_save") return planAskProfilesSave(row);
+  if (name === "ask_test") return planAskTest(row);
   if (hasRefusedKey(row, name)) return { ok: false, refused: true, message: "That call is refused." };
   return planKnown(name, row);
 }
@@ -633,6 +681,8 @@ export interface McpConfirmDetail {
   created?: boolean;
   /** For a widget button press: the button's own label, scrubbed. */
   label?: string;
+  /** For an Ask test: the character the call names, scrubbed. */
+  personaName?: string;
   /** For a layout delete: how many scene bindings point at that layout. */
   bindings?: number;
   /** For a layout delete: whether that layout is also the default for unmatched scenes. */
@@ -872,6 +922,12 @@ export function confirmSentence(label: string, call: McpCall, target = "", detai
       return `${who} wants to delete Ask profile "${displayOrId(detail?.name, call.id)}". This cannot be undone.`;
     case "ask_memory_clear":
       return `${who} wants to clear the stored memory for Ask profile "${displayOrId(detail?.name, call.id)}". The stored memory is erased.`;
+    case "ask_test": {
+      const persona = call.personaId
+        ? ` as "${displayOrId(detail?.personaName, call.personaId)}"`
+        : "";
+      return `${who} wants to test Ask profile "${displayOrId(detail?.name, call.id)}"${persona} with one question. The answer comes back as text only: nothing is spoken and nothing is posted.`;
+    }
     default:
       return `${who} wants to run a tool.`;
   }

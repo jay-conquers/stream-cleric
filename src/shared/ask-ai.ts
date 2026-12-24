@@ -50,6 +50,12 @@ export const ASK_MEMORY_CHARS = 800;
  * room than this.
  */
 export const ASK_QUESTION_CHARS_MAX = 2_000;
+/**
+ * The most characters of an answer Ask keeps. The provider read, the speech
+ * plan, and the chat copy all cap an answer here, so a tool that returns an
+ * answer uses the same bound the Ask surfaces already use.
+ */
+export const ASK_ANSWER_CHARS_MAX = 2_000;
 /** A ready answer that has waited longer than this is posted to chat as text instead of spoken. */
 export const ASK_SPEAK_FRESH_MS = 90_000;
 /** Bounds on the Out loud chat-backup wait, in seconds. The default is ASK_SPEAK_FRESH_MS. */
@@ -900,7 +906,7 @@ export function limitAnswerWords(text: string, words: number): string {
  * persisted.
  */
 export function normalizeExternalAnswer(text: string, answerWords: number): string {
-  return scrubPublicText(limitAnswerWords(text, answerWords), 2_000);
+  return scrubPublicText(limitAnswerWords(text, answerWords), ASK_ANSWER_CHARS_MAX);
 }
 
 export function readChatCompletion(body: unknown, answerWords: number): { text: string; usage: ProviderUsage; refusal: boolean } {
@@ -1043,7 +1049,7 @@ export function planOutput(
   const name = scrubPublicText(input.displayName, 40) || "someone";
   const personaName = scrubPublicText(input.personaName ?? "", 40);
   const question = scrubPublicText(input.question, 2_000);
-  const answer = scrubPublicText(input.answer, 2_000);
+  const answer = scrubPublicText(input.answer, ASK_ANSWER_CHARS_MAX);
   const speech =
     profile.output === "chat"
       ? null
@@ -1090,7 +1096,7 @@ export function planFallbackChat(
   const name = scrubPublicText(input.displayName, 40) || "someone";
   const personaName = scrubPublicText(input.personaName ?? "", 40);
   const question = scrubPublicText(input.question, 2_000);
-  const answer = scrubPublicText(input.answer, 2_000);
+  const answer = scrubPublicText(input.answer, ASK_ANSWER_CHARS_MAX);
   const test = input.platform === "test";
   const template = profile.chatTemplate.trim();
   const attributed = !template && personaName && answer ? `${personaName}: "${answer}"` : answer;

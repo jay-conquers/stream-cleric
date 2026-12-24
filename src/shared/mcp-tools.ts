@@ -87,6 +87,7 @@ export const LIVE_TOOL_NAMES = [
   "widget_button",
   "overlay_goal_reset",
   "overlay_timer_set",
+  "ask_test",
 ] as const;
 
 export const GUARDED_TOOL_NAMES = [

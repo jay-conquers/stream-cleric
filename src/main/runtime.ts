@@ -68,6 +68,7 @@ export class Runtime extends RuntimeBot {
     saveAskProfile: (profile) => this.askSave(profile),
     deleteAskProfile: (id) => this.askDelete(id),
     clearAskMemory: (id) => this.askClearMemory(id),
+    testAskText: (id, question, personaId) => this.askTestText(id, question, personaId),
     botState: () => this.botState(),
     botLink: () => this.botLink(),
     saveCommand: (input) => this.botSaveCommand(input),
