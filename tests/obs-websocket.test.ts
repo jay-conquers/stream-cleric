@@ -8,9 +8,9 @@ import { buildChatOverlayPage } from "../src/main/chat/page";
 import { DeskHost } from "../src/main/desk-host";
 import { Logger } from "../src/shared/logger";
 import { OverlayLayouts, readOverlayLayout } from "../src/main/overlay-layout";
-import { ObsClient, type ObsWire } from "../src/main/obs/client";
+import { ObsClient, type ObsWire, type ObsWireEvent } from "../src/main/obs/client";
 import { loadObsConnection, saveObsConnection } from "../src/main/obs/file";
-import { obsAuthentication } from "../src/main/obs/protocol";
+import { obsAuthentication, OBS_OPCODE } from "../src/main/obs/protocol";
 import { buildCombinedOverlay } from "../src/main/redeems/combined-overlay";
 import { buildAlertsPage } from "../src/main/redeems/overlay-page";
 import { OverlayServer } from "../src/main/server";
@@ -75,6 +75,23 @@ describe("obs-websocket protocol", () => {
     });
   });
 
+  it("pins the v5 opcode map OBS documents, so an edit cannot silently renumber it", () => {
+    // A wrong opcode is not a subtle bug: OBS closes with 4006 "Unknown
+    // OpCode: N" the first time it sees one (#547).
+    expect(OBS_OPCODE).toEqual({
+      hello: 0,
+      identify: 1,
+      identified: 2,
+      event: 5,
+      request: 6,
+      requestResponse: 7,
+    });
+    expect(OBS_OPCODE.identify).toBe(1);
+    expect(OBS_OPCODE.event).toBe(5);
+    expect(OBS_OPCODE.request).toBe(6);
+    expect(OBS_OPCODE.requestResponse).toBe(7);
+  });
+
   it("follows the program scene, ignores the preview, and leaves the layout file alone when the socket closes", async () => {
     const dir = tempDir("cleric-obs-");
     const guard = new ConfigGuard();
@@ -111,6 +128,7 @@ describe("obs-websocket protocol", () => {
         sockets.push(socket);
         return socket;
       },
+      log: logSink(),
       onProgram: (scene) => {
         programs.push(scene.sceneUuid);
         writes.push(layouts.applyProgramScene(scene));
@@ -143,7 +161,7 @@ describe("obs-websocket protocol", () => {
     expect(sent).toContain("GetRecordStatus");
     const identify = socket.sent.find((message) => message.op === 1);
     expect(identify?.d).toMatchObject({ rpcVersion: 1, authentication: AUTH, eventSubscriptions: 69 });
-    expect(socket.sent.filter((message) => message.op === 5).map((message) => message.d?.requestType)).toEqual([
+    expect(socket.sent.filter((message) => message.op === 6).map((message) => message.d?.requestType)).toEqual([
       "GetStudioModeEnabled",
       "GetSceneList",
       "GetCurrentProgramScene",
@@ -158,18 +176,18 @@ describe("obs-websocket protocol", () => {
     expect(notices).toEqual([""]);
     expect(readActive(dir, guard)).toBe(copyId);
 
-    socket.receive({ op: 4, d: { eventType: "CurrentPreviewSceneChanged", eventData: { sceneName: "BRB", sceneUuid: BRB } } });
-    socket.receive({ op: 4, d: { eventType: "StudioModeStateChanged", eventData: { studioModeEnabled: false } } });
+    socket.receive({ op: 5, d: { eventType: "CurrentPreviewSceneChanged", eventData: { sceneName: "BRB", sceneUuid: BRB } } });
+    socket.receive({ op: 5, d: { eventType: "StudioModeStateChanged", eventData: { studioModeEnabled: false } } });
     await Promise.all(writes);
     expect(programs).toEqual([LIVE]);
     expect(client.studioMode).toBe(false);
     expect(readActive(dir, guard)).toBe(copyId);
 
-    socket.receive({ op: 4, d: { eventType: "CurrentProgramSceneChanged", eventData: { sceneName: "BRB", sceneUuid: BRB } } });
+    socket.receive({ op: 5, d: { eventType: "CurrentProgramSceneChanged", eventData: { sceneName: "BRB", sceneUuid: BRB } } });
     await Promise.all(writes);
     expect(programs).toEqual([LIVE, BRB]);
     expect(readActive(dir, guard)).toBe("main");
-    socket.receive({ op: 4, d: { eventType: "SceneNameChanged", eventData: { sceneUuid: BRB, sceneName: "Be right back" } } });
+    socket.receive({ op: 5, d: { eventType: "SceneNameChanged", eventData: { sceneUuid: BRB, sceneName: "Be right back" } } });
     await Promise.all(writes);
     expect(renames).toEqual([`${BRB}:Be right back`]);
     const renamed = readOverlayLayout(dir, guard);
@@ -178,12 +196,12 @@ describe("obs-websocket protocol", () => {
       expect(renamed.file.scenes.map.find((row) => row.sceneUuid === BRB)?.sceneName).toBe("Be right back");
     }
 
-    socket.receive({ op: 4, d: { eventType: "SceneListChanged", eventData: { scenes: [{ sceneName: "Live", sceneUuid: LIVE }] } } });
+    socket.receive({ op: 5, d: { eventType: "SceneListChanged", eventData: { scenes: [{ sceneName: "Live", sceneUuid: LIVE }] } } });
     expect(programs).toEqual([LIVE, BRB]);
     expect(client.scenes).toEqual([{ sceneName: "Live", sceneUuid: LIVE }]);
 
     socket.close();
-    socket.receive({ op: 4, d: { eventType: "CurrentProgramSceneChanged", eventData: { sceneName: "Live", sceneUuid: LIVE } } });
+    socket.receive({ op: 5, d: { eventType: "CurrentProgramSceneChanged", eventData: { sceneName: "Live", sceneUuid: LIVE } } });
     expect(programs).toEqual([LIVE, BRB]);
     expect(readActive(dir, guard)).toBe("main");
     expect(delays).toEqual([1000]);
@@ -212,6 +230,7 @@ describe("obs-websocket protocol", () => {
         sockets.push(socket);
         return socket;
       },
+      log: logSink(),
       onProgram: () => undefined,
       onScenes: () => undefined,
       onStudio: () => undefined,
@@ -226,10 +245,10 @@ describe("obs-websocket protocol", () => {
     socket.receive({ op: 0, d: { rpcVersion: 1 } });
     socket.receive({ op: 2, d: { negotiatedRpcVersion: 1 } });
     expect(JSON.stringify(socket.sent)).not.toContain("SetCurrentProgramScene");
-    const stream = socket.sent.find((message) => message.op === 5 && message.d?.requestType === "GetStreamStatus");
-    const record = socket.sent.find((message) => message.op === 5 && message.d?.requestType === "GetRecordStatus");
+    const stream = socket.sent.find((message) => message.op === 6 && message.d?.requestType === "GetStreamStatus");
+    const record = socket.sent.find((message) => message.op === 6 && message.d?.requestType === "GetRecordStatus");
     socket.receive({
-      op: 6,
+      op: 7,
       d: {
         requestType: "GetStreamStatus",
         requestId: stream?.d?.requestId,
@@ -239,7 +258,7 @@ describe("obs-websocket protocol", () => {
     });
     expect(outputs.at(-1)).toEqual({ streaming: true, recording: false });
     socket.receive({
-      op: 6,
+      op: 7,
       d: {
         requestType: "GetRecordStatus",
         requestId: record?.d?.requestId,
@@ -249,17 +268,17 @@ describe("obs-websocket protocol", () => {
     });
     expect(outputs.at(-1)).toEqual({ streaming: true, recording: true });
     socket.receive({
-      op: 4,
+      op: 5,
       d: { eventType: "StreamStateChanged", eventData: { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED" } },
     });
     expect(outputs.at(-1)).toEqual({ streaming: false, recording: true });
     socket.receive({
-      op: 4,
+      op: 5,
       d: { eventType: "RecordStateChanged", eventData: { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED" } },
     });
     expect(outputs.at(-1)).toEqual({ streaming: false, recording: false });
     socket.receive({
-      op: 6,
+      op: 7,
       d: {
         requestType: "GetStreamStatus",
         requestId: stream?.d?.requestId,
@@ -268,17 +287,17 @@ describe("obs-websocket protocol", () => {
       },
     });
     expect(outputs.at(-1)).toEqual({ streaming: true, recording: false });
-    socket.receive({ op: 4, d: { eventType: "StreamStateChanged", eventData: {} } });
+    socket.receive({ op: 5, d: { eventType: "StreamStateChanged", eventData: {} } });
     expect(outputs.at(-1)).toEqual({ streaming: true, recording: false });
     socket.receive({
-      op: 4,
+      op: 5,
       d: { eventType: "StreamStateChanged", eventData: { outputState: "OBS_WEBSOCKET_OUTPUT_RECONNECTED" } },
     });
     expect(outputs.at(-1)).toEqual({ streaming: true, recording: false });
-    socket.receive({ op: 4, d: { eventType: "RecordStateChanged", eventData: {} } });
+    socket.receive({ op: 5, d: { eventType: "RecordStateChanged", eventData: {} } });
     expect(outputs.at(-1)).toEqual({ streaming: true, recording: false });
     socket.receive({
-      op: 6,
+      op: 7,
       d: {
         requestType: "GetStreamStatus",
         requestId: stream?.d?.requestId,
@@ -303,6 +322,7 @@ describe("obs-websocket protocol", () => {
         sockets.push(socket);
         return socket;
       },
+      log: logSink(),
       onProgram: () => undefined,
       onScenes: () => undefined,
       onStudio: () => undefined,
@@ -318,17 +338,17 @@ describe("obs-websocket protocol", () => {
     socket.receive({ op: 0, d: { rpcVersion: 1 } });
     socket.receive({ op: 2, d: { negotiatedRpcVersion: 1 } });
     socket.receive({
-      op: 4,
+      op: 5,
       d: { eventType: "RecordStateChanged", eventData: { outputActive: true, outputState: "OBS_WEBSOCKET_OUTPUT_STARTED" } },
     });
     expect(starts).toHaveLength(1);
     socket.receive({
-      op: 4,
+      op: 5,
       d: { eventType: "RecordStateChanged", eventData: { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPING" } },
     });
     expect(stopped).toEqual([]);
     socket.receive({
-      op: 4,
+      op: 5,
       d: {
         eventType: "RecordStateChanged",
         eventData: { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED", outputPath: "/tmp/capture.mkv" },
@@ -336,12 +356,12 @@ describe("obs-websocket protocol", () => {
     });
     expect(stopped).toEqual(["/tmp/capture.mkv"]);
     socket.receive({
-      op: 4,
+      op: 5,
       d: { eventType: "RecordStateChanged", eventData: { outputActive: true, outputState: "OBS_WEBSOCKET_OUTPUT_STARTED" } },
     });
     expect(starts).toHaveLength(2);
     socket.receive({
-      op: 4,
+      op: 5,
       d: { eventType: "RecordStateChanged", eventData: { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED" } },
     });
     expect(stopped).toEqual(["/tmp/capture.mkv", null]);
@@ -361,6 +381,7 @@ describe("obs-websocket protocol", () => {
         opened.push(url);
         return new FakeSocket();
       },
+      log: logSink(),
       onProgram: (scene) => programs.push(scene.sceneName),
       onScenes: () => undefined,
       onStudio: () => undefined,
@@ -376,6 +397,7 @@ describe("obs-websocket protocol", () => {
     client.stop();
 
     const delays: number[] = [];
+    const rejectedLogs: LogLine[] = [];
     const held: { socket: FakeSocket | null } = { socket: null };
     const rejected = new ObsClient({
       load: () => ({ host: "127.0.0.1", port: 4455, password: "nope", connect: true, allowRemote: false }),
@@ -384,6 +406,7 @@ describe("obs-websocket protocol", () => {
         held.socket = socket;
         return socket;
       },
+      log: logSink(rejectedLogs),
       onProgram: (scene) => programs.push(scene.sceneName),
       onScenes: () => undefined,
       onStudio: () => undefined,
@@ -399,11 +422,154 @@ describe("obs-websocket protocol", () => {
     held.socket?.receive({ op: 0, d: { authentication: { challenge: "abc123", salt: "PZJ5dVqT" } } });
     expect(programs).toEqual([]);
     expect(delays).toEqual([1000]);
+    expect(rejectedLogs.map((line) => line.message)).toEqual([
+      "obs connection attempt",
+      "obs connection closed before identifying",
+    ]);
+    expect(rejectedLogs[1]?.extra).toMatchObject({ attempt: 1, retryMs: 1000 });
+    expect(JSON.stringify(rejectedLogs)).not.toContain("nope");
     expect(JSON.stringify(held.socket?.sent ?? [])).not.toContain("nope");
     expect(JSON.stringify(held.socket?.sent ?? [])).not.toContain("SetCurrentProgramScene");
     rejected.stop();
     expect(fs.readFileSync(path.join(dir, "overlay-layout.json"), "utf8")).toBe(before);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("stays connected to a server that enforces OBS's own opcode rules (#547)", () => {
+    const server = new ObsServerSocket();
+    const programs: string[] = [];
+    const connections: boolean[] = [];
+    const logs: LogLine[] = [];
+    const delays: number[] = [];
+    const client = new ObsClient({
+      load: () => ({ host: "127.0.0.1", port: 4455, password: "", connect: true, allowRemote: false }),
+      open: () => server,
+      log: logSink(logs),
+      onProgram: (scene) => programs.push(scene.sceneUuid),
+      onScenes: () => undefined,
+      onStudio: () => undefined,
+      onConnection: (connected) => connections.push(connected),
+      onNotice: () => undefined,
+      onRename: () => undefined,
+      schedule: (_fn, ms) => {
+        delays.push(ms);
+        return { cancel: () => undefined };
+      },
+    });
+    client.start();
+    server.receive({ op: 0, d: { rpcVersion: 1 } });
+
+    // The handshake completed and the server never refused a message: every
+    // request after Identify left as op 6 (Request), not op 5.
+    expect(server.closes).toEqual([]);
+    expect(client.connected).toBe(true);
+    expect(connections).toEqual([true]);
+    expect(server.sent.filter((message) => message.op === 6)).toHaveLength(5);
+    expect(server.sent.filter((message) => message.op !== 1).every((message) => message.op === 6)).toBe(true);
+    expect(JSON.stringify(server.sent)).not.toContain("SetCurrentProgramScene");
+
+    // A RequestResponse (op 7) reached the response handler.
+    expect(client.studioMode).toBe(true);
+    expect(client.scenes).toEqual([
+      { sceneName: "Live", sceneUuid: LIVE },
+      { sceneName: "BRB", sceneUuid: BRB },
+    ]);
+    expect(programs).toEqual([LIVE]);
+
+    // An Event (op 5) reached the event handler.
+    server.receive({
+      op: 5,
+      d: { eventType: "CurrentProgramSceneChanged", eventData: { sceneName: "BRB", sceneUuid: BRB } },
+    });
+    expect(programs).toEqual([LIVE, BRB]);
+
+    // Still connected: the server closed nothing and no retry was scheduled.
+    expect(server.closes).toEqual([]);
+    expect(client.connected).toBe(true);
+    expect(connections).toEqual([true]);
+    expect(delays).toEqual([]);
+    expect(logs.map((line) => line.message)).toEqual([
+      "obs connection attempt",
+      "obs connection identified",
+    ]);
+    client.stop();
+  });
+
+  it("logs a dial the socket factory could not open, without the password", () => {
+    const logs: LogLine[] = [];
+    const client = new ObsClient({
+      load: () => ({ host: "127.0.0.1", port: 4455, password: "hunter2-obs", connect: true, allowRemote: false }),
+      open: () => {
+        throw new Error("connect ECONNREFUSED 127.0.0.1:4455");
+      },
+      log: logSink(logs),
+      onProgram: () => undefined,
+      onScenes: () => undefined,
+      onStudio: () => undefined,
+      onConnection: () => undefined,
+      onNotice: () => undefined,
+      onRename: () => undefined,
+      schedule: () => ({ cancel: () => undefined }),
+    });
+    client.start();
+    expect(logs.map((line) => line.message)).toEqual([
+      "obs connection attempt",
+      "obs socket could not be opened",
+    ]);
+    expect(logs[0]?.extra).toEqual({ host: "127.0.0.1", port: 4455 });
+    expect(logs[1]?.extra).toMatchObject({
+      error: "Error",
+      message: "connect ECONNREFUSED 127.0.0.1:4455",
+      attempt: 1,
+      retryMs: 1000,
+    });
+    expect(JSON.stringify(logs)).not.toContain("hunter2-obs");
+    client.stop();
+  });
+
+  it("logs an identified connection closing, with the code OBS sent and the retry it scheduled, without the password", () => {
+    const logs: LogLine[] = [];
+    const sockets: FakeSocket[] = [];
+    const delays: number[] = [];
+    const client = new ObsClient({
+      load: () => ({ host: "127.0.0.1", port: 4455, password: "hunter2-obs", connect: true, allowRemote: false }),
+      open: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+      log: logSink(logs),
+      onProgram: () => undefined,
+      onScenes: () => undefined,
+      onStudio: () => undefined,
+      onConnection: () => undefined,
+      onNotice: () => undefined,
+      onRename: () => undefined,
+      schedule: (_fn, ms) => {
+        delays.push(ms);
+        return { cancel: () => undefined };
+      },
+    });
+    client.start();
+    const socket = sockets[0];
+    if (!socket) throw new Error("missing socket");
+    socket.receive({ op: 0, d: { rpcVersion: 1 } });
+    socket.receive({ op: 2, d: { negotiatedRpcVersion: 1 } });
+    expect(logs.map((line) => line.message)).toEqual([
+      "obs connection attempt",
+      "obs connection identified",
+    ]);
+    socket.closeWith({ code: 4006, reason: "Unknown OpCode: 5" });
+    expect(logs.at(-1)?.message).toBe("obs connection closed after identifying");
+    expect(logs.at(-1)?.extra).toMatchObject({
+      code: 4006,
+      reason: "Unknown OpCode: 5",
+      attempt: 1,
+      retryMs: 1000,
+    });
+    expect(delays).toEqual([1000]);
+    expect(JSON.stringify(logs)).not.toContain("hunter2-obs");
+    client.stop();
   });
 });
 
@@ -786,7 +952,7 @@ function label(id: string): LayoutWidget {
 class FakeSocket implements ObsWire {
   sent: { op?: number; d?: Record<string, unknown> }[] = [];
   private closed = false;
-  private listeners: Record<"message" | "close" | "error", ((event: { data?: unknown }) => void)[]> = {
+  private listeners: Record<"message" | "close" | "error", ((event: ObsWireEvent) => void)[]> = {
     message: [],
     close: [],
     error: [],
@@ -794,7 +960,7 @@ class FakeSocket implements ObsWire {
 
   constructor(private readonly onIdentify: (socket: FakeSocket, message: { d?: Record<string, unknown> }) => void = () => undefined) {}
 
-  addEventListener(type: "message" | "close" | "error", listener: (event: { data?: unknown }) => void): void {
+  addEventListener(type: "message" | "close" | "error", listener: (event: ObsWireEvent) => void): void {
     this.listeners[type].push(listener);
   }
 
@@ -802,7 +968,7 @@ class FakeSocket implements ObsWire {
     const message = JSON.parse(data) as { op?: number; d?: Record<string, unknown> };
     this.sent.push(message);
     if (message.op === 1) this.onIdentify(this, message);
-    if (message.op === 5) this.respond(String(message.d?.requestType ?? ""), String(message.d?.requestId ?? ""));
+    if (message.op === 6) this.respond(String(message.d?.requestType ?? ""), String(message.d?.requestId ?? ""));
   }
 
   receive(message: unknown): void {
@@ -811,9 +977,14 @@ class FakeSocket implements ObsWire {
   }
 
   close(): void {
+    this.closeWith({});
+  }
+
+  /** Close the way a real server does, carrying the code and reason OBS sends. */
+  closeWith(event: { code?: number; reason?: string }): void {
     if (this.closed) return;
     this.closed = true;
-    for (const listener of [...this.listeners.close]) listener({});
+    for (const listener of [...this.listeners.close]) listener(event);
   }
 
   private respond(requestType: string, requestId: string): void {
@@ -832,7 +1003,103 @@ class FakeSocket implements ObsWire {
           ? { currentProgramSceneName: "Live", currentProgramSceneUuid: LIVE }
           : {};
     this.receive({
-      op: 6,
+      op: 7,
+      d: { requestType, requestId, requestStatus: { result: true, code: 100 }, responseData },
+    });
+  }
+}
+
+type LogLine = { message: string; extra?: Record<string, unknown> };
+
+function logSink(lines: LogLine[] = []): { info: (message: string, extra?: Record<string, unknown>) => void } {
+  return {
+    info: (message, extra) => {
+      lines.push({ message, extra });
+    },
+  };
+}
+
+/**
+ * The server half of obs-websocket v5, enforcing the rules a real OBS
+ * enforces: before identification only Identify (op 1) is a legal client
+ * message, and after it only ops 1, 3, 6, and 8 are. Anything else closes
+ * the connection with 4006 "Unknown OpCode: N" — the close a real server
+ * sent 11,653 times in #547. Replies leave as op 7 and events as op 5.
+ */
+class ObsServerSocket implements ObsWire {
+  sent: { op?: number; d?: Record<string, unknown> }[] = [];
+  closes: { code: number; reason: string }[] = [];
+  private identified = false;
+  private closed = false;
+  private listeners: Record<"message" | "close" | "error", ((event: ObsWireEvent) => void)[]> = {
+    message: [],
+    close: [],
+    error: [],
+  };
+
+  addEventListener(type: "message" | "close" | "error", listener: (event: ObsWireEvent) => void): void {
+    this.listeners[type].push(listener);
+  }
+
+  receive(message: unknown): void {
+    if (this.closed) return;
+    const data = JSON.stringify(message);
+    for (const listener of this.listeners.message) listener({ data });
+  }
+
+  send(data: string): void {
+    const message = JSON.parse(data) as { op?: number; d?: Record<string, unknown> };
+    this.sent.push(message);
+    const op = message.op;
+    if (!this.identified) {
+      if (op !== 1) {
+        this.refuse(op);
+        return;
+      }
+      this.identified = true;
+      this.receive({ op: 2, d: { negotiatedRpcVersion: 1 } });
+      return;
+    }
+    if (op !== 1 && op !== 3 && op !== 6 && op !== 8) {
+      this.refuse(op);
+      return;
+    }
+    if (op === 6) this.answer(message.d ?? {});
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const listener of this.listeners.close) listener({});
+  }
+
+  private refuse(op: number | undefined): void {
+    const reason = `Unknown OpCode: ${String(op)}`;
+    this.closes.push({ code: 4006, reason });
+    if (this.closed) return;
+    this.closed = true;
+    for (const listener of this.listeners.close) listener({ code: 4006, reason });
+  }
+
+  private answer(d: Record<string, unknown>): void {
+    const requestType = String(d.requestType ?? "");
+    const requestId = String(d.requestId ?? "");
+    const responseData = requestType === "GetStudioModeEnabled"
+      ? { studioModeEnabled: true }
+      : requestType === "GetSceneList"
+        ? {
+            currentProgramSceneName: "Live",
+            currentProgramSceneUuid: LIVE,
+            scenes: [
+              { sceneName: "Live", sceneUuid: LIVE },
+              { sceneName: "BRB", sceneUuid: BRB },
+            ],
+          }
+        : requestType === "GetCurrentProgramScene"
+          ? { currentProgramSceneName: "Live", currentProgramSceneUuid: LIVE }
+          : {};
+    this.receive({
+      op: 7,
       d: { requestType, requestId, requestStatus: { result: true, code: 100 }, responseData },
     });
   }
@@ -912,6 +1179,7 @@ describe("obs stream health", () => {
           sockets.push(socket);
           return socket;
         },
+        log: logSink(),
         onProgram: () => undefined,
         onScenes: () => undefined,
         onStudio: () => undefined,
@@ -925,11 +1193,11 @@ describe("obs stream health", () => {
       if (!socket) throw new Error("missing socket");
       socket.receive({ op: 0, d: { rpcVersion: 1 } });
       socket.receive({ op: 2, d: { negotiatedRpcVersion: 1 } });
-      const statusRequests = () => socket.sent.filter((message) => message.op === 5 && message.d?.requestType === "GetStreamStatus");
+      const statusRequests = () => socket.sent.filter((message) => message.op === 6 && message.d?.requestType === "GetStreamStatus");
       expect(statusRequests()).toHaveLength(1);
       const first = statusRequests()[0];
       socket.receive({
-        op: 6,
+        op: 7,
         d: {
           requestType: "GetStreamStatus",
           requestId: first?.d?.requestId,
@@ -975,6 +1243,7 @@ describe("obs stream health", () => {
           sockets.push(socket);
           return socket;
         },
+        log: logSink(),
         onProgram: () => undefined,
         onScenes: () => undefined,
         onStudio: () => undefined,
@@ -988,9 +1257,9 @@ describe("obs stream health", () => {
       if (!socket) throw new Error("missing socket");
       socket.receive({ op: 0, d: { rpcVersion: 1 } });
       socket.receive({ op: 2, d: { negotiatedRpcVersion: 1 } });
-      const first = socket.sent.find((message) => message.op === 5 && message.d?.requestType === "GetStreamStatus");
+      const first = socket.sent.find((message) => message.op === 6 && message.d?.requestType === "GetStreamStatus");
       socket.receive({
-        op: 6,
+        op: 7,
         d: {
           requestType: "GetStreamStatus",
           requestId: first?.d?.requestId,
@@ -1000,7 +1269,7 @@ describe("obs stream health", () => {
       });
       expect(samples.at(-1)).toMatchObject({ active: true, durationMs: 60_000 });
       socket.receive({
-        op: 4,
+        op: 5,
         d: { eventType: "StreamStateChanged", eventData: { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED" } },
       });
       expect(samples.at(-1)).toMatchObject({ active: false, durationMs: null, bytes: null });
@@ -1032,6 +1301,7 @@ describe("obs stream health", () => {
       const client = new ObsClient({
         load: () => ({ host: "127.0.0.1", port: 4455, password: "", connect: true, allowRemote: false }),
         open: () => wire,
+        log: logSink(),
         onProgram: () => undefined,
         onScenes: () => undefined,
         onStudio: () => undefined,
