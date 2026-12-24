@@ -162,6 +162,13 @@ export class WhisperHelper {
           onProgress?.(parsed.progress);
           continue;
         }
+        // A failed transcribe does not kill the Python worker: it reports the
+        // error and goes back to reading stdin. Reusing that process is the one
+        // piece of state a retry would keep that a restart would not, and a
+        // worker wedged by an interrupted model download keeps failing fast in
+        // its own process. Drop it so Retry gets the same fresh worker a
+        // restart gives, instead of needing one (#465).
+        if (!parsed.result.ok) this.drop();
         return parsed.result;
       }
     } finally {

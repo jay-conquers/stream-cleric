@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ObsConnectionPublic } from "../../shared/obs-connection";
+import { OBS_DEFAULT_PORT, parseObsPort, type ObsConnectionPublic } from "../../shared/obs-connection";
 
 /**
  * OBS WebSocket host, port, and password.
@@ -14,6 +14,7 @@ export function ObsConnectionForm({
 }) {
   const [host, setHost] = useState("127.0.0.1");
   const [port, setPort] = useState("4455");
+  const [portNote, setPortNote] = useState("");
   const [password, setPassword] = useState("");
   const [allowRemote, setAllowRemote] = useState(false);
   const [connect, setConnect] = useState(false);
@@ -25,6 +26,7 @@ export function ObsConnectionForm({
     setAllowRemote(obs.allowRemote);
     setConnect(obs.connect);
     setPassword("");
+    setPortNote("");
   }, [obs?.host, obs?.port, obs?.allowRemote, obs?.connect, obs?.hasPassword]);
 
   return (
@@ -41,7 +43,15 @@ export function ObsConnectionForm({
         </label>
         <label>
           OBS port
-          <input id="settings-obs-port" aria-label="OBS port" value={port} onChange={(event) => setPort(event.target.value)} />
+          <input
+            id="settings-obs-port"
+            aria-label="OBS port"
+            value={port}
+            onChange={(event) => {
+              setPort(event.target.value);
+              setPortNote("");
+            }}
+          />
         </label>
         <label>
           OBS password
@@ -56,6 +66,7 @@ export function ObsConnectionForm({
           />
         </label>
       </div>
+      {portNote ? <p className="form-note" data-testid="obs-port-note">{portNote}</p> : null}
       <div className="obs-options">
         <label className="check-row">
           <input type="checkbox" checked={connect} onChange={(event) => setConnect(event.target.checked)} />
@@ -74,12 +85,19 @@ export function ObsConnectionForm({
       <button
         type="button"
         onClick={() => {
-          const parsed = Number(port);
+          const parsed = parseObsPort(port);
           const typed = password;
           setPassword("");
+          if (parsed === undefined) {
+            const kept = obs?.port ?? OBS_DEFAULT_PORT;
+            setPort(String(kept));
+            setPortNote(`That port isn't valid — kept ${kept}.`);
+          } else {
+            setPortNote("");
+          }
           void onSave({
             host,
-            port: Number.isInteger(parsed) ? parsed : undefined,
+            port: parsed,
             password: typed,
             connect,
             allowRemote,

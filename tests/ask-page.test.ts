@@ -781,6 +781,16 @@ describe("Ask page", () => {
     const primary = page.querySelector("[data-testid='ask-primary']");
     expect(primary?.querySelector("[data-testid='ask-output']")).toBeNull();
     expect(primary?.querySelector("[data-testid='ask-prefilter']")).toBeNull();
+
+    // A character-level destructive action is discoverable without opening a
+    // disclosure that is about something else. The command delete stays where
+    // it is; this one now sits in the editor body's danger row.
+    const deleteButton = page.querySelector("[data-testid='ask-delete']");
+    expect(deleteButton).not.toBeNull();
+    expect(deleteButton?.closest("details")).toBeNull();
+    expect(page.querySelector("[data-testid='ask-sec-mentions']")?.contains(deleteButton)).toBe(false);
+    expect(page.querySelector("[data-testid='ask-danger-row']")?.contains(deleteButton)).toBe(true);
+    expect(page.querySelector("[data-testid='ask-sheet']")?.contains(deleteButton)).toBe(true);
   });
 
   it("boxes the character-voice block as a sub-panel in the primary area", async () => {

@@ -254,6 +254,35 @@ describe("assistant token settings", () => {
     expect(host.querySelector<HTMLButtonElement>("[data-testid='settings-mcp-audit-export']")?.disabled).toBe(true);
   });
 
+  it("lists a saved token in the audit Token filter before it has any audit rows", async () => {
+    const savedToken = (id: string, label: string): McpPublicToken => ({
+      id, label, createdAt: 1, grants: defaultMcpGrants(), optOut: defaultMcpOptOut(),
+      lastUsedAt: null, expiresAt: null, allowChatAsSelf: false, allowNewWebhooks: false,
+    });
+    const state: McpPublicState = { enabled: true, tokens: [savedToken("tok-1", "Cursor"), savedToken("tok-2", "Fresh")] };
+    const audit: McpAuditView[] = [
+      { at: 2, label: "Cursor", tool: "chat_send", summary: "post", result: "ok", confirm: "allowed" },
+      // A token that has since been revoked stays selectable from its old row.
+      { at: 1, label: "Old helper", tool: "moderate_ban", summary: "ban", result: "denied", confirm: "denied" },
+    ];
+    window.streamCleric = {
+      mcpState: async () => state,
+      mcpAudit: async () => audit,
+      mcpAuditClear: async () => [],
+    } as unknown as StreamClericApi;
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(createElement(McpSettings, { overlayPort: 4777 }));
+    });
+    const names = [...host.querySelectorAll<HTMLOptionElement>("#settings-mcp-audit-token option")].map((option) => option.textContent);
+    expect(names).toContain("Fresh");
+    expect(names).toContain("Cursor");
+    expect(names).toContain("Old helper");
+    expect(names.filter((name) => name === "Cursor")).toHaveLength(1);
+  });
+
   it("filters the audit list by session, opens a row's full detail, and exports the audit", async () => {
     const state: McpPublicState = {
       enabled: true,

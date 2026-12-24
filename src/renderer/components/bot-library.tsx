@@ -371,8 +371,30 @@ export function BotLibrary(props: {
   const { state, busy, run, setError, shoutout, setShoutout, quoteImport, setQuoteImport, blockedWords, filtersReady, onOpenOverlay } = props;
   const enabled = props.enabledIds ?? visiblePlatforms().map((entry) => entry.id);
   const showTwitch = enabled.includes("twitch");
+  // The page banner at the top is easy to miss from a card further down, and
+  // when the bot server is unreachable it already names the same failure. Each
+  // card gets the failed action's own sentence, next to the control that ran it.
+  const [actionError, setActionError] = useState("");
+
+  /**
+   * Run one mutation through the page's shared busy/error runner, but keep its
+   * message here too. The runner already reports the page banner; this is the
+   * per-action copy. A success clears it, exactly like the page's own error.
+   */
+  async function runAction(work: () => Promise<BotSnapshot>): Promise<boolean> {
+    setActionError("");
+    return run(async () => {
+      try {
+        return await work();
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : "That bot change failed.");
+        throw err;
+      }
+    });
+  }
   return (
 <>
+      {actionError ? <p className="form-error" role="alert" data-testid="bot-library-error">{actionError}</p> : null}
       {props.part === "automation" && showTwitch ? (
       <section className="bot-card" data-testid="shoutouts" data-bot-anchor="shoutouts">
         <h3>Shoutouts</h3>
@@ -402,7 +424,7 @@ export function BotLibrary(props: {
         </CheckRow>
         <p className="form-note">A viewer can use !so when any checked group includes them. Followers asks Twitch if that viewer follows. If that permission is missing, the shoutout says so instead of assuming they do not follow.</p>
         <ShoutoutClipFields busy={busy} onOpenOverlay={onOpenOverlay} />
-        <button type="button" className="ghost" disabled={busy} onClick={() => void run(() => api()!.botSaveExtras({ shoutout }))}>
+        <button type="button" className="ghost" disabled={busy} onClick={() => void runAction(() => api()!.botSaveExtras({ shoutout }))}>
           Save shoutout
         </button>
       </section>
@@ -426,14 +448,14 @@ export function BotLibrary(props: {
                 className="ghost"
                 data-testid={`quote-remove-${quote.id}`}
                 disabled={busy}
-                onClick={() => void run(() => api()!.botSaveExtras({ quotes: state.quotes.filter((item) => item.id !== quote.id), replaceQuotes: true }))}
+                onClick={() => void runAction(() => api()!.botSaveExtras({ quotes: state.quotes.filter((item) => item.id !== quote.id), replaceQuotes: true }))}
               >
                 Remove
               </button>
             </li>
           ))}
         </ul>
-        <QuoteDraft busy={busy} onAdd={(text) => run(() => api()!.botSaveExtras({ quotes: [text] }))} />
+        <QuoteDraft busy={busy} onAdd={(text) => runAction(() => api()!.botSaveExtras({ quotes: [text] }))} />
         <details className="more-disclosure">
           <summary>Import a saved list</summary>
           <label>
@@ -451,7 +473,7 @@ export function BotLibrary(props: {
                   setError("Paste a JSON list of quotes.");
                   return;
                 }
-                void run(() => api()!.botSaveExtras({ quotes })).then(() => setQuoteImport(""));
+                void runAction(() => api()!.botSaveExtras({ quotes })).then(() => setQuoteImport(""));
               } catch {
                 setError("That quote list could not be read.");
               }
@@ -485,12 +507,12 @@ export function BotLibrary(props: {
             timer={timer}
             busy={busy}
             enabledIds={enabled}
-            onSave={(input) => run(() => api()!.botSaveTimer(input))}
-            onDelete={() => run(() => api()!.botDeleteTimer(timer.id))}
+            onSave={(input) => runAction(() => api()!.botSaveTimer(input))}
+            onDelete={() => runAction(() => api()!.botDeleteTimer(timer.id))}
           />
         ))}
         <h3>New timer</h3>
-        <TimerEditor busy={busy} timer={null} enabledIds={enabled} onSave={(input) => run(() => api()!.botSaveTimer(input))} />
+        <TimerEditor busy={busy} timer={null} enabledIds={enabled} onSave={(input) => runAction(() => api()!.botSaveTimer(input))} />
       </section>
       </>
       ) : null}
@@ -503,23 +525,23 @@ export function BotLibrary(props: {
           target={state.filters.platforms}
           disabled={busy}
           enabledIds={enabled}
-          onChange={(platforms) => void run(() => api()!.botSaveFilters({ platforms }))}
+          onChange={(platforms) => void runAction(() => api()!.botSaveFilters({ platforms }))}
         />
         <CheckRow
           checked={state.filters.links.enabled}
-          onChange={(enabled) => void run(() => api()!.botSaveFilters({ links: { enabled, action: "delete", timeoutSec: 30 } }))}
+          onChange={(enabled) => void runAction(() => api()!.botSaveFilters({ links: { enabled, action: "delete", timeoutSec: 30 } }))}
         >
           Delete links unless a mod used !permit
         </CheckRow>
         <CheckRow
           checked={state.filters.caps.enabled}
-          onChange={(enabled) => void run(() => api()!.botSaveFilters({ caps: { ...state.filters.caps, enabled } }))}
+          onChange={(enabled) => void runAction(() => api()!.botSaveFilters({ caps: { ...state.filters.caps, enabled } }))}
         >
           Caps limit ({state.filters.caps.maxPercent}% after {state.filters.caps.minLength} letters)
         </CheckRow>
         <CheckRow
           checked={state.filters.symbols.enabled}
-          onChange={(enabled) => void run(() => api()!.botSaveFilters({ symbols: { ...state.filters.symbols, enabled } }))}
+          onChange={(enabled) => void runAction(() => api()!.botSaveFilters({ symbols: { ...state.filters.symbols, enabled } }))}
         >
           Symbol spam limit
         </CheckRow>
@@ -537,7 +559,7 @@ export function BotLibrary(props: {
               props.onShared({ ...props.shared, words: blacklist });
               return;
             }
-            void run(() => api()!.botSaveFilters({ blacklist }));
+            void runAction(() => api()!.botSaveFilters({ blacklist }));
           }}
         />
       </section>

@@ -656,12 +656,6 @@ export function AskView({
               <input value={sheet.draft.blockedAnswer} onChange={(event) => patchDraft(setSheet, { blockedAnswer: event.target.value })} />
             </label>
             <BlockedNote shared={shared} onOpen={onOpenSafety} />
-            <button type="button" className="danger" data-testid="ask-delete" disabled={busy || locked} onClick={() => {
-              const label = persona.name.trim() || "this character";
-              setConfirming({ message: `Delete ${label}? Viewers will not be able to ask them.`, yes: confirmDeletePersona });
-            }}>
-              Delete this character
-            </button>
             {view && (
               <button type="button" className="ghost" disabled={busy || locked} onClick={() => {
                 setConfirming({ message: `Delete the !${sheet.draft.command || "ask"} command and its characters?`, yes: () => {
@@ -786,6 +780,15 @@ export function AskView({
             <NumberInput label="Waiting answers" value={sheet.draft.pendingCap} onChange={(pendingCap) => patchDraft(setSheet, { pendingCap })} />
             <NumberInput label="Max question length" value={sheet.draft.maxQuestionChars} onChange={(maxQuestionChars) => patchDraft(setSheet, { maxQuestionChars })} />
           </details>
+
+          <div className="form-actions" data-testid="ask-danger-row">
+            <button type="button" className="danger" data-testid="ask-delete" disabled={busy || locked} onClick={() => {
+              const label = persona.name.trim() || "this character";
+              setConfirming({ message: `Delete ${label}? Viewers will not be able to ask them.`, yes: confirmDeletePersona });
+            }}>
+              Delete this character
+            </button>
+          </div>
 
           <button type="submit" className="primary" data-testid="ask-done" disabled={busy || locked}>Done</button>
         </form>

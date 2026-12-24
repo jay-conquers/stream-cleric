@@ -108,7 +108,10 @@ export function McpSettings({ overlayPort }: { overlayPort: number }) {
     result: outcomeFilter,
     session: sessionFilter,
   });
-  const tokenNames = unique(audit.map((entry) => entry.label));
+  // A token is filterable from the moment it exists, not only after its first
+  // action. Labels that appear only in the audit (a since-revoked token) stay
+  // selectable too. Saved tokens come first so a fresh one is easy to find.
+  const tokenNames = unique([...state.tokens.map((token) => token.label), ...audit.map((entry) => entry.label)]);
   const toolNames = unique(audit.map((entry) => entry.tool));
   const sessions = unique(audit.flatMap((entry) => (entry.session ? [entry.session] : [])));
   // A live token is a working credential even when the mode switch is off, so
